@@ -1,7 +1,10 @@
-import type { Object3D } from 'three'
+import type { Object3D } from '@salpland/scene'
 
 /** Poses kept: as many as the entity trace keeps frames. */
 const FRAMES = 600
+// 25 pages cover the ring exactly. A short playback only allocates its
+// touched pages. No growing copy, even on large rigs.
+const PAGE_FRAMES = 24
 /** Position, rotation and scale per bone. */
 const STRIDE = 9
 
@@ -12,7 +15,7 @@ const STRIDE = 9
 export class PoseHistory {
   /** Rings of the last moments: `times[slot]` and its pose, `stride` floats from `slot * stride`. */
   private readonly times = new Float64Array(FRAMES)
-  private poses = new Float32Array(0)
+  private readonly pages: Float32Array[] = []
   private bones: readonly Object3D[] = []
   private stride = 0
   /** The slot of the oldest moment, and how many follow it. */
@@ -23,14 +26,13 @@ export class PoseHistory {
   record(time: number, bones: readonly Object3D[]) {
     if (!this.follows(bones)) this.clear(bones)
     if (this.count && time <= this.times[this.slot(this.count - 1)]!) return
-    if (this.poses.length !== FRAMES * this.stride)
-      this.poses = new Float32Array(FRAMES * this.stride)
     const slot = this.slot(this.count)
     if (this.count < FRAMES) this.count++
     else this.oldest = this.slot(1)
     this.times[slot] = time
-    const { poses } = this
-    let at = slot * this.stride
+    const page = Math.floor(slot / PAGE_FRAMES)
+    const poses = (this.pages[page] ??= new Float32Array(PAGE_FRAMES * this.stride))
+    let at = (slot % PAGE_FRAMES) * this.stride
     for (let index = 0; index < bones.length; index++, at += STRIDE) {
       const { position, rotation, scale } = bones[index]!
       poses[at] = position.x
@@ -56,8 +58,10 @@ export class PoseHistory {
       if (this.times[this.slot(middle)]! <= time) low = middle + 1
       else high = middle
     }
-    const { poses, bones } = this
-    let at = this.slot(Math.max(0, low - 1)) * this.stride
+    const slot = this.slot(Math.max(0, low - 1))
+    const poses = this.pages[Math.floor(slot / PAGE_FRAMES)]!
+    const bones = this.bones
+    let at = (slot % PAGE_FRAMES) * this.stride
     for (let index = 0; index < bones.length; index++, at += STRIDE) {
       const bone = bones[index]!
       bone.position.set(poses[at]!, poses[at + 1]!, poses[at + 2]!)
@@ -72,6 +76,7 @@ export class PoseHistory {
   }
 
   clear(bones: readonly Object3D[] = []) {
+    if (bones.length !== this.bones.length) this.pages.length = 0
     this.bones = [...bones]
     this.stride = bones.length * STRIDE
     this.oldest = 0

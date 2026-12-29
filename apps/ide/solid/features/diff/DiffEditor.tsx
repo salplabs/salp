@@ -65,6 +65,15 @@ function DiffContent(props: { model: CanonicalFeatureModel<DiffProps> }) {
     p = feature.props
   feature.connect({})
   const [refresh, setRefresh] = createSignal(0)
+  const [split, setSplit] = createSignal(false)
+  const [editing, setEditing] = createSignal<
+    | {
+        path: string
+        context: GitEditorContext
+        resource: import('../../../app/workbench/resources/editorResources').DocumentResource<unknown>
+      }
+    | undefined
+  >(undefined)
   const [selecting, setSelecting] = createSignal(false)
   const [selected, setSelected] = createSignal(new Set<number>())
   const [busy, setBusy] = createOptimistic(false)
@@ -103,6 +112,47 @@ function DiffContent(props: { model: CanonicalFeatureModel<DiffProps> }) {
   )
   const current = () => snapshot().value,
     conflict = () => current().conflict
+  const editable = () =>
+    !p.staged &&
+    !conflict() &&
+    !current().texture &&
+    current().modified != null &&
+    current().original != null &&
+    !/^deleted file /m.test(current().patch) &&
+    !!p.context?.editSource
+  const resource = () => {
+    const active = editing()
+    return active && editable() && active.path === p.path && active.context === p.context
+      ? active.resource
+      : undefined
+  }
+  const edit = action(function* () {
+    const context = p.context,
+      path = p.path
+    if (!context?.editSource || !editable() || busy()) return
+    setBusy(true)
+    setOperationError(null)
+    try {
+      const current = resource()
+      if (current) {
+        const ok: boolean = yield current.save()
+        if (!ok && current.snapshot().dirty) throw new Error('Could not save this file.')
+        if (feature.current()) {
+          yield context.changed(false)
+          setRefresh(n => n + 1)
+        }
+      } else {
+        const opened: Awaited<ReturnType<typeof context.editSource>> =
+          yield context.editSource(path)
+        if (!opened) throw new Error('This file cannot be edited.')
+        if (feature.current()) setEditing({ context, path, resource: opened })
+      }
+    } catch (error) {
+      if (feature.current()) setOperationError(String(error))
+    } finally {
+      if (feature.current()) setBusy(false)
+    }
+  })
   const hunks = createMemo(() => (conflict() ? [] : selectablePatchHunks(current().patch)))
   createEffect(
     () => [current().patch, conflict()] as const,
@@ -164,6 +214,23 @@ function DiffContent(props: { model: CanonicalFeatureModel<DiffProps> }) {
           )}
         </Show>
         <span class="flex-1" />
+        <Show
+          when={!conflict() && !current().texture && !selecting() && current().modified != null}
+        >
+          <ToggleButton pressed={split()} onPressedChange={setSplit} size="xs" icon="columns-2">
+            Side by side
+          </ToggleButton>
+          <Show when={editable()}>
+            <ToolbarButton
+              label={resource() ? 'Save file' : 'Edit working tree'}
+              tooltip={resource() ? 'Save file' : 'Edit working tree'}
+              icon={resource() ? 'save' : 'pencil'}
+              size="xs"
+              disabled={busy()}
+              onClick={() => void edit()}
+            />
+          </Show>
+        </Show>
         <Show when={p.context}>
           <Show when={hunks().length}>
             <ToggleButton
@@ -194,7 +261,9 @@ function DiffContent(props: { model: CanonicalFeatureModel<DiffProps> }) {
         fallback={
           <Show
             when={selecting() && hunks().length}
-            fallback={<DiffComparison value={current()} />}
+            fallback={
+              <DiffComparison value={current()} split={split()} document={resource()?.document} />
+            }
           >
             <PatchSelection
               hunks={hunks()}
@@ -222,7 +291,11 @@ function DiffContent(props: { model: CanonicalFeatureModel<DiffProps> }) {
     </div>
   )
 }
-function DiffComparison(props: { value: DiffProps }) {
+function DiffComparison(props: {
+  value: DiffProps
+  split: boolean
+  document?: import('@salpland/pegea').EditorDocument
+}) {
   return (
     <Show
       when={props.value.texture}
@@ -243,6 +316,8 @@ function DiffComparison(props: { value: DiffProps }) {
           }
         >
           <TextDiff
+            document={props.document}
+            split={props.split}
             path={props.value.path}
             original={props.value.original!}
             modified={props.value.modified!}

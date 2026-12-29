@@ -2,15 +2,15 @@ import type { ParticleHandleKey, ParticleStageGuides } from '@salpland/editor-pa
 import type {
   ParticlePath,
   ParticleRuntime as ParticleRuntimeType
-} from '@salpland/particle-renderer/three'
+} from '@salpland/particle-renderer'
 import type { ParticlePreviewContext } from '~/shared/preview/previewContext'
 import type { PreviewCameraView } from '~/shared/preview/previewContracts'
 import type { PreviewResource } from '~/workbench/resources/editorResources'
 import type { ParticlePreviewSettings } from '../types'
 import type { ParticleStageEntity } from './particleStageEntity'
 
-export type ThreeModule = typeof import('three')
-export type OrbitControlsModule = typeof import('three/examples/jsm/controls/OrbitControls.js')
+export type ThreeModule = typeof import('~/shared/preview/scenePrimitives')
+export type ViewportOrbitModule = typeof import('@salpland/model-viewer/orbit')
 export type CameraSnapshot = {
   path: string
   position: [number, number, number]
@@ -44,7 +44,7 @@ export type ParticlePreviewPanelInput = {
   /** Whether an effect is drawn: linked effects can be soloed and muted. */
   isShown?(path: string): boolean
   /** The entity standing on the stage with the effect. */
-  entity?: Pick<ParticleStageEntity, 'locator' | 'follow' | 'bounds'>
+  entity?: Pick<ParticleStageEntity, 'locator' | 'follow' | 'bounds' | 'shown'>
   /** Effect time worth showing, when known better than the file's own times. */
   effectDuration?: number | null
   /** When a one-shot effect has nothing left to show and starts over. */

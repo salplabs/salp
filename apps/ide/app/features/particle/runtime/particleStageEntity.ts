@@ -1,6 +1,6 @@
 import { createEffect, createMemo, createSignal, onCleanup, untrack } from '@solidjs/signals'
 import type { ParticlePreviewSettings } from '@salpland/editor-particle'
-import { Box3, Matrix4, type Object3D } from 'three'
+import { Box3, Matrix4, type Object3D } from '@salpland/scene'
 import type { ParticlePreviewContext } from '~/shared/preview/previewContext'
 import type { StageEntity } from '../../model/featureModelPreview'
 import {

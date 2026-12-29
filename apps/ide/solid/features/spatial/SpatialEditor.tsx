@@ -661,7 +661,7 @@ function StudioWelcome() {
     <Show when={!dismissed()}>
       <section
         aria-label="Start building"
-        class="pointer-events-auto absolute right-3 top-32 z-30 w-64 rounded-xl border border-[var(--salp-border)] bg-[var(--salp-surface-elevated)]/95 p-3 text-xs shadow-xl backdrop-blur"
+        class="pointer-events-auto absolute right-3 top-32 z-30 w-64 rounded-xl border border-[var(--salp-border)] bg-[var(--salp-surface-elevated)]/97 p-3 text-xs shadow-xl"
       >
         <div class="mb-2 flex items-center gap-2">
           <Icon name="hammer" size="sm" class="text-[var(--salp-accent)]" />

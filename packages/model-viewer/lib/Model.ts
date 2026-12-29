@@ -3,27 +3,27 @@ import {
   BufferAttribute,
   BufferGeometry,
   BoxGeometry,
-  ClampToEdgeWrapping,
-  DataTexture,
   Group,
   Euler,
   Matrix4,
   MathUtils,
   Mesh,
   MeshBasicMaterial,
-  NearestFilter,
   Object3D,
   Quaternion,
-  SphereGeometry,
-  Texture,
   type Material,
   Vector3,
   type Intersection,
   type Ray
-} from 'three'
+} from '@salpland/scene'
 import { Animator, type BoneRestPose } from './Animations/Animator'
 import { PoseHistory } from './Animations/poseHistory'
-import { loadSharedImage } from './three/imageCache'
+import {
+  loadSharedImage,
+  markPaint,
+  paintTexture,
+  type ModelTexture as Texture
+} from './scene/imageCache'
 import type { EntityState } from './Animations/entityState'
 
 import {
@@ -42,7 +42,7 @@ import {
   type EntityTextureTintLayers
 } from './entityTextureMaterial'
 import type { IGeoSchema } from './Schema/Model'
-import { compileBedrockGeometryAsync } from './core/compileAsync'
+import { compileBedrockGeometryAsync } from '#geometry-compiler'
 import { MaterialCatalog, NAMED_MATERIALS } from './materials'
 import { FACE_DIRECTIONS, POLYGON_DIRECTION, type CompiledBedrockGeometry } from './core/types'
 import {
@@ -52,7 +52,12 @@ import {
   type PixelRect,
   type TexturePixels
 } from './cubeTranslucency'
-import type { RenderFrame, RenderPass } from './Animations/renderControllers'
+import {
+  BoneColumns,
+  type DrawFrame,
+  type DrawPass,
+  type RenderPass
+} from './Animations/renderControllers'
 import {
   bedrockToViewerCubeOrigin,
   bedrockToViewerPosition,
@@ -64,7 +69,7 @@ import {
   type BedrockMaterialBinding,
   type BedrockModelHit,
   type GeometryChange
-} from './three/BedrockModelInstance'
+} from './scene/BedrockModelInstance'
 
 /** What Molang's `this` reads for a bone's channels before any clip applies. */
 export type BoneBindPose = {
@@ -181,11 +186,10 @@ export class Model {
   protected locators = new Map<string, Group>()
   /** Each locator once; `locators` lists it under two names. */
   private locatorList: Group[] = []
-  protected boneMarkers = new Map<string, Mesh>()
-  protected locatorMarkers = new Map<string, Mesh>()
   protected selectionProxy?: CubeSelectionProxy
   protected material?: EntityTextureMaterial
   protected blendMaterial?: EntityTextureMaterial
+  private readonly bodyMaterials: EntityTextureMaterial[] = []
   protected materialInstanceMaterials = new Map<string, EntityTextureMaterial>()
   protected materialInstanceTextures = new Map<string, Texture>()
   private textureGeneration = 0
@@ -203,7 +207,8 @@ export class Model {
   constructor(
     protected modelData: IGeoSchema,
     protected texturePath: string,
-    protected materialContext: ModelMaterialContext = {}
+    protected materialContext: ModelMaterialContext = {},
+    readonly history: 'record' | 'off' = 'record'
   ) {
     this.model = new Group()
     this.model.name = modelData.description?.identifier ?? 'geometry.unknown'
@@ -214,6 +219,7 @@ export class Model {
     this.texture = texture
     this.material = createEntityTextureMaterial(texture, 'cutout')
     this.blendMaterial = createEntityTextureMaterial(texture, 'blend')
+    this.bodyMaterials.push(this.material, this.blendMaterial)
     // Material-instance textures and geometry compilation are independent once
     // the base texture is loaded; run them concurrently.
     const [, compiled] = await Promise.all([
@@ -277,6 +283,10 @@ export class Model {
     return direction && this.materialInstanceMaterials.has(direction) ? direction : instance
   }
 
+  // Adjacent elements often resolve to the same material. Ranges retain
+  // their immutable binding until an edit changes its drawing traits.
+  private previousBinding?: BedrockMaterialBinding
+
   private resolveMaterial(
     instance: string | null,
     face: number,
@@ -286,25 +296,33 @@ export class Model {
     const direction = FACE_DIRECTIONS[compiled.faces.direction[face]!]
     const alias = this.faceMaterialInstance(instance, direction) ?? 'default'
     // A known entity material decides; otherwise texture alpha does.
-    const boneMode = this.entityBoneBlend.get(compiled.faces.bone[face]!) ?? this.entityBlendMode
+    const boneMode = this.entityBoneBlend[compiled.faces.bone[face]!]
     const blend = boneMode
-      ? boneMode === 'blend'
-      : this.elementHasTranslucency(compiled, compiled.faces.element[face]!)
+      ? boneMode === 2
+      : this.entityBlendMode
+        ? this.entityBlendMode === 'blend'
+        : this.elementHasTranslucency(compiled, compiled.faces.element[face]!)
     const material =
       this.materialInstanceMaterials.get(alias) ?? (blend ? this.blendMaterial! : this.material!)
-    return {
-      material,
-      key: alias,
-      alphaMode: material.userData.entityBlendMode ?? 'cutout',
-      emissive: material.userData.entityEmissive === true
-    }
+    const alphaMode = material.userData.entityBlendMode ?? 'cutout'
+    const emissive = material.userData.entityEmissive === true
+    const previous = this.previousBinding
+    if (
+      previous?.material === material &&
+      previous.key === alias &&
+      previous.alphaMode === alphaMode &&
+      previous.emissive === emissive
+    )
+      return previous
+    return (this.previousBinding = { material, key: alias, alphaMode, emissive })
   }
 
   private elementHasTranslucency(compiled: CompiledBedrockGeometry, elementIndex: number): boolean {
     if (this.translucencyGeometry !== compiled) {
       this.translucencyGeometry = compiled
       this.translucentElements = new Uint8Array(compiled.elements.count)
-      this.updateTranslucency(compiled, this.translucentElements.keys())
+      if (this.texturePixels === undefined) this.texturePixels = readTexturePixels(this.texture!)
+      if (this.texturePixels) this.updateTranslucency(compiled, this.translucentElements.keys())
     }
     return this.translucentElements[elementIndex] === 1
   }
@@ -360,6 +378,7 @@ export class Model {
       })
       setEntityTextureTint(material, this.materialContext.tints?.[name] ?? null)
       this.materialInstanceMaterials.set(name, material)
+      this.bodyMaterials.push(material)
     }
   }
 
@@ -420,65 +439,55 @@ export class Model {
     this.boneMap = new Map(this.runtime?.boneMap ?? [])
     this.boneNames = [...this.boneMap.keys()]
     this.boneList = [...this.boneMap.values()]
+    this.columns = new BoneColumns(this.boneNames)
+    this.boneIndices = Uint32Array.from(this.boneNames, name => this.runtime!.boneIndex(name)!)
+    this.entityBoneBlend = new Uint8Array(this.runtime?.data.bones.length ?? 0)
+    this.entityVisible = Uint8Array.from(this.boneNames, name =>
+      this.entityHidden.has(name) ? 0 : 1
+    )
     for (const pass of this.passes.values()) pass.links = this.linkPassBones(pass)
-    for (const [name, bone] of this.boneMap) {
-      this.syncBoneVisibility(name)
-      const marker = new Mesh(
-        new SphereGeometry(0.18, 10, 6),
-        new MeshBasicMaterial({ color: 0x4f6dff, transparent: true, opacity: 0.9 })
-      )
-      marker.name = '#bone-marker'
-      marker.userData.boneName = name
-      marker.visible = false
-      bone.add(marker)
-      this.boneMarkers.set(name, marker)
-    }
+    for (const name of this.boneNames) this.syncBoneVisibility(name)
     this.installLocators()
   }
 
   private installLocators() {
-    for (const locator of new Set(this.locators.values())) locator.removeFromParent()
-    for (const marker of this.locatorMarkers.values()) this.disposeMarker(marker)
-    this.locators.clear()
-    this.locatorList = []
-    this.locatorMarkers.clear()
-    for (const boneData of this.modelData.bones ?? []) {
-      if (!boneData.name) continue
-      const bone = this.boneMap.get(boneData.name)
-      if (!bone) continue
-      for (const [locatorName, locatorData] of Object.entries(boneData.locators ?? {})) {
-        const locator = new Group()
-        locator.name = `#pivot.${boneData.name}#locator.${locatorName}`
-        if (Array.isArray(locatorData)) {
-          locator.position.set(...bedrockToViewerPosition(locatorData))
-        } else {
-          locator.position.set(...bedrockToViewerPosition(locatorData.offset ?? [0, 0, 0]))
-          const [x, y, z] = bedrockToViewerRotation(locatorData.rotation ?? [0, 0, 0])
-          locator.rotation.order = 'ZYX'
-          locator.rotation.set(MathUtils.degToRad(x), MathUtils.degToRad(y), MathUtils.degToRad(z))
-          locator.userData.ignoreInheritedScale = locatorData.ignore_inherited_scale ?? false
+    const compiled = this.runtime!.data
+    const targets = this.locatorList
+    let stable = targets.length === compiled.locators.length
+    if (stable) {
+      for (let i = 0; i < targets.length; i++) {
+        const { boneIndex, name } = compiled.locators[i]!
+        const data = targets[i]!.userData
+        if (data.boneName !== compiled.bones[boneIndex]!.name || data.locatorName !== name) {
+          stable = false
+          break
         }
-        const marker = new Mesh(
-          new SphereGeometry(0.3, 8, 6),
-          new MeshBasicMaterial({
-            color: 0xff9f43,
-            transparent: true,
-            opacity: 0.95,
-            depthTest: false,
-            depthWrite: false
-          })
-        )
-        marker.name = '#locator-marker'
-        marker.userData.locatorName = locatorName
-        marker.renderOrder = 1000
-        marker.visible = false
-        locator.add(marker)
-        bone.add(locator)
-        this.locatorList.push(locator)
-        this.locators.set(`${boneData.name}:${locatorName}`, locator)
-        if (!this.locators.has(locatorName)) this.locators.set(locatorName, locator)
-        this.locatorMarkers.set(`${boneData.name}:${locatorName}`, marker)
       }
+    }
+    if (!stable) {
+      for (const locator of targets) locator.removeFromParent()
+      targets.length = 0
+      this.locators.clear()
+    }
+    for (let i = 0; i < compiled.locators.length; i++) {
+      const data = compiled.locators[i]!
+      let locator = targets[i]
+      if (!locator) {
+        const boneName = compiled.bones[data.boneIndex]!.name
+        locator = new Group()
+        locator.name = `#pivot.${boneName}#locator.${data.name}`
+        locator.rotation.order = 'ZYX'
+        locator.userData.boneName = boneName
+        locator.userData.locatorName = data.name
+        this.boneMap.get(boneName)!.add(locator)
+        targets.push(locator)
+        this.locators.set(`${boneName}:${data.name}`, locator)
+        if (!this.locators.has(data.name)) this.locators.set(data.name, locator)
+      }
+      locator.position.fromArray(data.offset)
+      const [x, y, z] = data.rotation
+      locator.rotation.set(MathUtils.degToRad(x), MathUtils.degToRad(y), MathUtils.degToRad(z))
+      locator.userData.ignoreInheritedScale = data.ignoreInheritedScale
     }
   }
 
@@ -490,18 +499,11 @@ export class Model {
    */
   setTextureImage(image: ImageData, dirty?: PixelRect) {
     if (this.texture && this.paintedImage === image) {
-      this.texture.needsUpdate = true
-      this.repaintTranslucency(
-        image,
-        dirty ?? { left: 0, top: 0, right: image.width, bottom: image.height }
-      )
+      const region = markPaint(this.texture, dirty)
+      if (region) this.repaintTranslucency(image, dirty ?? region)
       return
     }
-    const pixels = new Uint8Array(image.data.buffer, image.data.byteOffset, image.data.byteLength)
-    const texture = this.configureTexture(new DataTexture(pixels, image.width, image.height))
-    // Image rows run top first, like a loaded PNG.
-    texture.flipY = true
-    this.applyBaseTexture(texture)
+    this.applyBaseTexture(paintTexture(image))
     this.paintedImage = image
   }
   private paintedImage: ImageData | null = null
@@ -526,7 +528,7 @@ export class Model {
     const generation = ++this.textureGeneration
     const texture = await this.loadTexture(texturePath)
     if (generation !== this.textureGeneration) {
-      texture.dispose()
+      texture.dispose?.()
       return
     }
     this.texturePath = texturePath
@@ -537,13 +539,9 @@ export class Model {
     this.paintedImage = null
     const previous = this.texture
     this.texture = texture
-    this.texturePixels = undefined
-    this.translucencyGeometry = undefined
     for (const material of [this.material, this.blendMaterial]) {
       if (!material) continue
       setEntityTextureMap(material, texture)
-      // Unused layer slots sample the base, which just changed.
-      setEntityTextureLayers(material, this.layerTextures)
     }
     // A named material borrows the painted base while its file is selected.
     // Restore its own texture when the editor switches to another file.
@@ -557,10 +555,22 @@ export class Model {
       setEntityTextureLayers(material, [])
     }
     // A geometry without its own texture size is drawn at the new one.
-    if (this.runtime && this.textureDrivenSize(this.modelData))
+    const size = this.textureDrivenSize(this.modelData)
+    if (
+      this.runtime &&
+      size &&
+      (this.runtime.data.textureSize[0] !== size[0] || this.runtime.data.textureSize[1] !== size[1])
+    )
       this.runtime.updateGeometry(this.drawnGeometry(), [{ kind: 'topology' }])
-    this.runtime?.refreshMaterials()
-    if (!retained) previous?.dispose()
+    // Switching from a decoded skin to its paint buffer usually leaves all
+    // faces cut out. A pixel scan suffices when UVs and bindings are intact.
+    const cutout = this.texturePixels === null && this.translucencyGeometry === this.runtime?.data
+    this.texturePixels = cutout ? readTexturePixels(texture) : undefined
+    if (this.texturePixels !== null) {
+      this.translucencyGeometry = undefined
+      this.runtime?.refreshMaterials()
+    }
+    if (!retained) previous?.dispose?.()
   }
 
   /**
@@ -574,14 +584,14 @@ export class Model {
     this.layerKey = key
     const loaded = await Promise.all(urls.map(url => this.loadTexture(url).catch(() => null)))
     if (this.layerKey !== key) {
-      for (const texture of loaded) texture?.dispose()
+      for (const texture of loaded) texture?.dispose?.()
       return
     }
     const previous = this.layerTextures
     this.layerTextures = loaded.filter((texture): texture is Texture => !!texture)
     for (const material of [this.material, this.blendMaterial])
       if (material) setEntityTextureLayers(material, this.layerTextures)
-    for (const texture of previous) texture.dispose()
+    for (const texture of previous) texture.dispose?.()
   }
   private layerKey = ''
   private layerTextures: Texture[] = []
@@ -627,10 +637,16 @@ export class Model {
     if (!this.runtime) return false
     const previous = this.runtime.data
     const cached = this.translucencyGeometry === previous
-    const { rebuilt, materialElements } = this.runtime.updateGeometry(
+    const { rebuilt, materialElements, locatorsOnly } = this.runtime.updateGeometry(
       this.drawnGeometry(next),
       changes
     )
+    if (locatorsOnly) {
+      this.modelData = next
+      this.installLocators()
+      this.updateLocatorScaleCompensation()
+      return true
+    }
     if (!rebuilt && materialElements && cached) {
       this.translucencyGeometry = this.runtime.data
       this.updateTranslucency(this.runtime.data, materialElements)
@@ -650,7 +666,7 @@ export class Model {
           change.kind === 'topology'
       )
     if (rebuilt) this.installRuntimeHelpers()
-    else if (changes.some(change => change.kind === 'locator')) this.installLocators()
+    else if (previous !== this.runtime.data) this.installLocators()
     if (restChanged) {
       this.bindPoses = undefined
       this.animator.setupDefaultBonePoses()
@@ -896,9 +912,8 @@ export class Model {
     if (!runtime) return null
     const bones = new Set<number>()
     const cubes = new Set<string>()
-    const indexByName = new Map(runtime.data.bones.map(bone => [bone.name, bone.index]))
     for (const target of targets) {
-      const boneIndex = indexByName.get(target.bone)
+      const boneIndex = runtime.boneIndex(target.bone)
       if (boneIndex === undefined) continue
       if (target.cube !== null) cubes.add(`${boneIndex}:${target.cube}`)
       else if (target.subtree)
@@ -918,11 +933,20 @@ export class Model {
     return this.ensureCubeSelectionProxy(boneName, cubeIndex)?.size
   }
 
+  nearestFace(
+    ray: Ray,
+    near: number,
+    far: number,
+    result?: { distance: number; texel?: import('@salpland/scene').Vector2 }
+  ) {
+    return this.model.visible ? (this.runtime?.nearestFace(ray, near, far, result) ?? null) : null
+  }
+
   pick(intersection: Intersection<Object3D>): BedrockModelHit | null {
     return this.runtime?.pick(intersection) ?? null
   }
 
-  /** The bone, cube and face a face-table row draws (a GPU pick's result). */
+  /** The bone, cube and face a face-table row draws. */
   pickFace(face: number): BedrockModelHit | null {
     if (!this.runtime || face >= this.runtime.data.faces.count) return null
     const hit = this.runtime.faceHit(face)
@@ -946,11 +970,6 @@ export class Model {
     return this.runtime?.faceTexel(face, ray) ?? null
   }
 
-  /** Editor markers a pointer can hit: bone pivots and locators. */
-  getPickHelpers(): Object3D[] {
-    return [...this.boneMarkers.values(), ...this.locatorMarkers.values()]
-  }
-
   private readonly scaleScratch = new Vector3()
   updateLocatorScaleCompensation() {
     for (const locator of this.locatorList) {
@@ -965,37 +984,9 @@ export class Model {
     }
   }
 
-  setEditHelpersVisible(
-    visible: boolean,
-    selectedLocator?: { bone: string; locator: string } | null
-  ) {
-    for (const marker of this.boneMarkers.values()) marker.visible = visible
-    for (const [key, marker] of this.locatorMarkers) {
-      const selected =
-        selectedLocator != null && key === `${selectedLocator.bone}:${selectedLocator.locator}`
-      const material = marker.material as MeshBasicMaterial
-      marker.visible = visible || selected
-      marker.scale.setScalar(selected ? 1.75 : 1)
-      material.color.setHex(selected ? 0xf97316 : 0xff9f43)
-      material.opacity = selected ? 1 : 0.95
-      marker.renderOrder = selected ? 1001 : 1000
-    }
-  }
-
-  setKeyframeBoneHighlights(names: Iterable<string> | null, helpersVisible: boolean) {
-    const highlight = new Set(names ?? [])
-    for (const [name, marker] of this.boneMarkers) {
-      const material = marker.material as MeshBasicMaterial
-      if (highlight.has(name)) {
-        marker.visible = true
-        material.color.setHex(0xf59e0b)
-        material.opacity = 1
-      } else {
-        marker.visible = helpersVisible
-        material.color.setHex(0x4f6dff)
-        material.opacity = 0.9
-      }
-    }
+  /** Each locator once, in source order. The lookup table also has aliases. */
+  getLocatorTargets(): readonly Group[] {
+    return this.locatorList
   }
 
   tick(deltaSeconds?: number) {
@@ -1003,7 +994,8 @@ export class Model {
     this.animator.tick(deltaSeconds)
     advanceEntityMaterialTime(deltaSeconds ?? 1 / 60)
     const recorded = this.animator.getEntityRuntime()?.latestTrace?.time
-    if (recorded !== undefined) this.poseHistory.record(recorded, this.boneList)
+    if (recorded !== undefined)
+      (this.poseHistory ??= new PoseHistory()).record(recorded, this.boneList)
     this.renderEntity()
     this.updateLocatorScaleCompensation()
   }
@@ -1014,7 +1006,7 @@ export class Model {
    */
   rewindTo(time: number | null) {
     const held = this.rewound
-    this.rewound = time !== null && this.poseHistory.apply(time)
+    this.rewound = time !== null && this.poseHistory?.apply(time) === true
     if (this.rewound) {
       this.posePasses()
       this.updateLocatorScaleCompensation()
@@ -1029,11 +1021,11 @@ export class Model {
     return this.rewound
   }
   private rewound = false
-  private readonly poseHistory = new PoseHistory()
+  private poseHistory?: PoseHistory
 
   resetPoseHistory() {
     this.rewound = false
-    this.poseHistory.clear(this.boneList)
+    this.poseHistory?.clear(this.boneList)
   }
 
   /**
@@ -1058,10 +1050,13 @@ export class Model {
   private entityRendering = false
   private entityTextureListener?: (textures: string[]) => void
   private entityPassListener?: (passes: EntityPassRequest[]) => void
-  private entityFrame?: RenderFrame
+  private entityFrame?: DrawFrame
   private entityHidden = new Set<string>()
   private editorHidden = new Set<string>()
-  private entityBoneBlend = new Map<number, EntityTextureBlendMode>()
+  private columns = new BoneColumns([])
+  private entityBoneBlend = new Uint8Array(0)
+  private entityVisible = new Uint8Array(0)
+  private boneIndices = new Uint32Array(0)
   private entityTextures: readonly string[] = []
 
   /** Evaluate the entity once more now (after a scenario change), without advancing time. */
@@ -1103,7 +1098,7 @@ export class Model {
           pass.textureUrls.map(url => this.loadTexture(url).catch(() => null))
         )
         if (generation !== this.passGeneration) {
-          for (const texture of loaded) texture?.dispose()
+          for (const texture of loaded) texture?.dispose?.()
           return
         }
         if (existing) {
@@ -1112,7 +1107,7 @@ export class Model {
         }
         const [texture, ...overlays] = loaded
         if (!texture) {
-          for (const overlay of overlays) overlay?.dispose()
+          for (const overlay of overlays) overlay?.dispose?.()
           return
         }
         const layers = overlays.filter((entry): entry is Texture => !!entry)
@@ -1155,7 +1150,8 @@ export class Model {
           material,
           textures: [texture, ...layers],
           rest,
-          boneNames: [...instance.boneMap.keys()],
+          columns: new BoneColumns([...instance.boneMap.keys()]),
+          indices: Uint32Array.from(instance.boneMap.keys(), name => instance.boneIndex(name)!),
           links: this.linkPassBones({ instance, rest })
         })
         const frame = this.entityFrame
@@ -1174,7 +1170,8 @@ export class Model {
       material: EntityTextureMaterial
       textures: Texture[]
       rest: PassRestPoses
-      boneNames: readonly string[]
+      columns: BoneColumns
+      indices: Uint32Array
       /** Its bones that follow one of this model's; relinked when those are rebuilt. */
       links: PassBoneLink[]
     }
@@ -1203,7 +1200,7 @@ export class Model {
   }) {
     pass.instance.dispose()
     pass.material.dispose()
-    for (const texture of pass.textures) texture.dispose()
+    for (const texture of pass.textures) texture.dispose?.()
   }
 
   /** Pose each pass's bones as this model's bones of the same names moved from rest. */
@@ -1226,11 +1223,12 @@ export class Model {
       }
   }
 
-  private applyPass(frame: RenderFrame, pass: RenderPass) {
+  private applyPass(frame: DrawFrame, pass: DrawPass) {
     const drawn = this.passes.get(pass.controller)
     if (!drawn) return
-    const hidden = new Set(pass.hiddenBones(drawn.boneNames))
-    for (const bone of drawn.boneNames) drawn.instance.setBoneVisible(bone, !hidden.has(bone))
+    pass.show(drawn.columns)
+    for (let i = 0; i < drawn.indices.length; i++)
+      drawn.instance.setBoneVisibleByIndex(drawn.indices[i]!, !!drawn.columns.shown[i])
     setEntityTextureTints(drawn.material, frame.color, frame.overlay)
     setEntityTextureLighting(drawn.material, pass.lighting)
   }
@@ -1242,7 +1240,7 @@ export class Model {
     // The entity stopped: nothing it hid, tinted or blended stays on the model.
     if (!runtime) return this.clearEntityRender()
     this.model.scale.set(...runtime.scale())
-    const frame = runtime.render(this.boneNames)
+    const frame = runtime.draw(this.columns)
     const previous = this.entityFrame
     this.entityFrame = frame
     for (const pass of frame.passes) this.applyPass(frame, pass)
@@ -1256,40 +1254,46 @@ export class Model {
         }))
       )
     }
-    const hidden = new Set(frame.hiddenBones)
-    for (const bone of this.entityHidden) {
-      if (hidden.has(bone)) continue
-      this.entityHidden.delete(bone)
-      this.syncBoneVisibility(bone)
-    }
-    for (const bone of hidden) {
-      if (this.entityHidden.has(bone)) continue
-      this.entityHidden.add(bone)
-      this.syncBoneVisibility(bone)
-    }
-    const blend = new Map<number, EntityTextureBlendMode>()
-    for (const [bone, material] of frame.boneMaterials) {
-      const index = this.runtime.boneIndex(bone)
-      if (index !== undefined)
-        blend.set(index, materialDrawing(material, this.materialCatalog).mode)
+    let changed = false
+    const { shown, materials } = this.columns
+    let previousMaterial: string | undefined
+    let blend = 0
+    for (let i = 0; i < shown.length; i++) {
+      const index = this.boneIndices[i]!
+      if (this.entityVisible[i] !== shown[i]) {
+        this.entityVisible[i] = shown[i]!
+        const name = this.boneNames[i]!
+        if (shown[i]) this.entityHidden.delete(name)
+        else this.entityHidden.add(name)
+        this.runtime.setBoneVisibleByIndex(index, !!shown[i] && !this.editorHidden.has(name))
+      }
+      const material = materials[i]
+      if (material !== previousMaterial) {
+        previousMaterial = material
+        blend =
+          material === undefined ? 0 : blendMode(material, this.materialCatalog) === 'blend' ? 2 : 1
+      }
+      if (this.entityBoneBlend[index] !== blend) {
+        this.entityBoneBlend[index] = blend
+        changed = true
+      }
     }
     this.setBodyTraits(frame.material)
-    const mode = frame.material
-      ? materialDrawing(frame.material, this.materialCatalog).mode
-      : undefined
-    if (mode !== this.entityBlendMode || !sameEntries(blend, this.entityBoneBlend)) {
+    const mode = frame.material ? blendMode(frame.material, this.materialCatalog) : undefined
+    if (mode !== this.entityBlendMode || changed) {
       this.entityBlendMode = mode
-      this.entityBoneBlend = blend
       this.runtime.refreshMaterials()
     }
-    for (const material of this.entityMaterials()) {
+    for (const material of this.bodyMaterials) {
       setEntityTextureTints(material, frame.color, frame.overlay)
       setEntityTextureUvAnim(material, frame.uvAnim)
       setEntityTextureLighting(material, frame.lighting)
     }
     // Only a layered (multi-texture) material samples more than the first texture.
     const sampled =
-      frame.material && !this.materialCatalog.traits(frame.material).layered
+      frame.textures.length > 1 &&
+      frame.material &&
+      !this.materialCatalog.traits(frame.material).layered
         ? frame.textures.slice(0, 1)
         : frame.textures
     if (!sameStrings(sampled, this.entityTextures)) {
@@ -1300,16 +1304,17 @@ export class Model {
 
   private clearEntityRender() {
     this.model.scale.set(1, 1, 1)
+    this.entityVisible.fill(1)
     const hidden = [...this.entityHidden]
     this.entityHidden.clear()
     for (const bone of hidden) this.syncBoneVisibility(bone)
     this.setBodyTraits(null)
-    if (this.entityBoneBlend.size || this.entityBlendMode) {
-      this.entityBoneBlend = new Map()
+    if (this.entityBoneBlend.some(Boolean) || this.entityBlendMode) {
+      this.entityBoneBlend.fill(0)
       this.entityBlendMode = undefined
       this.runtime?.refreshMaterials()
     }
-    for (const material of this.entityMaterials()) {
+    for (const material of this.bodyMaterials) {
       setEntityTextureTints(material, null, null)
       setEntityTextureUvAnim(material, null)
       setEntityTextureLighting(material, null)
@@ -1318,12 +1323,6 @@ export class Model {
     this.entityFrame = undefined
     void this.setTextureLayers([])
     void this.setGeometryPasses([])
-  }
-
-  private entityMaterials(): EntityTextureMaterial[] {
-    return [this.material, this.blendMaterial, ...this.materialInstanceMaterials.values()].filter(
-      (material): material is EntityTextureMaterial => !!material
-    )
   }
 
   private syncBoneVisibility(bone: string) {
@@ -1336,10 +1335,8 @@ export class Model {
 
   /** A glint sweeps or UVs scroll over something drawn, so frames keep coming. */
   private materialsMove(): boolean {
-    const moving = (material: EntityTextureMaterial) =>
-      material.uniforms.GLINT!.value === true || material.uniforms.UVANIMATED!.value === true
-    for (const material of this.entityMaterials()) if (moving(material)) return true
-    for (const pass of this.passes.values()) if (moving(pass.material)) return true
+    for (const material of this.bodyMaterials) if (material.moving) return true
+    for (const pass of this.passes.values()) if (pass.material.moving) return true
     return false
   }
 
@@ -1398,20 +1395,24 @@ export class Model {
     this.passGeneration++
     for (const pass of this.passes.values()) this.disposePass(pass)
     this.passes.clear()
-    for (const texture of this.layerTextures) texture.dispose()
+    for (const texture of this.layerTextures) texture.dispose?.()
     this.layerTextures = []
     // Layers still loading are disposed when they land, not drawn.
     this.layerKey = '\0disposed'
     this.animator.dispose()
+    this.poseHistory = undefined
     this.disposeHelpers()
     this.runtime?.dispose()
     this.runtime = undefined
-    this.material?.dispose()
-    this.blendMaterial?.dispose()
-    for (const material of this.materialInstanceMaterials.values()) material.dispose()
+    this.previousBinding = undefined
+    this.translucencyGeometry = undefined
+    this.translucentElements = new Uint8Array(0)
+    this.paintedImage = null
+    for (const material of this.bodyMaterials) material.dispose()
+    this.bodyMaterials.length = 0
     const textures = new Set(this.materialInstanceTextures.values())
     if (this.texture) textures.add(this.texture)
-    for (const texture of textures) texture.dispose()
+    for (const texture of textures) texture.dispose?.()
     this.material = undefined
     this.blendMaterial = undefined
     this.materialInstanceMaterials.clear()
@@ -1422,13 +1423,7 @@ export class Model {
 
   private disposeHelpers() {
     this.clearSelectionProxy()
-    for (const marker of [...this.boneMarkers.values(), ...this.locatorMarkers.values()]) {
-      marker.removeFromParent()
-      this.disposeMarker(marker)
-    }
-    for (const locator of new Set(this.locators.values())) locator.removeFromParent()
-    this.boneMarkers.clear()
-    this.locatorMarkers.clear()
+    for (const locator of this.locatorList) locator.removeFromParent()
     this.locators.clear()
     this.locatorList = []
     this.boneMap.clear()
@@ -1436,29 +1431,8 @@ export class Model {
     this.boneList = []
   }
 
-  private disposeMarker(marker: Mesh) {
-    marker.geometry.dispose()
-    const material = marker.material
-    if (Array.isArray(material)) material.forEach(entry => entry.dispose())
-    else material.dispose()
-  }
-
-  protected configureTexture(texture: Texture) {
-    // Keep TextureLoader's default flipY=true — Bedrock face UVs are authored
-    // for that sampling convention. Particle textures force flipY=false instead.
-    texture.magFilter = NearestFilter
-    texture.minFilter = NearestFilter
-    texture.generateMipmaps = false
-    texture.wrapS = ClampToEdgeWrapping
-    texture.wrapT = ClampToEdgeWrapping
-    texture.needsUpdate = true
-    return texture
-  }
-
-  /** A texture of the image at `url`, decoded once per window (see `loadSharedImage`). */
-  protected async loadTexture(url: string) {
-    const texture = new Texture(await loadSharedImage(url))
-    return this.configureTexture(texture)
+  protected async loadTexture(url: string): Promise<Texture> {
+    return { image: await loadSharedImage(url), version: 0 }
   }
 }
 
@@ -1484,8 +1458,7 @@ function samePasses(left: readonly RenderPass[], right: readonly RenderPass[]): 
   return true
 }
 
-function sameEntries<K, V>(left: ReadonlyMap<K, V>, right: ReadonlyMap<K, V>): boolean {
-  if (left.size !== right.size) return false
-  for (const [key, value] of left) if (right.get(key) !== value) return false
-  return true
+function blendMode(name: string, catalog: MaterialCatalog): EntityTextureBlendMode {
+  const { blend } = catalog.traits(name)
+  return blend === 'blend' || blend === 'additive' ? 'blend' : 'cutout'
 }

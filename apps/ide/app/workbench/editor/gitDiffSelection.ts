@@ -5,6 +5,9 @@ export type GitEditorContext = {
   git: ProjectGit
   changed: (worktree: boolean) => Promise<void>
   guard: (operation: () => Promise<void>) => Promise<boolean>
+  editSource?(
+    path: string
+  ): Promise<import('../resources/editorResources').DocumentResource<unknown> | undefined>
   openSource: (path: string) => unknown
 }
 

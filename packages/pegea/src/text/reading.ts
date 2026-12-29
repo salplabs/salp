@@ -1,3 +1,4 @@
+import { grow } from '../buffers'
 import type { Lexer } from './lexer'
 import type { Leaf } from './tree'
 
@@ -26,11 +27,7 @@ export class BracketList {
 
   /** `at` is relative to where the search started. */
   add(at: number, closes: number): void {
-    if (this.count === this.data.length) {
-      const { data } = this
-      this.data = new Int32Array(data.length * 2)
-      this.data.set(data)
-    }
+    if (this.count === this.data.length) this.data = grow(this.data)
     this.data[this.count++] = (at << 1) | closes
   }
 }
@@ -54,15 +51,25 @@ export function endOfPiece(leaf: Leaf, at: number, end: number): number {
 
 /** Fills {@link list} with the brackets of a piece and adds them up. Returns the state behind it. */
 export function readPiece(
-  leaf: { readonly from: number; readonly chunk: { readonly text: string } },
+  leaf: Leaf,
   from: number,
   to: number,
   state: number,
   lexer: Lexer
 ): number {
-  const start = leaf.from
+  return readString(leaf.chunk.text, state, lexer, leaf.from, from, to)
+}
+
+export function readString(
+  text: string,
+  state: number,
+  lexer: Lexer,
+  start = 0,
+  from = 0,
+  to = text.length
+) {
   list.count = 0
-  const after = lexer.findBrackets!(leaf.chunk.text, start + from, start + to, state, list, start)
+  const after = lexer.findBrackets!(text, start + from, start + to, state, list, start)
   rise = 0
   lowest = 0
   const { data, count } = list

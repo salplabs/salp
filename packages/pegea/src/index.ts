@@ -34,6 +34,7 @@ export { insertText, replaceSelections, typeText, wordAt } from './model/command
 export { MarkBuffer, MarkSet } from './marks/markSet'
 export {
   EditorView,
+  type Extension,
   type EditorViewOptions,
   type GutterPart,
   type ScrollPlace

@@ -1,7 +1,7 @@
 import { describe, test } from 'vite-plus/test'
 import { compileBedrockGeometry } from '../lib/core'
 import { compileBoneModifier, sampleCompiledChannel } from '../lib/Animations/interpolate'
-import { BedrockModelInstance } from '../lib/three'
+import { BedrockModelInstance } from '../lib/scene'
 import type { IGeoSchema } from '../lib/Schema/Model'
 
 const cubes = Array.from({ length: 250 }, (_, index) => ({

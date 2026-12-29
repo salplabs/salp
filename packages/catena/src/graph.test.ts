@@ -3,6 +3,7 @@ import { neighbour, nodeAt, nodesIn, pinAt, Visible, wireAt } from './geometry'
 import { Scene } from './scene'
 import {
   Changes,
+  COLLAPSED,
   FRAME,
   Graph,
   HIDDEN,
@@ -11,6 +12,7 @@ import {
   kindOf,
   leftPin,
   LEFT_WIRED,
+  MOST_WIRES_SHOWN,
   NONE,
   rightPin,
   RIGHT_WIRED,
@@ -419,4 +421,78 @@ it('sizes the visible list for the viewport and grows it without losing cards or
   expect(list.end).toBe(graph.nodeCount + graph.wireCount * 3)
   for (let i = 0; i < graph.nodeCount; i++) expect(list.data[i]).toBe(i)
   for (let i = 0; i < graph.wireCount; i++) expect(list.data[list.count + 3 * i + 2]).toBe(i)
+})
+
+it('ignores a wire entirely inside a collapsed frame before and after drawing', () => {
+  const graph = new Graph()
+  const frame = graph.addNode(0, FRAME | COLLAPSED)
+  graph.sizeNode(frame, 200, 80)
+  const a = addCard(graph, 1)
+  const b = addCard(graph, 1)
+  for (const card of [a, b]) {
+    graph.setParent(card, frame)
+    graph.setFlag(card, HIDDEN, true)
+  }
+  const from = right(graph, a)
+  graph.connect(from, left(graph, b))
+  const scene = new Scene(graph)
+  scene.width = scene.height = 400
+  const changes = graph.watch()
+  const hit = () => wireAt(scene, 100, graph.pinY(from), 4)
+  expect(hit()).toBe(NONE)
+  scene.visible.update(scene, changes)
+  changes.clear()
+  expect(hit()).toBe(NONE)
+})
+
+it('keeps incoming order and dirty ranges when unlinking and reusing slots across hubs', () => {
+  const graph = new Graph()
+  const hub = addCard(graph, 1)
+  const other = addCard(graph, 1)
+  const sources = addCard(graph, 160)
+  const wires = Array.from({ length: 160 }, (_, i) =>
+    graph.connect(right(graph, sources, i), left(graph, hub))
+  ).reverse()
+  const incoming = (node: number) => {
+    const list: number[] = []
+    let wire = graph.firstWire[left(graph, node)]!
+    while (wire !== NONE) {
+      if (list.length >= graph.wireCount) throw new Error('Cycle in incoming wires')
+      list.push(wire)
+      wire = graph.nextWire[wire * 2 + 1]!
+    }
+    return list
+  }
+  graph.setRowCount(hub, 9)
+  const changes = graph.watch()
+  const moved: number[] = []
+  while (wires.length) {
+    const index = wires.length % 3 === 0 ? 0 : wires.length >> 1
+    const wire = wires.splice(index, 1)[0]!
+    changes.clear()
+    graph.disconnect(wire)
+    expect(changes.firstWire).toBe(wire)
+    expect(changes.rows.has(graph.firstRow[sources]! + wire)).toBe(true)
+    expect(incoming(hub)).toEqual(wires)
+    if (wires.length) expect(graph.isBusy(wires[0]!)).toBe(wires.length > MOST_WIRES_SHOWN)
+    expect(graph.connect(right(graph, sources, wire), left(graph, other))).toBe(wire)
+    moved.unshift(wire)
+  }
+  expect(incoming(other)).toEqual(moved)
+  // Shrinking the source disconnects reused slots in row order, independent of incoming order.
+  graph.setRowCount(sources, 10)
+  const remaining = moved.filter(wire => wire < 10)
+  expect(incoming(other)).toEqual(remaining)
+  expect(graph.wireCount).toBe(10)
+  graph.removeNode(other)
+  expect(graph.wireCount).toBe(0)
+  for (let row = 0; row < 10; row++) {
+    expect(graph.firstWire[right(graph, sources, row)]).toBe(NONE)
+    graph.connect(right(graph, sources, row), left(graph, hub))
+  }
+  expect(incoming(hub)).toEqual(remaining)
+  graph.removeNode(sources)
+  expect(incoming(hub)).toEqual([])
+  expect(graph.wireCount).toBe(0)
+  graph.unwatch(changes)
 })

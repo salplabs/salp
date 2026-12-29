@@ -2,7 +2,7 @@ import type { Text } from '../text/text'
 import type { Change } from './changes'
 import { insertText, moveByCharacter } from './commands'
 import type { EditorModel } from './editorModel'
-import type { Indentation } from './newline'
+import { indentAt, indentOfLine, type Indentation } from './newline'
 import {
   clampSelection,
   createSelection,
@@ -24,7 +24,7 @@ interface LineBlock {
 /** Lines longer than this are not read to their end. */
 const LONGEST_PREFIX = 10_000
 
-function selectedBlocks({ text, selection }: EditorModel): LineBlock[] {
+export function selectedBlocks({ text, selection }: EditorModel): LineBlock[] {
   const blocks: LineBlock[] = []
   for (const range of selection.ranges) {
     const first = text.lineAt(rangeFrom(range))
@@ -354,4 +354,31 @@ export function bracketPair(
     if (text.closerAfter(at, at + 1) === at) return { from: at, to: text.openerBefore(at) }
   }
   return undefined
+}
+
+/** Each distinct line receives one new line. Undo restores every original selection. */
+export function insertLine(model: EditorModel, indentation: Indentation, above: boolean): boolean {
+  const { text, selection, language } = model
+  const changes: Change[] = []
+  const ranges: SelectionRange[] = []
+  let last = -1,
+    shift = 0,
+    main = 0
+  for (const range of selection.ranges) {
+    const line = text.lineAt(range.head)
+    if (line !== last) {
+      last = line
+      const at = above ? text.lineStart(line) : text.lineEnd(line)
+      const indent = above
+        ? indentOfLine(text, at, indentation)
+        : indentAt(text, at, indentation, !!language.findBrackets)
+      const insert = text.create(above ? indent + '\n' : '\n' + indent)
+      changes.push({ from: at, to: at, insert })
+      shift += insert.length
+      const head = at + shift - Number(above)
+      ranges.push({ head, anchor: head })
+    }
+    if (range === mainRange(selection)) main = ranges.length - 1
+  }
+  return model.edit({ changes, selection: { ranges, main } })
 }

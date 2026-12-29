@@ -10,7 +10,7 @@ import {
   untrack
 } from 'solid-js'
 import { Portal } from '@solidjs/web'
-import { AgentPill, MorphDock, type MorphDockApi, classes } from '@salpland/ui'
+import { AgentPill, MorphDock, type MorphDockApi, ViewShown, classes } from '@salpland/ui'
 import { threadActivity } from './AgentActivity'
 import { useAgent } from './AgentContext'
 
@@ -215,14 +215,17 @@ export function AgentSummon(props: { dock?: HTMLElement | null }) {
       )}
     >
       <Show when={ui.state.canEdit && (panelMounted() || open())}>
-        <Loading>
-          <AgentSummonPanel
-            threadId={thread()?.id ?? null}
-            onThread={openThread}
-            onMinimize={hide}
-            focusRef={registerFocus}
-          />
-        </Loading>
+        {/* Folded, the panel waits: a long reply must not cost anything that nobody sees. */}
+        <ViewShown value={() => open() || lifted()}>
+          <Loading>
+            <AgentSummonPanel
+              threadId={thread()?.id ?? null}
+              onThread={openThread}
+              onMinimize={hide}
+              focusRef={registerFocus}
+            />
+          </Loading>
+        </ViewShown>
       </Show>
     </MorphDock>
   )

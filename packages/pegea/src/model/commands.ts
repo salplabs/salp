@@ -1,3 +1,4 @@
+import { graphemes } from '../text/columns'
 import type { Text } from '../text/text'
 import type { Change } from './changes'
 import type { EditorModel } from './editorModel'
@@ -15,7 +16,6 @@ import {
 /** How far around a position movement looks at a time. */
 const WINDOW = 256
 
-let segmenter: Intl.Segmenter | undefined
 const PLAIN = /^[\x20-\x7e]*$/
 const SPACE = /\s/
 const LETTER = /[\p{L}\p{N}\p{M}_]/u
@@ -31,9 +31,7 @@ export function moveByCharacter(text: Text, position: number, direction: -1 | 1)
   const char = direction < 0 ? nearby.at(-1)! : nearby[0]!
   if (char === '\n' || PLAIN.test(direction < 0 ? nearby.slice(-2) : nearby.slice(0, 2)))
     return position + direction
-  segmenter ??= new Intl.Segmenter(undefined, { granularity: 'grapheme' })
-  const segments = [...segmenter.segment(nearby)]
-  const { length } = segments.at(direction < 0 ? -1 : 0)!.segment
+  const { length } = graphemes(nearby).containing(direction < 0 ? nearby.length - 1 : 0)!.segment
   return position + direction * length
 }
 
@@ -41,8 +39,7 @@ export function moveByCharacter(text: Text, position: number, direction: -1 | 1)
 export function characterAt(line: string, offset: number): [from: number, to: number] {
   if (offset >= line.length) return [line.length, line.length]
   if (PLAIN.test(line.slice(offset, offset + 2))) return [offset, offset + 1]
-  segmenter ??= new Intl.Segmenter(undefined, { granularity: 'grapheme' })
-  const { index, segment } = segmenter.segment(line).containing(offset)!
+  const { index, segment } = graphemes(line).containing(offset)!
   return [index, index + segment.length]
 }
 
@@ -51,7 +48,7 @@ const kindOf = (char: string): CharKind =>
   SPACE.test(char) ? 'space' : LETTER.test(char) ? 'word' : 'symbol'
 
 /** Skips characters of one kind, without leaving the line. */
-function skipKind(text: Text, position: number, direction: -1 | 1, kind: CharKind): number {
+export function skipKind(text: Text, position: number, direction: -1 | 1, kind: CharKind): number {
   while (true) {
     const from = direction < 0 ? Math.max(0, position - WINDOW) : position
     const nearby = text.slice(
@@ -126,23 +123,26 @@ export function replaceSelections(
   replace: (range: SelectionRange, index: number) => Replacement,
   group?: string
 ): void {
-  const changes: Change[] = []
-  const carets: SelectionRange[] = []
   const { ranges, main } = model.selection
+  const changes: Change[] = new Array(ranges.length)
+  const carets: SelectionRange[] = new Array(ranges.length)
+  let count = 0
   let shift = 0
   let end = 0
-  ranges.forEach((range, index) => {
+  for (let index = 0; index < ranges.length; index++) {
+    const range = ranges[index]!
     const { from = rangeFrom(range), to = rangeTo(range), insert, caret } = replace(range, index)
     // Two carets that delete towards each other must not delete the same text twice.
     const start = Math.max(from, end)
     end = Math.max(to, start)
     if (start !== end || insert)
-      changes.push({ from: start, to: end, insert: model.text.create(insert) })
+      changes[count++] = { from: start, to: end, insert: model.text.create(insert) }
     const head = start + shift + (caret ?? insert.length)
-    carets.push({ anchor: head, head })
+    carets[index] = { anchor: head, head }
     shift += insert.length - (end - start)
-  })
-  if (changes.length) model.edit({ changes, selection: createSelection(carets, main), group })
+  }
+  changes.length = count
+  if (count) model.edit({ changes, selection: createSelection(carets, main), group })
 }
 
 /** What closes a character when it is typed, or an empty string. */

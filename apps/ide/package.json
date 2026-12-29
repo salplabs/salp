@@ -33,6 +33,7 @@
     "@salpland/agent-host": "workspace:*",
     "@salpland/asset-source": "workspace:*",
     "@salpland/catena": "workspace:*",
+    "@salpland/columns": "workspace:*",
     "@salpland/editor-flow": "workspace:*",
     "@salpland/editor-json-form": "workspace:*",
     "@salpland/editor-model": "workspace:*",
@@ -51,6 +52,8 @@
     "@salpland/pegea": "workspace:*",
     "@salpland/pegea-lsp": "workspace:*",
     "@salpland/protocol": "workspace:*",
+    "@salpland/pyrosome": "workspace:*",
+    "@salpland/scene": "workspace:*",
     "@salpland/task-queue": "workspace:*",
     "@salpland/ui": "workspace:*",
     "@solidjs/signals": "2.0.4",
@@ -58,7 +61,6 @@
     "@tauri-apps/api": "^2.13.0",
     "marked": "18.4.4",
     "solid-js": "2.0.4",
-    "three": "0.188.0",
     "vscode-languageserver-protocol": "^3.18.7"
   },
   "devDependencies": {
@@ -71,7 +73,6 @@
     "@tailwindcss/vite": "4.3.5",
     "@testing-library/dom": "10.4.2",
     "@types/node": "^26.6.12",
-    "@types/three": "^0.188.0",
     "@typescript/native": "npm:typescript@7.1.2",
     "ajv": "^8.20.0",
     "h3": "^2.1.2",

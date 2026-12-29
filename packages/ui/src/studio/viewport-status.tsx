@@ -24,7 +24,7 @@ export function ViewportStatus(props: ViewportStatusProps) {
           {selection => (
             <span
               role="status"
-              class="min-w-0 max-w-48 truncate rounded bg-[var(--salp-accent)]/15 px-1.5 py-0.5 font-medium text-[var(--salp-accent)] shadow-sm backdrop-blur-sm"
+              class="min-w-0 max-w-48 truncate rounded bg-[color-mix(in_srgb,var(--salp-accent)_15%,var(--salp-surface))] px-1.5 py-0.5 font-medium text-[var(--salp-accent)] shadow-sm"
             >
               {selection()}
             </span>
@@ -32,7 +32,7 @@ export function ViewportStatus(props: ViewportStatusProps) {
         </Show>
         <Show when={props.hover}>
           {hover => (
-            <span class="flex min-w-0 shrink-[999] items-center gap-1 truncate rounded bg-[var(--salp-surface)]/85 px-1.5 py-0.5 text-[var(--salp-text)] shadow-sm backdrop-blur-sm">
+            <span class="flex min-w-0 shrink-[999] items-center gap-1 truncate rounded bg-[var(--salp-surface)]/92 px-1.5 py-0.5 text-[var(--salp-text)] shadow-sm">
               <Icon
                 name="mouse-pointer-2"
                 size="xs"
@@ -45,7 +45,7 @@ export function ViewportStatus(props: ViewportStatusProps) {
       </div>
       <Show when={props.stats}>
         {stats => (
-          <span class="shrink-0 rounded bg-[var(--salp-surface)]/70 px-1.5 py-0.5 font-mono text-3xs text-[var(--salp-text-muted)] backdrop-blur-sm">
+          <span class="shrink-0 rounded bg-[var(--salp-surface)]/80 px-1.5 py-0.5 font-mono text-3xs text-[var(--salp-text-muted)]">
             {stats()}
           </span>
         )}

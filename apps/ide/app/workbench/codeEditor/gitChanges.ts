@@ -1,5 +1,5 @@
 import { Text } from '@salpland/pegea'
-import { ChangeMarkers, LineChanges } from '@salpland/pegea/diff'
+import { ChangeMarkers, LineChanges } from '@salpland/pegea/extensions/git'
 import type { CodeEditor } from './codeEditor'
 import type { GitChangesSource, GitFileState } from './gitChangesKey'
 import type { EditorFeature, EditorMenuGroup } from './types'

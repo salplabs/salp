@@ -1,5 +1,4 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import type * as Three from 'three'
 import {
   packModelInstances,
   writeRectQuad,
@@ -16,39 +15,50 @@ const terrainCalls = vi.hoisted(() => ({
   removed: [] as string[]
 }))
 vi.mock('./voxelTerrain', async () => {
-  const three = await import('three')
+  const three = await import('@salpland/scene')
   return {
     createVoxelTerrain: () => ({
-      proxies: [new three.Object3D(), new three.Object3D()],
+      begin() {},
+      draw() {},
+      frustum: new three.Frustum(),
+      viewProjection: new three.Matrix4(),
       set: (key: string, input: unknown) => terrainCalls.sections.set(key, input),
       remove: (key: string) => {
         terrainCalls.removed.push(key)
         terrainCalls.sections.delete(key)
       },
+      animating: () => false,
       stats: () => ({ sections: 0, drawn: 0, culled: 0, quads: 0, drawCalls: 0 }),
       dispose() {}
     })
   }
 })
 
-vi.mock('three', async importOriginal => {
-  const actual = await importOriginal<typeof import('three')>()
-  return {
-    ...actual,
-    WebGLRenderer: class {
-      info = { render: { calls: 0, triangles: 0 } }
-      setPixelRatio() {}
-      setClearColor() {}
-      getContext() {
-        return { MAX_ARRAY_TEXTURE_LAYERS: 35071, getParameter: () => 4 }
-      }
-      render() {}
-      setSize() {}
-      dispose() {}
-      forceContextLoss() {}
+const shape = vi.fn(() => ({
+  update: vi.fn<import('@salpland/pyrosome/world').BlockShape['update']>(),
+  instances: vi.fn((_x: number, _y: number, _z: number, _capacity: number) => ({
+    update: vi.fn<import('@salpland/pyrosome/world').BlockBatch['update']>(),
+    draw: vi.fn(),
+    dispose: vi.fn()
+  })),
+  dispose: vi.fn()
+}))
+let loseDevice: () => void
+const duringOpen = vi.fn<() => void>()
+const releasePass = vi.fn()
+vi.mock('@salpland/pyrosome/world', async importOriginal => ({
+  ...(await importOriginal<typeof import('@salpland/pyrosome/world')>()),
+  openWorld: async (_canvas: HTMLCanvasElement, lost: () => void) => {
+    loseDevice = lost
+    duringOpen()
+    return {
+      maxLayers: 4,
+      shape,
+      end() {},
+      dispose: releasePass
     }
   }
-})
+}))
 
 const stone = { name: 'minecraft:stone', states: {}, version: 1 }
 const modelBlock = { name: 'example:model', states: {}, version: 1 }
@@ -114,10 +124,6 @@ function upload(key: string, count = 16): RegionUpload {
   return { key, origin: { x: 32, y: 64, z: -16 }, mesh, palette: [stone, modelBlock] }
 }
 
-function region(renderer: VoxelRenderer, key: string): Three.Group {
-  return renderer.terrain.getObjectByName(`${key} models`) as Three.Group
-}
-
 function terrainOf(key: string) {
   return terrainCalls.sections.get(key) as TerrainSectionInput | undefined
 }
@@ -145,6 +151,8 @@ describe('voxel renderer model batching', () => {
   })
   afterEach(() => {
     renderer?.dispose()
+    shape.mockClear()
+    releasePass.mockClear()
     renderer = undefined
     terrainCalls.sections.clear()
     terrainCalls.removed.length = 0
@@ -153,7 +161,7 @@ describe('voxel renderer model batching', () => {
 
   async function create() {
     renderer = await createVoxelRenderer({
-      canvas: {} as HTMLCanvasElement,
+      canvas: new EventTarget() as HTMLCanvasElement,
       textures: {
         load: async () => null,
         loadModel: async () => null
@@ -163,18 +171,83 @@ describe('voxel renderer model batching', () => {
     return renderer
   }
 
+  it('replaces a device lost before the world finishes opening', async () => {
+    duringOpen.mockImplementationOnce(() => loseDevice())
+    const render = await create()
+    expect(releasePass).toHaveBeenCalledOnce()
+    render.setRegion(upload('first'))
+    expect(shape).toHaveBeenCalledOnce()
+    render.dispose()
+    expect(releasePass).toHaveBeenCalledTimes(2)
+  })
+
+  it('restores only the latest uploads when edits arrive during device replacement', async () => {
+    const render = await create()
+    render.setRegion(upload('removed'))
+    render.setRegion(upload('changed'))
+    loseDevice()
+    render.removeRegion('removed')
+    render.setRegion(upload('changed', 17))
+    expect(shape).toHaveBeenCalledOnce()
+    await vi.waitFor(() => expect(shape).toHaveBeenCalledTimes(2))
+    expect(releasePass).toHaveBeenCalledOnce()
+    expect(shape.mock.results[1]!.value.instances).toHaveBeenCalledOnce()
+    expect(shape.mock.results[1]!.value.instances).toHaveBeenCalledWith(32, 64, -16, 17)
+    expect(render.regionKeys()).toEqual(['changed'])
+  })
+  it('releases the replacement pass if the viewport closes during recovery', async () => {
+    const render = await create()
+    render.setRegion(upload('closing'))
+    loseDevice()
+    render.dispose()
+    await vi.waitFor(() => expect(releasePass).toHaveBeenCalledTimes(2))
+    expect(shape).toHaveBeenCalledOnce()
+  })
+
+  it('projects all handles with one layout read and keeps zoom rays independent', async () => {
+    const rect = vi.fn(() => ({ left: 10, top: 20, width: 200, height: 200 }))
+    renderer = await createVoxelRenderer({
+      canvas: { getBoundingClientRect: rect } as unknown as HTMLCanvasElement,
+      textures: {} as BlockTextureStore
+    })
+    const a = new renderer.three.Group(),
+      b = new renderer.three.Group()
+    a.position.set(0, 0, -10)
+    b.position.set(4, 0, -10)
+    expect(renderer.nearestHandle([a, b], 110, 120, 14)).toBe(a)
+    expect(rect).toHaveBeenCalledOnce()
+    renderer.setOrthographic(true)
+    const center = renderer.screenRay(110, 120)
+    const side = renderer.screenRay(160, 120)
+    expect(center.origin.x).toBeCloseTo(0)
+    expect(side.origin.x).toBeCloseTo(5)
+    expect(center.direction.z).toBeCloseTo(-1)
+  })
+
+  it('samples continuous HUD updates and reports the final rolling second after a fast orbit', async () => {
+    const stats = vi.fn()
+    let active = true
+    renderer = await createVoxelRenderer({
+      canvas: new EventTarget() as HTMLCanvasElement,
+      textures: {} as BlockTextureStore,
+      onFrame: () => active,
+      onStats: stats
+    })
+    renderer.requestRender()
+    const frame = vi.mocked(requestAnimationFrame).mock.calls[0]![0]
+    for (let i = 0; i < 300; i++) frame(1 + i * 5)
+    active = false
+    frame(1501)
+    expect(stats.mock.calls.length).toBeLessThan(12)
+    expect(stats.mock.lastCall![0].fps).toBe(201)
+  })
+
   it('sends terrain quads without the replaced fallback and shares model geometry', async () => {
     const render = await create()
     const first = upload('first')
     render.setRegion(first)
     render.setRegion(upload('second'))
     const terrain = terrainOf('first')!
-    const instances = region(render, 'first').getObjectByName(
-      'voxel-model-instances'
-    ) as Three.InstancedMesh
-    const secondInstances = region(render, 'second').getObjectByName(
-      'voxel-model-instances'
-    ) as Three.InstancedMesh
     // The model's fallback quad is dropped; stone keeps its records with a
     // material in the high half of word 1.
     expect(terrain.quads.length).toBe(6 * 4)
@@ -190,19 +263,15 @@ describe('voxel renderer model batching', () => {
     // Six 16×16 north faces at z = 0 starting at x = 0, in block units.
     expect(terrain.bounds).toEqual([32, 64, -16, 38, 65, -16])
     expect(terrain.cell).toBeUndefined()
-    expect(instances.count).toBe(16)
-    expect(instances.geometry).toBe(secondInstances.geometry)
-    expect(instances.geometry.attributes.position!.count).toBe(24)
-    const matrix = new render.three.Matrix4()
-    instances.getMatrixAt(0, matrix)
-    expect(matrix.elements.slice(12, 15)).toEqual([-32, 48, 64])
-    render.scene.updateMatrixWorld(true)
-    const worldPoint = new render.three.Vector3()
-      .applyMatrix4(matrix)
-      .applyMatrix4(instances.matrixWorld)
-    expect(worldPoint.toArray()).toEqual([30, 67, -12])
-    expect(instances.boundingBox?.min.toArray()).toEqual([-32, 48, 64])
-    expect(instances.boundingBox?.max.toArray()).toEqual([224, 56, 80])
+    expect(shape).toHaveBeenCalledOnce()
+    const block = shape.mock.results[0]!.value
+    expect(block.update).toHaveBeenCalledOnce()
+    expect(block.update.mock.calls[0]![0].byteLength).toBe(24 * 28)
+    expect(block.instances).toHaveBeenCalledTimes(2)
+    expect(block.instances).toHaveBeenCalledWith(32, 64, -16, 16)
+    const cells = block.instances.mock.results[0]!.value.update.mock.calls[0]![0]
+    expect(cells.byteLength).toBe(16 * 6)
+    expect([...cells.slice(0, 3)]).toEqual([-2, 3, 4])
   })
 
   it('adds no scene objects for terrain-only regions and keeps solid empty sections', async () => {
@@ -210,7 +279,7 @@ describe('voxel renderer model batching', () => {
     const plain = upload('plain')
     plain.mesh.modelInstances = undefined
     render.setRegion(plain)
-    expect(region(render, 'plain')).toBeUndefined()
+    expect(shape).not.toHaveBeenCalled()
     // All seven quads stay, reusing the transport array in place.
     expect(terrainOf('plain')!.quads).toBe(plain.mesh.quads)
     expect(terrainOf('plain')!.solid).toBe(7)
@@ -245,72 +314,60 @@ describe('voxel renderer model batching', () => {
       }))
     )
     render.setRegion(input)
-    const content = region(render, 'sparse')
-    expect(content.getObjectByName('voxel-model-instances')).toBeUndefined()
-    const merged = content.getObjectByName('voxel-models') as Three.Mesh
-    expect(merged.geometry.attributes.position!.count).toBe(6 * 24)
-    expect(merged.geometry.groups).toHaveLength(1)
-    expect(content.children).toHaveLength(1)
+    expect(shape).toHaveBeenCalledOnce()
+    const block = shape.mock.results[0]!.value
+    expect(block.update.mock.calls[0]![0].byteLength).toBe(6 * 24 * 28)
+    expect(block.instances).toHaveBeenCalledWith(32, 64, -16, 0)
   })
 
   it('disposes region buffers while preserving shared model geometry until refresh', async () => {
     const render = await create()
     render.setRegion(upload('first'))
     render.setRegion(upload('second'))
-    const first = region(render, 'first')
-    const instances = first.getObjectByName('voxel-model-instances') as Three.InstancedMesh
-    const sharedDispose = vi.spyOn(instances.geometry, 'dispose')
-    const instanceDispose = vi.spyOn(instances, 'dispose')
+    const block = shape.mock.results[0]!.value
     render.removeRegion('first')
-    expect(instanceDispose).toHaveBeenCalledOnce()
-    expect(terrainCalls.removed).toContain('first')
+    expect(block.instances.mock.results[0]!.value.dispose).toHaveBeenCalledOnce()
+    expect(block.dispose).not.toHaveBeenCalled()
     expect(terrainOf('first')).toBeUndefined()
-    expect(sharedDispose).not.toHaveBeenCalled()
     render.refreshMaterials()
-    expect(sharedDispose).toHaveBeenCalledOnce()
+    expect(block.instances.mock.results[1]!.value.dispose).toHaveBeenCalledOnce()
+    expect(block.dispose).toHaveBeenCalledOnce()
     expect(render.regionKeys()).toEqual(['second'])
-    const refreshed = region(render, 'second').getObjectByName(
-      'voxel-model-instances'
-    ) as Three.InstancedMesh
-    expect(refreshed.geometry).not.toBe(instances.geometry)
-    expect(refreshed.count).toBe(16)
+    expect(shape).toHaveBeenCalledTimes(2)
   })
 
   it('reuses instance GPU allocations for edits and shrinkage', async () => {
     const render = await create()
     const original = upload('edit')
     render.setRegion(original)
-    const content = region(render, 'edit')
-    const instances = content.getObjectByName('voxel-model-instances') as Three.InstancedMesh
-    const instanceMatrix = instances.instanceMatrix
-    expect(instanceMatrix.updateRanges).toEqual([])
-    instanceMatrix.clearUpdateRanges()
+    const block = shape.mock.results[0]!.value
+    const batch = block.instances.mock.results[0]!.value
+    const cells = batch.update.mock.calls[0]![0]
+    expect(batch.update).toHaveBeenCalledWith(cells, 0, 48)
+    render.setRegion(upload('edit'))
+    expect(batch.update).toHaveBeenCalledOnce()
     const edited = upload('edit', 15)
     writeRectQuad(edited.mesh.quads, 0, 4, Int16Array.of(0, -16, 0, 16, 16), Uint8Array.of(0xff), 0)
     edited.mesh.modelInstances!.cells[2 * 3 + 1]!++
     render.setRegion(edited)
-    expect(region(render, 'edit')).toBe(content)
     expect(terrainOf('edit')!.bounds[0]).toBe(31)
-    expect(instances.instanceMatrix).toBe(instanceMatrix)
-    expect(instances.count).toBe(15)
-    expect(instanceMatrix.updateRanges).toEqual([{ start: 44, count: 3 }])
+    expect(block.instances).toHaveBeenCalledOnce()
+    expect(batch.update).toHaveBeenCalledTimes(2)
+    expect(batch.update.mock.calls[1]![0]).toBe(cells)
+    expect(batch.update).toHaveBeenLastCalledWith(cells, 6, 9)
   })
 
   it('replaces only exhausted instance buffers and removes obsolete model batches', async () => {
     const render = await create()
     render.setRegion(upload('grow', 8))
-    const content = region(render, 'grow')
-    const old = content.getObjectByName('voxel-model-instances') as Three.InstancedMesh
-    const dispose = vi.spyOn(old, 'dispose')
+    const block = shape.mock.results[0]!.value
     render.setRegion(upload('grow', 17))
-    const grown = content.getObjectByName('voxel-model-instances') as Three.InstancedMesh
-    expect(grown).not.toBe(old)
-    expect(grown.geometry).toBe(old.geometry)
-    expect(dispose).toHaveBeenCalledOnce()
-    const grownDispose = vi.spyOn(grown, 'dispose')
+    expect(block.instances).toHaveBeenCalledTimes(2)
+    expect(block.update).toHaveBeenCalledOnce()
+    expect(block.instances.mock.results[0]!.value.dispose).toHaveBeenCalledOnce()
     render.setRegion(upload('grow', 2))
-    expect(grownDispose).toHaveBeenCalledOnce()
-    expect(content.getObjectByName('voxel-model-instances')).toBeUndefined()
-    expect(content.getObjectByName('voxel-models')).toBeDefined()
+    expect(block.instances.mock.results[1]!.value.dispose).toHaveBeenCalledOnce()
+    expect(block.dispose).toHaveBeenCalledOnce()
+    expect(shape.mock.results[1]!.value.instances).toHaveBeenCalledWith(32, 64, -16, 0)
   })
 })

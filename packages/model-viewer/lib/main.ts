@@ -1,5 +1,7 @@
+import { openEntityCapture } from './scene/entityCapture'
+import { EditorMarkers } from './scene/editorMarkers'
+import { CAMERA_VIEW_DIRECTIONS } from './scene/directions'
 import {
-  AmbientLight,
   Box3,
   BoxHelper,
   BoxGeometry,
@@ -21,16 +23,14 @@ import {
   PerspectiveCamera,
   Raycaster,
   Scene,
-  WebGLRenderTarget,
-  SRGBColorSpace,
   Sphere,
   SphereGeometry,
   Vector2,
   Vector3
-} from 'three'
-import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js'
-import { TransformControls } from 'three/examples/jsm/controls/TransformControls.js'
-import { configureBedrockTransformHandles } from './bedrockTransformHandles'
+} from '@salpland/scene'
+import { frameLoop } from '@salpland/pyrosome/orbit'
+import { ViewportOrbit } from './viewportOrbit'
+import { BedrockTransformHandles } from './bedrockTransformHandles'
 import {
   Model,
   type EntityPassRequest,
@@ -41,17 +41,16 @@ import type { EntityTextureTintLayers } from './entityTextureMaterial'
 import type { IGeoSchema } from './Schema/Model'
 import type { ISingleAnimation } from './Schema/Animation'
 import type { EntityState } from './Animations/entityState'
-import type { GeometryChange } from './three'
+import type { GeometryChange } from './scene'
 import type { Mat4 } from './core/types'
 import type { ClipScenario, EntityScenario } from './Animations/entityRuntime'
-import { ViewportRenderer } from './three/viewportRenderer'
-import { closestLineParameter, ResizeHandles, type ResizeHandle } from './three/resizeHandles'
-import { GpuPicker } from './three/gpuPicker'
+import { ViewportRenderer } from './scene/viewportRenderer'
+import { closestLineParameter, ResizeHandles, type ResizeHandle } from './scene/resizeHandles'
 import {
   BEDROCK_MODEL_UNITS_PER_BLOCK,
   type ParticleDocument
 } from '@salpland/particle-renderer/core'
-import type { ParticleRuntime } from '@salpland/particle-renderer/three'
+import type { ParticleRuntime } from '@salpland/particle-renderer'
 import type { AnimationEventCallbacks } from './Animations/Animator'
 
 export type { EntityTextureTintLayers } from './entityTextureMaterial'
@@ -101,6 +100,10 @@ export interface IOptions {
   shareRenderer?: boolean
   /** Optional attachable material/texture aliases resolved by the host. */
   materialContext?: ModelMaterialContext
+  /** Runs after each frame. What the entity runtime holds only changes along with one. */
+  onRender?: () => void
+  /** The view stays empty, because its GPU went away and did not come back. */
+  onLost?: () => void
 }
 
 /** Blockbench-like preview chrome. */
@@ -164,26 +167,6 @@ export type ModelViewerCameraState = {
   /** Camera orientation in viewer space (x, y, z, w). */
   quaternion: [number, number, number, number]
   projection: ModelViewerProjection
-}
-
-/**
- * Camera offset direction from the orbit target for each named view. Bedrock
- * entities face north (-Z), so Front looks at the model from -Z and Right
- * looks at the entity's right-hand side (+X in the viewer basis).
- */
-const CAMERA_VIEW_DIRECTIONS: Record<
-  Exclude<ModelViewerCameraView, 'side'>,
-  [number, number, number]
-> = {
-  perspective: [-1, 0.8, -1],
-  front: [0, 0, -1],
-  back: [0, 0, 1],
-  right: [1, 0, 0],
-  left: [-1, 0, 0],
-  // A tiny horizontal offset keeps OrbitControls off its polar singularity
-  // and makes the screen-up direction deterministic (front at the top).
-  top: [0, 1, 1e-4],
-  bottom: [0, -1, 1e-4]
 }
 
 const CAMERA_TWEEN_MS = 180
@@ -275,36 +258,6 @@ type ModelViewerViewport = {
   zoom: number
 }
 
-type TransformControlHandleGroup = { children?: Object3D[] }
-type TransformControlsInternals = {
-  _gizmo?: {
-    gizmo?: Record<string, TransformControlHandleGroup>
-    helper?: Record<string, TransformControlHandleGroup>
-  }
-}
-
-/**
- * Three's TransformControls creates its handle materials internally and does
- * not expose a material hook. Configure only the visible handle groups that
- * need two-sided rendering; do not walk the whole control or model scene.
- */
-function makeTransformControlHandlesDoubleSided(controls: TransformControls) {
-  const gizmo = (controls as unknown as TransformControlsInternals)._gizmo
-  if (!gizmo) return
-  for (const family of [gizmo.gizmo, gizmo.helper]) {
-    for (const mode of ['translate', 'rotate', 'scale']) {
-      for (const handle of family?.[mode]?.children ?? []) {
-        const material = (handle as Object3D & { material?: Material | Material[] }).material
-        if (!material) continue
-        for (const entry of Array.isArray(material) ? material : [material]) {
-          entry.side = DoubleSide
-          entry.needsUpdate = true
-        }
-      }
-    }
-  }
-}
-
 /**
  * Line material for edges drawn on top of their own faces. Lines and the
  * triangles they outline share depth, so a plain depth test z-fights; a small
@@ -313,13 +266,6 @@ function makeTransformControlHandlesDoubleSided(controls: TransformControls) {
  */
 function createDepthBiasedLineMaterial(color: number, opacity: number) {
   const material = new LineBasicMaterial({ color, transparent: true, opacity })
-  material.onBeforeCompile = shader => {
-    shader.vertexShader = shader.vertexShader.replace(
-      '#include <project_vertex>',
-      '#include <project_vertex>\n\tgl_Position.z -= 0.0002 * gl_Position.w;'
-    )
-  }
-  material.customProgramCacheKey = () => 'depth-biased-line'
   return material
 }
 
@@ -405,11 +351,17 @@ export class ModelEditorViewport {
   protected hoverPointer: { x: number; y: number } | null = null
   protected hoverFrame: number | null = null
   protected onHover?: (hit: ModelViewerHit | null) => void
-  protected renderingRequested = false
-  protected controls: OrbitControls
-  protected transformControls: TransformControls
+  /** Uncapped: a clip keeps time with its sounds however long a frame was held up. */
+  protected readonly frames = frameLoop(
+    (seconds, _now, immediate) => this.render(seconds, !immediate),
+    Infinity
+  )
+  private cameraMoved = false
+  protected controls: ViewportOrbit
+  protected transformControls: BedrockTransformHandles
   protected selectionHelper?: BoxHelper
   protected pivotMarker?: Mesh
+  protected editMarkers?: EditorMarkers
   protected pivotMarkerTarget?: Object3D
   /** Temporary, non-rendered target used to edit a pivot without moving geometry. */
   protected pivotControl?: Group
@@ -430,7 +382,8 @@ export class ModelEditorViewport {
   protected transformInteractionClearTimer: ReturnType<typeof setTimeout> | null = null
   protected onTransformEnd?: (transform: ModelViewerTransform) => void
   protected raycaster = new Raycaster()
-  protected readonly picker = new GpuPicker()
+  private readonly pointerResult = { distance: Infinity, texel: undefined as Vector2 | undefined }
+  private readonly pointerTexel = new Vector2()
   protected pointer = new Vector2()
   protected disposed = false
   private textureRequestGeneration = 0
@@ -449,15 +402,11 @@ export class ModelEditorViewport {
   protected coordinateOverlayGroup: Group | null = null
   protected colorMode: ModelViewerColorMode = 'light'
   protected transparentBackground: boolean
-  /** Cap continuous rendering (RAF can run unbounded without vsync). */
-  protected readonly targetFrameMs = 1000 / 60
-  protected lastRenderTime = 0
-  protected rafId: number | null = null
   protected readonly onWindowResize = () => this.onResize()
   protected readonly ownsWindowSize: boolean
   protected readonly onControlsChange = () => {
+    this.cameraMoved = true
     this.requestRendering()
-    this.notifyCameraListeners()
   }
   protected readonly onControlsStart = () => {
     this.cameraTween = null
@@ -496,7 +445,8 @@ export class ModelEditorViewport {
     this.ownsWindowSize = options.width == null || options.height == null
     this.renderer = new ViewportRenderer(canvasElement, {
       antialias: options.antialias ?? false,
-      alpha: this.transparentBackground,
+      restored: () => this.requestRendering(),
+      failed: () => options.onLost?.(),
       share: options.shareRenderer ?? true
     })
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, options.maxPixelRatio ?? 2))
@@ -507,30 +457,32 @@ export class ModelEditorViewport {
     // changes only the frustum, never the camera distance.
     this.orthographicCamera = new OrthographicCamera(-1, 1, 1, -1, -5000, 5000)
     this.camera = this.perspectiveCamera
-    this.controls = new OrbitControls(this.camera, canvasElement)
+    this.controls = new ViewportOrbit(
+      this.camera,
+      canvasElement,
+      this.onControlsChange,
+      this.onControlsStart
+    )
     this.scene = new Scene()
     this.scene.matrixWorldAutoUpdate = false
-    this.scene.add(new AmbientLight(0xffffff))
     this.model = new Model(modelData, texturePath, options.materialContext)
     this.modelStage.name = '#model-stage'
     this.modelStage.matrixAutoUpdate = false
     this.modelStage.add(this.model.getGroup())
     this.scene.add(this.modelStage)
     this.setColorMode(options.colorMode ?? 'light')
-    this.transformControls = new TransformControls(this.camera, canvasElement)
-    makeTransformControlHandlesDoubleSided(this.transformControls)
-    configureBedrockTransformHandles(this.transformControls)
+    this.transformControls = new BedrockTransformHandles(this.camera, canvasElement)
     this.transformControls.addEventListener('change', () => {
-      this.applyScaleGridSnap()
-      this.selectionHelper?.update()
       this.requestRendering()
     })
     this.transformControls.addEventListener('objectChange', () => {
+      this.applyScaleGridSnap()
+      this.selectionHelper?.update()
       this.setHoverHit(null)
       if (this.dragging) this.scheduleLiveTransform()
     })
-    // TransformControls dispatches mouseDown/mouseUp. Listening
-    // to these events keeps OrbitControls out of the way while an axis handle is
+    // BedrockTransformHandles dispatches mouseDown/mouseUp. Listening
+    // to these events keeps ViewportOrbit out of the way while an axis handle is
     // active and lets the UI consume the following click as a gizmo interaction.
     this.transformControls.addEventListener('mouseDown', () => {
       this.transformInteractionPending = true
@@ -557,15 +509,14 @@ export class ModelEditorViewport {
     this.scene.add(this.transformControls.getHelper())
 
     if (this.ownsWindowSize) window.addEventListener('resize', this.onWindowResize)
-    this.controls.addEventListener('change', this.onControlsChange)
-    // Any manual orbit/pan/zoom cancels a running view transition.
-    this.controls.addEventListener('start', this.onControlsStart)
     canvasElement.addEventListener('pointerdown', this.onResizePointerDown, true)
     canvasElement.addEventListener('pointermove', this.onCanvasPointerMove)
     canvasElement.addEventListener('pointerleave', this.onCanvasPointerLeave)
 
     this.onResize()
-    this.loadedModel = this.model.create().then(() => this.requestRendering())
+    this.loadedModel = Promise.all([this.model.create(), this.renderer.ready]).then(() =>
+      this.requestRendering()
+    )
   }
 
   protected get width() {
@@ -575,93 +526,68 @@ export class ModelEditorViewport {
     return this.options.height ?? window.innerHeight
   }
 
-  protected render(checkShouldTick = true) {
-    if (this.disposed) return
-    this.rafId = null
-    const now = performance.now()
-
-    // Drop excess frames when the display/compositor does not vsync RAF.
-    const elapsedSeconds =
-      this.lastRenderTime > 0 ? Math.max(0, (now - this.lastRenderTime) / 1000) : 0
-    if (this.lastRenderTime > 0 && now - this.lastRenderTime < this.targetFrameMs) {
-      this.renderingRequested = false
-      this.scheduleRenderLoop()
-      return
+  /** Draws a frame and says whether the next one looks different by itself. */
+  protected render(elapsedSeconds: number, checkShouldTick = true) {
+    this.stepCameraTween(performance.now())
+    if (this.cameraMoved && checkShouldTick) {
+      this.cameraMoved = this.controls.step(elapsedSeconds)
+      this.notifyCameraListeners()
     }
-    this.lastRenderTime = now
-
-    this.stepCameraTween(now)
-    this.controls.update()
     if (checkShouldTick && this.model.shouldTick) this.model.tick(elapsedSeconds)
-    const particleRuntimes = this.particleRuntimes()
-    if (particleRuntimes.length) {
-      // Refresh billboard orientation for immediate seek renders too. Those
-      // renders skip the normal clock advance, but particles still need the
-      // current camera and the final sampled attachment matrices.
-      this.scene.updateMatrixWorld(true)
-      const { entityParticleRuntime } = this.model.animator
-      for (const particleRuntime of particleRuntimes) {
-        // A rewound entity holds its particles at the moment it shows.
-        const advancing =
-          checkShouldTick && !(particleRuntime === entityParticleRuntime && this.model.isRewound)
-        particleRuntime.setCamera(this.camera, !advancing)
-        if (advancing) particleRuntime.advance(elapsedSeconds)
-      }
-    }
-    // One explicit world-matrix pass per frame; the renderer's own automatic
-    // pass is disabled because it would walk the whole scene graph again.
+    const { particleRuntime, entityParticleRuntime } = this.model.animator
+    // Emitters read attachment transforms, but their billboard streams have
+    // no scene nodes. One world pass serves both simulation and drawing.
     this.scene.updateMatrixWorld(true)
+    if (particleRuntime || entityParticleRuntime) {
+      if (particleRuntime) this.updateParticles(particleRuntime, elapsedSeconds, checkShouldTick)
+      if (entityParticleRuntime && entityParticleRuntime !== particleRuntime)
+        this.updateParticles(
+          entityParticleRuntime,
+          elapsedSeconds,
+          checkShouldTick && !this.model.isRewound
+        )
+    }
+    this.editMarkers?.sync(this.scene)
     this.updatePivotMarker()
     this.resizeHandles?.updateScale(this.camera)
-    this.renderer.render(this.scene, this.camera)
-    this.renderingRequested = false
-
-    if (this.needsContinuousRendering()) this.scheduleRenderLoop()
-    else this.lastRenderTime = 0 // An idle viewport has no running clock to catch up.
+    this.transformControls?.sync()
+    this.renderer.render(
+      this.scene,
+      this.camera,
+      particleRuntime ?? undefined,
+      entityParticleRuntime ?? undefined
+    )
+    this.options.onRender?.()
+    return this.needsContinuousRendering()
   }
 
   protected needsContinuousRendering() {
     return (
       this.model.shouldTick ||
       this.cameraTween !== null ||
-      this.particleRuntimes().some(runtime => runtime.effects.size > 0)
+      this.cameraMoved ||
+      !!this.model.animator.particleRuntime?.effects.size ||
+      !!this.model.animator.entityParticleRuntime?.effects.size
     )
   }
 
-  /** The editor's particle runtime and the entity layer's, whichever are attached. */
-  protected particleRuntimes(): ParticleRuntime[] {
-    const { particleRuntime, entityParticleRuntime } = this.model.animator
-    return [particleRuntime, entityParticleRuntime].filter(
-      (runtime): runtime is ParticleRuntime => runtime !== undefined
-    )
-  }
-
-  /** Schedule the next capped RAF tick (no-op if one is already pending). */
-  protected scheduleRenderLoop() {
-    if (this.disposed || this.renderingRequested) return
-    this.renderingRequested = true
-    this.rafId = requestAnimationFrame(() => this.render())
+  private updateParticles(runtime: ParticleRuntime, elapsed: number, advancing: boolean) {
+    if (advancing) runtime.advance(elapsed, this.camera)
+    else runtime.setCamera(this.camera)
   }
 
   requestRendering(immediate = false) {
     if (this.disposed) return
-    if (immediate) {
-      // Scrub / pose updates already sampled bones; still paint now, then
-      // resume the capped loop without advancing the animation clock twice.
-      if (this.rafId != null) cancelAnimationFrame(this.rafId)
-      this.rafId = null
-      this.renderingRequested = false
-      this.render(false)
-      return
-    }
-    this.scheduleRenderLoop()
+    // Scrub / pose updates already sampled bones; still paint now, then
+    // resume the frame loop without advancing the animation clock twice.
+    if (immediate) this.frames.now()
+    else this.frames.request()
   }
   protected onResize() {
     if (this.disposed) return
     this.renderer.setSize(this.width, this.height)
     this.updateCameraAspect()
     this.positionCamera()
-    this.requestRendering()
   }
 
   protected updateCameraAspect() {
@@ -722,6 +648,8 @@ export class ModelEditorViewport {
       this.modelStage.remove(this.model.getGroup())
       // The effect layers belong to the viewer: the next model's clips fire into them.
       const effects = this.model.animator.takeEffects()
+      this.editMarkers?.dispose()
+      this.editMarkers = undefined
       this.model.dispose()
       this.model = new Model(modelData, texturePath, materialContext)
       this.model.animator.restoreEffects(effects)
@@ -825,14 +753,8 @@ export class ModelEditorViewport {
   dispose() {
     if (this.disposed) return
     this.disposed = true
-    this.picker.dispose()
-    if (this.rafId != null) {
-      cancelAnimationFrame(this.rafId)
-      this.rafId = null
-    }
+    this.frames.dispose()
     if (this.ownsWindowSize) window.removeEventListener('resize', this.onWindowResize)
-    this.controls.removeEventListener('change', this.onControlsChange)
-    this.controls.removeEventListener('start', this.onControlsStart)
     this.canvasElement.removeEventListener('pointermove', this.onCanvasPointerMove)
     this.canvasElement.removeEventListener('pointerleave', this.onCanvasPointerLeave)
     this.canvasElement.removeEventListener('pointerdown', this.onResizePointerDown, true)
@@ -858,6 +780,7 @@ export class ModelEditorViewport {
     this.wireframeMaterial.dispose()
     this.selectionOverlayMaterial.dispose()
     this.hoverOverlayMaterial.dispose()
+    this.editMarkers?.dispose()
     this.model.dispose()
     this.scene.clear()
     // Do not call forceContextLoss() — it poisons the canvas for remounts.
@@ -871,7 +794,9 @@ export class ModelEditorViewport {
     if (this.disposed) return
     this.colorMode = mode
     const theme = VIEWPORT_THEME[mode]
-    this.scene.background = this.transparentBackground ? null : new Color(theme.background)
+    this.canvasElement.style.backgroundColor = this.transparentBackground
+      ? ''
+      : new Color(theme.background).getStyle()
     this.replaceGroundGrid(theme.gridCenter, theme.grid)
     ;(this.itemDisplay?.frame.material as LineBasicMaterial | undefined)?.color.set(
       theme.gridCenter
@@ -968,7 +893,7 @@ export class ModelEditorViewport {
     // A UV hint can add or remove a face. Only a local update keeps the compiled buffers.
     if (
       geometry !== this.model.getCompiledGeometry() ||
-      changes.some(change => change.kind !== 'cube-uv')
+      changes.some(change => change.kind !== 'cube-uv' && change.kind !== 'locator')
     ) {
       this.clearOnionSkin()
       // Topology changes may replace the shared vertex buffers.
@@ -1093,8 +1018,7 @@ export class ModelEditorViewport {
     this.controls.object = to
     this.transformControls.camera = to
     this.updateCameraAspect()
-    to.lookAt(target)
-    this.controls.update()
+    this.controls.update(false)
     if (options.notify !== false) this.notifyCameraListeners()
     this.requestRendering(true)
   }
@@ -1164,6 +1088,7 @@ export class ModelEditorViewport {
     const toPosition = center.clone().addScaledVector(direction, distance)
     const toZoom = this.projection === 'orthographic' ? 1 / fit : this.camera.zoom
     if (this.projection === 'perspective') this.perspectiveCamera.far = Math.max(1000, distance * 8)
+    this.controls.update(false)
     this.cameraTween = {
       start: performance.now(),
       fromPosition: this.camera.position.clone(),
@@ -1457,67 +1382,33 @@ export class ModelEditorViewport {
     void this.model.setGeometryPasses(passes).then(() => this.requestRendering())
   }
 
-  /**
-   * The current view rendered offscreen at `width`×`height`, as a PNG data
-   * URL: one frame of the model as it stands now, with the editor's camera.
-   */
-  captureFrame(width = 160, height = 160): string | null {
+  /** A variant grid shares one Pyrosome pass and keeps the editor camera,
+   * helper visibility, clear color and render target untouched. */
+  async openFrameCapture(width = 160, height = 160) {
     if (this.disposed || typeof document === 'undefined') return null
-    const target = new WebGLRenderTarget(width, height, { colorSpace: SRGBColorSpace })
-    const camera = this.camera
-    const aspect = camera instanceof PerspectiveCamera ? camera.aspect : camera.right
-    // The model alone, on a transparent background: no grid, selection or gizmos.
-    const helpers = (
-      [
-        this.groundGrid,
-        this.itemDisplay?.frame,
-        this.coordinateOverlayGroup,
-        this.onionGroup,
-        this.selectionHelper,
-        this.selectionOverlay,
-        this.cubeOutline,
-        this.hoverOverlay,
-        this.highlightOverlay,
-        this.wireframeOverlay,
-        this.pivotMarker,
-        this.resizeHandles?.group,
-        this.transformControls.getHelper()
-      ] as (Object3D | null | undefined)[]
-    ).filter((object): object is Object3D => !!object && object.visible)
-    const background = this.scene.background
-    const clearAlpha = this.renderer.gl.getClearAlpha()
-    for (const helper of helpers) helper.visible = false
-    this.scene.background = null
-    this.renderer.gl.setClearAlpha(0)
-    try {
-      setCameraAspect(camera, width / height)
-      this.scene.updateMatrixWorld(true)
-      // Into the capture target directly: the viewport renderer's own render draws to the screen.
-      this.renderer.gl.setRenderTarget(target)
-      this.renderer.gl.render(this.scene, camera)
-      const pixels = new Uint8Array(width * height * 4)
-      this.renderer.gl.readRenderTargetPixels(target, 0, 0, width, height, pixels)
-      const canvas = document.createElement('canvas')
-      canvas.width = width
-      canvas.height = height
-      const context = canvas.getContext('2d')
-      if (!context) return null
-      const image = context.createImageData(width, height)
-      // GL rows run bottom up.
-      for (let row = 0; row < height; row++)
-        image.data.set(
-          pixels.subarray((height - 1 - row) * width * 4, (height - row) * width * 4),
-          row * width * 4
-        )
-      context.putImageData(image, 0, 0)
-      return canvas.toDataURL('image/png')
-    } finally {
-      for (const helper of helpers) helper.visible = true
-      this.scene.background = background
-      this.renderer.gl.setClearAlpha(clearAlpha)
-      this.renderer.gl.setRenderTarget(null)
-      target.dispose()
-      setCameraAspect(camera, aspect)
+    const model = this.model
+    const camera = this.camera.clone()
+    setCameraAspect(camera, width / height)
+    camera.updateMatrixWorld()
+    const capture = await openEntityCapture(width, height, true)
+    if (this.disposed || model !== this.model) {
+      capture.dispose()
+      return null
+    }
+    return {
+      frame: () => {
+        if (this.disposed || this.model !== model || capture.lost) return null
+        const root = model.getGroup()
+        root.updateWorldMatrix(true, true)
+        const image = document.createElement('canvas')
+        image.width = width
+        image.height = height
+        const context = image.getContext('2d')
+        if (!context) return null
+        context.drawImage(capture.draw(root, camera, true), 0, 0)
+        return image
+      },
+      dispose: capture.dispose
     }
   }
 
@@ -1705,11 +1596,8 @@ export class ModelEditorViewport {
     }
     const animator = this.model.animator
     if (runtime) {
-      const previous = this.layerRuntime(layer)
-      if (previous && previous !== runtime) previous.renderRoot.parent?.remove(previous.renderRoot)
       if (layer === 'editor') animator.setupParticleRuntime(runtime)
       else animator.setupEntityParticleRuntime(runtime)
-      if (runtime.renderRoot.parent !== this.scene) this.scene.add(runtime.renderRoot)
     }
     if (player) {
       if (layer === 'editor') animator.setSoundPlayer(player)
@@ -1733,14 +1621,10 @@ export class ModelEditorViewport {
     const runtime = this.layerRuntime(layer)
     try {
       if (runtime && runtime === expected.runtime) {
-        try {
-          cleared.runtime =
-            layer === 'editor'
-              ? animator.clearParticleRuntime(runtime)
-              : animator.clearEntityParticleRuntime(runtime)
-        } finally {
-          runtime.renderRoot.parent?.remove(runtime.renderRoot)
-        }
+        cleared.runtime =
+          layer === 'editor'
+            ? animator.clearParticleRuntime(runtime)
+            : animator.clearEntityParticleRuntime(runtime)
       }
     } finally {
       if (expected.player)
@@ -1830,7 +1714,10 @@ export class ModelEditorViewport {
   /** Highlight bone pivot markers for bones keyed at the selected stamp. */
   setKeyframeBoneHighlights(names: Iterable<string> | null) {
     if (this.disposed) return
-    this.model.setKeyframeBoneHighlights(names, this.editMode !== 'orbit')
+    const visible = this.editMode !== 'orbit'
+    if (!names && !visible && !this.editMarkers) return
+    const markers = (this.editMarkers ??= new EditorMarkers())
+    markers.bones(this.model.getBoneMap(), visible, names ? new Set(names) : undefined)
     this.requestRendering(true)
   }
 
@@ -1867,7 +1754,7 @@ export class ModelEditorViewport {
     this.camera.zoom = viewport.zoom
     this.camera.updateProjectionMatrix()
     this.controls.target.set(...viewport.target)
-    this.controls.update()
+    this.controls.update(false)
   }
 
   /**
@@ -1893,6 +1780,11 @@ export class ModelEditorViewport {
   }
 
   protected attachEditSelection() {
+    if (this.transformControls.dragging) {
+      this.cancelLiveTransform()
+      this.dragging = false
+      this.transformInteractionPending = false
+    }
     this.transformControls.detach()
     this.removeResizeHandles()
     this.removeSelectionHelper()
@@ -1907,10 +1799,18 @@ export class ModelEditorViewport {
     const selectedLocator = this.editSelection?.locator
       ? { bone: this.editSelection.bone, locator: this.editSelection.locator }
       : null
-    this.model.setEditHelpersVisible(
-      this.editMode !== 'orbit' || this.editSelection !== null,
-      selectedLocator
-    )
+    const visible = this.editMode !== 'orbit' || this.editSelection !== null
+    if (visible || this.editMarkers) {
+      const markers = (this.editMarkers ??= new EditorMarkers())
+      markers.bones(this.model.getBoneMap(), visible)
+      markers.locators(
+        this.model.getLocatorTargets(),
+        visible,
+        selectedLocator
+          ? this.model.getLocator(`${selectedLocator.bone}:${selectedLocator.locator}`)
+          : undefined
+      )
+    }
     if (!this.editSelection || this.editMode === 'orbit') {
       // Detached gizmos must not keep listening or orbit stays blocked.
       this.transformControls.enabled = false
@@ -1953,7 +1853,6 @@ export class ModelEditorViewport {
     )
     // Scale is only meaningful along the element's own axes.
     this.transformControls.setSpace(this.editMode === 'scale' ? 'local' : this.transformSpace)
-    this.transformControls.setSize(0.85)
     if (this.editMode === 'scale' && this.editSelection.cube !== null && this.snapEnabled) {
       // Scale snapping is applied against the cube's dimensions below so each
       // axis advances by one model pixel instead of a fixed ratio.
@@ -2009,7 +1908,7 @@ export class ModelEditorViewport {
     for (let axis = 0; axis < 3; axis++) {
       const base = size[axis]
       if (base === undefined || base <= 0) continue
-      const ratio = target.scale.toArray()[axis]! / start.scale[axis]!
+      const ratio = target.scale.getComponent(axis) / start.scale[axis]!
       const snappedSize = Math.max(0.1, Math.round(base * Math.abs(ratio)))
       target.scale.setComponent(
         axis,
@@ -2273,7 +2172,11 @@ export class ModelEditorViewport {
    * The model face under a canvas coordinate (null over nothing), with the
    * pointer ray set; undefined when the viewport cannot pick.
    */
-  protected pointerFace(clientX: number, clientY: number): number | null | undefined {
+  protected pointerFace(
+    clientX: number,
+    clientY: number,
+    paint = false
+  ): number | null | undefined {
     if (this.disposed) return undefined
     const rect = this.canvasElement.getBoundingClientRect()
     if (rect.width <= 0 || rect.height <= 0) return undefined
@@ -2286,14 +2189,24 @@ export class ModelEditorViewport {
       -((clientY - rect.top) / rect.height) * 2 + 1
     )
     this.raycaster.setFromCamera(this.pointer, this.camera)
-    return this.picker.pick(
-      this.renderer.gl,
-      this.scene,
-      this.camera,
-      clientX - rect.left,
-      clientY - rect.top,
-      rect.width,
-      rect.height
+    if (
+      clientX < rect.left ||
+      clientY < rect.top ||
+      clientX >= rect.left + rect.width ||
+      clientY >= rect.top + rect.height
+    )
+      return null
+    const ray = this.raycaster.ray
+    // Clip distances lie along camera Z, while the ray measures path length.
+    const e = this.camera.matrixWorldInverse.elements
+    const d = ray.direction
+    const scale = -1 / (e[2]! * d.x + e[6]! * d.y + e[10]! * d.z)
+    this.pointerResult.texel = paint ? this.pointerTexel : undefined
+    return this.model.nearestFace(
+      ray,
+      Math.max(0, this.camera.near * scale),
+      this.camera.far * scale,
+      this.pointerResult
     )
   }
 
@@ -2306,45 +2219,29 @@ export class ModelEditorViewport {
     clientX: number,
     clientY: number
   ): (ModelViewerHit & { texel: [number, number]; materialInstance: string | null }) | null {
-    const face = this.pointerFace(clientX, clientY)
+    const face = this.pointerFace(clientX, clientY, true)
     if (face === undefined || face === null) return null
     const hit = this.model.pickFace(face)
-    const point = this.model.faceTexel(face, this.raycaster.ray)
-    if (!hit || !point) return null
+    if (!hit) return null
     return {
       bone: hit.bone,
       cube: hit.cube,
       face: hit.face ?? undefined,
       materialInstance: hit.materialInstance ?? null,
-      texel: [Math.floor(point[0]), Math.floor(point[1])]
+      texel: [Math.floor(this.pointerTexel.x), Math.floor(this.pointerTexel.y)]
     }
   }
 
   /**
-   * Find the Bedrock bone/cube under a canvas coordinate. The model is picked
-   * on the GPU (one pixel, whatever its size); editor markers, which are few,
-   * are raycast, and whichever is nearer along the pointer ray wins.
+   * The nearest visible marker or model face along the pointer ray wins.
    */
   pick(clientX: number, clientY: number): ModelViewerHit | null {
     const face = this.pointerFace(clientX, clientY)
     if (face === undefined) return null
     const modelHit = face === null ? null : this.model.pickFace(face)
-    const modelDistance =
-      face === null ? Infinity : (this.model.faceRayDistance(face, this.raycaster.ray) ?? Infinity)
-    for (const hit of this.raycaster.intersectObjects(this.model.getPickHelpers(), true)) {
-      if (hit.distance > modelDistance) break
-      if (!hit.object.visible) continue
-      let object: Object3D | undefined = hit.object
-      while (object) {
-        const locatorMatch = /^#pivot\.(.+)#locator\.(.+)$/.exec(object.name)
-        if (locatorMatch) return { bone: locatorMatch[1]!, cube: null, locator: locatorMatch[2]! }
-        if (object.name === '#bone-marker') {
-          const pivot = /^#pivot\.(.+)$/.exec(object.parent?.name ?? '')
-          if (pivot) return { bone: pivot[1]!, cube: null }
-        }
-        object = object.parent ?? undefined
-      }
-    }
+    const modelDistance = face === null ? Infinity : this.pointerResult.distance
+    const marker = this.editMarkers?.pick(this.raycaster.ray, modelDistance)
+    if (marker) return marker
     return modelHit
       ? { bone: modelHit.bone, cube: modelHit.cube, face: modelHit.face ?? undefined }
       : null
@@ -2361,10 +2258,10 @@ export class ModelEditorViewport {
     this.camera.position.copy(center).addScaledVector(direction, distance)
     this.perspectiveCamera.far = Math.max(1000, distance * 12)
     this.controls.target.copy(center)
-    this.camera.lookAt(center)
     this.camera.updateProjectionMatrix()
-    this.controls.update()
+    this.controls.update(false)
     this.notifyCameraListeners()
+    this.requestRendering()
   }
 
   protected sceneBounds() {

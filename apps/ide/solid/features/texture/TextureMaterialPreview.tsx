@@ -1,6 +1,6 @@
 import { createEffect, createMemo, createSignal, onSettled, Show, untrack } from 'solid-js'
 import { Alert, ToolbarButton, Slider } from '@salpland/ui'
-import { advanceFlipbookPlayback } from '@salpland/editor-texture'
+import { advanceFlipbookPlayback, flipbookIntervalMs } from '@salpland/editor-texture'
 import {
   createTextureSetRenderer,
   type TextureSetRenderer
@@ -18,7 +18,7 @@ export function TextureMaterialPreview(props: { material: TextureMaterialSnapsho
   let renderer: TextureSetRenderer | undefined
   let host!: HTMLDivElement
   let canvas!: HTMLCanvasElement
-  let animation = 0
+  let animation: ReturnType<typeof setTimeout> | undefined
   let step = 0
   let time = 0
   let current = untrack(material)
@@ -28,16 +28,21 @@ export function TextureMaterialPreview(props: { material: TextureMaterialSnapsho
     return value ? textureMaterialPreview(value) : null
   })
   const update = () => {
-    if (current) renderer?.update(textureMaterialPreview(current, step).input)
+    const model = untrack(preview)
+    if (!model || !renderer) return
+    renderer.update(model.input)
+    if (model.animated) renderer.setFrame(model.sequence[step % model.sequence.length] ?? 0)
   }
   createEffect(material, value => {
     current = value
     update()
+    schedule()
   })
   createEffect(light, value => renderer?.setLighting(value))
   createEffect(playing, value => {
     currentPlaying = value
     time = 0
+    schedule()
   })
   createEffect(
     () => {
@@ -50,10 +55,34 @@ export function TextureMaterialPreview(props: { material: TextureMaterialSnapsho
     () => {
       step = 0
       time = 0
-      setPlaying(!!current && textureMaterialPreview(current).animated)
+      setPlaying(!!untrack(preview)?.animated)
       update()
+      schedule()
     }
   )
+  // Flipbook time advances at authored tick boundaries. Pointer movement
+  // and lighting schedule their own render independently.
+  function schedule() {
+    clearTimeout(animation)
+    if (!renderer || !currentPlaying) return
+    const model = untrack(preview)
+    if (!model?.animated || model.sequence.length < 2) return
+    const now = performance.now()
+    if (!time) time = now
+    animation = setTimeout(tick, Math.max(1, time + flipbookIntervalMs(model.ticks) - now))
+  }
+  function tick() {
+    const model = untrack(preview)
+    if (!renderer || !currentPlaying || !model?.animated) return
+    const now = performance.now()
+    const playback = advanceFlipbookPlayback(step, now - time, model.sequence.length, model.ticks)
+    if (playback.advanced) {
+      step = playback.step
+      time = now - playback.remainingMs
+      renderer.setFrame(model.sequence[step] ?? 0)
+    }
+    schedule()
+  }
   onSettled(() => {
     if (!current) return
     try {
@@ -62,36 +91,15 @@ export function TextureMaterialPreview(props: { material: TextureMaterialSnapsho
         maxPixelRatio: 2,
         boxThickness: 0.04,
         lightIntensity: untrack(light),
-        heightmapEnabled: textureMaterialPreview(current).heightmap
+        onError: cause => setError(cause instanceof Error ? cause.message : String(cause)),
+        heightmapEnabled: untrack(preview)?.heightmap
       })
       update()
       const observer = new ResizeObserver(() => renderer?.resize())
       observer.observe(host)
-      const tick = (now: number) => {
-        if (current && currentPlaying) {
-          const model = textureMaterialPreview(current, step)
-          if (model.animated && model.sequence.length > 1) {
-            if (!time) time = now
-            const playback = advanceFlipbookPlayback(
-              step,
-              now - time,
-              model.sequence.length,
-              model.ticks
-            )
-            if (playback.advanced) {
-              step = playback.step % model.sequence.length
-              time = now - playback.remainingMs
-              update()
-            }
-          }
-        }
-        renderer?.controls.update()
-        renderer?.render()
-        animation = requestAnimationFrame(tick)
-      }
-      animation = requestAnimationFrame(tick)
+      schedule()
       return () => {
-        cancelAnimationFrame(animation)
+        clearTimeout(animation)
         observer.disconnect()
         renderer?.dispose()
         renderer = undefined

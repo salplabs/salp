@@ -1,5 +1,4 @@
 import { describe, test } from 'vite-plus/test'
-import { DataTexture, RGBAFormat, UnsignedByteType } from 'three'
 import { ParticleRuntime } from '../src/runtime'
 import type { ParticleProfileSample } from '../src/types'
 
@@ -97,8 +96,7 @@ let stepTime = 10
 await stepRuntime.seek(stepTime)
 
 const pixels = new Uint8Array(64 * 16 * 4).fill(255)
-const texture = new DataTexture(pixels, 64, 16, RGBAFormat, UnsignedByteType)
-texture.needsUpdate = true
+const texture = { imageData: { data: pixels, width: 64, height: 16 } }
 const runtime = new ParticleRuntime({
   maxParticles: 1000,
   maxSubSteps: 1,

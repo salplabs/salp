@@ -8,7 +8,7 @@ import { LspDocuments, type OpenDocument } from './documents'
 import { positionOf } from './positions'
 import { FileCommands, requestFormat, type FormatOptions } from './edits'
 import { Hover, ServerHover, type HoverHost } from './hover'
-import { ServerLabels } from './labels'
+import type { Local } from './local'
 import { Links } from './links'
 import { SemanticColors } from './semanticColors'
 import { SignatureHelp } from './signature'
@@ -24,7 +24,10 @@ export interface LanguageHost
 export interface AttachOptions
   extends
     Pick<CompletionOptions, 'extra'>,
-    Pick<HoverHost, 'sections' | 'quickFix' | 'openLocations'> {}
+    Pick<HoverHost, 'sections' | 'quickFix' | 'openLocations'> {
+  linkedEditing?: boolean
+  onStarted?: () => () => void
+}
 
 /** A language server, the files it knows, and the editors that show them. */
 export class LanguageClient {
@@ -125,13 +128,14 @@ export class LanguageFeatures {
   private readonly hideProblems: () => void
   /** Only there while the server is. */
   private colors: SemanticColors | undefined
-  private labels: ServerLabels | undefined
+  local?: Local
+  private generation = 0
 
   constructor(
     private readonly client: LanguageClient,
     readonly view: EditorView,
     readonly file: OpenDocument,
-    options: AttachOptions,
+    readonly options: AttachOptions,
     private readonly onDispose: () => void
   ) {
     const { connection, diagnostics, host } = client
@@ -139,7 +143,7 @@ export class LanguageFeatures {
     const renderMarkup = (content: Parameters<typeof renderDocumentation>[0]) =>
       renderDocumentation(content, host)
     this.commands = new FileCommands(file, connection, problems)
-    this.snippets = new Snippets(view)
+    this.snippets = new Snippets(view, file.uri)
     this.completion = new Completion(view, file, connection, this.snippets, {
       extra: options.extra,
       triggers: host.triggers,
@@ -155,6 +159,10 @@ export class LanguageFeatures {
         renderMarkup,
         sections: options.sections,
         quickFix: options.quickFix,
+        confirmed: (from, to) => {
+          const at = this.local?.fixAt ?? -1
+          return from <= at && at <= to
+        },
         openPage: url => host.openPage(url),
         openLocations: locations => options.openLocations(locations)
       },
@@ -184,15 +192,19 @@ export class LanguageFeatures {
         connection,
         semanticTokensProvider.legend.tokenTypes
       )
-    this.labels = new ServerLabels(this.view, this.file, connection)
+    const n = this.generation
+    void import('./local').then(({ Local }) => {
+      if (n === this.generation) this.local = new Local(this, this.client)
+    })
     this.links.refresh()
   }
 
   /** @internal */
   stop(): void {
     this.colors?.dispose()
-    this.labels?.dispose()
-    this.colors = this.labels = undefined
+    this.generation++
+    this.local?.dispose()
+    this.colors = this.local = undefined
     this.completion.close()
     this.signature.close()
     this.hover.hide()
@@ -218,6 +230,12 @@ export class LanguageFeatures {
     const { key } = event
     if (this.completion.onKey(event)) return true
     if (this.signature.onKey(event)) return true
+    if (
+      event.altKey &&
+      (key === 'ArrowDown' || key === 'ArrowUp') &&
+      this.snippets.choose(key === 'ArrowUp' ? -1 : 1)
+    )
+      return true
     if (key === 'Tab' && !event.ctrlKey && !event.altKey && !event.metaKey)
       return this.snippets.move(event.shiftKey ? -1 : 1)
     return key === 'Escape' && this.snippets.leave()

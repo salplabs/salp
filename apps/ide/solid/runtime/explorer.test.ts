@@ -79,6 +79,7 @@ function fixture() {
   const activation = createSignal(0)
   const replaceActivation = () => activation[1](++acceptedActivation)
   const activePath = createSignal<string | null>(null)
+  const shown = createSignal(true)
   const reveal = createSignal<SidebarHost['revealRequest']>(null)
   const focus = createSignal<SidebarHost['focusRequest']>(null)
   const create = createSignal<SidebarHost['createRequest']>(null)
@@ -271,6 +272,7 @@ function fixture() {
       savedGroups: saved,
       clipboardStore: createExplorerClipboardStore(),
       touchedPaths: () => touched[0](),
+      shown: shown[0],
       ownerRevision: () => activation[0]()
     })
   )!
@@ -293,6 +295,7 @@ function fixture() {
     color,
     resolveIcon,
     activePath,
+    shown,
     editors,
     problems,
     closeEditors,
@@ -310,6 +313,7 @@ function fixture() {
     savedError,
     savedMode,
     reveal,
+    focus,
     create,
     toast
   }
@@ -439,6 +443,58 @@ describe('the Explorer', () => {
       side: true,
       preserveFocus: false
     })
+  })
+
+  it('follows the active tab only while it shows, and catches up when it does', async () => {
+    const test = fixture()
+    await loaded(test)
+    test.shown[1](false)
+    test.activePath[1](() => 'BP/one.json')
+    await new Promise(resolve => setTimeout(resolve, 50))
+    test.activePath[1](() => 'BP/two.json')
+    await new Promise(resolve => setTimeout(resolve, 50))
+    expect({ ...test.explorer.activePaths }).toEqual({})
+    expect(test.explorer.revealRequest()).toBeNull()
+    test.shown[1](true)
+    await vi.waitFor(() =>
+      expect(test.explorer.revealRequest()).toMatchObject({ key: 'BP/two.json', focus: false })
+    )
+    expect({ ...test.explorer.activePaths }).toEqual({ 'BP/two.json': true })
+    // Showing it again for the same tab leaves the tree where the user scrolled it.
+    const request = test.explorer.revealRequest()
+    test.shown[1](false)
+    await new Promise(resolve => setTimeout(resolve, 50))
+    test.shown[1](true)
+    await new Promise(resolve => setTimeout(resolve, 50))
+    expect(test.explorer.revealRequest()).toBe(request)
+  })
+
+  it('goes to the active file when a hidden Explorer opens with the focus', async () => {
+    const test = fixture()
+    await loaded(test)
+    test.shown[1](false)
+    test.activePath[1](() => 'BP/two.json')
+    await new Promise(resolve => setTimeout(resolve, 50))
+    test.shown[1](true)
+    await whenSettled()
+    test.focus[1](() => ({ pane: 'explorer', serial: 1 }))
+    await vi.waitFor(() =>
+      expect(test.explorer.revealRequest()).toMatchObject({ key: 'BP/two.json', focus: true })
+    )
+  })
+
+  it('creates a file next to the active one when the Explorer was hidden meanwhile', async () => {
+    const test = fixture()
+    await loaded(test)
+    test.explorer.setFocused('loose.json')
+    test.shown[1](false)
+    test.activePath[1](() => 'BP/two.json')
+    await new Promise(resolve => setTimeout(resolve, 50))
+    test.shown[1](true)
+    test.create[1](() => ({ kind: 'file', serial: 1 }))
+    await vi.waitFor(() =>
+      expect(test.explorer.input.creating()).toEqual({ kind: 'file', parent: 'BP' })
+    )
   })
 
   it('preserves an active file filter for passive editor changes and clears it for explicit reveals', async () => {

@@ -18,7 +18,6 @@ import {
   type AnimationSimpleValue,
   type AnimationTransformChannel
 } from '@salpland/editor-model'
-import { jsonEquals } from '@salpland/json-source/jsonEquals'
 import type {
   ModelAnimationPreviewViewer,
   PendingKeyframeFormatConversion
@@ -82,7 +81,7 @@ export function createAnimationKeyframeValues(bindings: Context) {
       time,
       bindings.selectedKeyframeChannel[0]()
     )
-    if (jsonEquals(nextClip, clip)) {
+    if (nextClip === clip) {
       bindings.animateStatus[1]('The selected channel is locked, malformed, or opaque.')
       return
     }
@@ -200,7 +199,7 @@ export function createAnimationKeyframeValues(bindings: Context) {
     const nextClip = setBoneKeyframeChannelValue(clip, bone, time, channel, value, {
       materializeStart: true
     })
-    if (jsonEquals(nextClip, clip)) return
+    if (nextClip === clip) return
     bindings.applyAnimationDocument({
       ...doc,
       animations: { ...doc.animations, [id]: nextClip }

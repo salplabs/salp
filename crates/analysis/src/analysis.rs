@@ -1316,9 +1316,6 @@ impl Analysis {
                 .and_then(|_| input?.definition(&self.db));
             editor.set_editor_definition(self.bedrock.as_ref(), definition);
         }
-        if builtin == Language::Script {
-            editor.set_script_path(&uri_path_string(uri));
-        }
         let mut document = Document::new(uri.to_owned(), language_id, version, editor);
         document.input = input;
         document

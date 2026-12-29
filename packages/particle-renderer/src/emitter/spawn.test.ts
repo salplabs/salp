@@ -1,4 +1,4 @@
-import { Group, Quaternion, Vector3 } from 'three'
+import { Group, Quaternion, Vector3 } from '@salpland/scene'
 import { describe, expect, it } from 'vite-plus/test'
 import { ParticleRuntime } from '../runtime'
 import type { ParticleAttachment } from '../types'
@@ -6,7 +6,9 @@ import type { ParticleAttachment } from '../types'
 const COLUMNS = [
   'localPosition',
   'worldPosition',
-  'previousWorldPosition',
+  // The original golden stream included previousWorldPosition, identical
+  // at birth. Preserve its bytes without keeping a second runtime column.
+  'worldPosition',
   'localVelocity',
   'worldVelocity',
   'inheritedVelocity',
@@ -191,7 +193,7 @@ describe('particle spawn scalar writes', () => {
       { attachment }
     )
     await instance.reset()
-    const matrix = attachment.transform!.matrixWorld
+    const matrix = (attachment.transform as Group).matrixWorld
     const rotation = new Quaternion().setFromRotationMatrix(matrix)
     const expectedPosition = new Vector3(16, 32, 48).applyMatrix4(matrix)
     const expectedVelocity = new Vector3(0, 64, 0).applyQuaternion(rotation)

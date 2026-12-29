@@ -10,14 +10,14 @@
  * - toggle a bone's visibility or material, 10k cubes: 0.05 ms
  * - drag a cube, 10k cubes: 2 ms
  * - play a frame of 1k cubes with 4 passes and 8 clips: 1 ms CPU, 1 ms GPU
- * - pick under the pointer: within a frame, without CPU vertex work
+ * - pick under the pointer: within a frame, without synchronous GPU readback
  * - vertex data of 10k cubes: 1.5 MB
  * - 12 open studio tabs: one WebGL context
  *
  * Run with `pnpm -C packages/model-viewer bench`.
  */
 import { describe, test } from 'vite-plus/test'
-import { Box3, DataTexture, Raycaster, Vector3 } from 'three'
+import { Box3, Raycaster, Vector3 } from '../lib/scene/math'
 import { compileBedrockGeometry } from '../lib/core'
 import { Model } from '../lib/Model'
 import { clipFixtures, RIG_SIZES, rigFixture, type RigFixture } from './fixtures'
@@ -28,9 +28,7 @@ class BenchModel extends Model {
     const pixels = new Uint8Array(64 * 64 * 4).fill(255)
     // Some translucent texels, so translucency inference has work to do.
     for (let index = 3; index < pixels.length; index += 64) pixels[index] = 128
-    const texture = new DataTexture(pixels, 64, 64)
-    texture.needsUpdate = true
-    return Promise.resolve(this.configureTexture(texture))
+    return Promise.resolve({ image: { data: pixels, width: 64, height: 64 }, version: 0 })
   }
 }
 
@@ -110,7 +108,8 @@ for (const [size, cubes] of Object.entries(RIG_SIZES)) {
       // first ray of a spiral around its center that hits a cube.
       const center = new Box3().setFromObject(group).getCenter(new Vector3())
       const raycaster = new Raycaster(new Vector3(), new Vector3(0, 0, 1))
-      const hits = () => raycaster.intersectObject(group, true).some(hit => model.pick(hit))
+      const roots = [group]
+      const hits = () => raycaster.intersectObjects(roots, true).some(hit => model.pick(hit))
       let step = 0
       do {
         const angle = step * 0.7
@@ -121,8 +120,11 @@ for (const [size, cubes] of Object.entries(RIG_SIZES)) {
         )
       } while (!hits() && ++step < 200)
       if (step === 200) throw new Error('the bench ray misses the model')
+      await bench(`nearest face pick, ${cubes} cubes`, () => {
+        model.nearestFace(raycaster.ray, 0, Infinity)
+      }).run()
       await bench(`raycast pick, ${cubes} cubes`, () => {
-        for (const hit of raycaster.intersectObject(group, true)) if (model.pick(hit)) break
+        for (const hit of raycaster.intersectObjects(roots, true)) if (model.pick(hit)) break
       }).run()
       model.dispose()
     })
