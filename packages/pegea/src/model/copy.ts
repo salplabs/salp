@@ -27,14 +27,14 @@ export function copySelection({ text, selection }: EditorModel): Copy | null {
       to = Math.min(line.to + 1, text.length)
     }
     size += to - from
+    if (size > LARGEST_COPY) return null
     parts.push({ from, to })
   }
-  if (size > LARGEST_COPY) return null
   let copied = ''
   parts.forEach(({ from, to }, index) => {
-    // A previous part already supplied the newline for an empty last line.
-    if (index && from === to) return
     const part = text.slice(from, to)
+    // A previous part already supplied the newline for an empty last line.
+    if (copied && !part) return
     copied += part
     if ((parts[index + 1] || isCaret(selection.ranges[index]!)) && !part.endsWith('\n'))
       copied += '\n'
