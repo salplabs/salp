@@ -1,4 +1,4 @@
-import { type Changes, FRAME, type Graph, HIDDEN, kindOf, SELECTED } from './graph'
+import { FRAME, HIDDEN, kindOf, SELECTED } from './graph'
 import { boundsOf } from './geometry'
 import type { Theme } from './scene'
 import type { GraphView } from './view'
@@ -13,19 +13,15 @@ const MARGIN = 6
  */
 export class Minimap {
   readonly element = document.createElement('div')
-  private readonly canvas = document.createElement('canvas')
-  private readonly window = document.createElement('div')
-  private readonly context = this.canvas.getContext('2d')
-  private readonly changes: Changes
-  private readonly graph: Graph
-  private timer: ReturnType<typeof setTimeout> | undefined
-  private drawnAt = -Infinity
-  private left = 0
-  private top = 0
-  private scale = 1
-  private style = ''
-  private shownWidth = 0
-  private shownHeight = 0
+  readonly #canvas = document.createElement('canvas')
+  readonly #window = document.createElement('div')
+  readonly #context = this.#canvas.getContext('2d')
+  #revision = -1
+  #timer: ReturnType<typeof setTimeout> | undefined
+  #drawnAt = -Infinity
+  #left = 0
+  #top = 0
+  #scale = 1
 
   constructor(
     private readonly view: GraphView,
@@ -33,63 +29,61 @@ export class Minimap {
     private readonly width = 200,
     private readonly height = 130
   ) {
-    this.graph = view.graph
-    this.changes = this.graph.watch()
-    const { element, canvas, window: frame } = this
+    const { element } = this
+    const canvas = this.#canvas
+    const frame = this.#window
     element.style.cssText = `position:relative;width:${width}px;height:${height}px;overflow:hidden;touch-action:none;cursor:pointer`
     canvas.style.cssText = `width:${width}px;height:${height}px;display:block`
     frame.style.cssText =
       'position:absolute;left:0;top:0;box-sizing:border-box;border-radius:3px;transform-origin:0 0;pointer-events:none'
     element.append(canvas, frame)
-    element.addEventListener('pointerdown', this.onDown)
-    element.addEventListener('pointermove', this.onMove)
+    element.addEventListener('pointerdown', this.#onDown)
+    element.addEventListener('pointermove', this.#onMove)
     this.setTheme(theme)
   }
 
   setTheme(theme: Theme): void {
     this.theme = theme
-    this.window.style.border = `1.5px solid ${theme.accent}`
-    this.drawnAt = -Infinity
-    this.changes.order = true
+    this.#window.style.border = `1.5px solid ${theme.accent}`
+    this.#drawnAt = -Infinity
+    this.#revision = -1
     this.update()
   }
 
   /** Has to run after every frame of the view. */
   update(): void {
-    if (!this.changes.isEmpty && this.timer === undefined) {
-      const wait = REDRAW_MS - (performance.now() - this.drawnAt)
-      if (wait <= 0) this.draw()
+    if (this.view.graph.revision !== this.#revision && this.#timer === undefined) {
+      const wait = REDRAW_MS - (performance.now() - this.#drawnAt)
+      if (wait <= 0) this.#draw()
       else
-        this.timer = setTimeout(() => {
-          this.draw()
-          this.place()
+        this.#timer = setTimeout(() => {
+          this.#draw()
+          this.#place()
         }, wait)
     }
-    this.place()
+    this.#place()
   }
 
-  private place(): void {
+  #place(): void {
     const { scene } = this.view
-    const x = (scene.x - this.left) * this.scale
-    const y = (scene.y - this.top) * this.scale
-    const width = (scene.width / scene.scale) * this.scale
-    const height = (scene.height / scene.scale) * this.scale
-    const style = `translate(${x.toFixed(1)}px,${y.toFixed(1)}px)`
-    if (style === this.style && width === this.shownWidth && height === this.shownHeight) return
-    this.style = style
-    this.shownWidth = width
-    this.shownHeight = height
-    this.window.style.transform = style
-    this.window.style.width = `${width}px`
-    this.window.style.height = `${height}px`
+    const x = (scene.x - this.#left) * this.#scale
+    const y = (scene.y - this.#top) * this.#scale
+    const width = (scene.width / scene.scale) * this.#scale
+    const height = (scene.height / scene.scale) * this.#scale
+    this.#window.style.transform = `translate(${x.toFixed(1)}px,${y.toFixed(1)}px)`
+    this.#window.style.width = `${width}px`
+    this.#window.style.height = `${height}px`
   }
 
-  private draw(): void {
-    clearTimeout(this.timer)
-    this.timer = undefined
-    this.drawnAt = performance.now()
-    this.changes.clear()
-    const { graph, context, canvas, theme } = this
+  #draw(): void {
+    clearTimeout(this.#timer)
+    this.#timer = undefined
+    this.#drawnAt = performance.now()
+    this.#revision = this.view.graph.revision
+    const { theme } = this
+    const graph = this.view.graph
+    const context = this.#context
+    const canvas = this.#canvas
     if (!context) return
     const { box, order, look, nodeCount } = graph
     const { left, top, right, bottom } = boundsOf(graph)
@@ -101,17 +95,16 @@ export class Minimap {
       (this.width - MARGIN * 2) / (right - left || 1),
       (this.height - MARGIN * 2) / (bottom - top || 1)
     )
-    this.scale = scale
-    this.left = (left + right - this.width / scale) / 2
-    this.top = (top + bottom - this.height / scale) / 2
-    this.style = ''
+    this.#scale = scale
+    this.#left = (left + right - this.width / scale) / 2
+    this.#top = (top + bottom - this.height / scale) / 2
     context.setTransform(
       scale * density,
       0,
       0,
       scale * density,
-      -this.left * scale * density,
-      -this.top * scale * density
+      -this.#left * scale * density,
+      -this.#top * scale * density
     )
     let color = ''
     const least = 1.5 / scale
@@ -132,29 +125,28 @@ export class Minimap {
     }
   }
 
-  private readonly onDown = (event: PointerEvent): void => {
+  readonly #onDown = (event: PointerEvent): void => {
     if (event.button) return
     event.preventDefault()
     this.element.setPointerCapture?.(event.pointerId)
-    this.jump(event, true)
+    this.#jump(event, true)
   }
 
-  private readonly onMove = (event: PointerEvent): void => {
-    if (event.buttons & 1) this.jump(event, false)
+  readonly #onMove = (event: PointerEvent): void => {
+    if (event.buttons & 1) this.#jump(event, false)
   }
 
-  private jump(event: PointerEvent, isGliding: boolean): void {
+  #jump(event: PointerEvent, isGliding: boolean): void {
     const rect = this.element.getBoundingClientRect()
     const { scene } = this.view
-    const x = this.left + (event.clientX - rect.left) / this.scale - scene.width / scene.scale / 2
-    const y = this.top + (event.clientY - rect.top) / this.scale - scene.height / scene.scale / 2
+    const x = this.#left + (event.clientX - rect.left) / this.#scale - scene.width / scene.scale / 2
+    const y = this.#top + (event.clientY - rect.top) / this.#scale - scene.height / scene.scale / 2
     if (isGliding) this.view.glideTo(x, y)
     else this.view.lookAt(x, y)
   }
 
   dispose(): void {
-    clearTimeout(this.timer)
-    this.graph.unwatch(this.changes)
+    clearTimeout(this.#timer)
     this.element.remove()
   }
 }

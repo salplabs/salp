@@ -102,6 +102,20 @@ export class FlowActions {
     const { graph } = flow
     if (flow.isBroken || !this.canTarget(to)) return false
     if (graph.findWire(from, to) !== NONE) return false
+    if (graph.pinType(from) === EVENT_LINK) {
+      const row = pinRow(from)
+      const entry = flow.entryOfRow(row)
+      const component = flow.entryOf(graph.nodeOfRow(row))
+      if (
+        this.tape.kind(entry) === STRING &&
+        flow.scalarOwner(
+          this.tape.keyText(component),
+          this.tape.keyText(entry),
+          this.tape.parent(entry)
+        )
+      )
+        return false
+    }
     return (
       graph.pinType(from) !== FIRE ||
       kindOf(graph.look[graph.nodeOfRow(pinRow(from)) * 2]!) !== DEFAULTS ||
@@ -335,7 +349,10 @@ export class FlowActions {
       for (const [name, value] of Object.entries(clip[section] ?? {})) {
         if (isComponents && container !== NONE && tape.named(container, name) !== NONE) continue
         const next = (section === 'events' ? events : groups).get(name)
-        members.push([isComponents ? name : (next ?? name), renamed(value, events, groups)])
+        members.push([
+          isComponents ? name : (next ?? name),
+          renamed(flow, value, events, groups, section, name)
+        ])
       }
       if (!members.length) continue
       if (container === NONE) missing.push([section, Object.fromEntries(members)])
@@ -381,6 +398,7 @@ export class FlowActions {
     if (this.flow.isBroken) return null
     const edits = new Edits(this.tape)
     this.fill(edits, this.flow.entryOf(component), slot, event)
+    if (edits.isEmpty) return null
     if (creates) this.addTo(edits, 'events', event, creates)
     return edits.finish()
   }
@@ -414,6 +432,15 @@ export class FlowActions {
       ? { event: question.event, target: 'self' }
       : question.event
     const value = merged(starter, wrap(slot.path, definition))
+    if (!slot.isDefinition && slot.path.at(-1) === 'spawn_event') {
+      let parent = value
+      for (const key of slot.path.slice(0, -1)) {
+        if (!parent || typeof parent !== 'object') break
+        parent = (parent as Record<string, unknown>)[key === '*' ? '0' : key]
+      }
+      if (parent && typeof parent === 'object' && flow.scalarOwner(name, 'spawn_event', parent))
+        return null
+    }
     if (container === NONE) this.addTo(edits, 'components', name, value)
     else edits.append(container, name, value)
     if (question.creates) this.addTo(edits, 'events', question.event, question.creates)
@@ -427,6 +454,14 @@ export class FlowActions {
     for (let index = 0; index < slot.path.length; index++) {
       const key = slot.path[index]!
       const isList = key === '*'
+      // A single object can stand in for a list of one.
+      if (isList && tape.kind(entry) === OBJECT) continue
+      if (
+        !slot.isDefinition &&
+        index === slot.path.length - 1 &&
+        this.flow.scalarOwner(tape.keyText(component), key, entry)
+      )
+        return
       const next = isList ? NONE : tape.named(entry, key)
       const fits = isList ? tape.kind(entry) === ARRAY : tape.kind(entry) === OBJECT
       if (next !== NONE && fits) {
@@ -435,11 +470,7 @@ export class FlowActions {
       }
       value = wrap(slot.path.slice(index + 1), value)
       if (fits) edits.append(entry, isList ? null : key, value)
-      else if (isList && tape.kind(entry) === OBJECT) {
-        // Many components take a single object in the place of a list with one.
-        const rest = slot.path.slice(index + 1)
-        this.fill(edits, entry, { ...slot, path: rest }, event)
-      } else edits.replace(entry, isList ? [value] : { [key]: value })
+      else edits.replace(entry, isList ? [value] : { [key]: value })
       return
     }
     if (tape.kind(entry) === OBJECT && slot.isDefinition) {
@@ -783,19 +814,51 @@ function scalarOf(tape: Tape, entry: number): RowValue | null {
 
 /** A value that mentions events and groups by their new names. */
 function renamed(
+  flow: FlowDocument,
   value: unknown,
   events: ReadonlyMap<string, string>,
   groups: ReadonlyMap<string, string>,
-  key = ''
+  section: keyof FlowClip,
+  name: string
 ): unknown {
-  // `add` and `remove` have a short form, in which the names come right away.
-  const isGroups = key === 'component_groups' || key === 'add' || key === 'remove'
-  const names = key === 'event' || key === 'trigger' ? events : isGroups ? groups : null
-  if (typeof value === 'string') return names?.get(value) ?? value
-  if (Array.isArray(value))
-    return value.map(item => renamed(item, events, groups, typeof item === 'string' ? key : ''))
-  if (!value || typeof value !== 'object') return value
-  return Object.fromEntries(
-    Object.entries(value).map(([name, item]) => [name, renamed(item, events, groups, name)])
-  )
+  const path: (string | null)[] = []
+  function visit(item: unknown, component: string | null, key = '', parent?: object): unknown {
+    if (typeof item === 'string') {
+      if (component && flow.isScalarSlot(component, path)) {
+        if (parent && flow.scalarOwner(component, key, parent)) return item
+        return events.get(item) ?? item
+      }
+      if (key === 'event' || key === 'trigger') {
+        const target = (parent as { target?: unknown } | undefined)?.target
+        if (key === 'event' && typeof target === 'string' && target !== 'self') return item
+        return events.get(item) ?? item
+      }
+      // Short forms of add and remove contain group names directly.
+      if (key === 'component_groups' || key === 'add' || key === 'remove')
+        return groups.get(item) ?? item
+      return item
+    }
+    if (!item || typeof item !== 'object') return item
+    if (Array.isArray(item)) {
+      path.push(null)
+      const result = item.map(child =>
+        visit(child, component, typeof child === 'string' ? key : '', item)
+      )
+      path.pop()
+      return result
+    }
+    return Object.fromEntries(
+      Object.entries(item).map(([field, child]) => {
+        path.push(field)
+        const result = visit(child, component, field, item)
+        path.pop()
+        return [field, result]
+      })
+    )
+  }
+  if (section === 'component_groups' && value && typeof value === 'object' && !Array.isArray(value))
+    return Object.fromEntries(
+      Object.entries(value).map(([field, child]) => [field, visit(child, field)])
+    )
+  return visit(value, section === 'components' ? name : null)
 }

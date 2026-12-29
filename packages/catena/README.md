@@ -24,21 +24,16 @@ _One graph with 4,788 cards, drawn with WebGPU. The blue frame on the small map 
 
 ## Fast, however large it gets
 
-A 120 Hz screen gives a graph 8.3 ms for a frame. **With 4,800 cards and 7,680 wires, Catena drags a card in 0.4 ms.** Dragging 500 of them takes just as long.
+A 120 Hz screen gives the whole application 8.33 ms per frame. With 4,800 cards
+and 7,680 wires, the graph uses **1.81 MB of JS heap and backing storage** with
+WebGPU and 1.55 MB with the DOM. Both renderers together download in **24.7 KiB gzip**.
 
-| Milliseconds, lower is better | **WebGPU** |      DOM |
-| ----------------------------- | ---------: | -------: |
-| Pan                           |   **0.28** |     0.51 |
-| Pan with everything visible   |   **0.26** |     1.70 |
-| Zoom                          |       0.69 | **0.24** |
-| Drag one card                 |   **0.40** |     0.55 |
-| Drag 500 cards                |   **0.39** |     0.56 |
-| Open the first graph          |       12.2 |  **6.6** |
-| Open another graph            |   **10.1** |     11.5 |
-
-The whole graph takes 2.5 MB of memory. The engine is **25.0 KB** to download, with both ways of drawing.
-
-These are medians of five browsers without a window. They count the work of the main thread, not of the graphics card, and are scaled to full CPU speed. There's one thing left to win: opening a graph this large takes a little longer than one frame at 120 Hz.
+On one Mac, a pan took 0.33 ms of main-thread work and 0.66 ms of GPU work at
+normal zoom. With every card and the minimap on screen, the GPU took 3.21 ms.
+The DOM fallback took 4.28 ms of main-thread work per frame in that overview.
+Cold opens, entering the overview and some longer pan steps still exceed a frame.
+See the [measurements and limitations](docs/how-it-works.md#what-changed-on-the-4800-card-graph)
+for the fixtures, run counts and before/after results.
 
 ## It only works on what changed
 
@@ -46,7 +41,7 @@ These are medians of five browsers without a window. They count the work of the 
   <img src="images/flow.svg" width="100%" alt="Catena keeps a graph of 4,800 cards in arrays. Moving a card sends only its 24 bytes, and its wires follow. Moving the camera sends no card again. WebGPU draws the graph, or the DOM on phones, Linux and in older browsers.">
 </p>
 
-A graph is just numbers in arrays, and your graphics card has a copy of them. When you move a card, only its 24 bytes are sent again. Its wires need nothing at all, because the graphics card looks up where their ends are.
+The GPU keeps the card data and a list of nearby cards and wires. Moving one card inside the current margin updates 24 bytes of card data. The shader looks up the wire ends. Panning or dragging beyond the margin rebuilds the list.
 
 Without WebGPU, the DOM draws the same graph. It only has elements for the cards you see, and reuses them for others. [How Catena works](docs/how-it-works.md) walks through the parts.
 

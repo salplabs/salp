@@ -274,3 +274,37 @@ it('calls components something else without building any card again', () => {
   expect(labels(flow).flat()).toContain('4 more')
   expect(Array.from(graph.wireTag)).toEqual(wires)
 })
+
+it('edits one property without disconnecting the other components in its group', () => {
+  const { flow, replace, document } = open(
+    ENTITY.replace('"minecraft:is_baby": {}', '"minecraft:health": {"value": 123}')
+  )
+  const changes = flow.graph.watch()
+  replace('123', '456')
+  expect(changes.contents.count).toBe(1)
+  expect(changes.firstWire).toBe(Infinity)
+  expect(describe(flow)).toEqual(describe(new FlowDocument(document)))
+})
+
+it('keeps parent rows and wire sources across scratch growth in nested steps', () => {
+  const entries = Array.from({ length: 80 }, (_, index) => ({
+    trigger: 'demo:target',
+    weight: index
+  }))
+  const { flow, document, replace } = open(
+    JSON.stringify({
+      events: {
+        root: {
+          sequence: [{ randomize: entries }, { trigger: 'demo:target' }],
+          trigger: 'demo:target'
+        },
+        'demo:target': {}
+      }
+    })
+  )
+  expect(flow.graph.wireCount).toBe(84)
+  replace('"weight":55', '"weight":1000')
+  expect(describe(flow)).toEqual(describe(new FlowDocument(document)))
+  document.history.undo(document, null as never)
+  expect(describe(flow)).toEqual(describe(new FlowDocument(document)))
+})

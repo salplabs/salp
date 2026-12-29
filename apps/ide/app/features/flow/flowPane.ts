@@ -493,8 +493,10 @@ export class FlowPane implements Host {
   /** The wire that gets another start goes first, and both are one step for undo. */
   private settleQuestion({ replaces }: Question, answer: () => Changes | null): boolean {
     const group = this.nextGroup()
-    if (replaces !== undefined && !this.apply(this.actions.disconnect(replaces), group))
-      return false
+    if (replaces !== undefined) {
+      // Validate before disconnecting. Afterwards the tape offsets may have changed.
+      if (!answer()?.length || !this.apply(this.actions.disconnect(replaces), group)) return false
+    }
     return this.apply(answer(), group)
   }
 

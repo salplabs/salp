@@ -23,9 +23,8 @@ export class Letters {
   /** Pairs of the first letter that has to be uploaded and the one after the last. */
   readonly changed: number[] = []
 
+  /** A negative capacity means the text must be laid out again. Zero means unseen. */
   #room = new Int32Array(64)
-  #isStale = new Uint8Array(64)
-  #staleCount = 0
   readonly #ranges = new Ranges()
   readonly #line = new Int32Array(256)
   /** Stage one node so its range only needs to fit the glyphs left after clipping. */
@@ -38,27 +37,24 @@ export class Letters {
   change({ list, count }: Pick<SlotSet, 'list' | 'count'>): void {
     for (let at = 0; at < count; at++) {
       const node = list[at]!
-      if (node >= this.first.length) {
-        this.first = grown(this.first, node + 1)
-        this.count = grown(this.count, node + 1)
-        this.#room = grown(this.#room, node + 1)
-        this.#isStale = grown(this.#isStale, node + 1)
-      }
-      const isLive = this.graph.isLive(node)
-      if (!isLive) this.#move(node, 0)
-      this.#staleCount += Number(isLive) - this.#isStale[node]!
-      this.#isStale[node] = Number(isLive)
+      if (!this.#room[node]) continue
+      if (this.graph.isLive(node)) this.#room[node] = -Math.abs(this.#room[node]!)
+      else this.#move(node, 0)
     }
   }
 
   /** Lays out the texts of nodes that are visible, unless that was done before. */
   layout(nodes: Int32Array, count: number, glyphs: TextGlyphs): void {
-    if (!this.#staleCount) return
+    const end = this.graph.nodeEnd
+    if (end > this.#room.length) {
+      this.first = grown(this.first, end)
+      this.count = grown(this.count, end)
+      this.#room = grown(this.#room, end)
+    }
     for (let at = 0; at < count; at++) {
       const node = nodes[at]!
-      if (!this.#isStale[node]) continue
-      this.#isStale[node] = 0
-      this.#staleCount--
+      if (this.#room[node]! > 0) continue
+      this.#room[node] = -this.#room[node]!
       this.#layoutNode(node, glyphs)
     }
   }
@@ -92,7 +88,8 @@ export class Letters {
       const name = isFrame && !index ? Math.ceil(glyphs.width) << 16 : 0
       this.#write(node, count, TEXT_INSET, top, paint, glyphs.advances, name)
     }
-    if (this.#written > this.#room[node]!) this.#move(node, this.#written)
+    const needed = Math.max(8, this.#written)
+    if (needed > this.#room[node]!) this.#move(node, needed)
     const first = this.first[node]!
     this.data.set(this.#staged.subarray(0, this.#written * GLYPH), first * GLYPH)
     const end = first + this.#written
@@ -104,7 +101,7 @@ export class Letters {
 
   /** Gives a node another range, or none, and leaves nothing behind in its old one. */
   #move(node: number, needed: number): void {
-    const room = this.#room[node]!
+    const room = Math.abs(this.#room[node]!)
     if (room) {
       const first = this.first[node]!
       const last = first + this.count[node]!
@@ -112,7 +109,7 @@ export class Letters {
       this.#touch(first, last)
       this.#ranges.release(first, room)
     }
-    const next = needed ? Math.max(8, Ranges.sizeFor(needed)) : 0
+    const next = Ranges.sizeFor(needed)
     this.first[node] = next ? this.#ranges.take(next) : 0
     this.count[node] = 0
     this.#room[node] = next

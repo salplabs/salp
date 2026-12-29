@@ -1,7 +1,9 @@
 import { expect, it } from 'vite-plus/test'
-import { neighbour, nodeAt, nodesIn, pinAt, wireAt } from './geometry'
+import { neighbour, nodeAt, nodesIn, pinAt, Visible, wireAt } from './geometry'
 import { Scene } from './scene'
 import {
+  Changes,
+  COLLAPSED,
   FRAME,
   Graph,
   HIDDEN,
@@ -166,4 +168,278 @@ it('gives a card another kind and a wire another style without changing anything
   expect(kindOf(graph.look[a * 2]!)).toBe(9)
   expect(graph.hasFlag(a, SELECTED)).toBe(true)
   expect([graph.wireFrom(wire), graph.wireStyle(wire)]).toEqual([right(graph, a), 2])
+})
+
+it('keeps crossing wires and reuses the draw list until the viewport or geometry leaves it', () => {
+  const graph = new Graph()
+  const a = addCard(graph, 1, -900, -400)
+  const b = addCard(graph, 1, 1200, 900)
+  const wire = graph.connect(right(graph, a), left(graph, b), 3)
+  for (let i = 0; i < 200; i++) {
+    const node = addCard(graph, 5, 2000, 2000 + i * 120)
+    graph.connect(right(graph, node), left(graph, b))
+  }
+  const scene = new Scene(graph)
+  scene.width = scene.height = 500
+  const changes = graph.watch()
+  const list = new Visible()
+  expect(list.update(scene, changes)).toBe(true)
+  expect(list.count).toBe(0)
+  expect([...list.data.subarray(0, list.end)]).toEqual([graph.wire[0], graph.wire[1], wire])
+  changes.clear()
+  scene.x += 50
+  expect(list.update(scene, changes)).toBe(false)
+  graph.setWireStyle(wire, 5)
+  expect(list.update(scene, changes)).toBe(true)
+  expect(list.data[0]).toBe(graph.wire[0])
+  changes.clear()
+  graph.moveNode(a, 2000, 2000)
+  expect(list.update(scene, changes)).toBe(true)
+  expect(list.end).toBe(0)
+  changes.clear()
+  scene.x = scene.y = 2000
+  expect(list.update(scene, changes)).toBe(true)
+  expect(list.count).toBeGreaterThan(1)
+})
+
+it('tracks the exact pin rows without invalidating labels, including vacated rows', () => {
+  const graph = new Graph()
+  const a = addCard(graph, 3)
+  const b = addCard(graph, 5)
+  const changes = graph.watch()
+  const first = graph.firstRow[a]!
+  const revision = graph.revision
+  const wire = graph.connect(right(graph, a), left(graph, b))
+  expect(changes.rows.count).toBe(2)
+  expect(changes.contents.count).toBe(0)
+  expect(graph.revision).toBe(revision)
+  changes.clear()
+  graph.setRow(first, graph.strings.id('new label'), 0, rowBits(1, 2))
+  expect(changes.rows.count).toBe(0)
+  expect(changes.contents.count).toBe(1)
+  changes.clear()
+  graph.setRowCount(a, 12)
+  expect(changes.rows.has(first)).toBe(true)
+  expect(changes.rows.has(graph.firstRow[a]!)).toBe(true)
+  expect(graph.row[first * 2 + 1]).toBe(0)
+  expect(graph.wireFrom(wire)).toBe(right(graph, a))
+})
+
+it('spends the viewport margin once per group move and never misses an entering node', () => {
+  const graph = new Graph()
+  const scene = new Scene(graph)
+  scene.width = scene.height = 500
+  const nodes = Array.from({ length: 500 }, () => addCard(graph, 1, 630, 20))
+  const changes = graph.watch()
+  const list = new Visible()
+  list.update(scene, changes)
+  expect(list.count).toBe(0)
+  changes.clear()
+  for (const node of nodes) graph.moveNode(node, 570, 20)
+  expect(list.update(scene, changes)).toBe(false)
+  changes.clear()
+  graph.moveNode(nodes[0]!, 530, 20)
+  graph.moveNode(nodes[0]!, 490, 20)
+  expect(list.update(scene, changes)).toBe(true)
+  expect([...list.data.subarray(0, list.count)]).toContain(nodes[0])
+})
+
+it('keeps a collapsed hub busy across row relocation until only eight wires remain', () => {
+  const graph = new Graph()
+  const frame = graph.addNode(0, FRAME)
+  graph.sizeNode(frame, 200, 80)
+  graph.moveNode(frame, 50, 50)
+  const hub = addCard(graph, 1, 2000, 0)
+  graph.setParent(hub, frame)
+  graph.setFlag(hub, HIDDEN, true)
+  const from = addCard(graph, 1, 2600, 0)
+  const wires = Array.from({ length: 1024 }, () =>
+    graph.connect(right(graph, from), left(graph, hub))
+  )
+  const scene = new Scene(graph)
+  scene.width = scene.height = 400
+  const changes = graph.watch()
+  const list = new Visible()
+  list.update(scene, changes)
+  expect(list.end - list.count).toBe(3 * wires.length)
+  changes.clear()
+  graph.setRowCount(hub, 9)
+  expect(graph.isBusy(wires[0]!)).toBe(true)
+  expect(list.update(scene, changes)).toBe(true)
+  expect(list.data[list.count + 1]).toBe(left(graph, hub))
+  while (wires.length > 9) graph.disconnect(wires.pop()!)
+  expect(graph.isBusy(wires[0]!)).toBe(true)
+  graph.disconnect(wires.pop()!)
+  expect(graph.isBusy(wires[0]!)).toBe(false)
+  changes.clear()
+  graph.setFlag(hub, HIDDEN, false)
+  expect(list.update(scene, changes)).toBe(true)
+  expect(list.end).toBe(list.count)
+})
+
+it('matches fresh wire scans before paint, after slot reuse and outside the previous view', () => {
+  const graph = new Graph()
+  const a = addCard(graph, 1)
+  const b = addCard(graph, 1, 400)
+  const c = addCard(graph, 1, 1400)
+  const d = addCard(graph, 1, 1800)
+  const scene = new Scene(graph)
+  scene.width = scene.height = 600
+  const changes = graph.watch()
+  const list = scene.visible
+  const verify = () => {
+    const fresh = new Scene(graph)
+    fresh.width = fresh.height = 600
+    const y = graph.pinY(right(graph, a))
+    for (const x of [300, 1700]) expect(wireAt(scene, x, y, 4)).toBe(wireAt(fresh, x, y, 4))
+    list.update(scene, changes)
+    changes.clear()
+    fresh.visible.update(fresh, new Changes())
+    expect(list.data.slice(0, list.end)).toEqual(fresh.visible.data.slice(0, fresh.visible.end))
+    for (const x of [300, 1700]) expect(wireAt(scene, x, y, 4)).toBe(wireAt(fresh, x, y, 4))
+  }
+  verify()
+  const first = graph.connect(right(graph, a), left(graph, b))
+  verify()
+  graph.connect(right(graph, c), left(graph, d))
+  graph.connect(right(graph, a), left(graph, c))
+  verify()
+  graph.disconnect(first)
+  verify()
+  expect(graph.connect(right(graph, b), left(graph, a))).toBe(first)
+  verify()
+})
+
+it('grows each family of columns in one store without aliasing tags or geometry', () => {
+  const graph = new Graph()
+  const hub = addCard(graph, 1)
+  for (let n = 1; n < 650; n++) {
+    const node = addCard(graph, 3, n + 0.5, -n)
+    graph.tag[node] = n
+    graph.rowTag[graph.firstRow[node]!] = n * 3
+    const wire = graph.connect(right(graph, node), left(graph, hub))
+    graph.wireTag[wire] = n * 7
+  }
+  expect(graph.box.buffer).toBe(graph.order.buffer)
+  expect(graph.row.buffer).toBe(graph.firstWire.buffer)
+  expect(graph.wire.buffer).toBe(graph.wireTag.buffer)
+  for (let n = 1; n < 650; n++) {
+    expect(graph.box[n * 4]).toBe(n + 0.5)
+    expect(graph.tag[n]).toBe(n)
+    expect(graph.rowTag[graph.firstRow[n]!]).toBe(n * 3)
+    expect(graph.wireTag[n - 1]).toBe(n * 7)
+  }
+})
+
+it('matches full node and pin hits across a pending move and a raised card', () => {
+  const graph = new Graph()
+  const a = addCard(graph, 1)
+  const b = addCard(graph, 1, 1500)
+  const scene = new Scene(graph)
+  scene.width = scene.height = 500
+  const list = scene.visible
+  const changes = graph.watch()
+  const check = () => {
+    for (const x of [-1, 0, 100, 200, 201, 1500]) {
+      expect(nodeAt(graph, x, 12, list)).toBe(nodeAt(graph, x, 12))
+      expect(pinAt(graph, x, 12, 8, list)).toBe(pinAt(graph, x, 12, 8))
+    }
+    list.update(scene, changes)
+    changes.clear()
+  }
+  check()
+  check()
+  graph.moveNode(b, 0, 0)
+  check()
+  graph.raise(a)
+  check()
+  check()
+})
+
+it('keeps the same physical grid across scale thresholds and fractional densities', () => {
+  const scene = new Scene(new Graph())
+  for (const scale of [0.05, 0.0625, 0.1, 0.12499, 0.125, 0.25, 0.499, 0.5, 1, 3]) {
+    scene.scale = scale
+    for (const density of [1, 1.25, 2]) {
+      const expected = 20 * 2 ** Math.max(0, Math.ceil(Math.log2(0.5 / scale))) * scale * density
+      expect(scene.gridStep(density)).toBe(expected)
+    }
+  }
+})
+
+it('culls wires against both endpoints without dropping curves on fractional edges', () => {
+  const graph = new Graph()
+  const scene = new Scene(graph)
+  scene.width = 480
+  scene.height = 320
+  const cards = []
+  for (let n = 0; n < 128; n++)
+    cards.push(addCard(graph, 2, (n % 16) * 170.25 - 1300, Math.floor(n / 16) * 200.5 - 500))
+  for (let n = 0; n < cards.length; n++)
+    graph.connect(right(graph, cards[n]!, n % 2), left(graph, cards[(n * 17 + 3) % 128]!))
+  for (const zoom of [0.05, 0.425, 1, 2.75]) {
+    scene.scale = zoom
+    for (let step = -2; step <= 2; step++) {
+      scene.x = step * 275.75
+      scene.y = -step * 111.125
+      const list = scene.visible
+      list.update(scene, new Changes())
+      const got = []
+      for (let i = list.count + 2; i < list.end; i += 3) got.push(list.data[i])
+      const expected = []
+      for (let i = 0; i < graph.wireEnd; i++) {
+        const a = graph.wireFrom(i)
+        const b = graph.wireTo(i)
+        if (
+          Math.max(graph.pinX(a), graph.pinX(b)) + 240 >= scene.x - 120 / zoom &&
+          Math.min(graph.pinX(a), graph.pinX(b)) - 240 <= scene.x + (scene.width + 120) / zoom &&
+          Math.max(graph.pinY(a), graph.pinY(b)) >= scene.y - 120 / zoom &&
+          Math.min(graph.pinY(a), graph.pinY(b)) <= scene.y + (scene.height + 120) / zoom
+        )
+          expected.push(i)
+      }
+      expect(got).toEqual(expected)
+    }
+  }
+})
+
+it('sizes the visible list for the viewport and grows it without losing cards or wires', () => {
+  const graph = new Graph()
+  const scene = new Scene(graph)
+  scene.width = scene.height = 300
+  for (let i = 0; i < 2048; i++) {
+    const node = addCard(graph, 1, i * 500, 0)
+    if (i) graph.connect(right(graph, node - 1), left(graph, node))
+  }
+  const list = scene.visible
+  list.update(scene, new Changes())
+  expect(list.data.length).toBeLessThan(128)
+  scene.width = graph.nodeCount * 500
+  list.update(scene, new Changes())
+  expect(list.count).toBe(graph.nodeCount)
+  expect(list.end).toBe(graph.nodeCount + graph.wireCount * 3)
+  for (let i = 0; i < graph.nodeCount; i++) expect(list.data[i]).toBe(i)
+  for (let i = 0; i < graph.wireCount; i++) expect(list.data[list.count + 3 * i + 2]).toBe(i)
+})
+
+it('ignores a wire entirely inside a collapsed frame before and after drawing', () => {
+  const graph = new Graph()
+  const frame = graph.addNode(0, FRAME | COLLAPSED)
+  graph.sizeNode(frame, 200, 80)
+  const a = addCard(graph, 1)
+  const b = addCard(graph, 1)
+  for (const card of [a, b]) {
+    graph.setParent(card, frame)
+    graph.setFlag(card, HIDDEN, true)
+  }
+  const from = right(graph, a)
+  graph.connect(from, left(graph, b))
+  const scene = new Scene(graph)
+  scene.width = scene.height = 400
+  const changes = graph.watch()
+  const hit = () => wireAt(scene, 100, graph.pinY(from), 4)
+  expect(hit()).toBe(NONE)
+  scene.visible.update(scene, changes)
+  changes.clear()
+  expect(hit()).toBe(NONE)
 })
