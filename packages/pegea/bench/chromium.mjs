@@ -122,7 +122,15 @@ export async function servePage(root, use) {
     configFile: false,
     logLevel: 'error',
     build: { outDir },
-    preview: { host: '127.0.0.1', port: 0 }
+    preview: {
+      host: '127.0.0.1',
+      port: 0,
+      // Such a page may read the clock to 5 µs instead of 100.
+      headers: {
+        'Cross-Origin-Opener-Policy': 'same-origin',
+        'Cross-Origin-Embedder-Policy': 'require-corp'
+      }
+    }
   })
   try {
     await use(server.resolvedUrls.local[0])

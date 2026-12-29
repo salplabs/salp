@@ -1,4 +1,4 @@
-import { MarkBuffer, MarkSet } from '../marks/markSet'
+import { countBefore, MarkBuffer, MarkSet } from '../marks/markSet'
 import { mapPosition, type Change } from '../model/changes'
 import type { Update } from '../model/document'
 import { createSelection, mainRange, rangeFrom, rangeTo } from '../model/selection'
@@ -114,7 +114,7 @@ export class Search {
     const from = rangeFrom(range)
     const match = from < this.knownTo ? this.matches.nearest(from, 1) : null
     return match?.from === from && match.to === rangeTo(range)
-      ? this.matches.countBefore(from) + 1
+      ? countBefore(this.matches, from) + 1
       : 0
   }
 
