@@ -35,19 +35,17 @@ export function codeLanguage(id: string, languages?: readonly ContributedLanguag
   let language = contributed.get(description)
   if (!language) {
     const { lineComment, indentation, lexer } = description
-    language = createBlockLanguage({
-      name: id,
-      lineComment: lineComment ?? undefined,
-      indentation: indentation ?? undefined
-    })
-    if (lexer) {
-      try {
-        const local = manifestLanguage(id, lexer)
-        language = { ...language, ...local, lineComment: local.lineComment ?? language.lineComment }
-      } catch {
-        // Discovery reports invalid manifests. A stale server registration still opens as text.
-        language = plainText
-      }
+    try {
+      const local = lexer && manifestLanguage(id, lexer)
+      const block = createBlockLanguage({
+        name: id,
+        lineComment: local?.lineComment ?? lineComment ?? undefined,
+        indentation: indentation ?? undefined
+      })
+      language = local ? { ...block, ...local, lineComment: block.lineComment } : block
+    } catch {
+      // Discovery reports invalid manifests. A stale server registration still opens as text.
+      language = plainText
     }
     contributed.set(description, language)
   }
