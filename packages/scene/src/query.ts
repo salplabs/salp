@@ -66,7 +66,7 @@ export class Box3 {
     return this
   }
   getCenter(q: Vector3) {
-    return this.isEmpty() ? q.setScalar(0) : q.addVectors(this.min, this.max).multiplyScalar(0.5)
+    return this.isEmpty() ? q.setScalar(0) : q.copy(this.min).add(this.max).multiplyScalar(0.5)
   }
   getSize(q: Vector3) {
     return this.isEmpty() ? q.setScalar(0) : q.subVectors(this.max, this.min)

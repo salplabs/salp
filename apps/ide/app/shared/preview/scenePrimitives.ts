@@ -34,7 +34,6 @@ export {
   Raycaster,
   Scene,
   SphereGeometry,
-  Spherical,
   Vector2,
   Vector3
 } from '@salpland/scene'

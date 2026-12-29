@@ -3,8 +3,7 @@ import { Object3D } from './nodes'
 import { Box3, Sphere, type Intersection, type Raycaster } from './query'
 export const FrontSide = 0,
   BackSide = 1,
-  DoubleSide = 2,
-  DynamicDrawUsage = 35048
+  DoubleSide = 2
 function linear(c: number) {
   return c < 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4
 }
@@ -188,9 +187,6 @@ export class BufferAttribute {
   }
   clearUpdateRanges() {
     this.updateRanges.length = 0
-  }
-  setUsage(_usage: number) {
-    return this
   }
   clone() {
     return new BufferAttribute(this.array.slice(), this.itemSize, this.normalized)

@@ -51,9 +51,6 @@ export class Vector3 extends Point {
   subVectors(a: Point3, b: Point3) {
     return this.set(a.x - b.x, a.y - b.y, a.z - b.z)
   }
-  addVectors(a: Point3, b: Point3) {
-    return this.set(a.x + b.x, a.y + b.y, a.z + b.z)
-  }
   multiplyScalar(s: number) {
     return this.set(this.x * s, this.y * s, this.z * s)
   }
@@ -83,10 +80,6 @@ export class Vector3 extends Point {
       b = this.setFromMatrixColumn(m, 1).length(),
       c = this.setFromMatrixColumn(m, 2).length()
     return this.set(a, b, c)
-  }
-  setFromSpherical(s: Spherical) {
-    const r = s.radius * Math.sin(s.phi)
-    return this.set(r * Math.sin(s.theta), s.radius * Math.cos(s.phi), r * Math.cos(s.theta))
   }
   applyEuler(e: Euler) {
     return this.applyQuaternion(spin.setFromEuler(e))
@@ -120,19 +113,6 @@ export class Vector3 extends Point {
   }
   unproject(c: View) {
     return this.applyMatrix4(c.projectionMatrixInverse).applyMatrix4(c.matrixWorld)
-  }
-}
-export class Spherical {
-  constructor(
-    public radius = 1,
-    public phi = 0,
-    public theta = 0
-  ) {}
-  setFromVector3(v: Vector3) {
-    this.radius = v.length()
-    this.phi = this.radius ? Math.acos(MathUtils.clamp(v.y / this.radius, -1, 1)) : 0
-    this.theta = Math.atan2(v.x, v.z)
-    return this
   }
 }
 type Order = 'XYZ' | 'YXZ' | 'ZYX' | 'ZXY'
