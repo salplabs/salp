@@ -17,7 +17,7 @@ import {
   type Text,
   type Update
 } from '@salpland/pegea/document'
-import { controlFor, GROUP, isVector, LIST } from './control'
+import { controlFor, GROUP, isVector, LIST, TEXT } from './control'
 import {
   isSuggested,
   propertyOf,
@@ -30,7 +30,7 @@ import { lineOf, typeOf, type ValueType } from './formText'
 import { humanizeKey, jsonValueType, schemaValueTypes, starterValue } from './formValues'
 import type { FormFix, FormIssue } from './formValidation'
 import { findIssues, type FoundIssue } from './issuePlaces'
-import { ABSENT, FIELD, PROBLEM, Rows } from './rows'
+import { ABSENT, COMMENT, FIELD, PROBLEM, Rows } from './rows'
 import { Shapes } from './shapes'
 
 /** What a form remembers about a value, wherever the value goes. */
@@ -50,6 +50,8 @@ const MOST_OFFERS = 200
 const MOST_GROUPS = 8
 
 export interface FormOptions {
+  /** Standalone JSONC editors show comments. Embedded property forms can omit them. */
+  readonly comments?: boolean
   /** The part of the file that the form shows. */
   readonly root?: string
   /**
@@ -77,6 +79,7 @@ export interface Candidate {
 
 /** What a row shows, wherever it goes. An absent setting is known by its owner and name. */
 export interface Place {
+  readonly commentRow?: number
   readonly handle: number
   readonly name: string | null
   /** How far below its value a problem is, or 0. */
@@ -172,7 +175,7 @@ export class FormDocument {
     this.isPaged = !!options.isPaged
     this.showsAll = !!options.showsAll
     this.page = options.page ?? this.base
-    this.tape = new Tape(document.text, this.strings)
+    this.tape = new Tape(document.text, this.strings, options.comments)
     this.isFresh = !options.open
     if (options.open) for (const pointer of options.open) this.openAt(pointer)
     else this.openFirst()
@@ -226,6 +229,7 @@ export class FormDocument {
     if (!changes.length) return
     const { tape, moved } = this
     const { count } = tape
+    const oldComments = tape.comments?.count ?? 0
     const wasBroken = this.isBroken
     if (!tape.update(after, changes)) {
       this.changed(wasBroken)
@@ -237,7 +241,14 @@ export class FormDocument {
     else for (let at = 0; at < tape.lostCount; at++) this.release(tape.lost[at]!)
     this.moved = null
     if (moved || hasMoved) tape.retag(this.entries, moved ? moved.first : first)
-    if (isSameShape && !moved && !this.query && !wasBroken && !this.hasOtherVectors()) {
+    if (
+      isSameShape &&
+      !tape.commentsChanged &&
+      !moved &&
+      !this.query &&
+      !wasBroken &&
+      !this.hasOtherVectors()
+    ) {
       this.changed(true)
       return
     }
@@ -247,7 +258,8 @@ export class FormDocument {
     const hasSameProblems = this.followProblems()
     if (this.needle) this.search()
     const isPart = hasSameProblems && !wasBroken && container !== NONE && this.canListPart
-    if (isPart) this.listGroup(container, tape.count - count)
+    if (isPart)
+      this.listGroup(container, tape.count - count, (tape.comments?.count ?? 0) - oldComments)
     else this.list()
     this.changed(false)
   }
@@ -805,7 +817,7 @@ export class FormDocument {
    * Lists the members of one group again, and leaves everything else where it is. If the file has
    * `grown` in there, whatever is behind the group moves along.
    */
-  private listGroup(group: number, grown = 0): void {
+  private listGroup(group: number, grown = 0, addedComments = 0): void {
     const { tape, rows, part } = this
     if (group === this.root) {
       this.list()
@@ -814,7 +826,7 @@ export class FormDocument {
     const row = rows.of(group)
     let end: number
     if (row === NONE) {
-      if (!grown) return
+      if (!grown && !addedComments) return
       // Nobody sees it, but its place is known from the last row before it.
       end = 0
     } else {
@@ -824,6 +836,7 @@ export class FormDocument {
       const schema = rows.schema[row]!
       part.clear()
       if (tape.kind(group) <= ARRAY && this.isOpen(group) && !isVector(tape, group, schema)) {
+        this.comment = tape.comments?.lowerBound(tape.start(group)) ?? 0
         this.target = part
         this.offset = first
         const depth = rows.depth[row]! + 1
@@ -833,6 +846,19 @@ export class FormDocument {
       }
       rows.splice(first, end, part)
       end = first + part.count
+    }
+    if (addedComments) {
+      const after = tape.end(group)
+      const ranges = tape.comments!
+      const limit = ranges.lowerBound(after) - addedComments
+      // A trailing annotation belongs to the row above the splice, but follows its children in source.
+      for (let i = row; i !== NONE; i = rows.parent[i]!)
+        if (~rows.detail[i]! >= limit) rows.detail[i]! -= addedComments
+      for (let i = end; i < rows.count; i++) {
+        const detail = rows.detail[i]!
+        if (rows.kind[i] === COMMENT && detail >= limit) rows.detail[i]! += addedComments
+        else if (rows.kind[i] === FIELD && ~detail >= limit) rows.detail[i]! -= addedComments
+      }
     }
     if (grown) {
       const { entry, count } = rows
@@ -854,6 +880,8 @@ export class FormDocument {
     if (isPaged && !isSearch) this.root = this.findPage()
     const isGroup = tape.kind(this.root) <= ARRAY
     const schema = this.root === 0 ? null : this.schemaAt(this.root)
+    this.comment = this.root ? (tape.comments?.lowerBound(tape.start(this.root)) ?? 0) : 0
+    if (!query && !this.root) this.commentsBefore(tape.start(0), 0, 0, NONE)
     if (this.hasRootRow) this.listRoot(schema)
     else if (!isGroup) this.add(this.root, 0, NONE, 0, schema)
     else {
@@ -861,6 +889,7 @@ export class FormDocument {
       if (isPaged && isSearch) this.listMatches(this.root, schema)
       else this.listMembers(this.root, this.shapeOf(this.root, schema), 0, NONE, false)
     }
+    if (!query && !this.root) this.commentsBefore(Infinity, 0, 0, NONE)
     this.active = this.findPlace()
   }
 
@@ -893,6 +922,44 @@ export class FormDocument {
     return entry
   }
 
+  /** A single forward merge with the tape. Jump past folded subtrees without walking their comments. */
+  private comment = 0
+
+  private commentsBefore(until: number, owner: number, depth: number, parent: number): void {
+    const { tape, target } = this
+    const ranges = tape.comments
+    if (!ranges) return
+    const { text } = tape
+    while (this.comment < ranges.count && ranges.start(this.comment) < until) {
+      const i = this.comment++
+      const lines = ranges.multiline(i)
+        ? text.lineAt(ranges.end(i)) - text.lineAt(ranges.start(i))
+        : 0
+      target.add(COMMENT, owner, depth, parent, i, null)
+      // Continuations point back to the first row. No line strings are allocated here.
+      for (let n = 1; n <= lines; n++) target.add(COMMENT, owner, depth, parent, -n, null)
+    }
+  }
+
+  commentIndex(row: number): number {
+    const { kind, detail } = this.rows
+    const value = detail[row]!
+    if (kind[row] === FIELD) return value < 0 ? ~value : NONE
+    return kind[row] !== COMMENT ? NONE : value < 0 ? detail[row + value]! : value
+  }
+
+  commentLine(row: number): string {
+    const ranges = this.tape.comments!
+    const i = this.commentIndex(row)
+    const { text } = this.document
+    const from = ranges.start(i)
+    if (!ranges.multiline(i)) return text.slice(from, Math.min(from + 512, ranges.end(i))).trimEnd()
+    const part = this.rows.kind[row] === COMMENT ? Math.max(0, -this.rows.detail[row]!) : 0
+    const line = text.lineAt(from) + part
+    const start = part ? text.lineStart(line) : from
+    return text.slice(start, Math.min(start + 512, text.lineEnd(line), ranges.end(i))).trim()
+  }
+
   private listMembers(
     owner: number,
     shape: FormSchema | null,
@@ -902,18 +969,39 @@ export class FormDocument {
   ): void {
     const { tape, matches, isPaged } = this
     const end = tape.after(owner)
+    const comments = !matches && tape.comments?.count ? tape.comments : null
     let index = 0
     for (let at = owner + 1; at < end; at = tape.after(at), index++) {
       const isFound = !matches || matches[tape.after(at)]! > matches[at]!
       if (!isFound && !isWhole) continue
+      if (comments) this.commentsBefore(tape.start(at), owner, depth, parent)
       const schema = this.memberSchema(shape, at)
       const row = this.add(at, depth, parent, index, schema)
-      if (tape.kind(at) > ARRAY || isPaged || isVector(tape, at, schema)) continue
-      const isForced = !!matches && this.hasInnerMatch(at)
-      if (!isForced && !this.isOpen(at)) continue
-      const isAll = isWhole || (!!matches && !!this.ownMatch[at])
-      this.listMembers(at, this.shapeOf(at, schema), depth + 1, row, isAll)
+      if (
+        tape.kind(at) <= ARRAY &&
+        !isPaged &&
+        !isVector(tape, at, schema) &&
+        ((matches && this.hasInnerMatch(at)) || this.isOpen(at))
+      ) {
+        const isAll = isWhole || (!!matches && !!this.ownMatch[at])
+        this.listMembers(at, this.shapeOf(at, schema), depth + 1, row, isAll)
+      }
+      if (!comments || this.comment >= comments.count) continue
+      const stop = tape.end(at)
+      if (comments.start(this.comment) < stop) this.comment = comments.lowerBound(stop)
+      if (
+        this.comment >= comments.count ||
+        !comments.trailing(this.comment) ||
+        isPaged ||
+        tape.key(at) < 0
+      )
+        continue
+      const next = tape.after(at)
+      const start = comments.start(this.comment)
+      if (start < (next < end ? tape.memberStart(next) : tape.end(owner) - 1))
+        this.target.detail[row - this.offset] = ~this.comment++
     }
+    if (comments) this.commentsBefore(tape.end(owner), owner, depth, parent)
     if (tape.kind(owner) === OBJECT) this.listAbsent(owner, shape, depth, parent)
   }
 
@@ -987,6 +1075,7 @@ export class FormDocument {
     const { rows } = this
     const entry = rows.entry[row]!
     return {
+      commentRow: rows.kind[row] === COMMENT ? row : undefined,
       handle: this.handleOf(entry),
       name: rows.kind[row] === ABSENT ? this.nameOf(row) : null,
       problem: rows.kind[row] === PROBLEM ? row - rows.of(entry) : 0
@@ -994,8 +1083,10 @@ export class FormDocument {
   }
 
   /** The row of a place, or {@link NONE} if it is gone or in a closed group. */
-  rowAt({ handle, name, problem }: Place): number {
+  rowAt({ handle, name, problem, commentRow }: Place): number {
     const { rows } = this
+    if (commentRow !== undefined)
+      return commentRow < rows.count && rows.kind[commentRow] === COMMENT ? commentRow : NONE
     const entry = this.entryOf(handle)
     if (entry === NONE) return NONE
     const field = rows.of(entry)
@@ -1158,7 +1249,7 @@ export class FormDocument {
   /** The group that a row is in. */
   ownerOf(row: number): number {
     const entry = this.rows.entry[row]!
-    if (this.rows.kind[row] === ABSENT) return entry
+    if (this.rows.kind[row] === ABSENT || this.rows.kind[row] === COMMENT) return entry
     return entry === this.root ? entry : this.tape.parent(entry)
   }
 
@@ -1174,6 +1265,7 @@ export class FormDocument {
   /** The name as it is in the file, or the place of an item. */
   nameOf(row: number): string {
     const { rows, tape } = this
+    if (rows.kind[row] === COMMENT) return 'Comment'
     if (rows.kind[row] === ABSENT) return this.absentProperty(row).name
     const entry = rows.entry[row]!
     return tape.key(entry) < 0 ? String(rows.detail[row]!) : tape.keyText(entry)
@@ -1192,6 +1284,7 @@ export class FormDocument {
   label(row: number): string {
     const { rows, tape } = this
     const title = this.schemaOf(row)?.title
+    if (rows.kind[row] === COMMENT) return 'Comment'
     if (this.rootLabel && rows.entry[row] === this.root && rows.kind[row] === FIELD)
       return this.rootLabel
     if (rows.kind[row] === ABSENT) return title || humanizeKey(this.absentProperty(row).name)
@@ -1228,6 +1321,7 @@ export class FormDocument {
   control(row: number): number {
     const { rows, tape } = this
     const schema = this.schemaOf(row)
+    if (rows.kind[row] === COMMENT) return TEXT
     const type = this.typeOf(row) ?? 'null'
     if (rows.kind[row] === ABSENT) return controlFor(type, schema, '')
     const entry = rows.entry[row]!
@@ -1301,7 +1395,7 @@ export class FormDocument {
   /** Writes a value into the active row, and into everything that is selected along with it. */
   commit(row: number, value: unknown, group?: symbol): boolean {
     const { rows, tape } = this
-    if (!this.isEditable(row)) return false
+    if (!this.isEditable(row) || rows.kind[row] === COMMENT) return false
     if (rows.kind[row] === ABSENT)
       return this.addMember(rows.entry[row]!, this.nameOf(row), value, group)
     const entry = rows.entry[row]!
@@ -1488,6 +1582,7 @@ export class FormDocument {
    * into the row. Members that exist already get the new value.
    */
   paste(source: string): boolean {
+    if (this.rows.kind[this.active] === COMMENT) return false
     const { active, rows, tape } = this
     const pasted = new Tape(this.document.text.create(source), new Strings())
     const isJson = !pasted.isBroken && pasted.count > 0

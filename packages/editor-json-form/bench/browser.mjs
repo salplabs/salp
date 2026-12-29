@@ -21,6 +21,7 @@ const profiled = option('profile')
 const showsParts = process.argv.includes('--parts')
 /** About 1 MB with 26,000 rows. */
 const GROUPS = 480
+const comments = process.argv.includes('--comments')
 const ACTIONS = [
   'line',
   'page',
@@ -66,7 +67,7 @@ async function measure(browser, url, cpu) {
   await send('Emulation.setCPUThrottlingRate', { rate: cpu })
   const open = async () => {
     const { max, parts } = await traceWork(browser, () =>
-      evaluate(`bench.open(${GROUPS}, true).then(bench.nextFrame)`)
+      evaluate(`bench.open(${GROUPS}, true, ${comments}).then(bench.nextFrame)`)
     )
     return { median: max, p95: max, max, garbage: 0, parts }
   }
@@ -94,7 +95,7 @@ async function measure(browser, url, cpu) {
   await send('Emulation.setCPUThrottlingRate', { rate: 1 })
   const sizes = {}
   if (cpu === 1 && !only) {
-    await evaluate(`bench.close(), bench.open(${GROUPS}, true).then(bench.nextFrame)`)
+    await evaluate(`bench.close(), bench.open(${GROUPS}, true, ${comments}).then(bench.nextFrame)`)
     sizes['memory (MB)'] = (await heap()) - empty
     await evaluate('bench.close(), bench.nextFrame()')
     // What a closed form leaves behind adds up.

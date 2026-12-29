@@ -65,6 +65,7 @@ export class JsonPane {
     const { source, filePath, identity } = options
     const state = jsonFormViewState(options.viewState)
     this.json = new JsonForm(source.document, {
+      comments: true,
       filePath,
       identity,
       codeOptions: () => this.options.codeOptions?.() ?? {},

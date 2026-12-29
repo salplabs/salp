@@ -39,10 +39,24 @@ The form edits the text of that document, so it shares undo and redo with every 
 | `control.ts`      | Which control a value gets                                 |
 | `view/`           | Rows, the input, lists to pick from, gestures and commands |
 
+## Comment rendering
+
+Pass `{ comments: true }` to a standalone form. The parser records sorted, disjoint comment ranges during its normal scan. Each range uses two 32-bit columns with trailing and multiline flags in the length. A shared suffix offset moves later comments during local typing. Moving the edit point materializes only the intervening offsets. Structural edits splice the affected ranges and can move the suffix. This avoids a third column, per-comment objects and a lookup table between rows and ranges.
+
+The row builder merges ranges in source order and skips closed subtrees. Each block line uses a fixed-height row. Desktop trailing line comments reuse a named field's detail slot. The view reads at most 512 characters per visible line and opens the complete body in the shared editor on click. Setting filters omit comments. Embedded forms do not request the index.
+
+## Cache audit
+
+- **Worth revisiting** — `FormDocument.searched` holds a lowercased copy of the file during search. Each new text version can require flattening and lowercasing the entire document. `Shape.matching` avoids repeating a scan per group but still filters suggested properties on every query. `pointers` hides a sort and path reconstruction after changes to open groups.
+- **Lookup cost addressed here** — `Shape.places` used to mask a linear property search after a successful name lookup. The shared name index now stores positions directly. The sparse numeric map avoids allocating a document-sized key table per schema, especially with dynamic identifiers.
+- **Shared schema work** — `propertyLists`, `propertyCache`, `modelSchemas`, `itemSchemas`, the IDE's list wrappers and `Shapes` preserve schema identity. `Shape.members`, the last shape, labels and lowercase labels avoid repeated lazy conversion or formatting. The validation pattern map avoids recompiling regular expressions but retains distinct patterns for the module lifetime.
+- **View state** — pooled rows retain the last drawn values to skip DOM writes. Scroll offsets, selection, schema versions and the comment ranges are live document or view state. No comment text is cached outside the visible row pool.
+
 ## Check the speed
 
 ```sh
 pnpm test
 node bench/browser.mjs # In a browser without a window, against bench/limits.json
+node bench/browser.mjs --cpu=1 --comments # 2,880 standalone and 2,880 trailing comments
 node bench/browser.mjs --cpu=6 --profile=search # As slow as a phone, and where the time goes
 ```

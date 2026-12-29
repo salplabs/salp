@@ -4,7 +4,7 @@ import type { Candidate, FormDocument } from '../formDocument'
 import type { FormOption, FormSchema } from '../formSchema'
 import { validateDynamicKey } from '../formValidation'
 import { humanizeKey, starterValue } from '../formValues'
-import { ABSENT, FIELD, PROBLEM } from '../rows'
+import { ABSENT, COMMENT, FIELD, PROBLEM } from '../rows'
 import { commandForKey, run, toggle, use, type FormCommand } from './commands'
 import { Field, type CodeField } from './field'
 import { Gestures } from './gestures'
@@ -725,6 +725,14 @@ export class FormView {
     }
     if (event.shiftKey) return this.extend(row)
     if (event.metaKey || event.ctrlKey) return this.toggleSelected(row)
+    if (
+      form.rows.kind[row] === COMMENT ||
+      (target as HTMLElement).classList.contains('form-annotation')
+    ) {
+      this.activate(row)
+      this.field.comment(row)
+      return
+    }
     const isValue = !!(target as HTMLElement).closest('.form-value')
     this.activate(row, isValue)
     const part = Number((target as HTMLElement).closest<HTMLElement>('[data-part]')?.dataset.part)

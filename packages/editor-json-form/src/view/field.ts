@@ -1,6 +1,17 @@
 import { evaluateNumberExpression } from '@salpland/editor-model/numberExpression'
 import { NONE } from '@salpland/json-source/tape'
-import { CHOICE, CODE, fitted, LIST, NOTHING, NUMBER, rangeOf, TOGGLE, VECTOR } from '../control'
+import {
+  CHOICE,
+  CODE,
+  fitted,
+  LIST,
+  NOTHING,
+  NUMBER,
+  rangeOf,
+  TEXT,
+  TOGGLE,
+  VECTOR
+} from '../control'
 import type { Place } from '../formDocument'
 import type { FormOption } from '../formSchema'
 import { starterValue } from '../formValues'
@@ -30,6 +41,7 @@ export class Field {
   private control = 0
   private isName = false
   /** The version of the text after the last step that was written, or {@link NONE}. */
+  private commentEdit: { from: number; to: number; block: boolean; version: number } | null = null
   private written = NONE
   private isStepping = false
   private code: CodeField | null = null
@@ -86,6 +98,32 @@ export class Field {
 
   get elements(): HTMLElement[] {
     return [this.input, this.codeSlot, this.color]
+  }
+
+  /** Edit just the body, leaving delimiters and the line ending outside the transaction. */
+  comment(row: number): void {
+    this.finish(true)
+    const { form } = this.view
+    const index = form.commentIndex(row)
+    if (index === NONE || !form.isEditable(row)) return
+    const ranges = form.tape.comments!
+    const { text, version } = form.document
+    const start = ranges.start(index)
+    const block = text.slice(start, start + 2) === '/*'
+    const from = start + 2
+    let to = ranges.end(index)
+    if (block) to -= 2
+    else if (text.slice(to - 1, to) === '\r') to--
+    this.open(row, false)
+    this.commentEdit = { from, to, block, version }
+    this.control = TEXT
+    const body = text.slice(from, to)
+    this.before = withoutReturns(body)
+    this.hasReturns = body !== this.before
+    this.input.setAttribute('aria-label', 'Edit comment')
+    this.input.inputMode = 'text'
+    this.input.placeholder = 'Comment'
+    this.reveal(this.before, false)
   }
 
   /** Edits the value of a row. `text` replaces what is there, as if somebody typed over it. */
@@ -204,6 +242,10 @@ export class Field {
     const { style } = element
     const isPaged = form.isPaged
     style.transform = `translateY(${this.row * view.rowHeight + 2}px)`
+    if (this.commentEdit) {
+      style.left = style.right = '8px'
+      return
+    }
     style.left = isName ? `${isPaged ? 8 : 18 + form.rows.depth[this.row]! * 14}px` : ''
     style.right = isName && !isPaged ? 'calc(100% - var(--form-name))' : ''
     if (isName || control !== VECTOR || isPaged) return
@@ -217,6 +259,7 @@ export class Field {
   follow(): void {
     if (!this.isOpen) return
     const { form } = this.view
+    if (this.commentEdit && this.commentEdit.version !== form.document.version) return this.close()
     const row = form.rowAt(this.at!)
     const isKnown = row !== NONE && (this.isName || form.control(row) > TOGGLE)
     const isPart = !this.isName && this.control === VECTOR
@@ -343,6 +386,8 @@ export class Field {
   private read(): unknown {
     const { text, control, view, row } = this
     const { form } = view
+    if (this.commentEdit && (this.commentEdit.block ? text.includes('*/') : text.includes('\n')))
+      return undefined
     if (control === NUMBER || control === VECTOR) {
       const number = evaluateNumberExpression(text)
       return number === null || !Number.isFinite(number) ? undefined : number
@@ -398,10 +443,15 @@ export class Field {
       form.undo()
       return true
     }
+    const comment = this.commentEdit
     const value = isName ? text.trim() : this.read()
     this.close()
     if (value === undefined || (text === before && written === NONE)) return false
-    if (isName) form.rename(form.rows.entry[row]!, value as string)
+    if (comment) {
+      const { from, to, version } = comment
+      if (version === form.document.version && form.isEditable(row))
+        form.apply([{ from, to, insert: form.document.text.create(value as string) }])
+    } else if (isName) form.rename(form.rows.entry[row]!, value as string)
     else this.write(value, row)
     return false
   }
@@ -414,6 +464,7 @@ export class Field {
   private close(): void {
     this.request++
     this.row = NONE
+    this.commentEdit = null
     this.at = null
     this.view.form.held = NONE
     this.view.picker.close()

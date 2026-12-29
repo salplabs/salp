@@ -1,5 +1,11 @@
 import type { Names, Tape } from '@salpland/json-source/tape'
-import { isSuggested, propertyOf, titleOf, type FormProperty, type FormSchema } from './formSchema'
+import {
+  isSuggested,
+  propertyIndex,
+  titleOf,
+  type FormProperty,
+  type FormSchema
+} from './formSchema'
 
 const NO_PROPERTY = -1
 
@@ -42,8 +48,7 @@ export class Shape {
   private placeOf(key: number): number {
     let place = this.places.get(key)
     if (place === undefined) {
-      const property = propertyOf(this.schema, this.names.text(key))
-      place = property ? this.properties.indexOf(property) : NO_PROPERTY
+      place = propertyIndex(this.properties, this.names.text(key))
       this.places.set(key, place)
     }
     return place

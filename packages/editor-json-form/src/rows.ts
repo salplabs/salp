@@ -8,6 +8,9 @@ export const ABSENT = 1
 /** Something that is wrong with the row above. */
 export const PROBLEM = 2
 
+/** An authored comment. Negative detail on a field is the complement of an inline comment index. */
+export const COMMENT = 3
+
 const COLUMNS = ['kind', 'entry', 'depth', 'parent', 'detail'] as const
 
 /** The visible lines of a form, as one array per property. A long file has tens of thousands. */

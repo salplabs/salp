@@ -1,3 +1,4 @@
+import { CommentRanges, MULTILINE, TRAILING } from './commentRanges'
 import { grown } from '@salpland/columns'
 import type { Text } from '@salpland/pegea/document'
 
@@ -203,6 +204,9 @@ export interface Damage {
 }
 
 export class Tape<T extends Source = Text> {
+  readonly comments?: CommentRanges
+  private readonly pending?: CommentRanges
+  commentsChanged = false
   private entries = new Columns()
   private fresh = new Columns()
   private readonly reader = new Reader()
@@ -232,9 +236,14 @@ export class Tape<T extends Source = Text> {
 
   constructor(
     public text: T,
-    readonly strings: Names
+    readonly strings: Names,
+    captureComments = false
   ) {
-    this.readAll()
+    if (captureComments) {
+      this.comments = new CommentRanges()
+      this.pending = new CommentRanges()
+    }
+    if (!this.readAll()) this.brokenFrom = 0
     this.reader.close()
   }
 
@@ -489,10 +498,12 @@ export class Tape<T extends Source = Text> {
   }
 
   private read(text: T, changes: readonly Span[]): boolean {
+    this.commentsChanged = false
     this.lostCount = 0
     const delta = text.length - this.text.length
     this.text = text
     if (!changes.length) return !this.isBroken
+    if (this.comments?.count && this.isBroken) return this.readAll()
     if (!this.isBroken && this.count && this.updateLeaves(changes)) return true
     let { from } = changes[0]!
     let { to } = changes[changes.length - 1]!
@@ -573,6 +584,7 @@ export class Tape<T extends Source = Text> {
       const leaf = this.leaves[index]!
       const grown = this.growth[index]!
       if (sum) start[leaf]! += sum
+      if (grown) this.comments?.growAfter(start[leaf]! + length[leaf]!, grown)
       const next = index + 1 < leaves ? this.leaves[index + 1]! : count
       sum += grown
       if (sum) for (let at = leaf + 1; at < next; at++) start[at]! += sum
@@ -639,11 +651,14 @@ export class Tape<T extends Source = Text> {
       return next < end && this.memberStart(next) + delta === at
     }
     fresh.count = 0
+    if (this.pending) this.pending.count = 0
     this.owner = NONE
     reader.open(this.text, position)
     const stop = this.readBody(isObject, position, isFirst, 0, isResync)
     if (stop < 0 || (this.stoppedAtClose && stop !== close + 1)) return false
     if (this.stoppedAtClose) next = end
+    if (this.comments)
+      this.commentsChanged = this.comments.splice(position, stop - delta, delta, this.pending!)
     this.replace(container, first, next, delta)
     return true
   }
@@ -799,6 +814,7 @@ export class Tape<T extends Source = Text> {
   private readAll(): boolean {
     const { fresh, reader, entries } = this
     fresh.count = 0
+    if (this.pending) this.pending.count = 0
     this.owner = NONE
     reader.open(this.text, 0, this.text.length)
     let position = this.skip(0)
@@ -811,6 +827,10 @@ export class Tape<T extends Source = Text> {
     if (this.hasOwners) {
       this.adopt(0, entries.count, 0, fresh.count)
       for (let at = 0; at < entries.count; at++) this.lose(entries.node[at]!)
+    }
+    if (this.comments) {
+      this.commentsChanged = !!(this.comments.count || this.pending!.count)
+      this.comments.take(this.pending!)
     }
     this.fresh = entries
     this.entries = fresh
@@ -840,22 +860,37 @@ export class Tape<T extends Source = Text> {
 
   private stoppedAtClose = false
 
-  private skip(position: number): number {
+  private skip(position: number, previous = NONE): number {
     const { reader } = this
     for (;;) {
       let code = reader.at(position)
       if (isSpace(code)) code = reader.at((position = reader.pastSpace(position)))
       if (code !== 47) return position
+      const start = position
+      let tag = 0
       code = reader.at(position + 1)
       if (code === 47) {
+        if (this.pending && previous !== NONE) {
+          let at = start
+          while (
+            at > previous &&
+            (reader.at(at - 1) === 32 || reader.at(at - 1) === 9 || reader.at(at - 1) === 44)
+          )
+            at--
+          if (at === previous) tag = TRAILING
+        }
         position += 2
         while ((code = reader.at(position)) !== 10 && code !== -1) position++
       } else if (code === 42) {
         position += 2
-        while (reader.at(position) !== 42 || reader.at(position + 1) !== 47)
-          if (reader.at(position++) === -1) return ~(position - 1)
+        while (reader.at(position) !== 42 || reader.at(position + 1) !== 47) {
+          const ch = reader.at(position++)
+          if (ch === -1) return ~(position - 1)
+          if (ch === 10) tag = MULTILINE
+        }
         position += 2
       } else return ~position
+      this.pending?.push(start, position, tag)
     }
   }
 
@@ -870,8 +905,9 @@ export class Tape<T extends Source = Text> {
     const { reader } = this
     const close = isObject ? 125 : 93
     let needsComma = !isFirst
+    let previous = isFirst ? NONE : position
     for (;;) {
-      position = this.skip(position)
+      position = this.skip(position, previous)
       if (position < 0) return position
       const code = reader.at(position)
       if (code === close) {
@@ -904,6 +940,7 @@ export class Tape<T extends Source = Text> {
         position = this.readValue(position, position - start, key, level + 1)
       } else position = this.readValue(position, 0, NONE, level + 1)
       if (position < 0) return position
+      previous = position
       needsComma = true
     }
   }

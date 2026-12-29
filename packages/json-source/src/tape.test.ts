@@ -275,3 +275,42 @@ it('keeps the owners of many members in another order, and of the one with anoth
   edit(0, document.text.length, document.text.toString().replace('"name_9"', '"renamed"'))
   expect(tape.node(tape.find('/renamed'))).toBe(10)
 })
+
+it('indexes only real comments and follows scalar growth, structural edits and recovery', () => {
+  const document = new EditorDocument('// top\n{"a":"//", /* b */ "b":[2, /*inner*/3], "c":4}//end')
+  const tape = new Tape(document.text, new Strings(), true)
+  const ranges = (t: Tape) => {
+    const comments = t.comments!
+    return Array.from({ length: comments.count }, (_, i) => [
+      comments.start(i),
+      comments.end(i),
+      t.text.slice(comments.start(i), comments.end(i))
+    ])
+  }
+  expect(ranges(tape).map(r => r[2])).toEqual(['// top', '/* b */', '/*inner*/', '//end'])
+  document.subscribe(({ after, changes }) => {
+    tape.update(after, changes)
+    const fresh = new Tape(after, new Strings(), true)
+    expect(tape.isBroken).toBe(fresh.isBroken)
+    if (!fresh.isBroken) expect(ranges(tape)).toEqual(ranges(fresh))
+  })
+  const replace = (old: string, value: string) => {
+    const from = document.text.toString().indexOf(old)
+    expect(from).toBeGreaterThanOrEqual(0)
+    document.edit({
+      changes: [{ from, to: from + old.length, insert: document.text.create(value) }]
+    })
+  }
+  replace('2', '2000')
+  replace('"//"', '"long /* string */"')
+  replace('inner', 'nested')
+  replace('2000', '1')
+  replace('/* b */', '')
+  replace('[1', '[/*new*/ 1')
+  replace('/*new*/', '/*new')
+  replace('/*new', '/*new*/')
+  replace('// top', '/*doc*/')
+  replace('//end', '')
+  replace('/*nested*/', '// one\n// two\n')
+  expect(new Tape(document.text, new Strings()).comments).toBeUndefined()
+})

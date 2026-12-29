@@ -683,3 +683,67 @@ it('opens the menu of a row with its items', () => {
   expect(view.form.active).toBe(row('name'))
   expect(event.defaultPrevented).toBe(false)
 })
+
+function openComments(source: string) {
+  document_ = new EditorDocument(source)
+  view = new FormView(new FormDocument(document_, { comments: true }), {})
+  document.body.append(view.element)
+  view.flush()
+  view.focus()
+  return view.form
+}
+
+it('draws comments in order, folds the ones inside a group and edits through shared history', () => {
+  const source = '// heading\n{\n/*one\ntwo*/ "a":1, // note\n "b":[/* nested */2]}'
+  const form = openComments(source)
+  expect(names()).toEqual(['// heading', '/*one', 'two*/', 'A', 'B', '/* nested */', '1'])
+  const annotation = line('a').querySelector('.form-annotation')!
+  expect(annotation.textContent).toBe('// note')
+  click(annotation)
+  type(' changed')
+  press('Enter')
+  expect(document_.text.toString()).toBe(source.replace('note', 'changed'))
+  form.undo()
+  expect(document_.text.toString()).toBe(source)
+  form.setOpen(form.tape.find('/b'), false)
+  expect(names()).not.toContain('/* nested */')
+  form.setOpen(form.tape.find('/b'), true)
+  expect(names()).toContain('/* nested */')
+  view.go(2)
+  press('Enter')
+  type('new\nbody')
+  press('Enter')
+  expect(document_.text.toString()).toBe(source.replace('one\ntwo', 'new\nbody'))
+})
+
+it('rejects broken delimiters, stale drafts and readonly comment edits', () => {
+  const source = '{/* test */"a":1}'
+  const form = openComments(source)
+  view.go(0)
+  press('Enter')
+  type('oops */')
+  press('Enter')
+  expect(view.field.input.getAttribute('aria-invalid')).toBe('true')
+  insert('/* first */')
+  view.field.finish(true)
+  expect(document_.text.toString()).toBe('{/* first *//* test */"a":1}')
+  form.isReadonly = true
+  view.go(0)
+  view.focus()
+  press('Enter')
+  expect(view.field.isOpen).toBe(false)
+})
+
+it('keeps comments outside a relisted group aligned and limits the DOM to the viewport', () => {
+  const form = openComments('{"a":{ "b":1 }, // a\n "c":2 // c\n}')
+  insert(' ')
+  const at = form.tape.memberStart(form.tape.find('/a/b'))
+  document_.edit({ changes: [{ from: at, to: at, insert: document_.text.create('// inner\n') }] })
+  expect(names()).toEqual(['A', '// inner', 'B', 'C'])
+  expect(line('a').querySelector('.form-annotation')!.textContent).toBe('// a')
+  expect(line('c').querySelector('.form-annotation')!.textContent).toBe('// c')
+  insert('// note\n'.repeat(10000))
+  view.flush()
+  expect(form.rows.count).toBeGreaterThan(10000)
+  expect(view.rowsElement.querySelectorAll('.form-row').length).toBeLessThan(60)
+})

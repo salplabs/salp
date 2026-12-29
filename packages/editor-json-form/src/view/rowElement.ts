@@ -15,7 +15,7 @@ import {
 import type { FormDocument } from '../formDocument'
 import type { FormSchema } from '../formSchema'
 import { lineOf, previewOf } from '../formText'
-import { ABSENT, PROBLEM } from '../rows'
+import { ABSENT, COMMENT, FIELD, PROBLEM } from '../rows'
 import type { FormView } from './formView'
 
 const CONTROLS: string[] = []
@@ -37,6 +37,7 @@ export class RowElement {
   readonly value: HTMLElement
   row = NONE
 
+  private annotation?: HTMLElement
   private readonly parts: HTMLElement[] = []
   private classes = ''
   private label = ''
@@ -105,7 +106,21 @@ export class RowElement {
     let code: FormSchema | null = null
     let checked: string | null = null
     let isVector = false
-    if (kind === PROBLEM) {
+    if (kind === FIELD && rows.detail[row]! < 0) {
+      if (!this.annotation) {
+        this.annotation = element.ownerDocument.createElement('span')
+        this.annotation.className = 'form-annotation'
+        element.append(this.annotation)
+      }
+      this.annotation.hidden = false
+      const note = form.commentLine(row)
+      if (this.annotation.textContent !== note) this.annotation.textContent = note
+      classes += ' form-annotated'
+    } else if (this.annotation) this.annotation.hidden = true
+    if (kind === COMMENT) {
+      label = form.commentLine(row)
+      classes += ' form-comment form-alone'
+    } else if (kind === PROBLEM) {
       const issue = form.problems[rows.detail[row]!]!
       label = issue.message.replaceAll('`', '')
       text = form.fixesOf(row)[0]?.title.replaceAll('`', '') ?? ''

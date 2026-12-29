@@ -1,7 +1,7 @@
 import { ARRAY, NONE } from '@salpland/json-source/tape'
 import { CODE, COLOR, GROUP, LIST, TOGGLE } from '../control'
 import { starterValue } from '../formValues'
-import { ABSENT, FIELD, PROBLEM } from '../rows'
+import { ABSENT, COMMENT, FIELD, PROBLEM } from '../rows'
 import type { FormView } from './formView'
 
 export type FormCommand =
@@ -144,6 +144,7 @@ export function run(view: FormView, command: FormCommand): boolean {
 export function use(view: FormView, row: number, part = 0, isSwatch = false): void {
   const { form } = view
   const { rows } = form
+  if (rows.kind[row] === COMMENT) return view.field.comment(row)
   if (rows.kind[row] === PROBLEM) {
     const [fix] = form.fixesOf(row)
     if (fix) form.fix(row, fix)
@@ -201,6 +202,22 @@ export function menuOf(view: FormView): FormMenuItem[][] {
   // The menu can stay open while somebody else edits the file.
   const place = form.placeAt(active)
   const here = () => form.entryOf(place.handle)
+  const comment = form.commentIndex(active)
+  const editComment =
+    comment === NONE || !form.isEditable(active)
+      ? []
+      : [
+          {
+            id: 'editComment',
+            label: 'Edit comment',
+            icon: 'pencil',
+            run: () => {
+              if (form.active === active && form.commentIndex(active) === comment)
+                view.field.comment(active)
+            }
+          }
+        ]
+  if (rows.kind[active] === COMMENT) return editComment.length ? [editComment] : []
   if (rows.kind[active] === PROBLEM) {
     const fixes = form.fixesOf(active).map(({ title }, index) => ({
       id: `fix-${index}`,
@@ -221,6 +238,7 @@ export function menuOf(view: FormView): FormMenuItem[][] {
   return [
     [
       ...command('add', form.hasMembers(active) ? 'Add inside' : 'Add next to it', 'plus'),
+      ...editComment,
       ...command('rename', 'Rename', 'pencil'),
       ...command('duplicate', 'Duplicate', 'copy-plus')
     ],

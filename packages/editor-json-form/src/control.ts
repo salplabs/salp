@@ -24,6 +24,11 @@ export function isVector(tape: Tape, entry: number, schema: FormSchema | null): 
   if (minItems === undefined || minItems !== maxItems || minItems < 2 || minItems > 4) return false
   const end = tape.after(entry)
   if (end - entry - 1 !== minItems) return false
+  const comments = tape.comments
+  if (comments?.count) {
+    const i = comments.lowerBound(tape.start(entry))
+    if (i < comments.count && comments.start(i) < tape.end(entry)) return false
+  }
   for (let at = entry + 1; at < end; at++)
     if (tape.kind(at) !== LITERAL || !/^[-\d]/.test(lineOf(tape, at, 2))) return false
   return true

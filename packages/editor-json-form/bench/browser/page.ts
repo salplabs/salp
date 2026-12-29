@@ -174,10 +174,17 @@ Object.assign(globalThis, {
   bench: {
     isReady: true,
     nextFrame,
-    async open(count: number, isOpen: boolean): Promise<void> {
-      document_ = new EditorDocument(entity(count))
+    async open(count: number, isOpen: boolean, comments = false): Promise<void> {
+      const source = entity(count)
+      document_ = new EditorDocument(
+        comments
+          ? source
+              .replaceAll('"priority":', '// Behavior order\n          "priority":')
+              .replaceAll('"speed_multiplier": 1.25,', '"speed_multiplier": 1.25, // Speed')
+          : source
+      )
       groups = count
-      form = new FormDocument(document_)
+      form = new FormDocument(document_, { comments: true })
       view = new FormView(form, { drawn: () => {} })
       document.getElementById('form')!.append(view.element)
       if (isOpen) form.setOpen(0, true, true)
