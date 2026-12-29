@@ -10,6 +10,7 @@ use lsp_types::{
 use crate::analysis::Analysis;
 use crate::documents::byte_range_with_index;
 use crate::features::Symbol;
+use salp_language_analysis::is_function_path;
 
 /// What the usage view states about coverage. Every reference here is a
 /// value the project index resolved; what builds names at runtime is not.
@@ -89,13 +90,8 @@ impl Analysis {
     /// `path`'s incoming and outgoing references, unsaved buffers included.
     pub fn file_references(&self, path: &str) -> Option<FileReferenceReport> {
         let project = self.project.as_ref()?;
-        let references = salp_bedrock::index_queries::pack_file_references(
-            &self.db,
-            project.input,
-            path.to_owned(),
-        )
-        .references
-        .clone();
+        let references =
+            salp_bedrock::index_queries::pack_file_references(&self.db, project.input, path);
         let mut file: Option<SiteFile> = None;
         let mut link = |link: salp_bedrock::ReferenceLink, sites_in: &str| {
             let sites = link
@@ -186,11 +182,11 @@ impl Analysis {
             Some(Symbol::Function { name, .. }) => {
                 let wanted = salp_mcfunction::normalize_function_name(&name);
                 let index = self.function_workspace_index_for(uri)?;
-                index.definition(&wanted)?.path.clone()
+                index.definition(&wanted)?.path.to_string()
             }
             _ => {
                 let path = self.relative_path(uri)?;
-                is_function(&path).then_some(path)?
+                is_function_path(&path).then_some(path)?
             }
         };
         Some(vec![self.call_hierarchy_item(&path)?])
@@ -229,7 +225,7 @@ impl Analysis {
             report
                 .outgoing
                 .into_iter()
-                .filter(|link| is_function(&link.path))
+                .filter(|link| is_function_path(&link.path))
                 .filter_map(|link| {
                     Some(CallHierarchyOutgoingCall {
                         from_ranges: site_ranges(&link.sites),
@@ -256,7 +252,7 @@ impl Analysis {
         );
         let selection = range;
         let file_name = path.rsplit('/').next().unwrap_or(path).to_owned();
-        let (name, kind) = match is_function(path)
+        let (name, kind) = match is_function_path(path)
             .then(|| salp_mcfunction::function_name_from_path(path))
             .flatten()
         {
@@ -286,12 +282,6 @@ fn site_ranges(sites: &[FileReferenceSite]) -> Vec<Range> {
     }
 }
 
-fn is_function(path: &str) -> bool {
-    const SUFFIX: &str = ".mcfunction";
-    path.len() >= SUFFIX.len()
-        && path.as_bytes()[path.len() - SUFFIX.len()..].eq_ignore_ascii_case(SUFFIX.as_bytes())
-}
-
 #[derive(serde::Deserialize)]
 pub struct LensRequest {
     pub uri: String,
@@ -319,7 +309,7 @@ impl Analysis {
         let Some(path) = self.relative_path(uri) else {
             return places;
         };
-        if is_function(&path) {
+        if is_function_path(&path) {
             places.push(lsp_types::CodeLens {
                 range: Range::default(),
                 command: None,

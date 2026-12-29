@@ -561,6 +561,13 @@ pub fn function_path_from_name(path: &str, name: &str) -> Option<String> {
     Some(format!("{prefix}/{name}.mcfunction"))
 }
 
+/// Match command files without lowercasing or slicing through a UTF-8 character.
+pub fn is_function_path(path: &str) -> bool {
+    const SUFFIX: &str = ".mcfunction";
+    path.len() >= SUFFIX.len()
+        && path.as_bytes()[path.len() - SUFFIX.len()..].eq_ignore_ascii_case(SUFFIX.as_bytes())
+}
+
 pub fn function_name_from_path(path: &str) -> Option<String> {
     let normalized = normalize_slashes(path);
     let relative = normalized.strip_prefix("functions/").or_else(|| {

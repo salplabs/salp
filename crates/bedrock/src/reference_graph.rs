@@ -152,39 +152,75 @@ pub fn file_references(
     path: &str,
     classify: &dyn Fn(&str) -> String,
 ) -> FileReferences {
+    let id = graph.id(store, path);
+    let incoming = id
+        .into_iter()
+        .flat_map(|id| graph.incoming(id))
+        .map(|&id| graph.path(store, id).to_owned());
+    let outgoing = id
+        .into_iter()
+        .flat_map(|id| graph.outgoing(id))
+        .map(|id| graph.path(store, id).to_owned());
+    report(store, path, classify, incoming, outgoing)
+}
+
+/// Interactive requests need just one row and one column, even after an
+/// edit invalidated the project-wide graph used by unused-file analysis.
+pub(crate) fn single_file_references(
+    store: &LightningStore,
+    path: &str,
+    classify: &dyn Fn(&str) -> String,
+) -> FileReferences {
+    use crate::pack_spider::{connected_files, incoming_files};
+    let mut outgoing = connected_files(store, path);
+    outgoing.remove(path);
+    report(
+        store,
+        path,
+        classify,
+        incoming_files(store, path).into_iter().map(str::to_owned),
+        outgoing,
+    )
+}
+
+fn report(
+    store: &LightningStore,
+    path: &str,
+    classify: &dyn Fn(&str) -> String,
+    incoming: impl IntoIterator<Item = String>,
+    outgoing: impl IntoIterator<Item = String>,
+) -> FileReferences {
     let kind = |path: &str| {
         store
             .get(path)
             .map(|entry| entry.file_type.clone())
             .unwrap_or_else(|| classify(path))
     };
-    let mut references = FileReferences {
-        path: path.to_owned(),
-        kind: kind(path),
-        ..FileReferences::default()
-    };
-    let Some(id) = graph.id(store, path) else {
-        return references;
-    };
-    let link = |other: u32, from: &str, to: &str| {
-        let other_path = graph.path(store, other);
+    let link = |other: String, incoming: bool| {
+        let sites = if incoming {
+            reference_sites(store, &other, path)
+        } else {
+            reference_sites(store, path, &other)
+        };
         ReferenceLink {
-            path: other_path.to_owned(),
-            kind: kind(other_path),
-            indexed: graph.is_indexed(other),
-            sites: reference_sites(store, from, to),
+            kind: kind(&other),
+            indexed: store.get(&other).is_some(),
+            path: other,
+            sites,
         }
     };
-    references.incoming = graph
-        .incoming(id)
-        .iter()
-        .map(|&source| link(source, graph.path(store, source), path))
-        .collect();
-    references.outgoing = graph
-        .outgoing(id)
-        .map(|target| link(target, path, graph.path(store, target)))
-        .collect();
-    references
+    FileReferences {
+        path: path.to_owned(),
+        kind: kind(path),
+        incoming: incoming
+            .into_iter()
+            .map(|other| link(other, true))
+            .collect(),
+        outgoing: outgoing
+            .into_iter()
+            .map(|other| link(other, false))
+            .collect(),
+    }
 }
 
 /// The values in `from` that name `to`: its path (cache values that resolve
@@ -201,7 +237,7 @@ pub fn reference_sites(store: &LightningStore, from: &str, to: &str) -> Vec<Refe
         .map_or(to, |(stem, _)| stem);
     // A function is named by its full name: `main` names
     // `BP/functions/main.mcfunction`, never `BP/functions/sub/main.mcfunction`.
-    let function = is_function_path(to)
+    let function = salp_language_analysis::is_function_path(to)
         .then(|| salp_language_analysis::function_name_from_path(to))
         .flatten();
     let rules = crate::pack_spider::instruction_for_file_type(&entry.file_type);
@@ -254,12 +290,6 @@ pub fn reference_sites(store: &LightningStore, from: &str, to: &str) -> Vec<Refe
         });
     }
     sites
-}
-
-fn is_function_path(path: &str) -> bool {
-    const SUFFIX: &str = ".mcfunction";
-    path.len() >= SUFFIX.len()
-        && path.as_bytes()[path.len() - SUFFIX.len()..].eq_ignore_ascii_case(SUFFIX.as_bytes())
 }
 
 /// Whether `value` normalizes to the function name `normalized`, as

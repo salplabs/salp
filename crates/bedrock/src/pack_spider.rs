@@ -268,7 +268,7 @@ impl KeyTable {
 pub(crate) struct KindTable {
     file_type: String,
     /// Sorted, unique paths, parallel to `entries`.
-    paths: Vec<String>,
+    paths: Arc<Vec<String>>,
     entries: Vec<SharedLightningEntry>,
     /// Per-key inverted tables, built on first query and retained across edits
     /// to other kinds.
@@ -305,7 +305,7 @@ impl Eq for KindTable {}
 impl KindTable {
     pub(crate) fn from_sorted_entries(
         file_type: String,
-        paths: Vec<String>,
+        paths: Arc<Vec<String>>,
         entries: Vec<SharedLightningEntry>,
     ) -> Self {
         Self {
@@ -333,14 +333,14 @@ impl KindTable {
     fn insert(&mut self, path: String, entry: SharedLightningEntry) {
         self.clear_derived();
         if self.paths.last().is_none_or(|last| *last < path) {
-            self.paths.push(path);
+            Arc::make_mut(&mut self.paths).push(path);
             self.entries.push(entry);
             return;
         }
         match self.paths.binary_search(&path) {
             Ok(slot) => self.entries[slot] = entry,
             Err(slot) => {
-                self.paths.insert(slot, path);
+                Arc::make_mut(&mut self.paths).insert(slot, path);
                 self.entries.insert(slot, entry);
             }
         }
@@ -351,7 +351,7 @@ impl KindTable {
             return false;
         };
         self.clear_derived();
-        self.paths.remove(slot);
+        Arc::make_mut(&mut self.paths).remove(slot);
         self.entries.remove(slot);
         true
     }
@@ -713,7 +713,7 @@ impl LightningStore {
         let table = self.by_kind.entry(target_kind.clone()).or_insert_with(|| {
             Arc::new(KindTable::from_sorted_entries(
                 target_kind,
-                Vec::new(),
+                Arc::default(),
                 Vec::new(),
             ))
         });
@@ -1941,8 +1941,13 @@ fn resolve_matched_files<S: GroupSource + ?Sized>(
 /// paths.
 pub(crate) trait GroupSource {
     fn entry(&self, path: &str) -> Option<&LightningFileEntry>;
-    fn find_files(&self, kinds: &[String], key: &str, matches: &[String], all: bool)
-        -> Vec<String>;
+    fn find_files(
+        &self,
+        kinds: &[String],
+        key: &str,
+        matches: LightningValues<'_>,
+        all: bool,
+    ) -> Vec<String>;
     /// Files of a type in play, primary files first.
     fn files_of_type(&self, kind: &str) -> Vec<(Cow<'_, str>, &LightningFileEntry)>;
     /// A path value read from the file at `from`, at its answer path.
@@ -1972,10 +1977,27 @@ impl GroupSource for LightningStore {
         &self,
         kinds: &[String],
         key: &str,
-        matches: &[String],
+        matches: LightningValues<'_>,
         all: bool,
     ) -> Vec<String> {
-        self.find_multiple(kinds, key, matches, all)
+        let mut paths = Vec::new();
+        for kind in kinds {
+            let Some(table) = self.by_kind.get(kind) else {
+                continue;
+            };
+            let index = table.key_table(key);
+            let slots = matches
+                .iter()
+                .flat_map(|value| index.slots_for(value).iter().copied());
+            if all {
+                // The caller already deduplicates and sorts all edges together.
+                paths.extend(slots.map(|slot| table.paths[slot as usize].clone()));
+            } else if let Some(slot) = slots.min() {
+                paths.push(table.paths[slot as usize].clone());
+                break;
+            }
+        }
+        paths
     }
     fn files_of_type(&self, kind: &str) -> Vec<(Cow<'_, str>, &LightningFileEntry)> {
         self.entries_of_type(kind)
@@ -1984,20 +2006,123 @@ impl GroupSource for LightningStore {
     }
 }
 
+/// A matched-record edge names a catalog on its lookup chain or a
+/// terminal value in one of those catalogs. Check that necessary condition
+/// once per rule before resolving any source records.
+fn may_name(store: &LightningStore, lookup: &MatchedFileLookup, path: &str) -> bool {
+    lookup.find.as_slice().iter().any(|kind| {
+        store.by_kind.get(kind).is_some_and(|table| {
+            table.get(path).is_some()
+                || (lookup.then_lookup.is_none()
+                    && !table
+                        .key_table(&lookup.include_key)
+                        .slots_for(path)
+                        .is_empty())
+        })
+    }) || lookup
+        .then_lookup
+        .as_deref()
+        .is_some_and(|next| may_name(store, next, path))
+}
+
+/// Reverse one target through the store's existing posting lists. Only
+/// first-match rules depend on precedence among other possible targets.
+/// Catalog joins still use the forward resolver to preserve record scope.
+pub(crate) fn incoming_files<'a>(store: &'a LightningStore, path: &str) -> BTreeSet<&'a str> {
+    let target = store.get(path);
+    let kind = target.map_or_else(
+        || Cow::Owned(store.classify(path)),
+        |entry| Cow::Borrowed(entry.file_type.as_str()),
+    );
+    let mut incoming = BTreeSet::new();
+    for (source_kind, table) in &store.by_kind {
+        let Some(rules) = instruction_for_file_type(source_kind) else {
+            continue;
+        };
+        for rule in &rules.connect {
+            let Some(values) = target
+                .filter(|_| rule.find.as_slice().iter().any(|k| k == kind.as_ref()))
+                .and_then(|entry| entry.data(&rule.where_key))
+            else {
+                continue;
+            };
+            let index = table.key_table(&rule.matches);
+            for value in values {
+                for &slot in index.slots_for(value) {
+                    let source = table.paths[slot as usize].as_str();
+                    if rule.should_find_multiple != Some(false)
+                        || connected_files(store, source).contains(path)
+                    {
+                        incoming.insert(source);
+                    }
+                }
+            }
+        }
+        if rules.include_kinds.iter().any(|k| k == kind.as_ref()) {
+            for key in &rules.include_files {
+                for &slot in table.key_table(key).slots_for(path) {
+                    incoming.insert(table.paths[slot as usize].as_str());
+                }
+            }
+        }
+        for rule in &rules.include_matched_files {
+            if !may_name(store, &rule.lookup, path) {
+                continue;
+            }
+            for (source, entry) in table.entries_iter() {
+                if entry.data(&rule.matches).is_none() {
+                    continue;
+                }
+                let mut paths = BTreeSet::new();
+                resolve_matched_files(
+                    store,
+                    &rule.lookup,
+                    &cache_values_in_source_order(entry, &rule.matches),
+                    &mut paths,
+                );
+                if paths.contains(path) {
+                    incoming.insert(source.as_str());
+                }
+            }
+        }
+        // Derived textures and sidecars have no raw posting list.
+        if resolves_textures(source_kind) {
+            for (source, entry) in table.entries_iter() {
+                if entry
+                    .feature_group_texture_paths
+                    .iter()
+                    .any(|texture| texture == path)
+                {
+                    incoming.insert(source.as_str());
+                }
+            }
+        }
+    }
+    incoming.remove(path);
+    incoming
+}
+
 /// One-hop connected files for a path (bridge `loadAllConnected`).
-fn connected_files<S: GroupSource + ?Sized>(source: &S, path: &str) -> BTreeSet<String> {
+pub(crate) fn connected_files<S: GroupSource + ?Sized>(source: &S, path: &str) -> BTreeSet<String> {
     let Some(entry) = source.entry(path) else {
         return BTreeSet::new();
     };
 
+    entry_neighbors(source, path, entry)
+}
+
+fn entry_neighbors<S: GroupSource + ?Sized>(
+    source: &S,
+    path: &str,
+    entry: &LightningFileEntry,
+) -> BTreeSet<String> {
     let mut connected = BTreeSet::new();
 
     if let Some(instructions) = instruction_for_file_type(&entry.file_type) {
         for connect in &instructions.connect {
-            let matches_one_of = entry
-                .data(&connect.matches)
-                .map(LightningValues::to_vec)
-                .unwrap_or_default();
+            let Some(matches_one_of) = entry.data(&connect.matches) else {
+                continue;
+            };
             if matches_one_of.is_empty() {
                 continue;
             }
@@ -2005,7 +2130,7 @@ fn connected_files<S: GroupSource + ?Sized>(source: &S, path: &str) -> BTreeSet<
             for found in source.find_files(
                 connect.find.as_slice(),
                 &connect.where_key,
-                &matches_one_of,
+                matches_one_of,
                 fetch_all,
             ) {
                 if found != path {
@@ -2517,8 +2642,8 @@ impl FileId {
 /// Compressed-sparse-row PackSpider adjacency.
 ///
 /// Built once per project revision (`index_queries::pack_spider_graph`) and
-/// shared by feature groups and the reference graph. Connect matches live in
-/// a sorted posting list only while the edges are compiled.
+/// shared by feature groups and the reference graph. Single-target and
+/// whole-project walks read the same per-kind posting lists.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct PackSpiderGraph {
     indexed_count: u32,
@@ -2533,14 +2658,13 @@ impl PackSpiderGraph {
     pub fn build(store: &LightningStore) -> Self {
         let flat = store.flat();
         let indexed_count = flat.len();
-        let postings = connect_postings(flat);
+        let mut offsets = Vec::with_capacity(indexed_count + 1);
+        let mut neighbors = Vec::new();
+        offsets.push(0);
         let mut external_paths: Vec<String> = Vec::new();
         let mut external_ids: BTreeMap<String, u32> = BTreeMap::new();
-        let mut adj: Vec<Vec<FileId>> = vec![Vec::new(); indexed_count];
-
-        for (slot, row) in adj.iter_mut().enumerate() {
-            let mut neighbors = Vec::new();
-            for next in neighbor_paths(store, flat, slot, &postings) {
+        for slot in 0..indexed_count {
+            for next in entry_neighbors(store, flat.path(slot), flat.entry(slot)) {
                 let id = match flat.slot(&next) {
                     Some(found) if found != slot => FileId::pack(found, false),
                     Some(_) => continue,
@@ -2558,20 +2682,13 @@ impl PackSpiderGraph {
                 };
                 neighbors.push(id);
             }
-            *row = neighbors;
+            offsets.push(u32::try_from(neighbors.len()).expect("too many PackSpider edges"));
         }
-
-        let total = indexed_count + external_paths.len();
-        let mut offsets = Vec::with_capacity(total + 1);
-        let mut neighbors = Vec::new();
-        offsets.push(0);
-        for row in adj {
-            neighbors.extend(row);
-            offsets.push(neighbors.len() as u32);
-        }
-        for _ in 0..external_paths.len() {
-            offsets.push(neighbors.len() as u32);
-        }
+        // External nodes have no outgoing edges.
+        offsets.resize(
+            indexed_count + external_paths.len() + 1,
+            *offsets.last().unwrap(),
+        );
 
         Self {
             indexed_count: indexed_count as u32,
@@ -2619,199 +2736,6 @@ impl PackSpiderGraph {
     pub(crate) fn node_is_indexed(&self, index: usize) -> bool {
         index < self.indexed_count as usize
     }
-}
-
-/// `(file type, cache key, value)`, borrowed from the store's entries.
-type PostingKey<'s> = (&'s str, &'s str, &'s str);
-
-/// Every indexed slot per `(file type, cache key, value)`, sorted for binary
-/// search; keys borrow the store's text, so nothing is copied or numbered.
-struct Postings<'s> {
-    keys: Vec<PostingKey<'s>>,
-    offsets: Vec<u32>,
-    slots: Vec<u32>,
-}
-
-impl<'s> Postings<'s> {
-    fn slots(&self, key: PostingKey<'_>) -> &[u32] {
-        let Ok(index) = self.keys.binary_search_by(|probe| probe.cmp(&key)) else {
-            return &[];
-        };
-        let start = self.offsets[index] as usize;
-        let end = self.offsets[index + 1] as usize;
-        &self.slots[start..end]
-    }
-}
-
-/// The `(file type, cache key)` pairs some connect rule looks values up
-/// by: only these need postings.
-fn connect_lookups() -> &'static BTreeMap<String, BTreeSet<String>> {
-    static LOOKUPS: OnceLock<BTreeMap<String, BTreeSet<String>>> = OnceLock::new();
-    if let Some(lookups) = LOOKUPS.get() {
-        return lookups;
-    }
-    // Without data there are no rules yet, and a later call retries.
-    let Some(instructions) = instructions() else {
-        static NONE: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
-        return &NONE;
-    };
-    LOOKUPS.get_or_init(|| {
-        let mut lookups = BTreeMap::<String, BTreeSet<String>>::new();
-        for connect in instructions
-            .values()
-            .flat_map(|instruction| &instruction.connect)
-        {
-            for file_type in connect.find.as_slice() {
-                lookups
-                    .entry(file_type.clone())
-                    .or_default()
-                    .insert(connect.where_key.clone());
-            }
-        }
-        lookups
-    })
-}
-
-fn connect_postings(flat: &FlatEntries) -> Postings<'_> {
-    let lookups = connect_lookups();
-    let mut raw = Vec::new();
-    for slot in 0..flat.len() {
-        let entry = flat.entry(slot);
-        // A translation file's thousands of keys, say, no rule looks up.
-        let Some(keys) = lookups.get(entry.file_type.as_str()) else {
-            continue;
-        };
-        for (key, values) in entry.data_groups() {
-            if !keys.contains(key) {
-                continue;
-            }
-            for value in values {
-                raw.push(((entry.file_type.as_str(), key, value), slot as u32));
-            }
-        }
-    }
-    raw.sort_unstable();
-    raw.dedup();
-
-    let mut keys: Vec<PostingKey<'_>> = Vec::new();
-    let mut offsets = vec![0u32];
-    let mut slots = Vec::with_capacity(raw.len());
-    for (key, slot) in raw {
-        if keys.last() != Some(&key) {
-            if !keys.is_empty() {
-                offsets.push(slots.len() as u32);
-            }
-            keys.push(key);
-        }
-        slots.push(slot);
-    }
-    offsets.push(slots.len() as u32);
-    Postings {
-        keys,
-        offsets,
-        slots,
-    }
-}
-
-fn connect_slots(
-    postings: &Postings<'_>,
-    file_types: &[String],
-    where_key: &str,
-    matches_one_of: LightningValues<'_>,
-    fetch_all: bool,
-) -> Vec<u32> {
-    if !fetch_all {
-        for file_type in file_types {
-            let mut best: Option<u32> = None;
-            for needle in matches_one_of.iter() {
-                let Some(&slot) = postings
-                    .slots((file_type.as_str(), where_key, needle))
-                    .first()
-                else {
-                    continue;
-                };
-                if best.is_none_or(|current| slot < current) {
-                    best = Some(slot);
-                }
-            }
-            if let Some(slot) = best {
-                return vec![slot];
-            }
-        }
-        return Vec::new();
-    }
-
-    let mut slots = Vec::new();
-    for file_type in file_types {
-        for needle in matches_one_of.iter() {
-            slots.extend_from_slice(postings.slots((file_type.as_str(), where_key, needle)));
-        }
-    }
-    slots.sort_unstable();
-    slots.dedup();
-    slots
-}
-
-/// One-hop paths for an indexed file. Same set as [`connected_files`], with
-/// `connect` resolved from the sorted postings instead of a type scan.
-fn neighbor_paths(
-    store: &LightningStore,
-    flat: &FlatEntries,
-    slot: usize,
-    postings: &Postings<'_>,
-) -> BTreeSet<String> {
-    let path = flat.path(slot).as_str();
-    let entry = flat.entry(slot);
-    let mut connected = BTreeSet::new();
-    if let Some(instructions) = instruction_for_file_type(&entry.file_type) {
-        for connect in &instructions.connect {
-            let Some(matches_one_of) = entry.data(&connect.matches) else {
-                continue;
-            };
-            if matches_one_of.is_empty() {
-                continue;
-            }
-            let fetch_all = connect.should_find_multiple.unwrap_or(true);
-            for found in connect_slots(
-                postings,
-                connect.find.as_slice(),
-                &connect.where_key,
-                matches_one_of,
-                fetch_all,
-            ) {
-                let found_path = flat.path(found as usize).as_str();
-                if found_path != path {
-                    connected.insert(found_path.to_owned());
-                }
-            }
-        }
-
-        for rule in &instructions.include_matched_files {
-            resolve_matched_files(
-                store,
-                &rule.lookup,
-                &cache_values_in_source_order(entry, &rule.matches),
-                &mut connected,
-            );
-        }
-
-        for cache_key in &instructions.include_files {
-            if let Some(paths) = entry.data(cache_key) {
-                for include_path in paths {
-                    if include_path != path
-                        && instructions
-                            .include_kinds
-                            .contains(&member_kind(store, include_path))
-                    {
-                        connected.insert(include_path.to_owned());
-                    }
-                }
-            }
-        }
-    }
-
-    connected.extend(entry.feature_group_texture_paths.iter().cloned());
-    connected
 }
 
 /// Feature groups for every file whose type is a packSpider seed.
@@ -3046,7 +2970,56 @@ mod tests {
         );
     }
 
+    fn check_single_file_reports(store: &LightningStore) {
+        let graph = crate::ReferenceGraph::build(store);
+        for id in 0..store.flat().len() {
+            let path = graph.path(store, id as u32);
+            for target in std::iter::once(path).chain(
+                graph
+                    .outgoing(id as u32)
+                    .map(|other| graph.path(store, other)),
+            ) {
+                assert_eq!(
+                    crate::reference_graph::single_file_references(
+                        store,
+                        target,
+                        &classify_member_kind
+                    ),
+                    crate::file_references(store, &graph, target, &classify_member_kind),
+                    "{target}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn direct_references_respect_duplicate_precedence_and_self_edges() {
+        let mut store = LightningStore::default();
+        for path in ["RP/entity/b.json", "RP/entity/a.json"] {
+            store.insert(
+                path.into(),
+                entry(
+                    "clientEntity",
+                    BTreeMap::from([("identifier", vec!["demo:cow"])]),
+                ),
+            );
+        }
+        store.insert(
+            "BP/entities/a.json".into(),
+            entry("entity", BTreeMap::from([("identifier", vec!["demo:cow"])])),
+        );
+        store.insert(
+            "BP/functions/self.mcfunction".into(),
+            entry(
+                "function",
+                BTreeMap::from([("functionPath", vec!["BP/functions/self.mcfunction"])]),
+            ),
+        );
+        check_single_file_reports(&store);
+    }
+
     fn group_paths(store: &LightningStore, path: &str) -> BTreeSet<String> {
+        check_single_file_reports(store);
         feature_group_for_path(store, path)
             .members
             .into_iter()

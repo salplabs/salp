@@ -349,26 +349,39 @@ fn workspace_script_files(db: &dyn IndexDb, workspace: IndexWorkspace) -> Bucket
     }
 }
 
+/// Preserve the path order the inventory already established. One byte
+/// per file says which bucket to read next. Within a bucket, entries are
+/// in path order, so no local slot or per-edit merge sort is necessary.
+#[derive(Debug, Clone, PartialEq, Eq, salsa::SalsaValue)]
+struct KindBuckets {
+    #[salsa_value(unsafe(prove_safe_to_retain_manually))]
+    buckets: Arc<[Arc<[SourceFile]>]>,
+    paths: Arc<Vec<String>>,
+    order: Vec<u8>,
+}
+
 #[salsa::tracked]
-fn kind_buckets(db: &dyn IndexDb, workspace: IndexWorkspace, kind: String) -> WorkspaceBuckets {
+fn kind_buckets(db: &dyn IndexDb, workspace: IndexWorkspace, kind: String) -> KindBuckets {
     let files = &files_of_kind(db, workspace, kind).files;
     let count = kind_bucket_count(files.len());
-    if count == 1 {
-        return WorkspaceBuckets {
-            buckets: Arc::from([Arc::clone(files)]),
-        };
-    }
     let mut buckets: Vec<Vec<SourceFile>> = vec![Vec::new(); count];
-    let mask = count - 1;
+    let mut paths = Vec::with_capacity(files.len());
+    let mut order = Vec::with_capacity(files.len());
     for &file in files.iter() {
-        let bucket = (path_hash(file.path(db)) as usize) & mask;
+        let path = file.path(db);
+        let bucket = if count == 1 {
+            0
+        } else {
+            (path_hash(path) as usize) & (count - 1)
+        };
         buckets[bucket].push(file);
+        order.push(u8::try_from(bucket).expect("at most 64 buckets"));
+        paths.push(path.clone());
     }
-    WorkspaceBuckets {
-        buckets: buckets
-            .into_iter()
-            .map(|bucket| Arc::from(bucket.into_boxed_slice()))
-            .collect(),
+    KindBuckets {
+        buckets: buckets.into_iter().map(Arc::from).collect(),
+        paths: Arc::new(paths),
+        order,
     }
 }
 
@@ -647,60 +660,59 @@ pub fn lang_analysis(db: &dyn IndexDb, file: SourceFile) -> TranslationAnalysis 
     TranslationAnalysis { source, document }
 }
 
-/// Per-file index facts. Equality follows the JSON value, not its text, so
-/// formatting and comment edits backdate dependent queries.
-#[derive(Debug, Clone, salsa::SalsaValue)]
+/// A transient view for consumers that need both syntax and extracted data.
+/// Salsa owns each separately. A syntax change must never compare entire
+/// JSON trees or invalidate a bucket whose cross-file facts did not change.
+#[derive(Debug, Clone)]
 pub struct FileFacts {
     pub path: String,
-    #[salsa_value(unsafe(prove_safe_to_retain_manually))]
     pub parsed: Option<Arc<salp_json::JsonDocument>>,
-    #[salsa_value(unsafe(prove_safe_to_retain_manually))]
     pub(crate) lightning: Option<SharedLightningEntry>,
 }
-impl PartialEq for FileFacts {
-    fn eq(&self, other: &Self) -> bool {
-        fn root(facts: &FileFacts) -> Option<salp_json::JsonNode<'_>> {
-            facts
-                .parsed
-                .as_deref()
-                .and_then(salp_json::JsonDocument::root)
-        }
-        self.path == other.path
-            && self.lightning == other.lightning
-            && match (root(self), root(other)) {
-                (Some(a), Some(b)) => a.json_eq(b),
-                (a, b) => a.is_none() && b.is_none(),
-            }
-    }
-}
-impl Eq for FileFacts {}
+
 pub fn file_facts<'db>(
     db: &'db dyn IndexDb,
     file: SourceFile,
     roots: PackRootsId<'db>,
     inventory: FileInventory<'db>,
-) -> &'db FileFacts {
+) -> FileFacts {
     let inventory = effective_inventory(db, file, roots, inventory);
-    file_facts_query(db, file, roots, inventory)
+    FileFacts {
+        path: file.path(db).clone(),
+        parsed: index_json(db, file).cloned(),
+        lightning: file_facts_query(db, file, roots, inventory).entry.clone(),
+    }
+}
+
+fn index_json(db: &dyn IndexDb, file: SourceFile) -> Option<&Arc<salp_json::JsonDocument>> {
+    let path = file.path(db);
+    if file.content(db).is_empty()
+        || is_lang_path(path)
+        || ends_with_ignore_ascii_case(path, ".mcfunction")
+        || is_script_path(path)
+    {
+        return None;
+    }
+    let document = json_parse(db, file).document();
+    document.is_tolerant().then_some(document)
 }
 
 /// Warm one file's facts and contributions using the workspace's filtered
 /// inventory so background warmup shares the exact memos read by indexing.
 pub fn warm_file(db: &dyn IndexDb, workspace: IndexWorkspace, file: SourceFile) {
     let roots = *pack_roots_id(db, workspace);
-    let inventory = workspace_file_inventory(db, workspace, file, roots);
-    file_facts_query(db, file, roots, inventory);
-    file_contribution_query(db, file);
+    if let Some(kind) = file_definition(db, file, roots) {
+        file_facts_query(db, file, roots, kind_inventory(db, workspace, Some(kind)));
+    }
+    if is_lang_path(file.path(db)) {
+        file_contribution_query(db, file);
+    }
 }
 
-#[salsa::tracked]
-fn file_inventory_need<'db>(
-    db: &'db dyn IndexDb,
-    file: SourceFile,
-    roots: PackRootsId<'db>,
-) -> InventoryNeed {
-    file_definition(db, file, roots)
-        .and_then(|kind| crate::project_index::compiled_lightning(indexing_catalog()?, kind))
+// Inventory need is a property of the compiled rule set, already a
+// constant-time field read. Do not retain a Salsa memo for each file.
+fn inventory_need(kind: Option<&str>) -> InventoryNeed {
+    kind.and_then(|kind| crate::project_index::compiled_lightning(indexing_catalog()?, kind))
         .map_or(InventoryNeed::None, |instructions| {
             instructions.inventory_need()
         })
@@ -712,7 +724,7 @@ fn effective_inventory<'db>(
     roots: PackRootsId<'db>,
     inventory: FileInventory<'db>,
 ) -> FileInventory<'db> {
-    if *file_inventory_need(db, file, roots) != InventoryNeed::None {
+    if inventory_need(file_definition(db, file, roots)) != InventoryNeed::None {
         inventory
     } else {
         no_inventory(db)
@@ -725,7 +737,15 @@ fn workspace_file_inventory<'db>(
     file: SourceFile,
     roots: PackRootsId<'db>,
 ) -> FileInventory<'db> {
-    match *file_inventory_need(db, file, roots) {
+    kind_inventory(db, workspace, file_definition(db, file, roots))
+}
+
+fn kind_inventory<'db>(
+    db: &'db dyn IndexDb,
+    workspace: IndexWorkspace,
+    kind: Option<&str>,
+) -> FileInventory<'db> {
+    match inventory_need(kind) {
         InventoryNeed::None => no_inventory(db),
         InventoryNeed::Images => *image_inventory(db, workspace),
         InventoryNeed::Sounds => *sound_inventory(db, workspace),
@@ -739,20 +759,9 @@ fn file_facts_query<'db>(
     file: SourceFile,
     roots: PackRootsId<'db>,
     inventory: FileInventory<'db>,
-) -> FileFacts {
-    let path = file.path(db).clone();
+) -> FileLightning {
+    let path = file.path(db);
     let source = file.content(db);
-    let lang = is_lang_path(&path);
-    let non_json = source.is_empty()
-        || lang
-        || ends_with_ignore_ascii_case(&path, ".mcfunction")
-        || is_script_path(&path);
-    let parsed = if non_json {
-        None
-    } else {
-        let document = json_parse(db, file).document();
-        document.is_tolerant().then(|| Arc::clone(document))
-    };
     let lightning = indexing_catalog()
         .zip(file_definition(db, file, roots))
         .and_then(|(catalog, file_type)| {
@@ -771,29 +780,23 @@ fn file_facts_query<'db>(
                     }),
             };
             lightning_entry_for_file(
-                &path,
+                path,
                 source,
                 catalog,
                 file_type,
                 roots.roots(db),
                 inventory.paths(db),
-                parsed.as_deref().and_then(salp_json::JsonDocument::root),
-                lang.then(|| lang_analysis(db, file).document.as_ref()),
+                index_json(db, file).and_then(|document| document.root()),
+                is_lang_path(path).then(|| lang_analysis(db, file).document.as_ref()),
                 &commands,
                 file.bytes(db).as_deref(),
             )
         })
         .map(SharedLightningEntry::new);
-    FileFacts {
-        path,
-        parsed,
-        lightning,
-    }
+    FileLightning { entry: lightning }
 }
 
-/// Cross-file contributions of one file. Kept apart from [`FileFacts`] so an
-/// edit that leaves them unchanged backdates here and the project-wide
-/// translation and component maps are neither rebuilt nor compared.
+/// Translation contributions, only requested for language files by the index.
 #[derive(Debug, Clone, PartialEq, Eq, salsa::SalsaValue)]
 pub struct FileContribution {
     #[salsa_value(unsafe(prove_safe_to_retain_manually))]
@@ -944,20 +947,7 @@ fn file_lightning_for<'db>(
     roots: PackRootsId<'db>,
 ) -> &'db FileLightning {
     let inventory = workspace_file_inventory(db, workspace, file, roots);
-    file_lightning_query(db, file, roots, inventory)
-}
-#[salsa::tracked]
-fn file_lightning_query<'db>(
-    db: &'db dyn IndexDb,
-    file: SourceFile,
-    roots: PackRootsId<'db>,
-    inventory: FileInventory<'db>,
-) -> FileLightning {
-    FileLightning {
-        entry: file_facts_query(db, file, roots, inventory)
-            .lightning
-            .clone(),
-    }
+    file_facts_query(db, file, roots, inventory)
 }
 #[derive(Debug, Clone, PartialEq, Eq, salsa::SalsaValue)]
 struct LightningView {
@@ -976,26 +966,38 @@ struct KindTableView {
 /// kind and one bucket.
 const LIGHTNING_CHUNK: usize = 64;
 
-/// Entries of one bucket of one `file_type`, in path order.
+/// One slot per source, including empty asset stubs. The optional
+/// shared entry is pointer sized. Paths belong to the inventory alone.
 #[derive(Debug, Clone, PartialEq, Eq, salsa::SalsaValue)]
 struct LightningChunk {
     #[salsa_value(unsafe(prove_safe_to_retain_manually))]
-    entries: Arc<[(String, SharedLightningEntry)]>,
+    entries: Box<[Option<SharedLightningEntry>]>,
 }
 
-/// Merge `buckets` of sorted `(path, entry)` pairs of `kind` into one [`KindTable`].
-fn fold_kind_chunks(
+fn fold_kind_chunks<'db>(
     kind: String,
-    bucket_count: usize,
-    chunk: impl Fn(u32) -> Arc<[(String, SharedLightningEntry)]>,
+    layout: &KindBuckets,
+    chunk: impl Fn(u32) -> &'db LightningChunk,
 ) -> KindTableView {
-    let chunks: Vec<_> = (0..bucket_count as u32).map(chunk).collect();
-    let mut combined: Vec<_> = chunks.iter().flat_map(|chunk| chunk.iter()).collect();
-    if bucket_count > 1 {
-        // Stable sort merges the already ordered runs from each bucket.
-        combined.sort_by(|a, b| a.0.cmp(&b.0));
+    let mut chunks: Vec<_> = (0..layout.buckets.len() as u32)
+        .map(|id| chunk(id).entries.iter())
+        .collect();
+    let mut entries = Vec::new();
+    let mut sparse: Option<Vec<String>> = None;
+    for (slot, &bucket) in layout.order.iter().enumerate() {
+        let entry = chunks[bucket as usize].next().expect("one slot per file");
+        if let Some(entry) = entry {
+            if let Some(paths) = &mut sparse {
+                paths.push(layout.paths[slot].clone());
+            } else if entries.is_empty() {
+                entries.reserve_exact(layout.order.len());
+            }
+            entries.push(entry.clone());
+        } else if sparse.is_none() {
+            sparse = Some(layout.paths[..slot].to_vec());
+        }
     }
-    let (paths, entries) = combined.into_iter().cloned().unzip();
+    let paths = sparse.map_or_else(|| Arc::clone(&layout.paths), Arc::new);
     KindTableView {
         table: Arc::new(KindTable::from_sorted_entries(kind, paths, entries)),
     }
@@ -1009,25 +1011,21 @@ fn raw_lightning_chunk(
     chunk: u32,
 ) -> LightningChunk {
     let roots = *pack_roots_id(db, workspace);
+    let inventory = kind_inventory(db, workspace, Some(&kind));
     LightningChunk {
         entries: kind_bucket_files(db, workspace, kind, chunk)
             .files
             .iter()
-            .filter_map(|&file| {
-                let entry = file_lightning_for(db, workspace, file, roots)
-                    .entry
-                    .as_ref()?;
-                Some((file.path(db).clone(), entry.clone()))
-            })
+            .map(|&file| file_facts_query(db, file, roots, inventory).entry.clone())
             .collect(),
     }
 }
 
 #[salsa::tracked]
 fn raw_kind_table(db: &dyn IndexDb, workspace: IndexWorkspace, kind: String) -> KindTableView {
-    let buckets = kind_buckets(db, workspace, kind.clone()).buckets.len();
-    fold_kind_chunks(kind.clone(), buckets, |chunk| {
-        Arc::clone(&raw_lightning_chunk(db, workspace, kind.clone(), chunk).entries)
+    let layout = kind_buckets(db, workspace, kind.clone());
+    fold_kind_chunks(kind.clone(), layout, |chunk| {
+        raw_lightning_chunk(db, workspace, kind.clone(), chunk)
     })
 }
 
@@ -1171,12 +1169,7 @@ fn resolved_lightning_chunk(
         entries: kind_bucket_files(db, workspace, kind, chunk)
             .files
             .iter()
-            .filter_map(|&file| {
-                let entry = resolved_file_lightning(db, workspace, file)
-                    .entry
-                    .as_ref()?;
-                Some((file.path(db).clone(), entry.clone()))
-            })
+            .map(|&file| resolved_file_lightning(db, workspace, file).entry.clone())
             .collect(),
     }
 }
@@ -1187,9 +1180,9 @@ fn resolved_texture_kind_table(
     workspace: IndexWorkspace,
     kind: String,
 ) -> KindTableView {
-    let buckets = kind_buckets(db, workspace, kind.clone()).buckets.len();
-    fold_kind_chunks(kind.clone(), buckets, |chunk| {
-        Arc::clone(&resolved_lightning_chunk(db, workspace, kind.clone(), chunk).entries)
+    let layout = kind_buckets(db, workspace, kind.clone());
+    fold_kind_chunks(kind.clone(), layout, |chunk| {
+        resolved_lightning_chunk(db, workspace, kind.clone(), chunk)
     })
 }
 
@@ -1293,7 +1286,8 @@ fn chunk_entity_event_uses(
     let names = crate::SortedNames::new(
         entries
             .iter()
-            .flat_map(|(_, entry)| {
+            .flatten()
+            .flat_map(|entry| {
                 EVENT_USE_KEYS
                     .iter()
                     .filter_map(move |key| entry.value().data(key))
@@ -1359,16 +1353,17 @@ fn chunk_transformed_paths(
     kind: String,
     chunk: u32,
 ) -> TransformedPathsView {
+    let files = &kind_bucket_files(db, workspace, kind.clone(), chunk).files;
     let paths: Vec<String> = raw_lightning_chunk(db, workspace, kind, chunk)
         .entries
         .iter()
-        .filter(|(_, entry)| {
+        .zip(files.iter())
+        .filter_map(|(entry, file)| {
             entry
-                .value()
-                .data(salp_bedrock_catalog::TRANSFORMED_KEY)
-                .is_some()
+                .as_ref()?
+                .data(salp_bedrock_catalog::TRANSFORMED_KEY)?;
+            Some(file.path(db).clone())
         })
-        .map(|(path, _)| path.clone())
         .collect();
     TransformedPathsView {
         paths: Arc::from(paths.into_boxed_slice()),
@@ -1493,7 +1488,7 @@ fn chunk_component_group_uses(
     }
     let entries = &raw_lightning_chunk(db, workspace, "entity".into(), chunk).entries;
     let mut pairs = Vec::new();
-    for (_, entry) in entries.iter() {
+    for entry in entries.iter().flatten() {
         let mut groups = entry.rows_for_key("transformationGroup").peekable();
         if groups.peek().is_none() {
             continue;
@@ -2142,27 +2137,18 @@ pub fn pack_unused_files(db: &dyn IndexDb, workspace: IndexWorkspace) -> UnusedF
     UnusedFilesView { files: unused }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Hash, salsa::SalsaValue)]
-pub struct FileReferencesView {
-    #[salsa_value(unsafe(prove_safe_to_retain_manually))]
-    pub references: crate::FileReferences,
-}
-/// `path`'s incoming and outgoing references, unsaved buffers included.
-#[salsa::tracked]
+/// Produce an owned report directly. The per-kind indexes retain the
+/// facts, so browsing files need not retain one more report per path.
 pub fn pack_file_references(
     db: &dyn IndexDb,
     workspace: IndexWorkspace,
-    path: String,
-) -> FileReferencesView {
-    let graph = pack_reference_graph(db, workspace);
-    FileReferencesView {
-        references: crate::file_references(
-            &resolved_lightning(db, workspace).store,
-            &graph.graph,
-            &path,
-            &|path| pack_member_kind(db, workspace, path),
-        ),
-    }
+    path: &str,
+) -> crate::FileReferences {
+    crate::reference_graph::single_file_references(
+        &resolved_lightning(db, workspace).store,
+        path,
+        &|path| pack_member_kind(db, workspace, path),
+    )
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash, salsa::SalsaValue)]
@@ -2415,9 +2401,9 @@ struct ActiveContextFacts {
     lightning: Option<SharedLightningEntry>,
 }
 impl ActiveContextFacts {
-    fn from_facts(facts: &FileFacts) -> Self {
+    fn from_facts(facts: FileFacts) -> Self {
         Self {
-            path: facts.path.clone(),
+            path: facts.path,
             format_version: facts
                 .parsed
                 .as_deref()
@@ -2425,7 +2411,7 @@ impl ActiveContextFacts {
                 .and_then(|root| root.get("format_version"))
                 .and_then(salp_json::JsonNode::as_str)
                 .map(str::to_owned),
-            lightning: facts.lightning.clone(),
+            lightning: facts.lightning,
         }
     }
 }
@@ -3105,10 +3091,7 @@ mod tests {
         ];
         let workspace = workspace(&db, files);
         let outgoing =
-            pack_file_references(&db, workspace, "BP/functions/caller.mcfunction".into())
-                .references
-                .outgoing
-                .clone();
+            pack_file_references(&db, workspace, "BP/functions/caller.mcfunction").outgoing;
         let sites = outgoing
             .iter()
             .map(|link| {
@@ -3153,8 +3136,8 @@ mod tests {
             r#"{"format_version":"1.21.0","minecraft:block":{"description":{"identifier":"demo:block"},"components":{"minecraft:material_instances":{"*":{"texture":"textures/blocks/direct"}}}}}"#.into(), false);
         let texture = SourceFile::new(&db, image.into(), "png".into(), false);
         let workspace = workspace(&db, vec![block, texture]);
-        let result = pack_file_references(&db, workspace, image.into());
-        let incoming = &result.references.incoming;
+        let result = pack_file_references(&db, workspace, image);
+        let incoming = &result.incoming;
         assert_eq!(incoming.len(), 1);
         assert_eq!(incoming[0].sites.len(), 1);
         assert_eq!(
@@ -3192,11 +3175,7 @@ mod tests {
             &db,
             vec![main, start, tick, client, geometry, texture, unused],
         );
-        let references = |db: &IndexDatabase, path: &str| {
-            pack_file_references(db, workspace, path.into())
-                .references
-                .clone()
-        };
+        let references = |db: &IndexDatabase, path: &str| pack_file_references(db, workspace, path);
         let paths = |links: &[crate::ReferenceLink]| {
             links
                 .iter()
@@ -3871,7 +3850,7 @@ mod tests {
         );
         let workspace = workspace(&db, vec![file]);
         let parsed = Arc::clone(parsed_document(&db, file).strict().unwrap());
-        file_inventory_need(&db, file, *pack_roots_id(&db, workspace));
+        file_definition(&db, file, *pack_roots_id(&db, workspace));
         executions.store(0, Ordering::Relaxed);
         let facts = file_facts(
             &db,
@@ -4490,6 +4469,49 @@ mod tests {
             }
         }));
         log
+    }
+
+    #[test]
+    fn empty_slots_do_not_shift_paths_or_trigger_unrelated_warmup() {
+        let mut db = IndexDatabase::default();
+        let log = executed(&mut db);
+        let files: Vec<_> = (0..100)
+            .rev()
+            .map(|i| {
+                let source = if i % 3 == 0 {
+                    String::new()
+                } else {
+                    entity(&format!("demo:e{i}"))
+                };
+                SourceFile::new(
+                    &db,
+                    format!("BP/entities/e{i:03}.json"),
+                    source.into(),
+                    false,
+                )
+            })
+            .collect();
+        let ws = workspace(&db, files.clone());
+        for &file in &files {
+            warm_file(&db, ws, file);
+        }
+        pack_file_references(&db, ws, "BP/entities/e001.json");
+        for name in [
+            "file_contribution_query",
+            "pack_spider_graph",
+            "pack_reference_graph",
+        ] {
+            assert!(
+                !log.lock().unwrap().iter().any(|key| key.starts_with(name)),
+                "{name}"
+            );
+        }
+        assert_matches_fresh(&db, ws);
+        files[0]
+            .set_content(&mut db)
+            .to(entity("demo:added").into());
+        files[1].set_content(&mut db).to("".into());
+        assert_matches_fresh(&db, ws);
     }
 
     #[test]

@@ -118,26 +118,24 @@ pub fn function_workspace_index(
         workspace
             .files(db)
             .iter()
+            .filter(|file| salp_language_analysis::is_function_path(file.path(db)))
             .map(|file| function_file_index(db, *file).index.as_ref()),
     ));
     FunctionWorkspaceIndexView { index }
 }
 
 #[salsa::tracked]
-pub fn function_file_index(
+fn function_file_index(
     db: &dyn crate::queries::Db,
     file: SourceFile,
 ) -> FunctionWorkspaceIndexView {
-    let index = if file.path(db).to_ascii_lowercase().ends_with(".mcfunction") {
-        Arc::new(FunctionWorkspaceIndex::from_document(
+    FunctionWorkspaceIndexView {
+        index: Arc::new(FunctionWorkspaceIndex::from_document(
             file.path(db),
             file.content(db),
             &salp_bedrock::index_queries::mcfunction_analysis(db, file).document,
-        ))
-    } else {
-        Arc::new(FunctionWorkspaceIndex::default())
-    };
-    FunctionWorkspaceIndexView { index }
+        )),
+    }
 }
 
 #[cfg(test)]

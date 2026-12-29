@@ -8,6 +8,11 @@
 //! the entity, which every cross-file consumer must observe. Each edit also
 //! runs the open document's diagnostics, and `queries` reports how often each
 //! Salsa query executed per phase (summed over that phase's edits).
+//! The malformed phase alternates a truncated identifier and a valid rename.
+//! Stderr gives version, total edit ms (prepare through references), the
+//! (reference ms, incoming, outgoing) tuple, then Rust allocation calls,
+//! requested bytes, live and process peak live bytes. Compile separately
+//! with SALP_PERF_ALLOCATIONS=1 for counts. Normal timing builds report zero.
 use salp_analysis::{run_diagnostics, Analysis, DocumentContentChange, WorkspaceSnapshot};
 use std::collections::BTreeMap;
 use std::sync::atomic::AtomicBool;
@@ -31,6 +36,8 @@ fn take_queries(analysis: &Analysis, executions: &Executions) -> String {
     format!("{{{}}}", members.join(","))
 }
 
+#[path = "support/heap.rs"]
+mod heap;
 mod support;
 
 fn median(values: &mut [f64]) -> f64 {
@@ -92,6 +99,14 @@ fn main() {
     let install_ms = ms(start);
     let first = analysis.project_index().unwrap();
     let cold_ms = ms(start);
+    let cold_heap = heap::sample();
+    let references = |analysis: &Analysis| {
+        let start = Instant::now();
+        let report = analysis.file_references(&target).unwrap();
+        (ms(start), report.incoming.len(), report.outgoing.len())
+    };
+    let cold_refs = references(&analysis);
+    eprintln!("cold heap {cold_heap:?}, refs {cold_refs:?}");
     // Identical cross-file facts across builds yield identical fingerprints.
     let cold_digest = first.declarations_fingerprint();
     let cold_queries = take_queries(&analysis, &executions);
@@ -110,12 +125,20 @@ fn main() {
         ms(start)
     };
     diagnostics(&analysis);
+    let cancelled = analysis
+        .prepare_document_diagnostics(&uri, Arc::new(AtomicBool::new(true)))
+        .unwrap();
+    let start = Instant::now();
+    assert!(run_diagnostics(cancelled).findings.is_none());
+    eprintln!("cancel {:.4} ms", ms(start));
     let open_queries = take_queries(&analysis, &executions);
 
     let mut version = 1;
     let mut previous = first;
     let mut run = |analysis: &mut Analysis, text: String| {
         version += 1;
+        let before = heap::sample();
+        let total = Instant::now();
         let change = analysis
             .prepare_document_change(
                 &uri,
@@ -134,17 +157,30 @@ fn main() {
         let _ = analysis.sweep_inputs();
         let downstream = ms(start);
         let diagnostics_ms = diagnostics(analysis);
+        let refs = references(analysis);
+        let elapsed = ms(total);
+        let after = heap::sample();
+        eprintln!(
+            "edit {version} {elapsed:.5} {refs:?} {} {} {} {}",
+            after[0] - before[0],
+            after[1] - before[1],
+            after[2],
+            after[3]
+        );
         let reused = Arc::ptr_eq(&previous, &index);
         previous = index;
         (commit, index_ms, downstream, diagnostics_ms, reused)
     };
     let mut report = Vec::new();
-    for kind in ["value", "identifier"] {
+    for kind in ["value", "identifier", "malformed"] {
         let (mut commits, mut indexes, mut downstream, mut checks, mut reused) =
             (Vec::new(), Vec::new(), Vec::new(), Vec::new(), 0);
         for edit in 0..edits {
             let text = match kind {
                 "value" => original.replacen('{', &format!("{{\"salp_probe\":{edit},"), 1),
+                "malformed" if edit % 2 == 0 => {
+                    original[..original.find(&identifier).unwrap()].to_owned()
+                }
                 _ => original.replace(&identifier, &format!("{identifier}_probe{edit}")),
             };
             let (commit, index, after, check, same) = run(&mut analysis, text);
