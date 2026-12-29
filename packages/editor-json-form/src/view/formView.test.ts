@@ -72,6 +72,9 @@ const press = (key: string, options: KeyboardEventInit = {}) =>
   document.activeElement!.dispatchEvent(
     new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true, ...options })
   )
+/** What somebody else writes at the start of the file. */
+const insert = (text: string) =>
+  document_.edit({ changes: [{ from: 1, to: 1, insert: document_.text.create(text) }] })
 const type = (text: string) => {
   const field = document.activeElement as HTMLTextAreaElement
   field.value = text
@@ -184,6 +187,58 @@ describe('the keyboard', () => {
     expect(value().health).toBe(20)
   })
 
+  it('takes back only its own steps, however long they took', () => {
+    vi.useFakeTimers({ toFake: ['performance'] })
+    open()
+    view.go(row('health'))
+    press('Enter')
+    press('ArrowUp')
+    vi.advanceTimersByTime(5000)
+    press('ArrowUp')
+    press('Escape')
+    expect(value().health).toBe(20)
+    view.form.commit(row('name'), 'Pig')
+    view.go(row('health'))
+    press('Enter')
+    press('Escape')
+    // At the end of what its range allows, a step changes nothing.
+    expect(value().name).toBe('Pig')
+    view.go(row('health'))
+    press('Enter')
+    press('ArrowUp')
+    insert('"new": 1,')
+    press('Escape')
+    expect(value().new).toBe(1)
+    vi.useRealTimers()
+  })
+
+  it('stays with its value, and leaves when that is gone', () => {
+    open()
+    view.go(row('health'))
+    press('Enter')
+    type('7')
+    insert('"new": 1,')
+    expect(isTyping()).toBe(true)
+    view.form.remove([view.form.tape.find('/health')])
+    expect(view.field.isOpen).toBe(false)
+    press('Enter')
+    expect(value()).toEqual({ new: 1, ...ENTITY, health: undefined })
+  })
+
+  it('writes nothing into a switch that Tab goes on from', () => {
+    const gesture = vi.fn()
+    open({ a: 1, b: true, c: 2 }, { host: { gesture } })
+    view.go(row('a'))
+    press('Enter')
+    press('ArrowUp')
+    press('Tab')
+    expect(gesture.mock.calls).toEqual([['start'], ['end']])
+    expect(view.form.active).toBe(row('b'))
+    press('Tab')
+    expect(value()).toEqual({ a: 2, b: true, c: 2 })
+    expect(view.field.row).toBe(row('c'))
+  })
+
   it('does not take a number that is none', () => {
     open()
     view.go(row('health'))
@@ -271,6 +326,41 @@ describe('the pointer', () => {
     expect(value().health).toBe(30)
     expect(isTyping()).toBe(false)
     view.form.undo()
+    expect(value().health).toBe(20)
+    vi.useRealTimers()
+  })
+
+  it('drags the same number after an edit from somewhere else, until it is gone', () => {
+    vi.useFakeTimers({ toFake: ['requestAnimationFrame', 'cancelAnimationFrame', 'performance'] })
+    open()
+    const target = line('health').children[1]!
+    pointer(target, 'pointerdown', 100, 10)
+    pointer(target, 'pointermove', 120, 10)
+    vi.advanceTimersToNextFrame()
+    insert('"new": 1,')
+    vi.advanceTimersByTime(2000)
+    pointer(target, 'pointermove', 140, 10)
+    vi.advanceTimersToNextFrame()
+    expect(value()).toMatchObject({ new: 1, name: 'Cow', health: 30 })
+    view.form.remove([view.form.tape.find('/health')])
+    const before = value()
+    pointer(target, 'pointermove', 180, 10)
+    vi.advanceTimersToNextFrame()
+    pointer(target, 'pointerup', 180, 10)
+    expect(value()).toEqual(before)
+    vi.useRealTimers()
+  })
+
+  it('leaves the row that takes the place of a swiped one', () => {
+    vi.useFakeTimers({ toFake: ['requestAnimationFrame', 'cancelAnimationFrame'] })
+    open()
+    const target = line('name').children[0]!
+    const swipe = { pointerType: 'touch' }
+    pointer(target, 'pointerdown', 300, 10, swipe)
+    pointer(target, 'pointermove', 280, 10, swipe)
+    view.form.remove([view.form.tape.find('/name')])
+    pointer(target, 'pointermove', -300, 10, swipe)
+    pointer(target, 'pointerup', -300, 10, swipe)
     expect(value().health).toBe(20)
     vi.useRealTimers()
   })

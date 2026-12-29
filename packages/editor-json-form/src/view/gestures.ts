@@ -1,5 +1,6 @@
 import { NONE } from '@salpland/json-source/tape'
 import { fitted, NUMBER, rangeOf, VECTOR } from '../control'
+import type { Place } from '../formDocument'
 import { FIELD } from '../rows'
 import type { FormView } from './formView'
 
@@ -11,9 +12,9 @@ const SWIPE = 0.3
 const SCROLL_EDGE = 32
 
 type Drag =
-  | { kind: 'number'; row: number; part: number; start: number; group: string; last: number }
-  | { kind: 'move'; row: number; to: number }
-  | { kind: 'swipe'; element: HTMLElement; row: number; by: number }
+  | { kind: 'number'; part: number; start: number; group: symbol; last: number }
+  | { kind: 'move'; to: number }
+  | { kind: 'swipe'; element: HTMLElement; by: number }
   | { kind: 'divide'; left: number; width: number; share: number }
 
 /** Dragging numbers, rows, the columns, and swiping with a finger. */
@@ -21,7 +22,8 @@ export class Gestures {
   private pointer = -1
   private x = 0
   private y = 0
-  private row = NONE
+  /** What the pointer went down on. Any edit can move it. */
+  private at: Place | null = null
   private isValue = false
   private isPrecise = false
   private part = 0
@@ -72,17 +74,24 @@ export class Gestures {
       this.capture()
       return
     }
-    this.row = view.isPin(target) ? NONE : view.rowOf(target)
+    const row = view.isPin(target) ? NONE : view.rowOf(target)
+    this.at = row === NONE ? null : view.form.placeAt(row)
     this.isValue = !!target.closest('.form-value')
     this.isPrecise = event.pointerType !== 'touch'
     this.part = Number(target.closest<HTMLElement>('[data-part]')?.dataset.part ?? 0)
-    if (this.isPrecise || this.row === NONE) return
+    if (this.isPrecise || !this.at) return
     this.hold = setTimeout(() => {
       this.hasDragged = true
       this.pointer = -1
+      const { row } = this
+      if (row === NONE) return
       view.element.ownerDocument.defaultView?.navigator.vibrate?.(10)
-      view.openMenu(this.row, this.x, this.y)
+      view.openMenu(row, this.x, this.y)
     }, HOLD_MS)
+  }
+
+  private get row(): number {
+    return this.at ? this.view.form.rowAt(this.at) : NONE
   }
 
   private capture(): void {
@@ -128,33 +137,44 @@ export class Gestures {
       const start = Number(form.tape.value(control === VECTOR ? entry + 1 + this.part : entry))
       const { part } = this
       view.host.gesture?.('start')
-      return { kind: 'number', row, part, start, group: form.nextGroup(), last: start }
+      return { kind: 'number', part, start, group: Symbol(), last: start }
     }
     if (!this.isPrecise) {
       const element = (event.target as HTMLElement).closest<HTMLElement>('.form-row')
       const canSwipe = isSideways && element && (form.isRemovable(entry) || !form.isAtTop)
-      return canSwipe ? { kind: 'swipe', element, row, by: 0 } : null
+      return canSwipe ? { kind: 'swipe', element, by: 0 } : null
     }
     if (isSideways || isValue || form.query || !form.isRemovable(entry)) return null
     view.field.finish(true)
     view.activate(row)
-    return { kind: 'move', row, to: NONE }
+    return { kind: 'move', to: NONE }
   }
 
   private follow(): void {
     const { drag, latest, view } = this
     if (!drag || !latest) return
     const { form } = view
+    if (drag.kind === 'divide') {
+      const share = (latest.clientX - drag.left) / drag.width
+      drag.share = Math.min(0.75, Math.max(0.2, share))
+      view.setNameShare(drag.share)
+      return
+    }
+    const { row } = this
+    const isNumber = row !== NONE && [NUMBER, VECTOR].includes(form.control(row))
+    // It was removed, or its element shows something else.
+    const isGone =
+      row === NONE ||
+      (drag.kind === 'number' && !isNumber) ||
+      (drag.kind === 'swipe' && view.rowOf(drag.element) !== row)
+    if (isGone) {
+      this.reset()
+      return
+    }
     switch (drag.kind) {
-      case 'divide': {
-        const share = (latest.clientX - drag.left) / drag.width
-        drag.share = Math.min(0.75, Math.max(0.2, share))
-        view.setNameShare(drag.share)
-        break
-      }
       case 'number': {
-        const isPart = form.control(drag.row) === VECTOR
-        const range = rangeOf(isPart ? null : form.schemaOf(drag.row), drag.start)
+        const isPart = form.control(row) === VECTOR
+        const range = rangeOf(isPart ? null : form.schemaOf(row), drag.start)
         const speed = latest.shiftKey ? 10 : latest.altKey ? 0.1 : 1
         const by = (latest.clientX - this.x) / 4
         // Where both ends are known, the width of the value is the range.
@@ -164,14 +184,14 @@ export class Gestures {
         const next = fitted(drag.start + snapped(by * step * speed, range.step * speed), range)
         if (next === drag.last) return
         drag.last = next
-        if (isPart) form.commitPart(drag.row, drag.part, next, drag.group)
-        else form.commit(drag.row, next, drag.group)
+        if (isPart) form.commitPart(row, drag.part, next, drag.group)
+        else form.commit(row, next, drag.group)
         break
       }
       case 'swipe': {
         const { rows } = form
         const by = latest.clientX - this.x
-        const isAllowed = by < 0 ? form.isRemovable(rows.entry[drag.row]!) : !form.isAtTop
+        const isAllowed = by < 0 ? form.isRemovable(rows.entry[row]!) : !form.isAtTop
         drag.by = isAllowed ? by : by / 8
         const { style } = drag.element
         style.translate = `${drag.by}px 0`
@@ -179,19 +199,19 @@ export class Gestures {
         break
       }
       case 'move':
-        this.drawDrop(drag, latest.clientY)
+        this.drawDrop(drag, row, latest.clientY)
     }
   }
 
   /** Shows between which of its siblings a row would go. */
-  private drawDrop(drag: Extract<Drag, { kind: 'move' }>, clientY: number): void {
+  private drawDrop(drag: Extract<Drag, { kind: 'move' }>, dragged: number, clientY: number): void {
     const { view } = this
     const { form, rowHeight, element } = view
     const { rows, tape } = form
     const { top, bottom } = element.getBoundingClientRect()
     if (clientY < top + SCROLL_EDGE) element.scrollTop -= 8
     else if (clientY > bottom - SCROLL_EDGE) element.scrollTop += 8
-    const parent = tape.parent(rows.entry[drag.row]!)
+    const parent = tape.parent(rows.entry[dragged]!)
     const y = clientY - view.rowsElement.getBoundingClientRect().top
     const at = Math.round(y / rowHeight)
     let place = 0
@@ -213,7 +233,7 @@ export class Gestures {
       place++
     }
     // Its own place becomes free, so everything behind it moves up.
-    if (drag.to > form.placeOf(rows.entry[drag.row]!)) drag.to--
+    if (drag.to > form.placeOf(rows.entry[dragged]!)) drag.to--
     this.drop.hidden = line === NONE
     this.drop.style.transform = `translateY(${line * rowHeight}px)`
   }
@@ -221,39 +241,36 @@ export class Gestures {
   private readonly onUp = (event: PointerEvent): void => {
     clearTimeout(this.hold)
     if (event.pointerId !== this.pointer) return
-    if (this.frame) {
-      cancelAnimationFrame(this.frame)
-      this.frame = 0
+    if (this.drag) {
       this.latest = event
       this.follow()
     }
-    const { drag, view } = this
+    const { drag, view, row } = this
     const { form } = view
     this.reset()
     if (drag?.kind === 'divide') view.host.resized?.(drag.share)
-    else if (drag?.kind === 'number') view.host.gesture?.('end')
-    else if (drag?.kind === 'move' && drag.to !== NONE)
-      form.moveTo(form.rows.entry[drag.row]!, drag.to)
+    else if (drag?.kind === 'move' && drag.to !== NONE) form.moveTo(form.rows.entry[row]!, drag.to)
     else if (drag?.kind === 'swipe') {
-      drag.element.style.translate = drag.element.style.opacity = ''
       if (Math.abs(drag.by) < view.element.clientWidth * SWIPE) return
       if (drag.by > 0) view.leave()
-      else form.remove([form.rows.entry[drag.row]!])
+      else form.remove([form.rows.entry[row]!])
     }
   }
 
   private readonly onCancel = (event: PointerEvent): void => {
     if (event.pointerId !== this.pointer) return
-    const { drag } = this
-    if (drag?.kind === 'number') this.view.host.gesture?.('end')
-    if (drag?.kind === 'swipe') drag.element.style.translate = drag.element.style.opacity = ''
     this.reset()
   }
 
   private reset(): void {
+    const { drag } = this
+    if (drag?.kind === 'number') this.view.host.gesture?.('end')
+    if (drag?.kind === 'swipe') drag.element.style.translate = drag.element.style.opacity = ''
     clearTimeout(this.hold)
+    cancelAnimationFrame(this.frame)
+    this.frame = 0
     this.pointer = -1
-    this.drag = this.latest = null
+    this.drag = this.latest = this.at = null
     this.drop.hidden = true
   }
 }

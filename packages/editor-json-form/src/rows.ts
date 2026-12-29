@@ -8,8 +8,7 @@ export const ABSENT = 1
 /** Something that is wrong with the row above. */
 export const PROBLEM = 2
 
-const BYTES = ['kind', 'depth'] as const
-const NUMBERS = ['entry', 'parent', 'detail'] as const
+const COLUMNS = ['kind', 'entry', 'depth', 'parent', 'detail'] as const
 
 /** The visible lines of a form, as one array per property. A long file has tens of thousands. */
 export class Rows {
@@ -17,7 +16,7 @@ export class Rows {
   kind = new Uint8Array(64)
   /** The value of a field, the owner of an absent setting, or the value that has a problem. */
   entry = new Int32Array(64)
-  depth = new Uint8Array(64)
+  depth = new Uint16Array(64)
   /** The row of the group around it, or {@link NONE}. */
   parent = new Int32Array(64)
   /** Its place among its siblings, the place of an absent setting in the schema, or the number of the problem. */
@@ -51,16 +50,10 @@ export class Rows {
   private reserve(count: number): void {
     if (count <= this.kind.length) return
     const length = Math.max(count, this.kind.length * 2)
-    for (const name of BYTES) {
-      const column = new Uint8Array(length)
-      column.set(this[name])
-      this[name] = column
-    }
-    for (const name of NUMBERS) {
-      const column = new Int32Array(length)
-      column.set(this[name])
-      this[name] = column
-    }
+    this.kind = grownTo(this.kind, new Uint8Array(length))
+    this.depth = grownTo(this.depth, new Uint16Array(length))
+    for (const name of ['entry', 'parent', 'detail'] as const)
+      this[name] = grownTo(this[name], new Int32Array(length))
   }
 
   /** Puts all rows of `from` in the place of those from `first` to `end`. */
@@ -70,16 +63,14 @@ export class Rows {
     const grown = next - end
     this.reserve(count + grown)
     if (grown) {
-      for (const name of BYTES) this[name].copyWithin(next, end, count)
-      for (const name of NUMBERS) this[name].copyWithin(next, end, count)
+      for (const name of COLUMNS) this[name].copyWithin(next, end, count)
       if (grown > 0) for (let row = count - 1; row >= end; row--) schema[row + grown] = schema[row]!
       else for (let row = end; row < count; row++) schema[row + grown] = schema[row]!
       const { parent } = this
       for (let row = next; row < count + grown; row++)
         if (parent[row]! >= end) parent[row]! += grown
     }
-    for (const name of BYTES) this[name].set(from[name].subarray(0, from.count), first)
-    for (const name of NUMBERS) this[name].set(from[name].subarray(0, from.count), first)
+    for (const name of COLUMNS) this[name].set(from[name].subarray(0, from.count), first)
     for (let row = 0; row < from.count; row++) schema[first + row] = from.schema[row]!
     this.count = count + grown
   }
@@ -109,4 +100,9 @@ export class Rows {
     }
     return NONE
   }
+}
+
+function grownTo<T extends Uint8Array | Uint16Array | Int32Array>(column: T, grown: T): T {
+  grown.set(column)
+  return grown
 }

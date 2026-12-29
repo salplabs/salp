@@ -599,7 +599,7 @@ export class FormView {
 
   private onCopy(event: ClipboardEvent, isCut: boolean): void {
     if (this.isField(event.target)) return
-    const text = this.form.copy()
+    const text = this.form.copy(isCut)
     if (text === null) return
     event.clipboardData?.setData('text/plain', text)
     event.preventDefault()
@@ -620,8 +620,7 @@ export class FormView {
     const { key, shiftKey } = event
     const isMod = event.metaKey || event.ctrlKey
     if (key === 'Tab' && this.isTabbing && !isMod) {
-      this.field.row = active
-      this.field.next(shiftKey ? -1 : 1)
+      this.field.goOn(shiftKey ? -1 : 1)
       return true
     }
     const page = Math.max(1, Math.floor(this.height / this.rowHeight) - 1)

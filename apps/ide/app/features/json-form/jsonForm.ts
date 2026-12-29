@@ -50,8 +50,8 @@ export class JsonForm implements FormHost {
   readonly about = new Cell<FormAbout | null>(null)
   readonly menuItems = new Cell<readonly (readonly MenuItem[])[]>([])
   readonly commandForKey: FormHost['commandForKey']
-  readonly paintCode = paintCode
   gesture: FormHost['gesture']
+  readonly paintCode = paintCode
   onMoved: (() => void) | undefined
 
   constructor(

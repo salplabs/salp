@@ -1,6 +1,7 @@
 import { evaluateNumberExpression } from '@salpland/editor-model/numberExpression'
 import { NONE } from '@salpland/json-source/tape'
 import { CHOICE, CODE, fitted, LIST, NOTHING, NUMBER, rangeOf, TOGGLE, VECTOR } from '../control'
+import type { Place } from '../formDocument'
 import type { FormOption } from '../formSchema'
 import { jsonEqual, starterValue } from '../formValues'
 import { ABSENT, FIELD } from '../rows'
@@ -22,14 +23,17 @@ export class Field {
   /** The row that is edited, or {@link NONE}. */
   row = NONE
 
+  private at: Place | null = null
   private part = 0
   private control = 0
   private isName = false
-  private isNew = false
+  /** The version of the text after the last step that was written, or {@link NONE}. */
+  private written = NONE
+  private isStepping = false
   private code: CodeField | null = null
   private readonly codeSlot: HTMLElement
   private readonly color: HTMLInputElement
-  private group = ''
+  private group = Symbol()
   private before = ''
   private request = 0
 
@@ -137,10 +141,11 @@ export class Field {
     const opacity = /^#[\da-f]{8}$/i.test(text) ? text.slice(1, 3) : ''
     color.value = /^#[\da-f]{6,8}$/i.test(text) ? `#${text.slice(-6)}` : '#ffffff'
     color.style.transform = `translateY(${row * view.rowHeight}px)`
-    const group = form.nextGroup()
+    const group = Symbol()
+    const at = form.placeAt(row)
     color.oninput = () => {
-      const { active } = form
-      if (active !== NONE) form.commit(active, `#${opacity}${color.value.slice(1)}`, group)
+      const row = form.rowAt(at)
+      if (row !== NONE) form.commit(row, `#${opacity}${color.value.slice(1)}`, group)
     }
     color.click()
   }
@@ -163,9 +168,10 @@ export class Field {
     view.activate(row, true)
     view.show(row)
     this.row = row
+    this.at = view.form.placeAt(row)
     this.isName = isName
-    this.group = view.form.nextGroup()
-    this.isNew = false
+    this.group = Symbol()
+    this.written = NONE
   }
 
   private reveal(text: string, isWhole: boolean): void {
@@ -197,13 +203,18 @@ export class Field {
     style.right = `calc(56px + ${width}*${count - 1 - part})`
   }
 
-  /** The form has listed its rows again, and the active one is still the one that is edited. */
+  /** The form has listed its rows again. What is edited may be gone, or have become a group. */
   follow(): void {
     if (!this.isOpen) return
-    const { active } = this.view.form
-    if (active === NONE) this.finish(false)
-    else {
-      this.row = active
+    const { form } = this.view
+    const row = form.rowAt(this.at!)
+    const isKnown = row !== NONE && (this.isName || form.control(row) > TOGGLE)
+    const isPart = !this.isName && this.control === VECTOR
+    if (!isKnown || (isPart && form.control(row) !== VECTOR)) {
+      this.close()
+      this.endSteps()
+    } else {
+      this.row = row
       this.place()
     }
   }
@@ -234,9 +245,9 @@ export class Field {
         checkOther: () => null,
         choose: (item, typed) => {
           if (item) {
-            this.input.value = wordOf(item.value)
+            const { row } = this
             this.close()
-            if (!jsonEqual(item.value, now)) form.commit(form.active, item.value, this.group)
+            if (!jsonEqual(item.value, now)) form.commit(row, item.value, this.group)
           } else {
             this.input.value = typed
             this.finish(true)
@@ -300,9 +311,11 @@ export class Field {
     const next = fitted(now + range.step * count, range)
     this.input.value = String(next)
     this.input.select()
-    if (!this.isNew) this.view.host.gesture?.('start')
-    this.isNew = true
+    if (!this.isStepping) this.view.host.gesture?.('start')
+    this.isStepping = true
+    const { version } = form.document
     this.write(next)
+    if (form.document.version !== version) this.written = form.document.version
   }
 
   private get text(): string {
@@ -341,36 +354,50 @@ export class Field {
     return isFine
   }
 
-  private write(value: unknown): void {
+  private write(value: unknown, row = this.row): void {
     const { form } = this.view
-    if (this.control === VECTOR) form.commitPart(this.row, this.part, value as number, this.group)
-    else form.commit(this.row, value, this.group)
+    if (this.control === VECTOR) form.commitPart(row, this.part, value as number, this.group)
+    else form.commit(row, value, this.group)
   }
 
-  /** Leaves the field. A text that means nothing changes nothing. */
+  /**
+   * Leaves the field. A text that means nothing changes nothing. Returns whether steps that were
+   * written already have been taken back.
+   */
   finish(isApplied: boolean): boolean {
     if (!this.isOpen) return false
-    const { text, before, isName, row, isNew, view } = this
+    const isTakenBack = this.leave(isApplied)
+    this.endSteps()
+    return isTakenBack
+  }
+
+  private leave(isApplied: boolean): boolean {
+    const { text, before, isName, row, written, view } = this
     const { form } = view
-    const value = isName ? text.trim() : this.read()
-    if (isApplied && value !== undefined && (text !== before || isNew)) {
-      const target = { part: this.part, control: this.control, group: this.group }
+    if (!isApplied) {
       this.close()
-      if (isName) form.rename(form.rows.entry[row]!, value as string)
-      else if (target.control === VECTOR)
-        form.commitPart(row, target.part, value as number, target.group)
-      else form.commit(row, value, target.group)
-    } else {
-      this.close()
-      if (!isApplied && isNew) form.undo()
+      // Undo would take back what somebody else has written since then.
+      if (written !== form.document.version) return false
+      form.undo()
+      return true
     }
-    if (isNew) view.host.gesture?.('end')
-    return true
+    const value = isName ? text.trim() : this.read()
+    this.close()
+    if (value === undefined || (text === before && written === NONE)) return false
+    if (isName) form.rename(form.rows.entry[row]!, value as string)
+    else this.write(value, row)
+    return false
+  }
+
+  private endSteps(): void {
+    if (this.isStepping) this.view.host.gesture?.('end')
+    this.isStepping = false
   }
 
   private close(): void {
     this.request++
     this.row = NONE
+    this.at = null
     this.view.picker.close()
     this.input.hidden = true
     this.code?.dispose()
@@ -381,18 +408,24 @@ export class Field {
 
   /** Goes on with the next value that has something to type. */
   next(direction: 1 | -1): void {
-    const { view, control, part } = this
-    const { form } = view
-    const { rows } = form
-    const from = this.row
+    const { control, part, row } = this
+    const { form } = this.view
     if (control === VECTOR && !this.isName) {
-      const count = form.tape.childCount(rows.entry[from]!)
+      const count = form.tape.childCount(form.rows.entry[row]!)
       if (part + direction >= 0 && part + direction < count) {
-        this.start(from, part + direction)
+        this.start(row, part + direction)
         return
       }
     }
     this.finish(true)
+    this.goOn(direction)
+  }
+
+  /** Goes to the next value that has something to type from the active row on. */
+  goOn(direction: 1 | -1): void {
+    const { view } = this
+    const { form } = view
+    const { rows } = form
     for (let row = form.active + direction; row >= 0 && row < rows.count; row += direction) {
       if (rows.kind[row] !== FIELD || !form.isEditable(row)) continue
       const control = form.control(row)

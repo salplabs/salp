@@ -217,8 +217,8 @@ export class JsonPane {
   }
 
   undo(): void {
-    this.json.view.field.finish(false)
-    void this.options.source.undo()
+    // Steps in the open field are the last thing that has happened.
+    if (!this.json.view.field.finish(false)) void this.options.source.undo()
   }
 
   redo(): void {

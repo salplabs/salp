@@ -153,12 +153,11 @@ export class FormSchemas {
       const entry = tape.entryAt(offset)
       return entry === NONE ? pointer : tape.pointer(entry)
     }
-    const group = tape.find(pointer)
-    if (group === NONE || tape.kind(group) !== OBJECT) return pointer
-    const end = tape.after(group)
-    for (let at = group + 1; at < end; at = tape.after(at))
-      if (tape.memberStart(at) === offset) return tape.pointer(at)
-    return pointer
+    const member = tape.entryAt(offset)
+    if (member <= 0 || tape.memberStart(member) !== offset) return pointer
+    if (tape.kind(tape.parent(member)) !== OBJECT) return pointer
+    const own = tape.pointer(member)
+    return own.slice(0, own.lastIndexOf('/')) === pointer ? own : pointer
   }
 
   /** The form shows other rows. */
@@ -241,8 +240,13 @@ export class FormSchemas {
         this.askIn(delay)
         return
       }
-      answers ??= ids.map(() => null)
+      this.attempt = 0
       if (!this.hasAnswer) this.wait(false)
+      // What is known stays, and the next edit or other rows ask again.
+      if (!answers) {
+        if (!this.timer && version !== form.document.version) this.askIn(EDIT_PAUSE_MS)
+        return
+      }
     } else {
       this.hasAnswer = true
       this.wait(false)

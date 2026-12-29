@@ -108,7 +108,7 @@ export class TransformerFile {
     const changes = changesTo(document.text, next)
     // The places in the comment are known already, so the next edit doesn't wait for the server.
     if (structured) this.head = next.slice(0, this.end + next.length - source.length)
-    if (!changes.length || !document.edit({ changes, group: form.nextGroup() })) return false
+    if (!changes.length || !document.edit({ changes })) return false
     if (structured) this.state.set({ ...now, comment: structured.comment })
     else this.load(0)
     return true

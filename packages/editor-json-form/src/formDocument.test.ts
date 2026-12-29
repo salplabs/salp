@@ -345,6 +345,96 @@ describe('edits', () => {
     expect(JSON.parse(document.text.toString()).b).toEqual({ a: { x: 1 } })
   })
 
+  const text = (document: EditorDocument) => document.text.toString()
+
+  it('takes comments along, and a text stays one', () => {
+    const { form: view, document } = form(
+      '{\n  "a": {\n    // why\n    "x": 1\n  },\n  "b": {},\n  "c": "12",\n  "d": "",\n  "e": 0\n}'
+    )
+    activate(view, '/a')
+    const copy = view.copy()!
+    activate(view, '/b')
+    view.paste(copy)
+    expect(text(document)).toContain('"b": {\n    "a": {\n      // why\n      "x": 1\n    }\n  }')
+    activate(view, '/c')
+    const twelve = view.copy()!
+    activate(view, '/d')
+    view.paste(twelve)
+    activate(view, '/e')
+    view.paste(twelve)
+    expect(text(document)).toContain('"d": "12",\n  "e": 12')
+  })
+
+  it('loses nothing of what is cut', () => {
+    const { form: view, document } = form({
+      a: { x: 1 },
+      b: { x: 2 },
+      c: { d: [[1, 2], 3] },
+      e: []
+    })
+    view.selectAlike(view.tape.find('/a/x'))
+    view.setSelected(view.tape.find('/b/x'), true)
+    expect(JSON.parse(view.copy(true)!)).toEqual([{ x: 1 }, { x: 2 }])
+    view.clearSelection()
+    activate(view, '/a/x')
+    expect(JSON.parse(view.copy(true)!)).toEqual({ x: 1 })
+    activate(view, '/c/d/0')
+    const list = view.copy(true)!
+    activate(view, '/e')
+    view.paste(list)
+    expect(JSON.parse(text(document)).e).toEqual([[1, 2]])
+  })
+
+  it('goes on from a problem of the whole file to the next one', () => {
+    const { form: view } = form({ a: 1, b: 2 })
+    const issue = (message: string) => [{ message, severity: 'error' as const }]
+    view.setIssues(
+      new Map([
+        ['', issue('A')],
+        ['/b', issue('B')]
+      ])
+    )
+    view.reveal(view.nextProblem())
+    expect(view.active).toBe(0)
+    view.reveal(view.nextProblem())
+    expect(view.active).toBe(row(view, '/b'))
+    view.reveal(view.nextProblem())
+    expect(view.active).toBe(0)
+  })
+
+  it('never gives an answer to a value that came after the question', () => {
+    const { form: view, document } = form({ a: { x: 1 }, b: { y: 1 } })
+    const wanted = view.wanted(0, 10)
+    const asked = wanted.find(handle => view.entryOf(handle) === view.tape.find('/a'))!
+    view.remove([view.tape.find('/a')])
+    view.addMember(0, 'c', { z: 1 })
+    expect(view.entryOf(asked)).toBe(NONE)
+    view.setModels([asked], [schema({ wrong: { required: true } })], document.version)
+    expect(lines(view)).not.toContain('+Wrong')
+  })
+
+  it('remembers what is open while it makes room for more', () => {
+    const groups = Object.fromEntries(Array.from({ length: 300 }, (_, at) => [`g${at}`, { a: 1 }]))
+    const { form: view } = form(groups, { open: Object.keys(groups).map(name => `/${name}`) })
+    expect(view.rows.count).toBe(600)
+    expect(view.openPointers()).toHaveLength(300)
+    view.setOpen(0, false, true)
+    view.selectRange(0, view.rows.count - 1)
+    expect(view.targets()).toHaveLength(300)
+  })
+
+  it('shows deep groups', () => {
+    let deep: object = { end: 1 }
+    const open: string[] = []
+    for (let level = 0; level < 300; level++) {
+      deep = { a: deep }
+      open.push(`${open.at(-1) ?? ''}/a`)
+    }
+    const { form: view } = form(JSON.stringify(deep), { open })
+    expect(view.rows.depth[300]).toBe(300)
+    expect(view.rows.after(299)).toBe(301)
+  })
+
   it('keeps fixed members at the root', () => {
     const { form: view } = form({ a: { b: 1 } }, { isRootFixed: true })
     expect(view.isRemovable(view.tape.find('/a'))).toBe(false)
@@ -481,7 +571,7 @@ describe('any order of edits', () => {
       for (let at = 0; at < view.tape.count; at++) {
         const id = view.tape.node(at)
         if (id === NONE) continue
-        expect(view.entryOf(id)).toBe(at)
+        expect(view['entries'][id]).toBe(at)
         if (view.isMarked(at)) selected++
       }
       expect(view.selectedCount).toBe(selected)

@@ -120,6 +120,24 @@ describe('FormSchemas', () => {
     expect(asked()).toHaveLength(length)
   })
 
+  it('keeps what it knows while the server does not answer', async () => {
+    request.models.mockResolvedValue([model('', ['name'])])
+    const { form } = open('{"a":1}')
+    await vi.advanceTimersByTimeAsync(1000)
+    const known = form.shapeOf(0, null)
+    expect(known).not.toBeNull()
+    request.models.mockRejectedValue(new Error('gone'))
+    form.document.edit({ changes: [{ from: 6, to: 6, insert: Text.of('1') }] })
+    await vi.advanceTimersByTimeAsync(5000)
+    expect(form.shapeOf(0, null)).toBe(known)
+    request.models.mockClear()
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(asked()).toHaveLength(0)
+    form.document.edit({ changes: [{ from: 6, to: 6, insert: Text.of('1') }] })
+    await vi.advanceTimersByTimeAsync(5000)
+    expect(asked().length).toBeGreaterThan(0)
+  })
+
   it('asks again once the server knows the project', async () => {
     const { ready } = open('{"a":1}')
     await vi.advanceTimersByTimeAsync(1000)
