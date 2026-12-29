@@ -1,5 +1,5 @@
 import type { JSX } from '@solidjs/web'
-import { createEffect, createMemo, createSignal, For, onSettled, Show, untrack } from 'solid-js'
+import { createEffect, createMemo, createSignal, For, onSettled, Show } from 'solid-js'
 import {
   Empty,
   Icon,
@@ -13,11 +13,13 @@ import {
   type TreeHandle
 } from '@salpland/ui'
 import { highlightSegments } from '../../app/components/commandBarText'
+import type {
+  FeatureTabEditorChoice,
+  FeatureTabMenuMember
+} from '../../app/workbench/editor/featureTabMenuTypes'
 import type { FeatureFileChoice } from './featureMenuModel'
 
-export type FileAppearance = { icon: string; color?: string }
-
-type FeatureFileListProps = {
+export type FeatureFileListProps = {
   items: FeatureFileChoice[]
   label: string
   query: string
@@ -31,38 +33,29 @@ type FeatureFileListProps = {
   members?: FeatureFileChoice[]
   memberActions?: (item: FeatureFileChoice) => JSX.Element
   onSelectMember?: (item: FeatureFileChoice) => void
-  icons: Readonly<Record<string, FileAppearance>>
+  /** The icon of a file that has none of its own. */
+  icon?: (path: string) => { icon: string; color?: string } | undefined
+  /** The editors a file can be added with, for its context menu. */
+  editors?: (file: FeatureTabMenuMember) => readonly FeatureTabEditorChoice[]
   onQueryChange: (query: string) => void
   onSelect: (item: FeatureFileChoice) => void
   onAdd: (item: FeatureFileChoice, editorType?: string) => void
   /** Activate the tab that already shows this file, wherever it is open. */
   onFocus: (item: FeatureFileChoice) => void
-  actionOwner: object | undefined
-  requestIcon: (path: string) => void
   inputRef: (element: HTMLInputElement) => void
 }
 
-function FileIcon(props: {
-  item: FeatureFileChoice
-  icons: FeatureFileListProps['icons']
-  request: FeatureFileListProps['requestIcon']
-  lazy: boolean
-}) {
-  const requestedPath = createMemo(() =>
-    props.lazy && !props.item.icon ? props.item.member?.path : undefined
-  )
-  createEffect(requestedPath, path => {
-    if (path) untrack(() => props.request(path))
+function FileIcon(props: { item: FeatureFileChoice; icon: FeatureFileListProps['icon'] }) {
+  const appearance = createMemo(() => {
+    const { icon, color, kind, member } = props.item
+    if (icon) return { icon, color }
+    if (kind === 'feature') return { icon: 'box', color }
+    return (member && props.icon?.(member.path)) ?? { icon: 'file', color }
   })
-  const appearance = () =>
-    (props.item.member?.path && props.icons[props.item.member.path]) || {
-      icon: props.item.icon ?? (props.item.kind === 'feature' ? 'box' : 'file'),
-      color: props.item.color
-    }
   return <Icon name={appearance().icon} style={{ color: appearance().color }} size={16} />
 }
 
-/** Windowed rows retain canonical file actions and request catalog icons only while mounted. */
+/** Only the rows on screen exist, so only their icons are looked up. */
 export function FeatureFileList(props: FeatureFileListProps) {
   const allItems = createMemo(() => [...(props.members ?? []), ...props.items])
   const memberIds = createMemo(() => new Set(props.members?.map(member => member.id) ?? []))
@@ -70,21 +63,20 @@ export function FeatureFileList(props: FeatureFileListProps) {
   const select = (item: FeatureFileChoice) =>
     isMember(item) ? props.onSelectMember?.(item) : props.onSelect(item)
   const [focused, setFocused] = createSignal<string | null>(null)
-  const [contextTarget, setContextTarget] = createSignal<{
-    id: string
-    owner: object | undefined
-  } | null>(null)
+  const [contextTarget, setContextTarget] = createSignal<string | null>(null)
   const [contextOpen, setContextOpen] = createSignal(false)
   const contextItem = createMemo(() => {
-    const target = contextTarget()
-    return target?.owner === props.actionOwner
-      ? allItems().find(item => item.id === target?.id)
-      : undefined
+    const id = contextTarget()
+    return id === null ? undefined : allItems().find(item => item.id === id)
   })
+  const editorsOf = (item: FeatureFileChoice | null | undefined) =>
+    item?.member && !item.member.unavailable
+      ? (item.member.editors ?? props.editors?.(item.member) ?? [])
+      : []
   const contextGroups = createMemo<MenuItem[][]>(() => {
     const item = contextItem()
-    const editors = item?.member?.editors
-    if (!item || item.member?.unavailable || !editors?.length) return []
+    const editors = editorsOf(item)
+    if (!item || !editors.length) return []
     return [
       editors.map(editor => ({
         id: editor.id,
@@ -191,11 +183,11 @@ export function FeatureFileList(props: FeatureFileListProps) {
                 if (!item.member?.unavailable) select(item)
               }}
               onContextMenu={(event, item) => {
-                if (item?.member?.unavailable || !item?.member?.editors?.length) {
+                if (!item || !editorsOf(item).length) {
                   event.stopPropagation()
                   return
                 }
-                setContextTarget({ id: item.id, owner: props.actionOwner })
+                setContextTarget(item.id)
               }}
               onKeyDown={(event, item) => {
                 if (event.key === 'ArrowRight' && item) {
@@ -226,14 +218,7 @@ export function FeatureFileList(props: FeatureFileListProps) {
                     if (!context.item.member?.unavailable) select(context.item)
                   }}
                   aria-current={context.item.current ? 'true' : undefined}
-                  icon={
-                    <FileIcon
-                      item={context.item}
-                      icons={props.icons}
-                      request={props.requestIcon}
-                      lazy={props.adding && !isMember(context.item)}
-                    />
-                  }
+                  icon={<FileIcon item={context.item} icon={props.icon} />}
                   title={
                     <For each={highlightSegments(context.item.label, props.query.trim())}>
                       {segment => (segment.match ? <Mark>{segment.text}</Mark> : segment.text)}

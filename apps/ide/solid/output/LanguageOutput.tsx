@@ -7,7 +7,8 @@ import {
   ToggleGroup,
   LogViewport,
   TooltipArea,
-  classes
+  classes,
+  type SidebarAction
 } from '@salpland/ui'
 import { lspStatusLabel } from '~/utils/languageServiceStatus'
 import type { LanguageServiceLogLevel } from '../../app/composables/useLanguageService'
@@ -15,105 +16,111 @@ import { useOutput } from './OutputContext'
 import { OutputToolbar } from './OutputToolbar'
 import { OutputSubbar, outputColumn } from './OutputParts'
 
-const levels = [
-  { id: 'error', label: 'Errors', icon: 'circle-x', color: 'text-[var(--salp-danger)]' },
-  { id: 'warning', label: 'Warnings', icon: 'triangle-alert', color: 'text-[var(--salp-warning)]' },
-  { id: 'info', label: 'Info', icon: 'info', color: 'text-[var(--salp-info)]' }
-] as const
+const levels = {
+  error: { label: 'Errors', icon: 'circle-x', tone: 'danger', color: 'text-[var(--salp-danger)]' },
+  warning: {
+    label: 'Warnings',
+    icon: 'triangle-alert',
+    tone: 'warning',
+    color: 'text-[var(--salp-warning)]'
+  },
+  info: { label: 'Info', icon: 'info', tone: 'info', color: 'text-[var(--salp-info)]' }
+} as const
+const levelIds = ['error', 'warning', 'info'] as const
+const time = new Intl.DateTimeFormat(undefined, { timeStyle: 'medium', hour12: false })
 export function LanguageOutput() {
-  const { state, current, active } = useOutput()
-  const language = () => state().language
+  const { host, active } = useOutput()
+  const { language } = host
   const [filter, setFilter] = createSignal('')
   const [hidden, setHidden] = createSignal<ReadonlySet<LanguageServiceLogLevel>>(new Set())
   const entries = createMemo(() => {
     const query = filter().trim().toLowerCase()
-    return language().log.filter(
+    return language.log.filter(
       entry => !hidden().has(entry.level) && (!query || entry.message.toLowerCase().includes(query))
     )
   })
   const counts = createMemo(() => {
     const result = { error: 0, warning: 0, info: 0 }
-    for (const entry of language().log) result[entry.level]++
+    for (const entry of language.log) result[entry.level]++
     return result
   })
+  const actions: SidebarAction[] = [
+    {
+      id: 'restart',
+      label: 'Restart Language Server',
+      icon: 'rotate-cw',
+      get loading() {
+        return language.status === 'connecting' || language.status === 'recovering'
+      },
+      run: () => language.restart()
+    },
+    {
+      id: 'report',
+      label: 'Copy Diagnostic Report',
+      icon: 'clipboard-copy',
+      run: () => language.copyReport()
+    },
+    {
+      id: 'clear',
+      label: 'Clear Log',
+      icon: 'list-x',
+      get disabled() {
+        return !language.log.length
+      },
+      run: () => language.clearLog()
+    }
+  ]
   return (
     <div class={outputColumn}>
-      <OutputToolbar
-        id="language"
-        actions={[
-          {
-            id: 'restart',
-            label: 'Restart Language Server',
-            icon: 'rotate-cw',
-            loading: language().status === 'connecting' || language().status === 'recovering',
-            run: () => current()?.language.restart(state().revision)
-          },
-          {
-            id: 'report',
-            label: 'Copy Diagnostic Report',
-            icon: 'clipboard-copy',
-            run: () => current()?.language.copyReport(state().revision)
-          },
-          {
-            id: 'clear',
-            label: 'Clear Log',
-            icon: 'list-x',
-            disabled: !language().log.length,
-            run: () => current()?.language.clear(state().revision)
-          }
-        ]}
-      />
+      <OutputToolbar id="language" actions={actions} />
       <OutputSubbar>
         <span role="status" class="flex items-center gap-1.5 text-[var(--salp-text-highlighted)]">
           <Icon
             name={
-              language().status === 'ready'
+              language.status === 'ready'
                 ? 'circle-check'
-                : language().status === 'error'
+                : language.status === 'error'
                   ? 'circle-x'
                   : 'circle-dashed'
             }
             size={14}
           />
-          {lspStatusLabel(language().status)}
+          {lspStatusLabel(language.status)}
         </span>
-        <Show when={language().indexing}>
+        <Show when={language.indexing}>
           <span>
-            {language().indexing?.label ??
-              `Indexing${language().indexing?.percentage == null ? '…' : ` ${language().indexing?.percentage}%`}`}
+            {language.indexing?.label ??
+              `Indexing${language.indexing?.percentage == null ? '…' : ` ${language.indexing?.percentage}%`}`}
           </span>
         </Show>
-        <Show when={language().error}>
+        <Show when={language.error}>
           <TooltipArea
             class="min-w-0 flex-1 truncate text-[var(--salp-danger)]"
-            content={language().error ?? undefined}
+            content={language.error ?? undefined}
           >
-            {language().error}
+            {language.error}
           </TooltipArea>
         </Show>
         <span class="flex-1" />
         <ToggleGroup ariaLabel="Log levels">
-          <For each={levels}>
-            {level => (
+          <For each={levelIds}>
+            {id => (
               <ToggleButton
                 activeAppearance="neutral"
                 size="xs"
-                aria-label={level.label}
-                icon={level.icon}
-                iconTone={
-                  level.id === 'error' ? 'danger' : level.id === 'warning' ? 'warning' : 'info'
-                }
-                pressed={!hidden().has(level.id)}
+                aria-label={levels[id].label}
+                icon={levels[id].icon}
+                iconTone={levels[id].tone}
+                pressed={!hidden().has(id)}
                 onPressedChange={() =>
                   setHidden(previous => {
                     const next = new Set(previous)
-                    if (next.has(level.id)) next.delete(level.id)
-                    else next.add(level.id)
+                    if (!next.delete(id)) next.add(id)
                     return next
                   })
                 }
               >
-                {counts()[level.id]}
+                {counts()[id]}
               </ToggleButton>
             )}
           </For>
@@ -141,34 +148,31 @@ export function LanguageOutput() {
               compact
               icon="scroll-text"
               title={
-                language().log.length
+                language.log.length
                   ? 'No entries match the filter'
                   : 'No language server events yet'
               }
             />
           }
         >
-          <For each={entries()} keyed={entry => entry.id}>
+          <For each={entries()}>
             {entry => (
               <div class="mx-1.5 flex gap-2 rounded-md px-1.5 py-0.5 leading-5 hover:bg-[var(--salp-state-hover)]">
                 <time class="shrink-0 text-[var(--salp-text-dimmed)] tabular-nums">
-                  {new Date(entry().time).toLocaleTimeString(undefined, { hour12: false })}
+                  {time.format(entry.time)}
                 </time>
                 <Icon
-                  name={levels.find(level => level.id === entry().level)?.icon ?? 'info'}
-                  class={classes(
-                    'mt-[3px] shrink-0',
-                    levels.find(level => level.id === entry().level)?.color
-                  )}
+                  name={levels[entry.level].icon}
+                  class={classes('mt-[3px] shrink-0', levels[entry.level].color)}
                   size={14}
                 />
                 <span
                   class={classes(
                     'min-w-0 whitespace-pre-wrap break-words',
-                    levels.find(level => level.id === entry().level)?.color
+                    levels[entry.level].color
                   )}
                 >
-                  {entry().message}
+                  {entry.message}
                 </span>
               </div>
             )}

@@ -1,7 +1,7 @@
 import { createEffect, createMemo, createSignal, For, onSettled, Show, untrack } from 'solid-js'
-import type { PerformanceRequest } from './debuggerContracts'
 import { Button, Empty, Icon, MetricTable, Select, TimeSeriesChart, classes } from '@salpland/ui'
 import { MinecraftCard } from './DebuggerConnection'
+import type { Output } from '../runtime/output'
 import { useOutput } from './OutputContext'
 import { OutputToolbarSlot } from './OutputToolbar'
 import { emptyData, isTable, tabs, createDecoder, type View } from './performance'
@@ -36,15 +36,11 @@ function diagnostics(schema: Parameters<typeof tabs>[0]) {
   return { groups, decode: untrack(() => createDecoder([...groups.values()].flat())) }
 }
 
-type Diagnostics = Awaited<ReturnType<PerformanceRequest>>
+type Diagnostics = Awaited<ReturnType<Output['performance']>>
 type Frames = Parameters<ReturnType<typeof createDecoder>>[0]
 
 /** Stays mounted once shown, so its history does too. Salp records what it misses meanwhile. */
-export function PerformanceOutput(props: {
-  send: PerformanceRequest
-  sessionId: string | null
-  active: boolean
-}) {
+export function PerformanceOutput() {
   const [source, setSource] = createSignal(diagnostics(null))
   const groups = () => source().groups
   // A rejoining world can connect before its schema arrives.
@@ -75,20 +71,19 @@ export function PerformanceOutput(props: {
     return states
   })
   let closed = false
-  const { state, current } = useOutput()
-  const debug = () => state().debugger
+  const { debugger: debug, minecraft, performance: send, active } = useOutput()
   /** Minecraft on another device; while a debugger is attached, its game is shown. */
-  const remote = () => !props.sessionId && debug().bindHost === '0.0.0.0'
+  const remote = () => !debug.sessionId() && debug.bindHost() === '0.0.0.0'
   /** The user asked for client diagnostics, so this says how that went. */
   const [asked, ask] = createSignal<'pending' | 'done' | null>(null)
   async function enable() {
     ask('pending')
-    await current()?.debugger.setUpMinecraft()
+    await minecraft.setUp()
     if (!closed) ask('done')
   }
   const enabled = () => {
-    if (asked() !== 'done' || debug().minecraft.error) return debug().minecraft.error
-    switch (debug().minecraft.setup) {
+    if (asked() !== 'done' || minecraft.error()) return minecraft.error()
+    switch (minecraft.setup()) {
       case 'running':
         return 'Quit Minecraft once. Salp changes the setting as soon as the game is closed.'
       case 'done':
@@ -118,7 +113,11 @@ export function PerformanceOutput(props: {
   // Pausing stops only this view: resuming shows what happened meanwhile.
   createEffect(
     createMemo(
-      () => ({ watching: props.active && !paused(), sessionId: props.sessionId, remote: remote() }),
+      () => ({
+        watching: active('performance') && !paused(),
+        sessionId: debug.sessionId(),
+        remote: remote()
+      }),
       {
         equals: (before, next) =>
           before.watching === next.watching &&
@@ -128,7 +127,6 @@ export function PerformanceOutput(props: {
     ),
     ({ watching, sessionId, remote }) => {
       if (!watching) return
-      const send = props.send
       let stopped = false
       let timer: ReturnType<typeof setTimeout>
       async function poll() {
@@ -230,7 +228,7 @@ export function PerformanceOutput(props: {
               </h3>
               Turn on <strong>Settings → Creator → Enable Client Diagnostics</strong> and reopen
               your world.
-              <Show when={!remote() && debug().minecraft.setup === 'otherDebugger'}>
+              <Show when={!remote() && minecraft.setup() === 'otherDebugger'}>
                 {' '}
                 Salp can do that, and connects Minecraft to itself instead of your other debugger.
               </Show>
@@ -239,7 +237,7 @@ export function PerformanceOutput(props: {
                 Restart Minecraft to see client memory.
               </span>
             </div>
-            <Show when={!remote() && debug().minecraft.setup !== 'unknown'}>
+            <Show when={!remote() && minecraft.setup() !== 'unknown'}>
               <Button
                 size="xs"
                 variant="outline"

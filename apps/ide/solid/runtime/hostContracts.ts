@@ -1,18 +1,19 @@
-import type { CommandResultList, MenuItem } from '@salpland/ui'
+import type { MenuItem } from '@salpland/ui'
 import type { IdeNavigationItem } from '~/utils/ideNavigation'
 import type { CommandBarPaletteItem } from '~/components/commandBarItems'
 import type { MinecraftAttention } from '~/composables/useLiveReload'
-import type { NotificationServices } from '../notifications/contracts'
-import type { AgentServices } from '../agent/contracts'
-import type { WorkspaceNoticeAction, WorkspaceNoticesSnapshot } from '../notices/contracts'
+import type { Notifications } from './notifications'
+import type { AgentView } from './agent/agentView'
+import type { Notices } from './notices'
 import type { UiExtensionHost } from '@salpland/ide-extension-api'
-import type { NativeWindowServices } from '../windows/contracts'
-import type { NativeOutputCommands, NativeOutputSnapshot } from '../output/contracts'
-import type { NativePanelsCommands, NativePanelsSnapshot } from '../panels/contracts'
-import type { EditorWorkspaceServices, EditorWorkspaceSnapshot } from '../editor/contracts'
+import type { Windows } from '../windows/contracts'
+import type { CommandBar } from './commandBar'
+import type { Output } from './output'
+import type { Panels } from './panels'
+import type { EditorWorkspace } from './editor/group'
 import type { ShellRegionId } from '@salpland/ide-core/layout'
-import type { SidebarHostSnapshot, SidebarServices } from '../sidebar/contracts'
-import type { ExplorerSnapshot, ExplorerCommands } from '../explorer/contracts'
+import type { SidebarHost } from '../../app/shared/sidebarHost'
+import type { Explorer } from './explorer'
 import type { WorkflowChoice, WorkflowRequest } from '../workflows/contracts'
 export type WorkbenchNavigationItem = IdeNavigationItem
 
@@ -32,20 +33,6 @@ export type WorkbenchPanelTab = {
 }
 
 export type WorkbenchCommandBarItem = CommandBarPaletteItem
-export type WorkbenchCommandBarSnapshot = {
-  open: boolean
-  mode: 'commands' | 'quickOpen'
-  query: string
-  scope: 'files' | 'symbols' | 'workspaceSymbols' | 'features' | 'commands'
-  loading: boolean
-  error?: string | null
-  hasProject: boolean
-  items: CommandResultList<WorkbenchCommandBarItem>
-  fileSource?: 'all' | 'project' | 'vanilla'
-  featureTypes?: { kind: string; label: string; icon: string; selected: boolean }[]
-  /** How a project file looks. Reactive, so only the rows that read it follow a change. */
-  fileIcon(path: string): { icon: string; color?: string }
-}
 
 export type WorkbenchProject = {
   id: string
@@ -85,18 +72,16 @@ export type WorkbenchState = {
     footer: readonly WorkbenchNavigationItem[]
     mobile: readonly WorkbenchNavigationItem[]
     regions: Record<ShellRegionId, string | null>
-    activePane: string | null
     mobilePane: string | null
-    collapsed: boolean
     mobileViewport: boolean
   }
-  commandBar: WorkbenchCommandBarSnapshot
-  sidebar: SidebarHostSnapshot | null
+  commandBar: CommandBar
+  sidebar: SidebarHost | null
   workflows: WorkflowRequest[]
-  explorer: ExplorerSnapshot | null
-  panels: NativePanelsSnapshot | null
-  outputContent: NativeOutputSnapshot | null
-  editor: EditorWorkspaceSnapshot | null
+  explorer: Explorer | null
+  panels: Panels | null
+  outputContent: Output | null
+  editor: EditorWorkspace | null
   menus: WorkbenchMenuGroup[]
   library: { visible: boolean; loading: boolean; error: string | null }
   output: {
@@ -107,8 +92,6 @@ export type WorkbenchState = {
     maximized: boolean
   }
   status: {
-    path: string | null
-    language: string | null
     cursor: { line: number; column: number } | null
     problems: { errors: number; warnings: number; infos: number }
     languageStatus: 'idle' | 'connecting' | 'ready' | 'error' | 'recovering'
@@ -122,7 +105,6 @@ export type WorkbenchState = {
     elapsedMs: number
     busy: boolean
     phase: string
-    mode: 'debug' | 'production'
     profile: string
     /** The agent thread whose changes builds use in place of the project. */
     tested: string | null
@@ -133,7 +115,6 @@ export type WorkbenchState = {
     /** The last download Build stands for here, and whether a save changed the project since. */
     exported: { at: number; outdated: boolean } | null
     progress: string | null
-    error: string | null
     finishedAt: number | null
   }
   /** What keeps builds from reloading Minecraft on this computer, as a button. */
@@ -142,11 +123,10 @@ export type WorkbenchState = {
   canLeaveWorld: boolean
   /** Display keys of a chord's first stroke while its second is awaited. */
   pendingChord: string[] | null
-  notices: WorkspaceNoticesSnapshot | null
+  notices: Notices | null
 }
 
-export type WorkbenchCommands = ExplorerCommands & {
-  runNoticeAction(action: WorkspaceNoticeAction): void
+export type WorkbenchCommands = {
   resolveWorkflow(id: number, choice: WorkflowChoice): void
   runAction(id: string): void
   selectNavigation(id: string): void
@@ -154,12 +134,6 @@ export type WorkbenchCommands = ExplorerCommands & {
   openFolder(): void
   showLibrary(): void
   openSettings(): void
-  setCommandFileSource(source: 'all' | 'project' | 'vanilla'): void
-  setCommandFeatureType(kind: string | null, selected: boolean): void
-  setCommandQuery(query: string): void
-  setCommandOpen(open: boolean): void
-  selectCommandItem(id: string): void
-  commandBarAfterClose(): void
   openCommandPalette(mode?: 'commands' | 'quickOpen'): void
   toggleColorMode(): void
   runBuild(): void
@@ -192,23 +166,16 @@ export type WorkbenchHost = {
   /** Reads the session directly, so whoever reads a field follows that field alone. */
   readonly state: WorkbenchState
   commands: WorkbenchCommands
-  getSidebarServices?(): SidebarServices | null
-  getPanelCommands?(): NativePanelsCommands | null
-  getOutputCommands?(): NativeOutputCommands | null
-  getEditorServices?(): EditorWorkspaceServices | null
-  getWindowServices?(): NativeWindowServices | null
-  getNotificationServices?(): NotificationServices | null
-  getAgentServices?(): AgentServices | null
+  getWindows?(): Windows | null
+  getNotifications?(): Notifications | null
+  getAgent?(): AgentView | null
   getUiExtensions?(): UiExtensionHost | null
 }
 
 export type WorkbenchSessionServices = {
-  notifications?: NotificationServices
-  agent?: AgentServices
-  windows?: NativeWindowServices
-  panels?: NativePanelsCommands
-  editor?: EditorWorkspaceServices
-  output?: NativeOutputCommands
+  notifications?: Notifications
+  agent?: AgentView
+  windows?: Windows
 }
 
 /** Only the canonical session bridge provides the state and installs command implementations. */
@@ -216,9 +183,5 @@ export type WorkbenchHostController = WorkbenchHost & {
   configureUiExtensions?(runtime: UiExtensionHost): void
   /** Has `state` read from here on. */
   show(state: WorkbenchState): void
-  attach(
-    commands: WorkbenchCommands,
-    sidebarServices?: SidebarServices,
-    services?: WorkbenchSessionServices
-  ): () => void
+  attach(commands: WorkbenchCommands, services?: WorkbenchSessionServices): () => void
 }

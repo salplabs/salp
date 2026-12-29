@@ -25,7 +25,7 @@ vi.mock('./session/useWorkbenchSession', () => ({
         }
       }
     }
-    return { page, editorBridge: {} }
+    return { page, showEditor() {} }
   }
 }))
 vi.mock('./session/workspace', () => ({

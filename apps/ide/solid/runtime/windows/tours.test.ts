@@ -7,7 +7,7 @@ import {
   guidedTourOffer,
   readOfferedTours,
   tourOs,
-  useGuidedTours,
+  createGuidedTours,
   type ActiveGuidedTour,
   type GuidedTourOfferInput
 } from './tours'
@@ -71,12 +71,12 @@ describe('guidedTourOffer', () => {
   })
 })
 
-describe('useGuidedTours', () => {
+describe('createGuidedTours', () => {
   function mount(storage = memoryStorage()) {
     const run = vi.fn()
     let setOffer!: (value: Partial<GuidedTourOfferInput>) => void
     let active!: () => ActiveGuidedTour | null
-    let model!: ReturnType<typeof useGuidedTours>
+    let model!: ReturnType<typeof createGuidedTours>
     let setEnvironment!: (value: Partial<TourEnvironment>) => void
     const dispose = createRoot(dispose => {
       const [env, setEnv] = createSignal(environment, { ownedWrite: true })
@@ -88,7 +88,7 @@ describe('useGuidedTours', () => {
       )
       setOffer = value => setOfferState(previous => ({ ...previous, ...value }))
       active = tour
-      model = useGuidedTours({
+      model = createGuidedTours({
         active: tour,
         setActive: value => setTour(() => value),
         environment: env,
@@ -109,7 +109,7 @@ describe('useGuidedTours', () => {
     flush()
     expect(view.active()).toEqual({ id: 'get-started', step: 0 })
     expect(JSON.parse(view.storage.values.get(GUIDED_TOURS_OFFERED_KEY)!)).toEqual(['get-started'])
-    view.model.commands.close()
+    view.model.close()
     flush()
     expect(view.active()).toBeNull()
     view.setOffer({ catalogLoading: true })
@@ -132,13 +132,13 @@ describe('useGuidedTours', () => {
     const view = mount(memoryStorage({ [GUIDED_TOURS_OFFERED_KEY]: '["get-started"]' }))
     view.setOffer({ onboarded: true, hasProject: true })
     flush()
-    view.model.commands.setStep(99)
+    view.model.setStep(99)
     flush()
     expect(view.active()?.step).toBe(7)
-    view.model.commands.setStep(-3)
+    view.model.setStep(-3)
     flush()
     expect(view.active()?.step).toBe(0)
-    view.model.commands.run({ kind: 'build' })
+    view.model.run({ kind: 'build' })
     expect(view.run).toHaveBeenCalledExactlyOnceWith({ kind: 'build' })
     view.dispose()
   })
@@ -147,12 +147,12 @@ describe('useGuidedTours', () => {
     const view = mount(memoryStorage({ [GUIDED_TOURS_OFFERED_KEY]: '["get-started"]' }))
     view.setOffer({ onboarded: true, hasProject: true })
     flush()
-    view.model.commands.setStep(7)
+    view.model.setStep(7)
     flush()
     expect(view.active()?.stepId).toBe('world-sync')
     view.setEnvironment({ server: 'unsupported' })
     flush()
-    expect(view.model.state.tour).toEqual({ id: 'first-mob', step: 6 })
+    expect(view.model.tour()).toEqual({ id: 'first-mob', step: 6 })
     view.dispose()
   })
 

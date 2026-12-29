@@ -1,53 +1,81 @@
-import { createEffect, createSignal, Show } from 'solid-js'
+import { createEffect, createMemo, createSignal, onSettled, Show } from 'solid-js'
 import {
   Alert,
   Button,
   Empty,
   SidebarFilterInput,
-  SidebarInlineInput as ExplorerInlineInput,
-  SidebarSection as ExplorerSection,
+  SidebarSection,
   Tree,
   TreeContextMenu,
   TreeRow,
+  classes,
+  useSidebarSections,
+  whileShown,
   type MenuHeader,
-  classes
+  type MenuItem,
+  type TreeHandle
 } from '@salpland/ui'
-import type { ExplorerEntryRow, ExplorerRow, ExplorerSnapshot } from './contracts'
-import type { SolidExplorerProps } from './types'
-import { menuItems, parentPath } from './explorerMenus'
+import { MOST_MATCHES, parentPath } from '../../app/utils/fileTree'
+import { isUiInputTarget } from '../../app/utils/keyboard'
+import type { Explorer, ExplorerEntryRow, ExplorerRow } from '../runtime/explorer'
+import { useSidebarPanelFocus } from '../sidebar/SidebarContext'
 import { afterFirstPaint } from '../utils/afterFirstPaint'
-import { ExplorerFileRow } from './ExplorerFileRow'
 import { ExplorerDialogs } from './ExplorerDialogs'
-import { useExplorerFiles } from './useExplorerFiles'
+import { ExplorerFileRow } from './ExplorerFileRow'
+import { NameInput } from './NameInput'
+import { useExplorerDrag } from './useExplorerDrag'
 
-export function ExplorerFiles(props: SolidExplorerProps) {
-  const {
-    rows,
-    focused,
-    setFocused,
-    selection,
-    setSelection,
-    groups,
-    setGroups,
-    dropTarget,
-    dismissedError,
-    setDismissedError,
-    targetDirectory,
-    bindDropTarget,
-    startDrag,
-    onDragOver,
-    onDrop,
-    onDragLeave,
-    tree,
-    setTree
-  } = useExplorerFiles(props)
-  const [dropZone, setDropZone] = createSignal<HTMLDivElement>()
-  const actionsReady = afterFirstPaint(() => rows().length > 0)
+// Opening an application menu moves focus, but its Edit commands still mean the tree's rows.
+// Other menus' triggers take over: focus returns to them once their menu closes.
+const KEEPS_EDIT =
+  '[role="menu"], [role="menubar"], [aria-haspopup="menu"][aria-label="Application menu"]'
+
+export function ExplorerFiles(props: { explorer: Explorer }) {
+  const rows = () => props.explorer.rows()
+  const filter = () => props.explorer.filter
+  const [tree, setTree] = createSignal<TreeHandle<ExplorerRow> | undefined>(undefined, {
+    ownedWrite: true
+  })
+  const [menu, setMenu] = createSignal<MenuItem[][]>([])
   const [header, setHeader] = createSignal<MenuHeader>()
-  createEffect(dropZone, element => (element ? bindDropTarget(element) : undefined))
+  const actionsReady = afterFirstPaint(() => rows().length > 0)
+  const drag = useExplorerDrag(props)
+  const sections = useSidebarSections()
+  // The input of a new entry is in this section. A collapsed one would hide it.
+  const naming = createMemo(
+    () => props.explorer.input.creating() !== null || props.explorer.input.renaming() !== null
+  )
+  createEffect(naming, active => {
+    if (active) sections?.setOpen('files', true)
+  })
+  useSidebarPanelFocus('explorer', () => queueMicrotask(() => tree()?.focus()))
+  // A hidden tree cannot scroll, and its rows wait until it shows.
+  const revealRequest = whileShown(() => props.explorer.revealRequest())
+  const decorations = whileShown(() => props.explorer.decorations())
+  createEffect(
+    () => ({ request: revealRequest(), tree: tree() }),
+    ({ request, tree }) => {
+      if (request?.key) tree?.reveal(request.key, { focus: request.focus, align: request.align })
+      else if (request?.focus) tree?.focus()
+    }
+  )
+  onSettled(() => {
+    const trackFocus = ({ target }: Event) => {
+      if (!(target instanceof Element)) return
+      if (tree()?.element?.contains(target)) props.explorer.setOwnsEdit(!isUiInputTarget(target))
+      else if (!target.closest(KEEPS_EDIT)) props.explorer.setOwnsEdit(false)
+    }
+    document.addEventListener('focusin', trackFocus)
+    document.addEventListener('pointerdown', trackFocus, true)
+    return () => {
+      document.removeEventListener('focusin', trackFocus)
+      document.removeEventListener('pointerdown', trackFocus, true)
+      props.explorer.setOwnsEdit(false)
+    }
+  })
   return (
     <>
-      <ExplorerSection
+      <SidebarSection
         id="files"
         title="Files"
         icon="folder-tree"
@@ -56,78 +84,77 @@ export function ExplorerFiles(props: SolidExplorerProps) {
             id: 'new-file',
             icon: 'file-plus',
             label: 'New File…',
-            run: () => props.commands.createExplorerEntry('file', targetDirectory())
+            run: () => props.explorer.create('file')
           },
           {
             id: 'new-folder',
             icon: 'folder-plus',
             label: 'New Folder…',
-            run: () => props.commands.createExplorerEntry('directory', targetDirectory())
+            run: () => props.explorer.create('directory')
           },
           {
             id: 'trash',
             icon: 'trash-2',
             label: 'Project Trash',
-            run: () => props.commands.setExplorerTrashOpen?.(true)
+            run: () => props.explorer.trash.setOpen(true)
           },
           {
             id: 'refresh',
             icon: 'refresh-cw',
             label: 'Refresh Explorer',
-            loading: props.state.loading,
-            run: () => {
-              setDismissedError(null)
-              props.commands.refreshExplorer()
-            }
+            loading: props.explorer.loading(),
+            run: () => props.explorer.refresh()
           },
           {
             id: 'collapse',
             icon: 'chevrons-down-up',
             label: 'Collapse Folders in Explorer',
-            run: () => props.commands.collapseExplorer()
+            run: () => props.explorer.collapseAll()
           }
         ]}
       >
         <div class="shrink-0 px-2 pt-0.5 pb-1.5">
           <SidebarFilterInput
             label="Filter files"
-            value={props.state.filter.query}
-            onValueChange={value => props.commands.setExplorerFilter(value)}
+            value={filter().query()}
+            onValueChange={value => filter().setQuery(value)}
             placeholder="Filter files"
-            loading={props.state.filter.loading}
+            loading={filter().loading()}
             onSubmit={() => tree()?.focus()}
             onArrowDown={() => tree()?.focus()}
           />
-          <Show when={props.state.filter.active && !props.state.filter.loading}>
+          <Show when={filter().active() && !filter().loading()}>
             <p class="px-1 pt-1 text-2xs text-[var(--salp-text-muted)]">
-              {props.state.filter.count === 0
+              {filter().count() === 0
                 ? 'No files match'
-                : `${props.state.filter.count}${props.state.filter.capped ? '+' : ''} matching ${props.state.filter.count === 1 ? 'file' : 'files'}`}
+                : `${filter().count()}${filter().count() >= MOST_MATCHES ? '+' : ''} matching ${filter().count() === 1 ? 'file' : 'files'}`}
             </p>
           </Show>
         </div>
-        <Show when={props.state.error && props.state.error !== dismissedError()}>
-          <Alert
-            tone="danger"
-            variant="subtle"
-            title={props.state.error}
-            class="mx-2 mb-2"
-            onClose={() => setDismissedError(props.state.error)}
-          />
+        <Show when={props.explorer.error()}>
+          {error => (
+            <Alert
+              tone="danger"
+              variant="subtle"
+              title={error()}
+              class="mx-2 mb-2"
+              onClose={() => props.explorer.dismissError()}
+            />
+          )}
         </Show>
         <div
           class={classes('relative flex min-h-0 flex-1 flex-col', {
             'bg-[var(--salp-state-selected)] shadow-[var(--salp-shadow-raised)]':
-              dropTarget() === ''
+              drag.dropTarget() === ''
           })}
           data-salp-drop-zone="explorer"
-          ref={setDropZone}
-          onDragOver={onDragOver}
-          onDrop={onDrop}
-          onDragLeave={onDragLeave}
+          ref={drag.setDropZone}
+          onDragOver={drag.onDragOver}
+          onDrop={drag.onDrop}
+          onDragLeave={drag.onDragLeave}
         >
           <TreeContextMenu
-            groups={groups()}
+            groups={menu()}
             header={header()}
             density="compact"
             ariaLabel="File actions"
@@ -140,45 +167,27 @@ export function ExplorerFiles(props: SolidExplorerProps) {
               label="Project files"
               rowHeight={26}
               multiselect
-              focused={focused()}
-              selection={selection()}
-              onFocusedChange={setFocused}
-              onSelectionChange={setSelection}
+              focused={props.explorer.focused()}
+              selection={props.explorer.selection()}
+              onFocusedChange={key => props.explorer.setFocused(key)}
+              onSelectionChange={keys => props.explorer.setSelection(keys)}
               isSelectable={row => row.type === 'entry'}
               typeAheadLabel={row => (row.type === 'entry' ? row.name : '')}
               rowLevel={row => row.depth + 1}
               rowExpanded={row =>
                 row.type === 'entry' && row.kind === 'directory' ? row.expanded : undefined
               }
-              onOpen={(row, options) => {
-                if (row.type === 'entry' && props.state.inlineEdit?.key !== row.key)
-                  props.commands.openExplorerEntry(row.key, options)
-              }}
-              onRename={row => {
-                if (row.type === 'entry' && props.state.inlineEdit?.key !== row.key)
-                  props.commands.renameExplorerEntry(row.key)
-              }}
-              onExpand={row => {
-                if (row.type === 'entry') props.commands.expandExplorerEntry(row.key)
-              }}
-              onCollapse={row => {
-                if (row.type === 'entry') props.commands.collapseExplorerEntry(row.key)
-              }}
-              onKeyDown={(event, row, selected) =>
-                props.commands.explorerKeydown(
-                  event,
-                  row?.key ?? null,
-                  selected.map(item => item.key)
-                )
-              }
+              onOpen={(row, options) => props.explorer.open(row, options)}
+              onRename={row => props.explorer.rename(row)}
+              onExpand={row => props.explorer.expand(row)}
+              onCollapse={row => props.explorer.collapse(row)}
+              onKeyDown={(event, row, selected) => props.explorer.keydown(event, row, selected)}
               onContextMenu={(event, row, selected) => {
-                const prepared = props.commands.prepareExplorerMenu(
-                  row?.type === 'entry' ? row.key : null,
-                  selected.map(item => item.key)
-                )
-                setGroups(menuItems(prepared, props.commands))
-                setHeader(menuHeader(row, selected, props.state))
-                if (!prepared.length) event.stopPropagation()
+                const entry = row?.type === 'entry' ? row : null
+                const groups = props.explorer.menu(entry, selected)
+                setMenu(groups)
+                setHeader(menuHeader(entry, selected, props.explorer))
+                if (!groups.length) event.stopPropagation()
               }}
               renderRow={context => (
                 <Show
@@ -191,47 +200,30 @@ export function ExplorerFiles(props: SolidExplorerProps) {
                       icon={context.item.kind === 'directory' ? 'folder' : 'file'}
                       selected
                     >
-                      <Show when={props.state.inlineEdit}>
-                        {edit => (
-                          <ExplorerInlineInput
-                            value={edit().value}
-                            label={
-                              edit().entryKind === 'directory' ? 'New folder name' : 'New file name'
-                            }
-                            pending={edit().pending}
-                            message={
-                              edit().message
-                                ? {
-                                    text: edit().message!.message,
-                                    severity: edit().message!.severity
-                                  }
-                                : null
-                            }
-                            onValueChange={value => props.commands.setExplorerInput(value)}
-                            onCommit={() => props.commands.commitExplorerInput()}
-                            onCancel={() => props.commands.cancelExplorerInput()}
-                          />
-                        )}
-                      </Show>
+                      <NameInput
+                        input={props.explorer.input}
+                        label={
+                          context.item.kind === 'directory' ? 'New folder name' : 'New file name'
+                        }
+                        pending={props.explorer.pending()}
+                      />
                     </TreeRow>
                   }
                 >
                   <div
                     class="h-full"
-                    onPointerDown={event => startDrag(event, context.item as ExplorerEntryRow)}
+                    onPointerDown={event => drag.start(event, context.item as ExplorerEntryRow)}
                   >
                     <ExplorerFileRow
                       row={context.item as ExplorerEntryRow}
-                      state={props.state}
-                      commands={props.commands}
+                      explorer={props.explorer}
+                      decorations={decorations()}
                       selected={context.selected}
                       focused={context.focused}
                       actionsReady={actionsReady()}
                       dropTarget={
-                        dropTarget() !== null &&
-                        dropTarget() !== '' &&
-                        context.item.type === 'entry' &&
-                        context.item.path === dropTarget()
+                        !!drag.dropTarget() &&
+                        (context.item as ExplorerEntryRow).path === drag.dropTarget()
                       }
                     />
                   </div>
@@ -239,14 +231,7 @@ export function ExplorerFiles(props: SolidExplorerProps) {
               )}
             />
           </TreeContextMenu>
-          <Show
-            when={
-              !rows().length &&
-              !props.state.loading &&
-              !props.state.filter.active &&
-              !props.state.inlineEdit
-            }
-          >
+          <Show when={!rows().length && !props.explorer.loading() && !filter().active()}>
             <Empty
               compact
               icon="folder-open"
@@ -256,7 +241,7 @@ export function ExplorerFiles(props: SolidExplorerProps) {
                 <Button
                   icon="file-plus"
                   tone="primary"
-                  onClick={() => props.commands.createExplorerEntry('file')}
+                  onClick={() => props.explorer.create('file')}
                 >
                   New File
                 </Button>
@@ -264,28 +249,22 @@ export function ExplorerFiles(props: SolidExplorerProps) {
             />
           </Show>
         </div>
-      </ExplorerSection>
-      <ExplorerDialogs
-        state={props.state}
-        commands={props.commands}
-        returnFocus={() => tree()?.element}
-      />
+      </SidebarSection>
+      <ExplorerDialogs explorer={props.explorer} returnFocus={() => tree()?.element} />
     </>
   )
 }
 
 /** Names what the menu acts on: the row, the selection it belongs to, or the project. */
 function menuHeader(
-  row: ExplorerRow | null,
+  row: ExplorerEntryRow | null,
   selected: readonly ExplorerRow[],
-  state: Pick<ExplorerSnapshot, 'projectName' | 'resolveIcon'>
+  explorer: Explorer
 ): MenuHeader {
-  const entries = selected.filter(item => item.type === 'entry')
-  if (row?.type !== 'entry')
-    return { icon: 'folder', title: state.projectName || 'Project', detail: 'Project root' }
-  if (entries.length > 1 && entries.some(item => item.key === row.key))
-    return { icon: 'files', title: `${entries.length} items`, detail: 'Selection' }
-  const { icon, color } = state.resolveIcon(row.path, row.kind, row.expanded)
+  if (!row) return { icon: 'folder', title: explorer.projectName(), detail: 'Project root' }
+  if (selected.length > 1 && selected.some(item => item.key === row.key))
+    return { icon: 'files', title: `${selected.length} items`, detail: 'Selection' }
+  const { icon, color } = explorer.resolveIcon(row.path, row.kind, row.expanded)
   return {
     icon,
     iconColor: color ?? undefined,

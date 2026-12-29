@@ -1,4 +1,4 @@
-import { createEffect, createMemo, Show } from 'solid-js'
+import { createMemo, Show } from 'solid-js'
 import type { JSX } from '@solidjs/web'
 import { Divider, Icon } from '@salpland/ui'
 import { useOutput } from './OutputContext'
@@ -14,15 +14,12 @@ export function OutputSubbar(props: { children: JSX.Element }) {
   )
 }
 export function OutputFileIcon(props: { path: string; fallback?: string }) {
-  const { state, current } = useOutput()
-  const request = createMemo(() => ({ path: props.path, revision: state().revision }))
-  createEffect(request, value => {
-    if (value.path) current()?.requestIcon(value.revision, value.path)
-  })
+  const { host } = useOutput()
+  const icon = createMemo(() => (props.path ? host.resolveFileIcon(props.path) : null))
   return (
     <Icon
-      name={state().fileIcons[props.path]?.icon ?? props.fallback ?? 'file'}
-      style={{ color: state().fileIcons[props.path]?.color }}
+      name={icon()?.icon ?? props.fallback ?? 'file'}
+      style={{ color: icon()?.color ?? undefined }}
       size={14}
     />
   )

@@ -14,7 +14,7 @@ import {
   Window,
   type WindowHandle
 } from '@salpland/ui'
-import type { LibrarySnapshot } from './contracts'
+import type { LibraryDependencies } from '../runtime/serviceContracts'
 import type { CreateProjectResult, LibraryCreateRequest } from '../../app/utils/libraryTypes'
 import {
   availableStarterFiles,
@@ -42,7 +42,7 @@ const MAX_ICON_BYTES = 1024 * 1024
  * once it opened; a failure is shown here with the draft intact.
  */
 export function NewProjectWindow(props: {
-  state: LibrarySnapshot
+  workspace: LibraryDependencies['library']['workspace']
   open: boolean
   onClose(): void
   onCreate(request: LibraryCreateRequest): Promise<CreateProjectResult>
@@ -50,7 +50,7 @@ export function NewProjectWindow(props: {
   onAfterClose?(): void
 }) {
   let window: WindowHandle | undefined
-  const catalog = () => props.state.catalog
+  const catalog = () => props.workspace.scaffoldCatalog()
   const blank = newProjectValues(null)
   const [values, setValues] = createSignal<NewProjectValues>(blank)
   const [initial, setInitial] = createSignal<NewProjectValues>(blank)
@@ -103,7 +103,7 @@ export function NewProjectWindow(props: {
   )
 
   const destinations = createMemo(() =>
-    projectDestinationOptions(props.state.hub, props.state.libraries)
+    projectDestinationOptions(props.workspace.hub(), props.workspace.libraries())
   )
   const defaultDestination = createMemo(
     () =>
@@ -118,7 +118,10 @@ export function NewProjectWindow(props: {
   )
   const reserved = () => catalog()?.reservedNamespaces ?? []
   const nameError = createMemo(() =>
-    projectNameError(values().name, takenProjectNames(props.state.projects, selectedDestination()))
+    projectNameError(
+      values().name,
+      takenProjectNames(props.workspace.catalogProjects(), selectedDestination())
+    )
   )
   const derivedNamespace = () => projectNamespace(values().name)
   const namespace = () => values().namespace || derivedNamespace()
@@ -148,7 +151,7 @@ export function NewProjectWindow(props: {
     !blocked() &&
     !readingIcon() &&
     !creating() &&
-    !props.state.loading
+    !props.workspace.loading()
 
   async function submit() {
     setSubmitted(true)
@@ -224,7 +227,7 @@ export function NewProjectWindow(props: {
       icon="folder-plus"
       description="Name your project and pick what it contains."
       size="lg"
-      busy={creating() || props.state.loading}
+      busy={creating() || props.workspace.loading()}
       dirty={dirty()}
       onPrimary={() => void submit()}
       primaryDisabled={!canCreate()}
@@ -237,7 +240,7 @@ export function NewProjectWindow(props: {
           </Show>
           <Button
             variant="ghost"
-            disabled={creating() || props.state.loading}
+            disabled={creating() || props.workspace.loading()}
             onClick={() => window?.requestClose()}
           >
             Cancel
@@ -245,7 +248,7 @@ export function NewProjectWindow(props: {
           <Button
             tone="primary"
             icon="folder-plus"
-            loading={creating() || props.state.loading}
+            loading={creating() || props.workspace.loading()}
             loadingLabel="Creating…"
             disabled={!catalog() || readingIcon() || (submitted() && !canCreate())}
             onClick={() => void submit()}
@@ -313,7 +316,7 @@ export function NewProjectWindow(props: {
                 }))}
                 value={values().type}
                 onValueChange={type => update({ type })}
-                disabled={props.state.loading}
+                disabled={props.workspace.loading()}
               />
             </section>
             <section class="space-y-2">
@@ -328,7 +331,7 @@ export function NewProjectWindow(props: {
                 }))}
                 value={selectedDestination() ? destinationKey(selectedDestination()!) : null}
                 onValueChange={setDestination}
-                disabled={props.state.loading}
+                disabled={props.workspace.loading()}
               />
               <Show when={!destinations().length}>
                 <Alert
@@ -337,12 +340,12 @@ export function NewProjectWindow(props: {
                   description="Use a browser with local storage support or open Salp in the desktop app."
                 />
               </Show>
-              <Show when={props.state.hub.canLinkLibrary}>
+              <Show when={props.workspace.hub().canLinkLibrary}>
                 <Button
                   variant="ghost"
                   size="sm"
                   icon="link"
-                  disabled={props.state.loading}
+                  disabled={props.workspace.loading()}
                   onClick={() => window?.requestDiscard(props.onLink)}
                 >
                   Link another projects folder

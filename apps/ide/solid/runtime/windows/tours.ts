@@ -1,4 +1,3 @@
-import { live } from '../live'
 import { createEffect, createMemo, type Accessor } from '@solidjs/signals'
 import { untrack } from 'solid-js'
 import {
@@ -9,8 +8,6 @@ import {
   type TourOs
 } from '~/shared/guidedTours'
 import { readStored, writeStored, type PersistentStorage } from '~/utils/persistentStorage'
-import type { GuidedToursModel } from '../../windows/contracts'
-import { windowModel } from './model'
 
 export const GUIDED_TOURS_OFFERED_KEY = 'salp-ide-guided-tours-offered'
 
@@ -78,7 +75,9 @@ type GuidedToursOptions = {
   run(command: TourCommand): void
 }
 
-export function useGuidedTours(options: GuidedToursOptions): GuidedToursModel {
+export type GuidedTours = ReturnType<typeof createGuidedTours>
+
+export function createGuidedTours(options: GuidedToursOptions) {
   let offered = readOfferedTours(options.storage)
   const markOffered = (...ids: GuidedTourId[]) => {
     offered = new Set([...offered, ...ids])
@@ -110,11 +109,9 @@ export function useGuidedTours(options: GuidedToursOptions): GuidedToursModel {
     },
     { equals: (before, next) => before?.id === next?.id && before?.step === next?.step }
   )
-  const state = live({
+  return {
     tour,
-    environment: () => options.environment()
-  })
-  return windowModel(state, {
+    environment: options.environment,
     setStep(step: number) {
       const active = untrack(options.active)
       if (!active) return
@@ -127,6 +124,6 @@ export function useGuidedTours(options: GuidedToursOptions): GuidedToursModel {
       if (active) markOffered(active.id)
       options.setActive(null)
     },
-    run: (command: TourCommand) => options.run(command)
-  })
+    run: options.run
+  }
 }

@@ -1,3 +1,4 @@
+import { testEditorWorkspace } from '../../test/editorGroup'
 import { flush } from 'solid-js'
 import { describe, expect, it } from 'vitest'
 import { createWorkbenchHost } from '../runtime/host'
@@ -14,45 +15,15 @@ describe('shell presentation replacement', () => {
       ready: true,
       hasEditor: true,
       library: { ...snapshot.library, visible: false },
-      editor: {
-        focusedGroupId: 'main',
-        widths: ['100%'],
+      editor: testEditorWorkspace(() => ({
         groups: [
           {
             id: 'main',
             activeTabId: 'one',
-            focused: true,
-            canSplit: false,
-            controls: [],
-            toolbar: [],
-            rename: null,
-            dropHint: null,
-            pane: 'unsupported',
-            paneKey: 'one:file',
-            fontSize: 13,
             sections: [
-              {
-                id: 'one',
-                group: null,
-                tabs: [
-                  {
-                    id: 'one',
-                    label: 'one.json',
-                    title: 'one.json',
-                    path: 'one.json',
-                    icon: 'file',
-                    preview: false,
-                    dirty: false,
-                    saving: false,
-                    selected: true,
-                    menu: true,
-                    collapsed: false,
-                    count: 1
-                  }
-                ]
-              }
+              { id: 'one', tabs: [{ id: 'one', label: 'one.json', selected: true, menu: true }] }
             ],
-            featureMenu: {
+            shown: {
               open: true,
               tabId: 'one',
               group: false,
@@ -68,13 +39,15 @@ describe('shell presentation replacement', () => {
               error: null,
               status: null,
               fileItems: [],
+              members: undefined,
+              color: undefined,
               query: '',
               filesLoading: false,
               filesError: null
             }
           }
         ]
-      }
+      }))
     })
     const root = document.createElement('div')
     document.body.append(root)

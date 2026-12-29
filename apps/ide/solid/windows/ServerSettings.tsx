@@ -15,8 +15,7 @@ import {
   SidebarNotice,
   Switch
 } from '@salpland/ui'
-import type { ServerOutputSnapshot } from '../output/contracts'
-import type { SettingsCommands } from './contracts'
+import type { PanelHost } from '../../app/components/panel/panelHost'
 import { SERVER_RELOAD_SETTING } from './settingsIndex'
 import { followedPolicy, reloadPolicies, reloadPolicyLabel } from './reloadPolicies'
 
@@ -43,8 +42,20 @@ const difficulties = [
 ]
 /** Dedicated server options. Like the rest of Settings, changes save at once; a running server restarts to pick them up. */
 export function ServerSettings(props: {
-  server: ServerOutputSnapshot
-  commands: SettingsCommands['server']
+  server: Pick<
+    PanelHost['server'],
+    | 'status'
+    | 'settings'
+    | 'versions'
+    | 'pending'
+    | 'error'
+    | 'updateSettings'
+    | 'loadVersions'
+    | 'openLocalNetworkSettings'
+  >
+  /** What the current build profile's `server` section sets instead. */
+  pin?: { profile: string; edition?: MinecraftEdition; version?: string } | null
+  onManageWorlds(): void
   /** What the server does too, unless it has its own choice. */
   projectReload?: ReloadPolicy
   highlighted?: string | null
@@ -76,8 +87,7 @@ export function ServerSettings(props: {
   createEffect(
     createMemo(() => props.server.settings?.edition),
     edition => {
-      if (edition && props.server.versions?.edition !== edition)
-        props.commands.loadVersions(edition)
+      if (edition && props.server.versions?.edition !== edition) props.server.loadVersions(edition)
     }
   )
   // Signal writes publish on the next flush, so the latest values travel
@@ -86,7 +96,7 @@ export function ServerSettings(props: {
   function save(next = latest) {
     pendingNumber = undefined
     pendingFields = {}
-    if (next) props.commands.updateSettings(next)
+    if (next) props.server.updateSettings(next)
   }
   /** Choices save immediately; typed numbers save once typing pauses. */
   const update = (patch: Partial<BdsSettings>, options: { typing?: boolean } = {}) => {
@@ -150,7 +160,7 @@ export function ServerSettings(props: {
                 <Button
                   size="sm"
                   icon="external-link"
-                  onClick={() => props.commands.openLocalNetworkSettings()}
+                  onClick={() => props.server.openLocalNetworkSettings()}
                 >
                   Open Settings
                 </Button>
@@ -158,7 +168,7 @@ export function ServerSettings(props: {
             </SidebarNotice>
           </Show>
           <SettingGroup title="Server" icon="server">
-            <Show when={props.server.pin}>
+            <Show when={props.pin}>
               {pin => (
                 <SidebarNotice tone="neutral" icon="pin">
                   Profile <code class="font-mono">{pin().profile}</code>
@@ -179,7 +189,7 @@ export function ServerSettings(props: {
                 onValueChange={value => {
                   if (!value || value === settings().edition) return
                   update({ edition: value as MinecraftEdition, version: undefined })
-                  props.commands.loadVersions(value as MinecraftEdition)
+                  props.server.loadVersions(value as MinecraftEdition)
                 }}
               />
             </SettingRow>
@@ -334,7 +344,7 @@ export function ServerSettings(props: {
               label="Server worlds"
               description="Create, switch, push and delete server worlds in the World Explorer."
             >
-              <Button size="sm" icon="globe-2" onClick={() => props.commands.manageWorlds()}>
+              <Button size="sm" icon="globe-2" onClick={() => props.onManageWorlds()}>
                 Manage Worlds
               </Button>
             </SettingRow>

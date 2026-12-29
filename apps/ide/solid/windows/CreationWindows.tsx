@@ -1,4 +1,4 @@
-import type { CreationModel } from './creationContracts'
+import type { CreationDependencies } from '../runtime/serviceContracts'
 import {
   JigsawCreationWindow,
   StructureCreationWindow,
@@ -7,19 +7,21 @@ import {
 import { TextureCreationWindow } from './TextureCreationWindow'
 import { TextureSetupWindow } from './TextureSetupWindow'
 
-export function CreationWindows(props: { model: CreationModel }) {
-  const state = () => props.model.state
+export function CreationWindows(props: { page: CreationDependencies }) {
   return (
     <>
-      <StructureCreationWindow state={state().structure} commands={props.model.commands} />
-      <JigsawCreationWindow state={state().jigsaw} commands={props.model.commands} />
-      <WorldCreationWindow state={state().world} commands={props.model.commands} />
+      <StructureCreationWindow dialog={props.page.structure} />
+      <JigsawCreationWindow dialog={props.page.jigsaw} />
+      <WorldCreationWindow dialog={props.page.world} />
       <TextureCreationWindow
-        state={state().texture}
-        namespace={state().namespace}
-        commands={props.model.commands}
+        dialog={props.page.texture}
+        namespace={
+          props.page.command.projectNamespace ||
+          props.page.library.workspace.project()?.name ||
+          null
+        }
       />
-      <TextureSetupWindow state={state().setup} commands={props.model.commands} />
+      <TextureSetupWindow dialog={props.page.texture} />
     </>
   )
 }

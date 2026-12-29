@@ -20,7 +20,8 @@ import {
   SettingsPageHeader,
   SidebarWindow
 } from '@salpland/ui'
-import type { EditorDefaultRow, SettingsField, SettingsModel, SettingsSection } from './contracts'
+import type { Settings } from '../runtime/windows/settings'
+import type { EditorDefaultRow, SettingsField, SettingsSection } from './contracts'
 import { SettingFieldRow } from './SettingsFields'
 import { ThemeSettings } from './ThemeSettings'
 import { KeybindingSettings } from './KeybindingSettings'
@@ -47,9 +48,8 @@ const HIGHLIGHT_MS = 1800
 
 type ResetTicket = { id: string; title: string; description: string; ids: string[] }
 
-export function SettingsWindow(props: { model: SettingsModel }) {
-  const state = () => props.model.state
-  const commands = () => props.model.commands
+export function SettingsWindow(props: { settings: Settings }) {
+  const settings = () => props.settings
   const [selected, setSelected] = createSignal('appearance')
   const [query, setQuery] = createSignal('')
   const [keybindFilter, setKeybindFilter] = createSignal('')
@@ -73,7 +73,7 @@ export function SettingsWindow(props: { model: SettingsModel }) {
     }, 30)
   }
   createEffect(
-    createMemo(() => ({ open: state().open, target: state().initialSection }), {
+    createMemo(() => ({ open: settings().open(), target: settings().initialSection() }), {
       equals: (before, next) => before.open === next.open && before.target === next.target
     }),
     ({ open, target }) => {
@@ -86,14 +86,15 @@ export function SettingsWindow(props: { model: SettingsModel }) {
     }
   )
 
-  const sections = () => state().sections
+  const sections = () => settings().sections()
   const sectionOf = (id: string) => sections().find(section => section.id === id)
   const EDITOR_DEFAULT = 'editor-default-'
   const entries = createMemo(() => [
-    ...settingsEntries(state().fields, sections()).filter(
-      entry => entry.id !== RELOAD_SETTING || state().reloadPolicy
+    ...settingsEntries(settings().fields(), sections()).filter(
+      entry => entry.id !== RELOAD_SETTING || settings().reloadPolicy()
     ),
-    ...(state().editorDefaults ?? [])
+    ...settings()
+      .editorDefaults()
       .filter(() => !!sectionOf('editors'))
       .map(row => ({
         id: EDITOR_DEFAULT + row.id,
@@ -104,12 +105,14 @@ export function SettingsWindow(props: { model: SettingsModel }) {
       }))
   ])
   const editorRow = (id: string) =>
-    state().editorDefaults?.find(row => EDITOR_DEFAULT + row.id === id)
+    settings()
+      .editorDefaults()
+      .find(row => EDITOR_DEFAULT + row.id === id)
   const changeEditorDefault = (category: string, editor: string) =>
-    commands().editorDefault(category, editor)
+    settings().setEditorDefault(category, editor)
   const searching = () => !!query().trim()
   const results = createMemo(() => searchSettings(entries(), sections(), query()))
-  const modified = createMemo(() => state().fields.filter(isModified))
+  const modified = createMemo(() => settings().fields().filter(isModified))
   const countBy = (items: readonly { section: string }[]) =>
     items.reduce(
       (counts, item) => counts.set(item.section, (counts.get(item.section) ?? 0) + 1),
@@ -122,7 +125,7 @@ export function SettingsWindow(props: { model: SettingsModel }) {
   const elements = createMemo<SidebarWindowElement[]>(() => {
     const badge = (id: string) =>
       (searching() ? resultCounts() : modifiedCounts()).get(id) || undefined
-    const categories = state().categories ?? [{ id: 'general', label: 'General' }]
+    const categories = settings().categories
     const grouped = categories
       .map(category => ({
         type: 'category' as const,
@@ -130,11 +133,7 @@ export function SettingsWindow(props: { model: SettingsModel }) {
         label: category.label,
         open: true,
         items: sections()
-          .filter(
-            section =>
-              (section.category ?? 'general') === category.id ||
-              (!state().categories && !section.category)
-          )
+          .filter(section => (section.category ?? 'general') === category.id)
           .map(section => ({
             type: 'item' as const,
             id: section.id,
@@ -144,7 +143,7 @@ export function SettingsWindow(props: { model: SettingsModel }) {
           }))
       }))
       .filter(category => category.items.length)
-    const features = state().featureKeybinds ?? []
+    const features = settings().featureKeybinds
     return [
       {
         type: 'item',
@@ -193,8 +192,8 @@ export function SettingsWindow(props: { model: SettingsModel }) {
     navigate(KEYBINDS)
     setKeybindFilter(text)
   }
-  const change = (id: string, value: unknown) => commands().preference(id, value)
-  const reset = (id: string) => commands().resetPreference(id)
+  const change = (id: string, value: unknown) => settings().change(id, value)
+  const reset = (id: string) => settings().reset(id)
   const confirmReset = (scope: string, fields: readonly SettingsField[]) =>
     setResetTicket({
       id: `reset-${scope}-${Date.now()}`,
@@ -209,12 +208,12 @@ export function SettingsWindow(props: { model: SettingsModel }) {
   let manageWorldsAfterClose = false
   const manageWorlds = () => {
     manageWorldsAfterClose = true
-    commands().close()
+    settings().close()
   }
   const afterClose = () => {
     if (!manageWorldsAfterClose) return
     manageWorldsAfterClose = false
-    commands().server.manageWorlds()
+    settings().server()?.manageWorlds()
   }
 
   const fieldRow = (field: SettingsField, options: { breadcrumb?: string } = {}) =>
@@ -319,7 +318,7 @@ export function SettingsWindow(props: { model: SettingsModel }) {
   const extraRows = (section: string, group: string) => (
     <Switch>
       <Match when={section === 'editors' && group === 'file-types'}>
-        <For each={state().editorDefaults ?? []}>
+        <For each={settings().editorDefaults()}>
           {(row: EditorDefaultRow) => (
             <EditorDefaultSettingRow
               row={row}
@@ -329,7 +328,7 @@ export function SettingsWindow(props: { model: SettingsModel }) {
           )}
         </For>
       </Match>
-      <Match when={section === 'build' && group === 'project' && state().hasProject}>
+      <Match when={section === 'build' && group === 'project' && settings().hasProject()}>
         <SettingRow
           data-setting="project-build-profile"
           label="Project build profile"
@@ -339,25 +338,27 @@ export function SettingsWindow(props: { model: SettingsModel }) {
           <Select
             ariaLabel="Project build profile"
             class="w-56"
-            value={state().buildProfile}
-            options={state().buildProfiles.map(profile => ({
-              value: profile.name,
-              label: profile.name,
-              description: profile.description
-            }))}
+            value={settings().buildProfile()}
+            options={settings()
+              .buildProfiles()
+              .map(profile => ({
+                value: profile.name,
+                label: profile.name,
+                description: profile.description
+              }))}
             onValueChange={value => {
-              if (value) commands().buildProfile(value)
+              if (value) settings().setBuildProfile(value)
             }}
           />
         </SettingRow>
-        <Show when={state().reloadPolicy}>
+        <Show when={settings().reloadPolicy()}>
           {policy => (
             <ReloadSettingRow
               policy={policy()}
-              error={state().reloadError}
-              server={state().server?.settings?.reloadOverride}
+              error={settings().reloadError()}
+              server={settings().server()?.settings?.reloadOverride}
               highlighted={highlighted() === RELOAD_SETTING}
-              onChange={value => commands().reloadPolicy(value)}
+              onChange={value => settings().setReloadPolicy(value)}
               openServer={() => {
                 const entry = entries().find(item => item.id === SERVER_RELOAD_SETTING)
                 if (entry) reveal(entry)
@@ -366,24 +367,18 @@ export function SettingsWindow(props: { model: SettingsModel }) {
           )}
         </Show>
         <ProfileSettings
-          profiles={state().profiles ?? []}
-          current={state().buildProfile}
-          downloads={state().buildDownloads}
-          packs={state().packs ?? []}
-          commands={commands().profiles}
+          profiles={settings().profiles()}
+          current={settings().buildProfile()}
+          downloads={settings().buildDownloads()}
+          packs={settings().packs()}
+          edits={settings().profileEdits}
           highlighted={highlighted()}
         />
       </Match>
-      <Match when={section === 'vanilla' && group === 'source' && state().vanilla}>
-        {vanilla => (
-          <VanillaInstalledRow
-            state={vanilla()}
-            commands={commands().vanilla}
-            highlighted={highlighted()}
-          />
-        )}
+      <Match when={section === 'vanilla' && group === 'source'}>
+        <VanillaInstalledRow vanilla={settings().vanilla} highlighted={highlighted()} />
       </Match>
-      <Match when={section === 'vanilla' && group === 'downloads' && state().vanilla}>
+      <Match when={section === 'vanilla' && group === 'downloads'}>
         <DownloadsLinkRow
           id="vanilla-downloads"
           label="Storage"
@@ -392,23 +387,17 @@ export function SettingsWindow(props: { model: SettingsModel }) {
           highlighted={highlighted()}
         />
       </Match>
-      <Match when={section === 'updates' && group === 'status' && state().updates}>
-        {updates => (
+      <Match when={section === 'updates' && group === 'status' && settings().updater()}>
+        {updater => (
           <UpdateStatusRow
-            state={updates()}
-            commands={commands().updates}
+            updater={updater()}
+            channel={settings().updateChannel()}
             highlighted={highlighted()}
           />
         )}
       </Match>
-      <Match when={section === 'updates' && group === 'advanced' && state().updates}>
-        {updates => (
-          <UpdateVersionRow
-            state={updates()}
-            commands={commands().updates}
-            highlighted={highlighted()}
-          />
-        )}
+      <Match when={section === 'updates' && group === 'advanced' && settings().updater()}>
+        {updater => <UpdateVersionRow updater={updater()} highlighted={highlighted()} />}
       </Match>
       <Match when={section === 'files' && group === 'layout-memory'}>
         <SettingRow
@@ -422,7 +411,7 @@ export function SettingsWindow(props: { model: SettingsModel }) {
             size="sm"
             icon="trash-2"
             aria-label="Clear cached editor panel layouts"
-            onClick={() => commands().clearEditorPanelCache()}
+            onClick={() => settings().clearEditorPanelCache()}
           >
             Clear cache
           </Button>
@@ -431,15 +420,19 @@ export function SettingsWindow(props: { model: SettingsModel }) {
     </Switch>
   )
   const hasExtraRows = (section: string, group: string) =>
-    (section === 'vanilla' && !!state().vanilla) ||
-    (section === 'editors' && group === 'file-types' && !!state().editorDefaults?.length) ||
-    (section === 'build' && group === 'project' && state().hasProject) ||
+    section === 'vanilla' ||
+    (section === 'editors' && group === 'file-types' && !!settings().editorDefaults().length) ||
+    (section === 'build' && group === 'project' && settings().hasProject()) ||
     (section === 'files' && group === 'layout-memory') ||
-    (section === 'updates' && (group === 'status' || group === 'advanced') && !!state().updates)
+    (section === 'updates' &&
+      (group === 'status' || group === 'advanced') &&
+      !!settings().updater())
 
   const SectionPage = (pageProps: { section: SettingsSection }) => {
     const fields = createMemo(() =>
-      state().fields.filter(field => field.section === pageProps.section.id)
+      settings()
+        .fields()
+        .filter(field => field.section === pageProps.section.id)
     )
     const groups = createMemo(() => {
       const known = pageProps.section.groups ?? []
@@ -458,7 +451,7 @@ export function SettingsWindow(props: { model: SettingsModel }) {
     return (
       <div class="space-y-6">
         <Show when={pageProps.section.id === 'appearance'}>
-          <ThemeSettings state={state()} commands={commands()} highlighted={highlighted()} />
+          <ThemeSettings settings={settings()} highlighted={highlighted()} />
         </Show>
         <For each={groups()}>
           {group => (
@@ -474,17 +467,18 @@ export function SettingsWindow(props: { model: SettingsModel }) {
             </SettingGroup>
           )}
         </For>
-        <Show when={pageProps.section.id === 'dedicated-server' && state().server}>
+        <Show when={pageProps.section.id === 'dedicated-server' && settings().server()}>
           {server => (
             <ServerSettings
               server={server()}
-              projectReload={state().reloadPolicy ?? undefined}
+              pin={settings().serverPin()}
+              projectReload={settings().reloadPolicy() ?? undefined}
               highlighted={highlighted()}
-              commands={{ ...commands().server, manageWorlds }}
+              onManageWorlds={manageWorlds}
             />
           )}
         </Show>
-        <Show when={pageProps.section.id === 'dedicated-server' && state().vanilla}>
+        <Show when={pageProps.section.id === 'dedicated-server'}>
           <SettingGroup title="Downloads" icon="download">
             <DownloadsLinkRow
               id="server-downloads"
@@ -495,8 +489,8 @@ export function SettingsWindow(props: { model: SettingsModel }) {
             />
           </SettingGroup>
         </Show>
-        <Show when={pageProps.section.id === 'storage' && state().vanilla}>
-          {vanilla => <StorageSettings state={vanilla()} commands={commands().vanilla} />}
+        <Show when={pageProps.section.id === 'storage'}>
+          <StorageSettings vanilla={settings().vanilla} />
         </Show>
         <Show when={changed().length && !isKeybindPage()}>
           <div class="flex justify-end">
@@ -515,15 +509,15 @@ export function SettingsWindow(props: { model: SettingsModel }) {
   }
 
   const category = (section: SettingsSection | undefined) =>
-    state().categories?.find(item => item.id === section?.category)?.label
+    settings().categories.find(item => item.id === section?.category)?.label
   const featureLabel = () =>
-    state().featureKeybinds?.find(feature => feature.id === selected())?.label
+    settings().featureKeybinds.find(feature => feature.id === selected())?.label
 
   return (
     <SidebarWindow
-      open={state().open}
+      open={settings().open()}
       onOpenChange={open => {
-        if (!open) commands().close()
+        if (!open) settings().close()
       }}
       onAfterClose={afterClose}
       title="Settings"
@@ -629,7 +623,11 @@ export function SettingsWindow(props: { model: SettingsModel }) {
             title={featureLabel() ?? 'Keybindings'}
             description="Click a shortcut and press new keys. Enter saves, Escape cancels."
           />
-          <KeybindingSettings page={selected()} model={props.model} filter={keybindFilter()} />
+          <KeybindingSettings
+            page={selected()}
+            keybinds={settings().keybinds}
+            filter={keybindFilter()}
+          />
         </Match>
         <Match when={sectionOf(selected())}>
           {section => (

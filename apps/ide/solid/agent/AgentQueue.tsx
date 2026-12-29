@@ -1,32 +1,32 @@
-import { createMemo, For, Show } from 'solid-js'
+import { For, Show } from 'solid-js'
 import { AgentQueuedMessage, Button, Icon, ToolbarButton, TooltipArea } from '@salpland/ui'
-import { useAgentUi } from './AgentContext'
+import { useAgent } from './AgentContext'
 import { referenceLabel } from './referenceLabel'
 import { referencedThread } from '../../app/workbench/agent/references'
 
 export function AgentQueue(props: { threadId: string }) {
-  const ui = useAgentUi()
-  const thread = createMemo(() => ui.state.threads.find(thread => thread.id === props.threadId))
+  const ui = useAgent()
+  const thread = () => ui.thread(props.threadId)
+  const steering = () => !!thread()?.run?.steeringId
+  const canSteer = () => !!thread()?.run?.canSteer
   const queue = () => thread()?.queue ?? []
   return (
     <Show when={queue().length}>
       <div aria-label="Queued messages" class="flex min-w-0 flex-col gap-1">
         <For each={queue()} keyed={entry => entry.id}>
-          {(entry, index) => (
+          {entry => (
             <AgentQueuedMessage
               text={entry().text}
               actions={
                 <>
-                  <Show when={thread()?.canSteer || thread()?.steering}>
+                  <Show when={canSteer() || steering()}>
                     <Button
                       size="xs"
                       variant="soft"
                       icon="arrow-up"
-                      loading={thread()?.steering}
-                      disabled={!thread()?.canSteer || thread()?.steering}
-                      onClick={() =>
-                        ui.run({ type: 'sendQueuedNow', thread: props.threadId, id: entry().id })
-                      }
+                      loading={steering()}
+                      disabled={!canSteer() || steering()}
+                      onClick={() => ui.run(() => ui.agent.steer(props.threadId, entry().id))}
                     >
                       Send now
                     </Button>
@@ -36,30 +36,15 @@ export function AgentQueue(props: { threadId: string }) {
                     label="Edit queued message"
                     tooltip="Edit message"
                     size="xs"
-                    disabled={thread()?.steering}
-                    onClick={() =>
-                      ui.run({
-                        type: 'unqueue',
-                        thread: props.threadId,
-                        index: index(),
-                        text: entry().text,
-                        edit: true
-                      })
-                    }
+                    disabled={steering()}
+                    onClick={() => ui.unqueue(props.threadId, entry().id, true)}
                   />
                   <ToolbarButton
                     icon="x"
                     label="Remove queued message"
                     size="xs"
-                    disabled={thread()?.steering}
-                    onClick={() =>
-                      ui.run({
-                        type: 'unqueue',
-                        thread: props.threadId,
-                        index: index(),
-                        text: entry().text
-                      })
-                    }
+                    disabled={steering()}
+                    onClick={() => ui.unqueue(props.threadId, entry().id)}
                   />
                 </>
               }
@@ -76,7 +61,7 @@ export function AgentQueue(props: { threadId: string }) {
                 >
                   {path => (
                     <TooltipArea
-                      content={referenceLabel(ui.state.threads, path).full}
+                      content={referenceLabel(ui.titleOf, path).full}
                       class="min-w-0 max-w-full"
                     >
                       <span class="inline-flex max-w-full items-center gap-1 rounded bg-[var(--salp-surface-muted)] px-1.5 py-0.5 text-3xs">
@@ -85,7 +70,7 @@ export function AgentQueue(props: { threadId: string }) {
                           size={11}
                           class="shrink-0"
                         />
-                        <span class="truncate">{referenceLabel(ui.state.threads, path).short}</span>
+                        <span class="truncate">{referenceLabel(ui.titleOf, path).short}</span>
                       </span>
                     </TooltipArea>
                   )}

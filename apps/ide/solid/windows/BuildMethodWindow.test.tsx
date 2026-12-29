@@ -1,36 +1,25 @@
 import { fireEvent, render } from '@solidjs/testing-library'
 import { beforeEach, expect, it, vi } from 'vitest'
 import { BuildMethodWindow } from './BuildMethodWindow'
-import type { DeviceSnapshot } from './deviceContracts'
+import type { DeviceDependencies } from '../runtime/serviceContracts'
 
-const commands = {
-  close: vi.fn(),
-  stop: vi.fn(),
-  copy: vi.fn(),
-  chooseMethod: vi.fn(),
-  cancelChoice: vi.fn()
-}
+const choose = vi.fn()
 beforeEach(() => vi.clearAllMocks())
 
-function show(offersMinecraft: boolean, replacesDebugger = false, games = ['Minecraft']) {
-  const snapshot = {
-    open: false,
-    busy: false,
-    error: null,
-    status: {},
-    choosing: true,
-    offersMinecraft,
-    replacesDebugger,
-    games
-  } as DeviceSnapshot
-  return render(() => <BuildMethodWindow model={{ state: snapshot, commands }} />)
+function show(setup: string, games = ['Minecraft']) {
+  const page = {
+    buildMethod: { choosing: () => true, choose, cancel: vi.fn() },
+    liveReload: { setup: () => setup },
+    shell: { minecraftSync: { games: () => games } }
+  } as unknown as DeviceDependencies
+  return render(() => <BuildMethodWindow page={page} />)
 }
 
 it('connects Minecraft with the first build unless the user declines', async () => {
-  const view = show(true)
+  const view = show('needed')
   expect(view.getByText(/Salp turns on “Attach Debugger on Load”/)).toBeTruthy()
   fireEvent.click(view.getByRole('button', { name: 'Build' }))
-  expect(commands.chooseMethod).toHaveBeenLastCalledWith('dev', true)
+  expect(choose).toHaveBeenLastCalledWith('dev', true)
   const box = view.getByRole('checkbox', { name: /Reload my world/ })
   fireEvent.click(box)
   await vi.waitFor(() =>
@@ -39,15 +28,15 @@ it('connects Minecraft with the first build unless the user declines', async () 
     )
   )
   fireEvent.click(view.getByRole('button', { name: 'Build' }))
-  expect(commands.chooseMethod).toHaveBeenLastCalledWith('dev', false)
+  expect(choose).toHaveBeenLastCalledWith('dev', false)
   view.unmount()
 })
 
 it('names every Minecraft it changes', () => {
-  const one = show(true)
+  const one = show('needed')
   expect(one.getByText(/in Minecraft’s Creator settings\./)).toBeTruthy()
   one.unmount()
-  const both = show(true, false, ['Minecraft', 'Minecraft Preview'])
+  const both = show('needed', ['Minecraft', 'Minecraft Preview'])
   expect(
     both.getByText(/in the Creator settings of Minecraft and Minecraft Preview\./)
   ).toBeTruthy()
@@ -55,28 +44,28 @@ it('names every Minecraft it changes', () => {
 })
 
 it('replaces another debugger only when asked to', async () => {
-  const view = show(true, true)
+  const view = show('otherDebugger')
   expect(view.getByText(/This replaces it/)).toBeTruthy()
   fireEvent.click(view.getByRole('button', { name: 'Build' }))
-  expect(commands.chooseMethod).toHaveBeenLastCalledWith('dev', false)
+  expect(choose).toHaveBeenLastCalledWith('dev', false)
   fireEvent.click(view.getByRole('checkbox', { name: /Reload my world/ }))
   await vi.waitFor(() => {
     fireEvent.click(view.getByRole('button', { name: 'Build' }))
-    expect(commands.chooseMethod).toHaveBeenLastCalledWith('dev', true)
+    expect(choose).toHaveBeenLastCalledWith('dev', true)
   })
   view.unmount()
 })
 
 it('asks nothing about Minecraft where that isn’t needed', async () => {
-  const done = show(false)
+  const done = show('done')
   expect(done.queryByRole('checkbox')).toBeNull()
   fireEvent.click(done.getByRole('button', { name: 'Build' }))
-  expect(commands.chooseMethod).toHaveBeenLastCalledWith('dev', false)
+  expect(choose).toHaveBeenLastCalledWith('dev', false)
   done.unmount()
-  const view = show(true)
+  const view = show('needed')
   fireEvent.click(view.getByRole('radio', { name: /Phone or tablet/ }))
   await vi.waitFor(() => expect(view.queryByRole('checkbox')).toBeNull())
   fireEvent.click(view.getByRole('button', { name: 'Build' }))
-  expect(commands.chooseMethod).toHaveBeenLastCalledWith('device', false)
+  expect(choose).toHaveBeenLastCalledWith('device', false)
   view.unmount()
 })

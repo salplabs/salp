@@ -1,6 +1,7 @@
 import { createSignal } from '@solidjs/signals'
 import { afterEach, expect, it, vi } from 'vitest'
-import type { EditorWorkspaceSnapshot } from '../../editor/contracts'
+import { testEditorWorkspace } from '../../../test/editorGroup'
+import type { EditorWorkspace } from '../editor/group'
 import { RESTORE_PLAN_KEY, restorePlanFromEditor, saveRestorePlan } from './restorePlan'
 import { createLifetime } from '~/runtime/owner'
 import { whenSettled } from '~/runtime/settled'
@@ -19,7 +20,7 @@ function fixture(
   options: {
     restorePhase?: () => 'idle' | 'opening' | 'tabs'
     project?: () => { id: string; name: string } | null
-    editor?: () => EditorWorkspaceSnapshot | null
+    editor?: () => EditorWorkspace | null
   } = {}
 ) {
   const scope = createLifetime()
@@ -99,6 +100,7 @@ function fixture(
             progress: null,
             error: null
           }),
+          elapsedMs: () => tick[0]() - 1000,
           watchEnabled: createSignal(true),
           exports: () => false,
           exported: () => null,
@@ -120,16 +122,14 @@ function fixture(
     const context = {
       page,
       host,
-      buildTick: tick,
       activeSidebarPane: () => null,
       safely: vi.fn(),
-      commandBridge: { state: {} },
-      explorerBridge: { state: null },
-      sidebarBridge: { state: null },
+      commandBar: {},
+      explorer: null,
       workflows: { requests: () => [] },
-      panels: { state: null },
-      editorBridge: { state: editorSnapshot },
-      outputBridge: { state: null },
+      panels: null,
+      editorWorkspace: editorSnapshot,
+      outputContent: null,
       notices: { state: null }
     } as unknown as SessionContext
     host.show(createSessionState(context))
@@ -173,48 +173,17 @@ it('makes a menu when it opens, with what its actions may do by then', async () 
   expect(menus[0]!.items()[0]![0]).toMatchObject({ id: 'save', label: 'Save 1' })
 })
 
-function liveEditor(tabIds: string[]): EditorWorkspaceSnapshot {
-  return {
-    focusedGroupId: 'main',
-    widths: [],
+const liveEditor = (tabIds: string[]) =>
+  testEditorWorkspace(() => ({
     groups: [
       {
         id: 'main',
         activeTabId: tabIds[0] ?? null,
-        focused: true,
-        sections: [
-          {
-            id: 'main-s',
-            group: null,
-            tabs: tabIds.map(id => ({
-              id,
-              label: id,
-              title: id,
-              path: id,
-              icon: 'file',
-              preview: false,
-              dirty: false,
-              saving: false,
-              selected: id === tabIds[0],
-              menu: false,
-              collapsed: false,
-              count: 1
-            }))
-          }
-        ],
-        canSplit: true,
-        toolbar: [],
-        controls: [],
-        featureMenu: null,
-        rename: null,
-        dropHint: null,
-        pane: tabIds.length ? 'file' : 'empty',
-        paneKey: tabIds[0] ?? 'empty',
-        fontSize: 13
+        kind: tabIds.length ? 'file' : 'empty',
+        sections: tabIds.map(id => ({ id, tabs: [{ id }] }))
       }
     ]
-  }
-}
+  }))
 
 it('renders the saved project and tabs in place while the initial restore runs', async () => {
   saveRestorePlan(
@@ -222,7 +191,7 @@ it('renders the saved project and tabs in place while the initial restore runs',
   )
   const phase = createSignal<'idle' | 'opening' | 'tabs'>('opening')
   const project = createSignal<{ id: string; name: string } | null>(null)
-  const editor = createSignal<EditorWorkspaceSnapshot | null>(liveEditor([]))
+  const editor = createSignal<EditorWorkspace | null>(liveEditor([]))
   const f = fixture({ restorePhase: phase[0], project: project[0], editor: editor[0] })
   await whenSettled()
   const snapshot = f.host.state
@@ -230,20 +199,22 @@ it('renders the saved project and tabs in place while the initial restore runs',
     phase: 'opening',
     project: { id: 'current', name: 'Current' }
   })
-  expect(snapshot.editor?.groups[0]?.pane).toBe('restoring')
-  expect(snapshot.editor?.groups[0]?.sections[0]?.tabs.map(tab => tab.label)).toEqual([
-    'a.json',
-    'b.json'
-  ])
+  expect(snapshot.editor?.groups()[0]?.kind()).toBe('restoring')
+  expect(
+    snapshot.editor
+      ?.groups()[0]
+      ?.sections()
+      .flatMap(section => section.tabs().map(tab => tab.label()))
+  ).toEqual(['a.json', 'b.json'])
   project[1]({ id: 'current', name: 'Current' })
   phase[1]('tabs')
   await whenSettled()
   expect(snapshot.restore.phase).toBe('tabs')
-  expect(snapshot.editor?.groups[0]?.pane).toBe('restoring')
+  expect(snapshot.editor?.groups()[0]?.kind()).toBe('restoring')
   // The restored (or a user-opened) layout replaces the placeholder as soon as it has tabs.
   editor[1](liveEditor(['a.json']))
   await whenSettled()
-  expect(f.host.state.editor?.groups[0]?.pane).toBe('file')
+  expect(f.host.state.editor?.groups()[0]?.kind()).toBe('file')
   phase[1]('idle')
   await whenSettled()
   expect(f.host.state.restore).toEqual({ phase: 'idle', project: null })
@@ -261,7 +232,7 @@ it('ignores a saved plan for another project', async () => {
 it('saves the settled layout once the restore is done, never the placeholder', async () => {
   vi.useFakeTimers()
   const phase = createSignal<'idle' | 'opening' | 'tabs'>('tabs')
-  const editor = createSignal<EditorWorkspaceSnapshot | null>(liveEditor([]))
+  const editor = createSignal<EditorWorkspace | null>(liveEditor([]))
   fixture({ restorePhase: phase[0], editor: editor[0] })
   await vi.runAllTimersAsync()
   expect(localStorage.getItem(RESTORE_PLAN_KEY)).toBeNull()
@@ -270,7 +241,7 @@ it('saves the settled layout once the restore is done, never the placeholder', a
   await vi.runAllTimersAsync()
   const saved = JSON.parse(localStorage.getItem(RESTORE_PLAN_KEY)!)
   expect(saved.projectId).toBe('current')
-  expect(saved.groups[0].sections[0].tabs.map((tab: { id: string }) => tab.id)).toEqual([
+  expect(saved.groups[0].sections.map((section: { id: string }) => section.id)).toEqual([
     'a.json',
     'c.json'
   ])

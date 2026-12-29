@@ -10,9 +10,8 @@ import { DebuggerToolbar } from './DebuggerToolbar'
 const STEP_LIMIT = 500
 
 export function DebuggerOutput() {
-  const { state, current } = useOutput()
-  const debug = () => state().debugger
-  const paused = () => debug().status === 'paused'
+  const { debugger: debug } = useOutput()
+  const paused = () => debug.status() === 'paused'
   // A step runs for a moment and pauses again; the panel must not jump meanwhile.
   const [stepping, setStepping] = createSignal(false)
   createEffect(createMemo(paused), now => {
@@ -23,11 +22,11 @@ export function DebuggerOutput() {
     const timer = setTimeout(() => setStepping(false), STEP_LIMIT)
     return () => clearTimeout(timer)
   })
-  const inspecting = () => paused() || (stepping() && debug().frames.length > 0)
+  const inspecting = () => paused() || (stepping() && debug.frames().length > 0)
   return (
     <div class={outputColumn} aria-label="Script debugger">
       <Show
-        when={debug().available}
+        when={debug.available()}
         fallback={
           <Empty
             variant="sidebar"
@@ -38,10 +37,10 @@ export function DebuggerOutput() {
           />
         }
       >
-        <Show when={debug().connected}>
+        <Show when={debug.connected()}>
           <DebuggerToolbar inspecting={inspecting()} />
         </Show>
-        <Show when={debug().error}>
+        <Show when={debug.error()}>
           <SidebarNotice
             tone="danger"
             actions={
@@ -50,15 +49,15 @@ export function DebuggerOutput() {
                 label="Dismiss debugger error"
                 size="xs"
                 variant="ghost"
-                onClick={() => current()?.debugger.dismissError(state().revision)}
+                onClick={() => debug.applyState({ error: '' })}
               />
             }
           >
-            {debug().error}
+            {debug.error()}
           </SidebarNotice>
         </Show>
         <ForWarnings />
-        <Show when={debug().connected} fallback={<DebuggerSetup />}>
+        <Show when={debug.connected()} fallback={<DebuggerSetup />}>
           <DebuggerInspection inspecting={inspecting()} />
         </Show>
       </Show>
@@ -66,10 +65,10 @@ export function DebuggerOutput() {
   )
 }
 function ForWarnings() {
-  const { state } = useOutput()
+  const { debugger: debug } = useOutput()
   return (
-    <Show when={state().debugger.warnings.length}>
-      <SidebarNotice tone="warning">{state().debugger.warnings.join('\n')}</SidebarNotice>
+    <Show when={debug.warnings().length}>
+      <SidebarNotice tone="warning">{debug.warnings().join('\n')}</SidebarNotice>
     </Show>
   )
 }

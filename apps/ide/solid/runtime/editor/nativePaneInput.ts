@@ -1,7 +1,7 @@
 import type { Accessor } from '@solidjs/signals'
 import type { EditorPaneRenderContext } from '../../../app/workbench/editor/editorRegistry'
 import type { EditorSession } from '../../../app/workbench/editor/editorDefinitions'
-import type { WorkbenchEditorGroupBinding } from './bridge'
+import type { EditorPaneBinding } from './group'
 /** One retained canonical session, with renderer-specific presentation adapters. */
 export type NativePaneAdapterInput = {
   kind?: Accessor<string | null>
@@ -14,5 +14,5 @@ export type NativePaneAdapterInput = {
   /** Command-time admission against canonical selection, independent of graph settlement. */
   isCurrent(session: EditorSession, key: string): boolean
   retry(): void
-  binding: WorkbenchEditorGroupBinding
+  binding: EditorPaneBinding
 }

@@ -1,19 +1,20 @@
 import { createSignal } from 'solid-js'
 import { Button, Window } from '@salpland/ui'
-import type { SettingsModel } from './contracts'
+import type { Settings } from '../runtime/windows/settings'
 import { WorkflowPicker, WorkflowPreview } from './EditorDefaultSettings'
 
 /** First-run choice of default editors. Closing keeps the current workflow. */
-export function WorkflowWelcome(props: { model: SettingsModel }) {
-  const state = () => props.model.state
+export function WorkflowWelcome(props: { settings: Settings }) {
   const current = () =>
-    String(state().fields.find(field => field.id === 'editorWorkflow')?.value ?? 'balanced')
+    String(
+      props.settings.fields().find(field => field.id === 'editorWorkflow')?.value ?? 'balanced'
+    )
   const [choice, setChoice] = createSignal<string | null>(null)
   const selected = () => choice() ?? current()
-  const finish = (workflow = selected()) => props.model.commands.chooseWorkflow(workflow)
+  const finish = (workflow = selected()) => props.settings.chooseWorkflow(workflow)
   return (
     <Window
-      open={!!state().workflowPending && !state().open}
+      open={props.settings.workflowPending() && !props.settings.open()}
       onOpenChange={open => {
         if (!open) finish(current())
       }}
@@ -29,7 +30,7 @@ export function WorkflowWelcome(props: { model: SettingsModel }) {
           <p class="text-2xs font-medium tracking-wide text-[var(--salp-text-dimmed)] uppercase">
             What opens by default
           </p>
-          <WorkflowPreview workflow={selected()} rows={state().editorDefaults ?? []} />
+          <WorkflowPreview workflow={selected()} rows={props.settings.editorDefaults()} />
         </div>
         <div class="flex justify-end gap-2">
           <Button variant="ghost" onClick={() => finish(current())}>

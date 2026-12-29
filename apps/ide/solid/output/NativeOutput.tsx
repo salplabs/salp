@@ -1,6 +1,6 @@
-import { createEffect, createMemo, createSignal, lazy, Loading, Show } from 'solid-js'
-import type { NativeOutputCommands, NativeOutputSnapshot } from './contracts'
-import { OutputProvider } from './OutputContext'
+import { createMemo, For, lazy, Loading, Show } from 'solid-js'
+import type { Output } from '../runtime/output'
+import { OutputContext, type OutputPanel } from './OutputContext'
 
 const BuildOutput = lazy(() => import('./BuildOutput').then(m => ({ default: m.BuildOutput })))
 const ProblemsOutput = lazy(() =>
@@ -20,126 +20,59 @@ const PerformanceOutput = lazy(() =>
 )
 const ServerOutput = lazy(() => import('./ServerOutput').then(m => ({ default: m.ServerOutput })))
 
+const tabs = [
+  { id: 'compiler', View: BuildOutput },
+  { id: 'problems', View: ProblemsOutput },
+  { id: 'language', View: LanguageOutput },
+  { id: 'terminal', View: TerminalOutput },
+  { id: 'debugger', View: DebuggerOutput },
+  { id: 'performance', View: PerformanceOutput },
+  { id: 'server', View: ServerOutput }
+]
+
 export const preloadNativeOutputs = () =>
-  Promise.all([
-    BuildOutput.preload(),
-    ProblemsOutput.preload(),
-    LanguageOutput.preload(),
-    TerminalOutput.preload(),
-    DebuggerOutput.preload(),
-    ServerOutput.preload()
-  ]).then(() => undefined)
-/** Views mount on first display and retain presentation state across tab switches; session replacement disposes it. */
+  Promise.all(tabs.map(tab => tab.id !== 'performance' && tab.View.preload())).then(() => undefined)
+
+/** A tab mounts when it is first shown and keeps its state from then on, until the project changes. */
 export function NativeOutput(props: {
-  state: NativeOutputSnapshot | null
-  commands: NativeOutputCommands | null
+  output: Output | null
   activeTab: string | null
   visible: boolean
   actionsTarget?: HTMLElement
 }) {
-  const owner = createMemo(() => props.commands)
-  const [visited, setVisited] = createSignal<ReadonlySet<string>>(new Set())
-  createEffect(
-    () => [props.state?.revision ?? null, props.visible ? props.activeTab : null] as const,
-    ([revision, tab], previous) => {
-      if (previous && previous[0] !== revision) {
-        setVisited(tab ? new Set<string>([tab]) : new Set<string>())
-        return
-      }
-      if (!tab) return
-      setVisited(prev => (prev.has(tab) ? prev : new Set([...prev, tab])))
+  const panel = createMemo((): OutputPanel | null => {
+    if (!props.output) return null
+    props.output.project()
+    return {
+      ...props.output,
+      active: id => props.visible && props.activeTab === id,
+      toolbar: () => props.actionsTarget
     }
-  )
-  const mounted = (tab: string) => (props.visible && props.activeTab === tab) || visited().has(tab)
+  })
   return (
-    <Show when={owner()} keyed>
-      {commands => (
-        <Show when={props.state ? String(props.state.revision) : undefined} keyed>
-          <OutputProvider
-            state={props.state!}
-            commands={commands}
-            activeTab={props.activeTab}
-            visible={props.visible}
-            actionsTarget={props.actionsTarget}
-          >
-            <div class="h-full min-h-0" aria-label="Output panel content">
-              <div
-                class="flex h-full min-h-0 flex-col [&[hidden]]:hidden"
-                hidden={props.activeTab !== 'compiler'}
-              >
-                <Show when={mounted('compiler')}>
-                  <Loading>
-                    <BuildOutput />
-                  </Loading>
-                </Show>
-              </div>
-              <div
-                class="flex h-full min-h-0 flex-col [&[hidden]]:hidden"
-                hidden={props.activeTab !== 'problems'}
-              >
-                <Show when={mounted('problems')}>
-                  <Loading>
-                    <ProblemsOutput />
-                  </Loading>
-                </Show>
-              </div>
-              <div
-                class="flex h-full min-h-0 flex-col [&[hidden]]:hidden"
-                hidden={props.activeTab !== 'language'}
-              >
-                <Show when={mounted('language')}>
-                  <Loading>
-                    <LanguageOutput />
-                  </Loading>
-                </Show>
-              </div>
-              <div
-                class="flex h-full min-h-0 flex-col [&[hidden]]:hidden"
-                hidden={props.activeTab !== 'terminal'}
-              >
-                <Show when={mounted('terminal')}>
-                  <Loading>
-                    <TerminalOutput />
-                  </Loading>
-                </Show>
-              </div>
-              <div
-                class="flex h-full min-h-0 flex-col [&[hidden]]:hidden"
-                hidden={props.activeTab !== 'debugger'}
-              >
-                <Show when={mounted('debugger')}>
-                  <Loading>
-                    <DebuggerOutput />
-                  </Loading>
-                </Show>
-              </div>
-              <div
-                class="flex h-full min-h-0 flex-col [&[hidden]]:hidden"
-                hidden={props.activeTab !== 'performance'}
-              >
-                <Show when={mounted('performance')}>
-                  <Loading>
-                    <PerformanceOutput
-                      active={props.visible && props.activeTab === 'performance'}
-                      send={commands.debugger.performance}
-                      sessionId={props.state!.debugger.sessionId}
-                    />
-                  </Loading>
-                </Show>
-              </div>
-              <div
-                class="flex h-full min-h-0 flex-col [&[hidden]]:hidden"
-                hidden={props.activeTab !== 'server'}
-              >
-                <Show when={mounted('server')}>
-                  <Loading>
-                    <ServerOutput />
-                  </Loading>
-                </Show>
-              </div>
-            </div>
-          </OutputProvider>
-        </Show>
+    <Show when={panel()} keyed>
+      {panel => (
+        <OutputContext value={panel}>
+          <div class="h-full min-h-0" aria-label="Output panel content">
+            <For each={tabs}>
+              {({ id, View }) => {
+                const shown = createMemo<boolean>(before => before || panel.active(id))
+                return (
+                  <div
+                    class="flex h-full min-h-0 flex-col [&[hidden]]:hidden"
+                    hidden={props.activeTab !== id}
+                  >
+                    <Show when={shown()}>
+                      <Loading>
+                        <View />
+                      </Loading>
+                    </Show>
+                  </div>
+                )
+              }}
+            </For>
+          </div>
+        </OutputContext>
       )}
     </Show>
   )

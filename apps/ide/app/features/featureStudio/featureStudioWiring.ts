@@ -20,6 +20,8 @@ export function useFeatureStudioWiring(
       targetGroupId?: string
       beside?: { groupId: string; side: 'before' | 'after' }
     }): Promise<unknown> | unknown
+    /** Brings the editors to the front, in place of the Library or a mobile panel. */
+    showEditor(): void
     /** Files were created; the explorer lists them. */
     created(): void
     /** The layered preview context and drawers the live draft preview uses. */
@@ -52,6 +54,7 @@ export function useFeatureStudioWiring(
   function open(request: { kind: string | null } = { kind: null }) {
     if (listeners.size) for (const listener of [...listeners]) listener(request)
     else pending = request
+    options.showEditor()
     documents.openFeatureStudio()
   }
 

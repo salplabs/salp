@@ -2,7 +2,7 @@ import { createMemo, createSignal, Show } from 'solid-js'
 import { Alert, Button, createCopyFeedback, Icon, Input } from '@salpland/ui'
 import type { AgentProviderId } from '@salpland/agent-host/protocol'
 import { providerLabel } from '../../app/workbench/agent/models'
-import { useAgentUi } from './AgentContext'
+import { useAgent } from './AgentContext'
 
 type Issue = {
   kind: 'host' | 'signIn' | 'signingIn' | 'unavailable'
@@ -22,11 +22,11 @@ export function AgentConnection(props: {
   compact?: boolean
   onSetUp?(): void
 }) {
-  const ui = useAgentUi()
+  const ui = useAgent()
   const copyLink = createCopyFeedback()
   const [code, setCode] = createSignal('')
   const label = () => providerLabel(props.provider)
-  const provider = () => ui.state.providers.find(entry => entry.id === props.provider)
+  const provider = () => ui.providers().find(entry => entry.id === props.provider)
   const issue = createMemo((): Issue | null => {
     if (ui.state.hostError)
       return { kind: 'host', title: 'The agent host is not running', detail: ui.state.hostError }
@@ -46,7 +46,7 @@ export function AgentConnection(props: {
       return {
         kind: 'signIn',
         title: `Sign in to ${label()}`,
-        detail: signInDetail(props.provider, ui.state.native)
+        detail: signInDetail(props.provider, ui.agent.nativeAgent)
       }
     return {
       kind: 'unavailable',
@@ -54,18 +54,17 @@ export function AgentConnection(props: {
       detail: current.detail ?? 'The provider could not start.'
     }
   })
-  const connected = () => !ui.state.hostError && provider()?.available === true
   const submitCode = (event: SubmitEvent) => {
     event.preventDefault()
     if (!code().trim()) return
-    void ui.run({ type: 'signInCode', code: code() })
+    void ui.run(() => ui.agent.submitSignInCode(code()))
     setCode('')
   }
   return (
     <Show
       when={!props.compact}
       fallback={
-        <Show when={!connected()}>
+        <Show when={!ui.connected(props.provider)}>
           <div
             class="flex min-h-5 items-center gap-2 text-xs text-[var(--salp-text-muted)]"
             role="status"
@@ -125,16 +124,16 @@ export function AgentConnection(props: {
                       size="xs"
                       variant="ghost"
                       disabled={!!ui.state.signingIn}
-                      onClick={() => ui.run({ type: 'refresh' })}
+                      onClick={() => ui.run(ui.agent.refreshStatus)}
                     >
                       Check again
                     </Button>
-                    <Show when={current().kind === 'signIn' && ui.state.native}>
+                    <Show when={current().kind === 'signIn' && ui.agent.nativeAgent}>
                       <Button
                         size="xs"
                         icon="external-link"
                         disabled={!!ui.state.signingIn}
-                        onClick={() => ui.run({ type: 'signIn', provider: props.provider })}
+                        onClick={() => ui.run(() => ui.agent.signIn(props.provider))}
                       >
                         {ui.state.signInError ? 'Try again' : 'Sign in'}
                       </Button>
@@ -142,7 +141,7 @@ export function AgentConnection(props: {
                   </>
                 }
               >
-                <Button size="xs" variant="ghost" onClick={() => ui.run({ type: 'cancelSignIn' })}>
+                <Button size="xs" variant="ghost" onClick={() => ui.agent.cancelSignIn()}>
                   Cancel
                 </Button>
                 <Show when={ui.state.signInUrl}>
@@ -166,7 +165,7 @@ export function AgentConnection(props: {
                         size="xs"
                         variant="outline"
                         icon="external-link"
-                        onClick={() => ui.run({ type: 'openSignInPage' })}
+                        onClick={() => ui.openSignInPage()}
                       >
                         Open page
                       </Button>

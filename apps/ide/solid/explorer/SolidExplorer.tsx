@@ -1,65 +1,48 @@
-import { createMemo, For, Show } from 'solid-js'
+import { For, Show } from 'solid-js'
 import { Empty, SidebarSections, SidebarView, SidebarViewChip } from '@salpland/ui'
 import { ProjectIcon } from '../library/ProjectCard'
+import type { Explorer } from '../runtime/explorer'
 import type { WorkbenchProject } from '../runtime/host'
-import { useSolidSidebarHost } from '../sidebar/SidebarContext'
-import type { SolidExplorerProps } from './types'
+import { ExplorerFiles } from './ExplorerFiles'
 import { OpenEditors } from './OpenEditors'
 import { SavedGroups } from './SavedGroups'
-import { ExplorerFiles } from './ExplorerFiles'
 
-/** Native Explorer presentation; each section owns its interaction lifecycle. */
 /** `project` carries the loaded pack icon so the header matches the title bar and library. */
-export function SolidExplorer(props: SolidExplorerProps & { project?: WorkbenchProject | null }) {
-  const sidebar = useSolidSidebarHost()
-  const name = () => sidebar.state?.projectName || props.state.projectName || 'File Explorer'
-  // Root pack folders carry a pack accent; they double as a glanceable summary of what the project contains.
-  let lastPacks: readonly { key: string; name: string; color: string }[] = []
-  const packs = createMemo(() => {
-    if (props.state.filter.active) return lastPacks
-    const found: { key: string; name: string; color: string }[] = []
-    for (const row of props.state.rows) {
-      if (row.type !== 'entry' || row.depth || row.kind !== 'directory') continue
-      const { color } = props.state.resolveIcon(row.path, row.kind)
-      if (color) found.push({ key: row.key, name: row.name, color })
-    }
-    lastPacks = found
-    return lastPacks
-  })
+export function SolidExplorer(props: { explorer: Explorer; project?: WorkbenchProject | null }) {
   return (
     <SidebarView
-      title={name()}
+      title={props.explorer.projectName()}
       icon="files"
       eyebrow="Project"
       description="Browse and organize your project files"
       leading={
-        props.state.hasProject ? (
+        <Show when={props.explorer.hasProject()}>
           <ProjectIcon
-            name={name()}
+            name={props.explorer.projectName()}
             icon={props.project?.icon}
             class="size-5 rounded-md text-4xs"
           />
-        ) : undefined
+        </Show>
       }
       meta={
-        packs().length ? (
-          <For each={packs()}>
+        props.explorer.packs().length ? (
+          <For each={props.explorer.packs()}>
             {pack => (
               <SidebarViewChip
                 label={pack.name}
                 color={pack.color}
                 ariaLabel={`Reveal ${pack.name} folder`}
-                onClick={() => props.commands.revealExplorerEntry(pack.key)}
+                onClick={() => props.explorer.revealPack(pack.path)}
               />
             )}
           </For>
         ) : undefined
       }
-      busy={props.state.loading || props.state.pending}
+      busy={props.explorer.loading() || props.explorer.pending()}
       class="salp-solid-explorer"
     >
       <Show
-        when={props.state.hasProject}
+        when={props.explorer.hasProject()}
         fallback={
           <Empty
             variant="sidebar"
@@ -70,9 +53,9 @@ export function SolidExplorer(props: SolidExplorerProps & { project?: WorkbenchP
         }
       >
         <SidebarSections storageKey="explorer">
-          <OpenEditors state={props.state} commands={props.commands} />
-          <SavedGroups state={props.state} commands={props.commands} />
-          <ExplorerFiles state={props.state} commands={props.commands} />
+          <OpenEditors explorer={props.explorer} />
+          <Show when={props.explorer.savedGroups}>{saved => <SavedGroups saved={saved()} />}</Show>
+          <ExplorerFiles explorer={props.explorer} />
         </SidebarSections>
       </Show>
     </SidebarView>

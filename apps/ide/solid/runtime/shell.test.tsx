@@ -1,13 +1,12 @@
+import { testEditorWorkspace } from '../../test/editorGroup'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { flush } from 'solid-js'
 import { mountSolidShell } from '../shell/mountShell'
 import { createWorkbenchHost, type WorkbenchCommands } from './host'
-import type { ExplorerSnapshot } from '../explorer/contracts'
-import { explorerSnapshot } from '../../test/explorer'
-function explorerState(): ExplorerSnapshot {
-  return explorerSnapshot(
-    'Pack',
-    ['manifest.json', 'config.json'].map(name => ({
+import { testExplorer } from '../../test/explorer'
+const explorerState = () =>
+  testExplorer(() => ({
+    rows: ['manifest.json', 'config.json'].map(name => ({
       type: 'entry' as const,
       key: name,
       path: name,
@@ -17,8 +16,7 @@ function explorerState(): ExplorerSnapshot {
       expanded: false,
       loading: false
     }))
-  )
-}
+  }))
 
 const disposers: Array<() => void> = []
 afterEach(() => {
@@ -72,47 +70,24 @@ describe('the Solid shell around canonical workbench owners', () => {
   it('restores the saved workspace in place without a splash or a library flash', () => {
     const { host, root } = mountedShell()
     const initial = host.state
-    const restoringGroup = {
-      id: 'main',
-      activeTabId: 'b',
-      focused: true,
-      sections: [
-        {
-          id: 'main-s',
-          group: null,
-          tabs: ['a', 'b'].map(id => ({
-            id,
-            label: `${id}.json`,
-            title: `${id}.json`,
-            path: `BP/${id}.json`,
-            icon: 'file',
-            preview: false,
-            dirty: false,
-            saving: false,
-            selected: id === 'b',
-            menu: false,
-            collapsed: false,
-            count: 1
-          }))
-        }
-      ],
-      canSplit: false,
-      toolbar: [],
-      controls: [],
-      featureMenu: null,
-      rename: null,
-      dropHint: null,
-      pane: 'restoring' as const,
-      paneKey: 'restoring',
-      fontSize: 13
-    }
+    const editorOf = (kind: 'restoring' | 'file') =>
+      testEditorWorkspace(() => ({
+        groups: [
+          {
+            id: 'main',
+            activeTabId: 'b',
+            kind,
+            sections: ['a', 'b'].map(id => ({ id, tabs: [{ id, label: `${id}.json` }] }))
+          }
+        ]
+      }))
     host.show({
       ...initial,
       ready: true,
       restore: { phase: 'opening', project: { id: 'p', name: 'Pack' } },
       library: { ...initial.library, visible: true },
       navigation: { ...initial.navigation, regions: { left: 'explorer', right: null } },
-      editor: { groups: [restoringGroup], focusedGroupId: 'main', widths: [] }
+      editor: editorOf('restoring')
     })
     flush()
     expect(document.documentElement.dataset.salpRestoring).toBe('')
@@ -143,11 +118,7 @@ describe('the Solid shell around canonical workbench owners', () => {
       ...host.state,
       restore: { phase: 'idle', project: null },
       library: { ...initial.library, visible: false },
-      editor: {
-        groups: [{ ...restoringGroup, pane: 'file', paneKey: 'b' }],
-        focusedGroupId: 'main',
-        widths: []
-      }
+      editor: editorOf('file')
     })
     flush()
     expect('salpRestoring' in document.documentElement.dataset).toBe(false)
@@ -219,9 +190,9 @@ describe('the Solid shell around canonical workbench owners', () => {
   it('does not build the hidden library behind a restoring workspace', () => {
     const { host } = mountedShell()
     const library = vi.fn(() => null)
-    host.getWindowServices = () =>
+    host.getWindows = () =>
       ({
-        get library() {
+        get page() {
           return library()
         }
       }) as never
@@ -307,7 +278,6 @@ describe('the Solid shell around canonical workbench owners', () => {
       navigation: {
         ...host.state.navigation,
         activePanel: 'editor',
-        activePane: 'explorer',
         regions: { left: 'explorer', right: 'agent' }
       }
     }
@@ -344,7 +314,6 @@ describe('the Solid shell around canonical workbench owners', () => {
       navigation: {
         ...initial.navigation,
         activePanel: 'editor',
-        activePane: 'explorer',
         regions: { left: 'explorer', right: 'agent' },
         primary: [
           {

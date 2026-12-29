@@ -8,28 +8,16 @@ import { viewStateOf } from '../../app/workbench/codeEditor/viewState'
 import { useIdeWorkspace } from '../../app/workbench/editor/useIdeWorkspace'
 import { createRetainedViewState } from '../../app/workbench/editor/retainedViewState'
 import { NativeTextEditor } from './NativeTextEditor'
-import type { NativePane, NativePaneServices } from './nativePane'
+import type { NativePane } from './nativePane'
 
 function channel() {
-  let value: NativePane | null = null
-  const listeners = new Set<() => void>()
-  const services: NativePaneServices = {
-    getNativePane: () => value,
-    subscribeNativePane: listener => {
-      listeners.add(listener)
-      return () => {
-        listeners.delete(listener)
-      }
-    }
-  }
+  const [pane, setPane] = createSignal<NativePane | null>(null)
   return {
-    services,
+    pane,
     publish: (next: NativePane | null) => {
-      value = next
-      for (const listener of listeners) listener()
+      setPane(next)
       flush()
-    },
-    listeners
+    }
   }
 }
 const module = { createCodeEditor }
@@ -69,7 +57,7 @@ describe('Solid text editor lifetime', () => {
     const target = document.createElement('div')
     document.body.append(target)
     const view = render(() => (
-      <NativeTextEditor services={bridge.services} target={target} load={async () => module} />
+      <NativeTextEditor pane={bridge.pane()} target={target} load={async () => module} />
     ))
     try {
       bridge.publish(input())
@@ -98,7 +86,6 @@ describe('Solid text editor lifetime', () => {
       expect(connect.mock.results[0]!.value).toHaveBeenCalledOnce()
       view.unmount()
       expect(target.querySelector('.salp-code')).toBeNull()
-      expect(bridge.listeners.size).toBe(0)
       expect(state).toHaveProperty('textSelection')
       host.handle.undo()
       expect(resource.source.value).toBe('before')
@@ -119,8 +106,7 @@ describe('Solid text editor lifetime', () => {
           pending.push(resolve)
         })
     )
-    const [service, setService] = createSignal<NativePaneServices | undefined>(bridge.services)
-    const view = render(() => <NativeTextEditor services={service()} target={target} load={load} />)
+    const view = render(() => <NativeTextEditor pane={bridge.pane()} target={target} load={load} />)
     const stale = vi.fn(() => () => {})
     const current = vi.fn(() => () => {})
     try {
@@ -143,10 +129,8 @@ describe('Solid text editor lifetime', () => {
       pending[0]!(module)
       await vi.waitFor(() => expect(current).toHaveBeenCalledOnce())
       expect(stale).not.toHaveBeenCalled()
-      setService(undefined)
-      flush()
+      bridge.publish(null)
       expect(target.querySelector('.salp-code')).toBeNull()
-      expect(bridge.listeners.size).toBe(0)
     } finally {
       view.unmount()
     }
@@ -160,7 +144,7 @@ describe('Solid text editor lifetime', () => {
     let reject = false
     const view = render(() => (
       <NativeTextEditor
-        services={bridge.services}
+        pane={bridge.pane()}
         target={target()}
         load={async () => {
           if (reject) throw new Error('Failed renderer')
@@ -209,9 +193,7 @@ describe('Solid text editor lifetime', () => {
           })
       )
     const connect = vi.fn(() => () => {})
-    const view = render(() => (
-      <NativeTextEditor services={bridge.services} target={target} load={load} />
-    ))
+    const view = render(() => <NativeTextEditor pane={bridge.pane()} target={target} load={load} />)
     try {
       expect(load).not.toHaveBeenCalled()
       bridge.publish({
@@ -249,9 +231,7 @@ describe('Solid text editor lifetime', () => {
         })
     )
     const connect = vi.fn(() => () => {})
-    const view = render(() => (
-      <NativeTextEditor services={bridge.services} target={target} load={load} />
-    ))
+    const view = render(() => <NativeTextEditor pane={bridge.pane()} target={target} load={load} />)
     bridge.publish({
       type: 'text',
       key: 'retired',
@@ -266,7 +246,6 @@ describe('Solid text editor lifetime', () => {
     flush()
     expect(target.querySelector('.salp-code')).toBeNull()
     expect(connect).not.toHaveBeenCalled()
-    expect(bridge.listeners.size).toBe(0)
   })
 
   it('persists a retiring view through its original document ports before the next attachment mounts', async () => {
@@ -293,7 +272,7 @@ describe('Solid text editor lifetime', () => {
       }
     })
     const view = render(() => (
-      <NativeTextEditor services={bridge.services} target={target} load={async () => module} />
+      <NativeTextEditor pane={bridge.pane()} target={target} load={async () => module} />
     ))
     try {
       bridge.publish(binding(first.id, a))
@@ -327,9 +306,7 @@ describe('Solid text editor lifetime', () => {
     const loaded = { createCodeEditor: create }
     const load = vi.fn(async () => loaded),
       connect = vi.fn(() => () => {})
-    const view = render(() => (
-      <NativeTextEditor services={bridge.services} target={target} load={load} />
-    ))
+    const view = render(() => <NativeTextEditor pane={bridge.pane()} target={target} load={load} />)
     try {
       bridge.publish({
         type: 'text',
@@ -367,9 +344,7 @@ describe('Solid text editor lifetime', () => {
       connect,
       options: { input: () => ({ modelValue }) }
     })
-    const view = render(() => (
-      <NativeTextEditor services={bridge.services} target={target} load={load} />
-    ))
+    const view = render(() => <NativeTextEditor pane={bridge.pane()} target={target} load={load} />)
     try {
       bridge.publish(binding('old options'))
       bridge.publish(binding('new options'))
@@ -402,7 +377,7 @@ describe('Solid text editor lifetime', () => {
       }
     }
     const view = render(() => (
-      <NativeTextEditor services={bridge.services} target={target} load={async () => loaded} />
+      <NativeTextEditor pane={bridge.pane()} target={target} load={async () => loaded} />
     ))
     try {
       bridge.publish({

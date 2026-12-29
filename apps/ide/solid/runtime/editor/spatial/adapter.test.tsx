@@ -93,7 +93,7 @@ async function fixture(ready = true) {
       retry() {},
       isCurrent: (session, key) =>
         admitted && selected.session === session && selected.session.tab.id === key,
-      binding: { publishPane: vi.fn() }
+      binding: { showPane: vi.fn() }
     } satisfies NativePaneAdapterInput
     return {
       adapter: useNativeSpatialPane(input),

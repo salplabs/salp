@@ -99,6 +99,8 @@ export interface IOptions {
   shareRenderer?: boolean
   /** Optional attachable material/texture aliases resolved by the host. */
   materialContext?: ModelMaterialContext
+  /** Runs after each frame. What the entity runtime holds only changes along with one. */
+  onRender?: () => void
 }
 
 /** Blockbench-like preview chrome. */
@@ -552,6 +554,7 @@ export class ModelEditorViewport {
       particleRuntime ?? undefined,
       entityParticleRuntime ?? undefined
     )
+    this.options.onRender?.()
     this.renderingRequested = false
 
     if (this.needsContinuousRendering()) this.scheduleRenderLoop()

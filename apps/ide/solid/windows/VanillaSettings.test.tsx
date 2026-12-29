@@ -1,20 +1,13 @@
 import { fireEvent, render, screen, within } from '@solidjs/testing-library'
 import { flush } from 'solid-js'
 import { expect, it, vi } from 'vitest'
-import {
-  IDE_PREFERENCES,
-  IDE_SETTINGS_CATEGORIES,
-  IDE_SETTINGS_SECTIONS
-} from '../../app/utils/idePreferences'
-import type {
-  SettingsCommands,
-  SettingsModel,
-  SettingsSnapshot,
-  VanillaSettingsSnapshot
-} from './contracts'
+import { IDE_PREFERENCES, IDE_SETTINGS_SECTIONS } from '../../app/utils/idePreferences'
+import type { VanillaSettings } from '../runtime/windows/vanillaSettings'
+import { testModel } from '../testState'
+import { testSettings } from './testSettings'
 import { SettingsWindow } from './SettingsWindow'
 
-const vanilla: VanillaSettingsSnapshot = {
+const vanilla = {
   releases: { loading: false, error: null, entries: [] },
   packs: {
     state: {
@@ -59,65 +52,44 @@ const vanilla: VanillaSettingsSnapshot = {
   }
 }
 
+type Commands = {
+  loadReleases?: () => void
+  loadStorage?: () => void
+  removeStorage?: () => void
+  request?: () => void
+}
+
 function model(
   initialSection: string,
-  commands: Partial<SettingsCommands['vanilla']> = {},
-  state: Partial<SettingsSnapshot> = {}
-): SettingsModel {
-  return {
-    state: {
-      open: true,
-      hasProject: true,
-      colorMode: 'system',
-      buildMode: 'debug',
-      sections: IDE_SETTINGS_SECTIONS,
-      categories: IDE_SETTINGS_CATEGORIES,
-      initialSection,
-      server: null,
-      vanilla,
-      themes: [],
-      globalThemes: { light: null, dark: null },
-      workspaceThemes: { light: null, dark: null },
-      fields: [
-        { id: 'vanillaEdition', ...IDE_PREFERENCES.vanillaEdition, value: 'stable' },
-        { id: 'vanillaVersion', ...IDE_PREFERENCES.vanillaVersion, value: '' }
-      ],
-      ...state
-    },
-    commands: {
-      close() {},
-      clearEditorPanelCache() {},
-      preference() {},
-      resetPreference() {},
-      editorDefault() {},
-      chooseWorkflow() {},
-      colorMode() {},
-      buildMode() {},
-      theme() {},
-      loadKeybindPage: async () => ({ title: '', actions: [] }),
-      capture: () => false,
-      resetKeybind() {},
-      vanilla: {
+  { request = vi.fn(), ...commands }: Commands = {},
+  { vanilla: shown = vanilla, ...values }: { vanilla?: typeof vanilla } & object = {}
+) {
+  return testSettings({
+    initialSection,
+    vanilla: testModel<VanillaSettings>(
+      () => ({
+        ...shown,
+        packs: testModel<VanillaSettings['packs']>(() => shown.packs, { request, refresh: vi.fn() })
+      }),
+      {
         loadReleases: vi.fn(),
         loadStorage: vi.fn(),
         removeStorage: vi.fn(),
-        request: vi.fn(),
-        refresh: vi.fn(),
         ...commands
       },
-      server: {
-        updateSettings() {},
-        loadVersions() {},
-        openLocalNetworkSettings() {},
-        manageWorlds() {}
-      }
-    }
-  }
+      ['packs']
+    ),
+    fields: [
+      { id: 'vanillaEdition', ...IDE_PREFERENCES.vanillaEdition, value: 'stable' },
+      { id: 'vanillaVersion', ...IDE_PREFERENCES.vanillaVersion, value: '' }
+    ],
+    ...values
+  })
 }
 
 it('shows the vanilla edition, pin and installed release, linking to storage', async () => {
   const commands = { request: vi.fn(), loadStorage: vi.fn(), removeStorage: vi.fn() }
-  const view = render(() => <SettingsWindow model={model('vanilla', commands)} />)
+  const view = render(() => <SettingsWindow settings={model('vanilla', commands)} />)
   try {
     flush()
     expect(await screen.findByRole('combobox', { name: 'Release' })).toBeTruthy()
@@ -137,7 +109,7 @@ it('shows the vanilla edition, pin and installed release, linking to storage', a
 
 it('lists downloads with sizes and removes one at a time', async () => {
   const commands = { loadStorage: vi.fn(), removeStorage: vi.fn() }
-  const view = render(() => <SettingsWindow model={model('storage', commands)} />)
+  const view = render(() => <SettingsWindow settings={model('storage', commands)} />)
   try {
     flush()
     const row = (await screen.findByText('Vanilla packs 1.21.50')).closest(
@@ -171,7 +143,7 @@ it('reports cache failures with a retry and links from the dedicated server page
     storage: { ...vanilla.storage, entries: [], removing: [], error: 'Disk is read-only' }
   }
   const server = {
-    available: true,
+    loadVersions: vi.fn(),
     status: null,
     versions: null,
     log: [],
@@ -191,7 +163,7 @@ it('reports cache failures with a retry and links from the dedicated server page
   }
   const view = render(() => (
     <SettingsWindow
-      model={model('dedicated-server', commands, {
+      settings={model('dedicated-server', commands, {
         vanilla: failed,
         server,
         sections: [
@@ -226,7 +198,7 @@ it('explains why active server downloads cannot be removed', async () => {
     }
   }
   const view = render(() => (
-    <SettingsWindow model={model('storage', commands, { vanilla: state })} />
+    <SettingsWindow settings={model('storage', commands, { vanilla: state })} />
   ))
   try {
     flush()
@@ -253,7 +225,7 @@ it('shows the shared missing, installing and failed states instead of its own co
     }
   }
   const view = render(() => (
-    <SettingsWindow model={model('vanilla', { request }, { vanilla: missing })} />
+    <SettingsWindow settings={model('vanilla', { request }, { vanilla: missing })} />
   ))
   try {
     flush()
@@ -278,7 +250,9 @@ it('shows the shared missing, installing and failed states instead of its own co
       canDownload: true
     }
   }
-  const again = render(() => <SettingsWindow model={model('vanilla', {}, { vanilla: failed })} />)
+  const again = render(() => (
+    <SettingsWindow settings={model('vanilla', {}, { vanilla: failed })} />
+  ))
   try {
     flush()
     expect(await screen.findByText('Download failed')).toBeTruthy()

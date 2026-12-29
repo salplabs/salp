@@ -1,52 +1,32 @@
-import { createEffect } from '@solidjs/signals'
+import { createEffect, createMemo } from '@solidjs/signals'
 
 import type { AgentController } from '~/workbench/agent/useAgentSidebar'
-import type { NativePanelsCommands, NativePanelsSnapshot } from '../../panels/contracts'
-import { useAgentPanel } from './agent'
-import { useExtensionsPanel } from './extensions'
-import { useSearchPanel } from './search'
-import { createSourceControl } from './sourceControl'
-import { useWorldsPanel } from './worlds'
+import { createAgentThreads } from './agentThreads'
+import { createExtensions } from './extensions'
 import type { PanelDependencies } from './owner'
+import { createSearch } from './search'
+import { createSourceControl } from './sourceControl'
+import { createWorlds } from './worlds'
 
-/** Called once inside WorkbenchHost setup; all panels share its existing session. */
-export function useWorkbenchPanels(
+export type Panels = ReturnType<typeof createPanels>
+
+/** The sidebar's panels. Their models live as long as the session; a sidebar only shows them. */
+export function createPanels(
   options: PanelDependencies & {
     agent: AgentController
-    activePanes?: () => readonly (string | null)[]
+    visible: () => readonly (string | null)[]
   }
 ) {
-  const search = useSearchPanel(options)
-  const sourceControl = createSourceControl(options)
-  const agent = useAgentPanel(options)
-  const worlds = useWorldsPanel({
-    ...options,
-    active: () => options.activePanes?.().includes('worlds') ?? true
+  const agent = createAgentThreads(options)
+  const agentSeen = createMemo<boolean>(seen => seen || options.visible().includes('agent'))
+  createEffect(agentSeen, seen => {
+    if (seen) agent.run(options.agent.refreshStatus)
   })
-  const extensions = useExtensionsPanel(options)
-  let agentStarted = false
-  createEffect(
-    () => options.activePanes?.().includes('agent') ?? true,
-    active => {
-      if (active && !agentStarted) {
-        agentStarted = true
-
-        agent.commands.refresh()
-      }
-    }
-  )
-  const commands: NativePanelsCommands = {
-    search: search.commands,
-    agent: agent.commands,
-    worlds: worlds.commands,
-    extensions: extensions.commands
+  return {
+    agent,
+    search: createSearch(options),
+    sourceControl: createSourceControl(options),
+    worlds: createWorlds({ ...options, active: () => options.visible().includes('worlds') }),
+    extensions: createExtensions(options)
   }
-  const state: NativePanelsSnapshot = {
-    search: search.state,
-    sourceControl,
-    agent: agent.state,
-    worlds: worlds.state,
-    extensions: extensions.state
-  }
-  return { state, commands }
 }

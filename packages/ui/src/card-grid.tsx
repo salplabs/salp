@@ -180,7 +180,8 @@ export function CardGrid<T>(props: CardGridProps<T>) {
   const viewportHeight = () => page()?.innerHeight ?? scroller!.clientHeight
   const measure = () => {
     if (!element) return
-    setWidth(element.clientWidth)
+    // A hidden grid keeps its size, and with it its cards.
+    if (element.clientWidth) setWidth(element.clientWidth)
     if (!scroller || !viewportHeight()) return
     const top = element.getBoundingClientRect().top - viewportTop()
     setViewport({ top, height: viewportHeight() })

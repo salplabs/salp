@@ -1,41 +1,40 @@
 import { fireEvent, render, screen, within } from '@solidjs/testing-library'
 import { flush } from 'solid-js'
 import { expect, it, vi } from 'vitest'
-import type { SettingsModel, SettingsSnapshot } from './contracts'
+import { testSettings } from './testSettings'
 import { WorkflowWelcome } from './WorkflowWelcome'
 
 it('asks once how the user works and previews what each workflow opens', () => {
   const chooseWorkflow = vi.fn()
-  const snapshot = {
-    open: false,
-    workflowPending: true,
-    fields: [
-      {
-        id: 'editorWorkflow',
-        section: 'editors',
-        kind: 'select',
-        label: 'How you work',
-        value: 'balanced'
-      }
-    ],
-    editorDefaults: [
-      {
-        id: 'geometry',
-        label: 'Models',
-        icon: 'box',
-        value: 'model-edit',
-        options: [
-          { value: 'text', label: 'Text Editor' },
-          { value: 'model-edit', label: 'Model Studio' }
-        ]
-      }
-    ]
-  } as unknown as SettingsSnapshot
-  const model = {
-    state: snapshot,
-    commands: { chooseWorkflow }
-  } as unknown as SettingsModel
-  const view = render(() => <WorkflowWelcome model={model} />)
+  const settings = testSettings(
+    {
+      open: false,
+      workflowPending: true,
+      fields: [
+        {
+          id: 'editorWorkflow',
+          section: 'editors',
+          kind: 'select',
+          label: 'How you work',
+          value: 'balanced'
+        }
+      ],
+      editorDefaults: [
+        {
+          id: 'geometry',
+          label: 'Models',
+          icon: 'box',
+          value: 'model-edit',
+          options: [
+            { value: 'text', label: 'Text Editor' },
+            { value: 'model-edit', label: 'Model Studio' }
+          ]
+        }
+      ]
+    },
+    { chooseWorkflow }
+  )
+  const view = render(() => <WorkflowWelcome settings={settings} />)
   try {
     flush()
     const preview = screen.getByRole('list', { name: 'What opens by default' })

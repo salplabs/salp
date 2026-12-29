@@ -1,21 +1,20 @@
 import { createMemo, createSignal, Show } from 'solid-js'
 import { Button, Input, Popover, Select, Slider } from '@salpland/ui'
 import { effortLabel, modelLabel } from '../../app/workbench/agent/models'
-import { useAgentUi } from './AgentContext'
+import { useAgent } from './AgentContext'
 
 export function AgentModelSettings(props: { threadId: string | null }) {
-  const ui = useAgentUi()
+  const ui = useAgent()
   const [open, setOpen] = createSignal(false)
-  const thread = createMemo(() => ui.state.threads.find(entry => entry.id === props.threadId))
+  const thread = () => ui.thread(props.threadId)
   const running = () => !!thread()?.run
-  const settings = createMemo(() => thread()?.settings ?? ui.state.defaults)
+  const settings = createMemo(() => thread()?.settings ?? ui.defaults())
   const modelValue = () =>
     settings().models.some(choice => choice.value === settings().model)
       ? settings().model
       : 'custom'
   const provider = (value: string | null) => {
-    if (value === 'claude' || value === 'codex')
-      ui.run({ type: 'provider', thread: props.threadId, value })
+    if (value === 'claude' || value === 'codex') ui.setProvider(props.threadId, value)
   }
   return (
     <Popover
@@ -62,7 +61,7 @@ export function AgentModelSettings(props: { threadId: string | null }) {
           options={[...settings().models, { value: 'custom', label: 'Custom…' }]}
           disabled={running()}
           onValueChange={value => {
-            if (value !== null) ui.run({ type: 'model', thread: props.threadId, value })
+            if (value !== null) ui.setModel(props.threadId, value)
           }}
         />
         <Show when={modelValue() === 'custom'}>
@@ -72,7 +71,7 @@ export function AgentModelSettings(props: { threadId: string | null }) {
             placeholder="Model id"
             value={settings().model}
             disabled={running()}
-            onValueChange={value => ui.run({ type: 'model', thread: props.threadId, value })}
+            onValueChange={value => ui.setModel(props.threadId, value)}
           />
         </Show>
         <div class="flex justify-between gap-3 text-xs">
@@ -92,7 +91,7 @@ export function AgentModelSettings(props: { threadId: string | null }) {
           disabled={running()}
           onValueChange={index => {
             const value = settings().efforts[index]
-            if (value) ui.run({ type: 'effort', thread: props.threadId, value })
+            if (value) ui.setEffort(props.threadId, value)
           }}
         />
         <div class="flex justify-between text-3xs text-[var(--salp-text-muted)]">

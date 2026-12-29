@@ -31,27 +31,25 @@ export function DebuggerInspection(props: { inspecting: boolean }) {
 }
 
 function CallStack() {
-  const { state, current } = useOutput()
-  const debug = () => state().debugger
-  const paused = () => debug().status === 'paused'
+  const { debugger: debug, run } = useOutput()
+  const paused = () => debug.status() === 'paused'
   return (
     <section
       aria-label="Call stack"
       class="flex h-24 shrink-0 flex-col overflow-hidden border-[var(--salp-border)] @max-4xl:border-b @4xl:h-auto @4xl:w-2/5 @4xl:border-e"
     >
       <SectionHeader
-        title={paused() ? debug().statusLabel : 'Running…'}
+        title={paused() ? debug.statusLabel() : 'Running…'}
         icon={paused() ? 'pause' : 'play'}
         tone={paused() ? 'warning' : 'success'}
       />
       <OutputTree
-        items={debug().frames}
+        items={debug.frames()}
         itemKey={frame => String(frame.id)}
         label="Stack frames"
-        revision={state().revision}
-        onOpen={frame =>
-          current()?.debugger.selectFrame(state().revision, debug().inspection, frame.id)
-        }
+        onOpen={frame => {
+          if (paused()) run(() => debug.selectFrame(frame))
+        }}
         renderRow={row => (
           <TooltipArea
             as="div"
@@ -62,8 +60,8 @@ function CallStack() {
               flat
               label={row.item.name || '(anonymous)'}
               description={`${row.item.unmapped ? row.item.filename : baseName(row.item.filename)}:${row.item.line}`}
-              icon={debug().selectedFrame?.id === row.item.id ? 'chevron-right' : 'square-function'}
-              selected={debug().selectedFrame?.id === row.item.id}
+              icon={debug.selectedFrame()?.id === row.item.id ? 'chevron-right' : 'square-function'}
+              selected={debug.selectedFrame()?.id === row.item.id}
               focused={row.focused}
               dimmed={row.item.unmapped || !paused()}
             />
@@ -75,7 +73,7 @@ function CallStack() {
 }
 
 function Variables() {
-  const { state, current } = useOutput()
+  const { debugger: debug } = useOutput()
   const [adding, setAdding] = createSignal(false)
   const [watch, setWatch] = createSignal('')
   const close = () => {
@@ -97,7 +95,7 @@ function Variables() {
           onSubmit={event => {
             event.preventDefault()
             const text = event.currentTarget.querySelector('input')?.value.trim()
-            if (text) current()?.debugger.addWatch(state().revision, text)
+            if (text) debug.addWatch(text)
             close()
           }}
         >

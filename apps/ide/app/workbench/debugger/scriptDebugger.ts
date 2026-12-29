@@ -347,8 +347,29 @@ export function createScriptDebugger(send: Send, openFile: OpenFile, context: Se
     configurationBusy: debuggerConfigurationBusy(session.phase),
     peerConfirmed: debuggerPeerConfirmed(session.phase)
   })
-  const project = () => ({ ...draft, ...sessionProjection() })
-  const [read, publish] = createSignal(project())
+  const snapshot = () => ({ ...draft, ...sessionProjection() })
+  type State = ReturnType<typeof snapshot>
+  // One signal per value, so a line in the console reaches only what shows the console.
+  const published = snapshot()
+  const setters = {} as Record<string, (value: unknown) => void>
+  const read = {} as { [Key in keyof State]: () => State[Key] }
+  for (const key of Object.keys(published) as (keyof State)[]) {
+    const [value, set] = createSignal<unknown>(published[key])
+    Object.assign(read, { [key]: value })
+    setters[key] = next => void set(() => next)
+  }
+  const publishAll = (values: object) => {
+    for (const key in values) {
+      const next = Reflect.get(values, key)
+      if (next === Reflect.get(published, key)) continue
+      Reflect.set(published, key, next)
+      setters[key]!(next)
+    }
+  }
+  const publish = () => {
+    publishAll(draft)
+    publishAll(sessionProjection())
+  }
   const commit = (edit: (state: typeof draft) => void, sessionChanged = false) => {
     const before = [draft.selectedFrame, draft.scopes]
     edit(draft)
@@ -358,12 +379,11 @@ export function createScriptDebugger(send: Send, openFile: OpenFile, context: Se
     ) {
       draft.inspectionVersion++
     }
-    runWithOwner(null, () => publish(project()))
+    runWithOwner(null, publish)
   }
   const commitSession = (edit?: (state: typeof draft) => void) => {
     commit(edit ?? (() => {}), true)
   }
-  const snapshot = () => project()
   /** Patch non-session draft fields. Session lifecycle goes through start/configure/dispose/pause/continue. */
   const applyState = (patch: Partial<typeof draft>) =>
     commit(state => {
@@ -375,10 +395,10 @@ export function createScriptDebugger(send: Send, openFile: OpenFile, context: Se
   /** What Minecraft on another device runs to connect here. */
   const remoteCommand = createMemo(
     () =>
-      `/script debugger connect ${read().connectHost.trim() || read().lanAddress || '<this computer’s address>'} ${MINECRAFT_LINK_PORT}`
+      `/script debugger connect ${read.connectHost().trim() || read.lanAddress() || '<this computer’s address>'} ${MINECRAFT_LINK_PORT}`
   )
   /** What Minecraft runs so that Salp can connect to it. */
-  const listenCommand = createMemo(() => `/script debugger listen ${read().port}`)
+  const listenCommand = createMemo(() => `/script debugger listen ${read.port()}`)
 
   // Session
 
@@ -389,11 +409,11 @@ export function createScriptDebugger(send: Send, openFile: OpenFile, context: Se
   // Breakpoints and console
 
   const connected = createMemo(() => {
-    const status = read().status
+    const status = read.status()
     return status === 'running' || status === 'paused'
   })
   const statusLabel = createMemo(() => {
-    switch (read().status) {
+    switch (read.status()) {
       case 'idle':
         return 'Not connected'
       case 'building':
@@ -407,7 +427,7 @@ export function createScriptDebugger(send: Send, openFile: OpenFile, context: Se
       case 'running':
         return 'Running'
       case 'paused':
-        return STOP_REASONS[read().stopReason] ?? 'Paused'
+        return STOP_REASONS[read.stopReason()] ?? 'Paused'
     }
     return ''
   })
@@ -1059,7 +1079,7 @@ export function createScriptDebugger(send: Send, openFile: OpenFile, context: Se
   /** The user debugs what Minecraft has loaded, though Salp doesn't recognize it. */
   let anyPack = false
   function debugLoadedPack(moduleUuid: string) {
-    if (!read().loadedPacks?.some(pack => pack.moduleUuid === moduleUuid)) return
+    if (!read.loadedPacks()?.some(pack => pack.moduleUuid === moduleUuid)) return
     anyPack = true
     commit(state => {
       state.target = moduleUuid
@@ -1068,7 +1088,7 @@ export function createScriptDebugger(send: Send, openFile: OpenFile, context: Se
   /** The user lets the world be joined again, so its next connection debugs this pack. */
   let rejoin = false
   function rejoinWorld() {
-    if (!read().needsRejoin) return
+    if (!read.needsRejoin()) return
     rejoin = true
     commit(state => {
       state.needsRejoin = false
@@ -1363,59 +1383,11 @@ export function createScriptDebugger(send: Send, openFile: OpenFile, context: Se
     configureSettings,
     applyConfiguration,
     setWatches,
-    inspectionRevision: () => read().inspectionVersion,
-    // settings
-    mode: () => read().mode,
-    host: () => read().host,
-    port: () => read().port,
-    buildFirst: () => read().buildFirst,
-    connectHost: () => read().connectHost,
-    bindHost: () => read().bindHost,
-    pauseOnExceptions: () => read().pauseOnExceptions,
-    breakpointsActive: () => read().breakpointsActive,
-    lanAddress: () => read().lanAddress,
+    ...read,
     remoteCommand,
     listenCommand,
-    // session (projections from phase)
-    available: () => read().available,
-    status: () => read().status,
     statusLabel,
     connected,
-    sessionId: () => read().sessionId,
-    error: () => read().error,
-    warnings: () => read().warnings,
-    modules: () => read().modules,
-    plugins: () => read().plugins,
-    target: () => read().target,
-    passcode: () => read().passcode,
-    requiresPasscode: () => read().requiresPasscode,
-    peerAddress: () => read().peerAddress,
-    peerTrusted: () => read().peerTrusted,
-    peerConfirmed: () => read().peerConfirmed,
-    configurationBusy: () => read().configurationBusy,
-    configured: () => read().configured,
-    link: () => read().link,
-    loadedPacks: () => read().loadedPacks,
-    needsRejoin: () => read().needsRejoin,
-    mappingCount: () => read().mappingCount,
-    lastBuildFailed: () => read().lastBuildFailed,
-    // paused state
-    thread: () => read().thread,
-    frames: () => read().frames,
-    selectedFrame: () => read().selectedFrame,
-    sourcePath: () => read().sourcePath,
-    scopes: () => read().scopes,
-    inspecting: () => read().inspecting,
-    children: () => read().children,
-    childErrors: () => read().childErrors,
-    watches: () => read().watches,
-    watchResults: () => read().watchResults,
-    // breakpoints & console
-    breakpoints: () => read().breakpoints,
-    verified: () => read().verified,
-    breakpointMessages: () => read().breakpointMessages,
-    output: () => read().output,
-    history: () => read().history,
     // operations — session lifecycle: start / configure / dispose (+ pause / continue)
     start,
     configure,

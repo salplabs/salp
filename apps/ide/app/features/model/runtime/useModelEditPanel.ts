@@ -1,7 +1,6 @@
 import { plainGeometry } from './geometryDraft'
 import type { ContributedFileOpenOptions } from '@salpland/ide-core'
 import { untrack } from '@solidjs/signals'
-import { createStore } from '@solidjs/signals'
 import { whenSettled as nextTick } from '~/runtime/settled'
 import {
   createMemo as computed,
@@ -1476,17 +1475,37 @@ export function useModelEditPanel(
     endGesture,
     timelineView,
     setTimelineView,
-    graph: createStore(() => ({
-      duration: resolvedAnimateDuration(),
-      currentTime: animation.playback.timelinePlayhead,
-      bone: selectedBoneName[0](),
-      clipId: selectedAnimation[0](),
-      status: animateStatus[0](),
-      channel: selectedKeyframeChannel[0](),
-      keys: graphKeys(),
-      samples: graphSamples[0](),
-      selectedTime: selectedKeyframeTime[0](),
-      locked: currentElementLocked(),
+    graph: {
+      get duration() {
+        return resolvedAnimateDuration()
+      },
+      get currentTime() {
+        return animation.playback.timelinePlayhead
+      },
+      get bone() {
+        return selectedBoneName[0]()
+      },
+      get clipId() {
+        return selectedAnimation[0]()
+      },
+      get status() {
+        return animateStatus[0]()
+      },
+      get channel() {
+        return selectedKeyframeChannel[0]()
+      },
+      get keys() {
+        return graphKeys()
+      },
+      get samples() {
+        return graphSamples[0]()
+      },
+      get selectedTime() {
+        return selectedKeyframeTime[0]()
+      },
+      get locked() {
+        return currentElementLocked()
+      },
       seek: onAnimateSeek,
       selectKey: selectGraphKey,
       setChannel: (channel: ReturnType<(typeof selectedKeyframeChannel)[0]>) => {
@@ -1496,7 +1515,7 @@ export function useModelEditPanel(
       interpolate: commitGraphInterpolation,
       commitHandle: commitGraphHandle,
       linkHandles: commitGraphLinked
-    }))[0],
+    },
     exposed
   }
 }
