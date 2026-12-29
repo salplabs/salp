@@ -59,9 +59,9 @@ export function createWorkbenchPane(input: PaneInput): EditorPaneHandle {
     const current = tab && input.tabHost.get(tab.id, tab)
     return current && input.isCurrentTab(current.tab, input.tabHost) ? current : null
   }
-  const history = useEditorSessionBinding(session[0], currentSession)
+  const history = useEditorSessionBinding(session, currentSession)
   const actions = createMemo<EditorPaneActionBridge | null>(() => {
-    const owner = session[0](),
+    const owner = session(),
       bridge = input.actions
     if (!owner || !bridge) return null
     const paneKey = `${owner.tab.id}:${input.tabHost.identity(owner.tab)}`
@@ -73,7 +73,7 @@ export function createWorkbenchPane(input: PaneInput): EditorPaneHandle {
     }
   })
   const context = createMemo<EditorPaneRenderContext | null>(() => {
-    const current = session[0](),
+    const current = session(),
       services = input.services,
       tab = input.tab,
       bridge = actions()
@@ -114,11 +114,11 @@ export function createWorkbenchPane(input: PaneInput): EditorPaneHandle {
     {
       kind: createMemo(() => input.tab?.kind ?? null),
       key,
-      session: session[0],
+      session,
       context,
       props,
-      loading: loading[0],
-      error: error[0],
+      loading,
+      error,
       retry,
       isCurrent,
       binding: input.binding
@@ -128,8 +128,8 @@ export function createWorkbenchPane(input: PaneInput): EditorPaneHandle {
   createEffect(
     () => ({
       kind: input.tab?.kind,
-      pending: loading[0](),
-      failure: error[0](),
+      pending: loading(),
+      failure: error(),
       registered: native.native(),
       key: key()
     }),

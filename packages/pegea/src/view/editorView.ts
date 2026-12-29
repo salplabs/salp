@@ -105,6 +105,13 @@ const element = (className: string, parent: HTMLElement): HTMLElement => {
   return created
 }
 
+/** A place to scroll to. Without `left`, the text stays where it is horizontally. */
+export interface ScrollPlace {
+  readonly line: number
+  readonly offset: number
+  readonly left?: number
+}
+
 /** Shows an {@link EditorModel}. Its work depends on the visible lines, never on the document's. */
 export class EditorView {
   readonly dom = document.createElement('div')
@@ -138,9 +145,11 @@ export class EditorView {
   private readonly resizeObserver = new ResizeObserver(() => {
     const { dom } = this
     // It also calls once at the start, when nothing has changed yet.
-    if (dom.clientWidth !== this.width || dom.clientHeight !== this.height) this.measure()
+    if (dom.clientWidth !== this.width || dom.clientHeight !== this.height) this.resize()
   })
   private readonly cleanups = new Set<() => void>()
+  /** What ends with the document that is shown. */
+  private readonly documentCleanups = new Set<() => void>()
   private readonly scrollListeners = new Set<() => void>()
 
   charWidth = 8
@@ -176,6 +185,9 @@ export class EditorView {
   private markVersions = 0
   private readonly marks = new MarkBuffer()
   private readonly blocks: Blocks
+  private shownModel: EditorModel
+  /** Where the next frame starts. Until then, nothing has a place yet. */
+  private startsAt: ScrollPlace | undefined
   private blinkTimer = 0
   private isCaretShown = true
   private caretShownAt = 0
@@ -200,9 +212,10 @@ export class EditorView {
 
   constructor(
     parent: HTMLElement,
-    readonly model: EditorModel,
+    model: EditorModel,
     public options: EditorViewOptions = {}
   ) {
+    this.shownModel = model
     this.tabSize = options.tabSize ?? 4
     this.indentUnit = options.indentUnit ?? '  '
     this.layout = new LineLayout(this.lineHeight, model.text.lines)
@@ -226,14 +239,14 @@ export class EditorView {
     this.createBoxes()
     this.painter = new SpanPainter()
     this.rows = new Rows(this.content, this.painter, {
-      language: () => model.language,
+      language: () => this.shownModel.language,
       tabSize: () => this.tabSize,
       colorsBrackets: () => this.colorsBrackets,
       hiddenBelow: line => (this.options.folding === false ? 0 : this.layout.hiddenBelow(line))
     })
     parent.append(this.dom)
     this.input = attachInput(this)
-    this.cleanups.add(model.subscribe(update => this.updated(update)))
+    this.documentCleanups.add(model.subscribe(this.updated))
     this.dom.addEventListener('scroll', this.scrolled, { passive: true })
     // A surface covers the gutter, so the canvas has to tell where the pointer is.
     this.canvas.addEventListener('pointermove', event => {
@@ -244,6 +257,46 @@ export class EditorView {
     this.canvas.addEventListener('pointerleave', () => this.hoverGutter(-1))
     this.resizeObserver.observe(this.dom)
     this.measure()
+  }
+
+  get model(): EditorModel {
+    return this.shownModel
+  }
+
+  /**
+   * Shows another document, in the elements, buffers and with the keyboard of the last one. What
+   * was added for that one is gone afterwards: marks, blocks and folds. Its handlers and listeners
+   * belong to whoever added them.
+   *
+   * The page is only read and written with the next frame, where the browser works out its layout
+   * anyway.
+   */
+  open(model: EditorModel, options: EditorViewOptions = this.options, place?: ScrollPlace): void {
+    for (const cleanup of this.documentCleanups) cleanup()
+    this.documentCleanups.clear()
+    this.shownModel = model
+    this.documentCleanups.add(model.subscribe(this.updated))
+    this.applyOptions(options)
+    this.input.open()
+    this.layout.open(model.text.lines)
+    this.rows.open()
+    this.plan.clear()
+    this.plan.firstVisible = 0
+    this.plan.lastVisible = -1
+    clearTimeout(this.idle)
+    this.structure++
+    this.digits = this.nativeSelection ? DIGITS_ON_TOUCH : DIGITS
+    this.lineCount = this.columns = this.anchorLine = this.anchorTop = 0
+    this.indentStep = this.hoveredLine = this.revealed = -1
+    this.brokenLine = this.pairedAt = this.scopedAt = -1
+    this.brokenText = this.pairedText = this.scopedText = this.pair = undefined
+    this.breaks = null
+    this.columnGoals = undefined
+    this.revealCaret = this.isDepthKnown = false
+    this.shownOffset = NaN
+    this.textChanged = this.caretMoved = true
+    this.startsAt = place ?? { line: 0, offset: 0, left: 0 }
+    this.requestRender()
   }
 
   private hoverGutter(line: number): void {
@@ -273,6 +326,7 @@ export class EditorView {
   }
 
   focus(): void {
+    if (this.startsAt) return this.input.element.focus({ preventScroll: true })
     // A scroll event that is still on its way must not get lost.
     if (this.dom.scrollTop !== this.vertical.position) this.scrolled()
     this.input.element.focus({ preventScroll: true })
@@ -332,11 +386,13 @@ export class EditorView {
   }
 
   dispose(): void {
+    if (this.isDisposed) return
     this.isDisposed = true
     cancelAnimationFrame(this.frame)
     clearTimeout(this.idle)
     clearTimeout(this.ahead)
     clearTimeout(this.blinkTimer)
+    for (const cleanup of this.documentCleanups) cleanup()
     for (const cleanup of this.cleanups) cleanup()
     this.resizeObserver.disconnect()
     this.input.dispose()
@@ -350,11 +406,7 @@ export class EditorView {
 
   /** Changes how the editor looks and behaves. The renderer stays. */
   setOptions(options: EditorViewOptions): void {
-    this.options = { ...this.options, ...options }
-    this.tabSize = this.options.tabSize ?? 4
-    this.indentUnit = this.options.indentUnit ?? '  '
-    this.dom.style.tabSize = String(this.tabSize)
-    this.input.setReadOnly(this.options.readOnly ?? false)
+    this.applyOptions({ ...this.options, ...options })
     this.gutterWidth = this.columns = this.fittedHeight = 0
     this.indentStep = -1
     if (this.options.folding === false) this.layout.unfoldAll()
@@ -363,6 +415,17 @@ export class EditorView {
     for (const row of this.rows.all) row.stale = true
     this.numbers.clear()
     this.measure()
+  }
+
+  private applyOptions(options: EditorViewOptions): void {
+    const { tabSize, options: old } = this
+    this.options = options
+    if (old.lineNumbers !== options.lineNumbers || old.gutter !== options.gutter)
+      this.numbers.clear()
+    this.tabSize = options.tabSize ?? 4
+    this.indentUnit = options.indentUnit ?? '  '
+    if (this.tabSize !== tabSize) this.dom.style.tabSize = String(this.tabSize)
+    this.input.setReadOnly(options.readOnly ?? false)
   }
 
   /** What happens before the editor handles a key. Returning true means that it is done. */
@@ -401,14 +464,14 @@ export class EditorView {
     const hide = () => {
       if (!isShown) return
       isShown = false
-      this.cleanups.delete(hide)
+      this.documentCleanups.delete(hide)
       untrack()
       list.splice(list.indexOf(marks), 1)
       marks.listeners.splice(marks.listeners.indexOf(this.requestRender), 1)
       this.rows.isOutdated = true
       this.requestRender()
     }
-    this.cleanups.add(hide)
+    this.documentCleanups.add(hide)
     return hide
   }
 
@@ -460,6 +523,19 @@ export class EditorView {
     this.render()
   }
 
+  /** Takes over a new size. The font and its colors stay, so no character has to be drawn again. */
+  private resize(): void {
+    // Hidden from the start, it knows nothing about the font yet.
+    if (!this.height) return this.measure()
+    this.width = this.dom.clientWidth
+    this.height = this.dom.clientHeight
+    this.fitHeight()
+    if (!this.surface) return this.requestRender()
+    this.surface.resize()
+    // Resizing cleared the surface, so waiting for the next frame would flicker.
+    this.render()
+  }
+
   /** Scrolls the main caret into view with the next frame, or a position into the middle. */
   reveal(position = -1): void {
     this.revealCaret = true
@@ -494,21 +570,28 @@ export class EditorView {
 
   /** The first visible line, and how many pixels of it are scrolled away. */
   get scrollPosition(): { line: number; offset: number } {
+    if (this.startsAt) return this.startsAt
     const line = this.layout.lineAt(this.vertical.offset)
     return { line, offset: this.vertical.offset - this.layout.topOf(line) }
   }
 
   /** How far the text is scrolled, in pixels of the document. */
   get scrollTop(): number {
-    return this.vertical.offset
+    return this.startsAt ? 0 : this.vertical.offset
   }
 
   get scrollLeft(): number {
-    return this.horizontal.offset
+    return this.startsAt?.left ?? this.horizontal.offset
   }
 
   /** Without `left`, the text stays where it is horizontally. */
   scrollToLine(line: number, offset = 0, left?: number): void {
+    if (this.startsAt) this.startsAt = { line, offset, left: left ?? this.startsAt.left }
+    else this.startAt(line, offset, left)
+    this.requestRender()
+  }
+
+  private startAt(line: number, offset: number, left?: number): void {
     // The widest line may not be known yet, and the canvas has to be wide enough to scroll there.
     if (left !== undefined)
       this.rows.widen(
@@ -519,7 +602,6 @@ export class EditorView {
     if (left !== undefined) this.horizontal.scrollTo(left)
     this.anchorAt(Math.min(line, this.layout.lineCount - 1), offset)
     this.restoreScroll()
-    this.requestRender()
   }
 
   /**
@@ -814,7 +896,7 @@ export class EditorView {
    */
   structure = 0
 
-  private updated(update: Update): void {
+  private readonly updated = (update: Update): void => {
     const { before, after, changes } = update
     if (before !== after) {
       if (!keepsBlocks(update, this.model.language)) this.structure++
@@ -1052,7 +1134,11 @@ export class EditorView {
     )
       return this.measure()
     const { text } = this.model
-    const { rows, layout, options } = this
+    const { rows, layout, options, startsAt } = this
+    if (startsAt) {
+      this.startsAt = undefined
+      this.startAt(startsAt.line, startsAt.offset, startsAt.left)
+    }
     if (this.revealCaret && layout.isHidden(text.lineAt(this.target))) {
       layout.reveal(text.lineAt(this.target))
       rows.isOutdated = true

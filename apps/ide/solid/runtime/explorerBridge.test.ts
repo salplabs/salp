@@ -410,12 +410,13 @@ describe('Explorer session bridge', () => {
     const rows = test.bridge.snapshot().rows
     test.problems[1](() => new Map([['BP/one.json', { severity: 2, count: 5 }]]))
     test.activePath[1](() => 'BP/two.json')
-    await whenSettled()
+    await vi.waitFor(() =>
+      expect(test.bridge.snapshot().decorations.activePath).toBe('BP/two.json')
+    )
     expect(test.bridge.snapshot().decorations.problems.get('BP/one.json')).toEqual({
       count: 5,
       severity: 2
     })
-    expect(test.bridge.snapshot().decorations.activePath).toBe('BP/two.json')
     expect(test.bridge.snapshot().rows).toBe(rows)
     const icon = () => test.bridge.snapshot().resolveIcon('BP/one.json', 'file')
     expect(icon()).toEqual({ icon: 'i-lucide-file-json', color: '#aa0000' })
@@ -721,6 +722,16 @@ it.each(['loose', 'two'])('reveals the real pack directory while filtering for %
     focus: true,
     align: 'start'
   })
+})
+
+it('keeps the focus on a file that was asked for while the tree follows its tab', async () => {
+  const test = fixture()
+  await loaded(test)
+  test.activePath[1](() => 'loose.json')
+  test.reveal[1]({ serial: 1, path: 'loose.json' })
+  await vi.waitFor(() => expect(test.bridge.snapshot().decorations.activePath).toBe('loose.json'))
+  await whenSettled()
+  expect(test.bridge.snapshot().revealRequest).toMatchObject({ key: 'loose.json', focus: true })
 })
 
 it('keeps the most recent reveal when a slow ancestor finishes loading', async () => {

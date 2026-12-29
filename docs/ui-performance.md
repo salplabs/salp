@@ -130,14 +130,15 @@ These appear everywhere, so each saved layer counts many times.
 
 The items of an open menu are still ui-sdk's, which is most of what opening one costs. Buttons inside a `Toolbar` are too, for its arrow keys.
 
-### 4. Tab switches
+### 4. Tab switches — done
 
-- Keep one text editor per editor group and give it another document. Selection, scroll position, folds and undo already belong to the document or the tab.
-- Language features follow the document, instead of being created again.
-- Hidden visual editors stop drawing and listening.
-- Show the new tab first. The explorer, breadcrumbs and Git markers follow in the next frame.
-
-**Done when** switching creates no editor and no explorer rows.
+- An editor group has one text editor. It gives its elements, its buffers on the graphics card and the keyboard to one document after the other (`EditorView.open`). Selection, scroll position, folds and undo already belonged to the document or the tab.
+- What belongs to a document is still made for each: its language features and commands. They are only objects, and an answer that comes late from a language server then never lands in another document.
+- The view reads and writes the page only in the next frame, where the browser works out its layout anyway. Opening a document waits for no layout.
+- The new tab comes first. The explorer follows in the next frame (`inNextFrame`), as finding the row of a file in the tree costs as much as showing its text.
+- A tab that was open before has its session at once. It used to show an empty pane in between, which threw the editor away.
+- A new size of the editor no longer reads fonts and colors, or draws characters again.
+- Visual editors leave the page along with their tab, and stop drawing. That was already so.
 
 ### 5. State without snapshots
 
@@ -178,7 +179,7 @@ Commands keep their check that the project and file are still the same. Once not
 | Done  | 0, then 1 | Small, safe, and it fixes the slowest action                 |
 | Done  | 2         | Biggest gain for tab switches, sidebar and explorer together |
 | Done  | 3         | Makes every screen cheaper to create                         |
-| 4     | 4         | Pegea's own changes have landed                              |
+| Done  | 4         | Pegea's own changes have landed                              |
 | 5     | 5         | Largest change; the count tests from step 0 protect it       |
 | 6     | 6 and 7   | Build on all of the above                                    |
 

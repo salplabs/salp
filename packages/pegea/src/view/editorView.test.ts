@@ -1,6 +1,9 @@
 // @vitest-environment jsdom
-import { beforeAll, expect, it } from 'vite-plus/test'
+import { beforeAll, describe, expect, it, vi } from 'vite-plus/test'
+import { pasteFromClipboard } from '../features/clipboard'
+import { json } from '../language/json'
 import { MarkSet } from '../marks/markSet'
+import { EditorDocument } from '../model/document'
 import { EditorModel } from '../model/editorModel'
 import { mainRange, singleSelection } from '../model/selection'
 import { createEditor, stubPage } from '../testPage'
@@ -14,6 +17,84 @@ beforeAll(() => stubPage())
 const create = createEditor
 
 const LINE = 'one two three four five six seven eight nine ten eleven twelve'
+
+const modelOf = (text: string) => new EditorModel(new EditorDocument(text, json))
+
+describe('another document in the same view', () => {
+  it('takes over the elements and the keyboard, and nothing of the last document', () => {
+    const { model, view, rows } = create('{\n  "a": {\n    "b": 1\n  }\n}\n' + 'x\n'.repeat(200))
+    const marks = new MarkSet()
+    marks.set([2], [3], [markValue(defineMark({ paint: 1, place: 'text' }), 0)])
+    view.showMarks(marks)
+    view.toggleFold(1)
+    view.focus()
+    view.scrollToLine(90)
+    view.flush()
+    const elements = view.rows.all.map(({ element }) => element)
+
+    const next = modelOf('first\nsecond')
+    view.open(next)
+    view.flush()
+    expect(view.model).toBe(next)
+    expect(rows()).toEqual(['first', 'second'])
+    expect(view.rows.all.every(({ element }) => elements.includes(element))).toBe(true)
+    expect(view.canvas.querySelectorAll('.salp-code-box:not(:empty)')).toHaveLength(0)
+    expect(view.scrollPosition).toEqual({ line: 0, offset: 0 })
+    expect(view.hasFocus).toBe(true)
+
+    // The last document may still change in another editor.
+    model.edit({ changes: [{ from: 0, to: 0, insert: model.text.create('late') }] })
+    view.flush()
+    expect(rows()).toEqual(['first', 'second'])
+    next.edit({ changes: [{ from: 0, to: 0, insert: next.text.create('the ') }] })
+    view.flush()
+    expect(rows()).toEqual(['the first', 'second'])
+    expect(view.layout.hiddenBelow(1)).toBeFalsy()
+    view.dispose()
+  })
+
+  it('starts at a place, and knows it before the first frame', () => {
+    const { view } = create('short')
+    const place = { line: 50, offset: 5, left: 0 }
+    view.open(modelOf('line\n'.repeat(200)), view.options, place)
+    expect(view.scrollPosition).toMatchObject({ line: 50, offset: 5 })
+    view.flush()
+    expect(view.scrollPosition).toEqual({ line: 50, offset: 5 })
+    expect(view.dom.scrollTop).toBe(view.scrollTop)
+    view.dispose()
+  })
+
+  it('does not paste into it what was asked for in the last one', async () => {
+    const { model, view } = create('one')
+    let paste = (_: string) => {}
+    vi.stubGlobal('navigator', {
+      ...navigator,
+      clipboard: { readText: () => new Promise<string>(resolve => (paste = resolve)) }
+    })
+    const isPasted = pasteFromClipboard(view)
+    const next = modelOf('two')
+    view.open(next)
+    paste('text')
+    expect(await isPasted).toBe(false)
+    expect([model.text.toString(), next.text.toString()]).toEqual(['one', 'two'])
+    view.dispose()
+  })
+
+  it('ends what an IME was composing', () => {
+    const { model, view } = create('one')
+    view.focus()
+    const field = view.input.element as HTMLTextAreaElement
+    field.dispatchEvent(new Event('compositionstart', { bubbles: true }))
+    field.value = 'にone'
+    const next = modelOf('two')
+    view.open(next)
+    expect(field.value).toBe('')
+    expect(view.input.composing).toBe(false)
+    field.dispatchEvent(new Event('compositionend', { bubbles: true }))
+    expect([model.text.toString(), next.text.toString()]).toEqual(['one', 'two'])
+    view.dispose()
+  })
+})
 
 it('places every row right after the width changed', () => {
   const { view } = create(`${LINE}\n${LINE}\nshort\nshort\nshort`, { wraps: true })

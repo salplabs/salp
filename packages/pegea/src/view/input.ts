@@ -36,6 +36,8 @@ export interface InputHandler {
   /** The text that the IME is still changing, which has to be underlined. */
   readonly composed: { readonly from: number; readonly to: number } | undefined
   setReadOnly(readOnly: boolean): void
+  /** Goes on with the model that the view has now. */
+  open(): void
   /** Has the menu that is about to open belong to the text. */
   offerMenu(event: MouseEvent): void
   /** Has a composition go on in the right place after a change of the document. */
@@ -61,7 +63,8 @@ const TEXTBOX = {
  * rows are editable, and the edited one is read back.
  */
 export function attachInput(view: EditorView): InputHandler {
-  const { model, content } = view
+  const { content } = view
+  let { model } = view
   const abort = new AbortController()
   let focused = false
   let composing = false
@@ -281,8 +284,9 @@ export function attachInput(view: EditorView): InputHandler {
   on('focusin', event => {
     if (field && event.target === content) return element.focus({ preventScroll: true })
     setFocused(true)
-    view.flush()
+    // The field gets its text after a pause, so the next frame is soon enough.
     if (field) syncSelection()
+    else view.flush()
   })
   on('focusout', () => {
     composing = false
@@ -381,6 +385,13 @@ export function attachInput(view: EditorView): InputHandler {
       readOnly = value
       if (field) field.element.readOnly = value
     },
+    open() {
+      model = view.model
+      field?.open(composing)
+      composing = false
+      composed = undefined
+      if (focused) field?.invalidate()
+    },
     offerMenu(event) {
       if (!field) return
       // The page would take the focus away from the field.
@@ -446,12 +457,13 @@ function rectangle({ model, tabSize }: EditorView, start: Corner, end: Corner): 
 
 /** Selects with the mouse. Touches are left to the browser. */
 function attachMouse(view: EditorView, signal: AbortSignal, onSelect: () => void): void {
-  const { model, canvas, dom } = view
+  const { canvas, dom } = view
   let pointerType = 'mouse'
   canvas.addEventListener('pointerdown', event => (pointerType = event.pointerType), { signal })
 
   /** The unit that a double or triple click selects and a drag then extends by. */
   const unitAt = (position: number, clicks: number): SelectionRange => {
+    const { model } = view
     if (clicks === 1) return { anchor: position, head: position }
     if (clicks === 2) return wordAt(model.text, position)
     const { from, to } = model.text.line(model.text.lineAt(position))
@@ -464,6 +476,7 @@ function attachMouse(view: EditorView, signal: AbortSignal, onSelect: () => void
       if (pointerType === 'touch' || view.blockLayer.contains(event.target as Node)) return
       if (handleGutter(view, event)) return event.preventDefault()
       const position = view.positionAt(event.clientX, event.clientY)
+      const { model } = view
       const { ranges } = model.selection
       const label = event.button === 0 && view.labelAt(event.clientX, event.clientY)
       if (label && label.label.onClick) {
@@ -490,6 +503,7 @@ function attachMouse(view: EditorView, signal: AbortSignal, onSelect: () => void
       let pointer = event
       let frame = 0
       const extend = () => {
+        if (view.model !== model) return stop()
         const at = view.positionAt(pointer.clientX, pointer.clientY)
         const line = model.text.lineAt(at)
         if (event.altKey && clicks === 1 && line !== corner.line) {
@@ -514,16 +528,16 @@ function attachMouse(view: EditorView, signal: AbortSignal, onSelect: () => void
           dom.scrollBy(right / 2, down / 2)
           extend()
         }
-        frame = requestAnimationFrame(scroll)
+        if (!drag.signal.aborted) frame = requestAnimationFrame(scroll)
       }
-      extend()
-      frame = requestAnimationFrame(scroll)
       const drag = new AbortController()
       const until = { signal: drag.signal }
       const stop = () => {
         cancelAnimationFrame(frame)
         drag.abort()
       }
+      extend()
+      frame = requestAnimationFrame(scroll)
       signal.addEventListener('abort', stop, until)
       window.addEventListener('blur', stop, until)
       window.addEventListener('mouseup', stop, until)

@@ -76,6 +76,14 @@ export class Rows {
     this.painter = painter
   }
 
+  /** Has the rows show another text, in the elements and buffers that they have. */
+  open(): void {
+    for (const row of this.live) row.stale = true
+    this.widestColumn = 0
+    this.widestLine = -1
+    this.isWidestStale = false
+  }
+
   get all(): readonly Row[] {
     return this.live
   }

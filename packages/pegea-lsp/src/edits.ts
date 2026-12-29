@@ -132,7 +132,9 @@ export class FileCommands {
   /** Formats the file or the selected part. Returns false if nothing was done. */
   async format(view: EditorView, onlySelection: boolean): Promise<boolean> {
     const { file, connection } = this
-    const main = mainRange(view.model.selection)
+    // The view may show another document once the server has answered.
+    const { model } = view
+    const main = mainRange(model.selection)
     const changes = await requestFormat(
       connection,
       file,
@@ -140,9 +142,9 @@ export class FileCommands {
       onlySelection ? rangeOf(file.document.text, rangeFrom(main), rangeTo(main)) : undefined
     )
     if (!changes) return false
-    const { selection } = view.model
+    const { selection } = model
     const keep = (position: number) => positionAfterFormat(position, changes)
-    return view.model.edit({
+    return model.edit({
       changes,
       selection: {
         ranges: selection.ranges.map(({ anchor, head }) => ({

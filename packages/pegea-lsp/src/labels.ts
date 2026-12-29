@@ -114,7 +114,8 @@ export class ServerLabels {
 
   /** Writes a color the way that the value there is written. */
   private async replace(from: number, to: number, color: lsp.Color): Promise<void> {
-    const { file, view } = this
+    const { file } = this
+    const { model } = this.view
     const { text } = file.document
     const answer = await this.connection
       .request('textDocument/colorPresentation', {
@@ -126,7 +127,7 @@ export class ServerLabels {
     const [presentation] = answer ?? []
     if (!presentation || file.document.text !== text) return
     const insert = text.create(presentation.textEdit?.newText ?? presentation.label)
-    view.model.edit({ changes: [{ from, to, insert }] })
+    model.edit({ changes: [{ from, to, insert }] })
   }
 }
 

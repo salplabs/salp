@@ -145,7 +145,7 @@ export class GpuSurface implements Surface, Canvas {
   configure(host: HTMLElement, metrics: SurfaceMetrics): void {
     this.metrics = metrics
     this.scale = devicePixelRatio
-    this.resize()
+    this.fitScreen()
     const { scale } = this
     const { canvas } = this.screen
     const { atlas: old } = this
@@ -167,7 +167,13 @@ export class GpuSurface implements Surface, Canvas {
     this.device.queue.writeBuffer(this.settings, 0, settings)
   }
 
-  private resize(): void {
+  resize(): void {
+    this.fitScreen()
+    const { canvas } = this.screen
+    this.device.queue.writeBuffer(this.settings, 0, new Float32Array([canvas.width, canvas.height]))
+  }
+
+  private fitScreen(): void {
     const { element, metrics, scale, gpu, screen: old } = this
     const width = Math.max(1, Math.round(metrics.width * scale))
     const height = Math.max(1, Math.round(metrics.height * scale))

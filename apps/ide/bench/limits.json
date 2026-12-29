@@ -1,15 +1,15 @@
 {
   "switch tab": {
     "response": 2,
-    "frame": 12.5,
-    "work": 27,
-    "memory": 1650
+    "frame": 8.5,
+    "work": 24.5,
+    "memory": 1550
   },
   "switch tab in one folder": {
     "response": 2,
-    "frame": 8,
-    "work": 24.5,
-    "memory": 800
+    "frame": 7,
+    "work": 23,
+    "memory": 700
   },
   "type in the editor": {
     "response": 2,
@@ -56,14 +56,14 @@
   "toggle the sidebar": {
     "response": 9,
     "frame": 1.5,
-    "work": 14,
-    "memory": 200
+    "work": 13.5,
+    "memory": 150
   },
   "toggle the bottom panel": {
     "response": 4.5,
     "frame": 1,
     "work": 9.5,
-    "memory": 130
+    "memory": 75
   },
   "open a menu": {
     "response": 3,

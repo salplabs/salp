@@ -1,3 +1,4 @@
+import { inNextFrame } from '~/runtime/nextFrame'
 import { whenSettled } from '~/runtime/settled'
 import { STARTUP_MARKS, markStartup } from '~/utils/startupMarks'
 import { preferenceSnapshot } from '~/utils/idePreferences'
@@ -186,6 +187,10 @@ export function useWorkbenchExplorer(options: WorkbenchExplorerOptions) {
     clipboardStore: options.clipboardStore,
     reveal
   })
+  /** What someone asked for since the tab changed wins over following the tab. */
+  let requests = 0
+  // Another tab shows its text first. Finding its row in the tree costs as much again.
+  const active = inNextFrame(() => ({ path: host.activePath ?? null, requests }))
   const gitIndex = createMemo(() => indexGitDecorations(host.gitStatus?.entries ?? []))
   const agentTouched = createMemo(() => {
     const paths = new Set<string>()
@@ -204,7 +209,7 @@ export function useWorkbenchExplorer(options: WorkbenchExplorerOptions) {
       ? resolveDirectoryIcon(path, expanded, host.packRoots)
       : host.resolveFileIcon(path)
   const decorations = createMemo<ExplorerDecorations>(() => ({
-    activePath: host.activePath ?? null,
+    activePath: active().path,
     dirtyPaths: dirtyPaths(),
     cutPaths: actions.cutPaths() ?? EMPTY_STRING_SET,
     problems: host.problems,
@@ -826,15 +831,16 @@ export function useWorkbenchExplorer(options: WorkbenchExplorerOptions) {
     { defer: true }
   )
   createEffect(
-    () => host.activePath,
-    path => {
-      if (path) untrack(() => safely(() => revealPath(path, false, 'auto')))
+    active,
+    ({ path, requests: before }) => {
+      if (path && before === requests) untrack(() => safely(() => revealPath(path, false, 'auto')))
     },
     { defer: true }
   )
   createEffect(
     () => host.revealRequest,
     request => {
+      requests++
       if (request) untrack(() => safely(() => revealPath(request.path, true, 'center')))
     },
     { defer: true }
@@ -843,6 +849,7 @@ export function useWorkbenchExplorer(options: WorkbenchExplorerOptions) {
     () => host.focusRequest,
     request => {
       if (request?.pane === 'explorer') {
+        requests++
         const started = beginExplorerReveal(life)
         life = started.life
         revealRequest[1]({ serial: started.token, key: null, focus: true, align: 'auto' })

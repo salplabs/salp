@@ -44,13 +44,14 @@ export async function pasteFromClipboard(view: EditorView): Promise<boolean> {
   } catch {
     // Most browsers do not let a page do this.
   }
-  const { document: pastedInto } = view.model
+  const { model } = view
+  const { document: pastedInto } = model
   const { version } = pastedInto
   try {
     const text = await navigator.clipboard.readText()
-    if (pastedInto.version !== version || view.options.readOnly || !view.dom.isConnected)
-      return false
-    pasteText(view.model, text)
+    const isSame = view.model === model && pastedInto.version === version
+    if (!isSame || view.options.readOnly || !view.dom.isConnected) return false
+    pasteText(model, text)
     view.reveal()
     view.focus()
     return true

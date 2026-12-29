@@ -48,6 +48,21 @@ describe('a text without a file', () => {
     expect(shown.text()).toBe('two')
   })
 
+  it('shows every document in the same view, and tells the last one nothing more', () => {
+    const shown = openEditor({ modelValue: 'one', documentKey: 'one' })
+    const { editor, host, parent } = shown
+    const lastHandle = host.handle
+    host.close()
+    shown.update({ modelValue: 'two', documentKey: 'two' })
+    host.mount(parent)
+    expect(shown.editor.view).toBe(editor.view)
+    expect(parent.querySelectorAll('.salp-code')).toHaveLength(1)
+    lastHandle.selectAll()
+    expect(shown.selection()).toEqual([0])
+    host.handle.selectAll()
+    expect(shown.selection()).toEqual([[0, 3]])
+  })
+
   it('tells why it could not open instead of failing', () => {
     vi.spyOn(console, 'error').mockImplementation(() => {})
     const { host, update } = openEditor({

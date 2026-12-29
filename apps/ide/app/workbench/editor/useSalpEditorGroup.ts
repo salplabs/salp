@@ -527,7 +527,7 @@ export function useSalpEditorGroup(
 
   const localActionGroups = createMemo<EditorActionGroup[]>(() => {
     void actionStateRevision[0]()
-    const session = activeSession[0]()
+    const session = activeSession()
     const tab = activeTab()
     if (!session || !tab) return []
     const state = session.definition.actionAdapter.getState(session.viewState, session)
@@ -558,7 +558,7 @@ export function useSalpEditorGroup(
   })
 
   const toolbarControls = createMemo(() => {
-    const session = activeSession[0]()
+    const session = activeSession()
     return session?.definition.toolbarControls?.(session, paneRef[0]()) ?? []
   })
 
@@ -579,7 +579,7 @@ export function useSalpEditorGroup(
 
   /** Editors that declare `controls` surface them in the controls dialog while their tab is active. */
   createEffect(
-    () => ({ controls: activeSession[0]()?.definition.controls, tabId: activeTab()?.id }),
+    () => ({ controls: activeSession()?.definition.controls, tabId: activeTab()?.id }),
     ({ controls, tabId }) => {
       if (!controls || !tabId) return
       return footerHintApiFor(tabId).register(() => controlHints(controls(), tabId))
@@ -626,7 +626,7 @@ export function useSalpEditorGroup(
   )
 
   function handlePaneEvent(event: EditorPaneEvent, sessionId?: string) {
-    const session = sessionId ? props.tabHost.get(sessionId) : activeSession[0]()
+    const session = sessionId ? props.tabHost.get(sessionId) : activeSession()
     if (!session) return
     switch (event.type) {
       case 'state-change':
@@ -1062,7 +1062,7 @@ export function useSalpEditorGroup(
   })
 
   const paneActions = createMemo<EditorPaneActionBridge>(() => {
-    const session = activeSession[0](),
+    const session = activeSession(),
       tab = activeTab()
     return {
       state: session ? session.definition.actionAdapter.getState(session.viewState, session) : null,

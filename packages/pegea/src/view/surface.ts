@@ -26,6 +26,8 @@ export interface Surface {
   createBoxes(): DrawnBoxes
   /** Reads the font and colors of `host`. */
   configure(host: HTMLElement, metrics: SurfaceMetrics): void
+  /** Takes over a new size of the metrics that it was configured with. */
+  resize(): void
   draw(view: EditorView): void
   /** Whether the last frame lacks characters and has to be drawn again. */
   readonly incomplete: boolean
