@@ -30,6 +30,16 @@ export type SceneItem = {
   issues: DialogueDiagnostic[]
 }
 export type SceneChange = { removed: SceneItem[]; changed: Set<SceneItem> }
+/** What one edit did to the list, over all places it changed. */
+type Batch = {
+  removed: SceneItem[]
+  fresh: Set<SceneItem>
+  /** Tags whose scenes and references need another look. */
+  affected: Set<string>
+  /** Whether these tags and translation keys were in use before. */
+  tags: Map<string, boolean>
+  keys: Map<string, boolean>
+}
 
 function add(map: Map<string, Set<SceneItem>>, tag: string, item: SceneItem) {
   let group = map.get(tag)
@@ -216,15 +226,28 @@ export class DialogueSource {
       this.pending = undefined
     }
   }
+  /** Rows from the history, unless a scene elsewhere was taken for one of them meanwhile. */
+  private kept(patches?: RowPatch[]) {
+    return patches?.every(({ rows }) =>
+      rows.every(row => {
+        const at = this.owners.get(row.id)?.index
+        return at === undefined || patches.some(p => at >= p.at && at < p.at + p.remove)
+      })
+    )
+      ? patches
+      : undefined
+  }
   private update({ changes, after }: Update) {
-    const t = this.tape
-    const count = t.count
-    const wasBroken = t.isBroken
-    if (!t.update(after, changes) || !changes.length) return
+    if (!changes.length) return
     const undo = this.resource?.history.peekUndo()?.transaction
     const redo = this.resource?.history.peekRedo()?.transaction
     let patches = this.pending
-    if (patches && undo) {
+    if (undo === this.undo && redo === this.redo) {
+      // The entries around the text took this change in, as when it is formatted on save.
+      // Undoing them now takes several steps, which the kept rows do not fit.
+      if (undo) this.history.delete(undo)
+      if (redo) this.history.delete(redo)
+    } else if (patches && undo) {
       let delta = 0
       const before = patches.map(({ at, remove, rows }) => {
         const inverse = {
@@ -236,11 +259,15 @@ export class DialogueSource {
         return inverse
       })
       this.history.set(undo, { before, after: patches })
-    } else if (redo && redo === this.undo) patches = this.history.get(redo)?.before
-    else if (undo && undo === this.redo) patches = this.history.get(undo)?.after
+    } else if (redo && redo === this.undo) patches = this.kept(this.history.get(redo)?.before)
+    else if (undo && undo === this.redo) patches = this.kept(this.history.get(undo)?.after)
     this.undo = undo
     this.redo = redo
     this.external = !patches
+    const t = this.tape
+    const count = t.count
+    const wasBroken = t.isBroken
+    if (!t.update(after, changes)) return
     const { container, first, end, isSameShape } = t.damage
     const growth = t.count - count
     if (
@@ -263,14 +290,14 @@ export class DialogueSource {
         this.notify([], new Set())
         return
       }
-      this.replace(0, this.items.length, this.entries(), patches)
+      this.replaceAt(0, this.items.length, this.entries(), patches)
       return
     }
     if (container !== this.list) {
       const index = this.lower(container + 1) - 1
       const entry = this.items[index]!.entry
       if (growth) for (let i = index + 1; i < this.items.length; i++) this.items[i]!.entry += growth
-      this.replace(index, 1, [entry], patches)
+      this.replaceAt(index, 1, [entry], patches)
       return
     }
     // Disjoint leaf replacements (notably a rename and all references) share a
@@ -288,7 +315,9 @@ export class DialogueSource {
         indices.add(index)
       }
       if (indices.size) {
-        for (const index of indices) this.replace(index, 1, [this.items[index]!.entry])
+        this.replaceAll(batch => {
+          for (const index of indices) this.replace(batch, index, 1, [this.items[index]!.entry])
+        })
         return
       }
     }
@@ -297,7 +326,11 @@ export class DialogueSource {
       changes.length > 1 &&
       patches?.every(p => p.remove === 1 && p.rows.length === 1)
     ) {
-      for (const patch of patches) this.replace(patch.at, 1, [this.items[patch.at]!.entry], [patch])
+      const single = patches
+      this.replaceAll(batch => {
+        for (const patch of single)
+          this.replace(batch, patch.at, 1, [this.items[patch.at]!.entry], [patch])
+      })
       return
     }
     const start = this.lower(first),
@@ -326,15 +359,39 @@ export class DialogueSource {
         this.items[at++]!.entry = entry
         entry = t.after(entry)
       }
-      for (let i = patches.length - 1; i >= 0; i--) {
-        const patch = patches[i]!
-        this.replace(patch.at, patch.remove, spans[i]!, [patch])
-      }
+      const spread = patches
+      this.replaceAll(batch => {
+        for (let i = spread.length - 1; i >= 0; i--) {
+          const patch = spread[i]!
+          this.replace(batch, patch.at, patch.remove, spans[i]!, [patch])
+        }
+      })
       return
     }
-    this.replace(start, stop - start, this.entries(first, end), patches)
+    this.replaceAt(start, stop - start, this.entries(first, end), patches)
   }
-  private replace(start: number, count: number, entries: number[], patches?: RowPatch[]) {
+  private replaceAt(start: number, count: number, entries: number[], patches?: RowPatch[]) {
+    this.replaceAll(batch => this.replace(batch, start, count, entries, patches))
+  }
+  /** Scenes check each other, so all of them are in place before any is checked. */
+  private replaceAll(replace: (batch: Batch) => void) {
+    const batch: Batch = {
+      removed: [],
+      fresh: new Set(),
+      affected: new Set(),
+      tags: new Map(),
+      keys: new Map()
+    }
+    replace(batch)
+    this.settle(batch)
+  }
+  private replace(
+    batch: Batch,
+    start: number,
+    count: number,
+    entries: number[],
+    patches?: RowPatch[]
+  ) {
     const removed = this.items.slice(start, start + count)
     const added = entries.map((entry, i) => this.read(entry, start + i))
     let rows: SceneRows[]
@@ -380,17 +437,14 @@ export class DialogueSource {
         ...added.filter(item => item.tag.includes(this.query) || item.text.includes(this.query))
       )
     }
-    const fresh = new Set(added)
-    const changed = new Set(added)
-    const affected = new Set<string>()
-    const membership = new Map<string, boolean>()
-    const oldKeys = new Map<string, boolean>()
     const remember = (item: SceneItem) => {
       const tag = item.scene.scene_tag
-      if (!membership.has(tag)) membership.set(tag, this.tags.has(tag))
-      for (const key of item.keys) if (!oldKeys.has(key)) oldKeys.set(key, this.keys.has(key))
+      if (!batch.tags.has(tag)) batch.tags.set(tag, this.tags.has(tag))
+      if (reordered) batch.affected.add(tag)
+      for (const key of item.keys) if (!batch.keys.has(key)) batch.keys.set(key, this.keys.has(key))
     }
     for (const item of removed) {
+      batch.removed.push(item)
       remember(item)
       this.owners.delete(item.row.id)
       drop(this.tags, item.scene.scene_tag, item)
@@ -416,8 +470,8 @@ export class DialogueSource {
       item.row = rows[i] ?? sceneRows(item.scene)
       remember(item)
       this.attach(item)
+      batch.fresh.add(item)
     })
-    for (const [key, had] of oldKeys) if (had !== this.keys.has(key)) this.keyRevision++
     for (const value of touched) {
       const owner = this.first(value)
       if (!owner) continue
@@ -426,10 +480,13 @@ export class DialogueSource {
         this.targets.push(target)
       else this.targets.splice(this.targetIndex(owner.index), 0, target)
     }
-    for (const [tag, had] of membership) {
-      if (had !== this.tags.has(tag) || this.tags.get(tag)?.size !== 1 || reordered)
-        affected.add(tag)
-    }
+  }
+  /** Checks what an edit touched and tells everyone. */
+  private settle({ removed, fresh, affected, tags, keys }: Batch) {
+    const changed = new Set(fresh)
+    for (const [key, had] of keys) if (had !== this.keys.has(key)) this.keyRevision++
+    for (const [tag, had] of tags)
+      if (had !== this.tags.has(tag) || this.tags.get(tag)?.size !== 1) affected.add(tag)
     for (const tag of affected) {
       for (const item of this.tags.get(tag) ?? []) changed.add(item)
       for (const item of this.incoming.get(tag) ?? []) changed.add(item)
