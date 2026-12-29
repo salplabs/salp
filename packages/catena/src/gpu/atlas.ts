@@ -1,6 +1,6 @@
 import { fontOf, type Glyphs } from '../text'
 import { FONT_SIZE } from '../scene'
-import { grown } from '../slots'
+import { grown } from '../graph'
 
 const WIDTH = 1024
 const LARGEST_HEIGHT = 4096
@@ -21,7 +21,7 @@ export class Atlas {
   /** Glyphs up to this one are drawn. */
   ready = 1
   readonly height: number
-  private data = new Uint32Array(512 * PLACE)
+  private data = new Int32Array(512 * PLACE)
   private left = 0
   private top = 0
   private readonly context: OffscreenCanvasRenderingContext2D
