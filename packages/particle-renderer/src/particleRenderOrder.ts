@@ -122,11 +122,22 @@ export class ParticleRenderOrder {
     // Insertion repair exploits near-identical adjacent frames. A movement/camera
     // jump may destroy coherence, so cap shifts before using O(n log n) sorting.
     const budget = active.length * 4
+    // The tail of the sorted prefix changes only on append. Holding its
+    // distance avoids a second random arena lookup on each in-order pair.
+    const distances = this.distances
+    let tail = ordered[0]!.activeIndex
+    let last = distances[tail]!
     let shifts = 0
     for (let index = 1; index < ordered.length; index++) {
       const particle = ordered[index]!
       let previous = index - 1
-      if (this.compare(ordered[previous]!, particle) <= 0) continue
+      const next = particle.activeIndex
+      const d = distances[next]!
+      if (d < last || (d === last && next > tail)) {
+        last = d
+        tail = next
+        continue
+      }
       do {
         ordered[previous + 1] = ordered[previous]!
         previous--
