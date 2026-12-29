@@ -129,3 +129,17 @@ it('shares multi-bone geometry until an instance edits it and releases the final
   expect(pool.size).toBe(0)
   a.dispose()
 })
+
+it('does not evict a newer pool entry when an old scene closes', () => {
+  const pool = new Map()
+  const source = boxes(0)
+  const old = new BedrockModelInstance(source, resolve, false, pool)
+  pool.clear()
+  const current = new BedrockModelInstance(source, resolve, false, pool)
+  old.dispose()
+  const next = new BedrockModelInstance(source, resolve, false, pool)
+  expect(next.data).toBe(current.data)
+  next.dispose()
+  current.dispose()
+  expect(pool.size).toBe(0)
+})

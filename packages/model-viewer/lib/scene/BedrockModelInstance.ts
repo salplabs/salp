@@ -226,7 +226,7 @@ export class BedrockModelInstance {
           refs: 1,
           release() {
             if (--value.refs === 0) {
-              pool.delete(source)
+              if (pool.get(source) === value) pool.delete(source)
               geometry.dispose()
             }
           }
