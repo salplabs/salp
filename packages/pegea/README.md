@@ -56,7 +56,7 @@ Without WebGPU, the DOM draws the same editor. [WebGPU and the DOM](docs/webgpu.
 - **Made to be extended.** Put [highlights, hints or whole blocks](docs/decorations.md) between the lines. They move along as the text changes.
 - **Nothing else to install.** Pegea has no dependencies.
 
-Two things to know: text that runs from right to left isn't supported yet. And if you use a screen reader, enable **Screen reader mode** in Salp's editor settings, so it can read more than the current line.
+The browser shapes mixed Arabic, Hebrew and Latin rows, even with WebGPU enabled. At a change in direction two insertion points can share the same screen position. If you use a screen reader, enable **Screen reader mode** in Settings → Editor before opening a file. This keeps visible rows in the DOM.
 
 ## Try it
 
