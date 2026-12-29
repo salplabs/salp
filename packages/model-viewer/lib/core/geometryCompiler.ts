@@ -710,7 +710,7 @@ export function compileTables(
           m6 === 0 &&
           m8 === 0 &&
           m9 === 0 &&
-          Number.isFinite(x0 + x1 + y0 + y1 + z0 + z1)
+          Number.isFinite(x0 + x1 + y0 + y1 + z0 + z1 + m12 + m13 + m14)
         const authoredUv = cube.uv ?? [0, 0]
         const box = Array.isArray(authoredUv)
         const uvObj = authoredUv as IUVObj
@@ -925,7 +925,11 @@ export function compileTables(
 
   return {
     textureSize,
-    axisBoxes,
+    // Identity axes give finite unit normals. Check the six extrema at
+    // vertex precision here so the first edit need not scan both columns.
+    axisBoxes:
+      axisBoxes &&
+      [bMinX, bMinY, bMinZ, bMaxX, bMaxY, bMaxZ].every(v => Number.isFinite(Math.fround(v))),
     positions: trimmed(positions, vertexCount * 3),
     normals: trimmed(normals, vertexCount * 3),
     uvs: trimmed(uvs, vertexCount * 2),
