@@ -1,3 +1,5 @@
+import { part } from '../view/element'
+import { grow } from '../buffers'
 import { returnScreen, takeScreen, type Screen } from '@salpland/gpu'
 import { graphemes } from '../text/columns'
 import { AFTER_LABEL, runEnd, runRole } from '../language/tokens'
@@ -24,8 +26,6 @@ import {
 const LONGEST_WHOLE_ROW = 256
 /** Columns that are prepared on both sides of those that are visible. */
 const COLUMNS_AHEAD = 64
-/** Where rows are that the frame does not show. */
-const HIDDEN = -32_768
 const TAB = 9
 const SPACE = 32
 const ZERO = 48
@@ -35,7 +35,7 @@ const MOST_DIGITS = 10
 /** The clusters of a row whose characters differ in width. */
 interface RowLayout {
   text: string
-  readonly labels: readonly Label[]
+  labels: readonly Label[]
   readonly clusters: string[]
   /** Offset in the text and horizontal place of each cluster, and of the end. Labels are in front. */
   readonly offsets: number[]
@@ -45,11 +45,11 @@ interface RowLayout {
 /**
  * Draws the editor with WebGPU.
  *
- * Every row has a slot in a buffer on the GPU, where its glyphs stay for as long as its text does.
- * So scrolling only sends the places of the rows, and typing only the glyphs of one row.
+ * Slots keep their glyphs across frames. Pack visible slots in a single draw
+ * and upload only rows whose glyphs changed or moved to another page.
  */
 export class GpuSurface implements Surface, Canvas {
-  readonly element = document.createElement('div')
+  readonly element = part('surface')
   scale = 0
 
   /** Set with the size, before the first frame. */
@@ -69,7 +69,7 @@ export class GpuSurface implements Surface, Canvas {
   readonly #pass: GPURenderPassDescriptor = { colorAttachments: [this.target] }
 
   /** Everything that changes with a frame, sent at once: the places of the rows, then the boxes. */
-  private frame = new Int32Array((FRAME_SIZE + 512 * BOX_SIZE) / 4)
+  private frame = new Int32Array((FRAME_SIZE + 256 * BOX_SIZE) / 4)
   /** The same memory for the 16-bit numbers of boxes. */
   private frame16 = new Int16Array(this.frame.buffer)
   #frameBuffer: GPUBuffer
@@ -84,14 +84,12 @@ export class GpuSurface implements Surface, Canvas {
   private slots = 0
   #left = 0
 
-  private glyphs: Int32Array<ArrayBuffer>
-  #glyphBuffer: GPUBuffer
-  #slotCapacity = 64
-  #glyphsPerRow = 72
-  /** Slots whose glyphs changed since the last frame. */
-  #changedFrom = Infinity
-  #changedTo = 0
-  /** By slot: how many glyphs it has, and which part of the row they cover, in device pixels. */
+  #glyphBuffer?: GPUBuffer
+  // Each row owns only its glyphs. The GPU packs them in slot order, in
+  // pages sharing one y coordinate. A wide line cannot widen its neighbors.
+  readonly #glyphs: Int32Array<ArrayBuffer>[] = []
+  readonly #tops: number[] = []
+  readonly #starts: number[] = []
   readonly #counts: number[] = []
   readonly #coveredFrom: number[] = []
   readonly #coveredTo: number[] = []
@@ -122,16 +120,10 @@ export class GpuSurface implements Surface, Canvas {
   constructor(private readonly programs: TextGpu) {
     const { device } = programs.gpu
     this.device = device
-    this.element.className = 'salp-code-surface'
     this.element.setAttribute('aria-hidden', 'true')
     this.element.style.overflow = 'hidden'
-    this.#settings = device.createBuffer({
-      size: SETTINGS_SIZE,
-      usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST
-    })
-    this.#frameBuffer = this.#createBuffer(this.frame)
-    this.glyphs = this.#createGlyphs()
-    this.#glyphBuffer = this.#createBuffer(this.glyphs)
+    this.#settings = this.#createBuffer(SETTINGS_SIZE)
+    this.#frameBuffer = this.#createBuffer(this.frame.byteLength)
   }
 
   createPainter(dom: Painter): Painter {
@@ -220,7 +212,7 @@ export class GpuSurface implements Surface, Canvas {
     }
     this.#left = left * this.scale
     this.#visibleLeft = Math.min(Math.round(visibleLeft * this.scale), this.screen.canvas.width)
-    this.frame.fill(HIDDEN, MAX_ROWS - this.slots, MAX_ROWS)
+    this.#tops.fill(NaN)
     this.boxes = this.#boxesBelowText = this.#boxesBelowGutter = this.slots = 0
   }
 
@@ -248,7 +240,7 @@ export class GpuSurface implements Surface, Canvas {
       to > this.#coveredTo[slot]!
     )
       this.#prepare(row, from, to)
-    this.frame[MAX_ROWS - slot - 1] = Math.round(top * this.scale)
+    this.#tops[slot] = Math.round(top * this.scale)
     if (slot >= this.slots) this.slots = slot + 1
   }
 
@@ -307,23 +299,62 @@ export class GpuSurface implements Surface, Canvas {
   }
 
   end(): void {
-    const { device, frame, glyphs, target, slots, boxes } = this
+    const { device, frame, target, slots, boxes } = this
     const boxesBelowText = this.#boxesBelowText
     const { canvas } = this.screen
     const boxesInText = this.#boxesBelowGutter - boxesBelowText
     const { queue } = device
     this.atlas.flush()
     frame[MAX_ROWS] = Math.round(this.#left)
-    frame[MAX_ROWS + 1] = this.#glyphsPerRow
+    // A tall viewport can use larger pages without needing a larger uniform.
+    let stride = 16,
+      pages = 0
+    for (;;) {
+      pages = 0
+      for (let i = 0; i < slots; i++)
+        if (Number.isFinite(this.#tops[i])) pages += Math.ceil(this.#counts[i]! / stride)
+      if (pages <= MAX_ROWS) break
+      stride *= 2
+    }
+    if (frame[MAX_ROWS + 1] !== stride) this.#starts.length = 0
+    frame[MAX_ROWS + 1] = stride
+    const size = pages * stride * GLYPH_FIELDS * 4
+    if (!this.#glyphBuffer || this.#glyphBuffer.size < size) {
+      const old = this.#glyphBuffer
+      old?.destroy()
+      this.#glyphBuffer = this.#createBuffer(Math.max(size, old ? old.size * 2 : 4096))
+      this.#starts.length = 0
+    }
+    let page = 0
+    for (let i = 0; i < slots; i++) {
+      const top = this.#tops[i]!
+      if (!Number.isFinite(top)) {
+        this.#starts[i] = -1
+        continue
+      }
+      const start = page * stride
+      const count = this.#counts[i]!
+      const end = page + Math.ceil(count / stride)
+      while (page < end) frame[MAX_ROWS - ++page] = top
+      const length = (page * stride - start) * GLYPH_FIELDS
+      if (length && this.#starts[i] !== start) {
+        let data = this.#glyphs[i]!
+        if (data.length < length) this.#glyphs[i] = data = grow(data, length)
+        data.fill(0, count * GLYPH_FIELDS, length)
+        queue.writeBuffer(this.#glyphBuffer, start * GLYPH_FIELDS * 4, data, 0, length)
+      }
+      this.#starts[i] = start
+    }
+    this.#starts.length = slots
     const isLarger = this.#frameBuffer.size < frame.byteLength
     if (isLarger) {
       this.#frameBuffer.destroy()
-      this.#frameBuffer = this.#createBuffer(frame)
+      this.#frameBuffer = this.#createBuffer(frame.byteLength)
     }
     if (isLarger || this.#boundTexture !== this.atlas.texture) this.#bindings = this.#bind()
     // Row tops grow backwards from the header and boxes grow forwards.
     // Upload both in one write without sending the unused part of the uniform.
-    const start = MAX_ROWS - slots
+    const start = MAX_ROWS - pages
     queue.writeBuffer(
       this.#frameBuffer,
       start * 4,
@@ -331,12 +362,6 @@ export class GpuSurface implements Surface, Canvas {
       start,
       (FRAME_SIZE + boxes * BOX_SIZE) / 4 - start
     )
-    if (this.#changedTo > this.#changedFrom) {
-      const from = this.#changedFrom
-      queue.writeBuffer(this.#glyphBuffer, from * 4, glyphs, from, this.#changedTo - from)
-      this.#changedFrom = Infinity
-      this.#changedTo = 0
-    }
     target.view = this.screen.nextTexture().createView()
     const encoder = device.createCommandEncoder()
     const pass = encoder.beginRenderPass(this.#pass)
@@ -350,7 +375,7 @@ export class GpuSurface implements Surface, Canvas {
     }
     pass.setPipeline(this.programs.glyphPipeline)
     pass.setVertexBuffer(0, this.#glyphBuffer)
-    pass.draw(4, slots * this.#glyphsPerRow)
+    if (pages) pass.draw(4, pages * stride)
     pass.setPipeline(this.programs.boxPipeline)
     pass.setVertexBuffer(0, this.#frameBuffer, FRAME_SIZE)
     if (boxesInText) pass.draw(4, boxesInText, 0, boxesBelowText)
@@ -388,13 +413,13 @@ export class GpuSurface implements Surface, Canvas {
     if (this.screen) returnScreen(this.programs.gpu, this.screen)
     this.#settings.destroy()
     this.#frameBuffer.destroy()
-    this.#glyphBuffer.destroy()
+    this.#glyphBuffer?.destroy()
     if (this.atlas) releaseAtlas(this.programs, this.atlas)
   }
 
-  #createBuffer(content: Int32Array): GPUBuffer {
+  #createBuffer(size: number): GPUBuffer {
     return this.device.createBuffer({
-      size: content.byteLength,
+      size,
       usage: GPUBufferUsage.VERTEX | GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST
     })
   }
@@ -414,10 +439,8 @@ export class GpuSurface implements Surface, Canvas {
   #addBox(x: number, y: number, width: number, height: number, glyph: number, paint: number): void {
     const at = FRAME_SIZE + this.boxes++ * BOX_SIZE
     if (at + BOX_SIZE > this.frame.byteLength) {
-      const larger = new Int32Array(this.frame.length * 2)
-      larger.set(this.frame)
-      this.frame = larger
-      this.frame16 = new Int16Array(larger.buffer)
+      this.frame = grow(this.frame)
+      this.frame16 = new Int16Array(this.frame.buffer)
     }
     const { frame16 } = this
     const at16 = at >> 1
@@ -429,33 +452,10 @@ export class GpuSurface implements Surface, Canvas {
     this.frame[(at >> 2) + 3] = paint
   }
 
-  #createGlyphs(): Int32Array<ArrayBuffer> {
-    return new Int32Array(this.#slotCapacity * this.#glyphsPerRow * GLYPH_FIELDS)
-  }
-
-  /** Makes room for more slots, or for more glyphs in each. */
-  #enlarge(slotCapacity: number, glyphsPerRow: number): void {
-    const old = this.glyphs,
-      oldCapacity = this.#slotCapacity
-    const oldSize = this.#glyphsPerRow * GLYPH_FIELDS
-    const size = glyphsPerRow * GLYPH_FIELDS
-    this.#slotCapacity = slotCapacity
-    this.#glyphsPerRow = glyphsPerRow
-    this.glyphs = this.#createGlyphs()
-    for (let slot = 0; slot < oldCapacity; slot++)
-      this.glyphs.set(old.subarray(slot * oldSize, (slot + 1) * oldSize), slot * size)
-    this.#glyphBuffer.destroy()
-    this.#glyphBuffer = this.#createBuffer(this.glyphs)
-    this.#changedFrom = 0
-    this.#changedTo = oldCapacity * size
-  }
-
   /** Writes the glyphs of a row to its slot, at least those between two places in the row. */
   #prepare(row: Row, visibleFrom: number, visibleTo: number): void {
     const { scale, atlas, metrics } = this
     const { slot, text, painted } = row
-    if (slot >= this.#slotCapacity)
-      this.#enlarge(Math.max(slot + 1, this.#slotCapacity * 2), this.#glyphsPerRow)
     const advance = metrics.charWidth * scale
     const isWhole = text.length <= LONGEST_WHOLE_ROW
     const from = isWhole ? -Infinity : visibleFrom - COLUMNS_AHEAD * advance
@@ -467,11 +467,10 @@ export class GpuSurface implements Surface, Canvas {
     // Places in long lines may exceed 24 bits. They wrap around, and so does the subtraction of
     // the scroll position on the GPU, which makes the result right again.
     const origin = Math.round(row.firstColumn * advance) + GLYPH_OFFSET
-    const { glyphs } = this
-    const first = slot * this.#glyphsPerRow * GLYPH_FIELDS
-    this.#changedFrom = Math.min(this.#changedFrom, first)
-    let at = first
-    const end = first + this.#glyphsPerRow * GLYPH_FIELDS
+    let glyphs =
+      this.#glyphs[slot] ??
+      new Int32Array(Math.min(4, Math.ceil(text.length / 16)) * 16 * GLYPH_FIELDS)
+    let at = 0
     const runs = painted.data
     let run = 0
     let role = painted.length ? runRole(runs[0]!) & ~AFTER_LABEL : 0
@@ -505,8 +504,8 @@ export class GpuSurface implements Surface, Canvas {
         }
         for (const { segment } of graphemes(content)) {
           const glyph = segment === ' ' ? 0 : regular.cluster(segment)
-          if (glyph && at === end) return this.#prepareLarger(row, visibleFrom, visibleTo)
           if (glyph) {
+            if (at === glyphs.length) glyphs = grow(glyphs)
             glyphs[at++] = ((origin + Math.round(left)) << 8) | LABEL
             glyphs[at++] = glyph
           }
@@ -548,56 +547,51 @@ export class GpuSurface implements Surface, Canvas {
         glyph = face.character(code, place % SUBPIXELS)
       }
       if (!glyph) continue
-      if (at === end) return this.#prepareLarger(row, visibleFrom, visibleTo)
+      if (at === glyphs.length) glyphs = grow(glyphs)
       glyphs[at++] = ((origin + left + shift) << 8) | role
       glyphs[at++] = glyph
     }
-    const oldEnd = first + (this.#counts[slot] ?? 0)
-    if (at < oldEnd) glyphs.fill(0, at, oldEnd)
-    this.#changedTo = Math.max(this.#changedTo, at, oldEnd)
-    this.#counts[slot] = at - first
-  }
-
-  /** Starts over with more room for glyphs, which is rare enough to be simple. */
-  #prepareLarger(row: Row, visibleFrom: number, visibleTo: number): void {
-    this.#enlarge(this.#slotCapacity, this.#glyphsPerRow * 2)
-    this.#prepare(row, visibleFrom, visibleTo)
+    this.#glyphs[slot] = glyphs
+    this.#counts[slot] = at / GLYPH_FIELDS
+    this.#starts[slot] = -1
   }
 
   #layoutOf(row: Row): RowLayout {
     const known = this.#layouts[row.slot]
     if (known?.text === row.text && known.labels === row.labels) return known
     const { charWidth, tabSize } = this.metrics
-    const clusters = known?.clusters ?? []
-    const offsets = known?.offsets ?? []
-    const lefts = known?.lefts ?? []
-    // Two printable ASCII characters always have a grapheme boundary.
-    // Appending there cannot change any earlier cluster or label position.
+    const { text, labels, labelOffsets } = row
+    const layout = known ?? { text, labels, clusters: [], offsets: [], lefts: [] }
+    const { clusters, offsets, lefts } = layout
+    let n = 0,
+      left = 0,
+      index = 0
+    // A verified ASCII boundary lets appends reuse every earlier cluster.
     if (
       known &&
-      !row.labels.length &&
+      !labels.length &&
       !known.labels.length &&
-      row.text.length === known.text.length + 1 &&
-      /[ -~]{2}$/.test(row.text) &&
-      row.text.startsWith(known.text)
+      known.text.length < text.length &&
+      text.startsWith(known.text) &&
+      /[ -~]$/.test(known.text) &&
+      /[ -~]/.test(text[known.text.length]!)
     ) {
-      const n = clusters.length
-      const char = row.text[known.text.length]!
-      clusters[n] = char
-      offsets[n + 1] = row.text.length
-      lefts[n + 1] = lefts[n]! + this.atlas.advance(char)
-      known.text = row.text
-      return known
+      n = clusters.length
+      left = lefts[n]!
+      index = known.text.length
     }
-    let n = 0
-    let left = 0
     let label = 0
-    const skipLabels = (offset: number) => {
-      for (; label < row.labels.length && row.labelOffsets[label]! <= offset; label++)
-        left += labelColumns(row.labels[label]!) * charWidth
-    }
-    for (const { segment, index } of graphemes(row.text)) {
-      skipLabels(index)
+    // Only ask the segmenter at an uncertain boundary. Two printable
+    // ASCII characters cannot join. The first can join a following mark.
+    let segments: Intl.Segments | undefined
+    for (;;) {
+      while (label < labels.length && labelOffsets[label]! <= index)
+        left += labelColumns(labels[label++]!) * charWidth
+      if (index === text.length) break
+      const segment =
+        text.charCodeAt(index) < 128 && !(text.charCodeAt(index + 1) >= 128) && text[index] !== '\r'
+          ? text[index]!
+          : (segments ??= graphemes(text)).containing(index)!.segment
       clusters[n] = segment
       offsets[n] = index
       lefts[n++] = left
@@ -605,19 +599,14 @@ export class GpuSurface implements Surface, Canvas {
         const stop = tabSize * charWidth
         left = (Math.floor(left / stop + 0.001) + 1) * stop
       } else left += this.atlas.advance(segment)
+      index += segment.length
     }
-    skipLabels(row.text.length)
     clusters.length = n
     offsets.length = lefts.length = n + 1
     offsets[n] = row.text.length
     lefts[n] = left
-    const layout = {
-      text: row.text,
-      labels: row.labels,
-      clusters,
-      offsets,
-      lefts
-    }
+    layout.text = text
+    layout.labels = labels
     this.#layouts[row.slot] = layout
     return layout
   }

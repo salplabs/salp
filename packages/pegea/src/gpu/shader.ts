@@ -8,7 +8,7 @@ export const SETTINGS_SIZE = 16 + COLORS * 16
 
 /** Rows that can be on the screen at once. */
 export const MAX_ROWS = 1024
-/** 32-bit numbers after the places of the rows: where column 0 is, glyphs per row, padding. */
+/** 32-bit numbers after the places of the rows: where column 0 is, glyphs per page, padding. */
 export const FRAME_HEADER = 4
 /** Bytes of the numbers that change with every frame. */
 export const FRAME_SIZE = (FRAME_HEADER + MAX_ROWS) * 4
@@ -29,12 +29,12 @@ export const glyphWidth = (glyph: number): number => (glyph >> 1) & WIDEST_GLYPH
  * Two kinds of rectangles, one per instance:
  *
  * - `box` places a rectangle on the screen: selections, carets, underlines and line numbers.
- * - `glyph` places a glyph in a row. Its instance number says in which one, so scrolling only
+ * - `glyph` places a glyph in a row. Its instance number selects a page, so scrolling only
  *   changes the places of the rows.
  */
 export const SHADER = `
 struct Settings { size: vec2f, rowHeight: f32, scale: f32, palette: array<vec4f, ${COLORS}> }
-struct Frame { tops: array<vec4i, ${MAX_ROWS / 4}>, left: i32, glyphsPerRow: u32, padding: vec2u }
+struct Frame { tops: array<vec4i, ${MAX_ROWS / 4}>, left: i32, pageSize: u32, padding: vec2u }
 @group(0) @binding(0) var<uniform> settings: Settings;
 @group(0) @binding(1) var atlas: texture_2d<f32>;
 @group(0) @binding(2) var<uniform> frame: Frame;
@@ -83,7 +83,7 @@ fn place(index: u32, origin: vec2f, size: vec2f, glyph: u32, color: u32, shape: 
   @location(0) place_color: i32,
   @location(1) glyph: u32
 ) -> Corner {
-  let row = ${MAX_ROWS - 1}u - instance / frame.glyphsPerRow;
+  let row = ${MAX_ROWS - 1}u - instance / frame.pageSize;
   let left = ((place_color & -256) + (frame.left << 8)) >> 8;
   let origin = vec2i(left, frame.tops[row >> 2][row & 3]);
   let size = vec2f(f32((glyph >> 1) & 511), settings.rowHeight);

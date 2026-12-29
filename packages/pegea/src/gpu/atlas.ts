@@ -3,7 +3,7 @@ import { MOST_LINES, OWN_COLOR, packGlyph, WIDEST_GLYPH } from './shader'
 
 const WIDTH = 2048
 /** Start with room for four subpixel positions of printable ASCII at 2×. */
-const HEIGHT = 256
+const HEIGHT = 192
 const LARGEST_HEIGHT = 4096
 /** Glyphs may reach a little beyond their advance, for example in italics. */
 const PADDING = 2
@@ -109,7 +109,7 @@ export class GlyphAtlas {
   /** Continues in a larger texture, where all glyphs keep their places. */
   #enlarge(): void {
     const { device, texture } = this
-    this.texture = this.#createTexture(texture.height * 2)
+    this.texture = this.#createTexture(Math.min(LARGEST_HEIGHT, texture.height * 2))
     const encoder = device.createCommandEncoder()
     encoder.copyTextureToTexture({ texture }, { texture: this.texture }, [WIDTH, texture.height])
     device.queue.submit([encoder.finish()])
@@ -229,6 +229,8 @@ class GlyphFace {
     ))
   }
   cluster(text: string) {
+    if (text.length === 1 && text.charCodeAt(0) < ASCII)
+      return this.character(text.charCodeAt(0), 0)
     let glyph = this.#clusters.get(text)
     if (glyph === undefined)
       this.#clusters.set(text, (glyph = this.atlas.rasterize(text, 0, this.style)))

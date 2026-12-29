@@ -39,22 +39,29 @@ export async function checkTransfer(errors: string[]) {
     if (Number(red) !== 0) errors.push('GPU theme refresh')
     const atlas = [...atlases.values()].find(a => a.users)!
     const texture = atlas.texture.width * atlas.texture.height * 4
-    if (texture > 2 ** 21) errors.push('ASCII atlas ' + texture)
+    if (texture > 2048 * 192 * 4) errors.push('ASCII atlas ' + texture)
     calls = instances = bytes = 0
     view.scrollToLine(1)
     view.flush()
     const rows = view.rows.all.length
     Object.assign(window, { transfer: { texture, bytes, instances, calls, rows } })
-    if (!bytes || bytes > 2300 || !instances || instances > rows * 76 || calls > 3)
+    if (!bytes || bytes > 1900 || !instances || instances > rows * 36 || calls > 3)
       errors.push('one-line transfer ' + [bytes, instances, calls, rows])
     view.scrollToLine(0)
+    instances = calls = 0
+    model.edit({
+      changes: [{ from: 0, to: model.text.lineEnd(0), insert: model.text.create('W'.repeat(250)) }]
+    })
+    view.flush()
+    if (!instances || instances > rows * 36 + 256 || calls > 3)
+      errors.push('one wide row expanded the screen ' + [instances, calls])
     // Incremental advances must match a fresh segmentation, including a
     // combining mark after a fast append and a joined emoji split across edits.
     model.edit({
       changes: [{ from: 0, to: model.text.lineEnd(0), insert: model.text.create('世界 a') }]
     })
     view.flush()
-    for (const tail of ['x', 'y', '\u0301', '👩', '\u200d', '💻', ' ', 'a', 'b']) {
+    for (const tail of ['x', 'abc', 'y', '\u0301', '👩', '\u200d', '💻', ' ', 'a', 'b']) {
       const from = model.text.lineEnd(0)
       model.edit({ changes: [{ from, to: from, insert: model.text.create(tail) }] })
       view.flush()
