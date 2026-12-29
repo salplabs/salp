@@ -23,6 +23,86 @@ const primary = (
 
 export const configurableEditorCommandMetadata: readonly ConfigurableEditorCommandMeta[] = [
   {
+    id: 'editor.wordPartLeft',
+    label: 'Move by Word Part Left',
+    defaultKeybind: primary('ArrowLeft', { alt: true, shift: false })
+  },
+  {
+    id: 'editor.wordPartRight',
+    label: 'Move by Word Part Right',
+    defaultKeybind: primary('ArrowRight', { alt: true, shift: false })
+  },
+  {
+    id: 'editor.selectPartLeft',
+    label: 'Select Word Part Left',
+    defaultKeybind: primary('ArrowLeft', { alt: true, shift: true })
+  },
+  {
+    id: 'editor.selectPartRight',
+    label: 'Select Word Part Right',
+    defaultKeybind: primary('ArrowRight', { alt: true, shift: true })
+  },
+  {
+    id: 'editor.deletePartLeft',
+    label: 'Delete Word Part Left',
+    defaultKeybind: primary('Backspace', { alt: true, shift: false })
+  },
+  {
+    id: 'editor.deletePartRight',
+    label: 'Delete Word Part Right',
+    defaultKeybind: primary('Delete', { alt: true, shift: false })
+  },
+  {
+    id: 'editor.boxLeft',
+    label: 'Column Select Left',
+    defaultKeybind: primary('k', { second: { key: 'ArrowLeft', shift: true } })
+  },
+  {
+    id: 'editor.boxRight',
+    label: 'Column Select Right',
+    defaultKeybind: primary('k', { second: { key: 'ArrowRight', shift: true } })
+  },
+  {
+    id: 'editor.boxUp',
+    label: 'Column Select Up',
+    defaultKeybind: primary('k', { second: { key: 'ArrowUp', shift: true } })
+  },
+  {
+    id: 'editor.boxDown',
+    label: 'Column Select Down',
+    defaultKeybind: primary('k', { second: { key: 'ArrowDown', shift: true } })
+  },
+  {
+    id: 'editor.joinLines',
+    label: 'Join Lines',
+    defaultKeybind: primary('k', { second: { key: 'j' } })
+  },
+  {
+    id: 'editor.sortLines',
+    label: 'Sort Lines Ascending',
+    defaultKeybind: primary('k', { second: { key: 'a' } })
+  },
+  {
+    id: 'editor.reverseSort',
+    label: 'Sort Lines Descending',
+    defaultKeybind: primary('k', { second: { key: 'r' } })
+  },
+  {
+    id: 'editor.trimTrailing',
+    label: 'Trim Trailing Whitespace',
+    defaultKeybind: primary('k', { second: { key: 't' } })
+  },
+  {
+    id: 'editor.uppercase',
+    label: 'Convert to Uppercase',
+    defaultKeybind: primary('k', { second: { key: 'u' } })
+  },
+  {
+    id: 'editor.lowercase',
+    label: 'Convert to Lowercase',
+    defaultKeybind: primary('k', { second: { key: 'l' } })
+  },
+  {
     id: 'editor.insertLineAbove',
     label: 'Insert Line Above',
     defaultKeybind: primary('Enter', { shift: true })

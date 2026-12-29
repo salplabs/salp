@@ -5,7 +5,7 @@ import { createSelection, mainRange, rangeFrom, rangeTo } from '../model/selecti
 import type { EditorView } from '../view/editorView'
 import { defineColor, defineMark, markValue, OUTLINE, paintOf } from '../view/palette'
 import { LOOK_AHEAD, Matcher, WINDOW, type SearchQuery } from './matcher'
-import { VisibleMarks } from './visibleMarks'
+import { VisibleMarks } from '../features/visibleMarks'
 
 const MATCH = markValue(defineMark({ place: 'text', paint: paintOf(defineColor('match')) }), 0)
 const SELECTED = markValue(
@@ -14,7 +14,7 @@ const SELECTED = markValue(
 )
 
 /** How long a part of the search may take before the page gets its turn. */
-const SLICE_MS = 4
+const SLICE_MS = 1
 /** After an edit during a search, it starts over once typing pauses for this long. */
 const RESTART_MS = 150
 /** More matches than this are only looked for where the user goes. */
@@ -95,7 +95,6 @@ export class Search {
       this.changed()
       return
     }
-    this.matches.clear()
     this.restart()
   }
 
@@ -158,8 +157,10 @@ export class Search {
       this.select(match)
       return true
     }
-    const [insert = ''] = this.insertsFor(from, match.to)
-    if (!model.edit({ changes: [{ ...match, insert: model.text.create(insert) }] })) return false
+    const insert = this.insertFor(from, match.to)
+    if (insert === undefined) return false
+    if (!model.edit({ exact: true, changes: [{ ...match, insert: model.text.create(insert) }] }))
+      return false
     // An empty match must not be found in the same place again.
     const next = this.after(from + insert.length, match.from === match.to)
     if (next) this.select(next)
@@ -220,7 +221,8 @@ export class Search {
           }
           changes.push({ from, to, insert: text.create(insert) })
         }
-        if (cursor > text.length) return changes.length && model.edit({ changes }) ? count : 0
+        if (cursor > text.length)
+          return changes.length && model.edit({ exact: true, changes }) ? count : 0
       } while (performance.now() < end)
       return new Promise<void>(resolve => setTimeout(resolve)).then(step)
     }
@@ -250,11 +252,11 @@ export class Search {
     this.view.reveal()
   }
 
-  private insertsFor(from: number, to: number): string[] {
+  private insertFor(from: number, to: number): string | undefined {
     const inserts: string[] = []
     found.clear()
     this.matcher.find(this.view.model.text, from, Math.max(to, from + 1), found, inserts)
-    return inserts
+    return found.length && found.from[0] === from && found.to[0] === to ? inserts[0] : undefined
   }
 
   /** The first match that starts at a position or behind it, or else the first of all. */
@@ -291,6 +293,8 @@ export class Search {
   }
 
   private restart(): void {
+    // Navigation must never use hits from the previous text while the new scan yields.
+    this.matches.clear()
     clearTimeout(this.timer)
     this.timer = undefined
     this.knownTo = 0
@@ -309,7 +313,9 @@ export class Search {
     this.timer = undefined
     const { text } = this.view.model
     const { pending } = this
-    const end = performance.now() + SLICE_MS
+    // Leave the first frame to visible matches on large documents.
+    const opening = isFirst && text.length > WINDOW * 4
+    const end = opening ? 0 : performance.now() + SLICE_MS
     do this.scannedTo = this.matcher.find(text, this.scannedTo, this.scannedTo + WINDOW, pending)
     while (
       this.scannedTo <= text.length &&
@@ -317,7 +323,8 @@ export class Search {
       performance.now() < end
     )
     if (this.scannedTo <= text.length && pending.length < MOST_MATCHES)
-      this.timer = setTimeout(this.scan)
+      // A zero-delay task can run before the browser paints the first matches.
+      this.timer = setTimeout(this.scan, opening ? 16 : 0)
     else {
       this.knownTo = this.scannedTo > text.length ? Infinity : this.scannedTo
       const { length } = pending
@@ -403,3 +410,5 @@ export class Search {
     this.changed()
   }
 }
+
+export { escapeForSearch, type SearchQuery } from './matcher'

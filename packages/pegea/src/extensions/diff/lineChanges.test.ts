@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { expect, it, vi } from 'vite-plus/test'
-import { EditorDocument } from '../model/document'
-import { Text } from '../text/text'
+import { EditorDocument } from '../../model/document'
+import { Text } from '../../text/text'
 import { diffLines } from './lines'
 import { LineChanges } from './lineChanges'
 
@@ -111,4 +111,14 @@ it('costs little per key', () => {
   const time = (performance.now() - start) / 200
   console.log(`Type among 10,000 changes: ${time.toFixed(3)} ms`)
   expect(time).toBeLessThan(0.5)
+})
+
+it('keeps the ruler stable while typing inside a changed hunk', () => {
+  const { changes, edit } = create('a\nb\nc', 'a\nB\nc')
+  const before = changes.geometry
+  edit(3, 3, 'more')
+  expect(changes.geometry).toBe(before)
+  edit(3, 3, '\n')
+  expect(changes.geometry).toBeGreaterThan(before)
+  changes.dispose()
 })

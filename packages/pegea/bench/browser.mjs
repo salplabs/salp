@@ -16,6 +16,10 @@ import { median, openBrowser, pause, servePage } from './chromium.mjs'
  */
 const root = fileURLToPath(new URL('browser', import.meta.url))
 const usesGpu = !process.argv.includes('--dom')
+const mode = process.argv.find(arg => arg.startsWith('--mode='))?.slice(7) ?? ''
+if (!['', 'marks', 'map', 'lens', 'many', 'sticky', 'search', 'git', 'full'].includes(mode))
+  throw new Error('Unknown extension mode')
+const open = `bench.open(${usesGpu}, ${JSON.stringify(mode)})`
 const rounds = Number(process.argv.find(name => name.startsWith('--rounds='))?.slice(9) ?? 5)
 const MEGABYTE = 1 << 20
 /** How long a probe takes at full speed on the computer that the limits are for, an M1. */
@@ -62,10 +66,9 @@ async function measure({ send, evaluate, load, metric }, url) {
     await recordWork(name, () => run(action, frames), frames)
   }
   /** Opens the text and shows it. Time spent waiting for the screen does not count. */
-  const openAgain = () => evaluate(`bench.open(${usesGpu}).then(bench.nextFrame)`)
+  const openAgain = () => evaluate(`${open}.then(bench.nextFrame)`)
   /** The same, with everything that the browser does until the text is on the screen. */
-  const openAndPaint = () =>
-    evaluate(`bench.open(${usesGpu}).then(bench.nextFrame).then(bench.nextFrame)`)
+  const openAndPaint = () => evaluate(`${open}.then(bench.nextFrame).then(bench.nextFrame)`)
   /** Kilobytes that the page allocates per frame, whether they are still needed or not. */
   const perFrameGarbage = async action => {
     const frames = 200
@@ -86,12 +89,17 @@ async function measure({ send, evaluate, load, metric }, url) {
   const empty = await heap()
   await evaluate(`bench.generate(${MEGABYTE})`)
   await evaluate('bench.takeProbes()')
-  const opened = await evaluate(`bench.open(${usesGpu})`)
+  const opened = await evaluate(open)
   const probes = await evaluate('bench.takeProbes()')
   for (const [part, time] of Object.entries(opened))
     record(`open 1 MB, first time: ${part}`, time, (time * PROBE_MS * probes.count) / probes.time)
   await evaluate('bench.forgetText()')
   await pause(1500)
+  if (
+    ['lens', 'many', 'full'].includes(mode) &&
+    (await evaluate('bench.lensRows()')) !== (mode === 'many' ? 10000 : 80)
+  )
+    throw new Error('Missing CodeLens rows')
   record('memory with 1 MB open', (await heap()) - empty)
   await evaluate('bench.goToMiddle()')
   await recordFrames('type', 'type')

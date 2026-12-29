@@ -4,6 +4,8 @@ import type { EditorView } from './editorView'
 import type { Row } from './row'
 
 export interface SurfaceMetrics {
+  readonly faces: Uint8Array
+  readonly styled: number
   readonly width: number
   readonly height: number
   readonly charWidth: number
@@ -18,6 +20,8 @@ export interface DrawnBoxes extends Boxes {
 
 /** Draws the visible part of the editor itself instead of leaving it to the DOM. */
 export interface Surface {
+  /** Independent target on the same renderer and device. */
+  sibling?(): Surface
   readonly element: HTMLElement
   /** Device pixels per CSS pixel that the surface was configured for. */
   readonly scale: number

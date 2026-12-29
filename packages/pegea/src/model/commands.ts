@@ -53,7 +53,7 @@ const kindOf = (char: string): CharKind =>
   SPACE.test(char) ? 'space' : LETTER.test(char) ? 'word' : 'symbol'
 
 /** Skips characters of one kind, without leaving the line. */
-function skipKind(text: Text, position: number, direction: -1 | 1, kind: CharKind): number {
+export function skipKind(text: Text, position: number, direction: -1 | 1, kind: CharKind): number {
   while (true) {
     const from = direction < 0 ? Math.max(0, position - WINDOW) : position
     const nearby = text.slice(

@@ -1,3 +1,8 @@
+import { reserveOverview } from '@salpland/pegea/features'
+import { guides } from '@salpland/pegea/extensions/guides'
+import { selectionMatches } from '@salpland/pegea/extensions/selectionMatches'
+import { showDirectives } from '@salpland/pegea/extensions/directives'
+import { stickyLines } from '@salpland/pegea/extensions/stickyLines'
 import { editorLanguages, followEditorLanguages } from '../../extensions/languages'
 import { announce } from '@salpland/ui'
 import {
@@ -16,10 +21,7 @@ import {
   copyToClipboard,
   cutToClipboard,
   hasSelection,
-  pasteFromClipboard,
-  SelectionMatches,
-  showDirectives,
-  StickyLines
+  pasteFromClipboard
 } from '@salpland/pegea/features'
 import {
   Hover,
@@ -111,7 +113,7 @@ export class CodeEditor {
   client: IdeLanguageClient | null = null
 
   private input: CodeEditorInput
-  private sticky: StickyLines | undefined
+  private sticky: (() => void) | undefined
   private stopDirectives: (() => void) | undefined
   /** What the client is attached to, and the client that is watched for new languages. */
   private attached = ''
@@ -157,6 +159,8 @@ export class CodeEditor {
     // Restoring it before the view exists saves the work for a place that nobody sees.
     if (saved.selection) this.model.select(saved.selection)
     const hasOtherFont = this.applyFontSize(parent)
+    if (!input.isField && !matchMedia('(pointer: coarse)').matches)
+      reserveOverview(parent, this.overviewMode(parent))
     if (reused) {
       this.view = reused
       reused.open(this.model, this.viewOptions(), saved.scroll ?? undefined)
@@ -183,7 +187,15 @@ export class CodeEditor {
     this.commands = new LanguageCommands(this)
     if (!document.text.length && resource?.snapshot().loading) this.awaited = saved
 
-    const matches = new SelectionMatches(this.view)
+    this.cleanups.push(this.view.use(guides), this.view.use(selectionMatches))
+    if (
+      !input.isField &&
+      (!this.view.nativeSelection || matchMedia('(any-pointer: fine)').matches)
+    ) {
+      void import('@salpland/pegea/extensions/drag').then(({ drag }) => {
+        if (!this.isDisposed) this.cleanups.push(this.view.use(drag))
+      })
+    }
     const { content } = this.view
     const focused = () => (lastFocused = new WeakRef(this))
     content.addEventListener('focusin', focused)
@@ -196,7 +208,6 @@ export class CodeEditor {
         this.updateHover()
       }),
       () => content.removeEventListener('focusin', focused),
-      () => matches.dispose(),
       subscribePreferences((_, changed) => this.preferenceChanged(changed)),
       this.view.onRendered(this.rendered),
       options.viewState?.()?.connect(this.readState) ?? (() => {})
@@ -213,6 +224,16 @@ export class CodeEditor {
     try {
       this.updateSticky()
       this.updateDirectives()
+      if (!input.isField && !this.view.nativeSelection) {
+        const resize = new ResizeObserver(() => this.updateOverview())
+        resize.observe(parent)
+        this.cleanups.push(() => {
+          resize.disconnect()
+          this.overview?.()
+          reserveOverview(parent, '')
+        })
+        this.updateOverview()
+      }
       if (options.texturePreview) this.cleanups.push(texturePreview(options.texturePreview)(this))
       this.startFeatures()
       // Its keys come before all others, because its popups are above everything else.
@@ -236,7 +257,7 @@ export class CodeEditor {
     this.detach?.()
     this.hover?.dispose()
     this.stopDirectives?.()
-    this.sticky?.dispose()
+    this.sticky?.()
     this.panels.dispose()
     // Whatever still waits for the server must not go on in the next document.
     this.features = null
@@ -350,7 +371,67 @@ export class CodeEditor {
     }
   }
 
+  private overview?: () => void
+  private strip = ''
+  private overviewMode(parent: HTMLElement) {
+    const { editorScreenReader, editorMinimap, editorScrollbarMarks } = preferenceSnapshot()
+    const width = parent.clientWidth
+    const strip =
+      editorScreenReader || width < 480
+        ? ''
+        : editorMinimap && width >= 720
+          ? 'map'
+          : editorScrollbarMarks
+            ? 'marks'
+            : ''
+    return strip
+  }
+  private updateOverview() {
+    const host = this.view.dom.parentElement!
+    const strip = this.overviewMode(host)
+    if (this.strip === strip) return
+    this.strip = strip
+    this.overview?.()
+    reserveOverview(host, strip)
+    if (!strip) return
+    void Promise.all([
+      import('@salpland/pegea/extensions/overview'),
+      strip === 'map' ? import('@salpland/pegea/extensions/minimap') : undefined
+    ]).then(([{ overview }, map]) => {
+      if (!this.isDisposed && this.strip === strip && !this.view.nativeSelection) {
+        this.overview?.()
+        this.overview = this.view.use(overview(map))
+      }
+    })
+  }
+  lens?: { show(): void; dispose(): void }
+  private lensVersion = 0
+  private updateLens(enabled: boolean) {
+    const version = ++this.lensVersion
+    this.lens?.dispose()
+    this.lens = undefined
+    if (enabled && this.client?.connection.capabilities?.codeLensProvider && !this.input.isField) {
+      void import('./codeLens').then(({ attachLens }) => {
+        if (version === this.lensVersion && this.features && !this.isDisposed)
+          this.lens = attachLens(this)
+      })
+    }
+  }
   private preferenceChanged(changed: PreferenceId): void {
+    if (changed === 'editorCodeLens') this.updateLens(preferenceSnapshot().editorCodeLens)
+    if (changed === 'editorLinkedEditing' && this.features) {
+      const enabled = preferenceSnapshot().editorLinkedEditing
+      this.features.options.linkedEditing = enabled
+      this.features.local?.linked(enabled)
+    }
+    if (
+      !this.input.isField &&
+      !this.view.nativeSelection &&
+      (changed === 'editorMinimap' ||
+        changed === 'editorScrollbarMarks' ||
+        changed === 'editorScreenReader')
+    )
+      this.updateOverview()
     if (VIEW_PREFERENCES.has(changed)) this.view.setOptions(this.viewOptions())
     else if (changed === 'editorStickyScroll' || changed === 'editorStickyScrollLines')
       this.updateSticky()
@@ -375,11 +456,8 @@ export class CodeEditor {
 
   private updateSticky(): void {
     const { editorStickyScroll: isShown, editorStickyScrollLines: most } = preferenceSnapshot()
-    if (!isShown || this.input.isField) {
-      this.sticky?.dispose()
-      this.sticky = undefined
-    } else if (this.sticky) this.sticky.setMostLines(most)
-    else this.sticky = new StickyLines(this.view, most)
+    this.sticky?.()
+    this.sticky = isShown && !this.input.isField ? this.view.use(stickyLines(most)) : undefined
   }
 
   private get language(): EditorLanguage {
@@ -403,7 +481,7 @@ export class CodeEditor {
     const hasDirectives = this.language === 'json' || this.language === 'jsonc'
     if (hasDirectives === !!this.stopDirectives) return
     this.stopDirectives?.()
-    this.stopDirectives = hasDirectives ? showDirectives(this.view) : undefined
+    this.stopDirectives = hasDirectives ? this.view.use(showDirectives) : undefined
   }
 
   private startFeatures(): void {
@@ -447,6 +525,11 @@ export class CodeEditor {
           extra: this.complete,
           sections: this.explain,
           quickFix: this.commands.quickFix,
+          onStarted: () => {
+            this.updateLens(preferenceSnapshot().editorCodeLens)
+            return () => this.updateLens(false)
+          },
+          linkedEditing: preferenceSnapshot().editorLinkedEditing,
           openLocations: this.commands.openLocations
         })
         this.features = features

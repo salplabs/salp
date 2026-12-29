@@ -436,7 +436,7 @@ interface Corner {
 }
 
 /** Selects the same columns in neighbouring lines. */
-function rectangle({ model, tabSize }: EditorView, start: Corner, end: Corner): Selection {
+export function rectangle({ model, tabSize }: EditorView, start: Corner, end: Corner): Selection {
   const { text } = model
   const ranges: SelectionRange[] = []
   const step = start.line < end.line ? 1 : -1

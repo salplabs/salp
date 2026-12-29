@@ -147,6 +147,13 @@ export function CodeSearch(props: { panels: EditorPanels; model: EditorSearchMod
               class="min-w-0 flex-1"
               inputProps={{ spellcheck: false }}
             />
+            <ToolbarToggleButton
+              icon="case-sensitive"
+              label="Preserve case"
+              size="2xs"
+              pressed={!!props.model.query.preserveCase}
+              onPressedChange={preserveCase => props.panels.setQuery({ preserveCase })}
+            />
             <ToolbarButton
               icon="replace"
               label="Replace"

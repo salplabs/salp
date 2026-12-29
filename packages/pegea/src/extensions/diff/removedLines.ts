@@ -1,7 +1,7 @@
-import { renderLine } from '../features/staticCode'
-import type { Language } from '../language/language'
-import type { Text } from '../text/text'
-import { installStyle } from '../view/style'
+import { renderLine } from '../../features/staticCode'
+import type { Language } from '../../language/language'
+import type { Text } from '../../text/text'
+import { installStyle } from '../../view/style'
 
 const CSS_TEXT = `
 :where(.salp-code){

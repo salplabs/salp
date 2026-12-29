@@ -12,6 +12,7 @@ const LONGEST_REST = 1 << 16
 export interface SearchQuery {
   readonly text: string
   readonly replacement?: string
+  readonly preserveCase?: boolean
   readonly matchesCase?: boolean
   readonly wholeWord?: boolean
   /** Keep matches inside the selections captured when search opened. */
@@ -39,6 +40,7 @@ export class Matcher {
   private readonly pattern: RegExp | undefined
   /** Length of every match, or -1 if they differ. */
   private readonly length: number = -1
+  private readonly preserve: boolean
   private readonly replacement: string
   private readonly wholeWord: boolean
   private readonly isRegex: boolean
@@ -48,6 +50,7 @@ export class Matcher {
     private readonly scopes?: readonly { from: number; to: number }[]
   ) {
     const { text, replacement = '', matchesCase, wholeWord = false, isRegex = false } = query
+    this.preserve = !!query.preserveCase
     this.wholeWord = wholeWord
     this.isRegex = isRegex
     this.replacement = unescape(replacement)
@@ -124,7 +127,11 @@ export class Matcher {
       const far = Math.min(text.length, stop + (this.spansLines ? LOOK_AHEAD : 0))
       const end = Math.min(text.lineEnd(text.lineAt(far)), far + LONGEST_REST)
       const part = text.slice(start, Math.max(at, end))
-      pattern.lastIndex = at - start
+      // Unicode regexps rewind a lastIndex inside a surrogate pair. That
+      // would revisit the previous window's final match (even a lookahead).
+      const offset = at - start
+      pattern.lastIndex =
+        pattern.unicode && part.codePointAt(offset - 1)! > 0xffff ? offset + 1 : offset
       at = stop
       while (true) {
         let matchFrom: number
@@ -148,7 +155,12 @@ export class Matcher {
           continue
         if (start + matchTo > limit) continue
         found.push(start + matchFrom, start + matchTo, 0)
-        inserts?.push(match && this.isRegex ? this.expand(match) : this.replacement)
+        if (inserts) {
+          const replacement = match && this.isRegex ? this.expand(match) : this.replacement
+          inserts.push(
+            this.preserve ? preserve(part.slice(matchFrom, matchTo), replacement) : replacement
+          )
+        }
         if (start + matchTo > at) at = start + matchTo
         if (matchFrom >= part.length) break
       }
@@ -167,4 +179,14 @@ export class Matcher {
       }
     )
   }
+}
+
+function preserve(source: string, value: string) {
+  const lower = source.toLowerCase(),
+    upper = source.toUpperCase()
+  if (lower === upper) return value
+  if (source === upper) return value.toUpperCase()
+  if (source === lower) return value.toLowerCase()
+  if (/^\p{Lu}[^\p{Lu}]*$/u.test(source)) return value.replace(/^./u, c => c.toUpperCase())
+  return value
 }

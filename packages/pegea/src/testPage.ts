@@ -1,3 +1,4 @@
+import { guides } from './extensions/guides'
 import { vi } from 'vite-plus/test'
 import { json } from './language/json'
 import type { Language } from './language/language'
@@ -45,6 +46,7 @@ export function createEditor(
 ) {
   const model = new EditorModel(new EditorDocument(text, language))
   const view = new EditorView(document.body, model, options)
+  view.use(guides)
   view.measure()
   view.flush()
   const rows = () => view.rows.all.map(({ element }) => element.textContent)

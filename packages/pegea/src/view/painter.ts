@@ -27,8 +27,28 @@ const ROLE_CLASSES = TOKEN_ROLES.map(role => `salp-code-${role}`)
 const ROLE_COLORS = TOKEN_ROLES.map((_, role) => `var(${colorVariable(role)})`)
 
 export const TOKEN_CSS = ROLE_CLASSES.map(
-  (name, role) => `.${name}{color:${ROLE_COLORS[role]!}}`
+  (name, role) =>
+    `.${name}{color:${ROLE_COLORS[role]!};font-style:var(--${name}-style,normal);font-weight:var(--${name}-weight,normal);letter-spacing:calc(var(--salp-code-cell,1ch) - 1ch)}`
 ).join('')
+
+/** Bits used by both painters. A glyph atlas only needs tables for the faces it sees. */
+export function readFaces(style: CSSStyleDeclaration, faces: Uint8Array): number {
+  let styled = 0
+  for (let i = 1; i < ROLE_CLASSES.length; i++) {
+    const name = '--' + ROLE_CLASSES[i]
+    const weight = style.getPropertyValue(name + '-weight').trim()
+    faces[i] =
+      Number(weight === 'bold' || weight === '700') |
+      (style.getPropertyValue(name + '-style').trim() === 'italic' ? 2 : 0)
+    if (faces[i]) styled |= 1 << i
+  }
+  return styled
+}
+
+function usesFace(mask: number, runs: TokenRuns) {
+  for (let i = 0; i < runs.length; i++) if (mask & (1 << runRole(runs.data[i]!))) return true
+  return false
+}
 
 /**
  * Writes rows to the DOM. A row whose characters are all equally wide stays a single text node, and
@@ -43,7 +63,10 @@ export class SpanPainter implements Painter {
   readonly inPage = true
 
   /** Touch devices show their own selection, which needs letters that have their color themselves. */
-  constructor(private readonly usesGradients: boolean) {}
+  constructor(
+    private readonly usesGradients: boolean,
+    private readonly fonts?: { styled: number }
+  ) {}
 
   paint(row: Row, runs: TokenRuns): void {
     runs.joinSpaces(row.text)
@@ -55,7 +78,10 @@ export class SpanPainter implements Painter {
     }
     const look = row.labels.length
       ? LABELED
-      : this.usesGradients && row.measurable && !row.hasTabs
+      : this.usesGradients &&
+          row.measurable &&
+          !row.hasTabs &&
+          (!this.fonts?.styled || !usesFace(this.fonts.styled, runs))
         ? GRADIENT
         : SPANS
     if (look !== row.look || look === LABELED) {

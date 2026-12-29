@@ -7,7 +7,7 @@ import type { Painter } from '../view/painter'
 import { LABEL, MOST_COLORS, PALETTE } from '../view/palette'
 import type { Row } from '../view/row'
 import type { Canvas, Surface, SurfaceMetrics } from '../view/surface'
-import { GLYPH_OFFSET, SUBPIXELS, type GlyphAtlas } from './atlas'
+import { STYLED_OFFSET, GLYPH_OFFSET, SUBPIXELS, type GlyphAtlas } from './atlas'
 import { releaseAtlas, useAtlas, type TextGpu } from './gpu'
 import {
   BOX_SIZE,
@@ -102,6 +102,8 @@ export class GpuSurface implements Surface, Canvas {
   private atlasGeneration = 0
 
   private metrics: SurfaceMetrics = {
+    faces: new Uint8Array(0),
+    styled: 0,
     width: 0,
     height: 0,
     charWidth: 8,
@@ -118,6 +120,10 @@ export class GpuSurface implements Surface, Canvas {
   /** Colors that are not in the palette, by their CSS. */
   private readonly colors = new Map<string, number>()
   private nextColor = MOST_COLORS
+
+  sibling() {
+    return new GpuSurface(this.programs)
+  }
 
   constructor(private readonly programs: TextGpu) {
     const { device } = programs.gpu
@@ -465,6 +471,10 @@ export class GpuSurface implements Surface, Canvas {
     const end = first + this.glyphsPerRow * GLYPH_FIELDS
     const runs = painted.data
     let run = 0
+    let role = painted.length ? runRole(runs[0]!) & ~AFTER_LABEL : 0
+    const faces = metrics.styled ? metrics.faces : undefined
+    let face = faces ? atlas.face(faces[role]!) : atlas
+    let shift = face === atlas ? 0 : STYLED_OFFSET - GLYPH_OFFSET
     let runEndsAt = painted.length ? runEnd(runs[0]!) : 0
     const layout = row.measurable ? undefined : this.layoutOf(row)
     const length = layout ? layout.clusters.length : text.length
@@ -504,14 +514,22 @@ export class GpuSurface implements Surface, Canvas {
       if (isEnd) break
       let glyph: number
       let left: number
-      let offset = index
+      const offset = layout ? layout.offsets[index]! : index
+      if (offset >= runEndsAt) {
+        do runEndsAt = runEnd(runs[++run]!)
+        while (offset >= runEndsAt)
+        role = runRole(runs[run]!) & ~AFTER_LABEL
+        if (faces) {
+          face = atlas.face(faces[role]!)
+          shift = face === atlas ? 0 : STYLED_OFFSET - GLYPH_OFFSET
+        }
+      }
       if (layout) {
         const cluster = layout.clusters[index]!
         left = Math.round(layout.lefts[index]! * scale)
         if (left > to) break
         if (left < from || cluster <= ' ') continue
-        offset = layout.offsets[index]!
-        glyph = atlas.cluster(cluster)
+        glyph = face.cluster(cluster)
       } else {
         const code = text.charCodeAt(index)
         if (code === TAB) {
@@ -523,12 +541,11 @@ export class GpuSurface implements Surface, Canvas {
         left = Math.floor(place / SUBPIXELS)
         if (left > to) break
         if (code === SPACE || left < from) continue
-        glyph = atlas.character(code, place % SUBPIXELS)
+        glyph = face.character(code, place % SUBPIXELS)
       }
       if (!glyph) continue
-      while (offset >= runEndsAt) runEndsAt = runEnd(runs[++run]!)
       if (at === end) return this.prepareLarger(row, visibleFrom, visibleTo)
-      glyphs[at++] = ((origin + left) << 8) | (runRole(runs[run]!) & ~AFTER_LABEL)
+      glyphs[at++] = ((origin + left + shift) << 8) | role
       glyphs[at++] = glyph
     }
     const count = at - first

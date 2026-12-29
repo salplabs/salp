@@ -1,9 +1,10 @@
-import { VisibleMarks } from '../features/visibleMarks'
-import { MarkBuffer, MarkSet } from '../marks/markSet'
-import { mainRange, singleSelection } from '../model/selection'
-import type { BlockHandle } from '../view/blocks'
-import type { EditorView } from '../view/editorView'
-import { defineColor, defineMark, markValue, paintOf } from '../view/palette'
+import { gitChanges } from '../overviewSources'
+import { VisibleMarks } from '../../features/visibleMarks'
+import { MarkBuffer, MarkSet } from '../../marks/markSet'
+import { mainRange, singleSelection } from '../../model/selection'
+import type { BlockHandle } from '../../view/blocks'
+import type { EditorView } from '../../view/editorView'
+import { defineColor, defineMark, markValue, paintOf } from '../../view/palette'
 import type { ChangeKind, LineChange, LineChanges } from './lineChanges'
 import { installDiffStyle, RemovedLines } from './removedLines'
 import { changedWords } from './words'
@@ -48,6 +49,7 @@ export class ChangeMarkers {
     readonly changes: LineChanges
   ) {
     installDiffStyle()
+    gitChanges.set(view, changes)
     this.stripes = new VisibleMarks(view, (from, to, found) => this.collect(from, to, found))
     const onKey = (event: KeyboardEvent) => this.handleKey(event)
     view.keyHandlers.push(onKey)
@@ -69,6 +71,7 @@ export class ChangeMarkers {
 
   dispose(): void {
     this.show(-1)
+    gitChanges.delete(this.view)
     for (const cleanup of this.cleanups) cleanup()
   }
 
@@ -136,6 +139,7 @@ export class ChangeMarkers {
   }
 
   private update(): void {
+    this.view.requestRender()
     this.stripes.refresh()
     const { inserted, insertedMarks, card } = this
     inserted.clear()

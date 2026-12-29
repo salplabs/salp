@@ -6,6 +6,7 @@ import { mainRange, singleSelection } from '../model/selection'
 import { Text } from '../text/text'
 import { createEditor, stubPage } from '../testPage'
 import { Matcher, type SearchQuery } from './matcher'
+import { linkedEditing } from './linkedEditing'
 import { Search } from './search'
 import { SelectionMatches } from './selectionMatches'
 
@@ -112,6 +113,26 @@ it('replaces thousands of matches with few changes', () => {
   expect(model.text.toString()).toBe('cc b\n'.repeat(5000))
   model.undo()
   expect(search.count).toBe(5000)
+})
+
+it('lets the first frame paint before scanning the rest of a large file', async () => {
+  vi.useFakeTimers()
+  const { model, view } = createEditor('start\n' + 'a'.repeat(1 << 20) + 'tail')
+  const search = new Search(view)
+  try {
+    search.query = { text: 'tail' }
+    await vi.advanceTimersByTimeAsync(8)
+    expect(search.isComplete).toBe(false)
+    search.query = { text: 'start' }
+    await vi.advanceTimersByTimeAsync(100)
+    expect(search.count).toBe(1)
+    expect(search.go(1)).toBe(true)
+    expect(mainRange(model.selection).head).toBe(5)
+  } finally {
+    search.dispose()
+    view.dispose()
+    model.dispose()
+  }
 })
 
 it('shows visible matches before it has gone through a large text', async () => {
@@ -276,6 +297,61 @@ it('keeps what replaces the text in front of a scope out of it', () => {
   edit(3, 3, 'bar')
   edit(9, 9, 'bar')
   expect(search.count).toBe(3)
+  search.dispose()
+  view.dispose()
+})
+
+it('preserves the case of each source after expanding captures', () => {
+  const { view, model } = createEditor('FOO Foo foo fOo')
+  const search = new Search(view)
+  search.query = { text: '(foo)', replacement: 'bar', preserveCase: true, isRegex: true }
+  expect(search.replaceAll()).toBe(4)
+  expect(model.text.toString()).toBe('BAR Bar bar bar')
+  search.dispose()
+  view.dispose()
+})
+
+it('keeps explicit replacements inside the search scope during linked editing', async () => {
+  for (const all of [false, true]) {
+    const { model, view } = createEditor('t.foo + t.foo')
+    model.select(singleSelection(2, 5))
+    linkedEditing(Int32Array.of(2, 10), 3, () => false)(view)
+    expect(model.extendEdit).toBeDefined()
+    const search = new Search(view)
+    search.query = { text: 'foo', replacement: 'bar', inSelection: true }
+    if (all) expect(await search.replaceAll()).toBe(1)
+    else expect(search.replace()).toBe(true)
+    expect(model.text.toString()).toBe('t.bar + t.foo')
+    expect(model.extendEdit).toBeUndefined()
+    model.undo()
+    expect(model.text.toString()).toBe('t.foo + t.foo')
+    search.dispose()
+    view.dispose()
+  }
+})
+
+it('does not repeat zero-width matches at a split surrogate pair', async () => {
+  const prefix = 'a'.repeat(8191)
+  const suffix = '😀' + 'x'.repeat(70000)
+  const { model, view } = createEditor(prefix + suffix)
+  const search = new Search(view)
+  search.query = { text: '(?=😀)', isRegex: true, replacement: '!' }
+  expect(await search.replaceAll()).toBe(1)
+  expect(model.text.toString()).toBe(prefix + '!' + suffix)
+  search.dispose()
+  view.dispose()
+})
+
+it('drops obsolete whole-word hits while rescanning a large paste', () => {
+  const { model, view } = createEditor('foo')
+  const search = new Search(view)
+  search.query = { text: 'foo', replacement: 'bar', wholeWord: true }
+  expect(search.count).toBe(1)
+  model.edit({ changes: [{ from: 3, to: 3, insert: model.text.create('x'.repeat(300000)) }] })
+  expect(search.isComplete).toBe(false)
+  expect(search.go(1)).toBe(false)
+  expect(search.replace()).toBe(false)
+  expect(model.text.slice(0, 4)).toBe('foox')
   search.dispose()
   view.dispose()
 })

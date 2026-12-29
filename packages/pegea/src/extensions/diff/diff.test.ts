@@ -1,5 +1,5 @@
-import { expect, it } from 'vite-plus/test'
-import { Text } from '../text/text'
+import { expect, it, vi } from 'vite-plus/test'
+import { Text } from '../../text/text'
 import { compareLines, diffLines } from './lines'
 import { FIELDS, Hunks } from './sequences'
 import { diffWords } from './words'
@@ -19,6 +19,18 @@ it('finds lines that were added, changed and removed', () => {
   expect(lines('ab', 'aab')).toEqual([[0, 1, 0, 1]])
   expect(lines('x\nx\nx', 'x\nx')).toHaveLength(1)
   expect(lines('b\nab', 'b\nb')).toEqual([[1, 2, 1, 2]])
+})
+
+it('detects an insertion on a long single line without materializing either line', () => {
+  const base = Text.of('a'.repeat(2 << 20))
+  const next = base.replace(1000, 1000, base.create('x'))
+  const a = vi.spyOn(base, 'slice'),
+    b = vi.spyOn(next, 'slice')
+  expect(listed(diffLines(base, next))).toEqual([[0, 1, 0, 1]])
+  expect(a).not.toHaveBeenCalled()
+  expect(b).not.toHaveBeenCalled()
+  a.mockRestore()
+  b.mockRestore()
 })
 
 it('gets from any text to any other', () => {

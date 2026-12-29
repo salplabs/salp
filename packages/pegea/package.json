@@ -13,7 +13,8 @@
     "./lexer/test": "./src/lexer/test.ts",
     "./files": "./src/files/files.ts",
     "./features": "./src/features/index.ts",
-    "./diff": "./src/diff/index.ts",
+    "./extensions/diff": "./src/extensions/diff/index.ts",
+    "./extensions/*": "./src/extensions/*.ts",
     "./gpu": "./src/gpu/index.ts",
     "./bench": "./bench/chromium.mjs"
   },

@@ -11,6 +11,8 @@ import {
 } from './selection'
 
 export interface Edit extends DocumentEdit {
+  /** Apply only the specified changes, without mirroring them to linked ranges. */
+  readonly exact?: boolean
   /** Positions in the new text. Without it, the selection moves with the text around it. */
   readonly selection?: Selection
 }
@@ -19,6 +21,7 @@ const MOST_EARLIER_SELECTIONS = 50
 
 /** A document along with the selection of one editor, without any view. */
 export class EditorModel {
+  extendEdit?: (edit: Edit) => Edit
   private currentSelection = singleSelection(0)
   /** What the selection becomes with the edit that is under way. */
   private nextSelection: Selection | undefined
@@ -58,6 +61,7 @@ export class EditorModel {
       if (edit.selection) this.select(edit.selection)
       return true
     }
+    if (this.extendEdit && !edit.exact) edit = this.extendEdit(edit)
     this.nextSelection = edit.selection
     try {
       return this.document.edit({ ...edit, selection: this.currentSelection })

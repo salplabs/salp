@@ -1,11 +1,13 @@
-import type { Language } from '../language/language'
-import { MarkBuffer, MarkSet } from '../marks/markSet'
-import { EditorDocument } from '../model/document'
-import { EditorModel } from '../model/editorModel'
-import { Text } from '../text/text'
-import type { BlockContent, BlockHandle } from '../view/blocks'
-import { EditorView, type EditorViewOptions } from '../view/editorView'
-import { defineColor, defineMark, markValue, paintOf } from '../view/palette'
+import { VisibleMarks } from '../../features/visibleMarks'
+import { Split } from '../split'
+import type { Language } from '../../language/language'
+import { MarkBuffer, MarkSet } from '../../marks/markSet'
+import { EditorDocument } from '../../model/document'
+import { EditorModel } from '../../model/editorModel'
+import { Text } from '../../text/text'
+import type { BlockContent, BlockHandle } from '../../view/blocks'
+import { EditorView, type EditorViewOptions } from '../../view/editorView'
+import { defineColor, defineMark, markValue, paintOf } from '../../view/palette'
 import { INSERTED, INSERTED_TEXT } from './changeMarkers'
 import { LineChanges } from './lineChanges'
 import { changesBetween } from './lines'
@@ -33,7 +35,14 @@ const found = new MarkBuffer()
 /** Shows two versions of a text in one: the new one, with the lines it lost in between. */
 export class DiffView {
   readonly view: EditorView
+  split?: Split
+  private timer = 0
+  private readonly untrack: () => void
+  private readonly shared: boolean
   private readonly changes: LineChanges
+  private readonly plus: VisibleMarks
+  private readonly lines = new MarkBuffer()
+  private readonly parts = new MarkBuffer()
   private readonly marks = new MarkSet()
   private readonly words = new MarkSet()
   private blocks: BlockHandle[] = []
@@ -43,12 +52,13 @@ export class DiffView {
 
   constructor(
     parent: HTMLElement,
-    old: string,
-    next: string,
+    private baseline: string,
+    next: string | EditorDocument,
     private readonly options: DiffViewOptions
   ) {
     installDiffStyle()
-    const document = new EditorDocument(next, options.language)
+    const document = typeof next === 'string' ? new EditorDocument(next, options.language) : next
+    this.shared = typeof next !== 'string'
     this.view = new EditorView(parent, new EditorModel(document), {
       wraps: true,
       folding: false,
@@ -56,13 +66,31 @@ export class DiffView {
       indentGuides: false,
       label: 'Text comparison',
       ...options,
-      readOnly: true
+      readOnly: !this.shared || !!options.readOnly
     })
     this.changes = new LineChanges(document)
-    this.changes.base = Text.of(old, options.language)
+    this.changes.base = Text.of(baseline, options.language)
+    this.plus = new VisibleMarks(this.view, (from, to, buffer) => {
+      const { text } = document
+      const first = text.lineAt(from),
+        last = text.lineAt(to)
+      for (let i = this.changes.indexFrom(first); i < this.changes.length; i++) {
+        const change = this.changes.at(i)
+        if (change.from > last) break
+        for (let line = Math.max(first, change.from); line < change.to && line <= last; line++) {
+          const start = text.lineStart(line)
+          buffer.push(start, start, PLUS)
+        }
+      }
+    })
     this.view.showMarks(this.marks)
     this.view.showMarks(this.words)
-    document.track(this.opened)
+    this.untrack = document.track(this.opened)
+    if (this.shared)
+      this.changes.subscribe(() => {
+        clearTimeout(this.timer)
+        this.timer = window.setTimeout(() => this.show(), 160)
+      })
     if (options.onComment) {
       this.view.gutterHint = HINT
       this.view.gutterHandlers.push(line => this.openComment(line))
@@ -70,8 +98,15 @@ export class DiffView {
     this.show()
   }
 
-  get old(): string {
-    return this.changes.base!.toString()
+  get old() {
+    return this.baseline
+  }
+
+  sideBySide(enabled: boolean) {
+    if (!!this.split === enabled) return
+    this.split?.dispose()
+    this.split = enabled ? new Split(this.view, this.changes.base!) : undefined
+    this.show()
   }
 
   /** Changes both texts, without losing the selection and what is on the screen. */
@@ -79,24 +114,39 @@ export class DiffView {
     const { document } = this.view.model
     const { text } = document
     const isSameOld = old === this.old
-    const changes = changesBetween(text, Text.of(next))
+    const changes = this.shared ? [] : changesBetween(text, Text.of(next))
     if (isSameOld && !changes.length) return
-    document.edit({ changes, history: false })
-    if (!isSameOld) this.changes.base = Text.of(old, this.options.language)
+    if (changes.length) document.edit({ changes, history: false })
+    if (!isSameOld) {
+      this.baseline = old
+      this.changes.base = Text.of(old, this.options.language)
+    }
+    if (!isSameOld && this.split) {
+      this.split.dispose()
+      this.split = new Split(this.view, this.changes.base!)
+    }
     this.show()
   }
 
   dispose(): void {
+    clearTimeout(this.timer)
+    this.untrack()
+    this.plus.dispose()
+    this.split?.dispose()
+    this.view.model.dispose()
     this.changes.dispose()
     this.view.dispose()
   }
 
   private show(): void {
-    const { view, changes, marks, words } = this
+    clearTimeout(this.timer)
+    const { view, changes, marks, words, split } = this
+    split?.reset()
     const { text, language } = view.model
     const base = changes.base!
-    const lines = new MarkBuffer()
-    const parts = new MarkBuffer()
+    const { lines, parts } = this
+    lines.clear()
+    parts.clear()
     const blocks: BlockContent[] = []
     view.unfoldAll()
     view.removeBlocks(this.blocks)
@@ -105,28 +155,35 @@ export class DiffView {
       this.opened.collect(text.lineStart(from), text.lineEnd(to - 1), found)
       return found.length > 0
     }
-    let unchangedFrom = 0
+    let unchangedFrom = 0,
+      offset = 0
     for (let index = 0; index <= changes.length; index++) {
       const change = index < changes.length ? changes.at(index) : undefined
       const first = unchangedFrom && unchangedFrom + MARGIN
       const last = change ? change.from - MARGIN : text.lines
-      if (changes.length && last - first >= FEWEST_HIDDEN && !isOpened(first, last))
-        blocks.push(this.hide(first, last))
+      if (changes.length && last - first >= FEWEST_HIDDEN && !isOpened(first, last)) {
+        const block = this.hide(first, last)
+        blocks.push(block)
+        split?.hide(block.line + offset, last - block.line - 1, block)
+      }
       if (!change) break
       const { oldFrom, oldTo, from, to, kind } = change
       unchangedFrom = to
+      offset = oldTo - to
+      split?.change(oldFrom, oldTo, from, to, blocks)
       let removedParts: number[] = []
       // A deleted file still has one empty line.
       if (from < to && text.length) {
         const start = text.lineStart(from)
         const end = text.lineEnd(to - 1)
         lines.push(start, end, INSERTED)
-        for (let line = from; line < to; line++) {
-          const at = text.lineStart(line)
-          lines.push(at, at, PLUS)
-        }
         // A new file is one change, not a line that was edited.
-        if (kind === 'modified' && base.length) {
+        if (
+          kind === 'modified' &&
+          base.length &&
+          end - start <= 20000 &&
+          base.lineEnd(oldTo - 1) - base.lineStart(oldFrom) <= 20000
+        ) {
           const oldText = base.slice(base.lineStart(oldFrom), base.lineEnd(oldTo - 1))
           const { removed, added } = changedWords(oldText, text.slice(start, end))
           removedParts = removed
@@ -134,7 +191,7 @@ export class DiffView {
             parts.push(start + added[at]!, start + added[at + 1]!, INSERTED_TEXT)
         }
       }
-      if (!base.length) continue
+      if (split || !base.length) continue
       const isAtEnd = from >= text.lines
       for (let line = oldFrom; line < oldTo; line += LINES_PER_BLOCK) {
         const end = Math.min(oldTo, line + LINES_PER_BLOCK)
@@ -159,8 +216,10 @@ export class DiffView {
         })
       }
     }
+    this.plus.refresh()
     marks.replace(0, Infinity, lines)
     words.replace(0, Infinity, parts)
+    split?.finish()
     this.blocks = view.addBlocks(blocks)
     view.requestRender()
   }
