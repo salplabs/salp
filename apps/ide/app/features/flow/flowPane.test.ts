@@ -6,6 +6,7 @@ import { EVENT, GROUP } from '@salpland/editor-flow'
 import { flowMenu } from './flowMenu'
 import type { EditorDocument } from '@salpland/pegea/document'
 import { FlowPane } from './flowPane'
+import { findPalette } from './flowPalettes'
 import { closeFlowPanes, ENTITY, offerSlots, openFlowPane } from './flowPaneFixture'
 
 beforeEach(() => {
@@ -239,6 +240,229 @@ describe('lists', () => {
     expect(pane.state.now.recent).toEqual(['minecraft:scale'])
     pane.addComponent('minecraft:scale', {}, { x: 5000, y: 5000 })
     expect(pane.notice.now).toBeTruthy()
+  })
+
+  describe('with components from the language server', () => {
+    const slot = (path: string[], title: string) => ({ path, title, isDefinition: true })
+    const offer = (pane: FlowPane) => {
+      pane.catalogs.catalog.set({
+        ...pane.catalogs.catalog.now,
+        components: [
+          { name: 'minecraft:ageable', value: {}, words: 'adds a timer for growing up' },
+          { name: 'minecraft:behavior.send_event', value: {}, words: 'sends an event' },
+          { name: 'minecraft:scale', value: { value: 1 }, words: 'sets how large it is' },
+          { name: 'minecraft:timer', value: { time: 1 }, words: 'waits for a moment' }
+        ],
+        events: ['minecraft:entity_spawned'],
+        slots: new Map([
+          ['minecraft:ageable', [slot(['grow_up'], 'Grow Up')]],
+          ['minecraft:behavior.send_event', [slot(['event_choices'], 'Event Choices')]],
+          ['minecraft:timer', [slot(['time_down_event'], 'Time Down')]]
+        ])
+      })
+      flush()
+    }
+    const labels = (pane: FlowPane, query = '') => listed(pane, query).map(item => item.label)
+
+    it('finds everything about events, whatever it is called', async () => {
+      const { pane } = await openFlowPane()
+      offer(pane)
+      pane.add(NONE, 5000, 5000)
+      const found = labels(pane, 'event')
+      expect(found).toEqual(
+        expect.arrayContaining([
+          'Behavior send event',
+          'Timer',
+          'Ageable',
+          'minecraft:entity_spawned'
+        ])
+      )
+      expect(found).not.toContain('Scale')
+      expect(found.at(-1)).toMatch(/^New/)
+    })
+
+    it('finds a component by what it does, after what somebody typed as a new name', async () => {
+      const { pane } = await openFlowPane()
+      offer(pane)
+      pane.add(NONE, 5000, 5000)
+      expect(labels(pane, 'large')).toEqual([
+        'New event large',
+        'New component group large',
+        'Scale'
+      ])
+      expect(labels(pane, 'timer').slice(0, 1)).toEqual(['Timer'])
+    })
+
+    it('offers all components that a group does not have at its pins, and adds them there', async () => {
+      const { pane, header, json } = await openFlowPane()
+      offer(pane)
+      for (const pin of [rightPin(header('demo:baby')), leftPin(header('demo:baby'))]) {
+        pane.add(pin, 5000, 5000)
+        expect(labels(pane)).toEqual(expect.arrayContaining(['Scale', 'Timer']))
+        const added = listed(pane).flatMap(item => item.component ?? [])
+        expect(added).not.toContain('minecraft:ageable')
+      }
+      pick(pane, 'Scale')
+      expect(json().component_groups['demo:baby']).toEqual({
+        'minecraft:ageable': { duration: 1200 },
+        'minecraft:scale': { value: 1 }
+      })
+      expect(json().components).not.toHaveProperty('minecraft:scale')
+    })
+
+    it('tells the events of one component apart', async () => {
+      const { pane, header } = await openFlowPane()
+      const slot = (path: string, title: string) => ({ path: [path], title, isDefinition: false })
+      pane.catalogs.catalog.set({
+        ...pane.catalogs.catalog.now,
+        components: [
+          { name: 'minecraft:admire_item', value: {} },
+          { name: 'minecraft:rideable', value: {} }
+        ],
+        slots: new Map([
+          ['minecraft:admire_item', [slot('spawn_event', 'Spawn')]],
+          ['minecraft:rideable', [slot('on_enter', 'Enter'), slot('on_exit', 'Exit')]]
+        ])
+      })
+      flush()
+      pane.add(leftPin(header('demo:grown')), 5000, 5000)
+      expect(labels(pane).slice(-3)).toEqual(['Admire item', 'Rideable: Enter', 'Rideable: Exit'])
+    })
+
+    it('offers local triggers only for events on this entity', async () => {
+      const { pane, header } = await openFlowPane(
+        ENTITY.replace(
+          '"demo:grown": {}',
+          '"demo:grown": { "trigger": { "event": "demo:away", "target": "other" } }, "demo:here": { "trigger": "demo:missing" }'
+        )
+      )
+      offer(pane)
+      pane.add(leftPin(header('demo:away')), 5000, 5000)
+      expect(listed(pane)).toEqual([])
+      pane.add(leftPin(header('demo:missing')), 5000, 5000)
+      expect(labels(pane)).toContain('Timer: Time Down')
+    })
+
+    it.each(['null', '[]'])(
+      'keeps the original wire when the destination group is %s',
+      async value => {
+        const { pane, card, header, json } = await openFlowPane(
+          ENTITY.replace('"demo:baby": {', `"demo:invalid": ${value}, "demo:baby": {`)
+        )
+        offer(pane)
+        const before = json()
+        const node = card('demo:invalid', GROUP)
+        const to = leftPin(header('demo:baby'))
+        const replaces = pane.flow.graph.firstWire[to]!
+        pane.moveWire(replaces, rightPin(header('demo:invalid')), to)
+        expect(listed(pane)).toEqual([])
+        pane.addTrigger(
+          { kind: 'component', node, event: 'demo:grown', replaces },
+          'minecraft:timer',
+          slot(['time_down_event'], 'Time Down'),
+          {}
+        )
+        expect(json()).toEqual(before)
+        expect(pane.flow.graph.firstWire[to]).toBe(replaces)
+        expect(pane.state.now.recent).toEqual([])
+        expect(pane.handle.canUndo!()).toBe(false)
+      }
+    )
+
+    it('finds an existing trigger by its JSON key and its title', async () => {
+      const { pane, header } = await openFlowPane()
+      offer(pane)
+      const { catalog } = pane.catalogs
+      catalog.set({
+        ...catalog.now,
+        components: [{ name: 'minecraft:ageable', value: {}, title: 'Growing Up' }]
+      })
+      flush()
+      pane.connectPins(rightPin(header('demo:baby')), leftPin(header('demo:grown')))
+      for (const query of ['minecraft:ageable', 'ageable', 'Growing Up'])
+        expect(labels(pane, query)).toEqual(['Growing Up: Grow Up'])
+    })
+
+    it('adds a component that triggers an event, from the pin of the event', async () => {
+      const { pane, header, json, card } = await openFlowPane()
+      offer(pane)
+      pane.add(leftPin(header('demo:grown')), 5000, 5000)
+      expect(labels(pane)).not.toContain('Scale')
+      pick(pane, 'Timer')
+      expect(json().components['minecraft:timer']).toEqual({
+        time: 1,
+        time_down_event: { event: 'demo:grown', target: 'self' }
+      })
+      expect(pane.flow.selected()).toEqual([card('timer')])
+      expect(pane.state.now.recent).toEqual(['minecraft:timer'])
+      await pane.handle.undo!()
+      expect(json().components).not.toHaveProperty('minecraft:timer')
+    })
+  })
+
+  describe('what components are called', () => {
+    const rowsOf = ({ flow: { graph } }: FlowPane, node: number) =>
+      Array.from({ length: graph.rowCount[node]! }, (_, index) =>
+        graph.strings.text(graph.label[graph.firstRow[node]! + index]!)
+      )
+    const titled = async (viewState = {}) => {
+      const opened = await openFlowPane(
+        ENTITY.replace(
+          '"minecraft:ageable"',
+          '"minecraft:behavior.nap_time": {}, "minecraft:ageable"'
+        ),
+        '',
+        { viewState }
+      )
+      const { catalog } = opened.pane.catalogs
+      const add = () => {
+        catalog.set({
+          ...catalog.now,
+          components: [
+            { name: 'minecraft:ageable', value: {}, title: 'Growing Up' },
+            { name: 'minecraft:behavior.nap_time', value: {} },
+            { name: 'minecraft:npc', value: {}, title: 'NPC' }
+          ]
+        })
+        flush()
+      }
+      return { ...opened, add }
+    }
+
+    it('is their title once somebody knows it, and else their key in words', async () => {
+      const { pane, card, add } = await titled()
+      const [ageable, nap] = [card('ageable'), card('behavior.nap_time')]
+      pane.select([ageable], pane.flow.graph.firstRow[ageable]! + 1)
+      expect(pane.title(ageable)).toBe('Ageable')
+      add()
+      expect(rowsOf(pane, ageable)).toEqual(['Growing Up', 'Duration'])
+      expect(pane.title(nap)).toBe('Behavior nap time')
+      expect(pane.selection.now.summary).toContain('Growing Up: Duration')
+      expect(pane.view.scene.selectedRow).toBe(pane.flow.graph.firstRow[ageable]! + 1)
+    })
+
+    it('is their key if somebody wants that, which the pane remembers', async () => {
+      const { pane, card, add } = await titled({ showsKeys: true })
+      add()
+      expect(rowsOf(pane, card('ageable'))).toEqual(['ageable', 'duration'])
+      expect(pane.title(card('behavior.nap_time'))).toBe('behavior.nap_time')
+      pane.toggleKeys()
+      expect(rowsOf(pane, card('ageable'))).toEqual(['Growing Up', 'Duration'])
+      expect(pane.state.now.showsKeys).toBe(false)
+    })
+
+    it('is not all that they can be found by', async () => {
+      const { pane, card, add } = await titled()
+      add()
+      pane.add(NONE, 5000, 5000)
+      expect(listed(pane, 'npc')[0]).toMatchObject({ label: 'NPC', detail: 'npc' })
+      const { nodes } = findPalette(pane, 'ageable')
+      expect(nodes).toEqual([card('ageable')])
+      pane.toggleKeys()
+      flush()
+      expect(findPalette(pane, 'growing').nodes).toEqual([card('ageable')])
+      expect(listed(pane, 'npc')[0]).toMatchObject({ label: 'npc', detail: undefined })
+    })
   })
 
   it('finds cards, and goes from one to the next', async () => {

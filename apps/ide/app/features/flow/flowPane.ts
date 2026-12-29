@@ -12,6 +12,7 @@ import {
 import { GraphView, Minimap, neighbour, type Host } from '@salpland/catena'
 import {
   align,
+  COMPONENT,
   DEFAULTS,
   EVENT,
   EVENT_IN,
@@ -41,6 +42,7 @@ import { controlsDialog } from '~/workbench/panels/controlsDialog'
 import type { DocumentResource } from '~/workbench/resources/editorResources'
 import { Cell } from '~/utils/cell'
 import { FlowCatalogs, type FlowCatalog } from './flowCatalogs'
+import { flowNames, type ComponentNames } from './flowNames'
 import type { FlowEditorCapabilities } from './flowContracts'
 import { flowEditorViewState, withRecent, type FlowEditorViewState } from './flowEditorState'
 import { flowMenu, type FlowMenuItem } from './flowMenu'
@@ -97,6 +99,8 @@ export type FlowOverlay =
       readonly node: number
       index: number
       readonly pointer: string
+      /** It shows more than its row by now, so it can stay without it. */
+      isWide?: boolean
     }
 
 export interface FlowSelection {
@@ -158,6 +162,8 @@ export class FlowPane implements Host {
   private readonly stops: (() => void)[] = []
   private noticeTimer: ReturnType<typeof setTimeout> | undefined
   private slots: FlowCatalog['slots'] = null
+  /** What components are called now. */
+  naming: ComponentNames
   private overlayElement: HTMLElement | null = null
   private overlayWidth = 0
   private overlayHeight = 0
@@ -171,7 +177,8 @@ export class FlowPane implements Host {
     this.state = new Cell(flowEditorViewState(viewState))
     this.layoutFile = new FlowLayoutFile(layout.document)
     const saved = this.layoutFile.read(this.key)
-    this.flow = new FlowDocument(source.document, saved ?? undefined)
+    this.naming = flowNames([], this.state.now.showsKeys)
+    this.flow = new FlowDocument(source.document, saved ?? undefined, this.naming)
     this.actions = new FlowActions(this.flow)
     this.view = new GraphView(this.flow.graph, this)
     this.catalogs = new FlowCatalogs(filePath, source.document, () => {
@@ -217,7 +224,12 @@ export class FlowPane implements Host {
       this.flow.subscribe(this.onSource),
       this.layoutFile.subscribe(this.onLayout)
     )
-    this.catalogs.catalog.onChange = ({ slots }) => {
+    let known: FlowCatalog['components'] = []
+    this.catalogs.catalog.onChange = ({ slots, components }) => {
+      if (components !== known) {
+        known = components
+        this.rename()
+      }
       if (!slots || slots === this.slots) return
       this.slots = slots
       this.flow.setTriggers(slots)
@@ -258,9 +270,13 @@ export class FlowPane implements Host {
       const row = this.rowOf(this.overlayMark)
       const entry = row === NONE ? NONE : flow.entryOfRow(row)
       const isThere =
-        entry !== NONE && (overlay.kind === 'value' || flow.tape.pointer(entry) === overlay.pointer)
-      if (!isThere) this.close()
-      else {
+        entry !== NONE &&
+        (overlay.kind === 'value' || overlay.isWide || flow.tape.pointer(entry) === overlay.pointer)
+      if (!isThere) {
+        // It stays where it is on the screen.
+        if (overlay.kind === 'form' && overlay.isWide) this.overlayMark = null
+        else this.close()
+      } else {
         overlay.index = graph.indexOfRow(row)
         this.overlayMark = this.markRow(row)
       }
@@ -475,10 +491,11 @@ export class FlowPane implements Host {
   }
 
   /** The wire that gets another start goes first, and both are one step for undo. */
-  settleQuestion({ replaces }: Question, answer: () => Changes | null): void {
+  private settleQuestion({ replaces }: Question, answer: () => Changes | null): boolean {
     const group = this.nextGroup()
-    if (replaces !== undefined && !this.apply(this.actions.disconnect(replaces), group)) return
-    this.apply(answer(), group)
+    if (replaces !== undefined && !this.apply(this.actions.disconnect(replaces), group))
+      return false
+    return this.apply(answer(), group)
   }
 
   /** The wires that look the same from both of their ends, in the order of the file. */
@@ -681,9 +698,41 @@ export class FlowPane implements Host {
     return ['Components', 'Component', 'Component group', 'Event', 'Steps', 'Mentioned'][kind]!
   }
 
+  /** Calls everything what the language server or the file calls it now. */
+  private rename(): void {
+    const { flow, view } = this
+    const selected = this.rowOf(this.rowMark)
+    const open = this.rowOf(this.overlayMark)
+    this.naming = flowNames(this.catalogs.catalog.now.components, this.state.now.showsKeys)
+    flow.setNames(this.naming)
+    this.rowMark = this.markRow(selected)
+    this.overlayMark = this.markRow(open)
+    this.selected()
+    view.invalidate()
+  }
+
+  toggleKeys(): void {
+    this.remember({ showsKeys: !this.state.now.showsKeys })
+    this.rename()
+  }
+
   title(node: number): string {
     const { graph } = this.flow
     return graph.strings.text(graph.label[graph.firstRow[node]!]!)
+  }
+
+  /** The name that a card has in the file, if what it shows is there. */
+  keyOf(node: number): string {
+    const { graph, tape } = this.flow
+    const entry = graph.tag[node]!
+    return entry === NONE || tape.key(entry) < 0 ? '' : tape.keyText(entry)
+  }
+
+  /** What a card can be found by, however it is called now. */
+  wordsOf(node: number): string {
+    const key = this.keyOf(node)
+    const isComponent = kindOf(this.flow.graph.look[node * 2]!) === COMPONENT
+    return isComponent ? `${key} ${this.naming.title(key)}`.toLowerCase() : ''
   }
 
   /** A card, and one of its rows if it is not the first one. */
@@ -764,7 +813,12 @@ export class FlowPane implements Host {
     const { graph } = this.flow
     this.openOverlay({
       kind: 'palette',
-      title: pin === NONE ? 'Add' : PIN_NAMES[graph.pinType(pin)]!,
+      title:
+        pin === NONE
+          ? 'Add'
+          : graph.hasFlag(graph.nodeOfRow(pin >> 1), FRAME)
+            ? 'Add or connect'
+            : PIN_NAMES[graph.pinType(pin)]!,
       ...place,
       sections: query => addPalette(this, pin, place, query)
     })
@@ -829,17 +883,21 @@ export class FlowPane implements Host {
     if (!name) this.edit(graph.firstRow[node]!)
   }
 
-  /** Adds a component to the selected group, or to the components that the entity always has. */
-  addComponent(name: string, value: unknown, place: Point): void {
+  /** The frame that a component goes to: at a place, or the selected one. */
+  frameFor(place: Point): number {
+    const frame = this.view.frameAt(place.x, place.y)
+    if (frame !== NONE) return frame
+    const { graph } = this.flow
+    const [node] = this.flow.selected()
+    if (node === undefined) return NONE
+    const owner = graph.parent[node] === NONE ? node : graph.parent[node]!
+    return graph.hasFlag(owner, FRAME) ? owner : NONE
+  }
+
+  /** Adds a component to a frame, or to the components that the entity always has. */
+  addComponent(name: string, value: unknown, place: Point, owner = NONE): void {
     const { flow, actions } = this
-    const { graph } = flow
-    let frame = this.view.frameAt(place.x, place.y)
-    if (frame === NONE) {
-      const [node] = flow.selected()
-      const owner =
-        node === undefined ? NONE : graph.parent[node] === NONE ? node : graph.parent[node]!
-      if (owner !== NONE && graph.hasFlag(owner, FRAME)) frame = owner
-    }
+    const frame = owner === NONE ? this.frameFor(place) : owner
     flow.nextPlace = place
     const changes =
       frame === NONE
@@ -847,14 +905,28 @@ export class FlowPane implements Host {
         : actions.addComponent(frame, name, value)
     const isAdded = this.apply(changes)
     flow.nextPlace = null
+    this.addedComponent(frame, name)
+    if (!isAdded) this.tell('This component is there already.')
+  }
+
+  /** Adds a component that triggers an event. */
+  addTrigger(question: Question, name: string, slot: EventSlot, value: unknown): void {
+    if (!this.actions.canAddTrigger(question.node, name)) return
+    const added = this.settleQuestion(question, () =>
+      this.actions.answerWithNew(question, name, slot, value)
+    )
+    if (added) this.addedComponent(question.node, name)
+  }
+
+  /** Remembers a component, and shows its card. */
+  private addedComponent(owner: number, name: string): void {
+    const { graph } = this.flow
     this.remember({ recent: withRecent(this.state.now.recent, name) })
-    if (frame === NONE) frame = this.defaultFrame()
-    const short = name.replace(/^minecraft:/, '')
+    const frame = owner === NONE ? this.defaultFrame() : owner
     for (let at = 0; at < graph.nodeCount; at++) {
       const node = graph.order[at]!
-      if (graph.parent[node] === frame && this.title(node) === short) this.show(node, false)
+      if (graph.parent[node] === frame && this.keyOf(node) === name) this.show(node, false)
     }
-    if (!isAdded) this.tell('This component is there already.')
   }
 
   private defaultFrame(): number {
@@ -1081,6 +1153,7 @@ export class FlowPane implements Host {
       this.putOverlay((overlay.x - scene.x) * scene.scale, (overlay.y - scene.y) * scene.scale)
       return
     }
+    if (!this.overlayMark) return
     const node = graph.visibleNode(overlay.node) * 4
     const pin = leftPin(graph.firstRow[overlay.node]! + overlay.index)
     const left = (graph.box[node]! - scene.x) * scene.scale
@@ -1340,6 +1413,8 @@ export class FlowPane implements Host {
     isSnapping: () => this.state.value.isSnapping,
     toggleMinimap: () => this.toggleMinimap(),
     toggleSnapping: () => this.toggleSnapping(),
+    showsKeys: () => this.state.value.showsKeys,
+    toggleKeys: () => this.toggleKeys(),
     add: () => this.add(),
     addEvent: () => this.addNamed('events', null, this.view.pointerPlace),
     addGroup: () => this.addNamed('component_groups', null, this.view.pointerPlace),

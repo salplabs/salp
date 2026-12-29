@@ -246,3 +246,31 @@ it('makes room for a card that grows, and takes it back with an undo', () => {
   document.history.undo(document, { ranges: [], main: 0 } as never)
   expect([x, y, z].map(top)).toEqual(before)
 })
+
+it('calls components something else without building any card again', () => {
+  const many = Array.from({ length: 12 }, (_, index) => `"max_${index}": ${index}`)
+  const source = ENTITY.replace(
+    '"minecraft:is_baby": {}',
+    `"minecraft:is_baby": {}, "minecraft:long_one": { ${many} }, "minecraft:event": { "event": "demo:pet" }`
+  )
+  const names = {
+    component: (key: string) => `<${key}>`,
+    property: (key: string) => `[${key}]`
+  }
+  const { flow } = open(source)
+  const { graph } = flow
+  const wires = Array.from(graph.wireTag)
+  flow.setNames(names)
+  const fresh = new FlowDocument(new EditorDocument(source), undefined, names)
+  const labels = ({ graph }: FlowDocument) =>
+    Array.from(graph.order.subarray(0, graph.nodeCount), node =>
+      Array.from({ length: graph.rowCount[node]! }, (_, index) =>
+        graph.strings.text(graph.label[graph.firstRow[node]! + index]!)
+      )
+    )
+  expect(labels(flow)).toEqual(labels(fresh))
+  expect(labels(flow)).toContainEqual(['<minecraft:interact>', '[on_interact]'])
+  expect(labels(flow)).toContainEqual(['<minecraft:event>', 'Triggers'])
+  expect(labels(flow).flat()).toContain('4 more')
+  expect(Array.from(graph.wireTag)).toEqual(wires)
+})

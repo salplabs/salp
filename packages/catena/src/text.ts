@@ -22,14 +22,11 @@ export class Glyphs {
   readonly weights = [0]
   private readonly ascii = new Int32Array(256)
   private readonly others = new Map<string, number>()
-  private readonly context: CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D | null
+  private readonly context: CanvasRenderingContext2D | null
   private segmenter: Intl.Segmenter | undefined
 
   constructor(readonly family: string) {
-    this.context =
-      typeof OffscreenCanvas === 'undefined'
-        ? document.createElement('canvas').getContext('2d')
-        : new OffscreenCanvas(1, 1).getContext('2d')
+    this.context = document.createElement('canvas').getContext('2d')
     // Some browsers round the widths of small text otherwise.
     if (this.context) this.context.textRendering = 'geometricPrecision'
   }

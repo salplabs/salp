@@ -21,10 +21,10 @@ export class Atlas {
   /** Glyphs up to this one are drawn. */
   ready = 1
   readonly height: number
-  private data = new Uint32Array(512 * PLACE)
+  private data = new Int32Array(512 * PLACE)
   private left = 0
   private top = 0
-  private readonly context: OffscreenCanvasRenderingContext2D | CanvasRenderingContext2D
+  private readonly context: CanvasRenderingContext2D
   readonly baseline: number
   private weight = -1
 
@@ -35,11 +35,10 @@ export class Atlas {
     readonly size: number
   ) {
     this.height = Math.ceil(size * 1.5) + PADDING * 2
-    const canvas =
-      typeof OffscreenCanvas === 'undefined'
-        ? Object.assign(document.createElement('canvas'), { width: WIDTH, height: this.height })
-        : new OffscreenCanvas(WIDTH, this.height)
-    this.context = canvas.getContext('2d', { willReadFrequently: true }) as typeof this.context
+    const canvas = document.createElement('canvas')
+    canvas.width = WIDTH
+    canvas.height = this.height
+    this.context = canvas.getContext('2d', { willReadFrequently: true })!
     this.context.fillStyle = '#fff'
     this.baseline = Math.round(PADDING + size * 1.1)
     this.texture = this.createTexture(256)

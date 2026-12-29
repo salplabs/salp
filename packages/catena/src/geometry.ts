@@ -8,7 +8,8 @@ import {
   leftPin,
   NONE,
   rightPin,
-  ROW
+  ROW,
+  SELECTED
 } from './graph'
 import type { Scene } from './scene'
 
@@ -111,6 +112,25 @@ export function wireAt(scene: Scene, x: number, y: number, reach: number): numbe
     }
   }
   return found
+}
+
+/** The smallest rectangle around all nodes that can be seen, or around the selected ones. */
+export function boundsOf(graph: Graph, onlySelected = false) {
+  const { box, order } = graph
+  let left = Infinity
+  let top = Infinity
+  let right = -Infinity
+  let bottom = -Infinity
+  for (let at = 0; at < graph.nodeCount; at++) {
+    const node = order[at]!
+    if (graph.hasFlag(node, HIDDEN) || (onlySelected && !graph.hasFlag(node, SELECTED))) continue
+    const place = node * 4
+    left = Math.min(left, box[place]!)
+    top = Math.min(top, box[place + 1]!)
+    right = Math.max(right, box[place]! + box[place + 2]!)
+    bottom = Math.max(bottom, box[place + 1]! + box[place + 3]!)
+  }
+  return { left, top, right, bottom }
 }
 
 /** Writes the nodes that touch a rectangle to `into`, lowest first, and returns how many there are. */

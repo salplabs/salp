@@ -41,6 +41,7 @@ export interface EventSlot {
 export interface Question {
   /** Which slot of a component triggers the event, or which component of a frame does. */
   readonly kind: 'slot' | 'component'
+  /** Without one, it is about the components that the entity always has. */
   readonly node: number
   readonly event: string
   /** What the event does if it has to be added first. */
@@ -85,18 +86,21 @@ export class FlowActions {
     return legalTypes(this.flow.graph.pinType(pin), isRight(pin))
   }
 
+  /** The event of another entity is not one that this file can trigger on itself. */
+  canTarget(to: number): boolean {
+    const { graph } = this.flow
+    const target = graph.nodeOfRow(pinRow(to))
+    return (
+      kindOf(graph.look[target * 2]!) !== MENTIONED ||
+      !graph.strings.text(graph.detail[graph.firstRow[target]!]!).startsWith('on ')
+    )
+  }
+
   /** Whether a wire of legal types makes sense: it is not there yet, and there is somebody to ask. */
   canConnect(from: number, to: number): boolean {
     const { flow } = this
     const { graph } = flow
-    if (flow.isBroken) return false
-    const target = graph.nodeOfRow(pinRow(to))
-    // The event of another entity is not one that this file can trigger on itself.
-    if (
-      kindOf(graph.look[target * 2]!) === MENTIONED &&
-      graph.strings.text(graph.detail[graph.firstRow[target]!]!).startsWith('on ')
-    )
-      return false
+    if (flow.isBroken || !this.canTarget(to)) return false
     if (graph.findWire(from, to) !== NONE) return false
     return (
       graph.pinType(from) !== FIRE ||
@@ -381,7 +385,21 @@ export class FlowActions {
     return edits.finish()
   }
 
-  /** Answers a question with a component that the group does not have yet. */
+  /** A missing default section can be created, but an existing frame must hold an object. */
+  canAddTrigger(frame: number, name?: string): boolean {
+    const { flow, tape } = this
+    if (flow.isBroken || flow.entity === NONE) return false
+    if (frame !== NONE && (!flow.graph.isLive(frame) || !flow.graph.hasFlag(frame, FRAME)))
+      return false
+    const container = flow.containerOf(frame)
+    if (container === NONE) return frame === NONE
+    return (
+      tape.kind(container) === OBJECT &&
+      (name === undefined || tape.named(container, name) === NONE)
+    )
+  }
+
+  /** Answers a question with a component that the frame does not have yet. */
   answerWithNew(
     question: Question,
     name: string,
@@ -389,14 +407,15 @@ export class FlowActions {
     starter: unknown
   ): Changes | null {
     const { flow, tape } = this
-    const container = flow.entryOf(question.node)
-    if (flow.isBroken || tape.kind(container) !== OBJECT || tape.named(container, name) !== NONE)
-      return null
+    if (!this.canAddTrigger(question.node, name)) return null
+    const container = flow.containerOf(question.node)
     const edits = new Edits(tape)
     const definition = slot.isDefinition
       ? { event: question.event, target: 'self' }
       : question.event
-    edits.append(container, name, merged(starter, wrap(slot.path, definition)))
+    const value = merged(starter, wrap(slot.path, definition))
+    if (container === NONE) this.addTo(edits, 'components', name, value)
+    else edits.append(container, name, value)
     if (question.creates) this.addTo(edits, 'events', question.event, question.creates)
     return edits.finish()
   }
