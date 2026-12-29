@@ -1,3 +1,4 @@
+import { blocks } from './blocks'
 import { populate } from './mobs'
 import { install, meters, destroyDevice, geometryBytes } from './meters'
 import { Scene, PerspectiveCamera } from '../../../scene/src/index'
@@ -67,10 +68,11 @@ function particles(count) {
     }
   }
 }
-async function terrain(target, n) {
+async function terrain(target, n, withBlocks) {
   const pass = await openWorld(target),
     f = new WorldFrame(),
     regions = Math.ceil(n / PAGE_WIDTH)
+  const models = withBlocks ? blocks(pass) : undefined
   const atlas = {
     ...image(),
     pixels: new Uint8Array(16384).fill(255),
@@ -112,9 +114,13 @@ async function terrain(target, n) {
       pass.upload(r, 0, edit)
       pass.begin(f, atlas)
       for (let j = 0; j < regions; j++) pass.draw(j, bucket, 0)
+      models?.draw()
       pass.end()
     },
-    dispose: () => pass.dispose()
+    dispose() {
+      models?.dispose()
+      pass.dispose()
+    }
   }
 }
 function pixels(c) {
@@ -134,6 +140,7 @@ function pixels(c) {
 window.install = install
 window.stress = async function (backend, kind, n, frames, aa = false, recover = false) {
   const combined = kind === 'combined',
+    terrainOnly = kind === 'world' || kind === 'voxel',
     crowd = kind === 'crowd',
     sparse = kind === 'sparse',
     worker = kind === 'worker',
@@ -158,13 +165,14 @@ window.stress = async function (backend, kind, n, frames, aa = false, recover = 
   let restored, controller, columns, passes, post, compiled, constructed
   const baseBytes = geometryBytes()
   const start = performance.now()
-  const renderer =
-    kind === 'world'
-      ? null
-      : new ViewportRenderer(target, { share: false, antialias: aa, restored: () => restored() })
+  const renderer = terrainOnly
+    ? null
+    : new ViewportRenderer(target, { share: false, antialias: aa, restored: () => restored() })
   if (renderer) views.push(target)
   const world =
-    combined || kind === 'world' ? await terrain(worldCanvas, combined ? 262144 : n) : null
+    combined || terrainOnly
+      ? await terrain(worldCanvas, combined ? 262144 : n, kind === 'voxel')
+      : null
   if (world) views.push(worldCanvas)
   const sprites = combined || kind === 'particles' ? particles(n) : undefined
   const mobs = kind === 'mobs' ? await populate(scene, rigs, bones, n) : undefined
@@ -270,8 +278,8 @@ window.stress = async function (backend, kind, n, frames, aa = false, recover = 
     const initial = {}
     step(0, initial)
     const open = performance.now() - start
-    if (mobs) {
-      initial.cubes = mobs.cubes
+    if (mobs || model) {
+      initial.cubes = mobs?.cubes ?? n
       initial.bufferBytes = geometryBytes() - baseBytes
     }
     const before = views.map(pixels)

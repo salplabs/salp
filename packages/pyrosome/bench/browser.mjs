@@ -13,8 +13,19 @@ const guard = process.argv.includes('--guard')
 if (!Number.isInteger(frames) || frames < 1 || frames > 256) throw Error('Expected 1–256 frames')
 const cases = (
   process.env.CASES ??
-  'particles:10000 particles:50000 crowd:50000 mobs:1500 model:10000 model:50000 sparse:50000 world:524288 combined:50000'
+  'model:10000 model:50000 sparse:50000 worker:50000 particles:10000 particles:50000 world:524288 voxel:262144 combined:50000'
 ).split(' ')
+const baseline = process.argv.find(arg => arg.startsWith('--baseline='))?.slice(11)
+if (baseline) {
+  if (!guard || !stress) throw Error('Use --stress --guard with --baseline')
+  const { paired } = await import('./compare.mjs')
+  paired(root, baseline, process.argv.slice(2))
+  process.exit(process.exitCode ?? 0)
+}
+if (guard)
+  console.error(
+    'Checking structural limits. Supply --baseline=<previous checkout> for paired timing and pixel checks.'
+  )
 const runs = []
 await servePage(root, async url => {
   for (let round = 0; round < rounds; round++) {
@@ -149,8 +160,7 @@ await servePage(root, async url => {
               if (kind === 'worker' && Number(size) <= 50000 && result.opening.post > 4)
                 failures.push('worker dispatch')
               if (stats.controller?.[1] > 0.5) failures.push('controller evaluation')
-              if (stats.cpu[1] > 4) failures.push('CPU')
-              if (!stats.gpu || stats.gpu[1] > 6) failures.push('GPU')
+              if (!stats.gpu) failures.push('missing GPU timing')
               if (failures.length) {
                 console.error(backend, spec, failures)
                 process.exitCode = 1
