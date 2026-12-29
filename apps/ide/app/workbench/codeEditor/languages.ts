@@ -1,3 +1,4 @@
+import { manifestLanguage } from '@salpland/pegea/lexer'
 import {
   createBlockLanguage,
   javascript,
@@ -25,20 +26,29 @@ const LANGUAGES: Record<string, Language> = {
 /** A language of an extension stays the same object, so documents keep their colors. */
 const contributed = new WeakMap<ContributedLanguage, Language>()
 
-/** How the editor reads a language. What an extension's language means is up to the server. */
+/** How the editor reads a language. Local colors are the base layer for server tokens. */
 export function codeLanguage(id: string, languages?: readonly ContributedLanguage[]): Language {
-  const known = LANGUAGES[id]
+  const known = Object.hasOwn(LANGUAGES, id) && LANGUAGES[id]
   if (known) return known
   const description = contributedLanguage(id, languages)
   if (!description) return plainText
   let language = contributed.get(description)
   if (!language) {
-    const { lineComment, indentation } = description
+    const { lineComment, indentation, lexer } = description
     language = createBlockLanguage({
       name: id,
       lineComment: lineComment ?? undefined,
       indentation: indentation ?? undefined
     })
+    if (lexer) {
+      try {
+        const local = manifestLanguage(id, lexer)
+        language = { ...language, ...local, lineComment: local.lineComment ?? language.lineComment }
+      } catch {
+        // Discovery reports invalid manifests. A stale server registration still opens as text.
+        language = plainText
+      }
+    }
     contributed.set(description, language)
   }
   return language
