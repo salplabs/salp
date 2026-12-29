@@ -14,9 +14,9 @@ export interface MarkOptions {
 
 /** Marks that a query found, in arrays that are reused by the next one. */
 export class MarkBuffer {
-  from = new Int32Array(256)
-  to = new Int32Array(256)
-  value = new Int32Array(256)
+  from = new Int32Array(16)
+  to = new Int32Array(16)
+  value = new Int32Array(16)
   length = 0
 
   push(from: number, to: number, value: number): void {

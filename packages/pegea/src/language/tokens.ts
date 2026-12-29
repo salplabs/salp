@@ -50,7 +50,7 @@ export const AFTER_LABEL = 128
  * has to compare numbers.
  */
 export class TokenRuns {
-  data = new Int32Array(64)
+  data = new Int32Array(24)
   length = 0
   private end = 0
 

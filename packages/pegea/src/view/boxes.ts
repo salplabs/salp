@@ -28,7 +28,7 @@ export const BOX_FIELDS = 5
 export class Shapes implements Boxes {
   private readonly elements: HTMLElement[] = []
   private readonly texts: (string | undefined)[] = []
-  private boxes = new Float64Array(64 * BOX_FIELDS).fill(NaN)
+  private boxes = new Float64Array(8 * BOX_FIELDS).fill(NaN)
   private count = 0
 
   constructor(private readonly layer: HTMLElement) {}

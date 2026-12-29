@@ -61,7 +61,7 @@ export class Row {
   left = 0
   /** Labels and their offsets in the text, in order. */
   labels: readonly Label[] = NO_LABELS
-  labelOffsets: readonly number[] = []
+  labelOffsets: readonly number[] = NO_OFFSETS
 
   /** What the painter wrote last, to write only differences. One node per run, or a single one. */
   readonly painted = new TokenRuns()

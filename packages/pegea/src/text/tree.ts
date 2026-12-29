@@ -56,15 +56,18 @@ export const isLeaf = (tree: Tree): tree is Leaf => tree.height === 0
 
 /** Collects the newlines of a chunk before they are copied to an array of their size. */
 const none = new Uint16Array(0)
-let found = none
+const found = new Uint16Array(CHUNK_SIZE)
 
-function createChunk(text: string): Chunk {
+function createChunk(text: string, previous: Uint16Array = none): Chunk {
   let at = text.indexOf('\n')
   if (at < 0) return { text, breaks: none, index: undefined }
-  if (found.length < text.length) found = new Uint16Array(CHUNK_SIZE)
   let count = 0
   for (; at !== -1; at = text.indexOf('\n', at + 1)) found[count++] = at
-  return { text, breaks: found.slice(0, count), index: undefined }
+  // Line-aligned chunks of fixed-width records often have different text
+  // but identical break tables. Confirm every offset before sharing one.
+  let same = count === previous.length
+  for (let i = 0; same && i < count; i++) same = previous[i] === found[i]
+  return { text, breaks: same ? previous : found.slice(0, count), index: undefined }
 }
 
 /** Number of newlines in `chunk` before `offset`. */
@@ -258,7 +261,7 @@ export function treeOf(text: string, lexer: Lexer): MaybeTree {
     previous =
       previous?.chunk.text === part
         ? { ...previous }
-        : cutLeaf(createChunk(part), 0, part.length, lexer)
+        : cutLeaf(createChunk(part, previous?.chunk.breaks), 0, part.length, lexer)
     leaves.push(previous)
     from += part.length
   }

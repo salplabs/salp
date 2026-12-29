@@ -9,7 +9,7 @@ import type { Canvas, DrawnBoxes } from './surface'
 
 /** Collects boxes for a surface. */
 export class BoxList implements DrawnBoxes {
-  private values = new Float64Array(64 * BOX_FIELDS)
+  private values = new Float64Array(8 * BOX_FIELDS)
   private readonly texts: (string | undefined)[] = []
   private count = 0
 

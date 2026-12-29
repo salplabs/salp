@@ -189,3 +189,16 @@ it('needs little more memory than the text', () => {
   expect(size).toBeLessThan(LARGEST_HEAP_MB)
   view.dispose()
 })
+
+it('keeps scratch storage proportional to typical mark and token counts', () => {
+  const { view, model } = open(MEGABYTE)
+  try {
+    expect(view.rows.all.length).toBeGreaterThan(10)
+    const bytes = view.rows.all.reduce((sum, row) => sum + row.painted.data.byteLength, 0)
+    expect(bytes / view.rows.all.length).toBeLessThanOrEqual(192)
+    expect(view['marks'].from.byteLength).toBeLessThanOrEqual(64)
+  } finally {
+    view.dispose()
+    model.dispose()
+  }
+})

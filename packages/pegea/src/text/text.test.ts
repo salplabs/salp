@@ -95,3 +95,17 @@ it('indexes repeated records once, with independent bracket sums on each side of
   expect(changed.stateAt(changed.length)).toBe(jsonStateAfter('/*'))
   expect(text.stateAt(text.length)).toBe(0)
 })
+
+it('shares break tables across equal-width records but validates interior breaks', () => {
+  const block = (letter: string) => (letter.repeat(63) + '\n').repeat(512)
+  const part = block('b')
+  const text = Text.of(block('a') + part + part.replace('b\nb', '\nbb') + part)
+  const root = text['root']!
+  if (!('left' in root && 'left' in root.left && 'right' in root.right))
+    throw Error('missing chunks')
+  const { left, right } = root.left
+  if (!('chunk' in left && 'chunk' in right)) throw Error('missing leaves')
+  expect(left.chunk.breaks).toBe(right.chunk.breaks)
+  expect(text.lineStart(1025)).toBe(CHUNK_SIZE * 2 + 63)
+  expect(text.lineStart(1537)).toBe(CHUNK_SIZE * 3 + 64)
+})
