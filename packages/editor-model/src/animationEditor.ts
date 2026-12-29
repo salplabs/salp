@@ -548,8 +548,8 @@ export function setPoseKeyframesWithResult(
     materializeStart?: boolean
   }
 ): AnimationPoseKeyframeWriteResult {
-  const next = cloneClip(clip)
   const channels = options?.channels ?? (['position', 'rotation', 'scale'] as const)
+  const next = editClip(clip, Object.keys(poses), channels)
   const blockedReasons: string[] = []
   let changed = false
   let touchedAnyChannel = false
@@ -573,7 +573,7 @@ export function setPoseKeyframesWithResult(
   }
   if (touchedAnyChannel) {
     const prevLength = next.animation_length
-    const maxTime = Math.max(time, next.animation_length ?? 0, ...keyframeTimesFromClip(next))
+    const maxTime = extendedLength(clip, next, time)
     if (maxTime > 0) next.animation_length = maxTime
     if (next.animation_length !== prevLength) changed = true
   }
@@ -634,7 +634,7 @@ export function keyframeTimesFromClip(clip: AnimationClip): number[] {
 }
 
 export function inferredAnimationLength(clip: AnimationClip): number {
-  const keyMax = keyframeTimesFromClip(clip).at(-1) ?? 0
+  const keyMax = bounded.has(clip) ? 0 : (keyframeTimesFromClip(clip).at(-1) ?? 0)
   const declared = clip.animation_length ?? 0
   return Math.max(declared, keyMax, 0)
 }
@@ -657,15 +657,14 @@ export function setAnimationEvent(
   time: number,
   value: AnimationEventValue
 ): AnimationClip {
-  const next = cloneAnimationDocument({ formatVersion: '1.8.0', animations: { clip }, extras: {} })
-    .animations.clip!
+  const next = editClip(clip, [], [], [name])
   const extras = next.extras ?? (next.extras = {})
   const track =
     extras[name] && typeof extras[name] === 'object' && !Array.isArray(extras[name])
       ? (extras[name] as AnimationEventTrack)
       : ((extras[name] = {}) as AnimationEventTrack)
   track[keyframeStamp(track, time)] = value
-  const maxTime = Math.max(time, next.animation_length ?? 0, ...keyframeTimesFromClip(next))
+  const maxTime = extendedLength(clip, next, time)
   if (maxTime > 0) next.animation_length = maxTime
   return next
 }
@@ -676,8 +675,7 @@ export function removeAnimationEvent(
   name: AnimationEventTrackName,
   time: number
 ): AnimationClip {
-  const next = cloneAnimationDocument({ formatVersion: '1.8.0', animations: { clip }, extras: {} })
-    .animations.clip!
+  const next = editClip(clip, [], [], [name])
   const track = next.extras?.[name]
   if (!track || typeof track !== 'object' || Array.isArray(track)) return next
   const eventMap = track as AnimationEventTrack
@@ -703,8 +701,7 @@ export function moveAnimationEvent(
   fromTime: number,
   toTime: number
 ): AnimationEventMoveResult {
-  const next = cloneAnimationDocument({ formatVersion: '1.8.0', animations: { clip }, extras: {} })
-    .animations.clip!
+  const next = editClip(clip, [], [], [name])
   if (timesEqual(fromTime, toTime)) return { clip: next, changed: false, conflict: false }
   const track = next.extras?.[name]
   if (!track || typeof track !== 'object' || Array.isArray(track)) {
@@ -738,10 +735,13 @@ export function renameBoneInAnimationDocument(
   from: string,
   to: string
 ): AnimationDocument {
-  if (!from || !to || from === to) return cloneAnimationDocument(document)
-  if (animationBoneRenameCollides(document, from, to)) return cloneAnimationDocument(document)
-  const next = cloneAnimationDocument(document)
-  for (const clip of Object.values(next.animations)) {
+  if (!from || !to || from === to || animationBoneRenameCollides(document, from, to))
+    return document
+  const next = { ...document, animations: { ...document.animations } }
+  for (const [id, original] of Object.entries(document.animations)) {
+    if (!Object.hasOwn(original.bones, from) && !Object.hasOwn(original.rawBoneValues ?? {}, from))
+      continue
+    const clip = (next.animations[id] = editClip(original, []))
     if (Object.prototype.hasOwnProperty.call(clip.bones, from)) {
       const renamed = clip.bones[from]
       delete clip.bones[from]
@@ -797,8 +797,12 @@ export function removeKeyframeAt(
   time: number,
   bones?: string[] | null
 ): AnimationClip {
-  const next = cloneAnimationDocument({ formatVersion: '1.8.0', animations: { clip }, extras: {} })
-    .animations.clip!
+  const next = editClip(
+    clip,
+    bones ?? Object.keys(clip.bones),
+    undefined,
+    bones ? [] : EVENT_TRACK_NAMES
+  )
   const filter = bones == null ? null : new Set(bones)
   for (const [boneName, channel] of Object.entries(next.bones)) {
     if (filter && !filter.has(boneName)) continue
@@ -874,8 +878,7 @@ export function removeBoneKeyframeChannelAt(
   time: number,
   channelKey: 'position' | 'rotation' | 'scale'
 ): AnimationClip {
-  const next = cloneAnimationDocument({ formatVersion: '1.8.0', animations: { clip }, extras: {} })
-    .animations.clip!
+  const next = editClip(clip, [bone], [channelKey])
   if (
     next.rawBones !== undefined ||
     Object.prototype.hasOwnProperty.call(next.rawBoneValues ?? {}, bone)
@@ -893,8 +896,7 @@ export function removeAnimationChannelClusterAt(
   bones: string[],
   options?: { excludeBones?: string[] }
 ): AnimationClip {
-  const next = cloneAnimationDocument({ formatVersion: '1.8.0', animations: { clip }, extras: {} })
-    .animations.clip!
+  const next = editClip(clip, bones, [channelKey])
   if (next.rawBones !== undefined) return next
   const selected = new Set(bones)
   const excluded = new Set(options?.excludeBones ?? [])
@@ -912,8 +914,7 @@ export function removeAnimationChannelClusterAt(
 
 /** Remove all authored animation data for one bone, without touching geometry. */
 export function removeAnimationBoneData(clip: AnimationClip, boneName: string): AnimationClip {
-  const next = cloneAnimationDocument({ formatVersion: '1.8.0', animations: { clip }, extras: {} })
-    .animations.clip!
+  const next = editClip(clip, [], [])
   // Opaque bone containers are deliberately left untouched. Removing one
   // entry would require rewriting data this editor cannot understand safely.
   if (
@@ -934,8 +935,12 @@ export function moveKeyframe(
   bones?: string[] | null,
   options?: { excludeBones?: string[] }
 ): AnimationClip {
-  const next = cloneAnimationDocument({ formatVersion: '1.8.0', animations: { clip }, extras: {} })
-    .animations.clip!
+  const next = editClip(
+    clip,
+    bones ?? Object.keys(clip.bones),
+    undefined,
+    bones ? [] : EVENT_TRACK_NAMES
+  )
   const destination = roundedAnimationTime(toTime)
   if (!Number.isFinite(destination) || timesEqual(fromTime, toTime)) return next
   const filter = bones == null ? null : new Set(bones)
@@ -963,8 +968,7 @@ export function moveKeyframe(
       const mod = channel[key]
       if (!isKeyframeMap(mod)) continue
       if (collides(mod)) {
-        return cloneAnimationDocument({ formatVersion: '1.8.0', animations: { clip }, extras: {} })
-          .animations.clip!
+        return clip
       }
     }
   }
@@ -975,8 +979,7 @@ export function moveKeyframe(
       if (!track || typeof track !== 'object' || Array.isArray(track)) continue
       const eventMap = track as Record<string, unknown>
       if (collides(eventMap)) {
-        return cloneAnimationDocument({ formatVersion: '1.8.0', animations: { clip }, extras: {} })
-          .animations.clip!
+        return clip
       }
     }
 
@@ -1487,9 +1490,50 @@ export function canMaterializeBoneKeyframeChannel(
   return getBoneKeyframeChannelDetail(clip, bone, time)[channelKey].kind === 'missing'
 }
 
-/** Same JSON round trip as `cloneAnimationDocument`: it drops `undefined` slots and unwraps proxies. */
-function cloneClip(clip: AnimationClip): AnimationClip {
-  return JSON.parse(JSON.stringify(clip)) as AnimationClip
+/** Copy the maps a command writes. Keys themselves are immutable values. */
+export function editClip(
+  clip: AnimationClip,
+  bones: readonly string[],
+  channels: readonly (keyof BonePose)[] = TRANSFORM_CHANNELS,
+  events: readonly AnimationEventTrackName[] = []
+): AnimationClip {
+  const next = { ...clip, bones: { ...clip.bones } }
+  if (clip.rawBoneValues) next.rawBoneValues = { ...clip.rawBoneValues }
+  for (const name of bones) {
+    const original = clip.bones[name]
+    if (!original) continue
+    const target = (next.bones[name] = { ...original })
+    if (original.editorBezier) target.editorBezier = { ...original.editorBezier }
+    for (const key of channels) {
+      const map = original[key]
+      if (isKeyframeMap(map)) target[key] = { ...map }
+      else if (Array.isArray(map) && map.some(v => typeof v === 'number' && !Number.isFinite(v)))
+        target[key] = JSON.parse(JSON.stringify(map))
+      const handles = original.editorBezier?.[key]
+      if (handles) target.editorBezier![key] = { ...handles }
+    }
+  }
+  if (events.length && clip.extras) {
+    const extras = (next.extras = { ...clip.extras })
+    for (const name of events) {
+      const track = extras[name]
+      if (track && typeof track === 'object' && !Array.isArray(track)) extras[name] = { ...track }
+    }
+  }
+  return next
+}
+
+// Once an insertion has established the upper bound, another insertion
+// cannot shorten it. Deletions and retiming deliberately start a new bound.
+const bounded = new WeakSet<AnimationClip>()
+function extendedLength(clip: AnimationClip, next: AnimationClip, time: number) {
+  const length = Math.max(
+    time,
+    next.animation_length ?? 0,
+    bounded.has(clip) ? 0 : (keyframeTimesFromClip(next).at(-1) ?? 0)
+  )
+  bounded.add(next)
+  return length
 }
 
 function mutateBoneKeyframeChannelRaw(
@@ -1530,9 +1574,9 @@ export function setBoneKeyframeChannelRaw(
   value: AnimationKeyframeValue,
   options?: AnimationChannelWriteOptions
 ): AnimationClip {
-  const next = cloneClip(clip)
+  const next = editClip(clip, [bone], [channelKey])
   if (!mutateBoneKeyframeChannelRaw(next, bone, time, channelKey, value, options)) return next
-  const maxTime = Math.max(time, next.animation_length ?? 0, ...keyframeTimesFromClip(next))
+  const maxTime = extendedLength(clip, next, time)
   if (maxTime > 0) next.animation_length = maxTime
   return next
 }
@@ -1604,10 +1648,10 @@ export function setBoneKeyframeChannelValue(
   value: AnimationSimpleValue,
   options?: AnimationChannelWriteOptions
 ): AnimationClip {
-  const next = cloneClip(clip)
+  const next = editClip(clip, [bone], [channelKey])
   const { mutated } = mutateBoneKeyframeChannelValue(next, bone, time, channelKey, value, options)
   if (!mutated) return next
-  const maxTime = Math.max(time, next.animation_length ?? 0, ...keyframeTimesFromClip(next))
+  const maxTime = extendedLength(clip, next, time)
   if (maxTime > 0) next.animation_length = maxTime
   return next
 }
@@ -1620,8 +1664,7 @@ export function convertBoneKeyframeChannelFormat(
   channelKey: 'position' | 'rotation' | 'scale',
   format: AnimationKeyframeFormat
 ): AnimationKeyframeFormatResult {
-  const next = cloneAnimationDocument({ formatVersion: '1.8.0', animations: { clip }, extras: {} })
-    .animations.clip!
+  const next = editClip(clip, [bone], [channelKey])
   const channel = next.bones[bone]
   const mod = channel?.[channelKey]
   const current = keyframeValueAt(mod, time)
@@ -1776,7 +1819,7 @@ export function setBoneKeyframeChannelSide(
   value: AnimationKeyframeValue | null,
   options?: AnimationChannelWriteOptions
 ): AnimationClip {
-  const next = cloneClip(clip)
+  const next = editClip(clip, [bone], [channelKey])
   const { mutated } = mutateBoneKeyframeChannelSide(
     next,
     bone,
@@ -1787,7 +1830,7 @@ export function setBoneKeyframeChannelSide(
     options
   )
   if (!mutated) return next
-  const maxTime = Math.max(time, next.animation_length ?? 0, ...keyframeTimesFromClip(next))
+  const maxTime = extendedLength(clip, next, time)
   if (maxTime > 0) next.animation_length = maxTime
   return next
 }
@@ -1863,7 +1906,7 @@ export function setBoneKeyframeTransformChannel(
   value: [number, number, number],
   options?: AnimationChannelWriteOptions
 ): AnimationTransformChannelWriteResult {
-  const next = cloneClip(clip)
+  const next = editClip(clip, [bone], [channelKey])
   const result = mutateBoneKeyframeTransformChannel(next, bone, time, channelKey, value, options)
   if (!result.mutated) {
     return {
@@ -1873,7 +1916,7 @@ export function setBoneKeyframeTransformChannel(
     }
   }
   const prevLength = next.animation_length
-  const maxTime = Math.max(time, next.animation_length ?? 0, ...keyframeTimesFromClip(next))
+  const maxTime = extendedLength(clip, next, time)
   if (maxTime > 0) next.animation_length = maxTime
   const changed = result.changed || next.animation_length !== prevLength
   return {
@@ -1968,7 +2011,7 @@ export function pasteKeyframes(
     for (const key of TRANSFORM_CHANNELS) {
       const value = channels[key]
       if (value === undefined) continue
-      next ??= cloneClip(clip)
+      next ??= editClip(clip, retarget ? [retarget] : Object.keys(copied))
       const stamp = mutateBoneKeyframeChannelRaw(next, bone, time, key, cloneJson(value), {
         materializeStart: true,
         replace: true
@@ -1986,7 +2029,7 @@ export function pasteKeyframes(
   }
   if (!next) return clip
   if (mutatedAny) {
-    const maxTime = Math.max(time, next.animation_length ?? 0, ...keyframeTimesFromClip(next))
+    const maxTime = extendedLength(clip, next, time)
     if (maxTime > 0) next.animation_length = maxTime
   }
   return next
