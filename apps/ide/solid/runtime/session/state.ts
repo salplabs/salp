@@ -24,16 +24,8 @@ const RESTORE_PLAN_SAVE_DELAY_MS = 400
  * work or makes a new object, so moving the caret reaches the caret position and nothing else.
  */
 export function createSessionState(context: SessionContext): WorkbenchState {
-  const {
-    page,
-    commandBar,
-    explorerBridge,
-    workflows,
-    panels,
-    editorBridge,
-    activeSidebarPane,
-    safely
-  } = context
+  const { page, commandBar, explorer, workflows, panels, editorBridge, activeSidebarPane, safely } =
+    context
   const { shell, library, sidebar, editor, status, output } = page
   const project = createMemo(() => library.workspace.project())
   const projectInfo = createMemo(() => {
@@ -163,7 +155,7 @@ export function createSessionState(context: SessionContext): WorkbenchState {
     commandBar,
     sidebar: page.sidebar.host,
     workflows: () => workflows.requests(),
-    explorer: explorerBridge.state,
+    explorer,
     panels,
     outputContent: context.outputContent,
     editor: editorState,

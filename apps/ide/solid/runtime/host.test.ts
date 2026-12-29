@@ -81,33 +81,6 @@ test('stable commands delegate only to the current live session', () => {
   assert.equal(calls.length, 3)
 })
 
-test('commands return synchronous menu data and drag paths without copying their results', () => {
-  const host = createWorkbenchHost()
-  assert.deepEqual(host.commands.prepareExplorerMenu(null, []), [])
-  assert.deepEqual(host.commands.prepareOpenEditorsMenu(null, []), [])
-  assert.equal(host.commands.beginExplorerDrag('missing', []), null)
-  const menu = [[{ id: 'open', label: 'Open', disabled: false, kbds: [] }]]
-  const drag = { paths: ['one.json'] }
-  const received = []
-  const stop = host.attach({
-    prepareExplorerMenu: (...args) => {
-      received.push(args)
-      return menu
-    },
-    beginExplorerDrag: (...args) => {
-      received.push(args)
-      return drag
-    }
-  })
-  assert.equal(host.commands.prepareExplorerMenu('file:one', ['file:one']), menu)
-  assert.deepEqual(received, [['file:one', ['file:one']]])
-  assert.equal(host.commands.beginExplorerDrag('file:one', ['file:one']), drag)
-  assert.deepEqual(received[1], ['file:one', ['file:one']])
-  stop()
-  assert.deepEqual(host.commands.prepareExplorerMenu('file:one', []), [])
-  assert.equal(host.commands.beginExplorerDrag('file:one', []), null)
-})
-
 test('editor services belong only to the current attached session', () => {
   const host = createWorkbenchHost()
   assert.equal(host.getEditorServices(), null)

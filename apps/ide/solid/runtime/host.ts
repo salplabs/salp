@@ -130,16 +130,7 @@ export function createWorkbenchHost(): WorkbenchHostController {
     const operation = activeCommands?.[key] as
       | ((...values: Parameters<WorkbenchCommands[K]>) => ReturnType<WorkbenchCommands[K]>)
       | undefined
-    if (operation) return operation(...args)
-    return (
-      ['prepareExplorerMenu', 'prepareOpenEditorsMenu', 'prepareSavedExplorerGroupMenu'].includes(
-        key
-      )
-        ? []
-        : key === 'beginExplorerDrag'
-          ? null
-          : undefined
-    ) as ReturnType<WorkbenchCommands[K]>
+    return operation?.(...args) as ReturnType<WorkbenchCommands[K]>
   }
   return {
     state,
@@ -153,54 +144,6 @@ export function createWorkbenchHost(): WorkbenchHostController {
     getNotifications: () => activeServices.notifications ?? null,
     commands: {
       resolveWorkflow: (id, choice) => call('resolveWorkflow', id, choice),
-      setExplorerFilter: (...args) => call('setExplorerFilter', ...args),
-      openExplorerEntry: (...args) => call('openExplorerEntry', ...args),
-      renameExplorerEntry: (...args) => call('renameExplorerEntry', ...args),
-      expandExplorerEntry: (...args) => call('expandExplorerEntry', ...args),
-      revealExplorerEntry: (...args) => call('revealExplorerEntry', ...args),
-      collapseExplorerEntry: (...args) => call('collapseExplorerEntry', ...args),
-      createExplorerEntry: (...args) => call('createExplorerEntry', ...args),
-      setExplorerCreateTarget: (...args) => call('setExplorerCreateTarget', ...args),
-      setExplorerClipboardRows: (...args) => call('setExplorerClipboardRows', ...args),
-      refreshExplorer: (...args) => call('refreshExplorer', ...args),
-      collapseExplorer: (...args) => call('collapseExplorer', ...args),
-      setExplorerInput: (...args) => call('setExplorerInput', ...args),
-      commitExplorerInput: (...args) => call('commitExplorerInput', ...args),
-      cancelExplorerInput: (...args) => call('cancelExplorerInput', ...args),
-      setExplorerDeleteOpen: (...args) => call('setExplorerDeleteOpen', ...args),
-      setExplorerDeleteConnected: (...args) => call('setExplorerDeleteConnected', ...args),
-      chooseExplorerFeatureGroup: (...args) => call('chooseExplorerFeatureGroup', ...args),
-      closeExplorerFeatureGroup: (...args) => call('closeExplorerFeatureGroup', ...args),
-      confirmExplorerDelete: (...args) => call('confirmExplorerDelete', ...args),
-      closeVanillaImport: (...args) => call('closeVanillaImport', ...args),
-      requestVanillaPacks: (...args) => call('requestVanillaPacks', ...args),
-      retryVanillaImport: (...args) => call('retryVanillaImport', ...args),
-      selectVanillaImport: (...args) => call('selectVanillaImport', ...args),
-      backVanillaImport: (...args) => call('backVanillaImport', ...args),
-      setVanillaImportOverwrite: (...args) => call('setVanillaImportOverwrite', ...args),
-      confirmVanillaImport: (...args) => call('confirmVanillaImport', ...args),
-      closeFeatureDuplicate: (...args) => call('closeFeatureDuplicate', ...args),
-      confirmFeatureDuplicate: (...args) => call('confirmFeatureDuplicate', ...args),
-      setExplorerTrashOpen: (...args) => call('setExplorerTrashOpen', ...args),
-      refreshExplorerTrash: (...args) => call('refreshExplorerTrash', ...args),
-      restoreExplorerTrash: (...args) => call('restoreExplorerTrash', ...args),
-      purgeExplorerTrash: (...args) => call('purgeExplorerTrash', ...args),
-      emptyExplorerTrash: (...args) => call('emptyExplorerTrash', ...args),
-      explorerKeydown: (...args) => call('explorerKeydown', ...args),
-      prepareExplorerMenu: (...args) => call('prepareExplorerMenu', ...args),
-      runExplorerMenuItem: (...args) => call('runExplorerMenuItem', ...args),
-      beginExplorerDrag: (...args) => call('beginExplorerDrag', ...args),
-      endExplorerDrag: (...args) => call('endExplorerDrag', ...args),
-      moveExplorerEntries: (...args) => call('moveExplorerEntries', ...args),
-      importExplorerFiles: (...args) => call('importExplorerFiles', ...args),
-      openExplorerEditor: (...args) => call('openExplorerEditor', ...args),
-      closeExplorerEditors: (...args) => call('closeExplorerEditors', ...args),
-      prepareOpenEditorsMenu: (...args) => call('prepareOpenEditorsMenu', ...args),
-      openSavedExplorerGroup: (...args) => call('openSavedExplorerGroup', ...args),
-      prepareSavedExplorerGroupMenu: (...args) => call('prepareSavedExplorerGroupMenu', ...args),
-      setSavedExplorerRenameOpen: (...args) => call('setSavedExplorerRenameOpen', ...args),
-      renameSavedExplorerGroup: (...args) => call('renameSavedExplorerGroup', ...args),
-      refreshSavedExplorerGroups: (...args) => call('refreshSavedExplorerGroups', ...args),
       runAction: id => call('runAction', id),
       selectNavigation: id => call('selectNavigation', id),
       openMenu: id => call('openMenu', id),

@@ -1,12 +1,15 @@
-import { createEffect, createMemo, createSignal, For, Show } from 'solid-js'
+import { createMemo, createSignal, For, Show } from 'solid-js'
 import { Button, Checkbox, Collapsible, Dialog, Icon, Input, TreeIcon } from '@salpland/ui'
-import type { ExplorerEntry } from './contracts'
-import type { SolidExplorerProps } from './types'
+import type { FileTreeEntry } from '../../app/utils/fileTree'
+import { shallowEqual } from '../../app/utils/shallowEqual'
+import type { Explorer } from '../runtime/explorer'
 
 const PAGE_SIZE = 8
 
-function DeleteItemLabel(props: SolidExplorerProps & { entry: ExplorerEntry }) {
-  const appearance = createMemo(() => props.state.resolveIcon(props.entry.path, props.entry.kind))
+function DeleteItemLabel(props: Pick<Explorer, 'resolveIcon'> & { entry: FileTreeEntry }) {
+  const appearance = createMemo(() => props.resolveIcon(props.entry.path, props.entry.kind), {
+    equals: shallowEqual
+  })
   const folders = createMemo(() => props.entry.path.split('/').slice(0, -1))
   return (
     <span class="flex min-w-0 items-start gap-2.5">
@@ -39,27 +42,23 @@ function DeleteItemLabel(props: SolidExplorerProps & { entry: ExplorerEntry }) {
 }
 
 export function DeleteDialog(
-  props: SolidExplorerProps & { returnFocus: () => HTMLElement | undefined }
+  props: Pick<Explorer, 'deletion' | 'resolveIcon'> & {
+    returnFocus: () => HTMLElement | undefined
+  }
 ) {
-  const dialog = () => props.state.deleteDialog
+  const dialog = () => props.deletion.dialog()
   const connectedCount = () => dialog().connected.length
   const selectedCount = () => dialog().selectedConnectedPaths.size
   const selectionSummary = () => `${selectedCount()} of ${connectedCount()} selected`
   const allSelected = () => selectedCount() === connectedCount()
-  const moveCount = () => dialog().targets.length + selectedCount()
-  const [query, setQuery] = createSignal('')
-  const [page, setPage] = createSignal(0)
-  const [connectedOpen, setConnectedOpen] = createSignal(false)
+  const moveCount = () => targets().length + selectedCount()
+  const targets = createMemo(() => dialog().targets)
+  // Other targets start over with these.
+  const [query, setQuery] = createSignal(() => (targets(), ''))
+  const [page, setPage] = createSignal(() => (targets(), 0))
+  const [connectedOpen, setConnectedOpen] = createSignal(() => (targets(), false))
   let cancelButton: HTMLButtonElement | undefined
 
-  createEffect(
-    createMemo(() => dialog().targets),
-    () => {
-      setQuery('')
-      setPage(0)
-      setConnectedOpen(false)
-    }
-  )
   const filtered = createMemo(() => {
     const term = query().trim().toLowerCase()
     return term
@@ -73,7 +72,7 @@ export function DeleteDialog(
   return (
     <Dialog
       open={dialog().open}
-      onOpenChange={open => props.commands.setExplorerDeleteOpen(open)}
+      onOpenChange={open => props.deletion.setOpen(open)}
       title="Move to Project Trash?"
       description="You can restore these items from Project Trash in Explorer."
       class="max-lg:z-[101]"
@@ -88,7 +87,7 @@ export function DeleteDialog(
             }}
             variant="ghost"
             disabled={dialog().pending}
-            onClick={() => props.commands.setExplorerDeleteOpen(false)}
+            onClick={() => props.deletion.setOpen(false)}
           >
             Cancel
           </Button>
@@ -97,7 +96,7 @@ export function DeleteDialog(
             variant="solid"
             icon="trash-2"
             loading={dialog().pending}
-            onClick={() => props.commands.confirmExplorerDelete()}
+            onClick={() => props.deletion.confirm()}
           >
             Move {moveCount()} {moveCount() === 1 ? 'item' : 'items'}
           </Button>
@@ -115,17 +114,17 @@ export function DeleteDialog(
             aria-label="Selected in Explorer"
             class="max-h-28 divide-y divide-[var(--salp-border)] overflow-auto rounded-md border border-[var(--salp-border)]"
           >
-            <For each={dialog().targets.slice(0, 100)} keyed={entry => entry.path}>
+            <For each={targets().slice(0, 100)} keyed={entry => entry.path}>
               {entry => (
                 <li class="px-3 py-2">
-                  <DeleteItemLabel {...props} entry={entry()} />
+                  <DeleteItemLabel resolveIcon={props.resolveIcon} entry={entry()} />
                 </li>
               )}
             </For>
           </ul>
-          <Show when={dialog().targets.length > 100}>
+          <Show when={targets().length > 100}>
             <p class="mt-1.5 text-xs text-[var(--salp-text-muted)]">
-              And {dialog().targets.length - 100} more selected in Explorer.
+              And {targets().length - 100} more selected in Explorer.
             </p>
           </Show>
         </div>
@@ -172,7 +171,7 @@ export function DeleteDialog(
                   checked={allSelected()}
                   indeterminate={selectedCount() > 0 && !allSelected()}
                   disabled={dialog().pending}
-                  onCheckedChange={checked => props.commands.setExplorerDeleteConnected(checked)}
+                  onCheckedChange={checked => props.deletion.setConnected(checked)}
                 />
               </div>
               <Show
@@ -195,14 +194,14 @@ export function DeleteDialog(
                             <>
                               <span class="sr-only">{file().path}</span>
                               <span aria-hidden="true">
-                                <DeleteItemLabel {...props} entry={file()} />
+                                <DeleteItemLabel resolveIcon={props.resolveIcon} entry={file()} />
                               </span>
                             </>
                           }
                           checked={dialog().selectedConnectedPaths.has(file().path)}
                           disabled={dialog().pending}
                           onCheckedChange={checked =>
-                            props.commands.setExplorerDeleteConnected(checked, file().path)
+                            props.deletion.setConnected(checked, file().path)
                           }
                         />
                       </li>

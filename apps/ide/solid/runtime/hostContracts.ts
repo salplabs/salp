@@ -13,7 +13,7 @@ import type { Panels } from './panels'
 import type { EditorWorkspaceServices, EditorWorkspaceSnapshot } from '../editor/contracts'
 import type { ShellRegionId } from '@salpland/ide-core/layout'
 import type { SidebarHost } from '../../app/shared/sidebarHost'
-import type { ExplorerSnapshot, ExplorerCommands } from '../explorer/contracts'
+import type { Explorer } from './explorer'
 import type { WorkflowChoice, WorkflowRequest } from '../workflows/contracts'
 export type WorkbenchNavigationItem = IdeNavigationItem
 
@@ -80,7 +80,7 @@ export type WorkbenchState = {
   commandBar: CommandBar
   sidebar: SidebarHost | null
   workflows: WorkflowRequest[]
-  explorer: ExplorerSnapshot | null
+  explorer: Explorer | null
   panels: Panels | null
   outputContent: Output | null
   editor: EditorWorkspaceSnapshot | null
@@ -132,7 +132,7 @@ export type WorkbenchState = {
   notices: Notices | null
 }
 
-export type WorkbenchCommands = ExplorerCommands & {
+export type WorkbenchCommands = {
   resolveWorkflow(id: number, choice: WorkflowChoice): void
   runAction(id: string): void
   selectNavigation(id: string): void
