@@ -120,3 +120,26 @@ it('keeps one index per distinct line and distinguishes equal hashes and empty l
     [3, 4, 3, 4]
   ])
 })
+
+it('keeps repeated matches at the edit limit and gives up one edit later', () => {
+  const block = (name: string, count: number) => Array(count).fill(name)
+  const old = [...block('a', 256), 'x', 'x'].join('\n')
+  const next = ['x', 'x', ...block('b', 256)].join('\n')
+  expect(lines(old, next)).toEqual([
+    [0, 256, 0, 0],
+    [258, 258, 2, 258]
+  ])
+  expect(lines(old, next + '\nb')).toEqual([[0, 258, 0, 259]])
+})
+
+it('preserves tie breaks across disjoint and repeated ranges between anchors', () => {
+  expect(
+    lines('a\nb\na\nb\nfirst\na\na\nsecond\nb\na\nb', 'b\na\nb\na\nfirst\nb\nb\nsecond\na\nb\na')
+  ).toEqual([
+    [0, 1, 0, 0],
+    [4, 4, 3, 4],
+    [5, 7, 5, 7],
+    [8, 9, 8, 8],
+    [11, 11, 10, 11]
+  ])
+})
