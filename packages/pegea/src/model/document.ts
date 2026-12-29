@@ -39,9 +39,9 @@ export interface History {
 
 /** The text of one file, shared by everything that shows or examines it. */
 export class EditorDocument {
-  private currentText: Text
-  private currentLanguage: Language
-  private readonly listeners = new Set<(update: Update) => void>()
+  #currentText: Text
+  #currentLanguage: Language
+  readonly #listeners = new Set<(update: Update) => void>()
   /** Every set of marks, and how many asked to have it moved. */
   private readonly marks = new Map<MarkSet, number>()
   /** Goes up with every change of the text. Answers about an older version can be out of place. */
@@ -59,31 +59,31 @@ export class EditorDocument {
     language: Language = plainText,
     readonly history: History = new UndoHistory()
   ) {
-    this.currentLanguage = language
-    this.currentText = typeof text === 'string' ? Text.of(text, language) : text.rescan(language)
+    this.#currentLanguage = language
+    this.#currentText = typeof text === 'string' ? Text.of(text, language) : text.rescan(language)
   }
 
   get text(): Text {
-    return this.currentText
+    return this.#currentText
   }
 
   get language(): Language {
-    return this.currentLanguage
+    return this.#currentLanguage
   }
 
   /** Languages may load after the text. Listeners get an update without changes. */
   set language(language: Language) {
-    if (language === this.currentLanguage) return
-    this.currentLanguage = language
-    const before = this.currentText
-    this.currentText = before.rescan(language)
-    this.notify({ before, after: this.currentText, changes: [] })
+    if (language === this.#currentLanguage) return
+    this.#currentLanguage = language
+    const before = this.#currentText
+    this.#currentText = before.rescan(language)
+    this.#notify({ before, after: this.#currentText, changes: [] })
   }
 
   /** Listeners run synchronously, after the text and all marks have changed. */
   subscribe(listener: (update: Update) => void): () => void {
-    this.listeners.add(listener)
-    return () => this.listeners.delete(listener)
+    this.#listeners.add(listener)
+    return () => this.#listeners.delete(listener)
   }
 
   /** Moves the marks with the text from now on, until the returned function is called. */
@@ -113,16 +113,16 @@ export class EditorDocument {
   /** Changes the text without an undo step. The changes have to be sorted. */
   apply(changes: Changes): void {
     if (!changes.length) return
-    const before = this.currentText
-    this.currentText = applyChanges(before, changes)
+    const before = this.#currentText
+    this.#currentText = applyChanges(before, changes)
     this.version++
     this.marks.forEach((_, marks) => marks.apply(changes))
-    this.notify({ before, after: this.currentText, changes })
+    this.#notify({ before, after: this.#currentText, changes })
   }
 
-  private notify(update: Update): void {
+  #notify(update: Update): void {
     // Unlike an iterator, this makes no object for each listener.
-    this.listeners.forEach(listener => listener(update))
+    this.#listeners.forEach(listener => listener(update))
   }
 }
 
@@ -135,33 +135,33 @@ interface HistoryStep {
 }
 
 export class UndoHistory implements History {
-  private undoSteps: HistoryStep[] = []
-  private redoSteps: HistoryStep[] = []
+  #undoSteps: HistoryStep[] = []
+  #redoSteps: HistoryStep[] = []
 
   constructor(private readonly now: () => number = () => performance.now()) {}
 
   record({ text }: EditorDocument, { changes, selection, group }: DocumentEdit): void {
-    this.redoSteps.length = 0
+    this.#redoSteps.length = 0
     const time = this.now()
     const inverse = invertChanges(text, changes)
-    const last = this.undoSteps.at(-1)
+    const last = this.#undoSteps.at(-1)
     const isInTime = typeof group === 'symbol' || (!!last && time - last.time < UNDO_GROUP_MS)
     if (last && group && last.group === group && isInTime) {
       addInverse(last.inverse, inverse)
       last.time = time
-    } else this.undoSteps.push({ inverse: [inverse], selection, group, time })
+    } else this.#undoSteps.push({ inverse: [inverse], selection, group, time })
   }
 
   undo(document: EditorDocument, selection: Selection): Selection | null {
-    return restore(document, selection, this.undoSteps, this.redoSteps)
+    return restore(document, selection, this.#undoSteps, this.#redoSteps)
   }
 
   redo(document: EditorDocument, selection: Selection): Selection | null {
-    return restore(document, selection, this.redoSteps, this.undoSteps)
+    return restore(document, selection, this.#redoSteps, this.#undoSteps)
   }
 
   close(): void {
-    const last = this.undoSteps.at(-1)
+    const last = this.#undoSteps.at(-1)
     if (last) last.group = undefined
   }
 }

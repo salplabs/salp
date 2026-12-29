@@ -75,21 +75,21 @@ export class Row {
   /** `slot` is a small number that no other row of the editor has. */
   constructor(readonly slot: number) {}
 
-  private ownElement: HTMLElement | undefined
+  #ownElement: HTMLElement | undefined
   /** Whether the element is in the DOM. Asking the DOM takes longer. */
   isInPage = false
 
   /** What the DOM shows. Rows that a surface draws never need one. */
   get element(): HTMLElement {
-    if (!this.ownElement) {
-      this.ownElement = document.createElement('div')
-      this.ownElement.className = 'salp-code-row'
+    if (!this.#ownElement) {
+      this.#ownElement = document.createElement('div')
+      this.#ownElement.className = 'salp-code-row'
     }
-    return this.ownElement
+    return this.#ownElement
   }
 
   leavePage(): void {
-    if (this.isInPage) this.ownElement!.remove()
+    if (this.isInPage) this.#ownElement!.remove()
     this.isInPage = false
   }
 
@@ -202,7 +202,7 @@ export class RowPlan {
   ): void {
     const at = this.length++
     this.breaks[at] = breaks
-    if (at === this.lines.length) this.enlarge()
+    if (at === this.lines.length) this.#enlarge()
     this.lines[at] = line
     this.segments[at] = segment
     this.starts[at] = start
@@ -210,7 +210,7 @@ export class RowPlan {
     this.tops[at] = top
   }
 
-  private enlarge(): void {
+  #enlarge(): void {
     const size = this.length * 2
     for (const name of ['lines', 'segments', 'starts', 'ends'] as const) {
       const larger = new Int32Array(size)

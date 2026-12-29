@@ -124,3 +124,14 @@ it('compares in either direction across shared, shifted and independently split 
     expect(() => a.common(1, other, 1, 2, true)).toThrow(RangeError)
   }
 })
+
+it('shares a live large snapshot only after checking all characters and the lexer', () => {
+  const source = 'key: value\n'.repeat(10000)
+  const first = Text.of(source, json)
+  expect(Text.of(source.slice(0, -1) + '\n', json)).toBe(first)
+  const changed = source.slice(0, -1) + '!'
+  const second = Text.of(changed, json)
+  expect(second.lines).toBe(first.lines - 1)
+  expect(second.toString()).toBe(changed)
+  expect(Text.of(changed)).not.toBe(second)
+})

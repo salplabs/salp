@@ -3,6 +3,7 @@ import { noLexer, type Lexer } from './lexer'
 import { stateInLeaf } from './reading'
 import {
   breaksBefore,
+  CHUNK_SIZE,
   editLeaf,
   isLeaf,
   joinMerging,
@@ -16,7 +17,7 @@ import {
   type Tree
 } from './tree'
 
-export { CHUNK_SIZE } from './tree'
+export { CHUNK_SIZE }
 
 export interface Line {
   /** Zero-based line number. */
@@ -26,25 +27,41 @@ export interface Line {
   readonly to: number
 }
 
+// Separate opens and comparisons can receive identical strings without
+// sharing a document. Keep no strong reference to the source or its lexer.
+let recent: WeakRef<Text> | undefined
+
 /**
  * An immutable text of any size. Edits share all untouched chunks with the text they came from,
  * and every operation takes time logarithmic in the size of the text, plus the characters it
  * returns. Lines end with `\n`.
  */
 export class Text {
-  private readonly empty: Text
+  readonly #empty: Text
 
   private constructor(
     private readonly root: MaybeTree,
     private readonly lexer: Lexer,
     empty?: Text
   ) {
-    this.empty = empty ?? this
+    this.#empty = empty ?? this
   }
 
   static of(text: string, lexer: Lexer = noLexer): Text {
+    const large = text.length > CHUNK_SIZE
+    if (large) {
+      const known = recent?.deref()
+      if (
+        known?.lexer === lexer &&
+        known.length === text.length &&
+        known.common(0, text, 0, text.length) === text.length
+      )
+        return known
+    }
     const empty = new Text(null, lexer)
-    return text ? new Text(treeOf(text, lexer), lexer, empty) : empty
+    const result = text ? new Text(treeOf(text, lexer), lexer, empty) : empty
+    if (large) recent = new WeakRef(result)
+    return result
   }
 
   get length(): number {
@@ -58,7 +75,7 @@ export class Text {
 
   /** A text that this one can take in cheaply, because the same lexer built it. */
   create(text: string): Text {
-    return text ? new Text(treeOf(text, this.lexer), this.lexer, this.empty) : this.empty
+    return text ? new Text(treeOf(text, this.lexer), this.lexer, this.#empty) : this.#empty
   }
 
   /** The same text for another lexer, sharing the characters. */
@@ -69,19 +86,19 @@ export class Text {
   }
 
   replace(from: number, to: number, insert: Text): Text {
-    this.checkRange(from, to)
+    this.#checkRange(from, to)
     insert = insert.rescan(this.lexer)
     if (this.root && insert.length < MERGE_SIZE) {
       const text = insert.root ? sliceTree(insert.root, 0, insert.length) : ''
       const edited = editLeaf(this.root, from, to, text, this.lexer)
-      if (edited) return new Text(edited, this.lexer, this.empty)
+      if (edited) return new Text(edited, this.lexer, this.#empty)
     }
     const [before, rest] = split(this.root, from, this.lexer)
     const [, after] = split(rest, to - from, this.lexer)
     return new Text(
       joinMerging(joinMerging(before, insert.root, this.lexer), after, this.lexer),
       this.lexer,
-      this.empty
+      this.#empty
     )
   }
 
@@ -91,15 +108,15 @@ export class Text {
 
   /** The text between two positions, sharing its chunks. */
   cut(from: number, to: number): Text {
-    this.checkRange(from, to)
+    this.#checkRange(from, to)
     // Copying a few characters is cheaper than cutting the tree.
     if (to - from <= MERGE_SIZE) return this.create(this.slice(from, to))
     const [, rest] = split(this.root, from, this.lexer)
-    return new Text(split(rest, to - from, this.lexer)[0], this.lexer, this.empty)
+    return new Text(split(rest, to - from, this.lexer)[0], this.lexer, this.#empty)
   }
 
   slice(from: number, to: number): string {
-    this.checkRange(from, to)
+    this.#checkRange(from, to)
     return this.root && from < to ? sliceTree(this.root, from, to) : ''
   }
 
@@ -110,7 +127,7 @@ export class Text {
    */
   common(left: number, other: Text | string, right: number, length: number, backwards = false) {
     const delta = backwards ? -length : 0
-    this.checkRange(left + delta, left + delta + length)
+    this.#checkRange(left + delta, left + delta + length)
     if (right + delta < 0 || right + delta + length > other.length) throw new RangeError()
     let same = 0
     while (same < length) {
@@ -157,7 +174,7 @@ export class Text {
 
   /** The characters between two positions, in pieces of at most {@link CHUNK_SIZE}. */
   *chunks(from = 0, to = this.length): Generator<string> {
-    this.checkRange(from, to)
+    this.#checkRange(from, to)
     if (!this.root || from === to) return
     const pending: { tree: Tree; start: number }[] = [{ tree: this.root, start: 0 }]
     for (let next = pending.pop(); next; next = pending.pop()) {
@@ -178,7 +195,7 @@ export class Text {
 
   /** The number of the line that contains `position`. */
   lineAt(position: number): number {
-    this.checkRange(position, position)
+    this.#checkRange(position, position)
     let tree = this.root
     let line = 0
     while (tree) {
@@ -226,7 +243,7 @@ export class Text {
 
   /** The state of the language's lexer at `position`, starting the text in state 0. */
   stateAt(position: number): number {
-    this.checkRange(position, position)
+    this.#checkRange(position, position)
     let tree = this.root
     let state = 0
     while (tree) {
@@ -253,13 +270,13 @@ export class Text {
 
   /** How many brackets are open at a position. Negative after more closing than opening ones. */
   depthAt(position: number): number {
-    this.checkRange(position, position)
+    this.#checkRange(position, position)
     return this.root ? depthAt(this.root, position, this.lexer) : 0
   }
 
   /** The last bracket before a position that is still open there, or -1. */
   openerBefore(position: number): number {
-    this.checkRange(position, position)
+    this.#checkRange(position, position)
     return this.root ? openerBefore(this.root, position, this.lexer) : -1
   }
 
@@ -268,7 +285,7 @@ export class Text {
    * that can be the whole rest of the text to read.
    */
   closerAfter(position: number, end = this.length): number {
-    this.checkRange(position, end)
+    this.#checkRange(position, end)
     return this.root ? closerAfter(this.root, position, end, this.lexer) : -1
   }
 
@@ -277,7 +294,7 @@ export class Text {
     return this.slice(0, this.length)
   }
 
-  private checkRange(from: number, to: number): void {
+  #checkRange(from: number, to: number): void {
     if (!(from >= 0 && from <= to && to <= this.length))
       throw new RangeError(`Range ${from}–${to} is outside a text of length ${this.length}`)
   }
