@@ -5,7 +5,7 @@ import type { ParticleState } from './arena'
 export class ParticleRenderOrder {
   private readonly ordered: ParticleState[] = []
   private distances = new Float64Array(0)
-  private seen = new Uint32Array(0)
+  private seen = new Uint8Array(0)
   private epoch = 0
   private keys = new Uint16Array(0)
   private scratch = new Uint32Array(0)
@@ -65,7 +65,6 @@ export class ParticleRenderOrder {
     const ordered = this.ordered
     if (capacity > this.distances.length) {
       this.distances = new Float64Array(capacity)
-      this.seen = new Uint32Array(capacity)
     }
     const cameraX = camera.x
     const cameraY = camera.y
@@ -92,19 +91,7 @@ export class ParticleRenderOrder {
       if (distance > high) high = distance
     }
     // Tiny batches cost less to sort directly than to maintain a temporal index.
-    if (active.length < 64) {
-      ordered.length = active.length
-      for (let index = 0; index < active.length; index++) ordered[index] = active[index]!
-      return ordered.sort(this.compareDistance)
-    }
-    this.epoch = (this.epoch + 1) >>> 0
-    if (this.epoch === 0) {
-      this.seen.fill(0)
-      this.epoch = 1
-    }
-    const epoch = this.epoch
-    // Preserve the existing comparator's stable handling of nonfinite positions.
-    if (nonfinite) {
+    if (active.length < 64 || nonfinite) {
       ordered.length = active.length
       for (let index = 0; index < active.length; index++) ordered[index] = active[index]!
       return ordered.sort(this.compareDistance)
@@ -112,6 +99,13 @@ export class ParticleRenderOrder {
     if (active.length >= 1024) {
       this.seed(active, low, high)
     } else {
+      if (this.seen.length < capacity) this.seen = new Uint8Array(capacity)
+      this.epoch = (this.epoch + 1) & 255
+      if (this.epoch === 0) {
+        this.seen.fill(0)
+        this.epoch = 1
+      }
+      const epoch = this.epoch
       let count = 0
       for (let index = 0; index < ordered.length; index++) {
         const particle = ordered[index]!

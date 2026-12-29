@@ -9,7 +9,7 @@ import {
   SpriteStream,
   spriteShader,
   BILLBOARD_FIELDS,
-  BILLBOARD_STRIDE,
+  spriteLayouts,
   type BillboardMode
 } from './billboards'
 
@@ -47,12 +47,22 @@ async function compile(device: GPUDevice, format: GPUTextureFormat, samples: num
     ]
   })
   const pipelineLayout = device.createPipelineLayout({ bindGroupLayouts: [layout] })
-  const attributes = BILLBOARD_FIELDS.map(([, size, offset], shaderLocation) => ({
-    shaderLocation,
-    offset: offset * 4,
-    format: `float32x${size}` as GPUVertexFormat
-  }))
-  function pipeline(mode: BillboardMode | 'glow', packed = false) {
+  function pipeline(mode: BillboardMode | 'glow', layout: (typeof spriteLayouts)[number]) {
+    const buffers: GPUVertexBufferLayout[] = []
+    for (const fixed of [false, true]) {
+      const attributes: GPUVertexAttribute[] = []
+      BILLBOARD_FIELDS.forEach(([, size], shaderLocation) => {
+        const offset = layout[shaderLocation + 1]!
+        if (offset < 0 === fixed)
+          attributes.push({
+            shaderLocation,
+            offset: (offset + (fixed ? 17 - layout[0] : 0)) * 4,
+            format: `float32x${size}` as GPUVertexFormat
+          })
+      })
+      if (attributes.length)
+        buffers.push({ attributes, stepMode: 'instance', arrayStride: fixed ? 0 : layout[0] * 4 })
+    }
     const blend = mode === 'add' || mode === 'blend' || mode === 'glow'
     const dstFactor = mode === 'add' ? 'one' : 'one-minus-src-alpha'
     return device.createRenderPipelineAsync(
@@ -65,33 +75,14 @@ async function compile(device: GPUDevice, format: GPUTextureFormat, samples: num
           color: { srcFactor: 'src-alpha', dstFactor },
           alpha: { srcFactor: mode === 'add' ? 'src-alpha' : 'one', dstFactor }
         },
-        buffers: packed
-          ? [
-              {
-                arrayStride: 36,
-                stepMode: 'instance',
-                attributes: [
-                  attributes[0]!,
-                  { ...attributes[2]!, offset: 12 },
-                  { ...attributes[3]!, offset: 20 }
-                ]
-              },
-              {
-                arrayStride: 0,
-                stepMode: 'instance',
-                attributes: [
-                  { ...attributes[1]!, offset: 0 },
-                  { ...attributes[4]!, offset: 16 }
-                ]
-              }
-            ]
-          : [{ arrayStride: BILLBOARD_STRIDE * 4, stepMode: 'instance', attributes }]
+        buffers
       })
     )
   }
   const pipelines = await Promise.all(
     (['alpha', 'opaque', 'add', 'blend', 'glow'] as const).map(
-      async mode => [mode, await Promise.all([pipeline(mode), pipeline(mode, true)])] as const
+      async mode =>
+        [mode, await Promise.all(spriteLayouts.map(layout => pipeline(mode, layout)))] as const
     )
   )
   return {
@@ -153,21 +144,23 @@ export async function createBillboardSurface(
       draw(matrix: Float32Array<ArrayBuffer>, stream: Float32Array<ArrayBuffer>, count: number) {
         if (!count) return
         const compact = packed.pack(stream, count)
-        const length = compact ? 9 * count + 8 : count * BILLBOARD_STRIDE
+        const stride = spriteLayouts[packed.layout]![0],
+          prefix = 17 - stride
+        const length = count * stride + prefix
         if (!vertices || vertices.size < length * 4) {
           capacity = Math.max(capacity, count)
           vertices?.destroy()
           vertices = device.createBuffer({
-            size: 4 * (compact ? capacity * 9 + 8 : capacity * BILLBOARD_STRIDE),
+            size: 4 * (capacity * stride + prefix),
             usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST
           })
         }
         device.queue.writeBuffer(transform, 0, matrix)
         device.queue.writeBuffer(vertices, 0, compact ? packed.data : stream, 0, length)
-        pass.setPipeline(pipelines[mode]![compact ? 1 : 0])
+        pass.setPipeline(pipelines[mode]![packed.layout]!)
         pass.setBindGroup(0, bindings)
-        pass.setVertexBuffer(0, vertices, compact ? 32 : 0)
-        if (compact) pass.setVertexBuffer(1, vertices, 0, 32)
+        pass.setVertexBuffer(0, vertices, prefix * 4)
+        if (compact) pass.setVertexBuffer(1, vertices, 0, prefix * 4)
         pass.draw(4, count)
       },
       dispose() {

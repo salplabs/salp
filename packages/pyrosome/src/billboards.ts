@@ -81,44 +81,74 @@ export async function openBillboardSurface(
   return gl.createGlSurface(width, height, onLost, background, canvas)
 }
 
-// Camera-facing, single-frame effects often share orientation and UVs.
-// Never quantize HDR tint, size or position. A varying lane cancels packing.
+// Negative offsets address the constant prefix. Both devices consume the
+// same exact float lanes. No quantization of HDR tints or signed extents.
+export const spriteLayouts = [
+  [17, 0, 3, 7, 9, 13],
+  [9, 0, -8, 3, 5, -4],
+  [3, 0, -14, -10, -8, -4]
+] as const
+
 export class SpriteStream {
   data = new Float32Array(0)
+  layout = 0
+
   pack(src: Float32Array, count: number) {
+    this.layout = 0
     if (count < 32) return false
-    // Reject rotating and flipbook batches before reserving staging memory.
     const last = (count - 1) * 17
     for (let k = 0; k < 4; k++)
       if (src[last + 3 + k] !== src[3 + k] || src[last + 13 + k] !== src[13 + k]) return false
-    if (this.data.length < 9 * count + 8) this.data = new Float32Array(9 * (src.length / 17) + 8)
-    const out = this.data
-    for (let k = 0; k < 4; k++) {
-      out[k] = src[k + 3]!
-      out[k + 4] = src[k + 13]!
+
+    // A uniform burst needs only the new sorted centres. A single different
+    // extent or tint retries with the general camera-facing layout.
+    for (let mode = 2; mode; mode--) {
+      const stride = spriteLayouts[mode]![0]
+      const prefix = 17 - stride
+      if (this.data.length < stride * count + prefix)
+        this.data = new Float32Array(stride * (src.length / 17) + prefix)
+      const out = this.data
+      for (let k = 0; k < prefix; k++) out[k] = src[k < 4 ? k + 3 : k + stride]!
+      let i = 0
+      for (let j = prefix; i < count * 17; i += 17, j += stride) {
+        if (
+          src[i + 3] !== src[3] ||
+          src[i + 4] !== src[4] ||
+          src[i + 5] !== src[5] ||
+          src[i + 6] !== src[6] ||
+          src[i + 13] !== src[13] ||
+          src[i + 14] !== src[14] ||
+          src[i + 15] !== src[15] ||
+          src[i + 16] !== src[16]
+        )
+          return false
+        if (mode === 2) {
+          if (
+            src[i + 7] !== src[7] ||
+            src[i + 8] !== src[8] ||
+            src[i + 9] !== src[9] ||
+            src[i + 10] !== src[10] ||
+            src[i + 11] !== src[11] ||
+            src[i + 12] !== src[12]
+          )
+            break
+        } else {
+          out[j + 3] = src[i + 7]!
+          out[j + 4] = src[i + 8]!
+          out[j + 5] = src[i + 9]!
+          out[j + 6] = src[i + 10]!
+          out[j + 7] = src[i + 11]!
+          out[j + 8] = src[i + 12]!
+        }
+        out[j] = src[i]!
+        out[j + 1] = src[i + 1]!
+        out[j + 2] = src[i + 2]!
+      }
+      if (i === count * 17) {
+        this.layout = mode
+        return true
+      }
     }
-    for (let i = 0, j = 8; i < count * 17; i += 17, j += 9) {
-      if (
-        src[i + 3] !== out[0] ||
-        src[i + 4] !== out[1] ||
-        src[i + 5] !== out[2] ||
-        src[i + 6] !== out[3] ||
-        src[i + 13] !== out[4] ||
-        src[i + 14] !== out[5] ||
-        src[i + 15] !== out[6] ||
-        src[i + 16] !== out[7]
-      )
-        return false
-      out[j] = src[i]!
-      out[j + 1] = src[i + 1]!
-      out[j + 2] = src[i + 2]!
-      out[j + 3] = src[i + 7]!
-      out[j + 4] = src[i + 8]!
-      out[j + 5] = src[i + 9]!
-      out[j + 6] = src[i + 10]!
-      out[j + 7] = src[i + 11]!
-      out[j + 8] = src[i + 12]!
-    }
-    return true
+    return false
   }
 }

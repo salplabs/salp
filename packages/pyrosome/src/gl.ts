@@ -4,7 +4,8 @@ import { glGround } from './ground'
 import { glSurface, linkProgram, glTexture, paintTexture } from './program'
 import {
   BILLBOARD_FIELDS,
-  BILLBOARD_STRIDE,
+  SpriteStream,
+  spriteLayouts,
   spriteShader,
   type BillboardSurface
 } from './billboards'
@@ -77,20 +78,14 @@ export function createGlSurface(
       gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT)
     },
     end() {},
-    batch(image, capacity, mode) {
+    batch(image, _capacity, mode) {
       const texture = sprites.acquire(image)
       let disposed = false
       const vao = gl.createVertexArray()
-      gl.bindVertexArray(vao)
+      const packed = new SpriteStream()
+      let layout = -1,
+        size = 0
       const buffer = gl.createBuffer()
-      gl.bindBuffer(gl.ARRAY_BUFFER, buffer)
-      gl.bufferData(gl.ARRAY_BUFFER, capacity * BILLBOARD_STRIDE * 4, gl.DYNAMIC_DRAW)
-      for (let i = 0; i < BILLBOARD_FIELDS.length; i++) {
-        const [, size, offset] = BILLBOARD_FIELDS[i]!
-        gl.enableVertexAttribArray(i)
-        gl.vertexAttribPointer(i, size, gl.FLOAT, false, BILLBOARD_STRIDE * 4, offset * 4)
-        gl.vertexAttribDivisor(i, 1)
-      }
       const transparent = mode === 'add' || mode === 'blend' || mode === 'glow'
       return {
         draw(matrix, stream, count) {
@@ -98,11 +93,36 @@ export function createGlSurface(
           gl.useProgram(program)
           gl.bindVertexArray(vao)
           gl.bindBuffer(gl.ARRAY_BUFFER, buffer)
-          if (count > capacity) {
-            capacity = stream.length / BILLBOARD_STRIDE
-            gl.bufferData(gl.ARRAY_BUFFER, stream.byteLength, gl.DYNAMIC_DRAW)
+          const data = packed.pack(stream, count) ? packed.data : stream
+          const offsets = spriteLayouts[packed.layout]!
+          const stride = offsets[0]
+          if (size < data.byteLength) {
+            size = data.byteLength
+            gl.bufferData(gl.ARRAY_BUFFER, size, gl.DYNAMIC_DRAW)
           }
-          gl.bufferSubData(gl.ARRAY_BUFFER, 0, stream, 0, count * BILLBOARD_STRIDE)
+          for (let i = 0; i < BILLBOARD_FIELDS.length; i++) {
+            const offset = offsets[i + 1]!
+            const start = 17 - stride + offset
+            const lanes = BILLBOARD_FIELDS[i]![1]
+            if (offset < 0) {
+              if (layout !== packed.layout) gl.disableVertexAttribArray(i)
+              if (lanes === 2) gl.vertexAttrib2f(i, data[start]!, data[start + 1]!)
+              else
+                gl.vertexAttrib4f(
+                  i,
+                  data[start]!,
+                  data[start + 1]!,
+                  data[start + 2]!,
+                  data[start + 3]!
+                )
+            } else if (layout !== packed.layout) {
+              gl.enableVertexAttribArray(i)
+              gl.vertexAttribPointer(i, lanes, gl.FLOAT, false, stride * 4, start * 4)
+              gl.vertexAttribDivisor(i, 1)
+            }
+          }
+          layout = packed.layout
+          gl.bufferSubData(gl.ARRAY_BUFFER, 0, data, 0, count * stride + 17 - stride)
           gl.bindTexture(gl.TEXTURE_2D, texture)
           gl.uniformMatrix4fv(transform, false, matrix)
           gl.uniform1i(
