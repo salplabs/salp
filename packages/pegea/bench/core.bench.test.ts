@@ -1,4 +1,6 @@
 import { it } from 'vite-plus/test'
+import { diffLines } from '../src/extensions/diff/lines'
+import { changesTo } from '../src/model/changes'
 import { json } from '../src/language/json'
 import { LineLayout } from '../src/layout/lineLayout'
 import { MarkBuffer, MarkSet } from '../src/marks/markSet'
@@ -101,4 +103,23 @@ it.runIf(isEnabled)(
     }
   },
   60_000
+)
+
+it.runIf(isEnabled)(
+  'large comparisons',
+  () => {
+    const source = Array.from(
+      { length: 240000 },
+      (_, i) => `  "minecraft:thing_${i}": { "value": ${i}, "name": "entry ${i}", "on": true },`
+    ).join('\n')
+    const mid = source.length >> 1
+    const changed = source.slice(0, mid) + '++' + source.slice(mid)
+    const before = Text.of(source, json)
+    const edited = before.replace(mid, mid, before.create('++'))
+    const independent = Text.of(changed, json)
+    measure('240,000 lines: changed string', () => changesTo(before, changed), 1)
+    measure('240,000 lines: shared tree', () => diffLines(before, edited), 1)
+    measure('240,000 lines: independent tree', () => diffLines(before, independent), 1)
+  },
+  60000
 )
