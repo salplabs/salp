@@ -33,6 +33,15 @@ export function createJsonFormActionGroups(target: JsonFormActionTarget): IdeAct
       id: 'json-form-view',
       actions: [
         {
+          id: 'jsonForm.replace',
+          title: 'Replace string values',
+          icon: 'i-lucide-replace',
+          control: 'toggle',
+          pressed: () => target.showsReplace?.() ?? false,
+          disabled: () => !target.canReplace?.(),
+          run: () => target.toggleReplace?.()
+        },
+        {
           id: 'jsonForm.showAllOptional',
           title: 'Show every possible setting',
           icon: 'i-lucide-list-plus',

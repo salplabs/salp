@@ -44,6 +44,7 @@ export class JsonPane {
   readonly transformers: TransformerFile
   readonly page = new Cell<JsonPage>({ title: '', isAtTop: true })
   readonly shown: Cell<Shown>
+  readonly showsReplace = new Cell(false)
   readonly isBroken = new Cell(false)
   /** The line that cannot be read, counted from 1. */
   readonly brokenLine = new Cell(0)
@@ -294,6 +295,12 @@ export class JsonPane {
       jsonForm: {
         runRowCommand: command => this.run(command),
         canRunRowCommand: command => canRun(this.json.view, command),
+        showsReplace: () => this.showsReplace.value,
+        canReplace: () => !this.isReadonly.value && !this.isBroken.value,
+        toggleReplace: () => {
+          this.json.view.field.finish(true)
+          this.showsReplace.set(!this.showsReplace.now)
+        },
         query: () => this.shown.value.query,
         setQuery: query => this.setQuery(query),
         problemCount: () => this.problems.value.length,

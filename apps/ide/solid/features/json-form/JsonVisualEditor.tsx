@@ -3,6 +3,7 @@ import { Button, classes, Empty, IconButton } from '@salpland/ui'
 import type { JsonPane } from '../../../app/features/json-form/jsonPane'
 import type { NativeFeatureModel } from '../../editor/nativePane'
 import { JsonFormSurface } from './JsonFormSurface'
+import { JsonReplace } from './JsonReplace'
 import { JsonTransformers } from './JsonTransformers'
 
 /** The form draws itself. Solid only owns the bars around it, so scrolling and typing run none of it. */
@@ -51,6 +52,9 @@ export function JsonVisualEditor(props: { model: NativeFeatureModel<JsonPane, un
             />
           </Show>
         </div>
+      </Show>
+      <Show when={pane.showsReplace.value && !pane.isBroken.value && !pane.isReadonly.value}>
+        <JsonReplace pane={pane} />
       </Show>
       <JsonFormSurface
         json={pane.json}

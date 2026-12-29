@@ -287,3 +287,39 @@ describe('the Visual Editor of a file', () => {
     }
   })
 })
+
+it('previews string changes, rejects a replaced source and shares one undo step', async () => {
+  const f = await open(await resourceOf('{"name":"Bee","other":"Bee"}'))
+  const view = f.show()
+  const second = (await open(f.resource, 'second')).show()
+  f.adapter.handle()!.capabilities!.jsonForm!.toggleReplace!()
+  flush()
+  const fields = view.querySelectorAll('textarea')
+  fireEvent.input(fields[0]!, { target: { value: 'Bee' } })
+  fireEvent.input(fields[1]!, { target: { value: 'Fox' } })
+  flush()
+  function click(label: string) {
+    const button = Array.from(view.querySelectorAll('button')).find(
+      node => node.textContent === label || node.getAttribute('aria-label') === label
+    )
+    fireEvent.click(button!)
+    flush()
+  }
+  click('Preview')
+  expect(view.textContent).toContain('Value 1 of 2')
+  click('Next value')
+  expect(view.textContent).toContain('/other')
+  click('Previous value')
+  expect(view.textContent).toContain('/name')
+  await f.resource.commitSource(SOURCE)
+  await whenSettled()
+  click('Replace all')
+  expect(view.textContent).toContain('The file changed')
+  expect(f.resource.document.text.toString()).toBe(SOURCE)
+  click('Preview')
+  click('Replace all')
+  expect(f.resource.snapshot()).toMatchObject({ source: SOURCE.replace('Bee', 'Fox'), dirty: true })
+  await waitFor(() => expect(valueOf(second, 'Name')).toBe('Fox'))
+  await f.resource.undo()
+  expect(f.resource.document.text.toString()).toBe(SOURCE)
+})

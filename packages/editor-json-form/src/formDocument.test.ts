@@ -720,3 +720,55 @@ describe('a second look', () => {
     expect(read(document)).toEqual({ name: 'Cow' })
   })
 })
+
+describe('replacing literal text in authored strings', () => {
+  it('previews hidden values and edits only their tokens in one undo step', () => {
+    const source = String.raw`{
+  // Bee
+  "Bee": 12, "a/b": { "~": ["B\u0065e\nBee", "Bee", true, null] },
+  "other": "\u0061"
+}`
+    const { form: view, document } = form(source)
+    view.setOpen(view.tape.find('/a~1b'), false)
+    view.setQuery('other')
+    const result = view.previewReplacement('Bee', '$&"')
+    expect(result.occurrences).toBe(3)
+    expect(result.matches.map(match => match.pointer)).toEqual(['/a~1b/~0/0', '/a~1b/~0/1'])
+    expect(result.matches[0]?.before).toBe('Bee\nBee')
+    expect(result.matches[0]?.after).toBe('$&"\n$&"')
+    expect(document.text.toString()).toBe(source)
+    expect(result.apply()).toBe(true)
+    const edited = source.replace(
+      String.raw`"B\u0065e\nBee", "Bee"`,
+      () => String.raw`"$&\"\n$&\"", "$&\""`
+    )
+    expect(document.text.toString()).toBe(edited)
+    undo(document)
+    expect(document.text.toString()).toBe(source)
+    redo(document)
+    expect(document.text.toString()).toBe(edited)
+  })
+
+  it('can change just one repeated value and rejects stale previews', () => {
+    const { form: view, document } = form(['a\nb', 'a\nb'])
+    const result = view.previewReplacement('a\n', '')
+    expect(result.apply(1)).toBe(true)
+    expect(JSON.parse(document.text.toString())).toEqual(['a\nb', 'b'])
+    expect(result.apply()).toBe(false)
+  })
+
+  it('does nothing for empty, absent or unchanged matches, broken files and readonly forms', () => {
+    const { form: view } = form({ Bee: 2, name: 'bee' })
+    for (const find of ['', 'Bee', '2']) {
+      const result = view.previewReplacement(find, 'Fox')
+      expect(result.matches).toHaveLength(0)
+      expect(result.apply()).toBe(false)
+    }
+    expect(view.previewReplacement('bee', 'bee').apply()).toBe(false)
+    const result = view.previewReplacement('bee', 'Fox')
+    view.isReadonly = true
+    expect(result.apply()).toBe(false)
+    expect(view.previewReplacement('bee', 'Fox').matches).toHaveLength(0)
+    expect(form('["bee",').form.previewReplacement('bee', 'Fox').apply()).toBe(false)
+  })
+})

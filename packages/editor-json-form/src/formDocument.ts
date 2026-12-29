@@ -1298,6 +1298,38 @@ export class FormDocument {
     return this.canEdit && this.apply(changesFor(this.tape, edit), group)
   }
 
+  /** Search authored values across the whole file, independently of visible rows and selection. */
+  previewReplacement(find: string, replacement: string) {
+    const { tape, document } = this
+    const version = document.version
+    const matches: { entry: number; pointer: string; before: string; after: string }[] = []
+    let occurrences = 0
+    if (find && this.canEdit && tape.text === document.text) {
+      for (let entry = 0; entry < tape.count; entry++) {
+        const before = tape.string(entry)
+        if (before === null || !before.includes(find)) continue
+        // A callback keeps replacement text such as "$&" literal.
+        const after = before.replaceAll(find, () => {
+          occurrences++
+          return replacement
+        })
+        matches.push({ entry, pointer: tape.pointer(entry), before, after })
+      }
+    }
+
+    return {
+      matches,
+      occurrences,
+      apply: (index?: number): boolean => {
+        if (!this.canEdit || version !== document.version || find === replacement) return false
+        const edits = new Edits(tape)
+        const selected = index === undefined ? matches : matches.slice(index, index + 1)
+        for (const { entry, after } of selected) edits.replace(entry, after)
+        return !edits.isEmpty && this.apply(edits.finish())
+      }
+    }
+  }
+
   /** Writes a value into the active row, and into everything that is selected along with it. */
   commit(row: number, value: unknown, group?: symbol): boolean {
     const { rows, tape } = this
