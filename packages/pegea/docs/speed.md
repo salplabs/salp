@@ -4,29 +4,31 @@
 
 | Milliseconds, unless it says otherwise | Pegea WebGPU | Pegea DOM | Monaco WebGPU | Monaco DOM | CodeMirror 6 |
 | -------------------------------------- | -----------: | --------: | ------------: | ---------: | -----------: |
-| Type a character                       |         0.67 |      1.14 |          2.06 |       1.51 |         3.91 |
-| Type in 19 MB                          |         1.09 |      1.65 |          1.05 |       1.81 |         7.26 |
-| Scroll by a line                       |         0.69 |      0.74 |          1.86 |       0.94 |         0.79 |
-| Slowest scroll frame of 90             |          1.6 |       5.9 |           3.8 |        2.3 |         12.3 |
-| Jump 3 pages                           |         0.97 |      3.19 |          2.01 |       2.71 |         7.28 |
-| Jump 3 pages in 19 MB                  |         0.99 |      3.11 |          0.76 |       2.53 |         8.29 |
-| Open 1 MB, the first file              |          8.6 |      11.2 |          34.3 |       34.2 |         24.1 |
-| Open 1 MB, after another file          |          4.0 |       5.5 |          11.8 |       12.1 |          6.6 |
-| Open 19 MB                             |           11 |        16 |            63 |         65 |           23 |
-| Memory with 19 MB open, in MB          |           21 |        21 |            53 |         52 |           30 |
-| Garbage per typed character, in KB     |            5 |         5 |           911 |        517 |        4,894 |
+| Type a character                       |         0.59 |      1.05 |          4.40 |       2.98 |         6.17 |
+| Type in 19 MB                          |         0.74 |      1.04 |       no text |       2.83 |        11.08 |
+| Scroll by a line                       |         0.44 |      0.38 |          3.45 |       1.82 |         0.48 |
+| 95% of scroll frames are below         |         0.87 |      1.77 |          3.93 |       2.23 |         0.98 |
+| Slowest scroll frame of 90             |         0.94 |      2.04 |          4.36 |       2.53 |         7.41 |
+| Jump 3 pages                           |         0.55 |      2.35 |          4.10 |       5.84 |        11.99 |
+| Jump 3 pages in 19 MB                  |         0.55 |      2.41 |       no text |       5.72 |        14.02 |
+| Open 1 MB, the first file              |          8.6 |      15.0 |          56.9 |       59.6 |         25.8 |
+| Open 1 MB, after another file          |          2.4 |       3.7 |          37.1 |       29.3 |         10.0 |
+| Open 19 MB                             |          6.3 |       8.9 |          67.5 |       65.0 |         17.6 |
+| Memory with 19 MB open, in MB          |           21 |        21 |            54 |         53 |           30 |
+| Garbage per typed character, in KB     |            5 |         5 |           918 |        517 |        5,026 |
 | Code to download, in KB (brotli)       |           44 |        37 |           812 |        813 |          112 |
 
-Each number is the median of seven fresh browsers, with the editors taking turns: headless Edge at 2x on an M1. It counts everything that the main thread does, including the browser's own work, and is scaled to full CPU speed.
+Each number comes from seven fresh browsers, with the editors taking turns: headless Edge at 2x on an M1. It counts everything that the main thread does, including the browser's own work, at the full speed of the processor. Opening shows the fastest of the seven, everything else the median.
 
 Read them with some care:
 
-- Only compare numbers from the same run. The same code can be up to twice as fast an hour later, depending on how fast the computer runs.
-- Rounds vary by up to 2 to 3 times. The lead over CodeMirror at scrolling is within that.
+- **Earlier versions of this table were wrong.** They measured the speed of the processor once per browser, but it changes all the time. Monaco looked about twice as fast as it is, and seemed to win some rows.
+- Rounds still vary, the smallest numbers by up to twice. The lead over CodeMirror at scrolling is within that.
+- When we draw with the DOM, CodeMirror has fewer slow scroll frames, but its slowest take much longer.
+- Monaco with WebGPU showed no text far down in the 19 MB file, so there is nothing to compare. In a second editor on the same page it drew nothing at all, so both Monaco versions keep one editor and change its file, as VS Code does. The others start a new editor for each file.
+- The processor also slows down in the middle of opening a file, which we can't correct. The fastest run is the fairest there, above all to Monaco.
 - Monaco comes with all of its languages.
 - CodeMirror ran without indent guides, bracket colors or sticky lines.
-- When both draw with the DOM, Pegea is behind Monaco at jumps and the slowest frames.
-- When both draw with WebGPU, Monaco types just as fast in the large file and jumps a little faster.
 
 ## Test and measure a change
 
@@ -52,4 +54,4 @@ The browser benchmark has stricter limits in `bench/limits.json`. Only raise one
 
 - Most of a scrolled frame is the browser showing it. An empty page with WebGPU takes more than half as long.
 - Typing uses real keys, so the work of the browser counts, too.
-- A computer that waits for keys runs up to 2.5 times slower than a busy one. So the benchmark also times some fixed work, and takes that difference out before it compares with the limits.
+- A computer that waits for keys can run three times slower than a busy one, and changes its speed within moments. So every measured frame also does a little fixed work, the probe. The benchmark takes the time of the probe out, and uses it to work out how long the rest would take at full speed.
