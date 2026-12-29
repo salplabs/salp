@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { expect, it, vi } from 'vite-plus/test'
-import { EditorDocument } from '../model/document'
-import { Text } from '../text/text'
+import { EditorDocument } from '../../model/document'
+import { Text } from '../../text/text'
 import { diffLines } from './lines'
 import { LineChanges } from './lineChanges'
 

@@ -2,7 +2,7 @@ import type { Text } from '../text/text'
 import { singleSelection } from '../model/selection'
 import type { EditorView, EditorViewOptions } from '../view/editorView'
 import { installStyle } from '../view/style'
-import { renderLine } from './staticCode'
+import { renderLine } from '../features/staticCode'
 
 /** Shorter blocks fit on the screen, and would only make a line flash in and out. */
 const FEWEST_LINES = 6
@@ -330,4 +330,9 @@ export class StickyLines {
     model.select(singleSelection(model.text.lineStart(row.line) + indent))
     this.view.scrollToLine(row.line)
   }
+}
+
+export const stickyLines = (count: number) => (view: EditorView) => {
+  const sticky = new StickyLines(view, count)
+  return () => sticky.dispose()
 }

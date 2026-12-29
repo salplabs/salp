@@ -23,9 +23,45 @@ it('downloads little', async () => {
       minify: true
     }
   })
-  const [{ output: chunks }] = output as unknown as [{ output: { code?: string }[] }]
+  const [{ output: chunks }] = output as unknown as [
+    { output: { code?: string; moduleIds?: string[] }[] }
+  ]
+  expect(chunks.flatMap(c => c.moduleIds).join()).not.toContain('/extensions/')
   const kilobytes = gzipSync(chunks.map(({ code = '' }) => code).join('')).length / 1024
   console.log(`Core: ${kilobytes.toFixed(1)} KB compressed`)
   expect(kilobytes).toBeGreaterThan(10)
   expect(kilobytes).toBeLessThan(LARGEST_CORE_KB)
 }, 60_000)
+
+/** Marginal cost. The host already imports the model, view and shared feature helpers. */
+const limits = {
+  guides: 1900,
+  search: 4500,
+  stickyLines: 3000,
+  selectionMatches: 850,
+  directives: 1300,
+  git: 8000,
+  'diff/index': 8500
+}
+it('keeps extensions separate and small', async () => {
+  for (const [name, limit] of Object.entries(limits)) {
+    const [{ output }] = (await build({
+      configFile: false,
+      logLevel: 'silent',
+      build: {
+        write: false,
+        minify: true,
+        lib: {
+          entry: fileURLToPath(new URL(`extensions/${name}.ts`, import.meta.url)),
+          formats: ['es'],
+          fileName: 'index'
+        },
+        rolldownOptions: { external: id => id.startsWith('../') }
+      }
+    })) as unknown as [{ output: { code?: string; moduleIds?: string[] }[] }]
+    const n = gzipSync(output.map(c => c.code ?? '').join('')).length
+    console.log(name, n)
+    if (name === 'git') expect(output.flatMap(c => c.moduleIds).join()).not.toContain('diffView.ts')
+    expect.soft(n, name).toBeLessThan(limit)
+  }
+}, 60000)

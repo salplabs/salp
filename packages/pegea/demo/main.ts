@@ -1,3 +1,4 @@
+import { guides } from '../src/extensions/guides'
 import {
   defineColor,
   defineMark,
@@ -95,6 +96,7 @@ async function show(next: EditorModel): Promise<void> {
       if (renderTimes.length > 240) renderTimes.shift()
     }
   })
+  view.use(guides)
   if (paint === 'gpu') drawWithGpu(view)
 }
 

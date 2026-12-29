@@ -1,6 +1,6 @@
-import type { EditorDocument, Update } from '../model/document'
-import type { Change } from '../model/changes'
-import type { Text } from '../text/text'
+import type { EditorDocument, Update } from '../../model/document'
+import type { Change } from '../../model/changes'
+import type { Text } from '../../text/text'
 import { changeOf, compareLines } from './lines'
 import { FIELDS, Hunks } from './sequences'
 

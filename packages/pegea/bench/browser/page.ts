@@ -1,3 +1,4 @@
+import { guides } from '../../src/extensions/guides'
 import { EditorDocument, EditorModel, EditorView, singleSelection } from '../../src/index'
 import { manifestLanguage } from '../../src/lexer'
 import { Text } from '../../src/text/text'
@@ -104,6 +105,7 @@ const bench = {
     if (usesGpu && !(await connectGpu())) throw new Error('This browser has no WebGPU')
     const connected = performance.now()
     view = new EditorView(document.getElementById('editor')!, model)
+    view.use(guides)
     if (usesGpu) drawWithGpu(view)
     view.flush()
     void view.content.offsetHeight

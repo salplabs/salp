@@ -1,5 +1,5 @@
-import type { Change, Changes } from '../model/changes'
-import type { Text } from '../text/text'
+import type { Change, Changes } from '../../model/changes'
+import type { Text } from '../../text/text'
 import { FIELDS, Hunks, SequenceDiff } from './sequences'
 
 /** Compares lines, in ranges of line numbers. Adds hunks of line numbers to `hunks`. */

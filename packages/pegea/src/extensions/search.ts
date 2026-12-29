@@ -5,7 +5,7 @@ import { createSelection, mainRange, rangeFrom, rangeTo } from '../model/selecti
 import type { EditorView } from '../view/editorView'
 import { defineColor, defineMark, markValue, OUTLINE, paintOf } from '../view/palette'
 import { LOOK_AHEAD, Matcher, WINDOW, type SearchQuery } from './matcher'
-import { VisibleMarks } from './visibleMarks'
+import { VisibleMarks } from '../features/visibleMarks'
 
 const MATCH = markValue(defineMark({ place: 'text', paint: paintOf(defineColor('match')) }), 0)
 const SELECTED = markValue(
@@ -403,3 +403,5 @@ export class Search {
     this.changed()
   }
 }
+
+export { escapeForSearch, type SearchQuery } from './matcher'

@@ -131,3 +131,22 @@ comment opener at the start. The 95th percentile of 101 edits must stay under
 or at 1 ms. For the standard suite, `node bench/browser.mjs --samples` prints
 each browser's load, raw and probe-adjusted results, including the distribution
 of 300 scroll frames. Pass `--dom` to test without WebGPU.
+
+## Extensions
+
+An `Extension` is a function from an editor view to a cleanup function. Use the
+returned function to detach early. Switching documents and disposing the view
+also detach the extension. Install the next document's features before its first
+flush. Import only the entries the host uses.
+
+```ts
+import { guides } from '@salpland/pegea/extensions/guides'
+import { stickyLines } from '@salpland/pegea/extensions/stickyLines'
+view.use(guides) // indentation guides and the whitespace option
+const remove = view.use(stickyLines(3))
+remove()
+```
+
+Search, selectionMatches and directives have separate entries. Git markers use
+`@salpland/pegea/extensions/git`. The comparison view loads from
+`@salpland/pegea/extensions/diff` only when requested.

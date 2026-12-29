@@ -1,3 +1,7 @@
+import { guides } from '@salpland/pegea/extensions/guides'
+import { selectionMatches } from '@salpland/pegea/extensions/selectionMatches'
+import { showDirectives } from '@salpland/pegea/extensions/directives'
+import { stickyLines } from '@salpland/pegea/extensions/stickyLines'
 import { editorLanguages, followEditorLanguages } from '../../extensions/languages'
 import { announce } from '@salpland/ui'
 import {
@@ -16,10 +20,7 @@ import {
   copyToClipboard,
   cutToClipboard,
   hasSelection,
-  pasteFromClipboard,
-  SelectionMatches,
-  showDirectives,
-  StickyLines
+  pasteFromClipboard
 } from '@salpland/pegea/features'
 import {
   Hover,
@@ -111,7 +112,7 @@ export class CodeEditor {
   client: IdeLanguageClient | null = null
 
   private input: CodeEditorInput
-  private sticky: StickyLines | undefined
+  private sticky: (() => void) | undefined
   private stopDirectives: (() => void) | undefined
   /** What the client is attached to, and the client that is watched for new languages. */
   private attached = ''
@@ -183,7 +184,7 @@ export class CodeEditor {
     this.commands = new LanguageCommands(this)
     if (!document.text.length && resource?.snapshot().loading) this.awaited = saved
 
-    const matches = new SelectionMatches(this.view)
+    this.cleanups.push(this.view.use(guides), this.view.use(selectionMatches))
     const { content } = this.view
     const focused = () => (lastFocused = new WeakRef(this))
     content.addEventListener('focusin', focused)
@@ -196,7 +197,6 @@ export class CodeEditor {
         this.updateHover()
       }),
       () => content.removeEventListener('focusin', focused),
-      () => matches.dispose(),
       subscribePreferences((_, changed) => this.preferenceChanged(changed)),
       this.view.onRendered(this.rendered),
       options.viewState?.()?.connect(this.readState) ?? (() => {})
@@ -236,7 +236,7 @@ export class CodeEditor {
     this.detach?.()
     this.hover?.dispose()
     this.stopDirectives?.()
-    this.sticky?.dispose()
+    this.sticky?.()
     this.panels.dispose()
     // Whatever still waits for the server must not go on in the next document.
     this.features = null
@@ -375,11 +375,8 @@ export class CodeEditor {
 
   private updateSticky(): void {
     const { editorStickyScroll: isShown, editorStickyScrollLines: most } = preferenceSnapshot()
-    if (!isShown || this.input.isField) {
-      this.sticky?.dispose()
-      this.sticky = undefined
-    } else if (this.sticky) this.sticky.setMostLines(most)
-    else this.sticky = new StickyLines(this.view, most)
+    this.sticky?.()
+    this.sticky = isShown && !this.input.isField ? this.view.use(stickyLines(most)) : undefined
   }
 
   private get language(): EditorLanguage {
@@ -403,7 +400,7 @@ export class CodeEditor {
     const hasDirectives = this.language === 'json' || this.language === 'jsonc'
     if (hasDirectives === !!this.stopDirectives) return
     this.stopDirectives?.()
-    this.stopDirectives = hasDirectives ? showDirectives(this.view) : undefined
+    this.stopDirectives = hasDirectives ? this.view.use(showDirectives) : undefined
   }
 
   private startFeatures(): void {

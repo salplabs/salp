@@ -4,11 +4,9 @@ import { wrapLine, type Breaks } from '../layout/wrap'
 import { MarkBuffer, type MarkSet } from '../marks/markSet'
 import { characterAt, moveByCharacter, graphemes } from '../model/commands'
 import { bracketPair } from '../model/lineCommands'
-import { mapPosition } from '../model/changes'
 import type { Update } from '../model/document'
 import type { Indentation } from '../model/newline'
-import { columnAt } from '../text/columns'
-import { INDENT_SAMPLE, indentOf, indentStep } from '../text/indent'
+import { indentOf } from '../text/indent'
 import type { Text } from '../text/text'
 import type { EditorModel } from '../model/editorModel'
 import { isCaret, mainRange, rangeFrom, rangeTo } from '../model/selection'
@@ -21,8 +19,6 @@ import {
   BLINKING,
   BRACKET_PAIR,
   CARET,
-  GUIDE,
-  GUIDE_ACTIVE,
   markStyle,
   OUTLINE,
   PALETTE,
@@ -69,6 +65,9 @@ const PIECES_PER_FRAME = 2
 const PIECES_WHEN_IDLE = 16
 /** Enough for 2 MB, so that only jumps in larger files show brackets without colors for a moment. */
 const PIECES_AFTER_JUMP = 64
+
+/** Installs a feature for the document currently shown in a view. */
+export type Extension = (view: EditorView) => () => void
 
 export interface EditorViewOptions {
   readonly tabSize?: number
@@ -185,6 +184,12 @@ export class EditorView {
   icons!: Boxes
   /** Marks that are shown as boxes. */
   private readonly markSets: MarkSet[] = []
+  get shownMarks(): readonly MarkSet[] {
+    return this.markSets
+  }
+
+  /** Draw on the same layers as selections before they are submitted. */
+  readonly boxPainters: (() => void)[] = []
   /** The versions of all marks in rows added up. They only ever grow. */
   private markVersions = 0
   private readonly marks = new MarkBuffer()
@@ -293,9 +298,9 @@ export class EditorView {
     this.structure++
     this.digits = this.nativeSelection ? DIGITS_ON_TOUCH : DIGITS
     this.lineCount = this.columns = this.anchorLine = this.anchorTop = 0
-    this.indentStep = this.hoveredLine = this.revealed = -1
-    this.brokenLine = this.pairedAt = this.scopedAt = -1
-    this.brokenText = this.pairedText = this.scopedText = this.pair = undefined
+    this.hoveredLine = this.revealed = -1
+    this.brokenLine = this.pairedAt = -1
+    this.brokenText = this.pairedText = this.pair = undefined
     this.breaks = null
     this.columnGoals = undefined
     this.revealCaret = this.isDepthKnown = this.isTyping = false
@@ -386,6 +391,17 @@ export class EditorView {
     this.icons = create(this.gutter)
   }
 
+  /** Detach early, on switching documents, or at disposal, whichever happens first. */
+  use(extension: Extension): () => void {
+    if (this.isDisposed) throw new Error('View disposed')
+    const dispose = extension(this)
+    const stop = () => {
+      if (this.documentCleanups.delete(stop)) dispose()
+    }
+    this.documentCleanups.add(stop)
+    return stop
+  }
+
   /** Calls a listener when the view is disposed of. */
   onDispose(listener: () => void): void {
     this.cleanups.add(listener)
@@ -414,7 +430,6 @@ export class EditorView {
   setOptions(options: EditorViewOptions): void {
     this.applyOptions({ ...this.options, ...options })
     this.gutterWidth = this.columns = this.fittedHeight = 0
-    this.indentStep = -1
     if (this.options.folding === false) this.layout.unfoldAll()
     this.layout.reset(this.lineHeight)
     this.rows.widestColumn = 0
@@ -575,7 +590,7 @@ export class EditorView {
   }
 
   readonly requestRender = (): void => {
-    this.frame ||= requestAnimationFrame(this.render)
+    if (!this.isDisposed) this.frame ||= requestAnimationFrame(this.render)
   }
 
   /** The first visible line, and how many pixels of it are scrolled away. */
@@ -920,10 +935,6 @@ export class EditorView {
     const { before, after, changes } = update
     if (before !== after) {
       if (!keepsBlocks(update, this.model.language)) this.structure++
-      else if (this.scopedText === before) {
-        this.scopedText = after
-        this.scopedAt = mapPosition(this.scopedAt, changes, 1)
-      }
     }
     if (changes.length) {
       const [first] = changes
@@ -938,9 +949,6 @@ export class EditorView {
           Math.min(this.anchorLine + after.lines - before.lines, after.lines - 1)
         )
     } else if (before !== after) this.rows.isOutdated = true
-    for (const { from, insert } of changes)
-      if (from < INDENT_SAMPLE && (insert.length > 1000 || (!this.indentStep && insert.lines > 1)))
-        this.indentStep = -1
     if (before !== after) {
       this.textChanged = true
       this.isTyping = this.input.focused
@@ -970,8 +978,8 @@ export class EditorView {
   }
 
   /** The part of the document that has rows since the last frame. */
-  private preparedFrom = 0
-  private preparedTo = 0
+  preparedFrom = 0
+  preparedTo = 0
   private preparedBase = 0
 
   /** Whether the DOM has the rows of the current place and enough of those ahead. */
@@ -1431,11 +1439,10 @@ export class EditorView {
     if (this.plan.lastVisible >= this.plan.firstVisible) {
       this.placeActiveLine()
       this.placeMarks()
-      if (this.options.indentGuides !== false) this.placeGuides()
+      for (let i = 0; i < this.boxPainters.length; i++) this.boxPainters[i]!()
       this.placeSelection()
       this.placeBracketPair()
       this.placeUnusual()
-      if (this.options.whitespace) this.placeWhitespace()
       this.placeFolds()
       const hinted = this.gutterHint && this.rows.get(this.hoveredLine)
       if (hinted) this.placeIcon(this.gutterHint!.paint, this.gutterHint!.icon, hinted)
@@ -1613,7 +1620,7 @@ export class EditorView {
   }
 
   /** What is much farther away than this is not looked for, because that could be a lot to read. */
-  private get endOfView(): number {
+  get endOfView(): number {
     const { text } = this.model
     const line = this.layout.moveBy(this.plan.lines[this.plan.lastVisible]!, 2)
     return line < text.lines ? text.lineEnd(line) : text.length
@@ -1645,117 +1652,6 @@ export class EditorView {
         over.place(UNUSUAL_PAINT, left, row.top + 2, width, lineHeight - 4)
       }
     }
-  }
-
-  /** Shows a dot for every space and an arrow for every tab. */
-  private placeWhitespace(): void {
-    const { plan, over, lineHeight } = this
-    for (let index = plan.firstVisible; index <= plan.lastVisible; index++) {
-      const row = this.rows.all[index]!
-      const top = row.top
-      const { text } = row
-      for (let at = 0; at < text.length; at++) {
-        const code = text.charCodeAt(at)
-        if (code !== 32 && code !== 9) continue
-        const from = at
-        if (code === 32) while (text.charCodeAt(at + 1) === 32) at++
-        const shown = code === 9 ? '→' : '·'.repeat(at + 1 - from)
-        over.place(FADED, this.xOf(row, from, true), top, 0, lineHeight, shown)
-      }
-    }
-  }
-
-  /** Vertical lines at each level of indentation. Lines next to each other share theirs. */
-  private placeGuides(): void {
-    const { plan, under, lineHeight, charWidth } = this
-    const { all } = this.rows
-    if (this.indentStep < 0) this.indentStep = indentStep(this.model.text, this.tabSize)
-    const step = this.indentStep || this.tabSize
-    const { guideTops } = this
-    let open = 0
-    let bottom = 0
-    for (let index = plan.firstVisible; index <= plan.lastVisible + 1; index++) {
-      const row = index <= plan.lastVisible ? all[index]! : undefined
-      let depth = 0
-      if (row) {
-        // Empty lines continue the guides of the lines around them.
-        let next = index
-        while (next <= plan.lastVisible && all[next]!.indent < 0 && next < index + 8) next++
-        const { indent } = all[Math.min(next, plan.lastVisible)]!
-        depth = row.segment ? open : Math.max(0, Math.ceil(indent / step))
-      }
-      const top = row ? row.top : bottom
-      // A block between two lines interrupts the guides.
-      const kept = top === bottom ? Math.min(depth, open) : 0
-      while (open > kept) {
-        open--
-        const x = Math.round(open * step * charWidth) - this.horizontal.base
-        under.place(GUIDE, x, guideTops[open]!, 1, bottom - guideTops[open]!)
-      }
-      while (open < depth) guideTops[open++] = top
-      bottom = top + lineHeight
-    }
-    this.placeActiveGuide(step)
-  }
-  private readonly guideTops: number[] = []
-  /** Columns per level in this file, 0 without any, or -1 if that has to be found out. */
-  private indentStep = -1
-
-  /** Points out the guide of the block that the caret is in. */
-  private placeActiveGuide(step: number): void {
-    const { text, selection } = this.model
-    const { head } = mainRange(selection)
-    // The end of the block may have come into view.
-    const isUnknown = this.scopeEnd === text.lines && this.endOfView > this.scopeSoughtTo
-    if (head !== this.scopedAt || text !== this.scopedText || isUnknown) {
-      this.scopedAt = head
-      this.scopedText = text
-      this.scopeSoughtTo = Math.min(text.length, Math.max(head, this.endOfView) + SOUGHT_AHEAD)
-      this.findScope(head)
-    }
-    const { scopedLine: line, scopeEnd, layout } = this
-    if (line < 0 || layout.isHidden(line + 1)) return
-    const top = Math.max(this.preparedFrom, layout.topOf(line + 1))
-    const bottom = Math.min(this.preparedTo, layout.topOf(scopeEnd))
-    if (bottom <= top) return
-    const indent = Math.max(0, columnsOf(text, line, this.tabSize))
-    const x = Math.round(Math.ceil(indent / step) * step * this.charWidth) - this.horizontal.base
-    this.under.place(GUIDE_ACTIVE, x, this.onCanvas(top), 1, bottom - top)
-  }
-  private scopedAt = -1
-  private scopedText: Text | undefined
-  /** First and last line of the block around the caret, if there is more than one between them. */
-  private scopedLine = -1
-  private scopeEnd = -1
-  private scopeSoughtTo = 0
-
-  private findScope(head: number): void {
-    const { text, language } = this.model
-    this.scopedLine = this.scopeEnd = -1
-    if (language.findBrackets) {
-      const to = this.scopeSoughtTo
-      let from = head
-      for (let opener = text.openerBefore(head); opener >= 0; opener = text.openerBefore(opener)) {
-        const closer = text.closerAfter(from, to)
-        const line = text.lineAt(opener)
-        const end = closer < 0 ? text.lines : text.lineAt(closer)
-        if (end - line > 1) {
-          this.scopedLine = line
-          this.scopeEnd = end
-          return
-        }
-        if (closer < 0) return
-        from = closer + 1
-      }
-      return
-    }
-    const line = text.lineAt(head)
-    const header = this.lineAround(line, MOST_GUIDED_LINES)
-    if (header < 0) return
-    const end = header + 1 + indentedBelow(text, header, line - header + MOST_GUIDED_LINES)
-    if (end - header < 2) return
-    this.scopedLine = header
-    this.scopeEnd = Math.min(end, text.lines - 1)
   }
 
   private placeFolds(): void {
@@ -1920,19 +1816,9 @@ const isPlacedBefore = (line: number, segment: number, other: number, otherSegme
   line >= 0 && other >= 0 && (line < other || (line === other && segment < otherSegment))
 
 /** Characters behind the screen that are searched too, so that few frames of a scroll have to. */
-const SOUGHT_AHEAD = 16_384
+export const SOUGHT_AHEAD = 16_384
 /** Folding by indentation gives up behind this many lines. */
 const MOST_INDENTED_LINES = 10_000
-/** This has to be found out whenever the caret moves, so farther than a few screens is too far. */
-const MOST_GUIDED_LINES = 300
-
-/** Columns of white space at the start of a line. */
-function columnsOf(text: Text, line: number, tabSize: number): number {
-  const from = text.lineStart(line)
-  const start = text.slice(from, Math.min(text.lineEnd(line), from + 256))
-  return columnAt(start, Math.max(0, start.search(/\S/)), tabSize)
-}
-
 /** How many comments follow the one in a line, if that is the first of them. */
 function commentsBelow(text: Text, line: number, marker: string): number {
   const isComment = (number: number) => {
@@ -1948,7 +1834,7 @@ function commentsBelow(text: Text, line: number, marker: string): number {
 }
 
 /** The lines that a line has below it with more indentation, for languages without brackets. */
-function indentedBelow(text: Text, line: number, mostLines = MOST_INDENTED_LINES): number {
+export function indentedBelow(text: Text, line: number, mostLines = MOST_INDENTED_LINES): number {
   const indent = indentOf(text, line)
   if (indent < 0) return 0
   let last = line

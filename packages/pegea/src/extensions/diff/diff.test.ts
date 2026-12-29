@@ -1,5 +1,5 @@
 import { expect, it } from 'vite-plus/test'
-import { Text } from '../text/text'
+import { Text } from '../../text/text'
 import { compareLines, diffLines } from './lines'
 import { FIELDS, Hunks } from './sequences'
 import { diffWords } from './words'

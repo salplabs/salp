@@ -1,4 +1,4 @@
-import { DiffView } from '@salpland/pegea/diff'
+import { DiffView } from '@salpland/pegea/extensions/diff'
 import { languageFromPath } from './editorLanguage'
 import './editorTheme.css'
 import { followGpuPreference } from './gpu'

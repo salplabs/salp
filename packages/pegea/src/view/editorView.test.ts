@@ -675,3 +675,23 @@ it('includes whole surrogate pairs where a horizontal window clips a long line',
   }
   view.dispose()
 })
+
+it('detaches an extension once on removal, document switch or disposal', () => {
+  const { view } = create('one')
+  const cleanup = vi.fn()
+  const install = vi.fn(() => cleanup)
+  const stop = view.use(install)
+  stop()
+  stop()
+  expect(cleanup).toHaveBeenCalledTimes(1)
+  view.use(install)
+  const next = modelOf('two')
+  view.open(next)
+  expect(cleanup).toHaveBeenCalledTimes(2)
+  view.use(install)
+  view.dispose()
+  view.dispose()
+  expect(cleanup).toHaveBeenCalledTimes(3)
+  expect(() => view.use(install)).toThrow(/disposed/)
+  next.dispose()
+})

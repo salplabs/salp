@@ -1,9 +1,9 @@
 // @vitest-environment jsdom
 import { beforeAll, expect, it, vi } from 'vite-plus/test'
-import { json } from '../language/json'
-import { singleSelection } from '../model/selection'
-import { createEditor, stubPage } from '../testPage'
-import { Text } from '../text/text'
+import { json } from '../../language/json'
+import { singleSelection } from '../../model/selection'
+import { createEditor, stubPage } from '../../testPage'
+import { Text } from '../../text/text'
 import { ChangeMarkers } from './changeMarkers'
 import { DiffView } from './diffView'
 import { LineChanges } from './lineChanges'

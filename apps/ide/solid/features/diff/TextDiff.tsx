@@ -1,6 +1,6 @@
 import { createEffect, createMemo, createSignal, Errored, Loading, untrack } from 'solid-js'
 import { Alert, LoadingState } from '@salpland/ui'
-import type { DiffView } from '@salpland/pegea/diff'
+import type { DiffView } from '@salpland/pegea/extensions/diff'
 
 export interface TextDiffProps {
   readonly path: string

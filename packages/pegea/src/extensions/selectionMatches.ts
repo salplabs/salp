@@ -4,7 +4,7 @@ import { findText } from '../model/occurrences'
 import { isCaret, mainRange, rangeFrom, rangeTo } from '../model/selection'
 import type { EditorView } from '../view/editorView'
 import { defineColor, defineMark, markValue, paintOf } from '../view/palette'
-import { VisibleMarks } from './visibleMarks'
+import { VisibleMarks } from '../features/visibleMarks'
 
 const SAME = markValue(defineMark({ place: 'text', paint: paintOf(defineColor('same-text')) }), 0)
 /** Longer selections are for something else than looking for the same text. */
@@ -49,4 +49,9 @@ export class SelectionMatches {
       if (at !== selected && at + wanted.length <= text.length)
         found.push(at, at + wanted.length, SAME)
   }
+}
+
+export function selectionMatches(view: EditorView) {
+  const matches = new SelectionMatches(view)
+  return () => matches.dispose()
 }

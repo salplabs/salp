@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { guides } from './extensions/guides'
 import { setFlagsFromString } from 'node:v8'
 import { runInNewContext } from 'node:vm'
 import { beforeAll, expect, it } from 'vite-plus/test'
@@ -87,6 +88,7 @@ function typicalTime(runs: number, run: (index: number) => void): number {
 function open(text: string) {
   const model = new EditorModel(new EditorDocument(text, json))
   const view = new EditorView(document.body, model, { wraps: true })
+  view.use(guides)
   view.setSurface(createSurface())
   view.flush()
   return { model, view }
