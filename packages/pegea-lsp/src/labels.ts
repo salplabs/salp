@@ -25,6 +25,7 @@ export class ServerLabels {
     if (connection.capabilities?.inlayHintProvider) {
       const labels: { position: number; label: Label }[] = []
       let left = 0
+      let isCut = false
       const hints = new AfterPause<lsp.InlayHint[] | null>(
         file,
         DELAY,
@@ -37,14 +38,19 @@ export class ServerLabels {
           if (first) {
             labels.length = 0
             left = 65536
+            isCut = false
           }
           // Prefer text on screen when the leading margin alone would exhaust the budget.
           const visible = view.visibleRange
           const dense = (answer?.length ?? 0) > 512
+          if ((answer?.length ?? 0) > 4096) isCut = true
           for (let pass = 0; pass <= (dense ? 1 : 0); pass++)
             for (let i = 0; i < Math.min(4096, answer?.length ?? 0); i++) {
               const hint = answer![i]!
-              if (labels.length >= 512 || left <= 1) break
+              if (labels.length >= 512 || left <= 1) {
+                isCut = true
+                break
+              }
               const position = offsetOf(text, hint.position)
               if (
                 position < from ||
@@ -70,6 +76,7 @@ export class ServerLabels {
             setLabels(this.hints, labels)
             labels.length = 0
           }
+          return last && isCut
         },
         view,
         LONGEST_EXAMINED

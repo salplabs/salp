@@ -25,6 +25,7 @@ export class AfterPause<T> {
     private readonly file: OpenDocument,
     private readonly delay: number,
     private readonly request: (text: Text, from: number, to: number) => Pending<T>,
+    /** Returns whether there was only room for what is visible, so scrolling has to ask again. */
     private readonly show: (
       text: Text,
       answer: T | null,
@@ -32,7 +33,7 @@ export class AfterPause<T> {
       to: number,
       first: boolean,
       last: boolean
-    ) => void,
+    ) => boolean | void,
     private readonly view?: EditorView,
     private readonly limit = Infinity
   ) {
@@ -125,7 +126,8 @@ export class AfterPause<T> {
         this.failed = true
         return
       }
-      this.show(text, answer, from, to, i === 0, i + 2 === windows.length)
+      const isCut = this.show(text, answer, from, to, i === 0, i + 2 === windows.length)
+      if (isCut && view) ({ from: this.from, to: this.to } = view.visibleRange)
     }
     this.failed = false
   }

@@ -5,6 +5,7 @@ import {
   EditorView,
   mainRange,
   MarkBuffer,
+  type MarkSet,
   plainText,
   singleSelection,
   typeText
@@ -703,4 +704,71 @@ it('asks for lines that come back when they are unfolded', async () => {
   await vi.advanceTimersByTimeAsync(60)
   expect(server.last(method).range.start.line).toBe(0)
   expect(server.last(method).range.end.line).toBeGreaterThan(20)
+})
+
+it('keeps the colors on both sides of a fold when there are too many', async () => {
+  const { server, view, features } = await open('a\n'.repeat(5000), {
+    languageId: 'javascript',
+    caret: 0
+  })
+  const method = 'textDocument/semanticTokens/range'
+  const { colors } = (features as unknown as { colors: { colors: MarkSet } }).colors
+  // Colors of lines that were visible before.
+  const old = Array.from({ length: 4000 }, (_, index) => 2 * (index + 500))
+  const starts = Int32Array.from([...old, ...old, ...old].toSorted((a, b) => a - b)).subarray(
+    0,
+    9960
+  )
+  colors.set(
+    starts,
+    starts.map(from => from + 1),
+    starts.map(() => 1)
+  )
+  view.fold(1, 4900)
+  view.flush()
+  await vi.advanceTimersByTimeAsync(60)
+  const { line } = server.last(method).range.end
+  expect(line).toBe(1)
+  server.answer(method, { data: [0, 0, 1, 0, 0] })
+  await vi.advanceTimersByTimeAsync(5)
+  const many = Array.from({ length: 60 }, (_, index) => [index ? 1 : 4902, 0, 1, 0, 0]).flat()
+  server.answer(method, { data: many })
+  await vi.advanceTimersByTimeAsync(20)
+  const found = new MarkBuffer()
+  colors.collect(0, 2, found)
+  expect(found.length).toBe(1)
+})
+
+it('asks again for hints that there was no room for', async () => {
+  const { server, view } = await open('entry\n'.repeat(5000), { caret: 0 })
+  const method = 'textDocument/inlayHint'
+  const asked = () => server.methods().filter(name => name === method).length
+  await vi.advanceTimersByTimeAsync(60)
+  const answer = async (perLine: number) => {
+    const { start, end } = server.last(method).range
+    const hints = Array.from({ length: (end.line - start.line) * perLine }, (_, index) => ({
+      position: { line: start.line + Math.floor(index / perLine), character: index % perLine },
+      label: 'hi'
+    }))
+    server.answer(method, hints)
+    await vi.advanceTimersByTimeAsync(60)
+  }
+  const scrollTo = async (line: number) => {
+    view.scrollToLine(line)
+    view.flush()
+    await vi.advanceTimersByTimeAsync(100)
+  }
+  await answer(1)
+  let before = asked()
+  await scrollTo(20)
+  expect(asked()).toBe(before)
+  await scrollTo(1000)
+  await answer(5)
+  before = asked()
+  // Without scrolling, there is nothing more to ask for.
+  view.flush()
+  await vi.advanceTimersByTimeAsync(1000)
+  expect(asked()).toBe(before)
+  await scrollTo(1030)
+  expect(asked()).toBe(before + 1)
 })
