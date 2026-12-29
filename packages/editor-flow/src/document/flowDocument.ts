@@ -656,6 +656,12 @@ export class FlowDocument {
     return this.graph.tag[node]!
   }
 
+  /** The object with the components of a frame, or with those that the entity always has. */
+  containerOf(frame: number): number {
+    if (frame !== NONE) return this.entryOf(frame)
+    return this.entity === NONE ? NONE : this.tape.named(this.entity, 'components')
+  }
+
   // References by name
 
   private define(node: number, name: number): void {

@@ -41,6 +41,7 @@ export interface EventSlot {
 export interface Question {
   /** Which slot of a component triggers the event, or which component of a frame does. */
   readonly kind: 'slot' | 'component'
+  /** Without one, it is about the components that the entity always has. */
   readonly node: number
   readonly event: string
   /** What the event does if it has to be added first. */
@@ -381,7 +382,7 @@ export class FlowActions {
     return edits.finish()
   }
 
-  /** Answers a question with a component that the group does not have yet. */
+  /** Answers a question with a component that the frame does not have yet. */
   answerWithNew(
     question: Question,
     name: string,
@@ -389,14 +390,20 @@ export class FlowActions {
     starter: unknown
   ): Changes | null {
     const { flow, tape } = this
-    const container = flow.entryOf(question.node)
-    if (flow.isBroken || tape.kind(container) !== OBJECT || tape.named(container, name) !== NONE)
+    if (flow.isBroken || flow.entity === NONE) return null
+    const container = flow.containerOf(question.node)
+    if (
+      container !== NONE &&
+      (tape.kind(container) !== OBJECT || tape.named(container, name) !== NONE)
+    )
       return null
     const edits = new Edits(tape)
     const definition = slot.isDefinition
       ? { event: question.event, target: 'self' }
       : question.event
-    edits.append(container, name, merged(starter, wrap(slot.path, definition)))
+    const value = merged(starter, wrap(slot.path, definition))
+    if (container === NONE) this.addTo(edits, 'components', name, value)
+    else edits.append(container, name, value)
     if (question.creates) this.addTo(edits, 'events', question.event, question.creates)
     return edits.finish()
   }

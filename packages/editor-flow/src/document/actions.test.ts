@@ -149,6 +149,18 @@ describe('connecting', () => {
     })
   })
 
+  it('triggers an event with a new component of an entity without any', () => {
+    const { actions, apply, flow } = open('{ "minecraft:entity": { "events": { "a:one": {} } } }')
+    const question: Question = { kind: 'component', node: NONE, event: 'a:one' }
+    const answer = () =>
+      actions.answerWithNew(question, 'minecraft:timer', slot(['time_down_event']), { time: 1 })
+    apply(answer())
+    expect(flow.tape.value(flow.tape.find('/minecraft:entity/components'))).toEqual({
+      'minecraft:timer': { time: 1, time_down_event: { event: 'a:one', target: 'self' } }
+    })
+    expect(answer()).toBeNull()
+  })
+
   it('redirects a wire in place', () => {
     const { actions, pin, apply, graph } = open(ENTITY)
     const wire = graph.findWire(rightPin(pin('a:two', 1)), leftPin(pin('a:x')))
