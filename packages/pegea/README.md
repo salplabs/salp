@@ -1,6 +1,6 @@
 <p>
   <a href="#try-it">
-    <img src="images/hero.webp" width="100%" alt="Pegea: Open a gigabyte. Keep typing. A glowing chain of salps rises from a sea of code that reaches to the horizon.">
+    <img src="images/hero.webp" width="100%" alt="Pegea: A code editor for gigabyte files. A glowing chain of salps rises from a sea of code that reaches to the horizon.">
   </a>
 </p>
 

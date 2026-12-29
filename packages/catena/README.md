@@ -1,6 +1,6 @@
 <p>
   <a href="#try-it">
-    <img src="images/hero.webp" width="100%" alt="Catena: Pull a wire. Never wait. A glowing chain of salps swims over a sea of cards and wires, and its last links become cards of a Minecraft entity.">
+    <img src="images/hero.webp" width="100%" alt="Catena: A node editor for huge graphs. A glowing chain of salps swims over a sea of cards and wires, and its last links become cards of a Minecraft entity.">
   </a>
 </p>
 
