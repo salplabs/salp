@@ -49,6 +49,10 @@ pub fn remap_completion_item_ranges(
 #[derive(Debug, Clone)]
 pub struct LineIndex {
     pages: Arc<Vec<Page>>,
+    // The original start of the row after one edited ASCII line. All
+    // positions from here move together. Zero means no pending change.
+    pivot: usize,
+    delta: usize,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -266,6 +270,47 @@ impl LineIndex {
     pub fn new(source: &str) -> Self {
         Self {
             pages: Arc::new(pages(0, 0, scan(source), PAGE)),
+            pivot: 0,
+            delta: 0,
+        }
+    }
+
+    #[inline]
+    fn current(&self, byte: usize) -> usize {
+        if byte >= self.pivot {
+            byte.wrapping_add(self.delta)
+        } else {
+            byte
+        }
+    }
+
+    // Only the row lookup needs an old coordinate. For a growing line all
+    // additional bytes still belong to that same row, including its LF.
+    #[inline]
+    fn original(&self, byte: usize) -> usize {
+        if byte >= self.pivot.wrapping_add(self.delta) {
+            byte.wrapping_sub(self.delta)
+        } else {
+            byte.min(self.pivot - 1)
+        }
+    }
+
+    #[inline]
+    fn info<'a>(&self, page: &'a Page, row: usize) -> LineInfo<'a> {
+        let mut info = page.info(row);
+        if self.pivot != 0 && page.start(row + 1) == self.pivot {
+            info.byte_len = info.byte_len.wrapping_add(self.delta);
+        }
+        info
+    }
+
+    fn flush_shift(&mut self) {
+        if self.pivot != 0 {
+            let at = self.pivot - 1;
+            let a = self.page_at(at);
+            self.shift_row(a, self.pages[a].row(at), self.delta, 0);
+            self.pivot = 0;
+            self.delta = 0;
         }
     }
 
@@ -295,12 +340,12 @@ impl LineIndex {
     /// A splice strictly inside an ASCII row leaves its terminator and
     /// column mapping unchanged. Avoid joining even a giant minified line.
     pub fn edit_ascii_row(&mut self, start: usize, end: usize, text: &str) -> bool {
-        let a = self.page_at(start);
-        let page = &self.pages[a];
-        let row = page.row(start);
-        let info = page.info(row);
+        let old = self.original(start);
+        let page = &self.pages[self.page_at(old)];
+        let row = page.row(old);
+        let info = self.info(page, row);
         if info.non_ascii.is_some()
-            || end >= page.start(row) + info.byte_len
+            || end >= self.current(page.start(row)) + info.byte_len
             || !text.is_ascii()
             || text.contains('\n')
         {
@@ -308,7 +353,16 @@ impl LineIndex {
         }
         let delta = text.len().wrapping_sub(end - start);
         if delta != 0 {
-            self.shift_row(a, row, delta, 0)
+            let pivot = page.start(row + 1);
+            if self.pivot != pivot {
+                let current = self.current(pivot);
+                self.flush_shift();
+                self.pivot = current;
+            }
+            self.delta = self.delta.wrapping_add(delta);
+            if self.delta == 0 {
+                self.pivot = 0;
+            }
         }
         true
     }
@@ -335,10 +389,13 @@ impl LineIndex {
         end: usize,
         inserted_len: usize,
     ) -> Range<usize> {
-        let first = &self.pages[self.page_at(start)];
-        let last = &self.pages[self.page_at(end)];
-        first.start(first.row(start))
-            ..(last.start(last.row(end) + 1) - (end - start) + inserted_len).min(len)
+        let left = self.original(start);
+        let right = self.original(end);
+        let first = &self.pages[self.page_at(left)];
+        let last = &self.pages[self.page_at(right)];
+        self.current(first.start(first.row(left)))
+            ..(self.current(last.start(last.row(right) + 1)) - (end - start) + inserted_len)
+                .min(len)
     }
 
     /// Same update from just the segment returned by `changed_lines`.
@@ -350,6 +407,7 @@ impl LineIndex {
         end: usize,
         inserted_len: usize,
     ) {
+        self.flush_shift();
         let a = self.page_at(start);
         let b = self.page_at(end);
         let first = &self.pages[a];
@@ -404,11 +462,13 @@ impl LineIndex {
 
     pub fn position(&self, source: &str, offset: usize) -> Position {
         let offset = char_boundary_at_or_before(source, offset);
-        let page = &self.pages[self.page_at(offset)];
-        let row = page.row(offset);
+        let old = self.original(offset);
+        let page = &self.pages[self.page_at(old)];
+        let row = page.row(old);
         Position::new(
             (page.line + row) as u32,
-            page.info(row).utf16_column(offset - page.start(row)),
+            self.info(page, row)
+                .utf16_column(offset - self.current(page.start(row))),
         )
     }
 
@@ -421,12 +481,12 @@ impl LineIndex {
 
     pub fn line_start(&self, line: usize) -> usize {
         let (page, row) = self.locate(line);
-        page.start(row)
+        self.current(page.start(row))
     }
 
     pub fn line_end(&self, line: usize) -> usize {
         let (page, row) = self.locate(line);
-        page.start(row) + page.info(row).byte_len
+        self.current(page.start(row)) + self.info(page, row).byte_len
     }
 
     pub fn offset(&self, source_len: usize, position: Position) -> usize {
@@ -434,7 +494,8 @@ impl LineIndex {
         if row >= page.ends.len() {
             return source_len;
         }
-        (page.start(row) + page.info(row).byte_column(position.character)).min(source_len)
+        (self.current(page.start(row)) + self.info(page, row).byte_column(position.character))
+            .min(source_len)
     }
 
     pub fn cursor(&self) -> LineCursor<'_> {
@@ -460,9 +521,9 @@ impl<'a> LineCursor<'a> {
             index,
             page,
             row,
-            start: p.start(row),
-            next: p.start(row + 1),
-            info: p.info(row),
+            start: index.current(p.start(row)),
+            next: index.current(p.start(row + 1)),
+            info: index.info(p, row),
         }
     }
 
@@ -471,10 +532,11 @@ impl<'a> LineCursor<'a> {
             let page = &self.index.pages[self.page];
             if offset >= self.next
                 && self.row + 1 < page.ends.len()
-                && offset < page.start(self.row + 2)
+                && offset < self.index.current(page.start(self.row + 2))
             {
                 *self = Self::new(self.index, self.page, self.row + 1);
             } else {
+                let offset = self.index.original(offset);
                 let page = self.index.page_at(offset);
                 *self = Self::new(self.index, page, self.index.pages[page].row(offset));
             }
@@ -500,8 +562,9 @@ impl<'a> LineCursor<'a> {
             return self.info.utf16_column(offset.saturating_sub(self.start));
         }
         let (page, row) = self.index.locate(line);
-        page.info(row)
-            .utf16_column(offset.saturating_sub(page.start(row)))
+        self.index
+            .info(page, row)
+            .utf16_column(offset.saturating_sub(self.index.current(page.start(row))))
     }
 
     pub fn index(&self) -> &LineIndex {
@@ -687,6 +750,41 @@ mod line_index_tests {
             // Editor and background snapshots may continue reading the old index.
             check_positions(original, &initial);
         }
+    }
+
+    #[test]
+    fn typing_shares_the_directory_across_page_boundaries_and_undo() {
+        let mut text = "abcd\r\n".repeat(PAGE + 2) + "😀\nend";
+        let mut index = LineIndex::new(&text);
+        for line in [PAGE - 1, PAGE, 0, PAGE + 3] {
+            let start = index.line_start(line) + 1;
+            for (n, insert) in [(0, "123456789"), (10, ""), (0, "b")] {
+                assert!(index.edit_ascii_row(start, start + n, insert));
+                text.replace_range(start..start + n, insert);
+                check_positions(&text, &index);
+                let mut cursor = index.cursor();
+                for offset in (0..=text.len()).chain((0..text.len()).rev()) {
+                    assert_eq!(
+                        cursor.position(&text, offset),
+                        index.position(&text, offset)
+                    );
+                }
+            }
+        }
+        let old = index.clone();
+        assert!(index.edit_ascii_row(1, 1, "bytes"));
+        text.insert_str(1, "bytes");
+        assert!(Arc::ptr_eq(&old.pages, &index.pages));
+        assert!(index.edit_ascii_row(2, 3, ""));
+        text.remove(2);
+        assert!(Arc::ptr_eq(&old.pages, &index.pages));
+        let next = index.line_start(PAGE);
+        assert!(index.edit_ascii_row(next, next, "more"));
+        text.insert_str(next, "more");
+        check_positions(&text, &index);
+        text.replace_range(2..next + 2, "😀\r\n");
+        index.update_after_replace(&text, 2, next + 2, 6);
+        check_positions(&text, &index);
     }
 
     #[test]
