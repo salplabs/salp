@@ -157,7 +157,6 @@ export function createParticlePreviewCamera(bindings: Context) {
           .normalize()
           .multiplyScalar(distance)
       )
-    bindings.camera.lookAt(bindings.controls.target)
     bindings.controls.update()
   }
 
@@ -196,10 +195,8 @@ export function createParticlePreviewCamera(bindings: Context) {
       bindings.camera.right = -bindings.camera.left
       bindings.camera.zoom = 1
     }
-    bindings.camera.lookAt(center)
     bindings.camera.updateProjectionMatrix()
     bindings.controls.update()
-    bindings.requestFrame()
   }
 
   function toggleProjection() {

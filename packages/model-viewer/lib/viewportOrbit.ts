@@ -18,7 +18,7 @@ export class ViewportOrbit {
     readonly start?: () => void
   ) {
     this.input = bindOrbit(canvas, this)
-    this.update()
+    this.update(false)
   }
   get enabled() {
     return this.active
@@ -58,9 +58,11 @@ export class ViewportOrbit {
     }
     this.request()
   }
-  update() {
+  /** Snap to the new pose. Hosts that draw and notify synchronously can opt out. */
+  update(redraw = true) {
     this.glide.stop()
     this.object.lookAt(this.target)
+    if (redraw) this.request()
   }
   /** Glides on and says whether the camera still moves in the next frame. */
   step(seconds: number) {

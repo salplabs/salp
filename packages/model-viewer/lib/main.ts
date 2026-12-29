@@ -588,7 +588,6 @@ export class ModelEditorViewport {
     this.renderer.setSize(this.width, this.height)
     this.updateCameraAspect()
     this.positionCamera()
-    this.requestRendering()
   }
 
   protected updateCameraAspect() {
@@ -1019,8 +1018,7 @@ export class ModelEditorViewport {
     this.controls.object = to
     this.transformControls.camera = to
     this.updateCameraAspect()
-    to.lookAt(target)
-    this.controls.update()
+    this.controls.update(false)
     if (options.notify !== false) this.notifyCameraListeners()
     this.requestRendering(true)
   }
@@ -1090,7 +1088,7 @@ export class ModelEditorViewport {
     const toPosition = center.clone().addScaledVector(direction, distance)
     const toZoom = this.projection === 'orthographic' ? 1 / fit : this.camera.zoom
     if (this.projection === 'perspective') this.perspectiveCamera.far = Math.max(1000, distance * 8)
-    this.controls.update()
+    this.controls.update(false)
     this.cameraTween = {
       start: performance.now(),
       fromPosition: this.camera.position.clone(),
@@ -1756,7 +1754,7 @@ export class ModelEditorViewport {
     this.camera.zoom = viewport.zoom
     this.camera.updateProjectionMatrix()
     this.controls.target.set(...viewport.target)
-    this.controls.update()
+    this.controls.update(false)
   }
 
   /**
@@ -2260,10 +2258,10 @@ export class ModelEditorViewport {
     this.camera.position.copy(center).addScaledVector(direction, distance)
     this.perspectiveCamera.far = Math.max(1000, distance * 12)
     this.controls.target.copy(center)
-    this.camera.lookAt(center)
     this.camera.updateProjectionMatrix()
-    this.controls.update()
+    this.controls.update(false)
     this.notifyCameraListeners()
+    this.requestRendering()
   }
 
   protected sceneBounds() {

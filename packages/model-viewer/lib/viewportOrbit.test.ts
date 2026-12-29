@@ -27,6 +27,14 @@ function settle(orbit: ViewportOrbit) {
   while (orbit.step(1 / 60)) if (++frames > 100) throw new Error('The camera never rests.')
   return frames
 }
+it('requests a redraw for a camera snap unless the host draws it', () => {
+  const { orbit, changed } = setup()
+  orbit.update()
+  expect(changed).toHaveBeenCalledOnce()
+  orbit.update(false)
+  expect(changed).toHaveBeenCalledOnce()
+  orbit.dispose()
+})
 it('comes to rest after a drag, and stops at once when a view is set', () => {
   const { orbit, pointer, camera } = setup()
   expect(orbit.step(1 / 60)).toBe(false)
