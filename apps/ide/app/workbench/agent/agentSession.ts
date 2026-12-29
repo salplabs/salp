@@ -3,7 +3,6 @@ import { useToast } from '~/composables/useToast'
 import type { OpenedFile } from '~/utils/openedFiles'
 
 import type { ToolResult } from '@salpland/agent-host/toolBroker'
-import { AGENT_TOOLS } from '@salpland/agent-host/tools'
 import { mergeLimits } from '@salpland/agent-host/limits'
 
 import {
@@ -1914,7 +1913,7 @@ export function createAgentSession(
       return execute()
     }
     return (event: Extract<AgentEvent, { type: 'toolRequest' }>) => {
-      const answer = loadTools().then(({ executeIdeTool, MUTATING_TOOLS }) => {
+      const answer = loadTools().then(({ AGENT_TOOLS, executeIdeTool, MUTATING_TOOLS }) => {
         // Other agents work in their own drafts, so nothing here waits for them.
         if (AGENT_TOOLS.has(event.name))
           return whenReady(() => runThreadTool(agents, event.name, event.input))

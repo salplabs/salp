@@ -175,6 +175,20 @@ function iconData(collection, name, ancestors = new Set()) {
   return { body, width, height, ...(left ? { left } : {}), ...(top ? { top } : {}) }
 }
 
+const LINE =
+  ' fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2"'
+
+/** Line icons repeat how they are drawn in every body, often more than their shape. `Icon` draws it. */
+function withoutLineStyle(icon) {
+  if (!icon?.body.includes(LINE)) return icon
+  const [, group] = icon.body.match(/^<g([^>]*)>(?:(?!<g).)*<\/g>$/) ?? []
+  if (group === LINE)
+    return { ...icon, body: icon.body.slice(`<g${LINE}>`.length, -'</g>'.length), isLine: true }
+  const body = icon.body.replaceAll(LINE, '')
+  const styled = (icon.body.length - body.length) / LINE.length
+  return styled === icon.body.match(/<[a-z]/g).length ? { ...icon, body, isLine: true } : icon
+}
+
 /** Build only the selected SVG bodies; entire Iconify collections never reach the browser. */
 export function selectedSolidIconCollections(root, names = discoverSolidIcons(root).names) {
   const require = createRequire(join(root, 'package.json'))
@@ -187,7 +201,7 @@ export function selectedSolidIconCollections(root, names = discoverSolidIcons(ro
     const name = identifier.slice(separator + 1)
     if (!sources.has(prefix)) sources.set(prefix, require(`@iconify-json/${prefix}/icons.json`))
     const source = sources.get(prefix)
-    const icon = iconData(source, name)
+    const icon = withoutLineStyle(iconData(source, name))
     if (!icon) {
       missing.push(identifier)
       continue
@@ -209,7 +223,7 @@ export function localSolidIconCollection(root, prefix) {
     icons: Object.fromEntries(
       [...Object.keys(source.icons), ...Object.keys(source.aliases ?? {})].map(name => [
         name,
-        iconData(source, name)
+        withoutLineStyle(iconData(source, name))
       ])
     )
   }
@@ -256,7 +270,7 @@ export function solidIcons({ root }) {
       return null
     if (!collections.has(id.prefix))
       collections.set(id.prefix, require(`@iconify-json/${id.prefix}/icons.json`))
-    const data = iconData(collections.get(id.prefix), id.name)
+    const data = withoutLineStyle(iconData(collections.get(id.prefix), id.name))
     if (data) return data
     const key = name
       .replace(/^i-/, '')
@@ -347,7 +361,9 @@ export function solidIcons({ root }) {
       if (id.startsWith(RESOLVED_GLYPH_ID)) {
         const glyph = glyphs.get(id.slice(1))
         if (!glyph) throw new Error('Unknown selected icon dependency: ' + id)
-        return `import { registerBundledIcon } from ${JSON.stringify(builtinFile)};\nexport default /* @__PURE__ */ registerBundledIcon(${JSON.stringify(glyph.name)}, ${JSON.stringify(glyph.data)});`
+        const { body, width, height, left, top, isLine } = glyph.data
+        const isPlain = isLine && width === 24 && height === 24 && !left && !top
+        return `import { registerBundledIcon } from ${JSON.stringify(builtinFile)};\nexport default /* @__PURE__ */ registerBundledIcon(${JSON.stringify(glyph.name)}, ${JSON.stringify(isPlain ? body : glyph.data)});`
       }
       if (id === RESOLVED_LOADER_ID) {
         const dynamic = dynamicSolidIconNames(root)
