@@ -190,6 +190,28 @@ it.each(['position', 'normal', 'index', 'rigBone'] as const)(
   }
 )
 
+it.each(['position', 'normal', 'rigBone', 'index'])(
+  'uses indexed geometry when a replacement %s wraps the same array',
+  name => {
+    const source = boxes(0)
+    source.bones![0]!.cubes!.push(...boxes(16).bones![0]!.cubes!)
+    const instance = new BedrockModelInstance(source, resolve)
+    const mesh = instance.renderMeshes[0]!
+    const list = new EntityDrawList(true)
+    const draw = () => list.collect(mesh, new Float32Array(16))[0]!.mesh
+    expect(draw().boxes).toBeDefined()
+    const original = name === 'index' ? mesh.geometry.index! : mesh.geometry.getAttribute(name)
+    const replacement = new BufferAttribute(original.array, original.itemSize)
+    if (name === 'index') mesh.geometry.setIndex(replacement)
+    else mesh.geometry.setAttribute(name, replacement)
+    replacement.array[0] = 1
+    replacement.needsUpdate = true
+    expect(draw().boxes).toBeUndefined()
+    instance.setMaterialResolver(resolve)
+    expect(draw().boxes).toBeUndefined()
+  }
+)
+
 it('keeps replacement UV attributes and arrays live through local and full edits', () => {
   const source = boxes(0)
   source.bones![0]!.cubes!.push(...boxes(16).bones![0]!.cubes!)

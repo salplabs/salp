@@ -79,6 +79,10 @@ export class EntityDrawList {
       uv instanceof ModelUvs &&
       uv.boxes &&
       uv.source.axisBoxes &&
+      uv.owns(position) &&
+      uv.owns(normal) &&
+      uv.owns(bones) &&
+      uv.owns(index) &&
       position.array === uv.source.positions &&
       normal.array === uv.source.normals &&
       bones.array === uv.source.boneIndices &&

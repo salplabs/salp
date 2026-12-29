@@ -99,6 +99,17 @@ it('validates every mutable lane after growth, truncation and late edits on both
   compare(capacity, 2)
 })
 
+it('releases the previous Wasm buffer when a larger stream cannot be packed', () => {
+  const packed = new SpriteStream()
+  const first = interleaved(2048)
+  expect(packed.pack(first, 2048)).toBe(true)
+  expect(packed.data.buffer).toBe(first.buffer)
+  const larger = interleaved(4096)
+  larger[17 + 3] = 1
+  expect(packed.pack(larger, 4096)).toBe(false)
+  expect(packed.data.buffer).not.toBe(first.buffer)
+})
+
 it('accepts a large mutable batch without WebAssembly and keeps edits visible', () => {
   vi.stubGlobal('WebAssembly', undefined)
   try {

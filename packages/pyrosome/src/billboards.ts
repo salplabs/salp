@@ -136,6 +136,8 @@ export class SpriteStream {
   layout = 0
 
   pack(src: Float32Array, count: number, centersOnly = false) {
+    // A borrowed view keeps the previous producer’s entire Wasm memory alive.
+    this.data = this.#scratch
     if (centersOnly) {
       this.layout = 2
       return false

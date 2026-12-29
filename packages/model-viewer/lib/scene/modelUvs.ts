@@ -1,6 +1,26 @@
 import { BufferAttribute } from '@salpland/scene'
 import type { CompiledBedrockGeometry } from '../core/types'
 
+// Compiler patches update the corresponding box records in lockstep. A
+// caller writing a vertex or index directly makes that proof invalid even
+// if a material change rebuilds the mesh from the same compiler columns.
+export class ModelColumn extends BufferAttribute {
+  constructor(
+    array: BufferAttribute['array'],
+    size: number,
+    readonly uv: ModelUvs
+  ) {
+    super(array, size)
+  }
+  override set needsUpdate(value: boolean) {
+    if (value) this.uv.source.axisBoxes = false
+    super.needsUpdate = value
+  }
+  commit() {
+    super.needsUpdate = true
+  }
+}
+
 // Keep either normalized vertices or the device's smaller box records.
 // CPU tools can still request the complete writable UV column. Once exposed,
 // keep it current and let the next draw switch to ordinary indexed geometry.
@@ -11,6 +31,12 @@ export class ModelUvs extends BufferAttribute {
     if (source.axisBoxes && source.indices.length >= 32 * 36)
       this.boxes = new Float32Array((source.indices.length / 36) * 32)
     ModelUvs.update(this, source, 0, source.uvs.length)
+  }
+  owns(column: BufferAttribute) {
+    if (column instanceof ModelColumn && column.uv === this) return true
+    // A replacement may wrap the same array but bypass ModelColumn.needsUpdate.
+    this.source.axisBoxes = false
+    return false
   }
   override getX(i: number) {
     return this.boxes

@@ -1,4 +1,4 @@
-import { ModelUvs } from './modelUvs'
+import { ModelColumn, ModelUvs } from './modelUvs'
 import { Skeleton } from './skeleton'
 import {
   Bone,
@@ -90,26 +90,6 @@ function isCompiledGeometry(
 function finiteColumn(data: Float32Array) {
   for (let i = 0; i < data.length; i++) if (!Number.isFinite(data[i])) return false
   return true
-}
-
-// Compiler patches update the corresponding box records in lockstep. A
-// caller writing a vertex or index directly makes that proof invalid even
-// if a material change rebuilds the mesh from the same compiler columns.
-class ModelColumn extends BufferAttribute {
-  constructor(
-    array: BufferAttribute['array'],
-    size: number,
-    private readonly uv: ModelUvs
-  ) {
-    super(array, size)
-  }
-  override set needsUpdate(value: boolean) {
-    if (value) this.uv.source.axisBoxes = false
-    super.needsUpdate = value
-  }
-  commit() {
-    super.needsUpdate = true
-  }
 }
 
 function commitColumn(attribute: BufferAttribute) {
