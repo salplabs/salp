@@ -20,10 +20,15 @@ const TEXT_PER_CHANGE = 128
 const FEW_CHANGES = 16
 
 /** Mutable so that an expired log entry can serve the next edit. */
-interface Mapping extends ChangeRange {
-  from: number
-  to: number
-  insert: { length: number }
+class Mapping implements ChangeRange {
+  from = 0
+  to = 0
+  length = 0
+
+  // Expose insert.length without a second object per cursor.
+  get insert() {
+    return this
+  }
 }
 
 /** A text that the server was asked about. */
@@ -136,15 +141,14 @@ export class OpenDocument {
     const { before, after, changes } = update
     if (!changes.length || !this.owner.connection.isReady) return
     // Keep the mapping after the sent text expires, without retaining its chunks.
-    const ranges =
-      this.log.length === LONGEST_LOG ? this.log.shift()! : new Array<Mapping>(changes.length)
-    if (ranges.length > changes.length) ranges.length = changes.length
+    const ranges = this.log.length === LONGEST_LOG ? this.log.shift()! : []
+    ranges.length = changes.length
     for (let i = 0; i < changes.length; i++) {
       const { from, to, insert } = changes[i]!
-      const range = (ranges[i] ??= { from: 0, to: 0, insert: { length: 0 } })
+      const range = (ranges[i] ??= new Mapping())
       range.from = from
       range.to = to
-      range.insert.length = insert.length
+      range.length = insert.length
     }
     this.log.push(ranges)
     if (!this.pending.length) this.owner.changed(this)
