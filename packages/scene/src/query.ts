@@ -263,10 +263,6 @@ export class Raycaster {
     node.raycast(this, out)
     if (recursive) for (const child of node.children) this.visit(child, true, out)
   }
-  intersectObject(node: Object3D, recursive = true, out: Intersection[] = []) {
-    this.visit(node, recursive, out)
-    return out.sort(compare)
-  }
   intersectObjects(nodes: readonly Object3D[], recursive = true, out: Intersection[] = []) {
     for (const node of nodes) this.visit(node, recursive, out)
     return out.sort(compare)

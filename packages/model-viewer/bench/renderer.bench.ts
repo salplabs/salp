@@ -108,7 +108,8 @@ for (const [size, cubes] of Object.entries(RIG_SIZES)) {
       // first ray of a spiral around its center that hits a cube.
       const center = new Box3().setFromObject(group).getCenter(new Vector3())
       const raycaster = new Raycaster(new Vector3(), new Vector3(0, 0, 1))
-      const hits = () => raycaster.intersectObject(group, true).some(hit => model.pick(hit))
+      const roots = [group]
+      const hits = () => raycaster.intersectObjects(roots, true).some(hit => model.pick(hit))
       let step = 0
       do {
         const angle = step * 0.7
@@ -123,7 +124,7 @@ for (const [size, cubes] of Object.entries(RIG_SIZES)) {
         model.nearestFace(raycaster.ray, 0, Infinity)
       }).run()
       await bench(`raycast pick, ${cubes} cubes`, () => {
-        for (const hit of raycaster.intersectObject(group, true)) if (model.pick(hit)) break
+        for (const hit of raycaster.intersectObjects(roots, true)) if (model.pick(hit)) break
       }).run()
       model.dispose()
     })

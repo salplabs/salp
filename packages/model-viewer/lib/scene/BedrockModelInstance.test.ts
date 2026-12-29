@@ -132,7 +132,7 @@ describe('BedrockModelInstance', () => {
     instance.boneMap.get('body')!.scale.set(2, 1, 1)
     instance.root.updateMatrixWorld(true)
     const raycaster = new Raycaster(new Vector3(6, 3, 0), new Vector3(-2, -1, 0).normalize())
-    const [hit] = raycaster.intersectObject(instance.renderMeshes[0]!, false)
+    const [hit] = raycaster.intersectObjects([instance.renderMeshes[0]!], false)
     expect(hit!.face!.normal.dot(new Vector3(2, -1, 0))).toBeCloseTo(0)
     instance.dispose()
   })
@@ -164,7 +164,7 @@ describe('BedrockModelInstance', () => {
     const pickAll = () => {
       const raycaster = new Raycaster(new Vector3(-1, 1, 10), new Vector3(0, 0, -1))
       return raycaster
-        .intersectObject(mesh, false)
+        .intersectObjects([mesh], false)
         .map(hit => ({ distance: hit.distance, face: instance.pick(hit)?.face }))
     }
     const before = pickAll()

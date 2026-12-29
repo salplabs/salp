@@ -174,10 +174,6 @@ export class BufferAttribute {
   getW(i: number) {
     return this.array[i * this.itemSize + 3]!
   }
-  setX(i: number, x: number) {
-    this.array[i * this.itemSize] = x
-    return this
-  }
   set needsUpdate(v: boolean) {
     if (v) this.revision++
   }
@@ -342,9 +338,6 @@ export class InstancedMesh<
   setMatrixAt(i: number, m: Matrix4) {
     m.toArray(this.instanceMatrix.array as Float32Array, i * 16)
   }
-  getMatrixAt(i: number, m: Matrix4) {
-    m.fromArray(this.instanceMatrix.array, i * 16)
-  }
   dispose() {}
 }
 export class Line<
@@ -376,30 +369,4 @@ export class LineSegments<
   M extends Material | Material[] = Material | Material[]
 > extends Line<G, M> {
   readonly isLineSegments = true
-}
-
-export class InterleavedBuffer extends BufferAttribute {}
-export class InterleavedBufferAttribute extends BufferAttribute {
-  constructor(
-    readonly data: InterleavedBuffer,
-    size: number,
-    readonly offset: number
-  ) {
-    super(data.array, size)
-  }
-  override get version() {
-    return this.data.version
-  }
-  override get count() {
-    return this.data.count
-  }
-  override getX(i: number) {
-    return this.array[i * this.data.itemSize + this.offset]!
-  }
-  override getY(i: number) {
-    return this.array[i * this.data.itemSize + this.offset + 1]!
-  }
-  override getZ(i: number) {
-    return this.array[i * this.data.itemSize + this.offset + 2]!
-  }
 }

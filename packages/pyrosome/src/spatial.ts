@@ -62,9 +62,6 @@ export class Vector3 {
   copy(v: Point3) {
     return this.set(v.x, v.y, v.z)
   }
-  addScalar(s: number) {
-    return this.set(this.x + s, this.y + s, this.z + s)
-  }
   add(v: Point3) {
     return this.set(this.x + v.x, this.y + v.y, this.z + v.z)
   }

@@ -3,6 +3,11 @@ import { Vector3 } from '@salpland/scene'
 import { ParticleArena } from './arena'
 import { ParticleRenderOrder } from './particleRenderOrder'
 
+function shift(v: { x: number; y: number; z: number }, s: number) {
+  v.x += s
+  v.y += s
+  v.z += s
+}
 const camera = new Vector3(20, -10, 30)
 
 function expectParity(order: ParticleRenderOrder, arena: ParticleArena) {
@@ -25,7 +30,7 @@ it('matches stable camera-distance sorting through coherent frames, jumps, ties 
   expectParity(order, arena)
   for (let frame = 0; frame < 80; frame++) {
     for (const particle of arena.activeParticles)
-      particle.worldPosition.addScalar((random() - 0.5) * (frame % 10 === 0 ? 100 : 0.02))
+      shift(particle.worldPosition, (random() - 0.5) * (frame % 10 === 0 ? 100 : 0.02))
     if (frame % 3 === 0) {
       for (let index = 0; index < 8; index++)
         arena.release(arena.activeParticles[Math.floor(random() * arena.activeCount)]!)
@@ -36,7 +41,7 @@ it('matches stable camera-distance sorting through coherent frames, jumps, ties 
       for (let index = 0; index < 80; index++)
         arena.activeParticles[index]!.worldPosition.set(1, 1, 1)
     }
-    camera.addScalar(random() - 0.5)
+    shift(camera, random() - 0.5)
     expectParity(order, arena)
   }
   arena.clear()

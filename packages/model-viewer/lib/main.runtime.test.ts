@@ -425,7 +425,7 @@ it('shows the model as an item and returns to the camera it left', () => {
     setHoverHit: () => undefined,
     requestRendering: () => undefined
   })
-  const moved = new Group().matrix.makeTranslation(1, 2, 3).toArray() as unknown as Mat4
+  const moved = new Group().matrix.setPosition(1, 2, 3).toArray() as unknown as Mat4
   viewport.setItemDisplay({ key: 'gui', matrix: moved, view: 'back' })
   expect(viewport.modelStage.matrix.toArray()).toEqual(moved)
   expect(viewport.groundGrid.visible).toBe(false)

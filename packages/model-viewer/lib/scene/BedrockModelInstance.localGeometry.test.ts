@@ -134,7 +134,7 @@ describe('sparse geometry updates', () => {
       )
     }
     const pickedCube = (origin: Vector3) => {
-      const hit = new Raycaster(origin, new Vector3(0, 0, -1)).intersectObject(mesh, false)[0]
+      const hit = new Raycaster(origin, new Vector3(0, 0, -1)).intersectObjects([mesh], false)[0]
       return hit ? instance.pick(hit)?.cube : undefined
     }
     const before = center(0)

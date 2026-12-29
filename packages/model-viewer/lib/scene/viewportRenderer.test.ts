@@ -3,8 +3,6 @@ import {
   BufferAttribute,
   BufferGeometry,
   Group,
-  InterleavedBuffer,
-  InterleavedBufferAttribute,
   LineBasicMaterial,
   LineSegments,
   Matrix4
@@ -64,6 +62,33 @@ it('retains unrelated guide uploads across insertions, removals and changed draw
   expect(draw()).toEqual([4, 5, 6])
   guides.dispose()
 })
+
+// Fixture for attributes backed by a shared stream supplied by a caller.
+class InterleavedBuffer extends BufferAttribute {}
+class InterleavedBufferAttribute extends BufferAttribute {
+  constructor(
+    readonly data: InterleavedBuffer,
+    size: number,
+    readonly offset: number
+  ) {
+    super(data.array, size)
+  }
+  override get version() {
+    return this.data.version
+  }
+  override get count() {
+    return this.data.count
+  }
+  override getX(i: number) {
+    return this.array[i * this.data.itemSize + this.offset]!
+  }
+  override getY(i: number) {
+    return this.array[i * this.data.itemSize + this.offset + 1]!
+  }
+  override getZ(i: number) {
+    return this.array[i * this.data.itemSize + this.offset + 2]!
+  }
+}
 
 it('tracks interleaved color and position edits without re-creating the draw', () => {
   const data = new InterleavedBuffer(new Float32Array(12), 6)

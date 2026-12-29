@@ -363,14 +363,6 @@ export class Matrix4 extends Affine {
   premultiply(m: Transform) {
     return this.multiplyMatrices(m, this)
   }
-  makeRotationZ(r: number) {
-    const c = Math.cos(r),
-      s = Math.sin(r)
-    return this.set(c, -s, 0, 0, s, c, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1)
-  }
-  makeTranslation(x: number | Point3, y?: number, z?: number) {
-    return this.identity().setPosition(x, y, z)
-  }
   setPosition(x: number | Point3, y?: number, z?: number) {
     const a = this.elements
     a[12] = typeof x === 'number' ? x : x.x
