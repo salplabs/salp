@@ -1,13 +1,13 @@
 <p>
   <a href="#try-it">
-    <img src="images/hero.webp" width="100%" alt="Pegea: An engine for code editors. A glowing chain of salps rises from a sea of code that reaches to the horizon.">
+    <img src="images/hero.webp" width="100%" alt="Pegea: Where the typing happens. A glowing chain of salps rises from a sea of code that reaches to the horizon.">
   </a>
 </p>
 
 # Pegea
 
 **It draws, colors and edits the text.**\
-Files, language servers and everything else come from the app around it.
+Files, language servers and everything else come from the app around it, like Salp.
 
 [**Try it**](#try-it) ·
 [How fast](#faster-than-the-editors-you-know) ·

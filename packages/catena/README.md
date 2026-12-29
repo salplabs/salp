@@ -1,13 +1,13 @@
 <p>
   <a href="#try-it">
-    <img src="images/hero.webp" width="100%" alt="Catena: An engine for node editors. A glowing chain of salps swims over a sea of cards and wires, and its last links become cards of a Minecraft entity.">
+    <img src="images/hero.webp" width="100%" alt="Catena: Where the dots get connected. A glowing chain of salps swims over a sea of cards and wires, and its last links become cards of a Minecraft entity.">
   </a>
 </p>
 
 # Catena
 
 **It draws the cards and wires, and lets you move them.**\
-What they mean is up to the app around it.
+What they mean is up to the app around it, like Salp.
 
 [**Try it**](#try-it) ·
 [How fast](#fast-however-large-it-gets) ·
