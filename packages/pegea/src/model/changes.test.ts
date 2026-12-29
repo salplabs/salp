@@ -1,6 +1,7 @@
 import { expect, it } from 'vite-plus/test'
 import { javascript } from '../language/javascript'
 import { json } from '../language/json'
+import { MarkBuffer, MarkSet } from '../marks/markSet'
 import { CHUNK_SIZE, Text } from '../text/text'
 import { applyChanges, invertChanges, type Change } from './changes'
 import { deleteBackward, insertText, replaceSelections, typeText } from './commands'
@@ -62,10 +63,18 @@ it('keeps individual changes and shared selections through 10,000 replacements a
   const ranges = Array.from({ length: 10_000 }, (_, i) => ({ anchor: i * 7, head: i * 7 + 3 }))
   model.select({ ranges, main: 4000 })
   other.select(singleSelection(7006))
+  // This mark is in a gap copied by batching. It must still move as a separate span.
+  const marks = new MarkSet()
+  marks.set([7004], [7006], [42])
+  const untrack = document.track(marks)
   const counts: number[] = []
   document.subscribe(({ changes }) => {
     counts.push(changes.length)
-    expect(changes[0]!.insert).toBe(changes.at(-1)!.insert)
+    const found = new MarkBuffer()
+    marks.collect(0, document.text.length, found)
+    expect(found.length).toBe(1)
+    const start = counts.length === 2 ? 7004 : 5002
+    expect([found.from[0], found.to[0], found.value[0]]).toEqual([start, start + 2, 42])
   })
   insertText(model, 'é')
   const expected = source.replaceAll('foo', 'é')
@@ -81,6 +90,7 @@ it('keeps individual changes and shared selections through 10,000 replacements a
   expect(other.selection).toEqual(singleSelection(5004))
   expect(counts).toEqual([10000, 10000, 10000])
   model.dispose()
+  untrack()
   other.dispose()
 })
 

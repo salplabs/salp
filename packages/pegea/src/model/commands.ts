@@ -83,19 +83,18 @@ export function wordAt(text: Text, position: number): SelectionRange {
 
 type Move = (range: SelectionRange, index: number) => number
 
-function movedSelection({ selection: { ranges, main } }: EditorModel, extend: boolean, move: Move) {
-  return createSelection(
-    ranges.map((range, index) => {
-      const head = move(range, index)
-      return { anchor: extend ? range.anchor : head, head }
-    }),
-    main
-  )
-}
-
 /** Moves every caret, or the end of every selection. */
 export function moveSelection(model: EditorModel, extend: boolean, move: Move): void {
-  model.select(movedSelection(model, extend, move))
+  const { ranges, main } = model.selection
+  model.select(
+    createSelection(
+      ranges.map((range, index) => {
+        const head = move(range, index)
+        return { anchor: extend ? range.anchor : head, head }
+      }),
+      main
+    )
+  )
 }
 
 /** The first character after the indentation, or the line start when already there. */
@@ -117,28 +116,26 @@ export function replaceSelections(
   replace: (range: SelectionRange, index: number) => Replacement,
   group?: string
 ): void {
-  const changes: Change[] = []
+  const { ranges, main } = model.selection
+  const changes: Change[] = new Array(ranges.length)
+  const carets: SelectionRange[] = new Array(ranges.length)
+  let count = 0
   let shift = 0
   let end = 0
-  let previous: string | undefined
-  let value: Text
-  const selection = movedSelection(model, false, (range, index) => {
+  for (let index = 0; index < ranges.length; index++) {
+    const range = ranges[index]!
     const { from = rangeFrom(range), to = rangeTo(range), insert, caret } = replace(range, index)
     // Two carets that delete towards each other must not delete the same text twice.
     const start = Math.max(from, end)
     end = Math.max(to, start)
-    if (start !== end || insert) {
-      if (previous !== insert) {
-        value = model.text.create(insert)
-        previous = insert
-      }
-      changes.push({ from: start, to: end, insert: value })
-    }
+    if (start !== end || insert)
+      changes[count++] = { from: start, to: end, insert: model.text.create(insert) }
     const head = start + shift + (caret ?? insert.length)
+    carets[index] = { anchor: head, head }
     shift += insert.length - (end - start)
-    return head
-  })
-  if (changes.length) model.edit({ changes, selection, group })
+  }
+  changes.length = count
+  if (count) model.edit({ changes, selection: createSelection(carets, main), group })
 }
 
 /** Find a matching closer, or search from the closing side for an opener. */
@@ -148,39 +145,35 @@ function pairedWith({ language }: EditorModel, char: string, side = 0): string {
   return ''
 }
 
-function atCarets(
-  { text, selection }: EditorModel,
-  test: (before: string, after: string) => boolean
-) {
-  return selection.ranges.every(
-    ({ anchor, head }) =>
-      anchor === head && test(charBeside(text, head, -1), charBeside(text, head, 1))
-  )
-}
-
 export function insertText(model: EditorModel, insert: string): void {
   replaceSelections(model, () => ({ insert }), insert.length === 1 ? 'type' : undefined)
 }
 
 /** Inserts a typed character, closing brackets and quotes and stepping over closers. */
 export function typeText(model: EditorModel, typed: string, closesPairs = true): void {
+  const { text } = model
   const { ranges } = model.selection
   if (typed.length !== 1 || !closesPairs) return insertText(model, typed)
   if (
     pairedWith(model, typed, 1) &&
-    atCarets(model, (before, after) => after === typed && before !== '\\')
+    ranges.every(
+      range =>
+        isCaret(range) &&
+        charBeside(text, range.head, 1) === typed &&
+        charBeside(text, range.head, -1) !== '\\'
+    )
   )
     return moveSelection(model, false, ({ head }) => head + 1)
   const closer = pairedWith(model, typed)
   if (!closer) return insertText(model, typed)
   if (!ranges.some(isCaret)) return surround(model, typed, closer)
-  if (
-    !atCarets(
-      model,
-      (before, after) => BEHIND_PAIR.test(after) && (typed !== closer || !BEFORE_QUOTE.test(before))
-    )
+  const closes = ranges.every(
+    ({ anchor, head }) =>
+      anchor === head &&
+      BEHIND_PAIR.test(charBeside(text, head, 1)) &&
+      (typed !== closer || !BEFORE_QUOTE.test(charBeside(text, head, -1)))
   )
-    return insertText(model, typed)
+  if (!closes) return insertText(model, typed)
   replaceSelections(model, () => ({ insert: typed + closer, caret: 1 }), 'type')
 }
 
@@ -216,7 +209,14 @@ export function deleteTo(model: EditorModel, move: (position: number) => number)
 
 export function deleteBackward(model: EditorModel, inPairs = true): void {
   const { text } = model
-  if (inPairs && atCarets(model, (before, after) => !!after && pairedWith(model, before) === after))
+  const inPair =
+    inPairs &&
+    model.selection.ranges.every(range => {
+      const before = charBeside(text, range.head, -1)
+      const closer = isCaret(range) && before && pairedWith(model, before)
+      return !!closer && closer === charBeside(text, range.head, 1)
+    })
+  if (inPair)
     replaceSelections(model, ({ head }) => ({ from: head - 1, to: head + 1, insert: '' }), 'delete')
   else deleteTo(model, position => moveByCharacter(text, position, -1))
 }
