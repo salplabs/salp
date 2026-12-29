@@ -537,7 +537,7 @@ impl Analysis {
                 Instant::now(),
             );
         } else {
-            project.remove_overlay(&mut self.db, &path);
+            project.remove_overlay(&mut self.db, path);
         }
         self.commit_project(None)
     }
@@ -1165,7 +1165,7 @@ impl Analysis {
                     })
                 });
                 if respelled {
-                    project.remove_overlay(&mut self.db, &relative);
+                    project.remove_overlay(&mut self.db, relative.clone());
                 }
             }
         }
