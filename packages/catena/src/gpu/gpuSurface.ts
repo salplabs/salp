@@ -329,13 +329,15 @@ export class GpuSurface implements Surface {
     this.density = density
     this.width = Math.max(1, Math.round(width * density))
     this.height = Math.max(1, Math.round(height * density))
-    if (this.screen?.fits(this.width, this.height)) return
+    if (this.screen?.fits(this.width, this.height)) {
+      this.sizeCanvas()
+      return
+    }
     if (this.lastScreen) this.screen?.dispose()
     else this.lastScreen = this.screen
     const screen = (this.screen = takeScreen(this.gpu, this.width, this.height))
     const { canvas } = screen
-    canvas.style.width = `${canvas.width / density}px`
-    canvas.style.height = `${canvas.height / density}px`
+    this.sizeCanvas()
     this.element.append(canvas)
     this.depth?.destroy()
     this.depth = this.device.createTexture({
@@ -344,6 +346,12 @@ export class GpuSurface implements Surface {
       usage: GPUTextureUsage.RENDER_ATTACHMENT
     })
     this.depthView = this.depth.createView()
+  }
+
+  private sizeCanvas(): void {
+    const { canvas } = this.screen!
+    canvas.style.width = `${canvas.width / this.density}px`
+    canvas.style.height = `${canvas.height / this.density}px`
   }
 
   draw(scene: Scene): boolean {

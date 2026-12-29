@@ -11,7 +11,6 @@ import {
   kindOf,
   leftPin,
   NONE,
-  PIN_TYPES,
   ROW,
   SELECTED,
   WARNING
@@ -29,6 +28,8 @@ import {
 
 /** How much is drawn of a wire that is not drawn as a whole, at each end. */
 const STUB = 36
+/** More than there will ever be levels, which are 24 bits for the GPU. */
+const ABOVE_FRAMES = 2 ** 24
 /** Cards that left the screen and are kept for others. */
 const MOST_SPARE = 64
 
@@ -60,6 +61,7 @@ const STYLE = `
 .catena-frame{border-radius:12px;border:1px dashed var(--kind);background:color-mix(in srgb,var(--kind) 6%,transparent)}
 .catena-frame>div:first-child{height:${FRAME_HEADER}px;box-shadow:none;background:color-mix(in srgb,var(--kind) 16%,transparent)}
 .catena-card>.catena-row{background:color-mix(in srgb,var(--catena-accent) 18%,transparent)}
+.catena-collapsed{border-style:solid}
 .catena-external{border-style:dashed}
 .catena-hovered{border-color:var(--kind)}
 .catena-warning{border-color:var(--catena-warning)}
@@ -87,7 +89,7 @@ export class DomSurface implements Surface {
   private readonly spare: Card[] = []
   private readonly live: Card[] = []
   private shown = new Int32Array(64)
-  /** The wires of each style, and those that stand out. */
+  /** The wires of each style and those that stand out, and then the pins of each type. */
   private readonly paths: (Path2D | undefined)[] = []
   /** One dot of the background, which is drawn again and again. */
   private dot: CanvasPattern | null = null
@@ -189,7 +191,7 @@ export class DomSurface implements Surface {
       if (isNew || changes.nodes.has(node)) this.place(card)
       if (isNew || changes.nodes.has(node) || node === this.hovered || node === scene.hoveredNode)
         this.classify(card, scene.hoveredNode)
-      if (isNew || changes.order) card.element.style.zIndex = String(at)
+      if (isNew || changes.order) this.raise(card)
     }
     this.hovered = scene.hoveredNode
     for (let at = this.live.length - 1; at >= 0; at--) {
@@ -228,6 +230,13 @@ export class DomSurface implements Surface {
     const element = document.createElement('div')
     this.world.append(element)
     return { element, rows: [], node: NONE, seen: 0 }
+  }
+
+  /** By its level, since its place among the visible ones changes with every step of the camera. */
+  private raise({ element, node }: Card): void {
+    const { look } = this.graph
+    const isFrame = look[node * 2]! & FRAME
+    element.style.zIndex = String(look[node * 2 + 1]! + (isFrame ? 0 : ABOVE_FRAMES))
   }
 
   private place({ element, node }: Card): void {
@@ -279,7 +288,6 @@ export class DomSurface implements Surface {
       const detail = graph.strings.text(graph.detail[first + index]!)
       if (row.label.data !== label) row.label.data = label
       if (row.detail.data !== detail) row.detail.data = detail
-      if (row.element.hidden) row.element.hidden = false
       const border =
         graph.row[(first + index) * 2 + 1]! & DIVIDED ? '1px solid var(--catena-border)' : ''
       if (row.element.style.borderTop !== border) row.element.style.borderTop = border
@@ -336,48 +344,56 @@ export class DomSurface implements Surface {
     context.setTransform(density, 0, 0, density, 0, 0)
   }
 
+  /** One path for the pins of each type, and one for those that are filled. */
+  private collectPins(scene: Scene, count: number): void {
+    const { graph, paths } = this
+    paths.length = 0
+    for (let at = 0; at < count; at++) {
+      const node = this.shown[at]!
+      const first = leftPin(graph.firstRow[node]!)
+      const last = first + graph.rowCount[node]! * 2
+      for (let pin = first; pin < last; pin++) {
+        const type = graph.pinType(pin)
+        if (!type) continue
+        const isActive =
+          pin === scene.hoveredPin || pin === scene.wireTarget || pin === scene.wirePin
+        const isFilled = isActive || graph.firstWire[pin] !== NONE
+        const isLegal =
+          scene.wirePin !== NONE &&
+          isRight(pin) !== isRight(scene.wirePin) &&
+          (scene.legalTypes >> type) & 1
+        const radius = 4.5 * (isActive ? 1.5 : isLegal ? 1.35 : 1)
+        const x = graph.pinX(pin)
+        const y = graph.pinY(pin)
+        const path = (paths[type * 2 + Number(isFilled)] ??= new Path2D())
+        path.moveTo(x - radius * 0.75, y - radius * 0.9)
+        path.lineTo(x + radius * 0.1, y - radius * 0.9)
+        path.lineTo(x + radius, y)
+        path.lineTo(x + radius * 0.1, y + radius * 0.9)
+        path.lineTo(x - radius * 0.75, y + radius * 0.9)
+        path.closePath()
+      }
+    }
+  }
+
   private drawPins(scene: Scene, theme: Theme, count: number): void {
     const { graph, overContext: context } = this
     if (!context) return
     this.clear(context, scene)
-    if (scene.scale > 0.2)
-      for (let type = 1; type < Math.min(PIN_TYPES, theme.pins.length); type++)
-        for (let isFilled = 0; isFilled < 2; isFilled++) {
-          let isEmpty = true
-          for (let at = 0; at < count; at++) {
-            const node = this.shown[at]!
-            const first = graph.firstRow[node]!
-            for (let pin = leftPin(first); pin < leftPin(first + graph.rowCount[node]!); pin++) {
-              if (graph.pinType(pin) !== type) continue
-              const isActive =
-                pin === scene.hoveredPin || pin === scene.wireTarget || pin === scene.wirePin
-              if (Number(isActive || graph.firstWire[pin] !== NONE) !== isFilled) continue
-              if (isEmpty) context.beginPath()
-              isEmpty = false
-              const isLegal =
-                scene.wirePin !== NONE &&
-                isRight(pin) !== isRight(scene.wirePin) &&
-                (scene.legalTypes >> type) & 1
-              const radius = 4.5 * (isActive ? 1.5 : isLegal ? 1.35 : 1)
-              const x = graph.pinX(pin)
-              const y = graph.pinY(pin)
-              context.moveTo(x - radius * 0.75, y - radius * 0.9)
-              context.lineTo(x + radius * 0.1, y - radius * 0.9)
-              context.lineTo(x + radius, y)
-              context.lineTo(x + radius * 0.1, y + radius * 0.9)
-              context.lineTo(x - radius * 0.75, y + radius * 0.9)
-              context.closePath()
-            }
-          }
-          if (isEmpty) continue
-          context.globalAlpha =
-            scene.wirePin !== NONE && !((scene.legalTypes >> type) & 1) ? 0.3 : 1
-          context.fillStyle = isFilled ? theme.pins[type]! : theme.card
-          context.fill()
-          context.strokeStyle = theme.pins[type]!
-          context.lineWidth = 1.4
-          context.stroke()
-        }
+    if (scene.scale > 0.2) this.collectPins(scene, count)
+    else this.paths.length = 0
+    for (let at = 0; at < this.paths.length; at++) {
+      const path = this.paths[at]
+      const type = at >> 1
+      const color = theme.pins[type]
+      if (!path || !color) continue
+      context.globalAlpha = scene.wirePin !== NONE && !((scene.legalTypes >> type) & 1) ? 0.3 : 1
+      context.fillStyle = at & 1 ? color : theme.card
+      context.fill(path)
+      context.strokeStyle = color
+      context.lineWidth = 1.4
+      context.stroke(path)
+    }
     context.globalAlpha = 1
     if (scene.wirePin !== NONE) {
       const pin = scene.wirePin

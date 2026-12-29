@@ -107,8 +107,9 @@ export class GraphView {
   private pointerY = 0
   private startX = 0
   private startY = 0
-  private startSceneX = 0
-  private startSceneY = 0
+  /** The same place on the canvas, which stays below the pointer whatever the camera does. */
+  private originX = 0
+  private originY = 0
   private isFree = false
   private hasMoved = false
   private isInside = false
@@ -266,7 +267,10 @@ export class GraphView {
   private forget(): void {
     const { scene, graph } = this
     const isWire = (wire: number) => wire !== NONE && graph.isWire(wire)
-    if (!isWire(scene.selectedWire)) scene.selectedWire = NONE
+    if (scene.selectedWire !== NONE && !isWire(scene.selectedWire)) {
+      scene.selectedWire = NONE
+      this.host.selected?.()
+    }
     if (!isWire(scene.hoveredWire)) scene.hoveredWire = NONE
     if (scene.hoveredNode !== NONE && !graph.isLive(scene.hoveredNode)) scene.hoveredNode = NONE
     if (scene.hoveredPin !== NONE && !graph.pinType(scene.hoveredPin)) scene.hoveredPin = NONE
@@ -432,8 +436,8 @@ export class GraphView {
     this.follow(event)
     this.startX = this.pointerX
     this.startY = this.pointerY
-    this.startSceneX = scene.x
-    this.startSceneY = scene.y
+    this.originX = scene.x + this.startX / scene.scale
+    this.originY = scene.y + this.startY / scene.scale
     this.hasMoved = false
     this.pointer = event.pointerId
     element.setPointerCapture?.(event.pointerId)
@@ -446,6 +450,7 @@ export class GraphView {
     const { hoveredPin, hoveredNode, hoveredWire } = scene
     scene.selectedWire = scene.selectedRow = NONE
     if (hoveredPin !== NONE && !this.isReadonly) {
+      this.host.selected?.()
       if (event.altKey) {
         if (graph.firstWire[hoveredPin] !== NONE) this.host.disconnectPin?.(hoveredPin)
         this.invalidate()
@@ -492,6 +497,8 @@ export class GraphView {
     if (!event.shiftKey) this.selectNone()
     this.host.selected?.()
     this.gesture = event.pointerType === 'touch' ? Gesture.Pan : Gesture.Marquee
+    // With Shift, the rectangle adds to what was selected before.
+    this.collect(false)
     this.invalidate()
   }
 
@@ -688,8 +695,8 @@ export class GraphView {
       this.hasMoved = true
     }
     if (gesture === Gesture.Pan) {
-      scene.x = this.startSceneX - dx / scene.scale
-      scene.y = this.startSceneY - dy / scene.scale
+      scene.x = this.originX - this.pointerX / scene.scale
+      scene.y = this.originY - this.pointerY / scene.scale
       return
     }
     this.followEdge()
@@ -700,13 +707,9 @@ export class GraphView {
     if (gesture === Gesture.Press) {
       if (this.isReadonly) return
       this.gesture = Gesture.Drag
-      this.collect()
+      this.collect(true)
     }
-    if (this.gesture === Gesture.Drag)
-      this.drag(
-        x - this.startSceneX - this.startX / scene.scale,
-        y - this.startSceneY - this.startY / scene.scale
-      )
+    if (this.gesture === Gesture.Drag) this.drag(x - this.originX, y - this.originY)
     else if (gesture === Gesture.Wire) this.aim(x, y)
     else if (gesture === Gesture.Marquee) this.select(x, y)
   }
@@ -736,8 +739,8 @@ export class GraphView {
     scene.hoveredWire = isOnCanvas ? wireAt(scene, x, y, WIRE_REACH / scene.scale) : NONE
   }
 
-  /** Collects the selected nodes and everything in the selected frames. */
-  private collect(): void {
+  /** Collects the selected nodes, and what is in the selected frames if it comes along. */
+  private collect(withContents: boolean): void {
     const { graph } = this
     const { order, nodeCount, box } = graph
     if (this.moving.length < nodeCount) {
@@ -748,7 +751,8 @@ export class GraphView {
     for (let at = 0; at < nodeCount; at++) {
       const node = order[at]!
       let owner = node
-      while (owner !== NONE && !graph.hasFlag(owner, SELECTED)) owner = graph.parent[owner]!
+      while (owner !== NONE && !graph.hasFlag(owner, SELECTED))
+        owner = withContents ? graph.parent[owner]! : NONE
       if (owner === NONE) continue
       this.moving[count] = node
       this.origins[count * 2] = box[node * 4]!
@@ -828,8 +832,7 @@ export class GraphView {
 
   private select(x: number, y: number): void {
     const { scene, graph } = this
-    const startX = this.startSceneX + this.startX / scene.scale
-    const startY = this.startSceneY + this.startY / scene.scale
+    const { originX: startX, originY: startY } = this
     scene.left = Math.min(startX, x)
     scene.right = Math.max(startX, x)
     scene.top = Math.min(startY, y)
@@ -838,6 +841,8 @@ export class GraphView {
     const { found } = this
     const count = nodesIn(graph, scene.left, scene.top, scene.right, scene.bottom, found)
     this.selectNone()
+    for (let at = 0; at < this.movingCount; at++)
+      if (graph.isLive(this.moving[at]!)) graph.setFlag(this.moving[at]!, SELECTED, true)
     for (let at = 0; at < count; at++) {
       const node = found[at]!
       const place = node * 4

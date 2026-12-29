@@ -11,6 +11,8 @@ import {
   rowBits,
   SELECTED
 } from './graph'
+import { Minimap } from './minimap'
+import type { Theme } from './scene'
 import { GraphView, type Host } from './view'
 
 const IN = 1
@@ -213,4 +215,68 @@ it('shows everything without putting a node under the corner', () => {
   const { scale } = scene
   view.fit(false, false)
   expect(scene.scale).toBeGreaterThan(scale)
+})
+
+it('keeps what is dragged below the pointer while the zoom changes', () => {
+  const { graph, card, view, send } = open()
+  const node = card(100, 100)
+  send('pointermove', 150, 110)
+  send('pointerdown', 150, 110)
+  send('pointermove', 250, 210, { altKey: true })
+  view.zoom(2, 250, 210)
+  send('pointermove', 250, 210, { altKey: true })
+  expect([...graph.box.slice(node * 4, node * 4 + 2)]).toEqual([200, 200])
+})
+
+it('adds to a selection with Shift, but not what is in a selected frame', () => {
+  const { graph, card, send } = open()
+  const frame = card(100, 100, FRAME)
+  const inside = card(110, 200, 0, frame)
+  const [other, last] = [card(600, 100), card(600, 400)]
+  graph.setFlag(frame, SELECTED, true)
+  graph.setFlag(other, SELECTED, true)
+  const shift = { shiftKey: true }
+  send('pointermove', 580, 380, shift)
+  send('pointerdown', 580, 380, shift)
+  send('pointermove', 700, 500, shift)
+  send('pointerup', 700, 500, shift)
+  const isSelected = (node: number) => graph.hasFlag(node, SELECTED)
+  expect([frame, other, last].every(isSelected)).toBe(true)
+  expect(isSelected(inside)).toBe(false)
+})
+
+it('stacks elements as the graph does, also those that come into view later', () => {
+  const { graph, card, view } = open()
+  const frame = card(100, 100, FRAME)
+  const inside = card(1300, 200, 0, frame)
+  const other = card(1350, 210)
+  view.setTheme({ kinds: [], pins: [], wires: [], dashed: [] } as unknown as Theme)
+  graph.sizeNode(frame, 1600, 400)
+  view.draw()
+  view.lookAt(600, 0)
+  view.draw()
+  const level = (node: number) => {
+    const { box } = graph
+    const place = `translate(${box[node * 4]}px,${box[node * 4 + 1]}px)`
+    const cards = [...view.element.querySelectorAll<HTMLElement>('.catena-card')]
+    return Number(
+      cards.find(({ style }) => style.transform.replace(' ', '') === place)!.style.zIndex
+    )
+  }
+  expect(level(frame)).toBeLessThan(level(inside))
+  expect(level(inside)).toBeLessThan(level(other))
+})
+
+it('shows on the small map how much of the graph is visible', () => {
+  const { view, card } = open()
+  card(0, 0)
+  const colors = { kinds: [], accent: '', border: '' } as unknown as Theme
+  const map = new Minimap(view, colors)
+  map.update()
+  const frame = map.element.lastElementChild as HTMLElement
+  const before = parseFloat(frame.style.width)
+  vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(500)
+  view.measure()
+  map.update()
+  expect(parseFloat(frame.style.width)).toBeCloseTo(before / 2)
 })

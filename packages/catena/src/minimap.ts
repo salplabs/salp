@@ -23,6 +23,8 @@ export class Minimap {
   private top = 0
   private scale = 1
   private style = ''
+  private shownWidth = 0
+  private shownHeight = 0
 
   constructor(
     private readonly view: GraphView,
@@ -72,8 +74,10 @@ export class Minimap {
     const width = (scene.width / scene.scale) * this.scale
     const height = (scene.height / scene.scale) * this.scale
     const style = `translate(${x.toFixed(1)}px,${y.toFixed(1)}px)`
-    if (style === this.style) return
+    if (style === this.style && width === this.shownWidth && height === this.shownHeight) return
     this.style = style
+    this.shownWidth = width
+    this.shownHeight = height
     this.window.style.transform = style
     this.window.style.width = `${width}px`
     this.window.style.height = `${height}px`
