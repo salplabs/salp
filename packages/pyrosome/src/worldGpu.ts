@@ -1,3 +1,4 @@
+import { surfacePipeline, tileLayout } from './pipeline'
 import { acquireDevice } from './device'
 import { gpuPrimitive } from './primitive'
 import { createTarget } from './target'
@@ -137,7 +138,6 @@ async function compile(device: GPUDevice, format: GPUTextureFormat, uv: string) 
   const layout = device.createPipelineLayout({ bindGroupLayouts: [global, local] })
   const module = device.createShaderModule({ code: shader(uv) })
   const mip = device.createShaderModule({ code: mipShader })
-  const blend: GPUBlendComponent = { srcFactor: 'one', dstFactor: 'one-minus-src-alpha' }
   const [mipper, pipelines] = await Promise.all([
     device.createComputePipelineAsync({
       layout: 'auto',
@@ -147,39 +147,17 @@ async function compile(device: GPUDevice, format: GPUTextureFormat, uv: string) 
       [0, 1, 2, 3, 4].map(mode => {
         const model = mode >= 3,
           alpha = mode === 2 || mode === 4
-        return device.createRenderPipelineAsync({
-          layout,
-          vertex: {
-            module,
-            entryPoint: model ? 'model' : 'terrain',
-            buffers: model
-              ? [
-                  {
-                    arrayStride: 28,
-                    attributes: [
-                      { offset: 0, shaderLocation: 0, format: 'float32x3' },
-                      { offset: 12, shaderLocation: 1, format: 'float32x2' },
-                      { offset: 20, shaderLocation: 2, format: 'unorm8x4' },
-                      { offset: 24, shaderLocation: 3, format: 'uint32' }
-                    ]
-                  }
-                ]
-              : []
-          },
-          primitive: { topology: model ? 'triangle-list' : 'triangle-strip', cullMode: 'back' },
-          depthStencil: {
-            depthWriteEnabled: !alpha,
-            depthCompare: 'less-equal',
-            format: 'depth24plus'
-          },
-          multisample: { count: 4 },
-          fragment: {
-            module,
-            entryPoint: 'fragment',
-            constants: { mode },
-            targets: [{ format, blend: alpha ? { color: blend, alpha: blend } : undefined }]
-          }
-        })
+        return device.createRenderPipelineAsync(
+          surfacePipeline(module, format, {
+            layout,
+            vertex: model ? 'model' : 'terrain',
+            buffers: model ? [tileLayout(true)] : [],
+            topology: model ? 'triangle-list' : 'triangle-strip',
+            cullMode: 'back',
+            blend: alpha,
+            mode
+          })
+        )
       })
     )
   ])

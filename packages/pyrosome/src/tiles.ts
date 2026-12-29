@@ -1,7 +1,8 @@
+import { surfacePipeline, tileLayout } from './pipeline'
 import { reportFallback } from './fallback'
 import { acquireDevice } from './device'
 import { createTarget } from './target'
-import { linkProgram } from './program'
+import { glSurface, tileAttributes, linkProgram } from './program'
 
 /** One indexed stream in clip coordinates. Vertex payload is xyz, uv,
  * linear RGB multiplier and a byte with two alpha bits and six tile bits. */
@@ -53,7 +54,7 @@ struct Out{@builtin(position) clip:vec4f,@location(0) uv:vec2f,@location(1) @int
  return vec4f(select(12.92*c,1.055*pow(c,vec3f(1./2.4))-0.055,c>vec3f(0.0031308))*a,a);
 }`
 export function glTiles(canvas: HTMLCanvasElement, lost: () => void): TilePass {
-  const gl = canvas.getContext('webgl2', { alpha: true, antialias: true })
+  const gl = glSurface(canvas)
   if (!gl) throw new Error('No WebGL2 tile surface available.')
   const program = linkProgram(gl, vertex, fragment)
   gl.useProgram(program)
@@ -61,14 +62,8 @@ export function glTiles(canvas: HTMLCanvasElement, lost: () => void): TilePass {
     ib = gl.createBuffer()
   gl.bindBuffer(gl.ARRAY_BUFFER, vb)
   gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, ib)
-  gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 24, 0)
-  gl.vertexAttribPointer(1, 2, gl.FLOAT, false, 24, 12)
-  gl.vertexAttribPointer(2, 4, gl.UNSIGNED_BYTE, true, 24, 20)
-  for (let i = 0; i < 3; i++) gl.enableVertexAttribArray(i)
+  tileAttributes(gl)
   gl.enable(gl.CULL_FACE)
-  gl.enable(gl.DEPTH_TEST)
-  gl.depthFunc(gl.LEQUAL)
-  gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA)
   let texture: WebGLTexture | null = null,
     layerCapacity = 0,
     edge = 0,
@@ -143,37 +138,16 @@ async function compile(device: GPUDevice, format: GPUTextureFormat) {
     ]
   })
   const pipelineLayout = device.createPipelineLayout({ bindGroupLayouts: [layout] })
-  const blend: GPUBlendComponent = { srcFactor: 'one', dstFactor: 'one-minus-src-alpha' }
   const pipeline = (transparent: boolean) =>
-    device.createRenderPipelineAsync({
-      layout: pipelineLayout,
-      vertex: {
-        module,
-        entryPoint: 'vertex',
-        buffers: [
-          {
-            arrayStride: 24,
-            attributes: [
-              { shaderLocation: 0, offset: 0, format: 'float32x3' },
-              { shaderLocation: 1, offset: 12, format: 'float32x2' },
-              { shaderLocation: 2, offset: 20, format: 'unorm8x4' }
-            ]
-          }
-        ]
-      },
-      primitive: { cullMode: 'back' },
-      multisample: { count: 4 },
-      depthStencil: {
-        format: 'depth24plus',
-        depthWriteEnabled: !transparent,
-        depthCompare: 'less-equal'
-      },
-      fragment: {
-        module,
-        entryPoint: 'fragment',
-        targets: [{ format, blend: transparent ? { color: blend, alpha: blend } : undefined }]
-      }
-    })
+    device.createRenderPipelineAsync(
+      surfacePipeline(module, format, {
+        layout: pipelineLayout,
+        topology: 'triangle-list',
+        cullMode: 'back',
+        buffers: [tileLayout()],
+        blend: transparent
+      })
+    )
   const [opaque, alpha] = await Promise.all([pipeline(false), pipeline(true)])
   return { layout, opaque, alpha, sampler: device.createSampler() }
 }

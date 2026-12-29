@@ -1,4 +1,4 @@
-import { linkProgram } from './program'
+import { glSurface, tileAttributes, linkProgram } from './program'
 import { glPrimitives } from './primitive'
 import {
   CLOCK_MASK,
@@ -189,11 +189,7 @@ export function glWorld(
   uv: string,
   lost?: (event: Event) => void
 ): WorldPass {
-  const gl = canvas.getContext('webgl2', {
-    alpha: true,
-    antialias: true,
-    powerPreference: 'high-performance'
-  })!
+  const gl = glSurface(canvas, true, 'high-performance')!
   if (!gl) throw Error('WebGL2 unavailable')
   const multiDraw = gl.getExtension('WEBGL_multi_draw') as {
     multiDrawElementsWEBGL(
@@ -374,9 +370,6 @@ export function glWorld(
     gl.uniform1f(program.alpha, +blend)
     return program
   }
-  gl.enable(gl.DEPTH_TEST)
-  gl.depthFunc(gl.LEQUAL)
-  gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA)
   if (lost) canvas.addEventListener('webglcontextlost', lost)
   return {
     maxLayers: gl.getParameter(gl.MAX_ARRAY_TEXTURE_LAYERS),
@@ -457,11 +450,7 @@ export function glWorld(
           gl.bindVertexArray(array)
           gl.bindBuffer(gl.ARRAY_BUFFER, vb)
           gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, ib)
-          gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 28, 0)
-          gl.vertexAttribPointer(1, 2, gl.FLOAT, false, 28, 12)
-          gl.vertexAttribPointer(2, 4, gl.UNSIGNED_BYTE, true, 28, 20)
-          gl.vertexAttribIPointer(3, 1, gl.UNSIGNED_INT, 28, 24)
-          for (let i = 0; i < 4; i++) gl.enableVertexAttribArray(i)
+          tileAttributes(gl, true)
           const cells = capacity ? gl.createBuffer() : null
           if (cells) {
             gl.bindBuffer(gl.ARRAY_BUFFER, cells)

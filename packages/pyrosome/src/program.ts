@@ -75,3 +75,26 @@ export function paintTexture(gl: WebGL2RenderingContext, img: EntityImage, rect?
       img.data
     )
 }
+
+export function glSurface(
+  canvas: HTMLCanvasElement,
+  antialias = true,
+  powerPreference?: WebGLPowerPreference
+) {
+  const gl = canvas.getContext('webgl2', { alpha: true, antialias, powerPreference })
+  if (gl) {
+    gl.enable(gl.DEPTH_TEST)
+    gl.depthFunc(gl.LEQUAL)
+    gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA)
+  }
+  return gl
+}
+
+export function tileAttributes(gl: WebGL2RenderingContext, model = false) {
+  const stride = model ? 28 : 24
+  gl.vertexAttribPointer(0, 3, gl.FLOAT, false, stride, 0)
+  gl.vertexAttribPointer(1, 2, gl.FLOAT, false, stride, 12)
+  gl.vertexAttribPointer(2, 4, gl.UNSIGNED_BYTE, true, stride, 20)
+  if (model) gl.vertexAttribIPointer(3, 1, gl.UNSIGNED_INT, stride, 24)
+  for (let i = 0; i < (model ? 4 : 3); i++) gl.enableVertexAttribArray(i)
+}

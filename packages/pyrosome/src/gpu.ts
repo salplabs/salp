@@ -1,3 +1,4 @@
+import { surfacePipeline } from './pipeline'
 import { spriteTextures } from './spriteTextures'
 import { gpuPrimitive } from './primitive'
 import { gpuGround } from './ground'
@@ -58,11 +59,16 @@ async function compile(connection: Connection, samples: number) {
   function pipeline(mode: BillboardMode | 'glow', packed = false) {
     const blend = mode === 'add' || mode === 'blend' || mode === 'glow'
     const dstFactor = mode === 'add' ? 'one' : 'one-minus-src-alpha'
-    return device.createRenderPipelineAsync({
-      layout: pipelineLayout,
-      vertex: {
-        module,
-        entryPoint: 'vertex',
+    return device.createRenderPipelineAsync(
+      surfacePipeline(module, format, {
+        layout: pipelineLayout,
+        samples,
+        depth: mode !== 'glow',
+        mode: mode === 'alpha' ? 1 : mode === 'opaque' ? 2 : mode === 'glow' ? 3 : 0,
+        blend: blend && {
+          color: { srcFactor: 'src-alpha', dstFactor },
+          alpha: { srcFactor: mode === 'add' ? 'src-alpha' : 'one', dstFactor }
+        },
         buffers: packed
           ? [
               {
@@ -84,31 +90,8 @@ async function compile(connection: Connection, samples: number) {
               }
             ]
           : [{ arrayStride: BILLBOARD_STRIDE * 4, stepMode: 'instance', attributes }]
-      },
-      primitive: { topology: 'triangle-strip' },
-      depthStencil: {
-        format: 'depth24plus',
-        depthWriteEnabled: !blend,
-        depthCompare: mode === 'glow' ? 'always' : 'less-equal'
-      },
-      multisample: { count: samples },
-      fragment: {
-        module,
-        entryPoint: 'fragment',
-        constants: { mode: mode === 'alpha' ? 1 : mode === 'opaque' ? 2 : mode === 'glow' ? 3 : 0 },
-        targets: [
-          {
-            format,
-            blend: blend
-              ? {
-                  color: { srcFactor: 'src-alpha', dstFactor },
-                  alpha: { srcFactor: mode === 'add' ? 'src-alpha' : 'one', dstFactor }
-                }
-              : undefined
-          }
-        ]
-      }
-    })
+      })
+    )
   }
   const pipelines = await Promise.all(
     (['alpha', 'opaque', 'add', 'blend', 'glow'] as const).map(

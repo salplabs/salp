@@ -1,3 +1,4 @@
+import { surfacePipeline } from './pipeline'
 import { entityFragment, EntityUniforms } from './entityUniforms'
 import type { EntityImage, EntityMesh, EntityPass } from './entity'
 import { createBillboardSurface } from './gpu'
@@ -76,15 +77,16 @@ async function compile(device: GPUDevice, format: GPUTextureFormat, sampleCount:
     ]
   })
   const pipelineLayout = device.createPipelineLayout({ bindGroupLayouts: [layout] })
-  const blend: GPUBlendComponent = { srcFactor: 'one', dstFactor: 'one-minus-src-alpha' }
   const pipelines = await Promise.all(
     Array.from({ length: 9 }, (_, i) =>
-      device.createRenderPipelineAsync({
-        layout: pipelineLayout,
-        multisample: { count: sampleCount },
-        vertex: {
-          module,
-          entryPoint: 'vertex',
+      device.createRenderPipelineAsync(
+        surfacePipeline(module, format, {
+          layout: pipelineLayout,
+          samples: sampleCount,
+          fragment: i >= 6 ? solid : module,
+          blend: i >= 3 && i < 6,
+          topology: 'triangle-list',
+          cullMode: i % 3 === 0 ? 'none' : i % 3 === 1 ? 'back' : 'front',
           buffers: [12, 12, 8, 16].map((arrayStride, shaderLocation) => ({
             arrayStride,
             stepMode: shaderLocation === 3 ? 'instance' : 'vertex',
@@ -101,19 +103,8 @@ async function compile(device: GPUDevice, format: GPUTextureFormat, sampleCount:
               }
             ]
           }))
-        },
-        fragment: {
-          module: i >= 6 ? solid : module,
-          entryPoint: 'fragment',
-          targets: [{ format, blend: i >= 3 && i < 6 ? { color: blend, alpha: blend } : undefined }]
-        },
-        primitive: { cullMode: i % 3 === 0 ? 'none' : i % 3 === 1 ? 'back' : 'front' },
-        depthStencil: {
-          format: 'depth24plus',
-          depthWriteEnabled: i < 3 || i >= 6,
-          depthCompare: 'less-equal'
-        }
-      })
+        })
+      )
     )
   )
   return { pipelines, layout, sampler: device.createSampler() }

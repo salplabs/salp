@@ -1,3 +1,4 @@
+import { surfacePipeline } from './pipeline'
 import { linkProgram } from './program'
 
 /** Grid is premultiplied and depth tested between opaque and blended draws.
@@ -72,19 +73,9 @@ export function gpuGround(device: GPUDevice, format: GPUTextureFormat, samples =
   let pipeline = programs.get(device)
   if (!pipeline) {
     const module = device.createShaderModule({ code: shader })
-    const blend: GPUBlendComponent = { srcFactor: 'one', dstFactor: 'one-minus-src-alpha' }
-    pipeline = device.createRenderPipeline({
-      layout: 'auto',
-      vertex: { module, entryPoint: 'vertex' },
-      primitive: { topology: 'triangle-strip' },
-      fragment: {
-        module,
-        entryPoint: 'fragment',
-        targets: [{ format, blend: { color: blend, alpha: blend } }]
-      },
-      depthStencil: { depthWriteEnabled: false, depthCompare: 'less-equal', format: 'depth24plus' },
-      multisample: { count: samples }
-    })
+    pipeline = device.createRenderPipeline(
+      surfacePipeline(module, format, { samples, blend: true })
+    )
     programs.set(device, pipeline)
   }
   const uniform = device.createBuffer({

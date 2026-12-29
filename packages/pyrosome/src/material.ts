@@ -1,5 +1,6 @@
+import { surfacePipeline } from './pipeline'
 import { reportFallback } from './fallback'
-import { linkProgram, glTexture } from './program'
+import { glSurface, linkProgram, glTexture } from './program'
 import { createTarget } from './target'
 import { acquireDevice } from './device'
 import { glMaterialShader, gpuMaterialShader } from './materialShader'
@@ -17,17 +18,14 @@ export interface MaterialPass {
 const bytes = 13 * 16
 
 export function glMaterial(canvas: HTMLCanvasElement, lost: () => void): MaterialPass {
-  const gl = canvas.getContext('webgl2', { alpha: true, antialias: true })
+  const gl = glSurface(canvas)
   if (!gl) throw new Error('No WebGL2 material surface available.')
   const program = linkProgram(gl, glMaterialShader(true), glMaterialShader(false))
   gl.useProgram(program)
   const buffer = gl.createBuffer()
   gl.bindBufferBase(gl.UNIFORM_BUFFER, 0, buffer)
   gl.bufferData(gl.UNIFORM_BUFFER, bytes, gl.DYNAMIC_DRAW)
-  gl.enable(gl.DEPTH_TEST)
-  gl.depthFunc(gl.LEQUAL)
   gl.enable(gl.BLEND)
-  gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA)
   const textures: (WebGLTexture | null)[] = Array(7).fill(null)
   const blank = gl.createTexture()
   gl.bindTexture(gl.TEXTURE_2D, blank)
@@ -96,19 +94,9 @@ export function glMaterial(canvas: HTMLCanvasElement, lost: () => void): Materia
 const programs = new WeakMap<GPUDevice, Promise<GPURenderPipeline>>()
 async function pipeline(device: GPUDevice, format: GPUTextureFormat) {
   const module = device.createShaderModule({ code: gpuMaterialShader() })
-  const blend: GPUBlendComponent = { srcFactor: 'one', dstFactor: 'one-minus-src-alpha' }
-  return device.createRenderPipelineAsync({
-    layout: 'auto',
-    vertex: { module, entryPoint: 'vertex' },
-    primitive: { topology: 'triangle-strip' },
-    depthStencil: { format: 'depth24plus', depthWriteEnabled: true, depthCompare: 'less-equal' },
-    multisample: { count: 4 },
-    fragment: {
-      module,
-      entryPoint: 'fragment',
-      targets: [{ format, blend: { color: blend, alpha: blend } }]
-    }
-  })
+  return device.createRenderPipelineAsync(
+    surfacePipeline(module, format, { blend: true, write: true })
+  )
 }
 
 export async function gpuMaterial(

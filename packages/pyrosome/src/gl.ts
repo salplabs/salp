@@ -1,7 +1,7 @@
 import { spriteTextures } from './spriteTextures'
 import { glPrimitives } from './primitive'
 import { glGround } from './ground'
-import { linkProgram, glTexture, paintTexture } from './program'
+import { glSurface, linkProgram, glTexture, paintTexture } from './program'
 import {
   BILLBOARD_FIELDS,
   BILLBOARD_STRIDE,
@@ -23,7 +23,7 @@ export function createGlSurface(
     canvas.width = width
     canvas.height = height
   }
-  const gl = canvas.getContext('webgl2', { alpha: true, antialias: true })
+  const gl = glSurface(canvas)
   if (!gl) return null
   const body = spriteShader(false)
   const header = '#version 300 es\nprecision highp float;\n'
@@ -46,8 +46,6 @@ export function createGlSurface(
   const transform = gl.getUniformLocation(program, 'transform')
   const material = gl.getUniformLocation(program, 'mode')
   if (background) gl.clearColor(...background)
-  gl.enable(gl.DEPTH_TEST)
-  gl.depthFunc(gl.LEQUAL)
   gl.pixelStorei(gl.UNPACK_COLORSPACE_CONVERSION_WEBGL, gl.NONE)
   const sprites = spriteTextures(
     image => {

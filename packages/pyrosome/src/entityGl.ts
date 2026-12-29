@@ -2,7 +2,7 @@ import { entityFragment, EntityUniforms } from './entityUniforms'
 import type { EntityImage, EntityMesh, EntityPass } from './entity'
 import { createGlSurface } from './gl'
 import { glGround } from './ground'
-import { linkProgram, glTexture, paintTexture } from './program'
+import { glSurface, linkProgram, glTexture, paintTexture } from './program'
 /** Layout in vec4 units: clip, world, UV transform, light, tint, dye,
  * overlay and flags/layer count/time. Authoring pixels are top-down sRGB. */
 const common = `
@@ -65,16 +65,13 @@ export function glEntity(
   withSprites = false,
   shared = false
 ): EntityPass {
-  const gl = canvas.getContext('webgl2', { alpha: true, antialias })
+  const gl = glSurface(canvas, antialias)
   if (!gl) throw new Error('No WebGL2 model surface available.')
   const sprites = withSprites
     ? createGlSurface(canvas.width, canvas.height, lost, undefined, canvas, true)
     : null
   const program = linkProgram(gl, vertex, fragment)
   gl.useProgram(program)
-  gl.enable(gl.DEPTH_TEST)
-  gl.depthFunc(gl.LEQUAL)
-  gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA)
   if (!transparent) gl.clearColor(37 / 255, 42 / 255, 51 / 255, 1)
   gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1)
   const names = ['base', 'layer1', 'layer2', 'layer3', 'pose', 'visible']
