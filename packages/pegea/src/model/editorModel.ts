@@ -1,10 +1,9 @@
 import type { Language } from '../language/language'
 import type { Text } from '../text/text'
-import { mapPosition, type Changes } from './changes'
 import { EditorDocument, type DocumentEdit, type Update } from './document'
 import {
   clampSelection,
-  createSelection,
+  mapSelection,
   sameSelection,
   singleSelection,
   type Selection
@@ -24,7 +23,7 @@ export class EditorModel {
   /** What the selection becomes with the edit that is under way. */
   #nextSelection: Selection | undefined
   /** Where the carets were since the last edit, to go back to. */
-  #earlier: Selection[] = []
+  readonly #earlier: Selection[] = []
   readonly #listeners = new Set<(update: Update) => void>()
   readonly #unsubscribe: () => void
 
@@ -110,7 +109,7 @@ export class EditorModel {
 
   #updated(update: Update): void {
     if (update.changes.length) {
-      if (this.#earlier.length) this.#earlier = []
+      this.#earlier.length = 0
       this.#currentSelection =
         this.#nextSelection ?? mapSelection(this.#currentSelection, update.changes)
     }
@@ -121,12 +120,3 @@ export class EditorModel {
     this.#listeners.forEach(listener => listener(update))
   }
 }
-
-const mapSelection = ({ ranges, main }: Selection, changes: Changes): Selection =>
-  createSelection(
-    ranges.map(({ anchor, head }) => ({
-      anchor: mapPosition(anchor, changes, -1),
-      head: mapPosition(head, changes, -1)
-    })),
-    main
-  )

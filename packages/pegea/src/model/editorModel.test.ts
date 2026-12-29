@@ -4,7 +4,7 @@ import { MarkSet } from '../marks/markSet'
 import { applyChanges, changesTo, mapPosition } from './changes'
 import { EditorDocument, UndoHistory } from './document'
 import { EditorModel } from './editorModel'
-import { createSelection, singleSelection } from './selection'
+import { createSelection, singleSelection, type Selection } from './selection'
 import { Text } from '../text/text'
 
 const insert = (model: EditorModel, at: number, text: string, group?: string) =>
@@ -68,6 +68,59 @@ it('maps positions through insertions and deletions', () => {
   ]
   expect([1, 2, 3, 6, 9].map(at => mapPosition(at, changes, -1))).toEqual([1, 2, 6, 7, 8])
   expect(mapPosition(2, changes, 1)).toBe(5)
+})
+
+it('maps both editors through touching changes before restoring the history selection', () => {
+  const document = new EditorDocument('0123456789abcdef')
+  const writer = new EditorModel(document)
+  const reader = new EditorModel(document)
+  const selection = createSelection(
+    [
+      { anchor: 4, head: 0 },
+      { anchor: 4, head: 6 },
+      { anchor: 7, head: 7 },
+      { anchor: 10, head: 8 },
+      { anchor: 15, head: 15 }
+    ],
+    2
+  )
+  writer.select(selection)
+  reader.select(selection)
+  const seen: Selection[] = []
+  for (const model of [writer, reader]) {
+    let previous = model.selection
+    model.subscribe(({ changes }) => {
+      if (changes.length) {
+        const expected = createSelection(
+          previous.ranges.map(({ anchor, head }) => ({
+            anchor: mapPosition(anchor, changes, -1),
+            head: mapPosition(head, changes, -1)
+          })),
+          previous.main
+        )
+        expect(model.selection).toEqual(expected)
+        seen.push(model.selection)
+      }
+      previous = model.selection
+    })
+  }
+  writer.edit({
+    changes: [
+      { from: 1, to: 2, insert: writer.text.create('abc') },
+      { from: 4, to: 4, insert: writer.text.create('x') },
+      { from: 4, to: 4, insert: writer.text.create('y') },
+      { from: 4, to: 7, insert: writer.text.create('') },
+      { from: 7, to: 8, insert: writer.text.create('') },
+      { from: 9, to: 10, insert: writer.text.create('Z') }
+    ]
+  })
+  const edited = writer.selection
+  expect(edited.main).toBe(1)
+  expect(writer.undo()).toBe(true)
+  expect(writer.selection).toEqual(selection)
+  expect(writer.redo()).toBe(true)
+  expect(writer.selection).toEqual(edited)
+  expect(seen).toHaveLength(6)
 })
 
 it('merges overlapping carets and selections', () => {
