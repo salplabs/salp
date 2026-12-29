@@ -194,7 +194,7 @@ export class GraphView {
       }
       this.setSurface(surface)
     } catch (error) {
-      console.warn('The DOM draws this graph, because the GPU could not.', error)
+      console.warn('Catena is using the DOM.', error)
       if (surface && this.surface === surface) this.setSurface(new DomSurface(this.graph))
       return false
     }

@@ -1,3 +1,4 @@
+import { grown } from '@salpland/columns'
 import { fontOf, type Glyphs } from '../text'
 import { FONT_SIZE } from '../scene'
 
@@ -24,7 +25,7 @@ export class Atlas {
   private left = 0
   private top = 0
   private readonly context: OffscreenCanvasRenderingContext2D | CanvasRenderingContext2D
-  private readonly baseline: number
+  readonly baseline: number
   private weight = -1
 
   /** `size` is the size of the font in device pixels. */
@@ -45,11 +46,6 @@ export class Atlas {
     this.places = this.createPlaces()
   }
 
-  /** From the top of the line to where the letters stand, in units of the font size. */
-  get ascent(): number {
-    return this.baseline / this.size
-  }
-
   get isComplete(): boolean {
     return this.ready === this.glyphs.count
   }
@@ -60,9 +56,7 @@ export class Atlas {
     const end = all ? glyphs.count : Math.min(glyphs.count, this.ready + PER_FRAME)
     if (this.ready === end) return
     if (end * PLACE > this.data.length) {
-      const data = new Uint32Array(Math.max(end * PLACE, this.data.length * 2))
-      data.set(this.data)
-      this.data = data
+      this.data = grown(this.data, end * PLACE)
       this.places.destroy()
       this.places = this.createPlaces()
       this.revision++

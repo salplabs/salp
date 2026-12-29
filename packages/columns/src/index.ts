@@ -30,7 +30,11 @@ export class Strings {
   }
 }
 
-type Column = Int32Array<ArrayBuffer> | Float32Array<ArrayBuffer> | Uint8Array<ArrayBuffer>
+type Column =
+  | Int32Array<ArrayBuffer>
+  | Uint32Array<ArrayBuffer>
+  | Float32Array<ArrayBuffer>
+  | Uint8Array<ArrayBuffer>
 
 /** A copy of a column with room for `size` entries. Doubles, so that growing is rare. */
 export function grown<T extends Column>(column: T, size: number, fill = 0): T {

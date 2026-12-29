@@ -1,3 +1,4 @@
+import { grown } from '@salpland/columns'
 import { FONT_SIZE } from './scene'
 
 /** Letters that change with their neighbors, so a text can only be drawn as a whole. */
@@ -54,11 +55,7 @@ export class Glyphs {
     const glyph = this.clusters.length
     this.clusters.push(cluster)
     this.weights.push(weight)
-    if (glyph >= this.advances.length) {
-      const next = new Float32Array(this.advances.length * 2)
-      next.set(this.advances)
-      this.advances = next
-    }
+    if (glyph >= this.advances.length) this.advances = grown(this.advances, glyph + 1)
     let width = cluster.length * FONT_SIZE * 0.55
     if (this.context) {
       // System fonts are wider in small sizes, so a large text would tell a wrong width.
