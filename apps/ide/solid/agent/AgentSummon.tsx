@@ -131,20 +131,20 @@ export function AgentSummon(props: { dock?: HTMLElement | null }) {
     hide()
   }
   createEffect(
-    () => ui.state.summon,
+    createMemo(() => ui.state.summon),
     () => {
       untrack(show)
     },
     { defer: true }
   )
   createEffect(
-    () => ui.state.owner,
+    createMemo(() => ui.state.owner),
     () => {
       setOpen(false)
     }
   )
   createEffect(
-    () => ui.state.canEdit,
+    createMemo(() => ui.state.canEdit),
     canEdit => {
       if (!canEdit) setOpen(false)
     }

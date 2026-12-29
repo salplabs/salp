@@ -1,5 +1,5 @@
 import { createLifetime } from '~/runtime/owner'
-import { createMemo, createSignal, setContext } from '@solidjs/signals'
+import { createEffect, createMemo, createRoot, createSignal, setContext } from '@solidjs/signals'
 import { render, fireEvent } from '@solidjs/testing-library'
 import { screen, waitFor, within } from '@testing-library/dom'
 import { flush, OBSERVE } from 'solid-js'
@@ -118,8 +118,7 @@ function mountThread(f: ReturnType<typeof fixture>) {
   const view = render(() => (
     <AgentThreadEditor
       model={{
-        getSnapshot: () => ({ agent: f.model.getSnapshot(), threadId: f.id }),
-        subscribe: f.model.subscribe,
+        state: { agent: f.model.state, threadId: f.id },
         commands: f.model.commands
       }}
     />
@@ -225,14 +224,14 @@ describe('native Agent over the real canonical controller', () => {
   it('retains requested file icons through draft and streamed publications and clears them on project retirement', async () => {
     const f = fixture()
     await whenSettled()
-    const owner = f.model.getSnapshot().owner
+    const owner = f.model.state.owner
     const path = 'BP/entities/cow.json'
     f.model.commands.requestIcon(owner, path)
     await whenSettled()
-    expect(f.model.getSnapshot().icons[path]).toEqual({ icon: 'file' })
+    expect(f.model.state.icons[path]).toEqual({ icon: 'file' })
     f.agent.setDraft(f.id, 'Keep the icon mounted')
     await whenSettled()
-    expect(f.model.getSnapshot().icons[path]).toEqual({ icon: 'file' })
+    expect(f.model.state.icons[path]).toEqual({ icon: 'file' })
     vi.stubGlobal(
       'fetch',
       vi.fn(async () =>
@@ -244,10 +243,10 @@ describe('native Agent over the real canonical controller', () => {
     )
     await f.agent.submit(f.id)
     await whenSettled()
-    expect(f.model.getSnapshot().icons[path]).toEqual({ icon: 'file' })
+    expect(f.model.state.icons[path]).toEqual({ icon: 'file' })
     f.host.projectKey = 'new-icon-owner'
     await whenSettled()
-    expect(f.model.getSnapshot().icons).toEqual({})
+    expect(f.model.state.icons).toEqual({})
   })
 
   // Choosing an @ file is covered by `TextTriggerMenu` and `createMentionFiles`: jsdom's
@@ -259,7 +258,7 @@ describe('native Agent over the real canonical controller', () => {
       name: 'Agent prompt'
     })) as HTMLTextAreaElement
     expect(input.getAttribute('aria-haspopup')).toBe('listbox')
-    await f.model.commands.dispatch(f.model.getSnapshot().owner, {
+    await f.model.commands.dispatch(f.model.state.owner, {
       type: 'mentions',
       thread: f.id,
       paths: ['BP/entities/cow.json']
@@ -269,7 +268,7 @@ describe('native Agent over the real canonical controller', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Include current file' }))
     flush()
     expect(f.agent.snapshot().includeActiveFile).toBe(false)
-    await f.model.commands.dispatch(f.model.getSnapshot().owner, {
+    await f.model.commands.dispatch(f.model.state.owner, {
       type: 'provider',
       thread: f.id,
       value: 'codex'
@@ -328,7 +327,7 @@ describe('native Agent over the real canonical controller', () => {
     flush()
     await waitFor(() => expect(f.agent.changesetFor(f.id)).toBeNull())
     await waitFor(() => expect(screen.queryByRole('button', { name: 'Agent changes' })).toBeNull())
-    expect(f.model.getSnapshot().threads.find(thread => thread.id === f.id)?.review).toBeNull()
+    expect(f.model.state.threads.find(thread => thread.id === f.id)?.review).toBeNull()
   })
 
   it.each(['Use the agent’s', 'Use mine'])('settles a review tab conflict with %s', async label => {
@@ -340,8 +339,7 @@ describe('native Agent over the real canonical controller', () => {
     const review = render(() => (
       <AgentReviewEditor
         model={{
-          getSnapshot: () => ({ agent: f.model.getSnapshot(), threadId: f.id, file: path }),
-          subscribe: f.model.subscribe,
+          state: { agent: f.model.state, threadId: f.id, file: path },
           commands: f.model.commands
         }}
       />
@@ -372,12 +370,11 @@ describe('native Agent over the real canonical controller', () => {
     const review = render(() => (
       <AgentReviewEditor
         model={{
-          getSnapshot: () => ({
-            agent: f.model.getSnapshot(),
+          state: {
+            agent: f.model.state,
             threadId: f.id,
             file: 'BP/entities/one.json'
-          }),
-          subscribe: f.model.subscribe,
+          },
           commands: f.model.commands
         }}
       />
@@ -427,7 +424,7 @@ describe('native Agent over the real canonical controller', () => {
     )
     const permissionTurn = f.agent.submit(f.id, 'Run the reviewed command')
     await waitFor(() => expect(f.agent.snapshot().pending?.requestId).toBe('latest'))
-    const owner = f.model.getSnapshot().owner
+    const owner = f.model.state.owner
     await f.model.commands.dispatch(owner, {
       type: 'permission',
       thread: f.id,
@@ -440,14 +437,14 @@ describe('native Agent over the real canonical controller', () => {
     await permissionTurn
     f.host.projectKey = 'replacement'
     await f.model.commands.dispatch(owner, { type: 'draft', thread: null, value: 'stale' })
-    expect(f.model.getSnapshot().newDraft).not.toBe('stale')
+    expect(f.model.state.newDraft).not.toBe('stale')
     f.retire()
-    await f.model.commands.dispatch(f.model.getSnapshot().owner, {
+    await f.model.commands.dispatch(f.model.state.owner, {
       type: 'draft',
       thread: null,
       value: 'retired'
     })
-    expect(f.model.getSnapshot().newDraft).not.toBe('retired')
+    expect(f.model.state.newDraft).not.toBe('retired')
   })
   it('keeps the summon composer compact and preserves its draft and return focus when minimized', async () => {
     const f = fixture()
@@ -559,7 +556,7 @@ describe('native Agent over the real canonical controller', () => {
       const f = fixture()
       mountThread(f)
       await waitFor(() =>
-        expect(f.model.getSnapshot().threads.find(thread => thread.id === f.id)?.visible).toBe(true)
+        expect(f.model.state.threads.find(thread => thread.id === f.id)?.visible).toBe(true)
       )
       const view = render(() => (
         <>
@@ -646,7 +643,7 @@ it('admits an Agent pane only after context readiness and keeps its connection t
   expect(adapter.pane()).toBe(connection)
   const commands = connection.model.commands as AgentServices['commands']
   publishContext(null)
-  await commands.dispatch(f.model.getSnapshot().owner, {
+  await commands.dispatch(f.model.state.owner, {
     type: 'draft',
     thread: f.id,
     value: 'retired command'
@@ -694,6 +691,61 @@ it('keeps queued follow-up controls stable while the current canonical turn stre
   fireEvent.click(remove)
   flush()
   expect(f.agent.queuedEntriesOf(f.id)).toEqual([])
+  stream.close()
+  await turn
+})
+
+it('a streamed reply changes the messages of its own thread and nothing else', async () => {
+  const f = fixture({
+    stored: [
+      createAgentThread({ id: 'one', provider: 'codex', model: 'gpt-5', effort: 'medium' }),
+      createAgentThread({ id: 'two', provider: 'codex', model: 'gpt-5', effort: 'medium' })
+    ]
+  })
+  await waitFor(() => expect(f.model.state.threads.some(thread => thread.id === 'two')).toBe(true))
+  await waitFor(() => expect(f.agent.snapshot().reviewLoading).toBe(false))
+  let stream!: ReadableStreamDefaultController<Uint8Array>
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(
+      async () =>
+        new Response(new ReadableStream({ start: controller => void (stream = controller) }))
+    )
+  )
+  const send = (text: string) =>
+    stream.enqueue(
+      new TextEncoder().encode(
+        `${JSON.stringify({ type: 'text', id: 'stream', text, mode: 'replace' })}\n`
+      )
+    )
+  const turn = f.agent.submit('one', 'First request')
+  await waitFor(() => expect(stream).toBeTruthy())
+  send('Working')
+  const threadOf = (id: string) => f.model.state.threads.find(thread => thread.id === id)!
+  const shown = (id: string) => JSON.stringify(threadOf(id).messages)
+  await waitFor(() => expect(shown('one')).toContain('Working'))
+  const changed: string[] = []
+  const stop = createRoot(dispose => {
+    const follow = (name: string, read: () => unknown) =>
+      createEffect(read, () => void changed.push(name), { defer: true })
+    follow('threads', () => f.model.state.threads)
+    follow('limits', () => f.model.state.limits)
+    follow('one.status', () => threadOf('one').status)
+    follow('one.run', () => threadOf('one').run)
+    follow('one.messages', () => shown('one'))
+    follow('two.title', () => threadOf('two').title)
+    follow('two.status', () => threadOf('two').status)
+    follow('two.messages', () => shown('two'))
+    return dispose
+  })
+  cleanups.push(stop)
+  flush()
+  const message = threadOf('one').messages.at(-1)
+  send('Working on it')
+  await waitFor(() => expect(shown('one')).toContain('Working on it'))
+  flush()
+  expect(new Set(changed)).toEqual(new Set(['one.messages']))
+  expect(threadOf('one').messages.at(-1)).toBe(message)
   stream.close()
   await turn
 })

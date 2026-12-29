@@ -208,6 +208,7 @@ export function useWorkbenchExplorer(options: WorkbenchExplorerOptions) {
     kind === 'directory'
       ? resolveDirectoryIcon(path, expanded, host.packRoots)
       : host.resolveFileIcon(path)
+  // Every row on screen reads all of it, so one value is cheaper to follow than seven.
   const decorations = createMemo<ExplorerDecorations>(() => ({
     activePath: active().path,
     dirtyPaths: dirtyPaths(),
@@ -251,61 +252,136 @@ export function useWorkbenchExplorer(options: WorkbenchExplorerOptions) {
       pending: actions.pending[0]()
     }
   })
-  const snapshot = createMemo<ExplorerSnapshot>(() => {
-    const rename = savedRename[0]()
-    return {
-      revision: revision[0](),
-      projectKey: host.projectKey ?? null,
-      projectName: host.projectName ?? 'File Explorer',
-      hasProject: !!host.fs,
-      rows: tree.rows(),
-      loading: tree.loading[0](),
-      pending: actions.pending[0](),
-      error: error[0](),
-      filter: {
-        query: tree.filterInput[0](),
-        active: tree.isFiltering(),
-        loading: tree.filterLoading[0](),
-        count: tree.filterMatchCount[0](),
-        capped: tree.filterMatchCount[0]() >= 5000
+  const dirtyEditors = createMemo(() =>
+    host.openEditors.reduce((count, editor) => count + (editor.dirty ? 1 : 0), 0)
+  )
+  const savedRows = createMemo(
+    () =>
+      saved?.list[0]().map(group => ({
+        id: group.id,
+        name: group.name,
+        memberPaths: group.members.map(member => member.memberPath),
+        pending: saved.hasPending(group.id),
+        syncing: saved.isSyncing(group.id)
+      })) ?? []
+  )
+  // The dialogs are closed most of the time, and work nothing out then.
+  const picker = createMemo(() => host.featureGroups?.snapshot(), { lazy: true })
+  const vanillaImport = createMemo(() => host.vanillaImport?.snapshot(), { lazy: true })
+  const duplicate = createMemo(() => host.duplicateFeature?.snapshot(), { lazy: true })
+  const state: ExplorerSnapshot = {
+    get revision() {
+      return revision[0]()
+    },
+    get projectKey() {
+      return host.projectKey ?? null
+    },
+    get projectName() {
+      return host.projectName ?? 'File Explorer'
+    },
+    get hasProject() {
+      return !!host.fs
+    },
+    get rows() {
+      return tree.rows()
+    },
+    get loading() {
+      return tree.loading[0]()
+    },
+    get pending() {
+      return actions.pending[0]()
+    },
+    get error() {
+      return error[0]()
+    },
+    filter: {
+      get query() {
+        return tree.filterInput[0]()
       },
-      inlineEdit: inlineEdit(),
-      featureGroupPicker: host.featureGroups?.snapshot(),
-      vanillaImport: host.vanillaImport?.snapshot(),
-      featureDuplicate: host.duplicateFeature?.snapshot(),
-      deleteDialog: actions.deleteDialog(),
-      trash: {
-        open: actions.trashOpen[0](),
-        entries: actions.trashEntries[0]().map(entry => ({ ...entry })),
-        error: actions.trashError[0](),
-        pending: actions.pending[0](),
-        retentionDays: preferenceSnapshot().trashRetentionDays
+      get active() {
+        return tree.isFiltering()
       },
-      resolveIcon,
-      decorations: decorations(),
-      revealRequest: revealRequest[0](),
-      openEditors: {
-        rows: openEditorRows(),
-        dirtyCount: host.openEditors.filter(editor => editor.dirty).length
+      get loading() {
+        return tree.filterLoading[0]()
       },
-      savedGroups: {
-        available: !!saved,
-        rows:
-          saved?.list[0]().map(group => ({
-            id: group.id,
-            name: group.name,
-            memberPaths: group.members.map(member => member.memberPath),
-            pending: saved.hasPending(group.id),
-            syncing: saved.isSyncing(group.id)
-          })) ?? [],
-        loading: saved?.loading[0]() ?? false,
-        error: saved?.error[0]() ?? null,
-        pendingId: savedPending[0](),
-        rename: rename ? { id: rename.id, name: rename.name } : null,
-        syncMode: saved?.syncMode() ?? 'live'
+      get count() {
+        return tree.filterMatchCount[0]()
+      },
+      get capped() {
+        return tree.filterMatchCount[0]() >= 5000
+      }
+    },
+    get inlineEdit() {
+      return inlineEdit()
+    },
+    get featureGroupPicker() {
+      return picker()
+    },
+    get vanillaImport() {
+      return vanillaImport()
+    },
+    get featureDuplicate() {
+      return duplicate()
+    },
+    get deleteDialog() {
+      return actions.deleteDialog()
+    },
+    trash: {
+      get open() {
+        return actions.trashOpen[0]()
+      },
+      get entries() {
+        return actions.trashEntries[0]()
+      },
+      get error() {
+        return actions.trashError[0]()
+      },
+      get pending() {
+        return actions.pending[0]()
+      },
+      get retentionDays() {
+        return preferenceSnapshot().trashRetentionDays
+      }
+    },
+    resolveIcon,
+    get decorations() {
+      return decorations()
+    },
+    get revealRequest() {
+      return revealRequest[0]()
+    },
+    openEditors: {
+      get rows() {
+        return openEditorRows()
+      },
+      get dirtyCount() {
+        return dirtyEditors()
+      }
+    },
+    savedGroups: {
+      get available() {
+        return !!saved
+      },
+      get rows() {
+        return savedRows()
+      },
+      get loading() {
+        return saved?.loading[0]() ?? false
+      },
+      get error() {
+        return saved?.error[0]() ?? null
+      },
+      get pendingId() {
+        return savedPending[0]()
+      },
+      get rename() {
+        return savedRename[0]()
+      },
+      get syncMode() {
+        return saved?.syncMode() ?? 'live'
       }
     }
-  })
+  }
 
   function entry(key: string | null): FileTreeEntry | null {
     const row = findRow(tree.rows(), key)
@@ -892,5 +968,5 @@ export function useWorkbenchExplorer(options: WorkbenchExplorerOptions) {
     tree.dispose()
     dragging = null
   })
-  return { snapshot, commands }
+  return { state, commands }
 }

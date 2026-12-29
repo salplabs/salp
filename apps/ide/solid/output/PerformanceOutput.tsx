@@ -117,7 +117,15 @@ export function PerformanceOutput(props: {
   }
   // Pausing stops only this view: resuming shows what happened meanwhile.
   createEffect(
-    () => ({ watching: props.active && !paused(), sessionId: props.sessionId, remote: remote() }),
+    createMemo(
+      () => ({ watching: props.active && !paused(), sessionId: props.sessionId, remote: remote() }),
+      {
+        equals: (before, next) =>
+          before.watching === next.watching &&
+          before.sessionId === next.sessionId &&
+          before.remote === next.remote
+      }
+    ),
     ({ watching, sessionId, remote }) => {
       if (!watching) return
       const send = props.send

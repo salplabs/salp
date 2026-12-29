@@ -1,6 +1,6 @@
-import type { WorkbenchShellSnapshot } from '../runtime/host'
+import type { WorkbenchState } from '../runtime/host'
 
-type Hint = WorkbenchShellSnapshot['status']['hints'][number]
+type Hint = WorkbenchState['status']['hints'][number]
 
 /** Compact "just now / 5s / 3m / 2h" age for the footer build badge. */
 export function relativeAge(elapsedMs: number): string {

@@ -1,4 +1,4 @@
-import { createEffect, For, Show, onSettled } from 'solid-js'
+import { createMemo, createEffect, For, Show, onSettled } from 'solid-js'
 import { Icon, Spinner, TabsRoot, TabList, TabTrigger } from '@salpland/ui'
 import type { WorkbenchHost, WorkbenchPanelTab } from '../runtime/host'
 import { shellStyles as s } from './shell.styles'
@@ -19,7 +19,10 @@ export function OutputTabs(props: {
     if (active.left < bounds.left) list.scrollLeft += active.left - bounds.left
     else if (active.right > bounds.right) list.scrollLeft += active.right - bounds.right
   }
-  createEffect(() => props.active, reveal)
+  createEffect(
+    createMemo(() => props.active),
+    reveal
+  )
   onSettled(() => {
     if (typeof ResizeObserver === 'undefined') return
     const observer = new ResizeObserver(reveal)

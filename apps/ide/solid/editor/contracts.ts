@@ -124,7 +124,7 @@ export type EditorGroupSnapshot = {
 export type EditorWorkspaceSnapshot = {
   groups: EditorGroupSnapshot[]
   focusedGroupId: string
-  widths: string[]
+  widths: readonly string[]
   minSplitPercent?: number
 }
 export type EditorGroupElements = {

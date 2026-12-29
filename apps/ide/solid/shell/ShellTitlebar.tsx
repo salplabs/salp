@@ -10,7 +10,7 @@ import {
   ToolbarButton,
   classes
 } from '@salpland/ui'
-import type { WorkbenchHost, WorkbenchShellSnapshot } from '../runtime/host'
+import type { WorkbenchHost, WorkbenchState } from '../runtime/host'
 import { SolidCommandBar } from '../SolidCommandBar'
 import { ProjectIcon } from './ProjectIcon'
 import { profileIcon } from '~/shared/buildProfiles'
@@ -40,7 +40,7 @@ const SEARCH_WIDTH = 416
 const SEARCH_MIN = 180
 const SEARCH_ICON = 30
 
-export function ShellTitlebar(props: { state: WorkbenchShellSnapshot; host: WorkbenchHost }) {
+export function ShellTitlebar(props: { state: WorkbenchState; host: WorkbenchHost }) {
   const snapshot = () => props.state
   const commands = props.host.commands
   const menus = createMemo(() => snapshot().menus)

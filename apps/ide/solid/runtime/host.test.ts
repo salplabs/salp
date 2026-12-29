@@ -1,40 +1,43 @@
 import assert from 'node:assert/strict'
+import { createEffect, createRoot, createSignal, flush } from '@solidjs/signals'
 import { test } from 'vite-plus/test'
-import { createWorkbenchHost, initialWorkbenchSnapshot } from './host.ts'
+import { createWorkbenchHost, initialWorkbenchState } from './host.ts'
 
-test('publishes new snapshots by reference without traversing their view data', () => {
-  const host = createWorkbenchHost()
-  const initial = host.getSnapshot()
-  let updates = 0
-  const stop = host.subscribe(() => {
-    updates++
+/** Follows one read, like a component would. */
+function follow(read) {
+  const seen = []
+  const stop = createRoot(dispose => {
+    createEffect(read, value => void seen.push(value))
+    return dispose
   })
-  host.publish(initial)
-  assert.equal(host.getSnapshot(), initial)
-  assert.equal(updates, 0)
+  flush()
+  return { seen, stop }
+}
 
-  const ready = { ...initial, ready: true }
-  host.publish(ready)
-  assert.equal(host.getSnapshot(), ready)
-  assert.equal(updates, 1)
-  const replacement = { ...ready }
-  host.publish(replacement)
-  assert.equal(host.getSnapshot(), replacement)
-  assert.equal(updates, 2)
-  const unobserved = {
-    ...ready,
+test('a reader of one field runs only when that field changes', () => {
+  const host = createWorkbenchHost()
+  const dirty = createSignal(0)
+  host.show({
+    ...initialWorkbenchState(),
+    get dirtyCount() {
+      return dirty[0]()
+    },
     get explorer() {
-      throw new Error('Host must not traverse an Explorer snapshot')
+      throw new Error('Showing a state must not read it')
     }
-  }
-  host.publish(unobserved)
-  assert.equal(host.getSnapshot(), unobserved)
-  assert.equal(updates, 3)
-
-  stop()
-  stop()
-  host.publish({ ...ready, dirtyCount: 1 })
-  assert.equal(updates, 3)
+  })
+  const count = follow(() => host.state.dirtyCount)
+  let reads = 0
+  const ready = follow(() => {
+    reads++
+    return host.state.ready
+  })
+  dirty[1](2)
+  flush()
+  assert.deepEqual(count.seen, [0, 2])
+  assert.equal(reads, 1)
+  count.stop()
+  ready.stop()
 })
 
 test('stable commands delegate only to the current live session', () => {
@@ -56,12 +59,13 @@ test('stable commands delegate only to the current live session', () => {
 
   const first = handlers('first')
   const detachFirst = host.attach(first)
-  host.publish({ ...host.getSnapshot(), ready: true })
+  host.show({ ...host.state, ready: true })
+  flush()
   host.commands.runAction('work.save')
   const second = handlers('second')
   const detachSecond = host.attach(second)
   detachFirst()
-  assert.equal(host.getSnapshot().ready, true)
+  assert.equal(host.state.ready, true)
   host.commands.selectNavigation('primary:1')
   host.commands.setOutputSize(320)
   assert.deepEqual(calls, [
@@ -71,24 +75,10 @@ test('stable commands delegate only to the current live session', () => {
   ])
 
   detachSecond()
-  assert.equal(host.getSnapshot().ready, false)
+  flush()
+  assert.equal(host.state.ready, false)
   host.commands.runAction('work.save')
   assert.equal(calls.length, 3)
-})
-
-test('subscribers can remove themselves during publication', () => {
-  const host = createWorkbenchHost()
-  const calls = []
-  const stop = host.subscribe(() => {
-    calls.push('first')
-    stop()
-  })
-  host.subscribe(() => {
-    calls.push('second')
-  })
-  host.publish({ ...host.getSnapshot(), ready: true })
-  host.publish({ ...host.getSnapshot(), dirtyCount: 2 })
-  assert.deepEqual(calls, ['first', 'second', 'second'])
 })
 
 test('commands return synchronous menu data and drag paths without copying their results', () => {
@@ -124,17 +114,20 @@ test('sidebar services follow the current session and detach readiness without c
   const first = { getGit: () => ({ session: 'first' }) }
   const second = { getGit: () => ({ session: 'second' }) }
   const stopFirst = host.attach({}, first)
-  host.publish({ ...initialWorkbenchSnapshot(), ready: true })
+  host.show({ ...initialWorkbenchState(), ready: true })
+  flush()
   assert.equal(host.getSidebarServices(), first)
   const stopSecond = host.attach({}, second)
   stopFirst()
   assert.equal(host.getSidebarServices(), second)
-  assert.equal(host.getSnapshot().ready, true)
+  assert.equal(host.state.ready, true)
   let disposed = false
-  host.subscribe(() => {
-    disposed = host.getSidebarServices() === null && host.getSnapshot().ready === false
+  const ready = follow(() => {
+    disposed = !host.state.ready && host.getSidebarServices() === null
   })
   stopSecond()
+  flush()
+  ready.stop()
   assert.equal(disposed, true)
   assert.equal(host.getSidebarServices(), null)
   stopSecond()
@@ -151,17 +144,18 @@ test('native panel and editor services belong only to the current attached sessi
   assert.equal(host.getPanelCommands(), first.panels)
   assert.equal(host.getEditorServices(), first.editor)
   const detachSecond = host.attach({}, undefined, second)
-  host.publish({ ...initialWorkbenchSnapshot(), ready: true })
+  host.show({ ...initialWorkbenchState(), ready: true })
+  flush()
   detachFirst()
   assert.equal(host.getPanelCommands(), second.panels)
   assert.equal(host.getEditorServices(), second.editor)
   let fullyDetached = false
-  host.subscribe(() => {
+  const ready = follow(() => {
     fullyDetached =
-      !host.getSnapshot().ready &&
-      host.getPanelCommands() === null &&
-      host.getEditorServices() === null
+      !host.state.ready && host.getPanelCommands() === null && host.getEditorServices() === null
   })
   detachSecond()
+  flush()
+  ready.stop()
   assert.equal(fullyDetached, true)
 })

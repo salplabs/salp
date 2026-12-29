@@ -1,4 +1,4 @@
-import { createEffect, createSignal, createUniqueId, Show } from 'solid-js'
+import { createMemo, createEffect, createSignal, createUniqueId, Show } from 'solid-js'
 import { readableName } from '@salpland/json-source'
 import { Alert, Button, Checkbox, Dialog, Field, Input, Spinner } from '@salpland/ui'
 import type { SolidExplorerProps } from './types'
@@ -17,7 +17,7 @@ export function DuplicateFeatureDialog(
   const [copyLinkedFiles, setCopyLinkedFiles] = createSignal(false)
   let identifierInput: HTMLInputElement | undefined
   createEffect(
-    () => state()?.suggested,
+    createMemo(() => state()?.suggested),
     suggested => {
       if (!suggested) return
       setIdentifier(suggested.identifier)

@@ -1,3 +1,4 @@
+import { testState } from '../testState'
 import { filesFromDrop } from '../../app/utils/browserOpenedFiles'
 import { attachmentPath } from '../../app/workbench/agent/attachmentPaths'
 import { dragOnto } from '../../app/workbench/editor/dndTesting'
@@ -104,10 +105,10 @@ function fixture(threadId: string | null, content: () => ReturnType<typeof Agent
     reviewError: null,
     icons: {}
   }
-  let publish!: (next: AgentSnapshot) => void
+  const live = testState(accepted)
   const update = (patch: Partial<AgentSnapshot>) => {
     accepted = { ...accepted, ...patch }
-    publish(accepted)
+    live.update(patch)
   }
   /** Change the thread's running turn, starting one if none runs. */
   const run = (patch: Partial<AgentRun> = {}) =>
@@ -159,15 +160,11 @@ function fixture(threadId: string | null, content: () => ReturnType<typeof Agent
     requestIcon: vi.fn(),
     readAttachment: async () => null
   }
-  const view = render(() => {
-    const [state, setState] = createSignal(accepted)
-    publish = setState
-    return (
-      <AgentScope state={state()} commands={commands}>
-        {content()}
-      </AgentScope>
-    )
-  })
+  const view = render(() => (
+    <AgentScope state={live.state} commands={commands}>
+      {content()}
+    </AgentScope>
+  ))
   return { ...view, actions, commands, update, run, threadId, thread, read: () => accepted }
 }
 afterEach(() => {

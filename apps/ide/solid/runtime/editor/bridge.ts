@@ -1,4 +1,4 @@
-import { createSignal, onCleanup } from '@solidjs/signals'
+import { createMemo, createSignal, onCleanup } from '@solidjs/signals'
 
 import type { NativePane } from '../../editor/nativePane'
 import type { NativeEditorRegistrations } from '../../editor/nativeRegistrations'
@@ -14,7 +14,8 @@ import type {
 export type WorkbenchEditorGroupBinding = {
   elements: ReturnType<typeof createSignal<EditorGroupElements | null>>
   code: ReturnType<typeof createSignal<EditorCodeState>>
-  publish(snapshot: EditorGroupSnapshot): void
+  /** `state` reads its group through getters, so it is given once. */
+  show(state: EditorGroupSnapshot): void
   publishCode(state: EditorCodeState): void
   publishPane(pane: NativePane | null): void
   bindNativeRegistrations?(registrations: NativeEditorRegistrations): () => void
@@ -24,31 +25,48 @@ export type WorkbenchEditorGroupBinding = {
     detail?: () => string | undefined
   ): () => void
 }
+type WorkspaceLayout = {
+  ids: readonly string[]
+  focusedGroupId: string
+  widths: readonly string[]
+  minSplitPercent: number
+}
 /** The controller retains canonical session ancestry;
- only chrome snapshots cross to the presentation. */
+ only its chrome crosses to the presentation. */
 export function useWorkbenchEditorWorkspace() {
-  const snapshot = createSignal<EditorWorkspaceSnapshot | null>(null)
-  const groups = new Map<
-    string,
-    { services: EditorGroupServices; snapshot?: EditorGroupSnapshot }
-  >()
-  let layout = {
-    ids: [] as string[],
-    focusedGroupId: '',
-    widths: [] as string[],
-    minSplitPercent: 15
+  const groups = new Map<string, { services: EditorGroupServices; state?: EditorGroupSnapshot }>()
+  const layout = createSignal<WorkspaceLayout | null>(null, { ownedWrite: true })
+  /** Counts the groups that came and went; `groups` itself is not reactive. */
+  const members = createSignal(0, { ownedWrite: true })
+  const shownGroups = createMemo<EditorGroupSnapshot[]>(
+    () => {
+      members[0]()
+      return layout[0]()?.ids.flatMap(id => groups.get(id)?.state ?? []) ?? []
+    },
+    {
+      equals: (before, next) =>
+        before.length === next.length && before.every((group, index) => group === next[index])
+    }
+  )
+  const workspace: EditorWorkspaceSnapshot = {
+    get groups() {
+      return shownGroups()
+    },
+    get focusedGroupId() {
+      return layout[0]()?.focusedGroupId ?? ''
+    },
+    get widths() {
+      return layout[0]()?.widths ?? []
+    },
+    get minSplitPercent() {
+      return layout[0]()?.minSplitPercent
+    }
   }
   let setSplitLayout: EditorWorkspaceServices['setSplitLayout'] = () => {}
   let resetWidths = () => {}
   let disposed = false
-  const publish = () => {
-    if (!disposed)
-      snapshot[1](() => ({
-        groups: layout.ids.flatMap(id => groups.get(id)?.snapshot ?? []),
-        focusedGroupId: layout.focusedGroupId,
-        widths: layout.widths,
-        minSplitPercent: layout.minSplitPercent
-      }))
+  const membersChanged = () => {
+    if (!disposed) members[1](count => count + 1)
   }
   const services: EditorWorkspaceServices = {
     group: id => (disposed ? undefined : groups.get(id)?.services),
@@ -143,7 +161,7 @@ export function useWorkbenchEditorWorkspace() {
         },
         codeDetail: () => (live() ? codeDetail() : undefined)
       } as EditorGroupServices,
-      snapshot: undefined as EditorGroupSnapshot | undefined
+      state: undefined as EditorGroupSnapshot | undefined
     }
     groups.set(id, entry)
     onCleanup(() => {
@@ -158,7 +176,7 @@ export function useWorkbenchEditorWorkspace() {
       for (const listener of paneListeners) listener()
       paneListeners.clear()
       listeners.clear()
-      publish()
+      membersChanged()
     })
     return {
       elements,
@@ -179,11 +197,10 @@ export function useWorkbenchEditorWorkspace() {
           notifyRenderers()
         }
       },
-      publish: value => {
-        if (groups.get(id) === entry) {
-          entry.snapshot = value
-          publish()
-        }
+      show: state => {
+        if (groups.get(id) !== entry || entry.state === state) return
+        entry.state = state
+        membersChanged()
       },
       publishPane: pane => {
         if (!live()) return
@@ -217,15 +234,14 @@ export function useWorkbenchEditorWorkspace() {
   onCleanup(() => {
     disposed = true
     groups.clear()
-    snapshot[1](() => null)
+    layout[1](null)
   })
   return {
-    snapshot,
+    state: () => (layout[0]() ? workspace : null),
     services,
     registerGroup,
-    publishLayout: (next: typeof layout) => {
-      layout = next
-      publish()
+    showLayout: (next: WorkspaceLayout) => {
+      if (!disposed) layout[1](next)
     },
     registerWorkspace: (
       commands: Pick<EditorWorkspaceServices, 'setSplitLayout' | 'resetWidths'>

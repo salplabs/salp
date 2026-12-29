@@ -2,11 +2,10 @@ import { Match, Show, Switch } from 'solid-js'
 import { Button, IconButton, SidebarNotice, Window } from '@salpland/ui'
 import { MinecraftConnection } from '../minecraft/MinecraftConnection'
 import type { LiveReloadModel } from './deviceContracts'
-import { useWindowModel } from './useWindowModel'
 
 /** Connects Minecraft on this computer, so builds reload its world. What they reload is a setting. */
 export function ConnectMinecraftWindow(props: { model: LiveReloadModel }) {
-  const state = useWindowModel(() => props.model)
+  const state = () => props.model.state
   const commands = () => props.model.commands
   const status = () => state().status
   let done: HTMLButtonElement | undefined

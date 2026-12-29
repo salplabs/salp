@@ -16,10 +16,16 @@ export type NativeFeatureModel<Snapshot = unknown, Commands = unknown> = {
   subscribe(listener: () => void): () => void
   commands: Commands
 }
+/** `state` reads its owner through getters, so whoever reads a field follows that field alone. */
+export type LiveModel<State = unknown, Commands = unknown> = {
+  readonly state: State
+  readonly commands: Commands
+}
+export type NativeEditorModel = NativeFeatureModel | LiveModel
 export type NativeFeaturePane = EditorPaneIdentity & {
   type: 'feature'
   renderer: string
-  model: NativeFeatureModel
+  model: NativeEditorModel
 }
 export type NativePane =
   | NativeTextPane

@@ -1,4 +1,4 @@
-import { createEffect, createSignal, onSettled, untrack } from 'solid-js'
+import { createMemo, createEffect, createSignal, onSettled, untrack } from 'solid-js'
 import { Button, Dialog, Input } from '@salpland/ui'
 import type { ProjectCatalogEntry } from '@salpland/ide-runtime/protocol'
 
@@ -22,7 +22,9 @@ export function LibraryRename(props: {
     pending = undefined
   })
   createEffect(
-    () => ({ id: props.target?.id, name: props.target?.name }),
+    createMemo(() => ({ id: props.target?.id, name: props.target?.name }), {
+      equals: (before, next) => before.id === next.id && before.name === next.name
+    }),
     target => {
       setName(target.name ?? '')
       setClosing(false)

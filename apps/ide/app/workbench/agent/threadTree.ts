@@ -17,7 +17,9 @@ function childrenOf<T extends Node>(threads: readonly T[]): Map<string | null, T
     // A thread whose parent is gone, or not archived with it, stands on its own.
     const above = thread.parentId ? known.get(thread.parentId) : undefined
     const parent = above && !(thread.archivedAt && !above.archivedAt) ? above.id : null
-    children.set(parent, [...(children.get(parent) ?? []), thread])
+    const siblings = children.get(parent)
+    if (siblings) siblings.push(thread)
+    else children.set(parent, [thread])
   }
   return children
 }

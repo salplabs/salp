@@ -45,16 +45,13 @@ it('publishes an actionable empty library when native restoration completes with
     return { restore, model: useNativeLibrary(page) }
   })
   try {
-    const changes: boolean[] = []
-    model.subscribe(() => changes.push(model.getSnapshot().visible))
-    expect(model.getSnapshot().visible).toBe(false)
+    expect(model.state.visible).toBe(false)
     await settled()
     finish()
     await restore.ready
     await settled()
-    expect(model.getSnapshot().visible).toBe(true)
-    expect(model.getSnapshot().catalogBusy).toBe(true)
-    expect(changes).toContain(true)
+    expect(model.state.visible).toBe(true)
+    expect(model.state.catalogBusy).toBe(true)
   } finally {
     dispose()
   }

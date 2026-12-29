@@ -1,6 +1,5 @@
 import { createMemo, lazy, Loading, Show } from 'solid-js'
 import { AboutLauncher } from './AboutLauncher'
-import { useWindowModel } from './useWindowModel'
 import type { GuidedToursModel, NativeWindowServices, SettingsModel } from './contracts'
 import type { CreationModel } from './creationContracts'
 import { vanillaPacks } from '~/shared/vanillaPacks'
@@ -40,7 +39,7 @@ function useEverOpened(isOpen: () => boolean) {
 }
 
 function SettingsWindowsGate(props: { model: SettingsModel }) {
-  const state = useWindowModel(() => props.model)
+  const state = () => props.model.state
   const mountSettings = useEverOpened(() => state().open)
   const mountWelcome = useEverOpened(() => state().workflowPending === true && !state().open)
   return (
@@ -60,7 +59,7 @@ function SettingsWindowsGate(props: { model: SettingsModel }) {
 }
 
 export function CreationWindowsGate(props: { model: CreationModel }) {
-  const state = useWindowModel(() => props.model)
+  const state = () => props.model.state
   const mountCreation = useEverOpened(() =>
     Object.values(state()).some(window => typeof window === 'object' && !!window?.open)
   )
@@ -74,7 +73,7 @@ export function CreationWindowsGate(props: { model: CreationModel }) {
 }
 
 function ExportWindowGate(props: { model: import('./exportContracts').ExportModel }) {
-  const state = useWindowModel(() => props.model)
+  const state = () => props.model.state
   const mounted = useEverOpened(() => state().open)
   return (
     <Show when={mounted()}>
@@ -86,7 +85,7 @@ function ExportWindowGate(props: { model: import('./exportContracts').ExportMode
 }
 
 function DeviceLinkWindowGate(props: { model: import('./deviceContracts').DeviceModel }) {
-  const state = useWindowModel(() => props.model)
+  const state = () => props.model.state
   const mounted = useEverOpened(() => state().open)
   const chooser = useEverOpened(() => state().choosing)
   return (
@@ -106,7 +105,7 @@ function DeviceLinkWindowGate(props: { model: import('./deviceContracts').Device
 }
 
 function ConnectMinecraftWindowGate(props: { model: import('./deviceContracts').LiveReloadModel }) {
-  const state = useWindowModel(() => props.model)
+  const state = () => props.model.state
   const mounted = useEverOpened(() => state().open)
   return (
     <Show when={mounted()}>
@@ -118,7 +117,7 @@ function ConnectMinecraftWindowGate(props: { model: import('./deviceContracts').
 }
 
 function GuidedToursGate(props: { model: GuidedToursModel }) {
-  const state = useWindowModel(() => props.model)
+  const state = () => props.model.state
   const mounted = useEverOpened(() => state().tour !== null)
   return (
     <Show when={mounted()}>

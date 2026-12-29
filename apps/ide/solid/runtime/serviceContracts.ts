@@ -265,11 +265,11 @@ export type CommandBarDependencies = {
     readonly hasProject: boolean
     readonly dirtyCount: number
     readonly ideActions: ActionRegistryOwner & { run(id: string): unknown }
+    actionContext(): { readonly actionRevision?: number }
   }
   command: {
     open: boolean
     readonly mode: CommandBarMode
-    readonly revision: number
     readonly featureGroups: readonly import('~/shared/featureGroups').FeatureGroupView[]
     readonly featureGroupsReady: boolean
     readonly featureGroupsRevision: string

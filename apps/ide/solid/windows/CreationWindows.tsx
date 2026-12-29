@@ -1,5 +1,4 @@
 import type { CreationModel } from './creationContracts'
-import { useWindowModel } from './useWindowModel'
 import {
   JigsawCreationWindow,
   StructureCreationWindow,
@@ -9,7 +8,7 @@ import { TextureCreationWindow } from './TextureCreationWindow'
 import { TextureSetupWindow } from './TextureSetupWindow'
 
 export function CreationWindows(props: { model: CreationModel }) {
-  const state = useWindowModel(() => props.model)
+  const state = () => props.model.state
   return (
     <>
       <StructureCreationWindow state={state().structure} commands={props.model.commands} />

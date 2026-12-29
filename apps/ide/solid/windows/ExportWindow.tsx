@@ -1,9 +1,8 @@
-import { createEffect, createSignal, For, Show } from 'solid-js'
+import { createMemo, createEffect, createSignal, For, Show } from 'solid-js'
 import { Checkbox, Input, SegmentedControl, Select, Window } from '@salpland/ui'
 import type { ExportFormat } from '@salpland/ide-runtime/protocol'
 import { CreationActions } from './CreationActions'
 import type { ExportModel } from './exportContracts'
-import { useWindowModel } from './useWindowModel'
 import { packLabel } from '~/shared/packLabels'
 
 const FORMATS = [
@@ -29,7 +28,7 @@ const FORMAT_NOTES: Record<ExportFormat, string> = {
 const CHANNEL = /^[a-z0-9._-]{1,31}$/
 
 export function ExportWindow(props: { model: ExportModel }) {
-  const state = useWindowModel(() => props.model)
+  const state = () => props.model.state
   const [format, setFormat] = createSignal<ExportFormat>('mcaddon')
   const [source, setSource] = createSignal<'release' | 'development'>('release')
   /** Packs left out, so packs that load or appear while open start selected. */
@@ -38,7 +37,7 @@ export function ExportWindow(props: { model: ExportModel }) {
   const [world, setWorld] = createSignal('')
   const [channel, setChannel] = createSignal('')
   createEffect(
-    () => state().open,
+    createMemo(() => state().open),
     open => {
       if (!open) return
       setExcluded([])

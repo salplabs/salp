@@ -142,7 +142,7 @@ export function createWorkbenchWorkspace(
       widths: [...api.splitSizeStyle()],
       minSplitPercent: api.splits.minPercent
     }),
-    layout => bridge.publishLayout({ ...layout, ids: [...layout.ids], widths: [...layout.widths] })
+    layout => bridge.showLayout(layout)
   )
 
   const owner = createLifetime()

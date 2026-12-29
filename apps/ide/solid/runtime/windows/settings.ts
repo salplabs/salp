@@ -44,7 +44,13 @@ import { flattenActionGroups } from '~/workbench/editor/editorActions'
 import type { SettingsDependencies } from '../serviceContracts'
 import { minecraftInstall } from '~/composables/useMinecraftSync'
 import type { useColorMode } from '~/composables/useColorMode'
-import type { KeybindDraft, SettingsCommands, SettingsSnapshot } from '../../windows/contracts'
+import type {
+  KeybindDraft,
+  SettingsCommands,
+  SettingsField,
+  SettingsSnapshot
+} from '../../windows/contracts'
+import type { ServerOutputSnapshot } from '../../output/contracts'
 import { windowModel } from './model'
 import {
   BUILT_IN_PROFILES,
@@ -71,7 +77,6 @@ const MACHINE_ROWS = [
   }
 ] as const
 import type { ReloadPolicy } from '@salpland/protocol'
-import { outputData } from '../output/scope'
 import { useVanillaSettings } from './vanillaSettings'
 import { nativeUpdater } from '~/composables/useNativeUpdate'
 import { WEB_APP_VERSION } from '~/utils/appInfo'
@@ -175,41 +180,54 @@ export function useNativeSettings(
     if (server.available) result = insertAfter(result, 'worlds', SERVER_SECTION)
     return result
   }
-  const serverSnapshot = createMemo(() =>
-    server.available
-      ? {
-          available: true,
-          status: outputData(server.status),
-          settings: outputData(server.settings),
-          versions: outputData(server.versions),
-          log: [],
-          pending: server.pending,
-          error: server.error,
-          pin: (() => {
-            const name = library.workspace.buildProfile()
-            const pin = serverPin(findProfile(shell.buildProfiles(), name))
-            return pin ? { profile: name, ...pin } : null
-          })()
-        }
-      : null
-  )
-  const updatesSnapshot = createMemo(() => {
-    const updater = nativeUpdater()
-    if (!desktop() || !updater) return undefined
-    const state = updater.state()
-    return {
-      currentVersion: WEB_APP_VERSION,
-      channel: preferences.updateChannel(),
-      phase: state.phase,
-      checking: state.checking,
-      update: state.update && {
-        version: state.update.version,
-        channel: state.update.channel,
-        downgrade: state.update.downgrade
-      },
-      progress: state.progress,
-      error: state.error
+  const serverState: ServerOutputSnapshot = {
+    available: true,
+    get status() {
+      return server.status
+    },
+    get settings() {
+      return server.settings
+    },
+    get versions() {
+      return server.versions
+    },
+    log: [],
+    get pending() {
+      return server.pending
+    },
+    get error() {
+      return server.error
+    },
+    get pin() {
+      const profile = library.workspace.buildProfile()
+      const pin = serverPin(findProfile(shell.buildProfiles(), profile))
+      return pin ? { profile, ...pin } : null
     }
+  }
+  const updatesOf = (updater: NonNullable<ReturnType<typeof nativeUpdater>>) => ({
+    currentVersion: WEB_APP_VERSION,
+    get channel() {
+      return preferences.updateChannel()
+    },
+    get phase() {
+      return updater.state().phase
+    },
+    get checking() {
+      return updater.state().checking
+    },
+    get update() {
+      return updater.state().update
+    },
+    get progress() {
+      return updater.state().progress
+    },
+    get error() {
+      return updater.state().error
+    }
+  })
+  const updates = createMemo(() => {
+    const updater = nativeUpdater()
+    return desktop() && updater ? updatesOf(updater) : undefined
   })
   const vanilla = useVanillaSettings(undefined, undefined, () => {
     const opened = library.workspace.project()
@@ -225,47 +243,54 @@ export function useNativeSettings(
     }
   )
   const editorDefaults = editorDefaultsStore()
+  // The rows of a list stay the same objects, so a change never takes the focus from a control.
   const editorRows = createMemo(() => {
-    const workflow = preferences.editorWorkflow()
-    const overrides = editorDefaults.overrides()
     const openers = contributions.listFileOpeners()
     return EDITOR_FILE_CATEGORIES.map(entry => ({
       id: entry.id,
       label: entry.label,
       icon: entry.icon,
-      value: selectedEditor(entry, workflow, overrides),
+      get value() {
+        return selectedEditor(entry, preferences.editorWorkflow(), editorDefaults.overrides())
+      },
       options: editorChoices(entry, openers)
     })).filter(row => row.options.length > 1)
   })
   const minecraft = shell.minecraftSync
   /** This computer's Minecraft and Preview rows, kept in `machine_v1.json` rather than preferences. */
-  const machineFields = () => {
-    if (!desktop() || !minecraft?.available()) return []
-    const settings = minecraft.settings()
-    return MACHINE_ROWS.map(row => {
-      const setting = settings?.[row.setting] ?? { kind: 'auto' as const }
-      const found = minecraftInstall(row.edition, minecraft.installs())
-      const override = found?.launcher === 'environment' ? found.comMojang : null
-      return {
-        id: row.id,
-        section: 'worlds',
-        group: 'minecraft',
-        kind: 'select' as const,
-        label: row.label,
-        description: override
-          ? `SALP_COM_MOJANG_PATH sends builds to ${override}. Your selection applies when the variable is unset.`
-          : `Where this computer puts development builds for ${row.label}. Automatic uses the install Salp finds; Off builds into the project’s target/packs folder.`,
-        keywords: 'com.mojang development_behavior_packs target folder build into machine',
-        value: setting.kind,
-        default: 'auto',
-        options: [
+  const machineField = ({ id, edition, label, setting }: (typeof MACHINE_ROWS)[number]) => {
+    const current = () => minecraft?.settings()?.[setting] ?? { kind: 'auto' as const }
+    const found = () => minecraftInstall(edition, minecraft?.installs() ?? [])
+    const override = () => {
+      const install = found()
+      return install?.launcher === 'environment' ? install.comMojang : null
+    }
+    return {
+      id,
+      section: 'worlds',
+      group: 'minecraft',
+      kind: 'select' as const,
+      label,
+      get description() {
+        return override()
+          ? `SALP_COM_MOJANG_PATH sends builds to ${override()}. Your selection applies when the variable is unset.`
+          : `Where this computer puts development builds for ${label}. Automatic uses the install Salp finds; Off builds into the project’s target/packs folder.`
+      },
+      keywords: 'com.mojang development_behavior_packs target folder build into machine',
+      get value() {
+        return current().kind
+      },
+      default: 'auto',
+      get options() {
+        const chosen = current()
+        return [
           {
             value: 'auto',
             label: 'Automatic',
-            description: found?.comMojang ?? 'Not found on this computer'
+            description: found()?.comMojang ?? 'Not found on this computer'
           },
-          ...(setting.kind === 'folder'
-            ? [{ value: 'folder', label: 'Custom folder', description: setting.path }]
+          ...(chosen.kind === 'folder'
+            ? [{ value: 'folder', label: 'Custom folder', description: chosen.path }]
             : []),
           {
             value: 'choose',
@@ -275,40 +300,45 @@ export function useNativeSettings(
           {
             value: 'off',
             label: 'Off',
-            description: override
+            description: override()
               ? 'Applies when SALP_COM_MOJANG_PATH is unset'
               : 'Builds go to the project’s target/packs folder'
           }
         ]
       }
-    })
+    }
   }
+  const machineFields = MACHINE_ROWS.map(machineField)
   const indentError = createSignal<string | null>(null)
-  const projectFields = () => {
-    if (!shell.hasProject) return []
-    const spaces = shell.indentSpaces()
-    const widths = [...new Set([2, 4, ...(spaces === null ? [] : [spaces])])].sort((a, b) => a - b)
-    return [
-      {
-        id: PROJECT_INDENT,
-        section: 'editor',
-        group: 'formatting',
-        kind: 'select' as const,
-        label: 'Indent with',
-        description:
-          'For this project, in the editor and salp fmt. Saved as salp.format.indent in config.json. With tabs, everyone can choose how wide they look.',
-        keywords: 'tabs spaces indentation tab size accessibility format fmt',
-        value: spaces === null ? 'tab' : String(spaces),
-        error: indentError[0]() ?? undefined,
-        options: [
-          { value: 'tab', label: 'Tabs' },
-          ...widths.map(width => ({
-            value: String(width),
-            label: width === 1 ? '1 space' : `${width} spaces`
-          }))
-        ]
-      }
-    ]
+  const indentField = {
+    id: PROJECT_INDENT,
+    section: 'editor',
+    group: 'formatting',
+    kind: 'select' as const,
+    label: 'Indent with',
+    description:
+      'For this project, in the editor and salp fmt. Saved as salp.format.indent in config.json. With tabs, everyone can choose how wide they look.',
+    keywords: 'tabs spaces indentation tab size accessibility format fmt',
+    get value() {
+      const spaces = shell.indentSpaces()
+      return spaces === null ? 'tab' : String(spaces)
+    },
+    get error() {
+      return indentError[0]() ?? undefined
+    },
+    get options() {
+      const spaces = shell.indentSpaces()
+      const widths = [...new Set([2, 4, ...(spaces === null ? [] : [spaces])])].sort(
+        (a, b) => a - b
+      )
+      return [
+        { value: 'tab', label: 'Tabs' },
+        ...widths.map(width => ({
+          value: String(width),
+          label: width === 1 ? '1 space' : `${width} spaces`
+        }))
+      ]
+    }
   }
   /** The profiles to pick from here: a browser's Build downloads what they export. */
   const profileChoices = (profiles: readonly ProfileSummary[], current: string) =>
@@ -316,90 +346,127 @@ export function useNativeSettings(
       name: profile.name,
       description: profileDescription(profile, !desktop())
     }))
-  const snapshot = createMemo<SettingsSnapshot>(() => ({
-    open: shell.settingsOpen,
-    hasProject: shell.hasProject,
-    colorMode: colorMode.preference,
-    buildProfile: library.workspace.buildProfile(),
-    buildProfiles: profileChoices(shell.buildProfiles(), library.workspace.buildProfile()),
-    profiles: shell.buildProfiles(),
-    buildDownloads: !desktop(),
-    packs: shell.packIds(),
-    sections: sections(),
+  const installing = () => vanilla.snapshot().packs.state.install.kind === 'running'
+  const vanillaVersions = () => {
+    const { releases, storage } = vanilla.snapshot()
+    const edition = preferences.vanillaEdition()
+    const versions = new Set<string>()
+    for (const entry of releases.entries)
+      if (entry.edition === edition && entry.version) versions.add(entry.version)
+    for (const entry of storage.entries)
+      if (entry.area === 'vanilla' && entry.edition === edition && entry.version)
+        versions.add(entry.version)
+    if (preferences.vanillaVersion()) versions.add(preferences.vanillaVersion())
+    return [...versions].map(value => ({ value, label: value }))
+  }
+  const preferenceField = (id: PreferenceId): SettingsField => {
+    const definition: Omit<SettingsField, 'id' | 'value'> = IDE_PREFERENCES[id]
+    return {
+      ...definition,
+      id,
+      get value() {
+        return preferences[id]() as SettingsField['value']
+      },
+      get disabled() {
+        return (id === 'vanillaEdition' || id === 'vanillaVersion') && installing()
+      },
+      get options() {
+        if (id === 'defaultBuildProfile')
+          return profileChoices(BUILT_IN_PROFILES, preferences.defaultBuildProfile()).map(
+            ({ name, description }) => ({ value: name, label: name, description })
+          )
+        if (id === 'vanillaVersion') return [{ value: '', label: 'Latest' }, ...vanillaVersions()]
+        return definition.options
+      }
+    }
+  }
+  const preferenceFields = (Object.keys(IDE_PREFERENCES) as PreferenceId[]).map(preferenceField)
+  const fields = createMemo(() => [
+    ...preferenceFields.filter(
+      ({ id, section }) =>
+        desktop() ||
+        (section !== UPDATES_SETTINGS_SECTION.id &&
+          !DESKTOP_BUILD_PREFERENCES.has(id as PreferenceId))
+    ),
+    ...(desktop() && minecraft?.available() ? machineFields : []),
+    ...(shell.hasProject ? [indentField] : [])
+  ])
+  const sectionList = createMemo(sections)
+  const buildProfiles = createMemo(
+    () => profileChoices(shell.buildProfiles(), library.workspace.buildProfile()),
+    { lazy: true }
+  )
+  const featureKeybinds = [
+    { id: EDITOR_KEYBINDS, label: 'Text Editor' },
+    ...features.map(feature => ({ id: `${feature.id}-keybinds`, label: feature.label }))
+  ]
+  const state: SettingsSnapshot = {
+    get open() {
+      return shell.settingsOpen
+    },
+    get hasProject() {
+      return shell.hasProject
+    },
+    get colorMode() {
+      return colorMode.preference
+    },
+    get buildProfile() {
+      return library.workspace.buildProfile()
+    },
+    get buildProfiles() {
+      return buildProfiles()
+    },
+    get profiles() {
+      return shell.buildProfiles()
+    },
+    get buildDownloads() {
+      return !desktop()
+    },
+    get packs() {
+      return shell.packIds()
+    },
+    get sections() {
+      return sectionList()
+    },
     categories: IDE_SETTINGS_CATEGORIES,
-    featureKeybinds: [
-      { id: EDITOR_KEYBINDS, label: 'Text Editor' },
-      ...features.map(feature => ({ id: `${feature.id}-keybinds`, label: feature.label }))
-    ],
-    initialSection: shell.settingsSection,
-    reloadPolicy: page.liveReload.status()?.policy ?? null,
-    reloadError: page.liveReload.error(),
-    server: serverSnapshot(),
-    vanilla: vanilla.snapshot(),
-    updates: updatesSnapshot(),
-    editorDefaults: editorRows(),
-    workflowPending: !editorDefaults.onboarded(),
-    fields: [
-      ...(Object.keys(IDE_PREFERENCES) as PreferenceId[])
-        .filter(
-          id =>
-            desktop() ||
-            (IDE_PREFERENCES[id].section !== UPDATES_SETTINGS_SECTION.id &&
-              !DESKTOP_BUILD_PREFERENCES.has(id))
-        )
-        .map(id => ({
-          id,
-          ...IDE_PREFERENCES[id],
-          value: preferences[id](),
-          disabled:
-            (id === 'vanillaEdition' || id === 'vanillaVersion') &&
-            vanilla.snapshot().packs.state.install.kind === 'running',
-          ...(id === 'defaultBuildProfile'
-            ? {
-                options: profileChoices(BUILT_IN_PROFILES, preferences.defaultBuildProfile()).map(
-                  ({ name, description }) => ({ value: name, label: name, description })
-                )
-              }
-            : {}),
-          ...(id === 'vanillaVersion'
-            ? {
-                options: [
-                  { value: '', label: 'Latest' },
-                  ...[
-                    ...new Set([
-                      ...vanilla
-                        .snapshot()
-                        .releases.entries.filter(
-                          entry => entry.edition === preferences.vanillaEdition()
-                        )
-                        .flatMap(entry => (entry.version ? [entry.version] : [])),
-                      ...vanilla
-                        .snapshot()
-                        .storage.entries.filter(
-                          entry =>
-                            entry.area === 'vanilla' &&
-                            entry.edition === preferences.vanillaEdition()
-                        )
-                        .flatMap(entry => (entry.version ? [entry.version] : [])),
-                      ...(preferences.vanillaVersion() ? [preferences.vanillaVersion()] : [])
-                    ])
-                  ].map(value => ({ value, label: value }))
-                ]
-              }
-            : {})
-        })),
-      ...machineFields(),
-      ...projectFields()
-    ],
-    themes: shell.extensions.themeOptions().map(theme => ({
-      key: theme.key,
-      label: theme.label,
-      description: theme.description,
-      mode: theme.mode
-    })),
-    globalThemes: { ...shell.extensions.globalThemes[0]() },
-    workspaceThemes: { ...shell.extensions.workspaceThemes[0]() }
-  }))
+    featureKeybinds,
+    get initialSection() {
+      return shell.settingsSection
+    },
+    get reloadPolicy() {
+      return page.liveReload.status()?.policy ?? null
+    },
+    get reloadError() {
+      return page.liveReload.error()
+    },
+    get server() {
+      return server.available ? serverState : null
+    },
+    get vanilla() {
+      return vanilla.snapshot()
+    },
+    get updates() {
+      return updates()
+    },
+    get editorDefaults() {
+      return editorRows()
+    },
+    get workflowPending() {
+      return !editorDefaults.onboarded()
+    },
+    get fields() {
+      return fields()
+    },
+    get themes() {
+      return shell.extensions.themeOptions()
+    },
+    get globalThemes() {
+      return shell.extensions.globalThemes[0]()
+    },
+    get workspaceThemes() {
+      return shell.extensions.workspaceThemes[0]()
+    }
+  }
   const serverCommands: SettingsCommands['server'] = {
     updateSettings: settings => {
       if (server.available) server.updateSettings(settings)
@@ -443,17 +510,13 @@ export function useNativeSettings(
       return
     }
     if (!(id in IDE_PREFERENCES)) return
-    if (
-      (id === 'vanillaEdition' || id === 'vanillaVersion') &&
-      vanilla.snapshot().packs.state.install.kind === 'running'
-    )
-      return
+    if ((id === 'vanillaEdition' || id === 'vanillaVersion') && installing()) return
     if (id === 'vanillaEdition' && value !== preferences.vanillaEdition())
       updatePreference('vanillaVersion', '')
     const key = id as PreferenceId
     updatePreference(key, value as never)
   }
-  return windowModel(snapshot, {
+  return windowModel(state, {
     updates: updateCommands,
     close: () => {
       shell.settingsOpen = false

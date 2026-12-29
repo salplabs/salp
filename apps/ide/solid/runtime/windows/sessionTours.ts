@@ -11,7 +11,7 @@ import { tourOs, useGuidedTours } from './tours'
 /** Connects the guided tours to the open session: what it knows about this machine and its commands. */
 export function useSessionGuidedTours(options: {
   page: ReturnType<typeof useIdeIndexPage>
-  outputBridge: { snapshot(): NativeOutputSnapshot }
+  outputBridge: { state: NativeOutputSnapshot }
   host: Pick<WorkbenchHost, 'commands'>
 }) {
   const { page, host } = options
@@ -19,11 +19,9 @@ export function useSessionGuidedTours(options: {
   const editorDefaults = editorDefaultsStore()
   // Narrow reads, so a running build's output ticks never rebuild the open step.
   const serverRuntime = createMemo(
-    () => options.outputBridge.snapshot().server.status?.runtime ?? 'unknown'
+    () => options.outputBridge.state.server.status?.runtime ?? 'unknown'
   )
-  const serverNote = createMemo(
-    () => options.outputBridge.snapshot().server.status?.runtimeNote ?? null
-  )
+  const serverNote = createMemo(() => options.outputBridge.state.server.status?.runtimeNote ?? null)
   const buildShortcut = createMemo(() => {
     const build = page.shell.ideActions.registry.get('work.build')
     const keybind = build && resolveKeybind(build)

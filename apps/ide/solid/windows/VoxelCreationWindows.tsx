@@ -12,7 +12,7 @@ export function StructureCreationWindow(props: {
   const [size, setSize] = createSignal({ x: 8, y: 8, z: 8 })
   const [block, setBlock] = createSignal('minecraft:air')
   createEffect(
-    () => props.state.open,
+    createMemo(() => props.state.open),
     open => {
       if (open) {
         setName(props.state.name || 'untitled')
@@ -110,7 +110,7 @@ export function JigsawCreationWindow(props: {
   let nameInput: HTMLInputElement | undefined
   const [name, setName] = createSignal('')
   createEffect(
-    () => props.state.open,
+    createMemo(() => props.state.open),
     open => {
       if (open) setName('')
     }
@@ -189,7 +189,7 @@ export function WorldCreationWindow(props: {
   const [name, setName] = createSignal('Test World')
   const [generator, setGenerator] = createSignal<WorldGenerator>('superflat')
   createEffect(
-    () => props.state.open,
+    createMemo(() => props.state.open),
     open => {
       if (open) {
         setName('Test World')

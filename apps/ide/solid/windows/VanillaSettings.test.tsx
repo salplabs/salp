@@ -65,7 +65,7 @@ function model(
   state: Partial<SettingsSnapshot> = {}
 ): SettingsModel {
   return {
-    getSnapshot: () => ({
+    state: {
       open: true,
       hasProject: true,
       colorMode: 'system',
@@ -83,8 +83,7 @@ function model(
         { id: 'vanillaVersion', ...IDE_PREFERENCES.vanillaVersion, value: '' }
       ],
       ...state
-    }),
-    subscribe: () => () => {},
+    },
     commands: {
       close() {},
       clearEditorPanelCache() {},

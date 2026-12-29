@@ -1,5 +1,5 @@
 import { createLifetime } from '~/runtime/owner'
-import { $PROXY, createStore } from '@solidjs/signals'
+import { createStore } from '@solidjs/signals'
 import { whenSettled } from '~/runtime/settled'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { SidebarHost } from '../../app/shared/sidebarHost'
@@ -26,19 +26,10 @@ function fixture() {
   const bridge = scope.run(() => useWorkbenchSidebar(host as unknown as SidebarHost))!
   return { host, bridge, scope, updateData }
 }
-function assertPlain(value: unknown) {
-  expect(typeof value).not.toBe('function')
-  if (!value || typeof value !== 'object') return
-  expect(Reflect.get(value, $PROXY)).toBeUndefined()
-  expect(value).not.toBeInstanceOf(Map)
-  for (const child of Object.values(value)) assertPlain(child)
-}
-
 describe('shared sidebar session bridge', () => {
-  it('copies the reactive focus request without changing the previous snapshot', async () => {
+  it('follows the focus request and shows no services', async () => {
     const view = fixture()
-    const snapshot = view.bridge.snapshot()
-    assertPlain(snapshot)
+    const snapshot = view.bridge.state
     expect('fs' in snapshot).toBe(false)
     expect('git' in snapshot).toBe(false)
     expect(snapshot).toMatchObject({
@@ -50,10 +41,7 @@ describe('shared sidebar session bridge', () => {
       draft.focusRequest.serial = 2
     })
     await whenSettled()
-    const next = view.bridge.snapshot()
-    assertPlain(next)
-    expect(next.focusRequest).toEqual({ pane: 'worlds', serial: 2, section: 'server' })
-    expect(snapshot.focusRequest?.serial).toBe(1)
+    expect(snapshot.focusRequest).toMatchObject({ pane: 'worlds', serial: 2, section: 'server' })
   })
 
   it('resolves retained service wrappers against the current method and preserves the host receiver', () => {

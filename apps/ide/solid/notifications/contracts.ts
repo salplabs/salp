@@ -1,5 +1,5 @@
 import type { ToastApi, ToastId, ToastPauseReason, ToastView } from '@salpland/ui'
-import type { NativeFeatureModel } from '../editor/nativePane'
+import type { LiveModel } from '../editor/nativePane'
 
 type NotificationCommands = ToastApi & {
   close(id: ToastId): void
@@ -7,4 +7,4 @@ type NotificationCommands = ToastApi & {
   pause(id: ToastId, reason: ToastPauseReason): void
   resume(id: ToastId, reason: ToastPauseReason): void
 }
-export type NotificationServices = NativeFeatureModel<{ items: ToastView[] }, NotificationCommands>
+export type NotificationServices = LiveModel<{ readonly items: ToastView[] }, NotificationCommands>

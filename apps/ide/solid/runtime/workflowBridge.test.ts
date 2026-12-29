@@ -58,10 +58,10 @@ describe('workflow ticket bridge', () => {
     const token = {}
     test.setClose({ token, busy: false, files: ['BP/one.json', 'RP/two.json'], count: 2 })
     await whenSettled()
-    const first = test.bridge.snapshot()[0]!
+    const first = test.bridge.requests()[0]!
     test.setClose({ token, busy: true, files: ['RP/two.json'], count: 1 })
     await whenSettled()
-    expect(test.bridge.snapshot()[0]).toMatchObject({
+    expect(test.bridge.requests()[0]).toMatchObject({
       id: first.id,
       busy: true,
       files: ['RP/two.json'],
@@ -71,10 +71,10 @@ describe('workflow ticket bridge', () => {
     test.bridge.commands.resolveWorkflow(first.id, 'discard')
     expect(test.resolveClose).not.toHaveBeenCalled()
     await whenSettled()
-    expect(test.bridge.snapshot()[0]!.id).not.toBe(first.id)
+    expect(test.bridge.requests()[0]!.id).not.toBe(first.id)
     test.setDirty({ title: 'Switch project', description: 'Save before switching?' })
     await whenSettled()
-    const dirty = test.bridge.snapshot().find(request => request.kind === 'dirty')!
+    const dirty = test.bridge.requests().find(request => request.kind === 'dirty')!
     test.setDirty({ ...test.dirty[0]()! })
     test.bridge.commands.resolveWorkflow(dirty.id, 'save')
     expect(test.resolveDirty).not.toHaveBeenCalled()
@@ -84,7 +84,7 @@ describe('workflow ticket bridge', () => {
     const test = fixture()
     test.setDirty({ title: 'Discard edits', description: 'Revert all edits?', allowSave: false })
     await whenSettled()
-    const dirty = test.bridge.snapshot()[0]!
+    const dirty = test.bridge.requests()[0]!
     expect(dirty.allowSave).toBe(false)
     test.bridge.commands.resolveWorkflow(dirty.id, 'save')
     expect(test.resolveDirty).not.toHaveBeenCalled()
@@ -98,7 +98,7 @@ describe('workflow ticket bridge', () => {
     const resolve = vi.fn()
     test.setSetup({ name: 'Ruby', packs: ['Ruby BP', 'Ruby RP'], resolve })
     await whenSettled()
-    const setup = test.bridge.snapshot()[0]!
+    const setup = test.bridge.requests()[0]!
     expect(setup).toMatchObject({
       kind: 'setup',
       title: 'Set up “Ruby”?',
@@ -116,7 +116,7 @@ describe('workflow ticket bridge', () => {
     const token = {}
     test.setClose({ token, busy: true, files: ['one.json'], count: 1 })
     await whenSettled()
-    const id = test.bridge.snapshot()[0]!.id
+    const id = test.bridge.requests()[0]!.id
     test.bridge.commands.resolveWorkflow(id, 'cancel')
     test.bridge.commands.resolveWorkflow(id, 'save')
     expect(test.resolveClose).not.toHaveBeenCalled()
@@ -128,11 +128,11 @@ describe('workflow ticket bridge', () => {
       test.bridge.commands.resolveWorkflow(id, choice)
     expect(test.resolveClose).toHaveBeenCalledExactlyOnceWith('save')
     await whenSettled()
-    expect(test.bridge.snapshot()[0]).toMatchObject({ id, busy: true })
+    expect(test.bridge.requests()[0]).toMatchObject({ id, busy: true })
     write.reject(new Error('Disk is full'))
     await expect(saving).rejects.toThrow('Disk is full')
     await whenSettled()
-    expect(test.bridge.snapshot()[0]).toMatchObject({ id, busy: false })
+    expect(test.bridge.requests()[0]).toMatchObject({ id, busy: false })
     await test.bridge.commands.resolveWorkflow(id, 'save')
     expect(test.resolveClose.mock.calls).toEqual([['save'], ['save']])
   })
@@ -144,16 +144,16 @@ describe('workflow ticket bridge', () => {
     test.setClose({ token: {}, busy: false, files: ['old.json'], count: 1 })
     test.resolveClose.mockReturnValueOnce(first.promise).mockReturnValueOnce(next.promise)
     await whenSettled()
-    const oldId = test.bridge.snapshot()[0]!.id
+    const oldId = test.bridge.requests()[0]!.id
     const saving = test.bridge.commands.resolveWorkflow(oldId, 'save')
     test.setClose({ token: {}, busy: false, files: ['new.json'], count: 1 })
     await whenSettled()
-    const newId = test.bridge.snapshot()[0]!.id
+    const newId = test.bridge.requests()[0]!.id
     const discarding = test.bridge.commands.resolveWorkflow(newId, 'discard')
     first.resolve()
     await saving
     await whenSettled()
-    expect(test.bridge.snapshot()[0]).toMatchObject({ id: newId, busy: true })
+    expect(test.bridge.requests()[0]).toMatchObject({ id: newId, busy: true })
     test.bridge.commands.resolveWorkflow(oldId, 'cancel')
     expect(test.resolveClose).toHaveBeenCalledTimes(2)
     test.scope.dispose()

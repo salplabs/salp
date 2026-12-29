@@ -1,4 +1,3 @@
-import { createMemo } from '@solidjs/signals'
 import { writeClipboardText } from '@salpland/ui'
 
 import type { DeviceDependencies, SettingsDependencies } from '../serviceContracts'
@@ -14,16 +13,32 @@ import { windowModel } from './model'
 export function useNativeDeviceLink(page: DeviceDependencies) {
   const link = page.deviceLink
   const method = page.buildMethod
-  const snapshot = createMemo<DeviceSnapshot>(() => ({
-    open: link.open(),
-    busy: link.busy(),
-    error: link.error(),
-    status: link.status(),
-    choosing: method.choosing(),
-    offersMinecraft: ['needed', 'otherDebugger'].includes(page.liveReload.setup() ?? ''),
-    replacesDebugger: page.liveReload.setup() === 'otherDebugger',
-    games: page.shell.minecraftSync.games()
-  }))
+  const state: DeviceSnapshot = {
+    get open() {
+      return link.open()
+    },
+    get busy() {
+      return link.busy()
+    },
+    get error() {
+      return link.error()
+    },
+    get status() {
+      return link.status()
+    },
+    get choosing() {
+      return method.choosing()
+    },
+    get offersMinecraft() {
+      return ['needed', 'otherDebugger'].includes(page.liveReload.setup() ?? '')
+    },
+    get replacesDebugger() {
+      return page.liveReload.setup() === 'otherDebugger'
+    },
+    get games() {
+      return page.shell.minecraftSync.games()
+    }
+  }
   const commands: DeviceCommands = {
     close: () => link.close(),
     stop: () => void link.stop(),
@@ -31,21 +46,33 @@ export function useNativeDeviceLink(page: DeviceDependencies) {
     chooseMethod: (value, connectMinecraft) => void method.choose(value, connectMinecraft),
     cancelChoice: () => method.cancel()
   }
-  return windowModel(snapshot, commands)
+  return windowModel(state, commands)
 }
 
 export function useNativeLiveReload(
   page: DeviceDependencies & Pick<SettingsDependencies, 'shell'>
 ) {
   const live = page.liveReload
-  const snapshot = createMemo<LiveReloadSnapshot>(() => ({
-    open: live.open(),
-    error: live.error(),
-    status: live.status(),
-    reaches: live.reaches(),
-    setup: live.setup(),
-    games: page.shell.minecraftSync.games()
-  }))
+  const state: LiveReloadSnapshot = {
+    get open() {
+      return live.open()
+    },
+    get error() {
+      return live.error()
+    },
+    get status() {
+      return live.status()
+    },
+    get reaches() {
+      return live.reaches()
+    },
+    get setup() {
+      return live.setup()
+    },
+    get games() {
+      return page.shell.minecraftSync.games()
+    }
+  }
   const commands: LiveReloadCommands = {
     close: () => live.close(),
     turnOn: () => live.setPolicy('ask'),
@@ -59,5 +86,5 @@ export function useNativeLiveReload(
     unlock: passcode => live.unlock(passcode),
     copy: writeClipboardText
   }
-  return windowModel(snapshot, commands)
+  return windowModel(state, commands)
 }

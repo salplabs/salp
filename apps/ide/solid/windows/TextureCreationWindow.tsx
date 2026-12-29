@@ -36,7 +36,9 @@ export function TextureCreationWindow(props: {
   const [textureSet, setTextureSet] = createSignal(false)
   const [maps, setMaps] = createSignal(defaultTextureMaps())
   createEffect(
-    () => JSON.stringify([props.state.open, props.state.target.mode, props.state.target.directory]),
+    createMemo(() =>
+      JSON.stringify([props.state.open, props.state.target.mode, props.state.target.directory])
+    ),
     key => {
       const [open] = JSON.parse(key) as [boolean, string, string]
       if (!open) return

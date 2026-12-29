@@ -1,4 +1,4 @@
-import { createEffect, createSignal, Show } from 'solid-js'
+import { createMemo, createEffect, createSignal, Show } from 'solid-js'
 import { NumberField, Window } from '@salpland/ui'
 import type { CreationCommands, CreationSnapshot } from './creationContracts'
 import { CreationActions } from './CreationActions'
@@ -12,7 +12,7 @@ export function TextureSetupWindow(props: {
   const [frames, setFrames] = createSignal(1)
   const [ticks, setTicks] = createSignal(10)
   createEffect(
-    () => JSON.stringify([props.state.open, props.state.width, props.state.height]),
+    createMemo(() => JSON.stringify([props.state.open, props.state.width, props.state.height])),
     key => {
       const [open, width, height] = JSON.parse(key) as [boolean, number, number]
       if (open) {

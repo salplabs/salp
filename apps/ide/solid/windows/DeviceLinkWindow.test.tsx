@@ -11,7 +11,7 @@ function model(snapshot: DeviceSnapshot) {
     chooseMethod: vi.fn(),
     cancelChoice: vi.fn()
   }
-  return { model: { getSnapshot: () => snapshot, subscribe: () => () => {}, commands }, commands }
+  return { model: { state: snapshot, commands }, commands }
 }
 
 describe('DeviceLinkWindow', () => {

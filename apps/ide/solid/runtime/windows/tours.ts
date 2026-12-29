@@ -96,16 +96,28 @@ export function useGuidedTours(options: GuidedToursOptions): GuidedToursModel {
     guidedTour(id)
       ?.steps(environment)
       .map(step => step.id) ?? []
-  const snapshot = createMemo(() => {
-    const active = options.active()
-    const environment = options.environment()
-    if (!active) return { tour: null, environment }
-    const ids = stepIds(active.id, environment)
-    const kept = active.stepId ? ids.indexOf(active.stepId) : -1
-    const step = kept >= 0 ? kept : Math.min(active.step, Math.max(0, ids.length - 1))
-    return { tour: { id: active.id, step }, environment }
-  })
-  return windowModel(snapshot, {
+  const tour = createMemo(
+    () => {
+      const active = options.active()
+      if (!active) return null
+      const ids = stepIds(active.id, options.environment())
+      const kept = active.stepId ? ids.indexOf(active.stepId) : -1
+      return {
+        id: active.id,
+        step: kept >= 0 ? kept : Math.min(active.step, Math.max(0, ids.length - 1))
+      }
+    },
+    { equals: (before, next) => before?.id === next?.id && before?.step === next?.step }
+  )
+  const state = {
+    get tour() {
+      return tour()
+    },
+    get environment() {
+      return options.environment()
+    }
+  }
+  return windowModel(state, {
     setStep(step: number) {
       const active = untrack(options.active)
       if (!active) return

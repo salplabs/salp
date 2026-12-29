@@ -1,11 +1,11 @@
 import { createMemo, For, Show } from 'solid-js'
 import { CHORD_SEPARATOR, Dialog, Icon, Kbd } from '@salpland/ui'
-import type { WorkbenchShellSnapshot } from '../runtime/host'
+import type { WorkbenchState } from '../runtime/host'
 import { groupHints } from './statusFormat'
 
 /** Keyboard and mouse reference for the focused editor, grouped like the studio dialogs. */
 export function ControlsDialog(props: {
-  hints: WorkbenchShellSnapshot['status']['hints']
+  hints: WorkbenchState['status']['hints']
   open: boolean
   onOpenChange(open: boolean): void
 }) {

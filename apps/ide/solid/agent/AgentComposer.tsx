@@ -144,7 +144,7 @@ export function AgentComposer(props: {
       if (value === 'usage') return props.variant === 'pane'
       if (REVIEW_COMMANDS.includes(value)) return !!thread()?.review
       if (THREAD_COMMANDS.includes(value))
-        return !!thread()?.messages.length && !thread()!.side && props.variant === 'pane'
+        return !!thread()?.started && !thread()!.side && props.variant === 'pane'
       return true
     })
     listed = [...available, ...(await loadSkills())].filter(command =>
@@ -197,7 +197,7 @@ export function AgentComposer(props: {
         entry =>
           entry.id !== props.threadId &&
           !entry.desk &&
-          (entry.messages.length > 0 || entry.job) &&
+          (entry.started || entry.job) &&
           entry.title.toLowerCase().includes(wanted)
       )
       .slice(0, MENTIONED_THREADS)
@@ -206,7 +206,9 @@ export function AgentComposer(props: {
     return [...threads, ...paths]
   }
   createEffect(
-    () => [ui.state.owner, props.threadId] as const,
+    createMemo(() => [ui.state.owner, props.threadId] as const, {
+      equals: (before, next) => before.every((value, index) => value === next[index])
+    }),
     () => {
       files.forget()
       skills = null

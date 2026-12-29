@@ -1,3 +1,5 @@
+import { getOwner, runWithOwner } from '@solidjs/signals'
+
 import {
   changeAction,
   reviewGroups,
@@ -32,43 +34,34 @@ export function projectSettings(
   }
 }
 /**
- * A thread's transcript for display. Rows are immutable, so replies whose rows are the same as
- * last time keep their view: while one reply streams, only that one is projected again.
+ * One thread's transcript for display. Rows are immutable, so turns whose rows are the same as
+ * last time keep their view: while a reply streams, only its turn is projected again.
  */
-export function createTranscripts() {
-  type Known = { rows: readonly AgentTranscriptMessage[]; view: AgentMessageView[] }
-  let known = new Map<string, Known>()
-  return (threads: readonly { id: string; messages: readonly AgentTranscriptMessage[] }[]) => {
-    const next = new Map<string, Known>()
-    for (const thread of threads) {
-      const last = known.get(thread.id)
-      next.set(
-        thread.id,
-        last?.rows === thread.messages
-          ? last
-          : { rows: thread.messages, view: project(thread.messages, last) }
-      )
-    }
-    known = next
-    return (id: string) => known.get(id)?.view ?? []
-  }
-
-  function project(rows: readonly AgentTranscriptMessage[], last?: Known): AgentMessageView[] {
+export function createTranscript() {
+  let rows: readonly AgentTranscriptMessage[] = []
+  let view: AgentMessageView[] = []
+  return (next: readonly AgentTranscriptMessage[]): AgentMessageView[] => {
+    if (next === rows) return view
     let same = 0
-    while (last && same < rows.length && rows[same] === last.rows[same]) same += 1
+    while (same < next.length && next[same] === rows[same]) same += 1
     // The turn the first difference belongs to starts at its prompt.
-    let from = Math.min(same, rows.length - 1)
-    while (from > 0 && rows[from]!.role !== 'user') from -= 1
-    const start = last?.view.findIndex(message => message.id === rows[from]?.id) ?? -1
-    const kept = start > 0 ? last!.view.slice(0, start) : []
-    return [
-      ...kept,
-      ...toUiMessages(rows.slice(kept.length ? from : 0)).map(message => ({
-        ...message,
-        parts: toOutcomeParts(message.parts)
-      }))
-    ]
+    let from = Math.min(same, next.length - 1)
+    while (from > 0 && next[from]!.role !== 'user') from -= 1
+    const start = view.findIndex(message => message.id === next[from]?.id)
+    const kept = start > 0 ? view.slice(0, start) : []
+    for (const message of toUiMessages(next.slice(kept.length ? from : 0)))
+      kept.push({ ...message, parts: toOutcomeParts(message.parts) })
+    rows = next
+    view = kept
+    return view
   }
+}
+
+/** Makes something when it is first read, and keeps it as long as the owner calling this. */
+export function onFirstRead<T>(make: () => () => T): () => T {
+  const owner = getOwner()
+  let read: (() => T) | undefined
+  return () => (read ??= runWithOwner(owner, make))()
 }
 
 const reviews = new WeakMap<TurnChangeset, AgentReview>()

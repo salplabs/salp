@@ -1,21 +1,21 @@
 {
   "switch tab": {
     "response": 2,
-    "frame": 8.5,
+    "frame": 8,
     "work": 24.5,
     "memory": 1550
   },
   "switch tab in one folder": {
     "response": 2,
     "frame": 7,
-    "work": 23,
+    "work": 22.5,
     "memory": 700
   },
   "type in the editor": {
     "response": 2,
     "frame": 2.5,
-    "work": 4.5,
-    "memory": 300
+    "work": 3.5,
+    "memory": 150
   },
   "move the caret": {
     "response": 2,
@@ -30,7 +30,7 @@
     "memory": 250
   },
   "close the palette": {
-    "response": 5.5,
+    "response": 5,
     "frame": 3,
     "work": 25,
     "memory": 150
@@ -54,7 +54,7 @@
     "memory": 150
   },
   "toggle the sidebar": {
-    "response": 9,
+    "response": 8.5,
     "frame": 1.5,
     "work": 13.5,
     "memory": 150
@@ -63,12 +63,12 @@
     "response": 4.5,
     "frame": 1,
     "work": 9.5,
-    "memory": 75
+    "memory": 70
   },
   "open a menu": {
     "response": 3,
     "frame": 1.5,
-    "work": 15.5,
+    "work": 15,
     "memory": 900
   },
   "scroll the explorer": {
@@ -90,7 +90,7 @@
     "memory": 25
   },
   "open or close a folder": {
-    "response": 7,
+    "response": 6.5,
     "frame": 2,
     "work": 18,
     "memory": 950

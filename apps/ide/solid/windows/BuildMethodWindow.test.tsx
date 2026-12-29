@@ -23,11 +23,7 @@ function show(offersMinecraft: boolean, replacesDebugger = false, games = ['Mine
     replacesDebugger,
     games
   } as DeviceSnapshot
-  return render(() => (
-    <BuildMethodWindow
-      model={{ getSnapshot: () => snapshot, subscribe: () => () => {}, commands }}
-    />
-  ))
+  return render(() => <BuildMethodWindow model={{ state: snapshot, commands }} />)
 }
 
 it('connects Minecraft with the first build unless the user declines', async () => {

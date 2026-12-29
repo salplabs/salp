@@ -6,6 +6,17 @@ export type ThreadStatus = {
   label: string
 }
 
+/** One object each, so an unchanged status is the same value. */
+const STATUS = {
+  approval: { kind: 'approval', label: 'Needs approval' },
+  question: { kind: 'question', label: 'Has a question' },
+  working: { kind: 'working', label: 'Working' },
+  limited: { kind: 'limited', label: 'Limit reached' },
+  failed: { kind: 'failed', label: 'Failed' },
+  woke: { kind: 'woke', label: 'Snooze over' },
+  done: { kind: 'done', label: 'Done' }
+} as const satisfies Record<ThreadStatus['kind'], ThreadStatus>
+
 /** Most urgent first; a family of threads lists where its most urgent member belongs. */
 export const THREAD_SECTIONS = ['needsYou', 'working', 'snoozed', 'done'] as const
 export type ThreadSection = (typeof THREAD_SECTIONS)[number]
@@ -70,15 +81,12 @@ export function threadStatus(
   thread: Pick<AgentThread, 'messages' | 'finishedAt' | 'visitedAt' | 'wokenAt'>,
   run: AgentRunView | null
 ): ThreadStatus | null {
-  if (run?.approval) return { kind: 'approval', label: 'Needs approval' }
-  if (run?.question) return { kind: 'question', label: 'Has a question' }
-  if (run) return { kind: 'working', label: 'Working' }
+  if (run?.approval) return STATUS.approval
+  if (run?.question) return STATUS.question
+  if (run) return STATUS.working
   const last = thread.messages.findLast(message => message.role !== 'files')
-  if (last?.role === 'error')
-    return last.limit
-      ? { kind: 'limited', label: 'Limit reached' }
-      : { kind: 'failed', label: 'Failed' }
-  if ((thread.wokenAt ?? 0) > (thread.visitedAt ?? 0)) return { kind: 'woke', label: 'Snooze over' }
-  if ((thread.finishedAt ?? 0) > (thread.visitedAt ?? 0)) return { kind: 'done', label: 'Done' }
+  if (last?.role === 'error') return last.limit ? STATUS.limited : STATUS.failed
+  if ((thread.wokenAt ?? 0) > (thread.visitedAt ?? 0)) return STATUS.woke
+  if ((thread.finishedAt ?? 0) > (thread.visitedAt ?? 0)) return STATUS.done
   return null
 }

@@ -1,18 +1,8 @@
-import { createEffect, onCleanup, type Accessor } from '@solidjs/signals'
 import { untrack } from 'solid-js'
 import type { WindowModel } from '../../windows/contracts'
 
-/** A scoped subscription adapter; disposal never owns or destroys the source session. */
-export function windowModel<S, C extends object>(
-  snapshot: Accessor<S>,
-  commands: C
-): WindowModel<S, C> {
-  const listeners = new Set<() => void>()
-  createEffect(snapshot, () => {
-    for (const listener of [...listeners]) listener()
-  })
-  onCleanup(() => listeners.clear())
-  // Semantic commands snapshot canonical state even when a native effect invokes them.
+/** `state` reads the session through getters. Commands never make their caller follow anything. */
+export function windowModel<S, C extends object>(state: S, commands: C): WindowModel<S, C> {
   const port = Object.fromEntries(
     Object.entries(commands).map(([key, value]) => [
       key,
@@ -21,14 +11,5 @@ export function windowModel<S, C extends object>(
         : value
     ])
   ) as C
-  return {
-    getSnapshot: () => untrack(snapshot),
-    subscribe(listener) {
-      listeners.add(listener)
-      return () => {
-        listeners.delete(listener)
-      }
-    },
-    commands: port
-  }
+  return { state, commands: port }
 }

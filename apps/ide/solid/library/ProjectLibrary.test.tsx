@@ -3,6 +3,7 @@ import { flush, OBSERVE } from 'solid-js'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { testScaffoldCatalog } from '../../test/scaffoldCatalog'
 import type { CreateProjectResult } from '../../app/utils/libraryTypes'
+import { testState } from '../testState'
 import type { LibraryCommands, LibraryModel, LibrarySnapshot } from './contracts'
 import { ProjectLibrary } from './ProjectLibrary'
 
@@ -50,8 +51,7 @@ function project(id: string, time: number) {
   }
 }
 function fixture(initial = snapshot(), overrides: Partial<LibraryCommands> = {}) {
-  let state = initial
-  const listeners = new Set<() => void>()
+  const live = testState(initial)
   const commands: LibraryCommands = {
     openFolder: vi.fn(),
     openDroppedFolder: vi.fn(),
@@ -64,18 +64,14 @@ function fixture(initial = snapshot(), overrides: Partial<LibraryCommands> = {})
     remove: vi.fn(),
     locate: vi.fn(),
     unlink: vi.fn(),
-    prepareCreate: vi.fn(async () => state.catalog),
+    prepareCreate: vi.fn(async () => live.state.catalog),
     consumeCreateRequest: vi.fn(),
     create: vi.fn(async (): Promise<CreateProjectResult> => ({ kind: 'created' })),
     ...overrides
   }
   const model: LibraryModel = {
-    getSnapshot: () => structuredClone(state),
-    subscribe: listener => {
-      listeners.add(listener)
-      return () => {
-        listeners.delete(listener)
-      }
+    get state() {
+      return live.state
     },
     commands
   }
@@ -85,11 +81,7 @@ function fixture(initial = snapshot(), overrides: Partial<LibraryCommands> = {})
   return {
     view,
     commands,
-    update(next: LibrarySnapshot) {
-      state = next
-      for (const listener of listeners) listener()
-      flush()
-    }
+    update: live.update
   }
 }
 describe('native project library', () => {

@@ -170,7 +170,7 @@ export function AgentConversation(props: { threadId: string }) {
           }
         >
           <Show
-            when={current().messages.length}
+            when={current().started}
             fallback={
               <div class="min-h-0 flex-1 overflow-auto">
                 <AgentWelcome

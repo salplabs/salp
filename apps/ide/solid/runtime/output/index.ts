@@ -10,7 +10,7 @@ import type { PanelHost } from '../../../app/components/panel/panelHost'
 import type { ScriptDebugger } from '../../../app/workbench/debugger/scriptDebugger'
 import type { NativeOutputCommands, NativeOutputSnapshot } from '../../output/contracts'
 import { createFileIcons } from '../fileIcons'
-import { createOutputScope, outputData } from './scope'
+import { createOutputScope } from './scope'
 import { useOutputDebugger, type MinecraftLink } from './debuggerBridge'
 import { useOutputProblems } from './problemsBridge'
 import { writeClipboardText } from '@salpland/ui'
@@ -45,59 +45,109 @@ export function useWorkbenchOutput(options: {
       }
     )
   }
-  const buildState = createMemo(() => outputData(host.build.state))
-  const build = createMemo(() => ({
-    state: buildState(),
-    elapsedMs: host.build.state.startedAt
-      ? Math.max(0, (host.build.state.finishedAt ?? options.tick()) - host.build.state.startedAt)
-      : 0,
-    busy: host.build.isBuilding,
-    dirtyCount: host.build.dirtyCount,
-    available: host.projectOpen,
-    profile: host.build.profile ?? DEFAULT_PROFILE,
-    profiles: offeredProfiles(
-      host.build.profiles ?? BUILT_IN_PROFILES,
-      host.build.downloads ?? false,
-      host.build.profile ?? DEFAULT_PROFILE
-    ).map(profile => ({
-      name: profile.name,
-      description: profileDescription(profile, host.build.downloads)
-    }))
-  }))
-  const terminal = createMemo(() => ({
-    available: host.terminal.available,
-    sessions: outputData([...host.terminal.sessions]),
-    activeSessionId: host.terminal.activeSessionId,
-    creating: host.terminal.creating,
-    error: host.terminal.error
-  }))
-  // A server prints several lines a second: a new line must not copy the settings, and a
-  // status change must not touch the log.
-  const serverState = createMemo(() => ({
-    available: host.server.available,
-    status: outputData(host.server.status),
-    settings: outputData(host.server.settings),
-    versions: outputData(host.server.versions),
-    pending: host.server.pending,
-    error: host.server.error
-  }))
-  const server = createMemo(() => ({ ...serverState(), log: host.server.log }))
-  const languageState = createMemo(() => ({
-    status: host.language.status,
-    error: host.language.error,
-    indexing: outputData(host.language.indexing)
-  }))
-  const language = createMemo(() => ({ ...languageState(), log: host.language.log }))
-  const snapshot = createMemo<NativeOutputSnapshot>(() => ({
-    revision: scope.revision[0](),
-    build: build(),
-    terminal: terminal(),
-    problems: problems.snapshot(),
-    language: language(),
-    debugger: debuggerBridge.snapshot(),
-    server: server(),
-    fileIcons: fileIcons.icons()
-  }))
+  const profiles = createMemo(
+    () =>
+      offeredProfiles(
+        host.build.profiles ?? BUILT_IN_PROFILES,
+        host.build.downloads ?? false,
+        host.build.profile ?? DEFAULT_PROFILE
+      ).map(profile => ({
+        name: profile.name,
+        description: profileDescription(profile, host.build.downloads)
+      })),
+    { lazy: true }
+  )
+  const elapsedMs = () => {
+    const { startedAt, finishedAt } = host.build.state
+    return startedAt ? Math.max(0, (finishedAt ?? options.tick()) - startedAt) : 0
+  }
+  const state: NativeOutputSnapshot = {
+    get revision() {
+      return scope.revision[0]()
+    },
+    build: {
+      get state() {
+        return host.build.state
+      },
+      get elapsedMs() {
+        return elapsedMs()
+      },
+      get busy() {
+        return host.build.isBuilding
+      },
+      get dirtyCount() {
+        return host.build.dirtyCount
+      },
+      get available() {
+        return host.projectOpen
+      },
+      get profile() {
+        return host.build.profile ?? DEFAULT_PROFILE
+      },
+      get profiles() {
+        return profiles()
+      }
+    },
+    problems: problems.state,
+    language: {
+      get status() {
+        return host.language.status
+      },
+      get error() {
+        return host.language.error
+      },
+      get log() {
+        return host.language.log
+      },
+      get indexing() {
+        return host.language.indexing
+      }
+    },
+    terminal: {
+      get available() {
+        return host.terminal.available
+      },
+      get sessions() {
+        return host.terminal.sessions
+      },
+      get activeSessionId() {
+        return host.terminal.activeSessionId
+      },
+      get creating() {
+        return host.terminal.creating
+      },
+      get error() {
+        return host.terminal.error
+      }
+    },
+    debugger: debuggerBridge.state,
+    server: {
+      get available() {
+        return host.server.available
+      },
+      get status() {
+        return host.server.status
+      },
+      get settings() {
+        return host.server.settings
+      },
+      get versions() {
+        return host.server.versions
+      },
+      get log() {
+        return host.server.log
+      },
+      get pending() {
+        return host.server.pending
+      },
+      get error() {
+        return host.server.error
+      }
+    },
+    get fileIcons() {
+      return fileIcons.icons()
+    }
+  }
   const currentBuild = () =>
     host.build.snapshot?.() ?? { state: host.build.state, isBuilding: host.build.isBuilding }
   const terminalOperation = (ticket: number, id: string, operation: () => unknown) =>
@@ -228,5 +278,5 @@ export function useWorkbenchOutput(options: {
       }
     }
   }
-  return { snapshot, commands }
+  return { state, commands }
 }

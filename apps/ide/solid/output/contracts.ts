@@ -27,10 +27,10 @@ type BuildOutputSnapshot = {
   profiles: { name: string; description: string }[]
 }
 export type ProblemsSnapshot = {
-  entries: [string, ProblemDiagnostic[]][]
+  entries: [string, readonly ProblemDiagnostic[]][]
   contentLog: {
     rawText: string
-    paths: string[]
+    paths: readonly string[]
     path: string | null
     selectedPath: string | null
     error: string | null
@@ -47,7 +47,7 @@ type LanguageOutputSnapshot = {
 }
 type TerminalOutputSnapshot = {
   available: boolean
-  sessions: TerminalSessionTab[]
+  sessions: readonly TerminalSessionTab[]
   activeSessionId: string | null
   creating: boolean
   error: string | null

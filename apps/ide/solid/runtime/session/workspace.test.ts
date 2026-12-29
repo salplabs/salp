@@ -135,17 +135,17 @@ describe('native editor controller bridge', () => {
     const stored = localStorage.getItem('salp-ide-editor-split-widths')
     bridge.services.setSplitLayout([70, 30])
     await whenSettled()
-    expect(bridge.snapshot[0]()!.widths).toEqual(['70%', '30%'])
+    expect(bridge.state()!.widths).toEqual(['70%', '30%'])
     expect(localStorage.getItem('salp-ide-editor-split-widths')).toBe(stored)
     bridge.services.setSplitLayout([85, 15], true)
     await whenSettled()
-    expect(bridge.snapshot[0]()!.widths).toEqual(['85%', '15%'])
+    expect(bridge.state()!.widths).toEqual(['85%', '15%'])
     expect(JSON.parse(localStorage.getItem('salp-ide-editor-split-widths')!)).toEqual([85, 15])
     bridge.services.setSplitLayout([50, 25, 25], true)
-    expect(bridge.snapshot[0]()!.widths).toEqual(['85%', '15%'])
+    expect(bridge.state()!.widths).toEqual(['85%', '15%'])
     bridge.services.resetWidths()
     await whenSettled()
-    expect(bridge.snapshot[0]()!.widths).toEqual(['50%', '50%'])
+    expect(bridge.state()!.widths).toEqual(['50%', '50%'])
     fixture.wrapper.unmount()
     bridge.services.setSplitLayout([70, 30], true)
     expect(JSON.parse(localStorage.getItem('salp-ide-editor-split-widths')!)).toEqual([50, 50])
@@ -158,16 +158,15 @@ describe('native editor controller bridge', () => {
     const capture = async (label: string) => {
       service.openMenu(first.id)
       await flushPromises()
-      const action = bridge.snapshot[0]()!
+      const action = bridge
+        .state()!
         .groups.find(group => group.id === groupId)!
         .featureMenu!.actions.flat()
         .find(item => item.label === label)!
       expect(action.disabled).toBe(false)
       service.setMenuOpen(false)
       await whenSettled()
-      expect(
-        bridge.snapshot[0]()!.groups.find(group => group.id === groupId)!.featureMenu
-      ).toBeNull()
+      expect(bridge.state()!.groups.find(group => group.id === groupId)!.featureMenu).toBeNull()
       return action.id
     }
 
@@ -231,7 +230,7 @@ describe('native editor controller bridge', () => {
     const groupId = documents.focusedGroupId()
     const service = bridge.services.group(groupId)!
     const order = () =>
-      bridge.snapshot[0]()!.groups[0]!.sections.flatMap(section => section.tabs.map(tab => tab.id))
+      bridge.state()!.groups[0]!.sections.flatMap(section => section.tabs.map(tab => tab.id))
     expect(order()).toEqual([first.id, second.id])
     const right = new KeyboardEvent('keydown', {
       key: 'ArrowRight',
@@ -276,7 +275,7 @@ describe('native editor controller bridge', () => {
     expect(documents.tabGroups.groupForTab(incoming.id)?.id).toBe(
       documents.tabGroups.groupForTab(first.id)?.id
     )
-    const tabs = bridge.snapshot[0]()!.groups[0]!.sections[0]!.tabs.map(tab => tab.id)
+    const tabs = bridge.state()!.groups[0]!.sections[0]!.tabs.map(tab => tab.id)
     expect(tabs).toEqual([first.id, incoming.id, second.id])
   })
 
@@ -304,7 +303,7 @@ describe('native editor controller bridge', () => {
     )
     strip.unbind()
     await flushPromises()
-    const snapshot = bridge.snapshot[0]()!
+    const snapshot = bridge.state()!
     expect(snapshot.groups).toHaveLength(1)
     expect(snapshot.groups[0]!.activeTabId).toBe(incoming.id)
     expect(snapshot.groups[0]!.sections[0]!.group).toMatchObject({ expanded: false, count: 3 })
@@ -323,12 +322,12 @@ describe('native editor controller bridge', () => {
     documents.tabGroups.merge(second.id, first.id)
     await whenSettled()
     const group = documents.tabGroups.groupForTab(first.id)!
-    expect(bridge.snapshot[0]()!.groups[0]!.sections[0]!.group!.id).toBe(group.id)
-    expect(bridge.snapshot[0]()!.groups[0]!.sections[0]!.tabs).toHaveLength(2)
+    expect(bridge.state()!.groups[0]!.sections[0]!.group!.id).toBe(group.id)
+    expect(bridge.state()!.groups[0]!.sections[0]!.tabs).toHaveLength(2)
     service.toggleGroup(first.id)
     await whenSettled()
     expect(group.expanded).toBe(false)
-    expect(bridge.snapshot[0]()!.groups[0]!.sections[0]!.tabs).toHaveLength(1)
+    expect(bridge.state()!.groups[0]!.sections[0]!.tabs).toHaveLength(1)
     await documents.getResource(first.path)!.commitSource('{"changed":true}')
     service.close(first.id)
     expect(fixture.closeMany).toHaveBeenCalledOnce()
@@ -343,7 +342,7 @@ describe('native editor controller bridge', () => {
     service.split()
     await whenSettled()
     expect(documents.groups().length).toBe(2)
-    expect(bridge.snapshot[0]()!.groups.length).toBe(2)
+    expect(bridge.state()!.groups.length).toBe(2)
   })
 
   it('mounts the canonical text binding in an externally owned native element and preserves edits, history and selection across switches', async () => {

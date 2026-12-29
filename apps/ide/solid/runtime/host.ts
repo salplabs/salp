@@ -1,15 +1,17 @@
+import { createSignal } from '@solidjs/signals'
 import type { UiExtensionHost } from '@salpland/ide-extension-api'
 import type { SidebarServices } from '../sidebar/contracts'
 import type {
   WorkbenchCommands,
   WorkbenchHostController,
   WorkbenchSessionServices,
-  WorkbenchShellSnapshot
+  WorkbenchState
 } from './hostContracts'
 
 export type * from './hostContracts'
 
-export function initialWorkbenchSnapshot(): WorkbenchShellSnapshot {
+/** What the shell shows before there is a session. */
+export function initialWorkbenchState(): WorkbenchState {
   return {
     ready: false,
     restore: { phase: 'idle', project: null },
@@ -89,24 +91,25 @@ export function initialWorkbenchSnapshot(): WorkbenchShellSnapshot {
 }
 
 export function createWorkbenchHost(): WorkbenchHostController {
-  let snapshot = initialWorkbenchSnapshot()
+  const initial = initialWorkbenchState()
+  const [source, setSource] = createSignal(initial, { ownedWrite: true })
+  const [detached, setDetached] = createSignal(false, { ownedWrite: true })
+  const state = Object.defineProperties(
+    {},
+    Object.fromEntries(
+      (Object.keys(initial) as (keyof WorkbenchState)[]).map(key => [
+        key,
+        {
+          enumerable: true,
+          get: key === 'ready' ? () => !detached() && source().ready : () => source()[key]
+        }
+      ])
+    )
+  ) as WorkbenchState
   let activeCommands: WorkbenchCommands | null = null
   let activeSidebarServices: SidebarServices | null = null
   let activeServices: WorkbenchSessionServices = {}
   let uiExtensions: UiExtensionHost | null = null
-  const listeners = new Set<(changed?: Partial<WorkbenchShellSnapshot>) => void>()
-  const notify = (changed?: Partial<WorkbenchShellSnapshot>) => {
-    for (const listener of [...listeners]) listener(changed)
-  }
-  const publish = (next: WorkbenchShellSnapshot) => {
-    if (snapshot === next) return
-    snapshot = next
-    notify()
-  }
-  const update = (changed: Partial<WorkbenchShellSnapshot>) => {
-    snapshot = { ...snapshot, ...changed }
-    notify(changed)
-  }
   const call = <K extends keyof WorkbenchCommands>(
     key: K,
     ...args: Parameters<WorkbenchCommands[K]>
@@ -126,7 +129,7 @@ export function createWorkbenchHost(): WorkbenchHostController {
     ) as ReturnType<WorkbenchCommands[K]>
   }
   return {
-    getSnapshot: () => snapshot,
+    state,
     getUiExtensions: () => uiExtensions,
     configureUiExtensions: runtime => {
       uiExtensions = runtime
@@ -138,12 +141,6 @@ export function createWorkbenchHost(): WorkbenchHostController {
     getWindowServices: () => activeServices.windows ?? null,
     getAgentServices: () => activeServices.agent ?? null,
     getNotificationServices: () => activeServices.notifications ?? null,
-    subscribe(listener) {
-      listeners.add(listener)
-      return () => {
-        listeners.delete(listener)
-      }
-    },
     commands: {
       runNoticeAction: action => call('runNoticeAction', action),
       resolveWorkflow: (id, choice) => call('resolveWorkflow', id, choice),
@@ -228,18 +225,18 @@ export function createWorkbenchHost(): WorkbenchHostController {
       copyLanguageReport: () => call('copyLanguageReport'),
       windowControl: action => call('windowControl', action)
     },
-    publish,
-    update,
+    show: next => void setSource(() => next),
     attach(commands, sidebarServices, services) {
       activeCommands = commands
       activeSidebarServices = sidebarServices ?? null
       activeServices = services ?? {}
+      setDetached(false)
       return () => {
         if (activeCommands !== commands) return
         activeCommands = null
         activeSidebarServices = null
         activeServices = {}
-        publish({ ...snapshot, ready: false })
+        setDetached(true)
       }
     }
   }

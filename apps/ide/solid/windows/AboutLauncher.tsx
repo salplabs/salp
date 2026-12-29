@@ -1,6 +1,5 @@
 import { Errored, lazy, Loading, Show } from 'solid-js'
 import { Button, Dialog } from '@salpland/ui'
-import { useWindowModel } from './useWindowModel'
 import type { WindowModel } from './contracts'
 const AboutWindow = lazy(() => import('./AboutWindow'))
 export type AboutModel = WindowModel<
@@ -8,7 +7,7 @@ export type AboutModel = WindowModel<
   { close(): void; openLicenses(version?: string): Promise<void> }
 >
 export function AboutLauncher(props: { model: AboutModel }) {
-  const state = useWindowModel(() => props.model)
+  const state = () => props.model.state
   return (
     <Show when={state().open}>
       <Errored

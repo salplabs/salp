@@ -14,7 +14,6 @@ import { SolidEditorWorkspace } from '../editor/SolidEditorWorkspace'
 import { LoadingState, ResizeHandle, Surface, ToastApiProvider, ToolbarButton } from '@salpland/ui'
 import type { ShellRegionId } from '@salpland/ide-core/layout'
 import type { WorkbenchHost, WorkbenchOutlets } from '../runtime/host'
-import { useShellState } from './useShellState'
 import { SolidSidebarProvider } from '../sidebar/SidebarContext'
 import { NativeSidebarPanels } from '../sidebar/NativeSidebarPanels'
 import { ActivityBar, NavigationButton } from './ActivityBar'
@@ -52,7 +51,7 @@ const WorkflowDialogs = lazy(() =>
 )
 
 export function SolidShell(props: { host: WorkbenchHost; outlets: WorkbenchOutlets }) {
-  const state = useShellState(props.host)
+  const { state } = props.host
   const snapshot = () => state
   const [agentDock, setAgentDock] = createSignal<HTMLElement | null>(null, { ownedWrite: true })
   const commands = props.host.commands
@@ -116,7 +115,7 @@ export function SolidShell(props: { host: WorkbenchHost; outlets: WorkbenchOutle
   const { leftWidth, rightWidth, changeWidth, finishWidth } = useSidebarWidths(state, commands)
   // Theme switches skip their cross-fade until the workspace has restored (applyIdeTheme).
   createEffect(
-    () => restoring() || !snapshot().ready,
+    createMemo(() => restoring() || !snapshot().ready),
     active => {
       if (!active) return
       const root = document.documentElement

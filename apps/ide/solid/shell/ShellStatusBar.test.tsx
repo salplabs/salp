@@ -1,15 +1,11 @@
 import { flush } from 'solid-js'
 import { render } from '@solidjs/web'
 import { describe, expect, it, vi } from 'vitest'
-import {
-  createWorkbenchHost,
-  initialWorkbenchSnapshot,
-  type WorkbenchShellSnapshot
-} from '../runtime/host'
+import { createWorkbenchHost, initialWorkbenchState, type WorkbenchState } from '../runtime/host'
 import { controlsDialog } from '~/workbench/panels/controlsDialog'
 import { ShellStatusBar } from './ShellStatusBar'
 
-function mountStatusBar(patch: Partial<WorkbenchShellSnapshot>) {
+function mountStatusBar(patch: Partial<WorkbenchState>) {
   const host = createWorkbenchHost()
   const commands = { selectOutputTab: vi.fn(), showLanguageLog: vi.fn(), runAction: vi.fn() }
   Object.assign(host.commands, commands)
@@ -18,7 +14,7 @@ function mountStatusBar(patch: Partial<WorkbenchShellSnapshot>) {
   const dispose = render(
     () => (
       <ShellStatusBar
-        state={{ ...initialWorkbenchSnapshot(), hasProject: true, ...patch }}
+        state={{ ...initialWorkbenchState(), hasProject: true, ...patch }}
         host={host}
       />
     ),
@@ -38,7 +34,7 @@ function mountStatusBar(patch: Partial<WorkbenchShellSnapshot>) {
 describe('shell status bar', () => {
   it('opens the language server panel from the LSP badge and drops the old text and build badges', () => {
     const view = mountStatusBar({
-      status: { ...initialWorkbenchSnapshot().status, languageStatus: 'ready', language: 'json' }
+      status: { ...initialWorkbenchState().status, languageStatus: 'ready', language: 'json' }
     })
     try {
       expect(view.root.textContent).toContain('LSP')
@@ -64,7 +60,7 @@ describe('shell status bar', () => {
   it('moves editor hints behind one controls button instead of the footer row', () => {
     const view = mountStatusBar({
       status: {
-        ...initialWorkbenchSnapshot().status,
+        ...initialWorkbenchState().status,
         hints: [{ id: 'a', label: 'Pan', keys: ['space', 'drag'] }]
       }
     })
@@ -94,7 +90,7 @@ describe('shell status bar', () => {
           { id: 'b', state: 'running', output: '', outputStart: 0 }
         ]
       }
-    } as unknown as WorkbenchShellSnapshot['outputContent']
+    } as unknown as WorkbenchState['outputContent']
     const view = mountStatusBar({ outputContent })
     try {
       view.root.querySelector<HTMLButtonElement>('.salp-shell-server-status')!.click()
@@ -112,7 +108,7 @@ describe('shell status bar', () => {
       outputContent: {
         server: { status: { state: 'starting', addresses: [] } },
         terminal: { sessions: [] }
-      } as unknown as WorkbenchShellSnapshot['outputContent']
+      } as unknown as WorkbenchState['outputContent']
     })
     expect(progress.root.querySelector('.salp-shell-server-status')!.textContent).toContain(
       'Server starting…'
@@ -122,7 +118,7 @@ describe('shell status bar', () => {
       outputContent: {
         server: { status: { state: 'failed', addresses: [] } },
         terminal: { sessions: [] }
-      } as unknown as WorkbenchShellSnapshot['outputContent']
+      } as unknown as WorkbenchState['outputContent']
     })
     expect(failed.root.querySelector('.salp-shell-server-status')!.textContent).toContain(
       'Server failed'
@@ -132,11 +128,11 @@ describe('shell status bar', () => {
 
   it('shows the running server port and a failed LSP as offline', () => {
     const view = mountStatusBar({
-      status: { ...initialWorkbenchSnapshot().status, languageStatus: 'error' },
+      status: { ...initialWorkbenchState().status, languageStatus: 'error' },
       outputContent: {
         server: { status: { state: 'running', addresses: ['192.168.1.5:19132'] } },
         terminal: { sessions: [] }
-      } as unknown as WorkbenchShellSnapshot['outputContent']
+      } as unknown as WorkbenchState['outputContent']
     })
     try {
       expect(view.root.querySelector('.salp-shell-server-status')!.textContent).toBe('Server:19132')
@@ -147,7 +143,7 @@ describe('shell status bar', () => {
   })
 
   it('reports build progress, failure and age, opening the Build panel on click', () => {
-    const base = initialWorkbenchSnapshot().build
+    const base = initialWorkbenchState().build
     const busy = mountStatusBar({ build: { ...base, busy: true, phase: 'building' } })
     expect(busy.root.querySelector('.salp-shell-build-status')!.textContent).toContain('Building…')
     busy.dispose()
@@ -201,7 +197,7 @@ describe('shell status bar', () => {
   })
 
   it('shows watch mode compactly: beside the last build, or alone before one', () => {
-    const base = initialWorkbenchSnapshot().build
+    const base = initialWorkbenchState().build
     const built = mountStatusBar({
       build: { ...base, phase: 'success', finishedAt: Date.now() - 125_000, watching: true }
     })

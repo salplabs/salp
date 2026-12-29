@@ -32,8 +32,7 @@ it('asks once how the user works and previews what each workflow opens', () => {
     ]
   } as unknown as SettingsSnapshot
   const model = {
-    getSnapshot: () => snapshot,
-    subscribe: () => () => {},
+    state: snapshot,
     commands: { chooseWorkflow }
   } as unknown as SettingsModel
   const view = render(() => <WorkflowWelcome model={model} />)

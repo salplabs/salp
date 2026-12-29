@@ -48,8 +48,7 @@ export function useNativeFeatureStudioPane(input: NativePaneAdapterInput) {
         key,
         connectionId: Symbol('create-feature-pane'),
         model: {
-          getSnapshot: model.getSnapshot,
-          subscribe: model.subscribe,
+          state: model.state,
           commands: {
             ...commands,
             connect: (presentation: EditorPaneHandle) => owner.connect(presentation)

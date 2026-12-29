@@ -5,6 +5,9 @@ Rules for the app (`apps/ide`) and the components (`packages/ui`). The app uses 
 ## State
 
 - **One owner per file.** Components show documents, undo history and saves; they never keep their own copy. Use `resource.read()` in JSX and `resource.snapshot()` in a command.
+- **State is read, not published.** A bridge or window model gives a `state` object of getters over the session's signals. Don't copy it with `{ ...state }` and don't destructure it: both read every field once and then stand still.
+- **Keep list items the same object.** Make them with `mapArray` and a key, and give them getters, so that a change reaches one row and focus stays where it is.
+- **An effect runs again even if its value is the same.** When it resets something, such as a draft when a dialog opens, read the value through a memo: `createEffect(createMemo(() => props.state.open), …)`.
 - **Set the initial value when you create a signal or store.** Don't write to it later in the same setup.
 - **Effects have two parts**, `createEffect(compute, apply)`. Read every value in `compute`. If you return a whole store and read its fields in `apply`, the effect won't run when they change.
 - **Clean up in `onSettled`.** Return a cleanup function for every listener, timer and observer.

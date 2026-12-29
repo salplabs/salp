@@ -59,7 +59,10 @@ export function KeybindingSettings(props: { page: string; model: SettingsModel; 
     setKeyFilter(null)
     setQuery(value)
   }
-  createEffect(() => props.filter ?? '', search)
+  createEffect(
+    createMemo(() => props.filter ?? ''),
+    search
+  )
   const [revision, setRevision] = createSignal(0)
   const page = createMemo(() => {
     revision()
@@ -73,7 +76,10 @@ export function KeybindingSettings(props: { page: string; model: SettingsModel; 
     stop()
     setRevision(value => value + 1)
   }
-  createEffect(() => props.page, stop)
+  createEffect(
+    createMemo(() => props.page),
+    stop
+  )
   /** The loaded actions, for key events that must not wait on the page. */
   let loaded: readonly SettingsAction[] = []
   /** Matches action names and shortcut keys, so "⌘ K", "⌘K S" or "save" all work. */

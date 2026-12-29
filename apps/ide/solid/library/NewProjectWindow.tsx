@@ -70,7 +70,7 @@ export function NewProjectWindow(props: {
   let iconRequest = 0
 
   createEffect(
-    () => props.open,
+    createMemo(() => props.open),
     open => {
       attempt++
       iconRequest++
@@ -94,7 +94,7 @@ export function NewProjectWindow(props: {
     }
   )
   // A catalog that arrives after opening fills the type and version, keeping edits.
-  createEffect(catalog, loaded =>
+  createEffect(createMemo(catalog), loaded =>
     untrack(() => {
       if (!loaded) return
       setValues(current => withCatalogDefaults(current, loaded))

@@ -16,7 +16,7 @@ vi.mock('~/shared/vanillaPacks', () => ({
 
 /** The rows on show, as a palette would read them. */
 const rows = (test: { bridge: { snapshot(): WorkbenchCommandBarSnapshot } }) => {
-  const { items } = test.bridge.snapshot()
+  const { items } = test.bridge.state
   return Array.from({ length: items.length }, (_, index) => items.at(index)!)
 }
 
@@ -60,7 +60,12 @@ async function fixture(options: { open?: boolean; mode?: 'quickOpen' | 'commands
   const mode = createSignal<'quickOpen' | 'commands'>(options.mode ?? 'commands')
   const open = createSignal(options.open ?? true)
   const page = {
-    shell: { hasProject: true, dirtyCount: 0, ideActions: { registry, run: runAction } },
+    shell: {
+      hasProject: true,
+      dirtyCount: 0,
+      ideActions: { registry, run: runAction },
+      actionContext: () => ({})
+    },
     command: {
       get open() {
         return open[0]()
@@ -74,7 +79,6 @@ async function fixture(options: { open?: boolean; mode?: 'quickOpen' | 'commands
       set mode(value: 'quickOpen' | 'commands') {
         mode[1](value)
       },
-      revision: 0,
       get featureGroups() {
         return featureGroups[0]()
       },
@@ -130,33 +134,33 @@ describe('command bar session bridge', () => {
     test.featureReady[1](false)
     test.color[1]('#ffffff')
     await whenSettled()
-    test.bridge.snapshot()
+    void test.bridge.state.items
     expect(title).not.toHaveBeenCalled()
     test.bridge.commands.setCommandOpen(true)
     await whenSettled()
-    test.bridge.snapshot()
+    void test.bridge.state.items
     expect(title).toHaveBeenCalled()
   })
 
   it('keeps the closed snapshot empty and leaves out how files look, which each row reads by itself', async () => {
     const test = await fixture({ open: false, mode: 'quickOpen' })
-    const closed = test.bridge.snapshot().items
+    const closed = test.bridge.state.items
     expect(closed).toHaveLength(0)
     expect(test.resolveIcon).not.toHaveBeenCalled()
     test.bridge.commands.setCommandOpen(true)
     await whenSettled()
-    const items = test.bridge.snapshot().items
+    const items = test.bridge.state.items
     expect(items.length).toBe(1000)
     expect(test.resolveIcon).not.toHaveBeenCalled()
-    const { fileIcon } = test.bridge.snapshot()
+    const { fileIcon } = test.bridge.state
     expect(fileIcon('BP/entities/0.json').color).toBe('#00aa00')
     test.color[1](() => '#00bb00')
     await whenSettled()
     expect(fileIcon('BP/entities/0.json').color).toBe('#00bb00')
-    expect(test.bridge.snapshot().items).toBe(items)
+    expect(test.bridge.state.items).toBe(items)
     test.bridge.commands.setCommandOpen(false)
     await whenSettled()
-    expect(test.bridge.snapshot().items).toBe(closed)
+    expect(test.bridge.state.items).toBe(closed)
   })
 
   it('uses the existing resolver for action filtering, symbol prefixes, and server-ranked project symbols', async () => {
@@ -168,7 +172,7 @@ describe('command bar session bridge', () => {
     test.page.command.mode = 'quickOpen'
     test.bridge.commands.setCommandQuery('@ fox')
     await whenSettled()
-    expect(test.bridge.snapshot().scope).toBe('symbols')
+    expect(test.bridge.state.scope).toBe('symbols')
     expect(rows(test)[0]?.label).toBe('Fox')
     const symbolId = rows(test)[0]!.id
     test.bridge.commands.selectCommandItem(symbolId)
@@ -190,7 +194,7 @@ describe('command bar session bridge', () => {
     test.bridge.commands.setCommandQuery('. COW')
     await whenSettled()
     expect(test.page.command.refreshFeatureGroups).toHaveBeenCalledOnce()
-    expect(test.bridge.snapshot().scope).toBe('features')
+    expect(test.bridge.state.scope).toBe('features')
     expect(rows(test).map(item => item.label)).toEqual(['demo:cow'])
     test.bridge.commands.selectCommandItem('feature:cow')
     expect(test.page.command.openFeatureGroup).toHaveBeenCalledWith('feature:cow', 'BP/cow.json')
@@ -201,14 +205,14 @@ describe('command bar session bridge', () => {
     test.featureReady[1](false)
     test.bridge.commands.setCommandQuery('.')
     await whenSettled()
-    expect(test.bridge.snapshot().loading).toBe(true)
+    expect(test.bridge.state.loading).toBe(true)
     expect(test.page.command.refreshFeatureGroups).not.toHaveBeenCalled()
     test.featureReady[1](true)
     await whenSettled()
     expect(test.page.command.refreshFeatureGroups).toHaveBeenCalledOnce()
     await vi.waitFor(async () => {
       await whenSettled()
-      expect(test.bridge.snapshot().loading).toBe(false)
+      expect(test.bridge.state.loading).toBe(false)
     })
   })
 
@@ -270,7 +274,7 @@ it('derives type filters and icons from discovered features and combines toggles
   ])
   test.bridge.commands.setCommandQuery('.')
   await whenSettled()
-  expect(test.bridge.snapshot().featureTypes).toEqual([
+  expect(test.bridge.state.featureTypes).toEqual([
     { kind: 'entity', label: 'Entities', icon: 'i-mdi-minecraft', selected: false },
     { kind: 'item', label: 'Items', icon: 'i-mdi-sword', selected: false },
     expect.objectContaining({ kind: 'customMachine', label: 'Custom Machines', selected: false })
@@ -285,7 +289,7 @@ it('derives type filters and icons from discovered features and combines toggles
   test.bridge.commands.setCommandQuery('. pig')
   await whenSettled()
   expect(rows(test).map(item => item.id)).toEqual(['feature:pig'])
-  expect(test.bridge.snapshot().featureTypes).toHaveLength(3)
+  expect(test.bridge.state.featureTypes).toHaveLength(3)
   test.bridge.commands.setCommandFeatureType('entity', false)
   await whenSettled()
   expect(rows(test)).toEqual([])
@@ -298,7 +302,7 @@ it('derives type filters and icons from discovered features and combines toggles
   await whenSettled()
   test.bridge.commands.setCommandQuery('.')
   await whenSettled()
-  expect(test.bridge.snapshot().items).toHaveLength(4)
+  expect(test.bridge.state.items).toHaveLength(4)
 })
 
 it('ignores unavailable type selections when the discovered feature catalog changes', async () => {
@@ -318,13 +322,13 @@ it('ignores unavailable type selections when the discovered feature catalog chan
     }
   ])
   await whenSettled()
-  expect(test.bridge.snapshot().featureTypes).toEqual([
+  expect(test.bridge.state.featureTypes).toEqual([
     expect.objectContaining({ kind: 'customMachine', selected: false })
   ])
   expect(rows(test).map(item => item.id)).toEqual(['feature:custom'])
   test.bridge.commands.setCommandFeatureType('customMachine', true)
   await whenSettled()
-  expect(test.bridge.snapshot().featureTypes?.[0]?.selected).toBe(true)
+  expect(test.bridge.state.featureTypes?.[0]?.selected).toBe(true)
 })
 
 it('searches only the vanilla release the service selects', async () => {

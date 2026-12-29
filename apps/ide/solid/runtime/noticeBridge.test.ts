@@ -64,7 +64,7 @@ function fixture() {
 describe('canonical notice bridge', () => {
   it('preserves unavailable disk choices and admits each semantic action only once while pending', async () => {
     const f = fixture()
-    const revision = f.bridge.snapshot().revision
+    const revision = f.bridge.state.revision
     await f.bridge.run({ revision, kind: 'recovery', path: 'file.json', useDisk: true })
     expect(f.recovery.resolveConflict).not.toHaveBeenCalled()
     let finish!: () => void
@@ -85,15 +85,15 @@ describe('canonical notice bridge', () => {
   })
   it('rejects project replacement, changed resource revision and disposed confirmations', async () => {
     const f = fixture()
-    const old = f.bridge.snapshot().revision
+    const old = f.bridge.state.revision
     f.project.select(() => ({ id: 'two' }))
     await f.bridge.run({ revision: old, kind: 'discard' })
     expect(f.recovery.discardRetained).not.toHaveBeenCalled()
-    const current = f.bridge.snapshot().revision
+    const current = f.bridge.state.revision
     f.revise()
     await f.bridge.run({ revision: current, kind: 'file', path: '__opened__/one', useDisk: true })
     expect(f.conflicts.resolve).not.toHaveBeenCalled()
-    const last = f.bridge.snapshot().revision
+    const last = f.bridge.state.revision
     f.scope.dispose()
     await f.bridge.run({ revision: last, kind: 'discard' })
     expect(f.recovery.discardRetained).not.toHaveBeenCalled()
@@ -102,7 +102,7 @@ describe('canonical notice bridge', () => {
     const f = fixture()
     f.conflicts.resolve.mockRejectedValueOnce(new Error('Read failed'))
     const action = {
-      revision: f.bridge.snapshot().revision,
+      revision: f.bridge.state.revision,
       kind: 'file' as const,
       path: '__opened__/one',
       useDisk: false

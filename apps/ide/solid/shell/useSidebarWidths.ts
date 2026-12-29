@@ -1,6 +1,6 @@
 import { createSignal } from 'solid-js'
 import type { ShellRegionId } from '@salpland/ide-core/layout'
-import type { WorkbenchCommands, WorkbenchShellSnapshot } from '../runtime/host'
+import type { WorkbenchCommands, WorkbenchState } from '../runtime/host'
 
 const widthKey = (region: ShellRegionId) =>
   `salp-ide-layout-sidebar-sidebar-content${region === 'right' ? '-right' : ''}`
@@ -27,7 +27,7 @@ function saveWidth(region: ShellRegionId, value: number) {
   }
 }
 
-export function useSidebarWidths(state: WorkbenchShellSnapshot, commands: WorkbenchCommands) {
+export function useSidebarWidths(state: WorkbenchState, commands: WorkbenchCommands) {
   const expandedWidths = { left: readWidth('left'), right: readWidth('right') }
   const [leftWidth, setLeftWidth] = createSignal(expandedWidths.left)
   const [rightWidth, setRightWidth] = createSignal(expandedWidths.right)

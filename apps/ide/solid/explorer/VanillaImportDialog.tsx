@@ -25,7 +25,9 @@ export function VanillaImportDialog(
   const state = () => props.state.vanillaImport
   const [query, setQuery] = createSignal('')
   createEffect(
-    () => [state()?.open, state()?.mode] as const,
+    createMemo(() => [state()?.open, state()?.mode] as const, {
+      equals: (before, next) => before.every((value, index) => value === next[index])
+    }),
     ([open]) => {
       if (open) setQuery('')
     }

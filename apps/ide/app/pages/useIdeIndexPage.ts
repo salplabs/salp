@@ -586,8 +586,6 @@ export function useIdeIndexPage() {
   const templateWorlds = createSignal<TemplateExportTarget[]>([])
   const worldDiscovery = createSignal<WorldDiscoveryStatus>('searching')
   let worldDiscoveryScope: { project: unknown; runtime: unknown } | null = null
-  const worldDiscoveryRevision = createSignal(0)
-  const menuActionRevision = createSignal(0)
   let worldDiscoveryRequest = 0
   const rememberedFilePath = createSignal<string | null>(null)
   onCleanup(
@@ -733,7 +731,6 @@ export function useIdeIndexPage() {
       if (!stillCurrent()) return
       templateWorlds[1](() => targets)
       settle()
-      worldDiscoveryRevision[1](previous => previous + 1)
       return
     }
     try {
@@ -762,7 +759,6 @@ export function useIdeIndexPage() {
       templateWorlds[1](() => targets)
       settle()
     }
-    if (stillCurrent()) worldDiscoveryRevision[1](previous => previous + 1)
   }
   const startupFallbackSettled = createSignal(false)
   let startupFallbackTimer: ReturnType<typeof setTimeout> | undefined = setTimeout(() => {
@@ -1740,20 +1736,6 @@ export function useIdeIndexPage() {
       })
     }
   )
-  createEffect(
-    () =>
-      (() =>
-        [
-          documents.tabState.revision(),
-          documents.historyRevision(),
-          worldDiscoveryRevision[0]()
-        ] as const)(),
-    (_nativeNext, _nativePrevious) => {
-      untrack(() => {
-        menuActionRevision[1](previous => previous + 1)
-      })
-    }
-  )
   function onAppMenuOpen(groupId: string) {
     if (groupId === 'Build' || groupId === 'Run') void refreshDiscoveredWorlds()
   }
@@ -2227,7 +2209,8 @@ export function useIdeIndexPage() {
     editor: editorRef[0],
     focusedGroupId: documents.focusedGroupId,
     dirtyCount,
-    menuActionRevision: menuActionRevision[0],
+    // What an action asks an editor, such as whether it can undo, changes with one of these.
+    editorRevision: () => documents.tabState.revision() + documents.historyRevision(),
     discoveredWorlds: discoveredWorlds[0],
     toast,
     withDirtyGuard,
@@ -2729,10 +2712,9 @@ export function useIdeIndexPage() {
       markProjectIndexDirty,
       refreshGitStatus: refreshGitStatusQuietly
     },
-    onCreated(kind) {
+    onCreated() {
       markProjectIndexDirty()
       explorerRevision[1](previous => previous + 1)
-      if (kind === 'world') worldDiscoveryRevision[1](previous => previous + 1)
     },
     openStructure: openStructureFile,
     openWorld: openWorldPreviewFile,
@@ -3357,12 +3339,6 @@ export function useIdeIndexPage() {
       },
       set mode(value) {
         runWithOwner(null, () => commandBarMode[1](() => value))
-      },
-      get revision() {
-        return menuActionRevision[0]()
-      },
-      set revision(value) {
-        runWithOwner(null, () => menuActionRevision[1](() => value))
       },
       openFile: openExplorerFile
     },

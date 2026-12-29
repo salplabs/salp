@@ -99,7 +99,7 @@ export function AgentModelSettings(props: { threadId: string | null }) {
           <span>{settings().efforts[0] ? effortLabel(settings().efforts[0]!) : ''}</span>
           <span>{settings().efforts.at(-1) ? effortLabel(settings().efforts.at(-1)!) : ''}</span>
         </div>
-        <Show when={props.threadId && thread()?.messages.length}>
+        <Show when={props.threadId && thread()?.started}>
           <p class="text-2xs text-[var(--salp-text-muted)]">
             Switching provider starts a new session that picks up this conversation.
           </p>

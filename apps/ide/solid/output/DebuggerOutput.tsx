@@ -1,4 +1,4 @@
-import { createEffect, createSignal, Show } from 'solid-js'
+import { createMemo, createEffect, createSignal, Show } from 'solid-js'
 import { Empty, SidebarNotice, ToolbarButton } from '@salpland/ui'
 import { useOutput } from './OutputContext'
 import { outputColumn } from './OutputParts'
@@ -15,7 +15,7 @@ export function DebuggerOutput() {
   const paused = () => debug().status === 'paused'
   // A step runs for a moment and pauses again; the panel must not jump meanwhile.
   const [stepping, setStepping] = createSignal(false)
-  createEffect(paused, now => {
+  createEffect(createMemo(paused), now => {
     if (now) {
       setStepping(true)
       return

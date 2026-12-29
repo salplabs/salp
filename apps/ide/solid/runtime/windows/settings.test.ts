@@ -77,7 +77,7 @@ it('resets both machine destinations to automatic without overlapping settings w
   try {
     await minecraftSync.loadInstalls()
     await whenSettled()
-    const rows = model.getSnapshot().fields.filter(field => field.id.startsWith('machine.'))
+    const rows = model.state.fields.filter(field => field.id.startsWith('machine.'))
     expect(rows.map(row => row.value)).toEqual(['off', 'folder'])
     for (const row of rows) model.commands.resetPreference(row.id)
     await vi.waitFor(() =>
@@ -146,7 +146,7 @@ it('shows the active environment override beside a saved Off setting', async () 
   try {
     await minecraftSync.loadInstalls()
     await whenSettled()
-    const field = model.getSnapshot().fields.find(row => row.id === 'machine.minecraft')
+    const field = model.state.fields.find(row => row.id === 'machine.minecraft')
     expect(field?.value).toBe('off')
     expect(field?.description).toContain('SALP_COM_MOJANG_PATH')
     expect(field?.description).toContain('/override')

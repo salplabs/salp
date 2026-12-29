@@ -34,7 +34,7 @@ export function AgentSummonPanel(props: {
           <Show
             when={single()}
             fallback={
-              <Show when={thread()?.messages.length && !thread()?.run}>
+              <Show when={thread()?.started && !thread()?.run}>
                 <Button size="xs" variant="link" onClick={() => ui.run({ type: 'clearDesk' })}>
                   Start over
                 </Button>
@@ -76,7 +76,7 @@ export function AgentSummonPanel(props: {
         </>
       }
     >
-      <Show when={thread()?.messages.length ? thread() : null}>
+      <Show when={thread()?.started ? thread() : null}>
         {/* The whole thread scrolls here; the panel opens sized to the latest turn. */}
         {current => <AgentTranscriptTurns thread={current()} class="space-y-5" />}
       </Show>
