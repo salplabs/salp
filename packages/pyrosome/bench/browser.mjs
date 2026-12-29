@@ -134,16 +134,6 @@ await servePage(root, async url => {
             }
             if (guard) {
               const failures = []
-              if (kind === 'crowd' && stats.draws[2] > Math.ceil(Number(size) / 2048) + 6)
-                failures.push('draw pages')
-              if (spec === 'mobs:1500') {
-                const { cubes, bufferBytes } = result.opening.initial
-                if (cubes !== 50000 || !bufferBytes || bufferBytes > cubes * 24)
-                  failures.push('resident model data')
-                if (stats.draws[2] > 60) failures.push('shared rig draws')
-                if (peak.usedSize + peak.backingStorageSize > 50_000_000)
-                  failures.push('shared rig memory')
-              }
               if (
                 spec === 'particles:50000' &&
                 stats.bytes[2] > (backend === 'gpu' ? 1850000 : 3400000)

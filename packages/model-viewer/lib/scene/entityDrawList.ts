@@ -75,16 +75,14 @@ export class EntityDrawList {
       entry.mesh.pose !== pose
     ) {
       const mesh: EntityMesh = {
-        shared: obj.shared && pose.length === obj.rig.boneCount * 12,
-        edits:
-          this.editable && !obj.shared
-            ? ([
-                geometry.getAttribute('position'),
-                geometry.getAttribute('normal'),
-                geometry.getAttribute('uv'),
-                index
-              ] as import('@salpland/scene').BufferAttribute[])
-            : undefined,
+        edits: this.editable
+          ? ([
+              geometry.getAttribute('position'),
+              geometry.getAttribute('normal'),
+              geometry.getAttribute('uv'),
+              index
+            ] as import('@salpland/scene').BufferAttribute[])
+          : undefined,
         positions: geometry.getAttribute('position').array as Float32Array,
         normals: geometry.getAttribute('normal').array as Float32Array,
         uvs: geometry.getAttribute('uv').array as Float32Array,
@@ -97,7 +95,7 @@ export class EntityDrawList {
     }
     // A dense edit can replace the compiler's columns while retaining the
     // attribute objects, the index layout and the GPU allocation.
-    if (this.editable && !obj.shared) {
+    if (this.editable) {
       const live = entry.mesh.edits as import('@salpland/scene').BufferAttribute[]
       entry.mesh.positions = live[0]!.array as Float32Array
       entry.mesh.normals = live[1]!.array as Float32Array

@@ -58,10 +58,7 @@ export class MaterialRanges<Material> {
 
   constructor(
     public compiled: CompiledBedrockGeometry,
-    private readonly resolve: (
-      face: number,
-      compiled: CompiledBedrockGeometry
-    ) => RangeBinding<Material>,
+    private readonly resolve: (face: number) => RangeBinding<Material>,
     /** The host binds by face direction too (block face materials). */
     private readonly byDirection = false
   ) {
@@ -114,7 +111,7 @@ export class MaterialRanges<Material> {
         runElement = faceElement[face]!
         runSlot = faceSlot[face]!
         runDirection = faceDirection[face]!
-        binding = this.resolve(face, this.compiled)
+        binding = this.resolve(face)
         bucket = this.bucketFor(binding, face)
       }
       this.faceBinding[face] = binding
@@ -213,8 +210,7 @@ export class MaterialRanges<Material> {
     }
     // The first face owns the range's material.
     for (const { bucket } of live)
-      bucket.binding =
-        this.faceBinding[bucket.firstFace] ?? this.resolve(bucket.firstFace, this.compiled)
+      bucket.binding = this.faceBinding[bucket.firstFace] ?? this.resolve(bucket.firstFace)
     this.order = live.map(({ bucket }) => bucket)
     this.starts = starts
   }

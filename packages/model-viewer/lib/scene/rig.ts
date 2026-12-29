@@ -168,7 +168,6 @@ const _uvC = new Vector2()
  * vertices with the same matrices the shader reads, and skip hidden bones.
  */
 export class RigidMesh extends Mesh {
-  shared = false
   /** Set by the owner; without it the mesh is not pickable by ray. */
   rayIndex?: ElementRayIndex
 

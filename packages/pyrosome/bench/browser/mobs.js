@@ -28,12 +28,11 @@ export async function populate(scene, rigs, bones, count) {
     const binding = { material: createEntityTextureMaterial(texture, 'cutout'), key: 'skin' }
     materials.push(binding.material)
     const resolve = () => binding
-    const pool = new Map()
     const size = source.bones.reduce((n, b) => n + (b.cubes?.length ?? 0), 0)
     for (let i = 0; i < count; i += sources.length) {
       const index = i + materials.length - 1
       if (index >= count) break
-      const rig = new BedrockModelInstance(source, resolve, false, pool)
+      const rig = new BedrockModelInstance(source, resolve)
       const root = rig.root
       root.position.set(
         ((index % columns) - columns / 2 + 0.5) * step,

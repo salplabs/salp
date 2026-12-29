@@ -13,9 +13,6 @@ export interface EditStream {
   readonly updateRanges: readonly { start: number; count: number }[]
 }
 export interface EntityMesh {
-  shared?: boolean
-  /** Negative w selects a translated cube pose. Positive w is a one-based joint base with matrix offset in x. */
-  instances?: Float32Array
   edits?: readonly EditStream[]
 
   positions: Float32Array
@@ -34,8 +31,6 @@ export interface EntityMesh {
   visibility: Uint8Array
 }
 export interface EntityDraw {
-  startInstance?: number
-  instanceCount?: number
   mesh: EntityMesh
   images: readonly EntityImage[]
   params: Float32Array<ArrayBuffer>

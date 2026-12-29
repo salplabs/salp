@@ -43,24 +43,6 @@ const instance = new BedrockModelInstance(compiled, resolveMaterial)
 worldScene.add(instance.root)
 ```
 
-For many animated copies of a model, pass the same scene-owned map as the
-fourth constructor argument. Use the same immutable source and resolver objects.
-The models share vertex data and draw ranges. Each has its own bones, visibility
-and transform. The viewport combines adjacent, compatible opaque draws.
-
-```ts
-import type { GeometryPool } from '@salpland/model-viewer/scene'
-
-const pool: GeometryPool = new Map()
-const spawn = () => new BedrockModelInstance(compiled, resolveMaterial, false, pool)
-```
-
-Dispose each instance when it leaves the scene. The last one releases the shared
-geometry. Edits through `updateGeometry`, `refreshMaterials` and
-`setMaterialResolver` detach that instance. Treat pooled data and attributes as
-read-only. Use the ordinary constructor for direct attribute writes or mutable
-sources.
-
 The old root `Model`, `Cube`, `ModelEditPatch`, and `StandaloneModelViewer` public
 surface has been replaced. Use `updateGeometry(nextGeometry, changes)` on
 `BedrockModelInstance` and the incremental animation operations
