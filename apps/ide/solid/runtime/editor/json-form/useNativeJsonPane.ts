@@ -75,11 +75,7 @@ export function useNativeJsonPane(input: NativePaneAdapterInput) {
       }
     }
     const kept = session.context instanceof KeptPane ? session.context : null
-    const current = untrack(() => {
-      const last = kept?.take()
-      last?.resume(options)
-      return last ?? new JsonPane(options)
-    })
+    const current = untrack(() => kept?.take(options) ?? new JsonPane(options))
     setJson(current)
     setHandle(current.handle)
     setPane({

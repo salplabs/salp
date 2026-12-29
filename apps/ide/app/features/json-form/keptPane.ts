@@ -1,4 +1,4 @@
-import type { JsonPane } from './jsonPane'
+import type { JsonPane, JsonPaneOptions } from './jsonPane'
 
 /** Forms of hidden tabs that stay. Each has the structure of its file and one screen of rows. */
 const MOST_KEPT = 4
@@ -9,10 +9,14 @@ export class KeptPane {
   private pane: JsonPane | null = null
   private isDisposed = false
 
-  /** The form that was put here, which belongs to the caller now. */
-  take(): JsonPane | null {
+  /** The form that was put here, which belongs to the caller now, unless it's one of another file. */
+  take(options: JsonPaneOptions): JsonPane | null {
     const { pane } = this
     this.forget()
+    if (!pane?.resume(options)) {
+      pane?.dispose()
+      return null
+    }
     return pane
   }
 
@@ -28,7 +32,9 @@ export class KeptPane {
   }
 
   private drop(): void {
-    this.take()?.dispose()
+    const { pane } = this
+    this.forget()
+    pane?.dispose()
   }
 
   private forget(): void {

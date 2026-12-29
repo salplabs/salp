@@ -118,12 +118,15 @@ export class JsonPane {
     view.element.remove()
   }
 
-  /** Its tab is visible again, maybe in another group. */
-  resume(options: JsonPaneOptions): void {
+  /** Its tab is visible again, maybe in another group. Returns whether this is still its file. */
+  resume(options: JsonPaneOptions): boolean {
+    const { filePath, source } = this.options
+    if (options.filePath !== filePath || options.source.document !== source.document) return false
     this.options = options
     this.isPaused = false
     this.json.form.resume()
     this.transformers.resume()
+    return true
   }
 
   connect(server: FormServer): void {

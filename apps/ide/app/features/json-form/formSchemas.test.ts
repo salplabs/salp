@@ -78,6 +78,23 @@ describe('FormSchemas', () => {
     expect(asked()).toEqual([['']])
   })
 
+  it('asks one question at a time, even if one of an earlier server ends late', async () => {
+    const ends: (() => void)[] = []
+    request.models.mockImplementation(
+      (_, __, pointers: string[]) =>
+        new Promise(resolve => ends.push(() => resolve(pointers.map(pointer => model(pointer)))))
+    )
+    const { schemas, connection } = open('{"a":1}')
+    await vi.advanceTimersByTimeAsync(100)
+    schemas.connect({ connection, uri: 'file:///other.json' })
+    await vi.advanceTimersByTimeAsync(100)
+    expect(asked()).toHaveLength(2)
+    ends[0]!()
+    schemas.show(0, 5)
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(asked()).toHaveLength(2)
+  })
+
   it('asks for less at once when it was too much for the server', async () => {
     request.isBudget.mockReturnValue(true)
     request.models.mockImplementation(async (_, __, pointers: string[]) => {

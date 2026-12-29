@@ -231,8 +231,9 @@ export class FormSchemas {
     } catch {
       // The connection is gone, or the server is not ready for questions.
     }
-    this.isAsking = false
+    // By now, the next server may have a question of its own.
     if (signal.aborted) return
+    this.isAsking = false
     if (!answers?.some(answer => answer)) {
       const delays = this.hasAnswer ? RETRIES : FIRST_RETRIES
       const delay = delays[this.attempt++]

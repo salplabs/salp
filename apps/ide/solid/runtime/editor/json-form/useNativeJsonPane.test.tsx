@@ -209,7 +209,21 @@ describe('the Visual Editor of a file', () => {
     f.setSession(null)
     await whenSettled()
     kept.dispose()
-    expect(kept.take()).toBeNull()
+    f.setSession(session)
+    await whenSettled()
+    expect(f.model().getSnapshot()).not.toBe(pane)
+  })
+
+  it('does not show the form of another file', async () => {
+    const kept = new KeptPane()
+    const f = await open(await resourceOf(), 'kept', {}, kept)
+    const pane = f.model().getSnapshot()
+    f.setSession(null)
+    await whenSettled()
+    const source = await resourceOf('{"name":"Other"}')
+    expect(kept.take({ identity: 'kept', filePath: 'BP/entities/bee.json', source })).toBeNull()
+    await f.resource.commitSource('{}')
+    expect(pane.json.form.tape.count).not.toBe(1)
   })
 
   it('shows a way out of a syntax error, and the form once it is gone', async () => {
