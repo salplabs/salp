@@ -1,21 +1,20 @@
 import { createEffect } from '@solidjs/signals'
-import { reconcileScenes, type SceneRows } from './dialogueRows'
+import { EditorDocument } from '@salpland/pegea/document'
+import { Edits } from '@salpland/json-source/tape'
+import { DialogueSource, type RowPatch } from './dialogueSource'
+import { type SceneRows } from './dialogueRows'
 import { createSignal, createMemo, onCleanup, deep, untrack } from '@solidjs/signals'
 import { requestTranslationFiles } from '@salpland/ide-runtime/browser'
 import { loadScaffoldCatalog } from '@salpland/ide-runtime/browser/hub'
 import type { LanguageServerConnection } from '@salpland/ide-runtime/protocol'
 import type { ModelPreviewContext } from '~/shared/preview/previewContext'
-import { collectPreviewTranslationKeys } from '~/shared/preview/previewTranslationModel'
 
 import type { FeatureRuntime } from '../../studio/runtime/featureRuntime'
 import type { DialogueEditorActionState } from '../dialogueActions'
 import { DIALOGUE_PANEL_DESCRIPTORS } from '../dialoguePanels'
 import {
   DEFAULT_DIALOGUE_FORMAT_VERSION,
-  displayDialogueText,
   formatStructuredCommand,
-  normalizeDialogueDocument,
-  parseDialogueModel,
   parseLangFileKeys,
   parseStructuredCommand,
   renderDialogueText,
@@ -26,7 +25,7 @@ import {
   type DialogueStructuredCommand
 } from '../model'
 import { createDialogueRichCommands } from './dialogueRichCommands'
-import { createDialogueSceneCommands } from './dialogueSceneCommands'
+import { createDialogueSceneCommands, type Change } from './dialogueSceneCommands'
 
 export type DialogueStudioProps = {
   modelValue: string
@@ -61,41 +60,28 @@ export function createDialogueStudio(props: DialogueStudioProps, runtime: Featur
     | { scope: 'button'; buttonIndex: number; field: 'name' | 'url' }
   const plainTextRequest = createSignal<PlainTextRequest | null>(null)
 
-  const parsed = createMemo(() => {
-    const value = documentResource()?.parsed.value
-    if (value !== null && value !== undefined) return parseDialogueModel(value)
-    try {
-      return parseDialogueModel(JSON.parse(props.modelValue))
-    } catch {
-      return parseDialogueModel({})
-    }
-  })
-  const scenes = createMemo(() => parsed().scenes)
-  let submitted: { revision: number; source: string; rows: SceneRows[] } | undefined
-  function knownRows(revision: number, source: string | undefined, selection: unknown) {
-    // A raw source change can cancel our parse and claim the same revision.
-    if (submitted?.revision === revision && submitted.source === source) return submitted.rows
-    return (selection as { dialogue?: SceneRows[] } | undefined)?.dialogue
-  }
-  const snapshot = createMemo<{
-    revision: number
-    rows: SceneRows[]
-    scenes: ReturnType<typeof scenes>
-    external: boolean
-  }>(previous => {
+  const [revision, publish] = createSignal(0)
+  const file = createMemo(() => {
     const resource = documentResource()
-    const revision = resource?.revision.value ?? 0
-    const value = scenes()
-    if (previous?.revision === revision && previous.scenes === value) return previous
-    const known = knownRows(
-      revision,
-      resource?.source.value,
-      resource?.historyRestore?.()?.selection
+    const source = new DialogueSource(
+      resource?.document ?? new EditorDocument(props.modelValue),
+      resource
     )
-    const rows = known ?? reconcileScenes(previous?.scenes ?? [], previous?.rows ?? [], value)
-    return { revision, rows, scenes: value, external: !!previous && !known }
+    source.listeners.add(() => publish(n => n + 1))
+    onCleanup(() => {
+      if (queued && waiting) void waiting.finally(() => source.dispose())
+      else source.dispose()
+    })
+    return source
   })
-  const rows = () => snapshot().rows
+  const snapshot = () => {
+    revision()
+    return file()
+  }
+  const scenes = () => snapshot().scenes
+  const tagRevision = createMemo(() => snapshot().tagRevision)
+  const keyRevision = createMemo(() => snapshot().keyRevision)
+  const issueRevision = createMemo(() => snapshot().issueRevision)
   const [selection, select] = createSignal<{ index: number; owner?: object }>({
     index: actionState()?.selectedSceneIndex ?? 0
   })
@@ -106,15 +92,15 @@ export function createDialogueStudio(props: DialogueStudioProps, runtime: Featur
     editor: ReturnType<typeof makeTagEditor>
   }>(previous => {
     const request = selection()
-    const current = rows()
+    const current = snapshot().items
     const owner = request.owner ?? (previous?.request === request ? previous.owner?.id : undefined)
     const follow = !snapshot().external || previous?.editor.pending()
-    const moved = follow ? current.findIndex(row => row.id === owner) : -1
+    const moved = follow && owner ? (file().owners.get(owner)?.index ?? -1) : -1
     const fallback = previous?.request === request ? previous.index : request.index
     const index = moved < 0 ? Math.min(fallback, Math.max(0, current.length - 1)) : moved
-    const id = current[index]?.id
+    const id = current[index]?.row.id
     const editor = previous && previous.editor.owner === id ? previous.editor : makeTagEditor(id)
-    return { request, index, owner: current[index], editor }
+    return { request, index, owner: current[index]?.row, editor }
   })
   const selectedSceneIndex = [() => selected().index, (index: number) => select({ index })] as const
   const selectedRows = () => selected().owner
@@ -123,27 +109,28 @@ export function createDialogueStudio(props: DialogueStudioProps, runtime: Featur
       referenceStatus[1]('An unsaved draft no longer matches a row in this file.')
   }
   const selectedScene = createMemo(() => scenes()[selectedSceneIndex[0]()] ?? null)
-  const filteredScenes = createMemo(() => {
-    const query = sceneQuery[0]().trim().toLowerCase()
-    return scenes()
-      .map((scene, index) => ({ scene, index }))
-      .filter(
-        ({ scene }) =>
-          !query ||
-          scene.scene_tag.toLowerCase().includes(query) ||
-          displayDialogueText(scene.text).toLowerCase().includes(query)
-      )
-  })
-  const diagnostics = createMemo(() => parsed().diagnostics)
-  const selectedSceneDiagnostics = createMemo(() =>
-    diagnostics().filter(diagnostic => diagnostic.sceneIndex === selectedSceneIndex[0]())
+  const filteredScenes = createMemo(
+    () => {
+      const query = sceneQuery[0]().trim().toLowerCase()
+      return snapshot().filter(query)
+    },
+    { equals: false }
   )
+  const diagnostics = createMemo(() => {
+    issueRevision()
+    return file().fileIssues.concat(
+      [...file().problems].sort((a, b) => a.index - b.index).flatMap(item => item.issues)
+    )
+  })
+  const selectedSceneDiagnostics = createMemo(
+    () => snapshot().items[selectedSceneIndex[0]()]?.issues ?? []
+  )
+  const documentLangKeys = createMemo(() => {
+    keyRevision()
+    return [...file().keys.keys()]
+  })
   const previewTranslationValues = createMemo(() =>
-    scenes().flatMap(scene => [
-      scene.npc_name,
-      scene.text,
-      ...(scene.buttons ?? []).flatMap(button => [button.name, button.url])
-    ])
+    documentLangKeys().map(translate => ({ translate }))
   )
   const previewLocale = runtime.previewLocale
   const { translations: previewTranslations } = runtime.translations({
@@ -157,9 +144,6 @@ export function createDialogueStudio(props: DialogueStudioProps, runtime: Featur
     keybinds: { 'key.jump': 'Space' },
     translations: previewTranslations()
   }))
-  const documentLangKeys = createMemo(() =>
-    collectPreviewTranslationKeys(previewTranslationValues())
-  )
   const projectLangKeys = createMemo(
     async () => {
       const connection = props.lspConnection,
@@ -189,7 +173,7 @@ export function createDialogueStudio(props: DialogueStudioProps, runtime: Featur
   const langKeySuggestions = createMemo(() =>
     [...new Set([...documentLangKeys(), ...projectLangKeys()])].sort()
   )
-  const formatVersion = createMemo(() => parsed().document.format_version ?? '')
+  const formatVersion = createMemo(() => snapshot().format)
   /** The format versions the vendored Bedrock data lists (`formatVersions.json`), as New Project offers them. */
   const knownFormatVersions = createMemo(
     async () => {
@@ -234,12 +218,17 @@ export function createDialogueStudio(props: DialogueStudioProps, runtime: Featur
     () => documentResource()?.sourceError.value || documentResource()?.editError.value || null
   )
   const issueCount = createMemo(() => diagnostics().length + (resourceError() ? 1 : 0))
-  const sceneTargetItems = createMemo(() =>
-    Array.from(new Set(scenes().map(scene => scene.scene_tag)), value => ({
-      label: value || 'Untitled scene',
-      value
-    }))
+  const sceneTargetItems = createMemo(
+    () => {
+      tagRevision()
+      return file().targets
+    },
+    { equals: false }
   )
+  function hasTarget(tag: string) {
+    tagRevision()
+    return file().tags.has(tag)
+  }
 
   function diagnosticLocation(diagnostic: DialogueDiagnostic): string {
     if (diagnostic.sceneIndex === undefined) return 'file'
@@ -283,49 +272,63 @@ export function createDialogueStudio(props: DialogueStudioProps, runtime: Featur
       !disposed && !props.readonly && documentResource() === resource && props.documentKey === key
   }
 
-  function transformSource(
-    update: (source: string, parsed: unknown, rows: SceneRows[]) => string | null,
-    structural = false
-  ) {
+  // Reloads and commands already admitted by the resource must finish first.
+  // Normal editor input goes straight to Pegea, including during its deferred parse.
+  let queued: Change[] | undefined
+  let waiting: Promise<void> | undefined
+  function transformSource(update: Change): Promise<void> {
     const resource = documentResource()
     if (disposed || props.readonly || !resource) return Promise.resolve()
-    const isCurrent = captureView()
-    const original = snapshot()
-    const selections = {
-      selectionBefore: { dialogue: original.rows },
-      selectionAfter: { dialogue: original.rows }
-    }
-    return resource
-      .transform(
-        (source, parsed) => {
-          const revision = resource.snapshot().revision
-          const visible = disposed ? original : untrack(snapshot)
-          const before =
-            knownRows(revision, source, resource.historyRestore?.()?.selection) ??
-            (visible.revision === revision
-              ? visible.rows
-              : reconcileScenes(
-                  original.scenes,
-                  original.rows,
-                  normalizeDialogueDocument(parsed)['minecraft:npc_dialogue'].scenes ?? []
-                ))
-          const nextRows = before.slice()
-          const next = update(source, parsed, nextRows)
-          if (next !== null && next !== source) {
-            submitted = { revision: revision + 1, source: next, rows: nextRows }
-            selections.selectionBefore.dialogue = before
-            selections.selectionAfter.dialogue = nextRows
-          }
-          return next
-        },
-        { selections, historyGroup: structural ? undefined : 'dialogue-studio', allowInvalid: true }
+    const source = file()
+    const current = captureView()
+    function apply(change: Change) {
+      if (source.tape.isBroken || !source.tape.count || !source.document.canEdit()) return
+      const edits = new Edits(source.tape)
+      const patches: RowPatch[] = []
+      change(source, edits, patches)
+      source.edit(
+        edits.finish(),
+        patches.sort((a, b) => a.at - b.at)
       )
-      .then(committed => {
-        if (committed && isCurrent()) sourceError[1](null)
-      })
-      .catch(error => {
-        if (isCurrent()) sourceError[1](error instanceof Error ? error.message : String(error))
-      })
+      if (current()) sourceError[1](null)
+    }
+    function failed(error: unknown) {
+      if (current()) sourceError[1](error instanceof Error ? error.message : String(error))
+    }
+    if (queued) {
+      queued.push(update)
+      return waiting!
+    }
+    if (resource.hasPendingEdits?.() || (resource.hasPendingWork?.() && !resource.history.dirty)) {
+      queued = [update]
+      waiting = resource
+        .transform(() => {
+          const batch = queued!
+          for (const change of batch) apply(change)
+          queued = undefined
+          return null
+        })
+        .then(
+          () => {
+            queued = undefined
+          },
+          error => {
+            queued = undefined
+            failed(error)
+          }
+        )
+      return waiting
+    }
+    try {
+      apply(update)
+    } catch (error) {
+      return resource
+        .transform(() => {
+          throw error
+        })
+        .then(() => {}, failed)
+    }
+    return Promise.resolve()
   }
 
   const {
@@ -348,7 +351,7 @@ export function createDialogueStudio(props: DialogueStudioProps, runtime: Featur
     transformSource,
     notifyDraftLoss,
     commitTag: () => void commitTag(),
-    rows,
+    file,
     selectedRows,
     select: (index, owner) => select({ index, owner }),
     captureView,
@@ -381,7 +384,7 @@ export function createDialogueStudio(props: DialogueStudioProps, runtime: Featur
   }
 
   function goToScene(tag: string) {
-    const index = scenes().findIndex(scene => scene.scene_tag === tag)
+    const index = file().first(tag)?.index ?? -1
     if (index >= 0) selectedSceneIndex[1](index)
   }
 
@@ -390,7 +393,7 @@ export function createDialogueStudio(props: DialogueStudioProps, runtime: Featur
     if (!button) return
     const transition = button ? transitionsForButton(button)[0] : undefined
     if (transition) {
-      if (scenes().some(scene => scene.scene_tag === transition.target)) {
+      if (file().tags.has(transition.target)) {
         goToScene(transition.target)
         return
       }
@@ -573,6 +576,7 @@ export function createDialogueStudio(props: DialogueStudioProps, runtime: Featur
     previewSettingsOpen,
     referenceStatus,
     plainTextRequest,
+    file,
     scenes,
     selectedScene,
     selectedRows,
@@ -589,6 +593,7 @@ export function createDialogueStudio(props: DialogueStudioProps, runtime: Featur
     buttonStructuredCommands,
     issueCount,
     sceneTargetItems,
+    hasTarget,
     diagnosticLocation,
     updateFormatVersion,
     tag,

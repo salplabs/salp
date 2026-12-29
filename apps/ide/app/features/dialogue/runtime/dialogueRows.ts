@@ -1,3 +1,4 @@
+import { jsonEquals } from '@salpland/json-source/jsonEquals'
 import {
   parseStructuredCommand,
   updateStructuredCommandTarget,
@@ -36,7 +37,7 @@ function rowPositions(before: unknown[], after: unknown[]) {
   const result = after.map((_, i): number | undefined => i)
   if (before.length === after.length) return result
   result.fill(undefined)
-  const equal = (i: number, j: number) => JSON.stringify(before[i]) === JSON.stringify(after[j])
+  const equal = (i: number, j: number) => jsonEquals(before[i], after[j])
   const limit = Math.min(before.length, after.length)
   let start = 0
   while (start < limit && equal(start, start)) {
@@ -78,7 +79,7 @@ export function reconcileScenes(before: DialogueScene[], ids: SceneRows[], after
     if (at === undefined || !ids[at]) return sceneRows(scene)
     const row = ids[at]
     const old = before[at]!
-    if (JSON.stringify(old) === JSON.stringify(scene)) return row
+    if (jsonEquals(old, scene)) return row
     const buttons = scene.buttons ?? [],
       prior = old.buttons ?? []
     if (old.scene_tag !== scene.scene_tag && prior.length !== buttons.length)
@@ -96,8 +97,7 @@ export function reconcileScenes(before: DialogueScene[], ids: SceneRows[], after
     for (const kind of ['open', 'close'] as const) {
       const field = `on_${kind}_commands` as const
       next[kind] = commandKeys(old[field], scene[field], row[kind])
-      if (JSON.stringify(old[field]) === JSON.stringify(scene[field]))
-        next.lists[kind] = row.lists[kind]
+      if (jsonEquals(old[field], scene[field])) next.lists[kind] = row.lists[kind]
     }
     return next
   })

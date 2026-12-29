@@ -35,22 +35,18 @@ function normalizeButton(value: unknown): DialogueButton {
   if (!isRecord(value)) return {}
   return {
     ...value,
-    ...(stringList(value.commands) ? { commands: stringList(value.commands) } : {})
+    commands: stringList(value.commands)
   }
 }
 
-function normalizeScene(value: unknown): DialogueScene {
+export function normalizeScene(value: unknown): DialogueScene {
   if (!isRecord(value)) return { scene_tag: '' }
   return {
     ...value,
     scene_tag: typeof value.scene_tag === 'string' ? value.scene_tag : '',
-    ...(Array.isArray(value.buttons) ? { buttons: value.buttons.map(normalizeButton) } : {}),
-    ...(stringList(value.on_open_commands)
-      ? { on_open_commands: stringList(value.on_open_commands) }
-      : {}),
-    ...(stringList(value.on_close_commands)
-      ? { on_close_commands: stringList(value.on_close_commands) }
-      : {})
+    buttons: Array.isArray(value.buttons) ? value.buttons.map(normalizeButton) : undefined,
+    on_open_commands: stringList(value.on_open_commands),
+    on_close_commands: stringList(value.on_close_commands)
   }
 }
 
@@ -330,84 +326,98 @@ export function validateDialogueDocument(
   const scenes = Array.isArray(definition.scenes) ? definition.scenes : []
   const tags = new Map<string, number>()
   scenes.forEach((scene, sceneIndex) => {
-    const rawScene = rawScenes[sceneIndex]
-    if (!isRecord(rawScene)) {
-      diagnostics.push({ severity: 'error', message: 'Scene must be an object.', sceneIndex })
+    validateScene(scene, rawScenes[sceneIndex], sceneIndex, tags.has(scene.scene_tag), diagnostics)
+    if (scene.scene_tag.trim()) tags.set(scene.scene_tag, sceneIndex)
+  })
+  scenes.forEach((scene, sceneIndex) => validateTargets(scene, sceneIndex, tags, diagnostics))
+  return diagnostics
+}
+
+export function validateScene(
+  scene: DialogueScene,
+  rawScene: unknown,
+  sceneIndex: number,
+  duplicate: boolean,
+  diagnostics: DialogueDiagnostic[]
+) {
+  if (!isRecord(rawScene)) {
+    diagnostics.push({ severity: 'error', message: 'Scene must be an object.', sceneIndex })
+    return
+  }
+  if (rawScene.scene_tag !== undefined && typeof rawScene.scene_tag !== 'string') {
+    diagnostics.push({ severity: 'error', message: 'Scene tag must be a string.', sceneIndex })
+  }
+  if (!scene.scene_tag.trim()) {
+    diagnostics.push({ severity: 'error', message: 'Scene tag is required.', sceneIndex })
+  } else if (duplicate) {
+    diagnostics.push({
+      severity: 'error',
+      message: `Duplicate scene tag “${scene.scene_tag}”.`,
+      sceneIndex
+    })
+  }
+  if ((scene.buttons?.length ?? 0) > 6) {
+    diagnostics.push({
+      severity: 'error',
+      message: 'Bedrock supports at most six buttons per scene.',
+      sceneIndex
+    })
+  }
+  diagnostics.push(...validateRawText(rawScene.npc_name, 'NPC name', { sceneIndex }))
+  diagnostics.push(...validateRawText(rawScene.text, 'Dialogue text', { sceneIndex }))
+  diagnostics.push(...validateCommandList(rawScene.on_open_commands, 'On open', { sceneIndex }))
+  diagnostics.push(...validateCommandList(rawScene.on_close_commands, 'On close', { sceneIndex }))
+  if (rawScene.buttons !== undefined && !Array.isArray(rawScene.buttons)) {
+    diagnostics.push({ severity: 'error', message: 'Buttons must be an array.', sceneIndex })
+  }
+  ;(scene.buttons ?? []).forEach((button, buttonIndex) => {
+    const rawButton = Array.isArray(rawScene.buttons) ? rawScene.buttons[buttonIndex] : undefined
+    if (!isRecord(rawButton)) {
+      diagnostics.push({
+        severity: 'error',
+        message: 'Button must be an object.',
+        sceneIndex,
+        buttonIndex
+      })
       return
     }
-    if (rawScene.scene_tag !== undefined && typeof rawScene.scene_tag !== 'string') {
-      diagnostics.push({ severity: 'error', message: 'Scene tag must be a string.', sceneIndex })
-    }
-    if (!scene.scene_tag.trim()) {
-      diagnostics.push({ severity: 'error', message: 'Scene tag is required.', sceneIndex })
-    } else if (tags.has(scene.scene_tag)) {
+    if (!button.commands && !button.url) {
       diagnostics.push({
         severity: 'error',
-        message: `Duplicate scene tag “${scene.scene_tag}”.`,
-        sceneIndex
+        message: 'Button needs commands or a URL.',
+        sceneIndex,
+        buttonIndex
       })
-    } else {
-      tags.set(scene.scene_tag, sceneIndex)
     }
-    if ((scene.buttons?.length ?? 0) > 6) {
+    diagnostics.push(...validateRawText(rawButton.name, 'Button name', { sceneIndex, buttonIndex }))
+    diagnostics.push(...validateRawText(rawButton.url, 'Button URL', { sceneIndex, buttonIndex }))
+    diagnostics.push(
+      ...validateCommandList(rawButton.commands, 'Button', { sceneIndex, buttonIndex })
+    )
+  })
+}
+
+export function validateTargets(
+  scene: DialogueScene,
+  sceneIndex: number,
+  tags: { has(tag: string): boolean },
+  diagnostics: DialogueDiagnostic[],
+  transitions = allSceneTransitions(scene)
+) {
+  transitions.forEach(transition => {
+    if (!tags.has(transition.target)) {
+      const buttonIndex = (scene.buttons ?? []).findIndex(button =>
+        transitionsForButton(button).some(candidate => candidate.command === transition.command)
+      )
       diagnostics.push({
-        severity: 'error',
-        message: 'Bedrock supports at most six buttons per scene.',
-        sceneIndex
+        severity: 'warning',
+        message: `Scene target “${transition.target}” does not exist in this file.`,
+        sceneIndex,
+        ...(buttonIndex >= 0 ? { buttonIndex } : {}),
+        commandIndex: transition.commandIndex
       })
     }
-    diagnostics.push(...validateRawText(rawScene.npc_name, 'NPC name', { sceneIndex }))
-    diagnostics.push(...validateRawText(rawScene.text, 'Dialogue text', { sceneIndex }))
-    diagnostics.push(...validateCommandList(rawScene.on_open_commands, 'On open', { sceneIndex }))
-    diagnostics.push(...validateCommandList(rawScene.on_close_commands, 'On close', { sceneIndex }))
-    if (rawScene.buttons !== undefined && !Array.isArray(rawScene.buttons)) {
-      diagnostics.push({ severity: 'error', message: 'Buttons must be an array.', sceneIndex })
-    }
-    ;(scene.buttons ?? []).forEach((button, buttonIndex) => {
-      const rawButton = Array.isArray(rawScene.buttons) ? rawScene.buttons[buttonIndex] : undefined
-      if (!isRecord(rawButton)) {
-        diagnostics.push({
-          severity: 'error',
-          message: 'Button must be an object.',
-          sceneIndex,
-          buttonIndex
-        })
-        return
-      }
-      if (!button.commands && !button.url) {
-        diagnostics.push({
-          severity: 'error',
-          message: 'Button needs commands or a URL.',
-          sceneIndex,
-          buttonIndex
-        })
-      }
-      diagnostics.push(
-        ...validateRawText(rawButton.name, 'Button name', { sceneIndex, buttonIndex })
-      )
-      diagnostics.push(...validateRawText(rawButton.url, 'Button URL', { sceneIndex, buttonIndex }))
-      diagnostics.push(
-        ...validateCommandList(rawButton.commands, 'Button', { sceneIndex, buttonIndex })
-      )
-    })
   })
-  scenes.forEach((scene, sceneIndex) => {
-    allSceneTransitions(scene).forEach(transition => {
-      if (!tags.has(transition.target)) {
-        const buttonIndex = (scene.buttons ?? []).findIndex(button =>
-          transitionsForButton(button).some(candidate => candidate.command === transition.command)
-        )
-        diagnostics.push({
-          severity: 'warning',
-          message: `Scene target “${transition.target}” does not exist in this file.`,
-          sceneIndex,
-          ...(buttonIndex >= 0 ? { buttonIndex } : {}),
-          commandIndex: transition.commandIndex
-        })
-      }
-    })
-  })
-  return diagnostics
 }
 
 export function parseDialogueModel(value: unknown): DialogueModel {

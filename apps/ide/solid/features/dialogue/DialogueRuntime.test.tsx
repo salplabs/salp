@@ -298,6 +298,11 @@ it('promotes translation string substitutions to a rich-text envelope without lo
   expect(
     JSON.parse(f.resource.source.value)['minecraft:npc_dialogue'].scenes[0].text.rawtext[0].with
   ).toEqual({ rawtext: [{ selector: 'Sam' }, { text: 'friend' }] })
+  // Typing the argument and changing its type are separate gestures.
+  expect(f.resource.history.undoSize).toBe(2)
+  await f.resource.undo()
+  flush()
+  expect(f.resource.source.value).toBe(richSource.replace('Alex', 'Sam'))
   await f.resource.undo()
   flush()
   await settledTick()

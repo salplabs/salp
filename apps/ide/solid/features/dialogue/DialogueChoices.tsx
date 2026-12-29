@@ -147,9 +147,7 @@ export function DialogueChoices(props: { api: DialogueController; readOnly?: boo
                         tooltip="Open scene"
                         icon="arrow-right"
                         size="xs"
-                        disabled={
-                          !api.sceneTargetItems().some(item => item.value === transition().target)
-                        }
+                        disabled={!api.hasTarget(transition().target)}
                         onClick={() => api.previewButton(index)}
                       />
                     )}
