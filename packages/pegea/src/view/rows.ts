@@ -311,6 +311,17 @@ export class Rows {
         const last = Math.ceil(plan.lastColumn / PART_SIZE) + 1
         start = Math.min(first * PART_SIZE, Math.max(0, length - PART_SIZE))
         end = Math.min(length, last * PART_SIZE)
+        // Keep both halves of a surrogate together at horizontal clipping boundaries.
+        if (
+          start &&
+          text.slice(lineStart + start - 1, lineStart + start + 1).codePointAt(0)! > 65535
+        )
+          start--
+        if (
+          end < length &&
+          text.slice(lineStart + end - 1, lineStart + end + 1).codePointAt(0)! > 65535
+        )
+          end++
       }
     }
     const isWhole = start === 0 && row.segment === 0

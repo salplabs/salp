@@ -49,6 +49,23 @@ async function check(gpu: boolean) {
       model.dispose()
     }
   }
+  const model = new EditorModel(new EditorDocument('\t\t' + 'abc אבגדה 😀 '.repeat(30)))
+  const view = new EditorView(document.getElementById('editor')!, model, { wraps: true })
+  if (gpu) drawWithGpu(view)
+  try {
+    view.flush()
+    const continuation = view.rows.all[1]!
+    const point = continuation.from + continuation.text.indexOf('ב') + 1
+    const box = view.boxOf(point)!
+    if (
+      continuation.firstColumn !== Math.min(8, Math.floor(view.wrapColumns / 3)) ||
+      view.positionAt(box.left, box.top + 5) !== point
+    )
+      errors.push('wrapped hit')
+  } finally {
+    view.dispose()
+    model.dispose()
+  }
   return errors
 }
 Object.assign(window, { check })

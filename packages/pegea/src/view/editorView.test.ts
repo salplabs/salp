@@ -598,3 +598,15 @@ it('keeps long wrapped lines indexed without splitting surrogate pairs', () => {
   }
   view.dispose()
 })
+
+it('includes whole surrogate pairs where a horizontal window clips a long line', () => {
+  const source = ('a' + '😀'.repeat(2048)).repeat(3)
+  const { view } = create(source)
+  for (const x of [0, 1500, 3000]) {
+    view.scrollToLine(0, 0, x * view.charWidth)
+    view.flush()
+    const content = view.rows.all[0]!.text
+    expect(content).not.toMatch(/^[\udc00-\udfff]|[\ud800-\udbff]$/)
+  }
+  view.dispose()
+})
