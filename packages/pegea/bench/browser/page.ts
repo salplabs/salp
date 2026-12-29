@@ -103,7 +103,8 @@ const bench = {
     const b = performance.now()
     await preview.edit()
     const inner = preview.view!
-    if (gpu) drawWithGpu(inner)
+    if (!!inner.renderer !== gpu || (inner.renderer && inner.renderer === view.renderer))
+      throw Error('wrong preview renderer')
     inner.flush()
     if (preview.element.offsetHeight !== height || inner.scrollPosition.line !== target - 3)
       throw Error('preview moved')

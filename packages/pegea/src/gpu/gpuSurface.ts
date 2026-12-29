@@ -121,6 +121,10 @@ export class GpuSurface implements Surface, Canvas {
   private readonly colors = new Map<string, number>()
   private nextColor = MOST_COLORS
 
+  sibling() {
+    return new GpuSurface(this.programs)
+  }
+
   constructor(private readonly programs: TextGpu) {
     const { device } = programs.gpu
     this.device = device

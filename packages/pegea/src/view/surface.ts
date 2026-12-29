@@ -20,6 +20,8 @@ export interface DrawnBoxes extends Boxes {
 
 /** Draws the visible part of the editor itself instead of leaving it to the DOM. */
 export interface Surface {
+  /** Independent target on the same renderer and device. */
+  sibling?(): Surface
   readonly element: HTMLElement
   /** Device pixels per CSS pixel that the surface was configured for. */
   readonly scale: number

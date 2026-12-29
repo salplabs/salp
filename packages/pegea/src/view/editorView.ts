@@ -173,6 +173,9 @@ export class EditorView {
   private lineCount = 0
   /** Draws the view instead of the DOM. */
   private surface: Surface | undefined
+  get renderer() {
+    return this.surface
+  }
   /** How many colors the surface has. */
   private knownColors = 0
   /** Below the text, above it, and in the gutter. */

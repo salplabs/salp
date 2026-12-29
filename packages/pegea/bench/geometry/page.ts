@@ -1,3 +1,4 @@
+import { peek } from '../../src/extensions/peek'
 import { reserveOverview } from '../../src/features/afterPaint'
 import { drag } from '../../src/extensions/drag'
 import * as map from '../../src/extensions/minimap'
@@ -16,6 +17,35 @@ import { connectGpu, drawWithGpu } from '../../src/gpu'
 async function check(gpu: boolean) {
   const errors: string[] = []
   if (gpu && !(await connectGpu())) throw new Error('WebGPU unavailable')
+  {
+    const model = new EditorModel(new EditorDocument('hello\nworld'))
+    const outer = new EditorView(document.getElementById('editor')!, model)
+    const preview = peek(outer, model.text, model.language, 0, 1, 2, async () => ({
+      document: model.document,
+      release() {},
+      retainUnsaved() {}
+    }))
+    document.body.append(preview.element)
+    try {
+      const stop = gpu ? drawWithGpu(outer) : undefined
+      await preview.edit()
+      const inner = preview.view!
+      if (!!inner.renderer !== gpu || (gpu && inner.renderer === outer.renderer))
+        errors.push('peek renderer')
+      stop?.()
+      outer.flush()
+      if (inner.renderer) errors.push('peek fallback')
+      if (gpu) {
+        drawWithGpu(outer)
+        outer.flush()
+        if (!inner.renderer) errors.push('peek recovery')
+      }
+    } finally {
+      preview.close()
+      outer.dispose()
+      model.dispose()
+    }
+  }
   for (const mode of ['marks', 'map']) {
     const parent = document.getElementById('editor')!
     reserveOverview(parent, mode)

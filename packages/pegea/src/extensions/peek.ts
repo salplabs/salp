@@ -4,6 +4,7 @@ import type { EditorDocument } from '../model/document'
 import { EditorModel } from '../model/editorModel'
 import { singleSelection } from '../model/selection'
 import { EditorView } from '../view/editorView'
+import { inheritRenderer } from '../features/inheritRenderer'
 import { renderLine } from '../features/staticCode'
 
 /** The owner must pin unsaved documents before releasing the peek's reference. */
@@ -95,6 +96,7 @@ export function peek(
       gutter: false,
       tabSize: outer.tabSize
     })
+    inheritRenderer(outer, inner)
     inner.scrollToLine(Math.min(first, model.text.lines - 1), 0, left)
     inner.flush()
     const pos = event
