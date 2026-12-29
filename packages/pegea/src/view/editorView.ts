@@ -1,6 +1,6 @@
 import { FADED, INVALID, PLAIN, runEnd } from '../language/tokens'
 import { LineLayout } from '../layout/lineLayout'
-import { wrapLine } from '../layout/wrap'
+import { wrapLine, type Breaks } from '../layout/wrap'
 import { MarkBuffer, type MarkSet } from '../marks/markSet'
 import { characterAt, moveByCharacter } from '../model/commands'
 import { bracketPair } from '../model/lineCommands'
@@ -664,7 +664,7 @@ export class EditorView {
   labelAt(clientX: number, clientY: number): { label: Label; position: number } | undefined {
     const row = this.rowAt(clientY)
     if (!row?.labels.length) return undefined
-    const index = row.labelAt(this.columnAtX(clientX), this.tabSize)
+    const index = row.labelAt(this.columnAtX(clientX) - row.firstColumn, this.tabSize)
     if (index < 0) return undefined
     return { label: row.labels[index]!, position: row.from + row.labelOffsets[index]! }
   }
@@ -719,7 +719,7 @@ export class EditorView {
   }
 
   /** Where a line wraps, if it does. A very long one wraps at fixed columns instead. */
-  breaksOf(line: number): Int32Array | null {
+  breaksOf(line: number): Breaks | null {
     const { text } = this.model
     if (!this.columns) return null
     if (line === this.brokenLine && text === this.brokenText) return this.breaks
@@ -731,14 +731,19 @@ export class EditorView {
     const to = text.lineEnd(line)
     return (this.breaks =
       to - from > LONGEST_WHOLE_LINE
-        ? null
+        ? wrapLine(
+            text.slice(from, from + Math.min(this.columns, 2000)),
+            this.columns,
+            this.tabSize,
+            true
+          )
         : wrapLine(text.slice(from, to), this.columns, this.tabSize))
   }
 
   /** The last answer, because questions about a line come in a row. */
   private brokenLine = -1
   private brokenText: Text | undefined
-  private breaks: Int32Array | null = null
+  private breaks: Breaks | null = null
 
   /** The columns that lines wrap at, or 0. */
   get wrapColumns(): number {
@@ -1082,12 +1087,14 @@ export class EditorView {
   segmentOf(line: number, offset: number): number {
     if (!this.columns) return 0
     const breaks = this.breaksOf(line)
-    if (!breaks) {
-      const { text } = this.model
-      const length = text.lineEnd(line) - text.lineStart(line)
-      return length > LONGEST_WHOLE_LINE
-        ? Math.min(Math.floor(offset / this.columns), this.rowCount(line) - 1)
-        : 0
+    if (!breaks) return 0
+    if (!breaks.length) {
+      const indent = breaks.indent!
+      const segment = Math.max(
+        0,
+        Math.min(Math.floor((offset - indent) / (this.columns - indent)), this.rowCount(line) - 1)
+      )
+      return segment && this.segmentStart(line, segment) > offset ? segment - 1 : segment
     }
     let segment = 0
     while (segment < breaks.length && breaks[segment]! <= offset) segment++
@@ -1098,17 +1105,28 @@ export class EditorView {
   segmentStart(line: number, segment: number): number {
     if (!segment) return 0
     const breaks = this.breaksOf(line)
-    const start = breaks ? breaks[segment - 1] : this.columns ? segment * this.columns : undefined
-    const length = this.model.text.lineEnd(line) - this.model.text.lineStart(line)
-    return Math.min(start ?? length, length)
+    const { text } = this.model
+    const from = text.lineStart(line)
+    const length = text.lineEnd(line) - from
+    if (!breaks || breaks.length) return breaks?.[segment - 1] ?? length
+    const start = segment * this.columns - (segment - 1) * breaks.indent!
+    if (start >= length) return length
+    return start + Number(text.slice(from + start - 1, from + start + 1).codePointAt(0)! > 65535)
   }
 
   private rowCount(line: number): number {
     const breaks = this.breaksOf(line)
-    if (breaks) return breaks.length + 1
+    if (!breaks) return 1
+    if (breaks.length) return breaks.length + 1
     const { text } = this.model
-    const length = text.lineEnd(line) - text.lineStart(line)
-    return length > LONGEST_WHOLE_LINE ? Math.ceil(length / this.columns) : 1
+    const indent = breaks.indent!
+    const count = Math.ceil(
+      (text.lineEnd(line) - text.lineStart(line) - indent) / (this.columns - indent)
+    )
+    return count > 1 &&
+      this.segmentStart(line, count - 1) === text.lineEnd(line) - text.lineStart(line)
+      ? count - 1
+      : count
   }
 
   private planRow(

@@ -1,4 +1,8 @@
-import { characterColumns } from '../text/columns'
+import { characterAt } from '../model/commands'
+import { characterColumns, columnAt } from '../text/columns'
+
+/** Shared by all the rows of a line. An empty array describes fixed-width cuts. */
+export type Breaks = Int32Array & { indent?: number }
 
 const SPACE = 32
 const TAB = 9
@@ -7,7 +11,16 @@ const TAB = 9
  * Where a line continues on the next row when it is wider than `columns`. Prefers the end of a
  * word. Returns null for a line that fits.
  */
-export function wrapLine(line: string, columns: number, tabSize: number): Int32Array | null {
+export function wrapLine(
+  line: string,
+  columns: number,
+  tabSize: number,
+  fixed = false
+): Breaks | null {
+  const cap = Math.floor(columns / 3)
+  const leading = line.search(/[^ \t]/)
+  const indent = Math.min(cap, columnAt(line, leading < 0 ? line.length : leading, tabSize))
+  if (fixed) return Object.assign(new Int32Array(0), { indent })
   let breaks: number[] | null = null
   let column = 0
   let start = 0
@@ -18,7 +31,7 @@ export function wrapLine(line: string, columns: number, tabSize: number): Int32A
     const width = code === TAB ? tabSize - (column % tabSize) : characterColumns(code)
     const isSpace = code === SPACE || code === TAB
     // Spaces at the end of a row may hang over it, so that no row starts with them.
-    if (column + width > columns && !isSpace && at > start) {
+    if (column + width > columns - (start ? indent : 0) && !isSpace && at > start) {
       const atWord = wordStart > start
       start = atWord ? wordStart : at
       column = atWord ? column - wordColumn : 0
@@ -27,11 +40,11 @@ export function wrapLine(line: string, columns: number, tabSize: number): Int32A
       ;(breaks ??= []).push(start)
     }
     column += width
-    at += code > 0xffff ? 2 : 1
+    at = code >= 128 || line.charCodeAt(at + 1) >= 128 ? characterAt(line, at)[1] : at + 1
     if (isSpace) {
       wordStart = at
       wordColumn = column
     }
   }
-  return breaks && Int32Array.from(breaks)
+  return breaks && Object.assign(Int32Array.from(breaks), { indent })
 }
