@@ -51,7 +51,8 @@ export class Split {
     parent.style.display = 'flex'
     left.dom.style.flex = right.dom.style.flex = '1 1 0'
     left.showMarks(this.marks)
-    right.setOptions({ wraps: false })
+    const { wraps } = right.options
+    if (wraps) right.setOptions({ wraps: false })
     const sync = (a: EditorView, b: EditorView) => {
       if (a.scrollTop === b.scrollTop) return
       const line = b.layout.lineAt(a.scrollTop)
@@ -64,6 +65,7 @@ export class Split {
       b()
       parent.style.display = display
       right.dom.style.flex = flex
+      if (wraps) right.setOptions({ wraps })
     }
   }
   reset() {
@@ -95,6 +97,5 @@ export class Split {
     this.stop()
     this.left.dispose()
     this.left.model.dispose()
-    this.right.setOptions({ wraps: true })
   }
 }

@@ -169,3 +169,17 @@ it('edits the shared document and keeps its history across both comparisons', as
     vi.useRealTimers()
   }
 })
+
+it('restores the original wrapping choice when leaving a split comparison', () => {
+  for (const wraps of [false, true]) {
+    const diff = new DiffView(document.body, 'a', 'b', { language: json, wraps })
+    try {
+      diff.sideBySide(true)
+      expect(diff.view.options.wraps).toBe(false)
+      diff.sideBySide(false)
+      expect(diff.view.options.wraps).toBe(wraps)
+    } finally {
+      diff.dispose()
+    }
+  }
+})
