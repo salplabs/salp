@@ -14,7 +14,7 @@ import type { ParticleInspection } from './types'
  */
 // Wide columns first so even odd capacities keep every view aligned.
 // One backing allocation for simulation, UVs and the slot stack.
-const SLOT_BYTES = 362
+const SLOT_BYTES = 338
 class ParticleColumns {
   age!: Float64Array
   lifetime!: Float64Array
@@ -30,7 +30,6 @@ class ParticleColumns {
   worldVelocity!: Float64Array
   inheritedVelocity!: Float64Array
   inheritedLocalVelocity!: Float64Array
-  previousWorldPosition!: Float64Array
   size!: Float64Array
   color!: Float64Array
   worldQuaternion!: Float64Array
@@ -70,7 +69,6 @@ class ParticleColumns {
     this.worldVelocity = column(Float64Array, this.worldVelocity, 3)
     this.inheritedVelocity = column(Float64Array, this.inheritedVelocity, 3)
     this.inheritedLocalVelocity = column(Float64Array, this.inheritedLocalVelocity, 3)
-    this.previousWorldPosition = column(Float64Array, this.previousWorldPosition, 3)
     this.size = column(Float64Array, this.size, 2)
     this.color = column(Float64Array, this.color, 4)
     this.worldQuaternion = column(Float64Array, this.worldQuaternion, 4)
@@ -203,13 +201,6 @@ export class ParticleState {
       this.slot * 3
     ))
   }
-  private _previousWorldPosition?: ColumnVector3
-  get previousWorldPosition() {
-    return (this._previousWorldPosition ??= new ColumnVector3(
-      this.columns.previousWorldPosition,
-      this.slot * 3
-    ))
-  }
   private _size?: ColumnVector2
   get size() {
     return (this._size ??= new ColumnVector2(this.columns.size, this.slot * 2))
@@ -255,8 +246,6 @@ export class ParticleState {
     if (this._inheritedVelocity) this._inheritedVelocity.array = this.columns.inheritedVelocity
     if (this._inheritedLocalVelocity)
       this._inheritedLocalVelocity.array = this.columns.inheritedLocalVelocity
-    if (this._previousWorldPosition)
-      this._previousWorldPosition.array = this.columns.previousWorldPosition
     if (this._size) this._size.array = this.columns.size
     if (this._color) this._color.array = this.columns.color
     if (this._worldQuaternion) this._worldQuaternion.array = this.columns.worldQuaternion

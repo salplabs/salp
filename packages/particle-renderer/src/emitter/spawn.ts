@@ -62,7 +62,6 @@ export function spawnParticles(host: ParticleEffectInstance, count: number, enfo
     const {
       localPosition,
       worldPosition,
-      previousWorldPosition,
       localVelocity,
       worldVelocity,
       inheritedVelocity,
@@ -225,9 +224,6 @@ export function spawnParticles(host: ParticleEffectInstance, count: number, enfo
       worldPosition[offset] = wx
       worldPosition[offset + 1] = wy
       worldPosition[offset + 2] = wz
-      previousWorldPosition[offset] = wx
-      previousWorldPosition[offset + 1] = wy
-      previousWorldPosition[offset + 2] = wz
       localVelocity[offset] = vx
       localVelocity[offset + 1] = vy
       localVelocity[offset + 2] = vz

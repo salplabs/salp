@@ -6,7 +6,9 @@ import type { ParticleAttachment } from '../types'
 const COLUMNS = [
   'localPosition',
   'worldPosition',
-  'previousWorldPosition',
+  // The original golden stream included previousWorldPosition, identical
+  // at birth. Preserve its bytes without keeping a second runtime column.
+  'worldPosition',
   'localVelocity',
   'worldVelocity',
   'inheritedVelocity',

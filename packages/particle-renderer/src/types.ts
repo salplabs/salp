@@ -55,6 +55,7 @@ export type ParticleAssetResolver = AssetSource & {
   ) => Promise<TextureSource | null> | TextureSource | null
 }
 
+/** Query inputs are borrowed for the synchronous call. Copy any coordinates you retain. */
 export type ParticleWorldQuery = {
   isSolid?: (position: Vec3) => boolean
   /** Optional block identifier lookup for the block-expiration components. */

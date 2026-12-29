@@ -62,6 +62,7 @@ import { type RendererBundle, commitBatch, growBatch, createRenderer } from './p
 import { profileNow, spawnParticles } from './emitter/spawn'
 import { ParticleRenderOrder } from './particleRenderOrder'
 import {
+  type SweepScratch,
   type ResolvedCurve,
   type TravelDistanceEventEntry,
   normalizeBlockName,
@@ -105,12 +106,6 @@ type ResolvedCollision = {
 
 const maxEventVisits = 1024
 const emptyQueuedEffects: QueuedParticleEffect[] = []
-
-function copy3(source: Float64Array, offset: number, target: Float64Array) {
-  target[offset] = source[offset]!
-  target[offset + 1] = source[offset + 1]!
-  target[offset + 2] = source[offset + 2]!
-}
 
 function writeUvRect(
   target: Float64Array,
@@ -364,6 +359,8 @@ export class ParticleEffectInstance {
   readonly tempSpawnHalf: Vec3 = [0, 0, 0]
   readonly tempSpawnDirection: Vec3 = [0, 0, 0]
   readonly tempSpawnVelocityBedrock: Vec3 = [0, 0, 0]
+  sweepScratch?: SweepScratch
+  readonly tempCollisionFrom: Vec3 = [0, 0, 0]
   readonly tempParticleBedrockPosition: Vec3 = [0, 0, 0]
   readonly tempKillPlaneCoefficients: Vec4 = [0, 0, 0, 0]
   private readonly cachedAttachmentMatrix = new Affine()
@@ -1230,7 +1227,11 @@ export class ParticleEffectInstance {
       const particle = this.arena.activeParticles[particleIndex]!
       const slot = particle.slot
       const offset = slot * 3
-      copy3(columns.worldPosition, offset, columns.previousWorldPosition)
+      // Only a sweep or travel trigger needs the previous point, and only
+      // until the end of this iteration. No persistent history column.
+      const prevX = hasWorldInteractions ? columns.worldPosition[offset]! : 0
+      const prevY = hasWorldInteractions ? columns.worldPosition[offset + 1]! : 0
+      const prevZ = hasWorldInteractions ? columns.worldPosition[offset + 2]! : 0
       const age = columns.age[slot]! + delta
       columns.age[slot] = age
       const previousParticle = this.enterParticleContext(particle)
@@ -1369,7 +1370,10 @@ export class ParticleEffectInstance {
         if (!parametricRotation)
           columns.rotation[slot] = columns.rotation[slot]! + columns.rotationRate[slot]! * delta
         this.updateWorldPosition(particle)
-        if (hasWorldInteractions && simulateWorldInteractions(this, particle, delta)) {
+        if (
+          hasWorldInteractions &&
+          simulateWorldInteractions(this, particle, delta, prevX, prevY, prevZ)
+        ) {
           this.triggerEvents(this.config.particleExpirationEvents, particle)
           this.removeParticle(particle)
           removed = true

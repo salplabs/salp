@@ -15,7 +15,7 @@ import {
 import { Molang } from '@salpland/molang'
 import { ParticleRuntime } from './runtime'
 import type { ParticleDocument } from './types'
-import { resolveFallbackCollision } from './emitter/update'
+import { resolveFallbackCollision, SweepScratch } from './emitter/update'
 import { BEDROCK_MODEL_UNITS_PER_BLOCK } from './units'
 
 function document(path: string, dependencies: string[] = [], texture?: string) {
@@ -3912,6 +3912,17 @@ describe('ParticleRuntime', () => {
       point => point[1] >= 0 && point[1] < 1
     )
     expect(hit?.normal[1]).toBe(1)
+  })
+
+  it('reuses sweep storage across a floor hit, a miss and a wall hit', () => {
+    const scratch = new SweepScratch()
+    const floor = resolveFallbackCollision([1, 1, 0], [1, -1, 0], 0.25, p => p[1] < 0, scratch)
+    expect(floor?.normal).toEqual([0, 1, 0])
+    expect(resolveFallbackCollision([1, 1, 0], [2, 2, 0], 0.25, p => p[1] < 0, scratch)).toBeNull()
+    const wall = resolveFallbackCollision([1, 3, 0], [-1, 3, 0], 0.25, p => p[0] < 0, scratch)
+    expect(wall).toBe(floor)
+    expect(wall?.normal).toEqual([1, 0, 0])
+    expect(wall?.position[1]).toBe(3)
   })
 
   it.each([0.25, 0.5])('rebounds from an initial radius %s overlap at a block edge', radius => {

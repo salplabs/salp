@@ -61,7 +61,7 @@ describe('ParticleArena', () => {
     for (let i = 1; i < 5; i++) arena.acquire()
     const { columns } = arena
     expect(columns.age.buffer).not.toBe(initial)
-    expect(columns.age.buffer.byteLength).toBe(5 * 362)
+    expect(columns.age.buffer.byteLength).toBe(5 * 338)
     let end = 0
     for (const column of Object.values(columns) as ArrayBufferView[]) {
       expect(column.buffer).toBe(columns.age.buffer)

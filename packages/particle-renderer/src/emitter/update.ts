@@ -344,6 +344,44 @@ export function killPlaneValue(host: ParticleEffectInstance, particle: ParticleS
   )
 }
 
+// Allocate once on the first point-query sweep per emitter. Never share
+// scratch between effects since a world callback may advance another effect.
+export class SweepScratch {
+  readonly point: Vec3 = [0, 0, 0]
+  readonly plus: Vec3 = [0, 0, 0]
+  readonly minus: Vec3 = [0, 0, 0]
+  readonly axisNormal = new Vector3()
+  readonly result: { position: Vec3; normal: Vec3 } = { position: [0, 0, 0], normal: [0, 0, 0] }
+}
+
+function sample(from: Vec3, dx: number, dy: number, dz: number, t: number, target: Vec3): Vec3 {
+  target[0] = from[0] + dx * t
+  target[1] = from[1] + dy * t
+  target[2] = from[2] + dz * t
+  return target
+}
+function solidAt(
+  isSolid: (position: Vec3) => boolean,
+  probeRadius: number,
+  position: Vec3
+): boolean {
+  if (isSolid(position)) return true
+  if (probeRadius <= 0) return false
+  // Probe the particle's six axial extents as well as its center. This
+  // expands a point-solid query enough to account for the authored
+  // collision radius without requiring a block-shape API.
+  for (let axis = 0; axis < 3; axis++) {
+    const component = position[axis]!
+    position[axis] = component + probeRadius
+    let solid = isSolid(position)
+    position[axis] = component - probeRadius
+    solid ||= isSolid(position)
+    position[axis] = component
+    if (solid) return true
+  }
+  return false
+}
+
 /**
  * A yes/no solid test can only approximate slopes and simultaneous corner
  * contacts. Hosts with surface geometry can supply resolveCollision directly.
@@ -352,7 +390,8 @@ export function resolveFallbackCollision(
   from: Vec3,
   to: Vec3,
   radius: number,
-  isSolid: (position: Vec3) => boolean
+  isSolid: (position: Vec3) => boolean,
+  scratch = new SweepScratch()
 ) {
   const dx = to[0] - from[0]
   const dy = to[1] - from[1]
@@ -361,34 +400,10 @@ export function resolveFallbackCollision(
   const probeRadius = Math.min(0.5, Math.max(0, radius))
   const sampleStep = Math.max(0.0625, Math.min(0.25, probeRadius > 0 ? probeRadius * 0.5 : 0.125))
   const sampleCount = Math.min(4096, Math.max(1, Math.ceil(distance / sampleStep)))
-  const point: Vec3 = [0, 0, 0]
-  const sample = (t: number, target: Vec3 = point): Vec3 => {
-    target[0] = from[0] + dx * t
-    target[1] = from[1] + dy * t
-    target[2] = from[2] + dz * t
-    return target
-  }
-  const solidAt = (position: Vec3): boolean => {
-    if (isSolid(position)) return true
-    if (probeRadius <= 0) return false
-    // Probe the particle's six axial extents as well as its center. This
-    // expands a point-solid query enough to account for the authored
-    // collision radius without requiring a block-shape API.
-    for (let axis = 0; axis < 3; axis++) {
-      const component = position[axis]!
-      position[axis] = component + probeRadius
-      let solid = isSolid(position)
-      position[axis] = component - probeRadius
-      solid ||= isSolid(position)
-      position[axis] = component
-      if (solid) return true
-    }
-    return false
-  }
-
+  const { point, plus, minus, result, axisNormal } = scratch
   let hitIndex = -1
   for (let index = 0; index <= sampleCount; index++) {
-    if (solidAt(sample(index / sampleCount))) {
+    if (solidAt(isSolid, probeRadius, sample(from, dx, dy, dz, index / sampleCount, point))) {
       hitIndex = index
       break
     }
@@ -399,15 +414,11 @@ export function resolveFallbackCollision(
   let high = hitIndex / sampleCount
   for (let iteration = 0; iteration < 8 && high - low > 1e-5; iteration++) {
     const middle = (low + high) * 0.5
-    if (solidAt(sample(middle))) high = middle
+    if (solidAt(isSolid, probeRadius, sample(from, dx, dy, dz, middle, point))) high = middle
     else low = middle
   }
   // Probe the solid side for the normal, but restart on the free side.
-  const hit = sample(high)
-  const normal = new Vector3(-dx, -dy, -dz)
-  if (normal.lengthSq() < 1e-8) normal.set(0, 1, 0)
-  else normal.normalize()
-
+  const hit = sample(from, dx, dy, dz, high, point)
   // Prefer an axis-aligned normal when the point query exposes one. This
   // keeps ground and wall bounces stable; diagonal/opaque hosts fall back
   // to the direction opposing the swept segment.
@@ -415,9 +426,9 @@ export function resolveFallbackCollision(
   let nx = 0
   let ny = 0
   let nz = 0
-  const plus: Vec3 = [hit[0], hit[1], hit[2]]
-  const minus: Vec3 = [hit[0], hit[1], hit[2]]
-  for (const axis of [0, 1, 2] as const) {
+  for (let i = 0; i < 3; i++) plus[i] = minus[i] = hit[i]!
+  for (let i = 0; i < 3; i++) {
+    const axis = i as 0 | 1 | 2
     plus[axis] = hit[axis] + normalProbe
     minus[axis] = hit[axis] - normalProbe
     const plusSolid = isSolid(plus)
@@ -431,8 +442,8 @@ export function resolveFallbackCollision(
     plus[axis] = hit[axis]
     minus[axis] = hit[axis]
   }
-  const position = sample(low, [0, 0, 0])
-  const axisNormal = new Vector3(nx, ny, nz)
+  const position = sample(from, dx, dy, dz, low, result.position)
+  axisNormal.set(nx, ny, nz)
   if (axisNormal.lengthSq() === 0 && probeRadius > normalProbe && high > low) {
     // A large radius may touch beyond the local probes. Accept only extents
     // that crossed into the solid along their axis since the last free sample.
@@ -446,9 +457,9 @@ export function resolveFallbackCollision(
       if (isSolid(plus) && !isSolid(minus)) {
         // A flat face allows the particle to slide freely. Probe the entire
         // radius along that tangent, retaining the fallback at corners and slopes.
-        sample(high + normalProbe / distance, plus)
+        sample(from, dx, dy, dz, high + normalProbe / distance, plus)
         plus[axis] = position[axis]
-        if (solidAt(plus)) break
+        if (solidAt(isSolid, probeRadius, plus)) break
         axisNormal.setComponent(axis, -direction)
         break
       }
@@ -456,17 +467,21 @@ export function resolveFallbackCollision(
       minus[axis] = hit[axis]
     }
   }
-  if (axisNormal.lengthSq() > 1e-8) normal.copy(axisNormal).normalize()
-  return {
-    position,
-    normal: [normal.x, normal.y, normal.z] as Vec3
+  if (axisNormal.lengthSq() === 0) {
+    if (distance < 1e-4) axisNormal.set(0, 1, 0)
+    else axisNormal.set(-dx, -dy, -dz)
   }
+  axisNormal.normalize().toArray(result.normal)
+  return result
 }
 
 export function simulateWorldInteractions(
   host: ParticleEffectInstance,
   particle: ParticleState,
-  delta: number
+  delta: number,
+  prevX: number,
+  prevY: number,
+  prevZ: number
 ) {
   const hasTravelEvents = host.hasParticleTravelEvents
   const hasKillPlane = host.compiledKillPlane !== undefined
@@ -476,17 +491,21 @@ export function simulateWorldInteractions(
     Boolean(host.config.collision?.enabled)
   if (!host.hasParticleWorldInteractions) return false
 
-  const current = hasTravelEvents || needsWorld ? host.tempParticleBedrockPosition : undefined
-  if (current) {
-    current[0] = particle.worldPosition.x / BEDROCK_MODEL_UNITS_PER_BLOCK
-    current[1] = particle.worldPosition.y / BEDROCK_MODEL_UNITS_PER_BLOCK
-    current[2] = particle.worldPosition.z / BEDROCK_MODEL_UNITS_PER_BLOCK
+  const offset = particle.slot * 3
+  const positions = host.arena.columns.worldPosition
+  const current = host.tempParticleBedrockPosition
+  if (needsWorld) {
+    current[0] = positions[offset]! / BEDROCK_MODEL_UNITS_PER_BLOCK
+    current[1] = positions[offset + 1]! / BEDROCK_MODEL_UNITS_PER_BLOCK
+    current[2] = positions[offset + 2]! / BEDROCK_MODEL_UNITS_PER_BLOCK
   }
-  const previousDistance = particle.travelledDistance
   if (hasTravelEvents) {
+    const previousDistance = particle.travelledDistance
+    const dx = positions[offset]! - prevX,
+      dy = positions[offset + 1]! - prevY,
+      dz = positions[offset + 2]! - prevZ
     particle.travelledDistance +=
-      particle.previousWorldPosition.distanceTo(particle.worldPosition) /
-      BEDROCK_MODEL_UNITS_PER_BLOCK
+      Math.sqrt(dx * dx + dy * dy + dz * dz) / BEDROCK_MODEL_UNITS_PER_BLOCK
     const travelEvents = host.particleTravelDistanceEvents
     const travelled = particle.travelledDistance
     for (let index = 0; index < travelEvents.length; index++) {
@@ -524,7 +543,7 @@ export function simulateWorldInteractions(
     })
     return false
   }
-  const rawBlock = getBlock?.(current!)
+  const rawBlock = getBlock?.(current)
   const block = rawBlock ? normalizeBlockName(rawBlock) : undefined
   const collision = host.config.collision
   const expressions = host.compiledCollision
@@ -533,23 +552,28 @@ export function simulateWorldInteractions(
   )
   let collisionHit: { position: Vec3; normal: Vec3 } | null = null
   if (collisionEnabled) {
-    const collisionFrom: Vec3 = [
-      particle.previousWorldPosition.x / BEDROCK_MODEL_UNITS_PER_BLOCK,
-      particle.previousWorldPosition.y / BEDROCK_MODEL_UNITS_PER_BLOCK,
-      particle.previousWorldPosition.z / BEDROCK_MODEL_UNITS_PER_BLOCK
-    ]
+    const collisionFrom = host.tempCollisionFrom
+    collisionFrom[0] = prevX / BEDROCK_MODEL_UNITS_PER_BLOCK
+    collisionFrom[1] = prevY / BEDROCK_MODEL_UNITS_PER_BLOCK
+    collisionFrom[2] = prevZ / BEDROCK_MODEL_UNITS_PER_BLOCK
     const collisionRadius = expressions
       ? Math.max(0, host.evaluateCompiledParticle(particle, expressions.radius))
       : 0
     collisionHit = resolveCollision
-      ? resolveCollision(collisionFrom, current!, collisionRadius)
+      ? resolveCollision(collisionFrom, current, collisionRadius)
       : isSolid
-        ? resolveFallbackCollision(collisionFrom, current!, collisionRadius, isSolid)
+        ? resolveFallbackCollision(
+            collisionFrom,
+            current,
+            collisionRadius,
+            isSolid,
+            (host.sweepScratch ??= new SweepScratch())
+          )
         : null
   }
   const solid =
     collisionHit !== null ||
-    (isSolid ? Boolean(isSolid(current!)) : Boolean(block && block !== 'air'))
+    (isSolid ? Boolean(isSolid(current)) : Boolean(block && block !== 'air'))
   if (block) {
     if (host.expireInBlockSet?.has(block)) return true
     if (host.expireNotInBlockSet && !host.expireNotInBlockSet.has(block)) return true
@@ -600,7 +624,7 @@ export function simulateWorldInteractions(
     // Legacy point-solid hosts do not expose a contact normal. Preserve a
     // useful Bedrock-compatible fallback for the common ground case while
     // making the richer swept query available to real world integrations.
-    particle.worldPosition.copy(particle.previousWorldPosition)
+    particle.worldPosition.set(prevX, prevY, prevZ)
     if (particle.worldVelocity.y < 0)
       particle.worldVelocity.y = -particle.worldVelocity.y * restitution
     const horizontalSpeed = Math.hypot(particle.worldVelocity.x, particle.worldVelocity.z)
