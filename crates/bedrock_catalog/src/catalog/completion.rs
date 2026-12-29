@@ -538,6 +538,10 @@ impl BedrockResolvedSchema<'_> {
                 properties.push(name);
             }
         }
+        // The editor searches this slice by name when excluding sibling keys.
+        if properties.len() != declared {
+            properties.sort_unstable_by(|a, b| a.name.cmp(&b.name));
+        }
         Ok(properties)
     }
 

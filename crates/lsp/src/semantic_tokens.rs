@@ -1,141 +1,200 @@
-use lsp_types::SemanticToken;
-use lsp_types::{
-    SemanticTokens, SemanticTokensDelta, SemanticTokensEdit, SemanticTokensFullDeltaResult,
-};
-use std::collections::BTreeMap;
-pub(crate) fn semantic_tokens_result_id(uri: &str, version: i32) -> String {
-    format!("{uri}\0{version}")
+//! Analysis already returns the flat u32 stream required by LSP. Both full
+//! replies and delta inserts borrow it until serialization finishes.
+use crate::outbound::Encoding;
+use crate::rpc::encoded_response;
+use crate::schedulers::{CompletedTokens, TokenReply};
+use crate::{Dispatcher, Outbound};
+use serde::Serialize;
+
+#[derive(Debug)]
+pub(crate) struct TokenRevision {
+    id: String,
+    data: Box<[u32]>,
 }
 
-/// Whether `result_id` was issued for `uri` by [`semantic_tokens_result_id`].
-pub(crate) fn result_id_belongs_to(result_id: &str, uri: &str) -> bool {
-    result_id.split('\0').next() == Some(uri)
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Full<'a> {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    result_id: Option<&'a str>,
+    data: &'a [u32],
 }
 
-/// Thin protocol delta adapter. `previous` is optional prior full-document data
-/// keyed by result id and owned by the LSP request lifecycle.
-pub(crate) fn finalize_semantic_token_response(
-    uri: &str,
-    version: i32,
-    data: &[u32],
-    previous_result_id: Option<&str>,
-    previous: Option<&BTreeMap<String, (i32, Vec<u32>)>>,
-    want_delta: bool,
-) -> SemanticTokensFullDeltaResult {
-    let result_id = semantic_tokens_result_id(uri, version);
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Delta<'a> {
+    result_id: &'a str,
+    edits: &'a [Edit<'a>],
+}
 
-    if want_delta {
-        if let Some(prev_id) = previous_result_id {
-            if let Some((_, prev_data)) = previous.and_then(|map| map.get(prev_id)) {
-                let edits = diff_semantic_token_data(prev_data, data);
-                return SemanticTokensFullDeltaResult::TokensDelta(SemanticTokensDelta {
-                    result_id: Some(result_id),
-                    edits,
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Edit<'a> {
+    start: u32,
+    delete_count: u32,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    data: Option<&'a [u32]>,
+}
+
+impl Dispatcher {
+    pub(crate) fn finish_semantic_tokens(
+        &mut self,
+        done: CompletedTokens,
+        encoding: Encoding,
+    ) -> Vec<Outbound> {
+        let CompletedTokens {
+            uri,
+            version,
+            tokens,
+            range,
+            replies,
+        } = done;
+        let mut responses = Vec::with_capacity(replies.len());
+        let result_id = range.is_none().then(|| format!("{uri}\0{version}"));
+        let history = self.semantic_token_results.get(&uri);
+        let full = Full {
+            result_id: result_id.as_deref(),
+            data: &tokens,
+        };
+        // For simultaneous full requests, encode the payload once. The
+        // envelopes still carry each view's own JSON-RPC id.
+        let share = encoding == Encoding::Json && replies.len() > 1;
+        let mut encoded = None;
+        for TokenReply {
+            id,
+            previous_result_id,
+        } in replies
+        {
+            let previous = previous_result_id
+                .as_deref()
+                .and_then(|id| history?.iter().find(|r| r.id == id));
+            if let (Some(result_id), Some(old)) = (&result_id, previous) {
+                let edit = diff_semantic_token_data(&old.data, &tokens);
+                responses.extend(encoded_response(
+                    Some(id),
+                    &Delta {
+                        result_id,
+                        edits: edit.as_slice(),
+                    },
+                    encoding,
+                ));
+            } else if share && !id.is_null() {
+                let body = encoded.get_or_insert_with(|| {
+                    serde_json::value::to_raw_value(&full).expect("serializable token data")
                 });
+                responses.extend(encoded_response(Some(id), body, encoding));
+            } else {
+                responses.extend(encoded_response(Some(id), &full, encoding));
             }
         }
-    }
-
-    let tokens = SemanticTokens {
-        result_id: Some(result_id),
-        data: flat_data_to_tokens(data),
-    };
-    SemanticTokensFullDeltaResult::Tokens(tokens)
-}
-
-pub(crate) fn flat_data_to_tokens(data: &[u32]) -> Vec<SemanticToken> {
-    data.as_chunks::<5>()
-        .0
-        .iter()
-        .map(|chunk| SemanticToken {
-            delta_line: chunk[0],
-            delta_start: chunk[1],
-            length: chunk[2],
-            token_type: chunk[3],
-            token_modifiers_bitset: chunk[4],
-        })
-        .collect()
-}
-
-pub(crate) fn diff_semantic_token_data(old: &[u32], new: &[u32]) -> Vec<SemanticTokensEdit> {
-    let old_tokens = old.len() / 5;
-    let new_tokens = new.len() / 5;
-    let mut prefix_tokens = 0usize;
-    while prefix_tokens < old_tokens && prefix_tokens < new_tokens {
-        let old_chunk = &old[prefix_tokens * 5..(prefix_tokens + 1) * 5];
-        let new_chunk = &new[prefix_tokens * 5..(prefix_tokens + 1) * 5];
-        if old_chunk == new_chunk {
-            prefix_tokens += 1;
-        } else {
-            break;
+        if let Some(id) = result_id {
+            let history = self.semantic_token_results.entry(uri).or_default();
+            if let Some(existing) = history.iter_mut().find(|r| r.id == id) {
+                existing.data = tokens;
+            } else {
+                if history.len() == 4 {
+                    history.remove(0);
+                }
+                history.push(TokenRevision { id, data: tokens });
+            }
         }
+        responses
     }
-    let mut old_suffix = old_tokens;
-    let mut new_suffix = new_tokens;
-    while old_suffix > prefix_tokens && new_suffix > prefix_tokens {
-        let old_chunk = &old[(old_suffix - 1) * 5..old_suffix * 5];
-        let new_chunk = &new[(new_suffix - 1) * 5..new_suffix * 5];
-        if old_chunk == new_chunk {
-            old_suffix -= 1;
-            new_suffix -= 1;
-        } else {
-            break;
-        }
-    }
-    if prefix_tokens == old_tokens && prefix_tokens == new_tokens {
-        return Vec::new();
-    }
-    let start = (prefix_tokens * 5) as u32;
-    let delete_count = ((old_suffix - prefix_tokens) * 5) as u32;
-    let insert_data = flat_data_to_tokens(&new[prefix_tokens * 5..new_suffix * 5]);
-    vec![SemanticTokensEdit {
-        start,
-        delete_count,
-        data: if insert_data.is_empty() {
-            None
-        } else {
-            Some(insert_data)
-        },
-    }]
 }
 
-#[cfg(test)]
-pub(crate) fn tokens_to_flat_data(tokens: &[SemanticToken]) -> Vec<u32> {
-    tokens
+fn diff_semantic_token_data<'a>(old: &[u32], new: &'a [u32]) -> Option<Edit<'a>> {
+    let before = old.as_chunks::<5>().0;
+    let after = new.as_chunks::<5>().0;
+    let prefix = before.iter().zip(after).take_while(|(a, b)| a == b).count();
+    if prefix == before.len() && prefix == after.len() {
+        return None;
+    }
+    let suffix = before[prefix..]
         .iter()
-        .flat_map(|token| {
-            [
-                token.delta_line,
-                token.delta_start,
-                token.length,
-                token.token_type,
-                token.token_modifiers_bitset,
-            ]
-        })
-        .collect()
+        .rev()
+        .zip(after[prefix..].iter().rev())
+        .take_while(|(a, b)| a == b)
+        .count();
+    let inserted = &new[prefix * 5..new.len() - suffix * 5];
+    Some(Edit {
+        start: (prefix * 5) as u32,
+        delete_count: (old.len() - (prefix + suffix) * 5) as u32,
+        data: (!inserted.is_empty()).then_some(inserted),
+    })
 }
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
+    fn simultaneous_full_and_delta_replies_use_their_own_baselines() {
+        use serde_json::json;
+        let mut server = Dispatcher::try_new().unwrap();
+        let batch = |version, uris: &[Option<&str>]| CompletedTokens {
+            replies: uris
+                .iter()
+                .enumerate()
+                .map(|(i, id)| TokenReply {
+                    id: json!(i),
+                    previous_result_id: id.map(str::to_owned),
+                })
+                .collect(),
+            uri: "file:///a".into(),
+            version,
+            tokens: Box::new([0, 0, version as u32, 1, 0]),
+            range: None,
+        };
+        for version in 1..=4 {
+            server.finish_semantic_tokens(batch(version, &[None]), Encoding::Json);
+        }
+        for encoding in [Encoding::Json, Encoding::Value] {
+            let responses = server
+                .finish_semantic_tokens(
+                    batch(
+                        4,
+                        &[
+                            None,
+                            Some("file:///a\x001"),
+                            Some("file:///a\x004"),
+                            Some("file:///b\x004"),
+                        ],
+                    ),
+                    encoding,
+                )
+                .into_iter()
+                .map(Outbound::into_value)
+                .collect::<Vec<_>>();
+            assert_eq!(responses.len(), 4);
+            for (i, response) in responses.iter().enumerate() {
+                assert_eq!(response["id"], i);
+            }
+            assert_eq!(responses[0]["result"]["data"], json!([0, 0, 4, 1, 0]));
+            assert_eq!(
+                responses[1]["result"]["edits"],
+                json!([{"start":0,"deleteCount":5,"data":[0,0,4,1,0]}])
+            );
+            assert_eq!(responses[2]["result"]["edits"], json!([]));
+            assert_eq!(responses[3]["result"], responses[0]["result"]);
+        }
+        assert_eq!(server.semantic_token_results["file:///a"].len(), 4);
+        server.forget_document("file:///a");
+        assert!(server.semantic_token_results.is_empty());
+    }
+    #[test]
     fn diff_replaces_changed_suffix() {
         let old = vec![0, 0, 4, 0, 0, 0, 5, 3, 0, 0];
         let new = vec![0, 0, 4, 0, 0, 0, 8, 2, 0, 0];
         let edits = diff_semantic_token_data(&old, &new);
+        let edits = edits.as_slice();
         assert_eq!(edits.len(), 1);
         assert_eq!(edits[0].start, 5);
         assert_eq!(edits[0].delete_count, 5);
-        assert_eq!(
-            tokens_to_flat_data(edits[0].data.as_ref().unwrap()),
-            vec![0, 8, 2, 0, 0]
-        );
+        assert_eq!(edits[0].data.unwrap(), vec![0, 8, 2, 0, 0]);
     }
 
     #[test]
     fn identical_arrays_produce_no_edits() {
         let data = vec![0, 0, 4, 0, 0];
-        assert!(diff_semantic_token_data(&data, &data).is_empty());
+        assert!(diff_semantic_token_data(&data, &data).is_none());
     }
 }

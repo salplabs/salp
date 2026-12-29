@@ -1,11 +1,12 @@
 //! Native semantic-token data and embedded-language merging.
 //! The LSP adapter owns result ids, deltas and wire serialization.
 
-use crate::queries::{BedrockCatalogInput, RequiresInput, SalpDatabase, SourceFile};
+use crate::queries::SalpDatabase;
 use lsp_types::{Position, Range, SemanticToken};
 use salp_bedrock_catalog::BedrockCatalog;
 use salp_mcfunction::McfunctionLanguageService;
 use salp_molang::MolangLanguageService;
+use std::borrow::Borrow;
 
 use salp_json::{JsonSource, JsonSourceToken, JsonSourceTokenKind};
 use salp_mcfunction::{McfunctionSource, ParsedEmbeddedMcfunction};
@@ -17,34 +18,29 @@ use crate::documents::{
 };
 use crate::LineIndex;
 
-/// Inputs shared by the foreground and background token computations.
-pub(crate) struct TokenSources<'a> {
-    pub(crate) db: &'a SalpDatabase,
-    pub(crate) file: Option<SourceFile>,
-    pub(crate) requires: Option<RequiresInput>,
-    pub(crate) catalog: Option<BedrockCatalogInput>,
-    pub(crate) bedrock: &'a Option<BedrockCatalog>,
-    pub(crate) molang: &'a MolangLanguageService,
-    pub(crate) mcfunction: &'a McfunctionLanguageService,
-}
-
 /// The one semantic-token computation for a document version. Molang and
 /// `.lang` tokens come from salsa; JSON and mcfunction merge embedded
 /// languages over the completed document snapshot.
 pub(crate) fn document_tokens(
-    sources: &TokenSources<'_>,
+    db: Option<impl Borrow<SalpDatabase>>,
+    services: &crate::analysis::Services,
+    bedrock: &Option<BedrockCatalog>,
     document: &Document,
     range: Option<Range>,
 ) -> Box<[u32]> {
+    let file = document.input.map(|input| input.file);
     match document.language {
         Language::Json | Language::Extension | Language::Mcfunction => {
             let snapshot =
-                document.ensure_analysis_with_db(sources.bedrock, Some(sources.db), sources.file);
+                document.ensure_analysis_with_db(bedrock, db.as_ref().map(Borrow::borrow), file);
+            // The token walk reads the immutable snapshot. Release the worker's
+            // database view before that walk can make a later edit wait.
+            drop(db);
             semantic_tokens_for_document_uncached(
                 &document.text,
                 snapshot,
-                sources.molang,
-                sources.mcfunction,
+                &services.molang,
+                &services.mcfunction,
                 range,
             )
             .into_boxed_slice()
@@ -58,22 +54,22 @@ pub(crate) fn document_tokens(
             semantic_tokens_for_document_uncached(
                 &document.text,
                 snapshot,
-                sources.molang,
-                sources.mcfunction,
+                &services.molang,
+                &services.mcfunction,
                 range,
             )
             .into_boxed_slice()
         }
         Language::Molang | Language::Lang | Language::Other => {
-            let data = sources
-                .file
-                .and_then(|file| {
+            let data = file
+                .zip(db)
+                .and_then(|(file, db)| {
                     salsa::Cancelled::catch(std::panic::AssertUnwindSafe(|| {
                         crate::queries::semantic_token_data(
-                            sources.db,
+                            db.borrow(),
                             file,
-                            sources.requires,
-                            sources.catalog,
+                            services.requires,
+                            Some(services.catalog),
                         )
                         .data
                         .clone()
@@ -590,39 +586,49 @@ pub(crate) fn json_semantic_tokens_from_tokens_for_range(
     let directives = salp_json::TransformerComment::discover(source)
         .map(|comment| comment.tokens(source))
         .unwrap_or_default();
-    let mut spans = Vec::new();
-    // Tokens arrive in source order, so one forward cursor finds every line.
+    // The lexer and transformer scanner both emit in source order. Write
+    // LSP deltas as we walk instead of collecting and sorting absolute spans.
     let mut lines = lines.cursor();
-    for token in tokens {
-        json_highlights(source, token, &directives, |span, kind| {
-            push_json_semantic_token_line_spans(
-                source,
-                &mut lines,
-                &span,
-                kind,
-                byte_range.as_ref(),
-                &mut spans,
-            );
-        });
-    }
-    spans.sort_by_key(|span| (span.0, span.1));
     let mut previous_line = 0;
     let mut previous_start = 0;
-    let mut data = Vec::new();
-    for (line, start, length, kind) in spans {
-        data.extend([
-            line - previous_line,
-            if line == previous_line {
-                start - previous_start
-            } else {
-                start
-            },
-            length,
-            kind,
-            0,
-        ]);
-        previous_line = line;
-        previous_start = start;
+    let mut data = Vec::with_capacity(tokens.len() * 2);
+    for token in tokens {
+        json_highlights(source, token, &directives, |span, kind| {
+            let start = span.start.min(source.len());
+            let end = span.end.min(source.len());
+            if start >= end {
+                return;
+            }
+            let start_line = lines.line(start);
+            let end_line = lines.line(end);
+            for line in start_line..=end_line {
+                let bounds = if line == end_line {
+                    lines.bounds()
+                } else {
+                    lines.index().line_start(line)..lines.index().line_end(line)
+                };
+                let segment = start.max(bounds.start)..end.min(bounds.end);
+                if segment.is_empty()
+                    || byte_range
+                        .as_ref()
+                        .is_some_and(|r| !byte_spans_intersect(&segment, r))
+                {
+                    continue;
+                }
+                let column = lines.column(line, segment.start);
+                let length = lines.column(line, segment.end) - column;
+                push_delta_token(
+                    &mut data,
+                    &mut previous_line,
+                    &mut previous_start,
+                    line as u32,
+                    column,
+                    length,
+                    kind,
+                    0,
+                );
+            }
+        });
     }
     data
 }
@@ -671,45 +677,6 @@ fn json_highlights(
         _ => return,
     };
     emit(token.range.clone(), kind);
-}
-
-pub(crate) fn push_json_semantic_token_line_spans(
-    source: &str,
-    lines: &mut salp_text::LineCursor<'_>,
-    token_range: &std::ops::Range<usize>,
-    token_type: u32,
-    requested_range: Option<&std::ops::Range<usize>>,
-    spans: &mut Vec<(u32, u32, u32, u32)>,
-) {
-    let start = token_range.start.min(source.len());
-    let end = token_range.end.min(source.len());
-    if start >= end {
-        return;
-    }
-
-    let start_line = lines.line(start);
-    let end_line = lines.line(end);
-    for line in start_line..=end_line {
-        let index = lines.index();
-        let segment_start = start.max(index.line_start(line));
-        let segment_end = end.min(index.line_end(line));
-        let segment = segment_start..segment_end;
-        if segment.is_empty()
-            || requested_range.is_some_and(|range| !byte_spans_intersect(&segment, range))
-        {
-            continue;
-        }
-
-        // The segment lies on `line`, so only its columns are needed.
-        let start_column = lines.column(line, segment.start);
-        let end_column = lines.column(line, segment.end);
-        spans.push((
-            line as u32,
-            start_column,
-            end_column.saturating_sub(start_column),
-            token_type,
-        ));
-    }
 }
 
 /// Merge host JSON tokens with embedded Molang tokens while preserving the

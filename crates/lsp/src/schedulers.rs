@@ -6,13 +6,12 @@
 //! actor against the current document version and project revision before
 //! anything is published.
 
-use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
 use crate::outbound::{Encoding, Outbound};
-use crate::rpc::{error_response, request_key};
+use crate::rpc::error_response;
 use crate::slots::{Slot, SlotId, Slots};
 use crate::BackgroundWake;
 use lsp_types::Range;
@@ -1134,41 +1133,52 @@ impl WorkspaceDiagnosticScheduler {
     }
 }
 
+/// Views of one revision share computation, even when they want deltas
+/// against different baselines. Only the last cancellation stops the job.
 #[derive(Debug)]
 struct SemanticRequest {
-    id: Value,
+    replies: Vec<TokenReply>,
     uri: String,
     version: i32,
     range: Option<Range>,
-    previous_result_id: Option<String>,
-    /// When the request may start; `None` once it is with the worker.
     due: Option<Instant>,
     cancelled: Arc<AtomicBool>,
 }
 
-/// Token data finished in the background, ready for protocol encoding.
-pub(crate) struct CompletedTokens {
+#[derive(Debug)]
+pub(crate) struct TokenReply {
     pub(crate) id: Value,
+    pub(crate) previous_result_id: Option<String>,
+}
+
+impl SemanticRequest {
+    fn terminate(&mut self, responses: &mut Vec<Value>, code: i32, message: &str) {
+        self.cancelled.store(true, Ordering::Release);
+        for reply in self.replies.drain(..) {
+            responses.extend(error_response(Some(reply.id), code, message));
+        }
+    }
+}
+
+pub(crate) struct CompletedTokens {
+    pub(crate) replies: Vec<TokenReply>,
     pub(crate) uri: String,
     pub(crate) version: i32,
     pub(crate) range: Option<Range>,
-    pub(crate) previous_result_id: Option<String>,
     pub(crate) tokens: Box<[u32]>,
 }
 
-/// Debounced semantic-token requests. Every request receives exactly one
-/// terminal response: tokens, or an error when cancelled or outdated.
 #[derive(Debug)]
 pub(crate) struct SemanticScheduler {
     worker: Worker<SemanticJob, SemanticResult>,
-    requests: BTreeMap<String, SemanticRequest>,
+    requests: Vec<SemanticRequest>,
 }
 
 impl SemanticScheduler {
     pub(crate) fn new(wake: BackgroundWake) -> Self {
         Self {
             worker: Worker::spawn("salp-lsp-semantic-tokens", run_semantic_tokens, wake),
-            requests: BTreeMap::new(),
+            requests: Vec::new(),
         }
     }
 
@@ -1176,17 +1186,10 @@ impl SemanticScheduler {
         !self.requests.is_empty()
     }
 
-    /// When the earliest queued request may start.
     pub(crate) fn next_due(&self) -> Option<Instant> {
-        self.requests
-            .values()
-            .filter_map(|request| request.due)
-            .min()
+        self.requests.iter().filter_map(|request| request.due).min()
     }
 
-    /// Queue a request to start at `due`. Older requests for the same document
-    /// go on, as they can be of another view that shows other lines of it. An
-    /// edit cancels all of them.
     pub(crate) fn schedule(
         &mut self,
         id: Value,
@@ -1196,51 +1199,58 @@ impl SemanticScheduler {
         previous_result_id: Option<String>,
         due: Instant,
     ) {
-        self.requests.insert(
-            request_key(&id),
-            SemanticRequest {
-                id,
+        let reply = TokenReply {
+            id,
+            previous_result_id,
+        };
+        if let Some(request) = self
+            .requests
+            .iter_mut()
+            .find(|r| r.version == version && r.range == range && r.uri == uri)
+        {
+            request.replies.push(reply);
+        } else {
+            self.requests.push(SemanticRequest {
+                replies: vec![reply],
                 uri,
                 version,
                 range,
-                previous_result_id,
                 due: Some(due),
-                cancelled: Arc::new(AtomicBool::new(false)),
-            },
-        );
+                cancelled: Arc::default(),
+            });
+        }
     }
 
-    pub(crate) fn cancel(&mut self, key: &str) -> Vec<Value> {
-        self.terminate(key, -32800, "request cancelled")
+    pub(crate) fn cancel(&mut self, id: &Value) -> Vec<Value> {
+        for (i, request) in self.requests.iter_mut().enumerate() {
+            if let Some(j) = request.replies.iter().position(|r| r.id == *id) {
+                let reply = request.replies.swap_remove(j);
+                if request.replies.is_empty() {
+                    request.cancelled.store(true, Ordering::Release);
+                    self.requests.swap_remove(i);
+                    self.worker.drop_waiting(SemanticJob::is_cancelled);
+                }
+                return error_response(Some(reply.id), -32800, "request cancelled");
+            }
+        }
+        Vec::new()
     }
 
     pub(crate) fn cancel_document(&mut self, uri: &str) -> Vec<Value> {
-        let keys = self
-            .requests
-            .iter()
-            .filter(|(_, request)| request.uri == uri)
-            .map(|(key, _)| key.clone())
-            .collect::<Vec<_>>();
-        let responses = keys
-            .into_iter()
-            .flat_map(|key| self.terminate(&key, -32800, "request cancelled"))
-            .collect();
-        self.worker.drop_waiting(SemanticJob::is_cancelled);
+        let mut responses = Vec::new();
+        self.requests.retain_mut(|request| {
+            if request.uri != uri {
+                return true;
+            }
+            request.terminate(&mut responses, -32800, "request cancelled");
+            false
+        });
+        if !responses.is_empty() {
+            self.worker.drop_waiting(SemanticJob::is_cancelled);
+        }
         responses
     }
 
-    /// Answer a request with an error and stop its job if it is running.
-    fn terminate(&mut self, key: &str, code: i32, message: &str) -> Vec<Value> {
-        let Some(request) = self.requests.remove(key) else {
-            return Vec::new();
-        };
-        request.cancelled.store(true, Ordering::Release);
-        error_response(Some(request.id), code, message)
-    }
-
-    /// Start due requests and collect finished ones. Error responses are
-    /// returned directly; finished token data is left to the dispatcher,
-    /// which owns result ids for delta encoding.
     pub(crate) fn poll(
         &mut self,
         analysis: &Analysis,
@@ -1248,34 +1258,32 @@ impl SemanticScheduler {
         deadline: Option<Instant>,
     ) -> (Vec<Value>, Vec<CompletedTokens>) {
         let now = Instant::now();
-        let due = self
-            .requests
-            .iter()
-            .filter(|(_, request)| request.due.is_some_and(|due| force || due <= now))
-            .map(|(key, _)| key.clone())
-            .collect::<Vec<_>>();
         let mut responses = Vec::new();
-        for key in due {
-            if !can_dispatch(deadline) {
-                break;
+        let mut full = false;
+        self.requests.retain_mut(|request| {
+            if full
+                || !request.due.is_some_and(|due| force || due <= now)
+                || !can_dispatch(deadline)
+            {
+                return true;
             }
-            let Some(request) = self.requests.get(&key) else {
-                continue;
-            };
             match analysis.document_info(&request.uri) {
                 Some(document) if document.version == request.version => {}
-                Some(_) => {
-                    responses.extend(self.terminate(&key, -32800, "document changed"));
-                    continue;
+                stale => {
+                    request.terminate(
+                        &mut responses,
+                        -32800,
+                        if stale.is_some() {
+                            "document changed"
+                        } else {
+                            "document closed"
+                        },
+                    );
+                    return false;
                 }
-                None => {
-                    responses.extend(self.terminate(&key, -32800, "document closed"));
-                    continue;
-                }
-            };
+            }
             let Some(job) = analysis.prepare_semantic_tokens(
                 &request.uri,
-                key.clone(),
                 request.range.map(|range| {
                     (
                         (range.start.line, range.start.character),
@@ -1284,65 +1292,62 @@ impl SemanticScheduler {
                 }),
                 Arc::clone(&request.cancelled),
             ) else {
-                continue;
+                return true;
             };
-            let submitted = self.worker.submit(job);
-            let Some(request) = self.requests.get_mut(&key) else {
-                continue;
-            };
-            match submitted {
+            match self.worker.submit(job) {
                 Ok(()) => request.due = None,
                 Err(SubmitError::Full(_)) => {
                     request.due = Some(Instant::now() + WORKER_RETRY_DELAY);
-                    break;
+                    full = true;
                 }
                 Err(SubmitError::Closed(_)) => {
-                    responses.extend(self.terminate(
-                        &key,
-                        -32603,
-                        "semantic-token worker disconnected",
-                    ));
+                    request.terminate(&mut responses, -32603, "semantic-token worker disconnected");
+                    return false;
                 }
             }
-        }
+            true
+        });
         let mut completed = Vec::new();
         for result in self.worker.completed() {
-            // A cancelled completion may share its key with a newer request.
-            // Drop it before looking up or removing that replacement.
-            if result.cancelled.load(Ordering::Acquire) {
-                continue;
-            }
-            let Some(request) = self.requests.get(&result.key) else {
-                continue;
-            };
-            if request.due.is_some() || request.cancelled.load(Ordering::Acquire) {
-                continue;
-            }
-            let Some(request) = self.requests.remove(&result.key) else {
+            // The cancellation flag lives through delivery. Its identity is
+            // unique even across a close/reopen with reused version and id.
+            let Some(i) = self
+                .requests
+                .iter()
+                .position(|r| r.due.is_none() && Arc::ptr_eq(&r.cancelled, &result.cancelled))
+            else {
                 continue;
             };
+            let mut request = self.requests.swap_remove(i);
             let current = analysis
                 .document_info(&request.uri)
-                .is_some_and(|document| document.version == result.version);
+                .is_some_and(|doc| doc.version == result.version);
             match result.tokens {
-                Some(tokens) if current => completed.push(CompletedTokens {
-                    id: request.id,
-                    uri: request.uri,
-                    version: request.version,
-                    range: request.range,
-                    previous_result_id: request.previous_result_id,
-                    tokens,
-                }),
-                _ => responses.extend(error_response(Some(request.id), -32800, "document changed")),
+                Some(tokens) if current && !result.cancelled.load(Ordering::Acquire) => completed
+                    .push(CompletedTokens {
+                        replies: request.replies,
+                        uri: request.uri,
+                        version: request.version,
+                        range: request.range,
+                        tokens,
+                    }),
+                _ => request.terminate(&mut responses, -32800, "document changed"),
             }
         }
         (responses, completed)
     }
 
     #[cfg(test)]
-    pub(crate) fn inject(&mut self, result: SemanticResult) {
-        if let Some(request) = self.requests.get_mut(&result.key) {
+    pub(crate) fn inject(&mut self, id: Value, mut result: SemanticResult) {
+        if let Some(request) = self
+            .requests
+            .iter_mut()
+            .find(|r| r.replies.iter().any(|reply| reply.id == id))
+        {
             request.due = None;
+            if !result.cancelled.load(Ordering::Acquire) {
+                result.cancelled = Arc::clone(&request.cancelled);
+            }
         }
         self.worker.inject(result);
     }
@@ -1351,6 +1356,41 @@ impl SemanticScheduler {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn shared_tokens_cancel_per_view_and_match_the_job_after_id_reuse() {
+        use serde_json::json;
+        let mut analysis = Analysis::try_new().unwrap();
+        let uri = "file:///workspace/view.molang";
+        analysis.open_document(uri.into(), "molang".into(), 1, "true".into(), true);
+        let mut scheduler = SemanticScheduler::new(BackgroundWake::default());
+        let due = Instant::now();
+        for id in [json!(1), json!("1"), json!(3)] {
+            scheduler.schedule(id, uri.into(), 1, None, None, due);
+        }
+        assert_eq!(scheduler.requests.len(), 1);
+        let original = Arc::clone(&scheduler.requests[0].cancelled);
+        assert_eq!(scheduler.cancel(&json!(1))[0]["id"], json!(1));
+        assert!(!original.load(Ordering::Acquire));
+        scheduler.schedule(json!(1), uri.into(), 1, Some(Range::default()), None, due);
+        assert_eq!(scheduler.requests.len(), 2);
+        scheduler.requests[0].due = None;
+        scheduler.worker.inject(SemanticResult {
+            version: 1,
+            tokens: Some(Box::new([0, 0, 4, 0, 0])),
+            cancelled: original,
+        });
+        let (errors, done) = scheduler.poll(&analysis, false, Some(Instant::now()));
+        assert!(errors.is_empty());
+        assert_eq!(done.len(), 1);
+        assert_eq!(done[0].replies.len(), 2);
+        assert!(done[0].replies.iter().any(|r| r.id == json!("1")));
+        assert!(done[0].replies.iter().any(|r| r.id == json!(3)));
+        let last = Arc::clone(&scheduler.requests[0].cancelled);
+        assert_eq!(scheduler.cancel_document(uri)[0]["id"], json!(1));
+        assert!(last.load(Ordering::Acquire));
+        assert!(!scheduler.has_work());
+    }
 
     #[cfg(not(target_arch = "wasm32"))]
     #[test]

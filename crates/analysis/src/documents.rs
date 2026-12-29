@@ -1,7 +1,6 @@
 //! Open document store, snapshots, and line-index helpers.
 
 use std::borrow::Cow;
-use std::collections::BTreeMap;
 use std::path::Path;
 use std::sync::{
     atomic::{AtomicBool, Ordering},
@@ -24,8 +23,6 @@ use serde_json::Value;
 
 use crate::completion::JsonCompletionResult;
 use crate::lang;
-
-pub(crate) const MAX_JSON_COMPLETION_CACHE_ENTRIES: usize = 32;
 
 use crate::completion::json_string_value_range;
 use crate::json_document::{
@@ -602,7 +599,7 @@ impl JsonSnapshot {
 #[derive(Debug, Default)]
 struct JsonFeatureCache {
     value: OnceLock<Option<JsonContext>>,
-    completions: Mutex<BTreeMap<JsonCompletionCacheKey, Arc<JsonCompletionCacheEntry>>>,
+    completion: Mutex<Option<JsonCompletionCacheEntry>>,
     validation_result: Mutex<Option<salp_bedrock_catalog::CachedValidationResult>>,
 }
 
@@ -806,7 +803,7 @@ pub(crate) struct DocumentFeatureCache {
     pub(crate) symbols: OnceLock<Vec<DocumentSymbol>>,
     pub(crate) folding_ranges: OnceLock<Vec<FoldingRange>>,
     pub(crate) document_links: OnceLock<Vec<DocumentLink>>,
-    pub(crate) formatting: Mutex<BTreeMap<(usize, bool), String>>,
+    formatting: Mutex<Option<(usize, bool, String)>>,
     /// An mcfunction document as its own command host; see
     /// [`DocumentSnapshot::standalone_command`].
     pub(crate) standalone_command: OnceLock<ParsedEmbeddedMcfunction>,
@@ -824,7 +821,8 @@ pub(crate) struct JsonCompletionCacheKey {
 
 #[derive(Debug, Clone)]
 pub(crate) struct JsonCompletionCacheEntry {
-    pub(crate) items: Arc<[CompletionItem]>,
+    key: JsonCompletionCacheKey,
+    pub(crate) items: Arc<Vec<CompletionItem>>,
     pub(crate) is_incomplete: bool,
 }
 
@@ -1365,7 +1363,7 @@ impl DocumentSnapshot {
         collect_embedded(languages, hosts, Some(&parse), Some(&analyze))
     }
 
-    pub(crate) fn cached_symbols(&self) -> Vec<DocumentSymbol> {
+    pub(crate) fn cached_symbols(&self) -> &[DocumentSymbol] {
         self.feature_cache
             .symbols
             .get_or_init(|| match self.language() {
@@ -1390,7 +1388,7 @@ impl DocumentSnapshot {
                 }
                 Language::Molang | Language::Script | Language::Other => Vec::new(),
             })
-            .clone()
+            .as_slice()
     }
 
     pub(crate) fn cached_json_completions<F>(
@@ -1398,40 +1396,42 @@ impl DocumentSnapshot {
         key: JsonCompletionCacheKey,
         item_limit: Option<usize>,
         build: F,
-    ) -> (Arc<[CompletionItem]>, bool)
+    ) -> (Arc<Vec<CompletionItem>>, bool)
     where
         F: FnOnce() -> JsonCompletionResult,
     {
         let json = self
             .json()
             .expect("JSON completion cache requires a JSON document");
-        if let Ok(cache) = json.cache.completions.lock() {
-            if let Some(entry) = cache.get(&key) {
+        if let Ok(cache) = json.cache.completion.lock() {
+            if let Some(entry) = cache.as_ref().filter(|entry| entry.key == key) {
                 return (Arc::clone(&entry.items), entry.is_incomplete);
             }
         }
         let mut result = build();
         let is_incomplete =
             result.is_incomplete || item_limit.is_some_and(|limit| result.items.len() > limit);
-        if let Some(limit) = item_limit {
+        if let Some(limit) = item_limit.filter(|&limit| result.items.len() > limit) {
             result.items.truncate(limit);
+            // Do not retain capacity for a discarded tail in the snapshot.
+            result.items.shrink_to_fit();
         }
-        let entry = Arc::new(JsonCompletionCacheEntry {
-            items: Arc::from(result.items),
-            is_incomplete,
-        });
-        if let Ok(mut cache) = json.cache.completions.lock() {
-            if cache.len() >= MAX_JSON_COMPLETION_CACHE_ENTRIES {
-                if let Some(oldest) = cache.keys().next().cloned() {
-                    cache.remove(&oldest);
-                }
-            }
-            cache.insert(key, Arc::clone(&entry));
+        // A resolve normally follows the last list. Older origins can
+        // regenerate it; never retain 32 lists of owned protocol items.
+        // Keep the backing buffer. Moving hundreds of large protocol records
+        // into a new Arc slice would copy the whole menu on every key.
+        let items = Arc::new(result.items);
+        if let Ok(mut cache) = json.cache.completion.lock() {
+            *cache = Some(JsonCompletionCacheEntry {
+                key,
+                items: Arc::clone(&items),
+                is_incomplete,
+            });
         }
-        (Arc::clone(&entry.items), entry.is_incomplete)
+        (items, is_incomplete)
     }
 
-    pub(crate) fn cached_folding_ranges(&self) -> Vec<FoldingRange> {
+    pub(crate) fn cached_folding_ranges(&self) -> &[FoldingRange] {
         self.feature_cache
             .folding_ranges
             .get_or_init(|| match self.language() {
@@ -1453,7 +1453,7 @@ impl DocumentSnapshot {
                     .map_or_else(Vec::new, CommandDocument::folding_ranges),
                 Language::Molang | Language::Script | Language::Other => Vec::new(),
             })
-            .clone()
+            .as_slice()
     }
 
     pub(crate) fn cached_document_links(&self, uri: &str) -> Vec<DocumentLink> {
@@ -1542,43 +1542,51 @@ impl DocumentSnapshot {
             .formatting
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
-        cache
-            .entry((tab_size, insert_spaces))
-            .or_insert_with(|| {
-                if let Language::Mcfunction = self.language() {
-                    return self
-                        .mcfunction_index()
-                        .map(AsRef::as_ref)
-                        .map_or_else(|| self.source.to_string(), CommandDocument::formatted);
-                }
-                if let DocumentPayload::Script(script) = &self.payload {
-                    return crate::formatting::format_script(
-                        &script.path,
-                        &self.source,
-                        tab_size,
-                        insert_spaces,
-                    )
-                    .unwrap_or_else(|_| self.source.to_string());
-                }
-                let tokens = self.json_tokens();
-                if let (Some(tokens), Some(doc)) = (tokens, self.json_document_of(&self.source)) {
-                    if doc.is_tolerant() {
-                        return crate::formatting::format_json(
-                            doc,
-                            tokens.into(),
-                            salp_bedrock_catalog::BedrockCatalog::formatting_languages(
-                                "",
-                                doc.root(),
-                                self.schema_context(),
-                            ),
-                            tab_size,
-                            insert_spaces,
-                        );
-                    }
-                }
-                format_document_text(&self.source, tokens, tab_size, insert_spaces)
-            })
-            .clone()
+        // A snapshot needs at most one formatting result, even if a
+        // client repeatedly changes indentation settings.
+        if let Some((size, spaces, text)) = cache.as_ref() {
+            if (*size, *spaces) == (tab_size, insert_spaces) {
+                return text.clone();
+            }
+        }
+        let text = self.format_text(tab_size, insert_spaces);
+        *cache = Some((tab_size, insert_spaces, text.clone()));
+        text
+    }
+
+    fn format_text(&self, tab_size: usize, insert_spaces: bool) -> String {
+        if let Language::Mcfunction = self.language() {
+            return self
+                .mcfunction_index()
+                .map(AsRef::as_ref)
+                .map_or_else(|| self.source.to_string(), CommandDocument::formatted);
+        }
+        if let DocumentPayload::Script(script) = &self.payload {
+            return crate::formatting::format_script(
+                &script.path,
+                &self.source,
+                tab_size,
+                insert_spaces,
+            )
+            .unwrap_or_else(|_| self.source.to_string());
+        }
+        let tokens = self.json_tokens();
+        if let (Some(tokens), Some(doc)) = (tokens, self.json_document_of(&self.source)) {
+            if doc.is_tolerant() {
+                return crate::formatting::format_json(
+                    doc,
+                    tokens.into(),
+                    salp_bedrock_catalog::BedrockCatalog::formatting_languages(
+                        "",
+                        doc.root(),
+                        self.schema_context(),
+                    ),
+                    tab_size,
+                    insert_spaces,
+                );
+            }
+        }
+        format_document_text(&self.source, tokens, tab_size, insert_spaces)
     }
 }
 
@@ -2198,6 +2206,32 @@ mod document_cache_tests {
         };
         assert_eq!(number(&snapshot), Some(12));
         assert_eq!(number(&changed), Some(123));
+    }
+
+    #[test]
+    fn changing_cursor_releases_the_previous_completion_list() {
+        let snapshot = DocumentSnapshot::new(0, "json", "file:///entity.json", "{}");
+        let list = |character| {
+            snapshot
+                .cached_json_completions(
+                    JsonCompletionCacheKey {
+                        project_generation: 1,
+                        line: 0,
+                        character,
+                        trigger_kind: 1,
+                        trigger_character: None,
+                        include_documentation: false,
+                    },
+                    None,
+                    || JsonCompletionResult::complete(vec![CompletionItem::default()]),
+                )
+                .0
+        };
+        let old = Arc::downgrade(&list(0));
+        assert!(old.upgrade().is_some());
+        let next = list(1);
+        assert!(old.upgrade().is_none());
+        assert!(Arc::ptr_eq(&next, &list(1)));
     }
 
     #[test]

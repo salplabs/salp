@@ -19,7 +19,7 @@ use salp_bedrock_catalog::{BedrockProjectSettings, PackRoots};
 use salp_fs::normalize_slashes;
 use salp_json::Indent;
 use salp_project_config::{parse_project_config, RequiresContext, RuleSet, StandardProjectConfig};
-use salp_source::{OutputProvenance, OutputState, SourceChanges, SourceInputs};
+use salp_source::{OutputProvenance, OutputState, SourceChanges, SourceInputs, SourceLanes};
 use salp_workspace::{
     classify_workspace_path_in, ExtensionFiles, ProjectLoaders, WorkspacePathKind,
 };
@@ -245,46 +245,83 @@ impl Project {
         let (mut sources, config_source, effective) = previous
             .map(|project| (project.sources, project.config_source, project.effective))
             .unwrap_or_default();
-        let mut lanes = BTreeMap::<String, (Option<Arc<str>>, Option<Arc<str>>)>::new();
-        let mut binaries = BTreeMap::<String, Arc<[u8]>>::new();
-        for entry in snapshot.files {
-            let path = normalize_slashes(entry.path.trim_start_matches('/'));
-            if let Some(bytes) = entry.bytes {
-                binaries.insert(path.clone(), bytes);
+        // Snapshot paths already arrive in order. Only noncanonical host
+        // paths can change that order. Keep the last spelling's text and
+        // the last available binary for duplicate paths.
+        let mut files = snapshot.files;
+        let mut reordered = false;
+        for file in &mut files {
+            if file.path.starts_with('/') || file.path.contains('\\') {
+                file.path = normalize_slashes(file.path.trim_start_matches('/'));
+                reordered = true;
             }
-            lanes.entry(path).or_default().0 = Some(entry.source);
         }
-        let mut opened = Vec::new();
-        for (path, text) in overlays {
-            let path = match fold_case && !lanes.contains_key(&path) {
-                true => lanes
-                    .keys()
-                    .find(|held| held.eq_ignore_ascii_case(&path))
-                    .cloned()
-                    .unwrap_or(path),
-                false => path,
-            };
-            opened.push(path.clone());
-            lanes.entry(path).or_default().1 = Some(text);
+        if reordered {
+            files.sort_by(|a, b| a.path.cmp(&b.path));
         }
+        files.dedup_by(|later, first| {
+            if later.path != first.path {
+                return false;
+            }
+            first.source = Arc::clone(&later.source);
+            if later.bytes.is_some() {
+                first.bytes = later.bytes.take();
+            }
+            true
+        });
+        // Only open buffers need a second lane. Merge that sparse set with
+        // the sorted disk stream; never build a path map of all disk files.
+        let mut edits = BTreeMap::new();
+        for (mut path, text) in overlays {
+            if fold_case
+                && files.binary_search_by(|f| f.path.cmp(&path)).is_err()
+                && !edits.contains_key(&path)
+            {
+                if let Some(spelling) = files
+                    .iter()
+                    .map(|f| &f.path)
+                    .chain(edits.keys())
+                    .filter(|p| p.eq_ignore_ascii_case(&path))
+                    .min()
+                {
+                    path = spelling.clone();
+                }
+            }
+            edits.insert(path, text);
+        }
+        let opened = edits.keys().cloned().collect::<Vec<_>>();
+        let mut disk = files.into_iter().peekable();
+        let mut edits = edits.into_iter().peekable();
         sources.sync_lanes(
             db,
-            lanes
-                .into_iter()
-                .map(|(path, (disk, overlay))| (path, disk, overlay)),
+            std::iter::from_fn(|| {
+                if edits
+                    .peek()
+                    .is_some_and(|(path, _)| disk.peek().is_none_or(|file| path < &file.path))
+                {
+                    let (path, text) = edits.next()?;
+                    return Some((
+                        path,
+                        SourceLanes {
+                            overlay: Some(text),
+                            ..Default::default()
+                        },
+                    ));
+                }
+                let file = disk.next()?;
+                let overlay = edits
+                    .next_if(|(path, _)| *path == file.path)
+                    .map(|(_, text)| text);
+                Some((
+                    file.path,
+                    SourceLanes {
+                        disk: Some(file.source),
+                        overlay,
+                        bytes: file.bytes,
+                    },
+                ))
+            }),
         );
-        // A member the snapshot holds no bytes for drops what it held.
-        let stale = sources
-            .members()
-            .filter(|(path, file)| file.bytes(db).is_some() && !binaries.contains_key(*path))
-            .map(|(path, _)| path.to_owned())
-            .collect::<Vec<_>>();
-        for path in stale {
-            sources.set_bytes(db, &path, None);
-        }
-        for (path, bytes) in binaries {
-            sources.set_bytes(db, &path, Some(bytes));
-        }
         let settings = &config.settings;
         let pack_roots = config.pack_roots.clone();
         let input = ProjectWorkspaceInput::builder(
@@ -1129,6 +1166,10 @@ impl Project {
     /// Committed project files, by project-relative path.
     pub(crate) fn files(&self) -> impl Iterator<Item = (&str, SourceFile)> {
         self.sources.members()
+    }
+
+    pub(crate) fn files_under(&self, directory: &str) -> Vec<String> {
+        self.sources.members_under(directory)
     }
 
     /// Effective immutable text, sharing storage with disk/overlay owners.

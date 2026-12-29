@@ -34,6 +34,15 @@ pub(crate) fn encoded_response<T: serde::Serialize>(
     result: &T,
     encoding: crate::outbound::Encoding,
 ) -> Vec<crate::Outbound> {
+    encoded_response_sized(id, result, encoding, 0)
+}
+
+pub(crate) fn encoded_response_sized<T: serde::Serialize>(
+    id: Option<Value>,
+    result: &T,
+    encoding: crate::outbound::Encoding,
+    capacity: usize,
+) -> Vec<crate::Outbound> {
     let Some(id) = id else {
         return Vec::new();
     };
@@ -48,7 +57,7 @@ pub(crate) fn encoded_response<T: serde::Serialize>(
         id: &id,
         result,
     };
-    match encoding.try_encode(&response) {
+    match encoding.try_encode(&response, capacity) {
         Ok(message) => vec![message],
         Err(error) => error_response(
             Some(id),
@@ -70,10 +79,6 @@ pub(crate) fn error_response(id: Option<Value>, code: i32, message: &str) -> Vec
 
 pub(crate) fn invalid_params(id: Option<Value>) -> Vec<Value> {
     error_response(id, -32602, "invalid parameters")
-}
-
-pub(crate) fn request_key(id: &Value) -> String {
-    serde_json::to_string(id).unwrap_or_else(|_| id.to_string())
 }
 
 pub(crate) fn decode<T: DeserializeOwned>(value: Value) -> Result<T, serde_json::Error> {

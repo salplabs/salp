@@ -348,15 +348,18 @@ pub async fn capture(
     }
     // Binary files the index reads keep their bytes; one that cannot be
     // read stays a path stub, as every other asset is.
-    let mut binaries = std::collections::BTreeMap::new();
-    let mut reads = stream::iter(binary_paths.iter())
-        .map(|path| async move { (path, sources.read_shared(fs, path).await) })
-        .buffered(SNAPSHOT_READ_CONCURRENCY);
-    while let Some((path, result)) = reads.next().await {
-        if let Ok(content) = result {
-            binaries.insert(path.to_string(), content.shared_bytes());
+    let read_binaries = async {
+        let mut binaries = std::collections::BTreeMap::new();
+        let mut reads = stream::iter(binary_paths.iter())
+            .map(|path| async move { (path, sources.read_shared(fs, path).await) })
+            .buffered(SNAPSHOT_READ_CONCURRENCY);
+        while let Some((path, result)) = reads.next().await {
+            if let Ok(content) = result {
+                binaries.insert(path.to_string(), content.shared_bytes());
+            }
         }
-    }
+        binaries
+    };
     // Captured config text governs both pack and dependency exclusions, even
     // when a native project uses a nonstandard config filename.
     let scripts = salp_typescript::load_sources_with_captured(
@@ -365,8 +368,8 @@ pub async fn capture(
         Some(&config_source),
         best_effort,
         &files,
-    )
-    .await;
+    );
+    let (mut binaries, scripts) = future::join(read_binaries, scripts).await;
     let mut scripts = match scripts {
         Ok(scripts) => scripts,
         Err(_) if best_effort => salp_typescript::Sources {

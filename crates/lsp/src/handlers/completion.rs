@@ -13,14 +13,22 @@ use salp_analysis::plain_snippet;
 use serde::ser::{SerializeSeq, SerializeStruct};
 use serde_json::{json, Value};
 
-/// Completion reply serialized directly from cached `Arc<[CompletionItem]>`
+/// Completion reply serialized directly from cached `Arc<Vec<CompletionItem>>`
 /// entries, injecting `command` and compact resolve `data` without cloning
 /// every item or allocating a `serde_json::Value` map per candidate.
 pub(crate) struct CompletionReply {
-    items: Arc<[CompletionItem]>,
+    items: Arc<Vec<CompletionItem>>,
     language: Language,
     handle: u64,
     is_incomplete: bool,
+}
+
+impl CompletionReply {
+    pub(crate) fn wire_capacity(&self) -> usize {
+        // The entity typing trace carries ~290 bytes per item. Reserve one
+        // bounded buffer without walking the list or sizing every string.
+        self.items.len().min(512) * 320
+    }
 }
 
 impl serde::Serialize for CompletionReply {

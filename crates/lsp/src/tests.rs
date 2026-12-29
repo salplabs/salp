@@ -1,6 +1,5 @@
 //! Protocol scheduling and integration tests over the public analysis boundary.
 use crate::dispatcher::Dispatcher;
-use crate::rpc::request_key;
 use crate::{WorkspaceFileEntry, WorkspaceSnapshot};
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
@@ -52,14 +51,14 @@ fn exhausted_budget_still_delivers_completed_semantic_requests() {
         None,
         web_time::Instant::now() + crate::schedulers::DIAGNOSTIC_DEBOUNCE,
     );
-    server
-        .semantic_tokens
-        .inject(salp_analysis::SemanticResult {
-            key: request_key(&json!(123)),
+    server.semantic_tokens.inject(
+        json!(123),
+        salp_analysis::SemanticResult {
             version: 1,
             tokens: Some(Box::new([0, 0, 1, 0, 0])),
             cancelled: Default::default(),
-        });
+        },
+    );
     let responses = server.poll_diagnostics_with_budget(false, Some(Duration::ZERO));
     assert_eq!(responses.len(), 1);
     assert_eq!(responses[0]["id"], 123);
@@ -2050,27 +2049,27 @@ fn cancelled_token_completion_does_not_consume_a_same_id_replacement() {
         None,
         web_time::Instant::now() + crate::schedulers::DIAGNOSTIC_DEBOUNCE,
     );
-    server
-        .semantic_tokens
-        .inject(salp_analysis::SemanticResult {
-            key: request_key(&json!(777)),
+    server.semantic_tokens.inject(
+        json!(777),
+        salp_analysis::SemanticResult {
             version: 1,
             tokens: Some(Box::new([0, 0, 1, 0, 0])),
             cancelled: Arc::new(AtomicBool::new(true)),
-        });
+        },
+    );
     let responses = server.poll_diagnostics_with_budget(false, Some(Duration::ZERO));
     assert!(responses
         .iter()
         .all(|response| response.get("id") != Some(&json!(777))));
     assert!(server.semantic_tokens.has_work());
-    server
-        .semantic_tokens
-        .inject(salp_analysis::SemanticResult {
-            key: request_key(&json!(777)),
+    server.semantic_tokens.inject(
+        json!(777),
+        salp_analysis::SemanticResult {
             version: 1,
             tokens: Some(Box::new([0, 0, 1, 5, 0])),
             cancelled: Default::default(),
-        });
+        },
+    );
     let responses = server.poll_diagnostics_with_budget(false, Some(Duration::ZERO));
     let response = responses
         .iter()

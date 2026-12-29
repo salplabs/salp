@@ -5716,6 +5716,7 @@ name = "salp_text"
 version = "0.1.0"
 dependencies = [
  "lsp-types",
+ "memchr",
 ]
 
 [[package]]
