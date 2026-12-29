@@ -82,7 +82,9 @@ function tokenize(text: string, state: number, runs: TokenRuns): number {
       at = length
       runs.add(0, at, COMMENT)
     } else if (state !== SLASH || first === ASTERISK) {
-      const end = state === STAR && first === SLASH_CHAR ? 1 : endOfComment(text, 0)
+      // A star completing an opener cannot also start the closing delimiter.
+      const end =
+        state === STAR && first === SLASH_CHAR ? 1 : endOfComment(text, state === SLASH ? 1 : 0)
       at = end < 0 ? length : end
       runs.add(0, at, COMMENT)
       if (end < 0) return BLOCK_COMMENT

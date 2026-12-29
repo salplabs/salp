@@ -32,6 +32,7 @@ it('continues tokens that started earlier', () => {
   expect(tokens('still */ 1', '/* a\n')).toEqual(['comment still */', 'number 1'])
   expect(tokens('/ 1', '/* a *')).toEqual(['comment /', 'number 1'])
   expect(tokens('" b", 2', '"a\\')).toEqual(['string " b"', 'number 2'])
+  expect(tokens('*/ 1', '/')).toEqual(['comment */ 1'])
   expect(tokens('* a */ 1', '/')).toEqual(['comment * a */', 'number 1'])
 })
 
@@ -50,8 +51,8 @@ it('knows the state of the next line for any line', () => {
       seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0
       line += pieces[seed >>> 29]!
     }
-    // Lines start in code or in a block comment.
-    for (const before of ['', '/*\n']) {
+    // Clipped windows can begin in any state.
+    for (const before of ['', '/', '"', '"\\', '//', '/*\n', '/**']) {
       const state = json.tokenize(line, jsonStateAfter(before), new TokenRuns())
       expect(state, before + line).toBe(jsonStateAfter(`${before + line}\n`))
     }
