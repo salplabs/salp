@@ -135,6 +135,12 @@ function isVec3Expr(value: unknown): value is AnimationVec3 {
 
 function parseVec3Expr(value: unknown): AnimationVec3 | undefined {
   if (!isVec3Expr(value)) return undefined
+  // JSON numbers outside the finite range round-trip as null. Keep
+  // the other axes and prevent a malformed constant from becoming a map.
+  if (value.some(v => typeof v === 'number' && !Number.isFinite(v)))
+    return value.map(v =>
+      typeof v === 'number' && !Number.isFinite(v) ? null : v
+    ) as AnimationVec3
   if (isVec3(value)) {
     return [Number(value[0]) || 0, Number(value[1]) || 0, Number(value[2]) || 0]
   }
@@ -361,10 +367,10 @@ function serializeBoneChannel(channel: AnimationBoneChannel): Record<string, unk
   return bone
 }
 
-export function serializeAnimationDocument(
+export function animationDocumentValue(
   document: AnimationDocument,
   options: { bake?: boolean } = {}
-): string {
+) {
   const animations: Record<string, unknown> = {}
   for (const [id, clip] of Object.entries(document.animations)) {
     const rawClip = document.rawAnimationValues?.[id]
@@ -431,15 +437,18 @@ export function serializeAnimationDocument(
     document.rawAnimations !== undefined && Object.keys(animations).length === 0
       ? document.rawAnimations
       : animations
-  return `${JSON.stringify(
-    {
-      format_version: document.formatVersion || '1.8.0',
-      ...document.extras,
-      animations: serializedAnimations
-    },
-    null,
-    2
-  )}\n`
+  return {
+    format_version: document.formatVersion || '1.8.0',
+    ...document.extras,
+    animations: serializedAnimations
+  }
+}
+
+export function serializeAnimationDocument(
+  document: AnimationDocument,
+  options: { bake?: boolean } = {}
+): string {
+  return `${JSON.stringify(animationDocumentValue(document, options), null, 2)}\n`
 }
 
 export function cloneAnimationDocument(document: AnimationDocument): AnimationDocument {
@@ -453,7 +462,11 @@ export function mergeAnimationDocuments(
   incoming: AnimationDocument,
   options?: { prefix?: string }
 ): AnimationDocument {
-  const next = cloneAnimationDocument(target)
+  const next = {
+    ...target,
+    animations: { ...target.animations },
+    ...(target.rawAnimationValues ? { rawAnimationValues: { ...target.rawAnimationValues } } : {})
+  }
   const prefix = options?.prefix?.trim() ?? ''
   for (const [sourceId, clip] of Object.entries(incoming.animations)) {
     const base = prefix ? `${prefix}.${sourceId}` : sourceId
@@ -883,9 +896,8 @@ export function removeBoneKeyframeChannelAt(
     next.rawBones !== undefined ||
     Object.prototype.hasOwnProperty.call(next.rawBoneValues ?? {}, bone)
   )
-    return next
-  removeBoneChannelKey(next, bone, time, channelKey)
-  return next
+    return clip
+  return removeBoneChannelKey(next, bone, time, channelKey) ? next : clip
 }
 
 /** Remove one channel/time marker for the supplied bones, skipping excluded bones. */
@@ -897,19 +909,16 @@ export function removeAnimationChannelClusterAt(
   options?: { excludeBones?: string[] }
 ): AnimationClip {
   const next = editClip(clip, bones, [channelKey])
-  if (next.rawBones !== undefined) return next
+  if (next.rawBones !== undefined) return clip
   const selected = new Set(bones)
   const excluded = new Set(options?.excludeBones ?? [])
-  for (const bone of Object.keys(next.bones)) {
-    if (
-      !selected.has(bone) ||
-      excluded.has(bone) ||
-      Object.prototype.hasOwnProperty.call(next.rawBoneValues ?? {}, bone)
-    )
+  let changed = false
+  for (const bone of selected) {
+    if (excluded.has(bone) || Object.prototype.hasOwnProperty.call(next.rawBoneValues ?? {}, bone))
       continue
-    removeBoneChannelKey(next, bone, time, channelKey)
+    if (removeBoneChannelKey(next, bone, time, channelKey)) changed = true
   }
-  return next
+  return changed ? next : clip
 }
 
 /** Remove all authored animation data for one bone, without touching geometry. */
@@ -921,8 +930,8 @@ export function removeAnimationBoneData(clip: AnimationClip, boneName: string): 
     next.rawBones !== undefined ||
     Object.prototype.hasOwnProperty.call(next.rawBoneValues ?? {}, boneName)
   )
-    return next
-  if (!Object.prototype.hasOwnProperty.call(next.bones, boneName)) return next
+    return clip
+  if (!Object.prototype.hasOwnProperty.call(next.bones, boneName)) return clip
   delete next.bones[boneName]
   return next
 }
@@ -942,7 +951,7 @@ export function moveKeyframe(
     bones ? [] : EVENT_TRACK_NAMES
   )
   const destination = roundedAnimationTime(toTime)
-  if (!Number.isFinite(destination) || timesEqual(fromTime, toTime)) return next
+  if (!Number.isFinite(destination) || timesEqual(fromTime, toTime)) return clip
   const filter = bones == null ? null : new Set(bones)
   const excluded = new Set(options?.excludeBones ?? [])
   const toStamp = String(destination)
@@ -955,11 +964,11 @@ export function moveKeyframe(
   }
 
   // A timeline drag must never silently destroy an existing destination key.
-  // Returning an unchanged clone lets the UI surface a conflict and preserve
+  // Returning the original clip lets the UI surface a conflict and preserve
   // both authored values for an explicit follow-up action.
-  for (const [boneName, channel] of Object.entries(next.bones)) {
-    if (filter && !filter.has(boneName)) continue
-    if (excluded.has(boneName)) continue
+  for (const boneName of filter ?? Object.keys(next.bones)) {
+    const channel = next.bones[boneName]
+    if (!channel || excluded.has(boneName)) continue
     for (const key of ['position', 'rotation', 'scale'] as const) {
       // A constant has one visible key at zero. Promote it on the cloned
       // channel so it follows the same collision and move rules as a map.
@@ -984,9 +993,9 @@ export function moveKeyframe(
     }
 
   let moved = false
-  for (const [boneName, channel] of Object.entries(next.bones)) {
-    if (filter && !filter.has(boneName)) continue
-    if (excluded.has(boneName)) continue
+  for (const boneName of filter ?? Object.keys(next.bones)) {
+    const channel = next.bones[boneName]
+    if (!channel || excluded.has(boneName)) continue
     for (const key of ['position', 'rotation', 'scale'] as const) {
       const mod = channel[key]
       if (!isKeyframeMap(mod)) continue
@@ -1030,7 +1039,7 @@ export function moveKeyframe(
       }
     }
   }
-  if (!moved) return next
+  if (!moved) return clip
   const maxTime = Math.max(destination, ...keyframeTimesFromClip(next), next.animation_length ?? 0)
   if (maxTime > 0) next.animation_length = maxTime
   return next
@@ -1497,7 +1506,7 @@ export function editClip(
   channels: readonly (keyof BonePose)[] = TRANSFORM_CHANNELS,
   events: readonly AnimationEventTrackName[] = []
 ): AnimationClip {
-  const next = { ...clip, bones: { ...clip.bones } }
+  const next = { ...clip, bones: !bones.length && events.length ? clip.bones : { ...clip.bones } }
   if (clip.rawBoneValues) next.rawBoneValues = { ...clip.rawBoneValues }
   for (const name of bones) {
     const original = clip.bones[name]
@@ -1507,8 +1516,6 @@ export function editClip(
     for (const key of channels) {
       const map = original[key]
       if (isKeyframeMap(map)) target[key] = { ...map }
-      else if (Array.isArray(map) && map.some(v => typeof v === 'number' && !Number.isFinite(v)))
-        target[key] = JSON.parse(JSON.stringify(map))
       const handles = original.editorBezier?.[key]
       if (handles) target.editorBezier![key] = { ...handles }
     }
@@ -1649,11 +1656,18 @@ export function setBoneKeyframeChannelValue(
   options?: AnimationChannelWriteOptions
 ): AnimationClip {
   const next = editClip(clip, [bone], [channelKey])
-  const { mutated } = mutateBoneKeyframeChannelValue(next, bone, time, channelKey, value, options)
-  if (!mutated) return next
+  const { mutated, changed } = mutateBoneKeyframeChannelValue(
+    next,
+    bone,
+    time,
+    channelKey,
+    value,
+    options
+  )
+  if (!mutated) return clip
   const maxTime = extendedLength(clip, next, time)
   if (maxTime > 0) next.animation_length = maxTime
-  return next
+  return changed || clip.animation_length !== next.animation_length ? next : clip
 }
 
 /** Convert an authored channel key between Simple and Pre/Post formats. */

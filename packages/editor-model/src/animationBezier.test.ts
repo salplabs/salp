@@ -292,3 +292,26 @@ describe('Bézier animation authoring', () => {
     expect(result.error).toContain('neighboring Bézier')
   })
 })
+
+it('opens version 1 sidecars and stores only curved bones in version 2', async () => {
+  const doc = curved()
+  doc.animations.test!.bones.other = { scale: 2 }
+  const native = await parseAnimationDocument(serializeAnimationDocument(doc))
+  const data = JSON.parse(serializeAnimationEditorData(doc)!)
+  expect(data.version).toBe(2)
+  expect(data.authored.test.bones.other).toBeUndefined()
+  const old = JSON.stringify({
+    version: 1,
+    curves: data.curves,
+    bakedSource: serializeAnimationDocument(doc),
+    authoredSource: serializeAnimationDocument(doc, { bake: false })
+  })
+  const restored = await restoreAnimationEditorData(native, old)
+  expect(serializeAnimationEditorData(restored)).toBe(serializeAnimationEditorData(doc))
+  native.animations.test!.bones.other!.scale = 3
+  const updated = await restoreAnimationEditorData(native, JSON.stringify(data))
+  expect(updated.animations.test!.bones.other!.scale).toBe(3)
+  expect(updated.animations.test!.bones.root!.editorBezier).toEqual(
+    doc.animations.test!.bones.root!.editorBezier
+  )
+})

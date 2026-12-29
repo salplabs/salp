@@ -736,7 +736,7 @@ function faceToValue(face: FaceUv | undefined) {
   }
 }
 
-function boneToValue(bone: EditableBone) {
+export function boneToValue(bone: EditableBone) {
   if (bone.rawValue !== undefined) return bone.rawValue
   const raw = bone.rawFields ?? {}
   return {
@@ -808,28 +808,32 @@ function locatorToValue(locator: EditableLocator) {
   }
 }
 
-export function serializeGeometryDocument(document: GeometryDocument): string {
-  const value = {
+export function geometryToValue(geometry: EditableGeometry): unknown {
+  return geometry.rawValue !== undefined
+    ? geometry.rawValue
+    : {
+        ...geometry.extras,
+        description:
+          geometry.rawDescription !== undefined
+            ? geometry.rawDescription
+            : {
+                ...geometry.descriptionExtras,
+                ...geometry.description,
+                ...geometry.rawDescriptionFields
+              },
+        bones: geometry.rawBones !== undefined ? geometry.rawBones : geometry.bones.map(boneToValue)
+      }
+}
+
+export function geometryDocumentValue(document: GeometryDocument) {
+  return {
     format_version: document.formatVersion || '1.12.0',
     ...document.extras,
-    'minecraft:geometry': document.geometries.map(geometry =>
-      geometry.rawValue !== undefined
-        ? geometry.rawValue
-        : {
-            ...geometry.extras,
-            description:
-              geometry.rawDescription !== undefined
-                ? geometry.rawDescription
-                : {
-                    ...geometry.descriptionExtras,
-                    ...geometry.description,
-                    ...geometry.rawDescriptionFields
-                  },
-            bones:
-              geometry.rawBones !== undefined ? geometry.rawBones : geometry.bones.map(boneToValue)
-          }
-    )
+    'minecraft:geometry': document.geometries.map(geometryToValue)
   }
+}
+export function serializeGeometryDocument(document: GeometryDocument): string {
+  const value = geometryDocumentValue(document)
   return `${JSON.stringify(value, null, 2)}\n`
 }
 
