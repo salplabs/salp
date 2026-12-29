@@ -102,7 +102,8 @@ export class TokenRuns {
 
   /** Becomes a copy of other runs, keeping its own memory. */
   copy({ data, length }: TokenRuns): void {
-    if (this.data.length < length) this.data = new Int32Array(data.length)
+    if (this.data.length < length)
+      this.data = new Int32Array(Math.max(length, this.data.length * 2))
     for (let index = 0; index < length; index++) this.data[index] = data[index]!
     this.length = length
   }

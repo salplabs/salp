@@ -128,23 +128,26 @@ export function replaceSelections(
   replace: (range: SelectionRange, index: number) => Replacement,
   group?: string
 ): void {
-  const changes: Change[] = []
-  const carets: SelectionRange[] = []
   const { ranges, main } = model.selection
+  const changes: Change[] = new Array(ranges.length)
+  const carets: SelectionRange[] = new Array(ranges.length)
+  let count = 0
   let shift = 0
   let end = 0
-  ranges.forEach((range, index) => {
+  for (let index = 0; index < ranges.length; index++) {
+    const range = ranges[index]!
     const { from = rangeFrom(range), to = rangeTo(range), insert, caret } = replace(range, index)
     // Two carets that delete towards each other must not delete the same text twice.
     const start = Math.max(from, end)
     end = Math.max(to, start)
     if (start !== end || insert)
-      changes.push({ from: start, to: end, insert: model.text.create(insert) })
+      changes[count++] = { from: start, to: end, insert: model.text.create(insert) }
     const head = start + shift + (caret ?? insert.length)
-    carets.push({ anchor: head, head })
+    carets[index] = { anchor: head, head }
     shift += insert.length - (end - start)
-  })
-  if (changes.length) model.edit({ changes, selection: createSelection(carets, main), group })
+  }
+  changes.length = count
+  if (count) model.edit({ changes, selection: createSelection(carets, main), group })
 }
 
 /** What closes a character when it is typed, or an empty string. */

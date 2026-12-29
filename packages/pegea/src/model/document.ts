@@ -104,7 +104,8 @@ export class EditorDocument {
     if (!this.canEdit()) return false
     if (!edit.changes.length) return true
     const changes = sortChanges(edit.changes)
-    if (edit.history !== false) this.history.record(this, { ...edit, changes })
+    if (edit.history !== false)
+      this.history.record(this, changes === edit.changes ? edit : { ...edit, changes })
     this.apply(changes)
     return true
   }
@@ -140,7 +141,7 @@ export class UndoHistory implements History {
   constructor(private readonly now: () => number = () => performance.now()) {}
 
   record({ text }: EditorDocument, { changes, selection, group }: DocumentEdit): void {
-    this.redoSteps = []
+    this.redoSteps.length = 0
     const time = this.now()
     const inverse = invertChanges(text, changes)
     const last = this.undoSteps.at(-1)
