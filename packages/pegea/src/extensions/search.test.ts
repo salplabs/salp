@@ -6,6 +6,7 @@ import { mainRange, singleSelection } from '../model/selection'
 import { Text } from '../text/text'
 import { createEditor, stubPage } from '../testPage'
 import { Matcher, type SearchQuery } from './matcher'
+import { linkedEditing } from './linkedEditing'
 import { Search } from './search'
 import { SelectionMatches } from './selectionMatches'
 
@@ -184,6 +185,28 @@ it('highlights the other places of the selected text', () => {
   matches.dispose()
 })
 
+it('scans selection highlights once per window and keeps matches inside the covered range', () => {
+  // The run of five crosses the 65,536-character window. The final pair straddles the overscan edge.
+  const source = ('aa aa'.padEnd(65_535) + 'aaaaa').padEnd(69_999) + 'aa'
+  const { model, view } = createEditor(source)
+  vi.spyOn(view, 'visibleRange', 'get').mockReturnValue({ from: 0, to: 35_000 })
+  const shown = vi.spyOn(view, 'showMarks')
+  const matches = new SelectionMatches(view)
+  const slice = vi.spyOn(model.text, 'slice')
+  model.select(singleSelection(5, 3))
+  const found = new MarkBuffer()
+  shown.mock.calls[0]![0].collect(0, source.length, found)
+  expect(Array.from(found.from.subarray(0, found.length))).toEqual([0, 65_535, 65_537])
+  expect(Array.from(found.to.subarray(0, found.length))).toEqual([2, 65_537, 65_539])
+  expect(slice.mock.calls.filter(([from, to]) => to - from > 2)).toHaveLength(2)
+  model.select(singleSelection(0, 2))
+  found.clear()
+  shown.mock.calls[0]![0].collect(0, source.length, found)
+  expect(Array.from(found.from.subarray(0, found.length))).toEqual([3, 65_535, 65_537])
+  matches.dispose()
+  view.dispose()
+})
+
 it('keeps reversed and separate scopes anchored while navigating, replacing and undoing', () => {
   const { model, view } = createEditor('aa aa aa aa')
   model.select({
@@ -306,6 +329,51 @@ it('preserves the case of each source after expanding captures', () => {
   search.query = { text: '(foo)', replacement: 'bar', preserveCase: true, isRegex: true }
   expect(search.replaceAll()).toBe(4)
   expect(model.text.toString()).toBe('BAR Bar bar bar')
+  search.dispose()
+  view.dispose()
+})
+
+it('keeps explicit replacements inside the search scope during linked editing', async () => {
+  for (const all of [false, true]) {
+    const { model, view } = createEditor('t.foo + t.foo')
+    model.select(singleSelection(2, 5))
+    linkedEditing(Int32Array.of(2, 10), 3, () => false)(view)
+    expect(model.extendEdit).toBeDefined()
+    const search = new Search(view)
+    search.query = { text: 'foo', replacement: 'bar', inSelection: true }
+    if (all) expect(await search.replaceAll()).toBe(1)
+    else expect(search.replace()).toBe(true)
+    expect(model.text.toString()).toBe('t.bar + t.foo')
+    expect(model.extendEdit).toBeUndefined()
+    model.undo()
+    expect(model.text.toString()).toBe('t.foo + t.foo')
+    search.dispose()
+    view.dispose()
+  }
+})
+
+it('does not repeat zero-width matches at a split surrogate pair', async () => {
+  const prefix = 'a'.repeat(8191)
+  const suffix = '😀' + 'x'.repeat(70000)
+  const { model, view } = createEditor(prefix + suffix)
+  const search = new Search(view)
+  search.query = { text: '(?=😀)', isRegex: true, replacement: '!' }
+  expect(await search.replaceAll()).toBe(1)
+  expect(model.text.toString()).toBe(prefix + '!' + suffix)
+  search.dispose()
+  view.dispose()
+})
+
+it('drops obsolete whole-word hits while rescanning a large paste', () => {
+  const { model, view } = createEditor('foo')
+  const search = new Search(view)
+  search.query = { text: 'foo', replacement: 'bar', wholeWord: true }
+  expect(search.count).toBe(1)
+  model.edit({ changes: [{ from: 3, to: 3, insert: model.text.create('x'.repeat(300000)) }] })
+  expect(search.isComplete).toBe(false)
+  expect(search.go(1)).toBe(false)
+  expect(search.replace()).toBe(false)
+  expect(model.text.slice(0, 4)).toBe('foox')
   search.dispose()
   view.dispose()
 })

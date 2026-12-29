@@ -1,6 +1,34 @@
 import { describe, expect, it } from 'vite-plus/test'
 import { json, jsonStateAfter } from '../language/json'
 import { CHUNK_SIZE, Text } from './text'
+import { MERGE_SIZE } from './tree'
+
+it('keeps newline tables independent when switching between small and large chunks', () => {
+  const sparse = Text.of('first\nsecond')
+  const block = '\n'.repeat(CHUNK_SIZE)
+  const dense = Text.of(block)
+  expect(dense.lines).toBe(CHUNK_SIZE + 1)
+  // Copy a long matching prefix, then truncate the next table to the shorter final chunk.
+  const changed = block.slice(0, MERGE_SIZE + 1) + 'x' + block.slice(MERGE_SIZE + 2)
+  const text = Text.of(block + changed + block.slice(0, MERGE_SIZE))
+  expect(text.lineStart(CHUNK_SIZE + MERGE_SIZE + 2)).toBe(CHUNK_SIZE + MERGE_SIZE + 3)
+  expect(text.lines).toBe(2 * CHUNK_SIZE + MERGE_SIZE)
+  expect(text.lineStart(text.lines - 1)).toBe(text.length)
+  expect(dense.lineStart(CHUNK_SIZE)).toBe(CHUNK_SIZE)
+  expect(sparse.lineStart(1)).toBe(6)
+  expect(Text.of('a\nb').lineStart(1)).toBe(2)
+})
+
+it('counts matching newlines when sizing the buffer for a short remaining tail', () => {
+  for (const count of [MERGE_SIZE - 1, MERGE_SIZE]) {
+    const prefix = '\n'.repeat(count)
+    const first = prefix + 'a'.repeat(CHUNK_SIZE - count - 2) + '\n\n'
+    const second = prefix + 'b'.repeat(CHUNK_SIZE - count - 1) + '\n'
+    const text = Text.of(first + second)
+    expect(text.lines).toBe(2 * count + 4)
+    expect(text.lineStart(text.lines - 1)).toBe(text.length)
+  }
+})
 
 /** Deterministic, so a failure can be repeated. */
 function random(seed: number) {

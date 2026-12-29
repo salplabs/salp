@@ -164,11 +164,7 @@ export function codeLens(view: EditorView, source: LensSource) {
     const { text } = model
     const buffer = found
     buffer.clear()
-    marks.collect(
-      text.lineStart(from),
-      to >= text.lines ? text.length : text.lineStart(to) - 1,
-      buffer
-    )
+    marks.collect(text.lineStart(from), text.lineEnd(to - 1), buffer)
     const lines = buffer.to
     let n = 0
     for (let i = 0; i < buffer.length; i++) {

@@ -62,19 +62,35 @@ export class Room {
     below.sort((a, b) => box[a * 4 + 1]! - box[b * 4 + 1]!)
     /** Pairs of a card that got in the way, and where its lower end was before. */
     const inTheWay = [by, top + height]
+    let end = inTheWay.length
     for (const node of below) {
       const x = box[node * 4]!
       const from = box[node * 4 + 1]!
       let y = from
-      for (let at = 0; at < inTheWay.length; at += 2) {
-        const place = inTheWay[at]! * 4
-        const distance = from - inTheWay[at + 1]!
-        const isBelow = x < box[place]! + box[place + 2]! && x + box[node * 4 + 2]! > box[place]!
-        if (isBelow && distance >= 0)
-          y = Math.max(y, box[place + 1]! + box[place + 3]! + Math.min(this.gap, distance))
+      let kept = 0
+      for (let at = 0; at < end; at += 2) {
+        const other = inTheWay[at]!
+        const before = inTheWay[at + 1]!
+        const distance = from - before
+        if (distance >= 0) {
+          const place = other * 4
+          const bottom = box[place + 1]! + box[place + 3]!
+          // Later cards start at least as low as this one, so even the full gap fits.
+          if (bottom + this.gap <= from) continue
+          if (x < box[place]! + box[place + 2]! && x + box[node * 4 + 2]! > box[place]!)
+            y = Math.max(y, bottom + Math.min(this.gap, distance))
+        }
+        if (kept !== at) {
+          inTheWay[kept] = other
+          inTheWay[kept + 1] = before
+        }
+        kept += 2
       }
+      end = kept
+      if (!end) break
       if (y === from) continue
-      inTheWay.push(node, from + box[node * 4 + 3]!)
+      inTheWay[end++] = node
+      inTheWay[end++] = from + box[node * 4 + 3]!
       this.move(node, y)
       this.pushes.push({ by, height, node, x, y, from })
     }

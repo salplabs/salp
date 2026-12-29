@@ -153,3 +153,26 @@ fn feature_anchor_covers_every_workspace_feature() {
         report("Shared feature selection", &findings)
     );
 }
+
+#[test]
+fn oxfmt_and_oxc_share_one_source() {
+    let metadata: serde_json::Value =
+        serde_json::from_str(&cargo(&["metadata", "--locked", "--format-version", "1"])).unwrap();
+    let sources: BTreeSet<_> = metadata["packages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|package| {
+            matches!(
+                package["name"].as_str(),
+                Some("oxc" | "oxc_parser" | "oxc_ast" | "oxc_formatter" | "oxc_formatter_core")
+            )
+        })
+        .map(|package| package["source"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        sources.len(),
+        1,
+        "update Oxc and Oxfmt together: {sources:?}"
+    );
+}
