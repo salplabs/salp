@@ -111,8 +111,8 @@ export function createWorkbenchWorkspace(
       status.cursor = cursor
     },
     'open-path': editor.openPath,
-    'open-source': path => {
-      void editor.openSource(path, { preview: false })
+    'open-source': (path, position) => {
+      void editor.openSource(path, { preview: false, position })
     },
     'open-with': editor.openWith,
     'reveal-path': editor.revealPath,
@@ -254,7 +254,7 @@ export function createWorkbenchWorkspace(
                   'split-tab': tabId => api.onSplitTab(tabId, id),
                   'open-path': payload => api.onOpenPath(id, payload),
                   'reveal-path': path => emit('reveal-path', path),
-                  'open-source': path => emit('open-source', path),
+                  'open-source': (path, position) => emit('open-source', path, position),
                   'open-with': request => emit('open-with', request),
                   'footer-hints-change': hints => api.onGroupFooterHintsChange(id, hints)
                 }

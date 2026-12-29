@@ -567,7 +567,7 @@ fn lint_fails_on_schema_findings() {
     );
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(
-        stderr.matches("× missing required property").count() >= 2,
+        stderr.matches("× Missing required property").count() >= 2,
         "expected fancy miette diagnostics with × prefix:\n{stderr}"
     );
     assert!(

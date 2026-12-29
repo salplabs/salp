@@ -55,18 +55,19 @@ export class Row {
   stale = true
   /** Where it is on the canvas. */
   top = NaN
-  /** Where the DOM has it. */
-  placedTop = NaN
+  /** Free space above it and on its left in the DOM. */
+  gap = NaN
   left = NaN
   /** Labels and their offsets in the text, in order. */
   labels: readonly Label[] = NO_LABELS
   labelOffsets: readonly number[] = []
 
-  /** What the painter wrote last, to write only differences. One node per run. */
+  /** What the painter wrote last, to write only differences. One node per run, or a single one. */
   readonly painted = new TokenRuns()
   readonly nodes: globalThis.Text[] = []
   paintedText = ''
-  hasPaintedLabels = false
+  /** Spans, a gradient behind a single text, or labels. Only the painter knows which is which. */
+  look = 0
   /** Which preparation by the surface is current, or 0 since what it shows has changed. */
   prepared = 0
 

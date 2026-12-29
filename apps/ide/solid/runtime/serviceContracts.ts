@@ -1,3 +1,4 @@
+import type { SourcePosition } from '../../app/workbench/editor/editorRegistry'
 import type { ProfileSummary } from '~/shared/buildProfiles'
 import type { MinecraftSyncController } from '~/composables/useMinecraftSync'
 import type { Accessor, Signal } from '@solidjs/signals'
@@ -326,7 +327,7 @@ export type EditorWorkspaceDependencies = {
     readonly openPath: EventHandler<'open-path'>
     readonly selectTab?: (select: () => void) => void
     readonly preservesFocus?: () => boolean
-    openSource(path: string, options?: { preview?: boolean }): unknown
+    openSource(path: string, options?: { preview?: boolean; position?: SourcePosition }): unknown
     readonly openWith: EventHandler<'open-with'>
     readonly revealPath: EventHandler<'reveal-path'>
   }

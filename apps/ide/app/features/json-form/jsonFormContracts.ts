@@ -42,6 +42,9 @@ export const JSON_FORM_COMMANDS = [
   'expand',
   'collapse',
   'edit',
+  'add',
+  'rename',
+  'selectAlike',
   'moveDown',
   'moveUp',
   'duplicate',
@@ -60,14 +63,16 @@ type JsonFormEditorCapabilities = JsonFormCommandTarget & {
   query?: () => string
   setQuery?: (value: string) => void
   problemCount?: () => number
+  /** Whether anything is worse than a warning. */
+  hasErrors?: () => boolean
   nextProblem?: () => void
-  problems?: () => ReadonlyArray<{
-    pointer: string
+  /** The first problems, each with its place in words. */
+  problems?: (count: number) => ReadonlyArray<{
     location: string
     message: string
     severity: string
   }>
-  revealProblem?: (pointer: string) => void
+  revealProblem?: (index: number) => void
   showAllOptional?: () => boolean
   toggleShowAllOptional?: () => void
   showKeys?: () => boolean

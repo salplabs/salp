@@ -49,7 +49,6 @@
   --salp-graph-canvas: var(--salp-surface-muted);
   --salp-graph-node: var(--salp-surface);
   --salp-graph-grid: color-mix(in srgb, var(--salp-text-muted) 22%, transparent);
-  --salp-graph-grid-major: color-mix(in srgb, var(--salp-text-muted) 9%, transparent);
 }
 :root.dark {
   color-scheme: dark;
@@ -109,5 +108,4 @@
   --salp-graph-canvas: var(--salp-color-neutral-950);
   --salp-graph-node: var(--salp-surface-elevated);
   --salp-graph-grid: color-mix(in srgb, var(--salp-text-muted) 16%, transparent);
-  --salp-graph-grid-major: color-mix(in srgb, var(--salp-text-muted) 6%, transparent);
 }

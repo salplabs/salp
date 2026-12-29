@@ -1,15 +1,13 @@
 import { existsSync } from 'node:fs'
-import { mkdtemp, readFile, rm } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { readFile } from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
-import { build, preview } from 'vite-plus'
-import { median, openBrowser, pause } from './chromium.mjs'
+import { median, openBrowser, pause, servePage } from './chromium.mjs'
 
 /**
  * Measures the editor in a real browser, where layout, the graphics card and memory count as well.
- * Fails when something got slower than `limits.json` allows. An idle computer runs slower than a busy
- * one, so each browser also does some fixed work, and its times count relative to that. Usage:
+ * Fails when something got slower than `limits.json` allows. The speed of the processor changes all
+ * the time, so the page also does a little fixed work with everything it measures. That work, the
+ * probe, is taken out of the time, which then counts relative to how long the probe took. Usage:
  *
  *   pnpm bench:browser [--dom] [--rounds=5]
  *
@@ -19,15 +17,20 @@ const root = fileURLToPath(new URL('browser', import.meta.url))
 const usesGpu = !process.argv.includes('--dom')
 const rounds = Number(process.argv.find(name => name.startsWith('--rounds='))?.slice(9) ?? 5)
 const MEGABYTE = 1 << 20
-/** How long the fixed work took on the computer that the limits are for, at full speed. */
-const FIXED_WORK_MS = 0.4
+/** How long a probe takes at full speed on the computer that the limits are for, an M1. */
+const PROBE_MS = 0.142
 const unitOf = name => (name.startsWith('memory') ? 'MB' : name.startsWith('garbage') ? 'KB' : 'ms')
-const isTime = name => unitOf(name) === 'ms'
 
 async function measure({ send, evaluate, load, metric }, url) {
   const heap = async () => {
     await send('HeapProfiler.collectGarbage')
     return (await metric('JSHeapUsedSize')) / 1e6
+  }
+  const results = {}
+  const scaled = {}
+  const record = (name, value, atFullSpeed = value) => {
+    results[name] = value
+    scaled[name] = atFullSpeed
   }
   const KEY = { key: 'x', code: 'KeyX', windowsVirtualKeyCode: 88 }
   /** Does something once per frame. Typing uses real keys, so what the browser does for them counts. */
@@ -37,27 +40,31 @@ async function measure({ send, evaluate, load, metric }, url) {
     for (let frame = 0; frame < frames; frame++) {
       await send('Input.dispatchKeyEvent', { type: 'keyDown', text: 'x', ...KEY })
       await send('Input.dispatchKeyEvent', { type: 'keyUp', ...KEY })
-      await evaluate('bench.nextFrame()')
+      await evaluate('bench.probeFrame()')
       if (rest) await pause(rest)
     }
     if ((await evaluate('bench.length()')) !== length + frames) throw new Error('A key got lost.')
   }
   /** Milliseconds that the page's main thread works for something, with layout and painting. */
-  const workOf = async action => {
+  const recordWork = async (name, action, count = 1) => {
+    await evaluate('bench.takeProbes()')
     const before = await metric('TaskDuration')
     await action()
-    return ((await metric('TaskDuration')) - before) * 1000
+    const total = ((await metric('TaskDuration')) - before) * 1000
+    const probes = await evaluate('bench.takeProbes()')
+    const time = (total - probes.time) / count
+    record(name, time, (time * PROBE_MS * probes.count) / probes.time)
   }
-  const perFrame = async action => {
+  const recordFrames = async (name, action) => {
     const frames = 200
     await run(action, 60)
-    return (await workOf(() => run(action, frames))) / frames
+    await recordWork(name, () => run(action, frames), frames)
   }
   /** Opens the text and shows it. Time spent waiting for the screen does not count. */
-  const openAgain = () => workOf(() => evaluate(`bench.open(${usesGpu}).then(bench.nextFrame)`))
+  const openAgain = () => evaluate(`bench.open(${usesGpu}).then(bench.nextFrame)`)
   /** The same, with everything that the browser does until the text is on the screen. */
   const openAndPaint = () =>
-    workOf(() => evaluate(`bench.open(${usesGpu}).then(bench.nextFrame).then(bench.nextFrame)`))
+    evaluate(`bench.open(${usesGpu}).then(bench.nextFrame).then(bench.nextFrame)`)
   /** Kilobytes that the page allocates per frame, whether they are still needed or not. */
   const perFrameGarbage = async action => {
     const frames = 200
@@ -73,68 +80,55 @@ async function measure({ send, evaluate, load, metric }, url) {
       children.reduce((total, child) => total + sum(child), selfSize)
     return sum(profile.head) / frames / 1024
   }
-  const results = {}
   await load(url, 'window.bench?.isReady')
+  await evaluate('bench.warmUp()')
   const empty = await heap()
   await evaluate(`bench.generate(${MEGABYTE})`)
+  await evaluate('bench.takeProbes()')
   const opened = await evaluate(`bench.open(${usesGpu})`)
+  const probes = await evaluate('bench.takeProbes()')
   for (const [part, time] of Object.entries(opened))
-    results[`open 1 MB, first time: ${part}`] = time
+    record(`open 1 MB, first time: ${part}`, time, (time * PROBE_MS * probes.count) / probes.time)
   await evaluate('bench.forgetText()')
   await pause(1500)
-  results['memory with 1 MB open'] = (await heap()) - empty
+  record('memory with 1 MB open', (await heap()) - empty)
   await evaluate('bench.goToMiddle()')
-  const slowdown = (await perFrame('work')) / FIXED_WORK_MS
-  results['type'] = await perFrame('type')
+  await recordFrames('type', 'type')
   // As fast as people type. The processor slows down in between, so each key takes longer.
-  results['type, 8 keys a second'] = (await workOf(() => run('type', 40, 125))) / 40
-  results['scroll by a line'] = await perFrame('scroll')
-  results['scroll by a line, slowest frames'] = await evaluate(`bench.slowest('scroll', 300)`)
-  results['jump 3 pages'] = await perFrame('jump')
-  results['garbage per typed character'] = await perFrameGarbage('type')
-  results['garbage per scrolled line'] = await perFrameGarbage('scroll')
+  await recordWork('type, 8 keys a second', () => run('type', 40, 125), 40)
+  await recordFrames('scroll by a line', 'scroll')
+  const slowest = await evaluate(`bench.slowest('scroll', 300)`)
+  record('scroll by a line, slowest frames', slowest.time, slowest.probes * PROBE_MS)
+  await recordFrames('jump 3 pages', 'jump')
+  record('garbage per typed character', await perFrameGarbage('type'))
+  record('garbage per scrolled line', await perFrameGarbage('scroll'))
   await evaluate(`bench.close(), bench.generate(${MEGABYTE})`)
-  results['open 1 MB, next time'] = await openAgain()
+  await recordWork('open 1 MB, next time', openAgain)
   await evaluate('bench.close()')
-  results['open and paint 1 MB, next time'] = await openAndPaint()
+  await recordWork('open and paint 1 MB, next time', openAndPaint)
   await evaluate(`bench.close(), bench.generate(${20 * MEGABYTE})`)
-  results['open 20 MB, next time'] = await openAgain()
+  await recordWork('open 20 MB, next time', openAgain)
   await pause(1500)
   await evaluate('bench.goToMiddle()')
-  results['type in 20 MB'] = await perFrame('type')
-  results['jump 3 pages in 20 MB'] = await perFrame('jump')
+  await recordFrames('type in 20 MB', 'type')
+  await recordFrames('jump 3 pages in 20 MB', 'jump')
   await evaluate('bench.close(), bench.forgetText()')
   await pause(500)
-  results['memory after closing 20 MB'] = (await heap()) - empty
-  const scaled = Object.fromEntries(
-    Object.entries(results).map(([name, value]) => [name, isTime(name) ? value / slowdown : value])
-  )
+  record('memory after closing 20 MB', (await heap()) - empty)
   return { results, scaled }
 }
 
-const outDir = await mkdtemp(join(tmpdir(), 'salp-bench-page-'))
-await build({ root, configFile: false, logLevel: 'error', build: { outDir, emptyOutDir: true } })
-const server = await preview({
-  root,
-  configFile: false,
-  logLevel: 'error',
-  build: { outDir },
-  preview: { host: '127.0.0.1', port: 0 }
-})
 const runs = []
-try {
+await servePage(root, async url => {
   for (let round = 0; round < rounds; round++) {
     const browser = await openBrowser()
     try {
-      runs.push(await measure(browser, server.resolvedUrls.local[0]))
+      runs.push(await measure(browser, url))
     } finally {
       await browser.close()
     }
   }
-} finally {
-  await server.close()
-  await rm(outDir, { recursive: true, force: true })
-}
+})
 
 const limitsPath = new URL('limits.json', import.meta.url)
 const allLimits = existsSync(limitsPath) ? JSON.parse(await readFile(limitsPath, 'utf8')) : {}

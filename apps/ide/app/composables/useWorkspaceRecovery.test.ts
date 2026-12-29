@@ -213,12 +213,12 @@ describe('workspace recovery', () => {
       await vi.waitFor(() => expect(first.snapshot()?.viewStates[visual.id]).toBeDefined())
       expect(first.snapshot()?.viewStates[visual.id]?.value).toEqual({})
       session.updateViewState!(draft =>
-        jsonFormEditorDefinition.actionAdapter.writeState(draft, { focus: '/minecraft:entity' })
+        jsonFormEditorDefinition.actionAdapter.writeState(draft, { page: '/minecraft:entity' })
       )
       // No checkpoint/save call: the view-state command must schedule recovery.
       await vi.waitFor(() =>
         expect(first.snapshot()?.viewStates[visual.id]?.value).toMatchObject({
-          jsonForm: { focus: '/minecraft:entity' }
+          jsonForm: { page: '/minecraft:entity' }
         })
       )
       const saved = structuredClone(first.snapshot()!)
@@ -227,7 +227,7 @@ describe('workspace recovery', () => {
       await restarted.recovery.open(restarted.project.currentProject()!)
       const restored = restarted.documents.tabs().find(tab => tab.id === visual.id)!
       const restoredSession = restarted.documents.tabHost.acquire(restored)
-      expect(restoredSession.viewState).toMatchObject({ jsonForm: { focus: '/minecraft:entity' } })
+      expect(restoredSession.viewState).toMatchObject({ jsonForm: { page: '/minecraft:entity' } })
     } finally {
       await first.close()
       await restarted?.close()

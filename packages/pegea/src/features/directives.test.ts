@@ -3,7 +3,7 @@ import { expect, it } from 'vite-plus/test'
 import { TOKEN_ROLES } from '../language/tokens'
 import { json } from '../language/json'
 import { MarkBuffer } from '../marks/markSet'
-import { createEditor, stubPage } from '../testPage'
+import { createEditor, rowTokens, stubPage } from '../testPage'
 import { Text } from '../text/text'
 import { readDirectives, showDirectives } from './directives'
 
@@ -69,7 +69,10 @@ it('follows edits', () => {
   showDirectives(view)
   view.flush()
   const shown = () =>
-    [...view.content.querySelectorAll('.salp-code-function')].map(node => node.textContent)
+    view.rows.all
+      .flatMap(rowTokens)
+      .filter(([role]) => role === 'function')
+      .map(([, text]) => text.trim())
   const edit = (from: number, to: number, insert: string) => {
     view.model.edit({ changes: [{ from, to, insert: Text.of(insert) }] })
     view.flush()

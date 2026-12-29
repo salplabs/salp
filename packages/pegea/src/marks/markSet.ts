@@ -54,7 +54,8 @@ const merged = new MarkBuffer()
  * around it, and the chunks between it and the edit before.
  */
 export class MarkSet {
-  private marks: Int32Array<ArrayBuffer> = new Int32Array(0)
+  /** @internal */
+  marks: Int32Array<ArrayBuffer> = new Int32Array(0)
   private chunks = 0
   /**
    * By chunk: where it starts in the text, where its marks end at most, and how many it has.
@@ -62,7 +63,8 @@ export class MarkSet {
    */
   private base = new Int32Array(0)
   private reach = new Int32Array(0)
-  private counts = new Int32Array(0)
+  /** @internal */
+  counts = new Int32Array(0)
   private shiftedFrom = 0
   private shift = 0
   /** At least as long as the longest reach, to find the first chunk that gets to a position. */
@@ -209,21 +211,6 @@ export class MarkSet {
     if (!isInserted) insert()
   }
 
-  /** How many marks start before a position. */
-  countBefore(position: number): number {
-    const last = this.chunkFrom(position) - 1
-    if (last < 0) return 0
-    let count = 0
-    for (let chunk = 0; chunk < last; chunk++) count += this.counts[chunk]!
-    const base = this.startOf(last)
-    let at = last * CHUNK * FIELDS
-    for (const end = at + this.counts[last]! * FIELDS; at < end; at += FIELDS) {
-      if (base + this.marks[at]! >= position) break
-      count++
-    }
-    return count
-  }
-
   /** Moves the marks along with the text. Marks whose text was deleted disappear. */
   apply(changes: Changes): void {
     if (!this.total || !changes.length) return
@@ -282,12 +269,13 @@ export class MarkSet {
     return null
   }
 
-  private startOf(chunk: number): number {
+  /** @internal */
+  startOf(chunk: number): number {
     return this.base[chunk]! + (chunk < this.shiftedFrom ? 0 : this.shift)
   }
 
-  /** The first chunk that starts at or after a position. */
-  private chunkFrom(position: number): number {
+  /** @internal The first chunk that starts at or after a position. */
+  chunkFrom(position: number): number {
     let low = 0
     let high = this.chunks
     while (low < high) {
@@ -347,4 +335,19 @@ function isDeleted(position: number, changes: Changes): boolean {
   for (let index = 0; index < changes.length; index++)
     if (changes[index]!.from < position && position < changes[index]!.to) return true
   return false
+}
+
+/** How many marks start before a position. Not a method, so that only those who count load it. */
+export function countBefore(set: MarkSet, position: number): number {
+  const last = set.chunkFrom(position) - 1
+  if (last < 0) return 0
+  let count = 0
+  for (let chunk = 0; chunk < last; chunk++) count += set.counts[chunk]!
+  const base = set.startOf(last)
+  let at = last * CHUNK * FIELDS
+  for (const end = at + set.counts[last]! * FIELDS; at < end; at += FIELDS) {
+    if (base + set.marks[at]! >= position) break
+    count++
+  }
+  return count
 }

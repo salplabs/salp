@@ -1,0 +1,1523 @@
+import {
+  ARRAY,
+  changesFor,
+  Edits,
+  type JsonEdit,
+  NONE,
+  OBJECT,
+  STRING,
+  Tape
+} from '@salpland/json-source/tape'
+import { Strings } from '@salpland/catena/strings'
+import {
+  changesTo,
+  singleSelection,
+  type Changes,
+  type EditorDocument,
+  type Text,
+  type Update
+} from '@salpland/pegea/document'
+import { controlFor, GROUP, isVector, LIST } from './control'
+import {
+  isSuggested,
+  propertyOf,
+  withItemMembers,
+  type FormJsonType,
+  type FormProperty,
+  type FormSchema
+} from './formSchema'
+import { lineOf, typeOf, type ValueType } from './formText'
+import { humanizeKey, jsonValueType, schemaValueTypes, starterValue } from './formValues'
+import type { FormFix, FormIssue } from './formValidation'
+import { findIssues, type FoundIssue } from './issuePlaces'
+import { ABSENT, FIELD, PROBLEM, Rows } from './rows'
+import { Shapes } from './shapes'
+
+/** What a form remembers about a value, wherever the value goes. */
+const OPEN = 1
+const SELECTED = 2
+/** The search found a setting that this group doesn't have. */
+const OFFERS = 4
+
+/** Numbers go to other values once theirs are gone, so a handle also says which time it is. */
+const HANDLE = 2 ** 24
+
+/** What opens by itself in a file that nobody has opened before: about as much as a screen shows. */
+const FIRST_ROWS = 60
+/** More than this offered at once hides what was found in the file. */
+const MOST_OFFERS = 200
+/** So many groups with new schemas are listed one by one. */
+const MOST_GROUPS = 8
+
+export interface FormOptions {
+  /** The part of the file that the form shows. */
+  readonly root?: string
+  /** Shows one group at a time instead of a tree. */
+  readonly isPaged?: boolean
+  /** Groups that were open the last time. */
+  readonly open?: readonly string[]
+  /** The group that a paged form starts with. */
+  readonly page?: string
+  /** The values of the outermost group can change, but none can come or go. */
+  readonly isRootFixed?: boolean
+  readonly showsAll?: boolean
+  /** What the value is called if it is no group. */
+  readonly rootLabel?: string
+}
+
+export interface Candidate {
+  readonly name: string
+  readonly schema: FormSchema | null
+}
+
+/** What a row shows, wherever it goes. An absent setting is known by its owner and name. */
+export interface Place {
+  readonly handle: number
+  readonly name: string | null
+  /** How far below its value a problem is, or 0. */
+  readonly problem: number
+}
+
+/**
+ * The lines of a form for a file, or a part of it. It follows every edit of the text, whoever makes
+ * it. A value that changes leaves all lines where they are, and anything else lists only the group
+ * again in which it happened.
+ */
+export class FormDocument {
+  readonly tape: Tape
+  readonly rows = new Rows()
+  /** The group whose members are listed, or the value itself if it is none. */
+  root = NONE
+  /** The row that commands are for, or {@link NONE}. */
+  active = NONE
+  selectedCount = 0
+  problems: readonly FormIssue[] = []
+  query = ''
+  isReadonly = false
+  /** Lists every setting that the file could have, not only those that it has. */
+  showsAll: boolean
+  isPaged: boolean
+  /** The value that somebody edits, which a search keeps showing until that is over. */
+  held = NONE
+
+  private readonly strings = new Strings()
+  private readonly shapes = new Shapes(this.strings)
+  private readonly labels: string[] = []
+  private readonly lowerLabels: string[] = []
+  /** Where rows go while a single group is listed, and the row that the first one will have. */
+  private readonly part = new Rows()
+  private target = this.rows
+  private offset = 0
+  private readonly base: string
+  private baseHandle = NONE
+  private readonly isRootFixed: boolean
+  private readonly rootLabel: string | undefined
+  /** The group that a paged form shows. */
+  private page: string
+  private pageHandle = NONE
+  private place: Place | null = null
+
+  private flags = new Uint8Array(64)
+  /** The entry of every number that a value got. */
+  private entries = new Int32Array(64)
+  /** How many values had the number before. */
+  private uses = new Int32Array(64)
+  private readonly models: (FormSchema | null | undefined)[] = []
+  /** The version of the text that the model is an answer for. */
+  private modelVersions = new Int32Array(64)
+  private readonly spare: number[] = []
+  private idCount = 0
+
+  private issues: ReadonlyMap<string, readonly FormIssue[]> = new Map()
+  /** The values with problems in the order of the file, and the number of each. */
+  private problemEntries = new Int32Array(0)
+  private problemHandles: number[] = []
+  private problemPointers: string[] = []
+  /** The problems came while the text was broken. */
+  private isUnplaced = false
+
+  /** What somebody is looking for, the way it is compared. */
+  private needle = ''
+  /** How many matches come before each entry, so that a group knows at once what is inside. */
+  private matches: Int32Array | null = null
+  private ownMatch = new Uint8Array(0)
+  /** The text as it is searched, for as long as somebody does. */
+  private searched: { readonly text: Text; readonly lower: string } | null = null
+
+  /** The numbers of some entries that an edit brings into another order. */
+  private moved: { first: number; ids: Int32Array } | null = null
+  /** Nothing has been opened yet, because there was nothing. */
+  private isFresh: boolean
+  private readonly listeners = new Set<(isSameShape: boolean) => void>()
+  private stop: () => void
+  /** Where the open groups are, until that changes. */
+  private pointers: string[] | null = null
+
+  constructor(
+    readonly document: EditorDocument,
+    options: FormOptions = {}
+  ) {
+    this.base = options.root ?? ''
+    this.isRootFixed = !!options.isRootFixed
+    this.rootLabel = options.rootLabel
+    this.isPaged = !!options.isPaged
+    this.showsAll = !!options.showsAll
+    this.page = options.page ?? this.base
+    this.tape = new Tape(document.text, this.strings)
+    this.isFresh = !options.open
+    if (options.open) for (const pointer of options.open) this.openAt(pointer)
+    else this.openFirst()
+    this.list()
+    this.stop = document.subscribe(update => this.follow(update))
+  }
+
+  /** Runs after the form has followed an edit. Lines stay where they are if only values changed. */
+  subscribe(listener: (isSameShape: boolean) => void): () => void {
+    this.listeners.add(listener)
+    return () => this.listeners.delete(listener)
+  }
+
+  dispose(): void {
+    this.stop()
+    this.listeners.clear()
+  }
+
+  /** Nobody looks at the form, so edits of the text can wait. */
+  pause(): void {
+    this.stop()
+    this.stop = () => {}
+  }
+
+  /** Follows the text again, with everything that has happened to it in the meantime as one edit. */
+  resume(): void {
+    this.stop()
+    const { document, tape } = this
+    this.stop = document.subscribe(update => this.follow(update))
+    const { text } = document
+    if (text !== tape.text)
+      this.follow({ after: text, changes: changesTo(tape.text, text.toString()) })
+  }
+
+  get isBroken(): boolean {
+    return this.tape.isBroken || !this.tape.count
+  }
+
+  get canEdit(): boolean {
+    return !this.isReadonly && !this.isBroken
+  }
+
+  private changed(isSameShape: boolean): void {
+    this.listeners.forEach(listener => listener(isSameShape))
+  }
+
+  // Following the text
+
+  private follow({ after, changes }: Pick<Update, 'after' | 'changes'>): void {
+    if (!changes.length) return
+    const { tape, moved } = this
+    const { count } = tape
+    const wasBroken = this.isBroken
+    if (!tape.update(after, changes)) {
+      this.changed(wasBroken)
+      return
+    }
+    const { container, first, isSameShape, hasMoved } = tape.damage
+    if (moved)
+      for (let at = 0; at < moved.ids.length; at++) tape.setNode(moved.first + at, moved.ids[at]!)
+    else for (let at = 0; at < tape.lostCount; at++) this.release(tape.lost[at]!)
+    this.moved = null
+    if (moved || hasMoved) tape.retag(this.entries, moved ? moved.first : first)
+    if (isSameShape && !moved && !this.query && !wasBroken && !this.hasOtherVectors()) {
+      this.changed(true)
+      return
+    }
+    this.pointers = null
+    // The file has loaded only now.
+    if (this.isFresh) this.openFirst()
+    const hasSameProblems = this.followProblems()
+    if (this.needle) this.search()
+    const isPart = hasSameProblems && !wasBroken && container !== NONE && this.canListPart
+    if (isPart) this.listGroup(container, tape.count - count)
+    else this.list()
+    this.changed(false)
+  }
+
+  /** Whether a list has become numbers that share a row, or stopped being that. */
+  private hasOtherVectors(): boolean {
+    const { tape, rows } = this
+    const { container, first, end } = tape.damage
+    for (let at = container; at !== NONE && at < end; at = at < first ? first : at + 1) {
+      if (tape.kind(at) !== ARRAY || tape.after(at) - at > 5) continue
+      const row = rows.of(at)
+      if (row === NONE || !this.isOpen(at) || tape.after(at) === at + 1) continue
+      const isListed = rows.parent[row + 1] === row && row + 1 < rows.count
+      if (!this.isPaged && isListed === isVector(tape, at, rows.schema[row]!)) return true
+    }
+    return false
+  }
+
+  // Numbers for values that the form has something to say about
+
+  private idOf(entry: number): number {
+    let id = this.tape.node(entry)
+    if (id !== NONE) return id
+    id = this.spare.pop() ?? this.idCount++
+    if (id === this.flags.length) {
+      this.flags = grownTo(this.flags, new Uint8Array(id * 2))
+      this.entries = grownTo(this.entries, new Int32Array(id * 2))
+      this.uses = grownTo(this.uses, new Int32Array(id * 2))
+      this.modelVersions = grownTo(this.modelVersions, new Int32Array(id * 2))
+    }
+    this.flags[id] = 0
+    this.models[id] = undefined
+    this.modelVersions[id] = -1
+    this.entries[id] = entry
+    this.tape.setNode(entry, id)
+    return id
+  }
+
+  private release(id: number): void {
+    if (this.flags[id]! & SELECTED) this.selectedCount--
+    this.flags[id] = 0
+    this.models[id] = undefined
+    this.entries[id] = NONE
+    this.uses[id]!++
+    this.spare.push(id)
+  }
+
+  /** A number that stays with a value for as long as there is one, and never means another. */
+  private handleOf(entry: number): number {
+    const id = this.idOf(entry)
+    return this.uses[id]! * HANDLE + id
+  }
+
+  /** Where the value of a handle is now, or {@link NONE}. */
+  entryOf(handle: number): number {
+    if (handle < 0) return NONE
+    const id = handle % HANDLE
+    return this.uses[id] === (handle - id) / HANDLE ? this.entries[id]! : NONE
+  }
+
+  private hasFlag(entry: number, flag: number): boolean {
+    const id = this.tape.node(entry)
+    return id !== NONE && (this.flags[id]! & flag) !== 0
+  }
+
+  private setFlag(entry: number, flag: number): void {
+    // A new number can come with a new array.
+    const id = this.idOf(entry)
+    this.flags[id]! |= flag
+  }
+
+  // What is open
+
+  isOpen(entry: number): boolean {
+    return this.hasFlag(entry, OPEN)
+  }
+
+  private openAt(pointer: string): void {
+    const entry = this.tape.find(pointer)
+    this.pointers = null
+    if (entry !== NONE && this.tape.kind(entry) <= ARRAY) this.setFlag(entry, OPEN)
+  }
+
+  /** Opens groups level by level, as long as everything fits on a screen. */
+  private openFirst(): void {
+    const { tape } = this
+    const root = this.findBase()
+    if (root === NONE || tape.kind(root) > ARRAY) return
+    this.isFresh = false
+    this.pointers = null
+    let count = tape.childCount(root)
+    const waiting = [root]
+    for (let next = 0; next < waiting.length; next++) {
+      const group = waiting[next]!
+      for (let at = group + 1; at < tape.after(group); at = tape.after(at)) {
+        if (tape.kind(at) > ARRAY || tape.after(at) === at + 1) continue
+        const inner = tape.childCount(at)
+        if (count + inner > FIRST_ROWS) continue
+        count += inner
+        this.setFlag(at, OPEN)
+        waiting.push(at)
+      }
+    }
+  }
+
+  setOpen(entry: number, isOpen: boolean, isDeep = false): void {
+    if (entry === NONE || this.tape.kind(entry) > ARRAY) return
+    const { tape } = this
+    const end = isDeep ? tape.after(entry) : entry + 1
+    this.pointers = null
+    for (let at = entry; at < end; at++) {
+      if (tape.kind(at) > ARRAY) continue
+      if (isOpen) this.setFlag(at, OPEN)
+      else if (tape.node(at) !== NONE) this.flags[tape.node(at)]! &= ~OPEN
+    }
+    this.relistGroup(entry)
+  }
+
+  openPointers(): readonly string[] {
+    if (this.pointers) return this.pointers
+    const open: number[] = []
+    for (let id = 0; id < this.idCount; id++)
+      if (this.flags[id]! & OPEN) open.push(this.entries[id]!)
+    return (this.pointers = this.tape.pointers(open.sort((a, b) => a - b)))
+  }
+
+  setShowsAll(showsAll: boolean): void {
+    if (showsAll === this.showsAll) return
+    this.showsAll = showsAll
+    this.relist()
+  }
+
+  // Pages
+
+  get pagePointer(): string {
+    return this.page
+  }
+
+  /** The value that the form is for, wherever it goes. */
+  private findBase(): number {
+    const { base, tape, baseHandle } = this
+    if (!base) return tape.count ? 0 : NONE
+    let entry = this.entryOf(baseHandle)
+    // Something with the same name takes its place, but the next item of a list is another value.
+    if (entry !== NONE || (baseHandle !== NONE && /\/\d+(\/|$)/.test(base))) return entry
+    entry = tape.find(base)
+    if (entry !== NONE) this.baseHandle = this.handleOf(entry)
+    return entry
+  }
+
+  /** The page is the outermost one. */
+  get isAtTop(): boolean {
+    return !this.isPaged || this.root === this.findBase()
+  }
+
+  setPaged(isPaged: boolean): void {
+    if (isPaged === this.isPaged) return
+    this.isPaged = isPaged
+    // The row that somebody looks at stays on the screen.
+    if (!isPaged) this.openAround(this.root)
+    else if (this.active !== NONE) {
+      this.page = this.tape.pointer(this.ownerOf(this.active))
+      this.pageHandle = NONE
+    }
+    this.relist()
+  }
+
+  /** Opens a group and everything around it. */
+  private openAround(entry: number): void {
+    this.pointers = null
+    for (let at = entry; at !== NONE; at = this.tape.parent(at)) this.setFlag(at, OPEN)
+  }
+
+  /** Shows a group as the page. */
+  enter(entry: number): void {
+    if (this.tape.kind(entry) > ARRAY) return
+    this.page = this.tape.pointer(entry)
+    this.pageHandle = NONE
+    this.place = null
+    this.query = ''
+    this.search()
+    this.relist()
+  }
+
+  /** Goes to the group around the page, with the page as its active row. */
+  leave(): boolean {
+    if (this.isAtTop || this.root === NONE) return false
+    const { root, tape } = this
+    this.enter(tape.parent(root))
+    this.activate(this.rows.of(root))
+    return true
+  }
+
+  // Schemas
+
+  /** What the members of a group have to look like. */
+  shapeOf(entry: number, declared: FormSchema | null): FormSchema | null {
+    const id = this.tape.node(entry)
+    const model = id === NONE ? null : this.models[id]
+    if (model?.items) return declared ? withItemMembers(declared, model) : model
+    return model && (model.properties.length || model.dynamic) ? model : declared
+  }
+
+  memberSchema(shape: FormSchema | null, entry: number): FormSchema | null {
+    if (!shape) return null
+    return this.shapes.of(shape).member(this.tape.key(entry))
+  }
+
+  /** What a value has to look like, from its row or by going there from the outside. */
+  schemaAt(entry: number): FormSchema | null {
+    const { tape } = this
+    const path: number[] = []
+    for (let at = entry; at !== NONE; at = tape.parent(at)) path.push(at)
+    let schema: FormSchema | null = null
+    for (let index = path.length - 2; index >= 0; index--)
+      schema = this.memberSchema(this.shapeOf(path[index + 1]!, schema), path[index]!)
+    return schema
+  }
+
+  /**
+   * The handles of groups whose members are on the screen or lead there, and whose schema is
+   * unknown or belongs to an older text. Schemas can depend on values.
+   */
+  wanted(first: number, last: number): number[] {
+    const { rows, tape } = this
+    const { version } = this.document
+    const handles = new Set<number>()
+    const want = (entry: number) => {
+      if (entry === NONE || tape.kind(entry) > ARRAY) return
+      if (this.modelVersions[this.idOf(entry)] !== version) handles.add(this.handleOf(entry))
+    }
+    if (this.isBroken || this.root === NONE) return []
+    for (let at = this.root; at !== NONE; at = tape.parent(at)) want(at)
+    let parent = NONE
+    for (let row = Math.max(0, first); row <= last && row < rows.count; row++) {
+      if (rows.kind[row] === FIELD && this.showsMembers(row)) want(rows.entry[row]!)
+      if (rows.parent[row] === parent) continue
+      parent = rows.parent[row]!
+      for (let up = parent; up !== NONE; up = rows.parent[up]!) want(rows.entry[up]!)
+    }
+    return [...handles]
+  }
+
+  /** What the language server said about some groups. They may be gone by now. */
+  setModels(
+    handles: readonly number[],
+    models: readonly (FormSchema | null)[],
+    version: number
+  ): void {
+    const groups: number[] = []
+    handles.forEach((handle, index) => {
+      const entry = this.entryOf(handle)
+      if (entry === NONE) return
+      const id = this.tape.node(entry)
+      const model = models[index]!
+      if ((this.models[id] ?? null) !== model) groups.push(entry)
+      this.models[id] = model
+      this.modelVersions[id] = version
+    })
+    if (!groups.length) return
+    if (this.needle) this.countMatches()
+    if (!this.canListPart || groups.length > MOST_GROUPS) this.list()
+    else for (const group of groups) this.listGroup(group)
+    this.changed(false)
+  }
+
+  /** What the language server said may not be true any more. It stays until there is an answer. */
+  outdate(): void {
+    this.modelVersions.fill(-1)
+  }
+
+  // Problems
+
+  setIssues(issues: ReadonlyMap<string, readonly FormIssue[]>): void {
+    this.issues = issues
+    const { problems, problemEntries, isUnplaced } = this
+    this.findProblems()
+    const isSame =
+      !isUnplaced &&
+      problems.length === this.problems.length &&
+      problems.every(
+        (issue, at) =>
+          problemEntries[at] === this.problemEntries[at] && isSameIssue(issue, this.problems[at]!)
+      )
+    // Most edits change nothing about what is wrong.
+    if (!isSame) this.relist()
+  }
+
+  /**
+   * Problems stay with their values, and go with them. Returns false if they are not in the same
+   * order any more.
+   */
+  private followProblems(): boolean {
+    if (this.isUnplaced) {
+      this.findProblems()
+      return false
+    }
+    const { problemHandles, problemEntries } = this
+    let isSame = true
+    let last = 0
+    for (let at = 0; at < problemHandles.length; at++) {
+      const entry = this.entryOf(problemHandles[at]!)
+      isSame &&= entry >= last
+      last = problemEntries[at] = entry
+    }
+    if (isSame) return true
+    const { problems, problemPointers } = this
+    const found: Problem[] = []
+    problems.forEach((issue, at) => {
+      const entry = problemEntries[at]!
+      if (entry !== NONE) found.push({ entry, issue, pointer: problemPointers[at]! })
+    })
+    this.placeProblems(found)
+    return false
+  }
+
+  private findProblems(): void {
+    const found: Problem[] = []
+    this.isUnplaced = this.isBroken
+    if (!this.isBroken && this.issues.size)
+      findIssues(this.tape, this.issues, (entry, { issue, pointer }) =>
+        found.push({ entry, issue, pointer })
+      )
+    this.placeProblems(found)
+  }
+
+  private placeProblems(found: Problem[]): void {
+    found.sort((a, b) => a.entry - b.entry)
+    this.problems = found.map(({ issue }) => issue)
+    this.problemPointers = found.map(({ pointer }) => pointer)
+    this.problemEntries = Int32Array.from(found, ({ entry }) => entry)
+    this.problemHandles = found.map(({ entry }) => this.handleOf(entry))
+  }
+
+  /** The fixes for the problem in a row. */
+  fixesOf(row: number): readonly FormFix[] {
+    const isProblem = this.canEdit && this.rows.kind[row] === PROBLEM
+    return (isProblem && this.problems[this.rows.detail[row]!]!.fixes) || []
+  }
+
+  /** Uses a fix for the problem in a row. Its value may have moved since the server looked. */
+  fix(row: number, { edit }: FormFix): boolean {
+    const { tape } = this
+    let entry = this.rows.entry[row]!
+    const known = this.problemPointers[this.rows.detail[row]!]!.split('/')
+    const path = edit.pointer.split('/')
+    let depth = 0
+    for (let at = entry; at > 0; at = tape.parent(at)) depth++
+    let shared = 0
+    while (shared < depth && path[shared + 1] === known[shared + 1]) shared++
+    for (; depth > shared; depth--) entry = tape.parent(entry)
+    const pointer = [tape.pointer(entry), ...path.slice(shared + 1)].join('/')
+    return this.edit({ ...edit, pointer })
+  }
+
+  /** The number of the first problem at an entry or behind it. */
+  private firstProblem(entry: number): number {
+    let low = 0
+    let high = this.problemEntries.length
+    while (low < high) {
+      const middle = (low + high) >> 1
+      if (this.problemEntries[middle]! < entry) low = middle + 1
+      else high = middle
+    }
+    return low
+  }
+
+  /** How many problems there are in a group, without its own. */
+  problemsInside(entry: number): number {
+    return this.firstProblem(this.tape.after(entry)) - this.firstProblem(entry + 1)
+  }
+
+  /** The value that has a problem, by its number. */
+  problemEntry(index: number): number {
+    return this.problemEntries[index] ?? NONE
+  }
+
+  /** The value with the next problem behind a row, starting again at the top. */
+  nextProblem(): number {
+    const { problemEntries, active } = this
+    if (!problemEntries.length) return NONE
+    const from = active === NONE ? -1 : this.rows.entry[active]!
+    return problemEntries[this.firstProblem(from + 1)] ?? problemEntries[0]!
+  }
+
+  // Search
+
+  setQuery(query: string): void {
+    if (query === this.query) return
+    this.query = query
+    this.search()
+    this.relist()
+  }
+
+  private search(): void {
+    this.needle = this.query.trim().toLowerCase()
+    if (!this.needle) {
+      this.clearOffers()
+      this.matches = this.searched = null
+      this.ownMatch = new Uint8Array(0)
+      return
+    }
+    const { tape, strings, needle } = this
+    const { count, text } = tape
+    if (this.ownMatch.length < count) this.ownMatch = new Uint8Array(count + (count >> 3))
+    else this.ownMatch.fill(0)
+    const own = this.ownMatch
+    // The text is searched as a whole, and only what is found has to know its entry.
+    if (this.searched?.text !== text) this.searched = { text, lower: lowerCase(text.toString()) }
+    const { lower } = this.searched!
+    let entry = 0
+    for (let at = lower.indexOf(needle); at >= 0;) {
+      while (
+        entry < count &&
+        (tape.kind(entry) <= ARRAY ? tape.start(entry) : tape.end(entry)) <= at
+      )
+        entry++
+      if (entry === count) break
+      // Once per value is enough, and a letter can be in a long one many times.
+      let next = at + 1
+      if (tape.memberStart(entry) <= at) {
+        own[entry] = 1
+        next = tape.kind(entry) <= ARRAY ? tape.start(entry) + 1 : tape.end(entry)
+      }
+      at = lower.indexOf(needle, next)
+    }
+    const held = this.entryOf(this.held)
+    if (held !== NONE) own[held] = 1
+    // Names look different in a form, but there are only a few hundred of them.
+    const names = new Uint8Array(strings.size)
+    let hasNames = false
+    for (let key = 0; key < names.length; key++)
+      if ((this.lowerLabels[key] ??= this.labelOf(key).toLowerCase()).includes(needle)) {
+        names[key] = 1
+        hasNames = true
+      }
+    if (hasNames)
+      for (let at = 0; at < count; at++) if (tape.key(at) >= 0 && names[tape.key(at)]) own[at] = 1
+    this.countMatches()
+  }
+
+  /** Settings that somebody may be looking for, and how many matches there are up to each value. */
+  private countMatches(): void {
+    const { tape, ownMatch, flags } = this
+    const { count } = tape
+    this.findOffers()
+    if (!this.matches || this.matches.length <= count)
+      this.matches = new Int32Array(count + 1 + (count >> 3))
+    const { matches } = this
+    let sum = 0
+    for (let at = 0; at < count; at++) {
+      const id = tape.node(at)
+      if (ownMatch[at] || (id !== NONE && flags[id]! & OFFERS)) sum++
+      matches[at + 1] = sum
+    }
+  }
+
+  private clearOffers(): void {
+    for (let id = 0; id < this.idCount; id++) this.flags[id]! &= ~OFFERS
+  }
+
+  /**
+   * Finds groups that could have a setting with such a name. If that is true for too many of them,
+   * only those around the active row offer theirs.
+   */
+  private findOffers(): void {
+    this.clearOffers()
+    if (!this.canEdit) return
+    let offers = 0
+    for (let id = 0; id < this.idCount; id++) {
+      const at = this.entries[id]!
+      if (at === NONE || !this.models[id]) continue
+      const found = this.offersOf(at)
+      if (!found) continue
+      this.flags[id]! |= OFFERS
+      offers += found
+      if (offers > MOST_OFFERS) break
+    }
+    if (offers <= MOST_OFFERS) return
+    this.clearOffers()
+    const { tape, place } = this
+    let entry = place ? this.entryOf(place.handle) : 0
+    if (entry === NONE) entry = 0
+    for (let at = entry; at !== NONE; at = tape.parent(at)) {
+      const id = tape.node(at)
+      if (id !== NONE && this.models[id] && this.offersOf(at)) this.flags[id]! |= OFFERS
+    }
+  }
+
+  private offersOf(owner: number): number {
+    const { tape } = this
+    const model = this.models[tape.node(owner)]
+    if (!model || tape.kind(owner) !== OBJECT) return 0
+    const shape = this.shapes.of(model)
+    const places = shape.search(this.needle)
+    if (!places.length) return 0
+    shape.visit(tape, owner)
+    let count = 0
+    for (const place of places) if (!shape.has(place)) count++
+    return count
+  }
+
+  // Listing
+
+  /** Lists everything again, for example after it has become read-only. */
+  refresh(): void {
+    this.relist()
+  }
+
+  private relist(): void {
+    this.list()
+    this.changed(false)
+  }
+
+  /** Rows of a tree can be listed group by group. */
+  private get canListPart(): boolean {
+    return !this.isPaged && !this.matches && !this.base && this.root === 0 && this.canEdit
+  }
+
+  private relistGroup(group: number): void {
+    if (this.canListPart) this.listGroup(group)
+    else this.list()
+    this.changed(false)
+  }
+
+  /**
+   * Lists the members of one group again, and leaves everything else where it is. If the file has
+   * `grown` in there, whatever is behind the group moves along.
+   */
+  private listGroup(group: number, grown = 0): void {
+    const { tape, rows, part } = this
+    if (group === this.root) {
+      this.list()
+      return
+    }
+    const row = rows.of(group)
+    let end: number
+    if (row === NONE) {
+      if (!grown) return
+      // Nobody sees it, but its place is known from the last row before it.
+      end = 0
+    } else {
+      let first = row + 1
+      while (first < rows.count && rows.kind[first] === PROBLEM) first++
+      end = rows.after(row)
+      const schema = rows.schema[row]!
+      part.clear()
+      if (tape.kind(group) <= ARRAY && this.isOpen(group) && !isVector(tape, group, schema)) {
+        this.target = part
+        this.offset = first
+        const depth = rows.depth[row]! + 1
+        this.listMembers(group, this.shapeOf(group, schema), depth, row, false)
+        this.target = rows
+        this.offset = 0
+      }
+      rows.splice(first, end, part)
+      end = first + part.count
+    }
+    if (grown) {
+      const { entry, count } = rows
+      for (let at = end; at < count; at++) if (entry[at]! > group) entry[at]! += grown
+    }
+    this.active = this.findPlace()
+  }
+
+  private list(): void {
+    const { tape, rows } = this
+    rows.clear()
+    const { isPaged, query } = this
+    this.root = this.findBase()
+    if (this.root === NONE) {
+      this.active = NONE
+      return
+    }
+    const isSearch = !!this.matches
+    if (isPaged && !isSearch) this.root = this.findPage()
+    const isGroup = tape.kind(this.root) <= ARRAY
+    const schema = this.root === 0 ? null : this.schemaAt(this.root)
+    if (!isGroup) this.add(this.root, 0, NONE, 0, schema)
+    else {
+      if (!query) this.addProblems(this.root, 0, NONE)
+      if (isPaged && isSearch) this.listMatches(this.root, schema)
+      else this.listMembers(this.root, this.shapeOf(this.root, schema), 0, NONE, false)
+    }
+    this.active = this.findPlace()
+  }
+
+  private findPage(): number {
+    const { tape } = this
+    const top = this.root
+    const base = tape.pointer(top)
+    let entry = this.entryOf(this.pageHandle)
+    // A page that is gone leads to what was around it.
+    while (entry === NONE) {
+      entry = tape.find(this.page)
+      if (entry !== NONE && tape.kind(entry) > ARRAY && this.page !== base) entry = NONE
+      if (entry === NONE) this.page = this.page.slice(0, this.page.lastIndexOf('/'))
+      if (!this.page.startsWith(base)) {
+        this.page = base
+        entry = top
+        break
+      }
+    }
+    this.pageHandle = this.handleOf(entry)
+    this.page = tape.pointer(entry)
+    return entry
+  }
+
+  private listMembers(
+    owner: number,
+    shape: FormSchema | null,
+    depth: number,
+    parent: number,
+    isWhole: boolean
+  ): void {
+    const { tape, matches, isPaged } = this
+    const end = tape.after(owner)
+    let index = 0
+    for (let at = owner + 1; at < end; at = tape.after(at), index++) {
+      const isFound = !matches || matches[tape.after(at)]! > matches[at]!
+      if (!isFound && !isWhole) continue
+      const schema = this.memberSchema(shape, at)
+      const row = this.add(at, depth, parent, index, schema)
+      if (tape.kind(at) > ARRAY || isPaged || isVector(tape, at, schema)) continue
+      const isForced = !!matches && this.hasInnerMatch(at)
+      if (!isForced && !this.isOpen(at)) continue
+      const isAll = isWhole || (!!matches && !!this.ownMatch[at])
+      this.listMembers(at, this.shapeOf(at, schema), depth + 1, row, isAll)
+    }
+    if (tape.kind(owner) === OBJECT) this.listAbsent(owner, shape, depth, parent)
+  }
+
+  private hasInnerMatch(entry: number): boolean {
+    const matches = this.matches!
+    return matches[this.tape.after(entry)]! > matches[entry + 1]! || this.hasFlag(entry, OFFERS)
+  }
+
+  /** Settings that have to be there, and those that somebody is looking for. */
+  private listAbsent(owner: number, shape: FormSchema | null, depth: number, parent: number): void {
+    if (!shape || !this.canEdit || shape.readOnly) return
+    const known = this.shapes.of(shape)
+    const isSearch = !!this.matches
+    if (isSearch && !this.hasFlag(owner, OFFERS)) return
+    const places = isSearch
+      ? known.search(this.needle)
+      : this.showsAll
+        ? known.shown
+        : known.required
+    if (!places.length) return
+    known.visit(this.tape, owner)
+    for (const place of places)
+      if (!known.has(place)) this.target.add(ABSENT, owner, depth, parent, place, shape)
+  }
+
+  /** All matches one below the other, wherever they are. */
+  private listMatches(owner: number, declared: FormSchema | null): void {
+    const { tape, matches, ownMatch } = this
+    const shape = this.shapeOf(owner, declared)
+    const end = tape.after(owner)
+    let index = 0
+    for (let at = owner + 1; at < end; at = tape.after(at), index++) {
+      if (matches![tape.after(at)] === matches![at]) continue
+      const schema = this.memberSchema(shape, at)
+      if (ownMatch[at]) this.add(at, 0, NONE, index, schema)
+      if (tape.kind(at) <= ARRAY) this.listMatches(at, schema)
+    }
+    if (tape.kind(owner) === OBJECT) this.listAbsent(owner, shape, 0, NONE)
+  }
+
+  private add(
+    entry: number,
+    depth: number,
+    parent: number,
+    index: number,
+    schema: FormSchema | null
+  ): number {
+    const row = this.offset + this.target.add(FIELD, entry, depth, parent, index, schema)
+    if (this.problemEntries.length && !this.query) this.addProblems(entry, depth, parent)
+    return row
+  }
+
+  private addProblems(entry: number, depth: number, parent: number): void {
+    const { problemEntries } = this
+    for (let at = this.firstProblem(entry); problemEntries[at] === entry; at++)
+      this.target.add(PROBLEM, entry, depth, parent, at, null)
+  }
+
+  // The active row and the selection
+
+  /** Makes a row the one that commands are for. */
+  activate(row: number): void {
+    if (row < 0 || row >= this.rows.count) row = NONE
+    this.active = row
+    if (row === NONE) this.place = null
+    else this.place = this.placeAt(row)
+  }
+
+  /** What to remember of a row in order to find it after any edit. */
+  placeAt(row: number): Place {
+    const { rows } = this
+    const entry = rows.entry[row]!
+    return {
+      handle: this.handleOf(entry),
+      name: rows.kind[row] === ABSENT ? this.nameOf(row) : null,
+      problem: rows.kind[row] === PROBLEM ? row - rows.of(entry) : 0
+    }
+  }
+
+  /** The row of a place, or {@link NONE} if it is gone or in a closed group. */
+  rowAt({ handle, name, problem }: Place): number {
+    const { rows } = this
+    const entry = this.entryOf(handle)
+    if (entry === NONE) return NONE
+    const field = rows.of(entry)
+    if (name === null) {
+      for (let row = Math.min(field + problem, rows.count - 1); row > field; row--)
+        if (rows.kind[row] === PROBLEM && rows.entry[row] === entry) return row
+      return field
+    }
+    const added = this.tape.named(entry, name)
+    if (added !== NONE) return rows.of(added)
+    for (let row = field + 1; row < rows.count; row++)
+      if (rows.kind[row] === ABSENT && rows.entry[row] === entry && this.nameOf(row) === name)
+        return row
+    return NONE
+  }
+
+  private findPlace(): number {
+    const { place, rows } = this
+    if (!place) return NONE
+    const entry = this.entryOf(place.handle)
+    if (entry === NONE) {
+      // It was removed, so the next one takes its place.
+      const next = Math.min(this.active, rows.count - 1)
+      this.activate(next)
+      return next
+    }
+    let row = this.rowAt(place)
+    if (row !== NONE) {
+      // It exists now.
+      if (place.name !== null && rows.kind[row] === FIELD) this.activate(row)
+      return row
+    }
+    // What is around it was closed.
+    row = rows.of(entry)
+    for (let up = entry; row === NONE && up > this.root;) {
+      up = this.tape.parent(up)
+      row = rows.of(up)
+    }
+    return row
+  }
+
+  isMarked(entry: number): boolean {
+    return this.hasFlag(entry, SELECTED)
+  }
+
+  isSelected(row: number): boolean {
+    return (
+      this.selectedCount > 0 &&
+      this.rows.kind[row] === FIELD &&
+      this.isMarked(this.rows.entry[row]!)
+    )
+  }
+
+  setSelected(entry: number, isSelected: boolean): void {
+    if (this.hasFlag(entry, SELECTED) === isSelected) return
+    const id = this.idOf(entry)
+    this.flags[id]! ^= SELECTED
+    this.selectedCount += isSelected ? 1 : -1
+  }
+
+  clearSelection(): void {
+    if (!this.selectedCount) return
+    for (let id = 0; id < this.idCount; id++) this.flags[id]! &= ~SELECTED
+    this.selectedCount = 0
+  }
+
+  /** Selects all fields between two rows. */
+  selectRange(from: number, to: number): void {
+    this.clearSelection()
+    for (let row = Math.min(from, to); row <= Math.max(from, to); row++)
+      if (this.rows.kind[row] === FIELD) this.setSelected(this.rows.entry[row]!, true)
+  }
+
+  /** Selects the same setting in all groups of the same kind, whether they are open or not. */
+  selectAlike(entry: number): number {
+    const { tape } = this
+    const key = tape.key(entry)
+    const outer = key < 0 ? NONE : tape.key(tape.parent(entry))
+    this.clearSelection()
+    if (key < 0) return 0
+    const base = this.findBase()
+    for (let at = base; at < tape.after(base); at++) {
+      if (tape.key(at) !== key || tape.kind(at) !== tape.kind(entry)) continue
+      // `value` alone means nothing. The one in `minecraft:health` does.
+      if (at === entry || tape.key(tape.parent(at)) === outer) this.setSelected(at, true)
+    }
+    return this.selectedCount
+  }
+
+  /** What commands are for: the selection, or else the active row. Without what is inside of others. */
+  targets(): number[] {
+    const { rows, active } = this
+    const isField = active !== NONE && rows.kind[active] === FIELD
+    if (!this.selectedCount) return isField ? [rows.entry[active]!] : []
+    return this.chosen(() => true)
+  }
+
+  /** The selected values that something fits, without those inside of others. */
+  private chosen(fits: (entry: number) => boolean): number[] {
+    const chosen: number[] = []
+    for (let id = 0; id < this.idCount; id++)
+      if (this.flags[id]! & SELECTED) chosen.push(this.entries[id]!)
+    chosen.sort((a, b) => a - b)
+    let end = 0
+    return chosen.filter(entry => {
+      if (entry < end || !fits(entry)) return false
+      end = this.tape.after(entry)
+      return true
+    })
+  }
+
+  /** The values that an edit of one is for: all of its kind that are selected along with it. */
+  private alongWith(entry: number, isLike: (entry: number) => boolean): number[] {
+    if (!this.isMarked(entry)) return [entry]
+    // A group around it would take it along.
+    return this.chosen(at => at === entry || (isLike(at) && !isWithin(this.tape, entry, at)))
+  }
+
+  /** Opens everything around a value and makes it active. Returns its row. */
+  reveal(entry: number, isActive = true): number {
+    if (entry === NONE) return NONE
+    const { tape } = this
+    const isOutside = this.rows.of(entry) === NONE
+    if (isOutside) {
+      if (this.isPaged) this.enter(entry > 0 ? tape.parent(entry) : 0)
+      else {
+        this.query = ''
+        this.search()
+        this.openAround(tape.parent(entry))
+        this.relist()
+      }
+    }
+    let row = this.rows.of(entry)
+    // The outermost group has no row, but its problems are at the top.
+    if (row === NONE && entry === this.root && this.rows.kind[0] === PROBLEM) row = 0
+    if (isActive) this.activate(row)
+    return row
+  }
+
+  // What rows say
+
+  /** Whether the members of a row are listed below it. */
+  showsMembers(row: number): boolean {
+    const { rows } = this
+    return rows.parent[row + 1] === row && row + 1 < rows.count
+      ? true
+      : !this.isPaged && this.hasMembers(row) && this.isOpen(rows.entry[row]!)
+  }
+
+  hasMembers(row: number): boolean {
+    const { rows, tape } = this
+    const entry = rows.entry[row]!
+    return (
+      rows.kind[row] === FIELD &&
+      tape.kind(entry) <= ARRAY &&
+      !isVector(tape, entry, rows.schema[row]!)
+    )
+  }
+
+  /** The group that a row is in. */
+  ownerOf(row: number): number {
+    const entry = this.rows.entry[row]!
+    if (this.rows.kind[row] === ABSENT) return entry
+    return entry === this.root ? entry : this.tape.parent(entry)
+  }
+
+  absentProperty(row: number): FormProperty {
+    return this.rows.schema[row]!.properties[this.rows.detail[row]!]!
+  }
+
+  /** What the value of a row has to look like. */
+  schemaOf(row: number): FormSchema | null {
+    return this.rows.kind[row] === ABSENT ? this.absentProperty(row).schema : this.rows.schema[row]!
+  }
+
+  /** The name as it is in the file, or the place of an item. */
+  nameOf(row: number): string {
+    const { rows, tape } = this
+    if (rows.kind[row] === ABSENT) return this.absentProperty(row).name
+    const entry = rows.entry[row]!
+    return tape.key(entry) < 0 ? String(rows.detail[row]!) : tape.keyText(entry)
+  }
+
+  isItem(row: number): boolean {
+    const entry = this.rows.entry[row]!
+    return this.rows.kind[row] === FIELD && entry > 0 && this.tape.key(entry) < 0
+  }
+
+  private labelOf(key: number): string {
+    return (this.labels[key] ??= humanizeKey(this.strings.text(key)))
+  }
+
+  /** The name as people say it. */
+  label(row: number): string {
+    const { rows, tape } = this
+    const title = this.schemaOf(row)?.title
+    if (this.rootLabel && rows.entry[row] === this.root && rows.kind[row] === FIELD)
+      return this.rootLabel
+    if (rows.kind[row] === ABSENT) return title || humanizeKey(this.absentProperty(row).name)
+    const entry = rows.entry[row]!
+    const key = tape.key(entry)
+    if (key >= 0) return title || this.labelOf(key)
+    return entry === 0 || entry === this.root ? title || 'Value' : `${rows.detail[row]! + 1}`
+  }
+
+  /** The name of a value that may have no row. */
+  labelAt(entry: number): string {
+    const { tape } = this
+    const title = this.schemaAt(entry)?.title
+    if (title) return title
+    if (entry <= 0) return 'File'
+    const key = tape.key(entry)
+    return key >= 0 ? this.labelOf(key) : `Item ${tape.indexOf(entry) + 1}`
+  }
+
+  /** Where a value is, in words. */
+  pathOf(entry: number): string {
+    const names: string[] = []
+    for (let at = entry; at > 0; at = this.tape.parent(at)) names.unshift(this.labelAt(at))
+    return names.join(' › ') || 'File'
+  }
+
+  typeOf(row: number): ValueType | null {
+    if (this.rows.kind[row] === FIELD) return typeOf(this.tape, this.rows.entry[row]!)
+    const type = jsonValueType(starterValue(this.schemaOf(row)))
+    return type === 'integer' ? 'number' : type
+  }
+
+  control(row: number): number {
+    const { rows, tape } = this
+    const schema = this.schemaOf(row)
+    const type = this.typeOf(row) ?? 'null'
+    if (rows.kind[row] === ABSENT) return controlFor(type, schema, '')
+    const entry = rows.entry[row]!
+    const text = type === 'string' ? lineOf(tape, entry, 12) : ''
+    return controlFor(type, schema, text, isVector(tape, entry, schema))
+  }
+
+  value(row: number): unknown {
+    return this.rows.kind[row] === FIELD ? this.tape.value(this.rows.entry[row]!) : undefined
+  }
+
+  /** Whether the value of a row can be changed. */
+  isEditable(row: number): boolean {
+    return this.canEdit && !this.schemaOf(row)?.readOnly
+  }
+
+  /** Whether a value can go away, be renamed or change places. */
+  isRemovable(entry: number): boolean {
+    const isFixed = this.isRootFixed && this.tape.parent(entry) === this.findBase()
+    return this.canEdit && entry > 0 && entry !== this.root && !isFixed
+  }
+
+  // What can be added
+
+  /** Settings that a group could have as well, those that it needs first. */
+  candidates(owner: number): Candidate[] {
+    const { tape } = this
+    const shape = this.shapeOf(owner, this.schemaAt(owner))
+    if (!shape || tape.kind(owner) !== OBJECT) return []
+    const found: Candidate[] = []
+    for (const property of shape.properties)
+      if (tape.named(owner, property.name) === NONE && isSuggested(property)) found.push(property)
+    const { dynamic } = shape
+    if (dynamic)
+      for (const name of dynamic.keySuggestions)
+        if (tape.named(owner, name) === NONE && !propertyOf(shape, name))
+          found.push({ name, schema: dynamic.schema })
+    return found
+  }
+
+  canAdd(owner: number): boolean {
+    if (!this.canEdit || owner === NONE || this.tape.kind(owner) > ARRAY) return false
+    if (this.isRootFixed && owner === this.findBase()) return false
+    const schema = this.schemaAt(owner)
+    const { maxItems } = schema?.constraints ?? {}
+    if (this.tape.kind(owner) === ARRAY)
+      return maxItems === undefined || this.tape.childCount(owner) < maxItems
+    return !schema?.readOnly
+  }
+
+  // Edits
+
+  /** Edits with the same group are one step for undo. */
+  apply(changes: Changes | null, group?: symbol): boolean {
+    if (!changes?.length || !this.canEdit) return false
+    return this.document.edit({ changes, group })
+  }
+
+  undo(): void {
+    this.document.history.undo(this.document, singleSelection(0))
+  }
+
+  redo(): void {
+    this.document.history.redo(this.document, singleSelection(0))
+  }
+
+  edit(edit: JsonEdit, group?: symbol): boolean {
+    return this.canEdit && this.apply(changesFor(this.tape, edit), group)
+  }
+
+  /** Writes a value into the active row, and into everything that is selected along with it. */
+  commit(row: number, value: unknown, group?: symbol): boolean {
+    const { rows, tape } = this
+    if (!this.isEditable(row)) return false
+    if (rows.kind[row] === ABSENT)
+      return this.addMember(rows.entry[row]!, this.nameOf(row), value, group)
+    const entry = rows.entry[row]!
+    const edits = new Edits(tape)
+    const written = JSON.stringify(value)
+    for (const at of this.alongWith(entry, at => tape.kind(at) === tape.kind(entry)))
+      if (tape.source(at) !== written) edits.replace(at, value)
+    return edits.isEmpty || this.apply(edits.finish(), group)
+  }
+
+  /** Writes one number of a row with several, in everything that is selected along with it. */
+  commitPart(row: number, part: number, value: number, group?: symbol): boolean {
+    const { rows, tape } = this
+    if (!this.isEditable(row) || rows.kind[row] !== FIELD) return false
+    const entry = rows.entry[row]!
+    const edits = new Edits(tape)
+    const place = 1 + part
+    const isLike = (at: number) =>
+      tape.kind(at) === ARRAY &&
+      tape.after(at) - at === tape.after(entry) - entry &&
+      tape.kind(at + place) === tape.kind(entry + place)
+    for (const at of this.alongWith(entry, isLike))
+      if (tape.source(at + place) !== String(value)) edits.replace(at + place, value)
+    return edits.isEmpty || this.apply(edits.finish(), group)
+  }
+
+  /** What a value could be instead of what it is. */
+  otherTypes(row: number): FormJsonType[] {
+    const schema = this.schemaOf(row)
+    if (!schema || this.rows.kind[row] !== FIELD || !this.isEditable(row)) return []
+    const type = this.typeOf(row)
+    return schemaValueTypes(schema).filter(
+      other => other !== type && !(type === 'number' && other === 'integer')
+    )
+  }
+
+  /** Adds a member to a group, or an item to a list, and makes it the active row. */
+  addMember(owner: number, name: string | null, value: unknown, group?: symbol): boolean {
+    if (!this.canAdd(owner) || (name !== null && this.tape.named(owner, name) !== NONE))
+      return false
+    const { tape } = this
+    const edits = new Edits(tape)
+    edits.append(owner, name, value)
+    if (!this.isPaged) this.setFlag(owner, OPEN)
+    this.pointers = null
+    const handle = this.handleOf(owner)
+    if (!this.apply(edits.finish(), group)) return false
+    const container = this.entryOf(handle)
+    let added = container + 1
+    for (let at = added; at < tape.after(container); at = tape.after(at)) added = at
+    if (!this.isPaged) this.setOpen(added, true)
+    this.reveal(added)
+    return true
+  }
+
+  /** What a new item of a list starts with. */
+  itemStarter(list: number): unknown {
+    const { tape } = this
+    const items = this.shapeOf(list, this.schemaAt(list))?.items ?? null
+    if (items) return starterValue(items)
+    // Without a schema, it is of the same kind as the last one.
+    let last = NONE
+    for (let at = list + 1; at < tape.after(list); at = tape.after(at)) last = at
+    if (last === NONE) return ''
+    const type = typeOf(tape, last)
+    return { object: {}, array: [], string: '', number: 0, boolean: false, null: null }[type]
+  }
+
+  remove(entries = this.targets()): boolean {
+    const { tape } = this
+    const removable = entries.filter(entry => this.isRemovable(entry))
+    if (!removable.length) return false
+    const edits = new Edits(tape)
+    const groups = new Map<number, number[]>()
+    for (const entry of removable) {
+      const parent = tape.parent(entry)
+      const siblings = groups.get(parent)
+      if (siblings) siblings.push(entry)
+      else groups.set(parent, [entry])
+    }
+    for (const [parent, siblings] of groups) edits.removeAll(parent, siblings)
+    return this.apply(edits.finish())
+  }
+
+  duplicate(entries = this.targets()): boolean {
+    const { tape } = this
+    const edits = new Edits(tape)
+    const taken = new Set<string>()
+    for (const entry of entries) {
+      if (!this.isRemovable(entry)) continue
+      const isItem = tape.key(entry) < 0
+      edits.insertAfter(entry, isItem ? null : this.freeName(entry, taken), edits.copy(entry))
+    }
+    return !edits.isEmpty && this.apply(edits.finish())
+  }
+
+  private freeName(entry: number, taken: Set<string>): string {
+    const { tape } = this
+    const parent = tape.parent(entry)
+    const base = tape.keyText(entry).replace(/_\d+$/, '')
+    let name = base
+    for (let count = 2; tape.named(parent, name) !== NONE || taken.has(name); count++)
+      name = `${base}_${count}`
+    taken.add(name)
+    return name
+  }
+
+  rename(entry: number, name: string): boolean {
+    const { tape } = this
+    if (!this.isRemovable(entry) || tape.key(entry) < 0 || !name) return false
+    if (tape.keyText(entry) === name) return true
+    if (tape.named(tape.parent(entry), name) !== NONE) return false
+    const edits = new Edits(tape)
+    edits.rename(entry, name)
+    return this.apply(edits.finish())
+  }
+
+  /** Moves a value to another place among its siblings, with everything that is open in it. */
+  moveTo(entry: number, to: number): boolean {
+    const { tape } = this
+    if (!this.isRemovable(entry)) return false
+    const parent = tape.parent(entry)
+    const from = tape.indexOf(entry)
+    if (from === to || to < 0 || to >= tape.childCount(parent)) return false
+    const edits = new Edits(tape)
+    if (!edits.move(parent, from, to)) return false
+    const members: number[] = []
+    for (let at = parent + 1; at < tape.after(parent); at = tape.after(at)) members.push(at)
+    const low = Math.min(from, to)
+    const first = members[low]!
+    const order = members.slice(low, Math.max(from, to) + 1)
+    order.splice(to - low, 0, ...order.splice(from - low, 1))
+    const ids: number[] = []
+    for (const at of order)
+      for (let inner = at; inner < tape.after(at); inner++) ids.push(tape.node(inner))
+    this.moved = { first, ids: Int32Array.from(ids) }
+    if (this.apply(edits.finish())) return true
+    this.moved = null
+    return false
+  }
+
+  move(delta: number): boolean {
+    const [entry, ...others] = this.targets()
+    if (entry === undefined || others.length || entry === this.root) return false
+    return this.moveTo(entry, this.tape.indexOf(entry) + delta)
+  }
+
+  // Copies
+
+  /**
+   * The targets as JSON. Members come with their names, so that a group can take them back. A
+   * simple value comes alone, unless this is the last of it and `isCut`.
+   */
+  copy(isCut = false): string | null {
+    const { tape } = this
+    const entries = this.targets()
+    if (!entries.length) return null
+    const edits = new Edits(tape)
+    const [only] = entries
+    const isSingle = entries.length === 1
+    const isItem = (entry: number) => tape.key(entry) < 0
+    if (isSingle && tape.kind(only!) >= STRING && (!isCut || isItem(only!)))
+      return tape.string(only!) ?? tape.source(only!)
+    // A list would come back as its items.
+    if (isSingle && isItem(only!) && tape.kind(only!) !== ARRAY)
+      return edits.print(edits.copy(only!), '')
+    const print = (entry: number, indent: string) => {
+      const value = edits.print(edits.copy(entry), indent)
+      return isItem(entry) ? value : `${JSON.stringify(tape.keyText(entry))}: ${value}`
+    }
+    // Members of different groups can have the same name, and each of them counts.
+    const isObject =
+      !entries.some(isItem) &&
+      new Set(entries.map(entry => tape.key(entry))).size === entries.length
+    const lines = entries.map(entry => {
+      const isWrapped = !isObject && !isItem(entry)
+      return isWrapped ? `{\n    ${print(entry, '    ')}\n  }` : print(entry, '  ')
+    })
+    return `${isObject ? '{' : '['}\n  ${lines.join(',\n  ')}\n${isObject ? '}' : ']'}`
+  }
+
+  /**
+   * Puts JSON where the user is: members into the group, items into the list, and a simple value
+   * into the row. Members that exist already get the new value.
+   */
+  paste(source: string): boolean {
+    const { active, rows, tape } = this
+    const pasted = new Tape(this.document.text.create(source), new Strings())
+    const isJson = !pasted.isBroken && pasted.count > 0
+    const copies = new Edits(pasted)
+    // Comments come along, and everything else is written the way this file is.
+    const valueOf = (at: number) =>
+      pasted.kind(at) <= ARRAY && /\/[/*]/.test(pasted.source(at))
+        ? copies.copy(at)
+        : pasted.value(at)
+    const isObject = isJson && pasted.kind(0) === OBJECT
+    if (active === NONE && !isObject) return false
+    const entry = active === NONE ? this.root : rows.entry[active]!
+    const isSimple = !isJson || pasted.kind(0) >= STRING
+    // An absent setting takes a simple value, and the group around it everything else.
+    const isWanted = isSimple && rows.kind[active] === ABSENT && !this.isGroupLike(active)
+    const isGroup =
+      !isWanted &&
+      tape.kind(entry) <= ARRAY &&
+      (rows.kind[active] !== FIELD || this.hasMembers(active))
+    if (!isGroup && isSimple) {
+      // A text can look like a number.
+      const isText = !isJson || (pasted.kind(0) !== STRING && this.typeOf(active) === 'string')
+      return this.commit(active, isText ? source : pasted.value(0))
+    }
+    const owner = isGroup ? entry : tape.parent(entry)
+    if (owner === NONE || !this.canEdit) return false
+    const edits = new Edits(tape)
+    if (tape.kind(owner) === ARRAY) {
+      if (!this.canAdd(owner)) return false
+      const items: [null, unknown][] = []
+      if (!isJson) items.push([null, source])
+      else if (pasted.kind(0) !== ARRAY) items.push([null, valueOf(0)])
+      else
+        for (let at = 1; at < pasted.count; at = pasted.after(at)) items.push([null, valueOf(at)])
+      if (items.length) edits.appendAll(owner, items)
+    } else {
+      if (!isObject || !this.canAdd(owner)) return false
+      const fresh: [string, unknown][] = []
+      for (let at = 1; at < pasted.count; at = pasted.after(at)) {
+        const name = pasted.keyText(at)
+        // The last one of two members with the same name counts.
+        if (pasted.named(0, name) !== at) continue
+        const existing = tape.named(owner, name)
+        if (existing === NONE) fresh.push([name, valueOf(at)])
+        else edits.replace(existing, valueOf(at))
+      }
+      if (fresh.length) edits.appendAll(owner, fresh)
+    }
+    return !edits.isEmpty && this.apply(edits.finish())
+  }
+
+  /** How a value is shown that has no row of its own. */
+  isGroupLike(row: number): boolean {
+    const control = this.control(row)
+    return control === GROUP || control === LIST
+  }
+}
+
+interface Problem extends FoundIssue {
+  readonly entry: number
+}
+
+const isWithin = (tape: Tape, entry: number, group: number) =>
+  entry > group && entry < tape.after(group)
+
+/** Whether two problems look the same in a row. */
+const isSameIssue = (a: FormIssue, b: FormIssue) =>
+  a.message === b.message &&
+  a.severity === b.severity &&
+  a.fixes?.[0]?.title === b.fixes?.[0]?.title
+
+function grownTo<T extends Uint8Array | Int32Array>(column: T, grown: T): T {
+  grown.set(column)
+  return grown
+}
+
+/** In lower case, with every letter where it was. Only this one becomes two. */
+function lowerCase(text: string): string {
+  const lower = text.toLowerCase()
+  return lower.length === text.length ? lower : text.replaceAll('İ', 'I').toLowerCase()
+}

@@ -257,7 +257,7 @@ it('follows the preferences of the user while it is open', () => {
   const { editor } = openEditor({ modelValue: 'a' })
   const numbers = () => {
     editor.view.flush()
-    return editor.view.dom.querySelectorAll('.salp-code-line-numbers > *').length
+    return editor.view.dom.querySelectorAll('.salp-code-line-numbers').length
   }
   expect(numbers()).toBe(1)
   updatePreference('editorLineNumbers', false)
