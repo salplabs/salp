@@ -13,7 +13,7 @@ const guard = process.argv.includes('--guard')
 if (!Number.isInteger(frames) || frames < 1 || frames > 256) throw Error('Expected 1–256 frames')
 const cases = (
   process.env.CASES ??
-  'model:10000 model:50000 sparse:50000 worker:50000 particles:10000 particles:50000 world:524288 voxel:262144 combined:50000'
+  'studio:50000 model:10000 model:50000 sparse:50000 worker:50000 particles:10000 particles:50000 world:524288 voxel:262144 combined:50000'
 ).split(' ')
 const baseline = process.argv.find(arg => arg.startsWith('--baseline='))?.slice(11)
 if (baseline) {

@@ -1,3 +1,5 @@
+import { Model } from '../../../model-viewer/lib/Model'
+import skin from '../../../../apps/site/content/guides/custom-mob/pack/RP/textures/entity/overbite.png'
 import { blocks } from './blocks'
 import { populate } from './mobs'
 import { install, meters, destroyDevice, geometryBytes } from './meters'
@@ -10,7 +12,7 @@ import {
 import { BedrockModelInstance } from '../../../model-viewer/lib/scene/BedrockModelInstance'
 import { ViewportRenderer } from '../../../model-viewer/lib/scene/viewportRenderer'
 import { createEntityTextureMaterial } from '../../../model-viewer/lib/entityTextureMaterial'
-import { markPaint } from '../../../model-viewer/lib/scene/imageCache'
+import { loadSharedImage, markPaint } from '../../../model-viewer/lib/scene/imageCache'
 import { ParticleRenderOrder } from '../../../particle-renderer/src/particleRenderOrder'
 import { createRenderer } from '../../../particle-renderer/src/particleRendering'
 import { WorldFrame, openWorld, PAGE_WIDTH } from '../../src/world'
@@ -143,8 +145,9 @@ window.stress = async function (backend, kind, n, frames, aa = false, recover = 
     terrainOnly = kind === 'world' || kind === 'voxel',
     crowd = kind === 'crowd',
     sparse = kind === 'sparse',
+    studio = kind === 'studio',
     worker = kind === 'worker',
-    model = combined || sparse || crowd || worker || kind === 'model'
+    model = studio || combined || sparse || crowd || worker || kind === 'model'
   const target = canvas(),
     worldCanvas = canvas(),
     views = [],
@@ -162,7 +165,7 @@ window.stress = async function (backend, kind, n, frames, aa = false, recover = 
   const changed = [{ kind: 'cube-geometry', bone: 'b0', cube: 0 }]
   const read = createDraftReader(),
     doc = {}
-  let restored, controller, columns, passes, post, compiled, constructed
+  let editor, paint, restored, controller, columns, passes, post, compiled, constructed
   const baseBytes = geometryBytes()
   const start = performance.now()
   const renderer = terrainOnly
@@ -195,7 +198,28 @@ window.stress = async function (backend, kind, n, frames, aa = false, recover = 
       scene.add(rig.root)
       for (const bone of rig.boneMap.values()) bones.push(bone)
     }
-    if (crowd) for (const bone of source.bones) add({ ...source, bones: [bone] })
+    if (studio) {
+      // A single editable model goes through Model.create, including worker
+      // dispatch, skin decode, alpha classification and material resolution.
+      source.description.texture_width = source.description.texture_height = 128
+      for (const bone of source.bones) {
+        for (let i = 0; i < bone.cubes.length; i++) {
+          const cube = bone.cubes[i]
+          cube.size[1] += (i % 4) / 8
+          cube.uv = [(i * 7) % 120, (i * 13) % 120]
+          cube.mirror = !!(i & 1)
+        }
+      }
+      editor = new Model(source, skin)
+      await editor.create()
+      scene.add(editor.getGroup())
+      for (const bone of editor.getBoneMap().values()) bones.push(bone)
+      const context = new OffscreenCanvas(128, 128).getContext('2d')
+      context.drawImage(await loadSharedImage(skin), 0, 0)
+      paint = context.getImageData(0, 0, 128, 128)
+      editor.setTextureImage(paint)
+      constructed = performance.now() - start
+    } else if (crowd) for (const bone of source.bones) add({ ...source, bones: [bone] })
     else {
       if (worker) {
         const sent = performance.now()
@@ -258,9 +282,15 @@ window.stress = async function (backend, kind, n, frames, aa = false, recover = 
     }
     if (model && !crowd && !sparse) {
       source.bones[0].cubes[0].origin[0] = -100 + Math.sin(t)
-      rigs[0].updateGeometry(source, changed)
-      texture.image.data[0] = i & 255
-      markPaint(texture, rect)
+      if (editor) {
+        editor.updateGeometry(source, changed, { keepSelectionProxy: true })
+        paint.data[0] = i & 255
+        editor.setTextureImage(paint, rect)
+      } else {
+        rigs[0].updateGeometry(source, changed)
+        texture.image.data[0] = i & 255
+        markPaint(texture, rect)
+      }
     }
     if (combined) read(doc, { revision: i + 1, source: '{"x":' + i + '}' })
     row.edit = performance.now() - change
@@ -329,6 +359,7 @@ window.stress = async function (backend, kind, n, frames, aa = false, recover = 
     renderer?.dispose()
     world?.dispose()
     for (const rig of rigs) rig.dispose()
+    editor?.dispose()
     mobs?.dispose()
     material.dispose()
   }
