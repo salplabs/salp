@@ -216,6 +216,7 @@ impl Analysis {
         content: salp_source::Revision,
         base: Option<salp_source::ParseBase>,
         due: Instant,
+        opening: bool,
     ) -> DocumentInput {
         self.revoke_lint_leases();
         if let Some(project) = self.project.as_mut() {
@@ -223,6 +224,9 @@ impl Analysis {
                 if let Some(file) = self.detached.remove(uri) {
                     file.set_revision(&mut self.db).to("".into());
                     salp_source::set_parse_base(&mut self.db, file, None);
+                }
+                if opening {
+                    project.open_editor(&path, uri, &self.documents);
                 }
                 return DocumentInput {
                     file: project
@@ -330,7 +334,8 @@ impl Analysis {
             .iter()
             .filter_map(|uri| {
                 let path = relative_path_in(&root_uri, uri, self.case_insensitive_paths)?;
-                (!path.is_empty()).then(|| (path, Arc::clone(&self.documents[uri].text)))
+                (!path.is_empty())
+                    .then(|| (path, uri.as_str(), Arc::clone(&self.documents[uri].text)))
             })
             .collect::<Vec<_>>();
         let project = Project::new(
@@ -347,7 +352,7 @@ impl Analysis {
         let now = Instant::now();
         for uri in uris {
             let text = Arc::clone(&self.documents[&uri].text);
-            let input = self.write_document_input(&uri, text.into(), None, now);
+            let input = self.write_document_input(&uri, text.into(), None, now, false);
             if let Some(document) = self.documents.get_mut(&uri) {
                 document.input = Some(input);
             }
@@ -517,20 +522,36 @@ impl Analysis {
         }
     }
 
-    /// Drop a closed buffer's overlay so the file reverts to its disk text.
+    /// Keep a surviving editor's overlay until the last view closes.
     /// Returns whether project inputs changed.
     pub(crate) fn remove_document_overlay(&mut self, document: &Document) -> bool {
         let Some(input) = document.input.filter(|input| input.workspace.is_some()) else {
             return false;
         };
+        let path = input.file.path(&self.db);
+        let surviving = self
+            .project
+            .as_mut()
+            .expect("checked above")
+            .close_editor(path, &document.uri);
         // Another editor of the same file wrote it last and keeps its text.
         if input.file.revision(&self.db) != &document.text {
             return false;
         }
-        let path = input.file.path(&self.db).clone();
+        let path = path.clone();
         self.revoke_lint_leases();
         let project = self.project.as_mut().expect("checked above");
-        project.remove_overlay(&mut self.db, &path);
+        if let Some(other) = surviving.and_then(|uri| self.documents.get(&uri)) {
+            project.set_overlay(
+                &mut self.db,
+                path,
+                other.text.clone(),
+                None,
+                Instant::now(),
+            );
+        } else {
+            project.remove_overlay(&mut self.db, path);
+        }
         self.commit_project(None)
     }
 
@@ -1162,7 +1183,7 @@ impl Analysis {
                     })
                 });
                 if respelled {
-                    project.remove_overlay(&mut self.db, &relative);
+                    project.remove_overlay(&mut self.db, relative.clone());
                 }
             }
         }

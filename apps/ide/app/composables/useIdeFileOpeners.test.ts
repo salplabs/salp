@@ -1260,3 +1260,21 @@ it('preserves focus while an extension opens the previewed file', async () => {
     await f.documents.dispose()
   }
 })
+
+it.each(['a.txt', 'b.txt'])(
+  'opens a definition in a persistent view without replacing the preview source (%s)',
+  async path => {
+    const f = routingFixture()
+    try {
+      const first = f.documents.open({ path: 'a.txt', content: 'abc', preview: true }).tab
+      await f.openers.openFileLocation(path, 1, 2, undefined, { inTab: true })
+      const target = f.documents.groupStore.getActiveTab()!
+      expect(target.id).not.toBe(first.id)
+      expect(target.preview).toBe(false)
+      expect(f.documents.groupStore.getTab(first.id)).toBeDefined()
+      expect(f.revealPath).toHaveBeenCalledWith(path, 1, 2, target.id, expect.any(Function))
+    } finally {
+      await f.documents.dispose()
+    }
+  }
+)

@@ -41,6 +41,7 @@
 					"$ref": "../vanilla/identifiers.json#/definitions/unprefixed_entity_identifiers"
 				},
 				{
+					"x-salp-index": { "key": "entityIdentifier" },
 					"x-salp-reference": {
 						"kind": "entity",
 						"key": "identifier"
@@ -80,6 +81,7 @@
 					"$ref": "../vanilla/identifiers.json#/definitions/unprefixed_block_identifiers"
 				},
 				{
+					"x-salp-index": { "key": "blockIdentifier" },
 					"x-salp-reference": {
 						"kind": "block",
 						"key": "identifier",
@@ -117,6 +119,7 @@
 					"$ref": "../vanilla/identifiers.json#/definitions/unprefixed_item_identifiers"
 				},
 				{
+					"x-salp-index": { "key": "itemIdentifier" },
 					"x-salp-reference": {
 						"kind": "item",
 						"key": "identifier",
@@ -171,6 +174,7 @@
 					"$ref": "../vanilla/identifiers.json#/definitions/particle_identifiers"
 				},
 				{
+					"x-salp-index": { "key": "particleIdentifier" },
 					"x-salp-reference": {
 						"kind": "particle",
 						"key": "identifier",

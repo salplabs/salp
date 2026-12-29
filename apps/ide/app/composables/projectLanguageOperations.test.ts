@@ -146,3 +146,27 @@ it.each([
   // Saving compares the file on disk with this baseline.
   expect(resource.diskBaseline() === disk).toBe(!conflict)
 })
+
+it('releases clean peek resources and retains a dirty one with its history before release', async () => {
+  const { callbacks, owner, documents } = harness()
+  const path = 'BP/a.json'
+  try {
+    expect(callbacks.acquirePeek!(path, undefined, owner)).toBeNull()
+    const clean = callbacks.acquirePeek!(path, '{}', owner)!
+    const shared = callbacks.acquirePeek!(path, undefined, owner)!
+    expect(shared.document).toBe(clean.document)
+    shared.release()
+    expect(documents.groupStore.listTabs()).toHaveLength(0)
+    clean.release()
+    expect(documents.getByPath(path)).toBeUndefined()
+    const changed = callbacks.acquirePeek!(path, '{}', owner)!
+    changed.document.edit({ changes: [{ from: 1, to: 1, insert: Text.of('"x":1') }] })
+    changed.retainUnsaved()
+    changed.release()
+    expect(documents.getResource(path)?.document).toBe(changed.document)
+    expect(documents.getResource(path)?.history.canUndo).toBe(true)
+    expect(documents.groupStore.listTabs()).toMatchObject([{ path, preview: false }])
+  } finally {
+    await documents.dispose()
+  }
+})

@@ -917,8 +917,13 @@ pub(crate) fn extract_document_data<'doc>(
     // already ran, so emit reads `value`.
     let script = crate::project_index::is_script_path(file_path);
     let mut command_hits = Vec::new();
+    let mut identifier_uses = Vec::new();
     if script && !instructions.script_queries.is_empty() {
-        let script_hits = instructions.script_queries.execute(file_path, source);
+        let script_hits = instructions.script_queries.execute_indexed(
+            file_path,
+            source,
+            crate::project_index::is_runtime_script(file_path).then_some(&mut identifier_uses),
+        );
         for (query, query_hits) in script_hits.into_iter().enumerate() {
             let instruction_index = instructions.script_queries.instruction_index(query);
             if instruction_index == crate::script_query::COMMAND_QUERY as usize {
@@ -1077,6 +1082,63 @@ pub(crate) fn extract_document_data<'doc>(
             }
             // json.values and nbt.values read only paths.
             (LightningSource::Json | LightningSource::Nbt, _) => {}
+        }
+    }
+    // Keep source spans separate from editable JSON pointers. A single
+    // command or script can name the same identifier at several positions.
+    for usage in identifier_uses {
+        entry.push(
+            &format!("use:{}", usage.kind),
+            "",
+            &usage.value,
+            Some(usage.range),
+        );
+    }
+    if let Some(command) = whole_file_commands {
+        command.visit_identifiers(|kind, value, range| {
+            // With a configured root the resolved functionPath already carries
+            // this range. Standalone language tooling can have no pack roots.
+            if kind != "function" || pack_roots.behavior_pack.is_none() {
+                entry.push(&format!("use:{kind}"), "", value, Some(range));
+            }
+        });
+    }
+    if let Some(json) = json {
+        let document = json.document();
+        for (node, text, path) in schema_commands {
+            let Some(command) = embedded_commands
+                .get(node.0 as usize)
+                .and_then(Option::as_ref)
+            else {
+                continue;
+            };
+            let Some(prefix) = text.strip_suffix(command.source()) else {
+                continue;
+            };
+            let span = document.node(node).span();
+            let start = span.start as usize + 1;
+            let Some(raw) = document
+                .source()
+                .get(start..(span.end as usize).saturating_sub(1))
+            else {
+                continue;
+            };
+            // Only escaped strings need a translation from decoded command
+            // offsets to the original JSON bytes, including any leading slash.
+            let plain = raw == text;
+            let offset = |at| {
+                let at = prefix.len() + at;
+                if plain {
+                    Some(start + at)
+                } else {
+                    salp_json::source::encoded_length(raw, text.get(..at)?).map(|n| start + n)
+                }
+            };
+            command.visit_identifiers(|kind, value, range| {
+                if let (Some(from), Some(to)) = (offset(range.start), offset(range.end)) {
+                    entry.push(&format!("use:{kind}"), &path, value, Some(from..to));
+                }
+            });
         }
     }
     pointer.rendered.clear();

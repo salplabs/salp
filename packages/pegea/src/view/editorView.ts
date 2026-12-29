@@ -1210,7 +1210,8 @@ export class EditorView {
       this.#resizeCanvas()
       if (moved) {
         this.#anchorTop += moved
-        this.#scrollVertically(offset + moved)
+        // At the document start a new block above line zero belongs in view.
+        if (offset || this.#anchorLine) this.#scrollVertically(offset + moved)
       } else if (this.vertical.offset === offset) break
     }
     this.#readBrackets()

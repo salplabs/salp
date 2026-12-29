@@ -603,8 +603,8 @@ impl LightningStore {
     /// looked up via per-kind inverted tables instead of scanning all entries.
     pub(crate) fn rows_with_value<'s>(
         &'s self,
-        key: &'s str,
-        value: &'s str,
+        key: &str,
+        value: &str,
     ) -> Vec<(&'s str, crate::lightning_entry::Row<'s>)> {
         let mut rows = Vec::new();
         for table in self.by_kind.values() {

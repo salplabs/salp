@@ -85,14 +85,23 @@ export class Call<M extends Method = Method> {
    * The answer, or undefined if the request failed or was cancelled. That is not the same as null,
    * with which the server says that there is nothing. Problems go to `onError`.
    */
-  async orUndefined(): Promise<Result<M> | undefined> {
+  async orUndefined(signal?: AbortSignal): Promise<Result<M> | undefined> {
+    if (signal?.aborted) this.cancel()
+    else signal?.addEventListener('abort', this)
     try {
       return await this.answer
     } catch (error) {
       if (!(error instanceof LspError)) throw error
       if (!error.isTransient) this.connection.options.onError?.(error, this.method)
       return undefined
+    } finally {
+      signal?.removeEventListener('abort', this)
     }
+  }
+
+  /** The call itself listens for cancellation, without a closure per request. */
+  handleEvent(): void {
+    this.cancel()
   }
 
   cancel(): void {
@@ -127,15 +136,15 @@ export class LspConnection {
   /** The server is ready and knows about no file yet. */
   onReady: () => void = () => {}
 
-  private transport: Transport | null = null
-  private unsubscribe: () => void = () => {}
-  private readonly calls = new Map<number, Call<any>>()
-  private lastId = 0
-  private timer: ReturnType<typeof setTimeout> | undefined
-  private readonly timeout: number
+  #transport: Transport | null = null
+  #unsubscribe?: () => void
+  readonly #calls = new Map<number, Call<any>>()
+  #lastId = 0
+  #timer: ReturnType<typeof setTimeout> | undefined
+  readonly #timeout: number
 
   constructor(readonly options: ConnectionOptions) {
-    this.timeout = options.timeout ?? DEFAULT_TIMEOUT
+    this.#timeout = options.timeout ?? DEFAULT_TIMEOUT
   }
 
   get isReady(): boolean {
@@ -145,45 +154,44 @@ export class LspConnection {
   /** Starts to talk to a server. Rejects if it does not start, or another one takes its place. */
   async connect(transport: Transport): Promise<void> {
     this.disconnect()
-    this.transport = transport
-    this.unsubscribe = transport.subscribe(message => this.receive(message))
+    this.#transport = transport
+    this.#unsubscribe = transport.subscribe(this.#receive)
     const { rootUri, name = 'salp', initializationOptions } = this.options
-    const call = this.createCall('initialize', {
+    const call = this.#createCall('initialize', {
       processId: null,
       clientInfo: { name },
       rootUri,
       capabilities: CLIENT_CAPABILITIES,
       initializationOptions
     })
-    this.dispatch(call)
+    this.#dispatch(call)
     const { capabilities } = await call.answer
-    if (this.transport !== transport) throw closed()
+    if (this.#transport !== transport) throw closed()
     this.capabilities = capabilities
     this.notify('initialized', {})
     this.onReady()
-    for (const waiting of [...this.calls.values()]) if (!waiting.deadline) this.dispatch(waiting)
+    for (const waiting of [...this.#calls.values()]) if (!waiting.deadline) this.#dispatch(waiting)
   }
 
   disconnect(): void {
-    this.unsubscribe()
-    this.unsubscribe = () => {}
-    this.transport = this.capabilities = null
-    clearTimeout(this.timer)
-    this.timer = undefined
-    const calls = [...this.calls.values()]
-    this.calls.clear()
-    for (const call of calls) call.reject(closed())
+    this.#unsubscribe?.()
+    this.#unsubscribe = undefined
+    this.#transport = this.capabilities = null
+    clearTimeout(this.#timer)
+    this.#timer = undefined
+    for (const call of this.#calls.values()) call.reject(closed())
+    this.#calls.clear()
   }
 
   /** Asks the server about the current text. Before it has started, the request waits. */
   request<M extends Method>(method: M, params: Params<M>): Call<M> {
-    const call = this.createCall(method, params)
-    if (!this.transport) {
-      this.calls.delete(call.id)
+    const call = this.#createCall(method, params)
+    if (!this.#transport) {
+      this.#calls.delete(call.id)
       call.reject(closed())
     } else if (this.isReady) {
       this.beforeRequest()
-      this.dispatch(call)
+      this.#dispatch(call)
     }
     return call
   }
@@ -191,30 +199,30 @@ export class LspConnection {
   /** Notifications before the server has started are dropped. */
   notify<M extends keyof Notifications>(method: M, params: Notifications[M]): void {
     if (!this.isReady) return
-    this.send(method, params)
+    this.#send(method, params)
   }
 
   cancel(call: Call<any>): void {
-    if (!this.calls.delete(call.id)) return
+    if (!this.#calls.delete(call.id)) return
     call.reject(new LspError('cancelled', `${call.method} was cancelled`))
     if (call.deadline) this.notify('$/cancelRequest', { id: call.id })
   }
 
-  private createCall<M extends Method>(method: M, params: Params<M>): Call<M> {
-    const call = new Call(this, ++this.lastId, method, params)
-    this.calls.set(call.id, call)
+  #createCall<M extends Method>(method: M, params: Params<M>): Call<M> {
+    const call = new Call(this, ++this.#lastId, method, params)
+    this.#calls.set(call.id, call)
     return call
   }
 
-  private dispatch(call: Call<any>): void {
+  #dispatch(call: Call<any>): void {
     const { id, method, params } = call
-    call.deadline = performance.now() + this.timeout
-    this.timer ??= setTimeout(this.expire, this.timeout)
-    this.send(method, params, id)
+    call.deadline = performance.now() + this.#timeout
+    this.#timer ??= setTimeout(this.#expire, this.#timeout)
+    this.#send(method, params, id)
   }
 
-  private send(method: Method | keyof Notifications, params: any, id?: number): void {
-    const transport = this.transport!
+  #send(method: Method | keyof Notifications, params: any, id?: number): void {
+    const transport = this.#transport!
     if (transport.commands?.[method]?.(params, id!)) return
     transport.send(JSON.stringify({ jsonrpc: '2.0', id, method, params }), {
       method,
@@ -223,27 +231,27 @@ export class LspConnection {
     })
   }
 
-  private readonly expire = (): void => {
-    this.timer = undefined
+  readonly #expire = (): void => {
+    this.#timer = undefined
     const now = performance.now()
-    for (const call of this.calls.values()) {
+    for (const call of this.#calls.values()) {
       if (!call.deadline) continue
       if (call.deadline > now) {
-        this.timer = setTimeout(this.expire, call.deadline - now)
+        this.#timer = setTimeout(this.#expire, call.deadline - now)
         return
       }
-      this.calls.delete(call.id)
+      this.#calls.delete(call.id)
       call.reject(new LspError('timeout', `${call.method} took too long`))
       this.notify('$/cancelRequest', { id: call.id })
     }
   }
 
-  private receive(message: ServerMessage): void {
+  readonly #receive = (message: ServerMessage): void => {
     if (message.method === undefined) {
       // The answer to a request that was cancelled or took too long is not needed.
-      const call = this.calls.get(message.id as number)
+      const call = this.#calls.get(message.id as number)
       if (!call) return
-      this.calls.delete(call.id)
+      this.#calls.delete(call.id)
       const { error } = message
       if (error) call.reject(new LspError('server', error.message, error.code))
       else call.resolve(message.result)
@@ -256,7 +264,7 @@ export class LspConnection {
         result === undefined
           ? { code: METHOD_NOT_FOUND, message: `${method} is not supported` }
           : undefined
-      this.transport?.send(JSON.stringify({ jsonrpc: '2.0', id, result, error }), {
+      this.#transport?.send(JSON.stringify({ jsonrpc: '2.0', id, result, error }), {
         method: 'response'
       })
     }

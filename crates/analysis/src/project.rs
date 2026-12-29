@@ -134,12 +134,68 @@ fn next_journal_epoch() -> u64 {
     NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
 }
 
+/// One deadline per written path. The path index coalesces repeated edits,
+/// the time index drains only due entries, and both share the path allocation.
+#[derive(Debug, Default)]
+struct PendingChanges {
+    paths: BTreeMap<Arc<str>, Instant>,
+    deadlines: BTreeSet<(Instant, Arc<str>)>,
+    manifests: usize,
+    expedited: bool,
+}
+
+impl PendingChanges {
+    fn schedule(&mut self, path: &str, due: Instant) {
+        let path = if let Some((held, &previous)) = self.paths.get_key_value(path) {
+            if previous <= due {
+                return;
+            }
+            let held = Arc::clone(held);
+            self.deadlines.remove(&(previous, Arc::clone(&held)));
+            held
+        } else {
+            self.manifests += usize::from(salp_project_config::extension::is_manifest_path(path));
+            Arc::from(path)
+        };
+        self.paths.insert(Arc::clone(&path), due);
+        self.deadlines.insert((due, path));
+    }
+
+    fn next(&self) -> Option<Instant> {
+        let (due, _) = self.deadlines.first()?;
+        Some(if self.expedited { Instant::now() } else { *due })
+    }
+
+    fn drain_due(&mut self, now: Instant) -> bool {
+        let before = self.paths.len();
+        // Pop a lone deadline so repeated single-file edits reuse both tree roots.
+        if self.expedited
+            || (before > 1 && self.deadlines.last().is_some_and(|(due, _)| *due <= now))
+        {
+            self.deadlines.clear();
+            self.paths.clear();
+            self.manifests = 0;
+            self.expedited = false;
+        } else {
+            while self.deadlines.first().is_some_and(|(due, _)| *due <= now) {
+                let (_, path) = self.deadlines.pop_first().unwrap();
+                self.paths.remove(&path);
+                self.manifests -=
+                    usize::from(salp_project_config::extension::is_manifest_path(&path));
+            }
+        }
+        self.paths.len() != before
+    }
+}
+
 #[derive(Debug)]
 pub(crate) struct Project {
     root_uri: String,
     /// The host filesystem ignores case: a path names the input spelled
     /// like it except for case, so one file has one input.
     pub(crate) fold_case: bool,
+    /// Only paths with multiple editors need an explicit set of owner URIs.
+    shared_editors: BTreeMap<String, BTreeSet<String>>,
     source_revision: u64,
     config_source: Option<Arc<str>>,
     pub(crate) loader_names: Option<BTreeSet<String>>,
@@ -154,7 +210,7 @@ pub(crate) struct Project {
     // packs. The effective workspace can substitute generated files.
     pub(crate) script_members: usize,
     /// Paths written since the last publication, and when it becomes due.
-    pending: BTreeMap<String, Instant>,
+    pending: PendingChanges,
     /// Members changed since `input`'s file list was last published.
     membership: bool,
     /// Authored paths in write order, so readers catch up on what changed
@@ -236,13 +292,13 @@ impl Project {
     /// Install `snapshot` with the overlays of open buffers, reusing the
     /// inputs of `previous` so a re-seed does not allocate a second salsa
     /// input per file. Unchanged text keeps its existing allocation.
-    pub(crate) fn new(
+    pub(crate) fn new<'a>(
         db: &mut SalpDatabase,
         snapshot: WorkspaceSnapshot,
         config_only: bool,
         config: &ProjectConfig,
         previous: Option<Project>,
-        overlays: impl IntoIterator<Item = (String, Arc<str>)>,
+        overlays: impl IntoIterator<Item = (String, &'a str, Arc<str>)>,
         fold_case: bool,
     ) -> Self {
         let (mut sources, config_source, effective) = previous
@@ -275,7 +331,8 @@ impl Project {
         // Only open buffers need a second lane. Merge that sparse set with
         // the sorted disk stream; never build a path map of all disk files.
         let mut edits = BTreeMap::new();
-        for (mut path, text) in overlays {
+        let mut shared_editors = BTreeMap::new();
+        for (mut path, uri, text) in overlays {
             if fold_case
                 && files.binary_search_by(|f| f.path.cmp(&path)).is_err()
                 && !edits.contains_key(&path)
@@ -290,11 +347,20 @@ impl Project {
                     path = spelling.clone();
                 }
             }
-            edits.insert(path, text);
+            if let Some((held, &(first, _))) = edits.get_key_value(&path) {
+                shared_editors
+                    .entry(held.clone())
+                    .or_insert_with(|| BTreeSet::from([String::from(first)]))
+                    .insert(uri.to_owned());
+            }
+            edits.insert(path, (uri, text));
         }
         let opened = edits.keys().cloned().collect::<Vec<_>>();
         let mut disk = files.into_iter().peekable();
-        let mut edits = edits.into_iter().peekable();
+        let mut edits = edits
+            .into_iter()
+            .map(|(path, (_, text))| (path, text))
+            .peekable();
         sources.sync_lanes(
             db,
             std::iter::from_fn(|| {
@@ -357,6 +423,7 @@ impl Project {
         let mut project = Self {
             root_uri: snapshot.root_uri,
             fold_case,
+            shared_editors,
             source_revision: snapshot.revision,
             config_source,
             loader_names: config.loader_names.clone(),
@@ -365,7 +432,7 @@ impl Project {
             input,
             script_members,
             sources,
-            pending: BTreeMap::new(),
+            pending: PendingChanges::default(),
             membership: false,
             journal: Vec::new(),
             journal_epoch: next_journal_epoch(),
@@ -590,7 +657,11 @@ impl Project {
     }
 
     fn note_edit(&mut self, path: &str) {
-        self.effective.edits.insert(path.to_owned(), u64::MAX);
+        if let Some(ticket) = self.effective.edits.get_mut(path) {
+            *ticket = u64::MAX;
+        } else {
+            self.effective.edits.insert(path.to_owned(), u64::MAX);
+        }
         self.effective.edits_changed = true;
     }
 
@@ -703,17 +774,34 @@ impl Project {
             }
             // A malformed transformation supplies no indexable JSON.
             // Keep the author's declarations until a usable build arrives.
-            if built.transformed
-                && *crate::queries::analysis_file_kind(db, output)
-                    == crate::queries::AnalysisFileKind::Json
-                && !salp_source::json_document(db, output).is_tolerant()
-            {
+            if Self::malformed_output(db, output, built) {
                 files.extend(self.sources.file(path));
             } else {
                 files.push(output);
             }
         }
         (files, outputs)
+    }
+
+    fn malformed_output(db: &SalpDatabase, output: SourceFile, built: &BuiltFrom) -> bool {
+        built.transformed
+            && *crate::queries::analysis_file_kind(db, output)
+                == crate::queries::AnalysisFileKind::Json
+            && !salp_source::json_document(db, output).is_tolerant()
+    }
+
+    /// The latest build can still be available to diagnostics after the
+    /// index has switched back to the authored file.
+    pub(crate) fn indexes_transformed_text(&self, db: &SalpDatabase, path: &str) -> bool {
+        self.effective.built_from.get(path).is_some_and(|built| {
+            built.transformed
+                && self.fresh(path, built)
+                && self
+                    .effective
+                    .inputs
+                    .file(path)
+                    .is_some_and(|output| !Self::malformed_output(db, output, built))
+        })
     }
 
     /// Note every candidate once, even if it is for another editor or config.
@@ -1007,6 +1095,41 @@ impl Project {
         join_workspace_uri(&self.root_uri, relative_path)
     }
 
+    pub(crate) fn open_editor(
+        &mut self,
+        path: &str,
+        uri: &str,
+        documents: &BTreeMap<String, crate::documents::Document>,
+    ) {
+        if self.sources.overlay(path).is_none() {
+            return;
+        }
+        // Only the first collision needs to locate the original owner.
+        let file = self.sources.file(path);
+        if let Some(owners) = self.shared_editors.get_mut(path) {
+            owners.insert(uri.to_owned());
+        } else if let Some(first) = documents
+            .values()
+            .find(|doc| doc.input.is_some_and(|input| Some(input.file) == file))
+        {
+            self.shared_editors.insert(
+                path.to_owned(),
+                BTreeSet::from([first.uri.clone(), uri.to_owned()]),
+            );
+        }
+    }
+
+    /// Prefer the last surviving URI in the same order used for a reseed.
+    pub(crate) fn close_editor(&mut self, path: &str, uri: &str) -> Option<String> {
+        let owners = self.shared_editors.get_mut(path)?;
+        owners.remove(uri);
+        if owners.len() == 1 {
+            self.shared_editors.remove(path)?.pop_last()
+        } else {
+            owners.last().cloned()
+        }
+    }
+
     /// Write an editor buffer as the overlay of its input. The project view
     /// republishes it at `due`. Returns the path's one input.
     pub(crate) fn set_overlay(
@@ -1030,18 +1153,13 @@ impl Project {
     }
 
     /// Stop overlaying a closed buffer; its disk text returns immediately.
-    pub(crate) fn remove_overlay(&mut self, db: &mut SalpDatabase, relative_path: &str) {
-        let transformed = self.is_unbuilt_transformed(relative_path);
-        let update = self.sources.close_editor(db, relative_path);
+    pub(crate) fn remove_overlay(&mut self, db: &mut SalpDatabase, relative_path: String) {
+        let transformed = self.is_unbuilt_transformed(&relative_path);
+        let update = self.sources.close_editor(db, &relative_path);
         if update.changed() {
-            self.note_edit(relative_path);
+            self.note_edit(&relative_path);
         }
-        self.record(
-            relative_path.to_owned(),
-            update,
-            transformed,
-            Instant::now(),
-        );
+        self.record(relative_path, update, transformed, Instant::now());
     }
 
     /// Record the saved text as the file's disk contribution.
@@ -1157,10 +1275,8 @@ impl Project {
             self.journal.clear();
             self.journal_epoch = next_journal_epoch();
         }
-        self.journal.push(relative_path.clone());
-        // Host changes are due now and must not wait behind a debounced edit.
-        let entry = self.pending.entry(relative_path).or_insert(due);
-        *entry = (*entry).min(due);
+        self.pending.schedule(&relative_path, due);
+        self.journal.push(relative_path);
     }
 
     /// Where the authored-source journal ends now.
@@ -1199,14 +1315,18 @@ impl Project {
         self.sources.disk(relative_path)
     }
 
+    /// Without build outputs every indexed span already points into an
+    /// authored file. Counts can then use the cached file list directly.
+    pub(crate) fn has_build_outputs(&self) -> bool {
+        !self.effective.built_from.is_empty()
+    }
+
     pub(crate) fn file(&self, relative_path: &str) -> Option<SourceFile> {
         self.sources.file(relative_path)
     }
 
     pub(crate) fn has_transformer_changes(&self) -> bool {
-        self.pending
-            .keys()
-            .any(|path| salp_project_config::extension::is_manifest_path(path))
+        self.pending.manifests != 0
     }
 
     pub(crate) fn has_pending_membership(&self) -> bool {
@@ -1214,26 +1334,22 @@ impl Project {
     }
 
     pub(crate) fn has_pending(&self) -> bool {
-        !self.pending.is_empty()
+        !self.pending.paths.is_empty()
     }
 
     /// When the earliest pending change becomes due.
     pub(crate) fn next_due(&self) -> Option<Instant> {
-        self.pending.values().min().copied()
+        self.pending.next()
     }
 
     /// Whether a commit now would write any input.
     pub(crate) fn has_due(&self) -> bool {
-        let now = Instant::now();
-        self.pending.values().any(|due| *due <= now)
+        self.next_due().is_some_and(|due| due <= Instant::now())
     }
 
     /// Make every pending change due now, ahead of its debounce.
     pub(crate) fn expedite_pending(&mut self) {
-        let now = Instant::now();
-        for due in self.pending.values_mut() {
-            *due = now;
-        }
+        self.pending.expedited = self.has_pending();
     }
 
     /// Publish due paths: their inputs are already written, so this only
@@ -1241,13 +1357,49 @@ impl Project {
     /// refreshed. `deadline` bounds nothing left to write; it is kept for
     /// hosts that pass a poll budget.
     pub(crate) fn commit_due(&mut self, db: &mut SalpDatabase, _deadline: Option<Instant>) -> bool {
-        let now = Instant::now();
-        let before = self.pending.len();
-        self.pending.retain(|_, due| *due > now);
-        let changed = self.pending.len() != before;
+        let changed = self.pending.drain_due(Instant::now());
         if changed && std::mem::take(&mut self.membership) {
             self.publish_files(db);
         }
         changed
+    }
+}
+
+#[cfg(test)]
+mod pending_tests {
+    use super::*;
+
+    #[test]
+    fn pending_writes_coalesce_to_the_earliest_deadline_and_drain_only_due_paths() {
+        let now = Instant::now();
+        let later = now + Duration::from_secs(10);
+        let last = later + Duration::from_secs(10);
+        let mut pending = PendingChanges::default();
+        let manifest = "salp/extensions/demo/manifest.json";
+        pending.schedule(manifest, last);
+        pending.schedule(manifest, later);
+        pending.schedule(manifest, last);
+        for i in 0..256 {
+            pending.schedule(&format!("BP/scripts/{i}.ts"), last);
+        }
+        pending.schedule("BP/scripts/12.ts", now);
+        assert_eq!(pending.next(), Some(now));
+        assert_eq!(pending.manifests, 1);
+        assert!(pending.drain_due(now));
+        assert!(!pending.drain_due(now));
+        assert_eq!(pending.next(), Some(later));
+        assert_eq!(pending.paths.len(), 256);
+        assert!(pending.drain_due(later));
+        assert_eq!(pending.manifests, 0);
+        assert_eq!(pending.next(), Some(last));
+        assert_eq!(pending.deadlines.len(), 255);
+        pending.expedited = true;
+        assert!(pending.drain_due(now));
+        assert!(pending.paths.is_empty());
+        assert_eq!(pending.next(), None);
+        pending.schedule(manifest, last);
+        assert!(!pending.drain_due(now));
+        assert!(pending.drain_due(last));
+        assert_eq!(pending.manifests, 0);
     }
 }
