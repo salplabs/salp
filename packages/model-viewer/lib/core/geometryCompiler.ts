@@ -343,6 +343,7 @@ export function patchCubeUvs(
         const name = FACE_DEFINITIONS[faces.direction[face]!]!.name
         const config = uv[name]!
         const rotation = uvQuarterTurns(config.uv_rotation)!
+        if (rotation & 1) data.axisBoxes = false
         faces.uvRotation[face] = rotation
         writeConfiguredFace(config, name, size, rotation, uvs, faces.vertexStart[face]! * 2)
       }
@@ -487,6 +488,7 @@ export function compileTables(
   let bMaxX = -Infinity
   let bMaxY = -Infinity
   let bMaxZ = -Infinity
+  let axisBoxes = polygonCount === 0
   let vertexCount = 0
   let indexCount = 0
   // Reusable scratch for the 8 transformed cube corners (24 floats) and
@@ -698,6 +700,17 @@ export function compileTables(
           cubeCorners[off + 2] = m2 * cx + m6 * cy + m10 * cz + m14
         }
 
+        axisBoxes &&=
+          m0 === 1 &&
+          m5 === 1 &&
+          m10 === 1 &&
+          !m1 &&
+          !m2 &&
+          !m4 &&
+          !m6 &&
+          !m8 &&
+          !m9 &&
+          Number.isFinite(x0 + x1 + y0 + y1 + z0 + z1)
         const authoredUv = cube.uv ?? [0, 0]
         if (Array.isArray(authoredUv)) {
           // Box-UV fast path: all 6 faces are drawn with zero intermediate allocations.
@@ -784,6 +797,7 @@ export function compileTables(
           }
           elements.faceCount[element] = 6
         } else {
+          axisBoxes = false
           // Per-face UV path: only named faces are drawn, still zero per-face object allocation.
           const uvObj = authoredUv as IUVObj
           tempSizeVec[0] = sx
@@ -970,6 +984,7 @@ export function compileTables(
 
   return {
     textureSize,
+    axisBoxes,
     positions: trimmed(positions, vertexCount * 3),
     normals: trimmed(normals, vertexCount * 3),
     uvs: trimmed(uvs, vertexCount * 2),

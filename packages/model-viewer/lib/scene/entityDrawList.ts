@@ -1,3 +1,4 @@
+import type { ModelUvs } from './modelUvs'
 import { Skeleton } from './skeleton'
 import type { ModelTexture as Texture } from './imageCache'
 import { entityTime, type EntityTextureMaterial } from '../entityTextureMaterial'
@@ -67,14 +68,25 @@ export class EntityDrawList {
     if (this.refreshPose) obj.updatePose()
     const pose = obj.rig.matrices
     const materials = obj.material
+    const uv = geometry.getAttribute('uv') as ModelUvs
+    const boxes =
+      uv.boxes &&
+      index.array === uv.source.indices &&
+      geometry.groups.length === 1 &&
+      geometry.groups[0]!.start === 0 &&
+      geometry.groups[0]!.count === index.count
+        ? uv.boxes
+        : undefined
     let entry = this.meshes.get(obj)
     if (
       !entry ||
+      entry.mesh.boxes !== boxes ||
       (!this.editable && entry.version !== index.version) ||
       (this.editable ? entry.mesh.edits![3] !== index : entry.mesh.indices !== index.array) ||
       entry.mesh.pose !== pose
     ) {
       const mesh: EntityMesh = {
+        boxes,
         edits: this.editable
           ? ([
               geometry.getAttribute('position'),
@@ -85,7 +97,7 @@ export class EntityDrawList {
           : undefined,
         positions: geometry.getAttribute('position').array as Float32Array,
         normals: geometry.getAttribute('normal').array as Float32Array,
-        uvs: geometry.getAttribute('uv').array as Float32Array,
+        uvs: boxes ?? (uv.array as Float32Array),
         bones: geometry.getAttribute('rigBone').array as Uint16Array,
         indices: index.array as Uint32Array,
         pose,
