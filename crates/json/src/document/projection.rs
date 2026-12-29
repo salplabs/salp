@@ -1,11 +1,11 @@
 //! Construct semantic nodes with authored spans, without manufacturing and
 //! parsing JSON text. Language adapters own parsing and recovery.
 use salp_syntax::Idx;
-use std::{collections::HashMap, sync::Arc};
+use std::sync::Arc;
 
 use super::{
-    JsonDocument, JsonIssue, JsonIssueKind, JsonKind, Node, Span, Trivia, COUNT_SATURATED,
-    DUPLICATES, ESCAPED, FLOAT, MAX_NESTING, SHADOWED,
+    JsonDocument, JsonIssue, JsonIssueKind, JsonKind, Node, Span, COUNT_SATURATED, DUPLICATES,
+    ESCAPED, FLOAT, MAX_NESTING, SHADOWED,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -24,15 +24,16 @@ struct Frame {
     expecting_value: bool,
     count: u32,
     /// The latest name, until its value follows.
-    key: Option<(String, usize)>,
+    key: Option<(usize, usize)>,
     /// Every name with the node of its latest member that has a value.
-    keys: HashMap<String, Option<usize>>,
+    keys: indexmap::IndexMap<Box<str>, Option<usize>>,
 }
 
 /// A checked semantic document builder. Strings/keys/numbers use decoded
 /// storage; every node's span addresses the original language's UTF-8 source.
 pub struct DocumentBuilder {
-    document: JsonDocument,
+    source: Arc<str>,
+    arena: super::Arena,
     frames: Vec<Frame>,
 }
 
@@ -41,25 +42,18 @@ impl DocumentBuilder {
         let source = source.into();
         u32::try_from(source.len()).map_err(|_| ProjectionError("source exceeds 4 GiB".into()))?;
         Ok(Self {
-            document: JsonDocument {
-                source,
-                projected: true,
-                nodes: Vec::new(),
-                strings: String::new(),
-                escapes: Vec::new(),
-                trivia: Trivia::default(),
-                issues: Vec::new(),
-            },
+            source,
+            arena: super::Arena::default(),
             frames: Vec::new(),
         })
     }
 
     fn check_span(&self, span: Span) -> Result<(), ProjectionError> {
-        if self.document.source.get(span.range()).is_none() {
+        if self.source.get(span.range()).is_none() {
             return Err(ProjectionError("invalid authored source range".into()));
         }
         if let Some(parent) = self.frames.last() {
-            if !self.document.nodes[parent.id].span().covers(span) {
+            if !self.arena.nodes[parent.id].span().covers(span) {
                 return Err(ProjectionError("node lies outside its parent".into()));
             }
         }
@@ -89,9 +83,9 @@ impl DocumentBuilder {
                     frame.key.take()
                 };
                 if let Some((name, id)) = key.filter(|_| kind != JsonKind::Missing) {
-                    if let Some(previous) = frame.keys.insert(name, Some(id)).flatten() {
-                        self.document.nodes[previous].info |= (SHADOWED as u32) << 4;
-                        self.document.nodes[frame.id].info |= (DUPLICATES as u32) << 4;
+                    if let Some(previous) = frame.keys[name].replace(id) {
+                        self.arena.nodes[previous].info |= (SHADOWED as u32) << 4;
+                        self.arena.nodes[frame.id].info |= (DUPLICATES as u32) << 4;
                     } else {
                         frame.count += 1;
                     }
@@ -101,7 +95,7 @@ impl DocumentBuilder {
             } else {
                 frame.count += 1;
             }
-        } else if !self.document.nodes.is_empty() || kind == JsonKind::Key {
+        } else if !self.arena.nodes.is_empty() || kind == JsonKind::Key {
             return Err(ProjectionError(
                 "document requires exactly one root value".into(),
             ));
@@ -114,18 +108,18 @@ impl DocumentBuilder {
         };
         if let Some(text) = text {
             node.info |= (ESCAPED as u32) << 4;
-            node.data = self.document.escapes.len() as u32;
-            let start = self.document.strings.len() as u32;
-            self.document.strings.push_str(text);
-            self.document
+            node.data = self.arena.escapes.len() as u32;
+            let start = self.arena.strings.len() as u32;
+            self.arena.strings.push_str(text);
+            self.arena
                 .escapes
-                .push(Span::new(start, self.document.strings.len() as u32));
+                .push(Span::new(start, self.arena.strings.len() as u32));
             if kind == JsonKind::Number && text.contains(['.', 'e', 'E']) {
                 node.info |= (FLOAT as u32) << 4;
             }
         }
-        let id = self.document.nodes.len();
-        self.document.nodes.push(node);
+        let id = self.arena.nodes.len();
+        self.arena.nodes.push(node);
         Ok(id)
     }
 
@@ -148,7 +142,7 @@ impl DocumentBuilder {
             expecting_value: false,
             count: 0,
             key: None,
-            keys: HashMap::new(),
+            keys: indexmap::IndexMap::new(),
         });
         Ok(())
     }
@@ -164,8 +158,8 @@ impl DocumentBuilder {
                     "member key has no value; emit a missing value".into()
                 })
             })?;
-        let end = self.document.nodes.len() as u32;
-        let node = &mut self.document.nodes[frame.id];
+        let end = self.arena.nodes.len() as u32;
+        let node = &mut self.arena.nodes[frame.id];
         node.data = end;
         node.info |= frame.count.min(COUNT_SATURATED) << 8;
         Ok(())
@@ -174,14 +168,15 @@ impl DocumentBuilder {
     pub fn key(&mut self, name: &str, span: Span) -> Result<(), ProjectionError> {
         let id = self.push(JsonKind::Key, span, Some(name))?;
         let frame = self.frames.last_mut().expect("key requires an object");
-        frame.key = Some((name.to_owned(), id));
-        if frame.keys.contains_key(name) {
-            self.document
+        let slot = if let Some(slot) = frame.keys.get_index_of(name) {
+            self.arena
                 .issues
                 .push(JsonIssue::new(JsonIssueKind::DuplicateKey, span));
+            slot
         } else {
-            frame.keys.insert(name.to_owned(), None);
-        }
+            frame.keys.insert_full(name.into(), None).0
+        };
+        frame.key = Some((slot, id));
         Ok(())
     }
 
@@ -228,10 +223,15 @@ impl DocumentBuilder {
     }
 
     pub fn finish(self) -> Result<JsonDocument, ProjectionError> {
-        if !self.frames.is_empty() || self.document.nodes.is_empty() {
+        if !self.frames.is_empty() || self.arena.nodes.is_empty() {
             return Err(ProjectionError("unfinished semantic document".into()));
         }
-        Ok(self.document)
+        Ok(JsonDocument {
+            source: self.source,
+            projected: true,
+            shift: Default::default(),
+            arena: Arc::new(self.arena),
+        })
     }
 }
 
@@ -248,15 +248,15 @@ impl JsonDocument {
     ) -> Option<Self> {
         if !self.projected
             || !replacement.projected
-            || !self.issues.is_empty()
-            || !replacement.issues.is_empty()
-            || replacement.nodes.len() != 1
+            || !self.arena.issues.is_empty()
+            || !replacement.arena.issues.is_empty()
+            || replacement.arena.nodes.len() != 1
             || source.len() > u32::MAX as usize
         {
             return None;
         }
-        let old = *self.nodes.get(id.index())?;
-        let new = replacement.nodes[0];
+        let old = *self.arena.nodes.get(id.index())?;
+        let new = replacement.arena.nodes[0];
         let scalar = |kind| {
             matches!(
                 kind,
@@ -284,9 +284,8 @@ impl JsonDocument {
         }
         let delta = source.len() as i64 - self.source.len() as i64;
         let shift = |offset: u32| u32::try_from(offset as i64 + delta).ok();
-        let mut document = self.clone();
-        document.source = source;
-        for (index, node) in document.nodes.iter_mut().enumerate() {
+        let mut arena = self.arena.as_ref().clone();
+        for (index, node) in arena.nodes.iter_mut().enumerate() {
             if index == id.index() {
                 node.end = new_end as u32;
             } else if index < id.index()
@@ -307,43 +306,41 @@ impl JsonDocument {
         node.end = new_end as u32;
         if node.has(ESCAPED) {
             let text = replacement.text_of(new);
-            node.data = document.escapes.len() as u32;
-            let start = u32::try_from(document.strings.len()).ok()?;
-            document.strings.push_str(text);
-            document.escapes.push(Span::new(
-                start,
-                u32::try_from(document.strings.len()).ok()?,
-            ));
+            node.data = arena.escapes.len() as u32;
+            let start = u32::try_from(arena.strings.len()).ok()?;
+            arena.strings.push_str(text);
+            arena
+                .escapes
+                .push(Span::new(start, u32::try_from(arena.strings.len()).ok()?));
         }
-        document.nodes[id.index()] = node;
+        arena.nodes[id.index()] = node;
         // Repeated edits must not accumulate an unbounded decoded-text pool.
-        if document.strings.len()
-            > document
-                .source
-                .len()
-                .saturating_mul(2)
-                .saturating_add(65_536)
-        {
+        if arena.strings.len() > source.len().saturating_mul(2).saturating_add(65_536) {
             let mut strings = String::new();
             let mut escapes = Vec::new();
-            for node in &mut document.nodes {
+            for node in &mut arena.nodes {
                 if node.has(ESCAPED)
                     && matches!(
                         node.kind(),
                         JsonKind::String | JsonKind::Key | JsonKind::Number
                     )
                 {
-                    let range = document.escapes[node.data as usize].range();
+                    let range = arena.escapes[node.data as usize].range();
                     let start = strings.len() as u32;
-                    strings.push_str(&document.strings[range]);
+                    strings.push_str(&arena.strings[range]);
                     node.data = escapes.len() as u32;
                     escapes.push(Span::new(start, strings.len() as u32));
                 }
             }
-            document.strings = strings;
-            document.escapes = escapes;
+            arena.strings = strings;
+            arena.escapes = escapes;
         }
-        Some(document)
+        Some(Self {
+            source,
+            projected: true,
+            shift: Default::default(),
+            arena: Arc::new(arena),
+        })
     }
 }
 

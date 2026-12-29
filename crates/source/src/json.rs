@@ -4,7 +4,7 @@
 //! [`JsonParse`] of a [`SourceFile`]: one arena document whose source is the
 //! input's own allocation. The parser always recovers; strict and tolerant
 //! consumers decide acceptance from the recorded issues instead of parsing
-//! again. The editor token stream is recorded in the same pass, and only in a
+//! again. The editor token stream is scanned on first use, and only in a
 //! database whose [`ParseOptions`] asks for it, so a build-only database never
 //! pays for tokens. A database without [`ParseOptions`] has one parse consumer
 //! (the build loader), so [`json_document`] parses inline there instead of
@@ -167,16 +167,15 @@ pub fn json_document(db: &dyn salsa::Database, file: SourceFile) -> Arc<JsonDocu
 /// none).
 fn splice(base: &ParseBase, source: &Arc<str>, tokens: bool) -> Option<JsonParse> {
     let document = base.downcast::<JsonDocument>()?;
-    let change = salp_json::TextChange::between(document.source(), source)?;
-    let base_tokens = match (tokens, &base.tokens) {
-        (true, Some(index)) => Some(index.tokens()),
-        (true, None) => return None,
-        (false, _) => None,
+    let index = if tokens {
+        Some(base.tokens.as_ref()?)
+    } else {
+        None
     };
-    let result = document.reparse(base_tokens, Arc::clone(source), change)?;
+    let (document, tokens, bytes) = document.reparse_revision(source.clone(), index)?;
     Some(JsonParse {
-        document: Arc::new(result.document),
-        tokens: result.tokens.map(JsonSourceIndex::from_tokens),
-        reparsed_bytes: Some(result.reparsed_bytes),
+        document: Arc::new(document),
+        tokens,
+        reparsed_bytes: Some(bytes),
     })
 }

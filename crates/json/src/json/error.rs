@@ -32,14 +32,14 @@ pub struct JsonDiagnostic {
 #[derive(Debug)]
 pub struct JsonParseError {
     pub issue: JsonIssue,
-    src: NamedSource<String>,
+    src: NamedSource<std::sync::Arc<str>>,
 }
 
 impl JsonParseError {
     /// The diagnostic for a document's first error, if it has one.
     pub fn from_document(document: &crate::JsonDocument, path: Option<&str>) -> Option<Self> {
         let issue = *document.first_error()?;
-        let source = document.source().to_owned();
+        let source = document.shared_source().clone();
         Some(Self {
             issue,
             src: NamedSource::new(path.unwrap_or("<json>"), source),

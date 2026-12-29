@@ -31,20 +31,20 @@ pub fn json_pointer_range_with_tokens(
     .find()
 }
 
-struct PointerTarget {
+struct PointerTarget<'a> {
     /// Decoded segments for the pointer being sought.
-    segments: Vec<String>,
+    segments: Vec<Cow<'a, str>>,
 }
 
-impl PointerTarget {
-    fn parse(pointer: &str) -> Option<Self> {
+impl<'a> PointerTarget<'a> {
+    fn parse(pointer: &'a str) -> Option<Self> {
         let segments = if pointer.is_empty() {
             Vec::new()
         } else {
             pointer
                 .strip_prefix('/')?
                 .split('/')
-                .map(|raw| canonical_segment(raw).map(Cow::into_owned))
+                .map(canonical_segment)
                 .collect::<Option<Vec<_>>>()?
         };
         Some(Self { segments })
@@ -55,7 +55,7 @@ impl PointerTarget {
     }
 
     fn segment_at(&self, depth: usize) -> Option<&str> {
-        self.segments.get(depth).map(String::as_str)
+        self.segments.get(depth).map(AsRef::as_ref)
     }
 
     /// Whether the segment at `depth` is the canonical decimal form of `item`.
@@ -71,7 +71,7 @@ struct PointerLookup<'a> {
     source: &'a str,
     tokens: &'a [JsonSourceToken],
     cursor: usize,
-    target: &'a PointerTarget,
+    target: &'a PointerTarget<'a>,
 }
 
 impl<'a> PointerLookup<'a> {
@@ -90,6 +90,7 @@ impl<'a> PointerLookup<'a> {
         // Keep matching ancestors so a failed descent can resume at a
         // later occurrence of the same key without using the call stack.
         let mut parents = Vec::new();
+        let mut open = Vec::new();
         let mut key_range = None;
         loop {
             self.skip_comments();
@@ -138,7 +139,7 @@ impl<'a> PointerLookup<'a> {
                         break;
                     }
                 }
-                self.skip_value()?;
+                self.skip_value(&mut open)?;
             }
         }
     }
@@ -163,9 +164,8 @@ impl<'a> PointerLookup<'a> {
 
     /// Skip a value without indexing when a targeted lookup missed this
     /// branch. It may be nested deeper than the stack has room.
-    fn skip_value(&mut self) -> Option<()> {
-        // How each open container closes.
-        let mut open = Vec::new();
+    fn skip_value(&mut self, open: &mut Vec<JsonSourceTokenKind>) -> Option<()> {
+        debug_assert!(open.is_empty());
         loop {
             self.skip_comments();
             let close = match self.tokens.get(self.cursor)?.kind {
@@ -247,11 +247,34 @@ pub fn decode_pointer_segment(segment: &str) -> String {
 
 /// Borrow the segment when it contains no RFC 6901 escape.
 pub fn decode_pointer_segment_cow(segment: &str) -> std::borrow::Cow<'_, str> {
-    if segment.contains('~') {
-        std::borrow::Cow::Owned(segment.replace("~1", "/").replace("~0", "~"))
-    } else {
-        std::borrow::Cow::Borrowed(segment)
+    decode_segment(segment, false).expect("permissive decoding accepts any segment")
+}
+
+fn decode_segment(mut raw: &str, strict: bool) -> Option<Cow<'_, str>> {
+    let Some(mut at) = raw.find('~') else {
+        return Some(Cow::Borrowed(raw));
+    };
+    let mut decoded = String::with_capacity(raw.len());
+    loop {
+        decoded.push_str(&raw[..at]);
+        raw = &raw[at + 1..];
+        match raw.as_bytes().first() {
+            Some(b'0') => {
+                decoded.push('~');
+                raw = &raw[1..];
+            }
+            Some(b'1') => {
+                decoded.push('/');
+                raw = &raw[1..];
+            }
+            _ if strict => return None,
+            _ => decoded.push('~'),
+        }
+        let Some(next) = raw.find('~') else { break };
+        at = next;
     }
+    decoded.push_str(raw);
+    Some(Cow::Owned(decoded))
 }
 
 /// Decode a JSON string token, borrowing it when it has no escapes.
@@ -262,11 +285,7 @@ fn decode_key(raw: &str) -> Option<Cow<'_, str>> {
 /// Decode a pointer segment, rejecting non-canonical escapes (`~2`, a bare
 /// `~`) that no indexed key could have produced.
 fn canonical_segment(raw: &str) -> Option<Cow<'_, str>> {
-    if !raw.contains('~') {
-        return Some(Cow::Borrowed(raw));
-    }
-    let decoded = decode_pointer_segment(raw);
-    (escape_pointer_segment(&decoded) == raw).then_some(Cow::Owned(decoded))
+    decode_segment(raw, true)
 }
 
 /// The array index a segment names when it is spelled as `usize::to_string`
@@ -538,10 +557,11 @@ impl crate::JsonDocument {
         for segment in path {
             pointer.push('/');
             match segment {
-                crate::JsonPathSegment::Property(key) => {
-                    pointer.push_str(&crate::escape_pointer_segment(&key))
+                crate::JsonPathSegment::Property(key) => push_pointer_segment(&mut pointer, &key),
+                crate::JsonPathSegment::ArrayIndex(index) => {
+                    use std::fmt::Write;
+                    write!(pointer, "{index}").unwrap();
                 }
-                crate::JsonPathSegment::ArrayIndex(index) => pointer.push_str(&index.to_string()),
             }
         }
         Some(pointer)
@@ -561,12 +581,11 @@ impl crate::JsonDocument {
         for raw in pointer.strip_prefix('/')?.split('/') {
             let segment = canonical_segment(raw)?;
             if let Some(object) = node.as_object() {
-                let member = object
-                    .members()
-                    .find(|member| member.key.as_str() == segment)?;
-                let span = member.key.span();
+                node = object.get(&segment)?;
+                // Object pairs are adjacent in preorder, including after
+                // duplicate resolution. Use the same search as JsonNode::get.
+                let span = self.node(crate::NodeId(node.id().0 - 1)).span();
                 range = span.start as usize..span.end as usize;
-                node = member.value;
             } else {
                 node = node.as_array()?.get(canonical_index(&segment)?)?;
                 range = first_token(node);

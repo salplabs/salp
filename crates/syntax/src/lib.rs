@@ -17,7 +17,7 @@ mod json_string;
 mod span;
 mod trivia;
 
-pub use change::TextChange;
+pub use change::{SuffixShift, TextChange};
 pub use hash::{FastHasher, FastMap, FastSet};
 pub use ignore::{
     is_ecmascript_line_break, is_file_rule, is_ignore_line, is_syntax_rule, mentions_ignore,
