@@ -28,13 +28,17 @@ const pose = new Matrix4()
 function prepare(surface: Pick<BillboardSurface, 'primitive'>, object: Helper) {
   const { geometry } = object
   const material = object.material as LineDashedMaterial
-  const positions = geometry.getAttribute('position') as BufferAttribute,
+  const positions = geometry.getAttribute('position'),
     colors = geometry.getAttribute('color'),
     distances = geometry.getAttribute('lineDistance')
   const instanceColors =
     colors && 'isInstancedBufferAttribute' in colors
       ? (colors as import('three').InstancedBufferAttribute)
       : undefined
+  // Resolve the underlying version counters once, even for interleaved streams.
+  const positionData = 'data' in positions ? positions.data : positions
+  const colorData = instanceColors ? undefined : colors && 'data' in colors ? colors.data : colors
+  const distanceData = distances && 'data' in distances ? distances.data : distances
   const index = geometry.index
   const line = 'isLine' in object && object.isLine
   const strip = line && !('isLineSegments' in object)
@@ -44,7 +48,10 @@ function prepare(surface: Pick<BillboardSurface, 'primitive'>, object: Helper) {
   const bytes = new Uint8Array(vertices.buffer)
   const rig = object instanceof RigidMesh ? object.rig : undefined
   const bones = geometry.getAttribute('rigBone')
-  let version = -1,
+  let colorVersion = -1,
+    distanceVersion = -1,
+    indexVersion = -1,
+    version = -1,
     skin: number | undefined,
     state: number | undefined,
     r = -1,
@@ -53,7 +60,10 @@ function prepare(surface: Pick<BillboardSurface, 'primitive'>, object: Helper) {
     opacity = -1
   function update() {
     if (
-      version === positions.version &&
+      version === positionData.version &&
+      colorVersion === (colorData?.version ?? -1) &&
+      distanceVersion === (distanceData?.version ?? -1) &&
+      indexVersion === (index?.version ?? -1) &&
       skin === rig?.version &&
       state === rig?.stateVersion &&
       r === material.color.r &&
@@ -62,7 +72,10 @@ function prepare(surface: Pick<BillboardSurface, 'primitive'>, object: Helper) {
       opacity === material.opacity
     )
       return false
-    version = positions.version
+    colorVersion = colorData?.version ?? -1
+    distanceVersion = distanceData?.version ?? -1
+    indexVersion = index?.version ?? -1
+    version = positionData.version
     skin = rig?.version
     state = rig?.stateVersion
     r = material.color.r
@@ -123,6 +136,12 @@ function prepare(surface: Pick<BillboardSurface, 'primitive'>, object: Helper) {
   const matrix = new Float32Array(16)
   return {
     object,
+    frame: 0,
+    depth: material.depthTest,
+    positions,
+    colors,
+    index,
+    distances,
     geometry,
     material,
     draw,
@@ -340,8 +359,12 @@ export class GuideList {
   }
   private readonly clip = new Matrix4()
   private readonly helpers: Helper[] = []
+  private readonly orders: number[] = []
   private readonly sorted: Helper[] = []
   private readonly entries: ReturnType<typeof prepare>[] = []
+  // Consult the identity index only on membership or order changes. A steady
+  // frame walks the dense array, including during drags and animation.
+  private readonly active = new Map<Helper, ReturnType<typeof prepare>>()
   private count = 0
   private changed = false
   private readonly visit = (obj: Object3D) => {
@@ -359,7 +382,10 @@ export class GuideList {
       !helper.geometry.getAttribute('position')?.count
     )
       return
-    if (this.helpers[this.count] !== helper) this.changed = true
+    if (this.helpers[this.count] !== helper || this.orders[this.count] !== helper.renderOrder) {
+      this.changed = true
+      this.orders[this.count] = helper.renderOrder
+    }
     this.helpers[this.count++] = helper
   }
   private frame = 0
@@ -382,22 +408,43 @@ export class GuideList {
     this.triangles = 0
     for (let i = 0; i < this.count; i++) {
       const obj = this.sorted[i]!
-      let entry = this.entries[i]
+      let entry = this.changed ? this.active.get(obj) : this.entries[i]
+      const geometry = obj.geometry
       if (
-        entry?.object !== obj ||
-        entry.geometry !== obj.geometry ||
-        entry.material !== obj.material
+        !entry ||
+        entry.geometry !== geometry ||
+        entry.material !== obj.material ||
+        entry.depth !== entry.material.depthTest ||
+        entry.positions !== geometry.attributes.position ||
+        entry.colors !== geometry.attributes.color ||
+        entry.index !== geometry.index ||
+        entry.distances !== geometry.attributes.lineDistance
       ) {
         entry?.draw.dispose()
-        this.entries[i] = entry = prepare(surface, obj)
+        entry = prepare(surface, obj)
+        this.active.set(obj, entry)
+        this.entries[i] = entry
+      }
+      if (this.changed) {
+        entry.frame = this.frame
+        this.entries[i] = entry
       }
       this.triangles += entry.render(this.clip.multiplyMatrices(vp, obj.matrixWorld))
     }
 
-    while (this.entries.length > this.count) this.entries.pop()!.draw.dispose()
+    if (this.changed) {
+      this.entries.length = this.count
+      if (this.active.size > this.count)
+        for (const entry of this.active.values()) {
+          if (entry.frame === this.frame) continue
+          this.active.delete(entry.object)
+          entry.draw.dispose()
+        }
+    }
   }
   dispose() {
     for (const entry of this.entries) entry.draw.dispose()
-    this.entries.length = 0
+    this.active.clear()
+    this.entries.length = this.helpers.length = this.sorted.length = this.count = 0
   }
 }
