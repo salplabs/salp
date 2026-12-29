@@ -1,28 +1,38 @@
-import type { Change, Changes } from '@salpland/pegea/document'
-import { ARRAY, NONE, OBJECT, type Tape } from './tape'
+import type { Changes, Text } from '@salpland/pegea/document'
+import { ARRAY, NONE, OBJECT, type Source, type Tape } from './tape'
+
+/** A text whose lines are known: the one of an editor, or a {@link Source} that finds them itself. */
+export type Lines = Source & Pick<Text, 'lineAt' | 'lineStart' | 'lineEnd'>
 
 /**
  * Collects changes to a file that belong together. Every value has a known place in the text, so
  * nothing else is read or written, and comments and formatting stay as they are.
  */
-export class Edits {
+export class Edits<T extends Lines = Text> {
   private readonly changes: { from: number; to: number; insert: string }[] = []
+  /** What comes behind all members of a container. Written at the end, because it can become more. */
+  private readonly added = new Map<number, (readonly [string | null, unknown])[]>()
   private readonly unit: string
 
-  constructor(private readonly tape: Tape) {
+  constructor(private readonly tape: Tape<T>) {
     this.unit = indentationOf(tape)
   }
 
   get isEmpty(): boolean {
-    return !this.changes.length
+    return !this.changes.length && !this.added.size
+  }
+
+  /** All changes in the order of the file. */
+  sorted(): { from: number; to: number; insert: string }[] {
+    for (const [container, members] of this.added) this.writeAll(container, members)
+    this.added.clear()
+    return this.changes.toSorted((a, b) => a.from - b.from || a.to - b.to)
   }
 
   /** What an {@link EditorDocument} takes. */
-  finish(): Changes {
+  finish(this: Edits<Text>): Changes {
     const { text } = this.tape
-    return this.changes
-      .toSorted((a, b) => a.from - b.from || a.to - b.to)
-      .map(({ from, to, insert }): Change => ({ from, to, insert: text.create(insert) }))
+    return this.sorted().map(({ from, to, insert }) => ({ from, to, insert: text.create(insert) }))
   }
 
   private write(from: number, to: number, insert: string): void {
@@ -31,8 +41,20 @@ export class Edits {
 
   replace(entry: number, value: unknown): void {
     const { tape } = this
+    // Items stay where they are, with the comments between them.
+    if (Array.isArray(value) && value.length && tape.kind(entry) === ARRAY) {
+      if (value.length === tape.childCount(entry)) {
+        let at = entry + 1
+        for (const item of value) {
+          this.replace(at, item)
+          at = tape.after(at)
+        }
+        return
+      }
+    }
     const indent = isSimple(value) ? '' : this.indentAt(tape.memberStart(entry))
-    this.write(tape.start(entry), tape.end(entry), this.print(value, indent))
+    const source = this.print(value, indent)
+    if (source !== tape.source(entry)) this.write(tape.start(entry), tape.end(entry), source)
   }
 
   rename(entry: number, key: string): void {
@@ -53,6 +75,13 @@ export class Edits {
   }
 
   appendAll(container: number, members: readonly (readonly [string | null, unknown])[]): void {
+    this.added.set(container, [...(this.added.get(container) ?? []), ...members])
+  }
+
+  private writeAll(
+    container: number,
+    members: readonly (readonly [string | null, unknown])[]
+  ): void {
     const { tape } = this
     const { text } = tape
     const open = tape.start(container)
@@ -81,13 +110,34 @@ export class Edits {
     const end = tape.end(last)
     const comma = commaAfter(tape, container, last)
     const line = text.lineAt(open)
-    // As it is in the container so far: everything on one line, or each on its own.
-    const isOnOneLine =
-      text.lineAt(tape.memberStart(container + 1)) === line && text.lineAt(close) === line
-    const indent = this.indentAt(isOnOneLine ? open : tape.memberStart(last))
-    const separator = isOnOneLine ? ' ' : `\n${indent}`
+    const outer = this.indentAt(open)
+    const isBeside = text.lineAt(tape.memberStart(last)) === line
+    const indent = isBeside ? outer + this.unit : this.indentAt(tape.memberStart(last))
+    let separator = `\n${indent}`
+    let block = print(indent, `,${separator}`)
+    // What is on one line stays there, unless the new value needs lines of its own.
+    const isOnOneLine = text.lineAt(close) === line
+    const isShort = isOnOneLine && !print(outer, ', ').includes('\n')
+    if (isShort) {
+      separator = ' '
+      block = print(outer, ', ')
+    }
     const at = comma < 0 ? end : comma + 1
-    this.write(at, at, `${comma < 0 ? ',' : ''}${separator}${print(indent, `,${separator}`)}`)
+    // A comment behind the last member on its line stays with it.
+    const tail = isShort ? at : this.tailEnd(at)
+    if (comma >= 0) block += ','
+    else if (tail === at) separator = `,${separator}`
+    else this.write(at, at, ',')
+    if (isShort || !isOnOneLine) return this.write(tail, tail, separator + block)
+    // Nothing else is worth many changes to a file without any lines.
+    if (close - open < MOST_INDENT)
+      for (let member = container + 1; member <= last; member = tape.after(member)) {
+        const start = tape.memberStart(member)
+        const from = text.slice(open, start).trimEnd().length + open
+        this.write(from, start, `\n${indent}`)
+      }
+    const rest = text.slice(tail, close).trimEnd().length + tail
+    this.write(rest, close, `${separator}${block}\n${outer}`)
   }
 
   /** Writes a value right behind another one, before whatever follows it. */
@@ -122,8 +172,7 @@ export class Edits {
       const hasComment = comma >= 0 && !!text.slice(tape.end(entry), comma).trim()
       const end = hasComment ? comma : tape.end(entry)
       const tail = comma >= 0 ? comma + 1 : end
-      const line = text.slice(tail, text.lineEnd(text.lineAt(tail)))
-      const tailEnd = tail + (TAIL.exec(line)?.[0].length ?? 0)
+      const tailEnd = this.tailEnd(tail)
       members.push({ start: comment < 0 ? start : gap + comment, end, tail, tailEnd })
       gap = tailEnd
       entry = tape.after(entry)
@@ -138,7 +187,7 @@ export class Edits {
       return (
         source !== index &&
         text.slice(tail, tailEnd).includes('//') &&
-        text.slice(rest, rest + 1) !== '\n'
+        !/[\r\n]/.test(text.slice(rest, rest + 1))
       )
     })
     if (isBlocked) return false
@@ -213,7 +262,7 @@ export class Edits {
       return `[\n${value.map(item => inner + this.print(item, inner)).join(',\n')}\n${indent}]`
     }
     if (value && typeof value === 'object') {
-      const entries = Object.entries(value)
+      const entries = Object.entries(value).filter(([, item]) => item !== undefined)
       if (!entries.length) return '{}'
       const inner = indent + this.unit
       return `{\n${entries.map(([key, item]) => `${inner}${JSON.stringify(key)}: ${this.print(item, inner)}`).join(',\n')}\n${indent}}`
@@ -224,8 +273,16 @@ export class Edits {
   /** The white space that the line of a position starts with. */
   private indentAt(position: number): string {
     const { text } = this.tape
-    const { from } = text.line(text.lineAt(position))
-    return /^[ \t]*/.exec(text.slice(from, Math.max(from, position)))![0]
+    const from = text.lineStart(text.lineAt(position))
+    // A whole file can be one line.
+    return /^[ \t]*/.exec(text.slice(from, Math.min(from + MOST_INDENT, position)))![0]
+  }
+
+  /** Where the comments end that follow a position on the same line. */
+  private tailEnd(position: number): number {
+    const { text } = this.tape
+    const line = text.slice(position, text.lineEnd(text.lineAt(position)))
+    return position + (TAIL.exec(line)?.[0].length ?? 0)
   }
 }
 
@@ -238,6 +295,7 @@ interface Member {
   readonly tailEnd: number
 }
 
+const MOST_INDENT = 1000
 const TAIL = /^[ \t]*(?:\/\/.*|\/\*[^\n]*?\*\/)/
 
 export class Copy {
@@ -249,13 +307,16 @@ export class Copy {
 
 const isSimple = (value: unknown) => value === null || typeof value !== 'object'
 
-function keyLength(tape: Tape, entry: number): number {
+export function keyLength(tape: Tape<Source>, entry: number): number {
   const start = tape.memberStart(entry)
+  // Without a backslash, it is as long as the name.
+  const { length } = tape.keyText(entry)
+  if (!tape.text.slice(start, start + length + 2).includes('\\')) return length + 2
   return /^"(?:[^"\\]|\\.)*"/.exec(tape.text.slice(start, tape.start(entry)))![0].length
 }
 
 /** Where the comma behind an entry of a container is, or -1. Those in comments do not count. */
-function commaAfter(tape: Tape, container: number, entry: number): number {
+function commaAfter(tape: Tape<Source>, container: number, entry: number): number {
   const start = tape.end(entry)
   const next = tape.after(entry)
   const end = next < tape.after(container) ? tape.memberStart(next) : tape.end(container) - 1
@@ -267,13 +328,14 @@ function commaAfter(tape: Tape, container: number, entry: number): number {
 }
 
 /** How the file indents: as its first member that is on a line of its own. */
-function indentationOf(tape: Tape): string {
+function indentationOf(tape: Tape<Lines>): string {
   const { text } = tape
   if (tape.count > 1 && tape.kind(0) <= OBJECT) {
     const start = tape.memberStart(1)
-    const { from } = text.line(text.lineAt(start))
+    const from = text.lineStart(text.lineAt(start))
     const before = text.slice(from, start)
     if (from > tape.start(0) && before && !before.trim()) return before
   }
-  return '  '
+  // There can be a comment, at least.
+  return /\n([ \t]+)\S/.exec(text.slice(0, Math.min(text.length, MOST_INDENT)))?.[1] ?? '  '
 }

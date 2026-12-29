@@ -1,5 +1,5 @@
 import type { Changes } from '@salpland/pegea/document'
-import { Edits } from './edits'
+import { Edits, type Lines } from './edits'
 import { lastPointerSegmentOf, parentPointerOf } from './jsonPointer'
 import { ARRAY, NONE, OBJECT, type Tape } from './tape'
 
@@ -12,29 +12,39 @@ export type JsonEdit =
 
 /** What an edit does to the text, or null if it doesn't fit. */
 export function changesFor(tape: Tape, edit: JsonEdit): Changes | null {
-  if (tape.isBroken) return null
-  const entry = tape.find(edit.pointer)
   const edits = new Edits(tape)
+  return write(tape, edits, edit) ? edits.finish() : null
+}
+
+/** Collects what an edit does to the text. Returns false if it doesn't fit. */
+export function write<T extends Lines>(tape: Tape<T>, edits: Edits<T>, edit: JsonEdit): boolean {
+  if (tape.isBroken) return false
+  const entry = tape.find(edit.pointer)
   if (edit.kind === 'remove') {
-    if (entry <= 0) return null
+    if (entry <= 0) return false
     edits.remove(entry)
   } else if (edit.kind === 'rename') {
     const key = edit.key.trim()
     const isFree = !!key && entry > 0 && tape.key(entry) >= 0
-    if (!isFree || tape.named(tape.parent(entry), key) !== NONE) return null
+    if (!isFree || tape.named(tape.parent(entry), key) !== NONE) return false
     edits.rename(entry, key)
   } else if (edit.kind === 'append' && entry !== NONE && tape.kind(entry) === ARRAY)
     edits.append(entry, null, edit.value)
   else {
     const value = edit.kind === 'append' ? [edit.value] : edit.value
     if (entry !== NONE) edits.replace(entry, value)
-    else if (!create(tape, edits, edit.pointer, value)) return null
+    else return create(tape, edits, edit.pointer, value)
   }
-  return edits.finish()
+  return true
 }
 
 /** Writes a value and everything on the way there, up to what the file has already. */
-function create(tape: Tape, edits: Edits, pointer: string, value: unknown): boolean {
+function create<T extends Lines>(
+  tape: Tape<T>,
+  edits: Edits<T>,
+  pointer: string,
+  value: unknown
+): boolean {
   while (pointer) {
     const parent = tape.find(parentPointerOf(pointer))
     const name = lastPointerSegmentOf(pointer)

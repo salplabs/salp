@@ -55,7 +55,7 @@ describe('the layout file', () => {
     const before = text()
     const [change, ...others] = write('a', layout([places[0]!, ['/b', [2, 1]]]))
     expect(others).toEqual([])
-    expect(change!.insert.toString()).toBe('[2, 1]')
+    expect(change!.insert.toString()).toBe('2')
     expect(text()).toBe(before.replace('[1, 1]', '[2, 1]'))
     write('a', layout([...places, ['/c', [3, 3]]]))
     write('a', layout([['/c', [3, 3]]]))

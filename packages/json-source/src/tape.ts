@@ -117,7 +117,7 @@ class Columns {
 }
 
 const isSpace = (code: number) =>
-  code === 32 || code === 10 || code === 13 || code === 9 || code === 0xfeff
+  code <= 32 ? code === 32 || code === 10 || code === 13 || code === 9 : code === 0xfeff
 
 /** Reads a text in pieces, because an edit rarely needs more than the first one. */
 class Reader {
@@ -126,10 +126,40 @@ class Reader {
   private end = 0
   private text: Source | undefined
 
-  open(text: Source, from: number): void {
+  /** From a position on, with everything up to another one at once. */
+  open(text: Source, from: number, to = from): void {
     this.text = text
-    this.base = this.end = from
-    this.piece = ''
+    this.base = from
+    this.end = to
+    this.piece = text.slice(from, to)
+  }
+
+  /** The first position from here on without white space. */
+  pastSpace(position: number): number {
+    for (;;) {
+      const { piece } = this
+      const { length } = piece
+      let at = position - this.base
+      while (at < length && isSpace(piece.charCodeAt(at))) at++
+      position = at + this.base
+      if (at < length || this.at(position) < 0) return position
+    }
+  }
+
+  /** The first position from here on that ends a string or is special in it. */
+  pastLetters(position: number): number {
+    for (;;) {
+      const { piece } = this
+      const { length } = piece
+      let at = position - this.base
+      while (at < length) {
+        const code = piece.charCodeAt(at)
+        if (code === 34 || code === 92 || code < 32) break
+        at++
+      }
+      position = at + this.base
+      if (at < length || this.at(position) < 0) return position
+    }
   }
 
   /** The character at a position, or -1 behind the end. Never goes back before where it was opened. */
@@ -415,7 +445,7 @@ export class Tape<T extends Source = Text> {
 
   /** The entry at a JSON pointer, or {@link NONE}. */
   find(pointer: string): number {
-    if (!this.count) return NONE
+    if (!this.count || (pointer && pointer[0] !== '/') || /~(?![01])/.test(pointer)) return NONE
     let entry = 0
     for (const segment of pointer.split('/').slice(1)) {
       const name = segment.includes('~')
@@ -770,7 +800,7 @@ export class Tape<T extends Source = Text> {
     const { fresh, reader, entries } = this
     fresh.count = 0
     this.owner = NONE
-    reader.open(this.text, 0)
+    reader.open(this.text, 0, this.text.length)
     let position = this.skip(0)
     if (position >= 0) position = this.readValue(position, 0, NONE, 0)
     if (position >= 0) position = this.skip(position)
@@ -814,7 +844,7 @@ export class Tape<T extends Source = Text> {
     const { reader } = this
     for (;;) {
       let code = reader.at(position)
-      while (isSpace(code)) code = reader.at(++position)
+      if (isSpace(code)) code = reader.at((position = reader.pastSpace(position)))
       if (code !== 47) return position
       code = reader.at(position + 1)
       if (code === 47) {
@@ -907,6 +937,7 @@ export class Tape<T extends Source = Text> {
     const { reader } = this
     if (reader.at(position++) !== 34) return ~(position - 1)
     for (;;) {
+      position = reader.pastLetters(position)
       const code = reader.at(position++)
       if (code === 34) return position
       if (code === 92) {
@@ -915,15 +946,20 @@ export class Tape<T extends Source = Text> {
           for (let digit = 0; digit < 4; digit++)
             if (!isHex(reader.at(position++))) return ~(position - 1)
         } else if (!isEscape(next)) return ~(position - 1)
-      } else if (code < 32) return ~(position - 1)
+      } else return ~(position - 1)
     }
   }
 
   private readLiteral(position: number): number {
     const start = position
     const { reader } = this
-    for (;;) {
-      const code = reader.at(position)
+    let code = reader.at(position)
+    // Most of them are whole numbers.
+    if (code > 48 && code <= 57)
+      do code = reader.at(++position)
+      while (code >= 48 && code <= 57)
+    const whole = position
+    for (; ; code = reader.at(++position)) {
       // Letters, digits and the signs of numbers.
       if (!(
         (code >= 48 && code <= 57) ||
@@ -934,8 +970,8 @@ export class Tape<T extends Source = Text> {
         code === 69
       ))
         break
-      position++
     }
+    if (position === whole && position > start) return position
     return position > start && LITERALS.test(reader.slice(start, position)) ? position : ~start
   }
 }
