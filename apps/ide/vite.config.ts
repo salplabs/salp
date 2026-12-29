@@ -44,7 +44,12 @@ function bootChunkPreloads(): Plugin {
       handler(html, ctx) {
         // The device page boots none of the workbench.
         if (!ctx.bundle || ctx.path.startsWith('/sidecar/')) return html
-        const hrefs = startupPreloads(ctx.bundle, html, base, bootImports)
+        const hrefs = startupPreloads(
+          ctx.bundle,
+          html,
+          base,
+          desktopBuild ? undefined : bootImports
+        )
         if (!hrefs.size) return html
         const tags = [...hrefs]
           .map(href => `    <link rel="modulepreload" crossorigin href="${href}">`)
@@ -181,17 +186,10 @@ export default defineConfig(({ mode, command }) => ({
                     priority: 10
                   },
                   {
-                    // Pure entry modules can disappear before chunking. Match the
-                    // implementations shared by the workbench and lazy editors.
-                    name: 'pegeaText',
-                    test: /\/packages\/pegea\/src\/(document|model\/(document|selection))\.ts$/,
-                    priority: 3
-                  },
-                  {
-                    name: 'pegeaView',
-                    test: /\/packages\/pegea\/src\/(view\/editorView|model\/editorModel|index|commands)\.ts$/,
-                    priority: 1,
-                    includeDependenciesRecursively: true
+                    // Share small rendering helpers without pulling in the editor view.
+                    name: 'pegeaPaint',
+                    test: /\/packages\/pegea\/src\/(view\/(element|labels|palette|style)|marks\/markSet)\.ts$/,
+                    includeDependenciesRecursively: false
                   },
                   {
                     name: 'workbench',
@@ -199,20 +197,10 @@ export default defineConfig(({ mode, command }) => ({
                   }
                 ]
               : [
-                  // Share extension manifests and language lookup between startup and highlighting.
-                  { name: 'editorLanguage', test: /\/workbench\/codeEditor\/editorLanguage\.ts$/ },
-                  // Recovery needs documents synchronously. Claim them before the editor graph.
-                  {
-                    name: 'pegeaDocument',
-                    test: /\/packages\/pegea\/src\/document\.ts$/,
-                    priority: 3
-                  },
-                  // Share commands with panels and rendering helpers with diff and search.
-                  {
-                    name: 'pegea',
-                    test: /\/packages\/pegea\/src\/(index|commands|features\/(staticCode|visibleMarks)|extensions\/(overviewSources|pause))\.ts$/,
-                    priority: 2
-                  },
+                  // Keep one copy of the editor across startup, recovery, panels
+                  // and the lazy code editor. Share diff internals only between
+                  // Git and split diff. Keep their UI and the language helpers separate.
+                  { name: 'pegea', test: /\/packages\/pegea\/src\/index\.ts$/, priority: 2 },
                   {
                     name: 'lineChanges',
                     test: /\/packages\/pegea\/src\/extensions\/diff\/(?!index\.|diffView\.)[^/]+\.ts$/,

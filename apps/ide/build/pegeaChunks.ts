@@ -47,7 +47,7 @@ export function startupPreloads(
   bundle: Bundle,
   html: string,
   base: string,
-  bootImports: Set<string>
+  bootImports?: ReadonlySet<string>
 ) {
   const hrefs = new Set<string>()
   const visited = new Set<string>()
@@ -55,7 +55,7 @@ export function startupPreloads(
     if (visited.has(file)) return
     visited.add(file)
     const chunk = bundle[file]
-    if (chunk?.type !== 'chunk') return
+    if (chunk?.type !== 'chunk') throw new Error(`Missing startup chunk: ${file}`)
     for (const id of chunk.moduleIds) {
       const source = sourceOf(id)
       if (
@@ -69,12 +69,23 @@ export function startupPreloads(
     if (preload && !html.includes(href)) hrefs.add(href)
     for (const dependency of chunk.imports) visit(dependency, preload)
   }
-  // Preload only the loader's imports and their static dependencies.
-  for (const chunk of Object.values(bundle)) {
-    if (chunk.type === 'chunk' && chunk.moduleIds.some(id => bootImports.has(id)))
-      visit(chunk.fileName, true)
+  // Only web has a dynamic loader. Check every import, even when several share a chunk.
+  if (bootImports) {
+    if (!bootImports.size) throw new Error('No web boot imports found')
+    const missing = new Set(bootImports)
+    for (const chunk of Object.values(bundle)) {
+      if (chunk.type !== 'chunk') continue
+      for (const id of chunk.moduleIds) {
+        if (!bootImports.has(id)) continue
+        missing.delete(id)
+        visit(chunk.fileName, true)
+      }
+    }
+    if (missing.size) throw new Error(`Missing boot module: ${[...missing].join(', ')}`)
   }
   // Also check scripts and preloads emitted by Vite, including the native workbench.
-  for (const file of htmlModuleFiles(html)) visit(file, false)
+  const prefix = base.replace(/^\//, '')
+  for (const file of htmlModuleFiles(html))
+    visit(file.startsWith(prefix) ? file.slice(prefix.length) : file, false)
   return hrefs
 }

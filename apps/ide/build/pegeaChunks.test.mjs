@@ -61,18 +61,44 @@ test('web preloads only the boot closure and rejects an indirect UI import', () 
   )
 })
 
+test('requires every web boot import, HTML root and static dependency to resolve', () => {
+  const bundle = fixture()
+  assert.throws(() => startupPreloads(bundle, html, '/', new Set()), /No web boot imports/)
+  assert.throws(
+    () => startupPreloads(bundle, html, '/', new Set(['shell.ts', 'missing.ts'])),
+    /Missing boot module: missing.ts/
+  )
+  assert.throws(
+    () => startupPreloads(bundle, html.replace('main.js', 'missing.js'), '/'),
+    /Missing startup chunk: missing.js/
+  )
+  bundle['main.js'].imports.push('missing.js')
+  assert.throws(() => startupPreloads(bundle, html, '/'), /Missing startup chunk: missing.js/)
+})
+
+test('resolves HTML modules under the configured base path', () => {
+  const bundle = fixture()
+  const page = html.replace('/main.js', '/app/main.js')
+  assert.deepEqual(
+    [...startupPreloads(bundle, page, '/app/', new Set(['shell.ts']))],
+    ['/app/boot.js', '/app/text.js']
+  )
+  bundle['main.js'].imports.push('view.js')
+  assert.throws(() => startupPreloads(bundle, page, '/app/'), /editor UI reached startup/)
+})
+
 test('checks static desktop scripts and explicit HTML preloads without adding links', () => {
   const bundle = fixture()
   bundle['main.js'].imports.push('boot.js')
-  assert.equal(startupPreloads(bundle, html, '/', new Set()).size, 0)
+  assert.equal(startupPreloads(bundle, html, '/').size, 0)
   const preload = '<link rel="modulepreload" href="/features.js">'
   assert.throws(
-    () => startupPreloads(bundle, html + preload, '/', new Set()),
+    () => startupPreloads(bundle, html + preload, '/'),
     /editor UI reached startup through features.js/
   )
   bundle['text.js'].moduleIds.push(pegea + 'model/editorModel.ts')
   assert.throws(
-    () => startupPreloads(bundle, html, '/', new Set()),
+    () => startupPreloads(bundle, html, '/'),
     /editor UI reached startup through text.js/
   )
 })
