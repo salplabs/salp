@@ -202,6 +202,13 @@ export default defineConfig(({ mode, command }) => ({
                     includeDependenciesRecursively: false,
                     priority: 1
                   },
+                  // Share the binary adapter across lazy previews without moving its dependencies.
+                  {
+                    name: 'binaryResource',
+                    test: /\/workbench\/resources\/binaryResource\.ts$/,
+                    includeDependenciesRecursively: false,
+                    priority: 1
+                  },
                   // Pure entry points can disappear before chunking. Share the implementations
                   // directly so inlining never duplicates the text tree or the palette.
                   {
