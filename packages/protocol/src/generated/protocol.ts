@@ -1600,7 +1600,9 @@ sessionId: string | null, query: LanguageQuery, };
 
 export type LspSendRequest = { sessionId: string,
 /**
- * JSON-RPC messages for the server, one UTF-8 JSON blob each.
+ * UTF-8 JSON-RPC or 0xff, kind (1 edit or 2 range), six LE u32s
+ * (version/request ID, start and end line/column, URI length),
+ * UTF-8 URI and, only for edits, UTF-8 replacement text.
  */
 messages: Array<Uint8Array>, };
 
