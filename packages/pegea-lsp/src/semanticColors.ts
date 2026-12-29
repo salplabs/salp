@@ -57,10 +57,11 @@ export class SemanticColors {
           textDocument: { uri: file.uri },
           range: rangeOf(text, from, to)
         }),
-      (text, answer, from, to) => {
+      (text, answer, from, to, first) => {
         const { colors, found } = this
         this.decode(text, answer?.data ?? [])
-        if (colors.length + found.length >= MOST_COLORS) colors.clear()
+        // The windows of one request belong together, so only the first makes room.
+        if (first && colors.length + found.length >= MOST_COLORS) colors.clear()
         colors.replace(from, to + 1, found)
       },
       view
