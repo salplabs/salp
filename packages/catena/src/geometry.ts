@@ -233,10 +233,12 @@ export class Visible {
     const bottom = y + scene.height / scale
     // Every card and both wire endpoints stayed within this distance. Spend the
     // overscan once for a group move, regardless of how many cards were dragged.
-    this.#left += changes.travel
-    this.#top += changes.travel
-    this.#right -= changes.travel
-    this.#bottom -= changes.travel
+    if (changes.travel) {
+      this.#left += changes.travel
+      this.#top += changes.travel
+      this.#right -= changes.travel
+      this.#bottom -= changes.travel
+    }
     const edge = 8 + 8 / scale
     if (
       !changes.order &&

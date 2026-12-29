@@ -40,7 +40,9 @@ export class Scene {
 
   /** Physical distance between grid dots, shared by both renderers. */
   gridStep(density: number): number {
-    return 20 * 2 ** Math.max(0, Math.ceil(Math.log2(0.5 / this.scale))) * this.scale * density
+    let step = 20 * this.scale
+    while (step > 0 && step < 10) step *= 2
+    return step * density
   }
 
   /** Whether a wire stands out: it or one of its ends is selected or below the pointer. */

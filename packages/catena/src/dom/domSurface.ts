@@ -34,6 +34,7 @@ const ABOVE_FRAMES = 2 ** 24
 const PART = 8
 /** Cards that left the screen and are kept for others. */
 const MOST_SPARE = 64
+const SOLID: number[] = []
 
 interface Card {
   readonly element: HTMLElement
@@ -374,7 +375,7 @@ export class DomSurface implements Surface {
       context.strokeStyle = color
       context.globalAlpha = scene.wirePin !== NONE ? 0.2 : pass & 1 ? 1 : 0.7
       context.lineWidth = Math.max(2, 1 / scale) + (pass & 1) / scale
-      context.setLineDash(theme.dashed[style] ? [6 / scale, 4 / scale] : [])
+      context.setLineDash(theme.dashed[style] ? [6 / scale, 4 / scale] : SOLID)
       context.stroke(path)
     }
     context.globalAlpha = 1

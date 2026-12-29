@@ -354,3 +354,14 @@ it('matches full node and pin hits across a pending move and a raised card', () 
   check()
   check()
 })
+
+it('keeps the same physical grid across scale thresholds and fractional densities', () => {
+  const scene = new Scene(new Graph())
+  for (const scale of [0.05, 0.0625, 0.1, 0.12499, 0.125, 0.25, 0.499, 0.5, 1, 3]) {
+    scene.scale = scale
+    for (const density of [1, 1.25, 2]) {
+      const expected = 20 * 2 ** Math.max(0, Math.ceil(Math.log2(0.5 / scale))) * scale * density
+      expect(scene.gridStep(density)).toBe(expected)
+    }
+  }
+})
