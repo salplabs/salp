@@ -33,6 +33,12 @@ impl PackRoots {
     /// Borrowed unless the path changes: a root at its default folder
     /// already names the path the catalog routes by.
     pub fn classification_path<'p>(&self, path: &'p str) -> Cow<'p, str> {
+        self.classification_route(path).0
+    }
+
+    /// Keep ownership alongside the path. A default pack and a loose file
+    /// can both keep their original spelling.
+    pub(crate) fn classification_route<'p>(&self, path: &'p str) -> (Cow<'p, str>, bool) {
         Self::route_path(
             path,
             [
@@ -51,12 +57,13 @@ impl PackRoots {
                 .iter()
                 .map(|(id, root)| (id.as_str(), Some(root.as_str()))),
         )
+        .0
     }
 
     fn route_path<'p, 'r>(
         path: &'p str,
         roots: impl IntoIterator<Item = (&'r str, Option<&'r str>)>,
-    ) -> Cow<'p, str> {
+    ) -> (Cow<'p, str>, bool) {
         let path = without_dot_slash(forward_slashes(path));
         let owner = roots
             .into_iter()
@@ -76,8 +83,9 @@ impl PackRoots {
             })
             .max_by_key(|(length, _)| *length);
         match owner {
-            Some((_, Some(routed))) => Cow::Owned(routed),
-            _ => path,
+            Some((_, Some(routed))) => (Cow::Owned(routed), true),
+            Some((_, None)) => (path, true),
+            None => (path, false),
         }
     }
 
