@@ -317,6 +317,28 @@ async fn sources_are_formatted_with_the_indent_of_their_project() {
         panic!("expected formatted text");
     };
     assert_eq!(text, None);
+    let Response::Language(LanguageResponse::Formatted { text }) = format(
+        "main.ts",
+        "function f():number{return 1}",
+        Some(r#"{"salp":{"format":{"indent":2}}}"#),
+    )
+    .await
+    .unwrap() else {
+        panic!("expected formatted script");
+    };
+    assert_eq!(
+        text.as_deref(),
+        Some("function f(): number {\n  return 1;\n}\n")
+    );
+    let invalid = "player.runCommand('tag  @s \\\n add demo');\n// 🦀\nconst x: = 1";
+    let failure = format("main.ts", invalid, None).await.unwrap_err();
+    assert_eq!(failure.code, ErrorCode::InvalidInput);
+    assert!(failure.message.contains("line 4:"), "{failure:?}");
+    let diagnostic = failure.diagnostic.unwrap();
+    let source = diagnostic.source.unwrap();
+    assert_eq!(source.name.as_deref(), Some("main.ts"));
+    assert_eq!(source.text, invalid);
+    assert_eq!(diagnostic.labels[0].offset, invalid.find('=').unwrap());
     let failure = format("a.json", "{", None).await.unwrap_err();
     assert_eq!(failure.code, ErrorCode::InvalidInput);
 }

@@ -1,6 +1,7 @@
 import {
   Button,
   CollapsibleCard,
+  Combobox,
   Input,
   InspectorSection,
   SegmentedControl,
@@ -9,7 +10,7 @@ import {
   ToolbarButton,
   classes
 } from '@salpland/ui'
-import { For, Show } from 'solid-js'
+import { createMemo, createSignal, For, Show } from 'solid-js'
 import type { createDialogueStudio } from '../../../app/features/dialogue/runtime/createDialogueStudio'
 import { mergeCommandDraft } from '../../../app/features/dialogue/runtime/dialogueRows'
 import { RichTextField } from './RichTextField'
@@ -130,16 +131,7 @@ export function DialogueChoices(props: { api: DialogueController; readOnly?: boo
               <Show when={api.buttonMode(button()) === 'commands'}>
                 <div class="flex items-center gap-1.5 rounded-md bg-[var(--salp-surface)] p-1.5">
                   <span class="shrink-0 text-2xs text-[var(--salp-text-muted)]">Goes to</span>
-                  <Select
-                    ariaLabel="Target scene"
-                    size="xs"
-                    class="min-w-0 flex-1"
-                    placeholder="Stays in this scene"
-                    value={api.buttonTransition(index)?.target ?? null}
-                    options={api.sceneTargetItems()}
-                    disabled={props.readOnly}
-                    onValueChange={value => value && api.updateButtonCommandTarget(index, value)}
-                  />
+                  <TargetScene api={api} index={index} readOnly={props.readOnly} />
                   <Show when={api.buttonTransition(index)}>
                     {transition => (
                       <ToolbarButton
@@ -147,9 +139,7 @@ export function DialogueChoices(props: { api: DialogueController; readOnly?: boo
                         tooltip="Open scene"
                         icon="arrow-right"
                         size="xs"
-                        disabled={
-                          !api.sceneTargetItems().some(item => item.value === transition().target)
-                        }
+                        disabled={!api.hasTarget(transition().target)}
                         onClick={() => api.previewButton(index)}
                       />
                     )}
@@ -289,5 +279,58 @@ export function DialogueChoices(props: { api: DialogueController; readOnly?: boo
         />
       </InspectorSection>
     </>
+  )
+}
+
+/** A closed picker only needs the selected label. The SDK indexes every option it receives. */
+function TargetScene(props: { api: DialogueController; index: number; readOnly?: boolean }) {
+  const [open, setOpen] = createSignal(false)
+  const target = createMemo(() => props.api.buttonTransition(props.index)?.target ?? null)
+  const [query, setQuery] = createSignal(() => target() ?? '')
+  const change = (value: string | null) => {
+    if (value) props.api.updateButtonCommandTarget(props.index, value)
+  }
+  const options = createMemo(
+    () => {
+      if (open()) return props.api.sceneTargetItems()
+      const value = target()
+      return value && props.api.hasTarget(value) ? [{ label: value, value }] : []
+    },
+    { equals: false }
+  )
+  return (
+    <Show
+      when={props.api.scenes().length > 100}
+      fallback={
+        <Select
+          ariaLabel="Target scene"
+          size="xs"
+          class="min-w-0 flex-1"
+          placeholder="Stays in this scene"
+          value={target()}
+          options={props.api.sceneTargetItems()}
+          disabled={props.readOnly}
+          onValueChange={change}
+        />
+      }
+    >
+      <Combobox
+        ariaLabel="Target scene"
+        size="xs"
+        class="min-w-0 flex-1"
+        placeholder="Stays in this scene"
+        value={target()}
+        options={options()}
+        query={query()}
+        onQueryChange={setQuery}
+        virtualization={{ rowHeight: 32 }}
+        onOpenChange={next => {
+          setOpen(next)
+          if (!next) setQuery(target() ?? '')
+        }}
+        disabled={props.readOnly}
+        onValueChange={change}
+      />
+    </Show>
   )
 }

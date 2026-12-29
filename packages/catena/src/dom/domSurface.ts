@@ -165,6 +165,9 @@ export class DomSurface implements Surface {
     const zoom = scale / this.#scale
     const x = (this.#x - scene.x) * scale
     const y = (this.#y - scene.y) * scale
+    // A programmatic pan can move within the overscan without a gesture.
+    const repaint =
+      scene.isMoving || zoom !== 1 || x !== -120 || y !== -120 || this.#camera.style.transform
     if (
       scene.isMoving &&
       x <= 0 &&
@@ -233,7 +236,7 @@ export class DomSurface implements Surface {
       this.#pin !== scene.hoveredPin ||
       this.#wire !== scene.hoveredWire ||
       this.#selected !== scene.selectedWire
-    if (redraw || scene.isMoving) {
+    if (redraw || repaint) {
       this.#drawWires(scene, theme, redraw)
       this.#overlay = overlay
       this.#drawPins(scene, theme, count, redraw)
@@ -348,9 +351,6 @@ export class DomSurface implements Surface {
         const x0 = graph.pinX(from)
         const x1 = graph.pinX(to)
         const reach = wireReach(x1 - x0, y1 - y0)
-        const start = graph.visibleNode(graph.nodeOfRow(from >> 1))
-        const end = graph.visibleNode(graph.nodeOfRow(to >> 1))
-        if (start === end && graph.hasFlag(start, COLLAPSED)) continue
         const isActive = scene.isActive(wire)
         const path = (paths[graph.wireStyle(wire) * 2 + Number(isActive)] ??= new Path2D())
         path.moveTo(x0, y0)

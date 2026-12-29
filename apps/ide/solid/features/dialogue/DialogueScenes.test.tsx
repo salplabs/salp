@@ -34,3 +34,36 @@ it('moves a scene in a filtered list to where the scene it landed on was', async
     view.unmount()
   }
 })
+
+it('keeps only a viewport of options and follows End, Home and readonly Space', async () => {
+  const entries = Array.from({ length: 2000 }, (_, index) => ({
+    index,
+    scene: { scene_tag: 'tag' + index },
+    issues: []
+  }))
+  const selectedSceneIndex = createSignal(0)
+  const api = {
+    sceneQuery: createSignal(''),
+    selectedSceneIndex,
+    filteredScenes: () => entries,
+    reorderScenes: vi.fn()
+  } as unknown as DialogueController
+  const view = render(() => <DialogueScenes api={api} readOnly />)
+  try {
+    const first = await screen.findByRole('option', { name: /tag0,/ })
+    expect(screen.getAllByRole('option').length).toBeLessThan(32)
+    expect(first.getAttribute('aria-setsize')).toBe('2000')
+    first.focus()
+    fireEvent.keyDown(first, { key: 'End' })
+    const last = await screen.findByRole('option', { name: /tag1999,/ })
+    expect(last.getAttribute('aria-posinset')).toBe('2000')
+    expect(selectedSceneIndex[0]()).toBe(1999)
+    fireEvent.keyDown(last, { key: ' ' })
+    fireEvent.keyDown(last, { key: 'Home' })
+    await Promise.resolve()
+    expect(selectedSceneIndex[0]()).toBe(0)
+    expect(api.reorderScenes).not.toHaveBeenCalled()
+  } finally {
+    view.unmount()
+  }
+})

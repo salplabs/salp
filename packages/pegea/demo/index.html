@@ -64,10 +64,15 @@
         <option value="dom">DOM</option>
         <option value="gpu">WebGPU</option>
       </select>
+      <button id="peek">Peek at line</button>
+      <button id="suggest">Suggest</button>
+      <button id="accept">Accept</button>
+      <button id="dismiss">Dismiss</button>
       <button id="benchmark">Run benchmark</button>
     </header>
     <pre id="report" hidden></pre>
     <main id="editor"></main>
+    <div id="preview"></div>
     <footer id="status"></footer>
     <script type="module" src="./main.ts"></script>
   </body>

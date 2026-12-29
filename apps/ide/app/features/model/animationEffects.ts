@@ -1,7 +1,7 @@
 import type { AnimationDocument } from '@salpland/editor-model'
 import type { ModelPreviewContext } from '~/shared/preview/previewContext'
 import { resolvePreviewTextureSource } from '~/shared/preview/assetStore'
-import { ParticleRuntime } from '@salpland/particle-renderer/three'
+import { ParticleRuntime } from '@salpland/particle-renderer'
 import type { ParticleDocument } from '@salpland/particle-renderer/core'
 import { resolveParticleDocument } from '../shared/particleDocuments'
 

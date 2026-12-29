@@ -5,6 +5,7 @@ import {
   FRAME,
   FRAME_HEADER,
   Graph,
+  grown,
   heightOf,
   HIDDEN,
   kindOf,
@@ -18,7 +19,7 @@ import {
   WARNING
 } from '@salpland/catena/graph'
 import type { EventSlot } from './actions'
-import type { EditorDocument, Update } from '@salpland/pegea/document'
+import type { EditorDocument, Update, Text } from '@salpland/pegea/document'
 import { readableName } from '@salpland/json-source'
 import {
   ADD_LINK,
@@ -109,7 +110,7 @@ const NAMES: FlowNames = {
  */
 export class FlowDocument {
   readonly graph: Graph
-  readonly tape: Tape
+  readonly tape: Tape<Text>
   /** The last edit after which every card was still right. */
   private seen = new Int32Array(64)
   private round = 1
@@ -139,8 +140,8 @@ export class FlowDocument {
   private unplaced: number[] = []
   private readonly room: Room
   /** The components that can trigger events. All might, until somebody knows. */
-  private triggers: ReadonlyMap<string, readonly EventSlot[]> | null = null
-  private readonly scalarSlots = new Map<string, EventSlot[]>()
+  private triggers: { has(name: string): boolean } | null = null
+  private scalarSlots = new Map<string, EventSlot[]>()
   /** The places of cards that disappeared, in case they come back with an undo. */
   private readonly remembered = new Map<string, readonly [number, number]>()
   private readonly collapsed = new Set<string>()
@@ -354,24 +355,31 @@ export class FlowDocument {
     this.unstack(frame)
   }
 
-  /** Refresh header pins and project scalar event references when the schema arrives. */
-  setTriggers(triggers: ReadonlyMap<string, readonly EventSlot[]>): void {
+  /** Membership alone enables header pins. Schema maps also identify scalar event references. */
+  setTriggers(
+    triggers: ReadonlyMap<string, readonly EventSlot[]> | { has(name: string): boolean }
+  ): void {
     const { graph, tape } = this
     let reprojected = false
-    const previous = this.triggers
+    const previous = this.scalarSlots
     this.triggers = triggers
-    this.scalarSlots.clear()
-    for (const [name, slots] of triggers) {
-      // Object definitions and bare "event" members are already found without a schema.
-      const scalar = slots.filter(slot => !slot.isDefinition && slot.path.at(-1) !== 'event')
-      if (scalar.length) this.scalarSlots.set(name, scalar)
+    this.scalarSlots = new Map()
+    if ('get' in triggers && Symbol.iterator in triggers) {
+      for (const [name, slots] of triggers) {
+        // Object definitions and bare "event" members are already found without a schema.
+        if (!Array.isArray(slots)) continue
+        const scalar = slots.filter(
+          slot => Array.isArray(slot?.path) && !slot.isDefinition && slot.path.at(-1) !== 'event'
+        )
+        if (scalar.length) this.scalarSlots.set(name, scalar)
+      }
     }
     for (let at = 0; at < graph.nodeCount; at++) {
       const node = graph.order[at]!
       if (kindOf(graph.look[node * 2]!) !== COMPONENT) continue
       const entry = graph.tag[node]!
       const name = tape.keyText(entry)
-      if (this.scalarSlots.has(name) || previous?.get(name)?.some(slot => !slot.isDefinition)) {
+      if (this.scalarSlots.has(name) || previous.has(name)) {
         reprojected = true
         this.projectComponent(graph.parent[node]!, entry)
         continue
@@ -422,10 +430,12 @@ export class FlowDocument {
   /** Simple values are shown as they are, and anything that triggers events with its pins. */
   private projectProperties(node: number, component: number): void {
     const { tape } = this
-    const slots = this.scalarSlots.get(tape.keyText(component))
+    const path: (string | null)[] | undefined = this.scalarSlots.has(tape.keyText(component))
+      ? []
+      : undefined
     const isTrigger = this.link(node, component, component)
     if (tape.kind(component) !== OBJECT) {
-      this.findTriggers(node, component, component, slots)
+      this.findTriggers(node, component, component, path)
       return
     }
     let shown = 0
@@ -433,7 +443,7 @@ export class FlowDocument {
     for (let at = component + 1; at < tape.after(component); at = tape.after(at)) {
       if (isTrigger && isPartOfTrigger(tape.keyText(at))) continue
       const before = this.rows
-      this.findTriggers(node, component, at, slots)
+      this.findTriggers(node, component, at, path)
       if (this.rows > before) continue
       if (shown === MOST_PROPERTIES) hidden++
       else {
@@ -444,16 +454,32 @@ export class FlowDocument {
     if (hidden) this.row(`${hidden} more`, '…', 0, component)
   }
 
-  /** Match from a leaf up. A wildcard also accepts the single-object form of a list. */
-  private matches(component: number, entry: number, path: readonly string[]): boolean {
-    const { tape } = this
-    for (let i = path.length - 1; i >= 0; i--) {
-      if (path[i] === '*') {
-        if (entry === component || tape.key(entry) >= 0) continue
-      } else if (entry === component || tape.keyText(entry) !== path[i]) return false
-      entry = tape.parent(entry)
-    }
-    return entry === component
+  /** A null step denotes a list item. A wildcard also accepts the single-object form. */
+  isScalarSlot(component: string, path: readonly (string | null)[]): boolean {
+    const slots = this.scalarSlots.get(component)
+    if (!slots) return false
+    return slots.some(slot => {
+      let at = 0
+      for (const key of slot.path) {
+        if (key === '*') {
+          if (path[at] === null) at++
+        } else if (path[at++] !== key) return false
+      }
+      return at === path.length
+    })
+  }
+
+  /** Resolve a spawn event's sibling on the tape or in a clipboard/starter object. */
+  scalarOwner(component: string, key: string, parent: number | object): string | null {
+    if (key !== 'spawn_event') return null
+    const field = component === 'minecraft:addrider' ? 'entity_type' : 'spawn_entity'
+    const owner =
+      typeof parent === 'number'
+        ? this.tape.string(this.tape.named(parent, field))
+        : (parent as Record<string, unknown>)[field]
+    return typeof owner === 'string' && owner && owner !== 'self' && owner !== this.entityName()
+      ? owner
+      : null
   }
 
   /** Object triggers are recognizable without the catalog. Scalar picks require a schema path. */
@@ -461,34 +487,29 @@ export class FlowDocument {
     node: number,
     component: number,
     entry: number,
-    slots?: readonly EventSlot[]
+    path?: (string | null)[]
   ): void {
     const { tape } = this
-    if (tape.kind(entry) > ARRAY) {
-      if (slots && tape.kind(entry) === STRING)
-        for (const slot of slots) {
-          if (!this.matches(component, entry, slot.path)) continue
-          let owner: string | null = null
-          if (tape.keyText(entry) === 'spawn_event') {
-            const key =
-              tape.keyText(component) === 'minecraft:addrider' ? 'entity_type' : 'spawn_entity'
-            owner = tape.string(tape.named(tape.parent(entry), key))
-          }
-          this.linkRow(
-            node,
-            this.propertyLabel(this.propertyOf(component, entry)),
-            entry,
-            entry,
-            owner && owner !== this.entityName() ? owner : null
-          )
-          break
-        }
-      return
+    if (path && entry !== component) path.push(tape.key(entry) < 0 ? null : tape.keyText(entry))
+    if (tape.kind(entry) <= ARRAY) {
+      if (entry !== component) this.link(node, component, entry)
+      const end = tape.after(entry)
+      for (let at = entry + 1; at < end; at = tape.after(at))
+        this.findTriggers(node, component, at, path)
+    } else if (
+      path &&
+      tape.kind(entry) === STRING &&
+      this.isScalarSlot(tape.keyText(component), path)
+    ) {
+      this.linkRow(
+        node,
+        this.propertyLabel(this.propertyOf(component, entry)),
+        entry,
+        entry,
+        this.scalarOwner(tape.keyText(component), tape.keyText(entry), tape.parent(entry))
+      )
     }
-    if (entry !== component) this.link(node, component, entry)
-    const end = tape.after(entry)
-    for (let at = entry + 1; at < end; at = tape.after(at))
-      this.findTriggers(node, component, at, slots)
+    if (path && entry !== component) path.pop()
   }
 
   /** A row for something that triggers an event. Returns whether it does. */
@@ -821,7 +842,7 @@ export class FlowDocument {
   // References by name
 
   private define(node: number, name: number): void {
-    if (node >= this.nameOf.length) this.nameOf = grown(this.nameOf, node + 1)
+    if (node >= this.nameOf.length) this.nameOf = grown(this.nameOf, node + 1, NONE)
     const before = this.nameOf[node]!
     if (before === name && (name === NONE || this.target[name] === node)) return
     this.nameOf[node] = name
@@ -850,8 +871,8 @@ export class FlowDocument {
 
   private fitName(name: number): void {
     if (name < this.target.length) return
-    this.target = grown(this.target, name + 1)
-    this.firstMention = grown(this.firstMention, name + 1)
+    this.target = grown(this.target, name + 1, NONE)
+    this.firstMention = grown(this.firstMention, name + 1, NONE)
   }
 
   private wireAll(name: number): void {
@@ -868,7 +889,7 @@ export class FlowDocument {
 
   private referenceOf(node: number): number {
     if (node >= this.firstReference.length)
-      this.firstReference = grown(this.firstReference, node + 1)
+      this.firstReference = grown(this.firstReference, node + 1, NONE)
     return this.firstReference[node]!
   }
 
@@ -1365,13 +1386,3 @@ const countOf = (count: number, noun: string) => `${count} ${noun}${count === 1 
 
 /** What an event definition consists of, next to what it is for. */
 const isPartOfTrigger = (key: string) => key === 'event' || key === 'target'
-
-function grown(
-  column: Int32Array<ArrayBuffer>,
-  size: number,
-  fill = NONE
-): Int32Array<ArrayBuffer> {
-  const next = new Int32Array(Math.max(size, column.length * 2)).fill(fill)
-  next.set(column)
-  return next
-}

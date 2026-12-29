@@ -920,7 +920,12 @@ export function createVoxelStudio(options: {
       onFrame,
       onStats: value => {
         stats[1](value)
-      }
+      },
+      onLost: () =>
+        notify(
+          'The graphics card stopped responding. Close and reopen this file to see it.',
+          'error'
+        )
     })
     if (studioIsDisposed(lifecycle)) {
       renderer.dispose()

@@ -1,6 +1,7 @@
-import { createEffect, createSignal, onCleanup } from 'solid-js'
+import { createEffect, createMemo, createSignal } from 'solid-js'
 import { MediaThumb } from '@salpland/ui'
 import type { RenderControllerEdits, RenderControllerModel } from '@salpland/editor-model'
+import { shallowEqual } from '../../../app/utils/shallowEqual'
 import type { ModelPreviewController } from './useModelRuntime'
 
 export type Json = Record<string, unknown>
@@ -81,11 +82,5 @@ export function resourceOptions(prefix: string, entries: Json) {
 
 /** The bones of the model shown now, by name; follows the model as it loads and changes. */
 export function useBoneNames(preview: ModelPreviewController) {
-  const [bones, setBones] = createSignal<readonly string[]>([])
-  const poll = setInterval(() => {
-    const names = preview.exposed.boneNames()
-    if (names.join('\n') !== bones().join('\n')) setBones(names)
-  }, 250)
-  onCleanup(() => clearInterval(poll))
-  return bones
+  return createMemo<readonly string[]>(() => preview.exposed.boneNames(), { equals: shallowEqual })
 }

@@ -1,7 +1,7 @@
 import { Molang, type MolangEnvironment, type MolangProgram } from '@salpland/molang'
 import { normalizeMolangExpressions, type NormalizedMolang } from '@salpland/molang/json'
 import type { ISingleAnimation } from '../Schema/Animation'
-import { type Bone, MathUtils } from 'three'
+import { type Bone, MathUtils } from '@salpland/scene'
 import { reachedTime } from './AnimationEffect'
 import { SoundEffect } from './SoundEffect'
 import { ParticleEffect } from './ParticleEffect'
@@ -463,7 +463,7 @@ export class Animation {
 
   /**
    * Sample this clip into plain channel values for secondary renderers such as
-   * onion skins. This never writes to the live Three.js bone hierarchy.
+   * onion skins. This never writes to the live bone hierarchy.
    */
   sampleTransformsAt(time: number): Map<
     string,

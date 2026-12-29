@@ -61,7 +61,7 @@ export function ModelItemDisplayStatus(props: { preview: ModelPreviewController 
       {context => (
         <p
           role="status"
-          class="flex flex-wrap gap-x-2 rounded-lg border border-[var(--salp-border)] bg-[var(--salp-surface)]/90 px-2 py-1 text-2xs backdrop-blur-sm"
+          class="flex flex-wrap gap-x-2 rounded-lg border border-[var(--salp-border)] bg-[var(--salp-surface)]/95 px-2 py-1 text-2xs"
         >
           <span class="font-medium text-[var(--salp-text)]">{ITEM_DISPLAY_LABELS[context()]}</span>
           <Show when={ready()}>

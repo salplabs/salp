@@ -42,12 +42,12 @@ describe('docs path helpers', () => {
   })
 })
 
-it('warns that deleting the Flow layout file loses detached response drafts', () => {
+it('tells what to do with unused drafts before deleting the Flow layout file', () => {
   const guide = readFileSync(
     new URL('../../content/docs/2.app/3.studios/4.flow-studio.md', import.meta.url),
     'utf8'
   )
   const storage = guide.slice(guide.indexOf('salp/flow-layouts.json'))
-  assert.match(storage, /detached.{0,50}response/i)
-  assert.match(storage, /delet.*(lose|remov|discard|erase).*draft/i)
+  assert.match(storage, /responses that weren't connected/)
+  assert.match(storage, /add them back before you delete it/)
 })

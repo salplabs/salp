@@ -4,6 +4,7 @@ use salp_fs::{project_child, FsError, ProjectFs};
 use serde::{Deserialize, Serialize};
 
 mod hooks;
+mod lexer;
 pub use hooks::*;
 
 pub const EXTENSION_ROOT: &str = "salp/extensions";
@@ -73,14 +74,17 @@ pub fn is_manifest_path(path: &str) -> bool {
     manifest_id(path).is_some()
 }
 
-/// A source language, read by a WebAssembly guest at `path`.
+/// An editor language with an optional WebAssembly guest.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct LanguageContribution {
     pub id: String,
     /// File name endings such as `.yaml`, matched without regard to case.
     pub extensions: Vec<String>,
-    pub path: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub path: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lexer: Option<serde_json::Value>,
     #[serde(default)]
     pub line_comment: Option<String>,
     /// Characters that open completion as they are typed.
@@ -193,7 +197,12 @@ impl ExtensionManifest {
             .themes
             .iter()
             .map(|entry| &entry.path)
-            .chain(contributions.languages.iter().map(|entry| &entry.path))
+            .chain(
+                contributions
+                    .languages
+                    .iter()
+                    .filter_map(|entry| entry.path.as_ref()),
+            )
             .chain(
                 contributions
                     .loaders
@@ -254,7 +263,7 @@ impl ExtensionManifest {
                 contributions
                     .languages
                     .iter()
-                    .any(|language| language.id == id)
+                    .any(|language| language.id == id && language.path.is_some())
             });
             if loader.path.is_some() == language.is_some() || !known {
                 return Err(format!(
@@ -282,7 +291,12 @@ impl ExtensionManifest {
                         byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'_' | b'-')
                     })
             };
-            if language.id.trim().is_empty()
+            if let Some(spec) = &language.lexer {
+                lexer::validate(spec)
+                    .map_err(|why| format!("language `{}` lexer: {why}", language.id))?;
+            }
+            if (language.path.is_none() && language.lexer.is_none())
+                || language.id.trim().is_empty()
                 || language.extensions.is_empty()
                 || !language
                     .extensions

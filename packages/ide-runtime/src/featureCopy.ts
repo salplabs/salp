@@ -152,8 +152,8 @@ export function projectFeatureSource(
 
 /**
  * Rewrite every string key and value in place. Only the string tokens change,
- * so comments, formatting and member order stay as written. Strings JSON
- * cannot parse (raw control characters) are left as written.
+ * so comments, formatting and member order stay as written. Null for a text
+ * that is not JSON.
  */
 export function rewriteJsoncStrings(
   source: string,
@@ -163,28 +163,22 @@ export function rewriteJsoncStrings(
 ): string | null {
   const locations = jsoncNodeLocations(source)
   if (!locations.size) return null
-  const spans = new Map<number, number>()
-  for (const [pointer, location] of locations) {
+  const strings: { start: number; end: number }[] = []
+  for (const [pointer, { start, end, valueStart, keyEnd }] of locations) {
     if (keep.some(scope => isPointerWithin(pointer, scope))) continue
-    if (location.keyEnd !== undefined) {
-      spans.set(location.keyStart!, location.keyEnd)
-      spans.set(location.valueStart!, location.valueEnd!)
-    } else spans.set(location.start, location.end)
+    if (keyEnd !== undefined) strings.push({ start, end: keyEnd })
+    if (source[valueStart] === '"') strings.push({ start: valueStart, end })
   }
-  let result = source
-  for (const [start, end] of [...spans].sort((left, right) => right[0] - left[0])) {
-    if (source[start] !== '"') continue
-    let value: string
-    try {
-      value = JSON.parse(source.slice(start, end)) as string
-    } catch {
-      continue
-    }
+  let result = ''
+  let at = 0
+  for (const { start, end } of strings.sort((left, right) => left.start - right.start)) {
+    const value = JSON.parse(source.slice(start, end)) as string
     const next = rewrite(value)
-    if (next !== value)
-      result = `${result.slice(0, start)}${JSON.stringify(next)}${result.slice(end)}`
+    if (next === value) continue
+    result += source.slice(at, start) + JSON.stringify(next)
+    at = end
   }
-  return result
+  return result + source.slice(at)
 }
 
 /** Pack text as UTF-8; invalid bytes throw rather than turn into replacement characters. */

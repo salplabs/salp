@@ -1,6 +1,6 @@
 /**
  * Small comment-preserving JSONC edits the studio's file editors share:
- * setting a value below missing objects, moving an array item, writing
+ * setting a value below missing objects, writing
  * numbers and booleans as literals, and lists of bone rules (a pattern and a
  * value) in either form the game reads.
  */
@@ -8,9 +8,8 @@ import {
   appendJsoncArrayItem,
   appendJsoncObjectProperty,
   childPointer,
-  jsoncArrayLength,
   jsoncNodeValue,
-  moveJsoncArrayItem,
+  moveJsoncItem,
   removeJsoncNode,
   renameJsoncProperty,
   replaceJsoncValue
@@ -65,27 +64,6 @@ export function putJsoncValue(
   return value === undefined
     ? removeJsoncNode(source, pointer)
     : replaceJsoncValue(source, pointer, value)
-}
-
-/** Move the array item at `from` to `to`, the others shifting to make room. */
-export function moveJsoncItem(
-  source: string,
-  list: string,
-  from: number,
-  to: number
-): string | null {
-  const length = jsoncArrayLength(source, list)
-  if (from < 0 || to < 0 || from >= length || to >= length) return null
-  let next = source
-  let at = from
-  while (at !== to) {
-    const step = to > at ? 1 : -1
-    const moved = moveJsoncArrayItem(next, childPointer(list, at), step)
-    if (!moved) return null
-    next = moved.source
-    at += step
-  }
-  return next
 }
 
 /** A bone rule: a bone name or pattern, and the material or condition it sets. */

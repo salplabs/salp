@@ -1,4 +1,4 @@
-import { Strings } from '@salpland/catena/strings'
+import { Strings } from '@salpland/columns'
 import { EditorDocument } from '@salpland/pegea/document'
 import { expect, it } from 'vite-plus/test'
 import { ARRAY, NONE, STRING, Tape } from './tape'
@@ -130,6 +130,7 @@ it('is the same as reading the text again after thousands of random edits', () =
     '.5'
   ]
   let { document, tape, edit } = open(SOURCE)
+  let snapshot = tape.snapshot()
   let broken = 0
   let wasRead = 0
   for (let step = 0; step < 12_000; step++) {
@@ -149,10 +150,13 @@ it('is the same as reading the text again after thousands of random edits', () =
             changes: [{ from: 0, to: document.text.length, insert: document.text.create(SOURCE) }]
           })
         else ({ document, tape, edit } = open(SOURCE))
+        snapshot = tape.snapshot()
       }
       continue
     }
     wasRead++
+    snapshot = tape.snapshot(snapshot)
+    expect(snapshot, message).toEqual(tape.value(0))
     expect(dump(tape), message).toEqual(dump(new Tape(document.text, new Strings())))
     for (let entry = 0; entry < tape.count; entry++) {
       let parent = entry - 1
@@ -181,6 +185,7 @@ it('follows several changes at once, and reads only the values if nothing else c
     '"'
   ]
   let { document, tape } = open(SOURCE)
+  let snapshot = tape.snapshot()
   let inPlace = 0
   for (let step = 0; step < 3000; step++) {
     const isSafe = random(4) > 0
@@ -206,15 +211,21 @@ it('follows several changes at once, and reads only the values if nothing else c
     expect(tape.isBroken, source).toBe(!isJson(source))
     if (tape.isBroken) {
       ;({ document, tape } = open(SOURCE))
+      snapshot = tape.snapshot()
       continue
     }
+    snapshot = tape.snapshot(snapshot)
+    expect(snapshot, source).toEqual(tape.value(0))
     expect(dump(tape), source).toEqual(dump(new Tape(document.text, new Strings())))
     if (isSafe && changes.length) {
       inPlace++
       expect(tape.damage).toMatchObject({ isSameShape: true, hasMoved: false })
       expect(tape.count).toBe(count)
       for (let at = 0; at < count; at++) if (tape.node(at) !== NONE) expect(tape.node(at)).toBe(at)
-    } else ({ document, tape } = open(SOURCE))
+    } else {
+      ;({ document, tape } = open(SOURCE))
+      snapshot = tape.snapshot()
+    }
   }
   expect(inPlace).toBeGreaterThan(1000)
 })

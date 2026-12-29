@@ -35,7 +35,12 @@ const PAIR_BITS = Uint16Array.from({ length: 36 }, (_, index) => {
   return a === b ? 0 : 1 << facePairBit(a, b)
 })
 
+// One queue word: 23-bit cell, 3-bit entry face, 6 directions already taken.
+const CELL_BITS = 23
+const CELL_MASK = (1 << CELL_BITS) - 1
+const TAKEN_SHIFT = CELL_BITS + 3
 export type SectionGrid = {
+  queueCapacity: number
   /** Grid minimum in section coordinates (region X, section Y, region Z). */
   min: [number, number, number]
   size: [number, number, number]
@@ -48,6 +53,7 @@ export function buildSectionGrid(
   ids: readonly number[],
   coords: (id: number) => readonly [number, number, number] | null
 ): SectionGrid | null {
+  let populated = 0
   let minX = Infinity,
     minY = Infinity,
     minZ = Infinity,
@@ -57,6 +63,7 @@ export function buildSectionGrid(
   for (const id of ids) {
     const at = coords(id)
     if (!at) continue
+    populated++
     minX = Math.min(minX, at[0])
     minY = Math.min(minY, at[1])
     minZ = Math.min(minZ, at[2])
@@ -68,13 +75,18 @@ export function buildSectionGrid(
   // One cell of margin lets the walk step around the outermost sections.
   const min: [number, number, number] = [minX - 1, minY - 1, minZ - 1]
   const size: [number, number, number] = [maxX - minX + 3, maxY - minY + 3, maxZ - minZ + 3]
-  const cells = new Int32Array(size[0] * size[1] * size[2]).fill(-1)
+  const total = size[0] * size[1] * size[2]
+  // Disconnected islands during a teleport can span millions of empty cells.
+  // Fall back to the frustum scan before allocating a sparse or unaddressable grid.
+  if (total > CELL_MASK + 1 || total > Math.max(65536, populated * 128)) return null
+  const cells = new Int32Array(total).fill(-1)
   for (const id of ids) {
     const at = coords(id)
     if (!at) continue
     cells[((at[0] - min[0]) * size[1] + (at[1] - min[1])) * size[2] + (at[2] - min[2])] = id
   }
-  return { min, size, cells }
+  // Air enters the queue once. Only occupied cells can enter up to six times.
+  return { min, size, cells, queueCapacity: total + 5 * populated }
 }
 
 /**
@@ -89,7 +101,11 @@ export function walkVisibleSections(
   visibility: (id: number) => number,
   inFrustum: (x: number, y: number, z: number) => boolean,
   visible: (id: number) => void,
-  scratch: { visited: Uint8Array; queue: Int32Array }
+  scratch: {
+    visited: Uint8Array
+    queue: Int32Array
+    seeds?: DistanceOrder
+  }
 ): void {
   const [sx, sy, sz] = grid.size
   const total = sx * sy * sz
@@ -99,8 +115,7 @@ export function walkVisibleSections(
   const x0 = start[0] - grid.min[0]
   const y0 = start[1] - grid.min[1]
   const z0 = start[2] - grid.min[2]
-  const queueOf = (cells: number) => cells * 6 * 3
-  if (queue.length < queueOf(total)) scratch.queue = new Int32Array(queueOf(total))
+  if (queue.length < grid.queueCapacity) scratch.queue = new Int32Array(grid.queueCapacity)
   const entries = scratch.queue
   let head = 0
   let tail = 0
@@ -109,7 +124,8 @@ export function walkVisibleSections(
     // the terrain). Seed every frustum cell on the camera-facing open-air
     // margin shells, nearest first, so solid ground still occludes underground
     // sections and draws stay front-to-back.
-    const seeds: Array<[number, number]> = []
+    const seeds = (scratch.seeds ??= new DistanceOrder())
+    seeds.length = 0
     const addSeed = (x: number, y: number, z: number) => {
       const cell = (x * sy + y) * sz + z
       if (visited[cell] !== 0) return
@@ -121,7 +137,7 @@ export function walkVisibleSections(
       const dx = x - x0
       const dy = y - y0
       const dz = z - z0
-      seeds.push([cell, dx * dx + dy * dy + dz * dz])
+      seeds.push(cell, dx * dx + dy * dy + dz * dz)
     }
     if (y0 >= sy) {
       for (let x = 0; x < sx; x++) for (let z = 0; z < sz; z++) addSeed(x, sy - 1, z)
@@ -141,7 +157,6 @@ export function walkVisibleSections(
     if (seeds.length === 0) {
       // Degenerate frustum missing every facing shell cell: fall back to a
       // nearest-first frustum scan over populated cells.
-      const fallback: Array<[number, number]> = []
       for (let cell = 0; cell < total; cell++) {
         const id = grid.cells[cell]!
         if (id < 0) continue
@@ -152,24 +167,21 @@ export function walkVisibleSections(
         const dx = x - x0
         const dy = y - y0
         const dz = z - z0
-        fallback.push([id, dx * dx + dy * dy + dz * dz])
+        seeds.push(id, dx * dx + dy * dy + dz * dz)
       }
-      fallback.sort((a, b) => a[1] - b[1])
-      for (const [id] of fallback) visible(id)
+      seeds.sort()
+      for (let i = 0; i < seeds.length; i++) visible(seeds.at(i))
       return
     }
-    seeds.sort((a, b) => a[1] - b[1])
+    seeds.sort()
     // Disallow stepping back toward the outside camera along each axis it lies
     // beyond, while allowing full lateral spread across the boundary face.
     const initialTaken =
       (x0 >= sx ? 1 << 0 : x0 < 0 ? 1 << 1 : 0) |
       (y0 >= sy ? 1 << 2 : y0 < 0 ? 1 << 3 : 0) |
       (z0 >= sz ? 1 << 4 : z0 < 0 ? 1 << 5 : 0)
-    for (const [cell] of seeds) {
-      entries[tail++] = cell
-      entries[tail++] = 6
-      entries[tail++] = initialTaken
-    }
+    const flags = (6 << CELL_BITS) | (initialTaken << TAKEN_SHIFT)
+    for (let i = 0; i < seeds.length; i++) entries[tail++] = seeds.at(i) | flags
   } else {
     // Queue entries: cell, entry face (6 for the start), directions taken.
     // `visited` holds the entry faces already walked per cell (bit 7: outside
@@ -177,16 +189,15 @@ export function walkVisibleSections(
     // is walked again when another path enters it through an open face.
     const startCell = (x0 * sy + y0) * sz + z0
     visited[startCell] = 0x3f
-    entries[tail++] = startCell
-    entries[tail++] = 6
-    entries[tail++] = 0
+    entries[tail++] = startCell | (6 << CELL_BITS)
     const startId = grid.cells[startCell]!
     if (startId >= 0) visible(startId)
   }
   while (head < tail) {
-    const cell = entries[head++]!
-    const from = entries[head++]!
-    const taken = entries[head++]!
+    const word = entries[head++]!
+    const cell = word & CELL_MASK
+    const from = (word >>> CELL_BITS) & 7
+    const taken = word >>> TAKEN_SHIFT
     const id = grid.cells[cell]!
     const mask = id >= 0 ? visibility(id) : ALL_FACES_CONNECTED
     const z = cell % sz
@@ -217,9 +228,74 @@ export function walkVisibleSections(
       // mark all entry faces visited so they are queued once instead of 6×.
       const nextMask = nextId >= 0 ? visibility(nextId) : ALL_FACES_CONNECTED
       visited[next] = nextMask === ALL_FACES_CONNECTED ? 0x3f : seen | (1 << entry)
-      entries[tail++] = next
-      entries[tail++] = entry
-      entries[tail++] = taken | (1 << face)
+      entries[tail++] = next | (entry << CELL_BITS) | ((taken | (1 << face)) << TAKEN_SHIFT)
     }
+  }
+}
+
+/** Dense keys and reusable permutation. Equal depths keep insertion order
+ * across pages, including when traversed in reverse for transparency. */
+export class DistanceOrder {
+  length = 0
+  private keys = new Float64Array(64)
+  private ids = new Uint32Array(64)
+  private order = new Uint32Array(64)
+  private scratch = new Uint32Array(64)
+
+  push(id: number, distance: number) {
+    const at = this.length++
+    if (at === this.ids.length) {
+      const ids = new Uint32Array(at * 2),
+        keys = new Float64Array(at * 2),
+        order = new Uint32Array(at * 2)
+      ids.set(this.ids)
+      keys.set(this.keys)
+      order.set(this.order)
+      this.keys = keys
+      this.ids = ids
+      this.order = order
+      this.scratch = new Uint32Array(at * 2)
+    }
+    this.keys[at] = distance
+    this.ids[at] = id
+    this.order[at] = at
+  }
+
+  sort() {
+    const { length: n, keys, order, scratch } = this
+    // Sort short runs in place. Merge only overlapping runs, copying just
+    // the left half, so already ordered spans need no writes.
+    for (let start = 0; start < n; start += 16) {
+      const end = Math.min(start + 16, n)
+      for (let i = start + 1; i < end; i++) {
+        const key = order[i]!
+        let j = i
+        while (j > start && keys[order[j - 1]!]! > keys[key]!) {
+          order[j] = order[j - 1]!
+          j--
+        }
+        order[j] = key
+      }
+    }
+    for (let width = 16; width < n; width *= 2) {
+      for (let start = 0; start + width < n; start += 2 * width) {
+        const mid = start + width,
+          end = Math.min(mid + width, n)
+        if (keys[order[mid - 1]!]! <= keys[order[mid]!]!) continue
+        for (let i = 0; i < width; i++) scratch[i] = order[start + i]!
+        let left = 0,
+          right = mid
+        for (let i = start; left < width; i++) {
+          order[i] =
+            right === end || keys[scratch[left]!]! <= keys[order[right]!]!
+              ? scratch[left++]!
+              : order[right++]!
+        }
+      }
+    }
+  }
+
+  at(index: number) {
+    return this.ids[this.order[index]!]!
   }
 }

@@ -25,6 +25,7 @@
   "dependencies": {
     "@salpland/agent-host": "workspace:*",
     "@salpland/json-source": "workspace:*",
+    "@salpland/pegea": "workspace:*",
     "@salpland/pegea-lsp": "workspace:*",
     "@salpland/protocol": "workspace:*",
     "@salpland/salp-wasm": "workspace:*",

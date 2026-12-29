@@ -1,6 +1,6 @@
 import { mapConcurrent } from '@salpland/task-queue'
 import type { AssetChange, AssetChangeListener } from '@salpland/asset-source'
-import type { TextureSource } from '@salpland/particle-renderer/three'
+import type { TextureSource } from '@salpland/particle-renderer'
 import type { WorkspaceSources, WorkspaceAssetDocument } from '@salpland/ide-core/workspace'
 import { imageBytesToPreviewUrl } from '~/shared/image/imageCodec'
 import { normalizeDocumentPath } from '~/workbench/editor/documentIdentity'

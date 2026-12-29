@@ -19,6 +19,6 @@ export type {
   AnimationEventCallbacks,
   AnimationSoundPlayer
 } from '../main'
-export type { GeometryChange } from '../three'
+export type { GeometryChange } from '../scene'
 export type { ModelMaterialContext } from '../Model'
 export type { BoneRestPose } from '../Animations/Animator'

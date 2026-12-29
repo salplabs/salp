@@ -4,7 +4,7 @@ import {
   hasJsoncValue,
   jsoncNodeValue,
   jsoncObjectKeys,
-  removeJsoncProperty,
+  removeJsoncNode,
   renameJsoncProperty,
   replaceJsoncValue
 } from '@salpland/json-source'
@@ -65,9 +65,7 @@ export function applyParticleEffectEdit(source: string, edit: ParticleEffectEdit
     case 'set':
       return setJsoncPath(source, edit.pointer, edit.value)
     case 'unset':
-      return hasJsoncValue(source, edit.pointer)
-        ? removeJsoncProperty(source, edit.pointer)
-        : source
+      return hasJsoncValue(source, edit.pointer) ? removeJsoncNode(source, edit.pointer) : source
     case 'value':
       return setJsoncPath(source, edit.pointer, writeParticleValue(edit.value))
     case 'choice':
@@ -116,13 +114,13 @@ function removeSetting(source: string, id: string): string | null {
   if (!setting) return null
   const pointer = particleSettingPointer(setting)
   if (!hasJsoncValue(source, pointer)) return source
-  const result = removeJsoncProperty(source, pointer)
+  const result = removeJsoncNode(source, pointer)
   if (!result || !setting.key) return result
   // An empty component does nothing, except physics: without it, start speed is ignored.
   const component = particleComponentPointer(setting.component)
   if (setting.component === 'particle_motion_dynamic' || jsoncObjectKeys(result, component).length)
     return result
-  return removeJsoncProperty(result, component)
+  return removeJsoncNode(result, component)
 }
 
 function switchChoice(source: string, id: ParticleChoiceId, option: string): string | null {
@@ -137,14 +135,12 @@ function switchChoice(source: string, id: ParticleChoiceId, option: string): str
   // Keep the first authored option's position and comments by renaming it.
   const [current, ...stale] = authored.filter(entry => entry !== target)
   for (const entry of stale) {
-    result = removeJsoncProperty(result, particleComponentPointer(entry.component))
+    result = removeJsoncNode(result, particleComponentPointer(entry.component))
     if (!result) return null
   }
   const pointer = particleComponentPointer(target.component)
   if (authored.includes(target)) {
-    return current
-      ? removeJsoncProperty(result, particleComponentPointer(current.component))
-      : result
+    return current ? removeJsoncNode(result, particleComponentPointer(current.component)) : result
   }
   if (!current) return setJsoncPath(result, pointer, structuredClone(target.seed))
   const body = jsoncNodeValue(result, particleComponentPointer(current.component))
@@ -163,7 +159,7 @@ function switchChoice(source: string, id: ParticleChoiceId, option: string): str
       key === 'direction' &&
       typeof (body as Record<string, unknown>)[key] === 'string'
     if (target.keys.includes(key) && !facesCenter) continue
-    result = removeJsoncProperty(result, childPointer(pointer, key))
+    result = removeJsoncNode(result, childPointer(pointer, key))
     if (!result) return null
   }
   for (const [key, value] of Object.entries(target.seed)) {

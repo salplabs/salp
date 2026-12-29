@@ -1,4 +1,4 @@
-import type * as Three from 'three'
+import type * as Three from '@salpland/scene'
 import type { VoxelRenderer } from './voxelRenderer'
 import { boxSize, type Box, type CameraView, type Cell } from './studioTypes'
 import {
@@ -394,13 +394,20 @@ export function createNavigation(options: {
     }
     const invert = prefs().invertOrbit ? -1 : 1
     const sensitivity = ORBIT_SENSITIVITY * prefs().sensitivity * invert
-    const offset = perspective.position.clone().sub(new three.Vector3(pivot.x, pivot.y, pivot.z))
-    const spherical = new three.Spherical().setFromVector3(offset)
-    spherical.theta -= deltaX * sensitivity
-    spherical.phi = Math.max(0.02, Math.min(Math.PI - 0.02, spherical.phi - deltaY * sensitivity))
-    spherical.radius = Math.max(0.5, offset.length())
-    offset.setFromSpherical(spherical)
-    perspective.position.set(pivot.x + offset.x, pivot.y + offset.y, pivot.z + offset.z)
+    const x = perspective.position.x - pivot.x,
+      y = perspective.position.y - pivot.y,
+      z = perspective.position.z - pivot.z
+    const length = Math.sqrt(x * x + y * y + z * z)
+    const theta = Math.atan2(x, z) - deltaX * sensitivity
+    const polar = length ? Math.acos(Math.max(-1, Math.min(1, y / length))) : 0
+    const phi = Math.max(0.02, Math.min(Math.PI - 0.02, polar - deltaY * sensitivity))
+    const radius = Math.max(0.5, length)
+    const r = radius * Math.sin(phi)
+    perspective.position.set(
+      pivot.x + r * Math.sin(theta),
+      pivot.y + radius * Math.cos(phi),
+      pivot.z + r * Math.cos(theta)
+    )
     const angles = anglesToward(perspective.position, pivot)
     if (angles) {
       yaw = angles.yaw

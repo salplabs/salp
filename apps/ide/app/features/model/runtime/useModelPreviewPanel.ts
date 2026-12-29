@@ -1,3 +1,4 @@
+import { geometryChanges } from './geometryChanges'
 import { untrack } from '@solidjs/signals'
 import { getOwner, onCleanup, runWithOwner, until } from '@solidjs/signals'
 import { whenSettled as nextTick } from '~/runtime/settled'
@@ -32,6 +33,7 @@ import type {
   ModelViewerTransformSpace
 } from '@salpland/model-viewer/editor'
 import {
+  assetPathsMatch,
   assetPathCandidates,
   type PreviewAssetStore,
   type PreviewTextureAsset
@@ -63,7 +65,7 @@ import {
 } from '~/features/voxel-studio/engine/blockModels'
 import { loadWorldBlockLibrary } from '~/features/shared/worldBlocks'
 import type { WorldBlockLibrary } from '@salpland/ide-runtime/protocol'
-import { childPointer, jsoncNodeLocations, jsoncNodeValue } from '@salpland/json-source'
+import { childPointer, jsoncNodeLocation, jsoncNodeValue } from '@salpland/json-source'
 import { cloneImageData } from '@salpland/asset-source/imageData'
 import { sameImageDataContent } from '~/features/texture/textureResourceValues'
 import type { LinkedFiles } from '~/workbench/editor/linkedFiles'
@@ -128,6 +130,7 @@ import { loadEntityState, restingTexturePath } from '../entityStateSources'
 import { loadGeometryParents } from '../geometryParents'
 import type { PreviewCameraView } from '~/shared/preview/previewContracts'
 import { resolveBedrockFileType } from '~/utils/bedrockFileTypes'
+import { shallowEqual } from '~/utils/shallowEqual'
 import type { PreviewResource } from '~/workbench/resources/editorResources'
 import { loadModelViewer } from '../loadModelViewer'
 import { modelPreviewSeedKindForPath } from '../modelKinds'
@@ -320,7 +323,10 @@ export type ViewerHandle = {
     onPasses?: (passes: EntityPassRequest[]) => void
   ) => void
   setTextureLayers?: (urls: readonly string[]) => void
-  captureFrame?: (width?: number, height?: number) => string | null
+  openFrameCapture?: (
+    width: number,
+    height: number
+  ) => Promise<{ frame(): HTMLCanvasElement | null; dispose(): void } | null>
   setGeometryPasses?: (
     passes: readonly {
       controller: string
@@ -442,26 +448,40 @@ export function useModelPreviewPanel(
     }
   )
   const gameView = ref(false)
-  // The runtime's states change each tick without telling anyone: sample them for the UI.
-  const liveControllerStates = shallowRef<Record<string, string>>({})
-  const liveClips = shallowRef<readonly string[]>([])
-  const sampleControllerStates = setInterval(() => {
-    const next = inspectionRuntime()?.states ?? {}
-    const current = liveControllerStates[0]()
-    const keys = Object.keys(next)
-    if (keys.length !== Object.keys(current).length || keys.some(key => next[key] !== current[key]))
-      liveControllerStates[1]({ ...next })
-    // The clips Play runs now, so Parts can mark them. A preview's resting entity and a
-    // variant capture run the entity too, but they are not Play.
-    const clips = playing
-      ? (viewerSnapshot()?.getModel?.().animator.getEntityRuntime()?.current ?? [])
-      : []
-    const running = clips.filter(clip => clip.weight > 0).map(clip => clip.id)
-    const shown = liveClips[0]()
-    if (running.length !== shown.length || running.some(id => !shown.includes(id)))
-      liveClips[1](running)
-  }, 150)
-  onBeforeUnmount(() => clearInterval(sampleControllerStates))
+  /**
+   * The runtime changes while the viewer draws, and tells nobody. Whoever reads from it follows
+   * this, which reports drawn frames at most every 150 ms, and none while the model stands still.
+   */
+  const [followRuntime, reportFrame] = shallowRef<void>(undefined, { equals: false })
+  let reporting: ReturnType<typeof setTimeout> | undefined
+  const onRender = () => {
+    reporting ??= setTimeout(() => {
+      reporting = undefined
+      reportFrame()
+    }, 150)
+  }
+  onCleanup(() => clearTimeout(reporting))
+  const liveControllerStates = computed<Record<string, string>>(
+    () => {
+      followRuntime()
+      return { ...inspectionRuntime()?.states }
+    },
+    { equals: shallowEqual, lazy: true }
+  )
+  /**
+   * The clips Play runs now, so Parts can mark them. A preview's resting entity and a variant
+   * capture run the entity too, but they are not Play.
+   */
+  const liveClips = computed<readonly string[]>(
+    () => {
+      followRuntime()
+      const clips = playing
+        ? (viewerSnapshot()?.getModel?.().animator.getEntityRuntime()?.current ?? [])
+        : []
+      return clips.filter(clip => clip.weight > 0).map(clip => clip.id)
+    },
+    { equals: shallowEqual, lazy: true }
+  )
   const sounds = createSoundPreview(() => props.context)
   onBeforeUnmount(sounds.dispose)
 
@@ -1141,7 +1161,13 @@ export function useModelPreviewPanel(
       height,
       colorMode: previewColorMode[0](),
       transparentBackground: true,
-      materialContext
+      materialContext,
+      onRender,
+      onLost: () => {
+        // Geometry switches advance the generation but keep the same viewer.
+        if (viewerSnapshot() === instance || runtimeSession.isCurrent(generation))
+          error[1]('The graphics card stopped responding. Close and reopen this file to see it.')
+      }
     }) as unknown as ViewerHandle
     await instance.loadedModel
     if (!runtimeSession.isCurrent(generation)) {
@@ -1800,6 +1826,61 @@ export function useModelPreviewPanel(
         syncPreviewColorMode()
       }
     })
+  )
+
+  // The viewed entity may reference geometry being edited in another pane.
+  // Read the event's draft directly. Waiting for the project index here loses
+  // both the frame and the opportunity to patch a single cube in place.
+  createEffect(
+    () => props.context,
+    ctx =>
+      untrack(() => {
+        if (!ctx?.subscribeAssetChanges) return
+        let serial = 0
+        const unsubscribe = ctx.subscribeAssetChanges(change => {
+          if (props.geometryOverride || !drawnGeometry) return
+          const id = selectedGeometry[0]()
+          const entry = groupedGeometries[0]().find(item => item.geometryId === id)
+          if (!entry || !assetPathsMatch(entry.geometryPath, change.path)) return
+          const request = ++serial
+          if (!change.parseDraft && typeof change.content !== 'string') return
+          const instance = viewerSnapshot()
+          const previous = drawnGeometry
+          const generation = runtimeSession.generation()
+          if (!instance || previous.description?.identifier !== id) return
+          void applyDraft()
+          async function applyDraft() {
+            try {
+              const document = await (change.parseDraft?.() ??
+                ctx!.parseJsonc(change.content as string))
+              if (request !== serial) return
+              const parent = await loadGeometryParents(ctx!, document)
+              if (
+                request !== serial ||
+                !runtimeSession.isCurrent(generation) ||
+                viewerSnapshot() !== instance ||
+                props.geometryOverride ||
+                drawnGeometry !== previous ||
+                selectedGeometry[0]() !== id
+              )
+                return
+              const next = geometryEntryFromValue(document, entry!.geometryId, { parent })
+              if (!next || !hasPreviewableGeometry(next)) return
+              const changes = geometryChanges(previous!, next)
+              if (changes.length && instance!.updateGeometry(next, changes)) {
+                drawnGeometry = next
+                geometry[1](next)
+              }
+            } catch {
+              // Incomplete JSONC is normal during typing. Keep the last good pose.
+            }
+          }
+        })
+        return () => {
+          serial++
+          unsubscribe()
+        }
+      })
   )
 
   let indexReloadTimer: ReturnType<typeof setTimeout> | null = null
@@ -2529,17 +2610,17 @@ export function useModelPreviewPanel(
       geometry: 'geometry',
       material: 'materials'
     }[kind]
-    const locations = jsoncNodeLocations(text)
     const key = ['minecraft:client_entity', 'minecraft:attachable']
       .map(root =>
-        locations.get(
+        jsoncNodeLocation(
+          text,
           childPointer(
             childPointer(childPointer(childPointer('', root), 'description'), declared),
             from
           )
         )
       )
-      .find(location => location?.keyStart !== undefined)?.keyStart
+      .find(location => location?.keyEnd !== undefined)?.start
     if (key === undefined) return null
     // Inside the key, past its opening quote.
     const offset = key + 1
@@ -3167,32 +3248,39 @@ export function useModelPreviewPanel(
       }
     },
     /** Each running animation controller's current state. */
-    controllerStates: (): Record<string, string> => liveControllerStates[0](),
+    controllerStates: (): Record<string, string> => liveControllerStates(),
     /** The clips the running entity plays now, by identifier; none while Play is off. */
-    activeClips: (): readonly string[] => liveClips[0](),
+    activeClips: (): readonly string[] => liveClips(),
     /**
-     * The entity drawn under each of `cells` (query values), as image URLs,
+     * The entity drawn under each of `cells` (query values), as canvases,
      * with the textures each cell's render controllers pick; the scenario,
      * textures and game view are restored afterwards. Needs the game view.
      */
     captureVariants: async (
       cells: readonly ScenarioValues[],
-      size = 160
-    ): Promise<(string | null)[]> => {
+      size = 160,
+      current: () => boolean = () => true
+    ): Promise<(HTMLCanvasElement | null)[]> => {
       const viewer = viewerSnapshot()
       const model = viewer?.getModel?.()
-      if (!viewer?.captureFrame || !model?.setTexture || !entityState[0]())
-        return cells.map(() => null)
+      if (!viewer?.openFrameCapture || !model?.setTexture || !entityState[0]() || !cells.length)
+        return []
+      const capture = await viewer.openFrameCapture(size, size).catch(() => null)
+      if (!capture) return []
+      const valid = () => viewerSnapshot() === viewer && viewer.getModel?.() === model
+      if (!current() || !valid()) {
+        capture.dispose()
+        return []
+      }
+      const images: (HTMLCanvasElement | null)[] = []
       const now = () => performance.now() / 1000
-      // Every cell enters its states again: Play's sounds and particles stay out
-      // of that, and `applyEntity` attaches them again afterwards.
-      releaseEntityEffects()
-      // While capturing, the model must not ask the host to load textures.
-      // The entity runs for the captures even while the studio edits (Play off).
-      viewer.setEntityRendering?.(true)
-      const images: (string | null)[] = []
       try {
+        // Each cell restarts the controller without firing Play effects or
+        // asking the live host to apply the capture's textures.
+        releaseEntityEffects()
+        viewer.setEntityRendering?.(true)
         for (const values of cells) {
+          if (!current() || !valid()) break
           // Each cell starts the entity over, so no state carries into the next.
           viewer.setEntityState?.(entityState[0]())
           viewer.setEntityScenario?.(scenarioFor(values, now), scenario.variables)
@@ -3209,18 +3297,26 @@ export function useModelPreviewPanel(
           )
           try {
             const urls = resolved.flatMap(entry => (entry?.loadedPath ? [entry.url] : []))
-            if (urls[0]) await model.setTexture(urls[0])
-            await model.setTextureLayers?.(urls.slice(1))
-            images.push(viewer.captureFrame(size, size))
+            if (!current() || !valid()) break
+            await Promise.all([
+              urls[0] ? model.setTexture(urls[0]) : undefined,
+              model.setTextureLayers?.(urls.slice(1))
+            ])
+            if (!current() || !valid()) break
+            images.push(capture.frame())
           } finally {
             for (const entry of resolved) entry?.asset?.release()
           }
         }
       } finally {
-        applyScenario(viewer)
-        const current = selectedTexture[0]()
-        if (current) await applyTexture(current, runtimeSession.generation()).catch(() => undefined)
-        applyEntity()
+        capture.dispose()
+        if (valid()) {
+          applyScenario(viewer)
+          const selected = selectedTexture[0]()
+          if (selected)
+            await applyTexture(selected, runtimeSession.generation()).catch(() => undefined)
+          if (valid()) applyEntity()
+        }
       }
       return images
     },
@@ -3229,7 +3325,10 @@ export function useModelPreviewPanel(
     rewindTo: (time: number | null) => viewerSnapshot()?.rewindEntity?.(time),
     /** Outline the bones a pattern (`leg*`) matches; null clears. */
     /** The bones of the model shown now, by name. */
-    boneNames: (): string[] => [...(viewerSnapshot()?.getModel?.()?.getBoneMap().keys() ?? [])],
+    boneNames: (): string[] => {
+      followRuntime()
+      return [...(viewerSnapshot()?.getModel?.()?.getBoneMap().keys() ?? [])]
+    },
     highlightBones: (pattern: string | null) => {
       const viewer = viewerSnapshot()
       if (!viewer?.setHighlightedBones) return
@@ -3237,11 +3336,15 @@ export function useModelPreviewPanel(
       const matcher = pattern ? bonePatternMatcher(pattern) : null
       viewer.setHighlightedBones(matcher ? bones.filter(bone => matcher.test(bone)) : [])
     },
-    renderFrame: (): RenderFrame | null =>
-      inspectionRuntime()?.render(viewerSnapshot()?.getModel?.().bones ?? []) ?? null,
+    renderFrame: (): RenderFrame | null => {
+      followRuntime()
+      return inspectionRuntime()?.render(viewerSnapshot()?.getModel?.().bones ?? []) ?? null
+    },
     /** A Molang expression's value in the running entity's scope, or null. */
-    evaluateEntity: (expression: string): number | null =>
-      inspectionRuntime()?.evaluate(expression) ?? null,
+    evaluateEntity: (expression: string): number | null => {
+      followRuntime()
+      return inspectionRuntime()?.evaluate(expression) ?? null
+    },
     /** A texture file as an image URL, held until `release` runs. */
     textureThumbnail: async (
       path: string
@@ -3261,11 +3364,15 @@ export function useModelPreviewPanel(
       return { url: resolved.url, release: () => resolved.asset?.release() }
     },
     /** The entity's recent frames, oldest first (about ten seconds of play). */
-    entityTrace: (): readonly TraceFrame[] =>
-      viewerSnapshot()?.getModel?.().animator.getEntityRuntime()?.trace ?? [],
+    entityTrace: (): readonly TraceFrame[] => {
+      followRuntime()
+      return viewerSnapshot()?.getModel?.().animator.getEntityRuntime()?.trace ?? []
+    },
     /** A controller's transitions out of its current state, with their condition values now. */
-    controllerTransitions: (id: string): TransitionInspection[] =>
-      inspectionRuntime()?.inspectTransitions(id) ?? [],
+    controllerTransitions: (id: string): TransitionInspection[] => {
+      followRuntime()
+      return inspectionRuntime()?.inspectTransitions(id) ?? []
+    },
     selectGeometry: async (id: string) => {
       if (!connectedGeometries[0]().includes(id) || selectedGeometry[0]() === id) return
       // A revision can start another lookup before this one returns.

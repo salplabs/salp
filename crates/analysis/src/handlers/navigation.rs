@@ -687,7 +687,7 @@ impl Analysis {
         symbol: &salp_bedrock::TypedSymbol,
         include_declarations: bool,
     ) -> Vec<Location> {
-        self.typed_locations(scope_uri, symbol, false, include_declarations)
+        self.typed_locations(scope_uri, symbol, false, include_declarations, true)
             .unwrap_or_default()
     }
 
@@ -700,15 +700,16 @@ impl Analysis {
         scope_uri: &str,
         symbol: &salp_bedrock::TypedSymbol,
     ) -> Option<Vec<Location>> {
-        self.typed_locations(scope_uri, symbol, true, true)
+        self.typed_locations(scope_uri, symbol, true, true, true)
     }
 
-    fn typed_locations(
+    pub(super) fn typed_locations(
         &self,
         scope_uri: &str,
         symbol: &salp_bedrock::TypedSymbol,
         exact: bool,
         include_declarations: bool,
+        include_text_matches: bool,
     ) -> Option<Vec<Location>> {
         let mut locations = Vec::new();
         if let Some(index) = self.project_index_handle(scope_uri) {
@@ -751,6 +752,9 @@ impl Analysis {
                     locations.push(location);
                 }
             }
+        }
+        if !include_text_matches {
+            return Some(locations);
         }
         for location in self.find_word_locations(scope_uri, &symbol.value) {
             let language = crate::documents::Language::detect(location.uri.as_str(), "");

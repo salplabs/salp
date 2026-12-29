@@ -500,3 +500,25 @@ export function createBlockTextureStore(options: {
 
   return { load, loadModel, model, texturePath, modelTexturePath, clear, dispose }
 }
+
+export function writeBlockTile(
+  pixels: Uint8Array,
+  { pixels: source, size }: BlockTexels,
+  offset: number
+) {
+  if (size === BLOCK_TEXTURE_TILE) {
+    pixels.set(source, offset)
+    return
+  }
+  let target = offset
+  for (let y = 0; y < BLOCK_TEXTURE_TILE; y++) {
+    const row = (((2 * y + 1) * size) / (2 * BLOCK_TEXTURE_TILE)) | 0
+    for (let x = 0; x < BLOCK_TEXTURE_TILE; x++, target += 4) {
+      const at = (row * size + ((((2 * x + 1) * size) / (2 * BLOCK_TEXTURE_TILE)) | 0)) * 4
+      pixels[target] = source[at]!
+      pixels[target + 1] = source[at + 1]!
+      pixels[target + 2] = source[at + 2]!
+      pixels[target + 3] = source[at + 3]!
+    }
+  }
+}

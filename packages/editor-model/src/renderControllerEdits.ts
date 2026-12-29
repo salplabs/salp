@@ -15,7 +15,8 @@ import {
   jsoncObjectKeys,
   removeJsoncNode,
   renameJsoncProperty,
-  replaceJsoncValue
+  replaceJsoncValue,
+  moveJsoncItem as moveItem
 } from '@salpland/json-source'
 import { isMolangExpressionObject } from '@salpland/molang/json'
 import {
@@ -23,7 +24,6 @@ import {
   fieldLiteral,
   fieldText as text,
   isJsonObject as isObject,
-  moveJsoncItem as moveItem,
   putJsoncValue as putValue,
   type BoneRule,
   type BoneRuleEdits

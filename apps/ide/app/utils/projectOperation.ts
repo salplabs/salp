@@ -94,7 +94,7 @@ export type FileChangeNotifications = {
   (
     path: string,
     source: string | null,
-    options?: { emitAssetChange?: boolean; revision?: number }
+    options?: { emitAssetChange?: boolean; revision?: number; overlay?: boolean }
   ): Promise<void>
   batch?(
     changes: readonly { path: string; source: string | null; revision?: number }[],

@@ -1,9 +1,7 @@
-import { grown, Ranges, SlotSet } from './slots'
+import { grown, Strings } from '@salpland/columns'
+import { Ranges, SlotSet } from './slots'
 
-export { grown, SlotSet }
-import { Strings } from './strings'
-
-export { Strings }
+export { grown, SlotSet, Strings }
 
 /**
  * A graph as flat arrays. A node, a row and a wire are numbers: the place of their data, which
@@ -244,7 +242,7 @@ export class Graph {
     const next = isOn ? look | flag : look & ~flag
     if (next === look) return
     this.look[node * 2] = next
-    this.#markNode(node, flag & (HIDDEN | FRAME) ? Infinity : 0)
+    this.#markNode(node, flag & (HIDDEN | FRAME | COLLAPSED) ? Infinity : 0)
   }
 
   setKind(node: number, kind: number): void {

@@ -5,8 +5,7 @@
   "type": "module",
   "exports": {
     ".": "./src/index.ts",
-    "./graph": "./src/graph.ts",
-    "./strings": "./src/strings.ts"
+    "./graph": "./src/graph.ts"
   },
   "scripts": {
     "bench:browser": "node bench/browser.mjs",
@@ -14,6 +13,7 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
+    "@salpland/columns": "workspace:*",
     "@salpland/gpu": "workspace:*"
   },
   "devDependencies": {

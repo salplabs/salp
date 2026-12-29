@@ -81,7 +81,7 @@ describe('connecting', () => {
     )
     expect(
       apply(actions.connect(rightPin(pin('a:two')), leftPin(pin('a:x')), { removes: true }))
-    ).toContain('"trigger": "a:one", "remove": {')
+    ).toContain('"trigger": "a:one",\n        "remove": {')
   })
 
   it('changes the step that the wire starts at', () => {
@@ -104,7 +104,7 @@ describe('connecting', () => {
       '"trigger": "a:three"'
     )
     expect(apply(actions.connect(rightPin(pin('a:two')), leftPin(pin('a:three'))))).toMatch(
-      /"trigger": "a:one", "sequence": \[\s*\{\s*"trigger": "a:three"\s*\}\s*\]/
+      /"trigger": "a:one",\n {8}"sequence": \[\s*\{\s*"trigger": "a:three"\s*\}\s*\]/
     )
   })
 
@@ -114,10 +114,13 @@ describe('connecting', () => {
     const question = actions.connect(rightPin(pin(timer)), leftPin(pin('a:one'))) as Question
     expect(question).toEqual({ kind: 'slot', node: timer, event: 'a:one' })
     expect(apply(actions.answer(question, timer, slot(['time_down_event']))))
-      .toContain(`"minecraft:timer": { "time": 5, "time_down_event": {
-        "event": "a:one",
-        "target": "self"
-      } } // often`)
+      .toContain(`"minecraft:timer": {
+        "time": 5,
+        "time_down_event": {
+          "event": "a:one",
+          "target": "self"
+        }
+      } // often`)
   })
 
   it('creates the event between a component and a group', () => {
@@ -356,7 +359,7 @@ describe('forms', () => {
       apply(
         actions.edit({ kind: 'set', pointer: `${timer}/time_down_event/event`, value: 'a:one' })
       )
-    ).toContain('"time": 5, "time_down_event": {')
+    ).toContain('"time": 5,\n        "time_down_event": {')
     apply(actions.edit({ kind: 'append', pointer: `${timer}/list`, value: 1 }))
     expect(apply(actions.edit({ kind: 'append', pointer: `${timer}/list`, value: 2 }))).toContain(
       '"list": [1, 2]'
@@ -544,4 +547,98 @@ it('separates another rider entity’s event from a local event of the same name
   const after = JSON.parse(apply(actions.rename(flow.cardOf('init', false), 'started')))
   expect(after.component_groups.group['minecraft:addrider'].spawn_event).toBe('init')
   expect(after.components['minecraft:addrider'].spawn_event).toBe('started')
+})
+
+it('rejects local connections from foreign rider slots, including after disconnect', () => {
+  const component = 'minecraft:addrider'
+  const { flow, graph, actions, apply, pin, nodeAt } = open(
+    JSON.stringify({
+      description: { identifier: 'demo:local' },
+      components: { [component]: { entity_type: 'demo:other', spawn_event: 'init' } },
+      events: { start: {} }
+    })
+  )
+  const slots = eventSlots([{ path: [component, 'spawn_event'], titles: [] }])
+  flow.setTriggers(slots)
+  const rider = nodeAt('/components/' + component)
+  const from = rightPin(pin(rider, 2))
+  const wire = graph.firstWire[from]!
+  const to = leftPin(pin('start'))
+  const question: Question = { node: rider, kind: 'slot', event: 'start', creates: {} }
+  const spawn = slots.get(component)![0]!
+  const answer = () => actions.answer(question, rider, spawn)
+  const frame = graph.parent[rider]!
+  expect(
+    actions.answerWithNew({ ...question, node: frame }, 'minecraft:admire_item', spawn, {
+      spawn_entity: 'demo:other'
+    })
+  ).toBeNull()
+  expect(actions.canConnect(from, to)).toBe(false)
+  expect(actions.connect(from, to)).toBeNull()
+  expect(actions.redirect(wire, to)).toBeNull()
+  expect(actions.rewire(wire, from, to)).toBeNull()
+  expect(answer()).toBeNull()
+  expect(JSON.parse(apply(actions.disconnect(wire))).components[component]).toEqual({
+    entity_type: 'demo:other'
+  })
+  expect(answer()).toBeNull()
+})
+
+it('remaps only local schema slots in copied groups and individual components', () => {
+  const admire = 'minecraft:admire_item'
+  const rider = 'minecraft:addrider'
+  const local = { entity_type: 'demo:local', spawn_event: 'init' }
+  const foreign = { entity_type: 'demo:other', spawn_event: 'init' }
+  const group = {
+    [admire]: { spawn_event: 'init', unrelated: { spawn_event: 'init' } },
+    [rider]: { riders: [local, foreign] },
+    timer: { event: 'init', target: 'other' }
+  }
+  const { flow, actions, apply, nodeAt } = open(
+    JSON.stringify({
+      description: { identifier: 'demo:local' },
+      component_groups: { group, empty: {} },
+      components: { [rider]: { riders: local } },
+      events: { init: {} }
+    })
+  )
+  flow.setTriggers(
+    eventSlots([
+      { path: [admire, 'spawn_event'], titles: [] },
+      { path: [rider, 'riders', '*', 'spawn_event'], titles: [] }
+    ])
+  )
+  const clip = actions.copy([
+    flow.cardOf('group', true),
+    flow.cardOf('init', false),
+    nodeAt('/components/' + rider)
+  ])!
+  const pasted = JSON.parse(apply(actions.paste(clip, flow.cardOf('empty', true))))
+  const changed = { ...local, spawn_event: 'init_2' }
+  expect(pasted.events.init_2).toEqual({})
+  expect(pasted.component_groups.group_2).toEqual({
+    ...group,
+    [admire]: { ...group[admire], spawn_event: 'init_2' },
+    [rider]: { riders: [changed, foreign] }
+  })
+  expect(pasted.component_groups.empty[rider]).toEqual({ riders: changed })
+  expect(clip.component_groups!.group).toEqual(group)
+})
+
+it('accepts membership-only trigger catalogs and clears previously projected scalar wires', () => {
+  const component = 'minecraft:admire_item'
+  const { flow, graph, nodeAt, pin } = open(
+    JSON.stringify({
+      components: { [component]: { spawn_event: 'init' } },
+      events: { init: {} }
+    })
+  )
+  const header = rightPin(pin(nodeAt('/components/' + component)))
+  flow.setTriggers(eventSlots([{ path: [component, 'spawn_event'], titles: [] }]))
+  expect(graph.wireCount).toBe(1)
+  flow.setTriggers(new Set([component]))
+  expect(graph.wireCount).toBe(0)
+  expect(graph.pinType(header)).not.toBe(0)
+  flow.setTriggers({ has: () => false })
+  expect(graph.pinType(header)).toBe(0)
 })

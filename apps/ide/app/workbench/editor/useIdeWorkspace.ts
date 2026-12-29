@@ -162,7 +162,7 @@ export function useIdeWorkspace(initial?: EditorDocumentInput[], options?: IdeWo
   function configureDocuments(
     services: Pick<
       ProjectResourceServices,
-      'publishOverlay' | 'parseJsonc' | 'saveText' | 'readExternalText'
+      'previewEdit' | 'publishOverlay' | 'parseJsonc' | 'saveText' | 'readExternalText'
     >
   ): void {
     Object.assign(documentServices, services)

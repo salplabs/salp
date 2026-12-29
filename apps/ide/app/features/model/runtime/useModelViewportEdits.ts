@@ -1,3 +1,4 @@
+import { cloneJson } from '@salpland/json-source'
 import type { Accessor, Signal } from '@solidjs/signals'
 import {
   animationChannelLanes,
@@ -184,7 +185,7 @@ export function useModelViewportEdits(options: UseModelViewportEditsOptions) {
       if (saved)
         start.push({
           find: () => options.bones()[bone]?.cubes[cube],
-          saved: structuredClone(saved)
+          saved: cloneJson(saved)
         })
     }
     const captureLocator = (bone: number, name: string) => {
@@ -192,7 +193,7 @@ export function useModelViewportEdits(options: UseModelViewportEditsOptions) {
       if (saved)
         start.push({
           find: () => options.bones()[bone]?.locators?.[name],
-          saved: structuredClone(saved)
+          saved: cloneJson(saved)
         })
     }
 
@@ -218,7 +219,7 @@ export function useModelViewportEdits(options: UseModelViewportEditsOptions) {
     for (const bone of new Set(subtree ? roots.flatMap(options.boneSubtree) : roots)) {
       const index = bones.indexOf(bone)
       const { cubes, locators, ...own } = bone
-      start.push({ find: () => options.bones()[index], saved: structuredClone(own) })
+      start.push({ find: () => options.bones()[index], saved: cloneJson(own) })
       if (!subtree) continue
       for (const cube of cubes.keys()) captureCube(index, cube)
       for (const name of Object.keys(locators ?? {})) captureLocator(index, name)
@@ -234,7 +235,7 @@ export function useModelViewportEdits(options: UseModelViewportEditsOptions) {
         // A bone's children are saved as elements of their own.
         if (!(key in saved) && key !== 'cubes' && key !== 'locators') delete element[key]
       }
-      Object.assign(element, structuredClone(saved))
+      Object.assign(element, cloneJson(saved))
     }
   }
 

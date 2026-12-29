@@ -1,8 +1,8 @@
 import { createEffect, createMemo, createSignal, For, onCleanup, Show } from 'solid-js'
 import { TooltipArea, Badge, Empty, EmptyState, InspectorSection, Switch } from '@salpland/ui'
-import type { RenderFrame } from '@salpland/model-viewer/core'
 import { fieldLiteral, readRenderController, renderControllerEdits } from '@salpland/editor-model'
 import { setDescriptionValue } from '../../../app/features/model/entityDescriptionEdits'
+import { shallowEqual } from '../../../app/utils/shallowEqual'
 import { ModelLookArrays } from './ModelLookArrays'
 import { LookDraws, OwnershipNotice } from './ModelLookCard'
 import { ModelLookGeometry, ModelLookLayers, renderControllerGeometry } from './ModelLookLayers'
@@ -26,8 +26,7 @@ export function ModelLook(props: {
 }) {
   const exposed = () => props.preview.exposed
   onCleanup(() => exposed().highlightBones(null))
-  const [frame, setFrame] = createSignal<RenderFrame | null>(null)
-  const [values, setValues] = createSignal<Record<string, number | null>>({})
+  const frame = createMemo(() => exposed().renderFrame())
 
   const description = createMemo(() => {
     const value = exposed().entity()?.definition?.description
@@ -74,13 +73,13 @@ export function ModelLook(props: {
   })
 
   const bones = useBoneNames(props.preview)
-  const poll = setInterval(() => {
-    setFrame(exposed().renderFrame())
-    const next: Record<string, number | null> = {}
-    for (const expression of expressions()) next[expression] = exposed().evaluateEntity(expression)
-    if (JSON.stringify(next) !== JSON.stringify(values())) setValues(next)
-  }, 250)
-  onCleanup(() => clearInterval(poll))
+  const values = createMemo<Record<string, number | null>>(
+    () =>
+      Object.fromEntries(
+        expressions().map(expression => [expression, exposed().evaluateEntity(expression)])
+      ),
+    { equals: shallowEqual }
+  )
 
   // Who else draws each controller, or why it cannot change here (vanilla), once known.
   const [targets, setTargets] = createSignal<
