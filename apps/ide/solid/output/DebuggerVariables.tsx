@@ -20,10 +20,12 @@ type VariableRow = {
 }
 /** What someone watches first, then the scopes of the selected frame. */
 export function DebuggerVariables() {
-  const { state, current } = useOutput()
+  const { debugger: debug, run } = useOutput()
   const [expanded, setExpanded] = createSignal<ReadonlyMap<string, boolean>>(new Map())
   const rows = createMemo(() => {
-    const debug = state().debugger
+    const children = debug.children()
+    const childErrors = debug.childErrors()
+    const watchResults = debug.watchResults()
     const result: VariableRow[] = []
     const add = (
       entry: Omit<VariableRow, 'expanded' | 'loading' | 'wanted'>,
@@ -31,8 +33,8 @@ export function DebuggerVariables() {
       ancestors = new Set<number>()
     ) => {
       const open = !!entry.reference && (expanded().get(entry.key) ?? defaultOpen)
-      const items = entry.reference ? debug.children[entry.reference] : undefined
-      const failed = entry.reference ? debug.childErrors[entry.reference] : undefined
+      const items = entry.reference ? children[entry.reference] : undefined
+      const failed = entry.reference ? childErrors[entry.reference] : undefined
       result.push({
         ...entry,
         expanded: open,
@@ -73,8 +75,8 @@ export function DebuggerVariables() {
           loading: false
         })
     }
-    for (const expression of debug.watches) {
-      const value = debug.watchResults[expression]
+    for (const expression of debug.watches()) {
+      const value = watchResults[expression]
       add({
         key: `watch:${expression}`,
         name: expression,
@@ -86,7 +88,7 @@ export function DebuggerVariables() {
         depth: 0
       })
     }
-    debug.scopes.forEach((scope, index) =>
+    debug.scopes().forEach((scope, index) =>
       add(
         {
           key: `scope:${scope.name}`,
@@ -106,17 +108,15 @@ export function DebuggerVariables() {
   const shown = createMemo<{ rows: VariableRow[]; held: boolean }>(last => {
     const next = rows()
     const held =
-      !!last?.rows.length &&
-      (state().debugger.inspecting || (last.held && next.some(row => row.loading)))
+      !!last?.rows.length && (debug.inspecting() || (last.held && next.some(row => row.loading)))
     return { rows: held ? last.rows : next, held }
   })
   let inspection = -1
   const requested = new Set<number>()
   createEffect(
     () => ({
-      inspection: state().debugger.inspection,
-      ticket: state().revision,
-      paused: state().debugger.status === 'paused',
+      inspection: debug.inspectionVersion(),
+      paused: debug.status() === 'paused',
       requests: rows()
         .filter(row => row.wanted)
         .map(row => row.reference!)
@@ -130,7 +130,7 @@ export function DebuggerVariables() {
       for (const reference of value.requests)
         if (!requested.has(reference)) {
           requested.add(reference)
-          current()?.debugger.loadChildren(value.ticket, value.inspection, reference)
+          run(() => debug.loadChildren(reference))
         }
     }
   )
@@ -145,7 +145,7 @@ export function DebuggerVariables() {
       when={shown().rows.length}
       fallback={
         <p class="px-3 py-1 text-xs text-[var(--salp-text-dimmed)]">
-          {state().debugger.inspecting ? 'Reading variables…' : 'No variables in this frame'}
+          {debug.inspecting() ? 'Reading variables…' : 'No variables in this frame'}
         </p>
       }
     >
@@ -161,7 +161,6 @@ export function DebuggerVariables() {
           items={shown().rows}
           itemKey={row => row.key}
           label="Variables"
-          revision={state().revision}
           rowLevel={row => row.depth + 1}
           rowExpanded={row => (row.reference ? row.expanded : undefined)}
           onOpen={(row, options) => {
@@ -187,9 +186,7 @@ export function DebuggerVariables() {
                       <TreeActionButton
                         icon="x"
                         label={`Remove watch expression ${expression()}`}
-                        onClick={() =>
-                          current()?.debugger.removeWatch(state().revision, expression())
-                        }
+                        onClick={() => debug.removeWatch(expression())}
                       />
                     )}
                   </Show>

@@ -136,7 +136,6 @@ export function createWorkbenchHost(): WorkbenchHostController {
     },
     getSidebarServices: () => activeSidebarServices,
     getPanelCommands: () => activeServices.panels ?? null,
-    getOutputCommands: () => activeServices.output ?? null,
     getEditorServices: () => activeServices.editor ?? null,
     getWindowServices: () => activeServices.windows ?? null,
     getAgentServices: () => activeServices.agent ?? null,

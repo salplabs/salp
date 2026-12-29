@@ -79,6 +79,44 @@ describe('VirtualTree', () => {
     const top = 500 * 24 + 4 - result.tree.scrollTop
     expect(top).toBe((150 - 24) / 2)
   })
+  it('keeps its rows and position while it is hidden', async () => {
+    let resize!: (height: number) => void
+    vi.stubGlobal(
+      'ResizeObserver',
+      class {
+        constructor(report: (entries: object[]) => void) {
+          resize = height => report([{ contentRect: { height } }])
+        }
+        observe() {}
+        disconnect() {}
+      }
+    )
+    const result = await controlled(items(1000))
+    let shown = 0
+    Object.defineProperty(result.tree, 'clientHeight', { get: () => shown })
+    const count = async (height: number) => {
+      shown = height
+      // Hiding an element makes the browser forget its position.
+      if (!height) result.tree.scrollTop = 0
+      resize(height)
+      await settled()
+      return result.getAllByRole('treeitem').length
+    }
+    const tall = await count(960)
+    expect(tall).toBeGreaterThan(40)
+    result.tree.scrollTop = 4800
+    fireEvent.scroll(result.tree)
+    expect(await count(0)).toBe(tall)
+    expect(await count(960)).toBe(tall)
+    expect(result.tree.scrollTop).toBe(4800)
+    await count(0)
+    result.api.reveal('row-900', { align: 'start' })
+    await settled()
+    result.tree.scrollTop = 0
+    await count(960)
+    expect(result.tree.scrollTop).toBe(900 * 24)
+    vi.unstubAllGlobals()
+  })
   it('windows thousands of rows and keeps the focused offscreen row mounted with its position', async () => {
     const result = await controlled(items(1000))
     expect(result.getAllByRole('treeitem').length).toBeLessThan(40)

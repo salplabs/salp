@@ -15,8 +15,7 @@ import {
   SidebarNotice,
   Switch
 } from '@salpland/ui'
-import type { ServerOutputSnapshot } from '../output/contracts'
-import type { SettingsCommands } from './contracts'
+import type { ServerSettingsState, SettingsCommands } from './contracts'
 import { SERVER_RELOAD_SETTING } from './settingsIndex'
 import { followedPolicy, reloadPolicies, reloadPolicyLabel } from './reloadPolicies'
 
@@ -43,7 +42,7 @@ const difficulties = [
 ]
 /** Dedicated server options. Like the rest of Settings, changes save at once; a running server restarts to pick them up. */
 export function ServerSettings(props: {
-  server: ServerOutputSnapshot
+  server: ServerSettingsState
   commands: SettingsCommands['server']
   /** What the server does too, unless it has its own choice. */
   projectReload?: ReloadPolicy

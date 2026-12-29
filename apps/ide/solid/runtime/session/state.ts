@@ -32,8 +32,6 @@ export function createSessionState(context: SessionContext): WorkbenchState {
     workflows,
     panels,
     editorBridge,
-    outputBridge,
-    buildTick,
     activeSidebarPane,
     safely
   } = context
@@ -168,7 +166,7 @@ export function createSessionState(context: SessionContext): WorkbenchState {
     workflows: () => workflows.requests(),
     explorer: explorerBridge.state,
     panels: panels.state,
-    outputContent: outputBridge.state,
+    outputContent: context.outputContent,
     editor: editorState,
     menus,
     library: live({
@@ -196,10 +194,7 @@ export function createSessionState(context: SessionContext): WorkbenchState {
       hints: () => status.hints
     }),
     build: live({
-      elapsedMs: () => {
-        const { startedAt, finishedAt } = buildState()
-        return startedAt ? Math.max(0, (finishedAt ?? buildTick[0]()) - startedAt) : 0
-      },
+      elapsedMs: () => output.build.elapsedMs(),
       busy: () => ['saving', 'building'].includes(buildState().phase),
       phase: () => buildState().phase,
       mode: () => library.workspace.buildMode(),

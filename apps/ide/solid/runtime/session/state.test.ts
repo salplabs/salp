@@ -99,6 +99,7 @@ function fixture(
             progress: null,
             error: null
           }),
+          elapsedMs: () => tick[0]() - 1000,
           watchEnabled: createSignal(true),
           exports: () => false,
           exported: () => null,
@@ -120,7 +121,6 @@ function fixture(
     const context = {
       page,
       host,
-      buildTick: tick,
       activeSidebarPane: () => null,
       safely: vi.fn(),
       commandBridge: { state: {} },
@@ -129,7 +129,7 @@ function fixture(
       workflows: { requests: () => [] },
       panels: { state: null },
       editorBridge: { state: editorSnapshot },
-      outputBridge: { state: null },
+      outputContent: null,
       notices: { state: null }
     } as unknown as SessionContext
     host.show(createSessionState(context))

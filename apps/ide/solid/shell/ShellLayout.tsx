@@ -310,8 +310,7 @@ export function SolidShell(props: { host: WorkbenchHost; outlets: WorkbenchOutle
             <Portal mount={props.outlets.output}>
               <Loading>
                 <NativeOutput
-                  state={snapshot().outputContent}
-                  commands={snapshot().ready ? (props.host.getOutputCommands?.() ?? null) : null}
+                  output={snapshot().ready ? snapshot().outputContent : null}
                   activeTab={snapshot().output.activeTab}
                   visible={outputVisible()}
                   actionsTarget={props.outlets.outputActions}

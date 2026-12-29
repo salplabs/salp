@@ -7,7 +7,7 @@ import type { AgentServices } from '../agent/contracts'
 import type { WorkspaceNoticeAction, WorkspaceNoticesSnapshot } from '../notices/contracts'
 import type { UiExtensionHost } from '@salpland/ide-extension-api'
 import type { NativeWindowServices } from '../windows/contracts'
-import type { NativeOutputCommands, NativeOutputSnapshot } from '../output/contracts'
+import type { Output } from './output'
 import type { NativePanelsCommands, NativePanelsSnapshot } from '../panels/contracts'
 import type { EditorWorkspaceServices, EditorWorkspaceSnapshot } from '../editor/contracts'
 import type { ShellRegionId } from '@salpland/ide-core/layout'
@@ -95,7 +95,7 @@ export type WorkbenchState = {
   workflows: WorkflowRequest[]
   explorer: ExplorerSnapshot | null
   panels: NativePanelsSnapshot | null
-  outputContent: NativeOutputSnapshot | null
+  outputContent: Output | null
   editor: EditorWorkspaceSnapshot | null
   menus: WorkbenchMenuGroup[]
   library: { visible: boolean; loading: boolean; error: string | null }
@@ -194,7 +194,6 @@ export type WorkbenchHost = {
   commands: WorkbenchCommands
   getSidebarServices?(): SidebarServices | null
   getPanelCommands?(): NativePanelsCommands | null
-  getOutputCommands?(): NativeOutputCommands | null
   getEditorServices?(): EditorWorkspaceServices | null
   getWindowServices?(): NativeWindowServices | null
   getNotificationServices?(): NotificationServices | null
@@ -208,7 +207,6 @@ export type WorkbenchSessionServices = {
   windows?: NativeWindowServices
   panels?: NativePanelsCommands
   editor?: EditorWorkspaceServices
-  output?: NativeOutputCommands
 }
 
 /** Only the canonical session bridge provides the state and installs command implementations. */

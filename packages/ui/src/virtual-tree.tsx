@@ -253,7 +253,8 @@ export function VirtualTree<T>(props: VirtualTreeProps<T>) {
     // Reading the position back makes the browser lay out the page, so leave it alone if it fits.
     if (to === scrollTop()) return
     element.scrollTop = to
-    setScrollTop(element.scrollTop)
+    // A hidden tree can't scroll yet. The observer below scrolls it once it shows.
+    setScrollTop(element.clientHeight ? element.scrollTop : to)
   }
   function scrollToKey(key: string, align: 'auto' | 'center' | 'start' = 'auto') {
     const index = indexByKey().get(key)
@@ -627,8 +628,14 @@ export function VirtualTree<T>(props: VirtualTreeProps<T>) {
         ? undefined
         : new ResizeObserver(([entry]) => {
             const { height } = entry!.contentRect
-            measured = height > 0
-            setViewportHeight(height || 400)
+            const shown = height > 0
+            // Hiding a tree makes the browser forget its position and reports no height. The tree
+            // keeps both, and with them its rows, so showing it again costs nothing.
+            if (shown) {
+              if (!measured) element!.scrollTop = untrack(scrollTop)
+              setViewportHeight(height)
+            }
+            measured = shown
           })
     if (element) {
       observer?.observe(element)

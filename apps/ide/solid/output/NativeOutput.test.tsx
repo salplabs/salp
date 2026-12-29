@@ -5,11 +5,11 @@ import { debuggerShortcuts } from '../../app/workbench/debugger/debuggerActions'
 import { createScriptDebugger } from '../../app/workbench/debugger/scriptDebugger'
 import { initialBuildState } from '~/utils/buildState'
 import { NativeOutput, preloadNativeOutputs } from './NativeOutput'
-import type { NativeOutputCommands, NativeOutputSnapshot } from './contracts'
-import type { DebuggerSnapshot } from './debuggerContracts'
+import type { BdsStatus } from '@salpland/ide-runtime/protocol'
+import type { Output } from '../runtime/output'
 import { LogViewport } from '@salpland/ui'
 import { parseContentLog } from '~/utils/contentLog'
-import { groupProblems, problemRows } from '~/utils/problems'
+import { groupProblems, problemRows, type ProblemDiagnostic } from '~/utils/problems'
 import { problemMenu } from './problemMenus'
 import { pickBrowserFile } from '~/utils/pickBrowserFile'
 
@@ -21,62 +21,36 @@ function fixture() {
     project: () => null,
     build: async () => {}
   })
-  const values: DebuggerSnapshot = {
-    ...debug.snapshot(),
-    statusLabel: debug.statusLabel(),
-    connected: debug.connected(),
-    listenCommand: debug.listenCommand(),
-    remoteCommand: debug.remoteCommand(),
-    minecraft: {
-      link: null,
-      setup: 'needed',
-      games: ['Minecraft'],
-      connected: false,
-      reloadWaits: false,
-      error: null
-    },
-    inspection: 0,
-    shortcuts: debuggerShortcuts()
-  }
-  const state: NativeOutputSnapshot = {
-    revision: 1,
+  const state = {
     build: {
       state: { ...initialBuildState(), stats: null, diagnostics: [], overwrite: null },
-      busy: false,
+      isBuilding: false,
       dirtyCount: 2,
-      elapsedMs: 0,
-      available: true,
-      profile: 'dev',
-      profiles: [
-        { name: 'dev', description: 'Debug to Minecraft' },
-        { name: 'release', description: 'Production to target/release' }
-      ]
+      elapsedMs: 0
     },
-    problems: {
-      entries: [
+    problems: new Map<string, readonly ProblemDiagnostic[]>([
+      [
+        'BP/a.json',
         [
-          'BP/a.json',
-          [
-            {
-              provider: 'build',
-              severity: 1,
-              message: 'Build failure',
-              range: { start: { line: 4, character: 2 }, end: { line: 4, character: 3 } }
-            }
-          ]
-        ],
-        ['', [{ provider: 'minecraft', severity: 2, message: 'Runtime failure', occurrences: 3 }]]
+          {
+            provider: 'build',
+            severity: 1,
+            message: 'Build failure',
+            range: { start: { line: 4, character: 2 }, end: { line: 4, character: 3 } }
+          }
+        ]
       ],
-      contentLog: {
-        rawText: '',
-        paths: [],
-        path: null,
-        selectedPath: null,
-        error: null,
-        truncated: false,
-        following: false,
-        native: false
-      }
+      ['', [{ provider: 'minecraft', severity: 2, message: 'Runtime failure', occurrences: 3 }]]
+    ]),
+    log: {
+      rawText: '',
+      paths: [] as string[],
+      path: null,
+      selectedPath: null as string | null,
+      error: null,
+      truncated: false,
+      following: false,
+      native: false
     },
     language: { status: 'error', error: 'Offline', log: [], indexing: null },
     terminal: {
@@ -97,7 +71,13 @@ function fixture() {
       creating: false,
       error: null
     },
-    debugger: { ...values, inspection: 0 },
+    debugger: {
+      ...debug.snapshot(),
+      statusLabel: debug.statusLabel(),
+      connected: debug.connected(),
+      listenCommand: debug.listenCommand(),
+      remoteCommand: debug.remoteCommand()
+    },
     server: {
       available: true,
       status: {
@@ -111,82 +91,86 @@ function fixture() {
         world: 'Salp Test World',
         addresses: ['192.168.1.20:19132'],
         logCursor: 2
-      },
-      settings: null,
-      versions: null,
+      } as BdsStatus,
       log: [
         { seq: 0, text: '[INFO] Server started.', level: 'info' },
         { seq: 1, text: '[ERROR] Pack failed', level: 'error' }
       ],
       pending: null,
       error: null
-    },
-    fileIcons: {}
+    }
   }
-  const commands: NativeOutputCommands = {
-    build: { run: vi.fn(), clear: vi.fn(), cancel: vi.fn(), openDiagnostic: vi.fn() },
-    problems: {
-      open: vi.fn(),
-      fix: vi.fn(),
-      selectLog: vi.fn(),
-      importLog: vi.fn(),
-      clearLog: vi.fn(),
-      toggleFollowing: vi.fn()
-    },
-    language: { restart: vi.fn(), copyReport: vi.fn(), clear: vi.fn() },
-    terminal: {
-      create: vi.fn(),
-      select: vi.fn(),
-      rename: vi.fn(),
-      close: vi.fn(),
-      clear: vi.fn(),
-      send: vi.fn(),
-      write: vi.fn(),
-      interrupt: vi.fn()
-    },
+  const commands = {
+    openFile: vi.fn(),
+    applyLintFix: vi.fn(),
+    log: { select: vi.fn(), importLog: vi.fn() },
     debugger: {
-      performance: vi.fn(),
-      setUpMinecraft: vi.fn(async () => {}),
-      unlockMinecraft: vi.fn(),
-      settings: vi.fn(),
+      configureSettings: vi.fn(),
+      applyConfiguration: vi.fn(),
       configure: vi.fn(),
-      start: vi.fn(),
-      stop: vi.fn(),
-      finishConfiguration: vi.fn(),
       control: vi.fn(),
-      reload: vi.fn(),
       reloadWorld: vi.fn(),
-      selectFrame: vi.fn(),
       loadChildren: vi.fn(),
-      addWatch: vi.fn(),
-      removeWatch: vi.fn(),
-      removeBreakpoint: vi.fn(),
-      clearBreakpoints: vi.fn(),
-      clearConsole: vi.fn(),
-      submit: vi.fn(),
-      openLocation: vi.fn(),
-      revealOutput: vi.fn(),
-      dismissError: vi.fn()
+      submitConsole: vi.fn(),
+      openLocation: vi.fn()
     },
     server: {
-      start: vi.fn(),
-      stop: vi.fn(),
-      restart: vi.fn(),
       acceptEula: vi.fn(),
       openEula: vi.fn(),
       openLocalNetworkSettings: vi.fn(),
-      openSettings: vi.fn(),
       manageWorlds: vi.fn(),
-      command: vi.fn(),
-      clearLog: vi.fn()
+      command: vi.fn()
     },
-    requestIcon: vi.fn(),
-    openFile: vi.fn(),
-    reveal: vi.fn(),
+    setUp: vi.fn(async () => {}),
+    performance: vi.fn<Output['performance']>(),
     copy: vi.fn(async () => true)
   }
   return { state, commands }
 }
+type State = ReturnType<typeof fixture>['state']
+type Commands = ReturnType<typeof fixture>['commands']
+
+/** An object whose fields follow `read`, as getters or as accessors. */
+const fields = (read: () => object, more: object, accessors = false) =>
+  new Proxy(more, {
+    get: (own, key) =>
+      Reflect.get(own, key) ??
+      (accessors ? () => Reflect.get(read(), key) : Reflect.get(read(), key))
+  })
+const outputOf = (state: () => State, commands: Commands, project: () => unknown = () => 1) =>
+  ({
+    host: {
+      projectOpen: true,
+      resolveFileIcon: () => ({ icon: 'file' }),
+      openFile: commands.openFile,
+      diagnostics: {
+        get problems() {
+          return state().problems
+        },
+        applyLintFix: commands.applyLintFix,
+        contentLog: fields(() => state().log, commands.log)
+      },
+      build: fields(() => state().build, {}),
+      language: fields(() => state().language, {}),
+      terminal: fields(() => state().terminal, {}),
+      server: fields(() => state().server, commands.server)
+    },
+    debugger: fields(() => state().debugger, commands.debugger, true),
+    minecraft: {
+      link: () => null,
+      setup: () => 'needed',
+      games: () => ['Minecraft'],
+      connected: () => false,
+      reloadWaits: () => false,
+      error: () => null,
+      setUp: commands.setUp
+    },
+    project,
+    shortcuts: debuggerShortcuts,
+    performance: commands.performance,
+    run: operation => void operation(),
+    copy: commands.copy
+  }) as Partial<Output> as Output
 const captures: ReturnType<NonNullable<typeof OBSERVE>['diagnostics']['capture']>[] = []
 afterEach(() => {
   for (const capture of captures.splice(0)) {
@@ -203,10 +187,10 @@ afterEach(() => {
     capture.stop()
   }
 })
-function mount(initial: NativeOutputSnapshot, commands: NativeOutputCommands, initialTab: string) {
+function mount(initial: State, commands: Commands, initialTab: string) {
   const actions = document.createElement('div')
   document.body.append(actions)
-  let tab!: (id: string) => unknown, publish!: (value: NativeOutputSnapshot) => unknown
+  let tab!: (id: string) => unknown, publish!: (value: State) => unknown
   captures.push(OBSERVE!.diagnostics.capture())
   const view = render(() => {
     const [selected, setSelected] = createSignal(initialTab)
@@ -215,8 +199,7 @@ function mount(initial: NativeOutputSnapshot, commands: NativeOutputCommands, in
     publish = setState
     return (
       <NativeOutput
-        state={state()}
-        commands={commands}
+        output={outputOf(state, commands)}
         activeTab={selected()}
         visible
         actionsTarget={actions}
@@ -229,7 +212,7 @@ function mount(initial: NativeOutputSnapshot, commands: NativeOutputCommands, in
 describe('native output presentation', () => {
   it('watches only while Performance is visible and not paused, and keeps its samples', async () => {
     const { state, commands } = fixture()
-    const send = vi.mocked(commands.debugger.performance)
+    const send = commands.performance
     send.mockResolvedValue({
       type: 'diagnostics',
       connection: 1,
@@ -299,7 +282,7 @@ describe('native output presentation', () => {
   })
   it('collects hidden categories from the same frame and resets on reconnect', async () => {
     const { state, commands } = fixture()
-    const send = vi.mocked(commands.debugger.performance)
+    const send = commands.performance
     const packet = { type: 'diagnostics' as const, connection: 1, schema: null, frames: [] }
     send
       .mockResolvedValueOnce({
@@ -345,7 +328,7 @@ describe('native output presentation', () => {
   it('shows the values under the pointer in every chart and holds new samples meanwhile', async () => {
     const width = vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(100)
     const { state, commands } = fixture()
-    const send = vi.mocked(commands.debugger.performance)
+    const send = commands.performance
     const frame = (tick: number, entities: number, loaded: number) => ({
       event: {
         type: 'StatEvent2',
@@ -383,7 +366,7 @@ describe('native output presentation', () => {
   })
   it('restores a custom category when the schema arrives after reconnecting', async () => {
     const { state, commands } = fixture()
-    const send = vi.mocked(commands.debugger.performance)
+    const send = commands.performance
     const schema = {
       event: { descriptors: [{ name: 'Custom', stat_group_id: 'custom', display_type: 'table' }] }
     }
@@ -415,7 +398,7 @@ describe('native output presentation', () => {
   })
   it('shares the setup and the place of Minecraft between the debugger and Performance', async () => {
     const { state, commands } = fixture()
-    vi.mocked(commands.debugger.performance).mockResolvedValue({
+    commands.performance.mockResolvedValue({
       type: 'diagnostics',
       connection: null,
       schema: null,
@@ -428,7 +411,7 @@ describe('native output presentation', () => {
       view.unmount()
       view.actions.remove()
     }
-    expect(commands.debugger.setUpMinecraft).toHaveBeenCalledTimes(2)
+    expect(commands.setUp).toHaveBeenCalledTimes(2)
     state.debugger = {
       ...state.debugger,
       bindHost: '0.0.0.0',
@@ -437,11 +420,30 @@ describe('native output presentation', () => {
     const view = mount(state, commands, 'performance')
     expect(await view.findByText('/script debugger connect 192.0.2.1 19155')).toBeTruthy()
     expect(view.queryByRole('button', { name: 'Set up Minecraft' })).toBeNull()
-    expect(commands.debugger.performance).toHaveBeenCalledWith(
-      expect.objectContaining({ remote: true })
-    )
+    expect(commands.performance).toHaveBeenCalledWith(expect.objectContaining({ remote: true }))
     view.unmount()
     view.actions.remove()
+  })
+  it('starts over with another project and keeps its tabs otherwise', () => {
+    const { state, commands } = fixture()
+    const [project, open] = createSignal({ id: 'one' })
+    const output = outputOf(() => state, commands, project)
+    const [tab, setTab] = createSignal('server')
+    const view = render(() => <NativeOutput output={output} activeTab={tab()} visible />)
+    flush()
+    const input = () =>
+      view.queryByRole('textbox', { name: 'Server command', hidden: true }) as HTMLInputElement
+    fireEvent.input(input(), { target: { value: 'say hi' } })
+    setTab('problems')
+    flush()
+    expect(input().value).toBe('say hi')
+    open({ id: 'two' })
+    flush()
+    expect(input()).toBeNull()
+    setTab('server')
+    flush()
+    expect(input().value).toBe('')
+    view.unmount()
   })
   it('preserves Problems filters across tab switches and opens real one-based locations', () => {
     const { state, commands } = fixture(),
@@ -454,11 +456,7 @@ describe('native output presentation', () => {
         row.textContent?.includes('Build failure')
       )!
     )
-    expect(commands.problems.open).toHaveBeenCalledWith(
-      1,
-      'BP/a.json',
-      expect.objectContaining({ line: 5, column: 3 })
-    )
+    expect(commands.openFile).toHaveBeenCalledWith('BP/a.json', 5, 3)
     fireEvent.click(view.getByRole('button', { name: 'Build 1' }))
     flush()
     expect(view.queryByRole('treeitem', { name: /Build failure/ })).toBeNull()
@@ -472,35 +470,52 @@ describe('native output presentation', () => {
     view.unmount()
     view.actions.remove()
   })
+  it('wraps messages in a narrow panel and keeps that layout while the panel is hidden', async () => {
+    const reports: ((width: number) => void)[] = []
+    vi.stubGlobal(
+      'ResizeObserver',
+      class {
+        constructor(report: (entries: object[]) => void) {
+          reports.push(width => report([{ contentRect: { width, height: width } }]))
+        }
+        observe() {}
+        disconnect() {}
+      }
+    )
+    const { state, commands } = fixture()
+    const view = mount(state, commands, 'problems')
+    const rowHeight = (width: number) => {
+      for (const report of reports) report(width)
+      flush()
+      return view.getAllByRole('treeitem')[0]!.style.height
+    }
+    expect(rowHeight(500)).toBe('36px')
+    expect(rowHeight(900)).toBe('24px')
+    expect(rowHeight(0)).toBe('24px')
+    view.unmount()
+    view.actions.remove()
+    vi.unstubAllGlobals()
+  })
   it('updates native content-log choices and returns to following the latest log', async () => {
     const { state, commands } = fixture()
-    state.problems.contentLog.native = true
+    state.log.native = true
     const view = mount(state, commands, 'problems')
     const selector = view.getByRole('combobox', { name: 'Minecraft content log' })
     expect(selector.textContent).toContain('Follow latest content log')
     const path = '/logs/ContentLog-first.txt'
-    const withPath = {
-      ...state,
-      problems: { ...state.problems, contentLog: { ...state.problems.contentLog, paths: [path] } }
-    }
+    const withPath = { ...state, log: { ...state.log, paths: [path] } }
     view.publish(withPath)
     flush()
     fireEvent.keyDown(selector, { key: 'ArrowDown' })
     flush()
     fireEvent.click(await screen.findByRole('option', { name: 'ContentLog-first.txt' }))
-    await vi.waitFor(() => expect(commands.problems.selectLog).toHaveBeenLastCalledWith(1, path))
-    view.publish({
-      ...withPath,
-      problems: {
-        ...withPath.problems,
-        contentLog: { ...withPath.problems.contentLog, selectedPath: path }
-      }
-    })
+    await vi.waitFor(() => expect(commands.log.select).toHaveBeenLastCalledWith(path))
+    view.publish({ ...withPath, log: { ...withPath.log, selectedPath: path } })
     flush()
     fireEvent.keyDown(selector, { key: 'ArrowDown' })
     flush()
     fireEvent.click(await screen.findByRole('option', { name: 'Follow latest content log' }))
-    await vi.waitFor(() => expect(commands.problems.selectLog).toHaveBeenLastCalledWith(1, null))
+    await vi.waitFor(() => expect(commands.log.select).toHaveBeenLastCalledWith(null))
     view.unmount()
     view.actions.remove()
   })
@@ -509,8 +524,8 @@ describe('native output presentation', () => {
     const message =
       'TypeError: failed\n    at interact (main.ts:12:3)\n\nCaused by: Error: nested\n    at tick (main.ts:20:1)'
     const raw = `22:00:00[Scripting][error]-${message}\n22:00:01[Scripting][inform]-Game loaded\n`
-    state.problems.entries = [...parseContentLog(raw, ['BP/scripts/main.ts'], '', true)]
-    state.problems.contentLog.rawText = raw
+    state.problems = new Map(parseContentLog(raw, ['BP/scripts/main.ts'], '', true))
+    state.log.rawText = raw
     const view = mount(state, commands, 'problems')
     expect(view.getByText('TypeError: failed')).toBeDefined()
     expect(
@@ -521,16 +536,12 @@ describe('native output presentation', () => {
     flush()
     expect(view.queryByRole('treeitem', { name: /Game loaded/ })).toBeNull()
     fireEvent.click(view.getByRole('treeitem', { name: /TypeError: failed/ }))
-    expect(commands.problems.open).toHaveBeenCalledWith(
-      1,
-      'BP/scripts/main.ts',
-      expect.objectContaining({ line: 12, column: 3, message })
-    )
-    const row = problemRows(groupProblems(new Map(state.problems.entries)), new Set()).find(
+    expect(commands.openFile).toHaveBeenCalledWith('BP/scripts/main.ts', 12, 3)
+    const row = problemRows(groupProblems(state.problems), new Set()).find(
       row => row.kind === 'item' && row.item.summary === 'TypeError: failed'
     )!
     const copy = vi.fn()
-    const menu = problemMenu(row, 1, () => commands, copy).flat()
+    const menu = problemMenu(row, outputOf(() => state, commands).host, copy).flat()
     for (const label of [
       'Copy Message',
       'Copy Details',
@@ -541,7 +552,7 @@ describe('native output presentation', () => {
       expect(copy.mock.calls.at(-1)![0]).toContain(message)
     }
     fireEvent.click(view.actions.querySelector('[aria-label="Copy Loaded Log"]')!)
-    await vi.waitFor(() => expect(commands.copy).toHaveBeenCalledWith(1, raw))
+    await vi.waitFor(() => expect(commands.copy).toHaveBeenCalledWith(raw))
     flush()
     expect(view.getByText('Copied to clipboard.')).toBeDefined()
     view.unmount()
@@ -549,11 +560,7 @@ describe('native output presentation', () => {
   })
   it('imports a content log from the empty state picker or the toolbar, ignoring a cancelled pick', async () => {
     const { state, commands } = fixture()
-    const view = mount(
-      { ...state, problems: { ...state.problems, entries: [] } },
-      commands,
-      'problems'
-    )
+    const view = mount({ ...state, problems: new Map() }, commands, 'problems')
     const log = new File(['[Scripting][error]-TypeError'], 'ContentLog.txt')
     expect(view.getByRole('button', { name: 'Import Minecraft content log' })).toBeDefined()
     // FilePicker's own input; the toolbar adds none.
@@ -564,14 +571,14 @@ describe('native output presentation', () => {
     Object.defineProperty(input!, 'files', { configurable: true, value: [log] })
     fireEvent.change(input!)
     flush()
-    expect(commands.problems.importLog).toHaveBeenLastCalledWith(1, log)
+    expect(commands.log.importLog).toHaveBeenLastCalledWith(log)
     const toolbar = view.actions.querySelector<HTMLElement>('[aria-label="Import Content Log…"]')!
     fireEvent.click(toolbar)
     await vi.waitFor(() => expect(pickBrowserFile).toHaveBeenLastCalledWith('.txt,.log'))
-    expect(commands.problems.importLog).toHaveBeenCalledOnce()
+    expect(commands.log.importLog).toHaveBeenCalledOnce()
     vi.mocked(pickBrowserFile).mockResolvedValueOnce(log)
     fireEvent.click(toolbar)
-    await vi.waitFor(() => expect(commands.problems.importLog).toHaveBeenCalledTimes(2))
+    await vi.waitFor(() => expect(commands.log.importLog).toHaveBeenCalledTimes(2))
     view.unmount()
     view.actions.remove()
   })
@@ -588,33 +595,23 @@ describe('native output presentation', () => {
         { title: 'Delete the line', safe: false, edits: [] }
       ]
     }
-    state.problems.entries = [
+    state.problems = new Map([
       ['BP/a.txt', [{ provider: 'lint', severity: 2, message: lint.message, lint }]]
-    ]
+    ])
     const view = mount(state, commands, 'problems')
     fireEvent.click(view.getByRole('button', { name: 'Fix: Replace with DONE' }))
-    expect(commands.problems.fix).toHaveBeenCalledWith(
-      1,
-      'BP/a.txt',
-      expect.objectContaining({ lint }),
-      'Replace with DONE'
-    )
-    expect(commands.problems.open).not.toHaveBeenCalled()
-    const row = problemRows(groupProblems(new Map(state.problems.entries)), new Set()).find(
+    expect(commands.applyLintFix).toHaveBeenCalledWith(lint, 'Replace with DONE')
+    expect(commands.openFile).not.toHaveBeenCalled()
+    const row = problemRows(groupProblems(state.problems), new Set()).find(
       row => row.kind === 'item'
     )!
-    const menu = problemMenu(row, 1, () => commands, vi.fn())
+    const menu = problemMenu(row, outputOf(() => state, commands).host, vi.fn())
     expect(menu[0]!.map(item => item.label)).toEqual([
       'Fix: Replace with DONE',
       'Suggested fix: Delete the line'
     ])
     menu[0]![1]!.onSelect?.()
-    expect(commands.problems.fix).toHaveBeenLastCalledWith(
-      1,
-      'BP/a.txt',
-      expect.objectContaining({ lint }),
-      'Delete the line'
-    )
+    expect(commands.applyLintFix).toHaveBeenLastCalledWith(lint, 'Delete the line')
     view.unmount()
     view.actions.remove()
   })
@@ -640,7 +637,7 @@ describe('native output presentation', () => {
     const console = view.getByRole('textbox', { name: 'Console input' }) as HTMLInputElement
     fireEvent.input(console, { target: { value: 'count + 1' } })
     fireEvent.submit(console.closest('form')!)
-    expect(commands.debugger.submit).toHaveBeenCalledExactlyOnceWith(1, 'debug-one', 'count + 1')
+    expect(commands.debugger.submitConsole).toHaveBeenCalledExactlyOnceWith('count + 1')
     flush()
     expect(console.value).toBe('')
     view.publish({ ...state, debugger: { ...state.debugger, history: ['first', 'count + 1'] } })
@@ -672,15 +669,15 @@ describe('native output presentation', () => {
     const submit = view.getByRole('button', { name: 'Start debugging' }) as HTMLButtonElement
     expect(submit.disabled).toBe(true)
     fireEvent.submit(submit.closest('form')!)
-    expect(commands.debugger.finishConfiguration).not.toHaveBeenCalled()
+    expect(commands.debugger.configure).not.toHaveBeenCalled()
     const passcode = view.getByLabelText('Debugger passcode')
     fireEvent.input(passcode, { target: { value: 'secret' } })
-    expect(commands.debugger.configure).toHaveBeenCalledWith(1, 'debug-one', { passcode: 'secret' })
+    expect(commands.debugger.applyConfiguration).toHaveBeenCalledWith({ passcode: 'secret' })
     view.publish({ ...state, debugger: { ...state.debugger, passcode: 'secret' } })
     flush()
     expect(submit.disabled).toBe(true)
     fireEvent.submit(submit.closest('form')!)
-    expect(commands.debugger.finishConfiguration).not.toHaveBeenCalled()
+    expect(commands.debugger.configure).not.toHaveBeenCalled()
     view.publish({
       ...state,
       debugger: { ...state.debugger, passcode: 'secret', peerConfirmed: true }
@@ -688,7 +685,7 @@ describe('native output presentation', () => {
     flush()
     expect(submit.disabled).toBe(false)
     fireEvent.submit(submit.closest('form')!)
-    expect(commands.debugger.finishConfiguration).toHaveBeenCalledWith(1, 'debug-one')
+    expect(commands.debugger.configure).toHaveBeenCalledWith()
     view.publish({
       ...state,
       debugger: {
@@ -709,18 +706,16 @@ describe('native output presentation', () => {
     fireEvent.click(view.actions.querySelector('[aria-label="Reload Minecraft"]')!)
     flush()
     fireEvent.click(screen.getByRole('menuitem', { name: /^Reload World/ }))
-    await vi.waitFor(() =>
-      expect(commands.debugger.reloadWorld).toHaveBeenCalledWith(1, 'debug-one')
-    )
+    await vi.waitFor(() => expect(commands.debugger.reloadWorld).toHaveBeenCalledWith())
     fireEvent.click(view.actions.querySelector('[aria-label="Step Over"]')!)
-    expect(commands.debugger.control).toHaveBeenCalledWith(1, 'debug-one', 'next')
+    expect(commands.debugger.control).toHaveBeenCalledWith('next')
     view.unmount()
     view.actions.remove()
   })
   it('gives a running game to the console and keeps still during a step', () => {
     vi.useFakeTimers()
     const { state, commands } = fixture()
-    const show = (status: 'running' | 'paused', frames = 0): NativeOutputSnapshot => ({
+    const show = (status: 'running' | 'paused', frames = 0): State => ({
       ...state,
       debugger: {
         ...state.debugger,
@@ -739,7 +734,7 @@ describe('native output presentation', () => {
       }
     })
     const view = mount(show('running'), commands, 'debugger')
-    const publish = (next: NativeOutputSnapshot) => {
+    const publish = (next: State) => {
       view.publish(next)
       flush()
     }
@@ -768,7 +763,7 @@ describe('native output presentation', () => {
     fireEvent.click(view.actions.querySelector('[aria-label="Breakpoints"]')!)
     flush()
     fireEvent.click(screen.getByRole('button', { name: 'main.ts:7' }))
-    expect(commands.debugger.openLocation).toHaveBeenCalledWith(1, 'BP/main.ts', 7)
+    expect(commands.debugger.openLocation).toHaveBeenCalledWith('BP/main.ts', 7)
     view.unmount()
     view.actions.remove()
   })
@@ -805,7 +800,7 @@ describe('native output presentation', () => {
 })
 
 describe('paused debugger', () => {
-  const paused = (state: NativeOutputSnapshot): NativeOutputSnapshot['debugger'] => ({
+  const paused = (state: State): State['debugger'] => ({
     ...state.debugger,
     status: 'paused',
     connected: true,
@@ -828,8 +823,8 @@ describe('paused debugger', () => {
     fireEvent.click(view.getByRole('treeitem', { name: /player/ }))
     flush()
     const text = () => view.getByRole('tree', { name: 'Variables' }).textContent
-    const publish = (patch: Partial<NativeOutputSnapshot['debugger']>) => {
-      view.publish({ ...state, debugger: { ...state.debugger, inspection: 1, ...patch } })
+    const publish = (patch: Partial<State['debugger']>) => {
+      view.publish({ ...state, debugger: { ...state.debugger, inspectionVersion: 1, ...patch } })
       flush()
     }
     expect(text()).toContain('health: 20')
@@ -839,7 +834,7 @@ describe('paused debugger', () => {
     const local = [{ name: 'player', value: '{…}', variablesReference: 6 }]
     publish({ inspecting: false, scopes, children: { 5: local } })
     expect(text()).toContain('health: 20')
-    expect(commands.debugger.loadChildren).toHaveBeenLastCalledWith(expect.anything(), 1, 6)
+    expect(commands.debugger.loadChildren).toHaveBeenLastCalledWith(6)
     publish({
       inspecting: false,
       scopes,
@@ -887,7 +882,7 @@ describe('dedicated server output', () => {
     const input = view.getByRole('textbox', { name: 'Server command' }) as HTMLInputElement
     fireEvent.input(input, { target: { value: 'give @a diamond' } })
     fireEvent.submit(input.closest('form')!)
-    expect(commands.server.command).toHaveBeenCalledWith(1, 'give @a diamond')
+    expect(commands.server.command).toHaveBeenCalledWith('give @a diamond')
     flush()
     // ArrowUp brings back the sent command; ArrowDown past it restores the unsent draft.
     fireEvent.input(input, { target: { value: 'say hi' } })
@@ -898,9 +893,9 @@ describe('dedicated server output', () => {
     flush()
     expect(input.value).toBe('say hi')
     fireEvent.click(view.getByText('192.168.1.20:19132'))
-    expect(commands.copy).toHaveBeenCalledWith(1, '192.168.1.20:19132')
+    expect(commands.copy).toHaveBeenCalledWith('192.168.1.20:19132')
     fireEvent.click(view.actions.querySelector('[aria-label="Manage Worlds"]')!)
-    expect(commands.server.manageWorlds).toHaveBeenCalledWith(1)
+    expect(commands.server.manageWorlds).toHaveBeenCalledWith()
   })
 
   it('shows the version a switching server is preparing before its download finishes', () => {
@@ -935,9 +930,9 @@ describe('dedicated server output', () => {
       'server'
     )
     fireEvent.click(view.getByRole('button', { name: 'Read EULA' }))
-    expect(commands.server.openEula).toHaveBeenCalledWith(1)
+    expect(commands.server.openEula).toHaveBeenCalledWith()
     fireEvent.click(view.getByRole('button', { name: 'Accept' }))
-    expect(commands.server.acceptEula).toHaveBeenCalledWith(1)
+    expect(commands.server.acceptEula).toHaveBeenCalledWith()
     expect((view.getByRole('button', { name: 'Start Server' }) as HTMLButtonElement).disabled).toBe(
       true
     )
@@ -955,6 +950,6 @@ describe('dedicated server output', () => {
     )
     expect(view.getByText(/blocking Salp from your local network/)).toBeTruthy()
     fireEvent.click(view.getByRole('button', { name: 'Open Settings' }))
-    expect(commands.server.openLocalNetworkSettings).toHaveBeenCalledWith(1)
+    expect(commands.server.openLocalNetworkSettings).toHaveBeenCalledWith()
   })
 })
