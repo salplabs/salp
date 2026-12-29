@@ -1,4 +1,4 @@
-import { EntityUniforms } from './entityUniforms'
+import { entityFragment, EntityUniforms } from './entityUniforms'
 import type { EntityImage, EntityMesh, EntityPass, PixelRect } from './entity'
 import { createBillboardSurface } from './gpu'
 import { gpuGround } from './ground'
@@ -34,31 +34,8 @@ struct Out{@builtin(position) clip:vec4f,@location(0) tex:vec2f,@location(1) sha
 fn over(a:vec4f,b:vec4f)->vec4f{return vec4f(mix(a.rgb,b.rgb,b.a),max(a.a,b.a));}
 @fragment fn fragment(in:Out)->@location(0) vec4f{
  let tex=in.tex;
- let uv=select(tex,vec2f(fract(tex.x),1.-fract(1.-tex.y)),flag(2u));
- var p=textureSample(base,pixels,uv);
- if(flag(256u)&&p.a>0.){
-   let size=vec2f(textureDimensions(base));
-   let xy=clamp(floor(uv*size),vec2f(0.),size-1.);
-   if(xy.y*size.x+xy.x>=u.options.w){p=vec4f(122./255.,124./255.,132./255.,1.);}
- }
- if(u.options.y>0.){p=over(p,textureSample(layer1,pixels,uv));}
- if(u.options.y>1.){p=over(p,textureSample(layer2,pixels,uv));}
- if(u.options.y>2.){p=over(p,textureSample(layer3,pixels,uv));}
- let mask=select(1.,p.a,flag(4u));
- if(flag(4u)){p.a=1.;}
- if(p.a<0.01){discard;}
- var rgb=p.rgb*mix(vec3f(1.),u.light.rgb*in.shade,select(1.,p.a,flag(8u)));
- let partial=p.a<0.999;
- if(select(flag(32u),flag(16u),partial)){rgb*=mix(vec3f(1.),u.tint.rgb,select(1.,p.a,partial));}
- rgb=mix(rgb*mix(vec3f(1.),u.dye.rgb,mask),u.overlay.rgb,u.overlay.a);
- if(flag(64u)){
-  let a=sin((tex.x+1.-tex.y)*18.-u.options.z*2.6)*0.5+0.5;
-  let b=sin((tex.x-(1.-tex.y)*0.6)*11.+u.options.z*1.7)*0.5+0.5;
-  rgb+=vec3f(0.5,0.25,0.8)*(pow(a,6.)+pow(b,8.))*0.45;
- }
- let alpha=select(1.,p.a,flag(128u)&&!flag(8u));
- let fade=select(1.,mix(0.6,0.3,min(1.,in.depth/24.)),flag(512u)&&in.depth>0.);
- return vec4f(rgb*alpha,alpha)*fade;
+ let shade=in.shade;let depth=in.depth;
+ ${entityFragment(true)}
 }`
 async function compile(device: GPUDevice, format: GPUTextureFormat, sampleCount: number) {
   const module = device.createShaderModule({ code: shader })

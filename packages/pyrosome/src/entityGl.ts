@@ -1,4 +1,4 @@
-import { EntityUniforms } from './entityUniforms'
+import { entityFragment, EntityUniforms } from './entityUniforms'
 import type { EntityImage, EntityMesh, EntityPass, PixelRect } from './entity'
 import { createGlSurface } from './gl'
 import { glGround } from './ground'
@@ -46,33 +46,13 @@ in float shade;
 in float depth;
 out vec4 result;
 vec4 over(vec4 a, vec4 b){return vec4(mix(a.rgb,b.rgb,b.a),max(a.a,b.a));}
-void main(){
- vec2 uv=flag(2)?vec2(fract(tex.x),1.-fract(1.-tex.y)):tex;
- vec4 p=texture(base,uv);
- if(flag(256)&&p.a>0.){
-   vec2 size=vec2(textureSize(base,0));
-   vec2 xy=clamp(floor(uv*size),vec2(0.),size-1.);
-   if(xy.y*size.x+xy.x>=options.w)p=vec4(122./255.,124./255.,132./255.,1.);
- }
- if(options.y>0.)p=over(p,texture(layer1,uv));
- if(options.y>1.)p=over(p,texture(layer2,uv));
- if(options.y>2.)p=over(p,texture(layer3,uv));
- float mask=flag(4)?p.a:1.;
- if(flag(4))p.a=1.;
- if(p.a<0.01)discard;
- vec3 rgb=p.rgb*mix(vec3(1.),light.rgb*shade,flag(8)?p.a:1.);
- bool partial=p.a<0.999;
- if(partial?flag(16):flag(32))rgb*=mix(vec3(1.),tint.rgb,partial?p.a:1.);
- rgb=mix(rgb*mix(vec3(1.),dye.rgb,mask),overlay.rgb,overlay.a);
- if(flag(64)){
-   float a=sin((tex.x+1.-tex.y)*18.-options.z*2.6)*0.5+0.5;
-   float b=sin((tex.x-(1.-tex.y)*0.6)*11.+options.z*1.7)*0.5+0.5;
-   rgb+=vec3(0.5,0.25,0.8)*(pow(a,6.)+pow(b,8.))*0.45;
- }
- float alpha=flag(128)&&!flag(8)?p.a:1.;
- result=vec4(rgb*alpha,alpha);
- if(flag(512)&&depth>0.)result*=mix(0.6,0.3,min(1.,depth/24.));
-}`
+#define select(a,b,c) ((c)?(b):(a))
+#define sampleAt texture
+#define dimensions textureSize(base,0)
+vec4 surface(){
+ ${entityFragment(false)}
+}
+void main(){result=surface();}`
 export function glEntity(
   canvas: HTMLCanvasElement,
   transparent: boolean,
