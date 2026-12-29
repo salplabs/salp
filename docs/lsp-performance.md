@@ -42,6 +42,30 @@ survive reseeding. Concurrent filesystem reads preserve notification order.
 Native stdio updates one existing overlay on change or save. Open, close,
 missing entries and URI aliases reconcile the full set in URI order.
 
+Project overlays track the editor URIs only when a second view opens the
+same input. That first collision can search the open documents. Closing a
+view looks up a surviving owner directly and restores disk text only after
+the last view closes. Ordinary URI segments are borrowed during comparison.
+
+Pending changes have one deadline per path. A path lookup keeps the earlier
+deadline when edits overlap. A second ordering by time lets a poll drain due
+paths without visiting later edits. Both orderings share the path allocation.
+
+Eight alternating optimized dev runs compared the change with 16fee59.
+Each run opened and closed the same TypeScript buffer 2,000 times with
+other tabs pending. A second probe also changed one digit and queried the
+next deadline before closing. Times are median run p50/p95 in microseconds.
+
+| Other tabs | Close before | Close after | Full cycle before | Full cycle after |
+| ---: | ---: | ---: | ---: | ---: |
+| 0 | 0.65/1.06 | 0.67/0.75 | 3.15/5.46 | 2.50/4.46 |
+| 32 | 0.79/0.88 | 0.79/0.88 | 3.50/4.23 | 2.79/3.94 |
+| 256 | 1.79/2.02 | 0.83/0.90 | 5.27/6.23 | 2.98/5.25 |
+
+At 256 tabs the worst close sample fell from 136 to 13 µs. Full-cycle
+maxima were noisier, reaching 0.21 ms before and 6.45 ms after across all
+tab counts. These short probes measure local analysis work during a burst.
+
 Semantic token requests with identical document, revision and range share
 one worker. The dispatcher submits the requested job before filling remaining
 worker slots with diagnostics. Ready JSON and mcfunction jobs read their
