@@ -69,7 +69,10 @@ export class OpenDocument {
 
   /** The text of a version that the server knew, or else null. Older ones are forgotten. */
   takeSent(version: number | undefined): Snapshot | null {
-    const index = version === undefined ? this.sent.length - 1 : this.indexOfSent(version)
+    const index =
+      version === undefined
+        ? this.sent.length - 1
+        : this.sent.findIndex(snapshot => snapshot.version === version)
     if (index < 0) return null
     this.sent.splice(0, index)
     return this.sent[0]!
@@ -127,10 +130,6 @@ export class OpenDocument {
     this.pending = []
     this.log = []
     this.sent = []
-  }
-
-  private indexOfSent(version: number): number {
-    return this.sent.findIndex(snapshot => snapshot.version === version)
   }
 
   private firstSince(version: number): number {
