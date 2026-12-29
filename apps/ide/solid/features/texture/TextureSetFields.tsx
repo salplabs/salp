@@ -56,54 +56,56 @@ function Fields(props: TextureSetFieldsProps) {
   }
   let generation = 0
   let isDisposed = false
-  createEffect(
-    () => ({ revision: props.material.sourceRevision, source: props.material.documentSource }),
-    ({ source }) => {
-      generation++
-      text.sync(source)
-      props.onSaving(null)
-      props.onError(null)
-    }
-  )
-  createEffect(
-    () => props.readOnly,
-    isReadonly => json.setReadonly(isReadonly)
-  )
+  let isSaving = false
+  /** What every map is in the file, or will be as soon as it is saved. */
+  let known = new Map<string, unknown>()
 
-  /** The first map that differs from the file. An edit changes no more than one. */
-  const changed = (): [name: string, value: unknown] | null => {
+  const layerOf = (name: string) => untrack(() => props.material.document?.layers[name])
+  const isReference = (name: string) => layerOf(name)?.kind === 'reference'
+  const valueOf = (name: string): unknown => {
     const { tape } = json.form
     const root = tape.find(ROOT)
-    if (root === NONE) return null
-    const { layers } = props.material.document ?? {}
-    for (const [name, layer] of Object.entries(layers ?? {})) {
-      const entry = tape.named(root, name)
-      const value = entry === NONE ? undefined : tape.value(entry)
-      if (!jsonEqual(value, layer.value)) return [name, value]
-    }
-    return null
+    const entry = root === NONE ? NONE : tape.named(root, name)
+    const value = entry === NONE ? undefined : tape.value(entry)
+    return isReference(name) && typeof value === 'string' ? value.trim() : value
   }
+  /** The maps that somebody has changed and that are not saved yet. */
+  const unsaved = () =>
+    [...known.keys()].filter(name => {
+      const value = valueOf(name)
+      return value !== undefined && !jsonEqual(value, known.get(name))
+    })
+  /** Takes over the file, except for what is still waiting to be saved. */
+  const read = () => {
+    const { document, documentSource } = untrack(() => props.material)
+    const waiting = unsaved().map(name => [name, valueOf(name)] as const)
+    known = new Map(
+      Object.entries(document?.layers ?? {}).map(([name, { value }]) => [name, value])
+    )
+    text.sync(documentSource)
+    for (const [name, value] of waiting)
+      if (valueOf(name) !== undefined)
+        json.form.edit({ kind: 'set', pointer: `${ROOT}/${name}`, value })
+  }
+  /** Saves one map after the other. */
   const save = async () => {
-    const change = untrack(changed)
-    if (isDisposed || !change) return
-    const { layers } = props.material.document!
-    const [name] = change
-    let [, value] = change
-    const isReference = layers[name]!.kind === 'reference'
-    if (isReference && typeof value === 'string') value = value.trim()
-    const restore = () => text.sync(untrack(() => props.material.documentSource))
-    if (isReference && !value) {
-      props.onError('A linked map reference cannot be empty.')
-      restore()
-      return
-    }
-    const id = ++generation
+    if (isSaving) return
+    isSaving = true
+    let name: string | undefined
+    while (!isDisposed && (name = unsaved()[0]) !== undefined) await saveLayer(name)
+    isSaving = false
+  }
+  const saveLayer = async (name: string) => {
+    const value = valueOf(name)
+    known.set(name, value)
+    const id = generation
     const isCurrent = () => !isDisposed && id === generation
     const fail = (message: string) => {
       if (!isCurrent()) return
       props.onError(message)
-      restore()
+      read()
     }
+    if (isReference(name) && !value) return fail('A linked map reference cannot be empty.')
     props.onSaving(name)
     props.onError(null)
     try {
@@ -115,14 +117,20 @@ function Fields(props: TextureSetFieldsProps) {
       if (isCurrent()) props.onSaving(null)
     }
   }
-  // The copy hears of an edit first, and its values can be read once the form has followed.
-  let isEdited = false
-  text.onEdit = () => (isEdited = true)
-  json.form.subscribe(() => {
-    if (!isEdited) return
-    isEdited = false
-    void save()
-  })
+  createEffect(
+    () => ({ revision: props.material.sourceRevision, source: props.material.documentSource }),
+    () => {
+      generation++
+      props.onSaving(null)
+      props.onError(null)
+      read()
+    }
+  )
+  createEffect(
+    () => props.readOnly,
+    isReadonly => json.setReadonly(isReadonly)
+  )
+  text.watch(json.form, () => void save())
   onCleanup(() => {
     isDisposed = true
     json.dispose()

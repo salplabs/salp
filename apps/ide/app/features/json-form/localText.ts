@@ -1,17 +1,31 @@
+import type { FormDocument } from '@salpland/editor-json-form'
 import { changesTo, EditorDocument } from '@salpland/pegea/document'
 
 /** The text of a form for something that is no file of its own, such as a part of a particle. */
 export class LocalText {
   readonly document: EditorDocument
-  onEdit: ((source: string) => void) | undefined
   private isSyncing = false
-  private readonly stop: () => void
+  private isEdited = false
+  private readonly stops: (() => void)[] = []
 
   constructor(source: string) {
     this.document = new EditorDocument(source)
-    this.stop = this.document.subscribe(({ changes }) => {
-      if (changes.length && !this.isSyncing) this.onEdit?.(this.document.text.toString())
-    })
+    this.stops.push(
+      this.document.subscribe(({ changes }) => {
+        if (changes.length && !this.isSyncing) this.isEdited = true
+      })
+    )
+  }
+
+  /** Tells what somebody has done in the form, once the form itself knows it. */
+  watch(form: FormDocument, onEdit: () => void): void {
+    this.stops.push(
+      form.subscribe(() => {
+        if (!this.isEdited) return
+        this.isEdited = false
+        onEdit()
+      })
+    )
   }
 
   /** Takes over what has changed elsewhere, which is nothing that this form can undo. */
@@ -24,7 +38,6 @@ export class LocalText {
   }
 
   dispose(): void {
-    this.stop()
-    this.onEdit = undefined
+    for (const stop of this.stops) stop()
   }
 }

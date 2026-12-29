@@ -124,6 +124,38 @@ describe('texture-set fields through the shared JSON form', () => {
     }
   )
 
+  it('saves one map after the other, and keeps what waits when the file arrives', async () => {
+    const answers: ((value: boolean) => void)[] = []
+    const f = mount(() => new Promise(resolve => answers.push(resolve)))
+    commitFormValue(f.view.container, 'Color', 'granite')
+    commitFormValue(f.view.container, 'Normal', 'granite_normal')
+    await settled()
+    expect(f.updateLayer.mock.calls).toEqual([['color', 'granite']])
+    const set = {
+      color: 'granite',
+      normal: 'stone_normal',
+      metalness_emissive_roughness: [0.5, 0, 1]
+    }
+    f.replace({
+      sourceRevision: 2,
+      documentSource: JSON.stringify({ 'minecraft:texture_set': set }),
+      document: {
+        layers: {
+          color: { kind: 'reference', value: 'granite' },
+          normal: { kind: 'reference', value: 'stone_normal' },
+          metalness_emissive_roughness: { kind: 'uniform', value: [0.5, 0, 1] }
+        }
+      } as never
+    })
+    answers[0]!(true)
+    await settled()
+    expect(f.updateLayer.mock.calls.at(-1)).toEqual(['normal', 'granite_normal'])
+    answers[1]!(false)
+    await settled()
+    expect(f.updateLayer).toHaveBeenCalledTimes(2)
+    expect(f.errors.at(-1)).toBe('The texture-set field could not be updated.')
+  })
+
   it('does not publish a failed completion after disposal', async () => {
     let reject!: (cause: Error) => void
     const f = mount(

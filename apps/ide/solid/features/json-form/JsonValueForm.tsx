@@ -32,11 +32,11 @@ export function JsonValueForm(props: {
   )
   json.gesture = phase =>
     untrack(() => (phase === 'start' ? props.onGestureStart?.() : props.onGestureEnd?.()))
-  text.onEdit = source => {
+  text.watch(json.form, () => {
     if (json.form.isBroken) return
-    last = JSON.parse(source)
+    last = json.form.tape.value(0)
     untrack(() => props.onChange(last))
-  }
+  })
   createEffect(
     () => props.value,
     value => {
