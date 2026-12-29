@@ -425,3 +425,21 @@ it('runs the insert-line shortcuts with no asynchronous load', () => {
   shown.press('Enter', { ctrlKey: true, shiftKey: true })
   expect(shown.text()).toBe('\none\n')
 })
+
+it('restores nested folds only for the same live tab and text', () => {
+  const resource = openFile('fold.json', '{\n[\n1\n]\n}')
+  const tab = { saved: () => ({}), connect: () => () => {} }
+  const options = { document: () => resource, viewState: () => tab }
+  const first = openEditor({}, options)
+  first.editor.view.fold(1, 1)
+  first.editor.view.fold(0, 3)
+  first.host.dispose()
+  const second = openEditor({}, options)
+  expect(second.editor.view.layout.hiddenBelow(0)).toBe(3)
+  second.editor.view.toggleFold(0)
+  expect(second.editor.view.layout.hiddenBelow(1)).toBe(1)
+  second.host.dispose()
+  const other = openEditor({}, { document: () => resource })
+  other.insert(0, ' ')
+  expect(openEditor({}, options).editor.view.layout.isFolded).toBe(false)
+})

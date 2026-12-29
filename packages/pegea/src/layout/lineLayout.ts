@@ -64,16 +64,42 @@ export class LineLayout {
     this.version++
   }
 
+  /** Parent before children, independent of wrapping, block sizes and gap position. */
+  foldedLines(): Int32Array {
+    const pairs = new Int32Array(this.folds.size * 2)
+    if (!pairs.length) return pairs
+    const keys: number[] = []
+    const add = (line: number, count: number, key: number) => {
+      pairs[keys.length * 2] = line
+      pairs[keys.length * 2 + 1] = count
+      keys.push(key)
+    }
+    for (let i = 0; i < this.count; i++) {
+      const count = this.get(i, HIDDEN)
+      if (count) add(this.get(i, LINE), count, this.get(i, FOLD))
+    }
+    for (let i = 0; i < keys.length; i++) {
+      const { entries } = this.folds.get(keys[i]!)!
+      for (let j = 0; j < entries.length; j += FIELDS) {
+        if (entries[j + HIDDEN])
+          add(pairs[i * 2]! + entries[j]!, entries[j + HIDDEN]!, entries[j + FOLD]!)
+      }
+    }
+    return pairs
+  }
+
+  restoreFolds(pairs: Int32Array): void {
+    for (let at = pairs.length - 2; at >= 0; at -= 2) this.fold(pairs[at]!, pairs[at + 1]!)
+  }
+
   /** Starts over with another font, or another width for the lines. Folds stay. */
   reset(lineHeight: number): void {
-    const folded: number[] = []
-    for (let index = 0; index < this.count; index++)
-      if (this.get(index, HIDDEN)) folded.push(this.get(index, LINE), this.get(index, HIDDEN))
+    const folded = this.foldedLines()
     const { blocks } = this
     this.lineHeight = lineHeight
     this.open(this.lineCount)
     this.setBlocks(blocks)
-    for (let at = 0; at < folded.length; at += 2) this.fold(folded[at]!, folded[at + 1]!)
+    this.restoreFolds(folded)
   }
 
   setRows(line: number, rows: number): void {
