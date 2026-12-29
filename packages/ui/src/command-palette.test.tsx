@@ -304,3 +304,62 @@ it('renders optional filter controls between search and results and removes thei
   flush()
   expect(screen.queryByRole('group', { name: 'Filters' })).toBeNull()
 })
+
+it('creates only the rows near the viewport, and reuses them for the next search', async () => {
+  let created = 0
+  let looked = 0
+  const list = (length: number) => ({
+    length,
+    at: (index: number) => {
+      looked++
+      return index < length ? { id: `${index}`, label: `File ${index}` } : undefined
+    }
+  })
+  const [items, setItems] = createSignal(list(50_000))
+  const view = render(() => (
+    <CommandPalette
+      open
+      onOpenChange={() => {}}
+      query=""
+      onQueryChange={() => {}}
+      items={items()}
+      onSelect={() => {}}
+      renderLabel={item => {
+        created++
+        return <span>{item().label}</span>
+      }}
+    />
+  ))
+  await settled()
+  const mounted = screen.getAllByRole('option')
+  expect(mounted.length).toBeLessThanOrEqual(14)
+  expect(created).toBeLessThanOrEqual(14)
+  expect(looked).toBeLessThan(100)
+  created = 0
+  setItems(list(40_000))
+  await settled()
+  expect(created).toBe(0)
+  expect(screen.getAllByRole('option')).toEqual(mounted)
+  view.unmount()
+})
+
+it('follows a moving pointer, but not rows that scroll under a resting one', async () => {
+  const result = await renderPalette([
+    { id: 'first', label: 'First command' },
+    { id: 'last', label: 'Last command' }
+  ])
+  const last = result.getAllByRole('option')[1]!
+  const point = (movementX: number) => {
+    const event = new MouseEvent('pointermove', { bubbles: true })
+    Object.defineProperties(event, { movementX: { value: movementX }, movementY: { value: 0 } })
+    fireEvent(last, event)
+  }
+  point(0)
+  await settled()
+  expect(result.activeOption()?.textContent).toContain('First command')
+  point(3)
+  await settled()
+  expect(result.activeOption()?.textContent).toContain('Last command')
+  fireEvent.click(last)
+  expect(result.selected).toHaveBeenCalledExactlyOnceWith('last')
+})

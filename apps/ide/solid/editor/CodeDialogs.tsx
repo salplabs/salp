@@ -27,18 +27,10 @@ import { CodeActionMenu } from './CodeActionMenu'
 
 const FILE_ICON_TILE = panelListStyles.iconTile
 
-/** Resolve the file-type icon only once the row mounts, matching Quick Open. */
 function ResultFileIcon(props: { item: EditorListItem }) {
-  const [ready, setReady] = createSignal(false)
-  onSettled(() => {
-    if (props.item.filePath) setReady(true)
-  })
-  const appearance = createMemo(() => {
-    if (!ready() || !props.item.filePath)
-      return { icon: props.item.icon ?? 'file', color: undefined as string | undefined }
-    const resolved = resolveFileIcon(props.item.filePath)
-    return { icon: resolved.icon, color: resolved.color }
-  })
+  const appearance = createMemo((): { icon: string; color?: string } =>
+    props.item.filePath ? resolveFileIcon(props.item.filePath) : { icon: props.item.icon ?? 'file' }
+  )
   return (
     <span class={FILE_ICON_TILE} aria-hidden="true">
       <Icon
@@ -214,26 +206,26 @@ function ResultList(props: { list: EditorList; panels: EditorPanels }) {
       <CommandResults<ReturnType<typeof all>[number]>
         emptyText={props.list.emptyMessage}
         renderLeading={item =>
-          item.filePath || item.icon ? <ResultFileIcon item={item} /> : <Icon name="file" />
+          item().filePath || item().icon ? <ResultFileIcon item={item()} /> : <Icon name="file" />
         }
         renderLabel={
           props.list.source === 'diagnostics'
             ? // What to write instead stands at the end of a message.
               item => (
-                <span class="line-clamp-2 text-xs leading-4 whitespace-normal">{item.label}</span>
+                <span class="line-clamp-2 text-xs leading-4 whitespace-normal">{item().label}</span>
               )
             : undefined
         }
         renderShortcut={item => (
           <span class="ms-auto flex shrink-0 items-center gap-2">
-            <Show when={item.location}>
+            <Show when={item().location}>
               {location => (
                 <span class="tabular-nums text-2xs text-[var(--salp-text-muted)]">
                   {location()}
                 </span>
               )}
             </Show>
-            <For each={item.actions}>
+            <For each={item().actions}>
               {action => (
                 <Button
                   label={action.title}

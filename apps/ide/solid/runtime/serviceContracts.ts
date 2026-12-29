@@ -3,7 +3,7 @@ import type { MinecraftSyncController } from '~/composables/useMinecraftSync'
 import type { Accessor, Signal } from '@solidjs/signals'
 import type { FileIconAppearance, ThemeDocument } from '@salpland/ide-runtime/protocol'
 import type { AgentController } from '~/workbench/agent/useAgentSidebar'
-import type { CommandBarFile, CommandBarMode, CommandBarSymbol } from '~/components/commandBarItems'
+import type { CommandBarMode, CommandBarSymbol } from '~/components/commandBarItems'
 import type { PanelHost } from '~/components/panel/panelHost'
 import type { IdeDocuments } from '~/composables/useIdeDocuments'
 import type { ExtensionHost } from '~/composables/useIdeExtensions'
@@ -277,7 +277,7 @@ export type CommandBarDependencies = {
     readonly featureGroupsError: string | null
     refreshFeatureGroups(): unknown
     openFeatureGroup(key: string, path: string): unknown
-    readonly commandFiles: CommandBarFile[]
+    readonly commandFiles: readonly string[]
     readonly commandFilesLoading: boolean
     readonly commandSymbols: CommandBarSymbol[]
     readonly commandSymbolsLoading: boolean

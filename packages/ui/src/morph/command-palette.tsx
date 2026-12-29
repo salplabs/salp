@@ -7,9 +7,9 @@ import {
   CommandRoot,
   CommandSearchField,
   type CommandItem,
-  type CommandPaletteProps
+  type CommandPaletteProps,
+  type CommandResultList
 } from '../command-palette'
-import { CommandList } from '@ui-sdk/solid/command'
 import { Kbd } from '../primitives'
 import { closeTooltips } from '../overlays/tooltip'
 import { useOverlayMount } from '../overlay-mount'
@@ -34,6 +34,7 @@ export type MorphCommandPaletteProps<TItem extends CommandItem = CommandItem> = 
 }
 
 const PILL_HEIGHT = 30
+const NO_ITEMS: readonly never[] = []
 // The pill's collapsed fill matches title bar chrome; the expanded surface keeps its floating frame.
 const PILL =
   'pointer-events-auto [&:not([data-expanded])]:border-transparent [&:not([data-expanded])]:bg-[color-mix(in_oklab,var(--salp-island,var(--salp-surface-elevated))_65%,transparent)] [&:not([data-expanded])]:shadow-none [&:not([data-expanded]):hover]:bg-[var(--salp-state-hover)] [&:not([data-expanded]):has(input:focus-visible)]:shadow-[0_0_0_2px_var(--salp-accent)]'
@@ -55,15 +56,14 @@ export function MorphCommandPalette<TItem extends CommandItem>(
   let input: HTMLInputElement | undefined
   let layer: HTMLDivElement | undefined
   let returnFocus: HTMLElement | null = null
-  let lastItems: readonly TItem[] = []
+  let lastItems: CommandResultList<TItem> = NO_ITEMS
   let lastQuery = ''
   let disposed = false
   // Hosts empty their results the moment a palette closes; the folding panel keeps its last frame.
-  // Copy, because a reconciled store array is emptied in place. The folded pill has no results,
-  // so its field points at none.
+  // The folded pill has no results, so its field points at none.
   const items = createMemo(() => {
-    if (props.open) lastItems = [...props.items]
-    return props.open ? props.items : phase() === 'collapsed' ? [] : lastItems
+    if (props.open) lastItems = props.items
+    return props.open ? props.items : phase() === 'collapsed' ? NO_ITEMS : lastItems
   })
   const query = createMemo(() => {
     if (props.open) lastQuery = props.query
@@ -226,17 +226,20 @@ export function MorphCommandPalette<TItem extends CommandItem>(
         data-open={props.open ? '' : undefined}
       />
       <Portal mount={mount()}>
-        <div
-          aria-hidden="true"
-          class={classes(
-            'salp-morph-command-backdrop fixed inset-0 z-[100] bg-black/30 backdrop-blur-[2px] transition-opacity duration-[var(--salp-motion-normal)] motion-reduce:transition-none',
-            props.open ? 'opacity-100' : 'pointer-events-none opacity-0'
-          )}
-          onPointerDown={event => {
-            event.preventDefault()
-            props.onOpenChange(false)
-          }}
-        />
+        {/* A full-window layer costs time in every frame of the app, so it only exists while it shows. */}
+        <Show when={active()}>
+          <div
+            aria-hidden="true"
+            class={classes(
+              'salp-morph-command-backdrop fixed inset-0 z-[100] bg-black/30 backdrop-blur-[2px] transition-opacity duration-[var(--salp-motion-normal)] starting:opacity-0 motion-reduce:transition-none',
+              !props.open && 'pointer-events-none opacity-0'
+            )}
+            onPointerDown={event => {
+              event.preventDefault()
+              props.onOpenChange(false)
+            }}
+          />
+        </Show>
         <div
           ref={element => {
             layer = element
@@ -270,12 +273,9 @@ export function MorphCommandPalette<TItem extends CommandItem>(
             loading={props.loading}
             class="contents"
           >
-            {/* Without a mounted list, ui-sdk would render the (empty) results itself. */}
-            <Show when={phase() === 'collapsed' && !props.open}>
-              <CommandList hidden />
-            </Show>
             <MorphSurface
               expanded={props.open && !props.disabled}
+              keepPanel
               ready={rect().width > 0}
               anchor="top-center"
               origin="top-center"

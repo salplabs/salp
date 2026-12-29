@@ -156,31 +156,39 @@ export function useIdeProjectCommands(options: IdeProjectCommandsOptions) {
   })
   onCleanup(stopContext)
 
-  const commandFiles = createSignal<Array<{ path: string }>>([])
+  const commandFiles = createSignal<readonly string[]>([])
   const commandFilesLoading = createSignal(false)
   const commandFilesError = createSignal<string | null>(null)
   const commandSymbols = createSignal<CommandBarSymbol[]>([])
   const commandSymbolsLoading = createSignal(false)
 
   let fileRequest = 0
+  /** The listing that `commandFiles` shows in order. It stays the same while no file comes or goes. */
+  let listedFiles: readonly string[] | null = null
   let symbolRequest = 0
   async function collectCommandFiles() {
     const operation = captureProjectOperation(workspace.currentProject, documents)
     const request = ++fileRequest
     const isCurrent = () => request === fileRequest && operation?.isCurrent()
     if (!operation) {
+      listedFiles = null
       commandFiles[1](() => [])
       commandFilesLoading[1](() => false)
       commandFilesError[1](() => null)
       return
     }
-    commandFilesLoading[1](() => true)
+    // Files that are on show stay there meanwhile.
+    if (!listedFiles) commandFilesLoading[1](() => true)
     commandFilesError[1](() => null)
     try {
       const paths = await operation.run(() => listProjectFiles(operation.project))
-      if (isCurrent()) commandFiles[1](() => [...paths].sort().map(path => ({ path })))
+      if (isCurrent() && paths !== listedFiles) {
+        listedFiles = paths
+        commandFiles[1](() => [...paths].sort())
+      }
     } catch (cause) {
       if (isCurrent()) {
+        listedFiles = null
         commandFiles[1](() => [])
         commandFilesError[1](() => (cause instanceof Error ? cause.message : String(cause)))
       }
@@ -328,6 +336,7 @@ export function useIdeProjectCommands(options: IdeProjectCommandsOptions) {
     clearProjectSearch()
     fileRequest++
     symbolRequest++
+    listedFiles = null
     commandFiles[1](() => [])
     commandFilesError[1](() => null)
     commandSymbols[1](() => [])

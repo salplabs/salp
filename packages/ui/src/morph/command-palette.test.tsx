@@ -9,7 +9,7 @@ import type { CommandItem } from '../command-palette'
 const { animate } = vi.hoisted(() => ({
   animate: vi.fn(() => ({ finished: Promise.resolve(), stop: vi.fn() }))
 }))
-vi.mock('motion/mini', () => ({ animate }))
+vi.mock('../animate', () => ({ animate }))
 
 beforeEach(() => {
   vi.useFakeTimers()
@@ -154,7 +154,7 @@ it('restores the previous focus owner, keeps results while folding and releases 
   expect(screen.getByRole('option', { name: /manifest.json/, hidden: true })).toBeTruthy()
   expect(pill.afterClose).toHaveBeenCalledOnce()
   await advance(400)
-  expect(screen.queryByRole('option', { hidden: true })).toBeNull()
+  expect(screen.queryByRole('option')).toBeNull()
   expect(
     screen
       .getByRole('combobox', { name: 'Search files and commands' })

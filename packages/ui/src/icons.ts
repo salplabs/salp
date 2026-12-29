@@ -288,13 +288,22 @@ export type IconData = {
   height?: number
   left?: number
   top?: number
+  /** Drawn as lines in the text color. The body leaves that out, because it is the same for all. */
+  isLine?: boolean
 }
 
 const bundledIcons = new Map<string, Readonly<IconData>>()
 
 /** Trusted build assets. A pure call at each import lets unused glyph definitions be removed. */
-export function registerBundledIcon<T extends string>(name: T, icon: IconData): T {
-  bundledIcons.set(normalizeIconName(name), Object.freeze({ ...icon }))
+export function registerBundledIcon<T extends string>(
+  name: T,
+  /** The body alone stands for a line icon of 24 by 24. */
+  icon: IconData | string
+): T {
+  bundledIcons.set(
+    normalizeIconName(name),
+    Object.freeze(typeof icon === 'string' ? { body: icon, isLine: true } : icon)
+  )
   return name
 }
 

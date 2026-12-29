@@ -4,6 +4,7 @@ import { trackLifetimes } from '../../test/lifetimes'
 import { createSignal } from '@solidjs/signals'
 import { describe, expect, it, vi } from 'vitest'
 import type { CommandBarDependencies } from './serviceContracts'
+import type { WorkbenchCommandBarSnapshot } from './host'
 import type { FeatureGroupView } from '../../app/shared/featureGroups'
 import { useWorkbenchCommandBar } from './commandBarBridge'
 import { vanillaResourcePath } from '@salpland/ide-runtime/vanilla-resource'
@@ -12,6 +13,12 @@ import { vanillaPacks } from '~/shared/vanillaPacks'
 vi.mock('~/shared/vanillaPacks', () => ({
   vanillaPacks: { installedCatalog: vi.fn(async () => null) }
 }))
+
+/** The rows on show, as a palette would read them. */
+const rows = (test: { bridge: { snapshot(): WorkbenchCommandBarSnapshot } }) => {
+  const { items } = test.bridge.snapshot()
+  return Array.from({ length: items.length }, (_, index) => items.at(index)!)
+}
 
 const newLifetime = trackLifetimes()
 
@@ -79,9 +86,7 @@ async function fixture(options: { open?: boolean; mode?: 'quickOpen' | 'commands
       featureGroupsError: null,
       refreshFeatureGroups: vi.fn(),
       openFeatureGroup: vi.fn(),
-      commandFiles: Array.from({ length: 1000 }, (_, index) => ({
-        path: `BP/entities/${index}.json`
-      })),
+      commandFiles: Array.from({ length: 1000 }, (_, index) => `BP/entities/${index}.json`),
       commandFilesLoading: false,
       commandSymbols: [
         { name: 'Fox', path: 'BP/entities/fox.json', line: 7, column: 3, detail: 'entity' }
@@ -133,27 +138,21 @@ describe('command bar session bridge', () => {
     expect(title).toHaveBeenCalled()
   })
 
-  it('keeps the closed snapshot empty and classifies only requested visible files without replacing rows', async () => {
+  it('keeps the closed snapshot empty and leaves out how files look, which each row reads by itself', async () => {
     const test = await fixture({ open: false, mode: 'quickOpen' })
     const closed = test.bridge.snapshot().items
-    expect(closed).toEqual([])
+    expect(closed).toHaveLength(0)
     expect(test.resolveIcon).not.toHaveBeenCalled()
     test.bridge.commands.setCommandOpen(true)
     await whenSettled()
     const items = test.bridge.snapshot().items
     expect(items.length).toBe(1000)
     expect(test.resolveIcon).not.toHaveBeenCalled()
-    test.bridge.commands.requestCommandFileIcon('BP/entities/0.json')
-    test.bridge.commands.requestCommandFileIcon('BP/entities/0.json')
-    test.bridge.commands.requestCommandFileIcon('not-a-result.json')
-    await whenSettled()
-    expect(test.bridge.snapshot().fileIcons).toEqual({
-      'BP/entities/0.json': { icon: 'i-mdi-code-json', color: '#00aa00' }
-    })
-    expect(test.resolveIcon).toHaveBeenCalledTimes(1)
+    const { fileIcon } = test.bridge.snapshot()
+    expect(fileIcon('BP/entities/0.json').color).toBe('#00aa00')
     test.color[1](() => '#00bb00')
     await whenSettled()
-    expect(test.bridge.snapshot().fileIcons['BP/entities/0.json']?.color).toBe('#00bb00')
+    expect(fileIcon('BP/entities/0.json').color).toBe('#00bb00')
     expect(test.bridge.snapshot().items).toBe(items)
     test.bridge.commands.setCommandOpen(false)
     await whenSettled()
@@ -162,16 +161,16 @@ describe('command bar session bridge', () => {
 
   it('uses the existing resolver for action filtering, symbol prefixes, and server-ranked project symbols', async () => {
     const test = await fixture()
-    expect(test.bridge.snapshot().items.some(item => item.id === 'action:unavailable')).toBe(false)
+    expect(rows(test).some(item => item.id === 'action:unavailable')).toBe(false)
     test.bridge.commands.setCommandQuery('save')
     await whenSettled()
-    expect(test.bridge.snapshot().items.map(item => item.id)).toEqual(['action:save'])
+    expect(rows(test).map(item => item.id)).toEqual(['action:save'])
     test.page.command.mode = 'quickOpen'
     test.bridge.commands.setCommandQuery('@ fox')
     await whenSettled()
     expect(test.bridge.snapshot().scope).toBe('symbols')
-    expect(test.bridge.snapshot().items[0]?.label).toBe('Fox')
-    const symbolId = test.bridge.snapshot().items[0]!.id
+    expect(rows(test)[0]?.label).toBe('Fox')
+    const symbolId = rows(test)[0]!.id
     test.bridge.commands.selectCommandItem(symbolId)
     expect(test.openSymbol).toHaveBeenCalledWith(
       expect.objectContaining({ name: 'Fox', line: 7, column: 3 })
@@ -183,10 +182,7 @@ describe('command bar session bridge', () => {
     test.bridge.commands.setCommandQuery('# query')
     await whenSettled()
     expect(test.searchSymbols).toHaveBeenCalledWith('query')
-    expect(test.bridge.snapshot().items.map(item => item.label)).toEqual([
-      'Server ranked first',
-      'Other result'
-    ])
+    expect(rows(test).map(item => item.label)).toEqual(['Server ranked first', 'Other result'])
   })
 
   it('loads and opens the selected feature from the feature search', async () => {
@@ -195,7 +191,7 @@ describe('command bar session bridge', () => {
     await whenSettled()
     expect(test.page.command.refreshFeatureGroups).toHaveBeenCalledOnce()
     expect(test.bridge.snapshot().scope).toBe('features')
-    expect(test.bridge.snapshot().items.map(item => item.label)).toEqual(['demo:cow'])
+    expect(rows(test).map(item => item.label)).toEqual(['demo:cow'])
     test.bridge.commands.selectCommandItem('feature:cow')
     expect(test.page.command.openFeatureGroup).toHaveBeenCalledWith('feature:cow', 'BP/cow.json')
   })
@@ -279,23 +275,23 @@ it('derives type filters and icons from discovered features and combines toggles
     { kind: 'item', label: 'Items', icon: 'i-mdi-sword', selected: false },
     expect.objectContaining({ kind: 'customMachine', label: 'Custom Machines', selected: false })
   ])
-  expect(test.bridge.snapshot().items[0]?.icon).toBe('i-mdi-minecraft')
+  expect(rows(test)[0]?.icon).toBe('i-mdi-minecraft')
   test.bridge.commands.setCommandFeatureType('item', true)
   await whenSettled()
-  expect(test.bridge.snapshot().items.map(item => item.id)).toEqual(['feature:item'])
+  expect(rows(test).map(item => item.id)).toEqual(['feature:item'])
   test.bridge.commands.selectCommandItem(cow.key)
   expect(test.page.command.openFeatureGroup).not.toHaveBeenCalled()
   test.bridge.commands.setCommandFeatureType('entity', true)
   test.bridge.commands.setCommandQuery('. pig')
   await whenSettled()
-  expect(test.bridge.snapshot().items.map(item => item.id)).toEqual(['feature:pig'])
+  expect(rows(test).map(item => item.id)).toEqual(['feature:pig'])
   expect(test.bridge.snapshot().featureTypes).toHaveLength(3)
   test.bridge.commands.setCommandFeatureType('entity', false)
   await whenSettled()
-  expect(test.bridge.snapshot().items).toEqual([])
+  expect(rows(test)).toEqual([])
   test.bridge.commands.setCommandFeatureType(null, false)
   await whenSettled()
-  expect(test.bridge.snapshot().items.map(item => item.id)).toEqual(['feature:pig'])
+  expect(rows(test).map(item => item.id)).toEqual(['feature:pig'])
   test.bridge.commands.setCommandFeatureType('item', true)
   test.bridge.commands.setCommandOpen(false)
   test.bridge.commands.setCommandOpen(true)
@@ -325,7 +321,7 @@ it('ignores unavailable type selections when the discovered feature catalog chan
   expect(test.bridge.snapshot().featureTypes).toEqual([
     expect.objectContaining({ kind: 'customMachine', selected: false })
   ])
-  expect(test.bridge.snapshot().items.map(item => item.id)).toEqual(['feature:custom'])
+  expect(rows(test).map(item => item.id)).toEqual(['feature:custom'])
   test.bridge.commands.setCommandFeatureType('customMachine', true)
   await whenSettled()
   expect(test.bridge.snapshot().featureTypes?.[0]?.selected).toBe(true)
@@ -341,7 +337,7 @@ it('searches only the vanilla release the service selects', async () => {
   test.bridge.commands.setCommandFileSource('vanilla')
   await whenSettled()
   expect(vanillaPacks.installedCatalog).toHaveBeenCalledTimes(1)
-  expect(JSON.stringify(test.bridge.snapshot().items)).toContain(
+  expect(JSON.stringify(rows(test))).toContain(
     vanillaResourcePath(version, 'behavior_pack/entities/bee.json')
   )
 })

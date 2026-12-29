@@ -9,7 +9,7 @@ const { animate } = vi.hoisted(() => ({
     stop: vi.fn()
   }))
 }))
-vi.mock('motion/mini', () => ({ animate }))
+vi.mock('../animate', () => ({ animate }))
 afterEach(() => {
   cleanup()
   animate.mockClear()

@@ -138,7 +138,7 @@ async function fixture() {
           ? [{ id: 'animation', label: 'Animation Editor', editorKinds: ['model-edit'] }]
           : [])
       ],
-      files: () => files.map(path => ({ path })),
+      files: () => files,
       isDirty: path => workspace.hasDirtyResource(path),
       openFile
     })

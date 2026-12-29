@@ -58,7 +58,7 @@ import { verifyAgentChanges, verifyChangesTool } from './verification'
 
 import type { AgentDiagnostic, AgentSearchHit, AgentWorkspace } from './workspace'
 
-export { MUTATING_TOOLS } from '@salpland/agent-host/tools'
+export { AGENT_TOOLS, MUTATING_TOOLS } from '@salpland/agent-host/tools'
 export { applyExactEdit }
 export { scopeAgentWorkspace, type AgentDiagnostic, type AgentWorkspace } from './workspace'
 

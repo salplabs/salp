@@ -38,7 +38,7 @@ import { FeatureTabProjectKey } from './featureTabProject'
 import { SavedTabGroupsKey } from './useSavedTabGroups'
 import { normalizeDocumentPath } from './documentIdentity'
 import type { FeatureTabMenuMember } from './featureTabMenuTypes'
-import { createCommandBarFileIndex, commandBarFileGroups } from '~/components/commandBarItems'
+import { createFileSearch } from '~/components/fileSearch'
 import { salpDrag, type SalpDragPayload } from '../drag'
 import { salpDropHover } from './dnd'
 import { tabCommandTargets, type EditorTabCommand } from './tabCommands'
@@ -113,7 +113,9 @@ export function useSalpEditorGroup(
   const headerMenuGroupId = createSignal<string | null>(null)
   const fileQuery = createSignal('')
   const renameGroup = createSignal<{ id: string; name: string } | null>(null)
-  const fileIndex = createMemo(() => createCommandBarFileIndex(featureProject?.files?.() ?? []))
+  const fileIndex = createMemo(() => createFileSearch(featureProject?.files?.() ?? []), {
+    lazy: true
+  })
   const addFilesLoading = createMemo(() => featureProject?.filesLoading?.() ?? false)
   const addFilesError = createMemo(() => featureProject?.filesError?.() ?? null)
   function retryHeaderMenu(tab: IdeTab) {
@@ -289,15 +291,15 @@ export function useSalpEditorGroup(
     )
       return []
     const members = record.tabIds.flatMap(id => props.tabs.find(item => item.id === id) ?? [])
-    const memberIndex = createCommandBarFileIndex(
-      members.map(item => ({ path: tabPath(item), label: item.title }))
-    )
     const matches = new Set(
-      commandBarFileGroups(memberIndex, fileQuery[0]()).flatMap(group => group.items)
+      createFileSearch(
+        members.map(item => tabPath(item)),
+        members.map(item => item.title)
+      ).find(fileQuery[0]())
     )
     const listed = new Set(members.map(item => normalizeDocumentPath(tabPath(item))))
     const retained = members.flatMap((item, index): FeatureTabMenuMember[] => {
-      if (!matches.has(memberIndex[index]!.item)) return []
+      if (!matches.has(index)) return []
       const icon = tabIcon(item)
       return [
         {
@@ -316,35 +318,33 @@ export function useSalpEditorGroup(
         }
       ]
     })
-    const projectFiles = commandBarFileGroups(fileIndex(), fileQuery[0]()).flatMap(group =>
-      group.items.flatMap((item): FeatureTabMenuMember[] => {
-        if (item.entry.kind !== 'file' || listed.has(normalizeDocumentPath(item.entry.path)))
-          return []
-        const path = item.entry.path
-        const retained = members.find(tab => featureNavigation.represents(tab, path))
-        const opened =
-          retained ??
-          props.tabs.find(
-            tab => featureNavigation.available(tab) && featureNavigation.represents(tab, path)
-          )
-        return [
-          {
-            path: item.entry.path,
-            label: item.label,
-            description: item.description,
-            openedTabId: opened?.id,
-            openedTabLabel: opened ? (tabGroup(opened)?.label ?? opened.title) : undefined,
-            tabId: retained?.id,
-            added: !!retained,
-            current:
-              !!retained &&
-              retained.id === props.group.activeTabId &&
-              normalizeDocumentPath(tabPath(retained)) === normalizeDocumentPath(path),
-            dirty: featureProject?.isDirty(item.entry.path)
-          }
-        ]
+    const projectFiles: FeatureTabMenuMember[] = []
+    for (const index of fileIndex().find(fileQuery[0]())) {
+      const path = fileIndex().paths[index]!
+      const normalized = normalizeDocumentPath(path)
+      if (listed.has(normalized)) continue
+      const retained = members.find(tab => featureNavigation.represents(tab, path))
+      const opened =
+        retained ??
+        props.tabs.find(
+          tab => featureNavigation.available(tab) && featureNavigation.represents(tab, path)
+        )
+      const slash = path.lastIndexOf('/')
+      projectFiles.push({
+        path,
+        label: path.slice(slash + 1),
+        description: slash > 0 ? path.slice(0, slash) : undefined,
+        openedTabId: opened?.id,
+        openedTabLabel: opened ? (tabGroup(opened)?.label ?? opened.title) : undefined,
+        tabId: retained?.id,
+        added: !!retained,
+        current:
+          !!retained &&
+          retained.id === props.group.activeTabId &&
+          normalizeDocumentPath(tabPath(retained)) === normalized,
+        dirty: featureProject?.isDirty(path)
       })
-    )
+    }
     return [...retained, ...projectFiles]
   })
   const groupTabs = createMemo(() => {

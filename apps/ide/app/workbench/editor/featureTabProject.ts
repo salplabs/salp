@@ -54,7 +54,7 @@ type FeatureTabProjectOptions = {
   representedPaths?(tab: IdeTab): readonly string[]
   /** Synchronous cold catalog projection; must never read per-file source here. */
   editors?(path: string): readonly FeatureTabEditorChoice[]
-  files?(): readonly { path: string; label?: string }[]
+  files?(): readonly string[]
   filesLoading?(): boolean
   filesError?(): string | null
   refreshFiles?(): Promise<void>

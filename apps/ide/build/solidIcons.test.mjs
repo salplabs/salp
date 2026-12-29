@@ -60,6 +60,21 @@ test('selects complete static app and package glyphs from local collections', FU
   )
 })
 
+test('leaves the shared line style out of icons, and only out of those that all of it applies to', () => {
+  const [{ icons }] = selectedSolidIconCollections(root, ['lucide:check', 'lucide:search'])
+  assert.deepEqual(icons.check, {
+    body: '<path d="M20 6L9 17l-5-5"/>',
+    width: 24,
+    height: 24,
+    isLine: true
+  })
+  assert.equal(icons.search.isLine, true)
+  assert.ok(!/stroke|<g/.test(icons.search.body))
+  const [mdi] = selectedSolidIconCollections(root, ['mdi:minecraft'])
+  assert.equal(mdi.icons.minecraft.isLine, undefined)
+  assert.ok(mdi.icons.minecraft.body.includes('fill="currentColor"'))
+})
+
 test('emits plain selected SVG data and tracks source files for Vite rebuilds', FULL_SCAN, () => {
   const plugin = solidIcons({ root })
   plugin.configResolved({ command: 'serve' })

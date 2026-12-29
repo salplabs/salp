@@ -12,7 +12,7 @@ const { animate } = vi.hoisted(() => ({
     stop: vi.fn()
   }))
 }))
-vi.mock('motion/mini', () => ({ animate }))
+vi.mock('../animate', () => ({ animate }))
 mockMorphLayout(animate)
 
 function Dock(props: {

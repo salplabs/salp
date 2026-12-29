@@ -10,7 +10,7 @@ import {
   saveRestorePlan
 } from './restorePlan'
 import { menuSectionsFromEntries } from '~/utils/contextMenu'
-import { displayKeybindParts, resolveKeybind } from '~/utils/actions'
+import { createMenuModel, displayKeybindParts, resolveKeybind } from '~/utils/actions'
 import { isMacPlatform } from '~/utils/keyboard'
 import type { SessionContext } from './types'
 
@@ -81,27 +81,31 @@ export function createSessionReadModels(context: SessionContext) {
       .slice(0, 6)
       .map(({ id, name }) => ({ id, name, icon: library.icons[id] }))
   )
-  const menus = createMemo(() => {
+  const menuGroups = createMenuModel(includes => {
     void keybindRevision[0]()
     void command.revision
-    const projected = createSessionMenus()
     const context = shell.actionContext()
-    return {
-      actions: projected.actions.menu,
-      value: shell.ideActions.registry.menuGroups(context).map(group => ({
+    return shell.ideActions.registry.menuGroups(context, includes).map(group => {
+      const projected = createSessionMenus()
+      const items = projected.menuItems(
+        menuSectionsFromEntries(group.entries, context, {
+          onAction: action => {
+            safely(() => shell.ideActions.run(action.id))
+          }
+        }),
+        group.id
+      )
+      return {
         id: group.id,
-        label: group.label ?? group.id,
-        items: projected.menuItems(
-          menuSectionsFromEntries(group.entries, context, {
-            onAction: action => {
-              safely(() => shell.ideActions.run(action.id))
-            }
-          }),
-          group.id
-        )
-      }))
-    }
+        actions: projected.actions.menu,
+        value: { id: group.id, label: group.label ?? group.id, items }
+      }
+    })
   })
+  const menus = createMemo(() => ({
+    actions: menuGroups().flatMap(group => [...group.actions]),
+    value: menuGroups().map(group => group.value)
+  }))
   const navigation = createMemo(() => {
     const projected = createSessionMenus()
     const activePane = activeSidebarPane()

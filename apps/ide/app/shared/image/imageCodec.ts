@@ -1,5 +1,4 @@
 import pngUrl from '@jsquash/png/codec/pkg/squoosh_png_bg.wasm?url'
-import { decodeTga, encodeTga } from '@lunapaint/tga-codec'
 import { makeImageData } from '@salpland/asset-source/imageData'
 
 export function extensionOf(path: string): string {
@@ -35,7 +34,10 @@ export function mimeForImagePath(path: string): string {
   }
 }
 
+const tgaCodec = () => import('@lunapaint/tga-codec')
+
 async function decodeTgaBytes(bytes: Uint8Array): Promise<ImageData> {
+  const { decodeTga } = await tgaCodec()
   const decoded = await decodeTga(bytes)
   const { data, width, height } = decoded.image
   return makeImageData(width, height, new Uint8ClampedArray(data))
@@ -88,6 +90,7 @@ export async function decodeImageBytes(path: string, bytes: Uint8Array): Promise
 
 export async function encodeImageBytes(path: string, imageData: ImageData): Promise<Uint8Array> {
   if (isTgaPath(path)) {
+    const { encodeTga } = await tgaCodec()
     const encoded = await encodeTga({
       data: new Uint8Array(imageData.data),
       width: imageData.width,

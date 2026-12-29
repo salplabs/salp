@@ -106,6 +106,10 @@ export function Icon(props: IconProps) {
         height="100%"
         viewBox={`${glyph()?.left ?? 0} ${glyph()?.top ?? 0} ${glyph()?.width ?? 24} ${glyph()?.height ?? 24}`}
         fill="none"
+        stroke={glyph()?.isLine ? 'currentColor' : undefined}
+        stroke-linecap="round"
+        stroke-linejoin="round"
+        stroke-width="2"
         aria-hidden="true"
         innerHTML={(glyph() ?? builtinIcon('square'))!.body}
       />
@@ -729,7 +733,11 @@ export function Count(props: { value: number; class?: JSX.ClassValue }) {
 export const MARK_CLASS =
   'salp-mark rounded-[3px] bg-[color-mix(in_oklab,var(--salp-accent)_24%,transparent)] px-px font-medium text-[var(--salp-text-highlighted)]'
 export function Mark(props: { children: JSX.Element; class?: JSX.ClassValue }) {
-  return <mark class={classes(MARK_CLASS, props.class)}>{props.children}</mark>
+  return (
+    <mark class={props.class ? classes(MARK_CLASS, props.class) : MARK_CLASS}>
+      {props.children}
+    </mark>
+  )
 }
 
 export function Kbd(props: KbdProps) {

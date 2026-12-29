@@ -11,6 +11,9 @@ import {
   TONE
 } from './primitives.styles'
 
+const LINE =
+  'fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2"'
+
 /**
  * Tailwind styling for rendered language-server documentation cards (hover,
  * completion info, signature help). The editor tags the card structure and
@@ -25,7 +28,7 @@ function svg(name: string): string | undefined {
   if (!icon) return undefined
   const width = icon.width ?? 24
   const height = icon.height ?? 24
-  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${icon.left ?? 0} ${icon.top ?? 0} ${width} ${height}" focusable="false">${icon.body}</svg>`
+  return `<svg xmlns="http://www.w3.org/2000/svg" ${icon.isLine ? LINE : ''} viewBox="${icon.left ?? 0} ${icon.top ?? 0} ${width} ${height}" focusable="false">${icon.body}</svg>`
 }
 
 export const documentCardTheme = {

@@ -32,7 +32,11 @@ it('keeps equal menu publications off native IPC and sends only real availabilit
           dirtyCount: dirty[0]() ? 1 : 0,
           actionRevision: revision[0]()
         }),
-        ideActions: { registry: { menuGroups: () => groups } }
+        ideActions: {
+          registry: {
+            menuGroups: (_, includes = () => true) => groups.filter(group => includes(group.id))
+          }
+        }
       },
       library: { workspace: { runtimeKind: () => 'tauri' } }
     })
@@ -93,7 +97,7 @@ it('resolves the latest menu only after paint and cancels pending frames on disp
     frames.clear()
     for (const callback of callbacks) callback(0)
   }
-  const groups = vi.fn(() => [])
+  const groups = vi.fn((..._: unknown[]) => [])
   const mount = () => {
     const scope = createLifetime()
     const dirty = scope.run(() => {
@@ -122,7 +126,11 @@ it('resolves the latest menu only after paint and cancels pending frames on disp
     expect(groups).not.toHaveBeenCalled()
     tick()
     await whenSettled()
-    expect(groups).toHaveBeenCalledExactlyOnceWith({ hasProject: true, dirtyCount: 2 })
+    // Once for the Edit menu and once for the others.
+    expect(groups.mock.calls).toEqual([
+      [{ hasProject: true, dirtyCount: 2 }, expect.any(Function)],
+      [{ hasProject: true, dirtyCount: 2 }, expect.any(Function)]
+    ])
   } finally {
     second.scope.dispose()
     vi.unstubAllGlobals()

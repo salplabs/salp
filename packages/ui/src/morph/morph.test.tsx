@@ -15,7 +15,7 @@ const { animate } = vi.hoisted(() => ({
     stop: vi.fn()
   }))
 }))
-vi.mock('motion/mini', () => ({ animate }))
+vi.mock('../animate', () => ({ animate }))
 const layout = mockMorphLayout(animate)
 
 it('opens the main bounds before the companion and folds the companion before releasing panel owners', async () => {
@@ -57,7 +57,7 @@ it('opens the main bounds before the companion and folds the companion before re
     'opening-main'
   )
   expect(view.queryByRole('button', { name: 'Companion action' })).toBeNull()
-  await advance(279)
+  await advance(199)
   expect(view.queryByRole('button', { name: 'Companion action' })).toBeNull()
   await advance(1)
   expect(view.getByRole('button', { name: 'Companion action' })).toBeDefined()
@@ -456,7 +456,7 @@ it('keeps the expanded header laid out while folding and targets its compact hei
     )
   })
   await settle()
-  await advance(200)
+  await advance(100)
   expand(true)
   await settle()
   await advance(300)
@@ -465,7 +465,7 @@ it('keeps the expanded header laid out while folding and targets its compact hei
   animate.mockClear()
   expand(false)
   await settle()
-  await advance(200)
+  await advance(100)
   expect(states.at(-1)).toBe('closing-main')
   // The open header and the panel offset stay put while the surface clips them away.
   expect(view.container.querySelector('[data-expanded-row]')).not.toBeNull()

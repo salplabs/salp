@@ -59,7 +59,7 @@ function fixture(overrides: Partial<WorkbenchCommandBarSnapshot> = {}) {
     loading: false,
     hasProject: true,
     items: [],
-    fileIcons: {},
+    fileIcon: () => ({ icon: 'file' }),
     ...overrides
   }
   let publish!: (next: WorkbenchCommandBarSnapshot) => void
@@ -108,7 +108,7 @@ function fixture(overrides: Partial<WorkbenchCommandBarSnapshot> = {}) {
 }
 
 describe('native Solid command bar', () => {
-  it('requests file appearances only for virtual rows and preserves selection through icon updates', async () => {
+  it('asks only for the icons of rows that exist, and keeps the highlight when icons change', async () => {
     const items = Array.from({ length: 1000 }, (_, index) => ({
       id: `file:${index}`,
       label: `File ${index}`,
@@ -117,39 +117,31 @@ describe('native Solid command bar', () => {
       kbds: [],
       disabled: false
     }))
-    const test = fixture({ items })
-    await settled()
-    const requested = new Set(
-      test.calls.filter(([name]) => name === 'requestCommandFileIcon').map(([, path]) => path)
-    )
-    expect(requested.size).toBeGreaterThan(0)
-    expect(requested.size).toBeLessThanOrEqual(14)
-    expect(document.querySelectorAll('[role="option"]').length).toBeLessThanOrEqual(14)
-    test.input().dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }))
-    await settled()
-    expect(test.active()?.textContent).toContain('File 1')
-    test.publish({
-      ...test.state,
-      fileIcons: { 'BP/entities/0.json': { icon: 'i-mdi-code-json', color: '#00aa00' } }
+    const [color, setColor] = createSignal('#00aa00')
+    const asked = new Set<string>()
+    const test = fixture({
+      items,
+      fileIcon: path => {
+        asked.add(path)
+        return { icon: 'i-mdi-code-json', color: color() }
+      }
     })
     await settled()
-    expect(test.active()?.textContent).toContain('File 1')
+    expect(asked.size).toBeGreaterThan(0)
+    expect(asked.size).toBeLessThanOrEqual(14)
+    expect(document.querySelectorAll('[role="option"]').length).toBeLessThanOrEqual(14)
     const icon = document.querySelector<HTMLElement>('[data-icon="mdi-code-json"]')!
     expect(icon.style.color).toBe('rgb(0, 170, 0)')
     expect(icon.querySelector('svg path')).not.toBeNull()
-    test.input().dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowUp', bubbles: true }))
-    await settled()
     test.input().dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowUp', bubbles: true }))
     await settled()
     expect(test.active()?.textContent).toContain('File 999')
     const viewport = document.querySelector<HTMLElement>('[role="listbox"]')!
     const scrollTop = viewport.scrollTop
     expect(scrollTop).toBeGreaterThan(0)
-    test.publish({
-      ...test.state,
-      fileIcons: { 'BP/entities/999.json': { icon: 'i-mdi-code-json', color: '#00bb00' } }
-    })
+    setColor('#00bb00')
     await settled()
+    expect(icon.style.color).toBe('rgb(0, 187, 0)')
     expect(test.active()?.textContent).toContain('File 999')
     expect(viewport.scrollTop).toBe(scrollTop)
   })

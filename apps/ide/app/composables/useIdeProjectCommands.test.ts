@@ -1065,12 +1065,10 @@ it('keeps command file lists owned by the requesting project activation', async 
   await vi.waitFor(() => expect(f.commands.commandFilesLoading[0]()).toBe(false))
   f.listProjectFiles.mockResolvedValue(['BP/current.json'])
   f.commandBarOpen[1](() => true)
-  await vi.waitFor(() =>
-    expect(f.commands.commandFiles[0]()).toEqual([{ path: 'BP/current.json' }])
-  )
+  await vi.waitFor(() => expect(f.commands.commandFiles[0]()).toEqual(['BP/current.json']))
   finish(['BP/previous.json'])
   await Promise.resolve()
-  expect(f.commands.commandFiles[0]()).toEqual([{ path: 'BP/current.json' }])
+  expect(f.commands.commandFiles[0]()).toEqual(['BP/current.json'])
   f.scope.dispose()
 })
 
@@ -1448,7 +1446,7 @@ it('reports project file listing failures and clears the error on retry', async 
     f.listProjectFiles.mockResolvedValueOnce(['BP/recovered.json'])
     await f.commands.collectCommandFiles()
     expect(f.commands.commandFilesError[0]()).toBeNull()
-    expect(f.commands.commandFiles[0]()).toEqual([{ path: 'BP/recovered.json' }])
+    expect(f.commands.commandFiles[0]()).toEqual(['BP/recovered.json'])
   } finally {
     f.scope.dispose()
   }

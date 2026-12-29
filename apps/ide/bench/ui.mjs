@@ -1,0 +1,291 @@
+import { existsSync } from 'node:fs'
+import { mkdtemp, readFile, rm } from 'node:fs/promises'
+import { gzipSync } from 'node:zlib'
+import { availableParallelism, tmpdir } from 'node:os'
+import { join, resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { Worker } from 'node:worker_threads'
+import { build, preview } from 'vite-plus'
+import { median, openBrowser, pause } from '../../../packages/pegea/bench/chromium.mjs'
+import { measureAllocations, measureHeap, traceFrames } from './frames.mjs'
+import { createProject } from './project.mjs'
+
+/**
+ * Measures the whole app in a real browser, for one click, key or scroll step:
+ *
+ * - `response`: main thread time from the input to the first frame that shows it
+ * - `frame`: main thread time of the slowest frame after that, for example in an animation
+ * - `work`: all main thread time, with styles, layout, painting and what the app does on its own
+ * - `memory`: what scripts allocate
+ *
+ * and, for the whole app, what it downloads to start and what it keeps in memory. Fails when something got slower than `limits.json` allows. Needs `pnpm -C packages/salp-wasm build --release` once. Usage:
+ *
+ *   pnpm -C apps/ide bench:ui [--rounds=3] [--only="switch tab,type in the palette"] [--dist=path] [--files=2000]
+ *
+ * `--dist` measures an app that is already built, for example one from another commit.
+ * `CHROME_PATH` picks a browser based on Chromium. The other cores stay busy meanwhile, as they are
+ * while Minecraft runs, and because a processor that waits for clicks runs at half its speed.
+ */
+const root = fileURLToPath(new URL('..', import.meta.url))
+const option = name =>
+  process.argv.find(argument => argument.startsWith(`--${name}=`))?.slice(name.length + 3)
+const rounds = Number(option('rounds') ?? 3)
+const only = option('only')
+  ?.split(',')
+  .map(name => name.trim())
+const fileCount = Number(option('files') ?? 2000)
+/** How long the fixed work takes on the computer that the limits are for. */
+const FIXED_WORK_MS = 4
+
+const mean = values => values.reduce((sum, value) => sum + value, 0) / values.length
+
+/** What `index.html` asks for before anything runs, compressed, in KiB. */
+async function startupSize(folder) {
+  const page = await readFile(join(folder, 'index.html'), 'utf8')
+  const files = new Set(
+    [...page.matchAll(/(?:src|href)="\/(assets\/[^"]+\.(?:js|css))"/g)].map(match => match[1])
+  )
+  let bytes = 0
+  for (const file of files) bytes += gzipSync(await readFile(join(folder, file))).length
+  return bytes / 1024
+}
+
+async function measure(browser, url) {
+  const { send, evaluate, load, metric } = browser
+  await load(`${url}manifest.webmanifest`, 'document.readyState === "complete"')
+  await evaluate(`(${createProject})('Bench', ${fileCount})`)
+  await load(url, 'document.body.innerText.includes("Bench")')
+
+  const wait = async (expression, what) => {
+    for (let attempt = 0; attempt < 400; attempt++) {
+      const value = await evaluate(expression)
+      if (value) return value
+      await pause(50)
+    }
+    throw new Error(`Never saw ${what}.`)
+  }
+  const visible = (selector, text) =>
+    `[...document.querySelectorAll(${JSON.stringify(selector)})].filter(element => element.getClientRects().length` +
+    `${text ? ` && element.innerText?.trim().startsWith(${JSON.stringify(text)})` : ''})`
+  const centers = (selector, text) =>
+    `${visible(selector, text)}.map(element => { const box = element.getBoundingClientRect(); return [box.x + box.width / 2, box.y + box.height / 2] })`
+  const centerOf = (selector, text) => wait(`${centers(selector, text)}[0]`, text ?? selector)
+  const mouse = (type, [x, y], rest = {}) =>
+    send('Input.dispatchMouseEvent', { type, x, y, ...rest })
+  const click = async (point, count = 1) => {
+    await mouse('mouseMoved', point)
+    for (let clickCount = 1; clickCount <= count; clickCount++)
+      for (const type of ['mousePressed', 'mouseReleased'])
+        await mouse(type, point, { button: 'left', clickCount })
+  }
+  const press = async (key, code, text) => {
+    const event = { key, code: key.length === 1 ? `Key${key.toUpperCase()}` : key }
+    const windowsVirtualKeyCode = code
+    await send('Input.dispatchKeyEvent', {
+      type: text ? 'keyDown' : 'rawKeyDown',
+      text,
+      ...event,
+      windowsVirtualKeyCode
+    })
+    await send('Input.dispatchKeyEvent', { type: 'keyUp', ...event, windowsVirtualKeyCode })
+  }
+  const arrow = step => (step % 2 ? press('ArrowUp', 38) : press('ArrowDown', 40))
+  const togglePalette = async open => {
+    if (!open) return press('Escape', 27)
+    const isMac = await evaluate('navigator.platform.startsWith("Mac")')
+    const key = { key: 'p', code: 'KeyP', windowsVirtualKeyCode: 80, modifiers: isMac ? 4 : 2 }
+    await send('Input.dispatchKeyEvent', { type: 'rawKeyDown', ...key })
+    await send('Input.dispatchKeyEvent', { type: 'keyUp', ...key })
+  }
+
+  await click(await centerOf('button', 'Continue'))
+  await wait(`${visible('[role=treeitem]')}.length > 1`, 'the explorer')
+  // The language server reads the project first, which would count for whatever is measured.
+  await pause(12_000)
+  const heap = await measureHeap(browser)
+
+  /** Opens files the way people do, and keeps their tabs. */
+  const tabCount = () => evaluate(`${visible('[data-tab-id]')}.length`)
+  for (const name of ['thing_0100', 'thing_1502', 'thing_0104', 'thing_0108', 'thing_0102']) {
+    const before = await tabCount()
+    await togglePalette(true)
+    await pause(500)
+    await send('Input.insertText', { text: name })
+    await wait(`${visible('[role=option]', name)}.length === 1`, name)
+    await press('Enter', 13)
+    await wait(`${visible('[data-tab-id]')}.length > ${before}`, `the tab of ${name}`)
+    await pause(700)
+    await click((await evaluate(centers('[data-tab-id]'))).at(-1), 2)
+    await pause(400)
+  }
+  await pause(2000)
+  const tabs = await evaluate(centers('[data-tab-id]'))
+  const sidebarButton = await centerOf('[aria-label="Toggle Primary Sidebar"]')
+  const panelButton = await centerOf('[aria-label="Toggle Bottom Panel"]')
+  const views = [await centerOf('[aria-label="Search"]'), await centerOf('[aria-label="Explorer"]')]
+  const menu = await centerOf('button, [role=menuitem]', 'File')
+  const rows = await evaluate(centers('[role=treeitem]'))
+  const row = rows[rows.length >> 1]
+  const code = await centerOf('.salp-code')
+
+  const fixedWork = () =>
+    evaluate(`(() => {
+      const start = performance.now()
+      const values = new Float64Array(4096)
+      for (let round = 0; round < 1200; round++)
+        for (let index = 0; index < 4096; index++) values[index] += Math.sqrt(index + values[index])
+      return performance.now() - start
+    })()`)
+  for (let warmUp = 0; warmUp < 20; warmUp++) await fixedWork()
+  const work = []
+  for (let sample = 0; sample < 20; sample++) work.push(await fixedWork())
+  const slowdown = median(work) / FIXED_WORK_MS
+
+  const results = {}
+  /** `reset` undoes the step beforehand, unmeasured. */
+  const run = async (name, count, gap, step, reset) => {
+    if (only && !only.includes(name)) return
+    const repeat = async (times, measured, wait = gap) => {
+      const values = []
+      for (let index = 0; index < times; index++) {
+        if (reset) {
+          await reset()
+          await pause(gap)
+        }
+        values.push(
+          await measured(async () => {
+            await step(index)
+            await pause(wait)
+          })
+        )
+      }
+      return values
+    }
+    await repeat(4, take => take())
+    await pause(1000)
+    const work = await repeat(count, async take => {
+      const before = await metric('TaskDuration')
+      await take()
+      return (await metric('TaskDuration')) - before
+    })
+    const few = Math.min(count, 10)
+    // The trace has to last until the frame shows.
+    const frames = (
+      await repeat(few, take => traceFrames(browser, take), Math.max(gap, 60))
+    ).filter(Boolean)
+    const memory = await repeat(few, take => measureAllocations(browser, take))
+    results[name] = {
+      response: median(frames.map(frame => frame.first)) / slowdown,
+      frame: median(frames.map(frame => frame.slowest)) / slowdown,
+      work: (mean(work) * 1000) / slowdown,
+      memory: mean(memory)
+    }
+  }
+  await run('switch tab', 20, 350, index => click(tabs[index % 2]))
+  await run('switch tab in one folder', 20, 350, index => click(tabs[2 + (index % 2)]))
+  await click(tabs[0])
+  await pause(800)
+  await click(code)
+  await run('type in the editor', 30, 110, () => press('x', 88, 'x'))
+  await run('move the caret', 30, 110, arrow)
+  await run(
+    'open the palette',
+    10,
+    450,
+    () => togglePalette(true),
+    () => togglePalette(false)
+  )
+  await run(
+    'close the palette',
+    10,
+    450,
+    () => togglePalette(false),
+    () => togglePalette(true)
+  )
+  await togglePalette(true)
+  await pause(600)
+  await run('type in the palette', 20, 160, index =>
+    index % 2 ? press('Backspace', 8) : press('t', 84, 't')
+  )
+  await run('arrow key in the palette', 20, 160, arrow)
+  await togglePalette(false)
+  await pause(600)
+  await run('switch sidebar view', 16, 400, index => click(views[index % 2]))
+  await run('toggle the sidebar', 12, 500, () => click(sidebarButton))
+  await run('toggle the bottom panel', 12, 500, () => click(panelButton))
+  await run(
+    'open a menu',
+    10,
+    350,
+    () => click(menu),
+    () => press('Escape', 27)
+  )
+  await run('scroll the explorer', 90, 16, index =>
+    mouse('mouseWheel', row, { deltaX: 0, deltaY: index % 60 < 30 ? 90 : -90 })
+  )
+  await run('point at an explorer row', 40, 60, index =>
+    mouse('mouseMoved', rows[2 + (index % (rows.length - 6))])
+  )
+  await click(row)
+  await pause(800)
+  await run('arrow key in the explorer', 20, 150, arrow)
+  return { heap, results }
+}
+
+const given = option('dist')
+const outDir = given ? resolve(given) : await mkdtemp(join(tmpdir(), 'salp-ui-bench-'))
+if (!given)
+  await build({
+    root,
+    configFile: join(root, 'vite.config.ts'),
+    logLevel: 'error',
+    build: { outDir, emptyOutDir: true }
+  })
+const server = await preview({
+  root,
+  configFile: false,
+  logLevel: 'error',
+  build: { outDir },
+  preview: { host: '127.0.0.1', port: 0 }
+})
+const others = Array.from(
+  { length: Math.max(1, availableParallelism() - 2) },
+  () => new Worker('for (;;);', { eval: true })
+)
+const download = await startupSize(outDir)
+const runs = []
+try {
+  for (let round = 0; round < rounds; round++) {
+    const browser = await openBrowser({ size: '1440,900', scale: 1 })
+    try {
+      runs.push(await measure(browser, server.resolvedUrls.local[0]))
+    } finally {
+      await browser.close()
+    }
+  }
+} finally {
+  await Promise.all(others.map(other => other.terminate()))
+  await server.close()
+  if (!given) await rm(outDir, { recursive: true, force: true })
+}
+
+const limitsPath = new URL('limits.json', import.meta.url)
+const limits = existsSync(limitsPath) ? JSON.parse(await readFile(limitsPath, 'utf8')) : {}
+const UNITS = { response: 'ms', frame: 'ms', work: 'ms', memory: 'KiB' }
+const report = (label, value, limit, unit) => {
+  if (value > limit) process.exitCode = 1
+  return (
+    `${label.padEnd(9)}${value.toFixed(value < 100 ? 1 : 0).padStart(6)}` +
+    `${limit === undefined ? '' : ` of ${limit}`} ${unit}${value > limit ? ' TOO MUCH' : ''}`
+  )
+}
+console.log(`${fileCount} files, median of ${rounds} browsers, "measured of limit"`)
+for (const name of Object.keys(runs[0].results)) {
+  const cells = Object.entries(UNITS).map(([kind, unit]) =>
+    report(kind, median(runs.map(run => run.results[name][kind])), limits[name]?.[kind], unit)
+  )
+  console.log(name.padEnd(28), ...cells.map(cell => cell.padEnd(29)))
+}
+console.log(report('download to start', download, limits.download, 'KiB'))
+console.log(report('memory with a project', median(runs.map(run => run.heap)), limits.heap, 'MiB'))
+process.exit()

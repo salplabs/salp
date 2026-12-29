@@ -67,6 +67,8 @@ export type MorphSurfaceProps = {
   expanded: boolean
   /** Set false to withdraw an expanded surface by fading it out in place instead of folding it into its pill first. */
   foldOnClose?: boolean
+  /** Keep the panel's elements, hidden, while the surface is folded, so it opens again without making them anew. */
+  keepPanel?: boolean
   /** Withdraw the entire surface after its close sequence, including a loading pill. */
   visible?: boolean
   /** Delay entry while a positioned host is establishing stable geometry. */
@@ -308,7 +310,7 @@ function MorphSurfaceContent(props: MorphSurfaceProps & { controller: Controller
       setPanelPresent(true)
       setDisplayExpanded(true)
       changePhase('opening-main')
-    } else if (!panelPresent()) {
+    } else if (previousPhase === 'collapsed' || !untrack(panelPresent)) {
       motion.restore()
       changePhase('collapsed')
       untrack(() => props.onCollapsed)?.()
@@ -343,7 +345,7 @@ function MorphSurfaceContent(props: MorphSurfaceProps & { controller: Controller
       }
       if (!valid()) return
       setCompanionVisible(false)
-      setPanelPresent(false)
+      if (!untrack(() => props.keepPanel)) setPanelPresent(false)
       setDisplayExpanded(false)
       changePhase('collapsed')
       untrack(() => props.onCollapsed)?.()
@@ -369,7 +371,7 @@ function MorphSurfaceContent(props: MorphSurfaceProps & { controller: Controller
               `translate(${mainBounds.x - bounds.x}px,${mainBounds.y - bounds.y}px) scale(${mainBounds.width / (bounds.width || 1)},${mainBounds.height / (bounds.height || 1)})`
             ]
           },
-          { type: 'spring', duration: 0.16, bounce: 0.06 }
+          { duration: 0.16, bounce: 0.06 }
         )
       }
       await wait(timing.fold + timing.settle, animated)
@@ -471,7 +473,7 @@ function MorphSurfaceContent(props: MorphSurfaceProps & { controller: Controller
     previousBox = settled
     if (expanded) changePhase(hasActions && companionElement ? 'opening-companion' : 'expanded')
     else {
-      setPanelPresent(false)
+      if (!untrack(() => props.keepPanel)) setPanelPresent(false)
       setDisplayExpanded(false)
     }
     // Return to natural flow before releasing the committed main frame.
@@ -497,7 +499,7 @@ function MorphSurfaceContent(props: MorphSurfaceProps & { controller: Controller
             'none'
           ]
         },
-        { type: 'spring', duration: 0.2, bounce: 0.06 }
+        { duration: 0.2, bounce: 0.06 }
       )
       await wait(timing.companion + timing.settle, animated)
       if (!valid()) return
@@ -721,6 +723,7 @@ function MorphSurfaceContent(props: MorphSurfaceProps & { controller: Controller
               <MorphPanel
                 expanded={props.expanded}
                 morphing={morphing()}
+                folded={phase() === 'collapsed'}
                 anchor={props.anchor ?? 'top-start'}
                 top={panelTop()}
                 width={`calc(${width()} - 2px)`}
@@ -775,6 +778,7 @@ function MorphSurfaceContent(props: MorphSurfaceProps & { controller: Controller
 function MorphPanel(props: {
   expanded: boolean
   morphing: boolean
+  folded: boolean
   anchor: NonNullable<MorphSurfaceProps['anchor']>
   top: number
   width: string
@@ -800,6 +804,8 @@ function MorphPanel(props: {
         'left-1/2 -translate-x-1/2': props.morphing && centered()
       })}
       style={{
+        // A panel that stays takes no part in layout while the surface is folded.
+        display: props.folded ? 'none' : undefined,
         width: props.width,
         top: props.morphing && !bottom() ? `${props.top}px` : undefined,
         left: props.morphing && !centered() ? '0px' : undefined

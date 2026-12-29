@@ -1,5 +1,4 @@
-import { spring, type AnimationOptions, type DOMKeyframesDefinition } from 'motion'
-import { animate } from 'motion/mini'
+import { animate, type AnimationTiming, type Frames, type Playback } from '../animate'
 import { prefersReducedMotion } from '../motion'
 
 export type MorphPreset = 'panel' | 'summon'
@@ -12,7 +11,7 @@ export type MorphBox = {
   transform?: string
 }
 export const morphTimings = {
-  panel: { open: 260, close: 260, companion: 200, fold: 160, settle: 20 },
+  panel: { open: 180, close: 140, companion: 200, fold: 160, settle: 20 },
   summon: { open: 380, close: 280, companion: 200, fold: 160, settle: 0 }
 } as const
 const px = (value: number) => `${value}px`
@@ -67,7 +66,7 @@ export function morphBorders(element: HTMLElement) {
 /** Own committed inline frames, including their original CSS priority, across reversals and disposal. */
 export function createMorphMotion() {
   const originals = new Map<HTMLElement, Map<string, { value: string; priority: string }>>()
-  const playing = new Set<{ stop(): void }>()
+  const playing = new Set<Playback>()
   function pin(element: HTMLElement, values: Record<string, string>) {
     const styles = originals.get(element) ?? new Map<string, { value: string; priority: string }>()
     for (const [property, value] of Object.entries(values)) {
@@ -80,13 +79,9 @@ export function createMorphMotion() {
     }
     originals.set(element, styles)
   }
-  function play(
-    element: HTMLElement,
-    frames: DOMKeyframesDefinition,
-    options: AnimationOptions
-  ): Promise<void> {
+  function play(element: HTMLElement, frames: Frames, options: AnimationTiming): Promise<void> {
     const styles = originals.get(element) ?? new Map<string, { value: string; priority: string }>()
-    for (const property of Object.keys(frames)) {
+    for (const property in frames) {
       const css = cssProperty(property)
       if (!styles.has(css))
         styles.set(css, {
@@ -96,47 +91,23 @@ export function createMorphMotion() {
     }
     originals.set(element, styles)
     if (prefersReducedMotion() || typeof element.animate !== 'function') return Promise.resolve()
-    // The hybrid DOM driver retains a VisualElement cache after authored CSS is
-    // restored. Native property animations own only these frames, so a later
-    // cycle cannot reapply a stale width, opacity, or normalized scale(0).
-    const transform = frames.transform
-    const nativeFrames = transform
-      ? {
-          ...frames,
-          transform: (Array.isArray(transform) ? transform : [transform]).map(value =>
-            value === 'none' ? 'translate(0px, 0px) scale(1, 1)' : value
-          )
-        }
-      : frames
-    const controls = animate(element, nativeFrames, {
-      ...options,
-      type:
-        options.type === 'spring'
-          ? spring
-          : typeof options.type === 'string'
-            ? undefined
-            : options.type
-    })
-    let release!: () => void
-    const interrupted = new Promise<void>(resolve => {
-      release = resolve
-    })
-    const entry = {
-      stop: () => {
-        controls.stop()
-        release()
-      }
-    }
-    playing.add(entry)
-    const finished = Promise.race([
-      controls.finished.then(
-        () => {},
-        () => {}
-      ),
-      interrupted
-    ])
-    void finished.then(() => playing.delete(entry))
-    return finished
+    const { transform } = frames
+    const playback = animate(
+      element,
+      // `none` can't be interpolated with a scale in every engine.
+      transform
+        ? {
+            ...frames,
+            transform: transform.map(value =>
+              value === 'none' ? 'translate(0px, 0px) scale(1, 1)' : value
+            )
+          }
+        : frames,
+      options
+    )
+    playing.add(playback)
+    void playback.finished.then(() => playing.delete(playback))
+    return playback.finished
   }
   return {
     play,
@@ -176,7 +147,10 @@ export function animateMorphBox(
           ? { transform: [from.transform ?? 'none', to.transform ?? 'none'] }
           : {})
       },
-      { type: 'spring', duration: 0.26, bounce: 0.12 }
+      {
+        duration: morphTimings.panel[opening ? 'open' : 'close'] / 1000,
+        bounce: 0.12
+      }
     )
   if (opening) {
     // Unfolding widens before it rises. An open surface growing in place rises at once: held first, streamed content

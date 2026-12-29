@@ -29,7 +29,7 @@ export type MorphToolbarProps = {
 
 const SURFACE =
   'border border-[var(--salp-border)] bg-[var(--salp-surface)] shadow-[0_8px_24px_-12px_rgb(0_0_0/0.45)]'
-const SPRING = { type: 'spring', duration: 0.32, bounce: 0.14 } as const
+const SPRING = { duration: 0.32, bounce: 0.14 } as const
 const px = (value: number) => `${value}px`
 
 /** Offset from the surface's leading corner, so a shared tool rides along while a centered bar resizes. */

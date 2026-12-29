@@ -1,16 +1,12 @@
 import { resolveFileIcon } from '@salpland/ide-runtime/browser/shell'
-import { commandBarScope, commandBarSearchText, type CommandBarScope } from './commandBarText'
+import type { FileSearch } from './fileSearch'
+import { commandBarScope, commandBarSearchText } from './commandBarText'
 import type { FeatureGroupView } from '~/shared/featureGroups'
 import type { ActionKeybind, ActionRegistry, IdeAction } from '~/utils/actions'
 import { resolveKeybind } from '~/utils/actions'
 
 export { commandBarScope, commandBarSearchText, highlightSegments } from './commandBarText'
 export type { CommandBarMode, CommandBarScope } from './commandBarText'
-
-export type CommandBarFile = {
-  path: string
-  label?: string
-}
 
 export type CommandBarSymbol = {
   name: string
@@ -84,7 +80,7 @@ export function resolveCommandBarItems(input: {
   return []
 }
 
-type CommandBarPaletteItem = {
+export type CommandBarPaletteItem = {
   id: string
   label: string
   prefix?: string
@@ -92,76 +88,83 @@ type CommandBarPaletteItem = {
   description?: string
   icon: string
   iconColor?: string
-  kbds?: string[]
-  entry: CommandBarItem
+  kbds: string[]
+  disabled: boolean
+  filePath?: string
 }
 
-type CommandBarPaletteGroup = {
-  id: string
-  label: string
-  ignoreFilter: true
-  items: CommandBarPaletteItem[]
+/** What the palette lists. Rows are created when someone looks at them, not for every result. */
+export type CommandBarResults = {
+  readonly length: number
+  at(index: number): CommandBarPaletteItem | undefined
+  /** What a row's id stands for, or undefined if it isn't among the results. */
+  entry(id: string): CommandBarItem | undefined
 }
 
-const SCOPE_LABELS: Record<CommandBarScope, string> = {
-  files: 'Files',
-  symbols: 'Symbols in file',
-  workspaceSymbols: 'Project symbols',
-  features: 'Features',
-  commands: 'Commands'
+export const NO_RESULTS: CommandBarResults = {
+  length: 0,
+  at: () => undefined,
+  entry: () => undefined
 }
 
-function splitPath(path: string): { name: string; directory: string } {
-  const index = path.lastIndexOf('/')
-  return index < 0
-    ? { name: path, directory: '' }
-    : { name: path.slice(index + 1), directory: path.slice(0, index) }
-}
-
-function filePaletteItem(entry: Extract<CommandBarItem, { kind: 'file' }>): CommandBarPaletteItem {
-  const { name, directory } = splitPath(entry.path)
+/** Results one after another in a single list. */
+export function joinResults(first: CommandBarResults, second: CommandBarResults) {
+  if (!first.length) return second
+  if (!second.length) return first
   return {
-    id: `file:${entry.path}`,
-    label: entry.label === entry.path ? name : entry.label,
-    description: directory || undefined,
-    icon: 'i-lucide-file',
-    entry
+    length: first.length + second.length,
+    at: (index: number) =>
+      index < first.length ? first.at(index) : second.at(index - first.length),
+    entry: (id: string) => first.entry(id) ?? second.entry(id)
   }
 }
 
-type CommandBarFileIndex = Array<{ searchText: string; item: CommandBarPaletteItem }>
+const FILE_ID = 'file:'
 
-/** Retain normalized search text and row metadata until the file list changes. */
-export function createCommandBarFileIndex(files: readonly CommandBarFile[]): CommandBarFileIndex {
-  return files.map(file => ({
-    searchText: `${file.path} ${file.label ?? ''}`.toLowerCase(),
-    item: filePaletteItem({ kind: 'file', path: file.path, label: file.label ?? file.path })
-  }))
-}
-
-export function commandBarFileGroups(
-  index: CommandBarFileIndex,
-  text: string
-): CommandBarPaletteGroup[] {
-  const query = text.trim().toLowerCase()
-  const items: CommandBarPaletteItem[] = []
-  for (const entry of index) {
-    if (!query || entry.searchText.includes(query)) items.push(entry.item)
+export function commandBarFiles(
+  search: FileSearch,
+  text: string,
+  /** Changes how a row looks, for files that aren't in the project. */
+  dress?: (item: CommandBarPaletteItem, path: string) => CommandBarPaletteItem
+): CommandBarResults {
+  const found = search.find(text)
+  const labelOf = (file: number) => {
+    const path = search.paths[file]!
+    return search.labels?.[file] ?? path.slice(path.lastIndexOf('/') + 1)
   }
-  return items.length ? [{ id: 'files', label: SCOPE_LABELS.files, ignoreFilter: true, items }] : []
+  return {
+    length: found.length,
+    at(index) {
+      const file = found[index]
+      if (file === undefined) return
+      const path = search.paths[file]!
+      const item: CommandBarPaletteItem = {
+        id: FILE_ID + path,
+        label: labelOf(file),
+        description: path.slice(0, Math.max(0, path.lastIndexOf('/'))) || undefined,
+        icon: 'i-lucide-file',
+        kbds: [],
+        disabled: false,
+        filePath: path
+      }
+      return dress ? dress(item, path) : item
+    },
+    entry(id) {
+      if (!id.startsWith(FILE_ID)) return
+      const path = id.slice(FILE_ID.length)
+      const file = found.find(file => path === search.paths[file])
+      return file === undefined ? undefined : { kind: 'file', path, label: labelOf(file) }
+    }
+  }
 }
 
-/**
- * Maps resolved command bar items into renderer-neutral palette groups.
- * Filtering already happened in `resolveCommandBarItems`, so groups opt out of Fuse.
- */
-export function commandBarGroups(input: {
-  scope: CommandBarScope
+/** Commands, symbols and features as palette rows. They are already filtered and in order. */
+export function commandBarResults(input: {
   items: Exclude<CommandBarItem, { kind: 'file' }>[]
-  resolveAction: (action: IdeAction) => { title: string; icon?: string }
+  resolveAction: (action: IdeAction) => { title: string; icon?: string; disabled?: boolean }
   keybindParts?: (keybind: ActionKeybind) => string[]
-}): CommandBarPaletteGroup[] {
-  const items = input.items.map((entry, index): CommandBarPaletteItem => {
+}): CommandBarResults {
+  const rows = input.items.map((entry, index): CommandBarPaletteItem => {
     if (entry.kind === 'feature')
       return {
         id: entry.feature.key,
@@ -169,7 +172,8 @@ export function commandBarGroups(input: {
         suffix: entry.feature.category,
         description: entry.feature.seedPath ?? undefined,
         icon: resolveFileIcon(entry.feature.seedPath ?? '', null, entry.feature.kind).icon,
-        entry
+        kbds: [],
+        disabled: false
       }
     if (entry.kind === 'symbol') {
       const { symbol } = entry
@@ -179,7 +183,8 @@ export function commandBarGroups(input: {
         suffix: symbol.detail,
         description: `${symbol.path}:${symbol.line}`,
         icon: 'i-lucide-braces',
-        entry
+        kbds: [],
+        disabled: false
       }
     }
     const resolved = input.resolveAction(entry.action)
@@ -188,10 +193,13 @@ export function commandBarGroups(input: {
       label: resolved.title,
       prefix: entry.action.category ? `${entry.action.category}:` : undefined,
       icon: resolved.icon ?? 'i-lucide-zap',
-      kbds: entry.keybind && input.keybindParts ? input.keybindParts(entry.keybind) : undefined,
-      entry
+      kbds: (entry.keybind && input.keybindParts?.(entry.keybind)) || [],
+      disabled: resolved.disabled ?? false
     }
   })
-  if (items.length === 0) return []
-  return [{ id: input.scope, label: SCOPE_LABELS[input.scope], ignoreFilter: true, items }]
+  return {
+    length: rows.length,
+    at: index => rows[index],
+    entry: id => input.items[rows.findIndex(row => row.id === id)]
+  }
 }

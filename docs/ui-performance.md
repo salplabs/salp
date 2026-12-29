@@ -1,0 +1,198 @@
+# UI performance plan
+
+How we make everything around the editor as fast as [Pegea](../packages/pegea/docs/speed.md). It covers the app (`apps/ide/solid`), the state behind it (`apps/ide/app`) and the components (`packages/ui`). The flow editor is not part of it, because it is being rewritten.
+
+## North star
+
+**Salp feels native: 120 fps, even in huge projects and while Minecraft runs.** Every click, key and scroll step shows its result in the next frame. Nothing works in the background unless something changed.
+
+- A 120 Hz frame lasts 8.3 ms. That includes the browser's own work, not only our script.
+- An animation keeps its length and its look. We make each of its frames cheaper instead. So what counts is how soon the first frame comes and how long the slowest one takes, not the sum of all frames.
+- It has to hold in Chromium **and** WebKit, because the Mac and Linux apps use WebKit.
+- Speed comes before code size, but code and memory stay small.
+- Breaking changes inside the repository are welcome. Losing features, keyboard access or screen reader support is not.
+
+## Performance brief
+
+The brief for Pegea, applied to Solid:
+
+1. **Work follows what changed, never how much exists.** Moving the selection updates two rows, not all of them.
+2. **Fix the structure first.** Add a cache only if no better structure exists.
+3. **Update values, don't rebuild components.** Scrolling and switching reuse the elements that are already there.
+4. **Closed UI costs nothing.** Menus, palettes, tooltips and hidden panels create their content when they open.
+5. **Fewer allocations.** No copies of lists only to compare them again. Large lists use indices and typed arrays.
+6. **Independent waits run in parallel.**
+7. **Extend shared components.** No second tree, list or button.
+8. **Limits only go down.** Raising one is a decision of its own.
+
+## Where we are
+
+`pnpm -C apps/ide bench:ui` reports four numbers for each action, and `limits.json` limits each of them:
+
+| Number     | What it is                                                                | Goal              |
+| ---------- | ------------------------------------------------------------------------- | ----------------- |
+| `response` | Main-thread time until the first frame after the input                    | below 8 ms        |
+| `frame`    | Main-thread time of the slowest frame after that, such as in an animation | below 8 ms        |
+| `work`     | All main-thread time, with everything that follows                        | see below         |
+| `memory`   | What scripts allocate, because the garbage collector stops the app for it | only what changed |
+
+It also limits what the app downloads to start and what it keeps in memory with a project open.
+
+The rest of this section is where we started: main-thread milliseconds of `work` per action on `main` (`9e420c8`), including the browser's own work. Measured with a real project of about 2,000 files and 8 tabs, in headless Chromium on an M1 that was kept busy so that its clock stays high. Most actions were measured in two runs, and the tab switch inside one folder in one. The targets are goals, not predictions.
+
+| Action                             |     Now |      Target |
+| ---------------------------------- | ------: | ----------: |
+| Open and close the command palette | 151–162 | 16 (8 each) |
+| Switch to a tab in another folder  |   52–54 |           8 |
+| Switch to a tab in the same folder |      31 |           8 |
+| Switch between sidebar panels      |   28–32 |           8 |
+| Open and close a menu              |      21 | 10 (5 each) |
+| Show or hide the sidebar           |   19–20 |           8 |
+| Type in the palette                |   19–21 |           4 |
+| Press an arrow key in the explorer |      11 |           2 |
+| Show or hide the bottom panel      |     6–7 |           4 |
+| Scroll the explorer, per step      | 4.3–4.5 |         1.5 |
+| Move the mouse over explorer rows  |       4 |           1 |
+| Move the caret in the editor       |   2.7–3 |         1.5 |
+| Type in the editor                 | 1.3–1.4 |        keep |
+
+On a computer whose clock has slowed down between actions, everything takes about twice as long. A tab switch is then around 110 ms.
+
+Read the numbers with care:
+
+- WebKit, the desktop app and a computer with a busy graphics card are **not measured yet**.
+- With the caret in the editor, the app used about 20 ms per second before we typed anything. That is subtracted from the typing row. We don't know yet where it comes from.
+
+## Why it is slow
+
+1. **The palette draws every result.** Our list shows about 13 rows. But ui-sdk doesn't see that list until it has mounted, so it first draws its own with all 2,000 files. A one-line trial in `CommandRoot` cut opening and closing from **153 to 79 ms**.
+2. **The explorer rebuilds its rows.** Switching to a file in another folder scrolls the tree there, which throws away about 41 rows and creates 41 new ones. That is most of the 22 ms between the two tab rows above, so about 0.5 ms per row.
+3. **Rows are deep.** Each explorer row consists of about 18 components, including its own tooltip and its own menu button. They pass their props on with `omit`, `merge` and `{...rest}`, and every read goes through all of these layers. One tab switch makes about 940,000 function calls, 740,000 of them inside Solid.
+4. **One key touches every row.** An arrow key in the explorer sets about 1,760 attributes, because rows apply all their attributes again.
+5. **A tab switch creates a new editor.** Each one builds a new `EditorView` with its panels, hover, completion and other language features, and throws the old one away.
+6. **State is copied, published and compared again.** Services build plain snapshots, publish them, and `reconcile` then searches for what changed. This happens in `useShellState`, `useWindowModel`, `useNativeFeatureModel` and `AgentContext`, more than 20 places in total. Both sides use the same Solid signals today, so nothing needs that detour.
+7. **Counters stand in for state.** Signals like `menuActionRevision` say that something changed, but not what. So everything that listens runs again.
+
+## Rules for fine-grained Solid
+
+These move to [Solid rules](solid-frontend.md) as the work lands.
+
+- **Pass accessors and stores, not snapshots.** A component reads the field it shows. Publishing and `reconcile` are only for data that arrives as a whole, such as an answer from Rust.
+- **Turn "is this the one?" into a lookup by key.** Use `createProjection` for selected, focused, active, dirty and problem states, so that only the old and the new row update.
+- **No counters.** Track the value itself. Where an outside source can only say "changed", read it in one memo that compares its result.
+- **A memo stops changes.** Use one where many inputs lead to a result that rarely changes, not for every small expression.
+- **No spreads in rows.** A component that appears many times names its attributes. `omit`, `merge` and `{...rest}` are fine in a dialog.
+- **Windowed lists reuse their rows.** Scrolling gives a row new data; it doesn't create a new row.
+- **One per list, not one per row.** Listeners, tooltips, menus and hover buttons belong to the list.
+- **Read layout once per frame, before writing.** Fixed-size rows and panels use `contain`, so the browser can skip the rest of the page.
+
+## The work
+
+Each step is its own pull request with numbers from before and after, taken in alternating runs.
+
+### 0. Measure and lock in — done, except for WebKit
+
+`pnpm -C apps/ide bench:ui` opens a made-up project with 2,000 files in a real browser and fails if an action got slower than `apps/ide/bench/limits.json` allows. Count tests next to the components check how many rows an action creates. They are exact and don't depend on how busy the computer is.
+
+Still open: the same measurements in WebKit and in the desktop app, with the graphics card under load.
+
+### 1. Command palette — done
+
+- `createRowPool` keeps a fixed set of rows and gives them new data. Results are only turned into rows when they come into view, so 50,000 files cost the same as 20.
+- `createFileSearch` searches one long text instead of one string per file.
+- ui-sdk only knows the search field. The rows are plain elements, and agents still get the full list when they ask for it.
+- The blurred backdrop covered the whole window even while the palette was closed. It now exists only while the palette is open.
+- The palette's panel and its rows stay after closing, hidden, so opening it again creates nothing.
+- Menus and the palette share one list of actions, which reads the clipboard, focus and selection only if an action asks for them.
+- `animate.ts` runs animations with the browser's own API and replaces the `motion` library. Bundled icons only store their shape. The image codec for TGA and the agent's tool descriptions load when something needs them.
+
+### 2. Lists and trees
+
+One change in `packages/ui` for the explorer, search, source control, problems, outlines and settings.
+
+- `VirtualTree` keeps a fixed set of rows and gives them new data. The focused row stays out of that set, because reusing it would lose the focus.
+- Selection, focus and decorations become lookups by key.
+- `TreeRow` becomes one flat template. Rename fields and other rare parts mount only when needed.
+- The tree owns one tooltip and one actions button, which move to the row under the pointer or with focus.
+- Rows get `contain`, and the tree stops building a full copy of its hierarchy for each change.
+
+**Done when** scrolling creates no rows, an arrow key updates two rows, and keyboard, screen reader, drag, rename and agent tests still pass.
+
+### 3. Buttons, tooltips and menus
+
+These appear everywhere, so each saved layer counts many times.
+
+- `Button`, `IconButton`, `ToolbarButton` and `Icon` share one flat element instead of wrapping each other.
+- Tooltips use one shared controller that reads what the pointer is over. A trigger costs an attribute, not a component.
+- Menus build their entries when they open.
+
+**Done when** a toolbar button is one component, and pointing at rows and buttons stays below 1 ms.
+
+### 4. Tab switches
+
+- Keep one text editor per editor group and give it another document. Selection, scroll position, folds and undo already belong to the document or the tab.
+- Language features follow the document, instead of being created again.
+- Hidden visual editors stop drawing and listening.
+- Show the new tab first. The explorer, breadcrumbs and Git markers follow in the next frame.
+
+**Done when** switching creates no editor and no explorer rows.
+
+### 5. State without snapshots
+
+The largest step. Move one part at a time, and keep the app working after each:
+
+1. Status bar and build progress, as the small first example
+2. Menus and navigation, including the Mac menu; remove `menuActionRevision`
+3. Editor tabs and toolbar
+4. Explorer and sidebar panels
+5. Agent
+6. Windows and dialogs
+
+Commands keep their check that the project and file are still the same. Once nothing uses them, delete `publishSession`, `useShellState`, `useWindowModel`, `useNativeFeatureModel` and `outputData`. Split `useIdeIndexPage.ts` (3,587 lines) along the same parts.
+
+**Done when** moving the caret updates only the caret position, and a build tick updates only the build status.
+
+### 6. Panels and long content
+
+- Keep sidebar panels alive after their first use, but stop their updates while hidden.
+- Agent chats render only the messages near the screen. New text updates only the last block.
+- Terminals, logs and problems follow the list rules from step 2.
+- Timelines and curves move the playhead without updating their keys.
+
+**Done when** a chat with 1,000 messages scrolls like one with 10.
+
+### 7. Quiet when idle
+
+- No timers or animations while nothing changes or the window is hidden. Start with the polling in the model editor, which runs every 150 ms while its inspector is open.
+- One frame scheduler for previews, Pegea and the new 3D renderer. Typing and dragging come first, hidden views don't draw.
+- Replace blurred backgrounds over moving content.
+
+**Done when** an idle window uses no measurable main-thread time.
+
+## Order
+
+| Order | Step      | Why                                                          |
+| ----- | --------- | ------------------------------------------------------------ |
+| Done  | 0, then 1 | Small, safe, and it fixes the slowest action                 |
+| 2     | 2         | Biggest gain for tab switches, sidebar and explorer together |
+| 3     | 3         | Makes every screen cheaper to create                         |
+| 4     | 4         | Pegea's own changes have landed                              |
+| 5     | 5         | Largest change; the count tests from step 0 protect it       |
+| 6     | 6 and 7   | Build on all of the above                                    |
+
+Steps 2 and 3 change the same components, so do them one after the other.
+
+## What we leave alone
+
+- **Solid and ui-sdk stay.** The time goes into how we use them. If a single ui-sdk part can't reach its target, replace that part.
+- **The flow editor**, which is being rewritten.
+- **Texture painting**, which already redraws only what changed.
+- **Visual JSON forms** already show only the rows on screen. They gain from steps 2 and 3.
+- **App start**, which was improved separately.
+- **Drawing the UI with WebGPU.** Menus and panels need text input, focus and screen readers. The page can reach these targets.
+
+## Risks
+
+- **Focus and screen readers** in reused rows. Test with a keyboard and VoiceOver before merging step 2.
+- **Stale actions.** Snapshots also protect against acting on a closed project. Every moved command needs its test for that.
+- **Chromium misleads.** Typing in a large file once cost far more in WebKit than Chromium suggested. Check each step in the Mac app.
