@@ -10,10 +10,14 @@ export function FlowOverlay(props: {
   children: JSX.Element
 }) {
   const { pane } = props
-  onCleanup(() => pane.bindOverlay(null))
+  let overlay!: HTMLDivElement
+  onCleanup(() => pane.releaseOverlay(overlay))
   return (
     <div
-      ref={element => pane.bindOverlay(element)}
+      ref={element => {
+        overlay = element
+        pane.bindOverlay(element)
+      }}
       role="dialog"
       aria-label={props.label}
       class={`absolute top-0 left-0 z-30 ${props.class ?? ''}`}

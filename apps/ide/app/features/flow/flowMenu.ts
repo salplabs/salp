@@ -208,7 +208,7 @@ function cardMenu(pane: FlowPane, { node, pin, x, y }: FlowMenuTarget): FlowMenu
       disabled: disabled || (isRight(pin) && kind === STEPS && row === first),
       onSelect: () => pane.disconnectPin(pin)
     })
-  const canArrange = disabled || count < 2
+  const isTooFew = count < 2
   return [
     [
       {
@@ -255,7 +255,7 @@ function cardMenu(pane: FlowPane, { node, pin, x, y }: FlowMenuTarget): FlowMenu
           id,
           label,
           iconName,
-          disabled: canArrange || (id.startsWith('distribute') && count < 3),
+          disabled: disabled || isTooFew || (id.startsWith('distribute') && count < 3),
           onSelect: () => pane.align(id)
         }))
       : [],

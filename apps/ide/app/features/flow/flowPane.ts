@@ -129,6 +129,9 @@ export class FlowPane implements Host {
   private drafts: readonly FlowDraft[] = []
   /** The user has put something somewhere, so the places are worth a file. */
   private hasPlaces = false
+  /** Steps with the arrow keys are one step for undo, until something else happens. */
+  private nudged = ''
+  private nudgeGroup = ''
   private isSavingLayout = false
   private isClosing = false
   private readonly stops: (() => void)[] = []
@@ -269,6 +272,7 @@ export class FlowPane implements Host {
     const { layout } = options
     if (this.isReadonly.now || this.isClosing || layoutFile.error) return
     this.hasPlaces = true
+    this.nudged = ''
     const changes = layoutFile.write(key, { ...flow.positions(), drafts: this.drafts })
     if (!changes.length) return
     this.isSavingLayout = true
@@ -303,6 +307,7 @@ export class FlowPane implements Host {
   }
 
   repairLayout(): void {
+    if (this.isReadonly.now) return
     const { document } = this.options.layout
     document.edit({
       changes: [{ from: 0, to: document.text.length, insert: document.text.create('') }]
@@ -316,6 +321,7 @@ export class FlowPane implements Host {
   /** Edits with the same group are one step for undo. */
   apply(changes: Changes | null, group?: string): boolean {
     if (!changes?.length || !this.canEdit) return false
+    this.nudged = ''
     return this.options.source.document.edit({ changes, group })
   }
 
@@ -942,11 +948,17 @@ export class FlowPane implements Host {
     if (this.overlay.now === overlay) this.close(false)
   }
 
-  bindOverlay(element: HTMLElement | null): void {
-    if (this.overlayElement) this.overlaySize?.unobserve(this.overlayElement)
+  bindOverlay(element: HTMLElement): void {
+    if (this.overlayElement) this.releaseOverlay(this.overlayElement)
     this.overlayElement = element
-    if (element) this.overlaySize?.observe(element)
+    this.overlaySize?.observe(element)
     this.placeOverlay()
+  }
+
+  /** The next overlay can be there before the last one is gone. */
+  releaseOverlay(element: HTMLElement): void {
+    this.overlaySize?.unobserve(element)
+    if (this.overlayElement === element) this.overlayElement = null
   }
 
   /** Runs in every frame, so that overlays stay at their cards while the camera moves. */
@@ -1115,7 +1127,10 @@ export class FlowPane implements Host {
     if (!this.canEdit || !nodes.length) return
     const { box } = flow.graph
     for (const node of nodes) move(flow, node, box[node * 4]! + dx, box[node * 4 + 1]! + dy)
-    this.saveLayout('flow-nudge')
+    const key = nodes.join()
+    if (key !== this.nudged) this.nudgeGroup = this.nextGroup()
+    this.saveLayout(this.nudgeGroup)
+    this.nudged = key
     view.invalidate()
   }
 
