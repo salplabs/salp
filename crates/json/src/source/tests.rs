@@ -678,7 +678,7 @@ fn shifted_plain_and_escaped_keys_follow_the_new_revision() {
     assert_eq!(index.object_keys_at_offset_str(old, at), expected);
     let start = old.find("\"a\"").unwrap() + 2;
     let mut next = old.to_owned();
-    next.insert_str(start, "😀");
+    next.insert(start, '😀');
     let updated = index.try_apply_replace(&next, start..start, 4).unwrap();
     assert_eq!(updated.object_keys_at_offset_str(&next, at + 4), expected);
 }

@@ -639,6 +639,65 @@ fn standalone_tokens_follow_the_requested_buffer_when_uri_aliases_diverge() {
 }
 
 #[test]
+fn closing_the_last_writer_restores_an_open_alias_before_disk() {
+    let path = "BP/scripts/a.ts";
+    let uri = "file:///workspace/BP/scripts/a.ts";
+    let alias = "file:///workspace/BP/scripts/%61.ts";
+    for (saved, later) in [
+        (Some("disk"), "view"),
+        (None, "view"),
+        (Some("disk"), "original"),
+    ] {
+        let mut analysis = Analysis::try_new().unwrap();
+        let files = saved
+            .map(|text| (path, text))
+            .into_iter()
+            .collect::<Vec<_>>();
+        analysis
+            .install_project(crate::tests::test_snapshot("file:///workspace", &files))
+            .unwrap();
+        analysis.open_document(uri.into(), "typescript".into(), 1, "original".into(), false);
+        analysis.open_document(alias.into(), "typescript".into(), 1, later.into(), false);
+        assert_eq!(analysis.project_source(path).as_deref(), Some(later));
+        analysis.close_document(alias).unwrap();
+        assert_eq!(analysis.project_source(path).as_deref(), Some("original"));
+        analysis.close_document(uri).unwrap();
+        assert_eq!(analysis.project_source(path).as_deref(), saved);
+    }
+}
+
+#[test]
+fn shared_overlay_ownership_survives_reseeding_and_repeated_opens() {
+    let path = "BP/scripts/a.ts";
+    let uri = "file:///workspace/BP/scripts/a.ts";
+    let second = "file:///workspace/BP/scripts/%61.ts";
+    let third = "file:///workspace/BP/scripts/a%2Ets";
+    let seed = || crate::tests::test_snapshot("file:///workspace", &[(path, "disk")]);
+    let mut analysis = Analysis::try_new().unwrap();
+    analysis.install_project(seed()).unwrap();
+    for (editor, text) in [(uri, "first"), (second, "second"), (third, "third")] {
+        analysis.open_document(editor.into(), "typescript".into(), 1, text.into(), false);
+    }
+    analysis.install_project(seed()).unwrap();
+    analysis.open_document(
+        third.into(),
+        "typescript".into(),
+        1,
+        "replacement".into(),
+        false,
+    );
+    analysis.close_document(second).unwrap();
+    assert_eq!(
+        analysis.project_source(path).as_deref(),
+        Some("replacement")
+    );
+    analysis.close_document(third).unwrap();
+    assert_eq!(analysis.project_source(path).as_deref(), Some("first"));
+    analysis.close_document(uri).unwrap();
+    assert_eq!(analysis.project_source(path).as_deref(), Some("disk"));
+}
+
+#[test]
 fn uri_aliases_of_an_in_project_file_attach_to_its_project_input() {
     let mut probe = Probe::with_root("file:///C:/projects/addon", &[(PATH, entity("demo:a"))]);
     let file = probe
@@ -1176,7 +1235,7 @@ fn a_due_membership_write_always_revokes_its_reader() {
     // becomes due between editor polls.
     let later = Instant::now() + Duration::from_secs(60);
     for i in 0..512 {
-        analysis.write_document_input(&probe_uri(i), "{}".into(), None, later);
+        analysis.write_document_input(&probe_uri(i), "{}".into(), None, later, true);
     }
     fn probe_uri(i: usize) -> String {
         format!("file:///workspace/BP/entities/{i}.json")
@@ -1187,6 +1246,7 @@ fn a_due_membership_write_always_revokes_its_reader() {
             "{}".into(),
             None,
             Instant::now() + Duration::from_millis(2),
+            true,
         );
         let lease = analysis.lease_for_read(None, false);
         let revoked = lease.revoked_flag();
