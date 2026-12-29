@@ -48,7 +48,7 @@ it('projects and picks in world space with a cropped or orthographic camera', ()
     expect(projected.clone().unproject(camera).distanceTo(target)).toBeLessThan(1e-10)
     const ray = new Raycaster()
     ray.setFromCamera(projected, camera)
-    expect(ray.intersectObject(parent)[0]?.distance).toBeCloseTo(4)
+    expect(ray.intersectObjects([parent])[0]?.distance).toBeCloseTo(4)
     const frustum = new Frustum().setFromProjectionMatrix(
       new Matrix4().multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse)
     )

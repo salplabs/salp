@@ -1,3 +1,4 @@
+import { type FrameLoop, frameLoop } from '@salpland/pyrosome/orbit'
 import { openParticleViewport, type ParticleViewport } from './particleViewport'
 import type { Accessor } from '@solidjs/signals'
 import type { AssetChange } from '@salpland/asset-source'
@@ -76,8 +77,7 @@ type Context = {
   pendingAssetChanges: Map<string, AssetChange>
   onAssetChange: (change: AssetChange) => Promise<void>
   cameraQuaternion: StudioCell<[number, number, number, number]>
-  /** Draws a frame and says whether the next one looks different without anyone asking. */
-  drawFrame: ((now: number) => boolean) | null
+  frames: FrameLoop | null
   requestFrame: () => void
   resizeObserver: ResizeObserver | null
   canvasHostRef: StudioCell<HTMLElement | null>
@@ -191,7 +191,6 @@ export function createParticlePreviewMount(bindings: Context) {
           canvas,
           bindings.requestFrame
         )
-        bindings.controls.enableDamping = true
         if (restoreCamera) bindings.controls.target.set(...restoreCamera.target)
         else bindings.controls.target.set(0, 0, 0)
         bindings.camera.lookAt(bindings.controls.target)
@@ -278,10 +277,8 @@ export function createParticlePreviewMount(bindings: Context) {
       }
 
       let disposed = false
-      /** When the frame before was drawn, or 0 after a rest: no time passed for the effect then. */
-      let lastFrame = 0
       let published = -Infinity
-      bindings.drawFrame = now => {
+      bindings.frames = frameLoop((seconds, now) => {
         if (
           disposed ||
           !bindings.runtimeSession.isCurrent(generation) ||
@@ -292,9 +289,7 @@ export function createParticlePreviewMount(bindings: Context) {
           !bindings.controls
         )
           return false
-        const delta = lastFrame ? Math.min(0.1, Math.max(0, (now - lastFrame) / 1000)) : 0
-        // Damping lets the camera glide on after the pointer let go. After a rest it moves at once.
-        const gliding = bindings.controls.step(delta || 1 / 60)
+        const gliding = bindings.controls.step(seconds)
         const q = bindings.camera.quaternion
         const previous = bindings.cameraQuaternion[0]()
         if (
@@ -305,7 +300,7 @@ export function createParticlePreviewMount(bindings: Context) {
         )
           bindings.cameraQuaternion[1]([q.x, q.y, q.z, q.w])
         const runtime = bindings.runtime()!
-        runtime.advance(delta * bindings.previewSettings().playbackSpeed, bindings.camera)
+        runtime.advance(seconds * bindings.previewSettings().playbackSpeed, bindings.camera)
         const effect = runtime.effects.values().next().value
         if (effect && bindings.playing[0]()) {
           // A one-shot effect starts over once its last particle is gone.
@@ -335,9 +330,8 @@ export function createParticlePreviewMount(bindings: Context) {
           published = now
           bindings.publishFrame(runtime)
         }
-        lastFrame = moving ? now : 0
         return moving
-      }
+      })
       const originalDispose = activeRuntime.dispose.bind(activeRuntime)
       activeRuntime.dispose = () => {
         disposed = true

@@ -19,7 +19,7 @@ it('matches orbit projection and depth for perspective and orthographic previews
   ] as const) {
     controls.frame(-5, 9, 13, 64, direction)
     for (const orthographic of [true, false]) {
-      camera.update(controls, 1000, orthographic)
+      camera.update(controls, 1000, 1 / 60, orthographic)
       const aspect = canvas.width / canvas.height,
         half = 64 * Math.tan((35 * Math.PI) / 180)
       const reference = orthographic
@@ -37,4 +37,31 @@ it('matches orbit projection and depth for perspective and orthographic previews
     }
   }
   controls.dispose()
+})
+
+it('glides as far in the same time at 60 and at 120 Hz', () => {
+  const turn = (rate: number) => {
+    const canvas = Object.assign(new EventTarget(), {
+      width: 100,
+      height: 100,
+      clientHeight: 100,
+      style: {},
+      setPointerCapture() {}
+    }) as unknown as HTMLCanvasElement
+    const controls = orbit(canvas, () => {})
+    for (const [type, clientX] of [
+      ['pointerdown', 0],
+      ['pointermove', 25]
+    ] as const)
+      canvas.dispatchEvent(
+        Object.assign(new Event(type), { clientX, clientY: 0, pointerId: 1, button: 0 })
+      )
+    const out = new Float32Array(16)
+    for (let frame = 0; frame < rate / 20; frame++) controls.write(out, 1 / rate)
+    controls.dispose()
+    return out
+  }
+  const [slow, fast] = [turn(60), turn(120)]
+  expect(slow[0]).toBeLessThan(0.99)
+  slow.forEach((value, index) => expect(fast[index]).toBeCloseTo(value, 5))
 })

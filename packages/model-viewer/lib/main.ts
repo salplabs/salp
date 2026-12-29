@@ -28,6 +28,7 @@ import {
   Vector2,
   Vector3
 } from '@salpland/scene'
+import { frameLoop } from '@salpland/pyrosome/orbit'
 import { ViewportOrbit } from './viewportOrbit'
 import { BedrockTransformHandles } from './bedrockTransformHandles'
 import {
@@ -101,6 +102,8 @@ export interface IOptions {
   materialContext?: ModelMaterialContext
   /** Runs after each frame. What the entity runtime holds only changes along with one. */
   onRender?: () => void
+  /** The view stays empty, because its GPU went away and did not come back. */
+  onLost?: () => void
 }
 
 /** Blockbench-like preview chrome. */
@@ -348,7 +351,12 @@ export class ModelEditorViewport {
   protected hoverPointer: { x: number; y: number } | null = null
   protected hoverFrame: number | null = null
   protected onHover?: (hit: ModelViewerHit | null) => void
-  protected renderingRequested = false
+  /** Uncapped: a clip keeps time with its sounds however long a frame was held up. */
+  protected readonly frames = frameLoop(
+    (seconds, _now, immediate) => this.render(seconds, !immediate),
+    Infinity
+  )
+  private cameraMoved = false
   protected controls: ViewportOrbit
   protected transformControls: BedrockTransformHandles
   protected selectionHelper?: BoxHelper
@@ -394,13 +402,11 @@ export class ModelEditorViewport {
   protected coordinateOverlayGroup: Group | null = null
   protected colorMode: ModelViewerColorMode = 'light'
   protected transparentBackground: boolean
-  protected lastRenderTime = 0
-  protected rafId: number | null = null
   protected readonly onWindowResize = () => this.onResize()
   protected readonly ownsWindowSize: boolean
   protected readonly onControlsChange = () => {
+    this.cameraMoved = true
     this.requestRendering()
-    this.notifyCameraListeners()
   }
   protected readonly onControlsStart = () => {
     this.cameraTween = null
@@ -440,6 +446,7 @@ export class ModelEditorViewport {
     this.renderer = new ViewportRenderer(canvasElement, {
       antialias: options.antialias ?? false,
       restored: () => this.requestRendering(),
+      failed: () => options.onLost?.(),
       share: options.shareRenderer ?? true
     })
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, options.maxPixelRatio ?? 2))
@@ -519,20 +526,19 @@ export class ModelEditorViewport {
     return this.options.height ?? window.innerHeight
   }
 
-  protected render(checkShouldTick = true) {
-    if (this.disposed) return
-    this.rafId = null
-    const now = performance.now()
-
-    const elapsedSeconds =
-      this.lastRenderTime > 0 ? Math.max(0, (now - this.lastRenderTime) / 1000) : 0
-    this.lastRenderTime = now
-
-    this.stepCameraTween(now)
+  /** Draws a frame and says whether the next one looks different by itself. */
+  protected render(elapsedSeconds: number, checkShouldTick = true) {
+    this.stepCameraTween(performance.now())
+    if (this.cameraMoved && checkShouldTick) {
+      this.cameraMoved = this.controls.step(elapsedSeconds)
+      this.notifyCameraListeners()
+    }
     if (checkShouldTick && this.model.shouldTick) this.model.tick(elapsedSeconds)
     const { particleRuntime, entityParticleRuntime } = this.model.animator
+    // Emitters read attachment transforms, but their billboard streams have
+    // no scene nodes. One world pass serves both simulation and drawing.
+    this.scene.updateMatrixWorld(true)
     if (particleRuntime || entityParticleRuntime) {
-      this.scene.updateMatrixWorld(true)
       if (particleRuntime) this.updateParticles(particleRuntime, elapsedSeconds, checkShouldTick)
       if (entityParticleRuntime && entityParticleRuntime !== particleRuntime)
         this.updateParticles(
@@ -541,9 +547,6 @@ export class ModelEditorViewport {
           checkShouldTick && !this.model.isRewound
         )
     }
-    // One explicit world-matrix pass per frame; the renderer's own automatic
-    // pass is disabled because it would walk the whole scene graph again.
-    this.scene.updateMatrixWorld(true)
     this.editMarkers?.sync(this.scene)
     this.updatePivotMarker()
     this.resizeHandles?.updateScale(this.camera)
@@ -555,16 +558,14 @@ export class ModelEditorViewport {
       entityParticleRuntime ?? undefined
     )
     this.options.onRender?.()
-    this.renderingRequested = false
-
-    if (this.needsContinuousRendering()) this.scheduleRenderLoop()
-    else this.lastRenderTime = 0 // An idle viewport has no running clock to catch up.
+    return this.needsContinuousRendering()
   }
 
   protected needsContinuousRendering() {
     return (
       this.model.shouldTick ||
       this.cameraTween !== null ||
+      this.cameraMoved ||
       !!this.model.animator.particleRuntime?.effects.size ||
       !!this.model.animator.entityParticleRuntime?.effects.size
     )
@@ -575,32 +576,18 @@ export class ModelEditorViewport {
     else runtime.setCamera(this.camera)
   }
 
-  /** Follow display refresh while active, with at most one callback pending. */
-  protected scheduleRenderLoop() {
-    if (this.disposed || this.renderingRequested) return
-    this.renderingRequested = true
-    this.rafId = requestAnimationFrame(() => this.render())
-  }
-
   requestRendering(immediate = false) {
     if (this.disposed) return
-    if (immediate) {
-      // Scrub / pose updates already sampled bones; still paint now, then
-      // resume the frame loop without advancing the animation clock twice.
-      if (this.rafId != null) cancelAnimationFrame(this.rafId)
-      this.rafId = null
-      this.renderingRequested = false
-      this.render(false)
-      return
-    }
-    this.scheduleRenderLoop()
+    // Scrub / pose updates already sampled bones; still paint now, then
+    // resume the frame loop without advancing the animation clock twice.
+    if (immediate) this.frames.now()
+    else this.frames.request()
   }
   protected onResize() {
     if (this.disposed) return
     this.renderer.setSize(this.width, this.height)
     this.updateCameraAspect()
     this.positionCamera()
-    this.requestRendering()
   }
 
   protected updateCameraAspect() {
@@ -766,10 +753,7 @@ export class ModelEditorViewport {
   dispose() {
     if (this.disposed) return
     this.disposed = true
-    if (this.rafId != null) {
-      cancelAnimationFrame(this.rafId)
-      this.rafId = null
-    }
+    this.frames.dispose()
     if (this.ownsWindowSize) window.removeEventListener('resize', this.onWindowResize)
     this.canvasElement.removeEventListener('pointermove', this.onCanvasPointerMove)
     this.canvasElement.removeEventListener('pointerleave', this.onCanvasPointerLeave)
@@ -1034,8 +1018,7 @@ export class ModelEditorViewport {
     this.controls.object = to
     this.transformControls.camera = to
     this.updateCameraAspect()
-    to.lookAt(target)
-    this.controls.update()
+    this.controls.update(false)
     if (options.notify !== false) this.notifyCameraListeners()
     this.requestRendering(true)
   }
@@ -1105,6 +1088,7 @@ export class ModelEditorViewport {
     const toPosition = center.clone().addScaledVector(direction, distance)
     const toZoom = this.projection === 'orthographic' ? 1 / fit : this.camera.zoom
     if (this.projection === 'perspective') this.perspectiveCamera.far = Math.max(1000, distance * 8)
+    this.controls.update(false)
     this.cameraTween = {
       start: performance.now(),
       fromPosition: this.camera.position.clone(),
@@ -1770,7 +1754,7 @@ export class ModelEditorViewport {
     this.camera.zoom = viewport.zoom
     this.camera.updateProjectionMatrix()
     this.controls.target.set(...viewport.target)
-    this.controls.update()
+    this.controls.update(false)
   }
 
   /**
@@ -2274,10 +2258,10 @@ export class ModelEditorViewport {
     this.camera.position.copy(center).addScaledVector(direction, distance)
     this.perspectiveCamera.far = Math.max(1000, distance * 12)
     this.controls.target.copy(center)
-    this.camera.lookAt(center)
     this.camera.updateProjectionMatrix()
-    this.controls.update()
+    this.controls.update(false)
     this.notifyCameraListeners()
+    this.requestRendering()
   }
 
   protected sceneBounds() {

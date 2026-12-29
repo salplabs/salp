@@ -1,3 +1,4 @@
+import { tryGpu } from './fallback'
 import type { BillboardSurface } from './billboards'
 export type EntityImage =
   | HTMLImageElement
@@ -8,6 +9,7 @@ export type EntityImage =
     }
 export interface EditStream {
   readonly version: number
+  readonly rangeBase?: number
   readonly updateRanges: readonly { start: number; count: number }[]
 }
 export interface EntityMesh {
@@ -18,6 +20,11 @@ export interface EntityMesh {
   uvs: Float32Array
   bones: Uint16Array
   indices: Uint32Array
+  /** Float lanes changed in this revision. Consumers skipping a revision
+   * must replace the entire stream. */
+  poseStart?: number
+  poseEnd?: number
+  stateSlot?: number
   poseVersion?: number
   stateVersion?: number
   pose: Float32Array
@@ -56,15 +63,10 @@ export async function openEntity(
   withSprites = false,
   fallback?: () => HTMLCanvasElement
 ) {
-  if (navigator.gpu) {
-    try {
-      const { gpuEntity } = await import('./entityGpu')
-      const pass = await gpuEntity(canvas, transparent, lost, antialias, withSprites)
-      if (pass) return pass
-    } catch {
-      // Unsupported shader features can still use the GL backend.
-    }
-  }
+  const pass = await tryGpu(async () =>
+    (await import('./entityGpu')).gpuEntity(canvas, transparent, lost, antialias, withSprites)
+  )
+  if (pass) return pass
   const { glEntity } = await import('./entityGl')
   return glEntity(fallback?.() ?? canvas, transparent, lost, antialias, withSprites, !!fallback)
 }

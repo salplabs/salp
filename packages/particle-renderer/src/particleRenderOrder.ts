@@ -7,6 +7,44 @@ export class ParticleRenderOrder {
   private distances = new Float64Array(0)
   private seen = new Uint32Array(0)
   private epoch = 0
+  private keys = new Uint16Array(0)
+  private scratch = new Uint32Array(0)
+  private counts = new Uint32Array(0)
+
+  // Two stable byte passes group nearby finite distances. Quantization only
+  // seeds the order: exact insertion repair below resolves every collision.
+  private seed(active: readonly ParticleState[], low: number, high: number) {
+    const n = active.length
+    if (this.keys.length < n) {
+      this.keys = new Uint16Array(this.distances.length)
+      this.scratch = new Uint32Array(this.distances.length)
+      this.counts = new Uint32Array(512)
+    }
+    const { keys, scratch, counts, ordered, distances } = this
+    counts.fill(0)
+    const scale = 65535 / (high - low)
+    for (let i = 0; i < n; i++) {
+      const key = (keys[i] = Math.min(65535, (high - distances[active[i]!.slot]!) * scale) >>> 0)
+      counts[key & 255]!++
+      counts[256 + (key >>> 8)]!++
+    }
+    let a = 0,
+      b = 0
+    for (let i = 0; i < 256; i++) {
+      const x = counts[i]!,
+        y = counts[i + 256]!
+      counts[i] = a
+      counts[i + 256] = b
+      a += x
+      b += y
+    }
+    for (let i = 0; i < n; i++) scratch[counts[keys[i]! & 255]!++] = i
+    ordered.length = n
+    for (let i = 0; i < n; i++) {
+      const j = scratch[i]!
+      ordered[counts[256 + (keys[j]! >>> 8)]!++] = active[j]!
+    }
+  }
 
   private readonly compare = (left: ParticleState, right: ParticleState) =>
     this.distances[right.slot]! - this.distances[left.slot]! || left.activeIndex - right.activeIndex
@@ -32,7 +70,9 @@ export class ParticleRenderOrder {
     const cameraX = camera.x
     const cameraY = camera.y
     const cameraZ = camera.z
-    let nonfinite = false
+    let nonfinite = false,
+      low = Infinity,
+      high = 0
     for (let index = 0; index < active.length; index++) {
       const particle = active[index]!
       let distance: number
@@ -48,6 +88,8 @@ export class ParticleRenderOrder {
       }
       this.distances[particle.slot] = distance
       if (!Number.isFinite(distance)) nonfinite = true
+      if (distance < low) low = distance
+      if (distance > high) high = distance
     }
     // Tiny batches cost less to sort directly than to maintain a temporal index.
     if (active.length < 64) {
@@ -67,16 +109,20 @@ export class ParticleRenderOrder {
       for (let index = 0; index < active.length; index++) ordered[index] = active[index]!
       return ordered.sort(this.compareDistance)
     }
-    let count = 0
-    for (let index = 0; index < ordered.length; index++) {
-      const particle = ordered[index]!
-      if (active[particle.activeIndex] !== particle) continue
-      this.seen[particle.slot] = epoch
-      ordered[count++] = particle
-    }
-    ordered.length = count
-    for (const particle of active) {
-      if (this.seen[particle.slot] !== epoch) ordered.push(particle)
+    if (active.length >= 1024) {
+      this.seed(active, low, high)
+    } else {
+      let count = 0
+      for (let index = 0; index < ordered.length; index++) {
+        const particle = ordered[index]!
+        if (active[particle.activeIndex] !== particle) continue
+        this.seen[particle.slot] = epoch
+        ordered[count++] = particle
+      }
+      ordered.length = count
+      for (const particle of active) {
+        if (this.seen[particle.slot] !== epoch) ordered.push(particle)
+      }
     }
     // Insertion repair exploits near-identical adjacent frames. A movement/camera
     // jump may destroy coherence, so cap shifts before using O(n log n) sorting.

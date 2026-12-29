@@ -1,10 +1,28 @@
-import { EntityUniforms } from './entityUniforms'
-import type { EntityImage, EntityMesh, EntityPass, PixelRect } from './entity'
+import { surfacePipeline } from './pipeline'
+import { entityFragment, EntityUniforms } from './entityUniforms'
+import type { EntityImage, EntityMesh, EntityPass } from './entity'
 import { createBillboardSurface } from './gpu'
 import { gpuGround } from './ground'
-import { acquireDevice } from './device'
+import { perDevice, paintTexture, spriteTexture } from './device'
 import { createTarget } from './target'
-const shader = `
+// Source-over layers can only increase alpha. Prove coverage from the
+// uploaded base pixels, and invalidate that proof before the next draw.
+function covered(image: EntityImage, rect?: import('./entity').PixelRect) {
+  if (!('data' in image)) return false
+  const x = rect?.left ?? 0,
+    y = rect?.top ?? 0,
+    r = rect?.right ?? image.width,
+    b = rect?.bottom ?? image.height
+  if (image.data.length < image.width * image.height * 4 || (r - x) * (b - y) > 65536) return false
+  for (let j = y; j < b; j++) {
+    const end = (j * image.width + r) * 4
+    for (let i = (j * image.width + x) * 4 + 3; i < end; i += 4)
+      if (image.data[i]! < 3) return false
+  }
+  return true
+}
+const shader = (solid = false) => `
+
 struct Draw {clip:mat4x4f,world:mat4x4f,anim:vec4f,light:vec4f,tint:vec4f,dye:vec4f,overlay:vec4f,options:vec4f}
 @group(0) @binding(0) var<uniform> u:Draw;
 @group(0) @binding(1) var<storage,read> bones:array<u32>;
@@ -17,7 +35,7 @@ struct Draw {clip:mat4x4f,world:mat4x4f,anim:vec4f,light:vec4f,tint:vec4f,dye:ve
 @group(0) @binding(8) var layer3:texture_2d<f32>;
 fn flag(bit:u32)->bool{return (u32(u.options.x)&bit)!=0u;}
 struct Out{@builtin(position) clip:vec4f,@location(0) tex:vec2f,@location(1) shade:f32,@location(2) depth:f32}
-@vertex fn vertex(@builtin(vertex_index) id:u32,@location(0) point:vec3f,@location(1) normal:vec3f,@location(2) uv:vec2f)->Out{
+@vertex fn vertex(@builtin(vertex_index) id:u32,@location(0) origin:vec3f,@location(1) normal:vec3f,@location(2) uv:vec2f)->Out{
  let bone=(bones[id>>1u]>>((id&1u)*16u))&65535u;
  let i=bone*3u;
  let a=pose[i];let b=pose[i+1u];let c=pose[i+2u];
@@ -25,42 +43,20 @@ struct Out{@builtin(position) clip:vec4f,@location(0) tex:vec2f,@location(1) sha
  let n=normalize((u.world*vec4f(basis*normal,0.)).xyz);
  let shade=select(1.,0.75+n.y*0.25-0.15*n.x*n.x+0.05*n.z*n.z,flag(1u));
  let tex=vec2f(uv.x,1.-uv.y)*u.anim.zw+u.anim.xy;
- var p=u.clip*vec4f(basis*point+vec3f(a.w,b.w,c.w),1.);
+ var p=u.clip*vec4f(basis*origin+vec3f(a.w,b.w,c.w),1.);
  p.z=(p.z+p.w)*0.5;
  if((visible[bone>>2u]&(255u<<((bone&3u)*8u)))==0u){p=vec4f(0.,0.,-2.,1.);}
- return Out(p,tex,shade,u.light.w-(basis*point+vec3f(a.w,b.w,c.w)).y);
+ return Out(p,tex,shade,u.light.w-(basis*origin+vec3f(a.w,b.w,c.w)).y);
 }
 fn over(a:vec4f,b:vec4f)->vec4f{return vec4f(mix(a.rgb,b.rgb,b.a),max(a.a,b.a));}
 @fragment fn fragment(in:Out)->@location(0) vec4f{
  let tex=in.tex;
- let uv=select(tex,vec2f(fract(tex.x),1.-fract(1.-tex.y)),flag(2u));
- var p=textureSample(base,pixels,uv);
- if(flag(256u)&&p.a>0.){
-   let size=vec2f(textureDimensions(base));
-   let xy=clamp(floor(uv*size),vec2f(0.),size-1.);
-   if(xy.y*size.x+xy.x>=u.options.w){p=vec4f(122./255.,124./255.,132./255.,1.);}
- }
- if(u.options.y>0.){p=over(p,textureSample(layer1,pixels,uv));}
- if(u.options.y>1.){p=over(p,textureSample(layer2,pixels,uv));}
- if(u.options.y>2.){p=over(p,textureSample(layer3,pixels,uv));}
- let mask=select(1.,p.a,flag(4u));
- if(flag(4u)){p.a=1.;}
- if(p.a<0.01){discard;}
- var rgb=p.rgb*mix(vec3f(1.),u.light.rgb*in.shade,select(1.,p.a,flag(8u)));
- let partial=p.a<0.999;
- if(select(flag(32u),flag(16u),partial)){rgb*=mix(vec3f(1.),u.tint.rgb,select(1.,p.a,partial));}
- rgb=mix(rgb*mix(vec3f(1.),u.dye.rgb,mask),u.overlay.rgb,u.overlay.a);
- if(flag(64u)){
-  let a=sin((tex.x+1.-tex.y)*18.-u.options.z*2.6)*0.5+0.5;
-  let b=sin((tex.x-(1.-tex.y)*0.6)*11.+u.options.z*1.7)*0.5+0.5;
-  rgb+=vec3f(0.5,0.25,0.8)*(pow(a,6.)+pow(b,8.))*0.45;
- }
- let alpha=select(1.,p.a,flag(128u)&&!flag(8u));
- let fade=select(1.,mix(0.6,0.3,min(1.,in.depth/24.)),flag(512u)&&in.depth>0.);
- return vec4f(rgb*alpha,alpha)*fade;
+ let shade=in.shade;let depth=in.depth;
+ ${entityFragment(true, solid)}
 }`
 async function compile(device: GPUDevice, format: GPUTextureFormat, sampleCount: number) {
-  const module = device.createShaderModule({ code: shader })
+  const module = device.createShaderModule({ code: shader() })
+  const solid = device.createShaderModule({ code: shader(true) })
   const layout = device.createBindGroupLayout({
     entries: [
       { binding: 0, visibility: 3, buffer: { type: 'uniform' } },
@@ -78,15 +74,16 @@ async function compile(device: GPUDevice, format: GPUTextureFormat, sampleCount:
     ]
   })
   const pipelineLayout = device.createPipelineLayout({ bindGroupLayouts: [layout] })
-  const blend: GPUBlendComponent = { srcFactor: 'one', dstFactor: 'one-minus-src-alpha' }
   const pipelines = await Promise.all(
-    Array.from({ length: 6 }, (_, i) =>
-      device.createRenderPipelineAsync({
-        layout: pipelineLayout,
-        multisample: { count: sampleCount },
-        vertex: {
-          module,
-          entryPoint: 'vertex',
+    Array.from({ length: 9 }, (_, i) =>
+      device.createRenderPipelineAsync(
+        surfacePipeline(module, format, {
+          layout: pipelineLayout,
+          samples: sampleCount,
+          fragment: i >= 6 ? solid : module,
+          blend: i >= 3 && i < 6,
+          topology: 'triangle-list',
+          cullMode: i % 3 === 0 ? 'none' : i % 3 === 1 ? 'back' : 'front',
           buffers: [12, 12, 8].map((arrayStride, shaderLocation) => ({
             arrayStride,
             attributes: [
@@ -97,25 +94,13 @@ async function compile(device: GPUDevice, format: GPUTextureFormat, sampleCount:
               }
             ]
           }))
-        },
-        fragment: {
-          module,
-          entryPoint: 'fragment',
-          targets: [{ format, blend: i >= 3 ? { color: blend, alpha: blend } : undefined }]
-        },
-        primitive: { cullMode: i % 3 === 0 ? 'none' : i % 3 === 1 ? 'back' : 'front' },
-        depthStencil: {
-          format: 'depth24plus',
-          depthWriteEnabled: i < 3,
-          depthCompare: 'less-equal'
-        }
-      })
+        })
+      )
     )
   )
   return { pipelines, layout, sampler: device.createSampler() }
 }
-const plain = new WeakMap<GPUDevice, ReturnType<typeof compile>>()
-const multisampled = new WeakMap<GPUDevice, ReturnType<typeof compile>>()
+const open = perDevice(compile)
 export async function gpuEntity(
   canvas: HTMLCanvasElement,
   transparent: boolean,
@@ -123,16 +108,10 @@ export async function gpuEntity(
   antialias = false,
   withSprites = false
 ): Promise<EntityPass | null> {
-  const connection = await acquireDevice()
-  if (!connection) return null
-  const { device, format, listeners } = connection
-  const programs = antialias ? multisampled : plain
   const samples = antialias ? 4 : 1
-  let pending = programs.get(device)
-  if (!pending) programs.set(device, (pending = compile(device, format, samples)))
   let active: GPURenderPassEncoder
-  const [{ pipelines, layout, sampler }, sprites] = await Promise.all([
-    pending,
+  const [gpu, sprites] = await Promise.all([
+    open(samples),
     withSprites
       ? createBillboardSurface(
           canvas.width,
@@ -145,11 +124,14 @@ export async function gpuEntity(
         )
       : null
   ])
-  if (withSprites && !sprites) return null
+  if (!gpu || (withSprites && !sprites)) return null
+  const { device, format } = gpu
+  const { pipelines, layout, sampler } = gpu.programs
   const target = createTarget(
     canvas,
     device,
     format,
+    lost,
     transparent ? undefined : [37 / 255, 42 / 255, 51 / 255, 1],
     samples
   )
@@ -157,38 +139,15 @@ export async function gpuEntity(
     sprites?.dispose()
     return null
   }
-  const images = new Map<EntityImage, { texture: GPUTexture; view: GPUTextureView }>()
-  function paint(img: EntityImage, t: GPUTexture, rect?: PixelRect) {
-    if (!('data' in img)) {
-      device.queue.copyExternalImageToTexture({ source: img }, { texture: t }, [
-        img.width,
-        img.height
-      ])
-      return
-    }
-    const x = rect?.left ?? 0,
-      y = rect?.top ?? 0
-    device.queue.writeTexture(
-      { texture: t, origin: { x, y } },
-      img.data as Uint8Array<ArrayBuffer>,
-      { offset: (y * img.width + x) * 4, bytesPerRow: img.width * 4 },
-      [(rect?.right ?? img.width) - x, (rect?.bottom ?? img.height) - y]
-    )
-  }
+  const images = new Map<
+    EntityImage,
+    { texture: GPUTexture; view: GPUTextureView; solid: boolean }
+  >()
   function image(img: EntityImage) {
     let view = images.get(img)
     if (!view) {
-      const size = [img.width, img.height]
-      const t = device.createTexture({
-        size,
-        format: 'rgba8unorm',
-        usage:
-          GPUTextureUsage.COPY_DST |
-          GPUTextureUsage.TEXTURE_BINDING |
-          GPUTextureUsage.RENDER_ATTACHMENT
-      })
-      paint(img, t)
-      images.set(img, (view = { texture: t, view: t.createView() }))
+      const t = spriteTexture(device, img)
+      images.set(img, (view = { texture: t, view: t.createView(), solid: covered(img) }))
     }
     return view.view
   }
@@ -253,7 +212,6 @@ export async function gpuEntity(
     params = undefined
     uniforms.clear()
   }
-  listeners.add(lost)
   return {
     draw(list, ground, matrix, after) {
       frame++
@@ -302,7 +260,11 @@ export async function gpuEntity(
             const data = (
               k === 0 ? m.positions : k === 1 ? m.normals : k === 2 ? m.uvs : m.indices
             ) as Float32Array<ArrayBuffer> | Uint32Array<ArrayBuffer>
-            if (!stream.updateRanges.length) device.queue.writeBuffer(buffer, 0, data)
+            if (
+              !stream.updateRanges.length ||
+              b.versions[k]! < (stream.rangeBase ?? stream.version - 1)
+            )
+              device.queue.writeBuffer(buffer, 0, data)
             else
               for (const { start, count } of stream.updateRanges)
                 device.queue.writeBuffer(buffer, start * 4, data, start, count)
@@ -310,12 +272,25 @@ export async function gpuEntity(
           }
         }
         if (b.poseVersion !== (m.poseVersion ?? frame)) {
-          device.queue.writeBuffer(b.pose, 0, m.pose as Float32Array<ArrayBuffer>)
+          const partial =
+            m.poseVersion === b.poseVersion + 1 &&
+            m.poseStart !== undefined &&
+            m.poseEnd !== undefined
+          const start = partial ? m.poseStart! : 0
+          device.queue.writeBuffer(
+            b.pose,
+            start * 4,
+            m.pose as Float32Array<ArrayBuffer>,
+            start,
+            (partial ? m.poseEnd! : m.pose.length) - start
+          )
           b.poseVersion = m.poseVersion ?? frame
         }
         if (b.stateVersion !== (m.stateVersion ?? frame)) {
           b.bytes.set(m.visibility)
-          device.queue.writeBuffer(b.state, 0, b.bytes)
+          const partial = m.stateVersion === b.stateVersion + 1 && m.stateSlot !== undefined
+          const start = partial ? m.stateSlot! & ~3 : 0
+          device.queue.writeBuffer(b.state, start, b.bytes, start, partial ? 4 : b.bytes.length)
           b.stateVersion = m.stateVersion ?? frame
         }
         let slot = slots[i]
@@ -342,7 +317,9 @@ export async function gpuEntity(
           })
           slots[i] = slot = { mesh: m, images: maps.slice(), group }
         }
-        const next = (item.blend ? 3 : 0) + (item.cull ? (item.mirrored ? 2 : 1) : 0)
+        const next =
+          (item.blend ? 3 : images.get(maps[0]!)?.solid ? 6 : 0) +
+          (item.cull ? (item.mirrored ? 2 : 1) : 0)
         if (next !== pipeline) pass.setPipeline(pipelines[(pipeline = next)]!)
         pass.setBindGroup(0, slot.group)
         if (bound !== m) {
@@ -365,14 +342,16 @@ export async function gpuEntity(
       target.end(pass)
     },
     repaint(img, rect) {
-      const texture = images.get(img)?.texture
-      if (texture) paint(img, texture, rect)
+      const entry = images.get(img)
+      if (entry) {
+        entry.solid = (!rect || entry.solid) && covered(img, rect)
+        paintTexture(device, img, entry.texture, rect)
+      }
     },
     releaseModels,
     dispose() {
       sprites?.dispose()
       grid?.dispose()
-      listeners.delete(lost)
       releaseModels()
       target.dispose()
     }

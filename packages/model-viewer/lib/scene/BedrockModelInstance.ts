@@ -1,3 +1,4 @@
+import { Skeleton } from './skeleton'
 import {
   Bone,
   Box3,
@@ -83,6 +84,13 @@ function isCompiledGeometry(
   )
 }
 
+// On the first drag these columns can already span millions of lanes.
+// TypedArray.every crosses into a callback and boxes every coordinate.
+function finiteColumn(data: Float32Array) {
+  for (let i = 0; i < data.length; i++) if (!Number.isFinite(data[i])) return false
+  return true
+}
+
 function normalizedUvs(
   compiled: CompiledBedrockGeometry,
   result = new Float32Array(compiled.uvs.length)
@@ -129,7 +137,7 @@ function appendUpdateRange(attribute: BufferAttribute, start: number, count: num
  * bone writes one texel instead of rebuilding meshes.
  */
 export class BedrockModelInstance {
-  readonly root = new Group()
+  readonly root: Group
   private compiled: CompiledBedrockGeometry
   private resolver: BedrockMaterialResolver
   private mesh: RigidMesh | null = null
@@ -167,6 +175,8 @@ export class BedrockModelInstance {
     this.resolver = resolver
     this.compiled = isCompiledGeometry(source) ? source : compileBedrockGeometry(source)
     this.hiddenBoneIndices = new Uint8Array(this.compiled.bones.length)
+    this.root =
+      this.compiled.bones.length >= 128 ? new Skeleton(this.compiled.bones.length) : new Group()
     this.root.name = isCompiledGeometry(source)
       ? 'bedrock-model'
       : (source.description?.identifier ?? 'bedrock-model')
@@ -346,8 +356,10 @@ export class BedrockModelInstance {
     }
     const result = ranges.refresh(faces)
     if (result === 'layout') {
+      if (this.mesh?.rayIndex) this.mesh.rayIndex.faceTriangleStart = ranges.faceTriangleStart
       const index = this.geometry?.getIndex()
       if (index) {
+        index.array = ranges.indices
         index.clearUpdateRanges()
         index.needsUpdate = true
       }
@@ -432,6 +444,7 @@ export class BedrockModelInstance {
       const uvAttribute = sharedGeometry.getAttribute('uv') as BufferAttribute
       // Stable attribute identities keep GPU allocations. The compiler owns the only
       // CPU copy, including after a same-topology replacement.
+      if (sharedGeometry.index && this.ranges) sharedGeometry.index.array = this.ranges.indices
       position.array = compiled.positions
       normal.array = compiled.normals
       ;(sharedGeometry.getAttribute('rigBone') as BufferAttribute).array = compiled.boneIndices
@@ -478,8 +491,7 @@ export class BedrockModelInstance {
     if (!result) return null
     if (this.localGeometryEligible === undefined) {
       this.localGeometryEligible =
-        this.compiled.positions.every(Number.isFinite) &&
-        this.compiled.normals.every(Number.isFinite)
+        finiteColumn(this.compiled.positions) && finiteColumn(this.compiled.normals)
     }
     if (!this.localGeometryEligible) return null
     this.geometryBounds ??= new ElementBoundsIndex(this.compiled.elements, this.compiled.faces)
@@ -596,7 +608,7 @@ export class BedrockModelInstance {
     const mesh = intersection.object
     if (!(mesh instanceof RigidMesh) || intersection.faceIndex == null) return null
     if (mesh !== this.mesh) return null
-    const face = this.ranges?.triangleFaces[intersection.faceIndex]
+    const face = this.ranges?.faceOf(intersection.faceIndex)
     return face === undefined ? null : this.faceHit(face)
   }
 
@@ -722,7 +734,10 @@ export class BedrockModelInstance {
 
   private setupSkeleton() {
     this.bones = this.compiled.bones.map(entry => {
-      const bone = new Bone()
+      const bone =
+        this.root instanceof Skeleton && !this.root.ready
+          ? this.root.joints[entry.index]!
+          : new Bone()
       bone.name = `#pivot.${entry.name}`
       bone.rotation.order = 'ZYX'
       return bone
@@ -843,6 +858,7 @@ export class BedrockModelInstance {
     this.mesh = null
     this.geometry = null
     this.ranges = null
+    if (this.root instanceof Skeleton && this.bones.length) this.root.retire()
     for (const bone of this.bones) bone.removeFromParent()
     this.bones = []
     this.rig = null

@@ -1162,7 +1162,12 @@ export function useModelPreviewPanel(
       colorMode: previewColorMode[0](),
       transparentBackground: true,
       materialContext,
-      onRender
+      onRender,
+      onLost: () => {
+        // Geometry switches advance the generation but keep the same viewer.
+        if (viewerSnapshot() === instance || runtimeSession.isCurrent(generation))
+          error[1]('The graphics card stopped responding. Close and reopen this file to see it.')
+      }
     }) as unknown as ViewerHandle
     await instance.loadedModel
     if (!runtimeSession.isCurrent(generation)) {

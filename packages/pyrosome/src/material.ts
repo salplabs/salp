@@ -1,6 +1,8 @@
-import { linkProgram } from './program'
+import { surfacePipeline } from './pipeline'
+import { tryGpu } from './fallback'
+import { glSurface, linkProgram, glTexture } from './program'
 import { createTarget } from './target'
-import { acquireDevice } from './device'
+import { perDevice } from './device'
 import { glMaterialShader, gpuMaterialShader } from './materialShader'
 
 export interface Pixels {
@@ -16,17 +18,14 @@ export interface MaterialPass {
 const bytes = 13 * 16
 
 export function glMaterial(canvas: HTMLCanvasElement, lost: () => void): MaterialPass {
-  const gl = canvas.getContext('webgl2', { alpha: true, antialias: true })
+  const gl = glSurface(canvas)
   if (!gl) throw new Error('No WebGL2 material surface available.')
   const program = linkProgram(gl, glMaterialShader(true), glMaterialShader(false))
   gl.useProgram(program)
   const buffer = gl.createBuffer()
   gl.bindBufferBase(gl.UNIFORM_BUFFER, 0, buffer)
   gl.bufferData(gl.UNIFORM_BUFFER, bytes, gl.DYNAMIC_DRAW)
-  gl.enable(gl.DEPTH_TEST)
-  gl.depthFunc(gl.LEQUAL)
   gl.enable(gl.BLEND)
-  gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA)
   const textures: (WebGLTexture | null)[] = Array(7).fill(null)
   const blank = gl.createTexture()
   gl.bindTexture(gl.TEXTURE_2D, blank)
@@ -52,13 +51,14 @@ export function glMaterial(canvas: HTMLCanvasElement, lost: () => void): Materia
       const offset = frame < 0 ? 0 : frame * width * height * 4
       if (!textures[slot] || sizes[slot * 2] !== width || sizes[slot * 2 + 1] !== height) {
         gl.deleteTexture(textures[slot]!)
-        const texture = (textures[slot] = gl.createTexture())
-        gl.bindTexture(gl.TEXTURE_2D, texture)
-        gl.texStorage2D(gl.TEXTURE_2D, 1, slot === 0 ? gl.SRGB8_ALPHA8 : gl.RGBA8, width, height)
-        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST)
-        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR)
-        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE)
-        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE)
+        textures[slot] = glTexture(
+          gl,
+          slot,
+          slot === 0 ? gl.SRGB8_ALPHA8 : gl.RGBA8,
+          width,
+          height,
+          gl.LINEAR
+        )
         sizes[slot * 2] = width
         sizes[slot * 2 + 1] = height
       }
@@ -91,35 +91,22 @@ export function glMaterial(canvas: HTMLCanvasElement, lost: () => void): Materia
   }
 }
 
-const programs = new WeakMap<GPUDevice, Promise<GPURenderPipeline>>()
 async function pipeline(device: GPUDevice, format: GPUTextureFormat) {
   const module = device.createShaderModule({ code: gpuMaterialShader() })
-  const blend: GPUBlendComponent = { srcFactor: 'one', dstFactor: 'one-minus-src-alpha' }
-  return device.createRenderPipelineAsync({
-    layout: 'auto',
-    vertex: { module, entryPoint: 'vertex' },
-    primitive: { topology: 'triangle-strip' },
-    depthStencil: { format: 'depth24plus', depthWriteEnabled: true, depthCompare: 'less-equal' },
-    multisample: { count: 4 },
-    fragment: {
-      module,
-      entryPoint: 'fragment',
-      targets: [{ format, blend: { color: blend, alpha: blend } }]
-    }
-  })
+  return device.createRenderPipelineAsync(
+    surfacePipeline(module, format, { blend: true, write: true })
+  )
 }
 
+const open = perDevice(pipeline)
 export async function gpuMaterial(
   canvas: HTMLCanvasElement,
   lost: () => void
 ): Promise<MaterialPass | null> {
-  const connection = await acquireDevice()
-  if (!connection) return null
-  const { device, format, listeners } = connection
-  let pending = programs.get(device)
-  if (!pending) programs.set(device, (pending = pipeline(device, format)))
-  const program = await pending
-  const target = createTarget(canvas, device, format)
+  const gpu = await open(0)
+  if (!gpu) return null
+  const { device, format, programs: program } = gpu
+  const target = createTarget(canvas, device, format, lost)
   if (!target) return null
   const buffer = device.createBuffer({
     size: bytes,
@@ -140,7 +127,6 @@ export async function gpuMaterial(
   for (let i = 0; i < 7; i++) entries.push({ binding: i + 2, resource: empty })
   const layout = program.getBindGroupLayout(0)
   let bindings: GPUBindGroup | undefined
-  listeners.add(lost)
   return {
     upload(slot, image, frame = -1) {
       let texture = textures[slot]
@@ -181,7 +167,6 @@ export async function gpuMaterial(
       target.end(pass)
     },
     dispose() {
-      listeners.delete(lost)
       for (const texture of textures) texture?.destroy()
       blank.destroy()
       buffer.destroy()
@@ -190,5 +175,5 @@ export async function gpuMaterial(
   }
 }
 export async function openMaterial(canvas: HTMLCanvasElement, lost: () => void) {
-  return (await gpuMaterial(canvas, lost).catch(() => null)) ?? glMaterial(canvas, lost)
+  return (await tryGpu(() => gpuMaterial(canvas, lost))) ?? glMaterial(canvas, lost)
 }

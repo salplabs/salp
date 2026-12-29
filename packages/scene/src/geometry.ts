@@ -3,8 +3,7 @@ import { Object3D } from './nodes'
 import { Box3, Sphere, type Intersection, type Raycaster } from './query'
 export const FrontSide = 0,
   BackSide = 1,
-  DoubleSide = 2,
-  DynamicDrawUsage = 35048
+  DoubleSide = 2
 function linear(c: number) {
   return c < 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4
 }
@@ -151,6 +150,9 @@ export class BufferAttribute {
   get version() {
     return this.revision
   }
+  // The range union is complete only back to the revision at which the
+  // first outstanding edit started. Other views may already be further behind.
+  rangeBase = 0
   readonly updateRanges: { start: number; count: number }[] = []
   constructor(
     public array: TypedArray,
@@ -172,21 +174,15 @@ export class BufferAttribute {
   getW(i: number) {
     return this.array[i * this.itemSize + 3]!
   }
-  setX(i: number, x: number) {
-    this.array[i * this.itemSize] = x
-    return this
-  }
   set needsUpdate(v: boolean) {
     if (v) this.revision++
   }
   addUpdateRange(start: number, count: number) {
+    if (!this.updateRanges.length) this.rangeBase = this.revision
     this.updateRanges.push({ start, count })
   }
   clearUpdateRanges() {
     this.updateRanges.length = 0
-  }
-  setUsage(_usage: number) {
-    return this
   }
   clone() {
     return new BufferAttribute(this.array.slice(), this.itemSize, this.normalized)
@@ -342,9 +338,6 @@ export class InstancedMesh<
   setMatrixAt(i: number, m: Matrix4) {
     m.toArray(this.instanceMatrix.array as Float32Array, i * 16)
   }
-  getMatrixAt(i: number, m: Matrix4) {
-    m.fromArray(this.instanceMatrix.array, i * 16)
-  }
   dispose() {}
 }
 export class Line<
@@ -376,30 +369,4 @@ export class LineSegments<
   M extends Material | Material[] = Material | Material[]
 > extends Line<G, M> {
   readonly isLineSegments = true
-}
-
-export class InterleavedBuffer extends BufferAttribute {}
-export class InterleavedBufferAttribute extends BufferAttribute {
-  constructor(
-    readonly data: InterleavedBuffer,
-    size: number,
-    readonly offset: number
-  ) {
-    super(data.array, size)
-  }
-  override get version() {
-    return this.data.version
-  }
-  override get count() {
-    return this.data.count
-  }
-  override getX(i: number) {
-    return this.array[i * this.data.itemSize + this.offset]!
-  }
-  override getY(i: number) {
-    return this.array[i * this.data.itemSize + this.offset + 1]!
-  }
-  override getZ(i: number) {
-    return this.array[i * this.data.itemSize + this.offset + 2]!
-  }
 }

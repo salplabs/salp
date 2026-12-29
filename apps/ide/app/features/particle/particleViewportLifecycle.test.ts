@@ -28,23 +28,20 @@ vi.mock('~/features/particle/runtime/particleViewport', async () => {
   const Renderer = mockParticleRenderer(counts, 'rendererDispose')
   return { openParticleViewport: async () => new Renderer() }
 })
-vi.mock('@salpland/model-viewer/orbit', async () => {
-  const { Vector3 } = await import('@salpland/scene')
+vi.mock('@salpland/model-viewer/orbit', async importOriginal => {
+  const { ViewportOrbit } = await importOriginal<typeof import('@salpland/model-viewer/orbit')>()
   return {
-    ViewportOrbit: class {
-      target = new Vector3()
-      enableDamping = false
-      constructor(public object: import('@salpland/scene').Camera) {
+    ViewportOrbit: class extends ViewportOrbit {
+      constructor(...args: ConstructorParameters<typeof ViewportOrbit>) {
+        super(...args)
         counts.controls++
       }
-      step() {
-        return this.update()
-      }
-      update() {
+      override update(redraw = true) {
+        super.update(redraw)
         playback.direction = this.object.position.clone().sub(this.target).normalize().toArray()
-        return false
       }
-      dispose() {
+      override dispose() {
+        super.dispose()
         counts.controlsDispose++
       }
     }
@@ -194,6 +191,10 @@ describe('particle viewport lifecycle', () => {
     await flushPromises()
     await draw()
     expect(await draw()).toBe(0)
+    for (const view of ['front', 'right', 'top'] as const) {
+      api.setCameraView(view)
+      expect(await draw()).toBe(1)
+    }
     await api.exposed.seekParticle(1)
     await flushPromises()
     expect(await draw()).toBe(1)

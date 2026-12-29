@@ -51,9 +51,6 @@ export class Vector3 extends Point {
   subVectors(a: Point3, b: Point3) {
     return this.set(a.x - b.x, a.y - b.y, a.z - b.z)
   }
-  addVectors(a: Point3, b: Point3) {
-    return this.set(a.x + b.x, a.y + b.y, a.z + b.z)
-  }
   multiplyScalar(s: number) {
     return this.set(this.x * s, this.y * s, this.z * s)
   }
@@ -83,10 +80,6 @@ export class Vector3 extends Point {
       b = this.setFromMatrixColumn(m, 1).length(),
       c = this.setFromMatrixColumn(m, 2).length()
     return this.set(a, b, c)
-  }
-  setFromSpherical(s: Spherical) {
-    const r = s.radius * Math.sin(s.phi)
-    return this.set(r * Math.sin(s.theta), s.radius * Math.cos(s.phi), r * Math.cos(s.theta))
   }
   applyEuler(e: Euler) {
     return this.applyQuaternion(spin.setFromEuler(e))
@@ -120,19 +113,6 @@ export class Vector3 extends Point {
   }
   unproject(c: View) {
     return this.applyMatrix4(c.projectionMatrixInverse).applyMatrix4(c.matrixWorld)
-  }
-}
-export class Spherical {
-  constructor(
-    public radius = 1,
-    public phi = 0,
-    public theta = 0
-  ) {}
-  setFromVector3(v: Vector3) {
-    this.radius = v.length()
-    this.phi = this.radius ? Math.acos(MathUtils.clamp(v.y / this.radius, -1, 1)) : 0
-    this.theta = Math.atan2(v.x, v.z)
-    return this
   }
 }
 type Order = 'XYZ' | 'YXZ' | 'ZYX' | 'ZXY'
@@ -370,8 +350,10 @@ export class Matrix4 extends Affine {
         y = b[i + 1]!,
         z = b[i + 2]!,
         w = b[i + 3]!
-      for (let j = 0; j < 4; j++)
-        t[i + j] = x * a[j]! + y * a[4 + j]! + z * a[8 + j]! + w * a[12 + j]!
+      t[i] = x * a[0]! + y * a[4]! + z * a[8]! + w * a[12]!
+      t[i + 1] = x * a[1]! + y * a[5]! + z * a[9]! + w * a[13]!
+      t[i + 2] = x * a[2]! + y * a[6]! + z * a[10]! + w * a[14]!
+      t[i + 3] = x * a[3]! + y * a[7]! + z * a[11]! + w * a[15]!
     }
     return t === product ? this.fromArray(t) : this
   }
@@ -380,21 +362,6 @@ export class Matrix4 extends Affine {
   }
   premultiply(m: Transform) {
     return this.multiplyMatrices(m, this)
-  }
-  makeRotationZ(r: number) {
-    const c = Math.cos(r),
-      s = Math.sin(r)
-    return this.set(c, -s, 0, 0, s, c, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1)
-  }
-  makeTranslation(x: number | Point3, y?: number, z?: number) {
-    return this.identity().setPosition(x, y, z)
-  }
-  setPosition(x: number | Point3, y?: number, z?: number) {
-    const a = this.elements
-    a[12] = typeof x === 'number' ? x : x.x
-    a[13] = typeof x === 'number' ? y! : x.y
-    a[14] = typeof x === 'number' ? z! : x.z
-    return this
   }
   scale(v: Point3) {
     const a = this.elements
@@ -406,25 +373,36 @@ export class Matrix4 extends Affine {
     return this
   }
   compose(p: Point3, q: Rotation, s: Point3) {
-    const { x, y, z, w } = q
-    return this.set(
-      (1 - 2 * (y * y + z * z)) * s.x,
-      2 * (x * y - z * w) * s.y,
-      2 * (x * z + y * w) * s.z,
-      p.x,
-      2 * (x * y + z * w) * s.x,
-      (1 - 2 * (x * x + z * z)) * s.y,
-      2 * (y * z - x * w) * s.z,
-      p.y,
-      2 * (x * z - y * w) * s.x,
-      2 * (y * z + x * w) * s.y,
-      (1 - 2 * (x * x + y * y)) * s.z,
-      p.z,
-      0,
-      0,
-      0,
-      1
-    )
+    return this.composeValues(p.x, p.y, p.z, s.x, s.y, s.z, q.x, q.y, q.z, q.w)
+  }
+  composeValues(
+    px: number,
+    py: number,
+    pz: number,
+    sx: number,
+    sy: number,
+    sz: number,
+    x: number,
+    y: number,
+    z: number,
+    w: number
+  ) {
+    const t = this.elements
+    t[0] = (1 - 2 * (y * y + z * z)) * sx
+    t[1] = 2 * (x * y + z * w) * sx
+    t[2] = 2 * (x * z - y * w) * sx
+    t[4] = 2 * (x * y - z * w) * sy
+    t[5] = (1 - 2 * (x * x + z * z)) * sy
+    t[6] = 2 * (y * z + x * w) * sy
+    t[8] = 2 * (x * z + y * w) * sz
+    t[9] = 2 * (y * z - x * w) * sz
+    t[10] = (1 - 2 * (x * x + y * y)) * sz
+    t[12] = px
+    t[13] = py
+    t[14] = pz
+    t[3] = t[7] = t[11] = 0
+    t[15] = 1
+    return this
   }
   determinant() {
     const a = this.elements

@@ -16,14 +16,14 @@ export type ElementRayIndex = {
   boneStart: Int32Array
   /** Only needed for external geometry supplied out of compiler order. */
   boneElements: Int32Array | null
-  /** Each face's first triangle in the current index buffer. */
-  faceTriangleStart: Uint32Array
+  /** Omitted when every quad retains its two triangles in compiler order. */
+  faceTriangleStart: Uint32Array | undefined
 }
 
 export function buildElementRayIndex(
   compiled: Pick<CompiledBedrockGeometry, 'elements' | 'faces' | 'uvs'>,
   boneCount: number,
-  faceTriangleStart: Uint32Array
+  faceTriangleStart: Uint32Array | undefined
 ): ElementRayIndex {
   const { elements } = compiled
   const count = Math.max(1, boneCount)

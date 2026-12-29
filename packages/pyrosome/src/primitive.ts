@@ -1,3 +1,4 @@
+import { surfacePipeline } from './pipeline'
 import { linkProgram } from './program'
 
 /** Editor helpers: XYZ, signed dash coordinate and RGBA8. A negative
@@ -140,12 +141,12 @@ export function gpuPrimitive(
             )
         : shader
     })
-    const blend: GPUBlendComponent = { srcFactor: 'one', dstFactor: 'one-minus-src-alpha' }
-    pipeline = programs[key] = device.createRenderPipeline({
-      layout: 'auto',
-      vertex: {
-        module,
-        entryPoint: 'vertex',
+    pipeline = programs[key] = device.createRenderPipeline(
+      surfacePipeline(module, format, {
+        samples,
+        blend: true,
+        depth,
+        topology: triangles ? 'triangle-list' : 'line-list',
         buffers: [
           {
             arrayStride: 20,
@@ -168,20 +169,8 @@ export function gpuPrimitive(
               ]
             : [])
         ]
-      },
-      fragment: {
-        module,
-        entryPoint: 'fragment',
-        targets: [{ format, blend: { color: blend, alpha: blend } }]
-      },
-      primitive: { topology: triangles ? 'triangle-list' : 'line-list' },
-      depthStencil: {
-        depthWriteEnabled: false,
-        depthCompare: depth ? 'less-equal' : 'always',
-        format: 'depth24plus'
-      },
-      multisample: { count: samples }
-    })
+      })
+    )
   }
   const vb = device.createBuffer({
     size: vertices.byteLength,

@@ -44,7 +44,6 @@
     "remark-directive": "^4.0.0",
     "satori": "^0.67.1",
     "sharp": "^0.35.6",
-    "three": "0.188.0",
     "typescript": "npm:@typescript/typescript6@^6.0.2",
     "unist-util-visit": "^5.2.0",
     "vite": "catalog:vite-plus",

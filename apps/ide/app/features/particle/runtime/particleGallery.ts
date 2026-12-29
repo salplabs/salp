@@ -9,6 +9,7 @@ import {
 } from '@salpland/particle-renderer/core'
 import type { ParticleRuntime } from '@salpland/particle-renderer'
 import type { BillboardSurface } from '@salpland/pyrosome/billboards'
+import { frameLoop } from '@salpland/pyrosome/orbit'
 import { openBillboardSurface } from '@salpland/pyrosome/billboards'
 import { ParticleDrawList } from '@salpland/particle-renderer'
 import { spriteTextureBytes } from '../particleSpriteTexture'
@@ -73,7 +74,7 @@ export function createParticleGallery(options: { still: boolean }) {
   let starting = false
   let failures = 0
   let disposed = false
-  let raf = 0
+  const frames = frameLoop((_seconds, now) => frame(now))
   let last = 0
 
   const observer =
@@ -182,8 +183,6 @@ export function createParticleGallery(options: { still: boolean }) {
   }
 
   function frame(now: number) {
-    raf = 0
-    if (disposed) return
     if (now - last >= FRAME_MS - 1) {
       const delta = Math.min(0.1, last ? (now - last) / 1000 : 0)
       last = now
@@ -201,25 +200,26 @@ export function createParticleGallery(options: { still: boolean }) {
         }
       }
     }
-    schedule()
+    return plays()
+  }
+
+  /** Whether an example on screen has to load or moves. */
+  function plays() {
+    if (renderer)
+      for (const { visible, state } of examples)
+        if (visible && (state === null || (typeof state === 'object' && !options.still)))
+          return true
+    last = 0
+    return false
   }
 
   function schedule() {
-    if (disposed || raf) return
-    if (!renderer) return
-    for (const { visible, state } of examples) {
-      if (visible && (state === null || (typeof state === 'object' && !options.still))) {
-        raf = requestAnimationFrame(frame)
-        return
-      }
-    }
-    last = 0
+    if (plays()) frames.request()
   }
 
   function lost() {
     if (disposed) return
-    if (raf) cancelAnimationFrame(raf)
-    raf = 0
+    frames.rest()
     for (const { state } of examples) if (state && typeof state === 'object') state.list.dispose()
     renderer?.dispose()
     renderer = null
@@ -272,7 +272,7 @@ export function createParticleGallery(options: { still: boolean }) {
     },
     dispose() {
       disposed = true
-      if (raf) cancelAnimationFrame(raf)
+      frames.dispose()
       observer?.disconnect()
       for (const { state } of examples)
         if (state && typeof state === 'object') {

@@ -1,3 +1,4 @@
+import { reopen } from './reopen'
 import { paintRegion } from './imageCache'
 import {
   Color,
@@ -205,6 +206,8 @@ export class ViewportRenderer {
       share: boolean
       lost?: () => void
       restored?: () => void
+      /** The view could not come back after its GPU went away. */
+      failed?: () => void
     }
   ) {
     this.ready = this.open()
@@ -213,11 +216,17 @@ export class ViewportRenderer {
   private readonly restore = () => {
     this.restoring = undefined
     if (this.disposed) return
-    void this.open().then(
+    void reopen(
+      () => this.open(),
+      () => this.disposed
+    ).then(
       () => {
         if (!this.disposed) this.options.restored?.()
       },
-      error => console.error('Could not restore the model viewport', error)
+      error => {
+        console.error('Could not restore the model viewport', error)
+        this.options.failed?.()
+      }
     )
   }
   private readonly lost = (event?: Event) => {
@@ -297,16 +306,24 @@ export class ViewportRenderer {
     this.vp
       .multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse)
       .toArray(this.matrix)
-    this.guides.collect(scene)
-    const draws = this.models.collect(scene, camera)
+    this.guides.begin()
+    const draws = this.models.collect(scene, camera, false, this.guides.visit)
+    this.guides.end()
     let replaced = false,
       meshCount = 0,
       imageCount = 0
-    for (const draw of draws) {
+    for (let i = 0; i < draws.length; i++) {
+      const draw = draws[i]!
       if (!meshCount || this.meshes[meshCount - 1] !== draw.mesh) {
         if (this.meshes[meshCount] !== draw.mesh) replaced = true
         this.meshes[meshCount++] = draw.mesh
       }
+    }
+    let previousTextures
+    for (let j = 0; j < draws.length; j++) {
+      const draw = draws[j]!
+      if (previousTextures === draw.textures) continue
+      previousTextures = draw.textures
       for (let i = 0; i < draw.images.length; i++) {
         const image = draw.images[i]!
         const version = draw.textures[i]!.version
@@ -338,9 +355,14 @@ export class ViewportRenderer {
     this.images.length = this.versions.length = imageCount
     if (replaced) pass.releaseModels(this.meshes, this.images)
     pass.draw(draws, undefined, undefined, this.after)
-    for (const mesh of this.meshes)
-      if (mesh.edits)
-        for (const stream of mesh.edits) (stream as BufferAttribute).clearUpdateRanges()
+    for (let i = 0; i < draws.length; i++) {
+      const edits = draws[i]!.mesh.edits
+      if (edits)
+        for (let k = 0; k < edits.length; k++) {
+          const stream = edits[k]!
+          if (stream.updateRanges.length) (stream as BufferAttribute).clearUpdateRanges()
+        }
+    }
     if (this.source && this.copy) {
       this.copy.globalCompositeOperation = 'copy'
       this.copy.drawImage(this.source, 0, 0)
@@ -380,7 +402,7 @@ export class GuideList {
   private readonly active = new Map<Helper, ReturnType<typeof prepare>>()
   private count = 0
   private changed = false
-  private readonly visit = (obj: Object3D) => {
+  readonly visit = (obj: Object3D) => {
     if (obj instanceof RigidMesh) {
       obj.rig.update(this.frame)
       if (obj.isMesh) return
@@ -403,10 +425,16 @@ export class GuideList {
   }
   private frame = 0
   collect(scene: Object3D) {
+    this.begin()
+    scene.traverseVisible(this.visit)
+    this.end()
+  }
+  begin() {
     this.count = 0
     this.changed = false
     this.frame = ++frameId
-    scene.traverseVisible(this.visit)
+  }
+  end() {
     if (this.count !== this.helpers.length) {
       this.helpers.length = this.count
       this.changed = true

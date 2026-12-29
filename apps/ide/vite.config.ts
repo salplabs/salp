@@ -137,6 +137,9 @@ export default defineConfig(({ mode, command }) => ({
         ? [...defaultClientConditions, desktopBuild ? 'salp-desktop' : 'salp-web']
         : undefined,
     alias: {
+      // A module dependency makes the compiler ready before the first
+      // synchronous expression, including in ES workers.
+      './previewCompilerModule': join(packages, 'molang/src/streamCompiler.ts'),
       '~': join(root, 'app'),
       '@': join(root, 'app')
     },

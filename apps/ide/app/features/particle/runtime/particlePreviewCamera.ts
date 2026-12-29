@@ -32,6 +32,7 @@ type Context = {
   previewSettings: StudioReadCell<ParticlePreviewSettings>
   attachmentGroup: Group | null
   requestFrame: () => void
+  drawNow: () => void
 }
 /** Shared particle preview camera algorithms, retaining the controller's single state owner. */
 export function createParticlePreviewCamera(bindings: Context) {
@@ -84,7 +85,8 @@ export function createParticlePreviewCamera(bindings: Context) {
       bindings.camera.right = (halfHeight * width) / height
     }
     bindings.camera.updateProjectionMatrix()
-    bindings.requestFrame()
+    // Resizing clears the canvas, so draw before this frame is shown.
+    bindings.drawNow()
   }
 
   function setProjection(value: 'perspective' | 'orthographic') {
@@ -155,7 +157,6 @@ export function createParticlePreviewCamera(bindings: Context) {
           .normalize()
           .multiplyScalar(distance)
       )
-    bindings.camera.lookAt(bindings.controls.target)
     bindings.controls.update()
   }
 
@@ -194,10 +195,8 @@ export function createParticlePreviewCamera(bindings: Context) {
       bindings.camera.right = -bindings.camera.left
       bindings.camera.zoom = 1
     }
-    bindings.camera.lookAt(center)
     bindings.camera.updateProjectionMatrix()
     bindings.controls.update()
-    bindings.requestFrame()
   }
 
   function toggleProjection() {

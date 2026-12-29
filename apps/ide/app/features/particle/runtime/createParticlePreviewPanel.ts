@@ -1,3 +1,4 @@
+import type { FrameLoop } from '@salpland/pyrosome/orbit'
 import type { ParticleViewport } from './particleViewport'
 import { parsePreviewChange } from '~/shared/preview/documentFrames'
 import { untrack } from '@solidjs/signals'
@@ -78,16 +79,8 @@ export function createParticlePreviewPanel(
     | null = null
   let threeModule: ThreeModule | null = null
   let resizeObserver: ResizeObserver | null = null
-  let rafId = 0
-  let drawFrame: ((now: number) => boolean) | null = null
-  /** The stage only draws when asked, and goes on by itself while something moves. */
-  function requestFrame() {
-    if (rafId || !drawFrame) return
-    rafId = requestAnimationFrame(now => {
-      rafId = 0
-      if (drawFrame?.(now)) requestFrame()
-    })
-  }
+  let frames: FrameLoop | null = null
+  const requestFrame = () => frames?.request()
   let texturePath: string | null = null
   let textureRevision = 0
   let appliedSourceText: string | null = null
@@ -230,9 +223,8 @@ export function createParticlePreviewPanel(
   }
 
   function disposeRuntime(releaseViewport = true) {
-    if (rafId) cancelAnimationFrame(rafId)
-    rafId = 0
-    drawFrame = null
+    frames?.dispose()
+    frames = null
     assetChangeUnsubscribe?.()
     assetChangeUnsubscribe = undefined
     runtimeSession.reset()
@@ -320,7 +312,8 @@ export function createParticlePreviewPanel(
     get attachmentGroup() {
       return attachmentGroup
     },
-    requestFrame
+    requestFrame,
+    drawNow: () => frames?.now()
   })
 
   const { mountPreview } = createParticlePreviewMount({
@@ -427,11 +420,11 @@ export function createParticlePreviewPanel(
     pendingAssetChanges,
     onAssetChange,
     cameraQuaternion,
-    get drawFrame() {
-      return drawFrame
+    get frames() {
+      return frames
     },
-    set drawFrame(value) {
-      drawFrame = value
+    set frames(value) {
+      frames = value
     },
     requestFrame,
     get resizeObserver() {

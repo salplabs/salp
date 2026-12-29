@@ -1,5 +1,4 @@
 import {
-  DynamicDrawUsage,
   Group,
   InstancedMesh,
   Matrix4,
@@ -76,7 +75,6 @@ export class EditorMarkers {
         mesh?.removeFromParent()
         mesh?.dispose()
         batch.mesh = mesh = new InstancedMesh(geometry, material, capacity)
-        mesh.instanceMatrix.setUsage(DynamicDrawUsage)
         mesh.frustumCulled = false
         mesh.renderOrder = order
         this.group.add(mesh)

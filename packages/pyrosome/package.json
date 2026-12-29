@@ -21,6 +21,7 @@
     "./gpu": "./src/gpu.ts"
   },
   "scripts": {
+    "build": "vp build",
     "size": "vp test --config ../../vite.config.ts --run bench/size.test.mjs --reporter=verbose --silent=false",
     "bench:browser": "node bench/browser.mjs",
     "typecheck": "tsc --noEmit",

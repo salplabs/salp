@@ -66,7 +66,7 @@ export class Box3 {
     return this
   }
   getCenter(q: Vector3) {
-    return this.isEmpty() ? q.setScalar(0) : q.addVectors(this.min, this.max).multiplyScalar(0.5)
+    return this.isEmpty() ? q.setScalar(0) : q.copy(this.min).add(this.max).multiplyScalar(0.5)
   }
   getSize(q: Vector3) {
     return this.isEmpty() ? q.setScalar(0) : q.subVectors(this.max, this.min)
@@ -262,10 +262,6 @@ export class Raycaster {
   private visit(node: Object3D, recursive: boolean, out: Intersection[]) {
     node.raycast(this, out)
     if (recursive) for (const child of node.children) this.visit(child, true, out)
-  }
-  intersectObject(node: Object3D, recursive = true, out: Intersection[] = []) {
-    this.visit(node, recursive, out)
-    return out.sort(compare)
   }
   intersectObjects(nodes: readonly Object3D[], recursive = true, out: Intersection[] = []) {
     for (const node of nodes) this.visit(node, recursive, out)

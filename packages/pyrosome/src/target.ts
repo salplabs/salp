@@ -1,13 +1,21 @@
+import { onLoss } from './device'
+
 /** A surface owns its multisample targets. Reallocate only on pixel size changes. */
 export function createTarget(
   canvas: HTMLCanvasElement,
   device: GPUDevice,
   format: GPUTextureFormat,
+  lost: () => void,
   background?: GPUColor,
   sampleCount = 4
 ) {
+  // A canvas keeps the kind of its first context, so WebGL2 needs this one untouched.
+  const release = onLoss(device, lost)
   const context = canvas.getContext('webgpu')
-  if (!context) return null
+  if (!context) {
+    release()
+    return null
+  }
   context.configure({ device, format, alphaMode: 'premultiplied' })
   let color: GPUTexture | undefined, depth: GPUTexture | undefined
   const target = (format: GPUTextureFormat) =>
@@ -57,6 +65,7 @@ export function createTarget(
       colorAttachment.resolveTarget = undefined
     },
     dispose() {
+      release()
       color?.destroy()
       depth?.destroy()
       context.unconfigure()

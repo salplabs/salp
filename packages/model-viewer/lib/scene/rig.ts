@@ -1,3 +1,4 @@
+import { Skeleton } from './skeleton'
 /**
  * Rigid skinning: every vertex belongs to exactly one bone, so the shader
  * reads one bone index and one matrix per vertex. Three RGBA texels hold the affine transform, one byte the visibility.
@@ -31,10 +32,13 @@ export class RigPose {
   readonly boneCount: number
   readonly matrices: Float32Array<ArrayBuffer>
   readonly visibility: Uint8Array<ArrayBuffer>
+  poseStart = 0
+  poseEnd = 0
+  stateSlot = 0
   stateVersion = 0
   private readonly inverseBind: Float64Array
-  private readonly scratch = new Matrix4()
-  private readonly meshInverse = new Matrix4()
+  private scratch?: Matrix4
+  private meshInverse?: Matrix4
   /** Bumped whenever the matrices change, so posed bounds know they are stale. */
   version = 0
   private frame = -1
@@ -83,6 +87,7 @@ export class RigPose {
 
   /** Replace a bone's inverse bind matrix after a bind-pose edit. */
   setInverseBind(bone: number, matrix: ArrayLike<number>) {
+    if (this.root instanceof Skeleton && !this.root.external) this.root.world.add(bone)
     packAffine(this.inverseBind, bone * POSE_FLOATS, matrix)
   }
 
@@ -94,12 +99,13 @@ export class RigPose {
   setVisible(bone: number, visible: boolean): boolean {
     if (bone < 0 || bone >= this.boneCount || this.isVisible(bone) === visible) return false
     this.visibility[bone] = visible ? 255 : 0
+    this.stateSlot = bone
     this.stateVersion++
     return true
   }
 
   /**
-   * Recompute every skin matrix from the bones' world matrices, relative to
+   * Recompute changed skin matrices from the bones' world matrices, relative to
    * the rig's root, at most once per rendered frame (`frame`, the renderer's
    * frame counter); without one, always.
    */
@@ -108,16 +114,34 @@ export class RigPose {
       if (frame === this.frame) return
       this.frame = frame
     }
-    this.meshInverse.copy(this.root.matrixWorld).invert()
+    const root = this.root.matrixWorld
+    let identity = true
+    for (let i = 0; i < 16; i++)
+      if (root.elements[i] !== +(i % 5 === 0)) {
+        identity = false
+        break
+      }
+    if (!identity) (this.meshInverse ??= new Matrix4()).copy(root).invert()
     const data = this.matrices
-    const scratch = this.scratch
-    const elems = scratch.elements
-    let changed = false
-    for (let bone = 0; bone < this.boneCount; bone++) {
-      scratch.multiplyMatrices(this.meshInverse, this.bones[bone]!.matrixWorld)
-      if (writeSkinMatrix(data, bone * POSE_FLOATS, elems, this.inverseBind)) changed = true
+    const dirty = this.root instanceof Skeleton && !this.root.external ? this.root.world : undefined
+    const count = dirty?.count ?? this.boneCount
+    let first = this.boneCount,
+      end = 0
+    for (let i = 0; i < count; i++) {
+      const bone = dirty ? dirty.indices[i]! : i
+      const world = this.bones[bone]!.matrixWorld
+      const elems = identity
+        ? world.elements
+        : (this.scratch ??= new Matrix4()).multiplyMatrices(this.meshInverse!, world).elements
+      if (writeSkinMatrix(data, bone * POSE_FLOATS, elems, this.inverseBind)) {
+        if (bone < first) first = bone
+        if (bone >= end) end = bone + 1
+      }
     }
-    if (changed) {
+    dirty?.clear()
+    if (end) {
+      this.poseStart = first * POSE_FLOATS
+      this.poseEnd = end * POSE_FLOATS
       this.version++
     }
   }
@@ -270,7 +294,7 @@ export class RigidMesh extends Mesh {
         const firstFace = elements.firstFace[element]!
         const lastFace = firstFace + elements.faceCount[element]!
         for (let face = firstFace; face < lastFace; face++) {
-          const firstTriangle = faceTriangleStart[face]!
+          const firstTriangle = faceTriangleStart ? faceTriangleStart[face]! : 2 * face
           const lastTriangle = firstTriangle + faces.indexCount[face]! / 3
           for (let faceIndex = firstTriangle; faceIndex < lastTriangle; faceIndex++) {
             const baseVertex = faceIndex * 3

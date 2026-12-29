@@ -5,7 +5,7 @@ import {
 } from '@salpland/particle-renderer'
 import type { CiParticleLook } from '@salpland/protocol'
 import { Vector3 } from '@salpland/pyrosome/spatial'
-import { orbit, OrbitCamera } from '@salpland/pyrosome/orbit'
+import { frameLoop, orbit, OrbitCamera } from '@salpland/pyrosome/orbit'
 import { openBillboardSurface, type BillboardSurface } from '@salpland/pyrosome/billboards'
 import type { Files } from './files'
 
@@ -21,7 +21,6 @@ export class ParticleView implements View {
   private surface: BillboardSurface | null = null
   private readonly list = new ParticleDrawList()
   private aspect = 1
-  private readonly snapshot = new Float64Array(6)
   private readonly grid = new Float32Array([1, 4, 0, 0])
   private dirty = true
   private moved = false
@@ -30,6 +29,8 @@ export class ParticleView implements View {
   private readonly camera = new OrbitCamera()
   private runtime: ParticleRuntime | undefined
   private readonly controls: ReturnType<typeof orbit>
+  /** Asks the clock that plays this view for a frame. */
+  request = () => {}
   private sphere = { center: new Vector3(), radius: 1 }
 
   constructor(
@@ -42,33 +43,39 @@ export class ParticleView implements View {
     this.controls = orbit(
       canvas,
       () => {
-        this.dirty = true
         this.moved = true
+        this.invalidate()
       },
       FOV
     )
     this.resize(size)
   }
 
+  private invalidate() {
+    this.dirty = true
+    this.request()
+  }
+
   get reach() {
-    return this.controls.distance
+    return this.controls.state.radius
   }
 
   resize({ width, height }: Size) {
     const ratio = Math.min(devicePixelRatio, 2)
     const w = Math.max(1, Math.floor(width * ratio)),
       h = Math.max(1, Math.floor(height * ratio))
-    if (this.canvas.width !== w) this.canvas.width = w
-    if (this.canvas.height !== h) this.canvas.height = h
-    this.dirty = true
     this.canvas.style.width = `${width}px`
     this.canvas.style.height = `${height}px`
     this.aspect = width / height
+    if (this.canvas.width === w && this.canvas.height === h) return
+    this.canvas.width = w
+    this.canvas.height = h
+    this.dirty = true
+    if (this.draw(0, 0)) this.request()
   }
 
   follow(other: this) {
-    other.controls.snapshot(this.snapshot)
-    this.controls.restore(this.snapshot)
+    this.controls.follow(other.controls)
     this.moved = false
   }
 
@@ -83,11 +90,11 @@ export class ParticleView implements View {
     this.dark = dark
     this.grid[1] = Math.max(4, this.sphere.radius * 6)
     this.grid[3] = dark ? 1 : 0
-    this.dirty = true
+    this.invalidate()
   }
 
-  private updateCamera() {
-    const moving = this.camera.update(this.controls, 2000)
+  private updateCamera(seconds: number) {
+    const moving = this.camera.update(this.controls, 2000, seconds)
     this.dirty = moving
     if (this.moved) this.listener?.()
     this.moved = moving
@@ -161,16 +168,18 @@ export class ParticleView implements View {
     const narrow = Math.min(1, this.aspect)
     const distance = (MARGIN * radius) / Math.sin((FOV * Math.PI) / 360) / narrow
     this.controls.frame(center.x, center.y, center.z, distance, [-0.5, 0.35, -0.8])
-    this.dirty = this.moved = true
-    this.updateCamera()
-    this.dirty = true
+    this.moved = true
+    this.updateCamera(0)
+    this.invalidate()
   }
 
-  draw(seconds: number) {
-    if (!this.runtime || !this.surface || this.lost || (!seconds && !this.dirty)) return
-    if (this.dirty) this.updateCamera()
+  /** `elapsed` moves the camera, `seconds` the effect. Says whether the camera still moves. */
+  draw(elapsed: number, seconds: number) {
+    if (!this.runtime || !this.surface || this.lost || (!seconds && !this.dirty)) return false
+    if (this.dirty) this.updateCamera(elapsed)
     this.runtime.advance(seconds, this.camera)
     this.list.render(this.surface, this.runtime, this.camera.clip, this.grid)
+    return this.dirty
   }
 
   stop() {
@@ -206,15 +215,22 @@ export async function frameParticles(views: readonly ParticleView[]) {
 
 /** Plays the views together, over and over. */
 export class ParticleClock {
-  playing = true
-  private frame: number | undefined
-  private last = performance.now()
+  private running = true
+  private readonly frames = frameLoop(seconds => this.draw(seconds))
   private elapsed = 0
   private restarting: Promise<unknown> | undefined
 
   constructor(private readonly views: readonly ParticleView[]) {
+    for (const view of views) view.request = this.frames.request
     void this.restart()
-    this.frame = requestAnimationFrame(this.tick)
+  }
+
+  get playing() {
+    return this.running
+  }
+  set playing(value: boolean) {
+    this.running = value
+    this.frames.request()
   }
 
   async restart() {
@@ -222,21 +238,23 @@ export class ParticleClock {
     const restarting = Promise.all(this.views.map(view => view.restart()))
     this.restarting = restarting
     await restarting
-    if (this.restarting === restarting) this.restarting = undefined
+    if (this.restarting !== restarting) return
+    this.restarting = undefined
+    this.frames.request()
   }
 
   dispose() {
-    if (this.frame !== undefined) cancelAnimationFrame(this.frame)
-    this.frame = undefined
+    this.frames.dispose()
   }
 
-  private readonly tick = (now: number) => {
-    const seconds = this.playing && !this.restarting ? Math.min(0.1, (now - this.last) / 1000) : 0
-    this.last = now
-    this.elapsed += seconds
+  private draw(elapsed: number) {
     // The old frame stays while the effect loads again.
-    if (!this.restarting) for (const view of this.views) view.draw(seconds)
+    if (this.restarting) return false
+    const seconds = this.running ? elapsed : 0
+    this.elapsed += seconds
+    let moving = this.running
+    for (const view of this.views) if (view.draw(elapsed, seconds)) moving = true
     if (this.elapsed > PERIOD) void this.restart()
-    this.frame = requestAnimationFrame(this.tick)
+    return moving
   }
 }

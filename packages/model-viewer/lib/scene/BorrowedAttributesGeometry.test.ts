@@ -19,7 +19,7 @@ it('disposes only owned GPU resources and retains live borrowed CPU attributes',
   geometry.dispose()
   expect(geometry.getAttribute('position')).toBe(position)
   expect(geometry.getAttribute('skinIndex')).toBe(skin)
-  position.setX(0, 42)
+  position.array[0] = 42
   expect(geometry.getAttribute('position').getX(0)).toBe(42)
 })
 

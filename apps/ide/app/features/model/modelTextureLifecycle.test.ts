@@ -19,7 +19,10 @@ import { modelStateRuntime } from './modelStateRuntime.fixture'
 let viewerReady: Promise<void> = Promise.resolve()
 const viewers: Array<{
   texture: string
-  options: { materialContext?: { defaultTintMethod?: string; textures?: Record<string, string> } }
+  options: {
+    onLost: () => void
+    materialContext?: { defaultTintMethod?: string; textures?: Record<string, string> }
+  }
   updateGeometry: ReturnType<typeof vi.fn>
   setTexture: ReturnType<typeof vi.fn>
   setModel: ReturnType<typeof vi.fn>
@@ -42,6 +45,7 @@ vi.mock('./loadModelViewer', () => ({
         _geometry: unknown,
         public texture: string,
         public options: {
+          onLost: () => void
           materialContext?: { defaultTintMethod?: string; textures?: Record<string, string> }
         }
       ) {
@@ -356,6 +360,24 @@ describe('model texture lifecycle', () => {
     await vi.waitFor(() => expect(f.api.error[0]()).toBe('Invalid model'))
     expect(f.api.exposed.isReady()).toBe(false)
     expect(viewers[0]!.dispose).toHaveBeenCalledOnce()
+  })
+
+  it('still reports device loss after switching geometry on the same viewer', async () => {
+    const geometryIds = ['geometry.a', 'geometry.b']
+    vi.mocked(resolveGroupedPreviewAssets).mockResolvedValue({
+      geometries: geometryIds.map(geometryId => ({
+        geometryId,
+        geometryPath: 'RP/models/test.geo.json',
+        texturePaths: []
+      }))
+    } as never)
+    const f = fixture(true, { geometryIds })
+    await vi.waitFor(() => expect(f.api.exposed.isReady()).toBe(true))
+    await f.api.exposed.selectGeometry('geometry.b')
+    expect(viewers).toHaveLength(1)
+    viewers[0]!.options.onLost()
+    await flushPromises()
+    expect(f.api.error[0]()).toMatch(/graphics card/)
   })
 
   it('keeps an explicit geometry choice while its index lookup is pending', async () => {

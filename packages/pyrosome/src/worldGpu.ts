@@ -1,7 +1,15 @@
-import { acquireDevice } from './device'
+import { surfacePipeline, tileLayout } from './pipeline'
+import { perDevice } from './device'
 import { gpuPrimitive } from './primitive'
 import { createTarget } from './target'
-import { PAGE_WIDTH, CLOCK_MASK, FADE_MS, type WorldAtlas, type WorldPass } from './world'
+import {
+  terrainVertex,
+  PAGE_WIDTH,
+  CLOCK_MASK,
+  FADE_MS,
+  type WorldAtlas,
+  type WorldPass
+} from './world'
 
 const shader = (faceUv: string) => `
 struct Frame {view:mat4x4f,proj:mat4x4f,block:vec4i,fraction:vec4f,fog:vec4f,tints:array<vec4f,6>}
@@ -24,44 +32,20 @@ struct Out{
 }
 ${faceUv}
 fn low(a:u32)->i32{return i32(a<<16u)>>16u;}
-fn clip(origin:vec3i,point:vec3f)->vec4f{
+fn project(origin:vec3i,point:vec3f,uv:vec2f,id:u32,shade:f32,flags:u32,color:vec3f)->Out{
  let v=u.view*vec4f(vec3f(origin-u.block.xyz)-u.fraction.xyz+point/16.,1.);
  var p=u.proj*v;
  p.z=(p.z+p.w)*0.5;
- return p;
+ return Out(p,uv,id,shade,-v.z,flags,color);
 }
-fn depth(p:vec3f,origin:vec3i)->f32{
- return -(u.view*vec4f(vec3f(origin-u.block.xyz)-u.fraction.xyz+p/16.,1.)).z;
-}
-@vertex fn terrain(@builtin(instance_index) index:u32,@builtin(vertex_index) vertex:u32)->Out{
+@vertex fn terrain(@builtin(vertex_index) vertex:u32,@builtin(instance_index) index:u32)->Out{
  let i=index*4u;
  let a=data[i];let b=data[i+1u];let s=data[i+2u];let f=data[i+3u];
- let kind=i32(f&255u);
- let lights=(f>>8u)&255u;
  let k=array<u32,4>(1u,2u,0u,3u)[vertex];
- let base=vec3f(f32(low(a)),f32(i32(a)>>16u),f32(low(b)));
- var p:vec3f;
- var face=kind;
- var shade=1.;
- if(kind>=8){
-   let start=array<vec2f,4>(vec2f(0.),vec2f(16.),vec2f(0.,16.),vec2f(16.,0.))[kind-8];
-   let corner=select(16.-start,start,k==0u||k==3u);
-   p=base+vec3f(corner.x,select(0.,16.,k>=2u),corner.y);
-   face=4;
- }else{
-   let first=select(0u,1u,(lights&3u)+((lights>>4u)&3u)>((lights>>2u)&3u)+(lights>>6u));
-   let corner=(first+k)&3u;
-   let keep=kind==1||kind==2||kind==5;
-   let side=corner==1u||corner==2u;
-   let far=corner>=2u;
-   let x=base.y+select(0.,f32(s&65535u),select(far,side,keep));
-   let y=base.z+select(0.,f32(s>>16u),select(side,far,keep));
-   let light=(lights>>select((8u-corner*2u)&7u,corner*2u,keep))&3u;
-   shade=array<f32,6>(.66,.66,.5,1.,.82,.82)[kind]*(.42+.58*f32(light)/3.);
-   if(kind<2){p=vec3f(base.x,x,y);}else if(kind<4){p=vec3f(x,base.x,y);}else{p=vec3f(x,y,base.x);}
- }
+ ${terrainVertex(true)}
+ if(kind<8){shade*=.42+.58*f32(light)/3.;}
  let origin=origins[f>>16u];
- return Out(clip(origin.xyz,p),faceUv(face,p)/16.,b>>16u,shade,depth(p,origin.xyz),u32(origin.w),vec3f(0.));
+ return project(origin.xyz,p,faceUv(face,p)/16.,b>>16u,shade,u32(origin.w),vec3f(0.));
 }
 fn cell(i:u32)->f32{
  let word=data[4u+(i>>1u)];
@@ -71,7 +55,7 @@ fn cell(i:u32)->f32{
  let origin=vec3i(i32(data[0]),i32(data[1]),i32(data[2]));
  let p=point+16.*vec3f(cell(i*3u),cell(i*3u+1u),cell(i*3u+2u));
  let shade=array<f32,4>(1.,.5,.82,.66)[flags>>16u]*(.42+.58*color.a);
- return Out(clip(origin,p),uv/16.,flags&65535u,shade,depth(p,origin),0u,color.rgb);
+ return project(origin,p,uv/16.,flags&65535u,shade,0u,color.rgb);
 }
 @fragment fn fragment(in:Out)->@location(0) vec4f{
  let blend=mode==2u||mode==4u;
@@ -140,7 +124,6 @@ async function compile(device: GPUDevice, format: GPUTextureFormat, uv: string) 
   const layout = device.createPipelineLayout({ bindGroupLayouts: [global, local] })
   const module = device.createShaderModule({ code: shader(uv) })
   const mip = device.createShaderModule({ code: mipShader })
-  const blend: GPUBlendComponent = { srcFactor: 'one', dstFactor: 'one-minus-src-alpha' }
   const [mipper, pipelines] = await Promise.all([
     device.createComputePipelineAsync({
       layout: 'auto',
@@ -150,39 +133,17 @@ async function compile(device: GPUDevice, format: GPUTextureFormat, uv: string) 
       [0, 1, 2, 3, 4].map(mode => {
         const model = mode >= 3,
           alpha = mode === 2 || mode === 4
-        return device.createRenderPipelineAsync({
-          layout,
-          vertex: {
-            module,
-            entryPoint: model ? 'model' : 'terrain',
-            buffers: model
-              ? [
-                  {
-                    arrayStride: 28,
-                    attributes: [
-                      { offset: 0, shaderLocation: 0, format: 'float32x3' },
-                      { offset: 12, shaderLocation: 1, format: 'float32x2' },
-                      { offset: 20, shaderLocation: 2, format: 'unorm8x4' },
-                      { offset: 24, shaderLocation: 3, format: 'uint32' }
-                    ]
-                  }
-                ]
-              : []
-          },
-          primitive: { topology: model ? 'triangle-list' : 'triangle-strip', cullMode: 'back' },
-          depthStencil: {
-            depthWriteEnabled: !alpha,
-            depthCompare: 'less-equal',
-            format: 'depth24plus'
-          },
-          multisample: { count: 4 },
-          fragment: {
-            module,
-            entryPoint: 'fragment',
-            constants: { mode },
-            targets: [{ format, blend: alpha ? { color: blend, alpha: blend } : undefined }]
-          }
-        })
+        return device.createRenderPipelineAsync(
+          surfacePipeline(module, format, {
+            layout,
+            vertex: model ? 'model' : 'terrain',
+            buffers: model ? [tileLayout(true)] : [],
+            topology: model ? 'triangle-list' : 'triangle-strip',
+            cullMode: 'back',
+            blend: alpha,
+            mode
+          })
+        )
       })
     )
   ])
@@ -198,19 +159,17 @@ async function compile(device: GPUDevice, format: GPUTextureFormat, uv: string) 
     })
   }
 }
-const programs = new WeakMap<GPUDevice, ReturnType<typeof compile>>()
+const open = perDevice(compile)
 export async function gpuWorld(
   canvas: HTMLCanvasElement,
   uv: string,
-  lost?: () => void
+  lost: () => void = () => {}
 ): Promise<WorldPass | null> {
-  const connection = await acquireDevice()
-  if (!connection) return null
-  const { device, format } = connection
-  let pending = programs.get(device)
-  if (!pending) programs.set(device, (pending = compile(device, format, uv)))
-  const { mipper, pipelines, local, global, sampler } = await pending
-  const target = createTarget(canvas, device, format)
+  const gpu = await open(uv)
+  if (!gpu) return null
+  const { device, format } = gpu
+  const { mipper, pipelines, local, global, sampler } = gpu.programs
+  const target = createTarget(canvas, device, format, lost)
   if (!target) return null
   const queue = device.queue
   const allocate = (size: number, usage: number = GPUBufferUsage.STORAGE) =>
@@ -316,7 +275,6 @@ export async function gpuWorld(
   function use(mode: number) {
     if (current !== mode) pass.setPipeline(pipelines[(current = mode)]!)
   }
-  if (lost) connection.listeners.add(lost)
   return {
     maxLayers: device.limits.maxTextureArrayLayers,
     primitive: input => gpuPrimitive(device, format, () => pass, input),
@@ -406,7 +364,6 @@ export async function gpuWorld(
       target.end(pass)
     },
     dispose() {
-      if (lost) connection.listeners.delete(lost)
       target.dispose()
       for (const page of pages) page?.buffer.destroy()
       for (const b of [uniform, origins, colors, table]) b.destroy()

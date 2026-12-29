@@ -1,5 +1,6 @@
 import { openWorld, type BlockShape, type BlockBatch } from '@salpland/pyrosome/world'
-import { GuideList } from '@salpland/model-viewer/scene'
+import { frameLoop } from '@salpland/pyrosome/orbit'
+import { GuideList, reopen } from '@salpland/model-viewer/scene'
 import type * as Three from '@salpland/scene'
 import type { VoxelGpuMesh, WorldBlockLibrary } from '@salpland/ide-runtime/protocol'
 import { compileBedrockGeometry } from '@salpland/model-viewer/core'
@@ -100,13 +101,25 @@ export async function createVoxelRenderer(options: {
   library?: () => WorldBlockLibrary | null
   onFrame?: (deltaSeconds: number) => boolean
   onStats?: (stats: RendererStats) => void
+  /** The view stays empty, because its GPU went away and did not come back. */
+  onLost?: () => void
 }) {
+  // openWorld can signal loss while the scene module is still loading. Do not
+  // touch terrain or frame state until a live pass has been installed.
+  let disposed = false
+  let recovering = true
+  let interrupted = false
   const [three, initial] = await Promise.all([
     import('~/shared/preview/scenePrimitives'),
     openWorld(options.canvas, lost)
   ])
   let pass = initial
-  let recovering = false
+  if (interrupted) {
+    initial.dispose()
+    // The renderer is not exposed yet, so opening cannot be cancelled.
+    pass = (await reopen(openReplacement, () => false))!
+  }
+  recovering = false
   const guides = new GuideList()
   const atlas: VoxelAtlas = createVoxelAtlas(three, pass.maxLayers)
   let voxelTerrain = createVoxelTerrain(three, pass, atlas)
@@ -139,11 +152,8 @@ export async function createVoxelRenderer(options: {
    */
   const faceMaterials = new Map<string, Int32Array>()
   let materialGeneration = 0
-  let frameRequested = false
-  let animationHandle: number | null = null
+  const frames = frameLoop(renderFrame)
   let atlasFlushTimer: ReturnType<typeof setTimeout> | null = null
-  let lastFrame = 0
-  let disposed = false
   let width = 1
   let height = 1
   const size = { width, height }
@@ -454,13 +464,14 @@ export async function createVoxelRenderer(options: {
   // Region uploads and the decoded atlas are CPU-owned. While a replacement
   // device opens, apply edits to this same map and upload only its latest state.
   function lost(event?: Event) {
-    if (disposed || recovering) return
+    if (disposed) return
     event?.preventDefault()
+    if (recovering) {
+      interrupted = true
+      return
+    }
     recovering = true
-    if (animationHandle !== null) cancelAnimationFrame(animationHandle)
-    animationHandle = null
-    frameRequested = false
-    lastFrame = 0
+    frames.rest()
     for (const entry of regions.values()) {
       if (entry.models) releaseModels(entry.models)
       entry.models = undefined
@@ -471,9 +482,17 @@ export async function createVoxelRenderer(options: {
     if (event) options.canvas.addEventListener('webglcontextrestored', restore, { once: true })
     else restore()
   }
+  async function openReplacement() {
+    interrupted = false
+    const next = await openWorld(options.canvas, lost)
+    if (!interrupted) return next
+    next.dispose()
+    throw new Error('World graphics device lost while opening.')
+  }
   function restore() {
-    void openWorld(options.canvas, lost)
+    void reopen(openReplacement, () => disposed)
       .then(next => {
+        if (!next) return
         if (disposed) {
           next.dispose()
           return
@@ -484,7 +503,10 @@ export async function createVoxelRenderer(options: {
         for (const entry of regions.values()) buildRegion(entry.upload, entry)
         requestRender()
       })
-      .catch(error => console.error('Could not restore the world viewport', error))
+      .catch(error => {
+        console.error('Could not restore the world viewport', error)
+        options.onLost?.()
+      })
   }
 
   function clearModelCache() {
@@ -559,8 +581,11 @@ export async function createVoxelRenderer(options: {
     const ratio = Math.min(window.devicePixelRatio || 1, 2)
     const w = Math.floor(width * ratio),
       h = Math.floor(height * ratio)
-    if (options.canvas.width !== w) options.canvas.width = w
-    if (options.canvas.height !== h) options.canvas.height = h
+    const resized = options.canvas.width !== w || options.canvas.height !== h
+    if (resized) {
+      options.canvas.width = w
+      options.canvas.height = h
+    }
     perspective.aspect = width / height
     perspective.updateProjectionMatrix()
     const halfHeight = (orthographic.top - orthographic.bottom) / 2 || 10
@@ -569,7 +594,9 @@ export async function createVoxelRenderer(options: {
     orthographic.top = halfHeight
     orthographic.bottom = -halfHeight
     orthographic.updateProjectionMatrix()
-    requestRender()
+    // Resizing clears the canvas, so draw before this frame is shown.
+    if (resized && !recovering) frames.now()
+    else requestRender()
   }
 
   const near = new three.Vector3(),
@@ -616,11 +643,7 @@ export async function createVoxelRenderer(options: {
     return best
   }
 
-  function renderFrame(now: number) {
-    animationHandle = null
-    if (disposed) return
-    const delta = lastFrame ? Math.min(0.1, (now - lastFrame) / 1000) : 0
-    lastFrame = now
+  function renderFrame(delta: number, now: number) {
     const continuous = options.onFrame?.(delta) ?? false
     if (atlas.flush(now)) {
       if (!atlasFlushTimer) {
@@ -681,23 +704,19 @@ export async function createVoxelRenderer(options: {
         })
       }
     }
-    frameRequested = false
     // Fades advance per frame, so they keep frames coming until done.
-    if (active) requestRender()
-    else lastFrame = 0
+    return active
   }
 
   function requestRender() {
-    if (disposed || recovering || frameRequested) return
-    frameRequested = true
-    animationHandle = requestAnimationFrame(renderFrame)
+    if (!recovering) frames.request()
   }
 
   function dispose() {
     if (disposed) return
     disposed = true
     if (recovering) options.canvas.removeEventListener('webglcontextrestored', restore)
-    if (animationHandle !== null) cancelAnimationFrame(animationHandle)
+    frames.dispose()
     if (atlasFlushTimer !== null) clearTimeout(atlasFlushTimer)
     atlasFlushTimer = null
     clearRegions()

@@ -1,13 +1,20 @@
-import { linkProgram } from './program'
+import { glTexture, glSurface, tileAttributes, linkProgram } from './program'
 import { glPrimitives } from './primitive'
 import {
+  terrainVertex,
   CLOCK_MASK,
   FADE_MS,
   PAGE_WIDTH,
   type WorldPass,
-  type WorldFrame,
   type WorldAtlas
 } from './world'
+// WorldFrame is already laid out in std140 lanes for the two backends.
+const uniforms = `layout(std140) uniform Frame {
+ mat4 uView,uProjection;
+ ivec4 block;
+ vec4 fraction,fog;
+ vec3 uTints[6];
+};`
 const vertex = (uv: string) => /* glsl */ `#version 300 es
 precision highp float;
 precision highp int;
@@ -15,83 +22,37 @@ precision highp usampler2D;
 precision highp isampler2D;
 uniform usampler2D uQuads;
 uniform isampler2D uOrigins;
-uniform mat4 uView;
-uniform mat4 uProjection;
-uniform ivec3 uCameraBlock;
-uniform vec3 uCameraFraction;
-uniform int uFadeNow;
+${uniforms}
 out vec2 vVoxelUv;
 flat out int vMaterial;
 out float vLight;
-flat out vec3 vNormal;
+flat out float vShade;
 flat out int vFar;
 flat out int vFade;
 flat out float vFadeProgress;
 out float vFogDepth;
-vec3 faceNormal(int face) {
-  if (face == 0) return vec3(-1.0, 0.0, 0.0);
-  if (face == 1) return vec3(1.0, 0.0, 0.0);
-  if (face == 2) return vec3(0.0, -1.0, 0.0);
-  if (face == 4) return vec3(0.0, 0.0, -1.0);
-  if (face == 5) return vec3(0.0, 0.0, 1.0);
-  return vec3(0.0, 1.0, 0.0);
-}
 ${uv}
-int signed16(uint value) {
-  int bits = int(value & 0xffffu);
-  return bits >= 32768 ? bits - 65536 : bits;
+#define select(a,b,c) ((c)?(b):(a))
+int low(uint value) {
+  return int(value<<16u)>>16;
 }
 void main() {
-  int quad = gl_VertexID >> 2;
-  int k = gl_VertexID & 3;
-  uvec4 record = texelFetch(uQuads, ivec2(quad & ${PAGE_WIDTH - 1}, quad >> ${Math.log2(PAGE_WIDTH)}), 0);
-  int kind = int(record.w & 0xffu);
-  int lights = int((record.w >> 8u) & 0xffu);
-  vMaterial = int(record.y >> 16u);
-  vec3 p;
-  int textureFace;
-  int normalFace;
-  int light;
-  if (kind >= 8) {
-    vec3 base = vec3(float(signed16(record.x)), float(signed16(record.x >> 16u)), float(signed16(record.y)));
-    int part = kind - 8;
-    vec2 a = part == 0 ? vec2(0.0) : part == 1 ? vec2(16.0) : part == 2 ? vec2(0.0, 16.0) : vec2(16.0, 0.0);
-    vec2 b = vec2(16.0) - a;
-    vec2 corner = (k == 0 || k == 3) ? a : b;
-    p = base + vec3(corner.x, k >= 2 ? 16.0 : 0.0, corner.y);
-    textureFace = 4;
-    normalFace = 3;
-    light = 3;
-  } else {
-    float plane = float(signed16(record.x));
-    float u0 = float(signed16(record.x >> 16u));
-    float v0 = float(signed16(record.y));
-    float u1 = u0 + float(record.z & 0xffffu);
-    float v1 = v0 + float(record.z >> 16u);
-    int first = (lights & 3) + ((lights >> 4) & 3) > ((lights >> 2) & 3) + (lights >> 6) ? 1 : 0;
-    bool keep = kind == 1 || kind == 2 || kind == 5;
-    int corner = (first + k) & 3;
-    bool side = corner == 1 || corner == 2;
-    bool far = corner >= 2;
-    float u = (keep ? side : far) ? u1 : u0;
-    float v = (keep ? far : side) ? v1 : v0;
-    light = (lights >> (keep ? corner * 2 : (8 - corner * 2) & 7)) & 3;
-    if (kind < 2) p = vec3(plane, u, v);
-    else if (kind < 4) p = vec3(u, plane, v);
-    else p = vec3(u, v, plane);
-    textureFace = kind;
-    normalFace = kind;
-  }
-  vVoxelUv = faceUv(textureFace, p) / 16.0;
-  vLight = float(light) / 3.0;
-  vNormal = faceNormal(normalFace);
-  int slot = int(record.w >> 16u);
+  int quad=gl_VertexID>>2;
+  uint k=uint(gl_VertexID&3);
+  uvec4 q=texelFetch(uQuads,ivec2(quad&${PAGE_WIDTH - 1},quad>>${Math.log2(PAGE_WIDTH)}),0);
+  uint a=q.x,b=q.y,s=q.z,f=q.w;
+  ${terrainVertex(false)}
+  vMaterial=int(b>>16u);
+  vShade=shade;
+  vVoxelUv=faceUv(face,p)/16.;
+  vLight=float(light)/3.;
+  int slot = int(f>>16u);
   ivec4 originRecord = texelFetch(uOrigins, ivec2(slot & 255, slot >> 8), 0);
   vFar = originRecord.w & 1;
   vFade = (originRecord.w >> 1) & 3;
-  int elapsed = (uFadeNow - ((originRecord.w >> 3) & ${CLOCK_MASK})) & ${CLOCK_MASK};
+  int elapsed = (block.w - ((originRecord.w >> 3) & ${CLOCK_MASK})) & ${CLOCK_MASK};
   vFadeProgress = min(1.0, float(elapsed) / ${FADE_MS.toFixed(1)});
-  vec3 relative = vec3(originRecord.xyz - uCameraBlock) - uCameraFraction;
+  vec3 relative = vec3(originRecord.xyz - block.xyz) - fraction.xyz;
   vec4 view = uView * vec4(relative + p / 16.0, 1.0);
   vFogDepth = -view.z;
   gl_Position = uProjection * view;
@@ -107,14 +68,11 @@ uniform sampler2D uMaterialTable;
 uniform sampler2D uColorTable;
 ${solidPass ? '' : 'uniform float uTranslucent;'}
 ${model ? 'in vec4 fallback;' : ''}
-uniform vec3 uTints[6];
-uniform vec3 uFogColor;
-uniform float uFogNear;
-uniform float uFogFar;
+${uniforms}
 in vec2 vVoxelUv;
 flat in int vMaterial;
 in float vLight;
-flat in vec3 vNormal;
+flat in float vShade;
 flat in int vFar;
 flat in int vFade;
 flat in float vFadeProgress;
@@ -166,13 +124,11 @@ ${
     discard;
   }`
 }
-  vec3 n = vNormal;
-  float shade = n.y > 0.5 ? 1.0 : n.y < -0.5 ? 0.5 : abs(n.z) > 0.5 ? 0.82 : 0.66;
   float ambient = 0.42 + 0.58 * vLight;
-  vec3 lit = surface.rgb * shade * ambient;
-  float fogAmount = smoothstep(uFogNear, uFogFar, vFogDepth);
+  vec3 lit = surface.rgb * vShade * ambient;
+  float fogAmount = smoothstep(fraction.w, fog.w, vFogDepth);
   float alpha = ${solidPass ? '1.0' : 'uTranslucent > 0.5 ? ' + (model ? 'surface.a' : 'max(surface.a,0.55)*0.78') + ' : 1.0'};
-  vec3 color = mix(lit, uFogColor, fogAmount);
+  vec3 color = mix(lit, fog.xyz, fogAmount);
   fragColor = vec4(linearToSrgb(color)*alpha, alpha);
 }
 `
@@ -184,17 +140,18 @@ layout(location=1) in vec2 uv;
 layout(location=2) in vec4 color;
 layout(location=3) in uint flags;
 layout(location=4) in vec3 cell;
-uniform mat4 uView,uProjection;
-uniform ivec3 uOrigin,uCameraBlock;
-uniform vec3 uCameraFraction;
-out vec2 vVoxelUv;flat out int vMaterial;out float vLight;flat out vec3 vNormal;
+precision highp float;
+precision highp int;
+${uniforms}
+uniform ivec3 uOrigin;
+out vec2 vVoxelUv;flat out int vMaterial;out float vLight;flat out float vShade;
 flat out int vFar;flat out int vFade;flat out float vFadeProgress;out float vFogDepth;out vec4 fallback;
 void main(){
  vVoxelUv=uv/16.;vMaterial=int(flags&65535u);vLight=color.a;fallback=color;
  int face=int(flags>>16u);
- vNormal=face==0?vec3(0,1,0):face==1?vec3(0,-1,0):face==2?vec3(0,0,1):vec3(1,0,0);
+ vShade=face==0?1.:face==1?.5:face==2?.82:.66;
  vFar=0;vFade=0;vFadeProgress=0.;
- vec4 view=uView*vec4(vec3(uOrigin-uCameraBlock)-uCameraFraction+cell+point/16.,1.);
+ vec4 view=uView*vec4(vec3(uOrigin-block.xyz)-fraction.xyz+cell+point/16.,1.);
  vFogDepth=-view.z;gl_Position=uProjection*view;
 }`
 export function glWorld(
@@ -202,11 +159,7 @@ export function glWorld(
   uv: string,
   lost?: (event: Event) => void
 ): WorldPass {
-  const gl = canvas.getContext('webgl2', {
-    alpha: true,
-    antialias: true,
-    powerPreference: 'high-performance'
-  })!
+  const gl = glSurface(canvas, true, 'high-performance')!
   if (!gl) throw Error('WebGL2 unavailable')
   const multiDraw = gl.getExtension('WEBGL_multi_draw') as {
     multiDrawElementsWEBGL(
@@ -279,16 +232,8 @@ export function glWorld(
     gl.activeTexture(gl.TEXTURE0 + unit)
     gl.bindTexture(array ? gl.TEXTURE_2D_ARRAY : gl.TEXTURE_2D, texture)
   }
-  function allocate(unit: number, format: number, width: number, rows: number) {
-    const texture = gl.createTexture()
-    bind(unit, texture)
-    gl.texStorage2D(gl.TEXTURE_2D, 1, format, width, rows)
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST)
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST)
-    return texture
-  }
-  const table = allocate(2, gl.RGBA8, 256, 16),
-    colors = allocate(3, gl.RGBA8, 256, 16)
+  const table = glTexture(gl, 2, gl.RGBA8, 256, 16),
+    colors = glTexture(gl, 3, gl.RGBA8, 256, 16)
   let atlas: WebGLTexture | null = null,
     pixels: Uint8Array | undefined,
     uploaded = 0,
@@ -340,7 +285,9 @@ export function glWorld(
       gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, 256, 16, gl.RGBA, gl.UNSIGNED_BYTE, a.colors)
     version = a.version
   }
-  const tints = new Float32Array(18)
+  const frame = gl.createBuffer()
+  gl.bindBufferBase(gl.UNIFORM_BUFFER, 0, frame)
+  gl.bufferData(gl.UNIFORM_BUFFER, 272, gl.DYNAMIC_DRAW)
   const programs = [0, 1, 2].map(i => {
     const p = linkProgram(gl, i === 2 ? modelVertex : vertex(uv), fragmentSource(i === 0, i === 2))
     gl.useProgram(p)
@@ -350,21 +297,11 @@ export function glWorld(
     )
     return {
       p,
-      view: u('View'),
-      proj: u('Projection'),
-      block: u('CameraBlock'),
-      fraction: u('CameraFraction'),
-      now: u('FadeNow'),
-      tints: u('Tints'),
-      fog: u('FogColor'),
-      near: u('FogNear'),
-      far: u('FogFar'),
       alpha: u('Translucent'),
       origin: u('Origin')
     }
   })
-  let current = -1,
-    frame: WorldFrame
+  let current = -1
   function use(mode: number) {
     const program = programs[mode === 0 ? 0 : mode <= 2 ? 1 : 2]!
     if (mode === current) return program
@@ -373,30 +310,17 @@ export function glWorld(
     if (blend) gl.enable(gl.BLEND)
     else gl.disable(gl.BLEND)
     gl.depthMask(!blend)
-    const { data: d, words: w } = frame
     gl.useProgram(program.p)
-    gl.uniformMatrix4fv(program.view, false, d, 0, 16)
-    gl.uniformMatrix4fv(program.proj, false, d, 16, 16)
-    gl.uniform3i(program.block, w[32]!, w[33]!, w[34]!)
-    gl.uniform3fv(program.fraction, d, 36, 3)
-    gl.uniform1i(program.now, w[35]!)
-    gl.uniform3fv(program.fog, d, 40, 3)
-    gl.uniform1f(program.near, d[39]!)
-    gl.uniform1f(program.far, d[43]!)
-    gl.uniform3fv(program.tints, tints)
     gl.uniform1f(program.alpha, +blend)
     return program
   }
-  gl.enable(gl.DEPTH_TEST)
-  gl.depthFunc(gl.LEQUAL)
-  gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA)
   if (lost) canvas.addEventListener('webglcontextlost', lost)
   return {
     maxLayers: gl.getParameter(gl.MAX_ARRAY_TEXTURE_LAYERS),
     primitive: helpers.create,
     page(id, rows) {
       gl.deleteTexture(pages[id] ?? null)
-      pages[id] = rows ? allocate(0, gl.RGBA32UI, PAGE_WIDTH, rows) : null
+      pages[id] = rows ? glTexture(gl, 0, gl.RGBA32UI, PAGE_WIDTH, rows) : null
       ensureIndices(rows * PAGE_WIDTH)
     },
     upload,
@@ -404,7 +328,7 @@ export function glWorld(
       const rows = data.length / 1024
       if (rows !== originRows) {
         gl.deleteTexture(origin)
-        origin = allocate(1, gl.RGBA32I, 256, rows)
+        origin = glTexture(gl, 1, gl.RGBA32I, 256, rows)
         originRows = rows
         gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, 256, rows, gl.RGBA_INTEGER, gl.INT, data)
       } else {
@@ -425,8 +349,8 @@ export function glWorld(
     },
     begin(input, a) {
       current = -1
-      frame = input
-      for (let i = 0; i < 18; i++) tints[i] = frame.data[44 + i + Math.floor(i / 3)]!
+      gl.bindBufferBase(gl.UNIFORM_BUFFER, 0, frame)
+      gl.bufferSubData(gl.UNIFORM_BUFFER, 0, input.data)
       sync(a)
       bind(1, origin)
       gl.enable(gl.CULL_FACE)
@@ -470,11 +394,7 @@ export function glWorld(
           gl.bindVertexArray(array)
           gl.bindBuffer(gl.ARRAY_BUFFER, vb)
           gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, ib)
-          gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 28, 0)
-          gl.vertexAttribPointer(1, 2, gl.FLOAT, false, 28, 12)
-          gl.vertexAttribPointer(2, 4, gl.UNSIGNED_BYTE, true, 28, 20)
-          gl.vertexAttribIPointer(3, 1, gl.UNSIGNED_INT, 28, 24)
-          for (let i = 0; i < 4; i++) gl.enableVertexAttribArray(i)
+          tileAttributes(gl, true)
           const cells = capacity ? gl.createBuffer() : null
           if (cells) {
             gl.bindBuffer(gl.ARRAY_BUFFER, cells)
@@ -515,6 +435,7 @@ export function glWorld(
       helpers.dispose()
       for (const p of programs) gl.deleteProgram(p.p)
       for (const t of [...pages, origin, atlas, table, colors]) gl.deleteTexture(t)
+      gl.deleteBuffer(frame)
       gl.deleteBuffer(indexBuffer)
       gl.deleteVertexArray(vao)
     }

@@ -11,7 +11,9 @@ it('packs mirrored, rotated and translated poses at GPU precision without dirtyi
   bone.scale.set(-1.25, 2, 3)
   bone.position.set(-4, 7, 0.2)
   root.updateMatrixWorld(true)
-  const inverse = new Matrix4().makeRotationZ(1.3).setPosition(3, -2, 4)
+  const c = Math.cos(1.3),
+    s = Math.sin(1.3)
+  const inverse = new Matrix4().set(c, -s, 0, 3, s, c, 0, -2, 0, 0, 1, 4, 0, 0, 0, 1)
   const rig = new RigPose([bone], [inverse.elements], root)
   const expected = new Matrix4()
     .copy(root.matrixWorld)

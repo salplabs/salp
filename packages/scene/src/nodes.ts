@@ -90,7 +90,7 @@ export class Object3D {
       this.sync()
       force = true
     }
-    for (const child of this.children) child.updateMatrixWorld(force)
+    for (let i = 0; i < this.children.length; i++) this.children[i]!.updateMatrixWorld(force)
   }
   updateWorldMatrix(parents: boolean, children: boolean) {
     if (parents) this.parent?.updateWorldMatrix(true, false)
@@ -142,9 +142,7 @@ export class Object3D {
 }
 const worldUp = new Vector3(0, 1, 0)
 export class Group extends Object3D {}
-export class Bone extends Object3D {
-  readonly isBone = true
-}
+export class Bone extends Object3D {}
 export class Scene extends Object3D {}
 export class Camera extends Object3D {
   readonly matrixWorldInverse = new Matrix4()
@@ -179,7 +177,6 @@ export class Camera extends Object3D {
   }
 }
 export class PerspectiveCamera extends Camera {
-  readonly isPerspectiveCamera = true
   private view?: { width: number; height: number; x: number; y: number; w: number; h: number }
   constructor(
     public fov = 50,

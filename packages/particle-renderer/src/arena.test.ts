@@ -86,8 +86,8 @@ describe('ParticleArena', () => {
     second.spawnRotation.setFromAxisAngle(new Vector3(1, 0, 0), Math.PI / 3)
 
     expect(first.spawnRotation).not.toBe(second.spawnRotation)
-    expect(first.spawnRotation.equals(second.spawnRotation)).toBe(false)
-    expect(grown.spawnRotation.equals(new Quaternion())).toBe(true)
+    expect(first.spawnRotation.toArray()).not.toEqual(second.spawnRotation.toArray())
+    expect(grown.spawnRotation.toArray()).toEqual(new Quaternion().toArray())
   })
 
   it('has no growth or pool misses after a warmed burst', () => {

@@ -218,6 +218,13 @@ class ControllerRenderer {
       const pickerScope = { ...scope, array, [kind]: resourceNames() as MolangEnvironment }
       const molang = new Molang(pickerScope, { useCache: true })
       return (expression: unknown) => {
+        // Plain resource references are invariant. Only arrays and expressions
+        // need the Molang environment on subsequent frames.
+        const literal = typeof expression === 'string' ? RESOURCE_PATTERN.exec(expression) : null
+        if (literal && literal[1]!.toLowerCase() === kind && /^[a-z_]\w*$/i.test(literal[2]!)) {
+          const name = literal[2]!.toLowerCase()
+          return () => name
+        }
         const evaluate = compile(molang, pickerScope, expression)
         return () => {
           const value = evaluate()
@@ -267,10 +274,12 @@ class ControllerRenderer {
 
   /** Texture layers, bottom first, by the definition's paths. */
   texturePaths(textures: ReadonlyMap<string, unknown>): string[] {
-    return this.textureLayers.flatMap(layer => {
-      const path = textures.get(layer() ?? '')
-      return typeof path === 'string' ? [path] : []
-    })
+    const paths: string[] = []
+    for (let i = 0; i < this.textureLayers.length; i++) {
+      const path = textures.get(this.textureLayers[i]!() ?? '')
+      if (typeof path === 'string') paths.push(path)
+    }
+    return paths
   }
 
   /** Match every rule's pattern against `bones`, which rarely change between frames. */
@@ -299,6 +308,12 @@ class ControllerRenderer {
     for (let index = 0; index < visible.length; index++) shown[index]! |= visible[index]!
   }
 
+  readonly hiddenBones = (names: readonly string[]) => {
+    const columns = new BoneColumns([...names])
+    this.show(columns)
+    return hidden(columns)
+  }
+
   readonly show = (columns: BoneColumns) => {
     this.markShown(columns.names, columns.shown.fill(0))
     if (!columns.shown.includes(1)) columns.shown.fill(1)
@@ -318,8 +333,9 @@ class ControllerRenderer {
       if (!name) continue
       if (rule.pattern === '*') body = name
       const material = definitions.get(name)
-      for (const index of rule.matches)
-        names[index] = typeof material === 'string' ? material : undefined
+      const value = typeof material === 'string' ? material : undefined
+      if (rule.matches.length === names.length) names.fill(value)
+      else for (let j = 0; j < rule.matches.length; j++) names[rule.matches[j]!] = value
     }
     return body
   }
@@ -442,11 +458,7 @@ export class RenderControllerRuntime {
         material: this.definedMaterial(renderer.bodyMaterialName()) ?? material,
         lighting: renderer.lighting(),
         show: renderer.show,
-        hiddenBones: passBones => {
-          const columns = new BoneColumns([...passBones])
-          renderer.show(columns)
-          return hidden(columns)
-        }
+        hiddenBones: renderer.hiddenBones
       })
     }
 

@@ -352,7 +352,10 @@ export class GpuSurface implements Surface {
     if (!screen || !glyphs) return false
     const count = this.cull(scene)
     this.texts.change(this.changes.contents)
-    this.texts.layout(this.shown, this.lettersEnd(count, scene.scale), glyphs)
+    // From far away only frame names are visible, and frames come first.
+    const frames = this.shownFrames
+    const labels = scene.scale < HEADERS_SCALE ? frames : count
+    this.texts.layout(this.shown, labels, glyphs)
     this.upload()
     const isSharp = this.pickAtlas(scene, glyphs)
     this.writeSettings(scene, isSharp)
@@ -368,7 +371,6 @@ export class GpuSurface implements Surface {
     pass.draw(4)
     pass.setPipeline(programs.cards)
     pass.setVertexBuffer(0, this.visible.buffer)
-    const frames = this.shownFrames
     if (frames) pass.draw(4, frames)
     if (graph.wireEnd) {
       pass.setPipeline(programs.wires)
@@ -385,7 +387,7 @@ export class GpuSurface implements Surface {
     pass.setPipeline(programs.letters)
     pass.setBindGroup(1, this.glyphGroup!)
     pass.setVertexBuffer(0, this.letters.buffer)
-    this.drawLetters(pass, count, scene.scale)
+    this.drawLetters(pass, labels)
     if (scene.wirePin !== NONE) {
       pass.setPipeline(programs.loose)
       pass.draw((WIRE_STEPS + 1) * 2)
@@ -446,10 +448,14 @@ export class GpuSurface implements Surface {
     const { graph, changes, tables } = this
     const { nodes, contents, wires } = changes
     const { queue } = this.device
-    const arrays = [graph.box, graph.look, graph.parent, graph.row] as const
-    let isNew = !this.sceneGroup
-    for (let at = 0; at < 4; at++) isNew = tables[at]!.fit(arrays[at]!) || isNew
-    if (isNew) {
+    const [boxes, looks, parents, rows] = tables as [Mirror, Mirror, Mirror, Mirror]
+    // Always check all four buffers. One edit can grow several columns.
+    let isNew = boxes.fit(graph.box)
+    isNew = looks.fit(graph.look) || isNew
+    isNew = parents.fit(graph.parent) || isNew
+    isNew = rows.fit(graph.row) || isNew
+    if (isNew || !this.sceneGroup) {
+      const arrays = [graph.box, graph.look, graph.parent, graph.row] as const
       tables.forEach(({ buffer }, at) => queue.writeBuffer(buffer, 0, arrays[at]!))
       this.sceneGroup = this.device.createBindGroup({
         layout: this.programs.sceneLayout,
@@ -459,7 +465,6 @@ export class GpuSurface implements Surface {
         }))
       })
     } else {
-      const [boxes, looks, parents, rows] = tables as [Mirror, Mirror, Mirror, Mirror]
       boxes.send(graph.box, nodes, 4)
       looks.send(graph.look, nodes, 2)
       if (changes.order) parents.send(graph.parent, nodes, 1)
@@ -534,7 +539,7 @@ export class GpuSurface implements Surface {
     floats[15] = scene.wireY
     ints[16] = scene.legalTypes
     floats[17] = isStill ? 1 : (scale * FONT_SIZE) / atlas!.size
-    floats[18] = atlas!.ascent * atlas!.size
+    floats[18] = atlas!.baseline
     ints[19] = PINS + (scene.wirePin === NONE ? 0 : graph.pinType(scene.wirePin))
     floats[20] = scene.left
     floats[21] = scene.top
@@ -547,16 +552,10 @@ export class GpuSurface implements Surface {
     this.device.queue.writeBuffer(this.uniform, 0, this.settings)
   }
 
-  /** From far away, only the names of frames are shown, and frames come first. */
-  private lettersEnd(count: number, scale: number): number {
-    return scale < HEADERS_SCALE ? this.shownFrames : count
-  }
-
   /** One call to draw for all visible nodes whose glyphs are close to each other in memory. */
-  private drawLetters(pass: GPURenderPassEncoder, count: number, scale: number): void {
+  private drawLetters(pass: GPURenderPassEncoder, end: number): void {
     const { shown } = this
     const { first: firstLetter, count: letterCount } = this.texts
-    const end = this.lettersEnd(count, scale)
     // Nodes that were added together are next to each other, so sorting is not worth it.
     let start = 0
     let stop = 0
