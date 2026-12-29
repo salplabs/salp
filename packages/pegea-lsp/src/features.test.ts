@@ -311,6 +311,39 @@ it('puts problems where they are now, and gives them back to the server there', 
   expect(listener).toHaveBeenCalledWith(URI, diagnostics)
 })
 
+it('releases diagnostics on disconnect and on an empty report after edits removed the marks', async () => {
+  const { client, server, features, model } = await open('abc')
+  const problems = client.diagnostics.of(features.file)
+  const { marks } = problems
+  const listener = vi.fn()
+  client.diagnostics.subscribe(listener)
+  const range = { start: { line: 0, character: 1 }, end: { line: 0, character: 2 } }
+  const method = 'textDocument/publishDiagnostics'
+  const report = { uri: URI, version: 0, diagnostics: [{ range, message: 'old' }] }
+  server.notify(method, report)
+  expect(marks.length).toBe(1)
+  client.disconnect()
+  expect(marks.length).toBe(0)
+  // Queries alone cannot detect diagnostic objects retained without marks.
+  expect(problems).toMatchObject({ items: [] })
+  server.notify(method, report)
+  expect(listener).toHaveBeenCalledTimes(1)
+
+  const next = new TestServer()
+  await client.connect(next)
+  next.notify(method, { ...report, diagnostics: [{ range, message: 'new' }] })
+  expect(problems.next(0, 1)?.diagnostic.message).toBe('new')
+  model.edit({ changes: [{ from: 0, to: 3, insert: model.text.create('') }] })
+  client.documents.flush()
+  expect(marks.length).toBe(0)
+  const version = marks.version
+  next.notify(method, { uri: URI, version: 1, diagnostics: [] })
+  expect(problems).toMatchObject({ items: [] })
+  expect(marks.version).toBe(version)
+  expect(listener).toHaveBeenCalledTimes(3)
+  expect(listener).toHaveBeenLastCalledWith(URI, [])
+})
+
 it('colors what is visible, and moves the colors until there are new ones', async () => {
   const { server, model, view, features } = await open('one\n'.repeat(1000), {
     languageId: 'javascript',

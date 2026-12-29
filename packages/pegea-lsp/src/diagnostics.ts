@@ -72,7 +72,7 @@ export class FileDiagnostics {
 
   /** @internal */
   set(text: Text, version: number, items: readonly lsp.Diagnostic[]): void {
-    if (!items.length && !this.marks.length) return
+    if (!items.length) return this.clear()
     this.items = items
     const count = items.length
     const from = new Int32Array(count)
@@ -94,6 +94,12 @@ export class FileDiagnostics {
     }
     this.marks.set(from, to, value)
     this.file.catchUp(version, this.marks)
+  }
+
+  /** @internal */
+  clear(): void {
+    if (this.items.length) this.items = []
+    this.marks.clear()
   }
 
   /** @internal */
@@ -138,6 +144,6 @@ export class Diagnostics {
 
   /** Takes all problems away, once there is no server that could correct them. */
   clear(): void {
-    for (const file of this.documents.values()) this.files.get(file)?.marks.clear()
+    for (const file of this.documents.values()) this.files.get(file)?.clear()
   }
 }
