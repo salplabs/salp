@@ -350,8 +350,10 @@ export class Matrix4 extends Affine {
         y = b[i + 1]!,
         z = b[i + 2]!,
         w = b[i + 3]!
-      for (let j = 0; j < 4; j++)
-        t[i + j] = x * a[j]! + y * a[4 + j]! + z * a[8 + j]! + w * a[12 + j]!
+      t[i] = x * a[0]! + y * a[4]! + z * a[8]! + w * a[12]!
+      t[i + 1] = x * a[1]! + y * a[5]! + z * a[9]! + w * a[13]!
+      t[i + 2] = x * a[2]! + y * a[6]! + z * a[10]! + w * a[14]!
+      t[i + 3] = x * a[3]! + y * a[7]! + z * a[11]! + w * a[15]!
     }
     return t === product ? this.fromArray(t) : this
   }

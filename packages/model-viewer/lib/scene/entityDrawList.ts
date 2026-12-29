@@ -110,7 +110,8 @@ export class EntityDrawList {
     entry.mesh.stateVersion = obj.rig.stateVersion
 
     if (Array.isArray(materials)) {
-      for (const group of geometry.groups) {
+      for (let i = 0; i < geometry.groups.length; i++) {
+        const group = geometry.groups[i]!
         const material = materials[group.materialIndex ?? 0]
         if (material?.visible && group.count)
           this.add(obj, entry.mesh, material as EntityTextureMaterial, group.start, group.count)
