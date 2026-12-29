@@ -9,27 +9,25 @@ import {
   TooltipArea,
   ToolbarButton
 } from '@salpland/ui'
-import type { SourceControlPanelCommands, SourceControlPanelSnapshot } from './contracts'
+import type { SourceControl } from '../runtime/panels/sourceControl'
 
 export function ScmCommit(props: {
-  state: SourceControlPanelSnapshot
-  commands: SourceControlPanelCommands
+  scm: SourceControl
   checkout: () => void
   messageRef: (element: HTMLTextAreaElement) => void
 }) {
-  const conflicts = () => props.state.status?.entries.filter(entry => entry.conflict).length ?? 0
-  const sequence = () => (props.state.status?.rebaseInProgress ? 'Rebase' : 'Merge')
-  const staged = () =>
-    props.state.status?.entries.some(entry => entry.staged && !entry.conflict) ?? false
-  const ahead = () => props.state.status?.ahead ?? 0
-  const behind = () => props.state.status?.behind ?? 0
+  const conflicts = () => props.scm.groups().merge.length
+  const sequence = () => (props.scm.status()?.rebaseInProgress ? 'Rebase' : 'Merge')
+  const staged = () => props.scm.groups().staged.length > 0
+  const ahead = () => props.scm.status()?.ahead ?? 0
+  const behind = () => props.scm.status()?.behind ?? 0
   const branch = () =>
-    props.state.status?.detached
-      ? (props.state.status.head?.slice(0, 8) ?? 'HEAD')
-      : (props.state.status?.branch ?? 'No branch')
+    props.scm.status()?.detached
+      ? (props.scm.status()?.head?.slice(0, 8) ?? 'HEAD')
+      : (props.scm.status()?.branch ?? 'No branch')
   return (
     <div class="flex shrink-0 flex-col gap-1.5 px-2 pb-2">
-      <Show when={props.state.status?.mergeInProgress || props.state.status?.rebaseInProgress}>
+      <Show when={props.scm.status()?.mergeInProgress || props.scm.status()?.rebaseInProgress}>
         <SidebarNotice
           tone="warning"
           icon="git-merge"
@@ -37,16 +35,16 @@ export function ScmCommit(props: {
             <>
               <Button
                 size="xs"
-                disabled={props.state.busy || conflicts() > 0}
-                onClick={() => props.commands.act('continue')}
+                disabled={props.scm.busy() || conflicts() > 0}
+                onClick={() => props.scm.continueSequence()}
               >
                 Continue
               </Button>
               <Button
                 size="xs"
                 variant="ghost"
-                disabled={props.state.busy}
-                onClick={() => props.commands.act('requestAbort')}
+                disabled={props.scm.busy()}
+                onClick={() => props.scm.requestAbort()}
               >
                 Abort…
               </Button>
@@ -60,16 +58,18 @@ export function ScmCommit(props: {
         <Tooltip
           type="description"
           content={
-            props.state.status?.upstream ? `${branch()} → ${props.state.status.upstream}` : branch()
+            props.scm.status()?.upstream
+              ? `${branch()} → ${props.scm.status()!.upstream}`
+              : branch()
           }
           trigger={attributes => (
             <Button
               {...attributes}
               variant="ghost"
               size="xs"
-              icon={props.state.status?.detached ? 'git-commit-horizontal' : 'git-branch'}
+              icon={props.scm.status()?.detached ? 'git-commit-horizontal' : 'git-branch'}
               trailingIcon="chevron-down"
-              disabled={props.state.busy}
+              disabled={props.scm.busy()}
               onClick={props.checkout}
             >
               {branch()}
@@ -95,22 +95,22 @@ export function ScmCommit(props: {
       <Textarea
         ariaLabel="Commit message"
         placeholder={
-          props.state.status?.branch
-            ? `Message (⌘/Ctrl Enter to commit on “${props.state.status.branch}”)`
+          props.scm.status()?.branch
+            ? `Message (⌘/Ctrl Enter to commit on “${props.scm.status()!.branch}”)`
             : 'Commit message'
         }
-        value={props.state.message}
-        onValueChange={value => props.commands.setMessage(value)}
+        value={props.scm.message()}
+        onValueChange={value => props.scm.setMessage(value)}
         rows={1}
         autoResize
         maxRows={8}
-        disabled={props.state.busy}
+        disabled={props.scm.busy()}
         inputRef={props.messageRef}
         inputProps={{
           onKeyDown: event => {
             if (event.key === 'Enter' && (event.ctrlKey || event.metaKey)) {
               event.preventDefault()
-              if (props.state.canCommit && !props.state.busy) props.commands.commit()
+              if (props.scm.canCommit() && !props.scm.busy()) props.scm.commit()
             }
           }
         }}
@@ -126,9 +126,9 @@ export function ScmCommit(props: {
               variant="solid"
               tone="primary"
               icon="check"
-              disabled={!props.state.canCommit}
-              loading={props.state.busy}
-              onClick={() => props.commands.commit()}
+              disabled={!props.scm.canCommit()}
+              loading={props.scm.busy()}
+              onClick={() => props.scm.commit()}
             >
               {staged() ? 'Commit' : 'Commit All'}
             </Button>
@@ -136,7 +136,7 @@ export function ScmCommit(props: {
         />
         <Menu
           ariaLabel="Commit actions"
-          disabled={props.state.busy || !props.state.status?.entries.length}
+          disabled={props.scm.busy() || !props.scm.status()?.entries.length}
           renderTrigger={attributes => (
             <ToolbarButton
               {...attributes}
@@ -144,7 +144,7 @@ export function ScmCommit(props: {
               label="Commit actions"
               tone="primary"
               variant="solid"
-              disabled={props.state.busy || !props.state.status?.entries.length}
+              disabled={props.scm.busy() || !props.scm.status()?.entries.length}
             />
           )}
           groups={[
@@ -152,20 +152,20 @@ export function ScmCommit(props: {
               {
                 id: 'commit',
                 label: 'Commit',
-                disabled: !props.state.canCommit,
-                onSelect: () => props.commands.commit()
+                disabled: !props.scm.canCommit(),
+                onSelect: () => props.scm.commit()
               },
               {
                 id: 'all',
                 label: 'Commit All',
-                disabled: !props.state.canCommit,
-                onSelect: () => props.commands.commit({ all: true })
+                disabled: !props.scm.canCommit(),
+                onSelect: () => props.scm.commit({ all: true })
               },
               {
                 id: 'push',
                 label: 'Commit & Push',
-                disabled: !props.state.canCommit || !props.state.status?.upstream,
-                onSelect: () => props.commands.commit({ push: true })
+                disabled: !props.scm.canCommit() || !props.scm.status()?.upstream,
+                onSelect: () => props.scm.commit({ push: true })
               }
             ]
           ]}
@@ -176,17 +176,17 @@ export function ScmCommit(props: {
         fallback={
           <Show
             when={
-              props.state.status?.branch &&
-              !props.state.status.upstream &&
-              !props.state.status.detached
+              props.scm.status()?.branch &&
+              !props.scm.status()?.upstream &&
+              !props.scm.status()?.detached
             }
           >
             <Button
               block
               variant="soft"
               icon="cloud-upload"
-              disabled={props.state.busy}
-              onClick={() => props.commands.act('publish')}
+              disabled={props.scm.busy()}
+              onClick={() => props.scm.publishBranch()}
             >
               Publish Branch…
             </Button>
@@ -197,14 +197,14 @@ export function ScmCommit(props: {
           block
           variant="soft"
           icon="refresh-ccw"
-          disabled={props.state.busy}
-          onClick={() => props.commands.act('sync')}
+          disabled={props.scm.busy()}
+          onClick={() => props.scm.sync()}
         >
           {`Sync Changes ${behind() ? `${behind()}↓ ` : ''}${ahead() ? `${ahead()}↑` : ''}`.trim()}
         </Button>
       </Show>
-      <Show when={props.state.error}>
-        <SidebarNotice tone="danger">{props.state.error}</SidebarNotice>
+      <Show when={props.scm.error()}>
+        <SidebarNotice tone="danger">{props.scm.error()}</SidebarNotice>
       </Show>
     </div>
   )

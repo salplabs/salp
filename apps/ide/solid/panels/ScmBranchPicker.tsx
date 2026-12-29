@@ -1,21 +1,18 @@
 import { createEffect, createMemo, createSignal, onSettled, untrack } from 'solid-js'
 import { CommandPalette } from '@salpland/ui'
-import type { SourceControlPanelCommands, SourceControlPanelSnapshot } from './contracts'
+import type { SourceControl } from '../runtime/panels/sourceControl'
 
 // Git forbids colons in branch names, so this action cannot shadow a branch.
 const CREATE_BRANCH = 'create:branch'
 
 export function ScmBranchPicker(props: {
-  state: SourceControlPanelSnapshot
-  commands: SourceControlPanelCommands
+  scm: SourceControl
   mode: 'checkout' | 'delete' | null
   onClose: () => void
 }) {
   const [query, setQuery] = createSignal('')
-  const revision = createMemo(() => props.state.revision)
-  let pending:
-    | { action: 'checkout' | 'create' | 'delete'; name: string; revision: number }
-    | undefined
+  const revision = () => props.scm.revision()
+  let pending: { run: () => unknown; revision: number } | undefined
   let disposed = false
   createEffect(revision, () => {
     pending = undefined
@@ -44,13 +41,14 @@ export function ScmBranchPicker(props: {
             {
               id: CREATE_BRANCH,
               label: name ? `Create new branch “${name}”` : 'Create new branch…',
-              description: `from ${props.state.status?.branch ?? 'HEAD'}`,
+              description: `from ${props.scm.status()?.branch ?? 'HEAD'}`,
               icon: 'git-branch-plus',
               disabled: !name
             }
           ]
         : []),
-      ...props.state.branches
+      ...props.scm
+        .branches()
         .filter(
           branch =>
             (props.mode !== 'delete' || !branch.current) &&
@@ -61,7 +59,7 @@ export function ScmBranchPicker(props: {
           label: branch.name,
           description: branch.subject,
           icon: branch.current ? 'check' : 'git-branch',
-          disabled: props.state.busy
+          disabled: props.scm.busy()
         }))
     ]
   })
@@ -77,9 +75,15 @@ export function ScmBranchPicker(props: {
       placeholder="Select a branch or type a new name"
       items={items()}
       onSelect={id => {
+        const { checkout, createBranch, deleteBranch } = props.scm
+        const name = query().trim().replace(/\s+/g, '-')
         pending = {
-          action: id === CREATE_BRANCH ? 'create' : props.mode === 'delete' ? 'delete' : 'checkout',
-          name: id === CREATE_BRANCH ? query().trim().replace(/\s+/g, '-') : id,
+          run:
+            id === CREATE_BRANCH
+              ? () => createBranch(name)
+              : props.mode === 'delete'
+                ? () => deleteBranch(id)
+                : () => checkout(id),
           revision: untrack(revision)
         }
       }}
@@ -88,8 +92,7 @@ export function ScmBranchPicker(props: {
 
         pending = undefined
 
-        if (!disposed && action && untrack(revision) === action.revision)
-          props.commands.branch(action.action, action.name)
+        if (!disposed && action && untrack(revision) === action.revision) action.run()
       }}
     />
   )

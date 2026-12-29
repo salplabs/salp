@@ -5,7 +5,7 @@ import type { NativePanelsCommands, NativePanelsSnapshot } from '../../panels/co
 import { useAgentPanel } from './agent'
 import { useExtensionsPanel } from './extensions'
 import { useSearchPanel } from './search'
-import { useSourceControlPanel } from './sourceControl'
+import { createSourceControl } from './sourceControl'
 import { useWorldsPanel } from './worlds'
 import type { PanelDependencies } from './owner'
 
@@ -17,7 +17,7 @@ export function useWorkbenchPanels(
   }
 ) {
   const search = useSearchPanel(options)
-  const sourceControl = useSourceControlPanel(options)
+  const sourceControl = createSourceControl(options)
   const agent = useAgentPanel(options)
   const worlds = useWorldsPanel({
     ...options,
@@ -37,14 +37,13 @@ export function useWorkbenchPanels(
   )
   const commands: NativePanelsCommands = {
     search: search.commands,
-    sourceControl: sourceControl.commands,
     agent: agent.commands,
     worlds: worlds.commands,
     extensions: extensions.commands
   }
   const state: NativePanelsSnapshot = {
     search: search.state,
-    sourceControl: sourceControl.state,
+    sourceControl,
     agent: agent.state,
     worlds: worlds.state,
     extensions: extensions.state

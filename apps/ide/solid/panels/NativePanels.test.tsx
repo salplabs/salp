@@ -2,6 +2,9 @@ import { fireEvent, render } from '@solidjs/testing-library'
 import { screen, waitFor, within } from '@testing-library/dom'
 import { createSignal, flush, OBSERVE } from 'solid-js'
 import { beforeAll, describe, expect, it, vi } from 'vitest'
+import type { GitPublishPlan, GitStatus } from '@salpland/ide-runtime/protocol'
+import { createPublish } from '../runtime/panels/publish'
+import type { SourceControl } from '../runtime/panels/sourceControl'
 import type { SidebarHostSnapshot } from '../sidebar/contracts'
 import { SolidSidebarProvider } from '../sidebar/SidebarContext'
 import { createPanelDraftCache } from '../sidebar/useLocalPanelDraft'
@@ -12,6 +15,24 @@ import type { NativePanelsCommands, NativePanelsSnapshot, NativePanelId } from '
 beforeAll(preloadNativePanels)
 
 const base = { revision: 1, loading: false, error: null }
+const status: GitStatus = {
+  available: true,
+  isRepository: true,
+  supported: true,
+  projectRoot: '/',
+  repositoryRoot: '/',
+  gitVersion: '2',
+  branch: 'main',
+  upstream: null,
+  head: 'abc',
+  ahead: 0,
+  behind: 0,
+  detached: false,
+  mergeInProgress: false,
+  rebaseInProgress: false,
+  entries: [],
+  message: null
+}
 function fixture() {
   const state: NativePanelsSnapshot = {
     search: {
@@ -39,42 +60,37 @@ function fixture() {
       confirmReplace: null
     },
     sourceControl: {
-      ...base,
-      hasGit: true,
-      icons: {},
-      supported: true,
-      busy: false,
-      status: {
-        available: true,
-        isRepository: true,
-        supported: true,
-        projectRoot: '/',
-        repositoryRoot: '/',
-        gitVersion: '2',
-        branch: 'main',
-        upstream: null,
-        head: 'abc',
-        ahead: 0,
-        behind: 0,
-        detached: false,
-        mergeInProgress: false,
-        rebaseInProgress: false,
-        entries: [],
-        message: null
-      },
-      rows: [],
-      history: [],
-      branches: [],
-      message: '',
-      canCommit: false,
-      historyLoading: false,
-      historyError: null,
-      historyHasMore: false,
-      viewMode: 'list',
-      discard: null,
-      abortToken: null,
-      publish: null
-    },
+      revision: () => 1,
+      refreshing: () => false,
+      error: () => null,
+      hasGit: () => true,
+      supported: () => true,
+      busy: () => false,
+      status: () => status,
+      groups: () => ({ merge: [], staged: [], changes: [] }),
+      rows: () => [],
+      history: () => [],
+      branches: () => [],
+      message: () => '',
+      canCommit: () => false,
+      historyLoading: () => false,
+      historyError: () => null,
+      historyHasMore: () => false,
+      viewMode: () => 'list',
+      confirmation: () => null,
+      publishing: () => null,
+      refresh: vi.fn(),
+      setMessage: vi.fn(),
+      commit: vi.fn(),
+      publishBranch: vi.fn(),
+      loadMoreHistory: vi.fn(),
+      retryHistory: vi.fn(),
+      checkout: vi.fn(),
+      createBranch: vi.fn(),
+      deleteBranch: vi.fn(),
+      historyMenu: vi.fn(() => []),
+      rowMenu: vi.fn(() => [])
+    } satisfies Partial<SourceControl> as unknown as SourceControl,
     agent: {
       ...base,
       threadCount: 1,
@@ -170,27 +186,6 @@ function fixture() {
       prepareMenu: vi.fn(() => []),
       runMenu: vi.fn()
     },
-    sourceControl: {
-      act: vi.fn(),
-      setMessage: vi.fn(),
-      setViewMode: vi.fn(),
-      commit: vi.fn(),
-      toggle: vi.fn(),
-      open: vi.fn(),
-      openFile: vi.fn(),
-      stage: vi.fn(),
-      requestDiscard: vi.fn(),
-      settleDiscard: vi.fn(async () => {}),
-      settleAbort: vi.fn(async () => {}),
-      updatePublish: vi.fn(),
-      reviewPublish: vi.fn(async () => {}),
-      settlePublish: vi.fn(async () => {}),
-      branch: vi.fn(),
-      loadMore: vi.fn(),
-      retryHistory: vi.fn(),
-      prepareMenu: vi.fn(() => []),
-      runMenu: vi.fn()
-    },
     agent: {
       filter: vi.fn(),
       summon: vi.fn(),
@@ -276,12 +271,12 @@ describe('lazy panels', () => {
 describe('native activity panels', () => {
   it('shows the current branch and sync distance in the source control header', () => {
     const test = mount('sourceControl', state => {
-      state.sourceControl.status = {
-        ...state.sourceControl.status!,
+      state.sourceControl.status = () => ({
+        ...status,
         branch: 'feature/polish',
         ahead: 2,
         behind: 1
-      }
+      })
     })
     const header = test.view.getByRole('heading', { name: 'Source Control' }).closest('header')!
     expect(header.textContent).toContain('feature/polish')
@@ -331,26 +326,26 @@ describe('native activity panels', () => {
 
   it('shows the actual desktop capability boundary without exposing unavailable Git controls', () => {
     const test = mount('sourceControl', state => {
-      state.sourceControl.hasGit = false
+      state.sourceControl.hasGit = () => false
     })
     expect(test.view.getByText('Source control lives in the desktop app')).toBeDefined()
     expect(test.view.queryByRole('textbox', { name: 'Commit message' })).toBeNull()
     expect(test.view.queryByRole('button', { name: 'Stage All Changes' })).toBeNull()
     fireEvent.click(test.view.getByRole('button', { name: 'Refresh Source Control' }))
-    expect(test.commands.sourceControl.act).toHaveBeenCalledWith('refresh')
+    expect(test.state.sourceControl.refresh).toHaveBeenCalledOnce()
     finish(test)
   })
   it('shows a failed initial Git status and lets the user retry', () => {
     const test = mount('sourceControl', state => {
-      state.sourceControl.status = null
-      state.sourceControl.supported = false
-      state.sourceControl.loading = false
-      state.sourceControl.error = 'Git index unreadable'
+      state.sourceControl.status = () => null
+      state.sourceControl.supported = () => false
+      state.sourceControl.refreshing = () => false
+      state.sourceControl.error = () => 'Git index unreadable'
     })
     expect(test.view.getByText('Git index unreadable')).toBeDefined()
     expect(test.view.queryByLabelText('Loading source control')).toBeNull()
     fireEvent.click(test.view.getByRole('button', { name: 'Refresh Source Control' }))
-    expect(test.commands.sourceControl.act).toHaveBeenCalledWith('refresh')
+    expect(test.state.sourceControl.refresh).toHaveBeenCalledOnce()
     finish(test)
   })
   it('renders Search results and routes search edits, submit, and preview opens to the shared owner', () => {
@@ -528,91 +523,79 @@ describe('native activity panels', () => {
   })
   it('routes Source Control commit shortcuts without creating another Git manager', () => {
     const test = mount('sourceControl', state => {
-      state.sourceControl.canCommit = true
+      state.sourceControl.canCommit = () => true
     })
     const input = test.view.getByRole('textbox', { name: 'Commit message' })
     fireEvent.input(input, { target: { value: 'Commit title' } })
     fireEvent.keyDown(input, { key: 'Enter', ctrlKey: true })
-    expect(test.commands.sourceControl.setMessage).toHaveBeenCalledWith('Commit title')
-    expect(test.commands.sourceControl.commit).toHaveBeenCalledOnce()
+    expect(test.state.sourceControl.setMessage).toHaveBeenCalledWith('Commit title')
+    expect(test.state.sourceControl.commit).toHaveBeenCalledOnce()
     finish(test)
   })
   it('opens the publish review from Publish Branch', () => {
     const test = mount('sourceControl')
     fireEvent.click(test.view.getByRole('button', { name: 'Publish Branch…' }))
-    expect(test.commands.sourceControl.act).toHaveBeenCalledWith('publish')
+    expect(test.state.sourceControl.publishBranch).toHaveBeenCalledOnce()
     finish(test)
   })
-  it('shows the remote, push URL, branch and commit before publishing', async () => {
+  /** The dialog over its real form; only Git itself is a fake. */
+  function mountPublish(plan: Omit<GitPublishPlan, 'branch' | 'head' | 'subject'>) {
+    const git = {
+      busy: () => false,
+      publish: vi.fn(async () => true),
+      publishPlan: vi.fn(async () => ({
+        branch: 'main',
+        head: '0123456789abcdef0123456789abcdef01234567',
+        subject: 'Add the pack',
+        ...plan
+      }))
+    }
+    const close = vi.fn()
     const test = mount('sourceControl', state => {
-      state.sourceControl.publish = {
-        token: 4,
-        loading: false,
-        pending: false,
-        plan: {
-          branch: 'main',
-          head: '0123456789abcdef0123456789abcdef01234567',
-          subject: 'Add the pack',
-          remotes: [
-            { name: 'fork', pushUrls: ['git@example.com:me/pack.git'] },
-            {
-              name: 'origin',
-              pushUrls: ['ssh://git@example.com/team/pack.git', '/srv/mirror/pack.git']
-            }
-          ],
-          newRemote: null
-        },
-        remote: 'origin',
-        name: 'origin',
-        url: '',
-        reviewed: null,
-        error: null,
-        stale: true
-      }
+      const publish = createPublish(git, () => true, close)
+      state.sourceControl.publishing = () => publish
+    })
+    return { ...test, git, close }
+  }
+  it('shows the remote, push URL, branch and commit before publishing', async () => {
+    const pushUrls = ['ssh://git@example.com/team/pack.git', '/srv/mirror/pack.git']
+    const test = mountPublish({
+      remotes: [
+        { name: 'fork', pushUrls: ['git@example.com:me/pack.git'] },
+        { name: 'origin', pushUrls }
+      ],
+      newRemote: null
     })
     const dialog = await screen.findByRole('dialog', { name: 'Publish branch' })
-    const details = within(dialog).getByLabelText('Publish details').textContent
+    const details = (await within(dialog).findByLabelText('Publish details')).textContent
     expect(details).toContain('Remoteorigin')
     expect(details).toContain('Push URLsssh://git@example.com/team/pack.git/srv/mirror/pack.git')
     expect(details).toContain('Branchmain')
     expect(details).toContain('0123456789ab Add the pack')
-    expect(dialog.textContent).toContain('The branch, commit or remote changed.')
     expect(within(dialog).getByRole('combobox', { name: 'Remote' })).toBeTruthy()
     fireEvent.click(within(dialog).getByRole('button', { name: 'Publish' }))
-    expect(test.commands.sourceControl.settlePublish).toHaveBeenCalledWith(4, true)
+    expect(test.git.publish).toHaveBeenCalledWith(
+      expect.objectContaining({ remote: 'origin', newRemoteUrl: null, pushUrls })
+    )
+    await waitFor(() => expect(test.close).toHaveBeenCalledOnce())
     finish(test)
   })
   it('asks for a new remote and reviews it before offering Publish', async () => {
-    const test = mount('sourceControl', state => {
-      state.sourceControl.publish = {
-        token: 5,
-        loading: false,
-        pending: false,
-        plan: { branch: 'main', head: 'abc', subject: 'First', remotes: [], newRemote: null },
-        remote: '',
-        name: 'origin',
-        url: 'git@example.com:me/pack.git',
-        reviewed: null,
-        error: null,
-        stale: false
-      }
-    })
+    const test = mountPublish({ remotes: [], newRemote: null })
     const dialog = await screen.findByRole('dialog', { name: 'Publish branch' })
+    const url = await within(dialog).findByRole('textbox', { name: 'Remote URL' })
     expect(within(dialog).queryByRole('combobox', { name: 'Remote' })).toBeNull()
     expect(within(dialog).queryByRole('button', { name: 'Publish' })).toBeNull()
-    fireEvent.input(within(dialog).getByRole('textbox', { name: 'Remote URL' }), {
-      target: { value: '/srv/pack.git' }
-    })
-    expect(test.commands.sourceControl.updatePublish).toHaveBeenCalledWith(5, {
-      url: '/srv/pack.git'
-    })
+    fireEvent.input(url, { target: { value: '/srv/pack.git' } })
+    flush()
     fireEvent.click(within(dialog).getByRole('button', { name: 'Review' }))
-    expect(test.commands.sourceControl.reviewPublish).toHaveBeenCalledWith(5)
+    expect(test.git.publishPlan).toHaveBeenLastCalledWith({ name: 'origin', url: '/srv/pack.git' })
+    expect(test.git.publish).not.toHaveBeenCalled()
     finish(test)
   })
   it('connects commit-history context menus to the guarded Source Control owner', () => {
     const test = mount('sourceControl', state => {
-      state.sourceControl.history = [
+      state.sourceControl.history = () => [
         {
           hash: 'abcdef',
           shortHash: 'abc',
@@ -625,12 +608,12 @@ describe('native activity panels', () => {
       ]
     })
     fireEvent.contextMenu(test.view.getByRole('treeitem', { name: /Restore history actions/ }))
-    expect(test.commands.sourceControl.prepareMenu).toHaveBeenCalledWith('history:abcdef', [])
+    expect(test.state.sourceControl.historyMenu).toHaveBeenCalledWith('abcdef')
     finish(test)
   })
   it('loads another commit-history page through the canonical Source Control owner', () => {
     const test = mount('sourceControl', state => {
-      state.sourceControl.history = [
+      state.sourceControl.history = () => [
         {
           hash: 'abcdef',
           shortHash: 'abc',
@@ -641,19 +624,19 @@ describe('native activity panels', () => {
           body: ''
         }
       ]
-      state.sourceControl.historyHasMore = true
+      state.sourceControl.historyHasMore = () => true
     })
     fireEvent.click(test.view.getByRole('button', { name: 'Load more commits' }))
-    expect(test.commands.sourceControl.loadMore).toHaveBeenCalledOnce()
+    expect(test.state.sourceControl.loadMoreHistory).toHaveBeenCalledOnce()
     finish(test)
   })
   it.each([false, true])(
     'shows a history failure with retry without claiming there are no commits (retained rows: %s)',
     retained => {
       const test = mount('sourceControl', state => {
-        state.sourceControl.historyError = 'Git is temporarily unavailable'
+        state.sourceControl.historyError = () => 'Git is temporarily unavailable'
         if (retained) {
-          state.sourceControl.history = [
+          state.sourceControl.history = () => [
             {
               hash: 'abcdef',
               shortHash: 'abc',
@@ -664,7 +647,7 @@ describe('native activity panels', () => {
               body: ''
             }
           ]
-          state.sourceControl.historyHasMore = true
+          state.sourceControl.historyHasMore = () => true
         }
       })
       expect(
@@ -675,13 +658,13 @@ describe('native activity panels', () => {
       if (retained)
         expect(test.view.getByRole('treeitem', { name: /Retained commit/ })).toBeTruthy()
       fireEvent.click(test.view.getByRole('button', { name: 'Retry history' }))
-      expect(test.commands.sourceControl.retryHistory).toHaveBeenCalledOnce()
+      expect(test.state.sourceControl.retryHistory).toHaveBeenCalledOnce()
       finish(test)
     }
   )
   it('opens commit details with the complete author, body and hash', async () => {
     const test = mount('sourceControl', state => {
-      state.sourceControl.history = [
+      state.sourceControl.history = () => [
         {
           hash: 'abcdef1234567890',
           shortHash: 'abc',
@@ -798,7 +781,7 @@ describe('native activity panels', () => {
     }
     finish(test)
     const changed = mount('sourceControl', state => {
-      state.sourceControl.status!.entries = [
+      const entries = [
         {
           path: 'a.json',
           directory: false,
@@ -811,6 +794,8 @@ describe('native activity panels', () => {
           untracked: false
         }
       ]
+      state.sourceControl.status = () => ({ ...status, entries })
+      state.sourceControl.groups = () => ({ merge: [], staged: entries, changes: entries })
     })
     fireEvent.keyDown(changed.view.getByRole('button', { name: 'More Actions' }), {
       key: 'ArrowDown'
@@ -938,7 +923,7 @@ describe('native activity panels', () => {
   })
   function branchPicker() {
     const test = fixture()
-    test.state.sourceControl.branches = [
+    test.state.sourceControl.branches = () => [
       { name: '__create__', current: false, commit: 'abc', subject: 'Initial commit' }
     ]
     let setMode!: (mode: 'checkout' | 'delete' | null) => unknown
@@ -947,8 +932,7 @@ describe('native activity panels', () => {
       setMode = changeMode
       return (
         <ScmBranchPicker
-          state={test.state.sourceControl}
-          commands={test.commands.sourceControl}
+          scm={test.state.sourceControl}
           mode={mode()}
           onClose={() => changeMode(null)}
         />
@@ -974,10 +958,9 @@ describe('native activity panels', () => {
       }
       flush()
       await waitFor(() =>
-        expect(test.commands.sourceControl.branch).toHaveBeenCalledExactlyOnceWith(
-          mode,
-          '__create__'
-        )
+        expect(
+          test.state.sourceControl[mode === 'delete' ? 'deleteBranch' : 'checkout']
+        ).toHaveBeenCalledExactlyOnceWith('__create__')
       )
       view.unmount()
     }
@@ -993,10 +976,7 @@ describe('native activity panels', () => {
     fireEvent.keyDown(input, { key: 'Enter' })
     flush()
     await waitFor(() =>
-      expect(test.commands.sourceControl.branch).toHaveBeenCalledExactlyOnceWith(
-        'create',
-        'new-branch'
-      )
+      expect(test.state.sourceControl.createBranch).toHaveBeenCalledExactlyOnceWith('new-branch')
     )
     setMode('checkout')
     flush()

@@ -43,25 +43,22 @@ export function SectionMenu(props: SectionMenuProps) {
     untrack(() => {
       if (disposed || props.disabled) return undefined
       const action = props.actions.find(candidate => candidate.id === id)
-      if (
-        !action ||
-        action.hidden ||
-        action.disabled ||
-        action.loading ||
-        (props.overflowOnly && !action.overflow)
-      )
-        return undefined
+      if (!action || !included(action) || action.disabled || action.loading) return undefined
       return { run: action.run, owner: action }
     })
   const runCurrent = (id: string) => {
     const action = currentAction(id)
     if (action) void Reflect.apply(action.run, action.owner, [])
   }
-  const groups = createMemo(() => {
+  const included = (action: SidebarAction) =>
+    !action.hidden && (!props.overflowOnly || !!action.overflow)
+  const filled = createMemo(() => props.actions.some(included))
+  // Only an open menu reads its items.
+  const groups = () => {
     const result: MenuItem[][] = []
     let previousGroup: string | undefined
     for (const action of props.actions) {
-      if (action.hidden || (props.overflowOnly && !action.overflow)) continue
+      if (!included(action)) continue
       if (!result.length || action.group !== previousGroup) result.push([])
       result[result.length - 1]!.push({
         id: action.id,
@@ -82,9 +79,9 @@ export function SectionMenu(props: SectionMenuProps) {
       previousGroup = action.group
     }
     return result
-  })
+  }
   return (
-    <Show when={groups().length}>
+    <Show when={filled()}>
       <Menu
         groups={groups()}
         ariaLabel={props.ariaLabel ?? 'More Actions'}

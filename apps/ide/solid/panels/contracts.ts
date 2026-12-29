@@ -1,15 +1,7 @@
-import type {
-  GitBranch,
-  GitHistoryEntry,
-  GitPublishPlan,
-  GitPublishRemote,
-  GitStatus,
-  ProjectSearchMatch,
-  WorldSyncPlan
-} from '@salpland/ide-runtime/protocol'
+import type { ProjectSearchMatch, WorldSyncPlan } from '@salpland/ide-runtime/protocol'
 import type { MinecraftEdition } from '@salpland/protocol'
 import type { ThreadStatus } from '~/workbench/agent/threadStatus'
-import type { ScmRow } from '~/utils/scmRows'
+import type { SourceControl } from '../runtime/panels/sourceControl'
 
 export type PanelMenuItem = {
   id: string
@@ -57,73 +49,6 @@ export type SearchPanelCommands = {
   requestReplaceAll(): void
   settleReplace(token: number, confirmed: boolean): Promise<void>
   prepareMenu(key: string | null): PanelMenu
-  runMenu(id: string): void
-}
-export type ScmAction =
-  | 'refresh'
-  | 'stageAll'
-  | 'unstageAll'
-  | 'discardAll'
-  | 'fetch'
-  | 'pull'
-  | 'push'
-  | 'publish'
-  | 'sync'
-  | 'init'
-  | 'continue'
-  | 'requestAbort'
-export type SourceControlPanelSnapshot = PanelBase & {
-  hasGit: boolean
-  icons: Record<string, { icon: string; color?: string }>
-  supported: boolean
-  busy: boolean
-  status: GitStatus | null
-  rows: ScmRow[]
-  history: GitHistoryEntry[]
-  historyLoading: boolean
-  historyError: string | null
-  historyHasMore: boolean
-  branches: GitBranch[]
-  message: string
-  canCommit: boolean
-  viewMode: 'list' | 'tree'
-  discard: { token: number; paths: string[]; untracked: number } | null
-  abortToken: number | null
-  publish: ScmPublishState | null
-}
-/** `remote` names a configured remote; an empty string adds `name`/`url` as a new one. */
-export type ScmPublishState = {
-  token: number
-  loading: boolean
-  pending: boolean
-  plan: GitPublishPlan | null
-  remote: string
-  name: string
-  url: string
-  /** The new remote as Git resolved it, once `name`/`url` were reviewed. */
-  reviewed: GitPublishRemote | null
-  error: string | null
-  stale: boolean
-}
-export type SourceControlPanelCommands = {
-  act(action: ScmAction): void
-  setMessage(value: string): void
-  setViewMode(mode: 'list' | 'tree'): void
-  commit(options?: { all?: boolean; push?: boolean }): void
-  toggle(key: string): void
-  open(key: string): void
-  openFile(key: string): void
-  stage(keys: readonly string[]): void
-  requestDiscard(keys: readonly string[]): void
-  settleDiscard(token: number, confirmed: boolean): Promise<void>
-  settleAbort(token: number, confirmed: boolean): Promise<void>
-  updatePublish(token: number, patch: { remote?: string; name?: string; url?: string }): void
-  reviewPublish(token: number): Promise<void>
-  settlePublish(token: number, confirmed: boolean): Promise<void>
-  branch(action: 'checkout' | 'create' | 'delete', name: string): void
-  loadMore(): void
-  retryHistory(): void
-  prepareMenu(key: string | null, selected: readonly string[]): PanelMenu
   runMenu(id: string): void
 }
 export type AgentThreadRow = {
@@ -277,14 +202,13 @@ export type ExtensionsPanelCommands = {
 }
 export type NativePanelsSnapshot = {
   search: SearchPanelSnapshot
-  sourceControl: SourceControlPanelSnapshot
+  sourceControl: SourceControl
   agent: AgentPanelSnapshot
   worlds: WorldsPanelSnapshot
   extensions: ExtensionsPanelSnapshot
 }
 export type NativePanelsCommands = {
   search: SearchPanelCommands
-  sourceControl: SourceControlPanelCommands
   agent: AgentPanelCommands
   worlds: WorldsPanelCommands
   extensions: ExtensionsPanelCommands

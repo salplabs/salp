@@ -39,8 +39,12 @@ function entryPath(entry: GitFileStatus) {
   return entry.path.endsWith('/') ? entry.path.slice(0, -1) : entry.path
 }
 
+/** Entries in the order the list shows them. */
+export const sortScmEntries = (entries: readonly GitFileStatus[]) =>
+  entries.toSorted((a, b) => PATH_COLLATOR.compare(entryPath(a), entryPath(b)))
+
 /**
- * Flatten source-control groups into list rows. `tree` mode nests files in
+ * Flatten sorted source-control groups into list rows. `tree` mode nests files in
  * (compacted) folders like VS Code's "View as Tree".
  */
 export function buildScmRows(
@@ -63,9 +67,7 @@ export function buildScmRows(
     })
     if (!expanded) continue
     if (options.mode === 'list') {
-      const normalized = entries.map(entry => ({ entry, path: entryPath(entry) }))
-      normalized.sort((a, b) => PATH_COLLATOR.compare(a.path, b.path))
-      for (const { entry } of normalized)
+      for (const entry of entries)
         rows.push({
           type: 'file',
           key: scmRowKey(group, entry.path, 'file'),

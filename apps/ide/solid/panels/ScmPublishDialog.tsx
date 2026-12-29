@@ -1,33 +1,21 @@
 import { For, Show } from 'solid-js'
 import { Alert, Button, Dialog, Input, LoadingState, Select } from '@salpland/ui'
-import type { SourceControlPanelCommands, SourceControlPanelSnapshot } from './contracts'
+import type { SourceControl } from '../runtime/panels/sourceControl'
 
 /** Review the remote, effective push URL, branch and commit before publishing. */
-export function ScmPublishDialog(props: {
-  state: SourceControlPanelSnapshot
-  commands: SourceControlPanelCommands
-}) {
-  const publish = () => props.state.publish
-  const token = () => publish()?.token ?? -1
-  const plan = () => publish()?.plan ?? null
-  const adding = () => !!plan() && !publish()?.remote
-  const target = () =>
-    adding()
-      ? (publish()?.reviewed ?? null)
-      : (plan()?.remotes.find(remote => remote.name === publish()?.remote) ?? null)
-  const disabled = () => !!publish()?.pending || !!publish()?.loading
-  const confirm = () => {
-    if (disabled()) return
-    if (adding() && !target()) {
-      if (publish()?.name.trim() && publish()?.url.trim())
-        void props.commands.reviewPublish(token())
-    } else if (target() && !props.state.busy) void props.commands.settlePublish(token(), true)
-  }
+export function ScmPublishDialog(props: { scm: SourceControl }) {
+  const publish = () => props.scm.publishing()
+  const form = () => publish()?.form
+  const plan = () => form()?.plan ?? null
+  const adding = () => !!plan() && !form()?.remote
+  const target = () => publish()?.target() ?? null
+  const disabled = () => !!form()?.pending || !!form()?.loading
+  const confirm = () => void publish()?.confirm()
   return (
     <Dialog
       open={!!publish()}
       onOpenChange={open => {
-        if (!open) void props.commands.settlePublish(token(), false)
+        if (!open && !form()?.pending) publish()?.close()
       }}
       title="Publish branch"
       description={
@@ -35,14 +23,10 @@ export function ScmPublishDialog(props: {
           ? `Push “${plan()!.branch}” and track it on the remote. Git uses your installed credentials.`
           : undefined
       }
-      dismissible={!publish()?.pending}
+      dismissible={!form()?.pending}
       footer={
         <div class="flex justify-end gap-2">
-          <Button
-            variant="ghost"
-            disabled={publish()?.pending}
-            onClick={() => props.commands.settlePublish(token(), false)}
-          >
+          <Button variant="ghost" disabled={form()?.pending} onClick={() => publish()?.close()}>
             Cancel
           </Button>
           <Show
@@ -50,8 +34,8 @@ export function ScmPublishDialog(props: {
             fallback={
               <Button
                 tone="primary"
-                loading={publish()?.loading}
-                disabled={!publish()?.name.trim() || !publish()?.url.trim()}
+                loading={form()?.loading}
+                disabled={!form()?.name.trim() || !form()?.url.trim()}
                 onClick={confirm}
               >
                 Review
@@ -62,8 +46,8 @@ export function ScmPublishDialog(props: {
               variant="solid"
               tone="primary"
               icon="cloud-upload"
-              loading={publish()?.pending}
-              disabled={!target() || publish()?.loading || props.state.busy}
+              loading={form()?.pending}
+              disabled={!target() || form()?.loading || props.scm.busy()}
               onClick={confirm}
             >
               Publish
@@ -79,20 +63,20 @@ export function ScmPublishDialog(props: {
           confirm()
         }}
       >
-        <Show when={publish()?.stale}>
+        <Show when={form()?.stale}>
           <Alert
             tone="warning"
             icon="refresh-ccw"
             description="The branch, commit or remote changed. Check the details below, then publish again."
           />
         </Show>
-        <Show when={publish()?.error}>
-          <Alert tone="danger" icon="triangle-alert" description={publish()!.error!} />
+        <Show when={form()?.error}>
+          <Alert tone="danger" icon="triangle-alert" description={form()!.error!} />
         </Show>
         <Show
           when={plan()}
           fallback={
-            <Show when={publish()?.loading}>
+            <Show when={form()?.loading}>
               <LoadingState variant="inline" label="Reading remotes…" />
             </Show>
           }
@@ -102,7 +86,7 @@ export function ScmPublishDialog(props: {
               <Show when={current().remotes.length > 0}>
                 <Select
                   label="Remote"
-                  value={publish()?.remote ?? ''}
+                  value={form()?.remote ?? ''}
                   disabled={disabled()}
                   options={[
                     ...current().remotes.map(remote => ({
@@ -111,25 +95,23 @@ export function ScmPublishDialog(props: {
                     })),
                     { value: '', label: 'Add remote…' }
                   ]}
-                  onValueChange={value =>
-                    value !== null && props.commands.updatePublish(token(), { remote: value })
-                  }
+                  onValueChange={value => value !== null && publish()?.update({ remote: value })}
                 />
               </Show>
               <Show when={adding()}>
                 <Input
                   label="Remote name"
-                  value={publish()?.name ?? ''}
+                  value={form()?.name ?? ''}
                   disabled={disabled()}
-                  onValueChange={name => props.commands.updatePublish(token(), { name })}
+                  onValueChange={name => publish()?.update({ name })}
                 />
                 <Input
                   label="Remote URL"
                   placeholder="https://… or git@host:owner/repo.git"
                   description="HTTPS, SSH or a local path. It is added only when you publish."
-                  value={publish()?.url ?? ''}
+                  value={form()?.url ?? ''}
                   disabled={disabled()}
-                  onValueChange={url => props.commands.updatePublish(token(), { url })}
+                  onValueChange={url => publish()?.update({ url })}
                 />
               </Show>
               <Show when={target()}>

@@ -5,7 +5,8 @@ Rules for the app (`apps/ide`) and the components (`packages/ui`). The app uses 
 ## State
 
 - **One owner per file.** Components show documents, undo history and saves; they never keep their own copy. Use `resource.read()` in JSX and `resource.snapshot()` in a command.
-- **State is read, not published.** A bridge or window model gives a `state` made with `live({ busy: () => build.isBuilding, … })`, which turns each function into a getter, as Solid does for props. In the setup of a component or hook, don't copy it with `{ ...state }` and don't destructure it: the copy never updates (`salp/no-state-copy`).
+- **Read signals where they are.** Give a component the model that owns the signals, such as `SourceControl`, and call `scm.busy()`. Don't add a layer that passes the same values on, and don't keep a plain copy that you publish as `{ ...draft }`: every reader updates for every field. Use one signal per value and `createStore` for a form. For state that starts over with a project, use `createSignal(() => (revision(), null))`.
+- **State is read, not published.** An older bridge or window model gives a `state` made with `live({ busy: () => build.isBuilding, … })`, which turns each function into a getter, as Solid does for props. In the setup of a component or hook, don't copy it with `{ ...state }` and don't destructure it: the copy never updates (`salp/no-state-copy`).
 - **Test what a change reaches.** `followChanges` in `solid/testState.ts` names every value that a change updated, so a new panel can check that nothing else did.
 - **Keep list items the same object.** Make them with `mapArray` and a key, and give them getters, so that a change reaches one row and focus stays where it is.
 - **An effect runs again even if its value is the same.** When it resets something, such as a draft when a dialog opens, read the value through a memo: `createEffect(createMemo(() => props.state.open), …)`.
