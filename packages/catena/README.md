@@ -24,21 +24,21 @@ _One graph with 4,788 cards, drawn with WebGPU. The blue frame on the small map 
 
 ## Fast, however large it gets
 
-A 120 Hz screen gives a graph 8.3 ms for a frame. **With 4,800 cards and 7,680 wires, Catena drags a card in 0.29 ms.** Dragging 500 of them takes just as long.
+A 120 Hz screen gives a graph 8.3 ms for a frame. **With 4,800 cards and 7,680 wires, Catena drags a card in 0.4 ms.** Dragging 500 of them takes just as long.
 
 | Milliseconds, lower is better | **WebGPU** |      DOM |
 | ----------------------------- | ---------: | -------: |
-| Pan                           |   **0.19** |     0.52 |
-| Pan with everything visible   |   **0.18** |     1.58 |
-| Zoom                          |       0.70 | **0.18** |
-| Drag one card                 |   **0.29** |     0.50 |
-| Drag 500 cards                |   **0.28** |     0.59 |
-| Open the first graph          |       11.8 |  **6.4** |
-| Open another graph            |    **9.7** |     10.0 |
+| Pan                           |   **0.28** |     0.51 |
+| Pan with everything visible   |   **0.26** |     1.70 |
+| Zoom                          |       0.69 | **0.24** |
+| Drag one card                 |   **0.40** |     0.55 |
+| Drag 500 cards                |   **0.39** |     0.56 |
+| Open the first graph          |       12.2 |  **6.6** |
+| Open another graph            |   **10.1** |     11.5 |
 
 The whole graph takes 2.5 MB of memory. The engine is **25.0 KB** to download, with both ways of drawing.
 
-These are medians of five browsers without a window for WebGPU, and three for the DOM. They count the work of the main thread, not of the graphics card, and are scaled to full CPU speed. There's one thing left to win: opening a graph this large takes a little longer than one frame at 120 Hz.
+These are medians of five browsers without a window. They count the work of the main thread, not of the graphics card, and are scaled to full CPU speed. There's one thing left to win: opening a graph this large takes a little longer than one frame at 120 Hz.
 
 ## It only works on what changed
 
