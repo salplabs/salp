@@ -2,7 +2,14 @@ import { surfacePipeline, tileLayout } from './pipeline'
 import { acquireDevice } from './device'
 import { gpuPrimitive } from './primitive'
 import { createTarget } from './target'
-import { PAGE_WIDTH, CLOCK_MASK, FADE_MS, type WorldAtlas, type WorldPass } from './world'
+import {
+  terrainVertex,
+  PAGE_WIDTH,
+  CLOCK_MASK,
+  FADE_MS,
+  type WorldAtlas,
+  type WorldPass
+} from './world'
 
 const shader = (faceUv: string) => `
 struct Frame {view:mat4x4f,proj:mat4x4f,block:vec4i,fraction:vec4f,fog:vec4f,tints:array<vec4f,6>}
@@ -34,30 +41,9 @@ fn project(origin:vec3i,point:vec3f,uv:vec2f,id:u32,shade:f32,flags:u32,color:ve
 @vertex fn terrain(@builtin(vertex_index) vertex:u32,@builtin(instance_index) index:u32)->Out{
  let i=index*4u;
  let a=data[i];let b=data[i+1u];let s=data[i+2u];let f=data[i+3u];
- let kind=i32(f&255u);
- let lights=(f>>8u)&255u;
  let k=array<u32,4>(1u,2u,0u,3u)[vertex];
- let base=vec3f(f32(low(a)),f32(i32(a)>>16u),f32(low(b)));
- var p:vec3f;
- var face=kind;
- var shade=1.;
- if(kind>=8){
-   let start=array<vec2f,4>(vec2f(0.),vec2f(16.),vec2f(0.,16.),vec2f(16.,0.))[kind-8];
-   let corner=select(16.-start,start,k==0u||k==3u);
-   p=base+vec3f(corner.x,select(0.,16.,k>=2u),corner.y);
-   face=4;
- }else{
-   let first=select(0u,1u,(lights&3u)+((lights>>4u)&3u)>((lights>>2u)&3u)+(lights>>6u));
-   let corner=(first+k)&3u;
-   let keep=kind==1||kind==2||kind==5;
-   let side=corner==1u||corner==2u;
-   let far=corner>=2u;
-   let x=base.y+select(0.,f32(s&65535u),select(far,side,keep));
-   let y=base.z+select(0.,f32(s>>16u),select(side,far,keep));
-   let light=(lights>>select((8u-corner*2u)&7u,corner*2u,keep))&3u;
-   shade=array<f32,6>(.66,.66,.5,1.,.82,.82)[kind]*(.42+.58*f32(light)/3.);
-   if(kind<2){p=vec3f(base.x,x,y);}else if(kind<4){p=vec3f(x,base.x,y);}else{p=vec3f(x,y,base.x);}
- }
+ ${terrainVertex(true)}
+ if(kind<8){shade*=.42+.58*f32(light)/3.;}
  let origin=origins[f>>16u];
  return project(origin.xyz,p,faceUv(face,p)/16.,b>>16u,shade,u32(origin.w),vec3f(0.));
 }

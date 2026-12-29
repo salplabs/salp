@@ -1,6 +1,7 @@
 import { glSurface, tileAttributes, linkProgram } from './program'
 import { glPrimitives } from './primitive'
 import {
+  terrainVertex,
   CLOCK_MASK,
   FADE_MS,
   PAGE_WIDTH,
@@ -29,52 +30,21 @@ flat out int vFade;
 flat out float vFadeProgress;
 out float vFogDepth;
 ${uv}
-int signed16(uint value) {
+#define select(a,b,c) ((c)?(b):(a))
+int low(uint value) {
   return int(value<<16u)>>16;
 }
 void main() {
-  int quad = gl_VertexID >> 2;
-  int k = gl_VertexID & 3;
-  uvec4 record = texelFetch(uQuads, ivec2(quad & ${PAGE_WIDTH - 1}, quad >> ${Math.log2(PAGE_WIDTH)}), 0);
-  int kind = int(record.w & 0xffu);
-  int lights = int((record.w >> 8u) & 0xffu);
-  vMaterial = int(record.y >> 16u);
-  vec3 p;
-  int textureFace;
-  int light;
-  if (kind >= 8) {
-    vec3 base = vec3(float(signed16(record.x)), float(signed16(record.x >> 16u)), float(signed16(record.y)));
-    int part = kind - 8;
-    vec2 a = part == 0 ? vec2(0.0) : part == 1 ? vec2(16.0) : part == 2 ? vec2(0.0, 16.0) : vec2(16.0, 0.0);
-    vec2 b = vec2(16.0) - a;
-    vec2 corner = (k == 0 || k == 3) ? a : b;
-    p = base + vec3(corner.x, k >= 2 ? 16.0 : 0.0, corner.y);
-    textureFace = 4;
-    vShade=1.;
-    light = 3;
-  } else {
-    float plane = float(signed16(record.x));
-    float u0 = float(signed16(record.x >> 16u));
-    float v0 = float(signed16(record.y));
-    float u1 = u0 + float(record.z & 0xffffu);
-    float v1 = v0 + float(record.z >> 16u);
-    int first = (lights & 3) + ((lights >> 4) & 3) > ((lights >> 2) & 3) + (lights >> 6) ? 1 : 0;
-    bool keep = kind == 1 || kind == 2 || kind == 5;
-    int corner = (first + k) & 3;
-    bool side = corner == 1 || corner == 2;
-    bool far = corner >= 2;
-    float u = (keep ? side : far) ? u1 : u0;
-    float v = (keep ? far : side) ? v1 : v0;
-    light = (lights >> (keep ? corner * 2 : (8 - corner * 2) & 7)) & 3;
-    if (kind < 2) p = vec3(plane, u, v);
-    else if (kind < 4) p = vec3(u, plane, v);
-    else p = vec3(u, v, plane);
-    textureFace = kind;
-    vShade=float[6](.66,.66,.5,1.,.82,.82)[kind];
-  }
-  vVoxelUv = faceUv(textureFace, p) / 16.0;
-  vLight = float(light) / 3.0;
-  int slot = int(record.w >> 16u);
+  int quad=gl_VertexID>>2;
+  uint k=uint(gl_VertexID&3);
+  uvec4 q=texelFetch(uQuads,ivec2(quad&${PAGE_WIDTH - 1},quad>>${Math.log2(PAGE_WIDTH)}),0);
+  uint a=q.x,b=q.y,s=q.z,f=q.w;
+  ${terrainVertex(false)}
+  vMaterial=int(b>>16u);
+  vShade=shade;
+  vVoxelUv=faceUv(face,p)/16.;
+  vLight=float(light)/3.;
+  int slot = int(f>>16u);
   ivec4 originRecord = texelFetch(uOrigins, ivec2(slot & 255, slot >> 8), 0);
   vFar = originRecord.w & 1;
   vFade = (originRecord.w >> 1) & 3;
