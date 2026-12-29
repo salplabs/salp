@@ -1,6 +1,7 @@
 import { createEffect, createMemo, createSignal, untrack } from '@solidjs/signals'
 import type { FormServer } from '../../../../app/features/json-form/formSchemas'
-import { JsonPane } from '../../../../app/features/json-form/jsonPane'
+import { JsonPane, type JsonPaneOptions } from '../../../../app/features/json-form/jsonPane'
+import { KeptPane } from '../../../../app/features/json-form/keptPane'
 import type {
   EditorPaneHandle,
   SourcePosition
@@ -59,23 +60,26 @@ export function useNativeJsonPane(input: NativePaneAdapterInput) {
     }
     const isCurrent = () => input.isCurrent(session, key)
     const { filePath, viewState } = untrack(props)
-    const current = untrack(
-      () =>
-        new JsonPane({
-          identity: key,
-          filePath: filePath!,
-          source,
-          viewState,
-          commandForKey: jsonRowCommandForKey,
-          codeOptions: () => codeOptionsOf(input),
-          openSource: position => {
-            if (isCurrent()) untrack(props).onOpenSource?.(position)
-          },
-          saveState: state => {
-            if (isCurrent()) untrack(props).onStateChange?.(state)
-          }
-        })
-    )
+    const options: JsonPaneOptions = {
+      identity: key,
+      filePath: filePath!,
+      source,
+      viewState,
+      commandForKey: jsonRowCommandForKey,
+      codeOptions: () => codeOptionsOf(input),
+      openSource: position => {
+        if (isCurrent()) untrack(props).onOpenSource?.(position)
+      },
+      saveState: state => {
+        if (isCurrent()) untrack(props).onStateChange?.(state)
+      }
+    }
+    const kept = session.context instanceof KeptPane ? session.context : null
+    const current = untrack(() => {
+      const last = kept?.take()
+      last?.resume(options)
+      return last ?? new JsonPane(options)
+    })
     setJson(current)
     setHandle(current.handle)
     setPane({
@@ -86,7 +90,8 @@ export function useNativeJsonPane(input: NativePaneAdapterInput) {
       model: { getSnapshot: () => current, subscribe: () => () => {}, commands: null }
     })
     return () => {
-      current.dispose()
+      if (kept) kept.put(current)
+      else current.dispose()
       setJson(null)
       setHandle(null)
       setPane(null)

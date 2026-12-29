@@ -1,3 +1,4 @@
+import { onCleanup } from '@solidjs/signals'
 import type {
   EditorActionAdapter,
   EditorSessionFactoryContext,
@@ -14,13 +15,26 @@ import {
   type JsonFormViewState
 } from './jsonFormViewState'
 import { createJsonFormTab } from './jsonFormContracts'
+import { KeptPane } from './keptPane'
 import { recoveryTabInput } from '~/workbench/editor/editorTabRecovery'
 
 function createJsonFormSession(context: EditorSessionFactoryContext): EditorSessionSetup {
   if (context.tab.kind !== 'json-form')
     throw new Error('Visual Editor session factory received another tab kind.')
   const { sourceResource, parseJson } = createSessionTools(context)
-  return { resources: [sourceResource(context.tab.path, 'json', parseJson)] }
+  const kept = new KeptPane()
+  onCleanup(() => kept.dispose())
+  // The form reads the text itself.
+  const source = sourceResource(
+    context.tab.path,
+    'json',
+    parseJson,
+    undefined,
+    undefined,
+    false,
+    true
+  )
+  return { resources: [source], context: kept }
 }
 
 export const jsonFormActionAdapter: EditorActionAdapter<JsonFormViewState> = {

@@ -59,17 +59,16 @@ export class JsonPane {
   private readonly stops: (() => void)[] = []
   private readonly size: ResizeObserver | undefined
   private width = 0
-  private readonly scroll: number
-  private isDisposed = false
+  private isPaused = false
 
-  constructor(private readonly options: JsonPaneOptions) {
-    const { source, filePath, identity, codeOptions, commandForKey } = options
+  constructor(private options: JsonPaneOptions) {
+    const { source, filePath, identity } = options
     const state = jsonFormViewState(options.viewState)
     this.json = new JsonForm(source.document, {
       filePath,
       identity,
-      codeOptions,
-      commandForKey,
+      codeOptions: () => this.options.codeOptions?.() ?? {},
+      commandForKey: options.commandForKey,
       open: state.open ?? undefined,
       page: state.page,
       showsAll: state.showAllOptional
@@ -81,7 +80,6 @@ export class JsonPane {
       showsAll: state.showAllOptional,
       showsKeys: state.showKeys
     })
-    this.scroll = state.scroll
     view.showsKeys = state.showKeys
     if (state.query) form.setQuery(state.query)
     if (state.active !== null) form.activate(form.rows.of(form.tape.find(state.active)))
@@ -94,18 +92,38 @@ export class JsonPane {
     this.finger.addEventListener('change', this.layOut)
     if (typeof ResizeObserver !== 'undefined') {
       this.size = new ResizeObserver(([entry]) => {
-        this.width = entry!.contentRect.width
+        const { width } = entry!.contentRect
+        // Without a width, it is not on the page.
+        if (!width || width === this.width) return
+        this.width = width
         this.layOut()
       })
       this.size.observe(view.element)
     }
     this.layOut()
     this.onForm()
+    view.startAt(state.scroll)
   }
 
-  /** The form is on the page now, and goes back to where it was. */
-  restoreScroll(): void {
-    this.json.view.element.scrollTop = this.scroll
+  /** Its tab is not visible any more. The form stays, but follows nothing until {@link resume}. */
+  pause(): void {
+    if (this.isPaused) return
+    this.save()
+    this.isPaused = true
+    const { form, view, schemas } = this.json
+    view.field.finish(true)
+    schemas.disconnect()
+    this.transformers.pause()
+    form.pause()
+    view.element.remove()
+  }
+
+  /** Its tab is visible again, maybe in another group. */
+  resume(options: JsonPaneOptions): void {
+    this.options = options
+    this.isPaused = false
+    this.json.form.resume()
+    this.transformers.resume()
   }
 
   connect(server: FormServer): void {
@@ -241,7 +259,7 @@ export class JsonPane {
   // The tab around it
 
   private save(): void {
-    if (this.isDisposed) return
+    if (this.isPaused) return
     const { form, view } = this.json
     const { query, showsAll, showsKeys } = this.shown.now
     const { active, rows, tape } = form
@@ -249,7 +267,7 @@ export class JsonPane {
       open: form.isBroken ? null : form.openPointers(),
       page: form.pagePointer,
       active: active === NONE ? null : tape.pointer(rows.entry[active]!),
-      scroll: view.element.scrollTop,
+      scroll: view.top,
       query,
       showAllOptional: showsAll,
       showKeys: showsKeys
@@ -290,9 +308,7 @@ export class JsonPane {
   }
 
   dispose(): void {
-    this.json.view.field.finish(true)
-    this.save()
-    this.isDisposed = true
+    this.pause()
     for (const stop of this.stops) stop()
     this.finger.removeEventListener('change', this.layOut)
     this.size?.disconnect()

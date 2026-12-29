@@ -106,7 +106,6 @@ export class JsonForm implements FormHost {
 
   drawn(first: number, last: number): void {
     this.schemas.show(first, last)
-    this.describe()
   }
 
   moved(): void {

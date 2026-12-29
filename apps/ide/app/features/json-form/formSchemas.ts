@@ -26,6 +26,9 @@ export interface FormServer {
 
 /** Schemas can depend on values, but not while somebody is still typing or dragging. */
 const EDIT_PAUSE_MS = 60
+/** Rows that fly by need no schemas, but somebody who scrolls slowly wants to see them. */
+const SCROLL_PAUSE_MS = 50
+const LONGEST_SCROLL_MS = 250
 /** The server takes at most 64, and shares one budget between them. */
 const MOST_GROUPS = 32
 /** About 16 seconds for a server that has just started. */
@@ -55,13 +58,25 @@ export class FormSchemas {
   private attempt = 0
   private first = 0
   private last = 0
-  private readonly stopForm: () => void
+  /** Since when the rows have been moving, and since when they are where they are now. */
+  private movesSince = 0
+  private restsSince = 0
+  private stopForm = () => {}
+  /** A server that has said that it knows the names of the project. */
+  private readyConnection: FormServer['connection']
+  /** What the answers so far belong to, for a form that comes back. */
+  private answered: FormServer | null = null
 
   constructor(
     private readonly form: FormDocument,
     private readonly filePath: string
   ) {
-    this.stopForm = form.document.subscribe(() => this.askIn(EDIT_PAUSE_MS))
+    this.follow()
+  }
+
+  private follow(): void {
+    this.stopForm()
+    this.stopForm = this.form.document.subscribe(() => this.askIn(EDIT_PAUSE_MS))
   }
 
   /** With the same server as before, this does nothing. */
@@ -69,15 +84,24 @@ export class FormSchemas {
     const { connection, client, uri } = this.server
     if (server.connection === connection && server.client === client && server.uri === uri) return
     this.release()
+    this.follow()
     this.server = server
-    this.hasAnswer = false
     this.attempt = 0
-    this.form.outdate()
+    const { answered } = this
+    const isKnown =
+      !!answered &&
+      answered.connection === server.connection &&
+      answered.client === server.client &&
+      answered.uri === server.uri
+    if (!isKnown) {
+      this.hasAnswer = false
+      this.form.outdate()
+    }
     if (!server.connection || !server.uri) {
       this.wait(false)
       return
     }
-    this.wait(true)
+    this.wait(!this.hasAnswer)
     this.listen()
     this.askIn(0)
   }
@@ -95,9 +119,11 @@ export class FormSchemas {
       this.readProblems()
     }
     // The first answers come without the names of the project, which take longer to find.
+    if (connection === this.readyConnection) return
     void connection!.ready.then(
       () => {
         if (signal.aborted) return
+        this.readyConnection = connection
         this.form.outdate()
         this.askIn(0)
       },
@@ -120,9 +146,15 @@ export class FormSchemas {
   private readonly placeOf = (pointer: string, line: number, character: number): string => {
     const { tape, document } = this.form
     const { text } = document
-    const group = tape.find(pointer)
-    if (group === NONE || tape.kind(group) !== OBJECT || line >= text.lines) return pointer
+    if (line >= text.lines) return pointer
     const offset = text.lineStart(line) + character
+    // Some checks only know the place in the text.
+    if (!pointer) {
+      const entry = tape.entryAt(offset)
+      return entry === NONE ? pointer : tape.pointer(entry)
+    }
+    const group = tape.find(pointer)
+    if (group === NONE || tape.kind(group) !== OBJECT) return pointer
     const end = tape.after(group)
     for (let at = group + 1; at < end; at = tape.after(at))
       if (tape.memberStart(at) === offset) return tape.pointer(at)
@@ -131,9 +163,14 @@ export class FormSchemas {
 
   /** The form shows other rows. */
   show(first: number, last: number): void {
-    this.first = first
-    this.last = last
-    if (!this.timer) this.askIn(0)
+    const now = performance.now()
+    if (first !== this.first || last !== this.last) {
+      if (now - this.restsSince > SCROLL_PAUSE_MS) this.movesSince = now
+      this.restsSince = now
+      this.first = first
+      this.last = last
+    }
+    if (!this.timer) this.askIn(this.hasAnswer ? SCROLL_PAUSE_MS : 0)
   }
 
   private askIn(delay: number): void {
@@ -141,7 +178,13 @@ export class FormSchemas {
     clearTimeout(this.timer)
     this.timer = setTimeout(() => {
       this.timer = undefined
-      void this.ask()
+      const now = performance.now()
+      const isMoving =
+        this.hasAnswer &&
+        now - this.restsSince < SCROLL_PAUSE_MS - 1 &&
+        now - this.movesSince < LONGEST_SCROLL_MS
+      if (isMoving) this.askIn(SCROLL_PAUSE_MS)
+      else void this.ask()
     }, delay)
   }
 
@@ -205,6 +248,7 @@ export class FormSchemas {
     }
     this.attempt = 0
     this.take(ids, answers, version)
+    this.answered = this.server
     // What has changed or come into view in the meantime is next.
     if (!this.timer) this.askIn(version === form.document.version ? 0 : EDIT_PAUSE_MS)
   }
@@ -266,11 +310,16 @@ export class FormSchemas {
     for (const stop of this.stops.splice(0)) stop()
   }
 
-  dispose(): void {
+  /** Nobody looks at the form. What is known stays, and {@link connect} goes on from there. */
+  disconnect(): void {
     this.release()
     this.stopForm()
-    this.requests.abort()
     this.server = {}
+  }
+
+  dispose(): void {
+    this.disconnect()
+    this.requests.abort()
   }
 }
 

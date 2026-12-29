@@ -24,14 +24,30 @@ export class TransformerFile {
   private timer: ReturnType<typeof setTimeout> | undefined
   /** The text above the JSON that the state belongs to. */
   private head = ''
-  private readonly stop: () => void
+  private stop = () => {}
 
   constructor(private readonly form: FormDocument) {
+    this.follow()
+  }
+
+  private follow(): void {
+    const { form } = this
     this.stop = form.document.subscribe(({ changes }) => {
       const reach = Math.max(this.head.length, this.end)
       if (changes.length && changes[0]!.from <= reach && this.readHead() !== this.head)
         this.load(PAUSE_MS)
     })
+  }
+
+  pause(): void {
+    this.stop()
+    clearTimeout(this.timer)
+    this.request.abort()
+  }
+
+  resume(): void {
+    this.follow()
+    if (!this.state.now || this.readHead() !== this.head) this.load(0)
   }
 
   private get end(): number {
@@ -99,8 +115,6 @@ export class TransformerFile {
   }
 
   dispose(): void {
-    this.stop()
-    clearTimeout(this.timer)
-    this.request.abort()
+    this.pause()
   }
 }

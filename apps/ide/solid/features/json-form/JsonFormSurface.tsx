@@ -16,8 +16,8 @@ export function JsonFormSurface(props: {
     const { element } = json.view
     if (props.label) element.setAttribute('aria-label', props.label)
     element.classList.toggle('form-fitted', !!props.isFitted)
-    if (!element.parentElement) parent.append(element)
-    json.view.flush()
+    if (element.parentElement !== parent) parent.append(element)
+    json.view.restoreScroll()
   })
   return (
     <ContextMenu

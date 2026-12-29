@@ -1,4 +1,4 @@
-import { createSignal, onSettled, Show, untrack } from 'solid-js'
+import { createSignal, Show, untrack } from 'solid-js'
 import { Button, classes, Empty, IconButton } from '@salpland/ui'
 import type { JsonPane } from '../../../app/features/json-form/jsonPane'
 import type { NativeFeatureModel } from '../../editor/nativePane'
@@ -9,7 +9,6 @@ import { JsonTransformers } from './JsonTransformers'
 export function JsonVisualEditor(props: { model: NativeFeatureModel<JsonPane, unknown> }) {
   const pane = untrack(() => props.model.getSnapshot())
   const [showsBuild, setShowsBuild] = createSignal(false)
-  onSettled(() => pane.restoreScroll())
   return (
     <div
       class="flex h-full min-h-0 min-w-0 flex-col bg-[var(--salp-surface)] text-[var(--salp-text)]"

@@ -134,6 +134,57 @@ describe('FormSchemas', () => {
     expect(set).not.toHaveBeenCalled()
   })
 
+  it('waits until rows stay where they are, but not for somebody who scrolls on and on', async () => {
+    const groups = Array.from({ length: 200 }, (_, index) => `/g${index}`)
+    const source = JSON.stringify(Object.fromEntries(groups.map(name => [name.slice(1), { a: 1 }])))
+    const { schemas } = open(source, ['', ...groups])
+    schemas.show(0, 10)
+    await vi.advanceTimersByTimeAsync(1000)
+    request.models.mockClear()
+    const scroll = async (frames: number, from: number) => {
+      for (let frame = 0; frame < frames; frame++) {
+        schemas.show(from + frame * 4, from + 10 + frame * 4)
+        await vi.advanceTimersByTimeAsync(16)
+      }
+    }
+    await scroll(10, 20)
+    expect(asked()).toHaveLength(0)
+    await scroll(12, 60)
+    expect(asked().length).toBeGreaterThan(0)
+  })
+
+  it('goes on where it was when its tab is visible again', async () => {
+    const { schemas, connection, ready } = open('{"a":{"b":1}}')
+    ready()
+    await vi.advanceTimersByTimeAsync(1000)
+    request.models.mockClear()
+    schemas.disconnect()
+    schemas.connect({ connection, uri: 'file:///bee.json' })
+    schemas.show(0, 100)
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(asked()).toHaveLength(0)
+    expect(schemas.isWaiting).toBe(false)
+  })
+
+  it('finds the row of a problem that only has a place in the text', () => {
+    const { form, schemas } = open('{\n  "a": 1,\n  "b": { "c": 2 }\n}')
+    const problems = [
+      {
+        message: 'Odd',
+        range: { start: { line: 2, character: 14 }, end: { line: 2, character: 15 } }
+      }
+    ]
+    const client = {
+      open: () => () => {},
+      languageIdForPath: () => 'json',
+      diagnostics: { subscribe: () => () => {} },
+      problemsOf: () => problems
+    } as unknown as IdeLanguageClient
+    const connection = { ready: new Promise(() => {}) } as unknown as LanguageServerConnection
+    schemas.connect({ connection, client, uri: 'file:///bee.json' })
+    expect(form.tape.pointer(form.problemEntry(0))).toBe('/b/c')
+  })
+
   it('shows an unknown member as a problem of its own row', () => {
     const { form, schemas } = open('{\n  "a": 1,\n  "wrong": 2\n}')
     const problems = [

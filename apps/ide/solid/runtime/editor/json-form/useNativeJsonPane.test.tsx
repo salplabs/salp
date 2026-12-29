@@ -1,10 +1,11 @@
 import { fireEvent, render, waitFor } from '@solidjs/testing-library'
 import { emptyFormSchema } from '@salpland/editor-json-form'
-import { createMemo, createSignal, flush, OBSERVE } from 'solid-js'
+import { createMemo, createSignal, flush, OBSERVE, untrack } from 'solid-js'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createJsonFormTab } from '../../../../app/features/json-form/jsonFormContracts'
 import { jsonFormEditorDefinition } from '../../../../app/features/json-form/jsonFormEditorDefinition'
 import type { JsonPane } from '../../../../app/features/json-form/jsonPane'
+import { KeptPane } from '../../../../app/features/json-form/keptPane'
 import { createLifetime } from '../../../../app/runtime/owner'
 import { whenSettled } from '../../../../app/runtime/settled'
 import type { EditorSession } from '../../../../app/workbench/editor/editorDefinitions'
@@ -37,7 +38,8 @@ async function resourceOf(initialSource = SOURCE) {
 async function open(
   resource?: Awaited<ReturnType<typeof resourceOf>>,
   id = 'json-view',
-  viewState = {}
+  viewState = {},
+  kept?: KeptPane
 ) {
   resource ??= await resourceOf()
   const tab = createJsonFormTab({ id, path: 'BP/entity.json', documentId: 'canonical' })
@@ -45,6 +47,7 @@ async function open(
     tab,
     resources: [resource],
     viewState,
+    context: kept,
     definition: jsonFormEditorDefinition
   } as unknown as EditorSession)
   const [readonly, setReadonly] = createSignal(false)
@@ -92,7 +95,8 @@ async function open(
     flush()
     return view.container
   }
-  return { resource, adapter, model, show, saved, setSession, setReadonly }
+  const adapterSession = () => untrack(session)
+  return { resource, adapter, adapterSession, model, show, saved, setSession, setReadonly }
 }
 
 const valueOf = (container: HTMLElement, name: string) =>
@@ -185,6 +189,27 @@ describe('the Visual Editor of a file', () => {
     const { count } = pane.json.form.tape
     await f.resource.commitSource('{}')
     expect(pane.json.form.tape.count).toBe(count)
+  })
+
+  it('keeps the form of a hidden tab, and follows what happened to the file since', async () => {
+    const kept = new KeptPane()
+    const f = await open(await resourceOf(), 'kept', {}, kept)
+    const pane = f.model().getSnapshot()
+    const { form } = pane.json
+    form.setOpen(form.tape.find('/settings'), false)
+    const session = f.adapterSession()
+    f.setSession(null)
+    await whenSettled()
+    await f.resource.commitSource(SOURCE.replace('Bee', 'Fox'))
+    f.setSession(session)
+    await whenSettled()
+    expect(f.model().getSnapshot()).toBe(pane)
+    expect(form.value(0)).toBe('Fox')
+    expect(form.isOpen(form.tape.find('/settings'))).toBe(false)
+    f.setSession(null)
+    await whenSettled()
+    kept.dispose()
+    expect(kept.take()).toBeNull()
   })
 
   it('shows a way out of a syntax error, and the form once it is gone', async () => {
