@@ -1,9 +1,9 @@
 import { createMemo, createSignal, For, Show } from 'solid-js'
 import { Button, classes } from '@salpland/ui'
 import type { AgentFileSummary } from '../../app/workbench/agent/threads'
-import { useAgentUi } from './AgentContext'
+import { useAgent } from './AgentContext'
 import { AgentFileIcon } from './AgentFileIcon'
-import type { AgentThreadView } from './contracts'
+import type { AgentThreadView } from '../runtime/agent/agentView'
 
 /** Files shown before the rest folds. */
 const SHOWN = 6
@@ -26,7 +26,7 @@ export function LineCounts(props: { added: number; removed: number }) {
 
 /** The files one turn changed. Those still in review open their comparison, kept ones the file. */
 export function AgentTurnFiles(props: { thread: AgentThreadView; files: AgentFileSummary[] }) {
-  const ui = useAgentUi()
+  const ui = useAgent()
   const [all, setAll] = createSignal(false)
   const total = (side: 'added' | 'removed') =>
     props.files.reduce((sum, file) => sum + file[side], 0)
@@ -37,9 +37,8 @@ export function AgentTurnFiles(props: { thread: AgentThreadView; files: AgentFil
       )
   )
   const open = (file: AgentFileSummary) => {
-    if (pending().has(file.path))
-      ui.run({ type: 'openReview', thread: props.thread.id, path: file.path })
-    else if (file.action !== 'deleted') ui.run({ type: 'openFile', path: file.path })
+    if (pending().has(file.path)) ui.agent.openReview(props.thread.id, file.path)
+    else if (file.action !== 'deleted') ui.run(() => ui.agent.openProjectFile(file.path))
   }
   return (
     <Show when={props.files.length}>

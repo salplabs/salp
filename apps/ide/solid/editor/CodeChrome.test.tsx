@@ -4,6 +4,7 @@ import { EditorDocument, EditorModel, EditorView, Text } from '@salpland/pegea'
 import { createSignal, flush, onSettled, Show } from 'solid-js'
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 import { CodeChrome, preloadCodeChromePanels } from './CodeChrome'
+import { testEditorGroup } from '../../test/editorGroup'
 import { CodeContextMenu } from './CodeContextMenu'
 import { EditorPanels, type EditorPanelsSnapshot } from '../../app/workbench/codeEditor/panels'
 
@@ -14,35 +15,19 @@ afterEach(() => {
   for (const cleanup of cleanups.splice(0).reverse()) cleanup()
 })
 function setup() {
-  let snapshot: EditorPanelsSnapshot | null = null
-  const listeners = new Set<() => void>()
+  const [snapshot, setSnapshot] = createSignal<EditorPanelsSnapshot | null>(null)
   const host = document.createElement('div')
   document.body.append(host)
   const view = new EditorView(host, new EditorModel(new EditorDocument('one two one')))
-  const panels = new EditorPanels(view, next => {
-    snapshot = next
-    for (const listener of listeners) listener()
-  })
-  const rendered = render(() => (
-    <CodeChrome
-      services={{
-        getNativePane: () => null,
-        subscribeNativePane: () => () => {},
-        getCodeState: () => ({ panels: snapshot, error: null }),
-        subscribeCode: listener => {
-          listeners.add(listener)
-          return () => listeners.delete(listener)
-        }
-      }}
-    />
-  ))
+  const panels = new EditorPanels(view, setSnapshot)
+  const rendered = render(() => <CodeChrome code={{ panels: snapshot(), error: null }} />)
   cleanups.push(() => {
     panels.dispose()
     view.dispose()
     host.remove()
   }, rendered.unmount)
   flush()
-  return { view, panels, listeners }
+  return { view, panels }
 }
 describe('panels of the code editor', () => {
   it('prepares code actions from the keyboard and releases menu focus before opening the next editor input', async () => {
@@ -67,15 +52,28 @@ describe('panels of the code editor', () => {
       return (
         <>
           <CodeContextMenu
-            enabled
             returnFocus={() => editor}
-            services={{
-              codeMenu: () => [[{ id: 'rename', label: 'Rename symbol' }]],
-              runCodeMenu: id => {
-                run(id, document.activeElement)
-                setEditing(true)
+            group={testEditorGroup(() => ({
+              id: 'main',
+              kind: 'file',
+              code: {
+                panels: null,
+                error: null,
+                detail: () => undefined,
+                menu: () => [
+                  [
+                    {
+                      id: 'rename',
+                      label: 'Rename symbol',
+                      onSelect() {
+                        run('rename', document.activeElement)
+                        setEditing(true)
+                      }
+                    }
+                  ]
+                ]
               }
-            }}
+            }))}
           >
             <textarea
               ref={element => {
@@ -213,8 +211,8 @@ describe('panels of the code editor', () => {
     expect(await result).toBe(1)
   })
 
-  it('resolves the editor-owned prompt and drops subscription callbacks when the native chrome unmounts', async () => {
-    const { view, panels, listeners } = setup()
+  it('resolves the editor-owned prompt and shows its messages', async () => {
+    const { view, panels } = setup()
     const result = panels.prompt({
       title: 'Rename symbol',
       description: 'Choose a name.',
@@ -236,8 +234,6 @@ describe('panels of the code editor', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Dismiss message' }))
     flush()
     expect(screen.queryByText('Check the selected file.')).toBeNull()
-    cleanups.pop()!()
-    expect(listeners.size).toBe(0)
   })
 
   it('keeps the replace row collapsed until toggled or requested, like VS Code', async () => {

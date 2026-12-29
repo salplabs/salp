@@ -1,35 +1,39 @@
-import { useEditorServices } from './useEditorServices'
-import { createMemo, For, Show } from 'solid-js'
+import { createMemo, For, Match, Show, Switch } from 'solid-js'
 import { Divider, Icon, Input, Select, ToggleGroup, ToolbarRow, classes } from '@salpland/ui'
-import type { EditorGroupServices, EditorGroupSnapshot } from './contracts'
+import type { IdeAction, IdeActionSearch } from '~/utils/actions'
+import { resolveActionValue } from '~/utils/actions'
+import { resolveEditorActionEntries } from '~/workbench/editor/editorActions'
+import type { EditorGroup } from '../runtime/editor/group'
 import { EditorToolbarAction } from './EditorToolbarAction'
 
 /** Definition-owned actions and selectors share the active tab's continuous surface. */
 export function EditorToolbar(props: {
-  group: EditorGroupSnapshot
-  services: EditorGroupServices | undefined
+  group: Pick<EditorGroup, 'toolbar' | 'controls' | 'actionContext'>
 }) {
-  const { value: services, current: commands } = useEditorServices(() => props.services)
-  // Tabs without actions (code, audio…) get no bar at all rather than a strip repeating the path.
-  const visible = createMemo(
-    () =>
-      props.group.controls.length > 0 ||
-      props.group.toolbar.some(group =>
-        group.entries.some(entry => entry.type === 'action' || entry.type === 'search')
-      )
+  const rows = createMemo(() =>
+    props.group
+      .toolbar()
+      .map(group => ({
+        ...group,
+        entries: resolveEditorActionEntries(group).map((entry, index) => ({
+          id: 'id' in entry ? entry.id : `${group.id}:${index}`,
+          action: 'type' in entry ? undefined : (entry satisfies IdeAction),
+          search: 'type' in entry && entry.type === 'search' ? entry : undefined
+        }))
+      }))
+      .filter(({ entries }) => entries.length)
   )
   // Only the first trailing group pushes; auto margins on each would spread them across the bar.
-  const firstEnd = createMemo(
-    () => props.group.toolbar.find(group => group.placement === 'end')?.id
-  )
+  const firstEnd = createMemo(() => rows().find(group => group.placement === 'end')?.id)
   return (
-    <Show when={visible()}>
+    // Tabs without actions (code, audio…) get no bar at all rather than a strip repeating the path.
+    <Show when={props.group.controls().length > 0 || rows().length > 0}>
       <ToolbarRow
         aria-label="Editor actions"
         class="salp-native-editor-toolbar min-h-9 shrink-0 gap-1 !rounded-none !border-0 !bg-[var(--salp-surface)] px-2 py-1"
         data-salp-editor-action-bar
       >
-        <For each={props.group.controls} keyed={control => control.id}>
+        <For each={props.group.controls()} keyed={control => control.id}>
           {control => (
             <div class="flex shrink-0 items-center gap-1.5" data-editor-control={control().id}>
               <span class="shrink-0 text-2xs text-[var(--salp-text-muted)]">{control().label}</span>
@@ -40,13 +44,13 @@ export function EditorToolbar(props: {
                 value={control().value}
                 options={control().items}
                 onValueChange={value => {
-                  if (value) commands()?.selectControl(control().id, value)
+                  if (value) void control().select(value)
                 }}
               />
             </div>
           )}
         </For>
-        <For each={props.group.toolbar} keyed={group => group.id}>
+        <For each={rows()} keyed={group => group.id}>
           {group => (
             <ToggleGroup
               ariaLabel={group().label ?? 'Editor actions'}
@@ -62,37 +66,19 @@ export function EditorToolbar(props: {
             >
               <For each={group().entries} keyed={entry => entry.id}>
                 {entry => (
-                  <Show
-                    when={entry().type === 'action'}
-                    fallback={
-                      <Show
-                        when={entry().type === 'search'}
-                        fallback={
-                          <Show
-                            when={entry().type === 'divider'}
-                            fallback={<span class="min-w-4 flex-1" />}
-                          >
-                            <Divider orientation="vertical" spacing="xs" class="h-4" />
-                          </Show>
-                        }
-                      >
-                        <Input
-                          ariaLabel={entry().title}
-                          placeholder={entry().placeholder}
-                          value={entry().value ?? ''}
-                          leading={<Icon name="search" />}
-                          size="xs"
-                          class="w-48 min-w-24"
-                          onValueChange={value => commands()?.search(entry().id, value)}
-                          inputProps={{
-                            onKeyDown: event => commands()?.searchKey(entry().id, event)
-                          }}
-                        />
-                      </Show>
-                    }
-                  >
-                    <EditorToolbarAction entry={entry()} services={services()} />
-                  </Show>
+                  <Switch fallback={<Divider orientation="vertical" spacing="xs" class="h-4" />}>
+                    <Match when={entry().action}>
+                      <EditorToolbarAction
+                        // Every new entry is read again, although its action may be the same object.
+                        action={entry().action!}
+                        expanded={group().displayMode === 'expanded'}
+                        context={props.group.actionContext()}
+                      />
+                    </Match>
+                    <Match when={entry().search}>
+                      <ToolbarSearch search={entry().search!} />
+                    </Match>
+                  </Switch>
                 )}
               </For>
             </ToggleGroup>
@@ -100,5 +86,20 @@ export function EditorToolbar(props: {
         </For>
       </ToolbarRow>
     </Show>
+  )
+}
+
+function ToolbarSearch(props: { search: IdeActionSearch }) {
+  return (
+    <Input
+      ariaLabel={props.search.label}
+      placeholder={props.search.placeholder}
+      value={resolveActionValue(props.search.value, '')}
+      leading={<Icon name="search" />}
+      size="xs"
+      class="w-48 min-w-24"
+      onValueChange={value => props.search.onInput(value)}
+      inputProps={{ onKeyDown: event => props.search.onKeydown?.(event) }}
+    />
   )
 }

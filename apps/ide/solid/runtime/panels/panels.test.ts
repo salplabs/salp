@@ -18,7 +18,6 @@ import type { AgentController } from '~/workbench/agent/useAgentSidebar'
 import { createSearch } from './search'
 import { createSourceControl } from './sourceControl'
 import { followChanges } from '../../testState'
-import { live } from '../live'
 import { createAgentThreads } from './agentThreads'
 import { bundledExtensions } from '../../../app/extensions/bundled'
 import { createExtensions } from './extensions'
@@ -700,9 +699,15 @@ describe('sidebar panels', () => {
     const { model } = test.setup(() => createSourceControl(test.options))
     await vi.waitFor(() => expect(model.branches().length).toBe(2))
     const { rows, groups, busy, message, viewMode, confirmation, publishing } = model
-    const changed = await followChanges(
-      live({ rows, groups, busy, message, viewMode, confirmation, publishing })
-    )
+    const changed = await followChanges({
+      rows,
+      groups,
+      busy,
+      message,
+      viewMode,
+      confirmation,
+      publishing
+    })
     const { key } = rows().find(row => row.type === 'file')!
     expect(await changed(() => model.discardRows([key]))).toEqual(['confirmation'])
     expect(await changed(() => model.setMessage('Fix pigs'))).toEqual(['message'])

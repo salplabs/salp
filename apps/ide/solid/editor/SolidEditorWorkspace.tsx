@@ -1,5 +1,4 @@
 import { afterFirstPaint } from '../utils/afterFirstPaint'
-import { useEditorServices } from './useEditorServices'
 import {
   createEffect,
   createMemo,
@@ -23,12 +22,7 @@ import {
   Surface,
   TabsRoot
 } from '@salpland/ui'
-import type {
-  EditorGroupServices,
-  EditorGroupSnapshot,
-  EditorWorkspaceServices,
-  EditorWorkspaceSnapshot
-} from './contracts'
+import type { EditorGroup as Group, EditorWorkspace } from '../runtime/editor/group'
 import { CodeChrome } from './CodeChrome'
 import { NativeFeatureEditor } from './NativeFeatureEditor'
 import { NativeTextEditor } from './NativeTextEditor'
@@ -36,35 +30,24 @@ import { EditorTabs } from './EditorTabs'
 import { EditorToolbar } from './EditorToolbar'
 import { CodeContextMenu } from './CodeContextMenu'
 
-function RenameGroup(props: {
-  group: EditorGroupSnapshot
-  services: EditorGroupServices | undefined
-}) {
-  const { current: commands } = useEditorServices(() => props.services)
-  const [name, setName] = createSignal(() => props.group.rename?.name ?? '')
+function RenameGroup(props: { group: Group }) {
+  const [name, setName] = createSignal(() => props.group.renaming()?.name ?? '')
+  const rename = () => {
+    if (name().trim()) void props.group.rename(name().trim())
+  }
   let input: HTMLInputElement | undefined
   return (
     <Dialog
-      open={!!props.group.rename}
+      open={!!props.group.renaming()}
       onOpenChange={open => {
-        if (!open) commands()?.rename(null)
+        if (!open) props.group.cancelRename()
       }}
       title="Rename Tab Group"
       initialFocus={() => input}
       footer={
         <>
-          <Button
-            label="Cancel"
-            size="sm"
-            variant="ghost"
-            onClick={() => commands()?.rename(null)}
-          />
-          <Button
-            label="Rename"
-            size="sm"
-            disabled={!name().trim()}
-            onClick={() => commands()?.rename(name().trim())}
-          />
+          <Button label="Cancel" size="sm" variant="ghost" onClick={props.group.cancelRename} />
+          <Button label="Rename" size="sm" disabled={!name().trim()} onClick={rename} />
         </>
       }
     >
@@ -77,20 +60,14 @@ function RenameGroup(props: {
         }}
         inputProps={{
           onKeyDown: event => {
-            if (event.key === 'Enter' && name().trim()) commands()?.rename(name().trim())
+            if (event.key === 'Enter') rename()
           }
         }}
       />
     </Dialog>
   )
 }
-function EditorGroup(props: {
-  released: boolean
-  group: EditorGroupSnapshot
-  services: EditorGroupServices | undefined
-  runAction?: (id: string) => void
-}) {
-  const { value: services, current: commands } = useEditorServices(() => props.services)
+function EditorGroup(props: { released: boolean; group: Group; runAction?: (id: string) => void }) {
   const id = `salp-editor-pane-${createUniqueId()}`
   let tabs: HTMLDivElement | undefined,
     insertLine: HTMLSpanElement | undefined,
@@ -98,35 +75,34 @@ function EditorGroup(props: {
     pane: HTMLDivElement | undefined
   // Binding starts the native pane owner. Keep it alive across later focus changes.
   const admitted = createMemo<boolean>(
-    previous => previous === true || props.group.focused || props.released
+    previous => previous === true || props.group.focused() || props.released
   )
   const [mounted, setMounted] = createSignal(false, { ownedWrite: true })
   onSettled(() => {
     setMounted(true)
   })
   createEffect(
-    () => ({ service: services(), mounted: mounted() && admitted() }),
-    ({ service, mounted }) => {
+    () => ({ group: props.group, mounted: mounted() && admitted() }),
+    ({ group, mounted }) => {
       if (!mounted || !tabs || !insertLine || !content || !pane) return
-      return service?.bind({ tabs, insertLine, content, pane })
+      return group.bind({ tabs, insertLine, content, pane })
     }
   )
   return (
     <TabsRoot
-      value={props.group.activeTabId ?? ''}
+      value={props.group.activeTabId() ?? ''}
       // Canonical tab handlers own selection. Collection repair during a collapsed
       // representative swap must never select a stale vendor registration.
       onValueChange={() => {}}
       activationMode="manual"
       class="salp-native-editor-group flex h-full min-h-0 min-w-0 flex-col overflow-hidden bg-[var(--salp-surface)]"
       data-salp-editor-group={props.group.id}
-      data-focused={props.group.focused || undefined}
-      onMouseDown={() => commands()?.focus()}
-      onFocusIn={() => commands()?.focus()}
+      data-focused={props.group.focused() || undefined}
+      onMouseDown={() => props.group.focus()}
+      onFocusIn={() => props.group.focus()}
     >
       <EditorTabs
         group={props.group}
-        services={services()}
         panelId={id}
         tabsRef={element => {
           tabs = element
@@ -135,23 +111,10 @@ function EditorGroup(props: {
           insertLine = element
         }}
       />
-      <EditorToolbar group={props.group} services={services()} />
+      <EditorToolbar group={props.group} />
       <CodeContextMenu
-        enabled={props.group.pane === 'file'}
-        services={services()}
+        group={props.group}
         returnFocus={() => pane?.querySelector<HTMLElement>('.salp-code-content') ?? pane}
-        header={() => {
-          const tab = props.group.sections
-            .flatMap(section => section.tabs)
-            .find(item => item.id === props.group.activeTabId)
-          if (!tab) return undefined
-          return {
-            icon: tab.icon,
-            iconColor: tab.color,
-            title: tab.label,
-            detail: services()?.codeDetail()
-          }
-        }}
       >
         <div
           class="relative flex min-h-0 min-w-0 flex-1 overflow-hidden"
@@ -173,19 +136,19 @@ function EditorGroup(props: {
               aria-label="Editor content"
               tabindex={-1}
               class="min-h-0 min-w-0 flex-1 overflow-hidden outline-none"
-              style={{ '--salp-editor-font-size': `${props.group.fontSize}px` }}
+              style={{ '--salp-editor-font-size': `${props.group.fontSize()}px` }}
             />
             <Show when={admitted()}>
-              <NativeTextEditor services={services()} target={mounted() ? pane : undefined} />
-              <NativeFeatureEditor services={services()} target={mounted() ? pane : undefined} />
-              <Show when={props.group.pane === 'file'}>
-                <CodeChrome services={services()} />
+              <NativeTextEditor pane={props.group.pane()} target={mounted() ? pane : undefined} />
+              <NativeFeatureEditor group={props.group} target={mounted() ? pane : undefined} />
+              <Show when={props.group.kind() === 'file'}>
+                <CodeChrome code={props.group.code()} />
               </Show>
             </Show>
-            <Show when={props.group.pane === 'restoring'}>
+            <Show when={props.group.kind() === 'restoring'}>
               <LoadingState class="absolute inset-0" variant="fill" label="Restoring editor…" />
             </Show>
-            <Show when={props.group.pane === 'empty'}>
+            <Show when={props.group.kind() === 'empty'}>
               <Empty
                 class="absolute inset-0"
                 icon="file-code"
@@ -223,7 +186,7 @@ function EditorGroup(props: {
               />
             </Show>
           </div>
-          <Show when={props.group.dropHint}>
+          <Show when={props.group.dropHint()}>
             {hint => (
               <div
                 class={`pointer-events-none absolute inset-y-1.5 z-40 flex items-center justify-center gap-2 rounded-lg bg-[var(--salp-state-selected)] text-[var(--salp-text-highlighted)] ${hint().areaClass}`}
@@ -235,7 +198,7 @@ function EditorGroup(props: {
           </Show>
         </div>
       </CodeContextMenu>
-      <RenameGroup group={props.group} services={services()} />
+      <RenameGroup group={props.group} />
     </TabsRoot>
   )
 }
@@ -245,50 +208,40 @@ function splitPercent(width: string | undefined, count: number) {
   return Number.isFinite(percent) && percent > 0 ? percent : 100 / Math.max(1, count)
 }
 
-/** Chrome is native Solid; each mount delegates to the existing canonical tab/session owner. */
+/** The editor groups beside each other. Each borrows the elements that its pane shows in. */
 export function SolidEditorWorkspace(props: {
-  snapshot: EditorWorkspaceSnapshot | null
-  services: EditorWorkspaceServices | null
+  workspace: EditorWorkspace | null
   runAction?: (id: string) => void
 }) {
-  const { value: services } = useEditorServices(() => props.services)
-  const groups = () => props.snapshot?.groups ?? []
-  // Saved tabs shown during restore are inert: no group commands, no layout writes.
-  const restoring = () => groups().some(group => group.pane === 'restoring')
-  const released = afterFirstPaint(() => groups().length > 0 && !restoring() && !!services())
-  const layoutServices = () => (restoring() ? undefined : services())
+  const groups = () => props.workspace?.groups() ?? []
+  const restored = () =>
+    groups().length > 0 && groups().every(group => group.kind() !== 'restoring')
+  const released = afterFirstPaint(restored)
   const layout = () =>
-    groups().map((_, index) => splitPercent(props.snapshot?.widths[index], groups().length))
+    groups().map((_, index) => splitPercent(props.workspace?.widths()[index], groups().length))
   return (
     <Splitter
       class="salp-native-editor-workspace h-full"
       data-salp-native-editor-workspace
       layout={layout()}
-      onLayoutChange={next => layoutServices()?.setSplitLayout(next)}
-      onLayoutCommit={next => layoutServices()?.setSplitLayout(next, true)}
+      onLayoutChange={next => props.workspace?.setLayout(next)}
+      onLayoutCommit={next => props.workspace?.setLayout(next, true)}
     >
       <For each={groups()} keyed={group => group.id}>
         {(group, index) => (
           <>
             <SplitterPanel
               id={`salp-editor-panel-${group().id}`}
-              minSize={Math.min(props.snapshot?.minSplitPercent ?? 15, 100 / groups().length)}
+              minSize={Math.min(props.workspace?.minSplitPercent ?? 15, 100 / groups().length)}
             >
               <Surface
                 variant="floating"
                 role="region"
                 aria-label={`Editor group ${index() + 1}`}
-                data-focused={group().focused || undefined}
+                data-focused={group().focused() || undefined}
                 class="flex h-full flex-col"
               >
-                <EditorGroup
-                  released={released()}
-                  group={group()}
-                  services={
-                    group().pane === 'restoring' ? undefined : services()?.group(group().id)
-                  }
-                  runAction={props.runAction}
-                />
+                <EditorGroup released={released()} group={group()} runAction={props.runAction} />
               </Surface>
             </SplitterPanel>
             <Show when={index() < groups().length - 1}>
@@ -296,11 +249,11 @@ export function SolidEditorWorkspace(props: {
                 variant="gutter"
                 thickness="var(--salp-shell-gap, 6px)"
                 label={`Resize editor groups ${index() + 1} and ${index() + 2}`}
-                onDblClick={() => layoutServices()?.resetWidths()}
+                onDblClick={() => props.workspace?.resetWidths()}
                 onKeyDown={event => {
                   if (event.key !== 'Enter') return
                   event.preventDefault()
-                  layoutServices()?.resetWidths()
+                  props.workspace?.resetWidths()
                 }}
               />
             </Show>

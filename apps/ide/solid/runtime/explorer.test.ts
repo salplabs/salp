@@ -555,6 +555,9 @@ describe('the Explorer', () => {
     expect(test.closeEditors).toHaveBeenLastCalledWith([test.editors[0]()[1]])
     openEditors.close([row('group:right')])
     expect(test.closeEditors).toHaveBeenLastCalledWith([test.editors[0]()[2]])
+    expect(openEditors.any()).toBe(true)
+    openEditors.closeAll()
+    expect(test.closeEditors).toHaveBeenLastCalledWith(test.editors[0]())
   })
 
   it('delegates saved group opening, manual sync, and rename to the existing provider', async () => {

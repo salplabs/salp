@@ -2,8 +2,7 @@ import { isSidebarPaneId } from '~/utils/sidebarPanes'
 import type { SessionContext } from './types'
 
 export function attachSessionCommands(context: SessionContext) {
-  const { page, host, commandBar, workflows, colorMode, activeSidebarPane, editorBridge, safely } =
-    context
+  const { page, host, commandBar, workflows, colorMode, activeSidebarPane, safely } = context
   const { shell, library, sidebar, editor, status, output } = page
   return host.attach(
     {
@@ -74,8 +73,7 @@ export function attachSessionCommands(context: SessionContext) {
     {
       notifications: context.notifications,
       agent: context.agent,
-      windows: context.windows,
-      editor: editorBridge.services
+      windows: context.windows
     }
   )
 }

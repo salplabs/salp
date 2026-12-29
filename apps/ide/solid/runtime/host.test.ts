@@ -81,21 +81,21 @@ test('stable commands delegate only to the current live session', () => {
   assert.equal(calls.length, 3)
 })
 
-test('editor services belong only to the current attached session', () => {
+test('session services belong only to the current attached session', () => {
   const host = createWorkbenchHost()
-  assert.equal(host.getEditorServices(), null)
-  const first = { editor: { session: 'first' } }
-  const second = { editor: { session: 'second' } }
+  assert.equal(host.getWindows(), null)
+  const first = { windows: { session: 'first' } }
+  const second = { windows: { session: 'second' } }
   const detachFirst = host.attach({}, first)
-  assert.equal(host.getEditorServices(), first.editor)
+  assert.equal(host.getWindows(), first.windows)
   const detachSecond = host.attach({}, second)
   host.show({ ...initialWorkbenchState(), ready: true })
   flush()
   detachFirst()
-  assert.equal(host.getEditorServices(), second.editor)
+  assert.equal(host.getWindows(), second.windows)
   let fullyDetached = false
   const ready = follow(() => {
-    fullyDetached = !host.state.ready && host.getEditorServices() === null
+    fullyDetached = !host.state.ready && host.getWindows() === null
   })
   detachSecond()
   flush()

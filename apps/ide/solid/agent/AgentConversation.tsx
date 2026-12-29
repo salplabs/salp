@@ -1,4 +1,4 @@
-import { createMemo, createSignal, onSettled, Show, untrack } from 'solid-js'
+import { createSignal, onSettled, Show, untrack } from 'solid-js'
 import {
   AgentThreadHeader,
   AgentWelcome,
@@ -22,7 +22,7 @@ import { AgentQueue } from './AgentQueue'
 import { AgentRequests } from './AgentRequests'
 import { AgentTakes } from './AgentTakes'
 import { AgentTranscript } from './AgentTranscript'
-import { useAgentUi } from './AgentContext'
+import { useAgent } from './AgentContext'
 
 const ACTIVITY: { value: ToolActivity; label: string }[] = [
   { value: 'all', label: 'Show all' },
@@ -36,18 +36,13 @@ const starters = [
   'Fix every problem in this project'
 ]
 export function AgentConversation(props: { threadId: string }) {
-  const ui = useAgentUi()
+  const ui = useAgent()
   const [menu, setMenu] = createSignal<PanelMenu>([])
   let focus: (() => void) | undefined
-  const thread = createMemo(() => ui.state.threads.find(entry => entry.id === props.threadId))
-  const connected = () =>
-    !ui.state.hostError &&
-    ui.state.providers.some(
-      provider => provider.id === thread()?.settings.provider && provider.available
-    )
+  const thread = () => ui.thread(props.threadId)
   const status = () => {
     if (ui.state.hostError) return 'Host unavailable'
-    if (!connected()) return 'Not connected'
+    if (!ui.connected(thread()?.settings.provider)) return 'Not connected'
     return thread()
       ? `${providerLabel(thread()!.settings.provider)} · ${modelLabel(thread()!.settings.provider, thread()!.settings.model) || thread()!.settings.model}`
       : ''
@@ -56,7 +51,7 @@ export function AgentConversation(props: { threadId: string }) {
     // The sidebar renames in place, so renaming starts there.
     ...panelMenuItems(
       menu().map(group => group.filter(item => item.id !== 'rename')),
-      item => ui.run({ type: 'threadMenu', thread: props.threadId, item })
+      item => ui.runMenu(props.threadId, item)
     ),
     [
       {
@@ -67,8 +62,8 @@ export function AgentConversation(props: { threadId: string }) {
           ACTIVITY.map(({ value, label }) => ({
             id: `activity:${value}`,
             label,
-            checked: ui.state.activity === value,
-            onCheckedChange: () => ui.run({ type: 'activity', value }),
+            checked: ui.activity() === value,
+            onCheckedChange: () => ui.setActivity(value),
             closeOnSelect: true
           }))
         ]
@@ -83,7 +78,7 @@ export function AgentConversation(props: { threadId: string }) {
       ? { label: status.label, tone: THREAD_TONES[status.kind], busy: status.kind === 'working' }
       : null
   }
-  onSettled(() => untrack(() => ui.commands.showPane(ui.state.owner, props.threadId)))
+  onSettled(() => untrack(() => ui.showPane(props.threadId)))
   return (
     <Show when={thread()} fallback={<Empty title="This thread was deleted" />}>
       {current => (
@@ -104,7 +99,7 @@ export function AgentConversation(props: { threadId: string }) {
                         icon={current().side ? 'message-circle' : 'corner-left-up'}
                         class="max-w-48"
                         aria-label={`Open ${parent().title}`}
-                        onClick={() => ui.run({ type: 'openThread', thread: parent().id })}
+                        onClick={() => ui.agent.openThread(parent().id)}
                       >
                         <span class="truncate">
                           {current().side ? `Side chat of ${parent().title}` : parent().title}
@@ -117,7 +112,7 @@ export function AgentConversation(props: { threadId: string }) {
                       size="xs"
                       variant="soft"
                       icon="alarm-clock-off"
-                      onClick={() => ui.run({ type: 'wake', thread: props.threadId })}
+                      onClick={() => ui.agent.wake(props.threadId)}
                     >
                       {current().waiting ? 'Start now' : 'Wake up'}
                     </Button>
@@ -126,7 +121,7 @@ export function AgentConversation(props: { threadId: string }) {
                     size="xs"
                     variant="ghost"
                     icon="plus"
-                    onClick={() => ui.run({ type: 'newThread' })}
+                    onClick={() => ui.agent.newThread()}
                   >
                     New thread
                   </Button>
@@ -134,7 +129,7 @@ export function AgentConversation(props: { threadId: string }) {
                     placement="bottom-end"
                     groups={menuItems()}
                     onOpenChange={open => {
-                      if (open) setMenu(ui.commands.threadMenu(ui.state.owner, props.threadId))
+                      if (open) setMenu(ui.menu(props.threadId))
                     }}
                     renderTrigger={attributes => (
                       <ToolbarButton
@@ -190,7 +185,7 @@ export function AgentConversation(props: { threadId: string }) {
                   }
                   starters={current().side || current().job || current().waiting ? [] : starters}
                   onStarter={text => {
-                    ui.run({ type: 'draft', thread: props.threadId, value: text })
+                    ui.setDraft(props.threadId, text)
                     focus?.()
                   }}
                 />
@@ -200,12 +195,8 @@ export function AgentConversation(props: { threadId: string }) {
             <AgentTranscript
               thread={current()}
               onQuote={text => {
-                const draft = current().draft.trim()
-                ui.run({
-                  type: 'draft',
-                  thread: props.threadId,
-                  value: `${draft ? `${draft}\n\n` : ''}${quoted(text)}`
-                })
+                const draft = ui.draft(props.threadId).trim()
+                ui.setDraft(props.threadId, `${draft ? `${draft}\n\n` : ''}${quoted(text)}`)
                 focus?.()
               }}
             />

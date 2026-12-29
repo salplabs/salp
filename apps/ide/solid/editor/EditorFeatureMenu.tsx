@@ -1,122 +1,41 @@
+import { createEffect, createMemo, createSignal, onSettled, Show, untrack } from 'solid-js'
 import {
-  createEffect,
-  createMemo,
-  createSignal,
-  onSettled,
-  Show,
-  snapshot,
-  untrack
-} from 'solid-js'
-import { Button, Menu, MenuToolbar, MorphPopover, type OverlayTrigger } from '@salpland/ui'
-import { useEditorServices } from './useEditorServices'
-import type {
-  EditorFeatureMenu as MenuSnapshot,
-  EditorGroupServices,
-  EditorMenuItem
-} from './contracts'
-import { editorMenuItems } from './menuItems'
-import {
-  featureFileChoices,
-  featureMenuActionSignature,
-  groupPanelChoices,
-  type FeatureFileChoice
-} from './featureMenuModel'
+  Button,
+  Menu,
+  MenuToolbar,
+  MorphPopover,
+  resolveMenuAction,
+  type MenuItem,
+  type OverlayTrigger
+} from '@salpland/ui'
+import type { FeatureMenu, FeatureMenuContent } from '../runtime/editor/featureMenu'
+import { featureFileChoices, groupPanelChoices, type FeatureFileChoice } from './featureMenuModel'
 import { GroupPanelBody } from './GroupPanelBody'
 import { FeatureFileList } from './FeatureFileList'
 import { FeatureMenuHeader } from './FeatureMenuHeader'
 
-type Props = {
-  menu: MenuSnapshot | null
+/** The panel or menu of one tab, or of its tab group. The group has a single menu for all of them. */
+export function EditorFeatureMenu(props: {
+  menu: FeatureMenu | null
   tabId: string
   group?: boolean
+  /** The tab has connected files, so it gets the panel. Others only have actions. */
   browse?: boolean
-  services: EditorGroupServices | undefined
   renderTrigger: OverlayTrigger
-}
-
-/** Presentation owns navigation only; the retained session owns files, tabs and mutations. */
-export function EditorFeatureMenu(props: Props) {
-  const { current: commands, value: owner } = useEditorServices(() => props.services)
-  const incoming = createMemo(() =>
-    props.menu?.tabId === props.tabId && props.menu.group === !!props.group ? props.menu : null
-  )
-  type Retained = {
-    menu: MenuSnapshot
-    owner: EditorGroupServices | undefined
-    tabId: string
-    group: boolean
-  }
-  const [retained, setRetained] = createSignal<Retained | null>(null)
-  const menu = createMemo(() => {
-    const current = incoming()
-    const previous = retained()
-    return (
-      current ??
-      (previous &&
-      previous.owner === owner() &&
-      previous.tabId === props.tabId &&
-      previous.group === !!props.group
-        ? previous.menu
-        : null)
-    )
+}) {
+  const incoming = createMemo(() => {
+    const shown = props.menu?.shown()
+    return shown?.tabId === props.tabId && shown.group === !!props.group ? shown : null
   })
-  const remember = () =>
-    untrack(() => {
-      const current = incoming()
-      if (current)
-        setRetained({
-          menu: snapshot(current),
-          owner: commands(),
-          tabId: props.tabId,
-          group: !!props.group
-        })
-    })
-  // The bridge retires its live menu on close. Keep its last immutable presentation
-  // until focus and both morph surfaces finish, scoped to the exact service owner.
-  createEffect(
-    () => ({
-      current: incoming(),
-      owner: owner(),
-      tabId: props.tabId,
-      group: !!props.group,
-      loading: incoming()?.loading,
-      filesLoading: incoming()?.filesLoading,
-      error: incoming()?.error,
-      filesError: incoming()?.filesError,
-      selected: incoming()?.selectedGroupId,
-      query: incoming()?.query,
-      files: incoming()?.fileItems.length,
-      sections: incoming()
-        ?.sections.map(section => section.members.length)
-        .join(',')
-    }),
-    next => {
-      const previous = untrack(retained)
-      if (
-        previous &&
-        (previous.owner !== next.owner ||
-          previous.tabId !== next.tabId ||
-          previous.group !== next.group)
-      )
-        setRetained(null)
-      if (next.current) remember()
-    }
+  // The menu is gone as soon as it closes, so its last content stays for the way out.
+  const [menu, setMenu] = createSignal<FeatureMenuContent | null>(
+    previous => incoming() ?? (previous?.tabId === props.tabId ? previous : null)
   )
   const open = createMemo(() => !!incoming()?.open)
   const [query, setQuery] = createSignal('')
   const [picked, setPicked] = createSignal(false)
   let input: HTMLInputElement | undefined
-  let latestActions: EditorMenuItem[][] = []
-  let pending:
-    | {
-        id: string
-        signature: string
-        tabId: string
-        group: boolean
-        service: EditorGroupServices | undefined
-      }
-    | undefined
-  let disposed = false
+  let pending: string[] | undefined
   createEffect(open, value => {
     if (value) {
       setQuery('')
@@ -124,48 +43,34 @@ export function EditorFeatureMenu(props: Props) {
     }
   })
   onSettled(() => () => {
-    disposed = true
     pending = undefined
   })
-  createEffect(
-    () => incoming()?.actions,
-    actions => {
-      if (actions) latestActions = actions
-    }
-  )
   const setOpen = (value: boolean) => {
     if (value) {
       pending = undefined
-      commands()?.openMenu(props.tabId, props.group)
-    } else if (open()) {
-      remember()
-      commands()?.setMenuOpen(false)
-    }
-  }
-  const queueAction = (id: string) => {
-    remember()
-    latestActions = menu()?.actions ?? []
-    const signature = featureMenuActionSignature(latestActions, id)
-    if (!signature) return
-    pending = { id, signature, tabId: props.tabId, group: !!props.group, service: commands() }
-    commands()?.setMenuOpen(false)
+      props.menu?.show(props.tabId, props.group)
+    } else if (open()) props.menu?.close()
   }
   const afterClose = () =>
     untrack(() => {
-      const action = pending
+      const action = pending && resolveMenuAction(menu()?.actions ?? [], pending)
       pending = undefined
-      const allowed =
-        !disposed &&
-        action &&
-        !props.menu?.open &&
-        action.service === commands() &&
-        action.tabId === props.tabId &&
-        action.group === !!props.group &&
-        featureMenuActionSignature(incoming()?.actions ?? latestActions, action.id) ===
-          action.signature
-      setRetained(null)
-      if (allowed && !disposed) action.service?.runMenu(action.id)
+      if (!incoming()) setMenu(null)
+      if (action && !open()) action.onSelect?.()
     })
+  /** The panel closes before an action of its bar runs, as a menu does. */
+  const deferred = (groups: NonNullable<MenuItem['children']>, path: string[] = []): MenuItem[][] =>
+    groups.map(group =>
+      group.map(item => ({
+        ...item,
+        children: item.children && deferred(item.children, [...path, item.id]),
+        onSelect: () => {
+          pending = [...path, item.id]
+          setOpen(false)
+        }
+      }))
+    )
+  const toolbarActions = createMemo(() => deferred(menu()?.actions ?? []))
   const adding = createMemo(() => menu()?.mode === 'add-files')
   // Hold the pill until the list it opens into has landed, so the panel grows once.
   const loadingPill = createMemo(() => (adding() ? !!menu()?.filesLoading : !!menu()?.loading))
@@ -191,30 +96,24 @@ export function EditorFeatureMenu(props: Props) {
   const back = () => {
     setQuery('')
     setPicked(false)
-    commands()?.feature('changeGroup')
+    props.menu?.chooseGroup()
     input?.focus({ preventScroll: true })
   }
   const select = (choice: FeatureFileChoice) => {
     if (choice.kind === 'feature') {
       setPicked(true)
       setQuery('')
-      commands()?.feature('selectGroup', choice.targetId)
+      if (choice.targetId) props.menu?.selectGroup(choice.targetId)
     } else if (choice.member) {
-      remember()
-      commands()?.feature(
-        'selectFile',
-        choice.member.path,
-        choice.member.tabId ?? choice.member.openedTabId
-      )
+      props.menu?.selectFile(choice.member.path, choice.member.tabId ?? choice.member.openedTabId)
     }
   }
   const add = (choice: FeatureFileChoice) => {
     if (!choice.member) return
     // A regular group gains the file in the background; a feature opens its connected file.
-    if (adding()) commands()?.feature('addFile', choice.member.path)
+    if (adding()) props.menu?.addFile(choice.member.path)
     else select(choice)
   }
-  // Capture the original owner and descriptor before closing; afterClose alone dispatches the guarded ticket.
   return (
     <Show
       when={props.browse !== false}
@@ -222,11 +121,9 @@ export function EditorFeatureMenu(props: Props) {
         <Menu
           open={open()}
           onOpenChange={setOpen}
-          groups={editorMenuItems(menu()?.actions ?? [])}
+          groups={menu()?.actions ?? []}
           ariaLabel="Tab actions"
           renderTrigger={props.renderTrigger}
-          deferSelection={false}
-          onSelect={queueAction}
           onAfterClose={afterClose}
         />
       }
@@ -264,8 +161,7 @@ export function EditorFeatureMenu(props: Props) {
           <MenuToolbar
             class="shrink-0 border-t border-[var(--salp-divider-color)] px-2 py-1"
             ariaLabel={props.group || adding() ? 'Group actions' : 'Tab actions'}
-            groups={editorMenuItems(menu()?.actions ?? [])}
-            onSelect={queueAction}
+            groups={toolbarActions()}
           />
         </Show>
         <div
@@ -285,13 +181,10 @@ export function EditorFeatureMenu(props: Props) {
                     label="Find a feature"
                     adding={false}
                     loading={!!menu()?.loading}
-                    icons={menu()?.fileIcons ?? {}}
                     onQueryChange={setQuery}
                     onSelect={select}
-                    actionOwner={owner()}
                     onFocus={() => {}}
                     onAdd={() => {}}
-                    requestIcon={path => commands()?.feature('requestFileIcon', path)}
                     inputRef={element => {
                       input = element
                     }}
@@ -305,32 +198,25 @@ export function EditorFeatureMenu(props: Props) {
                   searchLabel={adding() ? 'Find a project file' : 'Find a connected file'}
                   query={search()}
                   loading={!!(menu()?.loading || menu()?.filesLoading)}
-                  icons={menu()?.fileIcons ?? {}}
+                  icon={path => props.menu?.icon(path)}
+                  editors={file => props.menu?.editors(file) ?? []}
                   canRemove={panel().members.length > 1}
                   onQueryChange={value =>
-                    adding() ? commands()?.feature('query', value) : setQuery(value)
+                    adding() ? props.menu?.setQuery(value) : setQuery(value)
                   }
                   onSwitch={select}
                   onRemove={member => {
-                    if (member.member?.tabId)
-                      commands()?.feature('detachFile', undefined, member.member.tabId)
+                    if (member.member?.tabId) props.menu?.detachFile(member.member.tabId)
                   }}
                   onAdd={add}
                   onAddAs={(choice, editorType) => {
-                    if (choice.member)
-                      commands()?.feature('addFile', choice.member.path, editorType)
+                    if (choice.member) props.menu?.addFile(choice.member.path, editorType)
                   }}
                   stage={`${menu()?.mode}:${menu()?.selectedGroupId}`}
-                  actionOwner={owner()}
                   onFocusOpen={choice => {
-                    if (choice.member)
-                      commands()?.feature(
-                        'focusFile',
-                        choice.member.path,
-                        choice.member.tabId ?? choice.member.openedTabId
-                      )
+                    const tabId = choice.member?.tabId ?? choice.member?.openedTabId
+                    if (choice.member && tabId) props.menu?.focusFile(choice.member.path, tabId)
                   }}
-                  requestIcon={path => commands()?.feature('requestFileIcon', path)}
                   inputRef={element => {
                     input = element
                   }}
@@ -347,7 +233,7 @@ export function EditorFeatureMenu(props: Props) {
                 icon="refresh-cw"
                 size="xs"
                 variant="ghost"
-                onClick={() => commands()?.feature('retry')}
+                onClick={() => props.menu?.retry()}
               >
                 Try again
               </Button>

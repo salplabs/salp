@@ -138,7 +138,8 @@ export function createWorlds(options: PanelDependencies & { active: () => boolea
       else delete previews[path]
     })
   const keepPreviews = (paths: readonly string[]) => {
-    for (const path of Object.keys(previews)) if (!paths.includes(path)) show(path, null)
+    const kept = new Set(paths)
+    for (const path of Object.keys(previews)) if (!kept.has(path)) show(path, null)
   }
 
   const lists = createGenerationGate()

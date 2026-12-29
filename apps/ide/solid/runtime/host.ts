@@ -56,9 +56,7 @@ export function initialWorkbenchState(): WorkbenchState {
       footer: [],
       mobile: [],
       regions: { left: null, right: null },
-      activePane: null,
       mobilePane: null,
-      collapsed: false,
       mobileViewport: false
     },
     sidebar: null,
@@ -72,8 +70,6 @@ export function initialWorkbenchState(): WorkbenchState {
     library: { visible: true, loading: true, error: null },
     output: { open: false, activeTab: null, tabs: [], size: 208, maximized: false },
     status: {
-      path: null,
-      language: null,
       cursor: null,
       problems: { errors: 0, warnings: 0, infos: 0 },
       languageStatus: 'idle',
@@ -87,14 +83,12 @@ export function initialWorkbenchState(): WorkbenchState {
       elapsedMs: 0,
       busy: false,
       phase: 'idle',
-      mode: 'debug',
       profile: 'dev',
       tested: null,
       watching: false,
       exports: false,
       exported: null,
       progress: null,
-      error: null,
       finishedAt: null
     },
     connectMinecraft: null,
@@ -138,9 +132,8 @@ export function createWorkbenchHost(): WorkbenchHostController {
     configureUiExtensions: runtime => {
       uiExtensions = runtime
     },
-    getEditorServices: () => activeServices.editor ?? null,
     getWindows: () => activeServices.windows ?? null,
-    getAgentServices: () => activeServices.agent ?? null,
+    getAgent: () => activeServices.agent ?? null,
     getNotifications: () => activeServices.notifications ?? null,
     commands: {
       resolveWorkflow: (id, choice) => call('resolveWorkflow', id, choice),

@@ -13,7 +13,7 @@ afterEach(() => vi.useRealTimers())
 
 function groupDefaults() {
   return {
-    documentsById: new Map(),
+    documentIds: new Map(),
     focused: true,
     readonly: false,
     lspClient: null,

@@ -1,6 +1,6 @@
 import type { Accessor } from '@solidjs/signals'
 import type { Notifications } from '../notifications'
-import type { AgentServices } from '../../agent/contracts'
+import type { AgentView } from '../agent/agentView'
 import type { Notices } from '../notices'
 import type { Windows } from '../../windows/contracts'
 
@@ -11,7 +11,7 @@ import type { Explorer } from '../explorer'
 import type { useWorkbenchWorkflows } from '../workflowBridge'
 import type { Panels } from '../panels'
 import type { Output } from '../output'
-import type { useWorkbenchEditorWorkspace } from '../editor/bridge'
+import type { EditorWorkspace } from '../editor/group'
 import type { WorkbenchHostController } from '../host'
 import type { SidebarPaneId } from '~/utils/sidebarPanes'
 
@@ -19,7 +19,7 @@ type WorkbenchPage = ReturnType<typeof useIdeIndexPage>
 export type SessionContext = {
   notices: Notices
   notifications: Notifications
-  agent: AgentServices
+  agent: AgentView
   windows: Windows
   page: WorkbenchPage
   host: WorkbenchHostController
@@ -28,7 +28,7 @@ export type SessionContext = {
   workflows: ReturnType<typeof useWorkbenchWorkflows>
   panels: Panels
   outputContent: Output
-  editorBridge: ReturnType<typeof useWorkbenchEditorWorkspace>
+  editorWorkspace: () => EditorWorkspace | null
   colorMode: ReturnType<typeof useColorMode>
   activeSidebarPane: Accessor<SidebarPaneId | null>
   safely: (operation: () => unknown) => void

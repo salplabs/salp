@@ -15,7 +15,7 @@ import { useEditorSessionBinding } from '~/workbench/editor/editorSessionContext
 import { ideContributions } from '~/workbench/editor/ideCompositionStore'
 import type { IdeFeatureCatalog } from '~/workbench/editor/ideFeatureCatalog'
 import { useNativeEditorAdapters } from './nativeAdapterRegistry'
-import type { WorkbenchEditorGroupBinding } from './bridge'
+import type { EditorPaneBinding } from './group'
 
 type PaneInput = {
   tab: IdeTab | null
@@ -26,7 +26,7 @@ type PaneInput = {
   currentTabs?: () => readonly IdeTab[]
   /** Canonical membership/selection query; a tab command revokes admission immediately. */
   isCurrentTab(tab: IdeTab, host: TabHost): boolean
-  binding: WorkbenchEditorGroupBinding
+  binding: EditorPaneBinding
 }
 
 /** Connect a retained canonical tab session to its native presentation owner. */
@@ -135,7 +135,7 @@ export function createWorkbenchPane(input: PaneInput): EditorPaneHandle {
     }),
     ({ kind, pending, failure, registered, key }) => {
       if (kind && !registered && !pending)
-        input.binding.publishPane({
+        input.binding.showPane({
           type: 'error',
           key,
           message: failure ?? `No native editor is registered for ${kind}.`,
@@ -216,7 +216,7 @@ export function createWorkbenchPane(input: PaneInput): EditorPaneHandle {
       const current = handle()
       if (!current) pendingFocus = untrack(key)
       else if (current.focusEditor) current.focusEditor()
-      else untrack(() => input.binding.elements[0]())?.pane.focus()
+      else untrack(() => input.binding.elements())?.pane.focus()
     },
     revealPosition(line, column, isCurrent) {
       if (!active || isCurrent?.() === false) return

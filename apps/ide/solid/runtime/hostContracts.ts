@@ -3,14 +3,14 @@ import type { IdeNavigationItem } from '~/utils/ideNavigation'
 import type { CommandBarPaletteItem } from '~/components/commandBarItems'
 import type { MinecraftAttention } from '~/composables/useLiveReload'
 import type { Notifications } from './notifications'
-import type { AgentServices } from '../agent/contracts'
+import type { AgentView } from './agent/agentView'
 import type { Notices } from './notices'
 import type { UiExtensionHost } from '@salpland/ide-extension-api'
 import type { Windows } from '../windows/contracts'
 import type { CommandBar } from './commandBar'
 import type { Output } from './output'
 import type { Panels } from './panels'
-import type { EditorWorkspaceServices, EditorWorkspaceSnapshot } from '../editor/contracts'
+import type { EditorWorkspace } from './editor/group'
 import type { ShellRegionId } from '@salpland/ide-core/layout'
 import type { SidebarHost } from '../../app/shared/sidebarHost'
 import type { Explorer } from './explorer'
@@ -72,9 +72,7 @@ export type WorkbenchState = {
     footer: readonly WorkbenchNavigationItem[]
     mobile: readonly WorkbenchNavigationItem[]
     regions: Record<ShellRegionId, string | null>
-    activePane: string | null
     mobilePane: string | null
-    collapsed: boolean
     mobileViewport: boolean
   }
   commandBar: CommandBar
@@ -83,7 +81,7 @@ export type WorkbenchState = {
   explorer: Explorer | null
   panels: Panels | null
   outputContent: Output | null
-  editor: EditorWorkspaceSnapshot | null
+  editor: EditorWorkspace | null
   menus: WorkbenchMenuGroup[]
   library: { visible: boolean; loading: boolean; error: string | null }
   output: {
@@ -94,8 +92,6 @@ export type WorkbenchState = {
     maximized: boolean
   }
   status: {
-    path: string | null
-    language: string | null
     cursor: { line: number; column: number } | null
     problems: { errors: number; warnings: number; infos: number }
     languageStatus: 'idle' | 'connecting' | 'ready' | 'error' | 'recovering'
@@ -109,7 +105,6 @@ export type WorkbenchState = {
     elapsedMs: number
     busy: boolean
     phase: string
-    mode: 'debug' | 'production'
     profile: string
     /** The agent thread whose changes builds use in place of the project. */
     tested: string | null
@@ -120,7 +115,6 @@ export type WorkbenchState = {
     /** The last download Build stands for here, and whether a save changed the project since. */
     exported: { at: number; outdated: boolean } | null
     progress: string | null
-    error: string | null
     finishedAt: number | null
   }
   /** What keeps builds from reloading Minecraft on this computer, as a button. */
@@ -172,18 +166,16 @@ export type WorkbenchHost = {
   /** Reads the session directly, so whoever reads a field follows that field alone. */
   readonly state: WorkbenchState
   commands: WorkbenchCommands
-  getEditorServices?(): EditorWorkspaceServices | null
   getWindows?(): Windows | null
   getNotifications?(): Notifications | null
-  getAgentServices?(): AgentServices | null
+  getAgent?(): AgentView | null
   getUiExtensions?(): UiExtensionHost | null
 }
 
 export type WorkbenchSessionServices = {
   notifications?: Notifications
-  agent?: AgentServices
+  agent?: AgentView
   windows?: Windows
-  editor?: EditorWorkspaceServices
 }
 
 /** Only the canonical session bridge provides the state and installs command implementations. */

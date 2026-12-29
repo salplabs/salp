@@ -76,9 +76,12 @@ export function discoverSolidIcons(root) {
 /** Protocol metadata owners whose icon fields can arrive through a runtime request. */
 function metadataIconSources(root) {
   const data = resolve(root, '../../crates/bedrock/bedrock_data')
-  return ['fileDefinition', 'packDefinitions.json', 'experimentalGameplay.json', 'studio'].map(
-    path => join(data, path)
-  )
+  return [
+    ...['fileDefinition', 'packDefinitions.json', 'experimentalGameplay.json', 'studio'].map(path =>
+      join(data, path)
+    ),
+    resolve(root, '../../crates/project/src/scaffold.rs')
+  ]
 }
 
 /** Runtime catalogs own this finite set; application source is handled by imports. */
@@ -99,6 +102,12 @@ export function dynamicSolidIconNames(root) {
     if (path.endsWith('.json')) {
       files.push(path)
       walk(JSON.parse(readFileSync(path, 'utf8')))
+      return
+    }
+    if (path.endsWith('.rs')) {
+      files.push(path)
+      for (const match of readFileSync(path, 'utf8').matchAll(ICON_NAME))
+        names.add(`${match[1]}:${match[2]}`)
       return
     }
     for (const entry of readdirSync(path, { withFileTypes: true })) {

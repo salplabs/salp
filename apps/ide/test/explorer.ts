@@ -70,7 +70,13 @@ export function testExplorer(values: () => ExplorerValues, actions: Actions = {}
       input: part('input', { creating: null, renaming: null, value: '', message: null }),
       deletion: part('deletion', { dialog: NO_DELETION }),
       trash: part('trash', { open: false, entries: [], error: null, retentionDays: 0 }),
-      openEditors: part('openEditors', { rows: [], dirtyCount: 0, focused: null, selection: [] }),
+      openEditors: part('openEditors', {
+        rows: [],
+        any: false,
+        dirtyCount: 0,
+        focused: null,
+        selection: []
+      }),
       savedGroups: part('savedGroups', {
         list: [],
         loading: false,

@@ -1,5 +1,5 @@
 import { createLifetime } from '~/runtime/owner'
-import { createEffect, onCleanup } from '@solidjs/signals'
+import { createEffect, createMemo, untrack } from '@solidjs/signals'
 
 import { useWorkbenchSession } from './session/useWorkbenchSession'
 import { createWorkbenchWorkspace } from './session/workspace'
@@ -12,23 +12,13 @@ export function mountWorkbenchSession(host: WorkbenchHostController): { dispose(
   const session = createLifetime(null)
   try {
     session.run(() => {
-      const { page, editorBridge } = useWorkbenchSession(host)
+      const { page, showEditor } = useWorkbenchSession(host)
       useNativeApplication(page)
       useHostApplication(page)
-      let workspace: ReturnType<typeof createLifetime> | undefined
-      createEffect(
-        () => page.shell.hasEditor,
-        visible => {
-          workspace?.dispose()
-          workspace = undefined
-          if (!visible) return
-          session.run(() => {
-            workspace = createLifetime()
-            workspace.run(() => createWorkbenchWorkspace(page, editorBridge))
-          })
-        }
+      const editor = createMemo(() =>
+        page.shell.hasEditor ? untrack(() => createWorkbenchWorkspace(page)) : null
       )
-      onCleanup(() => workspace?.dispose())
+      createEffect(editor, showEditor)
     })
   } catch (cause) {
     session.dispose()

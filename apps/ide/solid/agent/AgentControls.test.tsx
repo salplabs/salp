@@ -7,7 +7,7 @@ import { screen, waitFor } from '@testing-library/dom'
 import { createSignal, Show } from 'solid-js'
 import { afterEach, describe, expect, it, vi } from 'vite-plus/test'
 import { whenSettled } from '~/runtime/settled'
-import { AgentScope } from './AgentContext'
+import { AgentContext } from './AgentContext'
 import { AgentComposer } from './AgentComposer'
 import { AgentModelSettings } from './AgentModelSettings'
 import { AgentQueue } from './AgentQueue'
@@ -18,20 +18,15 @@ import { createKeybindChords } from '../../app/utils/keybindChords'
 import { AgentRequests } from './AgentRequests'
 import { AgentOutcome } from './AgentOutcome'
 import { AgentConnection } from './AgentConnection'
-import type {
-  AgentAction,
-  AgentCommands,
-  AgentRun,
-  AgentSnapshot,
-  AgentThreadView
-} from './contracts'
+import type { AgentThreadView, AgentView } from '../runtime/agent/agentView'
 
 vi.mock('../../app/utils/browserOpenedFiles', async importOriginal => ({
   ...(await importOriginal<typeof import('../../app/utils/browserOpenedFiles')>()),
   filesFromDrop: vi.fn(async () => [])
 }))
 
-const settings: AgentSnapshot['defaults'] = {
+type Run = NonNullable<AgentThreadView['run']>
+const settings: AgentThreadView['settings'] = {
   provider: 'codex',
   model: 'gpt-6.1-sol',
   effort: 'medium',
@@ -44,8 +39,6 @@ function fixture(threadId: string | null, content: () => ReturnType<typeof Agent
     title: 'Local thread',
     settings: { ...settings },
     messages: [],
-    draft: 'Steer toward the simpler option',
-    mentions: [],
     queue: [
       {
         id: 'queued-intent',
@@ -72,100 +65,105 @@ function fixture(threadId: string | null, content: () => ReturnType<typeof Agent
     reviewing: false,
     kept: false,
     review: null,
-    visible: false,
-    canSteer: true,
-    steering: false
+    visible: false
   }
-  let accepted: AgentSnapshot = {
-    owner: 1,
+  const initial = {
+    projectGeneration: 1,
     canEdit: true,
-    native: true,
-    testing: null,
-    activeId: 'thread',
     deskId: 'thread',
-    panelId: null,
-    summon: 0,
-    defaults: { ...settings },
-    newDraft: 'New request',
-    newMentions: [],
+    panelId: null as string | null,
+    summonSignal: 0,
     threads: [thread],
-    providers: [{ id: 'codex', label: 'Codex', available: true, detail: null }],
-    hostError: null,
-    signingIn: null,
+    drafts: { thread: 'Steer toward the simpler option' } as Record<string, string>,
+    mentionMap: {} as Record<string, string[]>,
+    questionDrafts: {} as Record<string, Record<string, string>>,
+    providers: [{ id: 'codex', label: 'Codex', available: true, detail: null }] as ReturnType<
+      AgentView['providers']
+    >,
+    hostError: null as string | null,
+    signingIn: null as string | null,
     signInError: '',
-    signInUrl: null,
+    signInUrl: null as string | null,
     signInAcceptsCode: false,
     includeActiveFile: false,
     activeFileName: null,
     selection: null,
     webSearch: false,
-    activity: 'all',
     limits: {},
     reviewLoading: false,
-    reviewError: null,
-    icons: {}
+    reviewStorageError: null
   }
-  const live = testState(accepted)
-  const update = (patch: Partial<AgentSnapshot>) => {
+  let accepted = initial
+  const live = testState(initial)
+  const update = (patch: Partial<typeof initial>) => {
     accepted = { ...accepted, ...patch }
     live.update(patch)
   }
   /** Change the thread's running turn, starting one if none runs. */
-  const run = (patch: Partial<AgentRun> = {}) =>
+  const run = (patch: Partial<Run> = {}) =>
     update({
       threads: accepted.threads.map(thread => ({
         ...thread,
         run: {
           startedAt: Date.now(),
+          canSteer: true,
+          steeringId: null,
           approval: null,
           approvals: 0,
           question: null,
-          questionAnswers: {},
           ...thread.run,
           ...patch
         }
       }))
     })
-  const actions = vi.fn(async (_owner: number, action: AgentAction) => {
-    if (action.type === 'draft')
-      update(
-        action.thread
-          ? {
-              threads: accepted.threads.map(thread =>
-                thread.id === action.thread ? { ...thread, draft: action.value } : thread
-              )
-            }
-          : { newDraft: action.value }
-      )
-    if (action.type === 'questionDraft') run({ questionAnswers: action.answers })
-    if (action.type === 'effort')
-      update(
-        action.thread
-          ? {
-              threads: accepted.threads.map(thread =>
-                thread.id === action.thread
-                  ? { ...thread, settings: { ...thread.settings, effort: action.value } }
-                  : thread
-              )
-            }
-          : { defaults: { ...accepted.defaults, effort: action.value } }
-      )
+  /** Everything the agent is told to do, by the name of its function. */
+  const actions = vi.fn((name: string, ...args: unknown[]): unknown => {
+    if (name === 'setDraft')
+      update({ drafts: { ...accepted.drafts, [args[0] as string]: args[1] as string } })
+    if (name === 'setQuestionAnswers')
+      update({ questionDrafts: { [args[0] as string]: args[1] as Record<string, string> } })
+    if (name === 'setEffort')
+      update({
+        threads: accepted.threads.map(thread => ({
+          ...thread,
+          settings: { ...thread.settings, effort: args[1] as typeof settings.effort }
+        }))
+      })
+    return undefined
   })
-  const commands: AgentCommands = {
-    dispatch: actions,
-    showPane: () => () => {},
-    listFiles: async () => ['BP/entities/fox.json'],
-    listSkills: async () => [],
-    threadMenu: () => [],
-    requestIcon: vi.fn(),
-    readAttachment: async () => null
-  }
-  const view = render(() => (
-    <AgentScope state={live.state} commands={commands}>
-      {content()}
-    </AgentScope>
-  ))
-  return { ...view, actions, commands, update, run, threadId, thread, read: () => accepted }
+  const recorded = <T extends object>(known: T) =>
+    new Proxy(known, {
+      get: (own, key) =>
+        typeof key === 'symbol' || key === 'then'
+          ? undefined
+          : (Reflect.get(own, key) ?? ((...args: unknown[]) => actions(key, ...args)))
+    })
+  const find = (id: string | null) => live.state.threads.find(thread => thread.id === id)
+  const model = recorded({
+    agent: recorded({
+      nativeAgent: true,
+      testing: () => null,
+      fileIcon: () => null,
+      readAttachment: async () => null
+    }),
+    get state() {
+      return live.state
+    },
+    run: async (work: () => unknown) => void (await work()),
+    threads: () => live.state.threads,
+    thread: find,
+    titleOf: (id: string) => find(id)?.title,
+    providers: () => live.state.providers,
+    connected: (id: string) =>
+      !live.state.hostError &&
+      live.state.providers.some(entry => entry.id === id && entry.available),
+    defaults: () => settings,
+    activity: () => 'all',
+    draft: (id: string) => live.state.drafts[id] ?? '',
+    mentions: (id: string) => live.state.mentionMap[id] ?? []
+  }) as unknown as AgentView
+  const view = render(() => <AgentContext value={model}>{content()}</AgentContext>)
+  return { ...view, actions, update, run, threadId, thread, read: () => accepted }
 }
 afterEach(() => {
   localStorage.clear()
@@ -187,14 +185,13 @@ describe('shared Agent controls', () => {
     f.run()
     await whenSettled()
     fireEvent.keyDown(prompt, { key: 'Enter', metaKey: true })
-    expect(f.actions).toHaveBeenLastCalledWith(1, {
-      type: 'send',
-      thread: 'thread',
-      text: 'Steer toward the simpler option',
-      now: true
-    })
+    expect(f.actions).toHaveBeenLastCalledWith(
+      'submitNow',
+      'thread',
+      'Steer toward the simpler option'
+    )
     fireEvent.keyDown(prompt, { key: 'Escape' })
-    expect(f.actions).toHaveBeenLastCalledWith(1, { type: 'stop', thread: 'thread' })
+    expect(f.actions).toHaveBeenLastCalledWith('stop', 'thread')
     const said = (id: string, text: string) => ({
       id,
       role: 'user' as const,
@@ -202,10 +199,10 @@ describe('shared Agent controls', () => {
       elapsed: null
     })
     f.update({
+      drafts: {},
       threads: [
         {
           ...f.thread,
-          draft: '',
           suggestion: 'Add a spawn rule',
           messages: [said('a', 'First'), said('b', 'Second')]
         }
@@ -213,7 +210,7 @@ describe('shared Agent controls', () => {
     })
     await whenSettled()
     fireEvent.keyDown(prompt, { key: 'Tab' })
-    expect(f.actions).toHaveBeenLastCalledWith(1, { type: 'suggestion', thread: 'thread' })
+    expect(f.actions).toHaveBeenLastCalledWith('useSuggestion', 'thread')
     for (const text of ['Second', 'First']) {
       fireEvent.keyDown(prompt, { key: 'ArrowUp' })
       await whenSettled()
@@ -234,11 +231,9 @@ describe('shared Agent controls', () => {
     expect(fireEvent.paste(prompt, { clipboardData: pasted([image], 'Table') })).toBe(true)
     expect(fireEvent.paste(prompt, { clipboardData: pasted([image], 'shot.png') })).toBe(false)
     expect(fireEvent.paste(prompt, { clipboardData: pasted([image]) })).toBe(false)
-    expect(f.actions).toHaveBeenLastCalledWith(1, {
-      type: 'attachFiles',
-      thread: 'thread',
-      files: [expect.objectContaining({ name: 'shot.png' })]
-    })
+    expect(f.actions).toHaveBeenLastCalledWith('attachFiles', 'thread', [
+      expect.objectContaining({ name: 'shot.png' })
+    ])
   })
 
   it('approves one command or every later one of the thread', async () => {
@@ -253,15 +248,7 @@ describe('shared Agent controls', () => {
     f.update({ threads: f.read().threads.map(thread => ({ ...thread, desk: false })) })
     await whenSettled()
     fireEvent.click(screen.getByRole('button', { name: /Full access/ }))
-    expect(f.actions).toHaveBeenLastCalledWith(
-      1,
-      expect.objectContaining({
-        type: 'permission',
-        thread: 'thread',
-        request: 'one',
-        always: true
-      })
-    )
+    expect(f.actions).toHaveBeenLastCalledWith('decidePermission', 'thread', 'one', true, true)
   })
 
   it('shows original attachment filenames in the composer and queued context', async () => {
@@ -274,10 +261,10 @@ describe('shared Agent controls', () => {
     const names = ['reference:blue.png', 'reference.txt ']
     const paths = names.map(attachmentPath)
     f.update({
+      mentionMap: { thread: paths },
       threads: [
         {
           ...f.thread,
-          mentions: paths,
           queue: [
             { ...f.thread.queue[0]!, context: { activePath: null, files: paths, selection: null } }
           ]
@@ -313,11 +300,7 @@ describe('shared Agent controls', () => {
       },
       prompt
     )
-    expect(f.actions).toHaveBeenCalledWith(1, {
-      type: 'mentions',
-      thread: 'thread',
-      paths: ['BP/entities/fox.json']
-    })
+    expect(f.actions).toHaveBeenCalledWith('setMentions', 'thread', ['BP/entities/fox.json'])
     expect(filesFromDrop).not.toHaveBeenCalled()
   })
 
@@ -333,13 +316,7 @@ describe('shared Agent controls', () => {
     }
     vi.mocked(filesFromDrop).mockResolvedValueOnce([file])
     expect(fireEvent.drop(prompt, { dataTransfer: { types: ['Files'] } })).toBe(false)
-    await waitFor(() =>
-      expect(f.actions).toHaveBeenCalledWith(1, {
-        type: 'attachFiles',
-        thread: 'thread',
-        files: [file]
-      })
-    )
+    await waitFor(() => expect(f.actions).toHaveBeenCalledWith('attachFiles', 'thread', [file]))
     let finish!: (files: (typeof file)[]) => void
     vi.mocked(filesFromDrop).mockReturnValueOnce(
       new Promise(resolve => {
@@ -347,13 +324,11 @@ describe('shared Agent controls', () => {
       })
     )
     fireEvent.drop(prompt, { dataTransfer: { types: ['Files'] } })
-    f.update({ owner: 2 })
+    f.update({ projectGeneration: 2 })
     await whenSettled()
     finish([file])
     await whenSettled()
-    expect(f.actions.mock.calls.filter(([, action]) => action.type === 'attachFiles')).toHaveLength(
-      1
-    )
+    expect(f.actions.mock.calls.filter(([name]) => name === 'attachFiles')).toHaveLength(1)
   })
 
   it.each(['connected', 'setup', 'host error'] as const)(
@@ -405,13 +380,12 @@ describe('shared Agent controls', () => {
       })
       fireEvent.keyDown(prompt, { key: 'Enter' })
       expect(f.actions).toHaveBeenLastCalledWith(
-        1,
-        variant === 'bar'
-          ? { type: 'summon', text: 'Steer toward the simpler option' }
-          : { type: 'send', thread: 'thread', text: 'Steer toward the simpler option' }
+        ...(variant === 'bar'
+          ? ['summon', 'Steer toward the simpler option']
+          : ['submit', 'thread', 'Steer toward the simpler option', { fromDraft: true }])
       )
       expect(screen.getByRole('button', { name: 'Queue message' })).toBeTruthy()
-      expect(f.actions.mock.calls.some(([, action]) => action.type === 'sendQueuedNow')).toBe(false)
+      expect(f.actions.mock.calls.some(([name]) => name === 'steer')).toBe(false)
     }
   )
 
@@ -425,7 +399,7 @@ describe('shared Agent controls', () => {
     await whenSettled()
     expect(screen.getByText('Sign in to Claude Code')).toBeTruthy()
     fireEvent.click(screen.getByRole('button', { name: 'Sign in' }))
-    expect(f.actions).toHaveBeenCalledWith(1, { type: 'signIn', provider: 'claude' })
+    expect(f.actions).toHaveBeenCalledWith('signIn', 'claude')
 
     f.update({
       signingIn: 'claude',
@@ -435,13 +409,13 @@ describe('shared Agent controls', () => {
     await whenSettled()
     expect(screen.getByText('Finish signing in in your browser')).toBeTruthy()
     fireEvent.click(screen.getByRole('button', { name: 'Open page' }))
-    expect(f.actions).toHaveBeenCalledWith(1, { type: 'openSignInPage' })
+    expect(f.actions).toHaveBeenCalledWith('openSignInPage')
     fireEvent.input(screen.getByLabelText('Claude Code sign-in code'), {
       target: { value: 'abc#123' }
     })
     await whenSettled()
     fireEvent.click(screen.getByRole('button', { name: 'Continue' }))
-    expect(f.actions).toHaveBeenCalledWith(1, { type: 'signInCode', code: 'abc#123' })
+    expect(f.actions).toHaveBeenCalledWith('submitSignInCode', 'abc#123')
 
     f.update({
       signingIn: null,
@@ -471,7 +445,7 @@ describe('shared Agent controls', () => {
     ).toBe('xs')
     fireEvent.input(effort, { target: { value: '3' } })
     await whenSettled()
-    expect(f.actions).toHaveBeenCalledWith(1, { type: 'effort', thread: 'thread', value: 'xhigh' })
+    expect(f.actions).toHaveBeenCalledWith('setEffort', 'thread', 'xhigh')
     expect(effort.getAttribute('aria-valuetext')).toBe('Extra high')
     f.run()
     await whenSettled()
@@ -489,9 +463,7 @@ describe('shared Agent controls', () => {
       fireEvent.keyDown(document.body, { key: 'i', ctrlKey: true })
       await whenSettled()
       expect(run).toHaveBeenCalledOnce()
-      expect(f.actions.mock.calls.some(([, action]) => action.type === 'captureSelection')).toBe(
-        false
-      )
+      expect(f.actions.mock.calls.some(([name]) => name === 'captureSelection')).toBe(false)
       expect(screen.queryByRole('dialog', { name: 'Ask the agent' })).toBeNull()
     } finally {
       stop()
@@ -501,7 +473,7 @@ describe('shared Agent controls', () => {
   it('retains the open floating composer and draft through ordinary streaming publications and closes on project ownership change', async () => {
     const f = fixture('thread', () => <AgentSummon />)
     await whenSettled()
-    f.update({ summon: 1 })
+    f.update({ summonSignal: 1 })
     await whenSettled()
     const prompt = (await screen.findByRole('textbox', {
       name: 'Ask the agent'
@@ -509,7 +481,7 @@ describe('shared Agent controls', () => {
     fireEvent.input(prompt, { target: { value: 'Keep my active draft' } })
     await whenSettled()
     const focusCaptures = f.actions.mock.calls.filter(
-      ([, action]) => action.type === 'captureSelection'
+      ([name]) => name === 'captureSelection'
     ).length
     f.run()
     f.update({
@@ -528,10 +500,10 @@ describe('shared Agent controls', () => {
     await whenSettled()
     expect(screen.getByRole('textbox', { name: 'Ask the agent' })).toBe(prompt)
     expect(prompt.value).toBe('Keep my active draft')
-    expect(
-      f.actions.mock.calls.filter(([, action]) => action.type === 'captureSelection')
-    ).toHaveLength(focusCaptures)
-    f.update({ owner: 2 })
+    expect(f.actions.mock.calls.filter(([name]) => name === 'captureSelection')).toHaveLength(
+      focusCaptures
+    )
+    f.update({ projectGeneration: 2 })
     await whenSettled()
     expect(screen.queryByRole('textbox', { name: 'Ask the agent' })).toBeNull()
   })
@@ -547,10 +519,9 @@ describe('shared Agent controls', () => {
       fireEvent.input(prompt, { target: { value: 'Use this newly typed request' } })
       fireEvent.keyDown(prompt, { key: 'Enter' })
       expect(f.actions).toHaveBeenLastCalledWith(
-        1,
-        variant === 'bar'
-          ? { type: 'summon', text: 'Use this newly typed request' }
-          : { type: 'send', thread: 'thread', text: 'Use this newly typed request' }
+        ...(variant === 'bar'
+          ? ['summon', 'Use this newly typed request']
+          : ['submit', 'thread', 'Use this newly typed request', { fromDraft: true }])
       )
     }
   )
@@ -563,7 +534,7 @@ describe('shared Agent controls', () => {
     const prompt = screen.getByRole('textbox', { name: 'Agent prompt' }) as HTMLTextAreaElement
     expect(prompt.getAttribute('aria-haspopup')).toBe('listbox')
     expect(fireEvent.keyDown(prompt, { key: 'Enter', shiftKey: true })).toBe(true)
-    expect(f.actions.mock.calls.some(([, action]) => action.type === 'send')).toBe(false)
+    expect(f.actions.mock.calls.some(([name]) => name === 'submit')).toBe(false)
   })
 
   it('preserves a pending answer while unrelated snapshots publish', async () => {
@@ -583,12 +554,7 @@ describe('shared Agent controls', () => {
     await whenSettled()
     expect(answer.value).toBe('Blue')
     fireEvent.submit(screen.getByRole('form', { name: 'Agent question' }))
-    expect(f.actions).toHaveBeenLastCalledWith(1, {
-      type: 'answer',
-      thread: 'thread',
-      request: 'question',
-      answers: { color: 'Blue' }
-    })
+    expect(f.actions).toHaveBeenLastCalledWith('answerQuestion', 'thread', 'question')
   })
 
   it('shows what a tool looked at as a small preview that expands on click', async () => {
@@ -671,12 +637,7 @@ describe('shared Agent controls', () => {
       target: { value: 'Blue' }
     })
     await whenSettled()
-    expect(f.actions).toHaveBeenLastCalledWith(1, {
-      type: 'questionDraft',
-      thread: 'thread',
-      request: 'question',
-      answers: { color: 'Blue' }
-    })
+    expect(f.actions).toHaveBeenLastCalledWith('setQuestionAnswers', 'question', { color: 'Blue' })
     setShown(false)
     await whenSettled()
     setShown(true)
@@ -707,22 +668,18 @@ describe('shared Agent controls', () => {
       ''
     )
     fireEvent.click(screen.getByRole('button', { name: 'Skip question' }))
-    expect(f.actions).toHaveBeenLastCalledWith(1, {
-      type: 'skipQuestion',
-      thread: 'thread',
-      request: 'question'
-    })
+    expect(f.actions).toHaveBeenLastCalledWith('skipQuestion', 'thread', 'question')
   })
 
   it('cancels a summon that is still connecting from its pill', async () => {
     const f = fixture('thread', () => <AgentSummon />)
     const handle = f.actions.getMockImplementation()!
-    f.actions.mockImplementation((owner, action) =>
-      action.type === 'refresh' ? new Promise<void>(() => {}) : handle(owner, action)
+    f.actions.mockImplementation((name, ...args) =>
+      name === 'refreshStatus' ? new Promise<void>(() => {}) : handle(name, ...args)
     )
     f.update({ providers: [] })
     await whenSettled()
-    f.update({ summon: 1 })
+    f.update({ summonSignal: 1 })
     await whenSettled()
     const pill = await screen.findByRole('button', { name: /Connecting to the agent/ })
     expect(pill.getAttribute('aria-expanded')).toBe('false')
@@ -835,23 +792,20 @@ describe('shared Agent controls', () => {
 
   it('offers Send now on the exact queued message, retains its card while steering, and hides unsupported steering', async () => {
     const f = fixture('thread', () => <AgentQueue threadId="thread" />)
+    f.run()
     await whenSettled()
     const send = screen.getByRole('button', { name: 'Send now' })
     const remove = screen.getByRole('button', { name: 'Remove queued message' })
     expect(screen.getByText('Next: Then update the animation')).toBeTruthy()
     expect(screen.getByText('fox.json')).toBeTruthy()
     fireEvent.click(send)
-    expect(f.actions).toHaveBeenCalledExactlyOnceWith(1, {
-      type: 'sendQueuedNow',
-      thread: 'thread',
-      id: 'queued-intent'
-    })
-    f.update({ threads: [{ ...f.thread, steering: true }] })
+    expect(f.actions).toHaveBeenCalledExactlyOnceWith('steer', 'thread', 'queued-intent')
+    f.run({ steeringId: 'queued-intent' })
     await whenSettled()
     expect(screen.getByRole('button', { name: 'Send now' })).toBe(send)
     expect((send as HTMLButtonElement).disabled).toBe(true)
     expect(remove.getAttribute('aria-disabled')).toBe('true')
-    f.update({ threads: [{ ...f.thread, canSteer: false }] })
+    f.run({ steeringId: null, canSteer: false })
     await whenSettled()
     expect(screen.queryByRole('button', { name: 'Send now' })).toBeNull()
     expect(screen.getByRole('button', { name: 'Remove queued message' })).toBe(remove)
@@ -865,12 +819,13 @@ describe('shared Agent controls', () => {
       requestId: `q-${id}`,
       questions: [{ id: 'q', header: '', question: `Which ${id}?`, options: [], secret: false }]
     })
-    const run = (patch: Partial<AgentRun>): AgentRun => ({
+    const run = (patch: Partial<Run>): Run => ({
       startedAt: 1,
+      canSteer: false,
+      steeringId: null,
       approval: null,
       approvals: 0,
       question: null,
-      questionAnswers: {},
       ...patch
     })
     const other = (id: string, patch: Partial<AgentThreadView>): AgentThreadView => ({
@@ -897,17 +852,13 @@ describe('shared Agent controls', () => {
     await whenSettled()
     expect(screen.getByText('2 of 2')).toBeTruthy()
     fireEvent.click(screen.getByRole('button', { name: 'Skip question' }))
-    expect(f.actions).toHaveBeenLastCalledWith(1, {
-      type: 'skipQuestion',
-      thread: 'Texture',
-      request: 'q-color'
-    })
+    expect(f.actions).toHaveBeenLastCalledWith('skipQuestion', 'Texture', 'q-color')
     expect(screen.getByText('Starts 02:00')).toBeTruthy()
     expect(screen.queryByRole('button', { name: 'Show Quiet' })).toBeNull()
     fireEvent.click(screen.getByRole('button', { name: 'Start Sounds now' }))
-    expect(f.actions).toHaveBeenLastCalledWith(1, { type: 'wake', thread: 'Sounds' })
+    expect(f.actions).toHaveBeenLastCalledWith('wake', 'Sounds')
     fireEvent.click(screen.getByRole('button', { name: 'Show Sounds' }))
-    expect(f.actions).toHaveBeenLastCalledWith(1, { type: 'panel', thread: 'Sounds' })
+    expect(f.actions).toHaveBeenLastCalledWith('showInPanel', 'Sounds')
   })
 
   it('mixes takes kind by kind', async () => {
@@ -963,10 +914,6 @@ describe('shared Agent controls', () => {
       screen.getByRole('button', { name }).getAttribute('aria-pressed')
     expect(pressed('Use the model of take A')).toBe('true')
     fireEvent.click(screen.getByRole('button', { name: 'Use the texture of take B' }))
-    expect(f.actions).toHaveBeenLastCalledWith(1, {
-      type: 'useTake',
-      thread: 'B',
-      paths: ['RP/ghost.png']
-    })
+    expect(f.actions).toHaveBeenLastCalledWith('useTake', 'B', ['RP/ghost.png'])
   })
 })

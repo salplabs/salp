@@ -8,7 +8,7 @@ import { ConfirmationDialog } from '@salpland/ui'
 import { BrowseView } from './BrowseView'
 import { ConfigureView } from './ConfigureView'
 import { createFeatureStudio } from './createFeatureStudio'
-import type { FeatureStudioModel } from './featureStudioContracts'
+import type { FeatureStudioPaneModel } from '../runtime/featureStudioPane'
 import { KindRail } from './KindRail'
 import { SuccessView } from './SuccessView'
 
@@ -26,9 +26,8 @@ const FOCUS_TARGETS = [
   'input, [role="option"][tabindex="0"], button'
 ]
 
-export function FeatureStudioEditor(props: { model: FeatureStudioModel }) {
-  const state = () => props.model.state
-  const studio = createFeatureStudio({ model: () => props.model, state })
+export function FeatureStudioEditor(props: { model: FeatureStudioPaneModel }) {
+  const studio = createFeatureStudio(untrack(() => props.model.studio))
   const [compact, setCompact] = createSignal(true)
   let root: HTMLDivElement | undefined
   onSettled(() => {
@@ -42,7 +41,7 @@ export function FeatureStudioEditor(props: { model: FeatureStudioModel }) {
   })
   // The workbench asks before closing a tab with a draft, and focuses it like an editor.
   onSettled(() =>
-    untrack(() => props.model).commands.connect?.({
+    untrack(() => props.model).connect({
       hasPendingEdits: () => untrack(studio.dirty),
       focusEditor: () => {
         const main = root?.querySelector('main')
@@ -73,7 +72,7 @@ export function FeatureStudioEditor(props: { model: FeatureStudioModel }) {
             {draft => <ConfigureView studio={studio} base={draft().base} />}
           </Match>
           <Match when={true}>
-            <BrowseView studio={studio} state={state()} />
+            <BrowseView studio={studio} />
           </Match>
         </SwitchCase>
       </main>

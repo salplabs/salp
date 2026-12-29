@@ -1,19 +1,19 @@
 import { render, fireEvent } from '@solidjs/testing-library'
-import { editorGroupServices } from '../../test/editorGroupServices'
+import {
+  editorGroupActions,
+  testEditorWorkspace,
+  type GroupValues,
+  type TabValues,
+  type WorkspaceValues
+} from '../../test/editorGroup'
 import { screen } from '@testing-library/dom'
 import { createStore, flush, reconcile } from 'solid-js'
 import { describe, expect, it, vi } from 'vitest'
 import { SolidEditorWorkspace } from './SolidEditorWorkspace'
 import { mountSolidShell } from '../shell/mountShell'
 import { createWorkbenchHost, type WorkbenchCommands } from '../runtime/host'
-import type {
-  EditorGroupServices,
-  EditorGroupSnapshot,
-  EditorTabSnapshot,
-  EditorWorkspaceSnapshot
-} from './contracts'
 
-function tab(id: string, selected = false): EditorTabSnapshot {
+function tab(id: string, selected = false): TabValues {
   return {
     id,
     label: `${id}.json`,
@@ -29,7 +29,7 @@ function tab(id: string, selected = false): EditorTabSnapshot {
     count: 1
   }
 }
-function group(id: string): EditorGroupSnapshot {
+function group(id: string) {
   return {
     id,
     activeTabId: 'one',
@@ -37,50 +37,27 @@ function group(id: string): EditorGroupSnapshot {
     sections: [
       { id: 'one', group: null, tabs: [tab('one', true)] },
       { id: 'two', group: null, tabs: [tab('two')] }
-    ],
-    canSplit: true,
-    controls: [],
-    toolbar: [],
-    featureMenu: null,
-    rename: null,
-    dropHint: null,
-    pane: 'unsupported',
-    paneKey: 'one:file',
-    fontSize: 13
-  }
-}
-function mockCommands() {
-  const release = vi.fn()
-  const commands: EditorGroupServices = {
-    ...editorGroupServices(),
-    bind: vi.fn(() => release)
-  }
-  return { commands, release }
+    ]
+  } satisfies GroupValues as Required<Pick<GroupValues, 'sections'>> & GroupValues
 }
 function setup() {
-  const { commands, release } = mockCommands()
-  const [snapshot, setSnapshot] = createStore<EditorWorkspaceSnapshot>({
+  const release = vi.fn(() => undefined)
+  const commands = { ...editorGroupActions(), bind: vi.fn((_: unknown) => release) }
+  const [values, setValues] = createStore<WorkspaceValues>({
     groups: [group('main')],
-    focusedGroupId: 'main',
     widths: ['100%']
   })
-  const workspaceCommands = {
-    group: () => commands,
-    setSplitLayout: vi.fn(),
-    resetWidths: vi.fn()
-  }
-  const view = render(() => (
-    <SolidEditorWorkspace snapshot={snapshot} services={workspaceCommands} />
-  ))
+  const layout = { setLayout: vi.fn(), resetWidths: vi.fn() }
+  const workspace = testEditorWorkspace(() => values, { group: commands as never, ...layout })
+  const view = render(() => <SolidEditorWorkspace workspace={workspace} />)
   flush()
   return {
     view,
     commands,
-    workspaceCommands,
+    layout,
     release,
-    snapshot,
-    publish: (next: EditorWorkspaceSnapshot) => {
-      setSnapshot(draft => reconcile(next, 'id')(draft))
+    publish: (next: WorkspaceValues) => {
+      setValues(draft => reconcile(next, 'id')(draft))
       flush()
     }
   }
@@ -95,20 +72,23 @@ describe('native editor workspace presentation', () => {
       const publish = (activeTabId: string) =>
         fixture.publish({
           groups: [group('main'), { ...right, activeTabId }],
-          focusedGroupId: 'main',
           widths: ['60%', '40%']
         })
       publish('one')
       const panes = screen.getAllByRole('tabpanel')
       expect(panes).toHaveLength(2)
       expect(fixture.commands.bind).toHaveBeenCalledTimes(1)
-      publish('two')
       const retry = vi.fn()
-      fixture.commands.getNativePane = () => ({
-        type: 'error',
-        key: 'two',
-        message: 'Cannot open two.json',
-        retry
+      fixture.publish({
+        groups: [
+          group('main'),
+          {
+            ...right,
+            activeTabId: 'two',
+            pane: { type: 'error', key: 'two', message: 'Cannot open two.json', retry }
+          }
+        ],
+        widths: ['60%', '40%']
       })
       expect(screen.queryByText('Cannot open two.json')).toBeNull()
       expect(idle).not.toHaveBeenCalled()
@@ -134,7 +114,6 @@ describe('native editor workspace presentation', () => {
     const publish = (focusedGroupId: string) =>
       fixture.publish({
         groups: ['main', 'right'].map(id => ({ ...group(id), focused: id === focusedGroupId })),
-        focusedGroupId,
         widths: ['50%', '50%']
       })
     publish('main')
@@ -160,7 +139,7 @@ describe('native editor workspace presentation', () => {
       ...group('main'),
       dropHint: { label: 'Split Left', icon: 'panel-left', areaClass: 'left-1.5 right-1/2' }
     }
-    fixture.publish({ groups: [hint], focusedGroupId: 'main', widths: ['100%'] })
+    fixture.publish({ groups: [hint], widths: ['100%'] })
     expect(screen.getByText('Split Left').closest('[data-salp-editor-content]')).toBeNull()
     expect(paneTarget.contains(screen.getByText('Split Left'))).toBe(true)
   })
@@ -172,7 +151,7 @@ describe('native editor workspace presentation', () => {
       try {
         const next = group('main')
         next.sections[0]!.tabs[0]!.preview = preview
-        fixture.publish({ groups: [next], focusedGroupId: 'main', widths: ['100%'] })
+        fixture.publish({ groups: [next], widths: ['100%'] })
         const tab = screen.getByRole('tab', { name: /one.json/ })
         expect(tab.getAttribute('aria-description')).toBe('BP/one.json')
         expect(tab.hasAttribute('title')).toBe(false)
@@ -187,7 +166,7 @@ describe('native editor workspace presentation', () => {
         vi.advanceTimersByTime(1000)
         flush()
         expect(screen.queryByRole('tooltip')).toBeNull()
-        expect(fixture.commands.tabEvent).not.toHaveBeenCalled()
+        expect(fixture.commands.onTabClick).not.toHaveBeenCalled()
         expect(fixture.commands.select).not.toHaveBeenCalled()
         const close = screen.getByRole('button', { name: 'Close one.json' })
         fireEvent.keyDown(document.body, { key: 'Tab' })
@@ -208,48 +187,35 @@ describe('native editor workspace presentation', () => {
     const host = createWorkbenchHost()
     const root = document.createElement('div')
     document.body.append(root)
-    const release = vi.fn()
-    const select = vi.fn()
-    const commands: EditorGroupServices = {
-      ...mockCommands().commands,
-      bind: vi.fn(() => release),
-      select,
-      close: id => {
-        const previous = host.state
-        host.show({
-          ...previous,
-          editor: {
-            ...previous.editor!,
-            groups: previous.editor!.groups.map(group => ({
-              ...group,
-              activeTabId: 'one',
-              sections: group.sections
-                .filter(section => !section.tabs.some(tab => tab.id === id))
-                .map(section => ({
-                  ...section,
-                  tabs: section.tabs.map(tab => ({ ...tab, selected: tab.id === 'one' }))
-                }))
-            }))
-          }
-        })
-      }
+    let shown: GroupValues[] = []
+    const actions = {
+      ...editorGroupActions(),
+      close: vi.fn((id: string) =>
+        publish(
+          shown.map(group => ({
+            ...group,
+            activeTabId: 'one',
+            sections: group
+              .sections!.filter(section => !section.tabs.some(tab => tab.id === id))
+              .map(section => ({
+                ...section,
+                tabs: section.tabs.map(tab => ({ ...tab, selected: tab.id === 'one' }))
+              }))
+          }))
+        )
+      )
     }
-    const detach = host.attach({} as WorkbenchCommands, {
-      editor: { group: () => commands, setSplitLayout: () => {}, resetWidths: () => {} }
-    })
+    const detach = host.attach({} as WorkbenchCommands)
     const shell = mountSolidShell(root, host)
-    const publish = (groups: EditorGroupSnapshot[]) => {
+    const publish = (groups: GroupValues[]) => {
+      shown = groups
       host.show({
         ...host.state,
         ready: true,
         hasEditor: true,
         hasProject: true,
         library: { visible: false, loading: false, error: null },
-        editor: {
-          groups,
-          focusedGroupId: groups[0]!.id,
-          widths: groups.map(() => `${100 / groups.length}%`)
-        }
+        editor: testEditorWorkspace(() => ({ groups }), { group: actions })
       })
       flush()
     }
@@ -278,7 +244,7 @@ describe('native editor workspace presentation', () => {
       expect(root.querySelector('[role="tab"][aria-selected="true"]')!.textContent).toContain(
         'one.json'
       )
-      expect(host.state.editor!.groups[0]!.sections).toHaveLength(1)
+      expect(shown[0]!.sections).toHaveLength(1)
       publish([group('main'), { ...main, id: 'beside' }])
       fireEvent.click(
         root.querySelector<HTMLButtonElement>(
@@ -319,7 +285,6 @@ describe('native editor workspace presentation', () => {
           ]
         }
       ],
-      focusedGroupId: 'main',
       widths: ['100%']
     })
     expect(screen.getByRole('tab', { name: /one.json/ })).toBe(one)
@@ -336,18 +301,14 @@ describe('native editor workspace presentation', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Close one.json' }))
     expect(fixture.commands.close).toHaveBeenCalledExactlyOnceWith('one')
     expect(fixture.commands.select).not.toHaveBeenCalled()
-    expect(fixture.commands.tabEvent).not.toHaveBeenCalled()
+    expect(fixture.commands.onTabClick).not.toHaveBeenCalled()
     fireEvent.keyDown(first, { key: 'ArrowRight' })
-    expect(fixture.commands.tabEvent).toHaveBeenCalledWith(
-      'one',
-      'keyDown',
-      expect.any(KeyboardEvent)
-    )
+    expect(fixture.commands.onTabKeyDown).toHaveBeenCalledWith('one', expect.any(KeyboardEvent))
     fireEvent.pointerDown(first, { button: 0 })
-    expect(fixture.commands.tabEvent).toHaveBeenCalledWith('one', 'pointerDown', expect.anything())
+    expect(fixture.commands.onTabPointerDown).toHaveBeenCalledWith('one', expect.anything())
     fireEvent.contextMenu(first)
     expect(fixture.commands.select).toHaveBeenCalledWith('one')
-    expect(fixture.commands.openMenu).toHaveBeenCalledWith('one')
+    expect(fixture.commands.menu.show).toHaveBeenCalledWith('one')
     fireEvent.click(screen.getByRole('button', { name: 'Split editor right' }))
     expect(fixture.commands.split).toHaveBeenCalledTimes(1)
   })
@@ -362,7 +323,7 @@ describe('native editor workspace presentation', () => {
         tabs: [tab('one', true), tab('two')]
       }
     ]
-    fixture.publish({ groups: [expanded], focusedGroupId: 'main', widths: ['100%'] })
+    fixture.publish({ groups: [expanded], widths: ['100%'] })
     fireEvent.click(screen.getByRole('button', { name: /Collapse group Animals/ }))
     expect(fixture.commands.toggleGroup).toHaveBeenCalledWith('one')
     expect(screen.getAllByRole('tab')).toHaveLength(2)
@@ -379,7 +340,6 @@ describe('native editor workspace presentation', () => {
           ]
         }
       ],
-      focusedGroupId: 'main',
       widths: ['100%']
     })
     expect(screen.getAllByRole('tab')).toHaveLength(1)
@@ -391,11 +351,10 @@ describe('native editor workspace presentation', () => {
         {
           ...expanded,
           toolbar: [
-            { id: 'edit', entries: [{ id: 'save', type: 'action', title: 'Save', icon: 'save' }] }
+            { id: 'edit', actions: [{ id: 'save', title: 'Save', icon: 'save', run() {} }] }
           ]
-        } as never
+        }
       ],
-      focusedGroupId: 'main',
       widths: ['100%']
     })
     const toolbar = fixture.view.container.querySelector('[data-salp-editor-action-bar]')!
@@ -414,7 +373,6 @@ describe('native editor workspace presentation', () => {
     firstPane.append(code)
     fixture.publish({
       groups: [group('main'), { ...group('right'), focused: false }],
-      focusedGroupId: 'main',
       widths: ['60%', '40%']
     })
     const surfaces = screen.getAllByRole('region', { name: /Editor group/ })
@@ -434,7 +392,6 @@ describe('native editor workspace presentation', () => {
     expect(panels[0]!.getAttribute('data-slot')).toBe('resizable-panel')
     fixture.publish({
       groups: [group('right'), { ...group('main'), focused: false }],
-      focusedGroupId: 'right',
       widths: ['45%', '55%']
     })
     expect(screen.getByRole('region', { name: 'Editor group 2' })).toBe(firstSurface)
@@ -464,7 +421,6 @@ describe('native editor workspace presentation', () => {
           activeTabId: 'incoming'
         }
       ],
-      focusedGroupId: 'source',
       widths: ['50%', '50%']
     })
     const representative = fixture.view.container.querySelector(
@@ -486,7 +442,6 @@ describe('native editor workspace presentation', () => {
           ]
         }
       ],
-      focusedGroupId: 'main',
       widths: ['100%']
     })
     expect(screen.getAllByRole('tab')).toHaveLength(1)
@@ -503,16 +458,14 @@ describe('native editor workspace presentation', () => {
     const fixture = setup()
     fixture.publish({
       groups: [group('main'), group('right')],
-      focusedGroupId: 'main',
       widths: ['50%', '50%']
     })
     await Promise.resolve()
     flush()
     // The owner publishes each layout back, as the workspace does.
-    fixture.workspaceCommands.setSplitLayout.mockImplementation((layout: number[]) =>
+    fixture.layout.setLayout.mockImplementation((layout: number[]) =>
       fixture.publish({
         groups: [group('main'), group('right')],
-        focusedGroupId: 'main',
         widths: layout.map(value => `${value}%`)
       })
     )
@@ -527,15 +480,15 @@ describe('native editor workspace presentation', () => {
       flush()
     }
     await press('ArrowRight')
-    expect(fixture.workspaceCommands.setSplitLayout).toHaveBeenCalledWith([51, 49])
-    expect(fixture.workspaceCommands.setSplitLayout).toHaveBeenLastCalledWith([51, 49], true)
+    expect(fixture.layout.setLayout).toHaveBeenCalledWith([51, 49])
+    expect(fixture.layout.setLayout).toHaveBeenLastCalledWith([51, 49], true)
     await press('Home')
-    expect(fixture.workspaceCommands.setSplitLayout).toHaveBeenLastCalledWith([15, 85], true)
+    expect(fixture.layout.setLayout).toHaveBeenLastCalledWith([15, 85], true)
     await press('End')
-    expect(fixture.workspaceCommands.setSplitLayout).toHaveBeenLastCalledWith([85, 15], true)
+    expect(fixture.layout.setLayout).toHaveBeenLastCalledWith([85, 15], true)
     fireEvent.dblClick(handle)
-    expect(fixture.workspaceCommands.resetWidths).toHaveBeenCalledOnce()
+    expect(fixture.layout.resetWidths).toHaveBeenCalledOnce()
     await press('Enter')
-    expect(fixture.workspaceCommands.resetWidths).toHaveBeenCalledTimes(2)
+    expect(fixture.layout.resetWidths).toHaveBeenCalledTimes(2)
   })
 })

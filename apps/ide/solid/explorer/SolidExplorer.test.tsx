@@ -92,7 +92,7 @@ function commands() {
       purge: vi.fn(),
       empty: vi.fn()
     },
-    openEditors: { open: vi.fn(), close: vi.fn(), menu: vi.fn(() => []) },
+    openEditors: { open: vi.fn(), close: vi.fn(), closeAll: vi.fn(), menu: vi.fn(() => []) },
     savedGroups: {
       open: vi.fn(),
       rename: vi.fn(),
@@ -564,6 +564,7 @@ describe('native Solid Explorer', () => {
       unused: undefined
     }
     state.openEditors = {
+      any: true,
       dirtyCount: 1,
       focused: null,
       selection: [],
@@ -837,9 +838,10 @@ describe('Explorer session selection and editor groups', () => {
     )
   })
 
-  it('activates open editors, closes all supplied editor keys and opens saved groups', () => {
+  it('activates open editors, closes all of them and opens saved groups', () => {
     const state = initialState()
     state.openEditors = {
+      any: true,
       dirtyCount: 1,
       focused: null,
       selection: [],
@@ -868,7 +870,7 @@ describe('Explorer session selection and editor groups', () => {
     fireEvent.click(view.getByText('Open document'))
     expect(view.actions.openEditors.open).toHaveBeenCalledWith(rowOf('group:tab'))
     fireEvent.click(view.getByRole('button', { name: 'Close All Editors' }))
-    expect(view.actions.openEditors.close).toHaveBeenCalledWith([rowOf('group:tab')])
+    expect(view.actions.openEditors.closeAll).toHaveBeenCalledOnce()
     fireEvent.click(view.getByText('Saved workspace'))
     expect(view.actions.savedGroups.open).toHaveBeenCalledWith(
       expect.objectContaining({ id: 'saved-group' })
