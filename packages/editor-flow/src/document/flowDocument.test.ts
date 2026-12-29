@@ -1,8 +1,18 @@
-import { kindOf, leftPin, NONE, pinRow } from '@salpland/catena/graph'
+import { kindOf, leftPin, MOST_ROWS, NONE, pinRow } from '@salpland/catena/graph'
 import { EditorDocument } from '@salpland/pegea/document'
 import { expect, it } from 'vite-plus/test'
 import { FlowDocument } from './flowDocument'
-import { ADDS, COMPONENT, EVENT, GROUP, MENTIONED, REMOVES, STEPS } from './kinds'
+import {
+  ADDS,
+  COMPONENT,
+  CONTINUES,
+  EVENT,
+  GROUP,
+  MENTIONED,
+  REMOVES,
+  STEPS,
+  TRIGGERS
+} from './kinds'
 
 const ENTITY = `{
   "format_version": "1.21.0",
@@ -307,4 +317,92 @@ it('keeps parent rows and wire sources across scratch growth in nested steps', (
   expect(describe(flow)).toEqual(describe(new FlowDocument(document)))
   document.history.undo(document, null as never)
   expect(describe(flow)).toEqual(describe(new FlowDocument(document)))
+})
+
+it('keeps shared targets through reformatting, retargeting, duplicate definitions and history', () => {
+  const events = Object.fromEntries(
+    Array.from({ length: 160 }, (_, i) => [`e${i}`, { trigger: 'hub' }])
+  )
+  const source = JSON.stringify({ events: { hub: {}, ...events } })
+  const { document, flow, edit, replace } = open(source)
+  const check = () => {
+    const fresh = new FlowDocument(new EditorDocument(document.text.toString()))
+    expect(describe(flow)).toEqual(describe(fresh))
+    fresh.dispose()
+  }
+  const pretty = JSON.stringify({ events: { hub: {}, ...events } }, null, 2)
+  edit(0, source.length, pretty)
+  check()
+  replace('"trigger": "hub"', '"trigger": "missing"')
+  check()
+  replace('"hub": {}', '"hub": {}, "hub": {"trigger":"missing"}')
+  check()
+  const hub = flow.cardOf('hub', false)
+  expect(flow.graph.rowCount[hub]).toBe(2)
+  const changed = pretty.replaceAll('"trigger": "hub"', '"trigger": "missing"')
+  edit(0, document.text.length, changed)
+  check()
+  document.history.undo(document, null as never)
+  expect(flow.graph.rowCount[flow.cardOf('hub', false)]).toBe(2)
+  check()
+  document.history.redo(document, null as never)
+  expect(document.text.toString()).toBe(changed)
+  check()
+  flow.dispose()
+})
+
+it('preserves all four styles at the last rows when shared names disappear and return', () => {
+  const padding = Object.fromEntries(Array.from({ length: MOST_ROWS - 5 }, (_, i) => [`p${i}`, i]))
+  const event = {
+    ...padding,
+    add: ['g', 'g'],
+    remove: ['g'],
+    trigger: 'target',
+    sequence: [{ trigger: 'target' }]
+  }
+  const { flow, replace } = open(
+    JSON.stringify({
+      component_groups: { g: {} },
+      events: { source: event, target: {} }
+    })
+  )
+  const { graph } = flow
+  const check = () => {
+    const source = flow.cardOf('source', false)
+    const group = flow.cardOf('g', true)
+    const target = flow.cardOf('target', false)
+    const links: number[][] = []
+    for (let wire = 0; wire < graph.wireEnd; wire++) {
+      if (!graph.isWire(wire)) continue
+      const from = pinRow(graph.wireFrom(wire))
+      const to = graph.nodeOfRow(pinRow(graph.wireTo(wire)))
+      if (graph.nodeOfRow(from) !== source) {
+        expect(graph.wireStyle(wire)).toBe(TRIGGERS)
+        expect(to).toBe(target)
+        continue
+      }
+      const style = graph.wireStyle(wire)
+      links.push([graph.indexOfRow(from), style])
+      if (style === CONTINUES) expect(flow.ownerOf(to)).toBe(source)
+      else expect(to).toBe(style === TRIGGERS ? target : group)
+    }
+    expect(graph.wireCount).toBe(6)
+    expect(links.sort((a, b) => a[0]! - b[0]!)).toEqual([
+      [MOST_ROWS - 4, ADDS],
+      [MOST_ROWS - 4, ADDS],
+      [MOST_ROWS - 3, REMOVES],
+      [MOST_ROWS - 2, TRIGGERS],
+      [MOST_ROWS - 1, CONTINUES]
+    ])
+  }
+  check()
+  replace('"g":{}', '"away":{}')
+  replace('"target":{}', '"gone":{}')
+  check()
+  replace('"p0":0', '"p0":1')
+  check()
+  replace('"away":{}', '"g":{}')
+  replace('"gone":{}', '"target":{}')
+  check()
+  flow.dispose()
 })
