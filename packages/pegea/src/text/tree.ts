@@ -54,9 +54,9 @@ export type MaybeTree = Tree | null
 
 export const isLeaf = (tree: Tree): tree is Leaf => tree.height === 0
 
-/** Collects the newlines of a chunk before they are copied to an array of their size. */
 const none = new Uint16Array(0)
-const found = new Uint16Array(CHUNK_SIZE)
+// Small files and edits need only a fraction of a full chunk of newline offsets.
+let found = new Uint16Array(4096)
 
 function createChunk(text: string, previous: Uint16Array = none): Chunk {
   let at = text.indexOf('\n')
@@ -69,6 +69,7 @@ function createChunk(text: string, previous: Uint16Array = none): Chunk {
     at = text.indexOf('\n', at + 1)
   }
   if (at === -1 && count === previous.length) return { text, breaks: previous, index: undefined }
+  if (text.length > found.length) found = new Uint16Array(CHUNK_SIZE)
   if (count) found.set(previous.subarray(0, count))
   for (; at !== -1; at = text.indexOf('\n', at + 1)) found[count++] = at
   return { text, breaks: found.slice(0, count), index: undefined }

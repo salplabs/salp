@@ -2,6 +2,15 @@ import { describe, expect, it } from 'vite-plus/test'
 import { json, jsonStateAfter } from '../language/json'
 import { CHUNK_SIZE, Text } from './text'
 
+it('preserves every line start when a dense chunk outgrows the newline buffer', () => {
+  const sparse = Text.of('first\nsecond')
+  const dense = Text.of('\n'.repeat(CHUNK_SIZE))
+  expect(dense.lines).toBe(CHUNK_SIZE + 1)
+  for (const line of [1, 4096, 4097, CHUNK_SIZE]) expect(dense.lineStart(line)).toBe(line)
+  expect(sparse.lineStart(1)).toBe(6)
+  expect(Text.of('a\nb').lineStart(1)).toBe(2)
+})
+
 /** Deterministic, so a failure can be repeated. */
 function random(seed: number) {
   return (limit: number) => {
