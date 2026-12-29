@@ -126,3 +126,8 @@ Run `node bench/geometry.mjs` for the phone-width mixed-script checks and
 `node bench/lexer.mjs [--dom] [--molang] [--rounds=5]` to alternate fresh browsers
 between hand-written and compiled lexers. The latter prints individual samples,
 including probe-adjusted times, retained heap and heap after closing.
+It also checks the state at the end of a 50,000-line script after inserting a
+comment opener at the start. The 95th percentile of 101 edits must stay under
+or at 1 ms. For the standard suite, `node bench/browser.mjs --samples` prints
+each browser's load, raw and probe-adjusted results, including the distribution
+of 300 scroll frames. Pass `--dom` to test without WebGPU.

@@ -53,6 +53,10 @@ async function run(page, url, compiled) {
   await work('open', 1, open)
   await evaluate('bench.close();bench.forgetText()')
   sample.closed = (await heap()) - before
+  if (compiled) {
+    sample.distantEdit = await evaluate('bench.distantEdit()')
+    if (sample.distantEdit.p95 > 1) process.exitCode = 1
+  }
   results[Number(compiled)].push(sample)
   console.log(JSON.stringify({ kind, gpu, compiled, load: loadavg()[0], ...sample }))
 }
