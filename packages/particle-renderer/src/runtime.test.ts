@@ -4319,7 +4319,17 @@ describe('ParticleRuntime', () => {
     expect(batch.centersOnly).toBe(true)
     const src = batch.stream
     expect(src.length).toBe(14 + 3 * batch.capacity)
+    const makeBounds = () => ({
+      min: { x: Infinity, y: Infinity, z: Infinity },
+      max: { x: -Infinity, y: -Infinity, z: -Infinity }
+    })
+    const direct = makeBounds(),
+      expanded = makeBounds()
+    expandBillboardBounds(direct, src, batch.count, batch.centersOnly)
+    expect(batch.centersOnly).toBe(true)
     const data = batch.data
+    expandBillboardBounds(expanded, data, batch.count)
+    expect(direct).toEqual(expanded)
     for (let i = 0; i < 50; i++) {
       expect(data.slice(i * 17, i * 17 + 3)).toEqual(src.slice(14 + 3 * i, 17 + 3 * i))
       expect(data.slice(i * 17 + 3, i * 17 + 17)).toEqual(src.slice(0, 14))

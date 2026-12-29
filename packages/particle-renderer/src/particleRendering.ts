@@ -84,22 +84,31 @@ export function createRenderer(
 export function expandBillboardBounds(
   box: { min: Point3; max: Point3 },
   data: ArrayLike<number>,
-  count: number
+  count: number,
+  centersOnly = false
 ) {
   // The axis-aligned radius of a rotated rectangle is the sum of the
   // absolute projections of its two half-axes. Match shader expansion.
   const lo = box.min,
     hi = box.max
-  for (let i = 0; i < count * BILLBOARD_STRIDE; i += BILLBOARD_STRIDE) {
-    const x = data[i + 3]!,
-      y = data[i + 4]!,
-      z = data[i + 5]!,
-      w = data[i + 6]!
-    const a = Math.abs(data[i + 7]!),
-      b = Math.abs(data[i + 8]!)
-    const dx = Math.abs(1 - 2 * (y * y + z * z)) * a + 2 * Math.abs(x * y - w * z) * b
-    const dy = 2 * Math.abs(x * y + w * z) * a + Math.abs(1 - 2 * (x * x + z * z)) * b
-    const dz = 2 * Math.abs(x * z - w * y) * a + 2 * Math.abs(y * z + w * x) * b
+  const stride = centersOnly ? 3 : BILLBOARD_STRIDE
+  let dx = 0,
+    dy = 0,
+    dz = 0
+  for (let j = 0, i = centersOnly ? 14 : 0; j < count; j++, i += stride) {
+    // All centres share the same rotated rectangle in a direct stream.
+    if (!centersOnly || j === 0) {
+      const header = centersOnly ? 0 : i + 3
+      const x = data[header + 0]!,
+        y = data[header + 1]!,
+        z = data[header + 2]!,
+        w = data[header + 3]!
+      const a = Math.abs(data[header + 4]!),
+        b = Math.abs(data[header + 5]!)
+      dx = Math.abs(1 - 2 * (y * y + z * z)) * a + 2 * Math.abs(x * y - w * z) * b
+      dy = 2 * Math.abs(x * y + w * z) * a + Math.abs(1 - 2 * (x * x + z * z)) * b
+      dz = 2 * Math.abs(x * z - w * y) * a + 2 * Math.abs(y * z + w * x) * b
+    }
     const px = data[i]!,
       py = data[i + 1]!,
       pz = data[i + 2]!
