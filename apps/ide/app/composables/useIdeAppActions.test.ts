@@ -139,6 +139,12 @@ function setup(
   return { ...result, project, editor, build }
 }
 
+/** The actions read the focus and the selection once for all events of a task. */
+async function selectionRead() {
+  await new Promise(resolve => setTimeout(resolve))
+  await whenSettled()
+}
+
 describe('build commands', () => {
   it('offers a local CI run for projects in a folder of this computer', async () => {
     const lint = { run: vi.fn(), fixAll: vi.fn(), runCi: vi.fn() }
@@ -431,7 +437,7 @@ describe('Copy ownership for selected UI text', () => {
   it('routes menu Copy to UI text without a project and publishes only the native Copy role', async () => {
     const f = selectedOutput()
     f.project.select(null)
-    await whenSettled()
+    await selectionRead()
     expect(f.actionContext()).toMatchObject({
       nativeInputFocused: false,
       nativeCopyAvailable: true
@@ -458,7 +464,7 @@ describe('Copy ownership for selected UI text', () => {
 
     document.getSelection()!.removeAllRanges()
     document.dispatchEvent(new Event('selectionchange'))
-    await whenSettled()
+    await selectionRead()
     expect(f.actionContext().nativeCopyAvailable).toBe(false)
     expect(await f.ideActions.run('work.copy')).toBe(false)
   })
@@ -477,7 +483,7 @@ describe('Copy ownership for selected UI text', () => {
     document.getSelection()!.removeAllRanges()
     document.getSelection()!.addRange(range)
     document.dispatchEvent(new Event('selectionchange'))
-    await whenSettled()
+    await selectionRead()
     expect(f.actionContext().nativeCopyAvailable).toBe(false)
     expect(await f.ideActions.run('work.copy')).toBe(true)
     expect(f.copySelection).toHaveBeenCalledOnce()
@@ -505,7 +511,7 @@ describe('Copy ownership for selected UI text', () => {
       document.getSelection()!.removeAllRanges()
       document.getSelection()!.addRange(range)
       document.dispatchEvent(new Event('selectionchange'))
-      await whenSettled()
+      await selectionRead()
       expect(f.actionContext().nativeCopyAvailable).toBe(true)
       const event = new KeyboardEvent('keydown', {
         key: 'c',
@@ -573,11 +579,11 @@ describe('standard Edit commands in form inputs', () => {
 
   it('publishes native form responder roles and returns to editor clipboard actions on blur', async () => {
     const f = inputFixture('textarea')
-    await whenSettled()
+    await selectionRead()
     f.input.focus()
     f.input.select()
     document.dispatchEvent(new Event('selectionchange'))
-    await whenSettled()
+    await selectionRead()
     const context = f.actionContext()
     expect(context.nativeInputFocused).toBe(true)
     const menu = nativeMenuGroups(f.ideActions.registry.menuGroups(context), context, true)
@@ -586,7 +592,7 @@ describe('standard Edit commands in form inputs', () => {
       'salp:native-edit:paste'
     )
     f.input.blur()
-    await whenSettled()
+    await selectionRead()
     expect(f.actionContext().nativeInputFocused).toBe(false)
     expect(await f.ideActions.run('work.paste')).toBe(true)
     expect(f.pasteClipboard).toHaveBeenCalledOnce()
@@ -598,11 +604,11 @@ describe('standard Edit commands in form inputs', () => {
     mirror.className = 'salp-code'
     document.body.append(mirror)
     mirror.append(f.input)
-    await whenSettled()
+    await selectionRead()
     f.input.focus()
     f.input.select()
     document.dispatchEvent(new Event('selectionchange'))
-    await whenSettled()
+    await selectionRead()
     expect(f.actionContext().nativeInputFocused).toBe(false)
     expect(await f.ideActions.run('work.copy')).toBe(true)
     expect(f.copySelection).toHaveBeenCalledOnce()
@@ -623,7 +629,7 @@ describe('standard Edit commands in form inputs', () => {
       document.body.append(editor)
       content.focus()
       document.dispatchEvent(new Event('focusin'))
-      await whenSettled()
+      await selectionRead()
       expect(f.actionContext().nativePasteAvailable).toBe(true)
       const event = new KeyboardEvent('keydown', {
         key: 'v',
@@ -641,7 +647,7 @@ describe('standard Edit commands in form inputs', () => {
   it('still pastes through the editor handle when no text surface owns the shortcut', async () => {
     const f = inputFixture()
     f.input.blur()
-    await whenSettled()
+    await selectionRead()
     expect(f.actionContext().nativePasteAvailable).toBeFalsy()
     expect(await f.ideActions.run('work.paste')).toBe(true)
     expect(f.pasteClipboard).toHaveBeenCalledOnce()

@@ -75,6 +75,8 @@ const VIEW_PREFERENCES = new Set<PreferenceId>([
 /** The style sheet applies these, and the view has to measure the font again. */
 const FONT_PREFERENCES = new Set<PreferenceId>(['editorFontFamily', 'editorLineHeight'])
 
+const FONT_SIZE = '--salp-editor-font-size'
+
 /** Rows of an expression in a form before it scrolls. */
 const MOST_FIELD_ROWS = 13
 
@@ -87,7 +89,7 @@ interface SavedState {
   readonly scroll: Required<TextViewState>['textScroll'] | null
 }
 
-/** One view of one document, with everything that the IDE adds to it. */
+/** What the IDE adds to a view for as long as it shows one document. */
 export class CodeEditor {
   readonly document: EditorDocument
   readonly model: EditorModel
@@ -130,7 +132,9 @@ export class CodeEditor {
     parent: HTMLElement,
     private readonly options: CodeEditorOptions,
     readonly resource: EditorDocumentResource | undefined,
-    publish: (snapshot: EditorPanelsSnapshot | null) => void
+    publish: (snapshot: EditorPanelsSnapshot | null) => void,
+    /** The view of the document that was shown before. */
+    reused?: EditorView
   ) {
     const input = (this.input = options.input())
     this.document = resource?.document ?? new EditorDocument(normalized(input.modelValue))
@@ -142,24 +146,34 @@ export class CodeEditor {
     const saved = this.readSaved()
     // Restoring it before the view exists saves the work for a place that nobody sees.
     if (saved.selection) this.model.select(saved.selection)
-    this.applyFontSize(parent)
-    this.view = new EditorView(parent, this.model, this.viewOptions())
-    // The few characters of a field are not worth a surface of their own.
-    if (!input.isField) followGpuPreference(this.view)
+    const hasOtherFont = this.applyFontSize(parent)
+    if (reused) {
+      this.view = reused
+      reused.open(this.model, this.viewOptions(), saved.scroll ?? undefined)
+      if (hasOtherFont) reused.measure()
+    } else {
+      this.view = new EditorView(parent, this.model, this.viewOptions())
+      // The few characters of a field are not worth a surface of their own.
+      if (!input.isField) followGpuPreference(this.view)
+      if (saved.scroll) this.showScroll(saved.scroll)
+    }
     this.panels = new EditorPanels(this.view, publish)
     this.commands = new LanguageCommands(this)
-    if (saved.scroll) this.showScroll(saved.scroll)
     if (!document.text.length && resource?.snapshot().loading) this.awaited = saved
 
-    attachKeys(this)
     const matches = new SelectionMatches(this.view)
+    const { content } = this.view
+    const focused = () => (lastFocused = new WeakRef(this))
+    content.addEventListener('focusin', focused)
+    if (this.view.hasFocus) focused()
     this.cleanups.push(
+      attachKeys(this),
+      () => content.removeEventListener('focusin', focused),
       () => matches.dispose(),
       subscribePreferences((_, changed) => this.preferenceChanged(changed)),
       this.view.onRendered(this.rendered),
       options.viewState?.()?.connect(this.readState) ?? (() => {})
     )
-    this.view.content.addEventListener('focusin', () => (lastFocused = new WeakRef(this)))
     const { fonts } = parent.ownerDocument
     fonts?.addEventListener('loadingdone', this.measure)
     this.cleanups.push(() => fonts?.removeEventListener('loadingdone', this.measure))
@@ -180,10 +194,12 @@ export class CodeEditor {
     } catch (error) {
       // Nobody else can, without an editor.
       this.dispose()
+      this.view.dispose()
       throw error
     }
   }
 
+  /** Leaves the view as it was before, for whoever takes it over. */
   dispose(): void {
     if (this.isDisposed) return
     this.isDisposed = true
@@ -195,7 +211,8 @@ export class CodeEditor {
     this.stopDirectives?.()
     this.sticky?.dispose()
     this.panels.dispose()
-    this.view.dispose()
+    // Whatever still waits for the server must not go on in the next document.
+    this.features = null
     this.model.dispose()
   }
 
@@ -273,6 +290,7 @@ export class CodeEditor {
 
   /** Selects a place, shows it in the middle and continues there. */
   goTo(from: number, to = from): void {
+    if (this.isDisposed) return
     this.model.select({ ranges: [{ anchor: from, head: to }], main: 0 })
     this.view.reveal(from)
     this.view.focus()
@@ -310,10 +328,13 @@ export class CodeEditor {
     else if (FONT_PREFERENCES.has(changed)) this.measure()
   }
 
-  private applyFontSize({ style }: HTMLElement): void {
+  /** Returns whether it was another one before. */
+  private applyFontSize({ style }: HTMLElement): boolean {
     const { fontSize } = this.input
-    if (fontSize) style.setProperty('--salp-editor-font-size', `${fontSize}px`)
-    else style.removeProperty('--salp-editor-font-size')
+    const size = fontSize ? `${fontSize}px` : ''
+    if (size === style.getPropertyValue(FONT_SIZE)) return false
+    style.setProperty(FONT_SIZE, size)
+    return true
   }
 
   /** Reads the font again, once the page has the style for it. */
@@ -508,11 +529,13 @@ export class CodeEditor {
 
 class EditorHost implements CodeEditorHost {
   editor: CodeEditor | null = null
+  /** Goes from one document to the next, because a new one costs more than all the rest. */
+  private view: EditorView | undefined
   private element: HTMLElement | null = null
   private key: string | undefined
   private snapshot: CodeEditorSnapshot = { panels: null, error: null }
   private readonly listeners = new Set<(snapshot: CodeEditorSnapshot) => void>()
-  readonly handle: CodeEditorHandle
+  handle: CodeEditorHandle
 
   constructor(private readonly options: CodeEditorOptions) {
     this.handle = this.createHandle()
@@ -526,7 +549,9 @@ class EditorHost implements CodeEditorHost {
   }
 
   mount(element: HTMLElement): void {
+    if (element !== this.element) this.disposeView()
     this.element = element
+    this.handle = this.createHandle()
     this.open()
   }
 
@@ -542,8 +567,13 @@ class EditorHost implements CodeEditorHost {
     else editor.update()
   }
 
+  close(): void {
+    this.closeEditor()
+    if (this.view) this.view.dom.style.visibility = 'hidden'
+  }
+
   dispose(): void {
-    this.close()
+    this.disposeView()
     this.element = null
     this.listeners.clear()
   }
@@ -552,23 +582,36 @@ class EditorHost implements CodeEditorHost {
     return this.editor ? editorMenu(this.editor) : []
   }
 
-  private close(): void {
+  private closeEditor(): void {
     const { editor } = this
     this.editor = null
     editor?.dispose()
   }
 
+  private disposeView(): void {
+    this.closeEditor()
+    this.view?.dispose()
+    this.view = undefined
+  }
+
   private open(): void {
-    const { element, options } = this
-    this.close()
+    const { element, options, view } = this
+    this.closeEditor()
     this.key = options.input().documentKey
     let error: string | null = null
     try {
-      this.editor = new CodeEditor(element!, options, options.document?.(), panels =>
-        this.publish({ ...this.snapshot, panels })
+      this.editor = new CodeEditor(
+        element!,
+        options,
+        options.document?.(),
+        panels => this.publish({ ...this.snapshot, panels }),
+        view
       )
+      this.view = this.editor.view
+      if (view) view.dom.style.visibility = ''
     } catch (reason) {
       console.error(reason)
+      this.disposeView()
       element!.replaceChildren()
       error = reason instanceof Error ? reason.message : String(reason)
     }
@@ -581,37 +624,45 @@ class EditorHost implements CodeEditorHost {
   }
 
   private createHandle(): CodeEditorHandle {
-    const canCopy = () => !!this.editor && hasSelection(this.editor.view)
-    const isEditable = () => !!this.editor && !this.editor.isReadOnly
+    const current = () => (this.handle === handle ? this.editor : null)
+    const canCopy = () => {
+      const editor = current()
+      return !!editor && hasSelection(editor.view)
+    }
+    const isEditable = () => current()?.isReadOnly === false
     /** Does something with the text, unless there is no editor at the moment. */
-    const withView = (run: (view: EditorView) => Promise<boolean>) =>
-      this.editor ? run(this.editor.view) : Promise.resolve(false)
-    return {
-      canFormat: () => !!this.editor?.commands.canFormat,
-      format: scope => this.editor?.format(scope) ?? Promise.resolve(false),
-      undo: () => this.editor?.undo(),
-      redo: () => this.editor?.redo(),
-      canUndo: () => !!this.editor?.canUndo,
-      canRedo: () => !!this.editor?.canRedo,
+    const withView = (run: (view: EditorView) => Promise<boolean>) => {
+      const editor = current()
+      return editor ? run(editor.view) : Promise.resolve(false)
+    }
+    const handle: CodeEditorHandle = {
+      canFormat: () => !!current()?.commands.canFormat,
+      format: scope => current()?.format(scope) ?? Promise.resolve(false),
+      undo: () => current()?.undo(),
+      redo: () => current()?.redo(),
+      canUndo: () => !!current()?.canUndo,
+      canRedo: () => !!current()?.canRedo,
       canCopySelection: canCopy,
       canCutSelection: () => isEditable() && canCopy(),
       canPasteClipboard: isEditable,
       selectAll: () => {
-        if (this.editor) runCommand(this.editor.view, editorCommands.selectAll)
+        const editor = current()
+        if (editor) runCommand(editor.view, editorCommands.selectAll)
       },
       copySelection: () => withView(copyToClipboard),
       cutSelection: () => withView(cutToClipboard),
       pasteClipboard: () => withView(pasteFromClipboard),
-      focusEditor: () => this.editor?.view.focus(),
-      flush: () => this.editor?.resource?.flush() ?? Promise.resolve(),
+      focusEditor: () => current()?.view.focus(),
+      flush: () => current()?.resource?.flush() ?? Promise.resolve(),
       revealPosition: (line = 1, column = 1) => {
-        const { editor } = this
+        const editor = current()
         if (!editor) return
         const { text } = editor.model
         const at = Math.max(0, Math.min(text.lines, line) - 1)
         editor.goTo(Math.min(text.lineEnd(at), text.lineStart(at) + Math.max(0, column - 1)))
       }
     }
+    return handle
   }
 }
 

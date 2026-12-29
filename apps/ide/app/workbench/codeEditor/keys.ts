@@ -134,25 +134,32 @@ function runEditorKey(editor: CodeEditor, event: KeyboardEvent, mac: boolean): b
 }
 
 /** Handles the keys of the IDE in an editor. Those of the editor itself come after them. */
-export function attachKeys(editor: CodeEditor): void {
+export function attachKeys(editor: CodeEditor): () => void {
+  const { keyHandlers, textHandlers } = editor.view
   const { view } = editor
   const mac = isMacPlatform()
   /** Safari only tells which character Option makes once it is about to be typed. */
   let pending: KeyboardEvent | undefined
   const run = (event: KeyboardEvent) =>
     runConfigured(view, event, mac) || runEditorKey(editor, event, mac)
-  view.keyHandlers.unshift(event => {
+  const onKey = (event: KeyboardEvent) => {
     pending = undefined
     const normalized = normalizedKeyboardEvent(event, mac)
     if (run(normalized ?? event)) return true
     if (mac && !normalized && event.key.length === 1 && !event.metaKey && !event.ctrlKey)
       pending = event
     return false
-  })
-  view.textHandlers.unshift(text => {
+  }
+  const onText = (text: string) => {
     const event = pending
     pending = undefined
     const normalized = event && normalizedKeyboardEvent(event, mac, text)
     return !!normalized && run(normalized)
-  })
+  }
+  keyHandlers.unshift(onKey)
+  textHandlers.unshift(onText)
+  return () => {
+    keyHandlers.splice(keyHandlers.indexOf(onKey), 1)
+    textHandlers.splice(textHandlers.indexOf(onText), 1)
+  }
 }

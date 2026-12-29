@@ -8,10 +8,10 @@ export function useTabSession(
   host: () => TabHost,
   resolveTab?: (published: IdeTab) => IdeTab | null
 ) {
-  const session = createSignal<TabInstance | null>(null)
+  const [acquired, setAcquired] = createSignal<TabInstance | null>(null)
   const hosts = new WeakMap<TabInstance, TabHost>()
-  const loading = createSignal(false)
-  const error = createSignal<string | null>(null)
+  const [preparing, setPreparing] = createSignal(false)
+  const [error, setError] = createSignal<string | null>(null)
   const attempt = createSignal(0)
   const selection = createMemo(
     () => {
@@ -39,33 +39,33 @@ export function useTabSession(
   createEffect(selection, ({ tab, host }) =>
     untrack(() => {
       let cancelled = false
-      session[1](null)
-      error[1](null)
-      loading[1](false)
+      setAcquired(null)
+      setError(null)
+      setPreparing(false)
       if (!tab) return
       const acquire = () => {
         if (cancelled) return
         try {
           const current = host.acquire(tab)
           hosts.set(current, host)
-          session[1](current)
+          setAcquired(current)
         } catch (cause) {
-          error[1](cause instanceof Error ? cause.message : String(cause))
+          setError(cause instanceof Error ? cause.message : String(cause))
         }
       }
       if (host.hasDefinition(tab.kind)) acquire()
       else {
-        loading[1](true)
+        setPreparing(true)
         void host
           .prepare(tab)
           .then(isCurrent => {
             if (!cancelled && isCurrent()) acquire()
           })
           .catch((cause: unknown) => {
-            if (!cancelled) error[1](cause instanceof Error ? cause.message : String(cause))
+            if (!cancelled) setError(cause instanceof Error ? cause.message : String(cause))
           })
           .finally(() => {
-            if (!cancelled) loading[1](false)
+            if (!cancelled) setPreparing(false)
           })
       }
       return () => {
@@ -73,6 +73,17 @@ export function useTabSession(
       }
     })
   )
+  // Most tabs were open before. Their sessions are there along with the tab, so nothing has to
+  // show for a moment that there is none.
+  const session = createMemo(() => {
+    acquired()
+    const { tab, host } = selection()
+    const current = tab && host.get(tab.id, tab)
+    if (!current) return null
+    hosts.set(current, host)
+    return current
+  })
+  const loading = createMemo(() => preparing() || (!!selection().tab && !session() && !error()))
   return {
     session,
     loading,

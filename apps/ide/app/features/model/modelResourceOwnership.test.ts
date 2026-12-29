@@ -142,13 +142,13 @@ describe('Model live resource ownership', () => {
         )
       )!
       await settledTick()
-      expect(binding.session[0]()).toBe(f.session)
+      expect(binding.session()).toBe(f.session)
       f.session.updateViewState?.(draft => {
         draft.renameMarker = 'preserved'
       })
       f.workspace.remapPath(geometryPath, 'RP/models/renamed.geo.json')
       await settledTick()
-      expect(binding.session[0]()).toBe(f.session)
+      expect(binding.session()).toBe(f.session)
       expect(f.host.get(f.tab.id)).toBe(f.session)
       expect(f.session.viewState.renameMarker).toBe('preserved')
       expect(f.model.history.undoSize).toBe(historyPosition)

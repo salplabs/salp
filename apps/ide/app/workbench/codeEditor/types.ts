@@ -107,14 +107,18 @@ export interface CodeEditorHandle {
 
 /** Keeps an editor in an element, whichever document it shows. */
 export interface CodeEditorHost {
+  /** Shows the current document. An editor for another one goes, but the next one gets its view. */
   mount(element: HTMLElement): void
   /** Call it after the input or the document has changed. */
   update(): void
+  /** Takes the document away, and hides the view until the next one is mounted. */
+  close(): void
   dispose(): void
   /** The editor for the current document, while it is mounted. */
   readonly editor: CodeEditor | null
   getSnapshot(): CodeEditorSnapshot
   subscribe(listener: (snapshot: CodeEditorSnapshot) => void): () => void
   contextMenuActions(): EditorMenuGroup[]
+  /** What the IDE can do with the editor. Every mount has its own, which later ones do not affect. */
   readonly handle: CodeEditorHandle
 }

@@ -413,15 +413,24 @@ export function useIdeAppActions(options: IdeAppActionsOptions) {
     nativeCopyAvailable[1](nativeCopyTarget() !== null)
     nativePasteAvailable[1](nativePasteTarget())
   }
+  // One click moves the focus and the selection, and each of them is an event.
+  let refresh: ReturnType<typeof setTimeout> | undefined
+  function queueInputTarget() {
+    refresh ??= setTimeout(() => {
+      refresh = undefined
+      refreshInputTarget()
+    })
+  }
   const inputEvents = ['focusin', 'focusout', 'selectionchange', 'input', 'keyup'] as const
   onSettled(() => {
     if (typeof document === 'undefined') return
     refreshInputTarget()
-    for (const name of inputEvents) document.addEventListener(name, refreshInputTarget)
+    for (const name of inputEvents) document.addEventListener(name, queueInputTarget)
   })
   onCleanup(() => {
+    clearTimeout(refresh)
     if (typeof document !== 'undefined') {
-      for (const name of inputEvents) document.removeEventListener(name, refreshInputTarget)
+      for (const name of inputEvents) document.removeEventListener(name, queueInputTarget)
     }
   })
 

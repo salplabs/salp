@@ -109,7 +109,7 @@ describe('Solid text editor lifetime', () => {
     }
   })
 
-  it('cancels a delayed renderer after tab replacement and teardown', async () => {
+  it('mounts a delayed renderer for the tab that is there by then', async () => {
     const bridge = channel()
     const target = document.createElement('div')
     const pending: ((value: typeof module) => void)[] = []
@@ -138,10 +138,9 @@ describe('Solid text editor lifetime', () => {
         connect: current,
         options: { input: () => ({ modelValue: 'current' }) }
       })
+      // The view that is on its way is for whichever document is there by then.
+      expect(pending).toHaveLength(1)
       pending[0]!(module)
-      await Promise.resolve()
-      expect(target.querySelector('.salp-code')).toBeNull()
-      pending[1]!(module)
       await vi.waitFor(() => expect(current).toHaveBeenCalledOnce())
       expect(stale).not.toHaveBeenCalled()
       setService(undefined)
@@ -185,6 +184,7 @@ describe('Solid text editor lifetime', () => {
       expect(first.querySelector('.salp-code')).toBeNull()
       expect(connect).toHaveBeenCalledTimes(2)
       reject = true
+      bridge.publish(null)
       bridge.publish({ ...binding, key: 'bad-file' })
       await vi.waitFor(() => expect(view.getByText('Failed renderer')).toBeTruthy())
       bridge.publish(null)

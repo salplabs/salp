@@ -176,6 +176,7 @@ export class EditorPanels {
 
   /** Shows what changed right away. */
   private show(): void {
+    if (this.abort.signal.aborted) return
     cancelAnimationFrame(this.frame)
     this.frame = 0
     this.publish({

@@ -1,6 +1,6 @@
 import { whenSettled } from '~/runtime/settled'
 import { createLifetime } from '~/runtime/owner'
-import { createMemo, createSignal, untrack } from '@solidjs/signals'
+import { createEffect, createMemo, createSignal, untrack } from '@solidjs/signals'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createWorkbenchPane } from '../../../solid/runtime/editor/pane'
 import { registerNativeEditorAdapter } from '../../../solid/runtime/editor/nativeAdapterRegistry'
@@ -12,6 +12,7 @@ import type { EditorPaneActionBridge, EditorPaneHandle, EditorPaneServices } fro
 import { createFileTab, type IdeFileTab } from './ideTabs'
 import { EditorResourceRegistry } from '../resources/editorResourceStore'
 import { TabHost } from './tabHost'
+import { useTabSession } from './useTabSession'
 
 const owners: ReturnType<typeof createLifetime>[] = []
 afterEach(() => {
@@ -200,6 +201,31 @@ describe('native pane resource ownership', () => {
     expect(resources.list()[0]).not.toBe(first)
     expect(await first.commitSource('stale')).toBe(false)
     pane.unmount()
+    await host.clear()
+  })
+
+  it('goes from one open tab to the next without a pane that loads', async () => {
+    const host = createHost()
+    const tabs = ['one', 'two'].map(name =>
+      createFileTab({ id: name, path: `${name}.json`, documentId: name, preview: false })
+    )
+    const owner = createLifetime()
+    owners.push(owner)
+    const [tab, setTab] = createSignal(tabs[0]!)
+    for (const tab of tabs) host.acquire(tab)
+    const seen: unknown[] = []
+    owner.run(() => {
+      const { session, loading } = useTabSession(tab, () => host)
+      createEffect(
+        () => [session()?.tab.id, loading()],
+        state => void seen.push(state)
+      )
+    })
+    await whenSettled()
+    seen.length = 0
+    setTab(tabs[1]!)
+    await whenSettled()
+    expect(seen).toEqual([['two', false]])
     await host.clear()
   })
 

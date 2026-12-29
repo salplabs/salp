@@ -5,13 +5,11 @@ import {
   Errored,
   Loading,
   onCleanup,
-  onSettled,
   refresh,
   Show,
   untrack
 } from 'solid-js'
 import { Button, Empty, LoadingState } from '@salpland/ui'
-import type { CodeEditorHost } from '../../app/workbench/codeEditor/types'
 import type { NativePane, NativePaneServices, NativeTextPane } from './nativePane'
 import { useEditorServices } from './useEditorServices'
 
@@ -20,9 +18,11 @@ type EditorModule = Pick<
   'createCodeEditor'
 >
 const loadEditor = (): Promise<EditorModule> => import('../../app/workbench/codeEditor/codeEditor')
-type TextAttachment = { binding: NativeTextPane; target: HTMLElement }
 
-/** Solid owns the editor and its lifetime. The session only lends it documents. */
+/**
+ * Solid owns the editor and its lifetime. The session only lends it documents, one after the other:
+ * the next one gets the same view, also if it still has to load.
+ */
 export function NativeTextEditor(props: {
   services: NativePaneServices | undefined
   target: HTMLElement | undefined
@@ -38,19 +38,11 @@ export function NativeTextEditor(props: {
     sync()
     return unsubscribe
   })
-  const attachment = createMemo<TextAttachment | null>(
-    () => {
-      const binding = pane(),
-        target = props.target
-      return binding?.type === 'text' && target ? { binding, target } : null
-    },
-    {
-      equals: (previous, next) =>
-        previous?.target === next?.target &&
-        previous?.binding.key === next?.binding.key &&
-        previous?.binding.connectionId === next?.binding.connectionId
-    }
-  )
+  const outlet = createMemo<HTMLElement | undefined>(previous => {
+    const type = pane()?.type
+    if (type === 'text') return props.target
+    return type === 'loading' && previous === props.target ? previous : undefined
+  })
   const failure = createMemo(() => {
     const binding = pane()
     return binding?.type === 'error' ? binding : null
@@ -75,8 +67,8 @@ export function NativeTextEditor(props: {
           />
         )}
       </Show>
-      <Show when={attachment()} keyed>
-        {slot => <TextRenderer attachment={slot} binding={pane} load={props.load ?? loadEditor} />}
+      <Show when={outlet()} keyed>
+        {target => <TextRenderer target={target} binding={pane} load={props.load ?? loadEditor} />}
       </Show>
     </>
   )
@@ -84,7 +76,7 @@ export function NativeTextEditor(props: {
 
 /** Module readiness, failure and retry are one native async computation. */
 function TextRenderer(props: {
-  attachment: TextAttachment
+  target: HTMLElement
   binding: () => NativePane | null
   load: () => Promise<EditorModule>
 }) {
@@ -118,11 +110,7 @@ function TextRenderer(props: {
       >
         <Show when={renderer()} keyed>
           {ready => (
-            <TextRuntime
-              attachment={props.attachment}
-              binding={props.binding}
-              create={ready.create}
-            />
+            <TextRuntime target={props.target} binding={props.binding} create={ready.create} />
           )}
         </Show>
       </Loading>
@@ -130,15 +118,16 @@ function TextRenderer(props: {
   )
 }
 
-/** A resolved attachment owns only its imperative view and borrowed connection. */
+/** Owns the imperative view, and borrows a connection for each document that it shows. */
 function TextRuntime(props: {
-  attachment: TextAttachment
+  target: HTMLElement
   binding: () => NativePane | null
   create: EditorModule['createCodeEditor']
 }) {
-  let current = untrack(() => props.attachment.binding)
-  const options = () => current.options
-  let editor: CodeEditorHost | undefined = untrack(() =>
+  let current: NativeTextPane | undefined
+  let release: (() => void) | undefined
+  const options = () => current!.options
+  const editor = untrack(() =>
     props.create({
       input: () => options().input(),
       document: () => options().document?.(),
@@ -148,39 +137,39 @@ function TextRuntime(props: {
       onCursor: cursor => options().onCursor?.(cursor)
     })
   )
-  let release: (() => void) | undefined
-  const dispose = () => {
-    const retiring = editor
-    editor = undefined
-    // The editor hands over its state before it goes, and before its connection does.
+  /** The editor hands over its state before it goes, and before its connection does. */
+  const leave = (go: () => void) => {
     try {
-      untrack(() => retiring?.dispose())
+      untrack(go)
     } finally {
       release?.()
       release = undefined
+      current = undefined
     }
   }
-  onCleanup(dispose)
-  createEffect(props.binding, binding => {
-    if (
-      binding?.type !== 'text' ||
-      binding.key !== current.key ||
-      binding.connectionId !== current.connectionId
-    )
+  onCleanup(() => leave(() => editor.dispose()))
+  const show = (pane: NativePane | null): void => {
+    // Every other pane takes this editor away.
+    if (pane?.type !== 'text') {
+      if (current) leave(() => editor.close())
       return
-    current = binding
-    untrack(() => editor?.update())
-  })
-  onSettled(() => {
+    }
+    if (current?.key === pane.key && current.connectionId === pane.connectionId) {
+      current = pane
+      return untrack(() => editor.update())
+    }
+    if (current) leave(() => editor.close())
+    current = pane
     try {
       untrack(() => {
-        editor!.mount(props.attachment.target)
-        release = current.connect(editor!)
+        editor.mount(props.target)
+        release = pane.connect(editor)
       })
     } catch (cause) {
-      dispose()
+      leave(() => editor.dispose())
       throw cause
     }
-  })
+  }
+  createEffect(props.binding, show)
   return null
 }
