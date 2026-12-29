@@ -8,7 +8,7 @@ Replace Three.js across every 3D surface in Salp — worlds and structures, Mode
 
 - **Ground-up rewrite, not incremental patches:** Follow the precedent of Pegea ([PR #76](https://github.com/salplabs/salp/pull/76)) and Catena ([PR #82](https://github.com/salplabs/salp/pull/82)). Do not shy away from breaking changes or refactoring connected systems when their foundations limit frame pacing, memory or size.
 - **Fast editor-to-preview bridge:** Carry edits from Pegea's view model to any dependent preview, even for background documents, using the shared incremental `@salpland/json-source/tape` path without duplicating Tape or colliding with PR #99.
-- **Hard size budget:** Match Pegea's **42,000-byte gzip** ceiling for the renderer stack (both WebGPU and WebGL2 included) while net-shrinking Salp's shipped bundles and installed footprint.
+- **Hard size budget:** Keep the renderer below **42,000 gzip bytes** and target **32,000** for the independently compressed renderer and scene together while net-shrinking Salp's shipped bundles and installed footprint.
 - **Bedrock visual fidelity:** Treat matching Minecraft Bedrock's rendering model and aesthetic as a first-class goal alongside speed, memory and size.
 
 ## North star
@@ -32,133 +32,131 @@ Write TypeScript with the same discipline as native systems code, obsessing over
 
 ## Complex scene measurements
 
-### Shared multi-bone geometry and direct WebGL2 uploads
+### What the applications draw
 
-The same harness ran on `c1e68ab` and the renderer at `59bd75b`. Three paired rounds ran new first, old first, then new first, with 12 warm frames and 60 measured frames per run at 1280 × 720, DPR 1 and no model AA. One-minute load averages were about 4–5. The cells show the median of the medians, median p95 and worst maximum in milliseconds. Both sampled frame hashes matched in all pairs. These are headless tests at 60 Hz. CPU results varied substantially even between runs of unchanged code.
+- **Model Studio.** [Model](../packages/model-viewer/lib/Model.ts) creates one editable instance and separate optional render-controller passes. Layers can have different geometry, skins and materials. The model viewer, [Actions](../packages/actions/page/models.ts), [site](../apps/site/src/scenes/modelStage.ts), item displays, scenarios and entity captures draw individual subjects. Equipment and variant previews do not supply a run of identical rig, texture and material bindings. Separate gallery cells can share a surface without sharing a pose.
+- **Voxel Studio.** [The voxel renderer](../apps/ide/app/features/voxel-studio/engine/voxelRenderer.ts) bakes block models and instances a packed shape at many cell positions. World, structure and server previews use terrain or block shapes. Block icons draw separate tiles. Keep shape instancing. None of these callers supplied a scene of repeated editable entities.
+- **Particle previews.** Emitters use the billboard stream directly. WebGPU can pack shared UV and orientation batches into nine floats per particle plus eight constants per batch. A mismatch at either end skips staging allocation. A full check still catches differences inside the batch. WebGL2 uploads all 17 floats directly. Arbitrary rotation and flipbook UVs remain full precision.
 
-| Backend | Fixture         |            CPU before |             CPU after |             GPU before |             GPU after |
-| ------- | --------------- | --------------------: | --------------------: | ---------------------: | --------------------: |
-| WebGPU  | mobs:1500       |    4.28 / 4.97 / 6.16 | 3.135 / 5.905 / 6.595 |  1.245 / 1.311 / 1.638 | 0.852 / 0.852 / 0.983 |
-| WebGL2  | mobs:1500       | 3.615 / 4.075 / 6.845 |   3.12 / 6.465 / 7.15 |  2.085 / 2.821 / 3.867 | 0.906 / 0.957 / 1.961 |
-| WebGPU  | crowd:50000     |  2.715 / 4.655 / 6.41 |    4.385 / 6.25 / 7.4 |  2.359 / 2.556 / 3.801 | 1.704 / 1.769 / 1.966 |
-| WebGL2  | crowd:50000     | 3.815 / 5.985 / 7.405 |   3.33 / 4.83 / 7.535 |  2.691 / 3.031 / 3.734 | 2.469 / 2.513 / 4.213 |
-| WebGPU  | particles:50000 |    2.32 / 3.62 / 5.92 |    4.33 / 5.24 / 7.19 |   0.59 / 0.655 / 0.852 |  0.59 / 0.655 / 0.786 |
-| WebGL2  | particles:50000 |   0.95 / 3.21 / 4.035 |   2.87 / 4.97 / 5.895 |  0.652 / 0.855 / 2.817 | 0.681 / 0.724 / 1.003 |
-| WebGPU  | combined:50000  |    2.31 / 3.61 / 4.76 |     3.74 / 4.86 / 5.3 | 6.357 / 6.619 / 11.403 | 4.981 / 5.243 / 8.716 |
-| WebGL2  | combined:50000  |   3.175 / 3.83 / 4.44 | 2.135 / 3.815 / 4.035 | 8.786 / 13.75 / 16.229 | 8.09 / 14.133 / 23.87 |
+Only synthetic fixtures supplied the entity geometry pool or long compatible runs of single-joint rigs. Removing the pool, detachment, rig pages, repeated-box templates and per-instance entity shader data saved 442 gzip bytes from the independent distribution and 2,377 across release IDE JS chunks in isolation. Third-party callers must construct independent rigs. The scene package also dropped unused interleaved buffer classes and test-only convenience methods. The tests use fixtures and the existing multi-object ray API.
 
-The new mob case animates 500 copies each of the guide overbite, sea chest and sword with their skins, 8,500 bones and 50,000 authored cubes. A [scene-owned pool](../packages/model-viewer/README.md) shares immutable geometry, picking data and material ranges by source and resolver identity. Each instance retains its pose, visibility and transforms. The renderer batches adjacent compatible opaque ranges in their existing order. It copies poses and world and clip matrices into a shared buffer each frame. Direct column mutation is unsupported for pooled models. Geometry and material edit methods detach first. Existing callers without a pool keep independent mutable data.
+### Workloads and method
 
-| Mob measurement                          |    WebGPU before → after |    WebGL2 before → after |
-| ---------------------------------------- | -----------------------: | -----------------------: |
-| Draws                                    |               1,500 → 51 |               1,500 → 51 |
-| Initial model storage, bytes             |     34,178,000 → 824,624 |     34,176,500 → 824,608 |
-| Bytes per authored cube                  |        683.56 → 16.49248 |        683.53 → 16.49216 |
-| Peak JS heap plus backing storage, bytes | 131,209,082 → 23,367,007 | 125,493,896 → 26,309,836 |
-| After close and GC, bytes                |    4,074,782 → 3,877,936 |    6,309,196 → 6,029,321 |
-| Sampled allocation per frame, bytes      |         151,042 → 18,072 |         119,891 → 15,636 |
-| Median opening, ms                       |           145.47 → 25.86 |           122.09 → 27.43 |
+[The browser harness](../packages/pyrosome/bench/browser/stress.js) uses production components with generated inputs. It does not launch the entire IDE.
 
-Initial storage counts geometry, instances, poses and visibility, excluding skin textures and uniforms. Some models omit faces. The 256-byte and half-memory targets hold **amortized over repeated sources**. A unique six-face cube can still take 960 bytes. The old lazy single-bone compiler is gone. Synthetic crowd peaks are now 137,711,041 and 138,309,998 bytes, up from roughly 80 MB with lazy columns, down from 177,620,903 and 179,697,193 at c1e68ab. Neither crowd meets 2 ms CPU p95. Hierarchy and submission alone took 2.885 and 2.765 ms p95 on WebGPU in the synthetic case. The real case improved median CPU but lost at p95 on both backends.
+- `studio` opens one 50,000-cube model through the real worker and decodes the guide overbite skin. It varies box dimensions, UVs and mirrors, animates 1,000 bones, moves the camera, drags one box and paints one pixel each frame. `studioWarm` immediately repeats the open on the same page. Open includes source generation through first submission, not presentation. The first open can include worker and pipeline startup. The dispatch probe times postMessage after packing.
+- `model` adds two five-bone overlays and evaluates three controllers with a generated cutout skin. `worker` uses that scene with asynchronous compilation. `sparse` changes one of 6,250 bones. Dirty poses propagate to descendants and lagging consumers get a complete refresh.
+- `voxel` moves past 262,144 terrain quads and 1,024 instances of the guide chest packed by Voxel Studio. A no-model frame must differ. `world` streams 524,288 quads without models. Each frame replaces one 2,048-quad page and edits a cell after meshing.
+- `particles` moves, sorts and rewrites 50,000 centres across four blended emitters. It excludes general Molang simulation. `combined` runs the three-pass model, 50,000 particles, a second view with 262,144 quads and a changing Tape revision. GPU time sums both contexts. GL queries can include scheduling waits between views.
+- `crowd` and `mobs` are optional synthetic stress cases. The former creates 3,125 independent one-joint rigs. The latter repeats three guide assets 500 times each. No application renders this arrangement.
 
-WebGL2 uploads the original 68-byte sprite records directly again. WebGPU still sends 36 bytes plus batch constants for shared orientation and UVs, 1,800,384 bytes total here. Other streams can still cost 68 bytes. WebGL2 combined queries returned 7.28 ms entity and 6.62 ms terrain p95. They include cross-context waits. This exceeds the target and does not establish a hardware limit.
+On Apple M6, headless Chrome under `nice`, each view is 1280 × 720, DPR 1, model AA off and terrain AA on. Compare 46df807 with 2e6a55b using identical fixtures, 12 warm frames and three fresh-browser pairs. Randomize the starting order, reverse each round and run a matched pair of old builds in the same order before or after each trial. Cells show the median of run medians, median of p95s and largest maximum, in milliseconds. Control is the largest absolute difference between paired old-build p95s. A difference within this variation does not establish a speed change.
 
-A direct comparison with be6d149 used the same three-round protocol with GL first. The first runs overlapped the tail of the IDE test suite. CPU submission p95 for GL particles fell from 0.4 to 0.115 ms and combined submission fell from 0.52 to 0.23. Removing packing traded 1.6 MB per frame for less CPU work. All first and last hashes matched.
+The main runs measured 36 frames each, 24 at 10,000 and 16 for synthetic crowds. One-minute load averages at launch ranged from 1.40 to 3.27. No display transitions occurred during these comparisons. All opening and closing hashes matched.
 
-| Backend | Fixture         |        CPU at be6d149 |              CPU now |         GPU at be6d149 |                 GPU now |
-| ------- | --------------- | --------------------: | -------------------: | ---------------------: | ----------------------: |
-| WebGL2  | particles:50000 |  1.105 / 1.175 / 1.32 | 0.815 / 0.85 / 1.195 |   0.645 / 0.66 / 0.675 |   0.646 / 0.662 / 0.677 |
-| WebGL2  | combined:50000  |  1.415 / 1.62 / 2.615 |   1.11 / 1.42 / 3.38 | 8.867 / 12.789 / 15.19 | 7.652 / 12.439 / 14.987 |
-| WebGL2  | crowd:50000     |   3.48 / 4.195 / 7.65 | 3.365 / 4.13 / 7.265 |  2.407 / 2.431 / 2.607 |    2.402 / 2.43 / 2.517 |
-| WebGPU  | particles:50000 |   1.54 / 1.61 / 6.255 |  1.515 / 1.6 / 4.195 |   0.59 / 0.655 / 0.655 |    0.59 / 0.655 / 0.655 |
-| WebGPU  | combined:50000  | 1.825 / 1.975 / 5.095 |  1.79 / 1.865 / 2.01 |  4.653 / 4.784 / 5.177 |    4.653 / 4.784 / 4.85 |
-| WebGPU  | crowd:50000     |    2.95 / 3.48 / 7.55 |  3.07 / 3.515 / 4.97 |  1.704 / 1.704 / 1.769 |   1.704 / 1.704 / 1.769 |
+| Workload             |        CPU before |         CPU after | Control |          GPU before |           GPU after | Control |
+| -------------------- | ----------------: | ----------------: | ------: | ------------------: | ------------------: | ------: |
+| gpu studio:50000     |  1.465/1.71/1.915 |  0.595/1.305/1.61 |   1.095 |   3.277/3.408/3.539 |   2.818/3.473/4.522 |   0.262 |
+| gpu studioWarm:50000 |   0.39/1.46/4.235 |  1.285/1.58/1.745 |   0.175 |   2.884/3.408/3.539 |   3.342/3.473/3.473 |   0.065 |
+| gpu model:50000      |    0.37/1.71/1.94 |   0.475/1.48/1.76 |   1.355 |   1.704/2.163/2.163 |   1.769/2.163/2.294 |   0.459 |
+| gl studio:50000      |    0.54/1.47/1.52 | 1.075/1.355/1.415 |   0.355 |   2.836/3.102/3.164 |   2.989/3.076/3.185 |   0.034 |
+| gl studioWarm:50000  | 0.775/1.575/2.065 |   0.245/1.26/1.63 |    0.42 |   2.977/3.083/3.143 |   2.597/3.079/3.556 |   0.106 |
+| gl model:50000       | 0.985/1.655/1.795 |    1.1/1.565/1.76 |   0.455 |    2.983/3.13/3.239 |   2.991/3.124/3.151 |   0.077 |
+| gpu particles:50000  |  3.85/4.915/6.095 | 3.515/5.775/5.995 |    1.27 |   0.655/0.655/0.655 |   0.655/0.655/0.655 |       0 |
+| gpu voxel:262144     | 0.225/0.295/0.425 |  0.22/0.355/0.505 |   0.045 |   2.228/2.294/2.425 |   2.228/2.294/2.359 |   0.065 |
+| gpu combined:50000   |  2.78/4.795/5.225 |   3.145/4.93/5.51 |    0.22 |    4.85/5.374/7.143 |   4.915/5.308/5.439 |   1.311 |
+| gl particles:50000   |    4.45/5.47/6.21 |  4.57/6.175/6.315 |    3.23 |    0.894/0.96/0.979 |   0.895/0.945/0.967 |   0.026 |
+| gl voxel:262144      |   0.255/0.35/0.57 |    0.26/0.345/0.4 |    0.05 |    2.196/2.218/2.28 |   2.197/2.222/2.231 |   0.016 |
+| gl combined:50000    |    3.3/4.04/4.555 | 3.315/3.845/4.275 |    0.41 | 8.776/14.028/15.062 | 8.966/13.447/16.228 |   0.928 |
+| gpu sparse:50000     |  0.235/0.385/0.47 | 0.105/0.155/0.385 |    0.12 |   2.032/2.097/2.228 |   1.638/1.704/2.163 |   0.066 |
+| gpu worker:50000     |     1.455/2/2.305 | 1.205/1.565/1.655 |     0.4 |   2.097/2.163/2.228 |   2.032/2.163/2.228 |   0.065 |
+| gpu world:524288     |  0.255/0.405/0.44 |  0.15/0.375/0.435 |   0.025 |   5.308/5.505/5.571 |   5.308/5.505/6.554 |   0.066 |
+| gl sparse:50000      |    0.18/0.28/0.39 |   0.08/0.31/0.355 |   0.065 |   2.811/2.888/3.022 |    2.41/2.925/3.249 |   0.081 |
+| gl worker:50000      | 1.305/1.675/2.285 |   0.295/0.42/1.66 |   0.505 |   3.026/3.115/3.187 |     2.49/2.92/3.101 |   0.053 |
+| gl world:524288      |  0.405/0.505/0.57 |  0.395/0.48/0.545 |    0.07 |   5.851/5.955/5.998 |    5.865/5.96/6.009 |   0.022 |
+| gpu model:10000      |  0.23/0.835/0.915 |  0.145/0.27/0.915 |    0.58 |   0.393/0.786/0.852 |   0.393/0.393/0.852 |   0.393 |
+| gpu particles:10000  |  1.97/2.105/2.155 |     1.3/2.02/2.19 |   0.325 |   0.197/0.197/0.262 |   0.197/0.197/0.262 |   0.066 |
+| gl model:10000       |  0.635/0.76/0.875 |   0.52/0.65/0.785 |    0.49 |   1.268/1.331/1.645 |   1.218/1.349/1.429 |    0.53 |
+| gl particles:10000   |  0.39/1.155/1.345 | 0.345/0.805/1.295 |   0.925 |   0.246/0.273/0.314 |   0.196/0.282/0.346 |   0.084 |
 
-Repeating those three GL pairs alone after the test suite, at load 4.94–5.55, gave much slower CPU times. Particle CPU p95 still fell from 4.83 to 4.175 ms and submission p95 from 1.285 to 0.645 ms. Particle GPU p95 rose from 0.794 to 0.99 ms. Combined CPU p95 held at 3.935 ms and GPU p95 fell from 14.291 to 13.07 ms. Crowd CPU median improved from 4.815 to 4.46 ms but p95 rose from 6.465 to 6.665 ms. There is no consistent GL crowd regression across runs. All hashes matched.
+The following triples are **before / after / control**. Before and after are medians. Control is the largest old/old difference for that metric. MB are decimal. A negative change after close can include earlier allocations collected during this run.
 
-A second sweep against c1e68ab used 20 frames and three pairs. A GL timeout on the old build required repeating the last pair. All first and last hashes matched. For 10,000 animated cubes, 50,000 animated cubes, a sparse joint in 50,000 cubes and 524,288 terrain quads, WebGPU GPU p95 changed from 0.918 / 2.753 / 2.556 / 5.439 to 0.59 / 1.901 / 1.901 / 5.505 ms. GL went from 1.072 / 3.022 / 2.65 / 5.929 to 1.099 / 2.87 / 2.639 / 5.946. The 50,000-cube model CPU p95 went from 1.71 to 1.805 ms on WebGPU and 1.795 to 1.66 on GL.
+| Workload             |             Open ms |               Peak MB | Sampled bytes/frame | After close minus base MB |
+| -------------------- | ------------------: | --------------------: | ------------------: | ------------------------: |
+| gpu studio:50000     |   90.09/61.495/3.84 |  113.899/95.138/0.237 |   112296/50354/3873 |         0.891/0.858/0.003 |
+| gpu studioWarm:50000 | 93.435/60.13/15.155 |  113.661/95.002/1.858 |  110227/49663/51922 |         0.028/0.024/0.002 |
+| gpu model:50000      | 83.095/69.67/19.535 |  110.608/96.327/0.236 |  117401/55753/50504 |            -0.88/-0.872/0 |
+| gl studio:50000      |  89.715/67.765/2.78 |  114.431/95.603/0.205 |   105039/51771/6613 |         0.706/0.673/0.002 |
+| gl studioWarm:50000  | 93.825/64.015/17.85 |  113.795/95.461/2.457 |  115929/47404/48954 |         0.028/0.026/0.002 |
+| gl model:50000       |    90.115/62.8/9.18 |   111.202/96.071/1.72 |  115469/57125/59301 |             0.174/0.176/0 |
+| gpu particles:50000  |   17.71/16.415/0.98 |    17.82/16.961/0.733 |    11841/11841/2225 |             0.356/0.349/0 |
+| gpu voxel:262144     |         9.67/9/0.62 |   12.276/12.251/0.005 |      4784/3417/2279 |             0.177/0.177/0 |
+| gpu combined:50000   |    82.13/75.835/2.1 | 121.217/106.534/0.203 |    69239/63409/6016 |       -0.476/-0.493/1.063 |
+| gl particles:50000   | 13.505/13.315/0.875 |     16.397/16.34/1.08 |    11889/12795/6604 |              0.27/0.262/0 |
+| gl voxel:262144      |  16.065/15.98/7.425 |   13.228/13.156/1.459 |      5464/4329/2052 |          0.182/0.18/0.002 |
+| gl combined:50000    |  88.555/82.635/8.88 | 118.172/105.917/1.027 |    65060/61843/6764 |           0.515/0.5/3.408 |
+| gpu sparse:50000     |  55.38/48.465/4.275 |   111.009/99.946/0.21 |    12526/10254/4271 |         0.714/0.707/0.002 |
+| gpu worker:50000     | 68.425/47.615/11.36 |  108.637/93.543/1.929 |  115243/58750/60512 |         0.233/0.231/0.001 |
+| gpu world:524288     |   11.335/11.18/3.49 |       8.73/8.63/0.001 |      4329/4327/3188 |           -1.002/-1.001/0 |
+| gl sparse:50000      |   60.98/50.92/0.405 | 111.985/100.765/0.197 |    11840/10018/3601 |         0.573/0.574/0.001 |
+| gl worker:50000      |   71.865/51.25/2.93 |  107.796/94.182/1.943 |   63666/61651/51768 |         0.226/0.217/0.001 |
+| gl world:524288      |  14.965/10.015/2.04 |      9.76/9.607/0.013 |      5239/3188/2731 |             0.062/0.058/0 |
+| gpu model:10000      |     31.47/28.65/3.9 |    29.77/27.037/0.234 |   55793/54058/14103 |          0.869/0.84/0.001 |
+| gpu particles:10000  |     6.325/5.01/1.48 |    10.96/11.168/0.367 |      5808/4440/1707 |              0.068/0.07/0 |
+| gl model:10000       |   31.07/28.435/3.27 |   33.056/28.904/1.163 |    56557/51631/4173 |         0.719/0.697/0.002 |
+| gl particles:10000   |    9.06/10.255/1.02 |    12.37/12.274/0.118 |      7859/5465/5809 |             0.077/0.077/0 |
 
-The 40-frame guard run passed the structural limits but failed the existing timing checks. Mob, particle, crowd and combined CPU p95 were 6.315 / 5.03 / 6.595 / 5.15 ms on WebGPU and 6.145 / 5.455 / 5.34 / 3.285 on GL. Combined GL GPU p95 was 12.374 ms. Both backends recovered the same first frame with and without AA in the mob, crowd, model, sparse and particle cases. The 3840 × 1926 hero still matched every channel.
+The clearest improvements are opening the editor and reducing peak memory. The first worker post for mirrored cubes changed from 9.545 to 0.160 ms on WebGPU and 9.485 to 0.145 ms on GL. Old/old differences reached 0.630 and 2.220 ms. This excludes packing. First drag still takes about 7–8 ms to validate columns and build the bounds index. Frame CPU p95 changes for studio and model at 50,000 cubes remain inside control variation.
 
-Trials dropped during this round included four-vertex strips on WebGL2 (combined GPU p95 12.668 → 13.19 ms), explicit GL flush (combined median 9.104 → 10.199 ms despite p95 improving 14.417 → 11.732) and a dense per-rig traversal (synthetic CPU p95 6.725 → 6.68 ms, real 6.355 → 6.385). A shared shader declaration helper added about 60 gzip bytes. Unrolling matrix columns and indexing draw lists reduced sampled allocations on the real scene from 35,506 to 16,845 bytes per frame in a separate trial.
+The model, worker, sparse and voxel fixtures met 4 ms CPU and 6 ms GPU at p95 in these median runs. The 10,000-particle case met both. At 50,000, particles missed 4 ms on both devices. WebGPU submission alone took 2.330 ms p95. GL spent 1.715 ms moving particles, 2.945 sorting and 0.935 packing. These phase percentiles are separate. One GL run reached 3.020 ms sort p95 and failed the 3 ms guard. A trial repairing only equal radix keys changed WebGPU sort p95 from 1.045 to 1.020 ms against 0.975 ms control variation and GL from 2.135 to 2.585 against 0.285 ms. The trial was dropped.
+
+The combined workload missed CPU on WebGPU and GPU on GL. WebGPU entity and terrain p95 were 2.556 and 2.818 ms. GL gave 7.229 and 6.940 ms. GL total GPU p95 changed by 0.581 ms, below the 0.928 ms control spread. The GL world now sends the same 272-byte frame once through a uniform buffer for all three programs. It saves code and uniform calls. This run establishes no overall speedup. Isolate cross-context scheduling from device time before changing coverage or reducing terrain detail.
+
+### Optional synthetic stress
+
+| Workload        |        CPU before |            CPU after | Control |        GPU before |         GPU after | Control |
+| --------------- | ----------------: | -------------------: | ------: | ----------------: | ----------------: | ------: |
+| gpu crowd:50000 |      3.13/6.505/7 |    4.695/5.525/5.935 |    0.92 | 1.704/1.901/1.966 | 1.835/1.901/1.901 |   0.065 |
+| gpu mobs:1500   |  3.685/4.54/4.615 |       3.64/4.28/5.84 |   0.925 | 1.245/1.311/1.376 | 1.245/1.311/1.376 |   0.065 |
+| gl crowd:50000  | 4.605/6.515/6.765 | 21.385/25.665/26.285 |   4.535 | 2.561/2.602/5.702 |  4.654/5.072/5.13 |   0.279 |
+| gl mobs:1500    |   3.465/3.92/3.95 |     3.49/4.145/6.345 |   1.305 | 2.233/2.701/2.707 |   2.21/2.68/3.117 |   0.186 |
+
+| Workload        |              Open ms |                Peak MB | Sampled bytes/frame | After close minus base MB |
+| --------------- | -------------------: | ---------------------: | ------------------: | ------------------------: |
+| gpu crowd:50000 |    89.32/229.11/2.04 |  134.138/125.459/0.438 |   19474/15883/11278 |             0.782/0.754/0 |
+| gpu mobs:1500   |   132.25/125.56/12.2 | 121.937/127.372/21.659 |   45238/44976/10804 |         0.183/0.179/0.002 |
+| gl crowd:50000  |    87.5/136.395/6.55 |  134.657/119.658/7.709 |    19579/19466/3591 |             0.719/0.703/0 |
+| gl mobs:1500    | 102.265/96.925/37.98 |   102.351/92.488/1.034 |    18000/13404/7161 |         0.094/0.069/0.001 |
+
+Removing unused batching brings the 50,000-cube crowd from 25 to 3,125 draws. On GL, submission alone went from 2.815 to 24.425 ms p95 with an old/old spread of 1.55 ms. This is a real regression in the synthetic case and the paired guard fails. Initial measured geometry, pose and visibility storage rises from 977,144 to 48,162,500 bytes on WebGPU and 977,125 to 48,153,125 on GL. Neither backend meets 2 ms CPU p95 or the earlier half-memory target of about 90 MB. Both builds run the same independent 1,500-model fixture without an opt-in pool, so it draws 1,500 times on both.
+
+### Memory and remaining limits
+
+For 300,000 ordered quad faces in one material, borrowing compiler indices avoids 7,200,000 bytes. Deriving triangle and face numbers avoids another 2,400,000 + 1,200,000 bytes. Removing refresh stamps saves 1,200,000 more. The first material split allocates the ordering tables and rewrites draw order without modifying compiler indices. UV edits and ray hits follow that order. Replacing a cutout skin with another skips rebinding when geometry is unchanged. Painting across the mid-alpha boundary can still require classifying every element. Mirrored boxes use one flag byte each in the transferred counts buffer. Bones with custom faces or transforms still use structured cloning.
+
+Unique six-face cubes still cost 960 GPU bytes before poses and visibility. Twenty-four vertices at 34 bytes plus 36 four-byte indices exceed the 256-byte target. The CPU compiler also retains editable attributes for picking, painting and geometry changes. An exact compact representation would need to preserve arbitrary UVs, winding, normals and local edits on both devices. A 36-byte WebGPU particle record meets the 40-byte goal only for batches with common UVs and rotation. Full records cost 68 bytes, including on GL. CPU source streams remain full size.
+
+WebGPU uses render-pass timestamps and GL uses disjoint queries per context. Upload counts cover explicit stream writes and exclude initial mapped buffers. CDP samples allocations at 8 KiB intervals and polls heap use every 50 ms during playback. Reported peak is the sum of separate high-water marks for JS and backing storage, excluding worker heap and GPU residency. Closed values follow forced GC. Neither zero allocation nor 120 Hz presentation is established. This 60 Hz headless surface cannot measure input-to-visible latency.
 
 ### Distribution and IDE release accounting
 
-The [size test](../packages/pyrosome/bench/size.test.mjs) reports 45,694 gzip bytes across independent chunks, down from 46,712 at c1e68ab and 46,630 at be6d149. The guard requires less than 45,800. The renderer alone takes 37,420 and the historical grouped distribution takes 40,895. The 32,000 goal is still 13,694 bytes away. Shared terrain decoding, pipeline construction, surface setup and removal of unused scene methods helped. Pass orchestration remains separate in places. The following costs include generated code and independent compression overhead. They describe the current design, not a lower bound.
+The [independent size test](../packages/pyrosome/bench/size.test.mjs) measures 105,710 raw and 45,011 gzip bytes, down from 45,694 gzip at 46df807. The new guard requires less than 45,100. Renderer alone takes 36,836 and the grouped distribution takes 40,236. Both retain their 42,000-byte guards.
 
-| Independent chunks and gzip bytes                                             | What uses them                                                                                     |
-| ----------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------- |
-| scene 8,274 · spatial 1,568 · orbit 1,435                                     | Editable nodes, transforms, ray queries, bounds and navigation                                     |
-| entity 506 · entityUniforms 887 · pose 333 · entityGl 2,938 · entityGpu 3,347 | Rig data, picking visibility, skinning, materials, texture-backed GL poses and GPU storage buffers |
-| world 1,123 · blockUv 755 · worldGl 3,926 · worldGpu 3,645                    | Terrain uploads, block UVs, corner lighting, cutouts and backend vertex layouts                    |
-| billboards 1,172 · gl 1,400 · gpu 1,757                                       | Sprite records, blend states and stream uploads                                                    |
-| image 368 · material 3,390 · tiles 2,285                                      | Image revisions, material previews and atlas views                                                 |
-| ground 1,368 · primitive 1,793                                                | Floor, outlines and editor guides                                                                  |
-| device 1,120 · program 1,278 · fallback 140 · preload-helper 886              | Device and context setup, program creation, recovery and lazy backend imports                      |
+| Independent chunks and gzip bytes                                             | Callers                                            |
+| ----------------------------------------------------------------------------- | -------------------------------------------------- |
+| scene 8,175 · spatial 1,558 · orbit 1,435                                     | Editable nodes, bounds, ray queries and navigation |
+| entity 505 · entityUniforms 887 · pose 333 · entityGl 2,713 · entityGpu 3,133 | Skinning, visibility, materials and poses          |
+| world 1,123 · blockUv 755 · worldGl 3,729 · worldGpu 3,645                    | Terrain, instanced blocks, UVs and lighting        |
+| billboards 1,236 · gl 1,399 · gpu 1,757                                       | Sprite records, blend states and uploads           |
+| image 368 · material 3,390 · tiles 2,285                                      | Image revisions, material previews and atlas views |
+| ground 1,368 · primitive 1,793                                                | Floor, outlines and guides                         |
+| device 1,120 · program 1,278 · fallback 140 · preload-helper 886              | Device, program setup, recovery and lazy imports   |
 
-With release WASM in both IDE builds and gzip level 9 per file, c1e68ab emitted 198 JS files at 8,597,299 raw and 2,845,356 gzip. This revision emitted 244 at 8,244,177 raw and 2,726,477 gzip. Add the separate 72,492-byte compiler at 27,807 gzip for 2,754,284 total, 91,072 below c1e68ab and 87,660 below #103. The former 130,597-byte compiler was embedded in JS. The prior 86,576-byte saving at be6d149 also included changes to chunk splitting.
+The 32,000-byte target is 13,011 bytes away. Even subtracting every world chunk including block UVs (9,252) and all tiles (2,285) leaves 33,474 bytes and removes production features. A separate shader experiment measured 45,014 bytes, 44,465 after whitespace removal and 35,163 with detected shader literals replaced by empty strings. The last build cannot draw. This bounds savings from these deletions alone. It does not rule out a smaller implementation.
 
-The largest JS gzip changes by filename after stripping hashes were src −72,046, modelPreviewControls −15,445, blockModels +11,663, blockIcons −11,308, webProjectHub +10,555, app and solid −9,441 each, featureModelPreview −8,156 and entityGpu −4,605. The existing IDE build can inline shared chunks up to 64 KiB. Comparing output module lists showed webProjectHub and handleFs moving from both app and solid to one shared chunk. Copies of orbit fell from seven to three, previewAssets from three to one, modelSurface from five to one, vanillaBlockModels and vanillaSpecialModels from two to one each, primitive from six to four and languageSession from three to one. The module graph affects unrelated files. These compressed deltas cannot be assigned independently to individual source modules.
+With release WASM, 244 IDE JS files changed from 8,244,177 raw and 2,726,477 gzip at 46df807 to 8,237,236 raw and 2,724,331 gzip. Add the separate 72,492-byte Molang compiler at 27,807 gzip for 2,752,138 total, 2,146 below 46df807, 89,806 below #103 and 93,218 below c1e68ab. Compression uses gzip level 9 per file. The earlier savings include changes to chunk splitting. The largest changes in this round are viewportRenderer −1,672, entityGl −224, entityGpu −217, worldGl −191, compileAsync +89, src +57 and compile.worker +27 gzip bytes. Names exclude emitted hashes.
 
-### Earlier comparison ending at be6d149
-
-The same headless Chrome stress harness ran against `c1e68ab` and `be6d149`, in alternating order with the second round reversed. Each run warmed up for 12 frames and measured 45 at 1280 × 720, DPR 1, without model AA. Each cell gives the median of three medians, the median of three p95s and the largest maximum in milliseconds. One-minute load averages ranged from 6.49 to 11.53. Both frame hashes matched the baseline in every pair. The headless surface runs at 60 Hz.
-
-| Backend | Fixture         |           CPU before |             CPU after |              GPU before |             GPU after |
-| ------- | --------------- | -------------------: | --------------------: | ----------------------: | --------------------: |
-| WebGPU  | combined:50000  |  2.005 / 2.84 / 5.57 |   1.9 / 2.455 / 3.155 |   6.095 / 6.291 / 7.602 | 4.719 / 4.784 / 7.209 |
-| WebGPU  | crowd:50000     |  3.25 / 3.97 / 4.905 |   2.73 / 3.745 / 7.66 |   2.359 / 2.359 / 2.556 | 1.704 / 1.704 / 1.966 |
-| WebGPU  | particles:50000 |  1.715 / 2.17 / 5.55 |   1.64 / 2.245 / 5.21 |    0.59 / 0.655 / 0.655 |  0.59 / 0.655 / 0.655 |
-| WebGL2  | combined:50000  |  1.87 / 2.14 / 4.535 |   1.51 / 2.18 / 4.475 | 7.704 / 12.711 / 14.416 | 7.53 / 12.268 / 14.87 |
-| WebGL2  | crowd:50000     | 2.83 / 3.415 / 5.415 |    2.89 / 4.27 / 7.82 |    2.416 / 2.67 / 3.017 | 2.416 / 2.448 / 2.705 |
-| WebGL2  | particles:50000 | 0.91 / 1.305 / 2.815 | 1.185 / 1.785 / 5.505 |   0.646 / 0.662 / 0.996 | 0.654 / 0.683 / 0.908 |
-
-- The crowd uses 25 pages for 3,125 independent poses. Identical translated boxes cost 16 bytes each plus one 960-byte template per page, or 16.48 bytes per cube here, excluding poses and visibility. Nonmatching shapes can still cost 960 bytes each. The private compiler reuses scratch columns up to 256 boxes. Reading the public columns or attributes restores ordinary mutable arrays. Edited and borrowed meshes retain their CPU data.
-- Peak sampled JS heap plus backing storage fell from 183,727,553 to 80,437,497 bytes on WebGPU and from 180,022,174 to 81,819,543 on WebGL2. After close and GC the totals were 4,301,116 and 6,634,342. Sampled allocations per frame increased from 19,860 to 32,249 bytes on WebGPU. The 2 ms crowd CPU goal remains open. WebGPU hierarchy and submission p95 were 1.145 and 2.37 ms, WebGL2 1.425 and 2.24. A larger page cut draws to three but raised WebGPU CPU p95 from 3.08 to 3.885 ms in a separate trial.
-- With at least 32 sprites sharing orientation and UVs, each upload has nine floats per sprite plus eight constants per batch. At 50,000 this reduced total WebGPU uploads from 3,400,256 to 1,800,384 bytes and WebGL2 from 3,400,000 to 1,800,000. The original 68-byte CPU record remains. Packing costs another 1.8 MB of staging and increased WebGL2 submission p95 from 0.125 to 0.57 ms. Varying orientation or UVs keeps the full stream.
-- WebGPU draws terrain in four-vertex strips and skips discard when every uploaded base texel passes the alpha cutoff. Combined entity and terrain p95 were 2.032 and 2.753 ms. The two WebGL2 context queries gave 6.073 and 6.237 ms. Their sum includes scheduling waits, so it cannot establish a hardware limit. The combined target is below 6 ms.
-- The [size test](../packages/pyrosome/bench/size.test.mjs) measures the ungrouped distribution, down from 46,712 to 46,630 gzip bytes. Its new limit is below 46,632. The 32,000-byte goal remains open. The old grouped test remains an additional guard only. Release IDE JS went from 2,845,356 to 2,727,561 gzip bytes across all chunks. Including 27,807 for the separate compiler gives 2,755,368, or 86,576 below #103. The JS chunk count changed from 198 to 244. The saving includes changes in splitting.
-- The IDE waits for the compiler module on first import. Hosts without that alias instantiate the embedded release bytes synchronously. Six fresh local IDE loads returned 4.25 for the first expression, `math.sqrt(16)+.25F`. Median import through evaluation fell from 20.1 to 10.1 ms. This excludes navigation, server latency and preview rendering.
-
-The release compiler has a 28 KiB gzip guard. A separate size probe of the ungrouped entries measured 46,631 bytes with the original shader strings, 46,031 with whitespace removed and 36,507 with the detected shader literals replaced by empty strings. The last build cannot draw. Reaching 32,000 needs changes outside shader text too.
-
-A second paired sweep used 20 measured frames per run. Both frame hashes matched in all three pairs on each backend. WebGPU GPU p95 for 10,000 animated cubes fell from 1.18 to 0.852 ms, for 50,000 from 3.015 to 2.163 ms and for one moving joint in 50,000 cubes from 2.753 to 2.097 ms. Terrain alone at 524,288 quads went from 5.439 to 5.571 ms on WebGPU and 5.998 to 5.973 ms on WebGL2. The 50,000-cube model CPU p95 went from 2.01 to 2.15 ms on WebGPU and 1.915 to 1.825 on WebGL2.
-
-The separate 45-frame guard run failed. Crowd CPU p95 reached 6.97 / 6.265 ms and particle CPU 5.91 / 5.855 ms on WebGPU / WebGL2. Combined WebGPU CPU p95 was 4.91 ms and WebGL2 GPU p95 was 12.228 ms. With 6× CPU throttling over 12 frames the crowd, particles and combined cases took 14.165, 8.335 and 9.53 ms CPU p95 on WebGPU and 10.11, 6.4 and 7.325 ms on WebGL2. Throttling cannot reproduce a phone GPU.
-
-### Earlier comparison ending at c1e68ab
-
-On Apple M6, macOS 27.0.1, Node 26.12.1, headless Chrome under `nice`, one 1280 × 720 canvas per view, DPR 1. Models use single sampling here. Terrain keeps its four-sample target. The same benchmark ran on the engine before this work (`aca94e3`) and on `c1e68ab`, alternating and swapping the order over three rounds of 60 frames each, after 12 warm frames. Each cell is the median of the rounds, as median / p95 in milliseconds. Results vary with load and core scheduling. The 16.67 ms headless frame interval cannot establish 120 Hz presentation or input-to-photon latency.
-
-| Backend | Fixture         |    CPU before |   CPU after |   GPU before |    GPU after |
-| ------- | --------------- | ------------: | ----------: | -----------: | -----------: |
-| gpu     | model:50000     |   0.53 / 1.56 | 0.26 / 0.36 |  2.56 / 3.02 |  2.42 / 2.42 |
-| gpu     | sparse:50000    |   0.73 / 3.71 | 0.07 / 0.14 |  2.29 / 2.75 |  2.16 / 2.23 |
-| gpu     | crowd:50000     |   6.58 / 6.88 | 3.27 / 4.25 |  2.62 / 2.75 |  2.29 / 2.36 |
-| gpu     | particles:50000 |   5.89 / 7.12 | 1.53 / 1.56 |  0.59 / 0.66 |  0.59 / 0.66 |
-| gpu     | combined:50000  |   5.89 / 6.46 | 1.81 / 1.92 |  6.23 / 7.01 |  6.03 / 6.09 |
-| gl      | model:50000     |   1.19 / 1.49 | 0.27 / 0.37 |  3.00 / 3.11 |  2.48 / 2.50 |
-| gl      | sparse:50000    |   2.05 / 4.34 | 0.06 / 0.09 |  2.73 / 2.89 |  2.24 / 2.28 |
-| gl      | crowd:50000     | 23.39 / 27.18 | 3.40 / 4.37 |  4.83 / 5.16 |  2.41 / 2.43 |
-| gl      | particles:50000 |   5.21 / 6.34 | 0.80 / 0.82 |  0.65 / 0.66 |  0.65 / 0.66 |
-| gl      | combined:50000  |   5.62 / 6.01 | 1.10 / 1.17 | 7.90 / 12.51 | 8.15 / 12.87 |
-
-Terrain alone (`world:524288`, four rounds of 120 frames) kept its WebGPU time, 5.11 / 5.31 ms before and after. WebGL2 fell from 6.25 / 6.57 to 5.58 / 5.83 ms. The current model and combined traces also evaluate three render controllers. Compare engines only with the same version of the benchmark: numbers from earlier harnesses do not match these.
-
-- Each model has 50 cubes per bone and two extra five-bone layers. The camera moves while bones rotate, one cube moves and one texel changes. The worker variant transfers ordinary box columns, keeps custom geometry intact and uses the same compiler. In paired 50,000-cube opens, dispatch fell from 13.9–16.3 to 1.8–2.5 ms. Total opening through first submission still took 63–67 ms including fixture generation, worker round trip, model construction, first drag and uploads. The first call per browser can include pipeline compilation.
-- The sparse case changes one of 6,250 bones. WebGPU uploads fell from 328,416 to 784 bytes per frame. A changed ancestor invalidates descendants. Attachments and topology replacement revert to a full traversal. Coalesced range uploads require a consumer whose last revision is covered by the range union.
-- The crowd uses one separately animated rig per 16 cubes with shared material and root transform. Compatible contiguous opaque runs occupy pages of up to 128 meshes. 3,125 draws become 25 at the cost of a second copy of the vertex and index columns. WebGPU p95 still includes 3.35 ms of hierarchy work and 3.13 ms of collection and submission. A parent identity shortcut and a local identity shortcut gave inconsistent results and were dropped.
-- Four blended emitters have independent stable far-to-near sorts. The fixture moves each particle and rewrites its centre. It does not evaluate arbitrary Molang particle scripts. At 50,000 particles WebGPU p95 motion, ordering, packing and submission were 1.08, 1.86, 0.59 and 2.04 ms respectively. The 17-float stream costs 3.4 MB per frame. Splitting writes into smaller blocks gave no consistent improvement. The stable radix seed preserves full precision through exact tie and collision repair. Sampled allocations fell from 3.96 MB to about 8 kB per frame.
-- The world moves across packed terrain, replaces a 2,048-quad page and edits one record per frame. This measures rendering and streaming after meshing. At 1,048,576 quads the indexed WebGPU path took 5.18 / 8.26 / 8.39 ms on the GPU. Culling and merging require the mesher's visibility, lighting and UV information. Dropping small faces or changing resolution would change coverage. The combined fixture uses 262,144 terrain quads in a second view, the animated model, blended particles and a changing Tape revision. GPU time sums both views. A real IDE compositor and operating-system input are outside this fixture.
-- Frames include the rAF harness and allocation sampling. In the 50,000-cube WebGPU crowd, sampled peak JS heap / backing storage was 46.81 / 133.65 MB, dropping to 2.02 / 1.09 MB after close and GC, from 2.01 / 1.09 MB before open. These are sampled high-water marks during playback, excluding GPU residency and worker heap. Allocation is still measurable, particularly in cube patch compilation, controller results and matrix updates. The frame budgets remain open.
-
-### Earlier limits and variability
-
-The targets are p95 CPU ≤4 ms and p95 GPU ≤6 ms. The crowd misses the CPU target narrowly (4.25 ms on WebGPU, 4.37 ms on WebGL2). The combined scene misses the GPU target narrowly on WebGPU (6.1 ms) and clearly on WebGL2 (12.9 ms). On a busy computer the crowd and the particles take longer: earlier 40-frame runs recorded a CPU p95 of 7.29 and 5.58 ms.
-
-- At 150,000 cubes the GPU p95 was 5.57 ms on WebGPU and 5.66 ms on WebGL2. At 200,000 it reached 7.08 and 7.15 ms. At 200,000 particles CPU p95 was 6.72 and 4.44 ms, with 13.6 MB uploaded each frame.
-- Two further combined runs measured 6.03 / 6.10 / 6.16 ms WebGPU work. The entity and particle pass took 2.88 / 2.95 / 2.95 ms, terrain 3.15 / 3.21 / 3.21 ms in the first. The same 262,144 terrain quads alone took 2.69 / 2.75 / 2.75 ms. WebGL2 elapsed queries measured 7.92 / 12.76 / 14.65 ms summed across two contexts, with 6.96 ms entity p95 and 7.54 ms terrain p95. Terrain alone took 2.99 / 3.10 / 3.10 ms. Separate GL context timings can include scheduling waits, so the sum does not establish exclusive GPU occupancy.
-- The [size tests](../packages/pyrosome/bench/size.test.mjs) enforce both the renderer-only and complete distribution limits. The complete distribution takes 41,325 bytes gzip because its build groups the files. Without grouping it takes 46,712 bytes, compared with 46,522 before. The IDE bundles the sources itself and grows by 3,412 bytes gzip with this branch, mostly rig batches and joint tracking.
+An exploratory four-word WebGPU terrain load added five gzip bytes and yielded 5.833 → 5.833 ms terrain and 3.408 → 3.473 ms voxel GPU p95. It was dropped. A quaternion setter experiment crossed a display change and was discarded. Earlier GL strip and explicit flush experiments yielded combined p95 12.668 → 13.19 and median 9.104 → 10.199 ms respectively. These trials lacked matched controls and establish no speed change.
 
 ## Reproduction and acceptance
 
@@ -166,14 +164,18 @@ Run the browser checks from the repository root. The default suite checks full a
 
 ```sh
 nice pnpm -C packages/pyrosome bench:browser --rounds=1
-CASES='particles:10000 particles:50000 crowd:20000 crowd:35000 crowd:50000 mobs:1500 model:10000 model:50000 sparse:50000 world:524288 combined:50000 worker:10000 worker:50000' nice pnpm -C packages/pyrosome bench:browser --stress --guard
-RATE=6 FRAMES=20 nice pnpm -C packages/pyrosome bench:browser --stress
-CASES='model:10000 crowd:50000 mobs:1500 sparse:50000 particles:10000' FRAMES=8 nice pnpm -C packages/pyrosome bench:browser --stress --aa --loss
+nice pnpm -C packages/pyrosome bench:browser --stress --guard
+CASES='studio:50000 studioWarm:50000 model:50000' FRAMES=36 RAW=1 nice pnpm -C packages/pyrosome bench:browser --stress --guard --baseline="$OLD"
+CASES='particles:50000 voxel:262144 combined:50000' FRAMES=36 RAW=1 nice pnpm -C packages/pyrosome bench:browser --stress --guard --baseline="$OLD"
+CASES='crowd:50000 mobs:1500' FRAMES=16 nice pnpm -C packages/pyrosome bench:browser --stress --guard --baseline="$OLD"
+CASES='studio:10000 model:10000 sparse:50000 particles:10000' FRAMES=8 nice pnpm -C packages/pyrosome bench:browser --stress --aa --loss
 ```
 
-`BACKENDS='gpu gl'` selects the backend order. `RAW=1` includes the individual rows. The stress guard checks 50,000 authored cubes in the real mob case, at most 24 resident bytes per cube, 60 draws and 50 MB peak heap plus backing storage. Particle upload limits are 1,850,000 bytes for WebGPU and 3,400,000 for WebGL2. The 2 ms CPU and sub-6 ms combined GPU goals remain performance targets. It fails on missing GPU timing, CPU p95 above 4 ms, GPU p95 above 6 ms and structural regressions in uploads, sorting, dispatch and draw counts. It currently reports misses. WebGPU uses pass timestamps and WebGL2 uses disjoint timer queries per context. Unsupported timers give no GPU result. Upload counters track explicit stream writes, excluding initial mapped buffers. CDP samples allocations at 8 KiB intervals. The harness polls heap use every 50 ms during the trace.
+Set `OLD` to an independent checkout of the previous revision with the same dependencies, release WASM and an identical copy of the current benchmark directory. Run paired checks without concurrent builds. On macOS check `pmset -g log` for display transitions and repeat affected trials. `BACKENDS='gpu gl'` selects backend order. `RAW=1` includes each frame, time range and comparison arm. Arms 0 and 1 are old and current. Arms 2 and 3 both use the old build.
 
-Remaining acceptance work includes real 120 Hz input and presentation, a phone, controlled Bedrock reference captures, moving transform handles, all gallery and embedded view loss paths and a combined production IDE trace. Check pending-close races and stale asynchronous publication in each consumer. Keep the 42,000-byte size guard and both backends. The site hero now uses WebGL2 and scene primitives. All channels of the 3840 × 1926 image matched the former generator in the local comparison.
+A separate 32-frame standalone run failed GL worker dispatch at 4.230 ms including packing. The three paired GL runs measured 1.555, 1.520 and 1.550 ms. Keep the 4 ms limit. The standalone guard checks timer availability, mirrored box transfer, sparse uploads and CPU, worker dispatch, controller time, sort time and particle allocations and uploads. The paired guard also checks both frame hashes and flags a CPU or GPU p95 increase in all three pairs when the median increase exceeds 0.2 ms, 10% and the largest paired control difference. Absolute frame goals remain open. Measure 120 Hz presentation, real phone input, Bedrock reference images, transform handles, gallery recovery and a full concurrent IDE edit separately.
+
+The local consumer suite matched full-frame hashes with AA off, and forced fallback matched GL with AA on and off. Recovery preserved the initial frame in all 16 model, sparse and particle checks. The site hero matched all channels at 3840 × 1926. The offline demo compares Three.js at 0b25fae against 2e6a55b. Its minified adapters plus renderer scripts compress to 153,948 and 39,972 bytes respectively. Its synthetic cats are independent rigs and its river valley is a model. It does not exercise world streaming. Chrome desktop screenshots across four scenes differ from Three.js by up to 1.721 levels per RGB channel on average in the sampled region. A 390-pixel layout check used emulated mobile dimensions and GL fallback.
 
 ## Focused commands
 
