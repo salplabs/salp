@@ -312,7 +312,10 @@ export class ViewportRenderer {
         this.meshes[meshCount++] = draw.mesh
       }
     }
+    let previousTextures
     for (const draw of source) {
+      if (previousTextures === draw.textures) continue
+      previousTextures = draw.textures
       for (let i = 0; i < draw.images.length; i++) {
         const image = draw.images[i]!
         const version = draw.textures[i]!.version

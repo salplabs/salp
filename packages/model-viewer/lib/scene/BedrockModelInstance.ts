@@ -1,3 +1,4 @@
+import { compileRig, packRig } from './packedRig'
 import { Skeleton } from './skeleton'
 import {
   Bone,
@@ -173,14 +174,14 @@ export class BedrockModelInstance {
     private readonly bindByDirection = false
   ) {
     this.resolver = resolver
-    this.compiled = isCompiledGeometry(source) ? source : compileBedrockGeometry(source)
+    this.compiled = isCompiledGeometry(source) ? source : compileRig(source)
     this.hiddenBoneIndices = new Uint8Array(this.compiled.bones.length)
     this.root =
       this.compiled.bones.length >= 128 ? new Skeleton(this.compiled.bones.length) : new Group()
     this.root.name = isCompiledGeometry(source)
       ? 'bedrock-model'
       : (source.description?.identifier ?? 'bedrock-model')
-    this.rebuild()
+    this.rebuild(false, !isCompiledGeometry(source))
   }
 
   get data(): CompiledBedrockGeometry {
@@ -333,7 +334,7 @@ export class BedrockModelInstance {
 
   setMaterialResolver(resolver: BedrockMaterialResolver) {
     this.resolver = resolver
-    this.rebuild(true)
+    this.rebuild(true, false)
   }
 
   /**
@@ -795,12 +796,12 @@ export class BedrockModelInstance {
     this.rig.update()
   }
 
-  private rebuild(preserveMesh = false) {
+  private rebuild(preserveMesh = false, owned = true) {
     if (this.disposed) return
     const mesh = preserveMesh ? this.mesh : null
     this.clearRuntime()
     this.setupSkeleton()
-    this.buildMesh(mesh)
+    this.buildMesh(mesh, owned)
   }
 
   /** The element/face layout survives UV edits and material repartitions. */
@@ -818,12 +819,15 @@ export class BedrockModelInstance {
   }
 
   /** Build the one geometry and mesh, reusing `mesh` across topology rebuilds. */
-  private buildMesh(mesh: RigidMesh | null) {
+  private buildMesh(mesh: RigidMesh | null, owned: boolean) {
     const geometry = new BufferGeometry()
-    geometry.setAttribute('position', new BufferAttribute(this.compiled.positions, 3))
-    geometry.setAttribute('normal', new BufferAttribute(this.compiled.normals, 3))
-    geometry.setAttribute('uv', new BufferAttribute(normalizedUvs(this.compiled), 2))
-    geometry.setAttribute('rigBone', new BufferAttribute(this.compiled.boneIndices, 1))
+    const packed = owned ? packRig(this.compiled, geometry, this.rig!) : undefined
+    if (!packed) {
+      geometry.setAttribute('position', new BufferAttribute(this.compiled.positions, 3))
+      geometry.setAttribute('normal', new BufferAttribute(this.compiled.normals, 3))
+      geometry.setAttribute('uv', new BufferAttribute(normalizedUvs(this.compiled), 2))
+      geometry.setAttribute('rigBone', new BufferAttribute(this.compiled.boneIndices, 1))
+    }
     // Same-topology edits replace `compiled` without rebuilding the ranges;
     // the resolver must see the current one (its UVs decide translucency).
     const ranges = new MaterialRanges<Material>(
@@ -835,6 +839,7 @@ export class BedrockModelInstance {
     this.geometry = geometry
     this.ranges = ranges
     this.mesh = mesh ?? new RigidMesh(geometry, [], this.rig!)
+    this.mesh.packed = packed
     this.mesh.geometry = geometry
     this.mesh.rig = this.rig!
     this.mesh.rayIndex = buildElementRayIndex(

@@ -13,13 +13,15 @@ function eligible(draw: EntityDraw) {
     draw.mesh.pose.length === 12 &&
     draw.mesh.visibility.length === 1 &&
     draw.mesh.bones.length <= 2048 &&
-    !!draw.mesh.edits
+    (!!draw.mesh.edits || !!draw.mesh.instances)
   )
 }
 
 function compatible(a: EntityDraw, b: EntityDraw) {
   if (
     !eligible(b) ||
+    !!a.mesh.instances !== !!b.mesh.instances ||
+    (a.mesh.instances && a.mesh.positions !== b.mesh.positions) ||
     a.cull !== b.cull ||
     a.mirrored !== b.mirrored ||
     a.images.length !== b.images.length
@@ -35,6 +37,17 @@ function compatible(a: EntityDraw, b: EntityDraw) {
 // uploaded float32 translations reproduces every authored vertex exactly.
 function repeated(members: EntityMesh[], vertices: number) {
   const first = members[0]!
+  if (first.instances) {
+    const data = new Float32Array(members.reduce((n, m) => n + m.instances!.length, 0))
+    let start = 0
+    for (let i = 0; i < members.length; i++) {
+      const src = members[i]!.instances!
+      data.set(src, start)
+      for (let j = start + 3; j < start + src.length; j += 4) data[j] = -1 - i
+      start += src.length
+    }
+    return data
+  }
   if (vertices % 24 || first.bones.length < 24) return
   const offsets = new Float32Array(vertices / 6)
   let dst = 0
@@ -70,7 +83,7 @@ function combine(list: readonly EntityDraw[], start: number, end: number) {
     vertices += m.bones.length
     indices += m.indices.length
     members.push(m)
-    for (let k = 0; k < 4; k++) versions[(i - start) * 4 + k] = m.edits![k]!.version
+    if (m.edits) for (let k = 0; k < 4; k++) versions[(i - start) * 4 + k] = m.edits![k]!.version
   }
   const instances = repeated(members, vertices)
   if (instances) {
@@ -118,8 +131,9 @@ function matches(page: Page, list: readonly EntityDraw[], start: number, end: nu
   for (let i = start; i < end; i++) {
     const m = list[i]!.mesh
     if (page.members[i - start] !== m) return false
-    for (let k = 0; k < 4; k++)
-      if (page.versions[(i - start) * 4 + k] !== m.edits![k]!.version) return false
+    if (m.edits)
+      for (let k = 0; k < 4; k++)
+        if (page.versions[(i - start) * 4 + k] !== m.edits![k]!.version) return false
   }
   return true
 }

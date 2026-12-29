@@ -6,10 +6,11 @@ import type { EntityDraw, EntityImage, EntityMesh } from '@salpland/pyrosome/ent
 import { RigidMesh } from './rig'
 
 type Draw = EntityDraw & {
-  ownParams: Float32Array<ArrayBuffer>
+  ownParams?: Float32Array<ArrayBuffer>
   material: EntityTextureMaterial
   world: Matrix4
-  textures: Texture[]
+  ownImages?: EntityImage[]
+  textures: readonly Texture[]
   images: EntityImage[]
   order: number
   depth: number
@@ -64,6 +65,24 @@ export class EntityDrawList {
     if (!index || !index.count) return
     if (this.refreshPose) obj.updatePose()
     const pose = obj.rig.matrices
+    const materials = obj.material
+    if (
+      obj.packed?.active &&
+      index.version === 0 &&
+      geometry.groups.length === 1 &&
+      geometry.groups[0]!.start === 0 &&
+      geometry.groups[0]!.count === index.count &&
+      Array.isArray(materials)
+    ) {
+      const material = materials[geometry.groups[0]!.materialIndex ?? 0]
+      if (material?.visible) {
+        const m = obj.packed.mesh
+        m.poseVersion = obj.rig.version
+        m.stateVersion = obj.rig.stateVersion
+        this.add(obj, m, material as EntityTextureMaterial, 0, 36)
+      }
+      return
+    }
     let entry = this.meshes.get(obj)
     if (
       !entry ||
@@ -104,7 +123,6 @@ export class EntityDrawList {
     entry.mesh.poseVersion = obj.rig.version
     entry.mesh.stateVersion = obj.rig.stateVersion
 
-    const materials = obj.material
     if (Array.isArray(materials)) {
       for (const group of geometry.groups) {
         const material = materials[group.materialIndex ?? 0]
@@ -127,13 +145,14 @@ export class EntityDrawList {
     // Blended double-sided geometry draws its back faces first.
     for (let side = both ? 1 : 0; side >= 0; side--) {
       const previous = this.draws[this.count - 1]
-      const own = this.draws[this.count]?.ownParams ?? new Float32Array(56)
+      const shared = previous?.material === material
       const draw = (this.draws[this.count++] ??= {
-        ownParams: own,
+        ownParams: undefined,
+        ownImages: undefined,
         material,
         world: obj.matrixWorld,
         mesh,
-        params: own,
+        params: material.params,
         images: [],
         textures: [],
         first,
@@ -153,13 +172,13 @@ export class EntityDrawList {
       draw.order = obj.renderOrder
       draw.material = material
       draw.world = obj.matrixWorld
-      if (previous && previous.material === material && sameWorld(previous.world, draw.world)) {
+      if (shared && sameWorld(previous.world, draw.world)) {
         draw.params = previous.params
         draw.depth = previous.depth
       } else {
         this.clip.multiplyMatrices(this.vp, obj.matrixWorld)
         draw.depth = this.clip.elements[14]!
-        const p = (draw.params = own)
+        const p = (draw.params = draw.ownParams ??= new Float32Array(56))
         this.clip.toArray(p, 0)
         obj.matrixWorld.toArray(p, 16)
         p.set(material.params, 32)
@@ -174,14 +193,14 @@ export class EntityDrawList {
         p[55] = this.paintedTexels ?? 0
       }
       if (previous && compare(previous, draw) > 0) this.ordered = false
-      if (draw.images.length !== material.textures.length)
-        draw.images.length = material.textures.length
-      if (this.editable && draw.textures.length !== draw.images.length)
-        draw.textures.length = draw.images.length
-      for (let i = 0; i < draw.images.length; i++) {
-        const texture = material.textures[i]!
-        if (this.editable) draw.textures[i] = texture
-        draw.images[i] = texture.image
+      if (shared) {
+        draw.images = previous.images
+        draw.textures = previous.textures
+      } else {
+        const images = (draw.images = draw.ownImages ??= [] as EntityImage[])
+        if (this.editable) draw.textures = material.textures
+        if (images.length !== material.textures.length) images.length = material.textures.length
+        for (let i = 0; i < images.length; i++) images[i] = material.textures[i]!.image
       }
     }
   }

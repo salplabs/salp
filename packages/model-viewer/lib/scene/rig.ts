@@ -37,8 +37,8 @@ export class RigPose {
   stateSlot = 0
   stateVersion = 0
   private readonly inverseBind: Float64Array
-  private readonly scratch = new Matrix4()
-  private readonly meshInverse = new Matrix4()
+  private scratch?: Matrix4
+  private meshInverse?: Matrix4
   /** Bumped whenever the matrices change, so posed bounds know they are stale. */
   version = 0
   private frame = -1
@@ -121,9 +121,8 @@ export class RigPose {
         identity = false
         break
       }
-    if (!identity) this.meshInverse.copy(root).invert()
+    if (!identity) (this.meshInverse ??= new Matrix4()).copy(root).invert()
     const data = this.matrices
-    const scratch = this.scratch
     const dirty = this.root instanceof Skeleton && !this.root.external ? this.root.world : undefined
     const count = dirty?.count ?? this.boneCount
     let first = this.boneCount,
@@ -133,7 +132,7 @@ export class RigPose {
       const world = this.bones[bone]!.matrixWorld
       const elems = identity
         ? world.elements
-        : scratch.multiplyMatrices(this.meshInverse, world).elements
+        : (this.scratch ??= new Matrix4()).multiplyMatrices(this.meshInverse!, world).elements
       if (writeSkinMatrix(data, bone * POSE_FLOATS, elems, this.inverseBind)) {
         if (bone < first) first = bone
         if (bone >= end) end = bone + 1
@@ -169,6 +168,7 @@ const _uvC = new Vector2()
  * vertices with the same matrices the shader reads, and skip hidden bones.
  */
 export class RigidMesh extends Mesh {
+  packed?: ReturnType<typeof import('./packedRig').packRig>
   /** Set by the owner; without it the mesh is not pickable by ray. */
   rayIndex?: ElementRayIndex
 
