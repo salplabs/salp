@@ -20,8 +20,10 @@ The form edits the text of that document, so it shares undo and redo with every 
 
 ## How it works
 
-- **The file is numbers in arrays.** The `Tape` of `@salpland/json-source` has one entry per value: its kind, where it starts, how long it is and how many entries are inside. An edit reads only the group around it again.
+- **The file is numbers in arrays.** The `Tape` of `@salpland/json-source` has one entry per value: its kind, where it starts, how long it is and how many entries are inside. An edit reads only the entries it touches again, and several edits at once are followed together.
 - **Rows are numbers too.** `Rows` says which entry each row shows and how deep it is. Values are cut out of the text when a row is drawn, and only then.
+- **A change lists one group again,** not the file. Opening, sorting or adding to one moves the rows after it as they are.
+- **What only depends on the schema is found out once** per kind of group, however many groups of that kind a file has.
 - **All rows are equally high,** so the row at a position is a division. Elements that scroll out of one end come back in at the other.
 - **There is one input.** It moves to the value that is being edited.
 - **Edits are as small as possible.** Comments and layout around them stay as they are.
@@ -30,6 +32,9 @@ The form edits the text of that document, so it shares undo and redo with every 
 | File              | What it does                                               |
 | ----------------- | ---------------------------------------------------------- |
 | `formDocument.ts` | The rows of a file, and everything that can change them    |
+| `rows.ts`         | Which entry each row shows, and how deep it is             |
+| `shapes.ts`       | What all groups with the same schema have in common        |
+| `issuePlaces.ts`  | The rows that problems belong to                           |
 | `formSchema.ts`   | What the language server says about a group, as a schema   |
 | `control.ts`      | Which control a value gets                                 |
 | `view/`           | Rows, the input, lists to pick from, gestures and commands |
@@ -39,4 +44,5 @@ The form edits the text of that document, so it shares undo and redo with every 
 ```sh
 pnpm test
 node bench/browser.mjs # In a browser without a window, against bench/limits.json
+node bench/browser.mjs --cpu=6 --profile=search # As slow as a phone, and where the time goes
 ```

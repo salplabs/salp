@@ -8,6 +8,7 @@ Rows, controls and edits are in [`@salpland/editor-json-form`](../../../../../pa
 | -------------------- | ------------------------------------------------------------------------------ |
 | `jsonForm.ts`        | A form with everything the IDE adds: schemas, code fields, menus, shortcuts    |
 | `jsonPane.ts`        | A Visual Editor tab: the form of a file and what the bars around it show       |
+| `keptPane.ts`        | Keeps the forms of tabs that were just hidden, to show them again at once      |
 | `formSchemas.ts`     | Asks the language server about the groups on the screen, and collects problems |
 | `formCode.ts`        | Molang and commands, in the text editor of the IDE within a row                |
 | `transformerFile.ts` | The transformers in the comment at the top of a file                           |
@@ -37,6 +38,7 @@ The language server resolves schemas and validates. The form shows what it answe
 
 - Nothing in Solid runs while somebody scrolls, types or drags. Bars listen to a `Cell` that only changes when what they show does.
 - The form never copies the file or parses it as a whole.
+- A hidden form does nothing. It catches up with the file when it's shown again.
 - `bench/limits.json` and the size test of the package are limits, not goals.
 
 ```sh
