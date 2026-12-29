@@ -57,8 +57,8 @@ export class Row {
   /** Where it is on the canvas. */
   top = NaN
   /** Free space above it and on its left in the DOM. */
-  gap = NaN
-  left = NaN
+  gap = 0
+  left = 0
   /** Labels and their offsets in the text, in order. */
   labels: readonly Label[] = NO_LABELS
   labelOffsets: readonly number[] = []
