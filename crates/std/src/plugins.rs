@@ -558,7 +558,7 @@ impl PluginRegistry {
             .contributes
             .languages
             .iter()
-            .find(|language| language.id == id)
+            .find(|language| language.id == id && language.path.is_some())
             .expect("manifests validate loader languages")
             .clone();
         let path = resolve_plugin_path(
@@ -1007,7 +1007,7 @@ fn collect_guest_requests(
                             .contributes
                             .languages
                             .iter()
-                            .find(|item| item.id == *language)
+                            .find(|item| item.id == *language && item.path.is_some())
                         {
                             push(
                                 resolve_plugin_path(
