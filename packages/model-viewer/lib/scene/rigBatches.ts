@@ -31,6 +31,35 @@ function compatible(a: EntityDraw, b: EntityDraw) {
   return true
 }
 
+// Keep order even at equal depth. Only share a template if adding the
+// uploaded float32 translations reproduces every authored vertex exactly.
+function repeated(members: EntityMesh[], vertices: number) {
+  const first = members[0]!
+  if (vertices % 24 || first.bones.length < 24) return
+  const offsets = new Float32Array(vertices / 6)
+  let dst = 0
+  for (let i = 0; i < members.length; i++) {
+    const m = members[i]!
+    if (m.bones.length % 24 || m.indices.length !== m.bones.length * 1.5) return
+    for (let v = 0; v < m.bones.length; v += 24) {
+      for (let k = 0; k < 3; k++) offsets[dst + k] = m.positions[3 * v + k]! - first.positions[k]!
+      offsets[dst + 3] = -1 - i
+      for (let k = 0; k < 72; k++) {
+        if (
+          m.normals[v * 3 + k] !== first.normals[k] ||
+          m.positions[v * 3 + k] !== Math.fround(first.positions[k]! + offsets[dst + (k % 3)]!)
+        )
+          return
+      }
+      for (let k = 0; k < 48; k++) if (m.uvs[v * 2 + k] !== first.uvs[k]) return
+      for (let k = 0; k < 36; k++)
+        if (first.indices[k]! >= 24 || m.indices[v * 1.5 + k] !== first.indices[k]! + v) return
+      dst += 4
+    }
+  }
+  return offsets
+}
+
 function combine(list: readonly EntityDraw[], start: number, end: number) {
   let vertices = 0,
     indices = 0
@@ -43,7 +72,13 @@ function combine(list: readonly EntityDraw[], start: number, end: number) {
     members.push(m)
     for (let k = 0; k < 4; k++) versions[(i - start) * 4 + k] = m.edits![k]!.version
   }
+  const instances = repeated(members, vertices)
+  if (instances) {
+    vertices = 24
+    indices = 36
+  }
   const mesh: EntityMesh = {
+    instances,
     positions: new Float32Array(vertices * 3),
     normals: new Float32Array(vertices * 3),
     uvs: new Float32Array(vertices * 2),
@@ -54,16 +89,24 @@ function combine(list: readonly EntityDraw[], start: number, end: number) {
     poseVersion: 0,
     stateVersion: 0
   }
-  let v = 0,
-    j = 0
-  for (let i = 0; i < members.length; i++) {
-    const m = members[i]!
-    mesh.positions.set(m.positions, v * 3)
-    mesh.normals.set(m.normals, v * 3)
-    mesh.uvs.set(m.uvs, v * 2)
-    mesh.bones.fill(i, v, v + m.bones.length)
-    for (let k = 0; k < m.indices.length; k++) mesh.indices[j++] = v + m.indices[k]!
-    v += m.bones.length
+  if (instances) {
+    const first = members[0]!
+    mesh.positions.set(first.positions.subarray(0, 72))
+    mesh.normals.set(first.normals.subarray(0, 72))
+    mesh.uvs.set(first.uvs.subarray(0, 48))
+    mesh.indices.set(first.indices.subarray(0, 36))
+  } else {
+    let v = 0,
+      j = 0
+    for (let i = 0; i < members.length; i++) {
+      const m = members[i]!
+      mesh.positions.set(m.positions, v * 3)
+      mesh.normals.set(m.normals, v * 3)
+      mesh.uvs.set(m.uvs, v * 2)
+      mesh.bones.fill(i, v, v + m.bones.length)
+      for (let k = 0; k < m.indices.length; k++) mesh.indices[j++] = v + m.indices[k]!
+      v += m.bones.length
+    }
   }
   const draw: EntityDraw = { ...list[start]!, mesh, count: indices }
   return { members, versions, draw, poses: new Float64Array(members.length).fill(-1) }

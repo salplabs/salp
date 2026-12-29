@@ -17,8 +17,9 @@ struct Draw {clip:mat4x4f,world:mat4x4f,anim:vec4f,light:vec4f,tint:vec4f,dye:ve
 @group(0) @binding(8) var layer3:texture_2d<f32>;
 fn flag(bit:u32)->bool{return (u32(u.options.x)&bit)!=0u;}
 struct Out{@builtin(position) clip:vec4f,@location(0) tex:vec2f,@location(1) shade:f32,@location(2) depth:f32}
-@vertex fn vertex(@builtin(vertex_index) id:u32,@location(0) point:vec3f,@location(1) normal:vec3f,@location(2) uv:vec2f)->Out{
- let bone=(bones[id>>1u]>>((id&1u)*16u))&65535u;
+@vertex fn vertex(@builtin(vertex_index) id:u32,@location(0) origin:vec3f,@location(3) offset:vec4f,@location(1) normal:vec3f,@location(2) uv:vec2f)->Out{
+ let point=origin+offset.xyz;
+ let bone=select((bones[id>>1u]>>((id&1u)*16u))&65535u,u32(-offset.w-1.),offset.w<0.);
  let i=bone*3u;
  let a=pose[i];let b=pose[i+1u];let c=pose[i+2u];
  let basis=mat3x3f(a.xyz,b.xyz,c.xyz);
@@ -87,13 +88,19 @@ async function compile(device: GPUDevice, format: GPUTextureFormat, sampleCount:
         vertex: {
           module,
           entryPoint: 'vertex',
-          buffers: [12, 12, 8].map((arrayStride, shaderLocation) => ({
+          buffers: [12, 12, 8, 16].map((arrayStride, shaderLocation) => ({
             arrayStride,
+            stepMode: shaderLocation === 3 ? 'instance' : 'vertex',
             attributes: [
               {
                 offset: 0,
                 shaderLocation,
-                format: shaderLocation === 2 ? 'float32x2' : 'float32x3'
+                format:
+                  shaderLocation === 3
+                    ? 'float32x4'
+                    : shaderLocation === 2
+                      ? 'float32x2'
+                      : 'float32x3'
               }
             ]
           }))
@@ -204,10 +211,12 @@ export async function gpuEntity(
     b.unmap()
     return b
   }
+  const zero = upload(new Float32Array(4), GPUBufferUsage.VERTEX)
   function prepare(m: EntityMesh) {
     const dynamic = GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST
     return {
       versions: m.edits?.map(e => e.version),
+      offsets: m.instances && upload(m.instances, GPUBufferUsage.VERTEX),
       p: upload(m.positions, GPUBufferUsage.VERTEX),
       n: upload(m.normals, GPUBufferUsage.VERTEX),
       uv: upload(m.uvs, GPUBufferUsage.VERTEX),
@@ -233,6 +242,7 @@ export async function gpuEntity(
   const releaseModels = (keep?: readonly EntityMesh[], live?: readonly EntityImage[]) => {
     for (const [mesh, b] of meshes) {
       if (keep?.includes(mesh)) continue
+      b.offsets?.destroy()
       b.p.destroy()
       b.n.destroy()
       b.uv.destroy()
@@ -367,9 +377,10 @@ export async function gpuEntity(
           pass.setVertexBuffer(0, b.p)
           pass.setVertexBuffer(1, b.n)
           pass.setVertexBuffer(2, b.uv)
+          pass.setVertexBuffer(3, b.offsets ?? zero)
           pass.setIndexBuffer(b.index, 'uint32')
         }
-        pass.drawIndexed(item.count, 1, item.first)
+        pass.drawIndexed(item.count, m.instances ? m.instances.length / 4 : 1, item.first)
       }
       if (ground && matrix) {
         grid ??= gpuGround(device, format, samples)
@@ -387,6 +398,7 @@ export async function gpuEntity(
     },
     releaseModels,
     dispose() {
+      zero.destroy()
       sprites?.dispose()
       grid?.dispose()
       listeners.delete(lost)

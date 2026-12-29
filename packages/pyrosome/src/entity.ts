@@ -13,6 +13,8 @@ export interface EditStream {
   readonly updateRanges: readonly { start: number; count: number }[]
 }
 export interface EntityMesh {
+  /** Translation and negative one-based pose slot per repeated indexed mesh. */
+  instances?: Float32Array
   edits?: readonly EditStream[]
 
   positions: Float32Array

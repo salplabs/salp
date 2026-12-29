@@ -13,10 +13,11 @@ const vertex = `#version 300 es
 precision highp float;
 precision highp int;
 ${common}
-layout(location=0) in vec3 point;
+layout(location=0) in vec3 origin;
+layout(location=4) in vec4 offset;
 layout(location=1) in vec3 normal;
 layout(location=2) in vec2 uv;
-layout(location=3) in uint bone;
+layout(location=3) in uint joint;
 uniform highp sampler2D pose;
 uniform highp sampler2D visible;
 out vec2 tex;
@@ -24,6 +25,8 @@ out float shade;
 out float depth;
 ivec2 slot(int i){return ivec2(i&4095,i>>12);}
 void main(){
+ vec3 point=origin+offset.xyz;
+ uint bone=offset.w<0.?uint(-offset.w-1.):joint;
  int i=int(bone)*3;
  vec4 a=texelFetch(pose,slot(i),0),b=texelFetch(pose,slot(i+1),0),c=texelFetch(pose,slot(i+2),0);
  mat3 basis=mat3(a.xyz,b.xyz,c.xyz);
@@ -126,6 +129,12 @@ export function glEntity(
       gl!.enableVertexAttribArray(location)
     }
     buffers.push(buffer(gl!.ELEMENT_ARRAY_BUFFER, m.indices))
+    if (m.instances) {
+      buffers.push(buffer(gl!.ARRAY_BUFFER, m.instances))
+      gl!.enableVertexAttribArray(4)
+      gl!.vertexAttribPointer(4, 4, gl!.FLOAT, false, 0, 0)
+      gl!.vertexAttribDivisor(4, 1)
+    }
     const pw = Math.min(4096, m.pose.length / 4),
       ph = m.pose.length / 4 / pw
     const sw = Math.min(4096, m.visibility.length),
@@ -213,6 +222,7 @@ export function glEntity(
     draw(list, ground, matrix, after) {
       frame++
       gl.useProgram(program)
+      gl.vertexAttrib4f(4, 0, 0, 0, 0)
       gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA)
       gl.viewport(0, 0, canvas.width, canvas.height)
       gl.depthMask(true)
@@ -349,7 +359,15 @@ export function glEntity(
         if (item.cull) gl.enable(gl.CULL_FACE)
         else gl.disable(gl.CULL_FACE)
         gl.frontFace(item.mirrored ? gl.CW : gl.CCW)
-        gl.drawElements(gl.TRIANGLES, item.count, gl.UNSIGNED_INT, item.first * 4)
+        if (m.instances)
+          gl.drawElementsInstanced(
+            gl.TRIANGLES,
+            item.count,
+            gl.UNSIGNED_INT,
+            item.first * 4,
+            m.instances.length / 4
+          )
+        else gl.drawElements(gl.TRIANGLES, item.count, gl.UNSIGNED_INT, item.first * 4)
       }
       if (ground && matrix) {
         grid ??= glGround(gl)

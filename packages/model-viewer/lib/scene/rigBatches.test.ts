@@ -49,3 +49,45 @@ it('batches opaque single-bone runs without reordering or losing pose, paint or 
   expect(batches.collect(list)[0]!.mesh.positions[0]).toBe(15)
   expect(batches.collect([])).toHaveLength(0)
 })
+
+it('shares translated templates only while every vertex and index matches', () => {
+  const batches = new RigBatches()
+  const images = [{ width: 1, height: 1, data: new Uint8Array(4) }]
+  const list = Array.from({ length: 8 }, (_, i) => ({
+    params: new Float32Array(56),
+    first: 0,
+    count: 36,
+    cull: false,
+    mirrored: false,
+    blend: false,
+    images,
+    mesh: {
+      positions: Float32Array.from({ length: 72 }, (_, k) => k + i),
+      normals: new Float32Array(72),
+      uvs: new Float32Array(48),
+      bones: new Uint16Array(24),
+      indices: Uint32Array.from({ length: 36 }, (_, k) => k % 24),
+      pose: new Float32Array(12),
+      visibility: new Uint8Array([255]),
+      poseVersion: 0,
+      edits: Array.from({ length: 4 }, () => ({ version: 0, updateRanges: [] }))
+    }
+  }))
+  const mesh = batches.collect(list)[0]!.mesh
+  expect(mesh.instances?.slice(-4)).toEqual(new Float32Array([7, 7, 7, -8]))
+  expect(mesh.positions.length).toBe(72)
+  const member = list[5]!.mesh
+  for (const [k, data] of [
+    member.positions,
+    member.normals,
+    member.uvs,
+    member.indices
+  ].entries()) {
+    data[9]!++
+    member.edits[k]!.version++
+    expect(batches.collect(list)[0]!.mesh.instances).toBeUndefined()
+    data[9]!--
+    member.edits[k]!.version++
+    expect(batches.collect(list)[0]!.mesh.instances).toBeDefined()
+  }
+})
