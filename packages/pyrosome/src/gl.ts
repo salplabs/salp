@@ -1,7 +1,7 @@
 import { spriteTextures } from './spriteTextures'
 import { glPrimitives } from './primitive'
 import { glGround } from './ground'
-import { linkProgram } from './program'
+import { linkProgram, glTexture, paintTexture } from './program'
 import {
   SpriteStream,
   BILLBOARD_FIELDS,
@@ -52,26 +52,8 @@ export function createGlSurface(
   gl.pixelStorei(gl.UNPACK_COLORSPACE_CONVERSION_WEBGL, gl.NONE)
   const sprites = spriteTextures(
     image => {
-      gl.activeTexture(gl.TEXTURE0)
-      const texture = gl.createTexture()
-      gl.bindTexture(gl.TEXTURE_2D, texture)
-      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST)
-      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST)
-      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE)
-      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE)
-      if ('data' in image)
-        gl.texImage2D(
-          gl.TEXTURE_2D,
-          0,
-          gl.RGBA,
-          image.width,
-          image.height,
-          0,
-          gl.RGBA,
-          gl.UNSIGNED_BYTE,
-          image.data
-        )
-      else gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, image)
+      const texture = glTexture(gl, 0, gl.RGBA8, image.width, image.height)
+      paintTexture(gl, image)
       return texture
     },
     texture => gl.deleteTexture(texture)

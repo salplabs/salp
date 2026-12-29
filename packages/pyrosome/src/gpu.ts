@@ -2,7 +2,7 @@ import { spriteTextures } from './spriteTextures'
 import { gpuPrimitive } from './primitive'
 import { gpuGround } from './ground'
 import { createTarget } from './target'
-import { acquireDevice } from './device'
+import { acquireDevice, spriteTexture } from './device'
 import type { BillboardSurface } from './billboards'
 import {
   SpriteStream,
@@ -152,29 +152,7 @@ export async function createBillboardSurface(
   if (!shared) gpu.listeners.add(onLost)
   let pass: GPURenderPassEncoder
   const sprites = spriteTextures(
-    image => {
-      const texture = device.createTexture({
-        size: [image.width, image.height],
-        format: 'rgba8unorm',
-        usage:
-          GPUTextureUsage.COPY_DST |
-          GPUTextureUsage.TEXTURE_BINDING |
-          GPUTextureUsage.RENDER_ATTACHMENT
-      })
-      if ('data' in image)
-        device.queue.writeTexture(
-          { texture },
-          image.data as Uint8Array<ArrayBuffer>,
-          { bytesPerRow: image.width * 4 },
-          [image.width, image.height]
-        )
-      else
-        device.queue.copyExternalImageToTexture({ source: image }, { texture }, [
-          image.width,
-          image.height
-        ])
-      return texture
-    },
+    image => spriteTexture(device, image),
     texture => texture.destroy()
   )
   function batch(

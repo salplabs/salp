@@ -1,8 +1,8 @@
 import { entityFragment, EntityUniforms } from './entityUniforms'
-import type { EntityImage, EntityMesh, EntityPass, PixelRect } from './entity'
+import type { EntityImage, EntityMesh, EntityPass } from './entity'
 import { createGlSurface } from './gl'
 import { glGround } from './ground'
-import { linkProgram } from './program'
+import { linkProgram, glTexture, paintTexture } from './program'
 /** Layout in vec4 units: clip, world, UV transform, light, tint, dye,
  * overlay and flags/layer count/time. Authoring pixels are top-down sRGB. */
 const common = `
@@ -82,17 +82,6 @@ export function glEntity(
     gl!.bufferData(target, data, gl!.STATIC_DRAW)
     return b
   }
-  function texture(unit: number, format: number, width: number, height: number) {
-    const t = gl!.createTexture()!
-    gl!.activeTexture(gl!.TEXTURE0 + unit)
-    gl!.bindTexture(gl!.TEXTURE_2D, t)
-    gl!.texStorage2D(gl!.TEXTURE_2D, 1, format, width, height)
-    gl!.texParameteri(gl!.TEXTURE_2D, gl!.TEXTURE_MIN_FILTER, gl!.NEAREST)
-    gl!.texParameteri(gl!.TEXTURE_2D, gl!.TEXTURE_MAG_FILTER, gl!.NEAREST)
-    gl!.texParameteri(gl!.TEXTURE_2D, gl!.TEXTURE_WRAP_S, gl!.CLAMP_TO_EDGE)
-    gl!.texParameteri(gl!.TEXTURE_2D, gl!.TEXTURE_WRAP_T, gl!.CLAMP_TO_EDGE)
-    return t
-  }
   function prepare(m: EntityMesh) {
     const buffers: WebGLBuffer[] = []
     const vao = gl!.createVertexArray()!
@@ -127,8 +116,8 @@ export function glEntity(
       ph,
       sw,
       sh,
-      pose: texture(4, gl!.RGBA32F, pw, ph),
-      visibility: texture(5, gl!.R8, sw, sh),
+      pose: glTexture(gl!, 4, gl!.RGBA32F, pw, ph),
+      visibility: glTexture(gl!, 5, gl!.R8, sw, sh),
       poseVersion: -1,
       stateVersion: -1
     }
@@ -161,41 +150,6 @@ export function glEntity(
     gl.bindBuffer(gl.UNIFORM_BUFFER, uniform)
     gl.bufferData(gl.UNIFORM_BUFFER, 0, gl.DYNAMIC_DRAW)
     capacity = 0
-  }
-  function paint(img: EntityImage, rect?: PixelRect) {
-    if (!('data' in img))
-      gl!.texSubImage2D(gl!.TEXTURE_2D, 0, 0, 0, gl!.RGBA, gl!.UNSIGNED_BYTE, img)
-    else if (rect) {
-      const { left, top, right, bottom } = rect
-      gl!.pixelStorei(gl!.UNPACK_ROW_LENGTH, img.width)
-      try {
-        gl!.texSubImage2D(
-          gl!.TEXTURE_2D,
-          0,
-          left,
-          top,
-          right - left,
-          bottom - top,
-          gl!.RGBA,
-          gl!.UNSIGNED_BYTE,
-          img.data,
-          (top * img.width + left) * 4
-        )
-      } finally {
-        gl!.pixelStorei(gl!.UNPACK_ROW_LENGTH, 0)
-      }
-    } else
-      gl!.texSubImage2D(
-        gl!.TEXTURE_2D,
-        0,
-        0,
-        0,
-        img.width,
-        img.height,
-        gl!.RGBA,
-        gl!.UNSIGNED_BYTE,
-        img.data
-      )
   }
   canvas.addEventListener('webglcontextlost', lost)
   return {
@@ -325,8 +279,8 @@ export function glEntity(
           boundImages[i] = img
           let handle = images.get(img)
           if (!handle) {
-            images.set(img, (handle = texture(i, gl.RGBA8, img.width, img.height)))
-            paint(img)
+            images.set(img, (handle = glTexture(gl, i, gl.RGBA8, img.width, img.height)))
+            paintTexture(gl, img)
           } else {
             gl.activeTexture(gl.TEXTURE0 + i)
             gl.bindTexture(gl.TEXTURE_2D, handle)
@@ -361,7 +315,7 @@ export function glEntity(
       const texture = images.get(img)
       if (texture) {
         gl.bindTexture(gl.TEXTURE_2D, texture)
-        paint(img, rect)
+        paintTexture(gl, img, rect)
       }
     },
     releaseModels,

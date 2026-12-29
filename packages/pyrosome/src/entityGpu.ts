@@ -1,8 +1,8 @@
 import { entityFragment, EntityUniforms } from './entityUniforms'
-import type { EntityImage, EntityMesh, EntityPass, PixelRect } from './entity'
+import type { EntityImage, EntityMesh, EntityPass } from './entity'
 import { createBillboardSurface } from './gpu'
 import { gpuGround } from './ground'
-import { acquireDevice } from './device'
+import { acquireDevice, paintTexture, spriteTexture } from './device'
 import { createTarget } from './target'
 const shader = `
 struct Draw {clip:mat4x4f,world:mat4x4f,anim:vec4f,light:vec4f,tint:vec4f,dye:vec4f,overlay:vec4f,options:vec4f}
@@ -142,36 +142,10 @@ export async function gpuEntity(
     return null
   }
   const images = new Map<EntityImage, { texture: GPUTexture; view: GPUTextureView }>()
-  function paint(img: EntityImage, t: GPUTexture, rect?: PixelRect) {
-    if (!('data' in img)) {
-      device.queue.copyExternalImageToTexture({ source: img }, { texture: t }, [
-        img.width,
-        img.height
-      ])
-      return
-    }
-    const x = rect?.left ?? 0,
-      y = rect?.top ?? 0
-    device.queue.writeTexture(
-      { texture: t, origin: { x, y } },
-      img.data as Uint8Array<ArrayBuffer>,
-      { offset: (y * img.width + x) * 4, bytesPerRow: img.width * 4 },
-      [(rect?.right ?? img.width) - x, (rect?.bottom ?? img.height) - y]
-    )
-  }
   function image(img: EntityImage) {
     let view = images.get(img)
     if (!view) {
-      const size = [img.width, img.height]
-      const t = device.createTexture({
-        size,
-        format: 'rgba8unorm',
-        usage:
-          GPUTextureUsage.COPY_DST |
-          GPUTextureUsage.TEXTURE_BINDING |
-          GPUTextureUsage.RENDER_ATTACHMENT
-      })
-      paint(img, t)
+      const t = spriteTexture(device, img)
       images.set(img, (view = { texture: t, view: t.createView() }))
     }
     return view.view
@@ -371,7 +345,7 @@ export async function gpuEntity(
     },
     repaint(img, rect) {
       const texture = images.get(img)?.texture
-      if (texture) paint(img, texture, rect)
+      if (texture) paintTexture(device, img, texture, rect)
     },
     releaseModels,
     dispose() {

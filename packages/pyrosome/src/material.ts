@@ -1,5 +1,5 @@
 import { reportFallback } from './fallback'
-import { linkProgram } from './program'
+import { linkProgram, glTexture } from './program'
 import { createTarget } from './target'
 import { acquireDevice } from './device'
 import { glMaterialShader, gpuMaterialShader } from './materialShader'
@@ -53,13 +53,14 @@ export function glMaterial(canvas: HTMLCanvasElement, lost: () => void): Materia
       const offset = frame < 0 ? 0 : frame * width * height * 4
       if (!textures[slot] || sizes[slot * 2] !== width || sizes[slot * 2 + 1] !== height) {
         gl.deleteTexture(textures[slot]!)
-        const texture = (textures[slot] = gl.createTexture())
-        gl.bindTexture(gl.TEXTURE_2D, texture)
-        gl.texStorage2D(gl.TEXTURE_2D, 1, slot === 0 ? gl.SRGB8_ALPHA8 : gl.RGBA8, width, height)
-        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST)
-        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR)
-        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE)
-        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE)
+        textures[slot] = glTexture(
+          gl,
+          slot,
+          slot === 0 ? gl.SRGB8_ALPHA8 : gl.RGBA8,
+          width,
+          height,
+          gl.LINEAR
+        )
         sizes[slot * 2] = width
         sizes[slot * 2 + 1] = height
       }
