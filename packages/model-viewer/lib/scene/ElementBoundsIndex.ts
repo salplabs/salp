@@ -1,48 +1,59 @@
-import type { CompiledBounds, CompiledElements, CompiledFaces } from '../core/types'
+import type { CompiledBounds, CompiledElements } from '../core/types'
 
-/** Exact aggregate of authored element bounds; empty leaves contribute nothing. */
+// A leaf block covers 32 adjacent elements. A drag rereads at most 32
+// records per level, including the compiler's existing leaf bounds.
+const width = 32
 export class ElementBoundsIndex {
-  private readonly base: number
-  private readonly values: Float64Array
-  private readonly present: Uint8Array
+  private readonly levels: Float64Array[] = []
 
-  constructor(
-    private readonly elements: CompiledElements,
-    faces: CompiledFaces
-  ) {
-    let base = 1
-    while (base < elements.count) base *= 2
-    this.base = base
-    // Only internal nodes need new storage; leaves already live on elements.
-    this.values = new Float64Array(base * 6)
-    this.present = new Uint8Array(elements.count)
-    for (let face = 0; face < faces.count; face++)
-      if (faces.indexCount[face]! > 0) this.present[faces.element[face]!] = 1
-    for (let node = base - 1; node >= 1; node--) this.merge(node)
+  constructor(private readonly elements: CompiledElements) {
+    let count = elements.count
+    do {
+      count = Math.max(1, Math.ceil(count / width))
+      const level = this.levels.push(new Float64Array(count * 6)) - 1
+      for (let i = 0; i < count; i++) this.merge(level, i)
+    } while (count > 1)
   }
 
-  update(element: number): void {
-    for (let node = (this.base + element) >> 1; node >= 1; node >>= 1) this.merge(node)
+  update(element: number) {
+    for (let level = 0; level < this.levels.length; level++) {
+      element = Math.floor(element / width)
+      this.merge(level, element)
+    }
   }
 
   bounds(): CompiledBounds {
-    const min: [number, number, number] = [this.read(1, 0), this.read(1, 1), this.read(1, 2)]
-    if (!Number.isFinite(min[0])) return { min: [0, 0, 0], max: [0, 0, 0] }
-    return { min, max: [this.read(1, 3), this.read(1, 4), this.read(1, 5)] }
+    const v = this.levels[this.levels.length - 1]!
+    if (!Number.isFinite(v[0])) return { min: [0, 0, 0], max: [0, 0, 0] }
+    return { min: [v[0]!, v[1]!, v[2]!], max: [v[3]!, v[4]!, v[5]!] }
   }
 
-  private read(node: number, axis: number): number {
-    if (node < this.base) return this.values[node * 6 + axis]!
-    const element = node - this.base
-    if (!this.present[element]) return axis < 3 ? Infinity : -Infinity
-    return this.elements.bounds[element * 6 + axis]!
-  }
-
-  private merge(node: number): void {
-    for (let axis = 0; axis < 6; axis++) {
-      const left = this.read(node * 2, axis)
-      const right = this.read(node * 2 + 1, axis)
-      this.values[node * 6 + axis] = axis < 3 ? Math.min(left, right) : Math.max(left, right)
+  private merge(level: number, node: number) {
+    const source = level ? this.levels[level - 1]! : this.elements.bounds
+    const end = Math.min((node + 1) * width, level ? source.length / 6 : this.elements.count)
+    const target = this.levels[level]!
+    let x = Infinity,
+      y = Infinity,
+      z = Infinity,
+      a = -Infinity,
+      b = -Infinity,
+      c = -Infinity
+    for (let i = node * width; i < end; i++) {
+      if (!level && !this.elements.faceCount[i]) continue
+      const j = i * 6
+      x = Math.min(x, source[j]!)
+      y = Math.min(y, source[j + 1]!)
+      z = Math.min(z, source[j + 2]!)
+      a = Math.max(a, source[j + 3]!)
+      b = Math.max(b, source[j + 4]!)
+      c = Math.max(c, source[j + 5]!)
     }
+    const offset = node * 6
+    target[offset] = x
+    target[offset + 1] = y
+    target[offset + 2] = z
+    target[offset + 3] = a
+    target[offset + 4] = b
+    target[offset + 5] = c
   }
 }
