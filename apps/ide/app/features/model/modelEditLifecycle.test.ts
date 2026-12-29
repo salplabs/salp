@@ -885,7 +885,8 @@ it('budgets model source edits', async () => {
   const report = (label: string, times: number[], limit: number) => {
     times.sort((a, b) => a - b)
     console.log(label, ...[times[9]!, times[18]!, times[19]!].map(n => n.toFixed(3)))
-    expect.soft(times[18], label).toBeLessThan(limit)
+    // The slowest runs show how busy the machine is, not how fast the code is.
+    expect.soft(times[9], label).toBeLessThan(limit / 4)
   }
   const measure = async (label: string, run: (i: number) => Promise<void>, limit: number) => {
     const times: number[] = []
