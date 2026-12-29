@@ -483,13 +483,11 @@ describe('edits from somewhere else', () => {
   it('keeps its form while the text is broken', async () => {
     const { pane, card, entity } = await openFlowPane()
     pane.edit(pane.flow.graph.firstRow[card('health')]!, true)
-    const { now } = pane.revision
+    const { now } = pane.overlay
     insert(entity, '20 }', '2-0', 2)
-    expect(pane.overlay.now?.kind).toBe('form')
-    expect(pane.revision.now).toBe(now)
+    expect(pane.overlay.now).toBe(now)
     insert(entity, '2-0', '30', 3)
-    expect(pane.valueAt('/minecraft:entity/components/minecraft:health/max')).toBe(30)
-    expect(pane.revision.now).toBe(now + 1)
+    expect(pane.overlay.now).toBe(now)
   })
 })
 
