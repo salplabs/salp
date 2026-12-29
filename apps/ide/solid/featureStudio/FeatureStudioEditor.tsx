@@ -33,7 +33,10 @@ export function FeatureStudioEditor(props: { model: FeatureStudioPaneModel }) {
   onSettled(() => {
     if (!root) return
     const measure = () => setCompact(root!.clientWidth < WIDE)
-    if (typeof ResizeObserver === 'undefined') return measure()
+    if (typeof ResizeObserver === 'undefined') {
+      measure()
+      return
+    }
     const observer = new ResizeObserver(measure)
     observer.observe(root)
     return () => observer.disconnect()

@@ -627,11 +627,7 @@ export function eventMatchesKeybind(
 
 const titleOrder = new Intl.Collator()
 
-function byTitle(left: IdeAction, right: IdeAction): number {
-  return titleOrder.compare(resolveActionValue(left.title, ''), resolveActionValue(right.title, ''))
-}
-
-/** Sorts a copy, resolving each title once. */
+/** Resolves each title once, not once per comparison. */
 function sortedByTitle(actions: readonly IdeAction[]): IdeAction[] {
   return actions
     .map(action => ({ action, title: resolveActionValue(action.title, '') }))
@@ -704,9 +700,6 @@ export function createActionRegistry() {
     return { byId, commands, menus, strokes: undefined }
   })
 
-  /** Follows the titles that change with the state of an editor. */
-  const sorted = createMemo(() => sortedByTitle(index().commands))
-
   function registerSource(id: string, source: IdeActionSource) {
     if (sources.has(id)) throw new Error(`Action source already registered: ${id}`)
     sources.set(id, source)
@@ -745,15 +738,14 @@ export function createActionRegistry() {
   }
 
   function list(): IdeAction[] {
-    const commands = [...sorted()]
+    const commands = [...index().commands]
     const seen = new Set(commands.map(action => action.id))
     visitGroupLeaves(action => {
       if (action.surfaces?.command === false || seen.has(action.id)) return
       seen.add(action.id)
       commands.push(action)
     })
-    // Already in order but for what the focused editor adds.
-    return commands.length > sorted().length ? commands.sort(byTitle) : commands
+    return sortedByTitle(commands)
   }
 
   function enabled(ctx: ActionContext): IdeAction[] {
@@ -834,7 +826,7 @@ export function createActionRegistry() {
       if (!current.byId.has(action.id) && !found.some(other => other.id === action.id))
         found.push(action)
     })
-    return found.length > 1 ? found.sort(byTitle) : found
+    return found.length > 1 ? sortedByTitle(found) : found
   }
 
   /** The available actions that `pressed` runs, or whose chord it begins, for the chord tracker. */
