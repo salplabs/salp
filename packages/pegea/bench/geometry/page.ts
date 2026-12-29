@@ -1,0 +1,54 @@
+import {
+  EditorDocument,
+  EditorModel,
+  EditorView,
+  mainRange,
+  singleSelection
+} from '../../src/index'
+import { connectGpu, drawWithGpu } from '../../src/gpu'
+
+async function check(gpu: boolean) {
+  const errors: string[] = []
+  if (gpu && !(await connectGpu())) throw new Error('WebGPU unavailable')
+  for (const text of [
+    'abc אבגדה xyz',
+    'abc مرحبا 123 xyz',
+    'אבגדה',
+    'abc \u2067אבגדה\u2069 xyz',
+    'abc 😀 xyz'
+  ]) {
+    const model = new EditorModel(new EditorDocument(text))
+    const view = new EditorView(document.getElementById('editor')!, model)
+    if (gpu) drawWithGpu(view)
+    try {
+      view.focus()
+      view.flush()
+      const pos = text.includes('😀') ? 6 : text.indexOf('ב') >= 0 ? text.indexOf('ב') + 1 : 6
+      const rect = view.boxOf(pos)!
+      const hit = view.positionAt(rect.left, rect.top + 5)
+      if (hit !== pos) errors.push(`${text} hit ${hit} expected ${pos}`)
+      if (text.includes('😀')) continue
+      const range = document.createRange()
+      range.setStart(view.domNode(pos)!, view.domOffset)
+      range.collapse(true)
+      if (Math.abs(rect.left - range.getBoundingClientRect().left) > 1) errors.push(`${text} caret`)
+      model.select(singleSelection(pos))
+      view.flush()
+      document.activeElement!.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true, cancelable: true })
+      )
+      if (mainRange(model.selection).head !== pos - 1) errors.push(`${text} arrow`)
+      if (text.startsWith('abc אב')) {
+        model.select(singleSelection(1, pos))
+        view.flush()
+        if (!gpu && view.dom.querySelectorAll('.salp-code-box[style*="selection"]').length < 2)
+          errors.push('disjoint selection')
+      }
+    } finally {
+      view.dispose()
+      model.dispose()
+    }
+  }
+  return errors
+}
+Object.assign(window, { check })
