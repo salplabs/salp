@@ -1,11 +1,11 @@
 import {
   bindings,
-  writable,
   bind,
   bindingLayout,
   arraySlot,
   samplerSlot,
-  surfacePipeline,
+  variants,
+  writeStream,
   tileLayout
 } from './pipeline'
 import { tryGpu } from './fallback'
@@ -128,19 +128,15 @@ export function glTiles(canvas: HTMLCanvasElement, lost: () => void): TilePass {
 }
 
 async function compile(device: GPUDevice, format: GPUTextureFormat) {
-  const module = device.createShaderModule({ code: shader })
   const layout = bindingLayout(device, arraySlot, samplerSlot)
-  const pipelineLayout = device.createPipelineLayout({ bindGroupLayouts: [layout] })
+  const make = variants(device, format, shader, layout)
   const pipeline = (transparent: boolean) =>
-    device.createRenderPipelineAsync(
-      surfacePipeline(module, format, {
-        layout: pipelineLayout,
-        topology: 'triangle-list',
-        cullMode: 'back',
-        buffers: [tileLayout()],
-        blend: transparent
-      })
-    )
+    make({
+      topology: 'triangle-list',
+      cullMode: 'back',
+      buffers: [tileLayout()],
+      blend: transparent
+    })
   const [opaque, alpha] = await Promise.all([pipeline(false), pipeline(true)])
   return { layout, opaque, alpha, sampler: device.createSampler() }
 }
@@ -176,16 +172,8 @@ export async function gpuTiles(
         { bytesPerRow: size * 4, rowsPerImage: size },
         [size, size, layers]
       )
-      if (!vb || vb.size < count * 24) {
-        vb?.destroy()
-        vb = writable(device, vertices.byteLength, GPUBufferUsage.VERTEX)
-      }
-      if (!ib || ib.size < indices.byteLength) {
-        ib?.destroy()
-        ib = writable(device, indices.byteLength, GPUBufferUsage.INDEX)
-      }
-      device.queue.writeBuffer(vb, 0, vertices, 0, count * 6)
-      device.queue.writeBuffer(ib, 0, indices as Uint32Array<ArrayBuffer>)
+      vb = writeStream(device, vb, GPUBufferUsage.VERTEX, vertices, count * 6)
+      ib = writeStream(device, ib, GPUBufferUsage.INDEX, indices as Uint32Array<ArrayBuffer>)
       const pass = target.begin()
       pass.setVertexBuffer(0, vb)
       pass.setIndexBuffer(ib, 'uint32')

@@ -6,7 +6,7 @@ import {
   uniformSlot,
   imageSlot,
   samplerSlot,
-  surfacePipeline
+  variants
 } from './pipeline'
 import { spriteTextures } from './spriteTextures'
 import { gpuPrimitive } from './primitive'
@@ -45,9 +45,8 @@ override mode:u32;
 }`
 
 async function compile(device: GPUDevice, format: GPUTextureFormat, samples: number) {
-  const module = device.createShaderModule({ code: shader })
   const layout = bindingLayout(device, uniformSlot, imageSlot, samplerSlot)
-  const pipelineLayout = device.createPipelineLayout({ bindGroupLayouts: [layout] })
+  const make = variants(device, format, shader, layout)
   function pipeline(mode: BillboardMode | 'glow', layout: (typeof spriteLayouts)[number]) {
     const buffers: GPUVertexBufferLayout[] = []
     for (const fixed of [false, true]) {
@@ -66,19 +65,16 @@ async function compile(device: GPUDevice, format: GPUTextureFormat, samples: num
     }
     const blend = mode === 'add' || mode === 'blend' || mode === 'glow'
     const dstFactor = mode === 'add' ? 'one' : 'one-minus-src-alpha'
-    return device.createRenderPipelineAsync(
-      surfacePipeline(module, format, {
-        layout: pipelineLayout,
-        samples,
-        depth: mode !== 'glow',
-        mode: mode === 'alpha' ? 1 : mode === 'opaque' ? 2 : mode === 'glow' ? 3 : 0,
-        blend: blend && {
-          color: { srcFactor: 'src-alpha', dstFactor },
-          alpha: { srcFactor: mode === 'add' ? 'src-alpha' : 'one', dstFactor }
-        },
-        buffers
-      })
-    )
+    return make({
+      samples,
+      depth: mode !== 'glow',
+      mode: mode === 'alpha' ? 1 : mode === 'opaque' ? 2 : mode === 'glow' ? 3 : 0,
+      blend: blend && {
+        color: { srcFactor: 'src-alpha', dstFactor },
+        alpha: { srcFactor: mode === 'add' ? 'src-alpha' : 'one', dstFactor }
+      },
+      buffers
+    })
   }
   const pipelines = await Promise.all(
     (['alpha', 'opaque', 'add', 'blend', 'glow'] as const).map(
