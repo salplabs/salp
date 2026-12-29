@@ -1,4 +1,3 @@
-import type { NativeEditorRenderer } from './nativeRegistrations'
 import type { CodeEditorHost, CodeEditorOptions } from '../../app/workbench/codeEditor/types'
 type EditorPaneIdentity = {
   key: string
@@ -16,12 +15,8 @@ export type NativeFeatureModel<Snapshot = unknown, Commands = unknown> = {
   subscribe(listener: () => void): () => void
   commands: Commands
 }
-/** `state` reads its owner through getters, so whoever reads a field follows that field alone. */
-export type LiveModel<State = unknown, Commands = unknown> = {
-  readonly state: State
-  readonly commands: Commands
-}
-export type NativeEditorModel = NativeFeatureModel | LiveModel
+/** What an editor's component reads: a model of accessors, or a `NativeFeatureModel`. */
+export type NativeEditorModel = object
 export type NativeFeaturePane = EditorPaneIdentity & {
   type: 'feature'
   renderer: string
@@ -36,9 +31,3 @@ export type NativePane =
       message: string
       retry?(): void
     }
-export type NativePaneServices = {
-  getNativeRenderer?(id: string): NativeEditorRenderer | undefined
-  subscribeNativeRenderers?(listener: () => void): () => void
-  getNativePane(): NativePane | null
-  subscribeNativePane(listener: () => void): () => void
-}

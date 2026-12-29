@@ -1,5 +1,4 @@
 import {
-  createContext,
   createEffect,
   createMemo,
   createSignal,
@@ -10,23 +9,23 @@ import {
 } from '@solidjs/signals'
 import type { EditorPaneHandle } from '../../app/workbench/editor/editorRegistry'
 import type { NativeFeaturePane } from '../editor/nativePane'
-import type { FeatureStudioModel } from '../featureStudio/featureStudioContracts'
+import { FeatureStudioKey, type FeatureStudioModel } from './featureStudio'
 import type { NativePaneAdapterInput } from './editor/nativePaneInput'
 import { createNativePaneOwner } from './editor/nativePaneOwner'
 
-/** The session's Create Feature model; one per workbench, shown by its tab. */
-export const NativeFeatureStudioKey = createContext<FeatureStudioModel | null>(
-  null,
-  'native-feature-studio'
-)
+export type FeatureStudioPaneModel = {
+  studio: FeatureStudioModel
+  /** The tab's focus and unsaved draft. Returns the disconnect. */
+  connect(handle: EditorPaneHandle): () => void
+}
 
 /**
  * The Create Feature tab's pane: the session's model, admitted for one tab
  * session. The presentation connects its handle (focus, the unsaved draft)
- * through the pane owner like any editor; a retired pane's commands are inert.
+ * through the pane owner like any editor.
  */
 export function useNativeFeatureStudioPane(input: NativePaneAdapterInput) {
-  const model = getContext(NativeFeatureStudioKey)
+  const model = getContext(FeatureStudioKey)
   const [pane, setPane] = createSignal<NativeFeaturePane | null>(null)
   const [handle, setHandle] = createSignal<EditorPaneHandle | null>(null)
   const parent = getOwner()
@@ -40,20 +39,13 @@ export function useNativeFeatureStudioPane(input: NativePaneAdapterInput) {
       setHandle(null)
       if (!model || !ready || session?.tab.kind !== 'create-feature') return
       const owner = createNativePaneOwner(input, session, key, setHandle, parent)
-      const commands = owner.current() ? model.commands : null
-      if (!commands) return owner.dispose
+      if (!owner.current()) return owner.dispose
       setPane({
         type: 'feature',
         renderer: 'create-feature',
         key,
         connectionId: Symbol('create-feature-pane'),
-        model: {
-          state: model.state,
-          commands: {
-            ...commands,
-            connect: (presentation: EditorPaneHandle) => owner.connect(presentation)
-          }
-        }
+        model: { studio: model, connect: owner.connect } satisfies FeatureStudioPaneModel
       })
       return owner.dispose
     })

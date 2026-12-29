@@ -16,7 +16,6 @@ import { useIdeFileOpeners } from '~/composables/useIdeFileOpeners'
 import { installFeatureTabProject } from '../../../test/featureTabProject'
 import { rangeGeometry } from '../../../test/rangeGeometry'
 import { createWorkbenchWorkspace } from './workspace'
-import { useWorkbenchEditorWorkspace } from '../editor/bridge'
 import type { EditorWorkspaceDependencies } from '../serviceContracts'
 import { SolidEditorWorkspace } from '../../editor/SolidEditorWorkspace'
 
@@ -51,7 +50,6 @@ it.each([false, true])(
       const idePrefs = useIdePrefs()
       const prefs = { ...useEditorPrefs(), indentSpaces: () => null }
       const path = 'BP/entities/cow.json'
-      const bridge = useWorkbenchEditorWorkspace()
       const editorRef = createSignal<ReturnType<EditorWorkspaceDependencies['editorRef'][0]>>(null)
       const project = createTestProjectWorkspace({
         id: 'source-toolbar',
@@ -105,7 +103,7 @@ it.each([false, true])(
         status: { cursor: null, setHints: vi.fn() },
         runtime: {}
       } as unknown as EditorWorkspaceDependencies
-      createWorkbenchWorkspace(page, bridge)
+      const workspace = createWorkbenchWorkspace(page)
       const source = documents.open({
         path,
         content: '{"minecraft:entity":{"components":{}}}',
@@ -115,7 +113,7 @@ it.each([false, true])(
       const groupId = documents.snapshot().focusedGroupId
       if (split) documents.splitTabBeside(other.id, groupId, 'after')
       documents.setActiveTab(groupId, source.id)
-      return { documents, source, path, groupId, bridge, project, editor: editorRef }
+      return { documents, source, path, groupId, workspace, project, editor: editorRef }
     })!
     disposers.push(
       () => scope.dispose(),
@@ -126,9 +124,7 @@ it.each([false, true])(
       '{"minecraft:entity":{"components":{"minecraft:health":{"value":10}}}}'
     )
     const history = resource.history.undoSize
-    const view = render(() => (
-      <SolidEditorWorkspace snapshot={f.bridge.state()} services={f.bridge.services} />
-    ))
+    const view = render(() => <SolidEditorWorkspace workspace={f.workspace} />)
     disposers.push(view.unmount)
     for (const [label, kind] of [
       ['Open Visual Editor', 'json-form'],

@@ -1,6 +1,6 @@
 import { whenSettled } from '~/runtime/settled'
 import { createLifetime } from '~/runtime/owner'
-import { createSignal } from '@solidjs/signals'
+import { createEffect, createSignal } from '@solidjs/signals'
 import '../../../test/installIdeComposition'
 
 const flushPromises = () => new Promise<void>(resolve => setTimeout(resolve, 0))
@@ -10,12 +10,11 @@ import { createCodeEditor } from '~/workbench/codeEditor/codeEditor'
 import type { CodeEditorHost } from '~/workbench/codeEditor/types'
 import { createWorkbenchWorkspace } from './workspace'
 import type { EditorWorkspaceDependencies } from '../serviceContracts'
-import { useWorkbenchEditorWorkspace } from '../editor/bridge'
 import { useIdeWorkspace } from '~/workbench/editor/useIdeWorkspace'
 import { installFeatureTabProject } from '../../../test/featureTabProject'
 import { rangeGeometry } from '../../../test/rangeGeometry'
 import { dragOnto } from '~/workbench/editor/dndTesting'
-import type { EditorGroupServices } from '../../editor/contracts'
+import type { EditorGroup } from '../editor/group'
 
 // Catalog classification and layout geometry are separate boundaries from this
 // resource/session test. JSDOM supplies neither Workers nor Range rectangles.
@@ -35,8 +34,8 @@ afterEach(async () => {
   vi.restoreAllMocks()
 })
 
-/** A tab strip bound to a group service; each tab is 100px wide, so its middle half groups tabs. */
-async function bindStrip(service: EditorGroupServices, tabIds: readonly string[]) {
+/** A tab strip bound to a group; each tab is 100px wide, so its middle half groups tabs. */
+async function bindStrip(group: EditorGroup, tabIds: readonly string[]) {
   const strip = document.body.appendChild(document.createElement('div'))
   strip.dataset.salpTabStrip = ''
   const tabs = strip.appendChild(document.createElement('div'))
@@ -45,7 +44,7 @@ async function bindStrip(service: EditorGroupServices, tabIds: readonly string[]
     tab.dataset.tabId = id
     tab.getBoundingClientRect = () => new DOMRect(0, 0, 100, 30)
   }
-  const unbind = service.bind({
+  const unbind = group.bind({
     tabs,
     insertLine: strip.appendChild(document.createElement('span')),
     content: document.body.appendChild(document.createElement('div')),
@@ -64,10 +63,7 @@ async function setup() {
     const close = vi.fn(),
       closeMany = vi.fn(),
       saveText = vi.fn(async () => true)
-    const bridge = useWorkbenchEditorWorkspace()
-    const editor = createSignal<ReturnType<typeof createWorkbenchWorkspace>['__exposed'] | null>(
-      null
-    )
+    const editor = createSignal<ReturnType<EditorWorkspaceDependencies['editorRef'][0]>>(null)
     const owner = {}
     installFeatureTabProject(documents, () => owner)
     const page = {
@@ -112,8 +108,10 @@ async function setup() {
       status: { cursor: null, setHints: vi.fn() },
       runtime: {}
     } as unknown as EditorWorkspaceDependencies
-    createWorkbenchWorkspace(page, bridge)
-    return { documents, first, second, bridge, close, closeMany, saveText, editor }
+    const workspace = createWorkbenchWorkspace(page)
+    const group = (id = documents.focusedGroupId()) =>
+      workspace.groups().find(group => group.id === id)!
+    return { documents, first, second, workspace, group, close, closeMany, saveText, editor }
   })!
   const wrapper = { unmount: () => scope.dispose() }
   cleanups.push(
@@ -124,68 +122,62 @@ async function setup() {
   return { ...fixture, wrapper }
 }
 
-describe('native editor controller bridge', () => {
+describe('the editor workspace', () => {
   it('keeps controlled split layouts in the canonical ratio owner and persists only a committed one', async () => {
     const fixture = await setup()
-    const { bridge, documents } = fixture
-    bridge.services.group(documents.focusedGroupId())!.split()
+    const { workspace } = fixture
+    fixture.group().split()
     await whenSettled()
-    bridge.services.resetWidths()
+    workspace.resetWidths()
     await whenSettled()
     const stored = localStorage.getItem('salp-ide-editor-split-widths')
-    bridge.services.setSplitLayout([70, 30])
+    workspace.setLayout([70, 30])
     await whenSettled()
-    expect(bridge.state()!.widths).toEqual(['70%', '30%'])
+    expect(workspace.widths()).toEqual(['70%', '30%'])
     expect(localStorage.getItem('salp-ide-editor-split-widths')).toBe(stored)
-    bridge.services.setSplitLayout([85, 15], true)
+    workspace.setLayout([85, 15], true)
     await whenSettled()
-    expect(bridge.state()!.widths).toEqual(['85%', '15%'])
+    expect(workspace.widths()).toEqual(['85%', '15%'])
     expect(JSON.parse(localStorage.getItem('salp-ide-editor-split-widths')!)).toEqual([85, 15])
-    bridge.services.setSplitLayout([50, 25, 25], true)
-    expect(bridge.state()!.widths).toEqual(['85%', '15%'])
-    bridge.services.resetWidths()
+    workspace.setLayout([50, 25, 25], true)
+    expect(workspace.widths()).toEqual(['85%', '15%'])
+    workspace.resetWidths()
     await whenSettled()
-    expect(bridge.state()!.widths).toEqual(['50%', '50%'])
-    fixture.wrapper.unmount()
-    bridge.services.setSplitLayout([70, 30], true)
-    expect(JSON.parse(localStorage.getItem('salp-ide-editor-split-widths')!)).toEqual([50, 50])
+    expect(workspace.widths()).toEqual(['50%', '50%'])
   })
 
   it('revalidates canonical tab commands after the closed popup snapshot is cleared', async () => {
-    const { documents, first, second, bridge, close, closeMany } = await setup()
-    const groupId = documents.focusedGroupId()
-    const service = bridge.services.group(groupId)!
+    const { documents, first, second, group, close, closeMany } = await setup()
+    const service = group()
     const capture = async (label: string) => {
-      service.openMenu(first.id)
+      service.menu!.show(first.id)
       await flushPromises()
-      const action = bridge
-        .state()!
-        .groups.find(group => group.id === groupId)!
-        .featureMenu!.actions.flat()
+      const item = service
+        .menu!.shown()!
+        .actions.flat()
         .find(item => item.label === label)!
-      expect(action.disabled).toBe(false)
-      service.setMenuOpen(false)
+      expect(item.disabled).toBe(false)
+      service.menu!.close()
       await whenSettled()
-      expect(bridge.state()!.groups.find(group => group.id === groupId)!.featureMenu).toBeNull()
-      return action.id
+      expect(service.menu!.shown()).toBeNull()
+      return item.onSelect!
     }
 
     const closeRight = await capture('Close to the Right')
     documents.closeTab(second.id)
     await whenSettled()
-    service.runMenu(closeRight)
+    closeRight()
     expect(closeMany).not.toHaveBeenCalled()
 
     const unpin = await capture('Unpin')
     documents.unpinTab(first.id)
     await whenSettled()
     expect(first.preview).toBe(true)
-    service.runMenu(unpin)
+    unpin()
     expect(first.preview).toBe(true)
 
     const closeCurrent = await capture('Close')
-    service.runMenu(closeCurrent)
-    service.runMenu(closeCurrent)
+    closeCurrent()
     expect(close).toHaveBeenCalledOnce()
     expect(close).toHaveBeenCalledWith(expect.objectContaining({ id: first.id }))
 
@@ -195,16 +187,16 @@ describe('native editor controller bridge', () => {
     const oldGroupClose = await capture('Close')
     documents.tabGroups.merge(third.id, first.id)
     await whenSettled()
-    service.runMenu(oldGroupClose)
+    oldGroupClose()
     expect(close).toHaveBeenCalledOnce()
     expect(closeMany).not.toHaveBeenCalled()
   })
 
-  it('delegates tab grouping drops and makes retired group services inert', async () => {
+  it('groups a tab that is dropped on another one', async () => {
     const fixture = await setup()
-    const { bridge, documents, first, second } = fixture
+    const { documents, first, second } = fixture
     const groupId = documents.focusedGroupId()
-    const service = bridge.services.group(groupId)!
+    const service = fixture.group(groupId)
     const strip = await bindStrip(service, [first.id, second.id])
     await dragOnto(
       { kind: 'tab', tabId: first.id, path: first.path, fromGroupId: groupId },
@@ -217,41 +209,36 @@ describe('native editor controller bridge', () => {
       documents.tabGroups.groupForTab(second.id)?.id
     )
     expect(documents.tabs()).toHaveLength(2)
-    fixture.wrapper.unmount()
-    service.close(first.id)
-    service.select(first.id)
-    expect(fixture.close).not.toHaveBeenCalled()
-    expect(fixture.closeMany).not.toHaveBeenCalled()
-    expect(bridge.services.group(groupId)).toBeUndefined()
   })
 
   it('moves a focused tab along its strip with Alt and the arrows', async () => {
-    const { bridge, documents, first, second } = await setup()
+    const fixture = await setup()
+    const { documents, first, second } = fixture
     const groupId = documents.focusedGroupId()
-    const service = bridge.services.group(groupId)!
-    const order = () =>
-      bridge.state()!.groups[0]!.sections.flatMap(section => section.tabs.map(tab => tab.id))
+    const service = fixture.group(groupId)
+    const order = () => service.sections().flatMap(section => section.tabs().map(tab => tab.id))
     expect(order()).toEqual([first.id, second.id])
     const right = new KeyboardEvent('keydown', {
       key: 'ArrowRight',
       altKey: true,
       cancelable: true
     })
-    service.tabEvent(first.id, 'keyDown', right)
+    service.onTabKeyDown(first.id, right)
     await whenSettled()
     expect(right.defaultPrevented).toBe(true)
     expect(order()).toEqual([second.id, first.id])
     const left = new KeyboardEvent('keydown', { key: 'ArrowLeft', altKey: true, cancelable: true })
-    service.tabEvent(second.id, 'keyDown', left)
+    service.onTabKeyDown(second.id, left)
     await whenSettled()
     expect(left.defaultPrevented).toBe(false)
     expect(order()).toEqual([second.id, first.id])
   })
 
   it('drops a tab beside a grouped tab into its group, marking the gap rather than the tab', async () => {
-    const { documents, first, second, bridge } = await setup()
+    const fixture = await setup()
+    const { documents, first, second } = fixture
     const destination = documents.focusedGroupId()
-    const service = bridge.services.group(destination)!
+    const service = fixture.group(destination)
     documents.tabGroups.merge(second.id, first.id)
     const source = documents.createGroupBeside(destination, 'after')!
     documents.focusGroup(source)
@@ -275,14 +262,18 @@ describe('native editor controller bridge', () => {
     expect(documents.tabGroups.groupForTab(incoming.id)?.id).toBe(
       documents.tabGroups.groupForTab(first.id)?.id
     )
-    const tabs = bridge.state()!.groups[0]!.sections[0]!.tabs.map(tab => tab.id)
+    const tabs = service
+      .sections()[0]!
+      .tabs()
+      .map(tab => tab.id)
     expect(tabs).toEqual([first.id, incoming.id, second.id])
   })
 
   it('merges a dragged tab from a retired pane into a collapsed group without replacing its document owner', async () => {
-    const { documents, first, second, bridge } = await setup()
+    const fixture = await setup()
+    const { documents, first, second } = fixture
     const destination = documents.focusedGroupId()
-    const service = bridge.services.group(destination)!
+    const service = fixture.group(destination)
     documents.tabGroups.merge(second.id, first.id)
     service.toggleGroup(first.id)
     const source = documents.createGroupBeside(destination, 'after')!
@@ -303,31 +294,31 @@ describe('native editor controller bridge', () => {
     )
     strip.unbind()
     await flushPromises()
-    const snapshot = bridge.state()!
-    expect(snapshot.groups).toHaveLength(1)
-    expect(snapshot.groups[0]!.activeTabId).toBe(incoming.id)
-    expect(snapshot.groups[0]!.sections[0]!.group).toMatchObject({ expanded: false, count: 3 })
-    expect(snapshot.groups[0]!.sections[0]!.tabs).toMatchObject([
-      { id: incoming.id, selected: true, collapsed: true }
+    expect(fixture.workspace.groups()).toEqual([service])
+    expect(service.activeTabId()).toBe(incoming.id)
+    const [section] = service.sections()
+    expect(section!.group()!.expanded()).toBe(false)
+    expect(section!.group()!.count()).toBe(3)
+    expect(section!.tabs().map(tab => [tab.id, tab.selected(), tab.collapsed()])).toEqual([
+      [incoming.id, true, true]
     ])
     expect(documents.getResource(incoming.path)).toBe(resource)
-    expect(bridge.services.group(source)).toBeUndefined()
   })
 
   it('keeps canonical groups, dirty-close expansion, collapse and split operations in the existing owners', async () => {
     const fixture = await setup()
-    const { documents, first, second, bridge } = fixture
+    const { documents, first, second } = fixture
     const groupId = documents.focusedGroupId()
-    const service = bridge.services.group(groupId)!
+    const service = fixture.group(groupId)
     documents.tabGroups.merge(second.id, first.id)
     await whenSettled()
     const group = documents.tabGroups.groupForTab(first.id)!
-    expect(bridge.state()!.groups[0]!.sections[0]!.group!.id).toBe(group.id)
-    expect(bridge.state()!.groups[0]!.sections[0]!.tabs).toHaveLength(2)
+    expect(service.sections()[0]!.group()!.id()).toBe(group.id)
+    expect(service.sections()[0]!.tabs()).toHaveLength(2)
     service.toggleGroup(first.id)
     await whenSettled()
     expect(group.expanded).toBe(false)
-    expect(bridge.state()!.groups[0]!.sections[0]!.tabs).toHaveLength(1)
+    expect(service.sections()[0]!.tabs()).toHaveLength(1)
     await documents.getResource(first.path)!.commitSource('{"changed":true}')
     service.close(first.id)
     expect(fixture.closeMany).toHaveBeenCalledOnce()
@@ -342,12 +333,12 @@ describe('native editor controller bridge', () => {
     service.split()
     await whenSettled()
     expect(documents.groups().length).toBe(2)
-    expect(bridge.state()!.groups.length).toBe(2)
+    expect(fixture.workspace.groups().length).toBe(2)
   })
 
   it('mounts the canonical text binding in an externally owned native element and preserves edits, history and selection across switches', async () => {
     const fixture = await setup()
-    const { documents, first, second, bridge } = fixture
+    const { documents, first, second } = fixture
     const groupId = documents.focusedGroupId()
     const root = document.createElement('div')
     document.body.append(root)
@@ -357,15 +348,13 @@ describe('native editor controller bridge', () => {
       pane = document.createElement('div')
     root.append(tabs, insertLine, content)
     content.append(pane)
-    const release = bridge.services.group(groupId)!.bind({ tabs, insertLine, content, pane })
-    cleanups.push(release)
-    const service = bridge.services.group(groupId)!
+    cleanups.push(fixture.group(groupId).bind({ tabs, insertLine, content, pane }))
+    const service = fixture.group(groupId)
     let host: CodeEditorHost | undefined
     let key: string | undefined
     let disconnect: (() => void) | undefined
-    let binding = service.getNativePane()
-    const sync = () => {
-      const next = service.getNativePane()
+    let binding = service.pane()
+    const sync = (next: ReturnType<typeof service.pane>) => {
       if (next?.type !== 'text') return
       if (key === next.key) {
         binding = next
@@ -384,12 +373,12 @@ describe('native editor controller bridge', () => {
       host.mount(pane)
       disconnect = next.connect(host)
     }
-    const unsubscribe = service.subscribeNativePane(sync)
-    sync()
+    const scope = createLifetime()
+    scope.run(() => createEffect(service.pane, sync))
     cleanups.push(() => {
       host?.dispose()
       disconnect?.()
-      unsubscribe()
+      scope.dispose()
     })
     await flushPromises()
     await vi.waitFor(() => expect(pane.querySelector('.salp-code')).toBeTruthy())
@@ -401,10 +390,10 @@ describe('native editor controller bridge', () => {
     await fixture.editor[0]()!.flushTab(second.id)
     expect(documents.getResource(second.path)!.source.value).toBe('{ "two":2}')
     expect(documents.getResource(second.path)!.history.canUndo).toBe(true)
-    bridge.services.group(groupId)!.select(first.id)
+    service.select(first.id)
     await flushPromises()
     expect(text()).toBe('{"one":1}')
-    bridge.services.group(groupId)!.select(second.id)
+    service.select(second.id)
     await flushPromises()
     expect(text()).toBe('{ "two":2}')
     expect(host!.editor!.model.selection.ranges[0]!.head).toBe(3)

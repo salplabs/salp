@@ -34,13 +34,14 @@ export function FeatureThumb(props: {
     () => {
       const current = loaded()
       const fresh = current?.key === key() && current.revision === props.revision
-      return !fresh ? { base: props.base, revision: props.revision } : null
+      const { base, revision, thumbnail } = props
+      return !fresh && thumbnail ? { base, revision, thumbnail } : null
     },
     request => {
-      if (!request || !props.thumbnail) return
+      if (!request) return
       const controller = new AbortController()
       const requested = `${request.base.source}:${request.base.path}`
-      props.thumbnail(request.base, controller.signal).then(
+      request.thumbnail(request.base, controller.signal).then(
         result => {
           if (!controller.signal.aborted)
             setLoaded({ key: requested, revision: request.revision, image: result })

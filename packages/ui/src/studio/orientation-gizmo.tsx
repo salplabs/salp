@@ -38,7 +38,7 @@ export function OrientationGizmo(props: OrientationGizmoProps) {
         if (!(event.target as Element).closest('button')) props.onReset?.()
       }}
       class={classes(
-        'flex w-20 shrink-0 select-none flex-col items-center gap-0.5 rounded-2xl p-0.5 pointer-events-auto bg-[var(--salp-surface)]/50 ring-1 ring-[var(--salp-border)]/60 backdrop-blur-sm transition-colors hover:bg-[var(--salp-surface)]/80',
+        'flex w-20 shrink-0 select-none flex-col items-center gap-0.5 rounded-2xl p-0.5 pointer-events-auto bg-[var(--salp-surface)]/70 ring-1 ring-[var(--salp-border)]/60 transition-colors hover:bg-[var(--salp-surface)]/90',
         props.onOrbitStart ? 'cursor-grab active:cursor-grabbing' : '',
         props.class ?? ''
       )}

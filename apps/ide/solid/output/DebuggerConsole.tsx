@@ -8,18 +8,18 @@ import {
   LogViewport,
   Tooltip,
   ToolbarButton,
-  classes
+  classes,
+  type SidebarAction
 } from '@salpland/ui'
 import { baseName, consoleSegments } from '../../app/workbench/debugger/debuggerView'
 import { useOutput } from './OutputContext'
 
 export function DebuggerConsole() {
-  const { state, current, active } = useOutput()
-  const debug = () => state().debugger
+  const { debugger: debug, active } = useOutput()
   const [input, setInput] = createSignal('')
   let inputElement: HTMLInputElement | undefined
   const recall = createInputHistory({
-    entries: () => debug().history,
+    entries: () => debug.history(),
     read: () => inputElement?.value ?? input(),
     write: value => {
       setInput(value)
@@ -34,42 +34,41 @@ export function DebuggerConsole() {
     setInput('')
     if (inputElement) inputElement.value = ''
     recall.reset()
-    current()?.debugger.submit(state().revision, debug().sessionId, text)
+    void debug.submitConsole(text)
   }
+  const actions: SidebarAction[] = [
+    {
+      id: 'clear',
+      label: 'Clear Console',
+      icon: 'list-x',
+      get disabled() {
+        return !debug.output().length
+      },
+      run: () => debug.clearConsole()
+    }
+  ]
   return (
     <section
       class="flex min-h-40 min-w-0 flex-[2] flex-col overflow-hidden @2xl:min-h-0"
       aria-label="Debug console"
     >
-      <SectionHeader
-        title="Console"
-        actionsAlwaysVisible
-        actions={[
-          {
-            id: 'clear',
-            label: 'Clear Console',
-            icon: 'list-x',
-            disabled: !debug().output.length,
-            run: () => current()?.debugger.clearConsole(state().revision)
-          }
-        ]}
-      />
+      <SectionHeader title="Console" actionsAlwaysVisible actions={actions} />
       <LogViewport
         active={active('debugger')}
         ariaLabel="Script output"
         class="min-h-0 flex-1 overflow-auto font-mono text-xs leading-[18px] select-text"
       >
-        <Show when={!debug().output.length}>
+        <Show when={!debug.output().length}>
           <p class="px-3 py-2 font-sans text-xs text-[var(--salp-text-dimmed)]">
             What your scripts log appears here.
-            <Show when={debug().status === 'running'}>
+            <Show when={debug.status() === 'running'}>
               {
                 ' To look at their variables, click beside a line number in a script, or press Pause.'
               }
             </Show>
           </p>
         </Show>
-        <For each={debug().output} keyed={entry => entry.id}>
+        <For each={debug.output()} keyed={entry => entry.id}>
           {entry => (
             <div
               class={classes('flex items-start gap-1.5 px-2 py-[3px]', {
@@ -110,12 +109,7 @@ export function DebuggerConsole() {
                               type="button"
                               class="text-[var(--salp-accent)] underline underline-offset-2"
                               onClick={() =>
-                                current()?.debugger.openLocation(
-                                  state().revision,
-                                  link().path,
-                                  link().line,
-                                  link().column
-                                )
+                                void debug.openLocation(link().path, link().line, link().column)
                               }
                             >
                               {baseName(link().path)}:{link().line}
@@ -155,7 +149,7 @@ export function DebuggerConsole() {
             inputElement = element
           }}
           placeholder={
-            debug().status === 'paused'
+            debug.status() === 'paused'
               ? 'Evaluate in the paused frame, or /command for Minecraft'
               : 'Run a Minecraft command, such as /say hello'
           }

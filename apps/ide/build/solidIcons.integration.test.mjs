@@ -27,23 +27,22 @@ test('the production Solid pipeline renders shell and floating agent glyphs with
     import { onSettled } from 'solid-js';
     import { ToolbarButton } from '@salpland/ui';
     import { ShellTitlebar } from ${JSON.stringify(join(root, 'solid/shell/ShellTitlebar.tsx'))};
-    import { AgentScope } from ${JSON.stringify(join(root, 'solid/agent/AgentContext.tsx'))};
+    import { AgentContext } from ${JSON.stringify(join(root, 'solid/agent/AgentContext.tsx'))};
     import { AgentSummonPanel } from ${JSON.stringify(join(root, 'solid/agent/AgentSummonPanel.tsx'))};
     const settings = { provider:'claude', model:'default', effort:'medium', models:[], efforts:[] };
-    const state = { threads:[], providers:[], defaults:settings, newDraft:'', newMentions:[], owner:1,
-      running:true, activeId:null, canEdit:true, includeActiveFile:false, selection:null, webSearch:false,
-      question:null, approval:null, icons:{}, reviewLoading:false, hostError:null };
+    const model = { agent:{}, defaults:()=>settings, threads:()=>[], thread:()=>undefined, providers:()=>[],
+      connected:()=>false, draft:()=>'', mentions:()=>[], state:{ canEdit:true, hostError:null, projectGeneration:1 } };
     const shell = { menus:[], recentProjects:[], runtimeKind:'web', platform:'linux', hasProject:false,
       hasEditor:true, project:null, restore:{phase:'idle',project:null}, build:{busy:false,phase:'idle'}, shortcuts:{quickOpen:[],build:[]},
       navigation:{regions:{left:true,right:false}}, output:{open:false},
-      commandBar:{open:false,mode:'commands',query:'',scope:'commands',loading:false,hasProject:false,items:[],fileIcon:()=>({icon:'file'})} };
+      commandBar:{open:()=>false,mode:()=>'commands',query:()=>'',scope:()=>'commands',loading:()=>false,error:()=>null,hasProject:()=>false,items:()=>[],fileSource:()=>null,featureTypes:()=>null,fileIcon:()=>({icon:'file'})} };
     const commands = {showLibrary(){},openRecentProject(){},openFolder(){},runMenuItem(){},openMenu(){}};
     window.dispose = render(() => <>
       <ShellTitlebar state={shell} host={{commands}} />
       <ToolbarButton icon={'maximize-2'} label="Maximize output panel" />
-      <AgentScope state={state} commands={{dispatch:async()=>{},listFiles:async()=>[],requestIcon(){}}}>
+      <AgentContext value={model}>
         <AgentSummonPanel threadId={null} text="A response with **formatted text**" activity="Working" onThread={()=>{}} onMinimize={()=>{}} focusRef={()=>{}} />
-      </AgentScope>
+      </AgentContext>
     </>, document.body);
     onSettled(() => { window.ready = true; });
   `

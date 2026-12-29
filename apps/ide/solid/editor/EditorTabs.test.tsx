@@ -1,13 +1,17 @@
 import { fireEvent, render } from '@solidjs/testing-library'
-import { editorGroupServices as service } from '../../test/editorGroupServices'
+import {
+  editorGroupActions,
+  testEditorGroup,
+  type GroupValues,
+  type TabValues
+} from '../../test/editorGroup'
 import { createSignal, createStore, flush, OBSERVE, reconcile } from 'solid-js'
 import { describe, expect, it, vi } from 'vitest'
 import { TabsRoot } from '@salpland/ui'
 import { EditorTabs } from './EditorTabs'
 import { EditorToolbar } from './EditorToolbar'
-import type { EditorGroupServices, EditorGroupSnapshot, EditorTabSnapshot } from './contracts'
 
-function tab(id = 'one'): EditorTabSnapshot {
+function tab(id = 'one'): TabValues {
   return {
     id,
     label: `${id}.json`,
@@ -25,25 +29,15 @@ function tab(id = 'one'): EditorTabSnapshot {
     count: 1
   }
 }
-function group(): EditorGroupSnapshot {
+function group() {
   return {
     id: 'main',
     activeTabId: 'one',
-    focused: true,
-    sections: [{ id: 'files', group: null, tabs: [tab()] }],
-    canSplit: true,
-    toolbar: [],
-    controls: [],
-    featureMenu: null,
-    rename: null,
-    dropHint: null,
-    pane: 'unsupported',
-    paneKey: 'one',
-    fontSize: 13
-  }
+    sections: [{ id: 'files', group: null, tabs: [tab()] }]
+  } satisfies GroupValues as Required<Pick<GroupValues, 'sections'>> & GroupValues
 }
-function fixture(initial: EditorGroupSnapshot) {
-  const commands = service()
+function fixture(initial: GroupValues) {
+  const commands = editorGroupActions()
   const [state, setState] = createStore(initial)
   const view = render(() => (
     <TabsRoot
@@ -52,8 +46,7 @@ function fixture(initial: EditorGroupSnapshot) {
       activationMode="manual"
     >
       <EditorTabs
-        group={state}
-        services={commands}
+        group={testEditorGroup(() => state, commands)}
         panelId="editor"
         tabsRef={() => {}}
         insertRef={() => {}}
@@ -64,7 +57,7 @@ function fixture(initial: EditorGroupSnapshot) {
   return {
     view,
     commands,
-    publish: (next: EditorGroupSnapshot) => {
+    publish: (next: GroupValues) => {
       setState(draft => reconcile(next, 'id')(draft))
       flush()
     }
@@ -103,10 +96,10 @@ describe('native editor tab chrome', () => {
     expect(commands.toggleGroup).toHaveBeenCalledExactlyOnceWith('one')
     fireEvent.contextMenu(header)
     fireEvent.keyDown(header, { key: 'F10', shiftKey: true })
-    expect(commands.openMenu).toHaveBeenCalledTimes(2)
-    expect(commands.openMenu).toHaveBeenLastCalledWith('one', true)
+    expect(commands.menu.show).toHaveBeenCalledTimes(2)
+    expect(commands.menu.show).toHaveBeenLastCalledWith('one', true)
     expect(commands.select).not.toHaveBeenCalled()
-    expect(commands.tabEvent).not.toHaveBeenCalled()
+    expect(commands.onTabClick).not.toHaveBeenCalled()
     expect(header.querySelector('button')).toBeNull()
     expect(view.getByRole('button', { name: 'Actions for Animals' }).closest('button')).not.toBe(
       header
@@ -144,7 +137,7 @@ describe('native editor tab chrome', () => {
     fireEvent.click(close)
     expect(commands.toggleGroup).toHaveBeenCalledExactlyOnceWith('two')
     expect(commands.close).toHaveBeenCalledExactlyOnceWith('two')
-    expect(commands.tabEvent).not.toHaveBeenCalled()
+    expect(commands.onTabClick).not.toHaveBeenCalled()
     fireEvent.dblClick(view.getByRole('button', { name: 'Show files & actions' }))
     expect(commands.pin).not.toHaveBeenCalled()
   })
@@ -230,46 +223,31 @@ describe('native editor tab chrome', () => {
   })
 })
 
-it('keeps native toolbar buttons reactive and targets the current service owner without diagnostics', () => {
+it('keeps toolbar buttons and runs the current action without diagnostics', () => {
   const capture = OBSERVE!.diagnostics.capture()
-  const first = service()
-  const second = service()
-  const initial = group()
-  initial.toolbar = [
+  const first = vi.fn()
+  const second = vi.fn()
+  const toolbar = (pressed: boolean, run: () => void): GroupValues['toolbar'] => [
     {
       id: 'edit',
       placement: 'start',
-      entries: [
-        {
-          id: 'format',
-          type: 'action',
-          title: 'Format document',
-          icon: 'braces',
-          control: 'toggle',
-          pressed: false
-        }
-      ]
+      actions: [{ id: 'format', title: 'Format document', control: 'toggle', pressed, run }]
     }
   ]
-  const [state, setState] = createStore(initial)
-  let update!: (value: EditorGroupServices) => unknown
-  const view = render(() => {
-    const [commands, setCommands] = createSignal(first)
-    update = setCommands
-    return <EditorToolbar group={state} services={commands()} />
+  const [state, setState] = createSignal<GroupValues>({
+    ...group(),
+    toolbar: toolbar(false, first)
   })
+  const view = render(() => <EditorToolbar group={testEditorGroup(state)} />)
   try {
     flush()
     const button = view.getByRole('button', { name: 'Format document', pressed: false })
-    update(second)
-    setState(draft => {
-      draft.toolbar[0]!.entries[0]!.pressed = true
-    })
+    setState({ ...group(), toolbar: toolbar(true, second) })
     flush()
     expect(view.getByRole('button', { name: 'Format document', pressed: true })).toBe(button)
     fireEvent.click(button)
-    expect(second.runAction).toHaveBeenCalledExactlyOnceWith('format')
-    expect(first.runAction).not.toHaveBeenCalled()
+    expect(second).toHaveBeenCalledOnce()
+    expect(first).not.toHaveBeenCalled()
     expect(
       capture.events.filter(event =>
         /STRICT_READ_UNTRACKED|PRIMITIVE_IN_EFFECT_CALLBACK|NO_OWNER/.test(event.code)

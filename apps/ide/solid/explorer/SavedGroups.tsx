@@ -1,114 +1,105 @@
 import { createSignal, Show } from 'solid-js'
 import {
-  TreeActionButton,
-  SidebarSection as ExplorerSection,
+  SidebarSection,
   Spinner,
   Tree,
+  TreeActionButton,
   TreeContextMenu,
   TreeRow,
   type MenuItem,
   type TreeHandle
 } from '@salpland/ui'
-import { EMPTY_KEYS, type SolidExplorerProps } from './types'
-import { menuItems, showRowMenu } from './explorerMenus'
+import type { Explorer } from '../runtime/explorer'
+import { showRowMenu } from './showRowMenu'
 
-export function SavedGroups(props: SolidExplorerProps) {
-  const [focused, setFocused] = createSignal<string | null>(null)
-  const [selection, setSelection] = createSignal<readonly string[]>(EMPTY_KEYS)
+export function SavedGroups(props: { saved: NonNullable<Explorer['savedGroups']> }) {
   const [groups, setGroups] = createSignal<MenuItem[][]>([])
   let tree: TreeHandle<unknown> | undefined
   return (
-    <Show when={props.state.savedGroups.available}>
-      <ExplorerSection
-        id="saved-tab-groups"
-        title="Saved Groups"
-        icon="bookmark"
-        count={props.state.savedGroups.rows.length}
-        defaultOpen={false}
-        fit
-        actions={[
-          {
-            id: 'refresh',
-            icon: 'refresh-cw',
-            label: 'Refresh Saved Tab Groups',
-            disabled: props.state.savedGroups.loading,
-            run: () => props.commands.refreshSavedExplorerGroups()
-          }
-        ]}
-      >
-        <div class="flex max-h-48 min-h-0 flex-col">
-          <TreeContextMenu
-            groups={groups()}
-            ariaLabel="Saved group actions"
-            returnFocus={() => tree?.element}
+    <SidebarSection
+      id="saved-tab-groups"
+      title="Saved Groups"
+      icon="bookmark"
+      count={props.saved.list().length}
+      defaultOpen={false}
+      fit
+      actions={[
+        {
+          id: 'refresh',
+          icon: 'refresh-cw',
+          label: 'Refresh Saved Tab Groups',
+          disabled: props.saved.loading(),
+          run: () => props.saved.reload()
+        }
+      ]}
+    >
+      <div class="flex max-h-48 min-h-0 flex-col">
+        <TreeContextMenu
+          groups={groups()}
+          ariaLabel="Saved group actions"
+          returnFocus={() => tree?.element}
+        >
+          <Tree
+            ref={api => {
+              tree = api
+            }}
+            items={props.saved.list()}
+            itemKey={group => group.id}
+            label="Saved tab groups"
+            focused={props.saved.focused()}
+            selection={props.saved.selection()}
+            onFocusedChange={key => props.saved.setFocused(key)}
+            onSelectionChange={keys => props.saved.setSelection(keys)}
+            typeAheadLabel={group => group.name}
+            onOpen={group => void props.saved.open(group)}
+            onContextMenu={(event, group) => {
+              const menu = props.saved.menu(group)
+              setGroups(menu)
+              if (!menu.length) event.stopPropagation()
+            }}
+            renderRow={context => (
+              <TreeRow
+                flat
+                label={context.item.name}
+                aria-description={context.item.members.map(member => member.memberPath).join(', ')}
+                icon="bookmark"
+                description={`${context.item.members.length} files${props.saved.hasPending(context.item.id) ? ' · Unsaved group changes' : ''}`}
+                selected={context.selected}
+                focused={context.focused}
+                actions={
+                  <TreeActionButton
+                    icon="ellipsis"
+                    label={`Actions for saved group ${context.item.name}`}
+                    size="xs"
+                    variant="ghost"
+                    onClick={showRowMenu}
+                  />
+                }
+                decorations={
+                  <Show when={props.saved.updating(context.item)}>
+                    <Spinner label="Updating saved group" />
+                  </Show>
+                }
+              />
+            )}
+          />
+        </TreeContextMenu>
+        <Show when={props.saved.error()}>
+          <p role="alert" class="px-4 py-2 text-xs text-[var(--salp-danger)]">
+            {props.saved.error()}
+          </p>
+        </Show>
+        <Show when={!props.saved.list().length && !props.saved.error()}>
+          <p
+            class="px-4 pt-0 pb-2.5 text-xs text-[var(--salp-text-muted)]"
+            role={props.saved.loading() ? 'status' : undefined}
           >
-            <Tree
-              ref={api => {
-                tree = api
-              }}
-              items={props.state.savedGroups.rows}
-              itemKey={row => row.id}
-              label="Saved tab groups"
-              focused={focused()}
-              selection={selection()}
-              onFocusedChange={setFocused}
-              onSelectionChange={setSelection}
-              typeAheadLabel={row => row.name}
-              onOpen={row => props.commands.openSavedExplorerGroup(row.id)}
-              onContextMenu={(event, row) => {
-                const prepared = props.commands.prepareSavedExplorerGroupMenu(row?.id ?? null)
-                setGroups(menuItems(prepared, props.commands))
-                if (!prepared.length) event.stopPropagation()
-              }}
-              renderRow={context => (
-                <TreeRow
-                  flat
-                  label={context.item.name}
-                  aria-description={context.item.memberPaths.join(', ')}
-                  icon="bookmark"
-                  description={`${context.item.memberPaths.length} files${context.item.pending ? ' · Unsaved group changes' : ''}`}
-                  selected={context.selected}
-                  focused={context.focused}
-                  actions={
-                    <TreeActionButton
-                      icon="ellipsis"
-                      label={`Actions for saved group ${context.item.name}`}
-                      size="xs"
-                      variant="ghost"
-                      onClick={showRowMenu}
-                    />
-                  }
-                  decorations={
-                    <Show
-                      when={
-                        context.item.syncing ||
-                        props.state.savedGroups.pendingId === context.item.id
-                      }
-                    >
-                      <Spinner label="Updating saved group" />
-                    </Show>
-                  }
-                />
-              )}
-            />
-          </TreeContextMenu>
-          <Show when={props.state.savedGroups.error}>
-            <p role="alert" class="px-4 py-2 text-xs text-[var(--salp-danger)]">
-              {props.state.savedGroups.error}
-            </p>
-          </Show>
-          <Show when={!props.state.savedGroups.rows.length && !props.state.savedGroups.error}>
-            <p
-              class="px-4 pt-0 pb-2.5 text-xs text-[var(--salp-text-muted)]"
-              role={props.state.savedGroups.loading ? 'status' : undefined}
-            >
-              {props.state.savedGroups.loading
-                ? 'Reading saved groups…'
-                : 'Save a tab group from its menu to keep it here.'}
-            </p>
-          </Show>
-        </div>
-      </ExplorerSection>
-    </Show>
+            {props.saved.loading()
+              ? 'Reading saved groups…'
+              : 'Save a tab group from its menu to keep it here.'}
+          </p>
+        </Show>
+      </div>
+    </SidebarSection>
   )
 }

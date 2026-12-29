@@ -134,6 +134,29 @@ describe('build session lifecycle', () => {
     scope.dispose()
   })
 
+  it('counts up while it builds and keeps the final time', async () => {
+    vi.useFakeTimers()
+    const done = Promise.withResolvers<typeof stats>()
+    const scope = createLifetime()
+    const state = scope.run(() =>
+      useBuildSession({
+        project: createSignal(project(vi.fn(() => done.promise)))[0],
+        buildMode: createSignal('debug' as const)[0]
+      })
+    )
+    expect(state.elapsedMs()).toBe(0)
+    const pending = state.runBuild()
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(state.elapsedMs()).toBe(1000)
+    await vi.advanceTimersByTimeAsync(50)
+    done.resolve(stats)
+    await pending
+    await vi.advanceTimersByTimeAsync(5000)
+    expect(state.elapsedMs()).toBe(1050)
+    vi.useRealTimers()
+    scope.dispose()
+  })
+
   it('cancel prevents a debounced watch build from starting afterward', async () => {
     vi.useFakeTimers()
     const build = vi.fn().mockResolvedValue(stats)

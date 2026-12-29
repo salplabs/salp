@@ -130,6 +130,7 @@ import { loadEntityState, restingTexturePath } from '../entityStateSources'
 import { loadGeometryParents } from '../geometryParents'
 import type { PreviewCameraView } from '~/shared/preview/previewContracts'
 import { resolveBedrockFileType } from '~/utils/bedrockFileTypes'
+import { shallowEqual } from '~/utils/shallowEqual'
 import type { PreviewResource } from '~/workbench/resources/editorResources'
 import { loadModelViewer } from '../loadModelViewer'
 import { modelPreviewSeedKindForPath } from '../modelKinds'
@@ -447,26 +448,40 @@ export function useModelPreviewPanel(
     }
   )
   const gameView = ref(false)
-  // The runtime's states change each tick without telling anyone: sample them for the UI.
-  const liveControllerStates = shallowRef<Record<string, string>>({})
-  const liveClips = shallowRef<readonly string[]>([])
-  const sampleControllerStates = setInterval(() => {
-    const next = inspectionRuntime()?.states ?? {}
-    const current = liveControllerStates[0]()
-    const keys = Object.keys(next)
-    if (keys.length !== Object.keys(current).length || keys.some(key => next[key] !== current[key]))
-      liveControllerStates[1]({ ...next })
-    // The clips Play runs now, so Parts can mark them. A preview's resting entity and a
-    // variant capture run the entity too, but they are not Play.
-    const clips = playing
-      ? (viewerSnapshot()?.getModel?.().animator.getEntityRuntime()?.current ?? [])
-      : []
-    const running = clips.filter(clip => clip.weight > 0).map(clip => clip.id)
-    const shown = liveClips[0]()
-    if (running.length !== shown.length || running.some(id => !shown.includes(id)))
-      liveClips[1](running)
-  }, 150)
-  onBeforeUnmount(() => clearInterval(sampleControllerStates))
+  /**
+   * The runtime changes while the viewer draws, and tells nobody. Whoever reads from it follows
+   * this, which reports drawn frames at most every 150 ms, and none while the model stands still.
+   */
+  const [followRuntime, reportFrame] = shallowRef<void>(undefined, { equals: false })
+  let reporting: ReturnType<typeof setTimeout> | undefined
+  const onRender = () => {
+    reporting ??= setTimeout(() => {
+      reporting = undefined
+      reportFrame()
+    }, 150)
+  }
+  onCleanup(() => clearTimeout(reporting))
+  const liveControllerStates = computed<Record<string, string>>(
+    () => {
+      followRuntime()
+      return { ...inspectionRuntime()?.states }
+    },
+    { equals: shallowEqual, lazy: true }
+  )
+  /**
+   * The clips Play runs now, so Parts can mark them. A preview's resting entity and a variant
+   * capture run the entity too, but they are not Play.
+   */
+  const liveClips = computed<readonly string[]>(
+    () => {
+      followRuntime()
+      const clips = playing
+        ? (viewerSnapshot()?.getModel?.().animator.getEntityRuntime()?.current ?? [])
+        : []
+      return clips.filter(clip => clip.weight > 0).map(clip => clip.id)
+    },
+    { equals: shallowEqual, lazy: true }
+  )
   const sounds = createSoundPreview(() => props.context)
   onBeforeUnmount(sounds.dispose)
 
@@ -1146,7 +1161,8 @@ export function useModelPreviewPanel(
       height,
       colorMode: previewColorMode[0](),
       transparentBackground: true,
-      materialContext
+      materialContext,
+      onRender
     }) as unknown as ViewerHandle
     await instance.loadedModel
     if (!runtimeSession.isCurrent(generation)) {
@@ -3227,9 +3243,9 @@ export function useModelPreviewPanel(
       }
     },
     /** Each running animation controller's current state. */
-    controllerStates: (): Record<string, string> => liveControllerStates[0](),
+    controllerStates: (): Record<string, string> => liveControllerStates(),
     /** The clips the running entity plays now, by identifier; none while Play is off. */
-    activeClips: (): readonly string[] => liveClips[0](),
+    activeClips: (): readonly string[] => liveClips(),
     /**
      * The entity drawn under each of `cells` (query values), as canvases,
      * with the textures each cell's render controllers pick; the scenario,
@@ -3304,7 +3320,10 @@ export function useModelPreviewPanel(
     rewindTo: (time: number | null) => viewerSnapshot()?.rewindEntity?.(time),
     /** Outline the bones a pattern (`leg*`) matches; null clears. */
     /** The bones of the model shown now, by name. */
-    boneNames: (): string[] => [...(viewerSnapshot()?.getModel?.()?.getBoneMap().keys() ?? [])],
+    boneNames: (): string[] => {
+      followRuntime()
+      return [...(viewerSnapshot()?.getModel?.()?.getBoneMap().keys() ?? [])]
+    },
     highlightBones: (pattern: string | null) => {
       const viewer = viewerSnapshot()
       if (!viewer?.setHighlightedBones) return
@@ -3312,11 +3331,15 @@ export function useModelPreviewPanel(
       const matcher = pattern ? bonePatternMatcher(pattern) : null
       viewer.setHighlightedBones(matcher ? bones.filter(bone => matcher.test(bone)) : [])
     },
-    renderFrame: (): RenderFrame | null =>
-      inspectionRuntime()?.render(viewerSnapshot()?.getModel?.().bones ?? []) ?? null,
+    renderFrame: (): RenderFrame | null => {
+      followRuntime()
+      return inspectionRuntime()?.render(viewerSnapshot()?.getModel?.().bones ?? []) ?? null
+    },
     /** A Molang expression's value in the running entity's scope, or null. */
-    evaluateEntity: (expression: string): number | null =>
-      inspectionRuntime()?.evaluate(expression) ?? null,
+    evaluateEntity: (expression: string): number | null => {
+      followRuntime()
+      return inspectionRuntime()?.evaluate(expression) ?? null
+    },
     /** A texture file as an image URL, held until `release` runs. */
     textureThumbnail: async (
       path: string
@@ -3336,11 +3359,15 @@ export function useModelPreviewPanel(
       return { url: resolved.url, release: () => resolved.asset?.release() }
     },
     /** The entity's recent frames, oldest first (about ten seconds of play). */
-    entityTrace: (): readonly TraceFrame[] =>
-      viewerSnapshot()?.getModel?.().animator.getEntityRuntime()?.trace ?? [],
+    entityTrace: (): readonly TraceFrame[] => {
+      followRuntime()
+      return viewerSnapshot()?.getModel?.().animator.getEntityRuntime()?.trace ?? []
+    },
     /** A controller's transitions out of its current state, with their condition values now. */
-    controllerTransitions: (id: string): TransitionInspection[] =>
-      inspectionRuntime()?.inspectTransitions(id) ?? [],
+    controllerTransitions: (id: string): TransitionInspection[] => {
+      followRuntime()
+      return inspectionRuntime()?.inspectTransitions(id) ?? []
+    },
     selectGeometry: async (id: string) => {
       if (!connectedGeometries[0]().includes(id) || selectedGeometry[0]() === id) return
       // A revision can start another lookup before this one returns.

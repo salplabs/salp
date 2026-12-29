@@ -1,5 +1,11 @@
-import { createLifetime } from '~/runtime/owner'
-import { createEffect, onCleanup, runWithOwner } from '@solidjs/signals'
+import {
+  createEffect,
+  createMemo,
+  mapArray,
+  onCleanup,
+  runWithOwner,
+  untrack
+} from '@solidjs/signals'
 import { parseJsonc } from '@salpland/ide-runtime/browser/shell'
 import {
   useSalpEditorWorkspace,
@@ -12,8 +18,9 @@ import {
   type SalpEditorGroupEmits
 } from '~/workbench/editor/useSalpEditorGroup'
 import { createWorkbenchPane } from '../editor/pane'
-import { useWorkbenchEditorGroupBridge } from '../editor/groupBridge'
-import type { WorkbenchEditorWorkspaceBridge } from '../editor/bridge'
+import { createEditorGroup, type EditorWorkspace } from '../editor/group'
+import type { IdeTab } from '~/workbench/editor/ideTabs'
+import type { TabHost } from '~/workbench/editor/tabHost'
 import type { EditorWorkspaceDependencies } from '../serviceContracts'
 
 type EventHandler<Events extends Record<string, unknown[]>> = <K extends keyof Events>(
@@ -22,10 +29,7 @@ type EventHandler<Events extends Record<string, unknown[]>> = <K extends keyof E
 ) => void
 
 /** Getter inputs retain one canonical controller while preferences and services change. */
-export function createWorkbenchWorkspace(
-  page: EditorWorkspaceDependencies,
-  bridge: WorkbenchEditorWorkspaceBridge
-) {
+export function createWorkbenchWorkspace(page: EditorWorkspaceDependencies): EditorWorkspace {
   const { editor, command, status, runtime } = page
   const input = {
     readonly: false,
@@ -128,210 +132,144 @@ export function createWorkbenchWorkspace(
       page.editorRef[1](previous => (previous === api.__exposed ? null : previous))
     )
   })
-  bridge.registerWorkspace({
-    setSplitLayout: api.splits.setLayout,
-    resetWidths: api.splits.reset
-  })
-  createEffect(
-    () => ({
-      ids: api
-        .groups()
-        .filter(Boolean)
-        .map(group => group.id),
-      focusedGroupId: api.focusedGroupId(),
-      widths: [...api.splitSizeStyle()],
-      minSplitPercent: api.splits.minPercent
-    }),
-    layout => bridge.showLayout(layout)
-  )
-
-  const owner = createLifetime()
-  let previousGroupCount = 0
-  const groups = new Map<
-    string,
-    { scope: ReturnType<typeof createLifetime>; api: ReturnType<typeof useSalpEditorGroup> }
-  >()
-  createEffect(
-    () =>
-      api
-        .groups()
-        .filter(Boolean)
-        .map(group => group.id),
-    ids => {
-      for (const [id, group] of groups)
-        if (!ids.includes(id)) {
-          group.scope.dispose()
-          groups.delete(id)
-        }
-      owner.run(() => {
-        for (const id of ids)
-          if (!groups.has(id)) {
-            const scope = createLifetime()
-            try {
-              const group = scope.run(() => {
-                // Keep the departing group available to in-flight focus and navigation callbacks.
-                let currentGroup = api.groups().find(group => group?.id === id)!
-                const props = {
-                  currentTabs: api.currentTabs,
-                  currentGroup: () => api.currentGroup(id),
-                  isFocusedGroup: () => api.currentFocusedGroupId() === id,
-                  preservesFocus: () => editor.preservesFocus?.() ?? false,
-                  isCurrentTab: (
-                    tab: import('~/workbench/editor/ideTabs').IdeTab,
-                    host: import('~/workbench/editor/tabHost').TabHost
-                  ) => api.isCurrentTab(id, tab, host),
-                  get group() {
-                    currentGroup = api.groups().find(group => group?.id === id) ?? currentGroup
-                    return currentGroup
-                  },
-                  get tabs() {
-                    return api.tabs()
-                  },
-                  get documentsById() {
-                    return api.documentsById()
-                  },
-                  get focused() {
-                    return api.focusedGroupId() === id
-                  },
-                  get readonly() {
-                    return input.readonly
-                  },
-                  get fontSize() {
-                    return input.fontSize
-                  },
-                  get tabSize() {
-                    return input.tabSize
-                  },
-                  get indentSpaces() {
-                    return input.indentSpaces
-                  },
-                  get lspClient() {
-                    return input.lspClient
-                  },
-                  get lspConnection() {
-                    return input.lspConnection
-                  },
-                  parseJsonc: api.parseSourceJsonc,
-                  get toFileUri() {
-                    return input.toFileUri
-                  },
-                  get resolveFileIcon() {
-                    return input.resolveFileIcon
-                  },
-                  get tabHost() {
-                    return api.tabHost[0]()
-                  },
-                  isSaving: api.isSaving,
-                  get canSplit() {
-                    return api.canSplitGroup(id)
-                  },
-                  canSplitTab: (tabId: string) => api.canSplitTab(tabId, id),
-                  get otherGroups() {
-                    return api.otherGroupsFor(id)
-                  }
-                } satisfies SalpEditorGroupInput
-                const groupEvents: {
-                  [K in keyof SalpEditorGroupEmits]: (...args: SalpEditorGroupEmits[K]) => void
-                } = {
-                  focus: () => {
-                    const focus = () => api.onGroupFocus(id)
-                    if (editor.selectTab) editor.selectTab(focus)
-                    else focus()
-                  },
-                  select: tabId => {
-                    const select = () => api.onSelectTab(id, tabId)
-                    if (editor.selectTab) editor.selectTab(select)
-                    else select()
-                  },
-                  pin: api.onPinTab,
-                  unpin: api.onUnpinTab,
-                  'request-close': api.onRequestClose,
-                  'request-close-many': api.onRequestCloseMany,
-                  'update:cursor': cursor => api.onCursor(cursor, id),
-                  'split-right': () => api.onSplitRight(id),
-                  'move-tab': api.onMoveTab,
-                  'group-tab': api.onGroupTab,
-                  'split-tab': tabId => api.onSplitTab(tabId, id),
-                  'open-path': payload => api.onOpenPath(id, payload),
-                  'reveal-path': path => emit('reveal-path', path),
-                  'open-source': (path, position) => emit('open-source', path, position),
-                  'open-with': request => emit('open-with', request),
-                  'footer-hints-change': hints => api.onGroupFooterHintsChange(id, hints)
-                }
-                const groupEmit: EventHandler<SalpEditorGroupEmits> = (event, ...args) => {
-                  ;(groupEvents[event] as (...values: typeof args) => void)(...args)
-                }
-                const controller = useSalpEditorGroup(props, groupEmit)
-                const { binding } = useWorkbenchEditorGroupBridge(
-                  props,
-                  controller,
-                  bridge,
-                  () => groupEmit('focus'),
-                  () => groupEmit('split-right'),
-                  select => (editor.selectTab ? editor.selectTab(select) : select())
-                )
-                let paneScope: ReturnType<typeof createLifetime> | undefined
-                createEffect(
-                  () => !!binding.elements[0](),
-                  mounted => {
-                    paneScope?.dispose()
-                    paneScope = undefined
-                    if (!mounted) return
-                    scope.run(() => {
-                      paneScope = createLifetime()
-                      paneScope.run(() => {
-                        const handle = createWorkbenchPane({
-                          get tab() {
-                            return controller.activeTab()
-                          },
-                          get focused() {
-                            return props.focused
-                          },
-                          get services() {
-                            return controller.paneServices()
-                          },
-                          get actions() {
-                            return controller.paneActions()
-                          },
-                          get tabHost() {
-                            return props.tabHost
-                          },
-                          currentTabs: api.currentTabs,
-                          isCurrentTab: (tab, host) => api.isCurrentTab(id, tab, host),
-                          binding
-                        })
-                        runWithOwner(null, () => controller.paneRef[1](() => handle))
-                        onCleanup(() => {
-                          runWithOwner(null, () =>
-                            controller.paneRef[1](previous =>
-                              previous === handle ? null : previous
-                            )
-                          )
-                        })
-                      })
-                    })
-                  }
-                )
-                onCleanup(() => paneScope?.dispose())
-                return controller
-              })!
-              groups.set(id, { scope, api: group })
-            } catch (cause) {
-              scope.dispose()
-              throw cause
-            }
-          }
-      })
-      ids.forEach((id, index) => api.setGroupRef(index, groups.get(id)?.api.__exposed ?? null))
-      for (let index = ids.length; index < previousGroupCount; index++) api.setGroupRef(index, null)
-      previousGroupCount = ids.length
+  const createGroup = (id: string) => {
+    // Keep the departing group available to in-flight focus and navigation callbacks.
+    let currentGroup = api.groups().find(group => group?.id === id)!
+    const props = {
+      currentTabs: api.currentTabs,
+      currentGroup: () => api.currentGroup(id),
+      isFocusedGroup: () => api.currentFocusedGroupId() === id,
+      preservesFocus: () => editor.preservesFocus?.() ?? false,
+      isCurrentTab: (tab: IdeTab, host: TabHost) => api.isCurrentTab(id, tab, host),
+      get group() {
+        currentGroup = api.groups().find(group => group?.id === id) ?? currentGroup
+        return currentGroup
+      },
+      get tabs() {
+        return api.tabs()
+      },
+      get documentIds() {
+        return api.documentIds()
+      },
+      get focused() {
+        return api.focusedGroupId() === id
+      },
+      get readonly() {
+        return input.readonly
+      },
+      get fontSize() {
+        return input.fontSize
+      },
+      get tabSize() {
+        return input.tabSize
+      },
+      get indentSpaces() {
+        return input.indentSpaces
+      },
+      get lspClient() {
+        return input.lspClient
+      },
+      get lspConnection() {
+        return input.lspConnection
+      },
+      parseJsonc: api.parseSourceJsonc,
+      get toFileUri() {
+        return input.toFileUri
+      },
+      get resolveFileIcon() {
+        return input.resolveFileIcon
+      },
+      get tabHost() {
+        return api.tabHost[0]()
+      },
+      isSaving: api.isSaving,
+      get canSplit() {
+        return api.canSplitGroup(id)
+      },
+      canSplitTab: (tabId: string) => api.canSplitTab(tabId, id),
+      get otherGroups() {
+        return api.otherGroupsFor(id)
+      }
+    } satisfies SalpEditorGroupInput
+    const groupEvents: {
+      [K in keyof SalpEditorGroupEmits]: (...args: SalpEditorGroupEmits[K]) => void
+    } = {
+      focus: () => {
+        const focus = () => api.onGroupFocus(id)
+        if (editor.selectTab) editor.selectTab(focus)
+        else focus()
+      },
+      select: tabId => {
+        const select = () => api.onSelectTab(id, tabId)
+        if (editor.selectTab) editor.selectTab(select)
+        else select()
+      },
+      pin: api.onPinTab,
+      unpin: api.onUnpinTab,
+      'request-close': api.onRequestClose,
+      'request-close-many': api.onRequestCloseMany,
+      'update:cursor': cursor => api.onCursor(cursor, id),
+      'split-right': () => api.onSplitRight(id),
+      'move-tab': api.onMoveTab,
+      'group-tab': api.onGroupTab,
+      'split-tab': tabId => api.onSplitTab(tabId, id),
+      'open-path': payload => api.onOpenPath(id, payload),
+      'reveal-path': path => emit('reveal-path', path),
+      'open-source': (path, position) => emit('open-source', path, position),
+      'open-with': request => emit('open-with', request),
+      'footer-hints-change': hints => api.onGroupFooterHintsChange(id, hints)
     }
-  )
-  onCleanup(() => {
-    for (const group of groups.values()) group.scope.dispose()
-    groups.clear()
-    for (let index = 0; index < previousGroupCount; index++) api.setGroupRef(index, null)
-    owner.dispose()
+    const groupEmit: EventHandler<SalpEditorGroupEmits> = (event, ...args) => {
+      ;(groupEvents[event] as (...values: typeof args) => void)(...args)
+    }
+    const controller = useSalpEditorGroup(props, groupEmit)
+    const group = createEditorGroup(props, controller, {
+      focus: groupEvents.focus,
+      split: groupEvents['split-right'],
+      selectTab: select => (editor.selectTab ? editor.selectTab(select) : select())
+    })
+    /** The pane lives as long as the group has elements to show it in. */
+    const pane = createMemo(() => {
+      if (!group.binding.elements()) return null
+      return untrack(() =>
+        createWorkbenchPane({
+          get tab() {
+            return controller.activeTab()
+          },
+          get focused() {
+            return props.focused
+          },
+          get services() {
+            return controller.paneServices()
+          },
+          get actions() {
+            return controller.paneActions()
+          },
+          get tabHost() {
+            return props.tabHost
+          },
+          currentTabs: api.currentTabs,
+          isCurrentTab: props.isCurrentTab,
+          binding: group.binding
+        })
+      )
+    })
+    createEffect(pane, handle => {
+      controller.paneRef[1](() => handle)
+      return () => controller.paneRef[1](previous => (previous === handle ? null : previous))
+    })
+    return { group, controller }
+  }
+  const groups = mapArray(() => api.groups().flatMap(group => group?.id ?? []), createGroup)
+  createEffect(groups, groups => {
+    groups.forEach(({ controller }, index) => api.setGroupRef(index, controller.__exposed))
+    return () => groups.forEach((_, index) => api.setGroupRef(index, null))
   })
-  return api
+  return {
+    groups: createMemo(() => groups().map(({ group }) => group)),
+    widths: api.splitSizeStyle,
+    minSplitPercent: api.splits.minPercent,
+    setLayout: api.splits.setLayout,
+    resetWidths: api.splits.reset
+  }
 }

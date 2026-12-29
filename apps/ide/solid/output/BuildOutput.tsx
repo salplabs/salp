@@ -8,8 +8,15 @@ import {
   SidebarNotice,
   TreeIndicator,
   TreeRow,
-  type MenuItem
+  type MenuItem,
+  type SidebarAction
 } from '@salpland/ui'
+import {
+  BUILT_IN_PROFILES,
+  DEFAULT_PROFILE,
+  offeredProfiles,
+  profileDescription
+} from '~/shared/buildProfiles'
 import { parentPath } from '~/utils/fileTree'
 import { useOutput } from './OutputContext'
 import { OutputToolbar } from './OutputToolbar'
@@ -27,11 +34,21 @@ function rowIcon(row: BuildRow): string {
 }
 
 export function BuildOutput() {
-  const { state, current } = useOutput()
-  const build = () => state().build
+  const { host, copy } = useOutput()
+  const { build } = host
   const [collapsed, setCollapsed] = createSignal<ReadonlySet<string>>(new Set())
-  const rows = createMemo(() => buildRows(build().state, collapsed()))
-  const phase = () => buildPhases[build().state.phase]
+  const rows = createMemo(() => buildRows(build.state, collapsed()))
+  const phase = () => buildPhases[build.state.phase]
+  const profile = () => build.profile ?? DEFAULT_PROFILE
+  const profiles = createMemo(() =>
+    offeredProfiles(build.profiles ?? BUILT_IN_PROFILES, build.downloads ?? false, profile()).map(
+      profile => ({
+        value: profile.name,
+        label: profile.name,
+        description: profileDescription(profile, build.downloads)
+      })
+    )
+  )
   const toggle = (key: string) =>
     setCollapsed(previous => {
       const next = new Set(previous)
@@ -44,11 +61,10 @@ export function BuildOutput() {
       if (!repeat) toggle(row.key)
       return
     }
-    if (row.diagnostic) current()?.build.openDiagnostic(state().revision, row.diagnostic)
+    if (row.diagnostic) void host.openDiagnostic(row.diagnostic)
   }
   const menu = (row: BuildRow | null): MenuItem[][] => {
     if (!row) return []
-    const ticket = state().revision
     return [
       [
         ...(row.path
@@ -58,15 +74,15 @@ export function BuildOutput() {
                 label: row.diagnostic ? 'Go to Location' : 'Open File',
                 iconName: 'arrow-right',
                 onSelect: () =>
-                  row.diagnostic
-                    ? current()?.build.openDiagnostic(ticket, row.diagnostic)
-                    : current()?.openFile(ticket, row.path!)
+                  void (row.diagnostic
+                    ? host.openDiagnostic(row.diagnostic)
+                    : host.openFile(row.path!))
               },
               {
                 id: 'reveal',
                 label: 'Reveal in Explorer View',
                 iconName: 'locate-fixed',
-                onSelect: () => current()?.reveal(ticket, row.path!)
+                onSelect: () => host.revealInExplorer(row.path!)
               }
             ]
           : []),
@@ -76,73 +92,73 @@ export function BuildOutput() {
                 id: 'copy',
                 label: 'Copy Message',
                 iconName: 'copy',
-                onSelect: () => {
-                  void current()?.copy(ticket, row.label)
-                }
+                onSelect: () => void copy(row.label)
               }
             ]
           : [])
       ]
     ]
   }
+  const actions: SidebarAction[] = [
+    {
+      id: 'build',
+      label: 'Build',
+      icon: 'play',
+      color: 'primary',
+      get disabled() {
+        return !host.projectOpen
+      },
+      get loading() {
+        return build.isBuilding
+      },
+      run: () => build.run()
+    },
+    {
+      id: 'cancel',
+      label: 'Cancel Build',
+      icon: 'square',
+      get disabled() {
+        return !build.isBuilding
+      },
+      run: () => build.cancel()
+    },
+    {
+      id: 'clear',
+      label: 'Clear Output',
+      icon: 'list-x',
+      get disabled() {
+        return build.isBuilding || build.state.phase === 'idle'
+      },
+      run: () => build.clear()
+    }
+  ]
   return (
     <div class={outputColumn}>
-      <OutputToolbar
-        id="compiler"
-        actions={[
-          {
-            id: 'build',
-            label: 'Build',
-            icon: 'play',
-            color: 'primary',
-            disabled: !build().available,
-            loading: build().busy,
-            run: () => current()?.build.run(state().revision)
-          },
-          {
-            id: 'cancel',
-            label: 'Cancel Build',
-            icon: 'square',
-            disabled: !build().busy,
-            run: () => current()?.build.cancel(state().revision)
-          },
-          {
-            id: 'clear',
-            label: 'Clear Output',
-            icon: 'list-x',
-            disabled: build().busy || build().state.phase === 'idle',
-            run: () => current()?.build.clear(state().revision)
-          }
-        ]}
-      />
+      <OutputToolbar id="compiler" actions={actions} />
       <OutputSubbar>
         <span role="status" class="flex items-center gap-1.5 text-[var(--salp-text-highlighted)]">
           <Icon name={phase().icon} class={phase().tone} size={15} />
           {phase().label}
         </span>
-        <Show when={build().state.startedAt}>
-          <span class="tabular-nums">{`${(build().elapsedMs / 1000).toFixed(1)}s`}</span>
+        <Show when={build.state.startedAt}>
+          <span class="tabular-nums">{`${(build.elapsedMs / 1000).toFixed(1)}s`}</span>
         </Show>
-        <Show when={build().busy && build().state.progress}>
-          <span class="min-w-0 truncate">{build().state.progress}</span>
+        <Show when={build.isBuilding && build.state.progress}>
+          <span class="min-w-0 truncate">{build.state.progress}</span>
         </Show>
         <span class="flex-1" />
         <Select
           ariaLabel="Build profile"
           size="xs"
           class="w-44"
-          value={build().profile}
-          options={build().profiles.map(profile => ({
-            value: profile.name,
-            label: profile.name,
-            description: profile.description
-          }))}
-          disabled={!build().available || build().busy}
+          value={profile()}
+          options={profiles()}
+          disabled={!host.projectOpen || build.isBuilding}
           onValueChange={value => {
-            if (value) current()?.build.setProfile(state().revision, value)
+            if (value) build.setProfile?.(value)
           }}
         />
-        <Show when={build().state.stats}>
+        <Show when={build.state.stats}>
           {stats => (
             <For
               each={[
@@ -161,40 +177,40 @@ export function BuildOutput() {
           )}
         </Show>
       </OutputSubbar>
-      <Show when={build().dirtyCount > 0}>
+      <Show when={build.dirtyCount > 0}>
         <SidebarNotice icon="file-warning" tone="warning">
-          {`${build().dirtyCount} unsaved ${build().dirtyCount === 1 ? 'file builds' : 'files build'} from editor contents; files on disk change only when you save.`}
+          {`${build.dirtyCount} unsaved ${build.dirtyCount === 1 ? 'file builds' : 'files build'} from editor contents; files on disk change only when you save.`}
         </SidebarNotice>
       </Show>
-      <Show when={build().state.error}>
-        <SidebarNotice tone="danger">{build().state.error}</SidebarNotice>
+      <Show when={build.state.error}>
+        <SidebarNotice tone="danger">{build.state.error}</SidebarNotice>
       </Show>
       <Show
         when={rows().length}
         fallback={
           <Empty
             variant="panel"
-            icon={build().state.phase === 'success' ? 'circle-check' : 'hammer'}
+            icon={build.state.phase === 'success' ? 'circle-check' : 'hammer'}
             title={
-              build().state.phase === 'success'
+              build.state.phase === 'success'
                 ? 'No diagnostics'
-                : build().busy
+                : build.isBuilding
                   ? 'Building project…'
                   : 'No build diagnostics'
             }
             description={
-              build().state.phase === 'success'
+              build.state.phase === 'success'
                 ? 'The last build finished without errors or warnings.'
                 : 'Compile the project to see progress, statistics and diagnostics here.'
             }
             actions={
-              build().state.phase === 'idle' ? (
+              build.state.phase === 'idle' ? (
                 <Button
                   size="sm"
                   icon="play"
                   tone="primary"
-                  disabled={!build().available}
-                  onClick={() => current()?.build.run(state().revision)}
+                  disabled={!host.projectOpen}
+                  onClick={() => build.run()}
                 >
                   Build
                 </Button>
@@ -207,7 +223,6 @@ export function BuildOutput() {
           items={rows()}
           itemKey={row => row.key}
           label="Build diagnostics"
-          revision={state().revision}
           rowLevel={row => (row.count !== undefined ? 1 : 2)}
           rowExpanded={row => (row.count !== undefined ? !row.collapsed : undefined)}
           onOpen={(row, options) => open(row, options.repeat)}

@@ -1,615 +1,399 @@
-import { live } from '../live'
-import { createEffect, createMemo, createSignal, runWithOwner, onCleanup } from '@solidjs/signals'
-import { assertPhase, createGenerationGate, type GenerationGate } from '@salpland/task-queue'
-
+import { createEffect, createMemo, createSignal, createStore, onCleanup } from '@solidjs/signals'
+import { createGenerationGate } from '@salpland/task-queue'
 import { listConfiguredWorlds, openMinecraftWorld } from '@salpland/ide-runtime/browser'
 import type {
   BdsWorlds,
   WorldEntry,
   WorldsList,
-  WorldSyncDirection,
-  WorldSyncPlan
+  WorldSyncDirection
 } from '@salpland/ide-runtime/protocol'
+import { writeClipboardText } from '@salpland/ui'
 import { useIdePrefs } from '~/composables/useIdePrefs'
+import type { SidebarHost } from '~/shared/sidebarHost'
 import { syncActionLabel } from '~/utils/worldSync'
 import { projectRelativeDocumentPath } from '~/workbench/editor/documentIdentity'
-import type {
-  WorldAction,
-  WorldsPanelCommands,
-  WorldsPanelSnapshot,
-  WorldRow
-} from '../../panels/contracts'
+import { createPanelDraft } from './draft'
 import { usePanelOwner, type PanelDependencies } from './owner'
-import { writeClipboardText } from '@salpland/ui'
 
-/** Private worlds panel phase. confirm/runBusy/refreshList own gates. */
-
-type WorldsPanelPhase = 'idle' | 'confirming' | 'busy'
-type WorldsConfirmHandle = {
-  readonly id: number
-  readonly kind: string
-  readonly listAdmission: number
+export type WorldLocation = 'project' | 'minecraft' | 'server'
+export type WorldRow = Pick<WorldEntry, 'name' | 'path' | 'edition'> & {
+  key: string
+  location: WorldLocation
+  /** Installed worlds are known by the name Minecraft shows, not by their folder. */
+  title: string
+  subtitle: string
+  /** The world that the server opens. */
+  active?: boolean
 }
-type WorldsPanelMachine = {
-  phase: WorldsPanelPhase
-  gate: GenerationGate
-  listGate: GenerationGate
-  busyPath: string | null
-  confirmation: WorldsConfirmHandle | null
-}
+export type WorldAction =
+  | 'open'
+  | 'reveal'
+  | 'revealExplorer'
+  | 'push'
+  | 'pull'
+  | 'export'
+  | 'template'
+  | 'delete'
+  | 'pushServer'
 
-function initialWorldsPanel(): WorldsPanelMachine {
-  return {
-    phase: 'idle',
-    gate: createGenerationGate(),
-    listGate: createGenerationGate(),
-    busyPath: null,
-    confirmation: null
+type Listing = WorldsList & { server: BdsWorlds | null }
+
+const desktop = () => import('@salpland/ide-runtime/desktop')
+const ICONS = [
+  ['world_icon.jpeg', 'image/jpeg'],
+  ['world_icon.png', 'image/png']
+] as const
+
+/** A world's picture, or null without one; a tile stands in for it. */
+async function loadIcon(
+  { fs, projectPath }: Pick<SidebarHost, 'fs' | 'projectPath'>,
+  path: string
+): Promise<Blob | null> {
+  try {
+    if (projectPath) {
+      const icon = await (await desktop()).loadNativeWorldIcon(projectPath, path)
+      return icon && new Blob([icon.bytes as BlobPart], { type: icon.mime })
+    }
+    for (const [name, type] of ICONS)
+      if (await fs?.exists(`${path}/${name}`))
+        return new Blob([(await fs!.readBytes(`${path}/${name}`)) as BlobPart], { type })
+  } catch {
+    // An unreadable picture is a missing one.
   }
+  return null
 }
 
-function confirm(
-  state: WorldsPanelMachine,
-  kind: string
-): { state: WorldsPanelMachine; handle: WorldsConfirmHandle } {
-  const handle: WorldsConfirmHandle = {
-    id: state.gate.bump(),
-    kind,
-    listAdmission: state.listGate.generation
-  }
-  return {
-    state: { ...state, phase: 'confirming', confirmation: handle, busyPath: null },
-    handle
-  }
-}
+export type Worlds = ReturnType<typeof createWorlds>
 
-function beginWorldsBusy(
-  state: WorldsPanelMachine,
-  path: string,
-  handle?: WorldsConfirmHandle | null
-): WorldsPanelMachine {
-  assertPhase(state.phase, ['idle', 'confirming', 'busy'] as const, 'busy')
-  if (handle && state.confirmation && state.confirmation.id !== handle.id) return state
-  return {
-    ...state,
-    phase: 'busy',
-    busyPath: path,
-    confirmation: null
-  }
-}
-
-function finishWorldsBusy(state: WorldsPanelMachine): WorldsPanelMachine {
-  if (state.phase !== 'busy') return state
-  return { ...state, phase: 'idle', busyPath: null }
-}
-
-function clearWorldsConfirm(state: WorldsPanelMachine): WorldsPanelMachine {
-  if (state.phase !== 'confirming') return state
-  return { ...state, phase: 'idle', confirmation: null }
-}
-
-function bumpWorldsList(state: WorldsPanelMachine): { state: WorldsPanelMachine; token: number } {
-  const token = state.listGate.bump()
-  return { state, token }
-}
-
-/** Installed worlds are known by the name Minecraft shows, not by their folder. */
-const shownName = (world: Pick<WorldEntry, 'name' | 'displayName'>) =>
-  world.displayName ?? world.name
-
-const NO_ROOTS: WorldsPanelSnapshot['minecraftRoots'] = []
-
-export function useWorldsPanel(options: PanelDependencies & { active?: () => boolean }) {
-  const host = options.host
+/** What the World Explorer reads and does: worlds of the project, of Minecraft and of the server. */
+export function createWorlds(options: PanelDependencies & { active: () => boolean }) {
+  const { host } = options
   const owner = usePanelOwner(options)
+  const revision = owner.revision[0]
   const { worldSyncBackup } = useIdePrefs()
+  const [draft, update] = createPanelDraft(host, 'worlds', { filter: '' })
+  // Another project starts over with these.
+  const [listing, setListing] = createSignal<Listing | null>(() => (revision(), null))
+  const [loading, setLoading] = createSignal(() => (revision(), false))
+  const [error, setError] = createSignal<string | null>(() => (revision(), null))
+  const [busy, setBusy] = createSignal(() => (revision(), false))
+  const [previews, setPreviews] = createStore<Record<string, string>>({})
 
-  let panel: WorldsPanelMachine = initialWorldsPanel()
-  type Pending = {
-    handle: WorldsConfirmHandle
-    row: WorldRow
-    admission: ReturnType<typeof owner.capture>
-    projectPath: string | null
-    kind: 'sync' | 'delete' | 'pushServer'
-    plan?: WorldSyncPlan
-    direction?: WorldSyncDirection
-    backup: boolean
-  }
+  const onDesktop = () => host.runtimeKind === 'tauri'
+  const available = createMemo(() => (onDesktop() ? !!host.projectPath : !!host.fs))
+  const serverAvailable = createMemo(() => onDesktop() && !!host.projectPath)
+  const canSync = createMemo(() => onDesktop() && !!listing()?.minecraftRoots.length)
+  const relative = (path: string) =>
+    host.projectPath ? projectRelativeDocumentPath(path, host.projectPath) : path
 
-  const draft = {
-    listing: null as (WorldsList & { server: BdsWorlds | null; current(): boolean }) | null,
-    previews: {} as Record<string, string>,
-    filter: '',
-    loading: false,
-    busy: null as { path: string; current(): boolean } | null,
-    error: null as string | null,
-    confirmation: null as Pending | null
-  }
-  const [read, publish] = createSignal({ ...draft })
-  const commit = (edit: (state: typeof draft) => void) => {
-    edit(draft)
-    runWithOwner(null, () => publish({ ...draft }))
-  }
-  const available = createMemo(() =>
-    host.runtimeKind === 'tauri' ? !!host.projectPath : !!host.fs
-  )
-  const canSync = createMemo(
-    () => host.runtimeKind === 'tauri' && !!read().listing?.minecraftRoots.length
-  )
-  const serverAvailable = createMemo(() => host.runtimeKind === 'tauri' && !!host.projectPath)
-  const matches = (name: string) => name.toLowerCase().includes(read().filter.toLowerCase())
-  const rows = createMemo<WorldRow[]>(() => [
-    ...(
-      [
-        ['project', read().listing?.projectWorlds ?? []],
-        ['minecraft', read().listing?.minecraftWorlds ?? []]
-      ] as const
-    ).flatMap(([location, worlds]) =>
+  const worlds = createMemo(() => {
+    const list = listing()
+    const rows = (location: 'project' | 'minecraft', worlds: readonly WorldEntry[] = []) =>
       worlds
-        .filter(world => matches(world.name) || matches(world.displayName ?? ''))
-        .sort((left, right) => shownName(left).localeCompare(shownName(right)))
-        .map(world => ({
-          key: `${location}:${world.path}`,
-          name: world.name,
-          displayName: world.displayName,
-          edition: world.edition,
-          path: world.path,
-          subtitle:
-            location === 'project'
-              ? relative(world.path)
-              : (world.path.split(/[\\/]/).at(-1) ?? world.path),
+        .map(({ name, displayName, edition, path }): WorldRow => ({
+          key: `${location}:${path}`,
           location,
-          preview: read().previews[world.path],
-          busy: read().busy?.path === world.path
+          name,
+          title: displayName ?? name,
+          edition,
+          path,
+          subtitle: location === 'project' ? relative(path) : (path.split(/[\\/]/).at(-1) ?? path)
         }))
-    ),
-    ...(read().listing?.server?.worlds ?? [])
-      .filter(world => matches(world.name))
-      .map(world => ({
-        key: `server:${world.path}`,
-        name: world.name,
-        path: world.path,
-        location: 'server' as const,
-        active: world.active,
+        .sort((left, right) => left.title.localeCompare(right.title))
+    return {
+      project: rows('project', list?.projectWorlds),
+      minecraft: rows('minecraft', list?.minecraftWorlds),
+      server: (list?.server?.worlds ?? []).map(({ name, displayName, path, active }): WorldRow => ({
+        key: `server:${path}`,
+        location: 'server',
+        name,
+        title: name,
+        path,
+        active,
         subtitle:
-          [world.active ? 'Server world' : null, world.displayName].filter(Boolean).join(' · ') ||
-          'Dedicated server',
-        preview: read().previews[world.path],
-        busy: read().busy?.path === world.path
+          [active ? 'Server world' : null, displayName].filter(Boolean).join(' · ') ||
+          'Dedicated server'
       }))
-  ])
-  const revoke = () => {
-    for (const url of Object.values(draft.previews)) URL.revokeObjectURL(url)
-
-    commit(state => {
-      state.previews = {}
-    })
-  }
-  const relative = (path: string, projectPath = host.projectPath) =>
-    projectPath ? projectRelativeDocumentPath(path, projectPath) : path
-  async function preview(
-    world: WorldEntry,
-    listToken: number,
-    admission: ReturnType<typeof owner.capture>,
-    fs: typeof host.fs,
-    projectPath: string | null
-  ) {
-    try {
-      let bytes: Uint8Array
-      let mime: string
-      if (projectPath && host.runtimeKind === 'tauri') {
-        const icon = await (
-          await import('@salpland/ide-runtime/desktop')
-        ).loadNativeWorldIcon(projectPath, world.path)
-        if (!icon) return
-        bytes = icon.bytes
-
-        mime = icon.mime
-      } else {
-        if (!fs) return
-        let path: string | null = null
-        for (const name of ['world_icon.jpeg', 'world_icon.png']) {
-          if (!admission.current()) return
-          if (await fs.exists(`${world.path}/${name}`).catch(() => false)) {
-            path = `${world.path}/${name}`
-
-            break
-          }
-        }
-        if (!path || !admission.current()) return
-        bytes = await fs.readBytes(path)
-
-        mime = path.endsWith('.png') ? 'image/png' : 'image/jpeg'
-      }
-      if (!panel.listGate.isCurrent(listToken) || !admission.current()) return
-      if (draft.previews[world.path]) URL.revokeObjectURL(draft.previews[world.path]!)
-      commit(state => {
-        state.previews = {
-          ...draft.previews,
-          [world.path]: URL.createObjectURL(new Blob([bytes as BlobPart], { type: mime }))
-        }
-      })
-    } catch {
-      /* Missing icons use the shared media-row tile. */
+    } satisfies Record<WorldLocation, WorldRow[]>
+  })
+  const rows = createMemo(() => {
+    const query = draft.filter.toLowerCase()
+    const all = worlds()
+    if (!query) return all
+    const matching = (rows: WorldRow[]) =>
+      rows.filter(({ name, title }) => `${name}\n${title}`.toLowerCase().includes(query))
+    return {
+      project: matching(all.project),
+      minecraft: matching(all.minecraft),
+      server: matching(all.server)
     }
-  }
-  async function refreshList() {
-    const bumped = bumpWorldsList(panel)
-    panel = bumped.state
-    const listToken = bumped.token
-    const admission = owner.capture()
-    const fs = host.fs
-    const projectPath = host.projectPath
-    const desktop = host.runtimeKind === 'tauri'
-    if (!admission.current()) return
-    commit(state => {
-      state.error = null
+  })
+  const total = () => worlds().project.length + worlds().minecraft.length + worlds().server.length
+
+  /** Shows a world's picture, or none. Each one is freed when another takes its place. */
+  const show = (path: string, picture: Blob | null) =>
+    setPreviews(previews => {
+      if (previews[path]) URL.revokeObjectURL(previews[path])
+      if (picture) previews[path] = URL.createObjectURL(picture)
+      else delete previews[path]
     })
+  const keepPreviews = (paths: readonly string[]) => {
+    const kept = new Set(paths)
+    for (const path of Object.keys(previews)) if (!kept.has(path)) show(path, null)
+  }
+
+  const lists = createGenerationGate()
+  async function list({ fs, projectPath }: Pick<SidebarHost, 'fs' | 'projectPath'>) {
+    if (!projectPath) {
+      const projectWorlds = await listConfiguredWorlds(fs!)
+      return { projectWorlds, minecraftWorlds: [], minecraftRoots: [], server: null }
+    }
+    const native = await desktop()
+    const [installed, projectWorlds, server] = await Promise.all([
+      native.listNativeMinecraftWorlds(),
+      listConfiguredWorlds(projectPath),
+      native.nativeBdsServer.worlds(projectPath).catch(() => null)
+    ])
+    return { ...installed, projectWorlds, server }
+  }
+  async function reload() {
+    const token = lists.bump()
+    const admission = owner.capture()
+    const current = () => lists.isCurrent(token) && admission.current()
+    setError(null)
     if (!available()) {
-      commit(state => {
-        state.listing = null
-      })
-
-      revoke()
-
-      commit(state => {
-        state.loading = false
-      })
-
+      setListing(null)
+      setLoading(false)
+      keepPreviews([])
       return
     }
-    commit(state => {
-      state.loading = true
-    })
+    const source = { fs: host.fs, projectPath: onDesktop() ? host.projectPath : null }
+    setLoading(true)
     try {
-      let next: WorldsList
-      let serverWorlds: BdsWorlds | null = null
-      if (desktop && projectPath) {
-        const native = await import('@salpland/ide-runtime/desktop')
-        if (!admission.current()) return
-        // Native listing, configured project worlds, and BDS server worlds are independent IPC round-trips.
-        const [listing, projectWorlds, server] = await Promise.all([
-          native.listNativeMinecraftWorlds(),
-          listConfiguredWorlds(projectPath),
-          native.nativeBdsServer.worlds(projectPath).catch(() => null)
-        ])
-        next = { ...listing, projectWorlds }
-        serverWorlds = server
-      } else
-        next = {
-          projectWorlds: await listConfiguredWorlds(fs!),
-          minecraftWorlds: [],
-          minecraftRoots: []
-        }
-      if (!panel.listGate.isCurrent(listToken) || !admission.current()) return
-      revoke()
-
-      commit(state => {
-        state.listing = { ...next, server: serverWorlds, current: admission.current }
-      })
-      void Promise.all(
-        [...next.projectWorlds, ...next.minecraftWorlds].map(world =>
-          preview(world, listToken, admission, fs, projectPath)
-        )
-      )
+      const next = await list(source)
+      if (!current()) return
+      setListing(next)
+      const paths = [...next.projectWorlds, ...next.minecraftWorlds].map(world => world.path)
+      keepPreviews(paths)
+      for (const path of paths)
+        void loadIcon(source, path).then(picture => {
+          if (current()) show(path, picture)
+        })
     } catch (cause) {
-      if (panel.listGate.isCurrent(listToken) && admission.current()) {
-        commit(state => {
-          state.error = cause instanceof Error ? cause.message : String(cause)
-        })
-
-        commit(state => {
-          state.listing = null
-        })
-      }
+      if (!current()) return
+      setError(cause instanceof Error ? cause.message : String(cause))
+      setListing(null)
     } finally {
-      if (panel.listGate.isCurrent(listToken) && admission.current())
-        commit(state => {
-          state.loading = false
-        })
+      if (current()) setLoading(false)
     }
   }
-  async function runBusy(
-    row: WorldRow,
-    task: (admission: ReturnType<typeof owner.capture>) => Promise<unknown>,
-    handle?: WorldsConfirmHandle | null
-  ) {
-    if (draft.busy || owner.disposed) return
-    const admission = owner.capture()
-    panel = beginWorldsBusy(panel, row.path, handle)
-    commit(state => {
-      state.busy = { path: row.path, current: admission.current }
-    })
-    try {
-      await task(admission)
-    } catch (cause) {
-      if (admission.current()) owner.report(cause)
-    } finally {
-      if (admission.current()) {
-        panel = finishWorldsBusy(panel)
-        commit(state => {
-          state.busy = null
-        })
-      }
-    }
-  }
-  const act = (key: string, action: WorldAction) => {
-    const row = rows().find(row => row.key === key)
-    if (!row || !draft.listing?.current() || owner.disposed || draft.busy) return
-    const projectPath = host.projectPath
-    const backup = worldSyncBackup()
-    if (action === 'delete' || action === 'pushServer') {
-      if (
-        host.runtimeKind !== 'tauri' ||
-        (action === 'pushServer' && (row.location === 'server' || !serverAvailable()))
-      )
-        return
-      const started = confirm(panel, action)
-      panel = started.state
-      commit(state => {
-        state.confirmation = {
-          handle: started.handle,
-          row,
-          admission: owner.capture(),
-          projectPath,
-          kind: action,
-          backup
-        }
-      })
+  const refresh = () => owner.run(reload)
 
-      return
-    }
-    if (row.location === 'server') {
-      owner.run(() =>
-        runBusy(row, async admission => {
-          if (action === 'reveal') await host.revealNativePath?.(row.path)
-          else if (action === 'open' && projectPath && !row.active) {
-            const native = await import('@salpland/ide-runtime/desktop')
-            if (!admission.current()) return
-            await native.nativeBdsServer.selectWorld(projectPath, row.name)
-            if (admission.current()) await refreshList()
-          }
-        })
-      )
-      return
-    }
-    owner.run(() =>
-      runBusy(row, async admission => {
-        if (action === 'push' || action === 'pull') {
-          if (!projectPath || host.runtimeKind !== 'tauri' || (action === 'push' && !canSync()))
-            return
-          const native = await import('@salpland/ide-runtime/desktop')
-          if (!admission.current()) return
-          const direction = action
-          const plan = await native.planNativeWorldSync(projectPath, {
-            direction,
-            worldName: row.name,
-            backup
-          })
-          if (admission.current()) {
-            const started = confirm(panel, 'sync')
-            panel = started.state
-            commit(state => {
-              state.confirmation = {
-                handle: started.handle,
-                row,
-                admission,
-                projectPath,
-                kind: 'sync',
-                direction,
-                plan,
-                backup
-              }
-            })
-          }
-        } else if (action === 'open') {
-          if (row.location === 'project') host.previewWorld(row.path)
-          else await openMinecraftWorld(row.name, row.edition)
-        } else if (action === 'revealExplorer')
-          host.revealInExplorer(relative(row.path, projectPath))
-        else if (action === 'reveal')
-          await (row.location === 'minecraft'
-            ? host.revealNativePath?.(row.path)
-            : host.revealInFileManager?.(relative(row.path, projectPath)))
-        else {
-          if (row.location === 'server') return
-          const target = { name: row.name, path: row.path, location: row.location }
-          if (action === 'export') await host.exportWorld(target)
-          else await host.exportWorldTemplate(target)
-        }
-      })
-    )
-  }
-  const commands: WorldsPanelCommands = {
-    refresh() {
-      owner.run(refreshList)
-    },
-    filter(value) {
-      if (!owner.disposed)
-        commit(state => {
-          state.filter = value
-        })
-    },
-    create() {
-      if (!owner.disposed && available() && host.worldRoots[0]) host.createWorld(host.worldRoots[0])
-    },
-    createServer() {
-      if (!owner.disposed && serverAvailable()) host.createServerWorld()
-    },
-    openServer() {
-      if (!owner.disposed && serverAvailable()) host.openServerPanel()
-    },
-    act,
-    async settle(handleId, confirmed) {
-      const pending = draft.confirmation
-      if (!pending || handleId !== pending.handle.id || draft.busy) return
-      panel = clearWorldsConfirm(panel)
-      commit(state => {
-        state.confirmation = null
-      })
-      if (!confirmed || !pending.admission.current()) return
-      await runBusy(
-        pending.row,
-        async () => {
-          const native = await import('@salpland/ide-runtime/desktop')
-          if (!pending.admission.current()) return
-          if (pending.kind === 'pushServer') {
-            if (pending.projectPath)
-              await native.nativeBdsServer.pushWorld(pending.projectPath, pending.row.path, {
-                replace: true
-              })
-          } else if (pending.kind === 'delete' && pending.row.location === 'server') {
-            if (pending.projectPath)
-              await native.nativeBdsServer.deleteWorld(pending.projectPath, pending.row.name)
-          } else if (pending.kind === 'delete') {
-            if (pending.row.location === 'minecraft')
-              await native.deleteInstalledWorld(pending.row.path)
-            else if (pending.projectPath)
-              await native.deleteConfiguredWorld(pending.projectPath, pending.row.path)
-          } else if (pending.projectPath && pending.plan) {
-            await native.executeNativeWorldSync(pending.projectPath, pending.plan)
-          }
-          if (pending.admission.current()) await refreshList()
-        },
-        pending.handle
-      )
-    },
-    prepareMenu(key) {
-      const row = rows().find(row => row.key === key)
-      if (!row) return owner.menu([])
-      const item = (label: string, icon: string, action: WorldAction, disabled = false) => ({
-        label,
-        icon,
-        disabled: disabled || !!draft.busy,
-        run: () => act(row.key, action)
-      })
-      if (row.location === 'server') {
-        return owner.menu([
-          [item(row.active ? 'Active' : 'Activate', 'circle-check', 'open', !!row.active)],
-          [
-            item('Reveal in File Manager', 'folder-open', 'reveal', !host.revealNativePath),
-            {
-              label: 'Copy Name',
-              icon: 'copy',
-              run: () => writeClipboardText(row.name)
-            }
-          ],
-          [{ ...item('Delete…', 'trash-2', 'delete'), danger: true }]
-        ])
-      }
-      return owner.menu([
-        [
-          item(row.location === 'project' ? 'Open Preview' : 'Open in Minecraft', 'eye', 'open'),
-          item(
-            row.location === 'project' ? 'Push to Minecraft…' : 'Pull into Project…',
-            row.location === 'project' ? 'upload' : 'download',
-            row.location === 'project' ? 'push' : 'pull',
-            row.location === 'project' ? !canSync() : !host.projectPath
-          )
-        ],
-        [item('Push to Server…', 'server', 'pushServer', !serverAvailable())],
-        [
-          item('Export .mcworld', 'globe', 'export'),
-          item('Export .mctemplate', 'package', 'template'),
-          { label: 'Copy Name', icon: 'copy', run: () => writeClipboardText(row.name) }
-        ],
-        [
-          item(
-            'Reveal in File Manager',
-            'folder-open',
-            'reveal',
-            row.location === 'minecraft' ? !host.revealNativePath : !host.revealInFileManager
-          ),
-          item('Reveal in Explorer', 'locate-fixed', 'revealExplorer', row.location !== 'project'),
-          { ...item('Delete…', 'trash-2', 'delete', host.runtimeKind !== 'tauri'), danger: true }
-        ]
-      ])
-    },
-    runMenu: owner.runMenu
-  }
-  let worldsActivated = false
+  // Minecraft can change its worlds at any time, so the list is read again whenever it shows.
+  const active = createMemo(() => options.active())
   createEffect(
-    () =>
-      [
-        options.active ? options.active() : true,
-        host.fs,
-        host.projectPath,
-        host.runtimeKind,
-        host.refreshRevision,
-        owner.revision[0]()
-      ] as const,
-    ([active]) => {
-      const retired = draft.listing && !draft.listing.current()
-      if (retired) revoke()
-      commit(state => {
-        if (retired) state.listing = null
-        panel = clearWorldsConfirm(panel)
-        state.confirmation = null
-        // A retired action can no longer clear its own busy phase.
-        if (state.busy && !state.busy.current()) {
-          panel = finishWorldsBusy(panel)
-          state.busy = null
-        }
-      })
-
-      if (!active && !worldsActivated) return
-      worldsActivated = true
-      owner.run(refreshList)
+    () => active() && [host.fs, host.projectPath, onDesktop(), host.refreshRevision, revision()],
+    shows => {
+      if (!shows) return
+      owner.dismiss()
+      refresh()
     }
   )
   onCleanup(() => {
-    bumpWorldsList(panel)
+    lists.dispose()
+    for (const url of Object.values(previews)) URL.revokeObjectURL(url)
+  })
 
-    revoke()
-  })
-  const total = createMemo(() => {
-    const { listing } = read()
-    return listing
-      ? listing.projectWorlds.length +
-          listing.minecraftWorlds.length +
-          (listing.server?.worlds.length ?? 0)
-      : 0
-  })
-  const confirmation = createMemo<WorldsPanelSnapshot['confirmation']>(() => {
-    const pending = read().confirmation
-    return pending
-      ? {
-          token: pending.handle.id,
-          kind: pending.kind,
-          name: shownName(pending.row),
-          plan: pending.plan,
-          action:
-            pending.kind === 'pushServer'
-              ? 'Push'
-              : pending.plan
-                ? syncActionLabel(pending.plan)
-                : 'Delete',
-          description:
-            pending.kind === 'pushServer'
-              ? 'Copies the world to the dedicated server. A server world with the same name is replaced; a running server on that world restarts.'
-              : pending.plan
-                ? `${pending.plan.source} → ${pending.plan.destination}.${pending.plan.destinationExists ? ' The destination will be overwritten.' : ''}${pending.backup ? ' A timestamped backup is kept.' : ''}`
-                : 'This permanently removes the world and its files.'
-        }
-      : null
-  })
-  const state: WorldsPanelSnapshot = live({
-    revision: () => owner.revision[0](),
-    loading: () => read().loading,
-    error: () => read().error,
+  /** Runs one action at a time, and lets the next project act before it is done. */
+  async function exclusively(work: (current: () => boolean) => Promise<unknown>) {
+    if (busy() || owner.disposed) return
+    const { current } = owner.capture()
+    setBusy(true)
+    try {
+      await work(current)
+    } finally {
+      if (current()) setBusy(false)
+    }
+  }
+
+  function confirmPush(row: WorldRow, projectPath: string) {
+    owner.confirm({
+      title: `Push “${row.title}” to the server?`,
+      description:
+        'Copies the world to the dedicated server. A server world with the same name is replaced; a running server on that world restarts.',
+      confirmLabel: 'Push',
+      run: () =>
+        exclusively(async current => {
+          const { nativeBdsServer } = await desktop()
+          if (!current()) return
+          await nativeBdsServer.pushWorld(projectPath, row.path, { replace: true })
+          if (current()) await reload()
+        })
+    })
+  }
+  function confirmDelete(row: WorldRow, projectPath: string | null) {
+    owner.confirm({
+      title: `Delete “${row.title}”?`,
+      description: 'This permanently removes the world and its files.',
+      confirmLabel: 'Delete',
+      danger: true,
+      run: () =>
+        exclusively(async current => {
+          const native = await desktop()
+          if (!current()) return
+          if (row.location === 'minecraft') await native.deleteInstalledWorld(row.path)
+          else if (!projectPath) return
+          else if (row.location === 'server')
+            await native.nativeBdsServer.deleteWorld(projectPath, row.name)
+          else await native.deleteConfiguredWorld(projectPath, row.path)
+          if (current()) await reload()
+        })
+    })
+  }
+  async function planSync(
+    row: WorldRow,
+    projectPath: string,
+    direction: WorldSyncDirection,
+    current: () => boolean
+  ) {
+    const backup = worldSyncBackup()
+    const native = await desktop()
+    if (!current()) return
+    const plan = await native.planNativeWorldSync(projectPath, {
+      direction,
+      worldName: row.name,
+      backup
+    })
+    if (!current()) return
+    owner.confirm({
+      title: `Sync “${row.title}”?`,
+      description: `${plan.source} → ${plan.destination}.${plan.destinationExists ? ' The destination will be overwritten.' : ''}${backup ? ' A timestamped backup is kept.' : ''}`,
+      confirmLabel: syncActionLabel(plan),
+      run: () =>
+        exclusively(async current => {
+          // The host gets what the user saw, so it can refuse other folders.
+          await native.executeNativeWorldSync(projectPath, plan)
+          if (current()) await reload()
+        })
+    })
+  }
+
+  function act(row: WorldRow, action: WorldAction) {
+    if (busy() || !listing()) return
+    const { projectPath } = host
+    if (action === 'delete') {
+      if (onDesktop()) confirmDelete(row, projectPath)
+      return
+    }
+    if (action === 'pushServer') {
+      if (serverAvailable() && row.location !== 'server') confirmPush(row, projectPath!)
+      return
+    }
+    owner.run(() =>
+      exclusively(async current => {
+        const { location, name, path } = row
+        if (action === 'reveal')
+          await (location === 'project'
+            ? host.revealInFileManager?.(relative(path))
+            : host.revealNativePath?.(path))
+        else if (location === 'server') {
+          if (action !== 'open' || !projectPath || row.active) return
+          const { nativeBdsServer } = await desktop()
+          if (!current()) return
+          await nativeBdsServer.selectWorld(projectPath, name)
+          if (current()) await reload()
+        } else if (action === 'open') {
+          if (location === 'project') host.previewWorld(path)
+          else await openMinecraftWorld(name, row.edition)
+        } else if (action === 'push' || action === 'pull') {
+          if (serverAvailable() && (action === 'pull' || canSync()))
+            await planSync(row, projectPath!, action, current)
+        } else if (action === 'revealExplorer') host.revealInExplorer(relative(path))
+        else if (action === 'export') await host.exportWorld({ name, path, location })
+        else await host.exportWorldTemplate({ name, path, location })
+      })
+    )
+  }
+
+  function rowMenu(key: string | null) {
+    const row = Object.values(rows())
+      .flat()
+      .find(row => row.key === key)
+    if (!row) return owner.menu([])
+    const item = (label: string, icon: string, action: WorldAction, enabled = true) => ({
+      label,
+      icon,
+      disabled: !enabled || busy(),
+      run: () => act(row, action)
+    })
+    const copyName = { label: 'Copy Name', icon: 'copy', run: () => writeClipboardText(row.name) }
+    const remove = { ...item('Delete…', 'trash-2', 'delete', onDesktop()), danger: true }
+    if (row.location === 'server')
+      return owner.menu([
+        [item(row.active ? 'Active' : 'Activate', 'circle-check', 'open', !row.active)],
+        [
+          item('Reveal in File Manager', 'folder-open', 'reveal', !!host.revealNativePath),
+          copyName
+        ],
+        [remove]
+      ])
+    const own = row.location === 'project'
+    return owner.menu([
+      [
+        item(own ? 'Open Preview' : 'Open in Minecraft', 'eye', 'open'),
+        own
+          ? item('Push to Minecraft…', 'upload', 'push', canSync())
+          : item('Pull into Project…', 'download', 'pull', !!host.projectPath)
+      ],
+      [item('Push to Server…', 'server', 'pushServer', serverAvailable())],
+      [
+        item('Export .mcworld', 'globe', 'export'),
+        item('Export .mctemplate', 'package', 'template'),
+        copyName
+      ],
+      [
+        item(
+          'Reveal in File Manager',
+          'folder-open',
+          'reveal',
+          !!(own ? host.revealInFileManager : host.revealNativePath)
+        ),
+        item('Reveal in Explorer', 'locate-fixed', 'revealExplorer', own),
+        remove
+      ]
+    ])
+  }
+
+  return {
+    revision,
+    filter: () => draft.filter,
+    setFilter: (filter: string) => update({ filter }),
     available,
-    desktop: () => host.runtimeKind === 'tauri',
-    listed: () => read().listing !== null,
-    total,
-    projectRoot: () => host.worldRoots[0] ?? null,
-    minecraftRoots: () => read().listing?.minecraftRoots ?? NO_ROOTS,
-    filter: () => read().filter,
-    rows,
-    canCreate: () => available() && !!host.worldRoots[0],
-    canSync,
-    busy: () => !!read().busy,
+    desktop: onDesktop,
     serverAvailable,
-    confirmation
-  })
-  return { state, commands }
+    canSync,
+    canCreate: () => available() && !!host.worldRoots[0],
+    projectRoot: () => host.worldRoots[0],
+    /** Whether the worlds were listed. */
+    listed: () => listing() !== null,
+    /** Whether Minecraft's worlds folder is somewhere. */
+    minecraftFound: () => !!listing()?.minecraftRoots.length,
+    loading,
+    error,
+    busy,
+    total,
+    rows,
+    preview: (row: WorldRow) => previews[row.path],
+    refresh,
+    create: () => {
+      if (available() && host.worldRoots[0]) host.createWorld(host.worldRoots[0])
+    },
+    createServer: () => host.createServerWorld(),
+    openServer: () => host.openServerPanel(),
+    act,
+    confirmation: owner.confirmation,
+    settle: owner.settle,
+    rowMenu,
+    runMenu: owner.runMenu
+  }
 }

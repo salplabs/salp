@@ -10,24 +10,38 @@ import {
   SidebarSection,
   SidebarSections,
   SidebarView,
-  useSidebarSections
+  useSidebarSections,
+  type SidebarAction
 } from '@salpland/ui'
+import type { WorldAction, WorldRow, Worlds } from '../runtime/panels/worlds'
 import { useSidebarPanelFocus } from '../sidebar/SidebarContext'
 import { PanelLoading } from './PanelLoading'
 import { PanelTree } from './PanelTree'
-import type { WorldsPanelCommands, WorldsPanelSnapshot } from './contracts'
 
-const sectionTitle = {
-  project: 'Project Worlds',
-  minecraft: 'Minecraft Worlds',
-  server: 'Server Worlds'
-} as const
-const sectionIcon = { project: 'map', minecraft: 'globe', server: 'server' } as const
-const emptyTitle = {
-  project: 'No project worlds',
-  minecraft: 'No Minecraft worlds installed',
-  server: 'No server worlds yet'
-} as const
+const SECTIONS = [
+  {
+    id: 'project',
+    title: 'Project Worlds',
+    icon: 'map',
+    rowIcon: 'globe',
+    empty: 'No project worlds'
+  },
+  {
+    id: 'minecraft',
+    title: 'Minecraft Worlds',
+    icon: 'globe',
+    rowIcon: 'box',
+    empty: 'No Minecraft worlds installed'
+  },
+  {
+    id: 'server',
+    title: 'Server Worlds',
+    icon: 'server',
+    rowIcon: 'server',
+    empty: 'No server worlds yet'
+  }
+] as const
+type Section = (typeof SECTIONS)[number]
 
 /** Register under SidebarSections so a navigation request can expand it. */
 function WorldsPanelFocus(props: { focus(): void; clearFilter(): void }) {
@@ -42,37 +56,55 @@ function WorldsPanelFocus(props: { focus(): void; clearFilter(): void }) {
   return null
 }
 
-export function WorldsPanel(props: { state: WorldsPanelSnapshot; commands: WorldsPanelCommands }) {
-  // Each section owns its creation action, so it stays reachable while collapsed.
-  const sectionActions = (location: 'project' | 'minecraft' | 'server') =>
-    location === 'project'
-      ? [
-          {
-            id: 'new-world',
-            label: 'New World…',
-            icon: 'plus',
-            disabled: !props.state.canCreate,
-            run: () => props.commands.create()
-          }
-        ]
-      : location === 'server'
-        ? [
-            {
-              id: 'open-server',
-              label: 'Open Server Panel',
-              icon: 'server',
-              run: () => props.commands.openServer()
-            },
-            {
-              id: 'new-server-world',
-              label: 'New World…',
-              icon: 'plus',
-              disabled: props.state.busy,
-              run: () => props.commands.createServer()
-            }
-          ]
-        : undefined
+export function WorldsPanel(props: { worlds: Worlds }) {
   let filter: HTMLInputElement | undefined
+  const actions: SidebarAction[] = [
+    {
+      id: 'refresh',
+      label: 'Refresh Worlds',
+      icon: 'refresh-cw',
+      get disabled() {
+        return !props.worlds.available()
+      },
+      get loading() {
+        return props.worlds.loading()
+      },
+      run: () => props.worlds.refresh()
+    }
+  ]
+  // Each section owns its creation action, so it stays reachable while collapsed.
+  const sectionActions: Partial<Record<Section['id'], SidebarAction[]>> = {
+    project: [
+      {
+        id: 'new-world',
+        label: 'New World…',
+        icon: 'plus',
+        get disabled() {
+          return !props.worlds.canCreate()
+        },
+        run: () => props.worlds.create()
+      }
+    ],
+    server: [
+      {
+        id: 'open-server',
+        label: 'Open Server Panel',
+        icon: 'server',
+        run: () => props.worlds.openServer()
+      },
+      {
+        id: 'new-server-world',
+        label: 'New World…',
+        icon: 'plus',
+        get disabled() {
+          return props.worlds.busy()
+        },
+        run: () => props.worlds.createServer()
+      }
+    ]
+  }
+  const offered = ({ id }: Section) =>
+    id === 'project' || (id === 'server' ? props.worlds.serverAvailable() : props.worlds.desktop())
   return (
     <SidebarView
       title="World Explorer"
@@ -80,34 +112,25 @@ export function WorldsPanel(props: { state: WorldsPanelSnapshot; commands: World
       eyebrow="Minecraft"
       description="Open and sync local worlds"
       meta={
-        props.state.listed ? (
-          <span>{`${props.state.total} ${props.state.total === 1 ? 'world' : 'worlds'}`}</span>
-        ) : undefined
+        <Show when={props.worlds.listed()}>
+          <span>{`${props.worlds.total()} ${props.worlds.total() === 1 ? 'world' : 'worlds'}`}</span>
+        </Show>
       }
-      busy={props.state.loading || props.state.busy}
-      actions={[
-        {
-          id: 'refresh',
-          label: 'Refresh Worlds',
-          icon: 'refresh-cw',
-          disabled: !props.state.available,
-          loading: props.state.loading,
-          run: () => props.commands.refresh()
-        }
-      ]}
+      busy={props.worlds.loading() || props.worlds.busy()}
+      actions={actions}
       toolbar={
         <Show
           when={
-            props.state.available &&
-            props.state.listed &&
-            (props.state.total > 4 || !!props.state.filter)
+            props.worlds.available() &&
+            props.worlds.listed() &&
+            (props.worlds.total() > 4 || !!props.worlds.filter())
           }
         >
           <SidebarFilterInput
             label="Filter worlds"
             placeholder="Filter worlds"
-            value={props.state.filter}
-            onValueChange={value => props.commands.filter(value)}
+            value={props.worlds.filter()}
+            onValueChange={value => props.worlds.setFilter(value)}
             inputRef={element => {
               filter = element
             }}
@@ -115,11 +138,11 @@ export function WorldsPanel(props: { state: WorldsPanelSnapshot; commands: World
         </Show>
       }
     >
-      <Show when={props.state.error}>
-        <SidebarNotice tone="danger">{props.state.error}</SidebarNotice>
+      <Show when={props.worlds.error()}>
+        <SidebarNotice tone="danger">{props.worlds.error()}</SidebarNotice>
       </Show>
       <Show
-        when={props.state.available}
+        when={props.worlds.available()}
         fallback={
           <Empty
             variant="sidebar"
@@ -133,225 +156,60 @@ export function WorldsPanel(props: { state: WorldsPanelSnapshot; commands: World
         <SidebarSections storageKey="worlds">
           <WorldsPanelFocus
             focus={() => filter?.focus({ preventScroll: true })}
-            clearFilter={() => props.commands.filter('')}
+            clearFilter={() => props.worlds.setFilter('')}
           />
-          <For each={['project', 'minecraft', 'server'] as const}>
-            {location => (
-              <Show
-                when={
-                  location === 'project' ||
-                  (props.state.desktop && (location !== 'server' || props.state.serverAvailable))
-                }
-              >
+          <For each={SECTIONS}>
+            {section => (
+              <Show when={offered(section)}>
                 <SidebarSection
-                  id={location}
-                  title={sectionTitle[location]}
-                  icon={sectionIcon[location]}
-                  count={props.state.rows.filter(row => row.location === location).length}
-                  actions={sectionActions(location)}
+                  id={section.id}
+                  title={section.title}
+                  icon={section.icon}
+                  count={props.worlds.rows()[section.id].length}
+                  actions={sectionActions[section.id]}
                 >
                   <Show
-                    when={
-                      location !== 'minecraft' ||
-                      !props.state.listed ||
-                      props.state.minecraftRoots.length
-                    }
-                    fallback={
-                      <Empty
-                        variant="sidebar"
-                        compact
-                        icon="search-x"
-                        tone="warning"
-                        title="Minecraft worlds folder not found"
-                        description="Install Minecraft Bedrock or set SALP_COM_MOJANG_PATH to your com.mojang folder."
-                      />
-                    }
+                    when={props.worlds.rows()[section.id].length}
+                    fallback={<NoWorlds section={section} worlds={props.worlds} />}
                   >
-                    <Show
-                      when={props.state.rows.some(row => row.location === location)}
-                      fallback={
-                        props.state.loading && !props.state.listed ? (
-                          <PanelLoading label="Loading worlds" />
-                        ) : (
-                          <Empty
-                            variant="sidebar"
-                            compact
-                            icon={
-                              location === 'project'
-                                ? 'map'
-                                : location === 'server'
-                                  ? 'server'
-                                  : 'box'
-                            }
-                            title={props.state.filter ? 'No matching worlds' : emptyTitle[location]}
-                            description={
-                              props.state.filter
-                                ? undefined
-                                : location === 'project'
-                                  ? `Create a world in ${props.state.projectRoot ?? 'the configured worlds folder'} to preview and sync it.`
-                                  : location === 'server'
-                                    ? 'Create a test world, or push a project or Minecraft world here to test with it.'
-                                    : undefined
-                            }
-                            actions={
-                              props.state.filter ? undefined : location === 'project' ? (
-                                <Button
-                                  size="sm"
-                                  variant="soft"
-                                  icon="plus"
-                                  label="New World"
-                                  disabled={!props.state.canCreate}
-                                  onClick={() => props.commands.create()}
-                                />
-                              ) : location === 'server' ? (
-                                <Button
-                                  size="sm"
-                                  variant="soft"
-                                  icon="plus"
-                                  label="New World"
-                                  onClick={() => props.commands.createServer()}
-                                />
-                              ) : undefined
-                            }
-                          />
-                        )
-                      }
-                    >
-                      <PanelTree
-                        revision={props.state.revision}
-                        label={sectionTitle[location]}
-                        items={props.state.rows.filter(row => row.location === location)}
-                        itemKey={row => row.key}
-                        rowHeight={48}
-                        typeAheadLabel={row => row.displayName ?? row.name}
-                        onOpen={row => props.commands.act(row.key, 'open')}
-                        prepareMenu={key => props.commands.prepareMenu(key)}
-                        runMenu={id => props.commands.runMenu(id)}
-                        renderRow={context => (
-                          <SidebarMediaRow
-                            title={context.item.displayName ?? context.item.name}
-                            subtitle={context.item.subtitle}
-                            icon={
-                              location === 'project'
-                                ? 'globe'
-                                : location === 'server'
-                                  ? 'server'
-                                  : 'box'
-                            }
-                            image={context.item.preview}
-                            selected={context.selected}
-                            focused={context.focused}
-                            actions={
-                              <Show
-                                when={location !== 'server'}
-                                fallback={
-                                  <Show
-                                    when={!context.item.active}
-                                    fallback={
-                                      <span class="px-1 text-2xs text-[var(--salp-text-muted)]">
-                                        Active
-                                      </span>
-                                    }
-                                  >
-                                    <TreeActionButton
-                                      icon="circle-check"
-                                      label="Activate"
-                                      size="xs"
-                                      variant="ghost"
-                                      disabled={props.state.busy}
-                                      onClick={event => {
-                                        event.stopPropagation()
-                                        props.commands.act(context.item.key, 'open')
-                                      }}
-                                    />
-                                  </Show>
-                                }
-                              >
-                                <TreeActionButton
-                                  icon={location === 'project' ? 'eye' : 'play'}
-                                  label={location === 'project' ? 'Open' : 'Play'}
-                                  size="xs"
-                                  variant="ghost"
-                                  disabled={props.state.busy}
-                                  onClick={event => {
-                                    event.stopPropagation()
-
-                                    props.commands.act(context.item.key, 'open')
-                                  }}
-                                />
-                                <TreeActionButton
-                                  icon="globe"
-                                  label="Export .mcworld"
-                                  size="xs"
-                                  variant="ghost"
-                                  disabled={props.state.busy}
-                                  onClick={event => {
-                                    event.stopPropagation()
-
-                                    props.commands.act(context.item.key, 'export')
-                                  }}
-                                />
-                                <TreeActionButton
-                                  icon="package"
-                                  label="Export .mctemplate"
-                                  size="xs"
-                                  variant="ghost"
-                                  disabled={props.state.busy}
-                                  onClick={event => {
-                                    event.stopPropagation()
-
-                                    props.commands.act(context.item.key, 'template')
-                                  }}
-                                />
-                                <Show when={props.state.desktop}>
-                                  <TreeActionButton
-                                    icon={location === 'project' ? 'upload' : 'download'}
-                                    label={
-                                      location === 'project'
-                                        ? 'Push to Minecraft'
-                                        : 'Pull into Project'
-                                    }
-                                    size="xs"
-                                    variant="ghost"
-                                    disabled={
-                                      props.state.busy ||
-                                      (location === 'project' && !props.state.canSync)
-                                    }
-                                    onClick={event => {
-                                      event.stopPropagation()
-
-                                      props.commands.act(
-                                        context.item.key,
-                                        location === 'project' ? 'push' : 'pull'
-                                      )
-                                    }}
-                                  />
-                                </Show>
-                                <Show when={props.state.serverAvailable}>
-                                  <TreeActionButton
-                                    icon="server"
-                                    label="Push to Server"
-                                    size="xs"
-                                    variant="ghost"
-                                    disabled={props.state.busy}
-                                    onClick={event => {
-                                      event.stopPropagation()
-                                      props.commands.act(context.item.key, 'pushServer')
-                                    }}
-                                  />
-                                </Show>
-                              </Show>
-                            }
-                          />
-                        )}
-                      />
-                    </Show>
+                    <PanelTree
+                      revision={props.worlds.revision()}
+                      label={section.title}
+                      items={props.worlds.rows()[section.id]}
+                      itemKey={row => row.key}
+                      rowHeight={48}
+                      typeAheadLabel={row => row.title}
+                      onOpen={row => props.worlds.act(row, 'open')}
+                      prepareMenu={key => props.worlds.rowMenu(key)}
+                      runMenu={id => props.worlds.runMenu(id)}
+                      renderRow={context => (
+                        <SidebarMediaRow
+                          title={context.item.title}
+                          subtitle={context.item.subtitle}
+                          icon={section.rowIcon}
+                          image={props.worlds.preview(context.item)}
+                          selected={context.selected}
+                          focused={context.focused}
+                          actions={
+                            section.id === 'server' ? (
+                              <ServerWorldActions row={context.item} worlds={props.worlds} />
+                            ) : (
+                              <WorldActions
+                                row={context.item}
+                                own={section.id === 'project'}
+                                worlds={props.worlds}
+                              />
+                            )
+                          }
+                        />
+                      )}
+                    />
                   </Show>
                 </SidebarSection>
               </Show>
             )}
           </For>
-          <Show when={!props.state.desktop}>
+          <Show when={!props.worlds.desktop()}>
             <SidebarNotice icon="monitor">
               Syncing with Minecraft is available in Salp Desktop.
             </SidebarNotice>
@@ -359,25 +217,152 @@ export function WorldsPanel(props: { state: WorldsPanelSnapshot; commands: World
         </SidebarSections>
       </Show>
       <ConfirmationDialog
-        ticket={
-          props.state.confirmation
-            ? {
-                id: props.state.confirmation.token,
-                title:
-                  props.state.confirmation.kind === 'delete'
-                    ? `Delete “${props.state.confirmation.name}”?`
-                    : props.state.confirmation.kind === 'pushServer'
-                      ? `Push “${props.state.confirmation.name}” to the server?`
-                      : `Sync “${props.state.confirmation.name}”?`,
-                description: props.state.confirmation.description,
-                confirmLabel: props.state.confirmation.action,
-                danger: props.state.confirmation.kind === 'delete'
-              }
-            : null
-        }
-        pending={props.state.busy}
-        onResolve={(token, confirmed) => props.commands.settle(Number(token), confirmed)}
+        ticket={props.worlds.confirmation()}
+        pending={props.worlds.busy()}
+        onResolve={(id, confirmed) => props.worlds.settle(id, confirmed)}
       />
     </SidebarView>
+  )
+}
+
+function NoWorlds(props: { section: Section; worlds: Worlds }) {
+  const id = () => props.section.id
+  const filtered = () => !!props.worlds.filter()
+  const description = () => {
+    if (filtered()) return undefined
+    if (id() === 'project')
+      return `Create a world in ${props.worlds.projectRoot() ?? 'the configured worlds folder'} to preview and sync it.`
+    return id() === 'server'
+      ? 'Create a test world, or push a project or Minecraft world here to test with it.'
+      : undefined
+  }
+  return (
+    <Show
+      when={props.worlds.listed() || !props.worlds.loading()}
+      fallback={<PanelLoading label="Loading worlds" />}
+    >
+      <Show
+        when={id() !== 'minecraft' || !props.worlds.listed() || props.worlds.minecraftFound()}
+        fallback={
+          <Empty
+            variant="sidebar"
+            compact
+            icon="search-x"
+            tone="warning"
+            title="Minecraft worlds folder not found"
+            description="Install Minecraft Bedrock or set SALP_COM_MOJANG_PATH to your com.mojang folder."
+          />
+        }
+      >
+        <Empty
+          variant="sidebar"
+          compact
+          icon={id() === 'minecraft' ? 'box' : props.section.icon}
+          title={filtered() ? 'No matching worlds' : props.section.empty}
+          description={description()}
+          actions={
+            <Show when={!filtered() && id() !== 'minecraft'}>
+              <Button
+                size="sm"
+                variant="soft"
+                icon="plus"
+                label="New World"
+                disabled={id() === 'project' && !props.worlds.canCreate()}
+                onClick={() =>
+                  id() === 'project' ? props.worlds.create() : props.worlds.createServer()
+                }
+              />
+            </Show>
+          }
+        />
+      </Show>
+    </Show>
+  )
+}
+
+function WorldButton(props: {
+  row: WorldRow
+  worlds: Worlds
+  action: WorldAction
+  icon: string
+  label: string
+  disabled?: boolean
+}) {
+  return (
+    <TreeActionButton
+      icon={props.icon}
+      label={props.label}
+      size="xs"
+      variant="ghost"
+      disabled={props.worlds.busy() || props.disabled}
+      onClick={event => {
+        event.stopPropagation()
+        props.worlds.act(props.row, props.action)
+      }}
+    />
+  )
+}
+
+function ServerWorldActions(props: { row: WorldRow; worlds: Worlds }) {
+  return (
+    <Show
+      when={!props.row.active}
+      fallback={<span class="px-1 text-2xs text-[var(--salp-text-muted)]">Active</span>}
+    >
+      <WorldButton
+        row={props.row}
+        worlds={props.worlds}
+        action="open"
+        icon="circle-check"
+        label="Activate"
+      />
+    </Show>
+  )
+}
+
+function WorldActions(props: { row: WorldRow; own: boolean; worlds: Worlds }) {
+  return (
+    <>
+      <WorldButton
+        row={props.row}
+        worlds={props.worlds}
+        action="open"
+        icon={props.own ? 'eye' : 'play'}
+        label={props.own ? 'Open' : 'Play'}
+      />
+      <WorldButton
+        row={props.row}
+        worlds={props.worlds}
+        action="export"
+        icon="globe"
+        label="Export .mcworld"
+      />
+      <WorldButton
+        row={props.row}
+        worlds={props.worlds}
+        action="template"
+        icon="package"
+        label="Export .mctemplate"
+      />
+      <Show when={props.worlds.desktop()}>
+        <WorldButton
+          row={props.row}
+          worlds={props.worlds}
+          action={props.own ? 'push' : 'pull'}
+          icon={props.own ? 'upload' : 'download'}
+          label={props.own ? 'Push to Minecraft' : 'Pull into Project'}
+          disabled={props.own && !props.worlds.canSync()}
+        />
+      </Show>
+      <Show when={props.worlds.serverAvailable()}>
+        <WorldButton
+          row={props.row}
+          worlds={props.worlds}
+          action="pushServer"
+          icon="server"
+          label="Push to Server"
+        />
+      </Show>
+    </>
   )
 }

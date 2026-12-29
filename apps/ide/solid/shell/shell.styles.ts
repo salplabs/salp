@@ -107,7 +107,7 @@ export const shellStyles = {
   statusDot:
     'salp-shell-status-dot inline-block size-1.5 flex-none rounded-full bg-(--salp-text-muted) data-[tone=success]:bg-(--salp-success) data-[tone=error]:bg-(--salp-danger) data-[tone=warning]:bg-(--salp-warning)',
   mobileNavigation:
-    'salp-shell-mobile-navigation absolute bottom-8.5 left-1/2 z-30 hidden max-w-[calc(100%_-_20px)] -translate-x-1/2 flex-none items-center gap-1 overflow-auto rounded-2xl border border-(--salp-island-border) bg-[color-mix(in_oklab,var(--salp-island)_85%,transparent)] px-2 py-1.5 shadow-lg backdrop-blur-[18px] [scrollbar-width:none] max-lg:flex',
+    'salp-shell-mobile-navigation absolute bottom-8.5 left-1/2 z-30 hidden max-w-[calc(100%_-_20px)] -translate-x-1/2 flex-none items-center gap-1 overflow-auto rounded-2xl border border-(--salp-island-border) bg-[color-mix(in_oklab,var(--salp-island)_95%,transparent)] px-2 py-1.5 shadow-lg [scrollbar-width:none] max-lg:flex',
   taskHeader:
     'salp-shell-task-header flex items-center gap-2 border-b border-(--salp-floating-border) py-2 ps-3.5 pe-2',
   taskList: 'salp-shell-task-list max-h-80 overflow-auto p-1.5',

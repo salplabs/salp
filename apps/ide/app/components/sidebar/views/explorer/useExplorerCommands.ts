@@ -345,7 +345,7 @@ export function useExplorerCommands(options: {
     const request = ++inputRequest
     inputOwner = operation
     tree.renamingPath[1](() => null)
-    tree.filterInput[1](() => '')
+    tree.filterInput[1]('')
     try {
       if (parent) await operation.run(() => tree.expand(parent))
       if (request !== inputRequest || !operation.isCurrent()) return

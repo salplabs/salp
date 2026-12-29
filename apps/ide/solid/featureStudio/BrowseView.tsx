@@ -21,7 +21,6 @@ import { VanillaPacksNotice } from '../vanillaPacks/VanillaPacksNotice'
 import { baseKey, SEARCH_PREVIEW, type FeatureStudio } from './createFeatureStudio'
 import { baseDetail } from './featureCatalog'
 import { FeatureThumb } from './FeatureThumb'
-import type { FeatureStudioSnapshot } from './featureStudioContracts'
 
 const sources = [
   { value: 'both' as const, label: 'All', icon: 'layers' },
@@ -33,7 +32,7 @@ const capitalized = (text: string) => text.replace(/^./, letter => letter.toUppe
 const withArticle = (noun: string) => `${/^[aeiou]/i.test(noun) ? 'an' : 'a'} ${noun}`
 
 /** Browse: search, source and layout, then pinned, recent and every base of the kind. */
-export function BrowseView(props: { studio: FeatureStudio; state: FeatureStudioSnapshot }) {
+export function BrowseView(props: { studio: FeatureStudio }) {
   const studio = props.studio
   const plural = () => featureKindPlural(studio.currentKind())
   const noun = () => (studio.currentKind()?.label ?? 'feature').toLowerCase()
@@ -112,7 +111,7 @@ export function BrowseView(props: { studio: FeatureStudio; state: FeatureStudioS
               <FeatureThumb
                 base={base}
                 icon={iconOf(base)}
-                thumbnail={studio.commands().thumbnail}
+                thumbnail={studio.model.thumbnail}
                 revision={studio.thumbnailRevision()}
                 iconSize={card.layout === 'grid' ? 28 : 18}
               />
@@ -197,14 +196,14 @@ export function BrowseView(props: { studio: FeatureStudio; state: FeatureStudioS
           </div>
           <Show
             when={
-              props.state.vanilla.state.status.kind !== 'installed' &&
+              studio.model.vanillaPacks.state().status.kind !== 'installed' &&
               studio.view.source !== 'project'
             }
           >
             <VanillaPacksNotice
               variant={studio.view.source === 'vanilla' ? 'panel' : 'banner'}
-              state={props.state.vanilla.state}
-              canDownload={props.state.vanilla.canDownload}
+              state={studio.model.vanillaPacks.state()}
+              canDownload={studio.model.vanillaPacks.canDownload()}
               purpose={
                 studio.view.source === 'both'
                   ? `to list Minecraft's ${plural()} here too`

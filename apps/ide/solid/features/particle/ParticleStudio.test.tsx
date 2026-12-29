@@ -22,6 +22,7 @@ vi.mock('three/examples/jsm/controls/OrbitControls.js', async () => {
   return {
     OrbitControls: class {
       target = new Vector3()
+      addEventListener() {}
       update() {}
       dispose() {}
     }

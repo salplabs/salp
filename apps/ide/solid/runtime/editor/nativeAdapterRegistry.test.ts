@@ -56,7 +56,7 @@ it('constructs only selected factories, admits late registrations and retains th
       error: createSignal(null)[0],
       isCurrent: () => true,
       retry: vi.fn(),
-      binding: { publishPane: vi.fn() }
+      binding: { showPane: vi.fn() }
     } as unknown as NativePaneAdapterInput
     return { kind, native: useNativeEditorAdapters(input) }
   })!
@@ -95,7 +95,7 @@ it('publishes native adapter graph updates directly', () => {
       return { pane, handle: () => null }
     })
   )
-  const binding = { publishPane: vi.fn() }
+  const binding = { showPane: vi.fn() }
   const native = scope.run(() =>
     useNativeEditorAdapters({
       kind: createSignal('native-graph-output')[0],
@@ -115,7 +115,7 @@ it('publishes native adapter graph updates directly', () => {
   publish(next)
   flush()
   expect(native.pane()).toBe(next)
-  expect(binding.publishPane).toHaveBeenLastCalledWith(next)
+  expect(binding.showPane).toHaveBeenLastCalledWith(next)
 })
 
 it('revokes replaced factories immediately and disposes them only after their final registration leaves', () => {
@@ -155,7 +155,7 @@ it('revokes replaced factories immediately and disposes them only after their fi
     error: () => null,
     isCurrent: (owner: typeof session, key: string) => owner === session && key === 'session-key',
     retry() {},
-    binding: { publishPane() {} }
+    binding: { showPane() {} }
   } as NativePaneAdapterInput
   const adapter = scope.run(() => useNativeEditorAdapters(input))
   flush()
@@ -223,7 +223,7 @@ it('revokes the previous application immediately while keeping its canonical ses
         error: () => null,
         isCurrent: owner => owner === session,
         retry() {},
-        binding: { publishPane() {} }
+        binding: { showPane() {} }
       } as unknown as NativePaneAdapterInput,
       registry
     )

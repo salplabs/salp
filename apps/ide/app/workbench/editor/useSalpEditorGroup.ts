@@ -34,7 +34,8 @@ import {
 } from '~/utils/actions'
 import { createHistoryController, type HistoryController } from './history'
 import type { IdeLanguageClient } from '../lsp/ideLanguageClient'
-import type { EditorDocument, EditorGroup } from './ideGroups'
+import type { EditorGroup } from './ideGroups'
+import type { SerializedTabGroup } from './tabGroups'
 import { isSourceDocumentTab, type IdeTab } from './ideTabs'
 import { isEditableTab, type TabHost } from './tabHost'
 import { useTabSession } from './useTabSession'
@@ -65,7 +66,8 @@ export type SalpEditorGroupInput = {
   isFocusedGroup?: () => boolean
   /** The tab activating now was opened without taking keyboard focus. */
   preservesFocus?: () => boolean
-  documentsById: Map<string, EditorDocument>
+  /** Open documents by path. */
+  documentIds: ReadonlyMap<string, string>
   focused: boolean
   isCurrentTab?: (tab: IdeTab, host: TabHost) => boolean
   readonly: boolean
@@ -167,9 +169,7 @@ export function useSalpEditorGroup(
     else emit('request-close-many', targets.map(tabClosePayload))
     return true
   }
-  function onTabGroupContextMenu(event: MouseEvent | KeyboardEvent, tab: IdeTab) {
-    event.preventDefault()
-    event.stopPropagation()
+  function openGroupMenu(tab: IdeTab) {
     const record = tabGroup(tab)
     if (!record) return
     headerMenuGroupId[1](() => record.id)
@@ -352,41 +352,24 @@ export function useSalpEditorGroup(
     }
     return [...retained, ...projectFiles]
   })
-  const groupTabs = createMemo(() => {
-    const groups = featureNavigation.state?.()
-    groups?.read()
-    return (
-      groups?.visibleTabs(props.group.id) ??
-      props.group.tabIds.flatMap(id => props.tabs.find(tab => tab.id === id) ?? [])
-    )
-  })
   const tabSections = createMemo(() => {
     const groups = featureNavigation.state?.()
     groups?.read()
     return (
       groups?.renderSections(props.group.id) ??
-      groupTabs().map(tab => ({ key: tab.id, group: null, tabs: [tab], collapsed: false }))
+      props.group.tabIds
+        .flatMap(id => props.tabs.find(tab => tab.id === id) ?? [])
+        .map(tab => ({ key: tab.id, group: null, tabs: [tab], collapsed: false }))
     )
   })
-
-  function tabMorphId(tab: IdeTab): string {
-    const group = featureNavigation.state?.().groupForTab(tab.id)
-    return `tab:${props.group.id}:${group && !group.expanded ? group.id : tab.id}`
-  }
-
-  function tabGroup(tab: IdeTab) {
-    return (
-      featureNavigation
-        .state?.()
-        .read()
-        .groups.find(group => group.tabIds.includes(tab.id)) ?? null
-    )
-  }
-
-  function tabGroupCollapsed(tab: IdeTab): boolean {
-    const group = tabGroup(tab)
-    return !!group && !group.expanded
-  }
+  const groupTabs = createMemo(() => tabSections().flatMap(section => section.tabs))
+  const groupsByTab = createMemo(() => {
+    const byTab = new Map<string, SerializedTabGroup>()
+    for (const group of featureNavigation.state?.().read().groups ?? [])
+      for (const id of group.tabIds) byTab.set(id, group)
+    return byTab
+  })
+  const tabGroup = (tab: IdeTab) => groupsByTab().get(tab.id) ?? null
 
   function toggleTabGroup(tab: IdeTab) {
     const state = featureNavigation.state?.()
@@ -519,10 +502,8 @@ export function useSalpEditorGroup(
   }
 
   function tabDocumentId(tab: IdeTab): string {
-    const document = [...props.documentsById.values()].find(entry =>
-      entry.isSameDocument(tabPath(tab))
-    )
-    if (document) return document.id
+    const document = props.documentIds.get(normalizeDocumentPath(tabPath(tab)))
+    if (document) return document
     return isSourceDocumentTab(tab) ? tab.documentId : ''
   }
 
@@ -1097,7 +1078,7 @@ export function useSalpEditorGroup(
     emit('select', tab.id)
   }
 
-  function onTabMouseDown(event: MouseEvent, _tab: IdeTab) {
+  function onTabMouseDown(event: MouseEvent) {
     if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) {
       return
     }
@@ -1122,13 +1103,6 @@ export function useSalpEditorGroup(
     emit('request-close', tabClosePayload(tab))
   }
 
-  function onTabContextMenu(event: MouseEvent, tab: IdeTab) {
-    event.preventDefault()
-    event.stopPropagation()
-    onSelectTab(tab)
-    setTabMenuOpen(tab, true)
-  }
-
   /** Moves a tab one place along its strip, as dropping it beside its neighbour would. */
   function moveTabBy(tab: IdeTab, delta: -1 | 1) {
     const list = groupTabs()
@@ -1145,25 +1119,20 @@ export function useSalpEditorGroup(
     return true
   }
 
-  function onTabKeydown(event: KeyboardEvent, index: number) {
-    const list = groupTabs()
-    if (list.length === 0) {
-      return
-    }
+  function onTabKeydown(event: KeyboardEvent, tab: IdeTab) {
     if (event.altKey && (event.key === 'ArrowLeft' || event.key === 'ArrowRight')) {
-      const tab = list[index]
-      if (tab && moveTabBy(tab, event.key === 'ArrowLeft' ? -1 : 1)) event.preventDefault()
+      if (moveTabBy(tab, event.key === 'ArrowLeft' ? -1 : 1)) event.preventDefault()
       return
     }
     if (event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10')) {
       event.preventDefault()
-      const tab = list[index]
-      if (tab) {
-        onSelectTab(tab)
-        setTabMenuOpen(tab, true)
-      }
+      onSelectTab(tab)
+      setTabMenuOpen(tab, true)
       return
     }
+    const list = groupTabs()
+    const index = tabIndex(tab)
+    if (index < 0) return
     const next =
       event.key === 'ArrowRight'
         ? (index + 1) % list.length
@@ -1386,18 +1355,15 @@ export function useSalpEditorGroup(
     fileIcon,
     setTabMenuOpen,
     tabMenuMode,
-    onTabGroupContextMenu,
+    openGroupMenu,
     toolbarControls,
     tablistEl,
     tabInsertLineEl,
     groupTabs,
     tabSections,
-    tabMorphId,
     tabGroup,
-    tabGroupCollapsed,
     toggleTabGroup,
     tabGroupDirty,
-    tabIndex,
     activeTab,
     tabIcon,
     tabBackIcon,
@@ -1407,15 +1373,16 @@ export function useSalpEditorGroup(
     tabDirty,
     tabDocumentId,
     tabPath,
+    actionContext: groupActionContext,
     localActionGroups,
     tabMenuItems,
     paneActions,
     paneServices,
+    onSelectTab,
     onTabMouseDown,
     onTabClick,
     onPinTab,
     requestClose,
-    onTabContextMenu,
     onTabKeydown,
     startTabDrag,
     bindTabStrip,

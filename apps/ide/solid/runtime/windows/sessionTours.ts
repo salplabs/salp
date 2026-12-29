@@ -4,24 +4,21 @@ import type { TourEnvironment } from '~/shared/guidedTours'
 import { compactKeybind, resolveKeybind } from '~/utils/actions'
 import { editorDefaultsStore } from '~/utils/editorDefaults'
 import { browserStorage } from '~/utils/persistentStorage'
-import type { NativeOutputSnapshot } from '../../output/contracts'
 import type { WorkbenchHost } from '../host'
-import { tourOs, useGuidedTours } from './tours'
+import { tourOs, createGuidedTours } from './tours'
 
 /** Connects the guided tours to the open session: what it knows about this machine and its commands. */
-export function useSessionGuidedTours(options: {
+export function createSessionTours(options: {
   page: ReturnType<typeof useIdeIndexPage>
-  outputBridge: { state: NativeOutputSnapshot }
   host: Pick<WorkbenchHost, 'commands'>
 }) {
   const { page, host } = options
   const os = tourOs()
   const editorDefaults = editorDefaultsStore()
   // Narrow reads, so a running build's output ticks never rebuild the open step.
-  const serverRuntime = createMemo(
-    () => options.outputBridge.state.server.status?.runtime ?? 'unknown'
-  )
-  const serverNote = createMemo(() => options.outputBridge.state.server.status?.runtimeNote ?? null)
+  const { server } = page.output.host
+  const serverRuntime = createMemo(() => server.status?.runtime ?? 'unknown')
+  const serverNote = createMemo(() => server.status?.runtimeNote ?? null)
   const buildShortcut = createMemo(() => {
     const build = page.shell.ideActions.registry.get('work.build')
     const keybind = build && resolveKeybind(build)
@@ -50,7 +47,7 @@ export function useSessionGuidedTours(options: {
     serverNote: serverNote(),
     buildShortcut: buildShortcut()
   }))
-  return useGuidedTours({
+  return createGuidedTours({
     active: () => page.shell.guidedTour,
     setActive: value => {
       page.shell.guidedTour = value

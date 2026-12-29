@@ -10,8 +10,8 @@ import type { NativePaneAdapterInput } from './nativePaneInput'
 import { useNativeTextPane } from './useNativeTextPane'
 
 it('observes the canonical native graph and releases the borrowed connection when its identity retires', async () => {
-  const menuReleased = vi.fn(),
-    runtimeReleased = vi.fn()
+  const showCode = vi.fn()
+  const runtimeReleased = vi.fn()
   const test = createRoot(dispose => {
     const resource = createDocumentResource({
       identity: 'text-native-graph',
@@ -39,10 +39,7 @@ it('observes the canonical native graph and releases the borrowed connection whe
       error: () => null,
       retry: vi.fn(),
       isCurrent: (candidate, key) => candidate === session && key === acceptedKey,
-      binding: {
-        registerCode: vi.fn(() => menuReleased),
-        publishCode: vi.fn()
-      } as unknown as NativePaneAdapterInput['binding']
+      binding: { elements: () => null, showPane() {}, showCode }
     }
     const api = useNativeTextPane(input)
     const seen: NativePane[] = []
@@ -79,16 +76,17 @@ it('observes the canonical native graph and releases the borrowed connection whe
     expect(runtime.subscribe).toHaveBeenCalledOnce()
     await whenSettled()
     expect(runtimeReleased).toHaveBeenCalledOnce()
-    expect(menuReleased).toHaveBeenCalledOnce()
+    expect(showCode).toHaveBeenLastCalledWith(null)
+    const shown = showCode.mock.calls.length
     expect(untrack(test.api.handle)).toBeNull()
     detach()
-    expect(menuReleased).toHaveBeenCalledOnce()
+    expect(showCode).toHaveBeenCalledTimes(shown)
     const replacement = untrack(test.api.pane)
     if (replacement?.type !== 'text') throw new Error('Expected replacement text attachment')
     replacement.connect(runtime)()
     await whenSettled()
     expect(untrack(test.api.handle)).toBeNull()
-    expect(menuReleased).toHaveBeenCalledTimes(2)
+    expect(showCode).toHaveBeenLastCalledWith(null)
   } finally {
     test.dispose()
     test.resource.dispose()

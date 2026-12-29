@@ -81,7 +81,7 @@ function SettingRow(props: { studio: FeatureStudio; row: SettingRowModel }) {
           value={props.row.value}
           error={studio.issues().get(`setting:${props.row.setting.key}`)}
           disabled={studio.busy()}
-          resources={studio.commands().resources}
+          resources={studio.model.resources}
           onChange={value => studio.act.setEverywhere(props.row.setting, value)}
         />
       }
@@ -129,7 +129,7 @@ function ScopeRow(props: { studio: FeatureStudio; row: SettingRowModel; scope: S
           value={props.scope.value}
           error={error()}
           disabled={studio.busy()}
-          resources={studio.commands().resources}
+          resources={studio.model.resources}
           onChange={value => studio.act.setScope(props.row.setting, props.scope.key, value)}
         />
       }

@@ -1,22 +1,20 @@
 import { Errored, lazy, Loading, Show } from 'solid-js'
 import { Button, Dialog } from '@salpland/ui'
-import type { WindowModel } from './contracts'
+import type { AboutDependencies } from '../runtime/serviceContracts'
 const AboutWindow = lazy(() => import('./AboutWindow'))
-export type AboutModel = WindowModel<
-  { open: boolean; native: boolean },
-  { close(): void; openLicenses(version?: string): Promise<void> }
->
-export function AboutLauncher(props: { model: AboutModel }) {
-  const state = () => props.model.state
+export function AboutLauncher(props: { page: AboutDependencies }) {
+  const close = () => {
+    props.page.shell.aboutOpen = false
+  }
   return (
-    <Show when={state().open}>
+    <Show when={props.page.shell.aboutOpen}>
       <Errored
         fallback={(_cause, reset) => (
           <Dialog
             open
             title="About Salp"
             onOpenChange={open => {
-              if (!open) props.model.commands.close()
+              if (!open) close()
             }}
           >
             <p role="alert">Could not load About.</p>
@@ -30,7 +28,7 @@ export function AboutLauncher(props: { model: AboutModel }) {
               open
               title="About Salp"
               onOpenChange={open => {
-                if (!open) props.model.commands.close()
+                if (!open) close()
               }}
             >
               <p role="status">Loading About…</p>
@@ -38,9 +36,9 @@ export function AboutLauncher(props: { model: AboutModel }) {
           }
         >
           <AboutWindow
-            native={state().native}
-            onClose={() => props.model.commands.close()}
-            onOpenLicenses={version => props.model.commands.openLicenses(version)}
+            native={props.page.library.workspace.runtimeKind() === 'tauri'}
+            onClose={close}
+            onOpenLicenses={version => props.page.shell.openLicenses(version)}
           />
         </Loading>
       </Errored>

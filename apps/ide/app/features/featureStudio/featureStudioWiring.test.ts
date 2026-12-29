@@ -1,3 +1,4 @@
+import { flush } from '@solidjs/signals'
 import { describe, expect, it, vi } from 'vitest'
 import type { ProjectFileSystem } from '@salpland/ide-runtime/protocol'
 import { createTestProjectWorkspace } from '../../../test/projectWorkspace'
@@ -33,7 +34,9 @@ function harness() {
   const project = { id: 'test', name: 'Example', origin: 'native', fs }
   const workspace = createTestProjectWorkspace<typeof project | null>(project)
   const documents = createIdeDocuments()
+  const showEditor = vi.fn()
   const wiring = useFeatureStudioWiring({
+    showEditor,
     workspace: workspace as never,
     documents,
     build: { scheduleWatchBuild: vi.fn() },
@@ -51,8 +54,28 @@ function harness() {
     openExplorerFileFromEditor: vi.fn(),
     created: vi.fn()
   })
-  return { files, pending, writeText, workspace, documents, pins: wiring.pane.pins }
+  return {
+    files,
+    pending,
+    writeText,
+    workspace,
+    documents,
+    showEditor,
+    open: wiring.open,
+    pins: wiring.pane.pins
+  }
 }
+
+describe('Create Feature in the workbench', () => {
+  it('shows the editors, which the Library may cover, whether or not its tab is open', () => {
+    const test = harness()
+    test.open()
+    test.open({ kind: 'entity' })
+    flush()
+    expect(test.showEditor).toHaveBeenCalledTimes(2)
+    expect(test.documents.tabs().filter(tab => tab.kind === 'create-feature')).toHaveLength(1)
+  })
+})
 
 describe('Create Feature pins in the workbench', () => {
   it('writes one project activation’s pins through one queue, in call order', async () => {

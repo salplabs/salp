@@ -328,7 +328,6 @@ export function SidebarSection(props: {
   const [localOpen, setLocalOpen] = createSignal(untrack(() => props.defaultOpen ?? true))
   let root: HTMLElement | undefined
   const open = () => sections?.isOpen(props.id, props.defaultOpen ?? true) ?? localOpen()
-  const content = resolveChildren(() => props.children)
   onSettled(() =>
     sections?.register({
       id: props.id,
@@ -395,7 +394,7 @@ export function SidebarSection(props: {
         </Show>
       }
     >
-      {content()}
+      {props.children}
     </PanelSection>
   )
 }

@@ -1,7 +1,7 @@
 import { createSignal } from 'solid-js'
 import { Button, ChoiceCards, Popover } from '@salpland/ui'
 import type { AgentThreadMode } from '../../app/workbench/agent/threads'
-import { useAgentUi } from './AgentContext'
+import { useAgent } from './AgentContext'
 
 const MODES: { value: AgentThreadMode; label: string; description: string; icon: string }[] = [
   {
@@ -26,7 +26,7 @@ const MODES: { value: AgentThreadMode; label: string; description: string; icon:
 
 /** What a thread may do on its own. */
 export function AgentModeMenu(props: { threadId: string; mode: AgentThreadMode }) {
-  const ui = useAgentUi()
+  const ui = useAgent()
   const [open, setOpen] = createSignal(false)
   const current = () => MODES.find(mode => mode.value === props.mode)!
   return (
@@ -56,7 +56,7 @@ export function AgentModeMenu(props: { threadId: string; mode: AgentThreadMode }
         value={props.mode}
         options={MODES}
         onValueChange={value => {
-          ui.run({ type: 'mode', thread: props.threadId, value: value as AgentThreadMode })
+          ui.agent.setMode(props.threadId, value as AgentThreadMode)
           setOpen(false)
         }}
       />

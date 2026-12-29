@@ -1,4 +1,4 @@
-import { createMemo, createEffect, createSignal, For, Show } from 'solid-js'
+import { createSignal, For, Show } from 'solid-js'
 import type { BdsServerState } from '@salpland/ide-runtime/protocol'
 import {
   Button,
@@ -13,7 +13,8 @@ import {
   ToolbarButton,
   Tooltip,
   TooltipArea,
-  classes
+  classes,
+  type SidebarAction
 } from '@salpland/ui'
 import { useOutput } from './OutputContext'
 import { OutputToolbar } from './OutputToolbar'
@@ -41,15 +42,16 @@ const levelTone = {
   info: ''
 } as const
 export function ServerOutput() {
-  const { state, current, active } = useOutput()
-  const server = () => state().server
-  const status = () => server().status
+  const { host, copy, active } = useOutput()
+  const { server } = host
+  const status = () => server.status
   const serverState = (): BdsServerState => status()?.state ?? 'stopped'
   const busy = () =>
     serverState() === 'installing' || serverState() === 'starting' || serverState() === 'stopping'
   const running = () => serverState() === 'running'
+  const canStart = () =>
+    server.available && status()?.eulaAccepted === true && status()?.runtime !== 'unsupported'
   const [command, setCommand] = createSignal('')
-  const ticket = () => state().revision
   let input: HTMLInputElement | undefined
   let history: string[] = []
   const recall = createInputHistory({
@@ -61,14 +63,6 @@ export function ServerOutput() {
     }
   })
 
-  createEffect(
-    createMemo(() => state().revision),
-    () => {
-      setCommand('')
-      history = []
-    }
-  )
-
   const submit = () => {
     // The DOM value is current even before the typed text publishes reactively.
     const text = (input?.value ?? command()).trim()
@@ -76,65 +70,79 @@ export function ServerOutput() {
     if (history.at(-1) !== text) history = [...history, text].slice(-100)
     recall.reset()
     setCommand('')
-    current()?.server.command(ticket(), text)
+    server.command(text)
   }
 
+  const actions: SidebarAction[] = [
+    {
+      id: 'start',
+      label: 'Start Server',
+      icon: 'play',
+      get hidden() {
+        return running() || busy()
+      },
+      get disabled() {
+        return !canStart()
+      },
+      run: () => server.start()
+    },
+    {
+      id: 'stop',
+      label: 'Stop Server',
+      icon: 'square',
+      get hidden() {
+        return !running() && !busy()
+      },
+      get loading() {
+        return serverState() === 'stopping'
+      },
+      get disabled() {
+        return !server.available
+      },
+      run: () => server.stop()
+    },
+    {
+      id: 'restart',
+      label: 'Restart Server',
+      icon: 'rotate-cw',
+      get disabled() {
+        return !running()
+      },
+      run: () => server.restart()
+    },
+    {
+      id: 'worlds',
+      label: 'Manage Worlds',
+      icon: 'globe-2',
+      get disabled() {
+        return !server.available
+      },
+      run: () => server.manageWorlds()
+    },
+    {
+      id: 'options',
+      label: 'Server Options…',
+      icon: 'settings-2',
+      get disabled() {
+        return !server.available
+      },
+      run: () => server.openSettings()
+    },
+    {
+      id: 'clear',
+      label: 'Clear Log',
+      icon: 'list-x',
+      get disabled() {
+        return !server.log.length
+      },
+      run: () => server.clearLog()
+    }
+  ]
   return (
     <div class={outputColumn}>
-      <OutputToolbar
-        id="server"
-        actions={[
-          running() || busy()
-            ? {
-                id: 'stop',
-                label: 'Stop Server',
-                icon: 'square',
-                loading: serverState() === 'stopping',
-                disabled: !server().available,
-                run: () => current()?.server.stop(ticket())
-              }
-            : {
-                id: 'start',
-                label: 'Start Server',
-                icon: 'play',
-                disabled:
-                  !server().available ||
-                  !status()?.eulaAccepted ||
-                  status()?.runtime === 'unsupported',
-                run: () => current()?.server.start(ticket())
-              },
-          {
-            id: 'restart',
-            label: 'Restart Server',
-            icon: 'rotate-cw',
-            disabled: !running(),
-            run: () => current()?.server.restart(ticket())
-          },
-          {
-            id: 'worlds',
-            label: 'Manage Worlds',
-            icon: 'globe-2',
-            disabled: !server().available,
-            run: () => current()?.server.manageWorlds(ticket())
-          },
-          {
-            id: 'options',
-            label: 'Server Options…',
-            icon: 'settings-2',
-            disabled: !server().available,
-            run: () => current()?.server.openSettings(ticket())
-          },
-          {
-            id: 'clear',
-            label: 'Clear Log',
-            icon: 'list-x',
-            disabled: !server().log.length,
-            run: () => current()?.server.clearLog(ticket())
-          }
-        ]}
-      />
+      <OutputToolbar id="server" actions={actions} />
       <Show
-        when={server().available}
+        when={server.available}
         fallback={
           <Empty
             variant="sidebar"
@@ -191,7 +199,7 @@ export function ServerOutput() {
                     class="font-mono"
                     aria-label={`Copy server address ${address}`}
                     label={address}
-                    onClick={() => void current()?.copy(ticket(), address)}
+                    onClick={() => void copy(address)}
                   />
                 )}
               />
@@ -209,8 +217,8 @@ export function ServerOutput() {
             </TooltipArea>
           </Show>
         </OutputSubbar>
-        <Show when={server().error}>
-          <SidebarNotice tone="danger">{server().error}</SidebarNotice>
+        <Show when={server.error}>
+          <SidebarNotice tone="danger">{server.error}</SidebarNotice>
         </Show>
         <Show when={status()?.localNetworkBlocked}>
           <SidebarNotice tone="warning">
@@ -223,7 +231,7 @@ export function ServerOutput() {
               <Button
                 size="sm"
                 icon="external-link"
-                onClick={() => current()?.server.openLocalNetworkSettings(ticket())}
+                onClick={() => server.openLocalNetworkSettings()}
               >
                 Open Settings
               </Button>
@@ -241,15 +249,15 @@ export function ServerOutput() {
                 size="sm"
                 variant="ghost"
                 icon="external-link"
-                onClick={() => current()?.server.openEula(ticket())}
+                onClick={() => server.openEula()}
               >
                 Read EULA
               </Button>
               <Button
                 size="sm"
                 icon="check"
-                loading={server().pending !== null}
-                onClick={() => current()?.server.acceptEula(ticket())}
+                loading={server.pending !== null}
+                onClick={() => server.acceptEula()}
               >
                 Accept
               </Button>
@@ -263,7 +271,7 @@ export function ServerOutput() {
             class="min-h-0 flex-1 overflow-auto px-3 py-2 font-mono text-xs leading-5 select-text [&_*]:select-text"
           >
             <Show
-              when={server().log.length}
+              when={server.log.length}
               fallback={
                 <Empty
                   class="font-sans leading-normal"
@@ -276,7 +284,7 @@ export function ServerOutput() {
                       size="sm"
                       icon="play"
                       disabled={!status()?.eulaAccepted || running() || busy()}
-                      onClick={() => current()?.server.start(ticket())}
+                      onClick={() => server.start()}
                     >
                       Start Server
                     </Button>
@@ -284,10 +292,10 @@ export function ServerOutput() {
                 />
               }
             >
-              <For each={server().log} keyed={entry => entry.seq}>
+              <For each={server.log}>
                 {entry => (
-                  <div class={classes('whitespace-pre-wrap break-words', levelTone[entry().level])}>
-                    {entry().text}
+                  <div class={classes('whitespace-pre-wrap break-words', levelTone[entry.level])}>
+                    {entry.text}
                   </div>
                 )}
               </For>

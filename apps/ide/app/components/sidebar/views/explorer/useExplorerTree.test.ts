@@ -1,4 +1,4 @@
-import { createRoot, flush } from '@solidjs/signals'
+import { createRoot, createSignal, flush } from '@solidjs/signals'
 import { expect, it } from 'vite-plus/test'
 import type { ProjectFileSystem } from '@salpland/ide-runtime/protocol'
 import { useExplorerTree } from './useExplorerTree'
@@ -18,6 +18,7 @@ function fixture(initial: Record<string, Listing>) {
     useExplorerTree({
       fs: () => fs,
       projectKey: () => undefined,
+      filterInput: createSignal(''),
       listProjectFiles: () => [],
       onError: () => {}
     })

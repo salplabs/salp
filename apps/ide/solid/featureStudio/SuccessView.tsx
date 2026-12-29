@@ -63,7 +63,7 @@ export function SuccessView(props: {
                   <CommandRow
                     label={step().label}
                     command={step().command!}
-                    onCopy={command => studio.commands().copyText(command)}
+                    onCopy={command => studio.model.copyText(command)}
                   />
                 )}
               </For>

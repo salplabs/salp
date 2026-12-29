@@ -1,4 +1,4 @@
-import { createEffect, createMemo, createSignal, For, Show } from 'solid-js'
+import { createSignal, For, Show } from 'solid-js'
 import {
   Badge,
   Button,
@@ -10,7 +10,7 @@ import {
   ToolbarButton,
   TooltipArea
 } from '@salpland/ui'
-import type { SolidExplorerProps } from './types'
+import type { Explorer } from '../runtime/explorer'
 
 const PAGE_SIZE = 100
 const UNITS: readonly [Intl.RelativeTimeFormatUnit, number][] = [
@@ -38,37 +38,21 @@ function splitPath(path: string) {
   return { name: path.slice(index + 1), directory: index > 0 ? path.slice(0, index) : '' }
 }
 
-export function TrashDialog(
-  props: SolidExplorerProps & { returnFocus: () => HTMLElement | undefined }
-) {
-  const trash = () => props.state.trash
-  const entries = () => trash()?.entries ?? []
-  const [restorePaths, setRestorePaths] = createSignal<Record<string, string>>({})
-  let acceptedRestorePaths: Record<string, string> = {}
-  const [editingId, setEditingId] = createSignal<string | null>(null)
-  const [purgeId, setPurgeId] = createSignal<string | null>(null)
-  const [emptying, setEmptying] = createSignal(false)
-  const [page, setPage] = createSignal(0)
-  const pageCount = createMemo(() => Math.max(1, Math.ceil(entries().length / PAGE_SIZE)))
-  createEffect(
-    createMemo(() => trash()?.open),
-    open => {
-      if (!open) {
-        setPurgeId(null)
-        setEmptying(false)
-        setEditingId(null)
-        acceptedRestorePaths = {}
-        setRestorePaths({})
-        setPage(0)
-      }
-    }
-  )
-  createEffect(pageCount, count => {
-    setPage(current => Math.min(current, count - 1))
-  })
-  const restorePath = (id: string, fallback: string) => acceptedRestorePaths[id] ?? fallback
-  const pending = () => !!trash()?.pending
-  const retention = () => trash()?.retentionDays ?? 0
+export function TrashDialog(props: {
+  trash: Explorer['trash']
+  pending: boolean
+  returnFocus: () => HTMLElement | undefined
+}) {
+  const open = () => props.trash.open()
+  const entries = () => props.trash.entries()
+  // Closing the dialog starts over with these.
+  const [editingId, setEditingId] = createSignal<string | null>(() => (open(), null))
+  const [purgeId, setPurgeId] = createSignal<string | null>(() => (open(), null))
+  const [emptying, setEmptying] = createSignal(() => (open(), false))
+  const [chosenPage, setPage] = createSignal(() => (open(), 0))
+  const pageCount = () => Math.max(1, Math.ceil(entries().length / PAGE_SIZE))
+  const page = () => Math.min(chosenPage(), pageCount() - 1)
+  const retention = () => props.trash.retentionDays()
   const description = () =>
     retention() > 0
       ? `Deleted files stay in this project and are removed for good after ${retention()} ${retention() === 1 ? 'day' : 'days'}. Change this in Settings → Files & Tabs.`
@@ -76,8 +60,8 @@ export function TrashDialog(
   return (
     <>
       <Dialog
-        open={trash()?.open ?? false}
-        onOpenChange={open => props.commands.setExplorerTrashOpen?.(open)}
+        open={open()}
+        onOpenChange={open => props.trash.setOpen(open)}
         title="Project Trash"
         description={description()}
         returnFocus={props.returnFocus}
@@ -87,7 +71,7 @@ export function TrashDialog(
               variant="ghost"
               tone="danger"
               icon="trash-2"
-              disabled={pending() || !entries().length}
+              disabled={props.pending || !entries().length}
               onClick={() => setEmptying(true)}
             >
               Empty Trash…
@@ -98,22 +82,22 @@ export function TrashDialog(
                 icon="refresh-cw"
                 label="Refresh Trash"
                 tooltip="Refresh"
-                disabled={pending()}
-                onClick={() => props.commands.refreshExplorerTrash?.()}
+                disabled={props.pending}
+                onClick={() => props.trash.refresh()}
               />
-              <Button variant="solid" onClick={() => props.commands.setExplorerTrashOpen?.(false)}>
+              <Button variant="solid" onClick={() => props.trash.setOpen(false)}>
                 Done
               </Button>
             </div>
           </div>
         }
       >
-        <Show when={trash()?.error}>
+        <Show when={props.trash.error()}>
           <p
             role="alert"
             class="mb-3 whitespace-pre-wrap rounded-md bg-[color-mix(in_srgb,var(--salp-danger)_10%,transparent)] px-3 py-2 text-sm text-[var(--salp-danger)]"
           >
-            {trash()?.error}
+            {props.trash.error()}
           </p>
         </Show>
         <Show
@@ -185,10 +169,8 @@ export function TrashDialog(
                           variant="outline"
                           icon="undo"
                           aria-label={`Restore ${entry().path}`}
-                          disabled={pending() || entry().state === 'copying'}
-                          onClick={() =>
-                            props.commands.restoreExplorerTrash?.(entry().id, entry().path)
-                          }
+                          disabled={props.pending || entry().state === 'copying'}
+                          onClick={() => props.trash.restore(entry().id, entry().path)}
                         >
                           Restore
                         </Button>
@@ -199,7 +181,7 @@ export function TrashDialog(
                           label={`Restore ${entry().path} to another path`}
                           tooltip="Restore to…"
                           active={editingId() === entry().id}
-                          disabled={pending() || entry().state === 'copying'}
+                          disabled={props.pending || entry().state === 'copying'}
                           onClick={() =>
                             setEditingId(id => (id === entry().id ? null : entry().id))
                           }
@@ -211,36 +193,17 @@ export function TrashDialog(
                           icon="trash-2"
                           label={`Delete ${entry().path} permanently`}
                           tooltip="Delete permanently"
-                          disabled={pending()}
+                          disabled={props.pending}
                           onClick={() => setPurgeId(entry().id)}
                         />
                       </div>
                     </div>
                     <Show when={editingId() === entry().id}>
-                      <form
-                        class="mt-2 flex items-center gap-2 ps-11"
-                        onSubmit={event => {
-                          event.preventDefault()
-                          props.commands.restoreExplorerTrash?.(
-                            entry().id,
-                            restorePath(entry().id, entry().path)
-                          )
-                        }}
-                      >
-                        <Input
-                          class="min-w-0 flex-1"
-                          value={restorePaths()[entry().id] ?? entry().path}
-                          inputRef={element => queueMicrotask(() => element.focus())}
-                          onValueChange={value => {
-                            acceptedRestorePaths = { ...acceptedRestorePaths, [entry().id]: value }
-                            setRestorePaths(acceptedRestorePaths)
-                          }}
-                          inputProps={{ 'aria-label': `Restore path for ${entry().path}` }}
-                        />
-                        <Button type="submit" size="sm" variant="solid" disabled={pending()}>
-                          Restore here
-                        </Button>
-                      </form>
+                      <RestorePathForm
+                        path={entry().path}
+                        pending={props.pending}
+                        onRestore={path => props.trash.restore(entry().id, path)}
+                      />
                     </Show>
                   </li>
                 )
@@ -254,7 +217,7 @@ export function TrashDialog(
                 variant="ghost"
                 icon="chevron-left"
                 disabled={page() === 0}
-                onClick={() => setPage(current => current - 1)}
+                onClick={() => setPage(page() - 1)}
               >
                 Previous
               </Button>
@@ -266,7 +229,7 @@ export function TrashDialog(
                 variant="ghost"
                 trailingIcon="chevron-right"
                 disabled={page() + 1 >= pageCount()}
-                onClick={() => setPage(current => current + 1)}
+                onClick={() => setPage(page() + 1)}
               >
                 Next
               </Button>
@@ -290,11 +253,11 @@ export function TrashDialog(
             <Button
               tone="danger"
               variant="solid"
-              disabled={pending()}
+              disabled={props.pending}
               onClick={() => {
                 const id = purgeId()
                 setPurgeId(null)
-                if (id) props.commands.purgeExplorerTrash?.(id)
+                if (id) props.trash.purge(id)
               }}
             >
               Delete permanently
@@ -316,12 +279,38 @@ export function TrashDialog(
               }
             : null
         }
-        pending={pending()}
+        pending={props.pending}
         onResolve={(_, confirmed) => {
           setEmptying(false)
-          if (confirmed) props.commands.emptyExplorerTrash?.()
+          if (confirmed) props.trash.empty()
         }}
       />
     </>
+  )
+}
+
+function RestorePathForm(props: {
+  path: string
+  pending: boolean
+  onRestore: (path: string) => void
+}) {
+  const [path, setPath] = createSignal(() => props.path)
+  const submit = (event: Event) => {
+    event.preventDefault()
+    props.onRestore(path())
+  }
+  return (
+    <form class="mt-2 flex items-center gap-2 ps-11" onSubmit={submit}>
+      <Input
+        class="min-w-0 flex-1"
+        value={path()}
+        inputRef={element => queueMicrotask(() => element.focus())}
+        onValueChange={setPath}
+        inputProps={{ 'aria-label': `Restore path for ${props.path}` }}
+      />
+      <Button type="submit" size="sm" variant="solid" disabled={props.pending}>
+        Restore here
+      </Button>
+    </form>
   )
 }

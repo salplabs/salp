@@ -1,6 +1,6 @@
 import { createMemo, Show } from 'solid-js'
 import { TreeActionButton } from '@salpland/ui'
-import { FeatureFileList, type FileAppearance } from './FeatureFileList'
+import { FeatureFileList, type FeatureFileListProps } from './FeatureFileList'
 import type { FeatureFileChoice } from './featureMenuModel'
 
 type GroupPanelBodyProps = {
@@ -9,7 +9,8 @@ type GroupPanelBodyProps = {
   searchLabel: string
   query: string
   loading: boolean
-  icons: Readonly<Record<string, FileAppearance>>
+  icon: FeatureFileListProps['icon']
+  editors: FeatureFileListProps['editors']
   canRemove: boolean
   onQueryChange(query: string): void
   onSwitch(member: FeatureFileChoice): void
@@ -19,9 +20,7 @@ type GroupPanelBodyProps = {
   onAddAs(candidate: FeatureFileChoice, editorType?: string): void
   /** Resets list focus and scroll when the panel's content changes. */
   stage: string
-  actionOwner: object | undefined
   onFocusOpen(candidate: FeatureFileChoice): void
-  requestIcon(path: string): void
   inputRef(element: HTMLInputElement): void
 }
 
@@ -63,13 +62,12 @@ export function GroupPanelBody(props: GroupPanelBodyProps) {
       placeholder="Search or add files…"
       adding
       loading={props.loading}
-      icons={props.icons}
+      icon={props.icon}
+      editors={props.editors}
       onQueryChange={props.onQueryChange}
       onSelect={props.onAdd}
       onAdd={(item, editorType) => props.onAddAs(item, editorType)}
       onFocus={props.onFocusOpen}
-      actionOwner={props.actionOwner}
-      requestIcon={props.requestIcon}
       inputRef={props.inputRef}
       members={members()}
       memberActions={removeAction}

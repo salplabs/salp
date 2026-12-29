@@ -17,7 +17,7 @@ import {
 import { createMentionFiles } from '../../app/workbench/agent/context'
 import { AgentModelSettings } from './AgentModelSettings'
 import { AgentModeMenu } from './AgentModeMenu'
-import { useAgentUi } from './AgentContext'
+import { useAgent } from './AgentContext'
 import { AgentAttachmentThumb, isImagePath } from './AgentAttachmentThumb'
 import { AgentUsage } from './AgentUsage'
 import { referenceLabel } from './referenceLabel'
@@ -47,7 +47,7 @@ export function AgentComposer(props: {
   variant: 'bar' | 'pane'
   focusRef?(focus: (() => void) | undefined): void
 }) {
-  const ui = useAgentUi()
+  const ui = useAgent()
   const [input, setInput] = createSignal<HTMLTextAreaElement>()
   const [dropping, setDropping] = createSignal(false)
   const [dropError, setDropError] = createSignal('')
@@ -58,11 +58,7 @@ export function AgentComposer(props: {
   })
   const [frame, setFrame] = createSignal<HTMLDivElement>()
   const mention = (paths: readonly string[]) => {
-    ui.run({
-      type: 'mentions',
-      thread: props.threadId,
-      paths: [...new Set([...mentions(), ...paths])]
-    })
+    ui.setMentions(props.threadId, [...new Set([...mentions(), ...paths])])
     input()?.focus({ preventScroll: true })
   }
   createEffect(frame, element =>
@@ -89,29 +85,27 @@ export function AgentComposer(props: {
     event.preventDefault()
     event.stopPropagation()
     setDropError('')
-    const owner = ui.state.owner
+    const owner = ui.state.projectGeneration
     const threadId = props.threadId
     try {
       const files = await filesFromDrop(event)
-      if (!mounted || owner !== ui.state.owner || threadId !== props.threadId) return
-      ui.run({ type: 'attachFiles', thread: threadId, files })
+      if (!mounted || owner !== ui.state.projectGeneration || threadId !== props.threadId) return
+      ui.attachFiles(threadId, files)
       input()?.focus({ preventScroll: true })
     } catch (error) {
-      if (mounted && owner === ui.state.owner && threadId === props.threadId)
+      if (mounted && owner === ui.state.projectGeneration && threadId === props.threadId)
         setDropError(error instanceof Error ? error.message : String(error))
     }
   }
-  const thread = createMemo(() => ui.state.threads.find(entry => entry.id === props.threadId))
-  const draft = () => thread()?.draft ?? ui.state.newDraft
-  const setDraft = (value: string) => ui.run({ type: 'draft', thread: props.threadId, value })
-  const mentions = () => thread()?.mentions ?? ui.state.newMentions
-  const provider = () => thread()?.settings.provider ?? ui.state.defaults.provider
+  const thread = () => ui.thread(props.threadId)
+  const draft = () => ui.draft(props.threadId)
+  const setDraft = (value: string) => ui.setDraft(props.threadId, value)
+  const mentions = () => ui.mentions(props.threadId)
+  const provider = () => thread()?.settings.provider ?? ui.defaults().provider
   /** What is sent here goes to the Desk. */
   const desk = () => props.variant === 'bar' && (!thread() || thread()!.desk)
-  const connected = () =>
-    !ui.state.hostError &&
-    ui.state.providers.some(entry => entry.id === provider() && entry.available)
-  const connecting = () => !ui.state.hostError && !ui.state.providers.length
+  const connected = () => ui.connected(provider())
+  const connecting = () => !ui.state.hostError && !ui.providers().length
   const running = () => !!thread()?.run
   const suggestion = () => (running() ? null : (thread()?.suggestion ?? null))
   /** Position in the thread's earlier prompts while ↑ and ↓ walk through them. */
@@ -132,7 +126,7 @@ export function AgentComposer(props: {
   let skills: Promise<Command[]> | null = null
   let listed: Command[] = []
   const loadSkills = () =>
-    (skills ??= ui.commands.listSkills(ui.state.owner).then(found =>
+    (skills ??= ui.agent.listSkills().then(found =>
       found.map(({ name, description }) => ({
         value: `skill:${name}`,
         label: `/${name}`,
@@ -159,20 +153,19 @@ export function AgentComposer(props: {
       setDraft(`/${value.slice(6)} `)
       return
     }
-    if (value === 'new') ui.run({ type: 'newThread' })
+    if (value === 'new') ui.agent.newThread()
     if (!id) return
     if (value === 'usage') {
-      ui.run({ type: 'refreshLimits' })
+      ui.run(ui.agent.refreshLimits)
       setUsage(true)
-    } else if (value === 'fork' || value === 'side') ui.run({ type: value, thread: id })
-    else if (value === 'snooze')
-      ui.run({ type: 'snooze', thread: id, until: Date.now() + 3_600_000 })
-    else if (value === 'test') ui.run({ type: 'test', thread: id })
-    else if (value === 'check' && review)
-      ui.run({ type: 'review', changeset: review.id, decision: 'recheck' })
+    } else if (value === 'fork') ui.agent.forkThread(id)
+    else if (value === 'side') ui.agent.sideChat(id)
+    else if (value === 'snooze') ui.agent.snooze(id, Date.now() + 3_600_000)
+    else if (value === 'test') ui.run(() => ui.agent.testDraft(id))
+    else if (value === 'check' && review) void ui.decide(review.id, 'recheck')
     else if (value === 'files' && review) {
       const path = review.groups[0]?.files[0]?.path
-      if (path) ui.run({ type: 'openReview', thread: id, path })
+      if (path) ui.agent.openReview(id, path)
     }
   }
   const paste = (event: ClipboardEvent) => {
@@ -183,16 +176,17 @@ export function AgentComposer(props: {
     const text = event.clipboardData?.getData('text/plain').trim()
     if (!images.length || (text && !images.some(file => text.includes(file.name)))) return
     event.preventDefault()
-    ui.run({ type: 'attachFiles', thread: props.threadId, files: images.map(fromFile) })
+    ui.attachFiles(props.threadId, images.map(fromFile))
   }
   const hasContext = () =>
     (ui.state.includeActiveFile && !!ui.state.activeFileName) ||
     !!ui.state.selection ||
     mentions().length > 0
-  const files = createMentionFiles(signal => ui.commands.listFiles(ui.state.owner, signal))
+  const files = createMentionFiles(async () => ui.agent.listProjectFiles())
   const loadMentions = async (query: string) => {
     const wanted = query.toLowerCase()
-    const threads = ui.state.threads
+    const threads = ui
+      .threads()
       .filter(
         entry =>
           entry.id !== props.threadId &&
@@ -206,27 +200,23 @@ export function AgentComposer(props: {
     return [...threads, ...paths]
   }
   createEffect(
-    createMemo(() => [ui.state.owner, props.threadId] as const, {
-      equals: (before, next) => before.every((value, index) => value === next[index])
-    }),
+    createMemo(() => `${ui.state.projectGeneration}/${props.threadId}`),
     () => {
       files.forget()
       skills = null
     }
   )
   const attach = (path: string) => {
-    if (!mentions().includes(path))
-      ui.run({ type: 'mentions', thread: props.threadId, paths: [...mentions(), path] })
+    if (!mentions().includes(path)) ui.setMentions(props.threadId, [...mentions(), path])
   }
   const submit = (now = false) => {
     recalled = -1
     const text = input()?.value ?? draft()
-    if (connected() && text.trim())
-      ui.run(
-        desk()
-          ? { type: 'summon', text }
-          : { type: 'send', thread: props.threadId!, text, ...(now ? { now } : {}) }
-      )
+    if (!connected() || !text.trim()) return
+    const id = props.threadId
+    if (desk() || !id) void ui.run(() => ui.agent.summon(text))
+    else if (now) void ui.run(() => ui.agent.submitNow(id, text))
+    else void ui.run(() => ui.agent.submit(id, text, { fromDraft: true }))
   }
   const keydown = (event: KeyboardEvent) => {
     // The file suggestions take Enter and Tab while they show.
@@ -238,7 +228,7 @@ export function AgentComposer(props: {
       submit(running() && (event.metaKey || event.ctrlKey))
     } else if (event.key === 'Escape' && running() && props.variant === 'pane') {
       take()
-      ui.run({ type: 'stop', thread: props.threadId! })
+      ui.agent.stop(props.threadId!)
     } else if (event.key === 'ArrowUp' && (empty || recalled >= 0)) {
       if (recall(1)) take()
     } else if (event.key === 'ArrowDown' && recalled >= 0) {
@@ -246,7 +236,7 @@ export function AgentComposer(props: {
     } else if ((event.key === 'Tab' || event.key === 'ArrowRight') && empty && suggestion()) {
       if (event.shiftKey) return
       take()
-      ui.run({ type: 'suggestion', thread: props.threadId! })
+      ui.agent.useSuggestion(props.threadId!)
     }
   }
   createEffect(
@@ -329,7 +319,7 @@ export function AgentComposer(props: {
               icon="file"
               label={ui.state.activeFileName!}
               removeLabel="Remove current file context"
-              onRemove={() => ui.run({ type: 'toggleActiveFile' })}
+              onRemove={() => ui.agent.toggleActiveFile()}
             />
           </Show>
           <Show when={ui.state.selection}>
@@ -337,27 +327,29 @@ export function AgentComposer(props: {
               icon="text-cursor"
               label="Selection"
               removeLabel="Remove selection"
-              onRemove={() => ui.run({ type: 'clearSelection' })}
+              onRemove={() => ui.agent.clearSelection()}
             />
           </Show>
           <For each={mentions()}>
-            {path => (
-              <TooltipArea content={referenceLabel(ui.state.threads, path).full}>
-                <AgentContextChip
-                  icon={isImagePath(path) ? undefined : referenceLabel(ui.state.threads, path).icon}
-                  leading={isImagePath(path) ? <AgentAttachmentThumb path={path} /> : undefined}
-                  label={referenceLabel(ui.state.threads, path).short}
-                  removeLabel={`Remove ${referenceLabel(ui.state.threads, path).full}`}
-                  onRemove={() =>
-                    ui.run({
-                      type: 'mentions',
-                      thread: props.threadId,
-                      paths: mentions().filter(entry => entry !== path)
-                    })
-                  }
-                />
-              </TooltipArea>
-            )}
+            {path => {
+              const label = () => referenceLabel(ui.titleOf, path)
+              return (
+                <TooltipArea content={label().full}>
+                  <AgentContextChip
+                    icon={isImagePath(path) ? undefined : label().icon}
+                    leading={isImagePath(path) ? <AgentAttachmentThumb path={path} /> : undefined}
+                    label={label().short}
+                    removeLabel={`Remove ${label().full}`}
+                    onRemove={() =>
+                      ui.setMentions(
+                        props.threadId,
+                        mentions().filter(entry => entry !== path)
+                      )
+                    }
+                  />
+                </TooltipArea>
+              )
+            }}
           </For>
         </AgentContextRow>
       </Show>
@@ -387,7 +379,7 @@ export function AgentComposer(props: {
               : desk() && ui.state.selection
                 ? 'Ask about the selection · it gets a thread of its own'
                 : running()
-                  ? thread()?.canSteer
+                  ? thread()?.run?.canSteer
                     ? 'Enter queues this next · ⌘Enter sends it now'
                     : 'Add a follow-up — it runs next'
                   : suggestion()
@@ -401,7 +393,7 @@ export function AgentComposer(props: {
         inputProps={{
           onKeyDown: keydown,
           onPaste: paste,
-          onFocus: () => ui.run({ type: 'captureSelection' })
+          onFocus: () => ui.agent.captureSelection()
         }}
       />
       <AgentComposerToolbar>
@@ -413,21 +405,21 @@ export function AgentComposer(props: {
           icon="file"
           label="Include current file"
           pressed={ui.state.includeActiveFile}
-          onPressedChange={() => ui.run({ type: 'toggleActiveFile' })}
+          onPressedChange={() => ui.agent.toggleActiveFile()}
           size="xs"
         />
         <ToolbarToggleButton
           icon="globe"
           label="Web search"
           pressed={ui.state.webSearch}
-          onPressedChange={() => ui.run({ type: 'toggleWebSearch' })}
+          onPressedChange={() => ui.agent.toggleWebSearch()}
           size="xs"
         />
         <span class="flex-1" />
         <Show when={props.variant === 'pane' && thread()}>
           {current => <AgentUsage thread={current()} open={usage()} onOpenChange={setUsage} />}
         </Show>
-        <Show when={running() && draft().trim() && thread()?.canSteer}>
+        <Show when={running() && draft().trim() && thread()?.run?.canSteer}>
           <ToolbarButton
             icon="corner-down-right"
             label="Steer message"
@@ -442,7 +434,7 @@ export function AgentComposer(props: {
             label="Stop agent"
             shortcuts={props.variant === 'pane' ? ['esc'] : undefined}
             size="xs"
-            onClick={() => ui.run({ type: 'stop', thread: props.threadId! })}
+            onClick={() => ui.agent.stop(props.threadId!)}
           />
         </Show>
         <Show when={!running() || draft().trim()}>

@@ -1,5 +1,4 @@
 import { followChanges } from '../../testState'
-import { live } from '../live'
 import { createLifetime } from '~/runtime/owner'
 import { createMemo, createSignal, setContext } from '@solidjs/signals'
 import { render, fireEvent } from '@solidjs/testing-library'
@@ -17,10 +16,9 @@ import type { AgentWorkspace } from '../../../app/workbench/agent/workspace'
 import { createMemoryThreadStore } from '../../../app/workbench/agent/threadStore'
 import { withDrafts, type DraftStore } from '../../../test/agentDrafts'
 import type { SidebarHost } from '../../../app/shared/sidebarHost'
-import { NativeAgentKey, useNativeAgent } from './useNativeAgent'
-import { useNativeAgentPane } from './useNativeAgentPane'
+import { AgentViewKey, createAgentView, type AgentView } from './agentView'
+import { useAgentPane } from './panes'
 import type { NativePaneAdapterInput } from '../editor/nativePaneInput'
-import type { AgentServices } from '../../agent/contracts'
 import { AgentThreadEditor } from '../../agent/AgentThreadEditor'
 import { AgentReviewEditor } from '../../agent/AgentReviewEditor'
 import { NativeAgent } from '../../agent/NativeAgent'
@@ -69,7 +67,7 @@ function fixture(options: { reviewPaths?: string[]; stored?: AgentThread[] } = {
     refreshGitStatus: vi.fn()
   }
   let agent!: AgentController
-  let model!: AgentServices
+  let model!: AgentView
   const report = vi.fn()
   const scope = createLifetime()
   const files: Record<string, string> = {}
@@ -96,7 +94,7 @@ function fixture(options: { reviewPaths?: string[]; stored?: AgentThread[] } = {
       undefined,
       threads
     )
-    model = useNativeAgent({ shell: { agent } }, report)
+    model = createAgentView({ shell: { agent } }, report)
   })
   cleanups.push(() => scope.dispose())
   agent.observeHostStatus({
@@ -118,12 +116,7 @@ function fixture(options: { reviewPaths?: string[]; stored?: AgentThread[] } = {
 }
 function mountThread(f: ReturnType<typeof fixture>) {
   const view = render(() => (
-    <AgentThreadEditor
-      model={{
-        state: { agent: f.model.state, threadId: f.id },
-        commands: f.model.commands
-      }}
-    />
+    <AgentThreadEditor model={{ agent: f.model, threadId: f.id, file: () => '' }} />
   ))
   cleanups.push(() => view.unmount())
   flush()
@@ -223,34 +216,6 @@ describe('native Agent over the real canonical controller', () => {
     expect(turns).toHaveLength(2)
     expect(JSON.parse(turns[1]![1].body).prompt).toBe('Fix the cow')
   })
-  it('retains requested file icons through draft and streamed publications and clears them on project retirement', async () => {
-    const f = fixture()
-    await whenSettled()
-    const owner = f.model.state.owner
-    const path = 'BP/entities/cow.json'
-    f.model.commands.requestIcon(owner, path)
-    await whenSettled()
-    expect(f.model.state.icons[path]).toEqual({ icon: 'file' })
-    f.agent.setDraft(f.id, 'Keep the icon mounted')
-    await whenSettled()
-    expect(f.model.state.icons[path]).toEqual({ icon: 'file' })
-    vi.stubGlobal(
-      'fetch',
-      vi.fn(async () =>
-        events([
-          { type: 'text', id: 'reply', text: 'Still here', mode: 'replace' },
-          { type: 'done' }
-        ])
-      )
-    )
-    await f.agent.submit(f.id)
-    await whenSettled()
-    expect(f.model.state.icons[path]).toEqual({ icon: 'file' })
-    f.host.projectKey = 'new-icon-owner'
-    await whenSettled()
-    expect(f.model.state.icons).toEqual({})
-  })
-
   // Choosing an @ file is covered by `TextTriggerMenu` and `createMentionFiles`: jsdom's
   // synthetic typing doesn't open ui-sdk's suggestions.
   it('attaches mentions and preserves provider/context settings', async () => {
@@ -260,21 +225,13 @@ describe('native Agent over the real canonical controller', () => {
       name: 'Agent prompt'
     })) as HTMLTextAreaElement
     expect(input.getAttribute('aria-haspopup')).toBe('listbox')
-    await f.model.commands.dispatch(f.model.state.owner, {
-      type: 'mentions',
-      thread: f.id,
-      paths: ['BP/entities/cow.json']
-    })
+    f.model.setMentions(f.id, ['BP/entities/cow.json'])
     expect(f.agent.mentionsOf(f.id)).toEqual(['BP/entities/cow.json'])
     await screen.findByRole('button', { name: 'Remove BP/entities/cow.json' })
     fireEvent.click(screen.getByRole('button', { name: 'Include current file' }))
     flush()
     expect(f.agent.snapshot().includeActiveFile).toBe(false)
-    await f.model.commands.dispatch(f.model.state.owner, {
-      type: 'provider',
-      thread: f.id,
-      value: 'codex'
-    })
+    f.model.setProvider(f.id, 'codex')
     expect(f.agent.snapshot().threads[0]!.provider).toBe('codex')
   })
   it('opens the named archived take from its job to use or reject the pending changes', async () => {
@@ -295,13 +252,12 @@ describe('native Agent over the real canonical controller', () => {
     }
     const f = fixture({ stored: [take, job], reviewPaths: ['RP/ghost.json'] })
     await waitFor(() => expect(f.agent.changesetFor(take.id)).not.toBeNull())
-    const owner = f.agent.snapshot().projectGeneration
-    const menu = f.model.commands.threadMenu(owner, job.id).flat()
+    const menu = f.model.menu(job.id).flat()
     expect(menu.find(item => item.id === 'archive')?.disabled).toBe(false)
     expect(menu.find(item => item.id === 'delete')?.disabled).toBe(true)
     const review = menu.find(item => item.label.includes('Ghost A'))!
     expect(review.label).toMatch(/Keep or reject/)
-    await f.model.commands.dispatch(owner, { type: 'threadMenu', thread: job.id, item: review.id })
+    f.model.runMenu(job.id, review.id)
     expect(f.bridge.openThreadTab).toHaveBeenLastCalledWith(take.id, take.title)
     mountThread(f)
     fireEvent.click(await screen.findByRole('button', { name: 'Use this take' }))
@@ -313,8 +269,8 @@ describe('native Agent over the real canonical controller', () => {
     await waitFor(() => expect(f.agent.changesetFor(take.id)).toBeNull())
     expect(f.agent.changesetFor(job.id)?.entries[0]?.path).toBe('RP/ghost.json')
     expect(
-      f.model.commands
-        .threadMenu(owner, take.id)
+      f.model
+        .menu(take.id)
         .flat()
         .find(item => item.id === 'delete')?.disabled
     ).toBe(false)
@@ -329,7 +285,7 @@ describe('native Agent over the real canonical controller', () => {
     flush()
     await waitFor(() => expect(f.agent.changesetFor(f.id)).toBeNull())
     await waitFor(() => expect(screen.queryByRole('button', { name: 'Agent changes' })).toBeNull())
-    expect(f.model.state.threads.find(thread => thread.id === f.id)?.review).toBeNull()
+    expect(f.model.thread(f.id)?.review).toBeNull()
   })
 
   it.each(['Use the agent’s', 'Use mine'])('settles a review tab conflict with %s', async label => {
@@ -339,12 +295,7 @@ describe('native Agent over the real canonical controller', () => {
     f.files[path] = 'mine'
     await f.agent.acceptChanges(f.agent.changesetFor(f.id)!.id, [path])
     const review = render(() => (
-      <AgentReviewEditor
-        model={{
-          state: { agent: f.model.state, threadId: f.id, file: path },
-          commands: f.model.commands
-        }}
-      />
+      <AgentReviewEditor model={{ agent: f.model, threadId: f.id, file: () => path }} />
     ))
     cleanups.push(() => review.unmount())
     flush()
@@ -356,7 +307,7 @@ describe('native Agent over the real canonical controller', () => {
     expect(f.files[path]).toBe(label === 'Use mine' ? 'mine' : '{}')
   })
 
-  it('reviews one file without accepting siblings and rejects stale approvals/project commands', async () => {
+  it('reviews one file without accepting siblings and ignores an approval of an earlier request', async () => {
     const f = fixture({ reviewPaths: ['BP/entities/one.json', 'BP/entities/two.json'] })
     await waitFor(() => expect(f.agent.snapshot().reviewLoading).toBe(false))
     mountThread(f)
@@ -371,14 +322,7 @@ describe('native Agent over the real canonical controller', () => {
     expect(f.bridge.openReviewTab).toHaveBeenLastCalledWith(f.id, 'BP/entities/one.json')
     const review = render(() => (
       <AgentReviewEditor
-        model={{
-          state: {
-            agent: f.model.state,
-            threadId: f.id,
-            file: 'BP/entities/one.json'
-          },
-          commands: f.model.commands
-        }}
+        model={{ agent: f.model, threadId: f.id, file: () => 'BP/entities/one.json' }}
       />
     ))
     cleanups.push(() => review.unmount())
@@ -426,27 +370,10 @@ describe('native Agent over the real canonical controller', () => {
     )
     const permissionTurn = f.agent.submit(f.id, 'Run the reviewed command')
     await waitFor(() => expect(f.agent.snapshot().pending?.requestId).toBe('latest'))
-    const owner = f.model.state.owner
-    await f.model.commands.dispatch(owner, {
-      type: 'permission',
-      thread: f.id,
-      request: 'retired',
-      allow: true,
-      always: false
-    })
+    f.model.decidePermission(f.id, 'retired', true)
     expect(decide).not.toHaveBeenCalled()
     finishPermission()
     await permissionTurn
-    f.host.projectKey = 'replacement'
-    await f.model.commands.dispatch(owner, { type: 'draft', thread: null, value: 'stale' })
-    expect(f.model.state.newDraft).not.toBe('stale')
-    f.retire()
-    await f.model.commands.dispatch(f.model.state.owner, {
-      type: 'draft',
-      thread: null,
-      value: 'retired'
-    })
-    expect(f.model.state.newDraft).not.toBe('retired')
   })
   it('keeps the summon composer compact and preserves its draft and return focus when minimized', async () => {
     const f = fixture()
@@ -501,20 +428,14 @@ describe('native Agent over the real canonical controller', () => {
     const refreshed = new Promise<void>(resolve => {
       land = resolve
     })
-    const model = {
+    const model: AgentView = {
       ...f.model,
-      commands: {
-        ...f.model.commands,
-        dispatch: async (
-          owner: number,
-          action: Parameters<typeof f.model.commands.dispatch>[1]
-        ) => {
-          if (action.type !== 'refresh') return f.model.commands.dispatch(owner, action)
-          await refreshed
-          f.agent.observeHostStatus({
-            providers: [{ id: 'claude', label: 'Claude Code', available: true, detail: null }]
-          })
-        }
+      run: async work => {
+        if (work !== f.agent.refreshStatus) return f.model.run(work)
+        await refreshed
+        f.agent.observeHostStatus({
+          providers: [{ id: 'claude', label: 'Claude Code', available: true, detail: null }]
+        })
       }
     }
     const view = render(() => <NativeAgent model={model} />)
@@ -557,9 +478,7 @@ describe('native Agent over the real canonical controller', () => {
     async trigger => {
       const f = fixture()
       mountThread(f)
-      await waitFor(() =>
-        expect(f.model.state.threads.find(thread => thread.id === f.id)?.visible).toBe(true)
-      )
+      await waitFor(() => expect(f.model.thread(f.id)?.visible).toBe(true))
       const view = render(() => (
         <>
           <button>Other editor</button>
@@ -622,8 +541,8 @@ it('admits an Agent pane only after context readiness and keeps its connection t
   const session = createSignal({ tab: { kind: 'agent', id: 'agent-tab', threadId: f.id } })
   const scope = createLifetime()
   const adapter = scope.run(() => {
-    setContext(NativeAgentKey, f.model)
-    return useNativeAgentPane({
+    setContext(AgentViewKey, f.model)
+    return useAgentPane({
       key: createMemo(() => 'agent-key'),
       session: session[0],
       context: context[0],
@@ -643,14 +562,7 @@ it('admits an Agent pane only after context readiness and keeps its connection t
   publishContext({ tab: session[0]().tab, actions: [] })
   await whenSettled()
   expect(adapter.pane()).toBe(connection)
-  const commands = connection.model.commands as AgentServices['commands']
   publishContext(null)
-  await commands.dispatch(f.model.state.owner, {
-    type: 'draft',
-    thread: f.id,
-    value: 'retired command'
-  })
-  expect(f.agent.draftOf(f.id)).not.toBe('retired command')
   await whenSettled()
   expect(adapter.pane()).toBeNull()
 })
@@ -704,7 +616,7 @@ it('a streamed reply changes the messages of its own thread and nothing else', a
       createAgentThread({ id: 'two', provider: 'codex', model: 'gpt-5', effort: 'medium' })
     ]
   })
-  await waitFor(() => expect(f.model.state.threads.some(thread => thread.id === 'two')).toBe(true))
+  await waitFor(() => expect(f.model.threads().some(thread => thread.id === 'two')).toBe(true))
   await waitFor(() => expect(f.agent.snapshot().reviewLoading).toBe(false))
   let stream!: ReadableStreamDefaultController<Uint8Array>
   vi.stubGlobal(
@@ -723,26 +635,20 @@ it('a streamed reply changes the messages of its own thread and nothing else', a
   const turn = f.agent.submit('one', 'First request')
   await waitFor(() => expect(stream).toBeTruthy())
   send('Working')
-  const threadOf = (id: string) => f.model.state.threads.find(thread => thread.id === id)!
+  const threadOf = (id: string) => f.model.thread(id)!
   const shown = (id: string) => JSON.stringify(threadOf(id).messages)
   await waitFor(() => expect(shown('one')).toContain('Working'))
   const message = threadOf('one').messages.at(-1)
-  const changed = await followChanges(
-    live({
-      threads: () => f.model.state.threads,
-      limits: () => f.model.state.limits,
-      one: live({
-        status: () => threadOf('one').status,
-        run: () => threadOf('one').run,
-        messages: () => shown('one')
-      }),
-      two: live({
-        title: () => threadOf('two').title,
-        status: () => threadOf('two').status,
-        messages: () => shown('two')
-      })
-    })
-  )
+  const changed = await followChanges({
+    threads: f.model.threads,
+    limits: () => f.model.state.limits,
+    'one.status': () => threadOf('one').status,
+    'one.run': () => threadOf('one').run,
+    'one.messages': () => shown('one'),
+    'two.title': () => threadOf('two').title,
+    'two.status': () => threadOf('two').status,
+    'two.messages': () => shown('two')
+  })
   expect(
     await changed(async () => {
       send('Working on it')

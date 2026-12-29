@@ -1,233 +1,98 @@
-import { live } from '../live'
-import {
-  BUILT_IN_PROFILES,
-  DEFAULT_PROFILE,
-  offeredProfiles,
-  profileDescription
-} from '~/shared/buildProfiles'
-import { createEffect, createMemo } from '@solidjs/signals'
+import { createMemo, onCleanup, untrack } from '@solidjs/signals'
+import type {
+  DebuggerRequest,
+  DebuggerResponse,
+  MinecraftLinkState,
+  MinecraftSetup
+} from '@salpland/ide-runtime/protocol'
+import { writeClipboardText } from '@salpland/ui'
 
 import type { PanelHost } from '../../../app/components/panel/panelHost'
+import { trackKeybinds } from '../../../app/utils/actions'
+import { debuggerShortcuts } from '../../../app/workbench/debugger/debuggerActions'
 import type { ScriptDebugger } from '../../../app/workbench/debugger/scriptDebugger'
-import type { NativeOutputCommands, NativeOutputSnapshot } from '../../output/contracts'
-import { createFileIcons } from '../fileIcons'
-import { createOutputScope } from './scope'
-import { useOutputDebugger, type MinecraftLink } from './debuggerBridge'
-import { useOutputProblems } from './problemsBridge'
-import { writeClipboardText } from '@salpland/ui'
-/** One adapter over the existing five panel owners; no native service is started here. */
-export function useWorkbenchOutput(options: {
+
+/** Minecraft on this computer, which live reload, the debugger and Performance share. */
+export type MinecraftLink = {
+  link(): MinecraftLinkState | null
+  setup(): MinecraftSetup | null
+  /** The Minecraft editions the setup changes, by name. */
+  games(): readonly string[]
+  connected(): boolean
+  /** The world reloads once the user returns to Minecraft. */
+  reloadWaits(): boolean
+  error(): string | null
+  /** Turn on the settings in Minecraft that connect its worlds to Salp. Resolves once tried. */
+  setUp(): Promise<void>
+  /** Answer the debugger passcode Minecraft asks for. */
+  unlock(passcode: string): unknown
+}
+
+async function performance(
+  request: Extract<DebuggerRequest, { type: 'diagnostics' }>
+): Promise<Extract<DebuggerResponse, { type: 'diagnostics' }>> {
+  const { tauriServiceRequest } = await import('@salpland/ide-runtime/desktop')
+  const result = await tauriServiceRequest({ domain: 'debugger', request })
+  if (result.type === 'diagnostics') return result
+  throw new Error('Unexpected diagnostics response')
+}
+
+/** What the output panels show: the services themselves, whose state they read where they show it. */
+export function createOutput(options: {
   host: PanelHost
   debugger: ScriptDebugger
   minecraft: MinecraftLink
-  owner: () => unknown
-  currentOwner?: () => unknown
+  project: () => unknown
+  /** The project now, before readers of `project` heard of a change. */
+  currentProject?: () => unknown
   reportError: (cause: unknown) => void
-  tick: () => number
 }) {
-  const { host } = options
-  const scope = createOutputScope(options.owner, options.reportError, options.currentOwner)
-  const debuggerBridge = useOutputDebugger(options.debugger, scope, options.minecraft)
-  const problems = useOutputProblems(host, scope)
-  const fileIcons = createFileIcons(path => {
-    const { icon, color } = host.resolveFileIcon(path)
-    return { icon, color: color ?? undefined }
+  let disposed = false
+  onCleanup(() => {
+    disposed = true
   })
-  {
-    let initialized = false
-    createEffect(
-      () => scope.revision[0](),
+  /** Reports a failure, unless the project it belongs to is gone by then. */
+  const reporter = () => {
+    const current = options.currentProject ?? options.project
+    const project = untrack(current)
+    return (cause: unknown) => {
+      if (!disposed && untrack(current) === project) options.reportError(cause)
+    }
+  }
+  return {
+    host: options.host,
+    debugger: options.debugger,
+    minecraft: options.minecraft,
+    /** The panels start over with another project. */
+    project: options.project,
+    /** The keys of each debugger command, as the user set them. */
+    shortcuts: createMemo(
       () => {
-        if (!initialized) {
-          initialized = true
-          return
-        }
-        fileIcons.clear()
+        trackKeybinds()
+        return debuggerShortcuts()
+      },
+      { lazy: true }
+    ),
+    performance,
+    run(operation: () => unknown) {
+      const report = reporter()
+      try {
+        void Promise.resolve(untrack(operation)).catch(report)
+      } catch (cause) {
+        report(cause)
       }
-    )
-  }
-  const profiles = createMemo(
-    () =>
-      offeredProfiles(
-        host.build.profiles ?? BUILT_IN_PROFILES,
-        host.build.downloads ?? false,
-        host.build.profile ?? DEFAULT_PROFILE
-      ).map(profile => ({
-        name: profile.name,
-        description: profileDescription(profile, host.build.downloads)
-      })),
-    { lazy: true }
-  )
-  const elapsedMs = () => {
-    const { startedAt, finishedAt } = host.build.state
-    return startedAt ? Math.max(0, (finishedAt ?? options.tick()) - startedAt) : 0
-  }
-  const state: NativeOutputSnapshot = live({
-    revision: () => scope.revision[0](),
-    build: live({
-      state: () => host.build.state,
-      elapsedMs,
-      busy: () => host.build.isBuilding,
-      dirtyCount: () => host.build.dirtyCount,
-      available: () => host.projectOpen,
-      profile: () => host.build.profile ?? DEFAULT_PROFILE,
-      profiles
-    }),
-    problems: problems.state,
-    language: live({
-      status: () => host.language.status,
-      error: () => host.language.error,
-      log: () => host.language.log,
-      indexing: () => host.language.indexing
-    }),
-    terminal: live({
-      available: () => host.terminal.available,
-      sessions: () => host.terminal.sessions,
-      activeSessionId: () => host.terminal.activeSessionId,
-      creating: () => host.terminal.creating,
-      error: () => host.terminal.error
-    }),
-    debugger: debuggerBridge.state,
-    server: live({
-      available: () => host.server.available,
-      status: () => host.server.status,
-      settings: () => host.server.settings,
-      versions: () => host.server.versions,
-      log: () => host.server.log,
-      pending: () => host.server.pending,
-      error: () => host.server.error
-    }),
-    fileIcons: () => fileIcons.icons()
-  })
-  const currentBuild = () =>
-    host.build.snapshot?.() ?? { state: host.build.state, isBuilding: host.build.isBuilding }
-  const terminalOperation = (ticket: number, id: string, operation: () => unknown) =>
-    scope.run(ticket, () => {
-      if (host.terminal.available && host.terminal.sessions.some(session => session.id === id))
-        return operation()
-    })
-  const serverOperation = (ticket: number, operation: () => unknown) =>
-    scope.run(ticket, () => {
-      if (host.server.available) return operation()
-    })
-  const commands: NativeOutputCommands = {
-    build: {
-      run: ticket =>
-        scope.run(ticket, () => {
-          if (host.projectOpen && !currentBuild().isBuilding) host.build.run()
-        }),
-      cancel: ticket =>
-        scope.run(ticket, () => {
-          if (currentBuild().isBuilding) host.build.cancel()
-        }),
-      clear: ticket =>
-        scope.run(ticket, () => {
-          if (!currentBuild().isBuilding) host.build.clear()
-        }),
-      setProfile: (ticket, profile) =>
-        scope.run(ticket, () => {
-          if (host.projectOpen) host.build.setProfile?.(profile)
-        }),
-      openDiagnostic: (ticket, captured) =>
-        scope.run(ticket, () => {
-          const diagnostic = currentBuild().state.diagnostics.find(
-            item =>
-              item.path === captured.path &&
-              item.line === captured.line &&
-              item.column === captured.column &&
-              item.message === captured.message
-          )
-          if (diagnostic?.path) return host.openDiagnostic(diagnostic)
-        })
     },
-    problems: problems.commands,
-    language: {
-      restart: ticket =>
-        scope.run(ticket, () =>
-          host.language.status !== 'connecting' && host.language.status !== 'recovering'
-            ? host.language.restart()
-            : undefined
-        ),
-      copyReport: ticket => scope.run(ticket, () => host.language.copyReport()),
-      clear: ticket => scope.run(ticket, () => host.language.clearLog())
-    },
-    terminal: {
-      create: ticket =>
-        scope.run(ticket, () => {
-          if (host.terminal.available && !host.terminal.creating) host.terminal.create()
-        }),
-      select: (ticket, id) => terminalOperation(ticket, id, () => host.terminal.select(id)),
-      rename: (ticket, id, label) =>
-        terminalOperation(ticket, id, () => {
-          if (label.trim()) host.terminal.rename(id, label)
-        }),
-      close: (ticket, id) => terminalOperation(ticket, id, () => host.terminal.close(id)),
-      clear: (ticket, id) => terminalOperation(ticket, id, () => host.terminal.clear(id)),
-      send: (ticket, id, text) =>
-        terminalOperation(ticket, id, () => {
-          if (
-            host.terminal.activeSessionId === id &&
-            host.terminal.sessions.find(session => session.id === id)?.state === 'running' &&
-            text.trim()
-          )
-            host.terminal.send(text)
-        }),
-      write: (ticket, id, text) =>
-        terminalOperation(ticket, id, () => {
-          if (
-            host.terminal.activeSessionId === id &&
-            host.terminal.sessions.find(session => session.id === id)?.state === 'running' &&
-            text
-          )
-            host.terminal.write(text)
-        }),
-      interrupt: (ticket, id) =>
-        terminalOperation(ticket, id, () => {
-          if (
-            host.terminal.activeSessionId === id &&
-            host.terminal.sessions.find(session => session.id === id)?.state === 'running'
-          )
-            host.terminal.interrupt()
-        })
-    },
-    debugger: debuggerBridge.commands,
-    server: {
-      start: ticket => serverOperation(ticket, () => host.server.start()),
-      stop: ticket => serverOperation(ticket, () => host.server.stop()),
-      restart: ticket => serverOperation(ticket, () => host.server.restart()),
-      acceptEula: ticket => serverOperation(ticket, () => host.server.acceptEula()),
-      openEula: ticket => scope.run(ticket, () => host.server.openEula()),
-      openLocalNetworkSettings: ticket =>
-        scope.run(ticket, () => host.server.openLocalNetworkSettings()),
-      openSettings: ticket => scope.run(ticket, () => host.server.openSettings()),
-      manageWorlds: ticket => serverOperation(ticket, () => host.server.manageWorlds()),
-      command: (ticket, text) =>
-        serverOperation(ticket, () => {
-          if (text.trim()) host.server.command(text)
-        }),
-      clearLog: ticket => scope.run(ticket, () => host.server.clearLog())
-    },
-    openFile: (ticket, path, line, column) =>
-      scope.run(ticket, () => {
-        if (path) return host.openFile(path, line, column)
-      }),
-    reveal: (ticket, path) =>
-      scope.run(ticket, () => {
-        if (host.projectOpen && path) host.revealInExplorer(path)
-      }),
-    requestIcon: (ticket, path) => {
-      if (scope.current(ticket) && path) fileIcons.request(path)
-    },
-    copy: async (ticket, text) => {
-      if (!scope.current(ticket)) return false
+    /** Whether the clipboard took it. */
+    async copy(text: string) {
+      const report = reporter()
       try {
         await writeClipboardText(text)
-        return scope.current(ticket)
+        return true
       } catch (cause) {
-        if (scope.current(ticket)) options.reportError(cause)
+        report(cause)
         return false
       }
     }
   }
-  return { state, commands }
 }
+export type Output = ReturnType<typeof createOutput>

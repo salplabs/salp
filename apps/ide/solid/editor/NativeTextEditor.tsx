@@ -1,7 +1,6 @@
 import {
   createEffect,
   createMemo,
-  createSignal,
   Errored,
   Loading,
   onCleanup,
@@ -10,8 +9,7 @@ import {
   untrack
 } from 'solid-js'
 import { Button, Empty, LoadingState } from '@salpland/ui'
-import type { NativePane, NativePaneServices, NativeTextPane } from './nativePane'
-import { useEditorServices } from './useEditorServices'
+import type { NativePane, NativeTextPane } from './nativePane'
 
 type EditorModule = Pick<
   typeof import('../../app/workbench/codeEditor/codeEditor'),
@@ -24,32 +22,21 @@ const loadEditor = (): Promise<EditorModule> => import('../../app/workbench/code
  * the next one gets the same view, also if it still has to load.
  */
 export function NativeTextEditor(props: {
-  services: NativePaneServices | undefined
+  pane: NativePane | null
   target: HTMLElement | undefined
   load?: () => Promise<EditorModule>
 }) {
   if ('gpu' in navigator)
     void import('../../app/workbench/codeEditor/gpu').then(({ prepareGpu }) => prepareGpu())
-  const { value: services } = useEditorServices(() => props.services)
-  const [pane, setPane] = createSignal<NativePane | null>(null, { ownedWrite: true })
-  createEffect(services, service => {
-    const sync = () => setPane(service?.getNativePane() ?? null)
-    const unsubscribe = service?.subscribeNativePane(sync)
-    sync()
-    return unsubscribe
-  })
   const outlet = createMemo<HTMLElement | undefined>(previous => {
-    const type = pane()?.type
+    const type = props.pane?.type
     if (type === 'text') return props.target
     return type === 'loading' && previous === props.target ? previous : undefined
   })
-  const failure = createMemo(() => {
-    const binding = pane()
-    return binding?.type === 'error' ? binding : null
-  })
+  const failure = () => (props.pane?.type === 'error' ? props.pane : null)
   return (
     <>
-      <Show when={pane()?.type === 'loading'}>
+      <Show when={props.pane?.type === 'loading'}>
         <LoadingState class="absolute inset-0" variant="fill" label="Loading editor…" />
       </Show>
       <Show when={failure()}>
@@ -68,7 +55,9 @@ export function NativeTextEditor(props: {
         )}
       </Show>
       <Show when={outlet()} keyed>
-        {target => <TextRenderer target={target} binding={pane} load={props.load ?? loadEditor} />}
+        {target => (
+          <TextRenderer target={target} pane={props.pane} load={props.load ?? loadEditor} />
+        )}
       </Show>
     </>
   )
@@ -77,7 +66,7 @@ export function NativeTextEditor(props: {
 /** Module readiness, failure and retry are one native async computation. */
 function TextRenderer(props: {
   target: HTMLElement
-  binding: () => NativePane | null
+  pane: NativePane | null
   load: () => Promise<EditorModule>
 }) {
   // Every answer is a new object, so a refreshed one also creates a view again that failed before,
@@ -109,9 +98,7 @@ function TextRenderer(props: {
         fallback={<LoadingState class="absolute inset-0" variant="fill" label="Loading editor…" />}
       >
         <Show when={renderer()} keyed>
-          {ready => (
-            <TextRuntime target={props.target} binding={props.binding} create={ready.create} />
-          )}
+          {ready => <TextRuntime target={props.target} pane={props.pane} create={ready.create} />}
         </Show>
       </Loading>
     </Errored>
@@ -121,7 +108,7 @@ function TextRenderer(props: {
 /** Owns the imperative view, and borrows a connection for each document that it shows. */
 function TextRuntime(props: {
   target: HTMLElement
-  binding: () => NativePane | null
+  pane: NativePane | null
   create: EditorModule['createCodeEditor']
 }) {
   let current: NativeTextPane | undefined
@@ -170,6 +157,6 @@ function TextRuntime(props: {
       throw cause
     }
   }
-  createEffect(props.binding, show)
+  createEffect(() => props.pane, show)
   return null
 }
