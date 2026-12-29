@@ -26,6 +26,9 @@ Rules for the app (`apps/ide`) and the components (`packages/ui`). The app uses 
 - Look in the gallery (`pnpm dev:ui`) before you build something new. If two places need the same thing, add it to `packages/ui` and the gallery.
 - `packages/ui` handles looks and interaction only. Commands, files and storage belong to the app.
 - Use the shared `Tooltip`, never the HTML `title` attribute. A tooltip names the action in one to three words. Put explanations in visible text.
+- A component that appears many times is one element. Write its attributes by name and pass the rest on with `applyRest`, not with `omit` and `{...rest}`. For a hint, put `hintRef(props)` in its `ref` instead of wrapping it in a `Tooltip`.
+- Menus make their items when they open. Pass `groups` as an expression, not as a value from a memo that runs while the menu is closed.
+- The list of app actions (`useIdeAppActions`) is only made again when something it reads directly changes. Put state that changes often into the functions of an action, such as `disabled` or `pressed`.
 - In menus, pass icons by name (`iconName`). Icons created in an event handler don't work.
 - When you add your own ref to a trigger button, keep the one it already has: `[ownRef, attributes.ref]`. Otherwise the menu opens in the wrong place.
 - Put related menu buttons in a `MenuGroup`, so that hovering switches between open menus.

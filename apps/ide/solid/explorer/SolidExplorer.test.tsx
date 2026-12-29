@@ -579,13 +579,13 @@ describe('native Solid Explorer', () => {
         const row = view.getByText(name).closest<HTMLElement>('[data-slot="row"]')!
         expect(row).toBeTruthy()
         expect(row.closest('[role="treeitem"]')?.querySelector('[title]')).toBeNull()
-        fireEvent.pointerEnter(row.parentElement!, { pointerType: 'mouse' })
-        fireEvent.pointerEnter(row, { pointerType: 'mouse' })
+        fireEvent.pointerOver(row.parentElement!, { pointerType: 'mouse' })
+        fireEvent.pointerOver(row, { pointerType: 'mouse' })
         vi.advanceTimersByTime(500)
         flush()
         expect(within(document.body).queryByRole('tooltip')).toBeNull()
-        fireEvent.pointerLeave(row, { pointerType: 'mouse' })
-        fireEvent.pointerLeave(row.parentElement!, { pointerType: 'mouse' })
+        fireEvent.pointerOver(document.body, { pointerType: 'mouse', clientX: 900 })
+        fireEvent.pointerOver(document.body, { pointerType: 'mouse', clientX: 900 })
       }
       const folder = view.getByText('entities').closest('[data-slot="row"]')!
       expect(folder.getAttribute('aria-description')).toBe(

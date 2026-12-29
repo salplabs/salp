@@ -116,17 +116,19 @@ One change in `packages/ui` for the explorer, search, source control, problems, 
 - `TreeRow` is one flat template. Colors come from the row through CSS, so its parts don't have to know its state.
 - Explorer rows stay the same objects until something about them changes, and opening a folder only makes rows for its files. An icon is resolved by the row that shows it, instead of being published in a list.
 
-A row still has its own actions button and tooltip. Both move to the shared ones of step 3.
-
-### 3. Buttons, tooltips and menus
+### 3. Buttons, tooltips and menus — done
 
 These appear everywhere, so each saved layer counts many times.
 
-- `Button`, `IconButton`, `ToolbarButton` and `Icon` share one flat element instead of wrapping each other.
-- Tooltips use one shared controller that reads what the pointer is over. A trigger costs an attribute, not a component.
-- Menus build their entries when they open.
+- `buttonElement` is the one element behind `Button`, `IconButton`, `ToggleButton` and `ToolbarButton`. They call it instead of wrapping each other, and `Icon` is one element too.
+- One hint serves the whole app. A trigger only remembers its text, and the page's listeners show it once the pointer or the focus rests there (`overlays/hint.tsx`).
+- Menus build their entries when they open. Until then the menu bar only knows the names of its menus.
+- The actions of the app are one list that is made once. Finding an action by its ID or by the pressed key is a lookup, where every key used to build and search all of them.
+- An action asks for the state it needs. Before, one unsaved file or a new focus made every menu and sidebar button again.
+- The items of the activity bar exist once. Each reads for itself whether it is active and which number it shows.
+- The Mac menu is updated in a task of its own, at most twice per second while typing.
 
-**Done when** a toolbar button is one component, and pointing at rows and buttons stays below 1 ms.
+The items of an open menu are still ui-sdk's, which is most of what opening one costs. Buttons inside a `Toolbar` are too, for its arrow keys.
 
 ### 4. Tab switches
 
@@ -174,8 +176,8 @@ Commands keep their check that the project and file are still the same. Once not
 | Order | Step      | Why                                                          |
 | ----- | --------- | ------------------------------------------------------------ |
 | Done  | 0, then 1 | Small, safe, and it fixes the slowest action                 |
-| 2     | 2         | Biggest gain for tab switches, sidebar and explorer together |
-| 3     | 3         | Makes every screen cheaper to create                         |
+| Done  | 2         | Biggest gain for tab switches, sidebar and explorer together |
+| Done  | 3         | Makes every screen cheaper to create                         |
 | 4     | 4         | Pegea's own changes have landed                              |
 | 5     | 5         | Largest change; the count tests from step 0 protect it       |
 | 6     | 6 and 7   | Build on all of the above                                    |

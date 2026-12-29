@@ -432,9 +432,12 @@ export function useIdeAppActions(options: IdeAppActionsOptions) {
 
   const clipboardTarget = () => options.clipboardTarget?.() ?? null
 
-  const actionContext = (): ActionContext => ({
-    hasProject: !!workspace.project(),
-    // Read on demand: only the Edit actions ask, so nothing else follows the focus and the selection.
+  // Read on demand, so whoever asks follows only what it uses: not every action the focus,
+  // the selection and the number of unsaved files.
+  const context: ActionContext = {
+    get hasProject() {
+      return !!workspace.project()
+    },
     get nativeInputFocused() {
       return inputTarget[0]() !== null
     },
@@ -444,10 +447,24 @@ export function useIdeAppActions(options: IdeAppActionsOptions) {
     get nativePasteAvailable() {
       return nativePasteAvailable[0]() && !clipboardTarget()
     },
-    dirtyCount: dirtyCount(),
-    actionRevision: menuActionRevision(),
-    editorGroupId: options.focusedGroupId?.() ?? undefined
+    get dirtyCount() {
+      return dirtyCount()
+    },
+    get actionRevision() {
+      return menuActionRevision()
+    },
+    get editorGroupId() {
+      return options.focusedGroupId?.() ?? undefined
+    }
+  }
+  /** The same as the browser has it now, for an action that is about to run. */
+  const currentContext: ActionContext = Object.create(context, {
+    hasProject: { get: () => !!workspace.currentProject() },
+    nativeInputFocused: { get: () => nativeEditTarget() !== null },
+    nativeCopyAvailable: { get: () => nativeCopyTarget() !== null && !clipboardTarget() },
+    nativePasteAvailable: { get: () => nativePasteTarget() && !clipboardTarget() }
   })
+  const actionContext = () => context
   const editorAvailable = (ctx: ActionContext) => ctx.hasProject || Boolean(options.hasEditor?.())
   const whileProjectOpen = (entries: IdeActionEntry[]): IdeActionEntry[] =>
     entries.map(entry => {
@@ -537,13 +554,9 @@ export function useIdeAppActions(options: IdeAppActionsOptions) {
 
   const ideActions = useIdeActions({
     context: actionContext,
-    currentContext: () => ({
-      ...actionContext(),
-      hasProject: !!workspace.currentProject(),
-      nativeInputFocused: nativeEditTarget() !== null,
-      nativeCopyAvailable: nativeCopyTarget() !== null && !clipboardTarget(),
-      nativePasteAvailable: nativePasteTarget() && !clipboardTarget()
-    }),
+    currentContext: () => currentContext,
+    // Asked again only when what this list itself reads changes. State that changes more often,
+    // like what is available, belongs in the functions of an action.
     actions: (): IdeAction[] => [
       {
         id: 'work.undo',

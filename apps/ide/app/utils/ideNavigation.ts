@@ -5,24 +5,35 @@ import {
   IDE_SIDEBAR_PANE_ORDER,
   type SidebarPaneId
 } from './sidebarPanes'
-import { displayKeybindParts, resolveAction, type ActionContext, type IdeAction } from './actions'
+import {
+  actionIsAvailable,
+  displayKeybindParts,
+  resolveActionValue,
+  resolveKeybind,
+  trackKeybinds,
+  type ActionContext,
+  type IdeAction
+} from './actions'
 
+/**
+ * One destination of the activity rail or the mobile navigation. It is made once; what changes is
+ * read through its getters, so a change reaches only the button that shows it.
+ */
 export type IdeNavigationItem = {
-  label: string
-  icon?: string
-  disabled: boolean
-  active?: boolean
+  readonly id: string
+  readonly label: string
+  readonly icon?: string
+  readonly disabled: boolean
+  readonly active?: boolean
   /** Count shown on the activity-rail icon (unsaved files, changes…). */
-  badge?: number
+  readonly badge?: number
   /** Keybinding hint shown in the tooltip. */
-  kbds?: string[]
+  readonly kbds?: readonly string[]
   /** Island the pane docks in; the rail groups items by region. */
-  region?: ShellRegionId
-  /** Stable contribution identity; labels may be shared by different extensions. */
-  paneId?: SidebarPaneId
-  /** Context-menu sections (e.g. moving the pane to the other island). */
-  menu?: { label: string; icon: string; onSelect: () => void }[][]
-  onSelect: () => void
+  readonly region?: ShellRegionId
+  /** Context-menu entry that moves the pane to the other island. */
+  readonly move?: { label: string; icon: string; run: () => void }
+  readonly onSelect: () => void
 }
 
 export function sidebarActions(options: {
@@ -47,15 +58,40 @@ export function sidebarActions(options: {
 export function navigationActionItem(
   action: IdeAction,
   context: ActionContext,
-  run: (id: string) => void
+  run: (id: string) => void,
+  own: {
+    id?: string
+    badge?: () => number | undefined
+    region?: ShellRegionId
+    move?: IdeNavigationItem['move']
+  } = {}
 ): IdeNavigationItem {
-  const resolved = resolveAction(action, context)
   return {
-    label: resolved.title,
-    icon: resolved.icon,
-    disabled: resolved.disabled,
-    active: resolved.pressed ?? resolved.active,
-    kbds: resolved.keybind ? displayKeybindParts(resolved.keybind) : undefined,
+    id: own.id ?? action.id,
+    get label() {
+      return resolveActionValue(action.title, '')
+    },
+    get icon() {
+      return resolveActionValue(action.icon, undefined)
+    },
+    get disabled() {
+      return !actionIsAvailable(action, context)
+    },
+    get active() {
+      return action.control === 'toggle'
+        ? resolveActionValue(action.pressed, false)
+        : resolveActionValue(action.active, false)
+    },
+    get badge() {
+      return own.badge?.() || undefined
+    },
+    get kbds() {
+      trackKeybinds()
+      const keybind = resolveKeybind(action)
+      return keybind && displayKeybindParts(keybind)
+    },
+    region: own.region,
+    move: own.move,
     onSelect: () => run(action.id)
   }
 }
@@ -65,48 +101,41 @@ export function sidebarNavigationItems(options: {
   context: ActionContext
   actions: IdeAction[]
   run: (id: string) => void
-  badges?: Partial<Record<SidebarPaneId, number>>
+  badge?: (id: SidebarPaneId) => number | undefined
   /** Pane order per island; items follow it, left island first. */
   regions?: Record<ShellRegionId, readonly SidebarPaneId[]>
   /** Dock a pane in another island (adds a rail context menu). */
   move?: (id: SidebarPaneId, region: ShellRegionId) => void
 }): IdeNavigationItem[] {
-  const paneOf = (action: IdeAction) => action.id.slice(5) as SidebarPaneId
-  const regionOf = (pane: SidebarPaneId): ShellRegionId =>
-    options.regions?.right.includes(pane) ? 'right' : 'left'
-  const order = options.regions
-    ? [...options.regions.left, ...options.regions.right]
-    : IDE_SIDEBAR_PANE_ORDER
-  return options.actions
-    .filter(
-      action =>
-        isSidebarPaneId(paneOf(action)) &&
-        (!options.mobile || getSidebarPane(paneOf(action)).mobile !== false)
-    )
-    .sort((a, b) => order.indexOf(paneOf(a)) - order.indexOf(paneOf(b)))
-    .map(action => {
-      const pane = paneOf(action)
-      const region = regionOf(pane)
-      const other: ShellRegionId = region === 'left' ? 'right' : 'left'
-      return {
-        ...navigationActionItem(action, options.context, options.run),
-        paneId: pane,
-        badge: options.badges?.[pane] || undefined,
+  const { mobile, regions, move, badge } = options
+  const byPane = new Map(options.actions.map(action => [action.id.slice(5), action]))
+  const item = (pane: SidebarPaneId, region: ShellRegionId): IdeNavigationItem[] => {
+    const action = byPane.get(pane)
+    if (!action || !isSidebarPaneId(pane)) return []
+    if (mobile && getSidebarPane(pane).mobile === false) return []
+    const other: ShellRegionId = region === 'left' ? 'right' : 'left'
+    return [
+      navigationActionItem(action, options.context, options.run, {
+        id: pane,
         region,
-        menu:
-          options.move && !options.mobile
-            ? [
-                [
-                  {
-                    label: other === 'right' ? 'Move to Right Sidebar' : 'Move to Left Sidebar',
-                    icon: other === 'right' ? 'i-lucide-panel-right' : 'i-lucide-panel-left',
-                    onSelect: () => options.move!(pane, other)
-                  }
-                ]
-              ]
+        badge: badge && (() => badge(pane)),
+        move:
+          move && !mobile
+            ? {
+                label: other === 'right' ? 'Move to Right Sidebar' : 'Move to Left Sidebar',
+                icon: other === 'right' ? 'i-lucide-panel-right' : 'i-lucide-panel-left',
+                run: () => move(pane, other)
+              }
             : undefined
-      }
-    })
+      })
+    ]
+  }
+  return regions
+    ? [
+        ...regions.left.flatMap(pane => item(pane, 'left')),
+        ...regions.right.flatMap(pane => item(pane, 'right'))
+      ]
+    : IDE_SIDEBAR_PANE_ORDER.flatMap(pane => item(pane, 'left'))
 }
 
 type MobileContentNavigation = {
@@ -125,19 +154,24 @@ export const IDE_MOBILE_CONTENT_NAVIGATION: readonly MobileContentNavigation[] =
 /** Mobile content is controlled navigation, including Output; desktop panel toggles are independent. */
 export function mobileNavigationItems(options: {
   sidebars: readonly IdeNavigationItem[]
-  activePanel: string
-  hasEditor: boolean
+  activePanel: () => string
+  hasEditor: () => boolean
   select(id: MobileContentNavigation['id']): void
   content?: readonly MobileContentNavigation[]
 }): IdeNavigationItem[] {
-  const content = options.content ?? IDE_MOBILE_CONTENT_NAVIGATION
+  const { activePanel, hasEditor, select, content = IDE_MOBILE_CONTENT_NAVIGATION } = options
   const item = (entry: MobileContentNavigation): IdeNavigationItem => ({
+    id: entry.id,
     label: entry.label,
     icon: entry.icon,
-    disabled: !!entry.requiresEditor && !options.hasEditor,
-    active: options.activePanel === entry.id || (entry.id === 'library' && !options.hasEditor),
+    get disabled() {
+      return !!entry.requiresEditor && !hasEditor()
+    },
+    get active() {
+      return activePanel() === entry.id || (entry.id === 'library' && !hasEditor())
+    },
     onSelect: () => {
-      if (!entry.requiresEditor || options.hasEditor) options.select(entry.id)
+      if (!entry.requiresEditor || hasEditor()) select(entry.id)
     }
   })
   return [

@@ -1,4 +1,4 @@
-import { Signal, createMemo, createEffect, createSignal } from '@solidjs/signals'
+import { createMemo, createEffect, createSignal } from '@solidjs/signals'
 import { setJsoncPath } from '@salpland/json-source'
 import { CHORD_SEPARATOR } from '@salpland/ui'
 import { openDocumentationUrl } from '@salpland/ide-runtime/browser/shell'
@@ -24,7 +24,8 @@ import {
   setKeybindOverride,
   type ActionKeybind,
   type KeybindStroke,
-  type IdeAction
+  type IdeAction,
+  trackKeybinds
 } from '~/utils/actions'
 import { isMacPlatform } from '~/utils/keyboard'
 import {
@@ -95,8 +96,7 @@ const SERVER_SECTION = {
 
 export function useNativeSettings(
   page: SettingsDependencies,
-  colorMode: ReturnType<typeof useColorMode>,
-  keybindRevision: Signal<number>
+  colorMode: ReturnType<typeof useColorMode>
 ) {
   const { shell, library, output, editor } = page
   const preferences = usePreferenceValues()
@@ -112,12 +112,19 @@ export function useNativeSettings(
         ...definitions().map(action => action.category ?? '')
       ])
   )
-  const live = createMemo(() => {
-    void keybindRevision[0]()
-    void editor.documents.tabState.revision()
-    return shell.ideActions.registry.list()
-  })
-  const all = () => new Map([...definitions(), ...live()].map(action => [action.id, action]))
+  // Only while the settings show them: every change of a tab would sort all commands again.
+  const live = createMemo(
+    () => {
+      trackKeybinds()
+      void editor.documents.tabState.revision()
+      return shell.ideActions.registry.list()
+    },
+    { lazy: true }
+  )
+  const all = createMemo(
+    () => new Map([...definitions(), ...live()].map(action => [action.id, action])),
+    { lazy: true }
+  )
   const label = (entry: IdeAction) => String(resolveActionValue(entry.title, entry.id))
   const action = (entry: IdeAction, mac: boolean) => ({
     id: entry.id,

@@ -5,7 +5,6 @@ import { RESTORE_PLAN_KEY, restorePlanFromEditor, saveRestorePlan } from './rest
 import { createLifetime } from '~/runtime/owner'
 import { whenSettled } from '~/runtime/settled'
 import { createWorkbenchHost } from '../host'
-import { createSessionMenus } from './menus'
 import { publishSession } from './snapshot'
 import type { SessionContext } from './types'
 
@@ -28,12 +27,11 @@ function fixture(
     const tick = createSignal(1200),
       dirty = createSignal(0),
       cursor = createSignal({ line: 1, column: 1 })
-    const host = createWorkbenchHost(),
-      commands = createSessionMenus()
-    const menus = vi.fn(() => [
+    const host = createWorkbenchHost()
+    const menus = vi.fn((_label: string, context: { dirtyCount: number }) => [
       {
-        id: 'File',
-        entries: [{ type: 'action', action: { id: 'save', title: 'Save', run: vi.fn() } }]
+        type: 'action',
+        action: { id: 'save', title: `Save ${context.dirtyCount}`, run: vi.fn() }
       }
     ])
     const catalog = vi.fn(() => [{ id: 'other', name: 'Other', lastOpenedAt: 1 }])
@@ -42,7 +40,10 @@ function fixture(
       shell: {
         panels: { primarySide: () => 'left', activePanel: () => 'editor' },
         actionContext: () => ({ hasProject: true, dirtyCount: dirty[0]() }),
-        ideActions: { registry: { menuGroups: menus, get: () => null }, run: vi.fn() },
+        ideActions: {
+          registry: { menuLabels: () => ['File'], menuEntries: menus, get: () => null },
+          run: vi.fn()
+        },
         windowChromeStyle: {},
         hasProject: true,
         hasEditor: true,
@@ -119,8 +120,6 @@ function fixture(
     const context = {
       page,
       host,
-      ...commands,
-      keybindRevision: createSignal(0),
       buildTick: tick,
       activeSidebarPane: () => null,
       safely: vi.fn(),
@@ -143,7 +142,6 @@ it('build elapsed-time updates preserve unrelated projections and do not reconst
   await whenSettled()
   const first = f.host.getSnapshot()
   const calls = {
-    menus: f.menus.mock.calls.length,
     catalog: f.catalog.mock.calls.length,
     editor: f.editorSnapshot.mock.calls.length
   }
@@ -162,7 +160,7 @@ it('build elapsed-time updates preserve unrelated projections and do not reconst
     ] as const)
       expect(next[key]).toBe(first[key])
   }
-  expect(f.menus).toHaveBeenCalledTimes(calls.menus)
+  expect(f.menus).not.toHaveBeenCalled()
   expect(f.catalog).toHaveBeenCalledTimes(calls.catalog)
   expect(f.editorSnapshot).toHaveBeenCalledTimes(calls.editor)
 })
@@ -182,11 +180,13 @@ it('diagnostics and action availability update their own slices without republis
   f.dirty[1](1)
   await whenSettled()
   const edited = f.host.getSnapshot()
-  expect(edited.menus).not.toBe(first.menus)
+  // A menu is made when it opens, with what its actions may do by then.
+  expect(edited.menus).toBe(first.menus)
+  expect(f.menus).not.toHaveBeenCalled()
   expect(edited.status).toBe(moved.status)
   expect(edited.navigation).toBe(first.navigation)
   expect(edited.editor).toBe(first.editor)
-  expect(f.context.actions.menu.has('File:0:0')).toBe(true)
+  expect(edited.menus[0]!.items()[0]![0]).toMatchObject({ id: 'save', label: 'Save 1' })
 })
 
 function liveEditor(tabIds: string[]): EditorWorkspaceSnapshot {

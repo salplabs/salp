@@ -114,10 +114,16 @@ export function useIdePanels(
     left: layout().left.active,
     right: layout().right.active
   }))
-  const regionViews = createMemo<Record<ShellRegionId, readonly SidebarPaneId[]>>(() => ({
-    left: layout().left.views.filter(isSidebarPaneId),
-    right: layout().right.views.filter(isSidebarPaneId)
-  }))
+  const samePanes = (a: readonly SidebarPaneId[], b: readonly SidebarPaneId[]) =>
+    a.length === b.length && a.every((id, index) => id === b[index])
+  // Showing or hiding a pane makes a new layout with the same panes in the same places.
+  const regionViews = createMemo<Record<ShellRegionId, readonly SidebarPaneId[]>>(
+    () => ({
+      left: layout().left.views.filter(isSidebarPaneId),
+      right: layout().right.views.filter(isSidebarPaneId)
+    }),
+    { equals: (a, b) => samePanes(a.left, b.left) && samePanes(a.right, b.right) }
+  )
   function showPanel(id: ContentPanelId) {
     current.activePanel = id
     current.mobileNavOpen = false

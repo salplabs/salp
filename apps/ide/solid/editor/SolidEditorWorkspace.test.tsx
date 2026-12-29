@@ -182,7 +182,7 @@ describe('native editor workspace presentation', () => {
           anchor && anchor.getAttribute('role') !== 'tablist';
           anchor = anchor.parentElement
         ) {
-          fireEvent.pointerEnter(anchor, { pointerType: 'mouse' })
+          fireEvent.pointerOver(anchor, { pointerType: 'mouse' })
         }
         vi.advanceTimersByTime(1000)
         flush()

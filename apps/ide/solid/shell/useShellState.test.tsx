@@ -120,28 +120,11 @@ describe('useShellState', () => {
     expect(buttonA.textContent).toBe('Final')
   })
 
-  it('reconciles nested menu groups and removes stale optional fields and map keys', () => {
+  it('reconciles nested records and removes stale optional fields and map keys', () => {
     const initial = createWorkbenchHost().getSnapshot()
     const host = source({
       ...initial,
-      menus: [
-        {
-          id: 'file',
-          label: 'File',
-          items: [
-            [
-              {
-                id: 'open',
-                label: 'Open',
-                disabled: false,
-                checked: true,
-                kbds: [],
-                children: [[{ id: 'recent', label: 'Recent', disabled: false, kbds: [] }]]
-              }
-            ]
-          ]
-        }
-      ],
+      output: { ...initial.output, tabs: [{ id: 'problems', label: 'Problems', badge: 2 }] },
       windowStyle: { a: 1, b: 2 }
     })
     let state!: Store<WorkbenchShellSnapshot>
@@ -149,40 +132,22 @@ describe('useShellState', () => {
       disposers.push(dispose)
       state = useShellState(host)
       createEffect(
-        () => state.menus[0]!.items[0]![0]!.children![0]![0]!.label,
+        () => state.output.tabs[0]!.label,
         () => {}
       )
     })
     flush()
-    const open = state.menus[0]!.items[0]![0]!
-    const recent = open.children![0]![0]!
+    const problems = state.output.tabs[0]!
     host.publish({
       ...host.getSnapshot(),
-      menus: [
-        {
-          id: 'file',
-          label: 'Files',
-          items: [
-            [
-              {
-                id: 'open',
-                label: 'Open file',
-                disabled: false,
-                kbds: [],
-                children: [[{ id: 'recent', label: 'Latest', disabled: false, kbds: [] }]]
-              }
-            ]
-          ]
-        }
-      ],
+      output: { ...initial.output, tabs: [{ id: 'problems', label: 'Issues' }] },
       windowStyle: { a: 3 }
     })
     flush()
-    expect(state.menus[0]!.items[0]![0] === open).toBe(true)
-    expect(open.children![0]![0] === recent).toBe(true)
-    expect(recent.label).toBe('Latest')
-    expect(open.checked).toBeUndefined()
-    expect('checked' in open).toBe(false)
+    expect(state.output.tabs[0] === problems).toBe(true)
+    expect(problems.label).toBe('Issues')
+    expect(problems.badge).toBeUndefined()
+    expect('badge' in problems).toBe(false)
     expect(Object.keys(state.windowStyle)).toEqual(['a'])
   })
 

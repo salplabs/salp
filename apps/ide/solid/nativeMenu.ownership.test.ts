@@ -34,7 +34,7 @@ it('keeps equal menu publications off native IPC and sends only real availabilit
         }),
         ideActions: {
           registry: {
-            menuGroups: (_, includes = () => true) => groups.filter(group => includes(group.id))
+            menuGroups: () => groups
           }
         }
       },
@@ -126,11 +126,7 @@ it('resolves the latest menu only after paint and cancels pending frames on disp
     expect(groups).not.toHaveBeenCalled()
     tick()
     await whenSettled()
-    // Once for the Edit menu and once for the others.
-    expect(groups.mock.calls).toEqual([
-      [{ hasProject: true, dirtyCount: 2 }, expect.any(Function)],
-      [{ hasProject: true, dirtyCount: 2 }, expect.any(Function)]
-    ])
+    expect(groups.mock.calls).toEqual([[{ hasProject: true, dirtyCount: 2 }]])
   } finally {
     second.scope.dispose()
     vi.unstubAllGlobals()

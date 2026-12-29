@@ -197,7 +197,6 @@ export function createWorkbenchHost(): WorkbenchHostController {
       refreshSavedExplorerGroups: (...args) => call('refreshSavedExplorerGroups', ...args),
       runAction: id => call('runAction', id),
       selectNavigation: id => call('selectNavigation', id),
-      runMenuItem: id => call('runMenuItem', id),
       openMenu: id => call('openMenu', id),
       openFolder: () => call('openFolder'),
       showLibrary: () => call('showLibrary'),

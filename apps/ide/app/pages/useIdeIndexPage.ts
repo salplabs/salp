@@ -2601,36 +2601,42 @@ export function useIdeIndexPage() {
     }
     void ideActions.run(id)
   }
-  const sidebarBadges = createMemo<Partial<Record<SidebarPaneId, number>>>(() => ({
-    explorer: dirtyCount(),
-    sourceControl: gitStatus()?.supported ? gitStatus()!.entries.length : 0
-  }))
-  const libraryNavigationItem = (): IdeNavigationItem => ({
+  const sidebarBadge = (id: SidebarPaneId) => {
+    if (id === 'explorer') return dirtyCount()
+    const git = id === 'sourceControl' ? gitStatus() : undefined
+    return git?.supported ? git.entries.length : 0
+  }
+  const libraryNavigationItem: IdeNavigationItem = {
+    id: 'library',
     label: 'Library',
     icon: 'i-lucide-library',
     disabled: false,
-    active: panels.activePanel() === 'library' || !hasEditor(),
+    get active() {
+      return panels.activePanel() === 'library' || !hasEditor()
+    },
     onSelect: () => showMobilePanel('library')
-  })
+  }
+  const editorNavigationItem: IdeNavigationItem = {
+    id: 'editor',
+    label: 'Editor',
+    icon: 'i-lucide-file-code',
+    get active() {
+      return panels.activePanel() === 'editor'
+    },
+    disabled: false,
+    onSelect: () => showMobilePanel('editor')
+  }
+  const showsLooseFiles = createMemo(() => shownLooseFiles().size > 0)
+  // The items follow what they show themselves; only panes that come, go or move rebuild a list.
   const sidebarPrimaryItems = createMemo(() => [
-    libraryNavigationItem(),
-    ...(shownLooseFiles().size
-      ? [
-          {
-            label: 'Editor',
-            icon: 'i-lucide-file-code',
-            active: panels.activePanel() === 'editor',
-            disabled: false,
-            onSelect: () => showMobilePanel('editor')
-          }
-        ]
-      : []),
+    libraryNavigationItem,
+    ...(showsLooseFiles() ? [editorNavigationItem] : []),
     ...sidebarNavigationItems({
       mobile: false,
       context: actionContext(),
       actions: navigationActions(),
       run: runNavigationAction,
-      badges: sidebarBadges(),
+      badge: sidebarBadge,
       regions: panels.regionViews(),
       move: panels.movePane
     })
@@ -2648,10 +2654,10 @@ export function useIdeIndexPage() {
         context: actionContext(),
         actions: navigationActions(true),
         run: runNavigationAction,
-        badges: sidebarBadges()
+        badge: sidebarBadge
       }),
-      activePanel: panels.activePanel(),
-      hasEditor: hasEditor(),
+      activePanel: panels.activePanel,
+      hasEditor,
       select: showMobilePanel
     })
   )
