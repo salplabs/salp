@@ -38,6 +38,15 @@ it('reserves fixed rows, resolves just a window, preserves the anchor and reuses
     expect(first.textContent).toBe('1 usage')
     first.click()
     expect(open).toHaveBeenCalled()
+    const second = view.blockLayer.querySelectorAll('button')[1]!
+    const style = second.style.transform
+    view.scrollToLine(12002)
+    view.flush()
+    expect(second.textContent).toBe('1 usage')
+    expect(second.style.transform).toBe(style)
+    view.scrollToLine(12000)
+    view.flush()
+    expect(second.style.transform).toBe(style)
     view.scrollToLine(18000)
     view.flush()
     expect(view.blockLayer.querySelector('button')).toBe(first)

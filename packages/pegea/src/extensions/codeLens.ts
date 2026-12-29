@@ -42,7 +42,8 @@ export function codeLens(view: EditorView, source: LensSource) {
     if (!answer || signal.aborted) return
     for (let i = 0; i < used; i++) {
       const n = answer[i]
-      buttons[i]!.textContent = n == null ? '' : source.label(n)
+      const value = n == null ? '' : source.label(n)
+      if (buttons[i]!.textContent !== value) buttons[i]!.textContent = value
     }
   })
   const flow = source.flow
@@ -61,9 +62,10 @@ export function codeLens(view: EditorView, source: LensSource) {
   layer.onclick = e => {
     if (e.target === extra) return flow!.open()
     const i = buttons.indexOf(e.target as HTMLButtonElement)
-    if (i >= 0 && i < used) source.open(positions[i]!, ids[i]!)
+    if (!dirty && i >= 0 && i < used) source.open(positions[i]!, ids[i]!)
   }
-  let lastFirst = -1,
+  let firstVisible = false,
+    lastFirst = -1,
     lastEnd = -1,
     lastLeft = -1,
     lastBase = -1,
@@ -77,7 +79,9 @@ export function codeLens(view: EditorView, source: LensSource) {
     const left = view.horizontal.offset - view.horizontal.base
     const start = layout.lineAt(vertical.offset),
       end = layout.lineAt(vertical.offset + screen - 1)
+    const above = layout.topOf(start) > vertical.offset
     if (
+      above === firstVisible &&
       start === lastFirst &&
       end === lastEnd &&
       left === lastLeft &&
@@ -86,6 +90,12 @@ export function codeLens(view: EditorView, source: LensSource) {
       lastMarks === marks.version
     )
       return
+    const reposition =
+      lastLeft !== left ||
+      lastBase !== vertical.base ||
+      lastLayout !== layout.version ||
+      lastMarks !== marks.version
+    firstVisible = above
     lastFirst = start
     lastEnd = end
     lastLeft = left
@@ -105,25 +115,44 @@ export function codeLens(view: EditorView, source: LensSource) {
       const line = text.lineAt(found.from[i]!)
       const y = layout.topOf(line) - vertical.base - h
       if (y + h <= vertical.offset - vertical.base) continue
+      // Rotate the pool by one on a line scroll. The other buttons stay in
+      // document coordinates, with their existing labels and styles untouched.
+      if (!n && used > 1 && id !== ids[0]) {
+        if (id === ids[1]) {
+          buttons.push(buttons.shift()!)
+          ids.push(ids.shift()!)
+        } else if (i + 1 < found.length && found.value[i + 1] === ids[0]) {
+          if (used === buttons.length && found.length - i > used) {
+            buttons.push(button())
+            ids.push(-1)
+          }
+          buttons.unshift(buttons.pop()!)
+          ids.unshift(ids.pop()!)
+        }
+        changed = true
+      }
       const b = (buttons[n] ??= button())
-      if (n >= used || ids[n] !== id) {
+      const reused = ids[n] === id && !b.hidden
+      if (!reused) {
         changed = true
         b.hidden = false
         b.textContent = ''
         ids[n] = id
       }
       positions[n] = found.from[i]!
-      b.style.transform = 'translate(' + left + 'px,' + y + 'px)'
-      b.style.height = h + 'px'
+      if (!reused || reposition) {
+        b.style.transform = 'translate(' + left + 'px,' + y + 'px)'
+        b.style.height = h + 'px'
+      }
       if (!n && extra) {
         extra.hidden = false
-        extra.style.transform = 'translate(' + (left + view.charWidth * 21) + 'px,' + y + 'px)'
+        extra.style.transform = 'translate(' + (left + view.charWidth * 32) + 'px,' + y + 'px)'
         extra.style.height = h + 'px'
       }
       n++
     }
     if (!n && extra) extra.hidden = true
-    for (let i = n; i < used; i++) buttons[i]!.hidden = true
+    for (let i = n; i < buttons.length; i++) if (!buttons[i]!.hidden) buttons[i]!.hidden = true
     if (changed || n !== used) {
       used = n
       resolve()
@@ -192,7 +221,7 @@ export function codeLens(view: EditorView, source: LensSource) {
       const line = text.lineAt(mainRange(selection).head)
       found.clear()
       marks.collect(text.lineStart(line), text.lineEnd(line), found)
-      if (found.length) source.open(found.from[0]!, found.value[0]!)
+      if (!dirty && found.length) source.open(found.from[0]!, found.value[0]!)
     },
     dispose() {
       cancel()
