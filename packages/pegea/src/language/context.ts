@@ -8,7 +8,8 @@ const MARGIN = 256
 export function withContext(paint: Language['tokenize']): Language['tokenize'] {
   let scratch: TokenRuns | undefined
   return (text, state, runs, document, part) => {
-    if (!part || !document || part.length === text.length) return paint(text, state, runs)
+    if (!text.length || !part || !document || part.length === text.length)
+      return paint(text, state, runs)
     const left = Math.min(MARGIN, part.start)
     const from = part.from - left
     const end = left + text.length
