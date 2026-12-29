@@ -6,6 +6,8 @@ export interface TextDiffProps {
   readonly path: string
   readonly original: string
   readonly modified: string
+  readonly document?: import('@salpland/pegea').EditorDocument
+  readonly split?: boolean
   /** Lets the user comment on lines of the modified text. Lines count from 1. */
   onComment?(line: number, text: string): void
 }
@@ -13,7 +15,7 @@ export interface TextDiffProps {
 const loadDiff = () => import('../../../app/workbench/codeEditor/textDiff')
 const normalized = (text: string) => (text.includes('\r') ? text.replace(/\r\n?/g, '\n') : text)
 
-/** Shared native readonly comparison used by Git and Agent change reviews. */
+/** Shared comparison used by Git and Agent change reviews. */
 export function TextDiff(props: TextDiffProps) {
   return (
     <Errored
@@ -36,21 +38,30 @@ function Comparison(props: TextDiffProps) {
     ownedWrite: true
   })
   let view: DiffView | undefined
+  const arrange = () => view?.sideBySide(!!props.split && (target()?.clientWidth ?? 0) >= 760)
   createEffect(
-    () => ({ target: target(), path: props.path, diff: diff() }),
-    ({ target, path, diff }) => {
+    () => props.split,
+    () => untrack(arrange)
+  )
+  createEffect(
+    () => ({ target: target(), path: props.path, diff: diff(), document: props.document }),
+    ({ target, path, diff, document }) => {
       if (!target) return
       const created = (view = untrack(() =>
         diff.createTextDiff(
           target,
           path,
           original(),
-          modified(),
+          document ?? modified(),
           // Read per comment, so a new handler needs no new view.
           props.onComment && ((line, text) => props.onComment?.(line, text))
         )
       ))
+      const observer = new ResizeObserver(arrange)
+      observer.observe(target)
+      untrack(arrange)
       return () => {
+        observer.disconnect()
         if (view === created) view = undefined
         created.dispose()
       }

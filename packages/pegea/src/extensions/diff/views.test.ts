@@ -141,3 +141,31 @@ it('takes comments on lines', () => {
   expect(field()).toBeNull()
   diff.dispose()
 })
+
+it('edits the shared document and keeps its history across both comparisons', async () => {
+  vi.useFakeTimers()
+  const { view, model } = createEditor('a\nb\nc\nd')
+  const diff = new DiffView(document.body, 'a\nc\nd', model.document, { language: json })
+  try {
+    expect(diff.view.options.readOnly).toBe(false)
+    diff.sideBySide(true)
+    const left = diff.split!.left
+    expect(left.options.readOnly).toBe(true)
+    expect(left.layout.blocks.length).toBe(1)
+    expect(left.layout.height).toBe(diff.view.layout.height)
+    diff.view.model.edit({ changes: [{ from: 2, to: 3, insert: Text.of('new') }] })
+    expect(model.text.toString()).toBe('a\nnew\nc\nd')
+    diff.update('a\nc\nd', 'stale snapshot')
+    expect(model.text.toString()).toBe('a\nnew\nc\nd')
+    await vi.advanceTimersByTimeAsync(200)
+    expect(left.layout.height).toBe(diff.view.layout.height)
+    diff.sideBySide(false)
+    model.undo()
+    expect(diff.view.model.text.toString()).toBe('a\nb\nc\nd')
+  } finally {
+    diff.dispose()
+    model.dispose()
+    view.dispose()
+    vi.useRealTimers()
+  }
+})

@@ -1,3 +1,4 @@
+import { DiffView } from '../../src/extensions/diff'
 import { peek } from '../../src/extensions/peek'
 import { reserveOverview } from '../../src/features/afterPaint'
 import { drag } from '../../src/extensions/drag'
@@ -44,6 +45,44 @@ async function check(gpu: boolean) {
       preview.close()
       outer.dispose()
       model.dispose()
+    }
+  }
+  {
+    const base = Array.from({ length: 300 }, (_, i) => 'line ' + i)
+    const next = base.map((s, i) => (i % 5 ? s : s + '!'))
+    next.splice(18, 0, 'extra', 'row')
+    const diff = new DiffView(
+      document.getElementById('editor')!,
+      base.join('\n'),
+      next.join('\n'),
+      { language: json }
+    )
+    try {
+      const right = diff.view
+      if (gpu) drawWithGpu(right)
+      right.flush()
+      right.scrollToLine(120, 3)
+      right.flush()
+      diff.sideBySide(true)
+      const left = diff.split!.left
+      left.measure()
+      right.measure()
+      right.flush()
+      left.flush()
+      if (!!left.renderer !== gpu || (gpu && left.renderer === right.renderer))
+        errors.push('split renderer')
+      if (left.scrollTop !== right.scrollTop || right.scrollPosition.line !== 120)
+        errors.push('split initial scroll ' + left.scrollTop + ' ' + right.scrollTop)
+      for (const v of [left, right]) {
+        v.scrollToLine(v === left ? 160 : 60, 4)
+        v.flush()
+        right.flush()
+        left.flush()
+        if (left.scrollTop !== right.scrollTop || left.layout.height !== right.layout.height)
+          errors.push('split sync')
+      }
+    } finally {
+      diff.dispose()
     }
   }
   for (const mode of ['marks', 'map']) {

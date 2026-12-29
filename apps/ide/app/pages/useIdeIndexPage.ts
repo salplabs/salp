@@ -371,6 +371,20 @@ export function useIdeIndexPage() {
                   return false
                 }
               },
+              async editSource(path: string) {
+                // Pin the real file so closing the comparison cannot drop an unsaved edit.
+                const source = documents.getByPath(path) ? undefined : await owner.readText(path)
+                owner.assertCurrent()
+                const existing = documents.getByPath(path)
+                if (existing) documents.pin(existing.id)
+                else if (source !== undefined)
+                  documents.open({ path, content: source, activate: false, preview: false })
+                else return
+                const resource = documents.getResource(path)
+                await resource?.flush()
+                owner.assertCurrent()
+                return resource?.document.canEdit() ? resource : undefined
+              },
               openSource: (path: string) =>
                 owner.run(() => openExplorerFileAsText(path, { preview: false }))
             }

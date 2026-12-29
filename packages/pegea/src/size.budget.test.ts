@@ -35,6 +35,7 @@ it('downloads little', async () => {
 
 /** Marginal cost. The host already imports the model, view and shared feature helpers. */
 const limits = {
+  split: 1400,
   suggestions: 1250,
   peek: 1600,
   codeLens: 2200,
@@ -122,6 +123,7 @@ it('fits the desktop editor and all extension entry points into their combined b
       'directives',
       'search',
       'git',
+      'minimap',
       'overview'
     ].map(name => 'extensions/' + name)
   ]
@@ -144,6 +146,7 @@ it('fits the desktop editor and all extension entry points into their combined b
   )
   expect(normal.ids.join()).not.toMatch(/extensions\/(peek|suggestions)\.ts/)
   expect.soft(base.bytes).toBeLessThanOrEqual(51200)
+  expect.soft(all.bytes - base.bytes).toBeLessThanOrEqual(30720)
   expect.soft(normal.bytes).toBeLessThanOrEqual(81920)
   expect.soft(all.bytes).toBeLessThan(102400)
 }, 60000)
