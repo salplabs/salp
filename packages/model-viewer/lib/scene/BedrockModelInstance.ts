@@ -151,7 +151,6 @@ export class BedrockModelInstance {
   private hiddenBoneIndices: Uint8Array
   // The compiler emits each bone's cubes in source order before its polygon mesh.
   private cubeRuns?: Uint32Array
-  private dirtyEpoch = 0
   private dirtyMarks?: Uint32Array
   /** Bones by name, rebuilt with the skeleton; a rebuild replaces both maps. */
   private bonesByName: ReadonlyMap<string, Bone> = new Map()
@@ -387,20 +386,28 @@ export class BedrockModelInstance {
     locatorsOnly?: boolean
   } {
     if (this.disposed) return { rebuilt: false }
+    let locatorsOnly = _changes.length > 0
+    let uvsOnly = locatorsOnly
+    let geometry = false
+    for (let i = 0; i < _changes.length; i++) {
+      const kind = _changes[i]!.kind
+      locatorsOnly &&= kind === 'locator'
+      uvsOnly &&= kind === 'cube-uv'
+      geometry ||= kind === 'cube-geometry'
+    }
     if (
-      _changes.length &&
-      _changes.every(change => change.kind === 'locator') &&
+      locatorsOnly &&
       next.bones?.length === this.compiled.bones.length &&
       next.bones.every((bone, i) => bone.name === this.compiled.bones[i]!.name)
     ) {
       this.compiled.locators = compileLocators(next, this.compiled.bones)
       return { rebuilt: false, locatorsOnly: true }
     }
-    if (_changes.length > 0 && _changes.every(change => change.kind === 'cube-uv')) {
+    if (uvsOnly) {
       const materialElements = this.updateUvs(next, _changes)
       if (materialElements) return { rebuilt: false, materialElements }
     }
-    if (_changes.some(change => change.kind === 'cube-geometry')) {
+    if (geometry) {
       const materialElements = this.updateCubes(next, _changes)
       if (materialElements) return { rebuilt: false, materialElements }
     }
@@ -534,7 +541,7 @@ export class BedrockModelInstance {
         this.geometryBounds.update(current)
       }
     }
-    this.compiled.bounds = this.geometryBounds.bounds(this.compiled.bounds)
+    this.geometryBounds.bounds(this.compiled.bounds)
     if (position?.updateRanges.length) position.needsUpdate = true
     if (normal?.updateRanges.length) normal.needsUpdate = true
     if (uv?.updateRanges.length) uv.needsUpdate = true
@@ -546,20 +553,13 @@ export class BedrockModelInstance {
   }
 
   private changedCubeElements(changes: readonly GeometryChange[]): number[] | undefined {
-    if (
-      !changes.length ||
-      changes.some(change => change.kind !== 'cube-uv' && change.kind !== 'cube-geometry')
-    )
-      return undefined
+    if (!changes.length) return undefined
+    const first = changes[0]!.kind
+    if (first !== 'cube-uv' && first !== 'cube-geometry') return undefined
     this.prepareMaterialLayout()
-    const elements: number[] = []
     const runs = this.cubeRuns!
-    const marks = this.dirtyMarks!
-    this.dirtyEpoch = (this.dirtyEpoch + 1) >>> 0
-    if (!this.dirtyEpoch) {
-      marks.fill(0)
-      this.dirtyEpoch = 1
-    }
+    // A single drag needs no model-sized duplicate tracking.
+    const elements = changes.length > 1 ? new Array<number>(changes.length) : undefined
     for (let i = 0; i < changes.length; i++) {
       const change = changes[i]!
       if (change.kind !== 'cube-uv' && change.kind !== 'cube-geometry') return undefined
@@ -572,10 +572,26 @@ export class BedrockModelInstance {
       )
         return undefined
       const element = runs[bone * 2]! + change.cube
-      if (marks[element] === this.dirtyEpoch) continue
-      marks[element] = this.dirtyEpoch
-      elements.push(element)
+      if (!elements) return [element]
+      elements[i] = element
     }
+    if (!elements) return undefined
+    // Validate before setting any marks. Compact in source order and
+    // clear just the words touched by this batch, even on a huge model.
+    const marks = (this.dirtyMarks ??= new Uint32Array(
+      Math.ceil(this.compiled.elements.count / 32)
+    ))
+    let used = 0
+    for (let i = 0; i < elements.length; i++) {
+      const element = elements[i]!
+      const word = element >>> 5
+      const bit = 1 << (element & 31)
+      if (marks[word]! & bit) continue
+      marks[word]! |= bit
+      elements[used++] = element
+    }
+    for (let i = 0; i < used; i++) marks[elements[i]! >>> 5] = 0
+    elements.length = used
     return elements
   }
 
@@ -807,7 +823,6 @@ export class BedrockModelInstance {
     if (this.cubeRuns) return
     const { elements, bones } = this.compiled
     const runs = (this.cubeRuns = new Uint32Array(bones.length * 2))
-    this.dirtyMarks = new Uint32Array(elements.count)
     for (let i = 0; i < elements.count; i++) {
       if (elements.kind[i] !== ELEMENT_CUBE) continue
       const offset = elements.bone[i]! * 2
