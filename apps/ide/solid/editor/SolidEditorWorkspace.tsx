@@ -16,9 +16,7 @@ import {
   Input,
   Kbd,
   LoadingState,
-  Splitter,
-  SplitterHandle,
-  SplitterPanel,
+  ResizeHandle,
   Surface,
   TabsRoot
 } from '@salpland/ui'
@@ -217,22 +215,31 @@ export function SolidEditorWorkspace(props: {
   const restored = () =>
     groups().length > 0 && groups().every(group => group.kind() !== 'restoring')
   const released = afterFirstPaint(restored)
-  const layout = () =>
+  const layout = createMemo(() =>
     groups().map((_, index) => splitPercent(props.workspace?.widths()[index], groups().length))
+  )
+  const minimum = () => Math.min(props.workspace?.minSplitPercent ?? 15, 100 / groups().length)
+  let root!: HTMLDivElement
+  /** Moves the edge after a pane, which takes from or gives to the pane beside it. */
+  const resize = (index: number, width: number, commit = false) => {
+    const next = layout().slice()
+    next[index + 1]! += next[index]! - width
+    next[index] = width
+    props.workspace?.setLayout(next, commit)
+  }
   return (
-    <Splitter
-      class="salp-native-editor-workspace h-full"
+    <div
+      ref={root}
+      class="salp-native-editor-workspace flex h-full min-h-0 min-w-0"
       data-salp-native-editor-workspace
-      layout={layout()}
-      onLayoutChange={next => props.workspace?.setLayout(next)}
-      onLayoutCommit={next => props.workspace?.setLayout(next, true)}
     >
       <For each={groups()} keyed={group => group.id}>
         {(group, index) => (
           <>
-            <SplitterPanel
+            <div
               id={`salp-editor-panel-${group().id}`}
-              minSize={Math.min(props.workspace?.minSplitPercent ?? 15, 100 / groups().length)}
+              class="min-h-0 min-w-0 overflow-hidden"
+              style={{ flex: `${layout()[index()]} 1 0px` }}
             >
               <Surface
                 variant="floating"
@@ -243,23 +250,25 @@ export function SolidEditorWorkspace(props: {
               >
                 <EditorGroup released={released()} group={group()} runAction={props.runAction} />
               </Surface>
-            </SplitterPanel>
+            </div>
             <Show when={index() < groups().length - 1}>
-              <SplitterHandle
+              <ResizeHandle
                 variant="gutter"
                 thickness="var(--salp-shell-gap, 6px)"
                 label={`Resize editor groups ${index() + 1} and ${index() + 2}`}
-                onDblClick={() => props.workspace?.resetWidths()}
-                onKeyDown={event => {
-                  if (event.key !== 'Enter') return
-                  event.preventDefault()
-                  props.workspace?.resetWidths()
-                }}
+                value={layout()[index()]!}
+                pixelsPerUnit={() => root.clientWidth / 100}
+                min={minimum()}
+                max={layout()[index()]! + layout()[index() + 1]! - minimum()}
+                step={1}
+                onValueChange={width => resize(index(), width)}
+                onResizeEnd={width => resize(index(), width, true)}
+                onReset={() => props.workspace?.resetWidths()}
               />
             </Show>
           </>
         )}
       </For>
-    </Splitter>
+    </div>
   )
 }

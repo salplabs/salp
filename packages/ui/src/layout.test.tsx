@@ -1,17 +1,7 @@
 import { fireEvent, render } from '@solidjs/testing-library'
 import { createSignal, flush } from 'solid-js'
 import { describe, expect, it, vi } from 'vite-plus/test'
-import { settled } from '../test/settled'
-import {
-  Divider,
-  Panel,
-  ResizeHandle,
-  Separator,
-  Splitter,
-  SplitterHandle,
-  SplitterPanel,
-  WorkbenchLayout
-} from './layout'
+import { Divider, Panel, ResizeHandle, Separator, WorkbenchLayout } from './layout'
 
 function pointer(
   target: EventTarget,
@@ -146,36 +136,34 @@ describe('ResizeHandle', () => {
     await frame()
     expect(changed).not.toHaveBeenCalled()
   })
-})
 
-describe('Splitter', () => {
-  it('resizes its panels from the keyboard without replacing their contents', async () => {
-    const commit = vi.fn()
-    const result = render(() => {
-      const [layout, setLayout] = createSignal([30, 70])
-      return (
-        <Splitter layout={layout()} onLayoutChange={setLayout} onLayoutCommit={commit}>
-          <SplitterPanel minSize={20}>
-            <button>Explorer</button>
-          </SplitterPanel>
-          <SplitterHandle label="Resize explorer" />
-          <SplitterPanel>
-            <main>Editor</main>
-          </SplitterPanel>
-        </Splitter>
-      )
-    })
-    await settled()
-    const explorer = result.getByRole('button', { name: 'Explorer' })
-    const handle = result.getByRole('separator', { name: 'Resize explorer' })
-    expect(handle.getAttribute('aria-valuenow')).toBe('30')
+  it('drags and steps a size in percent and resets it', async () => {
+    const changed = vi.fn()
+    const reset = vi.fn()
+    const result = render(() => (
+      <ResizeHandle
+        value={30}
+        pixelsPerUnit={() => 5}
+        min={20}
+        max={80}
+        step={1}
+        onValueChange={changed}
+        onReset={reset}
+      />
+    ))
+    flush()
+    const handle = result.getByRole('separator')
+    expect(handle.getAttribute('aria-valuetext')).toBe('30 percent')
+    pointer(handle, 'pointerdown', { clientX: 100 })
+    pointer(document, 'pointermove', { clientX: 150 })
+    await frame()
+    expect(changed).toHaveBeenLastCalledWith(40)
+    pointer(document, 'pointerup', { clientX: 150 })
     fireEvent.keyDown(handle, { key: 'ArrowRight' })
-    fireEvent.keyUp(handle, { key: 'ArrowRight' })
-    await settled()
-    expect(handle.getAttribute('aria-valuenow')).toBe('31')
-    expect(commit).toHaveBeenCalledWith([31, 69])
-    expect(result.getByRole('button', { name: 'Explorer' })).toBe(explorer)
-    expect(result.getByRole('main').textContent).toBe('Editor')
+    expect(changed).toHaveBeenLastCalledWith(31)
+    fireEvent.keyDown(handle, { key: 'Enter' })
+    fireEvent.dblClick(handle)
+    expect(reset).toHaveBeenCalledTimes(2)
   })
 })
 

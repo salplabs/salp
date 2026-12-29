@@ -18,7 +18,7 @@ export function EditorPanelResizeHandle(props: {
       label={`Resize ${props.panel.label} panel`}
       onValueChange={value => props.commands.setSize(props.panel.id, value)}
       onResizeEnd={() => props.commands.resizeEnd?.()}
-      onDblClick={() => props.commands.resetSize(props.panel.id)}
+      onReset={() => props.commands.resetSize(props.panel.id)}
     />
   )
 }

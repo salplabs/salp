@@ -389,7 +389,6 @@ describe('native editor workspace presentation', () => {
     ).toBe(true)
     expect(surfaces[0]!.hasAttribute('data-focused')).toBe(true)
     expect(surfaces[1]!.hasAttribute('data-focused')).toBe(false)
-    expect(panels[0]!.getAttribute('data-slot')).toBe('resizable-panel')
     fixture.publish({
       groups: [group('right'), { ...group('main'), focused: false }],
       widths: ['45%', '55%']
@@ -480,7 +479,7 @@ describe('native editor workspace presentation', () => {
       flush()
     }
     await press('ArrowRight')
-    expect(fixture.layout.setLayout).toHaveBeenCalledWith([51, 49])
+    expect(fixture.layout.setLayout).toHaveBeenCalledWith([51, 49], false)
     expect(fixture.layout.setLayout).toHaveBeenLastCalledWith([51, 49], true)
     await press('Home')
     expect(fixture.layout.setLayout).toHaveBeenLastCalledWith([15, 85], true)

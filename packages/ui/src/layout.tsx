@@ -332,12 +332,3 @@ export function ScrollArea(props: ScrollAreaProps) {
 }
 
 export { ResizeHandle, type ResizeHandleProps } from './resize-handle'
-export {
-  Splitter,
-  SplitterHandle,
-  SplitterPanel,
-  type SplitterHandleProps,
-  type SplitterPanelProps,
-  type SplitterProps,
-  type SplitterSize
-} from './splitter'

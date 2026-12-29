@@ -546,9 +546,9 @@ function MorphSurfaceContent(props: MorphSurfaceProps & { controller: Controller
         if (disposed || !surface || phase() !== 'expanded') return
         const target = box(true)
         setPanelTop(headerElement?.offsetHeight ?? 0)
-        // A live drag (any ResizeHandle or SplitterHandle inside the panel) follows the pointer 1:1. Springing to each target
+        // A live drag (any ResizeHandle inside the panel) follows the pointer 1:1. Springing to each target
         // would move both edges and reflow the content mid-drag; the anchored natural layout keeps one edge fixed.
-        if (panelElement?.querySelector('[data-resizing], .salp-resize-handle[data-dragging]')) {
+        if (panelElement?.querySelector('[data-resizing]')) {
           resizeRevision++
           resizing = false
           motion.stop()

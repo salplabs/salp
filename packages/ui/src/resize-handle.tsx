@@ -8,8 +8,10 @@ export interface ResizeHandleProps extends Omit<
   JSX.HTMLAttributes<HTMLDivElement>,
   'children' | 'onPointerDown' | 'onKeyDown'
 > {
-  /** Pixel size of the controlled pane. */
+  /** Size of the controlled pane, in pixels or in the unit of `pixelsPerUnit`. */
   value: number
+  /** For a size in percent: how many pixels one is. Read once when a drag starts. */
+  pixelsPerUnit?: () => number
   onValueChange: (value: number) => void
   min?: number
   max?: number
@@ -22,6 +24,8 @@ export interface ResizeHandleProps extends Omit<
   disabled?: boolean
   label?: string
   onResizeEnd?: (value: number) => void
+  /** Double-click and Enter put the panes back to their default sizes. */
+  onReset?: () => void
   variant?: 'default' | 'gutter'
   /** Runtime geometry, in pixels or a CSS length. */
   thickness?: number | string
@@ -32,6 +36,7 @@ export function ResizeHandle(props: ResizeHandleProps) {
   const rest = omit(
     props,
     'value',
+    'pixelsPerUnit',
     'onValueChange',
     'min',
     'max',
@@ -42,6 +47,7 @@ export function ResizeHandle(props: ResizeHandleProps) {
     'disabled',
     'label',
     'onResizeEnd',
+    'onReset',
     'variant',
     'thickness',
     'style',
@@ -63,7 +69,7 @@ export function ResizeHandle(props: ResizeHandleProps) {
     const axis = props.orientation ?? 'horizontal'
     const startPoint = axis === 'horizontal' ? event.clientX : event.clientY
     const startValue = props.value
-    const direction = props.direction ?? 1
+    const direction = (props.direction ?? 1) / (props.pixelsPerUnit?.() || 1)
     let lastValue = startValue
     element.focus()
     element.setAttribute('data-resizing', '')
@@ -103,7 +109,11 @@ export function ResizeHandle(props: ResizeHandleProps) {
       value = props.value - step * (props.direction ?? 1)
     else if (event.key === (horizontal ? 'ArrowRight' : 'ArrowDown'))
       value = props.value + step * (props.direction ?? 1)
-    else if (event.key === 'Home') value = props.min ?? 0
+    else if (event.key === 'Enter' && props.onReset) {
+      event.preventDefault()
+      props.onReset()
+      return
+    } else if (event.key === 'Home') value = props.min ?? 0
     else if (event.key === 'End' && Number.isFinite(props.max)) value = props.max!
     else return
     event.preventDefault()
@@ -139,11 +149,12 @@ export function ResizeHandle(props: ResizeHandleProps) {
       aria-valuenow={props.value}
       aria-valuemin={props.min ?? 0}
       aria-valuemax={Number.isFinite(props.max) ? props.max : undefined}
-      aria-valuetext={`${Math.round(props.value)} pixels`}
+      aria-valuetext={`${Math.round(props.value)} ${props.pixelsPerUnit ? 'percent' : 'pixels'}`}
       tabindex={props.disabled ? -1 : (props.tabindex ?? 0)}
       data-orientation={props.orientation ?? 'horizontal'}
       data-disabled={props.disabled || undefined}
       onPointerDown={onPointerDown}
+      onDblClick={() => props.onReset?.()}
       onKeyDown={onKeyDown}
     >
       <span
