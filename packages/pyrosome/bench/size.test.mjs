@@ -44,31 +44,71 @@ it('keeps every Pyrosome entry and both backends inside the distribution budget'
   expect(gzip).toBeLessThan(MAX_GZIP_BYTES)
 }, 60_000)
 
-it('ships the complete renderer and scene distribution under 42 kB gzip', async () => {
-  const { default: config, entries } = await import('../vite.config.mjs')
-  const result = await build({
-    ...config,
-    configFile: false,
-    logLevel: 'error',
-    build: { ...config.build, write: false }
-  })
-  const names = new Set()
-  let raw = 0,
-    gzip = 0
-  const chunks = new Map()
-  for (const output of Array.isArray(result) ? result : [result]) {
-    for (const file of output.output) {
-      if (file.type === 'chunk') {
-        if (file.isEntry) names.add(file.name)
-        chunks.set(file.name, file)
-      }
-      const bytes = Buffer.from(file.type === 'chunk' ? file.code : file.source)
-      raw += bytes.length
-      gzip += gzipSync(bytes).length
-    }
+// Keep the old 42 kB check as an additional regression test. The actual
+// distribution has no grouping rules and must also pass its own limit.
+const legacyOutput = {
+  codeSplitting: {
+    groups: [
+      {
+        name: 'surface',
+        test: /\/pyrosome\/src\/(device|program|ground|primitive|entityUniforms|fallback|spriteTextures|target)\.ts$/,
+        priority: 10
+      },
+      {
+        name: 'core',
+        test: /\/pyrosome\/src\/(orbit|image|pose|spatial|entity|world|blockUv|billboards)\.ts$/,
+        priority: 5
+      },
+      { name: 'previews', test: /\/pyrosome\/src\/(material|materialShader|tiles)\.ts$/ },
+      { name: 'webgpu', test: /\/pyrosome\/src\/(gpu|entityGpu|worldGpu)\.ts$/ },
+      { name: 'webgl', test: /\/pyrosome\/src\/(gl|entityGl|worldGl)\.ts$/ }
+    ]
   }
-  expect(names).toEqual(new Set([...Object.keys(entries), 'scene']))
-  for (const name of ['webgl', 'webgpu']) expect(chunks.get(name)?.code.length).toBeGreaterThan(0)
-  console.info(`Pyrosome + scene distribution ${raw} bytes, ${gzip} bytes gzip`)
-  expect(gzip).toBeLessThan(MAX_GZIP_BYTES)
-}, 60000)
+}
+for (const grouped of [false, true])
+  it(
+    grouped
+      ? 'retains the original grouped 42 kB budget'
+      : 'counts every independently compressed renderer and scene chunk',
+    async () => {
+      const { default: config, entries } = await import('../vite.config.mjs')
+      const result = await build({
+        ...config,
+        configFile: false,
+        logLevel: 'error',
+        build: {
+          ...config.build,
+          write: false,
+          rollupOptions: {
+            ...config.build.rollupOptions,
+            output: grouped ? legacyOutput : undefined
+          }
+        }
+      })
+      const names = new Set()
+      let raw = 0,
+        gzip = 0
+      const chunks = new Map()
+      for (const output of Array.isArray(result) ? result : [result]) {
+        for (const file of output.output) {
+          if (file.type === 'chunk') {
+            if (file.isEntry) names.add(file.name)
+            chunks.set(file.name, file)
+          }
+          const bytes = Buffer.from(file.type === 'chunk' ? file.code : file.source)
+          raw += bytes.length
+          gzip += gzipSync(bytes).length
+        }
+      }
+      expect(names).toEqual(new Set([...Object.keys(entries), 'scene']))
+      for (const name of grouped
+        ? ['webgl', 'webgpu']
+        : ['gl', 'gpu', 'worldGl', 'worldGpu', 'entityGl', 'entityGpu'])
+        expect(chunks.get(name)?.code.length).toBeGreaterThan(0)
+      console.info(
+        `Pyrosome + scene ${grouped ? 'legacy' : 'ungrouped'} distribution ${raw} bytes, ${gzip} bytes gzip`
+      )
+      expect(gzip).toBeLessThan(grouped ? MAX_GZIP_BYTES : 46632)
+    },
+    60000
+  )

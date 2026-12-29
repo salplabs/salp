@@ -136,6 +136,14 @@ await servePage(root, async url => {
               const failures = []
               if (kind === 'crowd' && stats.draws[2] > Math.ceil(Number(size) / 2048) + 6)
                 failures.push('draw pages')
+              if (spec === 'crowd:50000') {
+                if (peak.usedSize + peak.backingStorageSize > 90500000)
+                  failures.push('crowd memory')
+                if (stats.cpu[1] > 2) failures.push('crowd CPU')
+              }
+              if (spec === 'combined:50000' && stats.gpu?.[1] >= 6) failures.push('combined GPU')
+              if (spec === 'particles:50000' && stats.bytes[2] > 2000000)
+                failures.push('particle stream')
               if (spec === 'sparse:50000' && (stats.bytes[2] > 1024 || stats.cpu[1] > 1))
                 failures.push('sparse pose')
               if (
