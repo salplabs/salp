@@ -99,6 +99,20 @@ pub(super) fn excluded_roots(
 pub(super) struct Reported(BTreeMap<PathKey, Option<SourceContent>>);
 
 impl Reported {
+    /// Lost events still require a full refresh. Suppress only individual
+    /// saves we can verify on disk, even when timestamps have not changed.
+    pub(super) async fn confirms_save(&self, event: &WatchedPath, fs: &dyn ProjectFs) -> bool {
+        if event.rescan {
+            return false;
+        }
+        let Some(Some(saved)) = self.0.get_path(&event.path) else {
+            return false;
+        };
+        fs.read(&event.path)
+            .await
+            .is_ok_and(|bytes| bytes == saved.bytes())
+    }
+
     /// Note the change the session is about to be told. Returns whether it is news.
     pub(super) async fn note(
         &mut self,
@@ -258,6 +272,10 @@ mod tests {
 
         /// Tell the session of a batch that lost events and names `paths`.
         async fn rescan(&self, paths: &[&str]) {
+            assert_eq!(self.lost_events(paths).await.changed, paths);
+        }
+
+        async fn lost_events(&self, paths: &[&str]) -> SourceDelta {
             let mut batch = vec![WatchedPath {
                 path: Utf8PathBuf::new(),
                 rescan: true,
@@ -268,13 +286,12 @@ mod tests {
             }));
             let handles = self.service.state.builds.lookup(&self.id).unwrap();
             let fs = Arc::clone(&handles.admitted.source_fs);
-            let delta = handles
+            handles
                 .actor
                 .call(move |entry| Box::pin(async move { entry.take_in(batch, fs.as_ref()).await }))
                 .await
                 .unwrap()
-                .unwrap();
-            assert_eq!(delta.changed, paths);
+                .unwrap()
         }
 
         fn write(&self, path: &str, text: &str) {
@@ -343,6 +360,31 @@ mod tests {
         let seen = project.next_until("BP/b.txt").await;
         assert!(!seen.iter().any(|path| path == "BP/a.txt"), "{seen:?}");
         assert!(!seen.iter().any(|path| path.starts_with("out")), "{seen:?}");
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_lost_batch_checks_reported_saves_and_still_refreshes() {
+        let project = Project::open().await;
+        project.build(false).await;
+        project.write("BP/a.txt", "here");
+        project
+            .service
+            .request(BuildRequest::apply_changes(BuildSessionChangesRequest {
+                session_id: project.id.clone(),
+                changes: vec![SessionChange::Path("BP/a.txt".into())],
+            }))
+            .await
+            .unwrap();
+        project.build(true).await;
+
+        // A different file changed without any named event.
+        project.write("BP/b.txt", "missed");
+        assert!(project.lost_events(&["BP/a.txt"]).await.changed.is_empty());
+        project.write("BP/a.txt", "away");
+        project.rescan(&["BP/a.txt", "config.json"]).await;
+        project.build(true).await;
+        assert_eq!(project.output("BP/a.txt").as_deref(), Some("away"));
+        assert_eq!(project.output("BP/b.txt").as_deref(), Some("missed"));
     }
 
     #[tokio::test(flavor = "multi_thread")]

@@ -164,8 +164,20 @@ impl BuildSession {
         // they are no reason to build by themselves.
         if paths.iter().any(|changed| changed.path.as_str().is_empty()) {
             self.reread = true;
-            let paths = paths.into_iter().map(|changed| changed.path.into_string());
-            let changed: Vec<_> = paths.filter(|path| !path.is_empty()).collect();
+            let mut changed = Vec::new();
+            for event in paths {
+                if event.path.as_str().is_empty() {
+                    continue;
+                }
+                // A rescan can arrive with both a parent directory and the
+                // editor's own save. Keep the report intact until refresh.
+                if let Some(reported) = &self.reported {
+                    if reported.confirms_save(&event, fs).await {
+                        continue;
+                    }
+                }
+                changed.push(event.path.into_string());
+            }
             if !changed.is_empty() {
                 self.unread = true;
                 self.publication.mark_graph_stale();
