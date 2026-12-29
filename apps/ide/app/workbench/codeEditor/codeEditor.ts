@@ -328,6 +328,7 @@ export class CodeEditor {
       bracketColors: values.editorBracketPairColors,
       whitespace: values.editorWhitespace,
       wraps: values.editorWordWrap,
+      scrollBeyondLastLine: true,
       ...(isField
         ? { gutter: false, activeLine: false, indentGuides: false, mostRows: MOST_FIELD_ROWS }
         : {

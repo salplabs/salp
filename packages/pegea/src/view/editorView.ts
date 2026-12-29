@@ -77,6 +77,8 @@ export interface EditorViewOptions {
   readonly label?: string
   readonly readOnly?: boolean
   readonly wraps?: boolean
+  /** Leave room to scroll the last line to the top. */
+  readonly scrollBeyondLastLine?: boolean
   readonly lineNumbers?: boolean
   readonly activeLine?: boolean
   readonly bracketColors?: boolean
@@ -1280,7 +1282,11 @@ export class EditorView {
       }
     }
     const columns = Math.ceil(this.rows.widestColumn / COLUMN_STEP) * COLUMN_STEP + COLUMN_MARGIN
-    const top = this.vertical.resize(this.layout.height, this.height)
+    const top = this.vertical.resize(
+      this.layout.height +
+        (this.options.scrollBeyondLastLine ? Math.max(0, this.height - this.lineHeight) : 0),
+      this.height
+    )
     const left = this.horizontal.resize(
       this.options.wraps ? 0 : Math.ceil(columns * this.charWidth) + this.gutterWidth,
       this.width
