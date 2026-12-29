@@ -127,6 +127,11 @@ const bench = {
   lensRows: () => view.layout.height / view.lineHeight - model.text.lines,
   generate(size: number, kind = 'json', compiled = false): void {
     language = kind === 'molang' ? (compiled ? molangSpec : molang) : compiled ? jsonSpec : json
+    if (kind === 'mixed') {
+      const row = '  "世界": "é ⭐️ 東京 👩‍💻",\n  "مرحبا": "العالم 123",\n  "name": "aאבג字",\n'
+      text = row.repeat(Math.ceil(size / row.length))
+      return
+    }
     if (kind === 'molang') {
       const expression = 'return math.sin(query.anim_time * 90) + variable.speed * 0.25; // speed\n'
       text = expression.repeat(Math.ceil(size / expression.length))
