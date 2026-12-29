@@ -20,7 +20,7 @@ async function open(source: string, options = {}) {
   })
   await resource.flush()
   const model = new EditorModel(resource.document)
-  const type = (at: number, text: string, group = 'type') =>
+  const type = (at: number, text: string, group: string | symbol = 'type') =>
     model.edit({
       changes: [{ from: at, to: at, insert: model.text.create(text) }],
       selection: singleSelection(at + text.length),
@@ -153,6 +153,19 @@ describe('editing the text of a document directly', () => {
     model.select(singleSelection(1))
     type(4, '4')
     expect(resource.history.undoSize).toBe(3)
+    vi.restoreAllMocks()
+    resource.dispose()
+  })
+
+  it('takes a gesture as one undo step, however long it is', async () => {
+    const { resource, type } = await open('[1]')
+    const gesture = Symbol()
+    for (let step = 0; step < 3; step++) {
+      vi.spyOn(performance, 'now').mockReturnValue(1000 * step)
+      type(2, '2', gesture)
+    }
+    type(2, '3', Symbol())
+    expect(resource.history.undoSize).toBe(2)
     vi.restoreAllMocks()
     resource.dispose()
   })

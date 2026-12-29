@@ -17,8 +17,11 @@ export interface DocumentEdit {
   readonly changes: Changes
   /** Where the carets were before, for undoing. */
   readonly selection?: Selection
-  /** Consecutive edits of one kind form a single undo step. */
-  readonly group?: string
+  /**
+   * Consecutive edits of one kind form a single undo step: those with the same name if they follow
+   * each other quickly, and those with the same symbol however long they take.
+   */
+  readonly group?: string | symbol
   /** Text that arrives from outside, such as a loading file, is not an undo step. */
   readonly history?: boolean
 }
@@ -126,7 +129,7 @@ interface HistoryStep {
   /** Changes that revert the step, one entry per edit, in the order of the edits. */
   readonly inverse: Changes[]
   readonly selection?: Selection
-  readonly group?: string
+  group?: string | symbol
   time: number
 }
 
@@ -141,7 +144,8 @@ export class UndoHistory implements History {
     const time = this.now()
     const inverse = invertChanges(text, changes)
     const last = this.undoSteps.at(-1)
-    if (last && group && last.group === group && time - last.time < UNDO_GROUP_MS) {
+    const isInTime = typeof group === 'symbol' || (!!last && time - last.time < UNDO_GROUP_MS)
+    if (last && group && last.group === group && isInTime) {
       addInverse(last.inverse, inverse)
       last.time = time
     } else this.undoSteps.push({ inverse: [inverse], selection, group, time })
@@ -157,7 +161,7 @@ export class UndoHistory implements History {
 
   close(): void {
     const last = this.undoSteps.at(-1)
-    if (last) last.time = -Infinity
+    if (last) last.group = undefined
   }
 }
 
