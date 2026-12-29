@@ -22,6 +22,17 @@ const primary = (
 ): ActionKeybind => ({ key, primary: true, ...extra })
 
 export const configurableEditorCommandMetadata: readonly ConfigurableEditorCommandMeta[] = [
+  {
+    id: 'editor.insertLineAbove',
+    label: 'Insert Line Above',
+    defaultKeybind: primary('Enter', { shift: true })
+  },
+  { id: 'editor.insertLineBelow', label: 'Insert Line Below', defaultKeybind: primary('Enter') },
+  {
+    id: 'editor.skipOccurrence',
+    label: 'Skip Occurrence',
+    defaultKeybind: primary('k', { second: primary('d') })
+  },
   // Mod-# covers layouts where / needs Shift (e.g. German, where VS Code uses Cmd+#).
   {
     id: 'editor.toggleComment',

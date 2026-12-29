@@ -58,23 +58,26 @@ function selectedText({ text, selection }: EditorModel): string | undefined {
 }
 
 /** Adds the next place with the same text to the selection. */
-export function selectNextOccurrence(model: EditorModel): boolean {
+export function selectNextOccurrence(model: EditorModel, skip = false): boolean {
   if (selectWords(model)) return true
   const wanted = selectedText(model)
   if (!wanted) return false
   const { text, selection } = model
   const { ranges } = selection
-  const start = rangeTo(ranges.at(-1)!)
-  const isFree = (at: number) =>
-    at >= 0 && !ranges.some(range => rangeFrom(range) < at + wanted.length && at < rangeTo(range))
-  let found = findText(text, wanted, start, text.length)
-  if (found < 0) {
-    found = findText(text, wanted, 0, start)
-    while (found >= 0 && !isFree(found)) found = findText(text, wanted, found + 1, start)
+  // Search disjoint gaps once in circular order, starting just behind the main range.
+  let found = -1
+  for (let i = selection.main; i < selection.main + ranges.length; i++) {
+    const index = i % ranges.length
+    const start = rangeTo(ranges[index]!)
+    const next = ranges[index + 1]
+    found = findText(text, wanted, start, next ? rangeFrom(next) : text.length)
+    if (found < 0 && !next) found = findText(text, wanted, 0, rangeFrom(ranges[0]!))
+    if (found >= 0) break
   }
-  if (!isFree(found)) return false
+  if (found < 0) return false
   const range = { anchor: found, head: found + wanted.length }
-  model.select(createSelection([...ranges, range], ranges.length))
+  const kept = skip ? ranges.toSpliced(selection.main, 1) : ranges
+  model.select(createSelection([...kept, range], kept.length))
   return true
 }
 

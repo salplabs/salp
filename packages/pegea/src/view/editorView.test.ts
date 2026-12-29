@@ -532,3 +532,26 @@ it('reports explicit fold operations without announcing restoration or typing', 
   expect(onFold).toHaveBeenCalledTimes(2)
   view.dispose()
 })
+
+it('inserts one indented line per distinct caret line in one undo step', () => {
+  const { view, model } = create('{\n  a\n}', { indentUnit: '  ' })
+  const selection = {
+    ranges: [
+      { anchor: 0, head: 0 },
+      { anchor: 1, head: 1 },
+      { anchor: 4, head: 5 }
+    ],
+    main: 1
+  }
+  model.select(selection)
+  runCommand(view, editorCommands.insertLineBelow)
+  expect(model.text.toString()).toBe('{\n  \n  a\n  \n}')
+  expect(model.selection.ranges.map(r => r.head)).toEqual([4, 11])
+  model.undo()
+  expect(model.selection).toEqual(selection)
+  runCommand(view, editorCommands.insertLineAbove)
+  expect(model.text.toString()).toBe('\n{\n  \n  a\n}')
+  view.setOptions({ readOnly: true })
+  expect(runCommand(view, editorCommands.insertLineAbove)).toBe(false)
+  view.dispose()
+})

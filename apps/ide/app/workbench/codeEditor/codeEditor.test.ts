@@ -416,3 +416,12 @@ it('enables reading before focus and keeps the GPU preference for later', () => 
     resetPreference('editorScreenReader')
   }
 })
+
+it('runs the insert-line shortcuts with no asynchronous load', () => {
+  const shown = openEditor({ modelValue: 'one' })
+  shown.press('Enter', { ctrlKey: true })
+  expect(shown.text()).toBe('one\n')
+  shown.select(0)
+  shown.press('Enter', { ctrlKey: true, shiftKey: true })
+  expect(shown.text()).toBe('\none\n')
+})

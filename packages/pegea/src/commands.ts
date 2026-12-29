@@ -5,6 +5,7 @@ import {
   copyLines,
   deleteLines,
   moveLines,
+  insertLine,
   selectLines
 } from './model/lineCommands'
 import { selectAllOccurrences, selectNextOccurrence } from './model/occurrences'
@@ -13,6 +14,9 @@ import { editing, editorCommands as basic, type Command } from './view/keymap'
 /** Applications bind these synchronously. A bare editing field only needs the basic keys. */
 export const editorCommands = {
   ...basic,
+  insertLineAbove: editing(view => insertLine(view.model, view.indentation, true)),
+  insertLineBelow: editing(view => insertLine(view.model, view.indentation, false)),
+  skipOccurrence: ({ model }) => selectNextOccurrence(model, true),
   toggleComment: editing(({ model }) => commentLines(model, 'toggle')),
   toggleBlockComment: editing(({ model }) => commentBlocks(model)),
   addLineComment: editing(({ model }) => commentLines(model, 'add')),

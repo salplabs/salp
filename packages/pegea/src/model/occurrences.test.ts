@@ -32,3 +32,24 @@ it('does not take white space for a word', () => {
   expect(selectAllOccurrences(model)).toBe(false)
   expect(selected()).toEqual([[3, 3]])
 })
+
+it('skips the main occurrence across EOF and undoes the selection separately', () => {
+  const { model, selected } = open('a a a a', 4)
+  selectNextOccurrence(model)
+  selectNextOccurrence(model)
+  expect(selectNextOccurrence(model, true)).toBe(true)
+  expect(selected()).toEqual([
+    [0, 1],
+    [4, 5]
+  ])
+  selectNextOccurrence(model, true)
+  expect(selected()).toEqual([
+    [2, 3],
+    [4, 5]
+  ])
+  model.undoSelection()
+  expect(selected()).toEqual([
+    [0, 1],
+    [4, 5]
+  ])
+})

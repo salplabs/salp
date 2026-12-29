@@ -37,3 +37,7 @@ The root export contains the basic commands used by editing fields. Both use the
 Search captures nonempty selection ranges at opening. Set `query.inSelection` to search
 only fully contained matches. The ranges follow edits even as navigation selects matches.
 Close and reopen search to capture another selection. Replace all is one undo step.
+
+In Salp use Ctrl+Enter (Command+Enter on macOS) for a line below and add Shift for
+a line above. Ctrl+D selects the next occurrence. Ctrl+K then Ctrl+D skips the active
+one. The editor menu offers the same commands without a keyboard.
