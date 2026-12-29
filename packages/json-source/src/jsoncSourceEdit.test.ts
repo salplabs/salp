@@ -315,3 +315,11 @@ it('keeps a comment on the preceding member when removing the final member', () 
   expect(result).toContain('// describes a')
   expect(jsoncNodeValue(result, '')).toEqual({ a: 1 })
 })
+
+it('keeps a container on its one line when a simple value is added', () => {
+  expect(appendJsoncArrayItem('{\n  "a": ["x"]\n}', '/a', 'y')).toBe('{\n  "a": ["x", "y"]\n}')
+  expect(appendJsoncArrayItem('["x",]', '', 'y')).toBe('["x", "y",]')
+  expect(appendJsoncRootProperty('{ "x": 1 /* why */ }', 'y', null)).toBe(
+    '{ "x": 1, "y": null /* why */ }'
+  )
+})

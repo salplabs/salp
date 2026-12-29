@@ -104,30 +104,15 @@ describe('editor action adapters', () => {
     const state = flowActionAdapter.getState(viewState)
     const update = {
       ...state,
-      selectedNodeId: 'event:/events/demo:test',
-      selectedNodeIds: ['event:/events/demo:test'],
-      flowLibraryQuery: 'trigger',
-      flowMinimapVisible: false,
-      flowDraftNodes: [{ id: 'draft', name: 'trigger', label: 'Trigger', value: {} }],
-      flowLayoutPending: true,
-      panelLayout: {
-        ...state.panelLayout,
-        collapsed: { ...state.panelLayout.collapsed, library: true }
-      }
+      viewport: { x: 1, y: 2, scale: 0.5 },
+      hasMinimap: false,
+      recent: ['minecraft:health']
     }
 
     flowActionAdapter.writeState(viewState, update)
 
     expect(viewState.hostOwned).toBe('keep')
-    expect(flowActionAdapter.getState(viewState)).toMatchObject({
-      selectedNodeId: 'event:/events/demo:test',
-      selectedNodeIds: ['event:/events/demo:test'],
-      flowLibraryQuery: 'trigger',
-      flowMinimapVisible: false,
-      flowDraftNodes: [{ id: 'draft', name: 'trigger', label: 'Trigger', value: {} }],
-      flowLayoutPending: true,
-      panelLayout: { collapsed: { library: true } }
-    })
+    expect(flowActionAdapter.getState(viewState)).toEqual(update)
   })
 
   it('derives model selection and history from the composite resource', () => {

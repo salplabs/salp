@@ -210,6 +210,57 @@ mod tests {
         assert!(total_bytes <= MAX_MODEL_BYTES, "{total_bytes}");
     }
     #[test]
+    fn schemas_that_contain_themselves_do_not_hide_what_comes_after_them() {
+        let analysis = analysis();
+        let components = ["ageable", "angry", "damage_sensor", "interact", "timer"];
+        let pointers = components
+            .iter()
+            .map(|name| format!("/minecraft:entity/components/minecraft:{name}"))
+            .collect();
+        fn triggers(property: &salp_bedrock_catalog::BedrockSchemaProperty) -> bool {
+            property
+                .reference
+                .as_ref()
+                .is_some_and(|reference| reference.key == "event")
+                || property.properties.iter().any(triggers)
+                || property.items.as_deref().is_some_and(triggers)
+        }
+        let models = run(analysis
+            .prepare_json_editor_models(URI, pointers, true, true)
+            .unwrap())
+        .into_models();
+        for (name, model) in components.iter().zip(models) {
+            assert!(
+                model.unwrap().properties.iter().any(triggers),
+                "{name} triggers events next to its filters"
+            );
+        }
+    }
+    #[test]
+    fn finds_all_places_that_can_trigger_an_event() {
+        let analysis = analysis();
+        let places = analysis.schema_reference_places(
+            URI,
+            "/minecraft:entity/components",
+            "entity",
+            "event",
+        );
+        let paths: Vec<_> = places.iter().map(|place| place.path.join("/")).collect();
+        for path in [
+            "minecraft:ageable/grow_up/event",
+            "minecraft:angry/calm_event/event",
+            "minecraft:damage_sensor/triggers/*/on_damage/event",
+            "minecraft:interact/interactions/*/on_interact/event",
+            "minecraft:timer/time_down_event/event",
+        ] {
+            assert!(paths.iter().any(|other| other == path), "{path} {paths:#?}");
+        }
+        assert!(!paths
+            .iter()
+            .any(|path| path.starts_with("minecraft:health/")));
+        assert!(serde_json::to_vec(&places).unwrap().len() < 64 * 1024);
+    }
+    #[test]
     fn insufficient_batch_breadth_is_an_error_instead_of_a_partial_shallow_catalog() {
         let analysis = analysis();
         let mut job = analysis

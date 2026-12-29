@@ -92,6 +92,21 @@ impl MeasuredProperty {
             bytes,
         })
     }
+    /// Without its list of values if that takes too much room. The property itself
+    /// matters more, and completion can list its values too.
+    fn fit(mut self, share: usize) -> Self {
+        if self.bytes >= share {
+            let property = &mut self.property;
+            property.values = Vec::new();
+            property.value_descriptions = Default::default();
+            property.value_options = Vec::new();
+            property.examples = Vec::new();
+            if let Ok(bytes) = encoded_bytes(property, self.bytes) {
+                self.bytes = bytes;
+            }
+        }
+        self
+    }
     fn materialize(self, budget: usize, truncated: &mut bool) -> (BedrockSchemaProperty, usize) {
         let Self {
             mut property,
@@ -104,6 +119,7 @@ impl MeasuredProperty {
         for child in children {
             let share = (budget - used) / remaining;
             remaining -= 1;
+            let child = child.fit(share);
             // Conservatively reserve a comma even for the first array member.
             if child.bytes >= share {
                 *truncated = true;
@@ -287,6 +303,34 @@ pub fn json_editor_model(
     checkpoint();
     let model = bound_model(model, max_bytes, &checkpoint);
     JsonEditorModelView { model }
+}
+
+/// Every place below a pointer whose schema refers to a kind and key of names.
+pub fn schema_reference_places(
+    db: &dyn crate::queries::Db,
+    catalog_input: BedrockCatalogInput,
+    workspace: Option<ProjectWorkspaceInput>,
+    file: SourceFile,
+    version: i32,
+    pointer: &str,
+    (kind, key): (&str, &str),
+) -> Vec<salp_editor_types::SchemaReferencePlace> {
+    let catalog = BedrockCatalog::bundled().expect("bundled Bedrock catalog");
+    let document = salp_bedrock::index_queries::parsed_document(db, file)
+        .strict()
+        .cloned();
+    let root = document.as_deref().and_then(salp_json::JsonDocument::root);
+    let context = schema_context_for(db, catalog_input, workspace, file, version);
+    super::project::file_definition(db, workspace, file)
+        .and_then(|definition| catalog.resolve_schema(definition, Some(&context)).ok())
+        .and_then(|schema| {
+            schema
+                .reference_places(&pointer_path(pointer, root), root, kind, key, &|| {
+                    salsa::Database::unwind_if_revision_cancelled(db)
+                })
+                .ok()
+        })
+        .unwrap_or_default()
 }
 
 /// Schema diagnostics for a JSON document (empty pointer, full document).

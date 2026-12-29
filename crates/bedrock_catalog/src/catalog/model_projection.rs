@@ -94,7 +94,6 @@ impl BedrockResolvedSchema<'_> {
                 schema,
                 &path,
                 0,
-                &mut HashSet::new(),
                 &mut shape,
                 Some(checkpoint),
             );

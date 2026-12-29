@@ -10,7 +10,8 @@
     "./files": "./src/files/files.ts",
     "./features": "./src/features/index.ts",
     "./diff": "./src/diff/index.ts",
-    "./gpu": "./src/gpu/index.ts"
+    "./gpu": "./src/gpu/index.ts",
+    "./bench": "./bench/chromium.mjs"
   },
   "scripts": {
     "dev": "vp dev --config demo/vite.config.mjs",
@@ -19,6 +20,9 @@
     "build:demo": "vp build --config demo/vite.config.mjs",
     "test": "vp test --config ../../vite.config.ts --fsModuleCachePath=node_modules/.cache/vitest",
     "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@salpland/gpu": "workspace:*"
   },
   "devDependencies": {
     "@typescript/native": "npm:typescript@7.1.2",

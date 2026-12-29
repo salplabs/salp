@@ -146,7 +146,7 @@ it.each([false, true])(
           pane.querySelector(
             kind === 'json-form'
               ? '[data-json-visual-editor] .salp-editor-panel-host'
-              : '[data-native-flow-editor] .salp-editor-panel-host'
+              : '[data-native-flow-editor] [data-flow-canvas]'
           )
         ).not.toBeNull()
       )
