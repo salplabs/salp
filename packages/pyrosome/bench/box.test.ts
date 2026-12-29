@@ -1,3 +1,4 @@
+import { strips } from '../src/worldGl'
 import { expect, it } from 'vite-plus/test'
 import { compileBedrockGeometry } from '../../model-viewer/lib/core/geometryCompiler'
 import { corners, masks } from '../src/entityUniforms'
@@ -47,4 +48,29 @@ it('uses element offsets for a subrange across both edges of a data texture', ()
     [0, 1, 4, 2, 4],
     [0, 3, 1, 1, 12]
   ])
+})
+
+it('rejects gaps, diagonal AO, crossed geometry and material or section boundaries in strips', () => {
+  const data = new Uint32Array(64)
+  for (let i = 0; i < 16; i++) data.set([(i - 8) << 20, 0x1fff0, 0x100010, 0xff05], i * 4)
+  expect(strips(data)).toBe(true)
+  for (const [lane, mask] of [
+    [0, 1],
+    [0, 65536],
+    [1, 1],
+    [1, 65536],
+    [2, 1],
+    [2, 65536],
+    [3, 256],
+    [3, 65536],
+    [3, 1]
+  ] as const) {
+    const changed = data.slice()
+    changed[32 + lane]! ^= mask
+    expect(strips(changed)).toBe(false)
+  }
+  for (const f of [0xfe05, 0xff08, 0xff00]) {
+    for (let i = 3; i < data.length; i += 4) data[i] = f
+    expect(strips(data)).toBe(false)
+  }
 })

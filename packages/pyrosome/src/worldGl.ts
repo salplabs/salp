@@ -113,6 +113,28 @@ void main(){
  result=vec4(mix(c*12.92,pow(c,vec3(.41666))*1.055-.055,vec3(greaterThan(c,vec3(.0031308))))*alpha,alpha);
 }`
 }
+// Consecutive coplanar faces with the same material, section, dimensions
+// and constant AO project UV from position. Their interior edges contribute
+// no shading information. Keep the original records for edits and subranges.
+export function strips(data: Uint32Array) {
+  for (let i = 0; i < data.length; i += 64) {
+    const f = data[i + 3]!,
+      kind = f & 255,
+      step = data[i + 2]! & 65535
+    if ((kind !== 1 && kind !== 2 && kind !== 5) || ((f >> 8) & 255) % 85) return false
+    for (let j = i + 4; j < i + 64; j += 4) {
+      if (
+        data[j + 3] !== f ||
+        data[j + 2] !== data[i + 2] ||
+        data[j + 1] !== data[i + 1] ||
+        (data[j]! & 65535) !== (data[i]! & 65535) ||
+        data[j]! >> 16 !== (data[j - 4]! >> 16) + step
+      )
+        return false
+    }
+  }
+  return true
+}
 export function glWorld(
   canvas: HTMLCanvasElement,
   uv: string,
@@ -139,23 +161,38 @@ export function glWorld(
 
   function ensureIndices(quads: number) {
     if (quads <= indexQuads) return
-    const indices = new Uint32Array(quads * 6)
-    for (let quad = 0, at = 0; quad < quads; quad++, at += 6) {
-      const corner = quad * 4
-      indices[at] = corner
-      indices[at + 1] = corner + 1
-      indices[at + 2] = corner + 2
-      indices[at + 3] = corner
-      indices[at + 4] = corner + 2
-      indices[at + 5] = corner + 3
-    }
+    const indices = new Uint32Array((quads * 6 * 17) / 16)
+    let at = 0
+    // Same corner IDs for individual quads and the outer corners of a
+    // contiguous strip. The second template adds 6.25% once per context.
+    for (const step of [1, 16])
+      for (let q = 0; q < quads; q += step) {
+        const left = q * 4,
+          right = left + step * 4
+        indices[at++] = left
+        indices[at++] = right - 3
+        indices[at++] = right - 2
+        indices[at++] = left
+        indices[at++] = right - 2
+        indices[at++] = left + 3
+      }
     gl.bindVertexArray(vao)
     gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, indexBuffer)
     gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, indices, gl.STATIC_DRAW)
     gl.bindVertexArray(null)
     indexQuads = quads
   }
+
+  const first: number[] = [],
+    end: number[] = []
+  const joined = { firsts: new Int32Array(2), counts: new Int32Array(2), length: 2 }
   function upload(page: number, start: number, quads: Uint32Array) {
+    // Preserve the longest proven suffix after a partial overwrite.
+    const stop = start + quads.length / 4
+    if (stop >= end[page]! && start % 16 === 0 && stop % 16 === 0 && strips(quads)) {
+      first[page] = start
+      end[page] = stop
+    } else if (start < end[page]!) first[page] = Math.max(first[page]!, Math.ceil(stop / 16) * 16)
     bind(0, pages[page]!)
     uploadRows(
       gl,
@@ -254,6 +291,7 @@ export function glWorld(
     maxLayers: gl.getParameter(gl.MAX_ARRAY_TEXTURE_LAYERS),
     primitive: helpers.create,
     page(id, rows) {
+      first[id] = end[id] = 0
       gl.deleteTexture(pages[id] ?? null)
       pages[id] = rows ? glTexture(gl, 0, gl.RGBA32UI, PAGE_WIDTH, rows) : null
       ensureIndices(rows * PAGE_WIDTH)
@@ -297,6 +335,18 @@ export function glWorld(
       use(mode)
       gl.bindVertexArray(vao)
       bind(0, pages[page]!)
+      if (!mode && bucket.length === 1) {
+        const from = bucket.firsts[0]! / 24,
+          to = from + bucket.counts[0]! / 6
+        const begin = Math.max(first[page]!, Math.ceil(from / 16) * 16)
+        if (begin < to && to <= end[page]! && to % 16 === 0) {
+          joined.firsts[0] = from * 24
+          joined.counts[0] = (begin - from) * 6
+          joined.firsts[1] = (indexQuads + begin / 16) * 24
+          joined.counts[1] = ((to - begin) * 6) / 16
+          bucket = joined
+        }
+      }
       if (multiDraw) {
         multiDraw.multiDrawElementsWEBGL(
           gl.TRIANGLES,
