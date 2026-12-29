@@ -143,15 +143,17 @@ export function boundsOf(graph: Graph, onlySelected = false) {
   return { left, top, right, bottom }
 }
 
-/** Writes the nodes that touch a rectangle to `into`, lowest first, and returns how many there are. */
+/** Writes intersecting nodes lowest first. A scene grows its own output on
+ * demand. Selection callers supply their own fixed scratch columns. */
 export function nodesIn(
   graph: Graph,
   left: number,
   top: number,
   right: number,
   bottom: number,
-  into: Int32Array
+  into: Int32Array | Visible
 ): number {
+  let data = into instanceof Visible ? into.data : into
   const { order, box, look, nodeCount } = graph
   let count = 0
   for (let at = 0; at < nodeCount; at++) {
@@ -160,7 +162,10 @@ export function nodesIn(
     const x = box[place]!
     const y = box[place + 1]!
     if (x > right || y > bottom || x + box[place + 2]! < left || y + box[place + 3]! < top) continue
-    if (!(look[node * 2]! & HIDDEN)) into[count++] = node
+    if (look[node * 2]! & HIDDEN) continue
+    if (count === data.length && into instanceof Visible)
+      data = into.data = grown(into.data, count + 1)
+    data[count++] = node
   }
   return count
 }
@@ -263,28 +268,34 @@ export class Visible {
     this.#top = y - margin
     this.#right = right + margin
     this.#bottom = bottom + margin
-    if (this.data.length < graph.nodeCount) this.data = new Int32Array(graph.order.length)
-    this.count = nodesIn(graph, this.#left, this.#top, this.#right, this.#bottom, this.data)
+    this.count = nodesIn(graph, this.#left, this.#top, this.#right, this.#bottom, this)
     this.#append(graph, 0, this.count)
     return true
   }
 
   #append(graph: Graph, first: number, end: number): void {
+    // A Bézier stays inside the bounds of its control points. Test the second
+    // endpoint only against edges the first one missed. Read each bound once
+    // outside the loop, even in cold code where fractional numbers can be boxed.
+    const top = this.#top
+    const bottom = this.#bottom
+    const left = this.#left - 240
+    const right = this.#right + 240
+    let data = this.data
     for (let wire = first; wire < graph.wireEnd; wire++) {
       if (!graph.isWire(wire)) continue
       const from = graph.wireFrom(wire)
       const to = graph.wireTo(wire)
-      const a = graph.pinY(from)
-      const b = graph.pinY(to)
-      if (Math.max(a, b) < this.#top || Math.min(a, b) > this.#bottom) continue
-      const c = graph.pinX(from)
-      const d = graph.pinX(to)
-      if (Math.max(c, d) + 240 < this.#left || Math.min(c, d) - 240 > this.#right) continue
-      if (end + 3 > this.data.length) this.data = grown(this.data, end + 3)
-      this.data[end++] = graph.wire[wire * 2]!
-      this.data[end++] = to
-      this.data[end++] = wire
+      const y = graph.pinY(from)
+      if ((y < top && graph.pinY(to) < top) || (y > bottom && graph.pinY(to) > bottom)) continue
+      const x = graph.pinX(from)
+      if ((x < left && graph.pinX(to) < left) || (x > right && graph.pinX(to) > right)) continue
+      if (end + 3 > data.length) data = grown(data, end + 3)
+      data[end++] = graph.wire[wire * 2]!
+      data[end++] = to
+      data[end++] = wire
     }
+    this.data = data
     this.end = end
   }
 }

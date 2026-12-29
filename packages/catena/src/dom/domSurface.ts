@@ -36,8 +36,8 @@ const PART = 8
 const MOST_SPARE = 64
 const SOLID: number[] = []
 
-interface Card {
-  readonly element: HTMLElement
+/** A live card owns its slot and last painted state. Recycle the whole node. */
+interface Card extends HTMLDivElement {
   node: number
   /** The frame it was last visible in. */
   seen: number
@@ -53,14 +53,14 @@ const STYLE = `
 .catena-card{position:absolute;left:0;top:0;box-sizing:border-box;contain:strict;border-radius:8px;
  border:1px solid var(--catena-border);background:var(--catena-card);font:${FONT_SIZE}px var(--catena-font);
  color:var(--catena-muted);overflow:hidden;white-space:nowrap}
-.catena-card>div{position:absolute;left:0;right:0;display:flex;align-items:center;gap:8px;
+.catena-card>div{position:relative;top:-1px;display:flex;align-items:center;gap:8px;
  height:${ROW}px;padding:0 ${TEXT_INSET - 1}px;box-sizing:border-box}
-.catena-card>div:first-child{top:-1px;height:${HEADER}px;font-weight:600;color:var(--catena-text);
+.catena-card>div:first-child{height:${HEADER}px;font-weight:600;color:var(--catena-text);
  background:color-mix(in srgb,var(--kind) 22%,var(--catena-header));box-shadow:inset 3px 0 var(--kind)}
 .catena-card>div>span{overflow:hidden;text-overflow:ellipsis}
 .catena-card>div>span:last-child{margin-left:auto;max-width:55%;flex:none;font-weight:400;color:var(--catena-muted)}
 .catena-frame{border-radius:12px;border:1px dashed var(--kind);background:color-mix(in srgb,var(--kind) 6%,transparent)}
-.catena-frame>div:first-child{height:${FRAME_HEADER}px;box-shadow:none;background:color-mix(in srgb,var(--kind) 16%,transparent)}
+.catena-frame>div:first-child{height:${FRAME_HEADER}px;margin-bottom:${HEADER - FRAME_HEADER}px;box-shadow:none;background:color-mix(in srgb,var(--kind) 16%,transparent)}
 .catena-card>.catena-row{background:color-mix(in srgb,var(--catena-accent) 18%,transparent)}
 .catena-collapsed{border-style:solid}
 .catena-external{border-style:dashed}
@@ -94,6 +94,7 @@ export class DomSurface implements Surface {
   readonly #paths: (Path2D | undefined)[] = []
   /** One dot of the background, which is drawn again and again. */
   #dot: CanvasPattern | null = null
+  readonly #tile = document.createElement('canvas')
   #dotCell = 0
   #frame = 0
   #density = 1
@@ -147,10 +148,8 @@ export class DomSurface implements Surface {
   resize(width: number, height: number, density: number): void {
     this.#density = density
     this.#scale = this.#dotCell = 0
-    for (const canvas of [this.#under, this.#over]) {
-      canvas.width = Math.max(1, Math.round(width * density))
-      canvas.height = Math.max(1, Math.round(height * density))
-    }
+    this.#under.width = Math.max(1, Math.round(width * density))
+    this.#under.height = Math.max(1, Math.round(height * density))
   }
 
   draw(scene: Scene): boolean {
@@ -200,11 +199,12 @@ export class DomSurface implements Surface {
         let card = this.#cards[node]
         const isNew = !card
         if (!card) {
-          card = this.#spare.pop() ?? this.#create()
+          card =
+            this.#spare.pop() ?? (this.#world.appendChild(document.createElement('div')) as Card)
           card.node = node
           this.#cards[node] = card
           this.#live.push(card)
-          card.element.style.display = ''
+          card.style.display = ''
         }
         card.seen = this.#frame
         if (isNew || changed || changes.contents.has(node)) this.#write(card)
@@ -218,9 +218,9 @@ export class DomSurface implements Surface {
         this.#cards[card.node] = undefined
         this.#live[at] = this.#live[this.#live.length - 1]!
         this.#live.pop()
-        card.element.style.display = 'none'
+        card.style.display = 'none'
         if (this.#spare.length < MOST_SPARE) this.#spare.push(card)
-        else card.element.remove()
+        else card.remove()
       }
     }
     this.#selectRow(scene.selectedRow)
@@ -235,8 +235,8 @@ export class DomSurface implements Surface {
       this.#selected !== scene.selectedWire
     if (redraw || scene.isMoving) {
       this.#drawWires(scene, theme, redraw)
-      this.#drawPins(scene, theme, count, redraw)
       this.#overlay = overlay
+      this.#drawPins(scene, theme, count, redraw)
       this.#hover = scene.hoveredNode
       this.#pin = scene.hoveredPin
       this.#wire = scene.hoveredWire
@@ -254,22 +254,17 @@ export class DomSurface implements Surface {
   #selectRow(row: number): void {
     const card = row === NONE ? undefined : this.#cards[this.graph.nodeOfRow(row)]
     const index = row === NONE ? 0 : this.graph.indexOfRow(row)
-    const element = index ? (card?.element.children[index] as HTMLElement | undefined) : undefined
+    const element = index ? (card?.children[index] as HTMLElement | undefined) : undefined
     if (element === this.#selectedRow) return
     if (this.#selectedRow) this.#selectedRow.className = ''
     if (element) element.className = 'catena-row'
     this.#selectedRow = element
   }
 
-  #create(): Card {
-    const element = document.createElement('div')
-    this.#world.append(element)
-    return { element, node: NONE, seen: 0, width: 0, height: 0, look: NONE }
-  }
-
   /** By its level, since its place among the visible ones changes with every step of the camera. */
-  #raise({ element, node }: Card): void {
+  #raise(element: Card): void {
     const { look } = this.graph
+    const node = element.node
     const isFrame = look[node * 2]! & FRAME
     element.style.zIndex = `${look[node * 2 + 1]! + (isFrame ? 0 : ABOVE_FRAMES)}`
   }
@@ -277,7 +272,7 @@ export class DomSurface implements Surface {
   #place(card: Card): void {
     const { box } = this.graph
     const at = card.node * 4
-    const { style } = card.element
+    const { style } = card
     style.transform = `translate(${box[at]}px,${box[at + 1]}px)`
     if (card.width !== box[at + 2]) style.width = `${(card.width = box[at + 2]!)}px`
     if (card.height !== box[at + 3]) style.height = `${(card.height = box[at + 3]!)}px`
@@ -297,8 +292,8 @@ export class DomSurface implements Surface {
     if (isHovered) name += ' catena-hovered'
     if (look & WARNING) name += ' catena-warning'
     if (look & SELECTED) name += ' catena-selected'
-    card.element.className = name
-    card.element.style.setProperty('--kind', theme.kinds[kindOf(look)] ?? '')
+    card.className = name
+    card.style.setProperty('--kind', theme.kinds[kindOf(look)] ?? '')
   }
 
   #write(card: Card): void {
@@ -306,13 +301,12 @@ export class DomSurface implements Surface {
     const first = graph.firstRow[card.node]!
     const detailLevel = graph.hasFlag(card.node, FRAME) ? 2 : this.#detail
     const count = Math.min(graph.rowCount[card.node]!, detailLevel === 2 ? Infinity : 1)
-    const rows = card.element.children
+    const rows = card.children
     for (let index = 0; index < count; index++) {
       let row = rows[index] as HTMLElement | undefined
       if (!row) {
         row = document.createElement('div')
-        if (index) row.style.top = `${HEADER + (index - 1) * ROW - 1}px`
-        card.element.append(row)
+        card.append(row)
       }
       const border =
         graph.row[(first + index) * 2 + 1]! & DIVIDED ? '1px solid var(--catena-border)' : ''
@@ -328,7 +322,7 @@ export class DomSurface implements Surface {
       if (row.firstChild!.textContent !== label) row.firstChild!.textContent = label
       if (row.lastChild!.textContent !== detail) row.lastChild!.textContent = detail
     }
-    while (rows.length > count) card.element.lastElementChild!.remove()
+    while (rows.length > count) card.lastElementChild!.remove()
   }
 
   #drawWires(scene: Scene, theme: Theme, redraw: boolean): void {
@@ -420,9 +414,17 @@ export class DomSurface implements Surface {
     const { graph } = this
     const context = this.#overContext
     if (!context) return
-    this.#clear(context, scene)
     if (redraw || scene.scale <= 0.2) this.#paths.length = 0
     if (scene.scale > 0.2 && !this.#paths.length) this.#collectPins(scene, count)
+    // Release the full-resolution foreground bitmap when it has nothing to draw.
+    const over = this.#over
+    if (!this.#paths.length && !this.#overlay) {
+      if (over.width) over.width = 0
+      return
+    }
+    if (over.width !== this.#under.width) over.width = this.#under.width
+    if (over.height !== this.#under.height) over.height = this.#under.height
+    this.#clear(context, scene)
     context.scale(1 / PART, 1 / PART)
     context.lineWidth = 1.4 * PART
     for (let at = 0; at < this.#paths.length; at++) {
@@ -491,7 +493,7 @@ export class DomSurface implements Surface {
   #dots(context: CanvasRenderingContext2D, cell: number, color: string) {
     if (cell === this.#dotCell) return this.#dot
     this.#dotCell = cell
-    const tile = document.createElement('canvas')
+    const tile = this.#tile
     tile.width = tile.height = cell
     const inner = tile.getContext('2d')!
     const size = 1.5 * this.#density

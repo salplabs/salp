@@ -109,6 +109,7 @@ async function measure({ send, evaluate, load, metric }, url) {
     await pause(300)
     await picture(`${size}-overview`)
     await time('overview with minimap', 'overview')
+    await evaluate('bench.checkOverview()')
     await evaluate('bench.close()')
   }
   // What a closed graph leaves behind adds up. Sixty nodes fill no list, so any growth is a leak.

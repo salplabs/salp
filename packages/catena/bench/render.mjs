@@ -140,7 +140,7 @@ await servePage(root, async url => {
       })
       if (action !== 'overview' && vertices / frames > 60000)
         throw new Error('Too many offscreen vertices')
-      if (buffer > (action === 'overview' ? 680000 : 500000))
+      if (buffer > (action === 'overview' ? 600000 : 450000))
         throw new Error('Too much GPU buffer storage')
       if (
         (action === 'rename' && bytes / frames > 512) ||

@@ -365,3 +365,58 @@ it('keeps the same physical grid across scale thresholds and fractional densitie
     }
   }
 })
+
+it('culls wires against both endpoints without dropping curves on fractional edges', () => {
+  const graph = new Graph()
+  const scene = new Scene(graph)
+  scene.width = 480
+  scene.height = 320
+  const cards = []
+  for (let n = 0; n < 128; n++)
+    cards.push(addCard(graph, 2, (n % 16) * 170.25 - 1300, Math.floor(n / 16) * 200.5 - 500))
+  for (let n = 0; n < cards.length; n++)
+    graph.connect(right(graph, cards[n]!, n % 2), left(graph, cards[(n * 17 + 3) % 128]!))
+  for (const zoom of [0.05, 0.425, 1, 2.75]) {
+    scene.scale = zoom
+    for (let step = -2; step <= 2; step++) {
+      scene.x = step * 275.75
+      scene.y = -step * 111.125
+      const list = scene.visible
+      list.update(scene, new Changes())
+      const got = []
+      for (let i = list.count + 2; i < list.end; i += 3) got.push(list.data[i])
+      const expected = []
+      for (let i = 0; i < graph.wireEnd; i++) {
+        const a = graph.wireFrom(i)
+        const b = graph.wireTo(i)
+        if (
+          Math.max(graph.pinX(a), graph.pinX(b)) + 240 >= scene.x - 120 / zoom &&
+          Math.min(graph.pinX(a), graph.pinX(b)) - 240 <= scene.x + (scene.width + 120) / zoom &&
+          Math.max(graph.pinY(a), graph.pinY(b)) >= scene.y - 120 / zoom &&
+          Math.min(graph.pinY(a), graph.pinY(b)) <= scene.y + (scene.height + 120) / zoom
+        )
+          expected.push(i)
+      }
+      expect(got).toEqual(expected)
+    }
+  }
+})
+
+it('sizes the visible list for the viewport and grows it without losing cards or wires', () => {
+  const graph = new Graph()
+  const scene = new Scene(graph)
+  scene.width = scene.height = 300
+  for (let i = 0; i < 2048; i++) {
+    const node = addCard(graph, 1, i * 500, 0)
+    if (i) graph.connect(right(graph, node - 1), left(graph, node))
+  }
+  const list = scene.visible
+  list.update(scene, new Changes())
+  expect(list.data.length).toBeLessThan(128)
+  scene.width = graph.nodeCount * 500
+  list.update(scene, new Changes())
+  expect(list.count).toBe(graph.nodeCount)
+  expect(list.end).toBe(graph.nodeCount + graph.wireCount * 3)
+  for (let i = 0; i < graph.nodeCount; i++) expect(list.data[i]).toBe(i)
+  for (let i = 0; i < graph.wireCount; i++) expect(list.data[list.count + 3 * i + 2]).toBe(i)
+})

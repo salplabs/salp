@@ -266,6 +266,17 @@ const bench = {
       await nextFrame()
     }
   },
+  // Count backing pixels separately from the JS heap. This excludes the minimap.
+  async checkOverview(): Promise<void> {
+    if (view.isGpu) return
+    const canvases = view.element.querySelectorAll('canvas')
+    if (view.scene.scale > 0.2 || !canvases[0]?.width) throw new Error('Expected a DOM overview')
+    if (canvases[1]?.width) throw new Error('Empty overlay still owns a bitmap')
+    view.lookAt(-760, -40, 1)
+    await nextFrame()
+    if (canvases[1]?.width !== canvases[0].width || canvases[1]?.height !== canvases[0].height)
+      throw new Error('Zooming back in did not restore the pin bitmap')
+  },
   cardCount: () => cards.length,
   counts: () => ({
     nodes: graph.nodeCount,
