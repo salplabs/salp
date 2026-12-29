@@ -200,16 +200,19 @@ fn scan(source: &str) -> impl Iterator<Item = Row> + '_ {
     let mut runs = Vec::new();
     let ascii = source.is_ascii();
     let mut offset = 0;
-    source.split('\n').map(move |line| {
-        offset += line.len() + 1;
-        let cr = usize::from(offset <= source.len() && line.ends_with('\r'));
-        let content = &line[..line.len() - cr];
-        (
-            content.len(),
-            cr,
-            (!ascii && !content.is_ascii()).then(|| non_ascii_runs(content, &mut runs)),
-        )
-    })
+    let bytes = source.as_bytes();
+    memchr::memchr_iter(b'\n', bytes)
+        .chain(std::iter::once(bytes.len()))
+        .map(move |end| {
+            let cr = usize::from(end < bytes.len() && end > offset && bytes[end - 1] == b'\r');
+            let content = &source[offset..end - cr];
+            offset = end + 1;
+            (
+                content.len(),
+                cr,
+                (!ascii && !content.is_ascii()).then(|| non_ascii_runs(content, &mut runs)),
+            )
+        })
 }
 
 fn pages(
@@ -291,7 +294,8 @@ impl LineIndex {
         let segment = &source[left..right.min(source.len())];
         // An actual LF ends the last touched row before an unchanged
         // suffix. At EOF the virtual LF adds one final (possibly empty) row.
-        let changed_count = segment.matches('\n').count() + usize::from(right > source.len());
+        let changed_count = memchr::memchr_iter(b'\n', segment.as_bytes()).count()
+            + usize::from(right > source.len());
         let mut changed = scan(segment).take(changed_count).peekable();
         if a == b
             && to == from + 1

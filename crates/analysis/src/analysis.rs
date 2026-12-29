@@ -1100,14 +1100,7 @@ impl Analysis {
         let Some(project) = &self.project else {
             return Vec::new();
         };
-        project
-            .files()
-            .filter(|(path, _)| {
-                path.strip_prefix(directory)
-                    .is_some_and(|rest| rest.starts_with('/'))
-            })
-            .map(|(path, _)| path.to_owned())
-            .collect()
+        project.files_under(directory)
     }
 
     /// Apply a host file change to the project; deleting a folder deletes the

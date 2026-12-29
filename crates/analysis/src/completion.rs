@@ -686,12 +686,10 @@ pub(crate) fn schema_completions(
     if matched.is_empty() {
         return JsonCompletionResult::complete(Vec::new());
     }
-    matched.sort_by(|left, right| {
-        right
-            .0
-            .cmp(&left.0)
-            .then_with(|| left.1.name.cmp(&right.1.name))
-    });
+    // Stable sort preserves alphabetical order within each score.
+    if !prefix.is_empty() {
+        matched.sort_by_key(|(score, _)| std::cmp::Reverse(*score));
+    }
     let limit = item_limit.unwrap_or(usize::MAX);
     let is_incomplete = matched.len() > limit;
     matched.truncate(limit);
@@ -915,40 +913,9 @@ fn format_json_property_edit(
     }
 }
 
-/// Fast non-cryptographic hasher for in-process candidate-name sets (keys are
-/// schema property names from the bundled catalog, not attacker-chosen).
-#[derive(Default)]
-struct CandidateNameHasher(u64);
-
-impl std::hash::Hasher for CandidateNameHasher {
-    fn write(&mut self, bytes: &[u8]) {
-        let mut h = self.0;
-        let (chunks, remainder) = bytes.as_chunks::<8>();
-        for chunk in chunks {
-            h = (h.rotate_left(5) ^ u64::from_le_bytes(*chunk))
-                .wrapping_mul(0x51_7c_c1_b7_27_22_0a_95);
-        }
-        if !remainder.is_empty() {
-            let mut tail = [0u8; 8];
-            tail[..remainder.len()].copy_from_slice(remainder);
-            h = (h.rotate_left(5) ^ u64::from_le_bytes(tail))
-                .wrapping_mul(0x51_7c_c1_b7_27_22_0a_95);
-        }
-        self.0 = h;
-    }
-
-    fn finish(&self) -> u64 {
-        self.0
-    }
-}
-
-type CandidateNameMap<'a> =
-    std::collections::HashMap<&'a str, usize, std::hash::BuildHasherDefault<CandidateNameHasher>>;
-
-/// Drop candidates already present in the enclosing object without hashing
-/// every sibling key of a large object into a table: put the bounded candidate
-/// names into an L1-sized map and mark any key seen during one read-only scan
-/// of the object's members.
+/// The catalog already returns names in order except for listed names
+/// appended at the end. Use that order directly. The last byte and length
+/// rule out most unrelated keys without hashing or comparing their prefixes.
 fn filter_existing_candidates(
     matched: &mut Vec<(i32, std::sync::Arc<BedrockSchemaProperty>)>,
     source: &str,
@@ -958,53 +925,42 @@ fn filter_existing_candidates(
     location: &[JsonPathSegment],
     current: Option<&str>,
 ) {
-    let mut keep = CandidateNameMap::with_capacity_and_hasher(matched.len(), Default::default());
-    for (idx, (_, property)) in matched.iter().enumerate() {
-        keep.insert(property.name.as_str(), idx);
+    if !matched.is_sorted_by(|a, b| a.1.name <= b.1.name) {
+        matched.sort_by(|a, b| a.1.name.cmp(&b.1.name));
     }
-    let mut removed = vec![false; matched.len()];
-    let mut removed_count = 0usize;
+    let mut lengths = [0u64; 256];
+    let last = |name: &str| name.as_bytes().last().copied().unwrap_or_default() as usize;
+    for (_, property) in matched.iter() {
+        lengths[last(&property.name)] |= 1 << (property.name.len() % 64);
+    }
+    // Scores are nonnegative. Mark a hit in place, keeping name order
+    // available for the next search even when the object repeats a key.
+    let mut remaining = matched.len();
+    let mut visit = |key: &str| {
+        if current != Some(key) && lengths[last(key)] & (1 << (key.len() % 64)) != 0 {
+            if let Ok(i) = matched.binary_search_by(|(_, property)| property.name.as_str().cmp(key))
+            {
+                if matched[i].0 >= 0 {
+                    matched[i].0 = -1;
+                    remaining -= 1;
+                }
+            }
+        }
+        remaining == 0
+    };
     if let Some((document, partial)) = json_value.and_then(|value| {
         Some((
             value.document_of(source)?,
             matches!(value, JsonInstance::Partial(_)),
         ))
     }) {
-        for key in document.completion_object_keys(location, offset, partial) {
-            if current == Some(key) {
-                continue;
-            }
-            if let Some(idx) = keep.remove(key) {
-                removed[idx] = true;
-                removed_count += 1;
-                if keep.is_empty() {
-                    break;
-                }
-            }
-        }
+        document
+            .completion_object_keys(location, offset, partial)
+            .any(&mut visit);
     } else {
-        for key in index.object_keys_at_offset_str(source, offset) {
-            if current == Some(key) {
-                continue;
-            }
-            if let Some(idx) = keep.remove(key) {
-                removed[idx] = true;
-                removed_count += 1;
-                if keep.is_empty() {
-                    break;
-                }
-            }
-        }
+        index.sibling_keys(source, offset).any(&mut visit);
     }
-    drop(keep);
-    if removed_count > 0 {
-        let mut idx = 0usize;
-        matched.retain(|_| {
-            let keep = !removed[idx];
-            idx += 1;
-            keep
-        });
-    }
+    matched.retain(|(score, _)| *score >= 0);
 }
 
 /// Compute the property completion range once when it does not depend on the

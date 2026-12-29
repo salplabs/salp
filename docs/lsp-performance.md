@@ -1,0 +1,69 @@
+# Language server performance
+
+## Where work happens
+
+A single ranged edit validates its UTF-16 boundaries against the current snapshot,
+then fills one immutable source allocation. This still copies the source once.
+The line index stores relative line ends with a CRLF bit and a sparse column for
+Unicode rows. Edits rescan touched lines and reconstruct at most two partial
+pages plus inserted rows. Moving later pages changes the directory, without
+walking all their rows. Keeping old snapshots alive retains their source and
+any replaced pages. A batch applies edits in order before publishing a revision.
+
+JSON sibling lookup uses sorted object token IDs, group offsets and a flat
+column of key ordinals. The high bit selects decoded escaped text. Plain keys
+borrow from the current revision, so changing a preceding scalar's width
+cannot leave stale slices. Logical paths still require interning during
+construction. Schema completion rejects impossible sibling matches using a
+last-byte and length mask, then checks exact equality by binary search.
+The catalog must return name order even when it appends dynamic names.
+
+Workspace installation merges sorted disk rows with sparse open overlays.
+A single pass updates text and binary membership. Directory deletion seeks
+to the first descendant and stops at the prefix boundary. Canonicalizing a
+differently cased open path can still scan the disk rows. Source identities
+survive reseeding. Concurrent filesystem reads preserve notification order.
+
+Semantic token requests with identical document, revision and range share
+one worker. Cancellation detaches a waiter and stops work when none remain.
+The worker handle distinguishes a late result from a reused request ID.
+Each waiter still selects its own delta baseline. Full responses can share
+the serialized token array, though each transport response needs its envelope.
+
+## Cache inventory
+
+The following inventory covers the editing path and the startup work that
+feeds it. A fast repeat request alone says little about the cost of a new
+revision.
+
+| State | Assessment |
+| --- | --- |
+| JSON completion lists and formatted source | **Masks expensive work.** A miss can traverse schema candidates or reformat the whole file. Keep only the most recent result of each per snapshot. Switching options or cursors can cost more. |
+| Symbols, folds and links | **Masks scans and output construction.** Snapshot-local results survive repeated view requests. Symbols and folds now expose slices internally. Serialization still visits the output. |
+| JSON validation result and catalog validator, shallow property and normalized value caches | **Can mask traversal and normalization.** Measure distinct schemas, instance changes and cold validation separately. The catalog still ranks and deduplicates values. |
+| Closed diagnostics, encoded diagnostics and persisted workspace startup snapshots | **Can mask broad diagnostics work.** Reuse avoids repeated transport and startup computation. Check a fresh project and invalidation after edits independently. |
+| Parsed JSON value, tokens, path checkpoints, sibling columns and embedded command projections | Revision-owned derived data. Lazy construction avoids work for unused features. Width-changing edits can still copy token ranges. Recovery or structural changes may require a new parse. |
+| Salsa query results and TypeScript ScriptCache, captured inputs and journal | Incremental dependency and compiler state. Broad dependencies can still invalidate a whole project. Project selection and compiler memory need separate measurement. |
+| Saved workspace content, open overlays, source handles and line pages | Authoritative revision state and indexes. Saved and unsaved content must remain distinct. Retained handles and old snapshots still cost memory. |
+| Parsed project configuration, compiled extension modules, acquired TypeScript metadata and declaration archives | Avoid configuration parsing, guest compilation and network or disk work. Exercise cold activation separately from warm reuse. |
+| Semantic delta history and completion origins | Protocol state for later requests. Four semantic revisions per document bound history. A missing baseline falls back to a full response. |
+
+## Local checks
+
+With the bundled data available through SALP_BEDROCK_DATA, run the following
+in a release-like profile. Use the same hardware, data and build profile
+and alternate baseline and candidate processes. Keep builds outside timing
+windows. The allocation probe includes worker activity and counts requested
+bytes. Its live count excludes allocations made outside Rust's global allocator.
+Measure process RSS separately.
+
+```sh
+cargo run --locked --profile fast-release -p salp_lsp --example revision_cost
+cargo run --locked --profile fast-release -p salp_lsp --example startup_activation -- 50000
+BURST=1 RESOLVE=1 TRACE=1 OBS=1 cargo run --locked --profile fast-release -p salp_lsp --example typing_latency -- 1500 400
+cargo bench --locked --profile fast-release -p salp_lsp --bench lsp_latency
+```
+
+Compare completion traces byte for byte and report p50, p95 and maxima.
+The idle probe checks scheduling and allocations. It cannot establish OS
+wake frequency. Server timings alone cannot establish next-frame rendering.

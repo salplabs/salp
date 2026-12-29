@@ -1,17 +1,22 @@
-use std::collections::{BTreeMap, HashMap};
+use std::collections::BTreeMap;
 use std::sync::{Arc, OnceLock};
 
 use super::path::*;
 use super::*;
 
+/// Object-open tokens in source order and their logical path ids. Ranges
+/// in one flat array replace one allocation per object. Plain key text
+/// lives in the current revision, including after a scalar changed width.
 struct ObjectKeys {
-    /// Opening object token to logical path group. Duplicate property paths
-    /// share a group, including those reached through arrays.
-    owners: HashMap<u32, usize>,
-    /// Each key with its token, whose place only changes with an edit that
-    /// adds or removes tokens.
-    groups: Vec<Vec<(u32, String)>>,
+    owners: Vec<(u32, u32)>,
+    groups: Vec<u32>,
+    keys: Vec<u32>,
+    escaped: Vec<(u32, Box<str>)>,
 }
+
+// A key consumes at least two tokens (string and colon), so its ordinal
+// needs at most 31 bits within the existing u32 token address space.
+const ESCAPED: u32 = 1 << 31;
 
 pub struct JsonSourceIndex {
     tokens: Arc<TokenStream>,
@@ -38,8 +43,6 @@ impl TokenStream {
 struct SourceMetadata {
     string_value_tokens: Vec<usize>,
     key_tokens: Vec<usize>,
-    /// Open-token owner for each entry in `key_tokens` (parallel array).
-    key_owners: Vec<u32>,
     path_checkpoints: Vec<PathCheckpoint>,
 }
 
@@ -95,13 +98,10 @@ impl JsonSourceIndex {
     fn metadata(&self) -> &SourceMetadata {
         self.metadata.get_or_init(|| {
             let tokens = self.tokens();
-            let (string_value_tokens, key_tokens, key_owners, path_checkpoints) =
-                build_source_metadata(tokens);
-            debug_assert_eq!(key_tokens.len(), key_owners.len());
+            let (string_value_tokens, key_tokens, path_checkpoints) = build_source_metadata(tokens);
             SourceMetadata {
                 string_value_tokens,
                 key_tokens,
-                key_owners,
                 path_checkpoints,
             }
         })
@@ -321,96 +321,131 @@ impl JsonSourceIndex {
         source: &str,
         offset: usize,
     ) -> std::collections::HashSet<String> {
-        self.object_key_entries(source, offset)
-            .map(|(_, key)| key.clone())
+        self.sibling_keys(source, offset)
+            .map(str::to_owned)
             .collect()
     }
 
-    /// Sibling object keys at `offset` as borrowed `&str` slices into the
-    /// cached key metadata (no per-call `String` clones).
     pub fn object_keys_at_offset_str<'a>(
         &'a self,
-        source: &str,
+        source: &'a str,
         offset: usize,
     ) -> std::collections::HashSet<&'a str> {
-        self.object_key_entries(source, offset)
-            .map(|(_, key)| key.as_str())
-            .collect()
+        self.sibling_keys(source, offset).collect()
     }
 
-    /// Keys written before `offset` in every object at the logical path of
-    /// the object containing `offset`, so duplicate properties merge.
-    fn object_key_entries<'a>(
+    /// Keys before the cursor across all objects at its logical path.
+    pub fn sibling_keys<'a>(
         &'a self,
-        source: &str,
+        source: &'a str,
         offset: usize,
-    ) -> impl Iterator<Item = &'a (u32, String)> {
+    ) -> impl Iterator<Item = &'a str> {
         let limit = offset.min(source.len());
         let keys = self
             .object_keys
             .get_or_init(|| self.build_object_keys(source));
-        let state = path_state_at_offset(
-            source,
-            self.tokens(),
-            limit,
-            &self.metadata().path_checkpoints,
-        );
+        let meta = self.metadata();
+        let tokens = self.tokens();
+        let state = path_state_at_offset(source, tokens, limit, &meta.path_checkpoints);
         let group = state
             .containers
             .iter()
             .rev()
-            .find(|container| container.kind == b'{')
-            .and_then(|container| keys.owners.get(&container.open_token))
-            .copied()
-            .unwrap_or(0);
-        keys.groups[group]
-            .iter()
-            .take_while(move |(token, _)| self.tokens()[*token as usize].range.start < limit)
+            .find(|c| c.kind == b'{')
+            .and_then(|c| {
+                keys.owners
+                    .binary_search_by_key(&c.open_token, |o| o.0)
+                    .ok()
+            })
+            .map_or(0, |i| keys.owners[i].1 as usize);
+        let start = keys.groups[group] as usize;
+        let end = keys
+            .groups
+            .get(group + 1)
+            .map_or(keys.keys.len(), |&n| n as usize);
+        keys.keys[start..end].iter().map_while(move |&id| {
+            if id & ESCAPED != 0 {
+                let (token, name) = &keys.escaped[(id ^ ESCAPED) as usize];
+                return (tokens[*token as usize].range.start < limit).then_some(name.as_ref());
+            }
+            let range = &tokens[meta.key_tokens[id as usize]].range;
+            if range.start >= limit {
+                return None;
+            }
+            source.get(range.start + 1..range.end - 1)
+        })
     }
 
-    /// Intern one edge per logical path while traversing the tokens. Only
-    /// group numbers, not paths or the interning table, survive this pass.
     fn build_object_keys(&self, source: &str) -> ObjectKeys {
         let tokens = self.tokens();
-        let metadata = self.metadata();
-        let mut keys = ObjectKeys {
-            owners: HashMap::new(),
-            groups: vec![Vec::new()],
-        };
+        let meta = self.metadata();
+        let mut owners = Vec::new();
+        let mut groups = vec![0u32];
+        let mut escaped = Vec::new();
+        let mut rows = Vec::with_capacity(meta.key_tokens.len());
         let mut edges = BTreeMap::new();
         let mut containers = Vec::new();
+        let mut stack = Vec::new();
         let mut pending = NO_TOKEN;
-        for (index, token) in tokens.iter().enumerate() {
-            advance_path_state(tokens, index, &mut containers, &mut pending, None);
-            if !matches!(
-                token.kind,
-                JsonSourceTokenKind::OpenObject | JsonSourceTokenKind::OpenArray
-            ) {
+        let mut ordinal = 0u32;
+        for (i, token) in tokens.iter().enumerate() {
+            advance_path_state(tokens, i, &mut containers, &mut pending);
+            stack.truncate(containers.len());
+            if let Some(c) = containers.get(stack.len()) {
+                let parent = stack.last().copied().unwrap_or(0u32);
+                let group = c.segment(source, tokens).map_or(parent, |segment| {
+                    *edges.entry((parent, segment)).or_insert_with(|| {
+                        groups.push(0);
+                        (groups.len() - 1) as u32
+                    })
+                });
+                stack.push(group);
+                if c.kind == b'{' {
+                    owners.push((c.open_token, group));
+                }
+            }
+            if pending != i as u32 {
                 continue;
             }
-            let (current, parents) = containers.split_last().expect("opened a container");
-            let parent = parents.last().map_or(0, |p| keys.owners[&p.open_token]);
-            let group = current.segment(source, tokens).map_or(parent, |segment| {
-                *edges.entry((parent, segment)).or_insert_with(|| {
-                    keys.groups.push(Vec::new());
-                    keys.groups.len() - 1
-                })
-            });
-            keys.owners.insert(current.open_token, group);
-        }
-        for (&index, &owner) in metadata.key_tokens.iter().zip(&metadata.key_owners) {
-            let Some(&group) = keys.owners.get(&owner) else {
+            let key = ordinal;
+            ordinal += 1;
+            if !containers.last().is_some_and(|c| c.kind == b'{') {
                 continue;
-            };
-            let token = &tokens[index];
-            if let Some(key) = source
+            }
+            let group = *stack.last().unwrap();
+            let id = match source
                 .get(token.range.clone())
                 .and_then(crate::decode_string_literal)
             {
-                keys.groups[group].push((index as u32, key.into_owned()));
-            }
+                None => continue,
+                Some(std::borrow::Cow::Borrowed(_)) => key,
+                Some(std::borrow::Cow::Owned(text)) => {
+                    escaped.push((i as u32, text.into_boxed_str()));
+                    ESCAPED | (escaped.len() - 1) as u32
+                }
+            };
+            groups[group as usize] += 1;
+            rows.push((group, id));
         }
-        keys
+        // Prefix counts become starts when filled backwards. Within a group
+        // this preserves source order for the cursor cutoff.
+        let mut total = 0;
+        for count in &mut groups {
+            total += *count;
+            *count = total;
+        }
+        let mut keys = vec![0; rows.len()];
+        for (group, key) in rows.into_iter().rev() {
+            let slot = &mut groups[group as usize];
+            *slot -= 1;
+            keys[*slot as usize] = key;
+        }
+        ObjectKeys {
+            owners,
+            groups,
+            keys,
+            escaped,
+        }
     }
 
     #[cfg(test)]

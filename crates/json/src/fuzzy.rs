@@ -68,6 +68,14 @@ fn ascii_mask(bytes: &[u8]) -> u128 {
 }
 
 fn score_ascii(name: &[u8], query: &[u8], query_mask: u128) -> Option<i32> {
+    // A literal prefix already has the best possible score. This includes
+    // typing a shared namespace across hundreds of names.
+    if query.is_empty() {
+        return Some(0);
+    }
+    if name.starts_with(query) {
+        return Some(PREFIX - name.len().min(200) as i32 + 1);
+    }
     // Every match has all characters of the query, so most names stop here.
     if name.len() < query.len() || query_mask & !ascii_mask(name) != 0 {
         return None;

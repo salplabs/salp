@@ -120,6 +120,33 @@ fn main() {
     let t = Instant::now();
     drop(s);
     println!("drop {:?} live={}", t.elapsed(), LIVE.load(Relaxed));
+    let source = format!(
+        "[{}0]",
+        "{\"name\":\"😀\",\"number\":123},\n".repeat(10_000)
+    );
+    let index = salp_json::JsonSourceIndex::scan(&source);
+    let at = source.rfind("123").unwrap();
+    let before = CALLS.load(Relaxed);
+    let keys = sample("keys", 1, |_| {
+        assert_eq!(index.object_keys_at_offset_str(&source, at).len(), 2);
+    });
+    assert!(keys < 2_600_000, "key index allocated {keys} bytes");
+    assert!(CALLS.load(Relaxed) - before < 4000);
+    let mut server = Dispatcher::try_new().unwrap();
+    let mut seed=Some(salp_lsp::WorkspaceSnapshot{
+        root_uri:"file:///workspace".into(),
+        config_source:r#"{"name":"startup","targetVersion":"1.26.50","packs":{"behaviorPack":"BP","resourcePack":"RP"}}"#.into(),
+        files:(0..10_000).map(|i|salp_lsp::WorkspaceFileEntry{path:format!("BP/entities/{i:05}.json"),source:"{}".into(),bytes:None}).collect(),
+        revision:1,
+    });
+    let installed = sample("seed", 1, |_| {
+        server.set_workspace_snapshot(seed.take().unwrap()).unwrap()
+    });
+    assert_eq!(server.lint_sources().len(), 10_000);
+    assert!(
+        installed < 10_000_000,
+        "snapshot allocated {installed} bytes"
+    );
     // Requested bytes, including JSON-RPC envelopes. A single splice can
     // afford one final source and a page directory, never a second source.
     assert!(opened < 14_000_000, "open allocated {opened} bytes");

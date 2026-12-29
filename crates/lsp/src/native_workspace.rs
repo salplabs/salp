@@ -4,16 +4,20 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use camino::{Utf8Path, Utf8PathBuf};
+use futures_util::{future, stream, StreamExt};
 use salp_analysis::{
     capture, file_uri, file_uri_path, relative_path_from_workspace_uri, CapturePolicy,
     WorkspacePathKind,
 };
 use salp_fs::{FsError, NativeFs, ProjectFs};
 use salp_project_config::ProjectConfig;
+use salp_workspace::ExtensionManifests;
 use salp_workspace::{ProjectLoaders, SourceContent, SourceExclusions, WorkspaceSources};
 use serde_json::Value;
 
 use crate::Dispatcher;
+
+const MAX_WATCHED_FILE_REQUESTS: usize = 16;
 
 /// Stdio host that captures filesystem inputs before the pure dispatcher.
 #[derive(Default)]
@@ -52,14 +56,20 @@ impl NativeWorkspace {
                 };
                 let Some(root) = config.parent() else { return };
                 let fs = NativeFs::new(root);
-                server.set_case_insensitive_paths(fs.case_insensitive().await.unwrap_or(false));
+                // One manifest revision drives discovery, loaders and languages.
+                let (case, manifests) = future::join(
+                    fs.case_insensitive(),
+                    ExtensionManifests::capture(&fs, Some(&self.sources)),
+                )
+                .await;
+                server.set_case_insensitive_paths(case.unwrap_or(false));
                 let root_uri = file_uri(root);
                 let config_path = Utf8Path::new("config.json");
                 match capture(
                     &self.sources,
                     &fs,
                     &root_uri,
-                    CapturePolicy::packs(config_path, true),
+                    CapturePolicy::packs(config_path, true).with_manifests(&manifests),
                     |_, _| {},
                 )
                 .await
@@ -69,8 +79,8 @@ impl NativeWorkspace {
                             salp_project_config::parse_project_config(&snapshot.config_source).ok();
                         match server.set_workspace_snapshot(snapshot) {
                             Ok(()) => {
-                                self.extension_files =
-                                    salp_workspace::ExtensionFiles::load(&fs).await;
+                                load_languages(server, &fs, &manifests, emit).await;
+                                self.extension_files = manifests.files;
                                 self.loaders = config
                                     .as_ref()
                                     .map(|config| {
@@ -78,7 +88,6 @@ impl NativeWorkspace {
                                     })
                                     .unwrap_or_default();
                                 self.config = config;
-                                load_languages(server, &fs, emit).await;
                                 self.filesystem = Some(fs);
                                 self.root_uri = Some(root_uri);
                             }
@@ -103,13 +112,14 @@ impl NativeWorkspace {
                     return;
                 };
                 let config_path = Utf8Path::new("config.json");
-                if changes.iter().any(|change| {
-                    change["uri"]
-                        .as_str()
-                        .and_then(|uri| relative_path_from_workspace_uri(root, uri))
-                        .as_deref()
-                        == Some("config.json")
-                }) {
+                let paths: Vec<_> = changes
+                    .iter()
+                    .filter_map(|change| {
+                        let path = relative_path_from_workspace_uri(root, change["uri"].as_str()?)?;
+                        (!path.is_empty()).then(|| (path, change["type"].as_u64()))
+                    })
+                    .collect();
+                if paths.iter().any(|(path, _)| path == "config.json") {
                     self.sources.invalidate(config_path);
                 }
                 let config_source = self.sources.read_shared(fs, config_path).await.ok();
@@ -119,13 +129,6 @@ impl NativeWorkspace {
                     .and_then(|source| salp_project_config::parse_project_config(source).ok());
                 let excluded = SourceExclusions::new(fs, config.as_ref()).await;
                 let pruned = excluded.ignore().prune(salp_workspace::IGNORED_ROOT_NAMES);
-                let paths: Vec<_> = changes
-                    .iter()
-                    .filter_map(|change| {
-                        let path = relative_path_from_workspace_uri(root, change["uri"].as_str()?)?;
-                        (!path.is_empty()).then(|| (path, change["type"].as_u64()))
-                    })
-                    .collect();
                 // Batch the metadata reads: even a path ending in .json can be
                 // a folder, and a single notification may create many files.
                 let created: Vec<_> = paths
@@ -136,14 +139,32 @@ impl NativeWorkspace {
                     .map(|(path, _)| Utf8PathBuf::from(path))
                     .collect();
                 let metadata = fs.metadata_batch(&created).await.unwrap_or_default();
-                let folders: std::collections::BTreeSet<_> = created
-                    .iter()
-                    .zip(metadata)
-                    .filter(|(_, meta)| meta.as_ref().is_some_and(|entry| entry.is_dir))
-                    .map(|(path, _)| path.as_str())
-                    .collect();
+                // Metadata is in request order, so a cursor replaces the
+                // path set. Walk independent folders concurrently and publish
+                // in notification order even when their reads finish out of order.
+                let mut metadata = metadata.into_iter();
+                let mut folders = stream::iter(paths)
+                    .map(|(path, kind)| {
+                        let directory = kind == Some(1)
+                            && !path.split('/').any(|part| pruned.contains(&part))
+                            && metadata.next().flatten().is_some_and(|meta| meta.is_dir);
+                        let pruned = &pruned;
+                        async move {
+                            let files = if directory {
+                                Some(
+                                    fs.walk_files_filtered(Utf8Path::new(&path), pruned)
+                                        .await
+                                        .unwrap_or_default(),
+                                )
+                            } else {
+                                None
+                            };
+                            (path, kind, files)
+                        }
+                    })
+                    .buffered(MAX_WATCHED_FILE_REQUESTS);
                 let mut changed = Vec::new();
-                for (path, kind) in paths {
+                while let Some((path, kind, files)) = folders.next().await {
                     if kind == Some(3) {
                         // A deleted folder is one change, without its files.
                         // Read what is there: the folder can be back already.
@@ -155,13 +176,11 @@ impl NativeWorkspace {
                         }
                     }
                     // A new folder, such as a renamed one, can be one change too.
-                    if kind == Some(1) && folders.contains(path.as_str()) {
+                    if let Some(files) = files {
                         // This directory may have replaced a saved file of the same name.
                         changed.push((path.clone(), Some(3)));
-                        let files = fs.walk_files_filtered(Utf8Path::new(&path), &pruned).await;
                         changed.extend(
                             files
-                                .unwrap_or_default()
                                 .into_iter()
                                 .filter(|file| *file != path)
                                 .map(|file| (file.into_string(), kind)),
@@ -176,13 +195,18 @@ impl NativeWorkspace {
                 // New file endings, loaders or pack folders make files the
                 // last capture skipped part of the project, so capture it
                 // again.
-                if extension_changed {
-                    let files = salp_workspace::ExtensionFiles::load(fs).await;
-                    self.outdated |= files != self.extension_files;
-                    self.extension_files = files;
-                }
+                let manifests = if extension_changed {
+                    let manifests = ExtensionManifests::load(fs).await;
+                    self.outdated |= manifests.files != self.extension_files;
+                    Some(manifests)
+                } else {
+                    None
+                };
+                let extensions = manifests
+                    .as_ref()
+                    .map_or(&self.extension_files, |m| &m.files);
                 if let Some(config) = &config {
-                    self.loaders = ProjectLoaders::new(config, &self.extension_files);
+                    self.loaders = ProjectLoaders::new(config, extensions);
                     self.outdated |= self.config.as_ref() != Some(config);
                 }
                 // Resolve paths first, then overlap independent exclusion checks
@@ -190,10 +214,7 @@ impl NativeWorkspace {
                 let mut planned = Vec::new();
                 for (path, change) in changed {
                     let path = Utf8PathBuf::from(path);
-                    let kind = match salp_workspace::classify_workspace_path_in(
-                        &path,
-                        &self.extension_files,
-                    ) {
+                    let kind = match salp_workspace::classify_workspace_path_in(&path, extensions) {
                         WorkspacePathKind::Skip if self.loaders.reads(&path) => {
                             WorkspacePathKind::Text
                         }
@@ -228,11 +249,14 @@ impl NativeWorkspace {
                     );
                 }
                 if self.outdated && config.is_some() {
+                    let policy = CapturePolicy::packs(config_path, true);
                     match capture(
                         &self.sources,
                         fs,
                         root,
-                        CapturePolicy::packs(config_path, true),
+                        manifests
+                            .as_ref()
+                            .map_or(policy, |m| policy.with_manifests(m)),
                         |_, _| {},
                     )
                     .await
@@ -247,8 +271,9 @@ impl NativeWorkspace {
                         Err(error) => eprintln!("LSP workspace capture: {error}"),
                     }
                 }
-                if extension_changed {
-                    load_languages(server, fs, emit).await;
+                if let Some(manifests) = manifests {
+                    load_languages(server, fs, &manifests, emit).await;
+                    self.extension_files = manifests.files;
                 }
             }
             _ => {}
@@ -266,11 +291,12 @@ fn is_installed(path: &str) -> bool {
 async fn load_languages(
     server: &mut Dispatcher,
     fs: &NativeFs,
+    manifests: &ExtensionManifests,
     emit: &mut (dyn FnMut(Value) + Send),
 ) {
     let reports = server.reports_progress();
     let mut compiled = false;
-    let languages = salp_analysis::Languages::load_reporting(fs, &mut |extension| {
+    let languages = salp_analysis::Languages::load_captured(fs, manifests, &mut |extension| {
         compiled = true;
         for message in crate::dispatcher::extension_progress(reports, Some(extension)) {
             emit(message);
@@ -299,9 +325,6 @@ pub async fn load_watched_file_batch(
     planned: Vec<(Utf8PathBuf, Option<u64>, WorkspacePathKind)>,
     parallel: bool,
 ) -> Vec<(Utf8PathBuf, Option<SourceContent>)> {
-    use futures_util::{stream, StreamExt};
-
-    const MAX_WATCHED_FILE_REQUESTS: usize = 16;
     let loads = if parallel {
         stream::iter(planned)
             .map(|entry| async move {
@@ -803,6 +826,47 @@ mod tests {
             .transformer_catalog()
             .iter()
             .any(|entry| entry.name == "replacement"));
+    }
+
+    #[tokio::test]
+    async fn watched_folder_metadata_stays_aligned_across_mixed_changes() {
+        let fixture = Fixture::new();
+        fixture.write(
+            "config.json",
+            r#"{"name":"test","packs":{"behaviorPack":"BP"}}"#,
+        );
+        fixture.write("BP/example.molang", "1");
+        let mut host = NativeWorkspace::default();
+        let mut server = Dispatcher::try_new().unwrap();
+        handle(
+            &mut host,
+            &mut server,
+            open(&fixture.uri("BP/example.molang"), "1"),
+        )
+        .await;
+        for path in ["BP/one/a.json", "BP/new.json", "BP/two/b.json"] {
+            fixture.write(path, "{}");
+        }
+        let changes = [
+            ("BP/one", 1),
+            ("BP/example.molang", 2),
+            ("BP/new.json", 1),
+            ("BP/missing.json", 3),
+            ("BP/two", 1),
+        ]
+        .map(|(path, kind)| json!({"uri":fixture.uri(path),"type":kind}));
+        handle(
+            &mut host,
+            &mut server,
+            json!({"method":"workspace/didChangeWatchedFiles","params":{"changes":changes}}),
+        )
+        .await;
+        for path in ["BP/one/a.json", "BP/new.json", "BP/two/b.json"] {
+            assert!(
+                server.analysis().contains_project_file(&fixture.uri(path)),
+                "{path}"
+            );
+        }
     }
 
     #[tokio::test]
