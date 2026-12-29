@@ -1,3 +1,4 @@
+import { TerrainStrips } from '../src/world'
 import { strips } from '../src/worldGl'
 import { expect, it } from 'vite-plus/test'
 import { compileBedrockGeometry } from '../../model-viewer/lib/core/geometryCompiler'
@@ -73,4 +74,22 @@ it('rejects gaps, diagonal AO, crossed geometry and material or section boundari
     for (let i = 3; i < data.length; i += 4) data[i] = f
     expect(strips(data)).toBe(false)
   }
+})
+
+it('only joins complete verified groups and forgets the proof when a page is reused', () => {
+  const ranges = new TerrainStrips()
+  const data = new Uint32Array(64 * 4)
+  for (let i = 0; i < 64; i++) data.set([i << 16, 0x1fff0, 0x100001, 0xff05], i * 4)
+  ranges.reset(1)
+  ranges.write(1, 0, data)
+  expect(ranges.begin(1, 0, 64)).toBe(0)
+  expect(ranges.begin(1, 7, 48)).toBe(16)
+  expect(ranges.begin(1, 7, 47)).toBe(47)
+  expect(ranges.begin(1, 0, 80)).toBe(80)
+  ranges.write(1, 15, new Uint32Array(8))
+  expect(ranges.begin(1, 0, 64)).toBe(32)
+  ranges.write(1, 0, data.subarray(0, 64))
+  expect(ranges.begin(1, 0, 64)).toBe(32)
+  ranges.reset(1)
+  expect(ranges.begin(1, 0, 64)).toBe(64)
 })

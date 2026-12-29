@@ -22,10 +22,16 @@ export class ElementBoundsIndex {
     }
   }
 
-  bounds(): CompiledBounds {
+  /** Local geometry edits already mutate the compiled columns. Update
+   * the two bounds vectors in the same live geometry, even at an extremum. */
+  bounds(out: CompiledBounds = { min: [0, 0, 0], max: [0, 0, 0] }): CompiledBounds {
     const v = this.levels[this.levels.length - 1]!
-    if (!Number.isFinite(v[0])) return { min: [0, 0, 0], max: [0, 0, 0] }
-    return { min: [v[0]!, v[1]!, v[2]!], max: [v[3]!, v[4]!, v[5]!] }
+    const valid = Number.isFinite(v[0])
+    for (let i = 0; i < 3; i++) {
+      out.min[i] = valid ? v[i]! : 0
+      out.max[i] = valid ? v[3 + i]! : 0
+    }
+    return out
   }
 
   private merge(level: number, node: number) {

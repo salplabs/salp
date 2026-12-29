@@ -1,4 +1,5 @@
 import {
+  batch,
   connected,
   connectGpu,
   returnScreen,
@@ -265,6 +266,7 @@ export class GpuSurface implements Surface {
   }
 
   setTheme(theme: Theme): void {
+    batch?.flush(this)
     const colors = new Array<string>(COLORS).fill('#0000')
     const put = (first: number, some: readonly string[]) =>
       some.forEach((color, index) => (colors[first + index] = color))
@@ -294,6 +296,7 @@ export class GpuSurface implements Surface {
 
   /** Lays out all texts again, because the font changed. */
   readFont(family = this.#glyphs?.family): void {
+    batch?.flush(this)
     if (!family) return
     const first = !this.#glyphs
     this.#glyphs = new Glyphs(family)
@@ -306,6 +309,7 @@ export class GpuSurface implements Surface {
   }
 
   resize(width: number, height: number, density: number): void {
+    batch?.flush(this)
     this.#density = density
     this.#width = Math.max(1, Math.round(width * density))
     this.#height = Math.max(1, Math.round(height * density))
@@ -336,16 +340,23 @@ export class GpuSurface implements Surface {
   }
 
   draw(scene: Scene): boolean {
+    batch?.flush(this)
     const { pipelines } = this.programs
     const screen = this.#screen
     const glyphs = this.#glyphs
     const device = this.#device
     if (!screen || !glyphs) return false
     const list = scene.visible
-    const count = this.#cull(scene)
+    const updated = this.#cull(scene)
+    const count = list.count
     const labels = scene.scale < HEADERS_SCALE ? this.#shownFrames : count
-    this.#texts.change(this.#changes.contents)
-    this.#texts.layout(list.data, labels, glyphs)
+    // Overscan can keep the same visible nodes across pans. A zoom
+    // can still reveal labels when it crosses the header threshold.
+    if (updated || this.#changes.contents.count || labels !== this.#labels) {
+      this.#texts.change(this.#changes.contents)
+      this.#texts.layout(list.data, labels, glyphs)
+      this.#labels = labels
+    }
     if (!this.#sceneGroup || !this.#changes.isEmpty || this.#texts.changed.length) this.#upload()
     const isSharp = this.#pickAtlas(scene, glyphs)
     this.#writeSettings(scene, isSharp)
@@ -388,8 +399,11 @@ export class GpuSurface implements Surface {
       pass.draw(4)
     }
     pass.end()
-    this.#commands[0] = encoder.finish()
-    device.queue.submit(this.#commands)
+    if (batch) batch.add(device.queue, encoder.finish(), this)
+    else {
+      this.#commands[0] = encoder.finish()
+      device.queue.submit(this.#commands)
+    }
     this.#changes.clear()
     if (screen.isFilled) {
       this.#lastScreen?.dispose()
@@ -400,6 +414,7 @@ export class GpuSurface implements Surface {
   }
 
   dispose(): void {
+    batch?.flush(this)
     this.programs.surfaces.delete(this)
     this.graph.unwatch(this.#changes)
     if (this.#screen) returnScreen(this.gpu, this.#screen)
@@ -413,17 +428,19 @@ export class GpuSurface implements Surface {
 
   #shownFrames = 0
 
-  #cull(scene: Scene): number {
+  #labels = 0
+  #cull(scene: Scene): boolean {
     const { graph } = this
     const list = scene.visible
-    if (list.update(scene, this.#changes)) {
+    const updated = list.update(scene, this.#changes)
+    if (updated) {
       let frames = 0
       while (frames < list.count && graph.look[list.data[frames]! * 2]! & FRAME) frames++
       this.#shownFrames = frames
       this.#visible.fit(list.data)
       if (list.end) this.#device.queue.writeBuffer(this.#visible.buffer, 0, list.data, 0, list.end)
     }
-    return list.count
+    return updated
   }
 
   /** One bit per band of row slots. Emit disjoint runs in pin order, even after raises. */

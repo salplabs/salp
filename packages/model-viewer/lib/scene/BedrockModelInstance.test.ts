@@ -330,3 +330,35 @@ describe('texel picking', () => {
     instance.dispose()
   })
 })
+
+it('matches a full compile on repeated box edits, inflation, mirrored UVs and a changed pivot', () => {
+  const material = new MeshBasicMaterial()
+  const bone = {
+    name: 'body',
+    pivot: [1, 2, 3] as [number, number, number],
+    cubes: Array.from({ length: 48 }, (_, i) => ({
+      origin: [i, 0, 0] as [number, number, number],
+      size: [1, 2, 3] as [number, number, number],
+      uv: [1, 2] as [number, number],
+      inflate: 0,
+      mirror: false
+    }))
+  }
+  const doc = { description: source.description, bones: [bone] }
+  const instance = new BedrockModelInstance(doc, () => ({ material, key: 'base' }))
+  for (let i = 0; i < 5; i++) {
+    const cube = bone.cubes[7]!
+    cube.origin = [-3.1 * i, i, 1.3]
+    cube.size = [1 - i, 2, 3]
+    cube.inflate = i * 0.1
+    cube.mirror = !!(i & 1)
+    if (i === 4) bone.pivot[1]++
+    instance.updateGeometry(doc, [{ kind: 'cube-geometry', bone: 'body', cube: 7 }])
+    const full = compileBedrockGeometry(doc)
+    for (const key of ['bounds', 'positions', 'normals', 'uvs', 'bones'] as const)
+      expect(instance.data[key]).toEqual(full[key])
+    expect(instance.data.elements.bounds).toEqual(full.elements.bounds)
+  }
+  instance.dispose()
+  material.dispose()
+})

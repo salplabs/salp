@@ -1,3 +1,4 @@
+import { batch } from '@salpland/gpu'
 import {
   varyings,
   fragmentEntry,
@@ -18,6 +19,7 @@ import { perDevice } from './device'
 import { gpuPrimitive } from './primitive'
 import { createTarget } from './target'
 import {
+  TerrainStrips,
   terrainVertex,
   PAGE_WIDTH,
   CLOCK_MASK,
@@ -41,9 +43,14 @@ fn project(origin:vec3i,point:vec3f,uv:vec2f,id:u32,shade:f32,flags:u32,color:ve
  return Out(p,uv,id,shade,-v.z,flags,color);
 }
 @vertex fn terrain(@builtin(vertex_index) vertex:u32,@builtin(instance_index) index:u32)->Out{
- let i=index*4u;
+ // firstVertex encodes the start of the joined suffix. Zero wraps
+ // to UINT_MAX, disabling grouping. Strip vertices 0,1 take the far
+ // edge and 2,3 the near edge. Preserve any ordinary prefix in place.
+ let begin=(vertex>>2u)-1u;
+ let wide=index>=begin;
+ let i=4u*select(index,index+15u*(index-begin+select(0u,1u,(vertex&2u)==0u)),wide);
  let a=data[i];let b=data[i+1u];let s=data[i+2u];let f=data[i+3u];
- let k=array<u32,4>(1u,2u,0u,3u)[vertex];
+ let k=array<u32,4>(1u,2u,0u,3u)[vertex&3u];
  ${terrainVertex(true)}
  if(kind<8){shade*=.42+.58*f32(light)/3.;}
  let origin=origins[f>>16u];
@@ -171,7 +178,15 @@ export async function gpuWorld(
     colors = allocate(16384)
   let origins = allocate(16)
   const group = (buffer: GPUBuffer) => bind(device, local, { buffer })
+  const strips = new TerrainStrips()
   const pages: ({ buffer: GPUBuffer; group: GPUBindGroup } | undefined)[] = []
+  // Keep one row across streaming page replacements. Reuse requires
+  // a complete overwrite. Sparse uploads and empty draws start zeroed.
+  let spare: (typeof pages)[number]
+  function createPage(rows: number) {
+    const buffer = allocate(PAGE_WIDTH * rows * 16)
+    return { buffer, group: group(buffer) }
+  }
   let frame: GPUBindGroup | undefined, texture: GPUTexture
   let pixels: Uint8Array | undefined,
     uploaded = 0,
@@ -254,20 +269,30 @@ export async function gpuWorld(
   }
   return {
     maxLayers: device.limits.maxTextureArrayLayers,
-    primitive: input => gpuPrimitive(device, format, () => pass, input),
+    primitive: input => gpuPrimitive(canvas, device, format, () => pass, input),
     page(id, rows) {
-      pages[id]?.buffer.destroy()
-      if (!rows) {
-        pages[id] = undefined
-        return
-      }
-      const buffer = allocate(PAGE_WIDTH * rows * 16)
-      pages[id] = { buffer, group: group(buffer) }
+      batch?.flush(canvas)
+      strips.reset(id)
+      const old = pages[id]
+      if (old?.buffer.size === PAGE_WIDTH * 16) {
+        spare?.buffer.destroy()
+        spare = old
+      } else old?.buffer.destroy()
+      pages[id] = rows > 1 ? createPage(rows) : undefined
     },
     upload(page, start, data) {
+      batch?.flush(canvas)
+      strips.write(page, start, data)
+      if (!pages[page]) {
+        if (spare && !start && data.byteLength === spare.buffer.size) {
+          pages[page] = spare
+          spare = undefined
+        } else pages[page] = createPage(1)
+      }
       queue.writeBuffer(pages[page]!.buffer, start * 16, data as Uint32Array<ArrayBuffer>)
     },
     origins(data, slot) {
+      batch?.flush(canvas)
       if (data.byteLength !== origins.size) {
         origins.destroy()
         origins = allocate(data.byteLength)
@@ -276,6 +301,7 @@ export async function gpuWorld(
       } else queue.writeBuffer(origins, slot * 16, data, slot * 4, 4)
     },
     begin(input, a) {
+      batch?.flush(canvas)
       sync(a)
       queue.writeBuffer(uniform, 0, input.data)
       pass = target.begin()
@@ -284,15 +310,20 @@ export async function gpuWorld(
     },
     draw(page, bucket, mode) {
       use(mode)
-      pass.setBindGroup(1, pages[page]!.group)
-      for (let i = 0; i < bucket.length; i++)
-        pass.draw(4, bucket.counts[i]! / 6, 0, bucket.firsts[i]! / 24)
+      pass.setBindGroup(1, (pages[page] ??= createPage(1)).group)
+      for (let i = 0; i < bucket.length; i++) {
+        const from = bucket.firsts[i]! / 24
+        const to = from + bucket.counts[i]! / 6
+        const begin = mode ? to : strips.begin(page, from, to)
+        pass.draw(4, begin - from + (to - begin) / 16, begin < to ? (begin + 1) * 4 : 0, from)
+      }
       return bucket.length
     },
     shape() {
       let vb: GPUBuffer, ib: GPUBuffer
       return {
         update(vertices, indices) {
+          batch?.flush(canvas)
           vb = writeStream(device, vb, GPUBufferUsage.VERTEX, vertices)
           ib = writeStream(device, ib, GPUBufferUsage.INDEX, indices as Uint32Array<ArrayBuffer>)
         },
@@ -302,6 +333,7 @@ export async function gpuWorld(
           queue.writeBuffer(cells, 0, new Int32Array([x, y, z, 0]))
           return {
             update(data, from, to) {
+              batch?.flush(canvas)
               const start = from & ~1,
                 end = (to + 1) & ~1
               if (end > data.length) {
@@ -319,21 +351,24 @@ export async function gpuWorld(
               pass.drawIndexed(count, n, first)
             },
             dispose() {
+              batch?.flush(canvas)
               cells.destroy()
             }
           }
         },
         dispose() {
+          batch?.flush(canvas)
           vb?.destroy()
           ib?.destroy()
         }
       }
     },
     end() {
-      target.end(pass)
+      target.end(pass, true)
     },
     dispose() {
       target.dispose()
+      spare?.buffer.destroy()
       for (const page of pages) page?.buffer.destroy()
       for (const b of [uniform, origins, colors, table]) b.destroy()
       texture?.destroy()

@@ -1,6 +1,6 @@
 import { part } from '../view/element'
 import { grow } from '../buffers'
-import { returnScreen, takeScreen, type Screen } from '@salpland/gpu'
+import { batch, returnScreen, takeScreen, type Screen } from '@salpland/gpu'
 import { graphemes } from '../text/columns'
 import { AFTER_LABEL, runEnd, runRole } from '../language/tokens'
 import { BoxList, drawFrame, SurfacePainter } from '../view/drawn'
@@ -135,6 +135,7 @@ export class GpuSurface implements Surface, Canvas {
   }
 
   configure(host: HTMLElement, metrics: SurfaceMetrics): void {
+    batch?.flush(this)
     this.metrics = metrics
     this.scale = devicePixelRatio
     const { scale } = this
@@ -169,6 +170,7 @@ export class GpuSurface implements Surface, Canvas {
   }
 
   #fitScreen(): void {
+    batch?.flush(this)
     const { element, metrics, scale, programs, screen: old } = this
     const width = Math.max(1, Math.round(metrics.width * scale))
     const height = Math.max(1, Math.round(metrics.height * scale))
@@ -190,11 +192,13 @@ export class GpuSurface implements Surface, Canvas {
   }
 
   draw(view: EditorView): void {
+    batch?.flush(this)
     const { screen } = this
     const wasFilled = screen.isFilled
     drawFrame(this, view)
     if (wasFilled) return
     if (!screen.isFilled) return view.requestRender()
+    batch?.flush(this)
     void this.device.queue.onSubmittedWorkDone().then(() => {
       screen.show()
       if (screen !== this.screen) return
@@ -382,7 +386,8 @@ export class GpuSurface implements Surface, Canvas {
     pass.setScissorRect(0, 0, canvas.width, canvas.height)
     pass.draw(4, boxes - this.#boxesBelowGutter, 0, this.#boxesBelowGutter)
     pass.end()
-    queue.submit([encoder.finish()])
+    if (batch) batch.add(queue, encoder.finish(), this)
+    else queue.submit([encoder.finish()])
   }
 
   /** Whether the frame lacks glyphs and has to be drawn again. */
@@ -408,6 +413,7 @@ export class GpuSurface implements Surface, Canvas {
   }
 
   dispose(): void {
+    batch?.flush(this)
     this.element.remove()
     this.#lastScreen?.dispose()
     if (this.screen) returnScreen(this.programs.gpu, this.screen)

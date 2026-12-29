@@ -9,7 +9,7 @@ import {
 } from '@salpland/particle-renderer/core'
 import type { ParticleRuntime } from '@salpland/particle-renderer'
 import type { BillboardSurface } from '@salpland/pyrosome/billboards'
-import { frameLoop } from '@salpland/pyrosome/orbit'
+import { framePlan } from '@salpland/gpu'
 import { openBillboardSurface } from '@salpland/pyrosome/billboards'
 import { ParticleDrawList } from '@salpland/particle-renderer'
 import { spriteTextureBytes } from '../particleSpriteTexture'
@@ -74,7 +74,15 @@ export function createParticleGallery(options: { still: boolean }) {
   let starting = false
   let failures = 0
   let disposed = false
-  const frames = frameLoop((_seconds, now) => frame(now))
+  const layout = 1,
+    animate = 2,
+    paint = 4
+  const frames = framePlan([paint, paint], frame, true)
+  let grid: HTMLElement | undefined
+  let surface: Awaited<ReturnType<typeof import('./gallerySurface').gallerySurface>>
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const resize =
+    typeof ResizeObserver === 'function' ? new ResizeObserver(() => schedule(layout)) : null
   let last = 0
 
   const observer =
@@ -83,7 +91,7 @@ export function createParticleGallery(options: { still: boolean }) {
           for (const entry of entries)
             for (const example of examples)
               if (example.canvas === entry.target) example.visible = entry.isIntersecting
-          schedule()
+          schedule(layout)
         })
       : null
 
@@ -164,7 +172,7 @@ export function createParticleGallery(options: { still: boolean }) {
         time
       }
       if (options.still) draw(example, example.state)
-      schedule()
+      schedule(surface?.renderer.canvas.hidden ? layout : paint)
     } catch {
       // The card keeps its icon.
       runtime?.dispose()
@@ -173,6 +181,13 @@ export function createParticleGallery(options: { still: boolean }) {
   }
 
   function draw(example: Example, playing: Playing) {
+    if (surface) {
+      if (surface.select(example)) {
+        playing.list.render(surface.renderer, playing.runtime, playing.matrix)
+        example.onDrawn()
+      }
+      return
+    }
     const context = example.canvas.getContext('2d')
     if (!renderer || !context) return
     playing.list.render(renderer, playing.runtime, playing.matrix)
@@ -182,25 +197,39 @@ export function createParticleGallery(options: { still: boolean }) {
     example.onDrawn()
   }
 
-  function frame(now: number) {
-    if (now - last >= FRAME_MS - 1) {
-      const delta = Math.min(0.1, last ? (now - last) / 1000 : 0)
-      last = now
-      for (const example of examples) {
-        if (!example.visible) continue
-        const { state } = example
-        if (state === null) void load(example)
-        else if (typeof state === 'object' && !options.still) {
-          state.time += delta
-          if (state.length !== null && state.time > state.length) {
-            state.time = 0
-            void state.runtime.reset()
-          } else state.runtime.advance(delta)
-          draw(example, state)
+  function wake() {
+    timer = undefined
+    frames.request(animate)
+  }
+  function frame(work: number, now: number) {
+    if (work & layout) surface?.layout(examples)
+    const advance = (work & animate) !== 0 && now - last >= FRAME_MS - 1
+    if (advance || work & layout || !(work & animate)) {
+      const delta = advance && last ? Math.min(0.1, (now - last) / 1000) : 0
+      if (advance) last = now
+      surface?.begin()
+      try {
+        for (const example of examples) {
+          if (!example.visible) continue
+          const { state } = example
+          if (state === null) void load(example)
+          else if (typeof state === 'object' && !options.still) {
+            if (delta) {
+              state.time += delta
+              if (state.length !== null && state.time > state.length) {
+                state.time = 0
+                void state.runtime.reset()
+              } else state.runtime.advance(delta)
+            }
+            if (work & paint) draw(example, state)
+          }
         }
+      } finally {
+        surface?.end()
       }
     }
-    return plays()
+    if (plays() && timer === undefined)
+      timer = setTimeout(wake, Math.max(0, last + FRAME_MS - performance.now() - 1000 / 120))
   }
 
   /** Whether an example on screen has to load or moves. */
@@ -213,13 +242,29 @@ export function createParticleGallery(options: { still: boolean }) {
     return false
   }
 
-  function schedule() {
-    if (plays()) frames.request()
+  function stop() {
+    clearTimeout(timer)
+    timer = undefined
+    frames.rest()
+  }
+  function schedule(work = paint) {
+    if (plays()) frames.request(work)
+    else {
+      stop()
+      // A visibility change can leave only loading tiles. Hide the previous
+      // image until the first of them has content, even if its size matched.
+      if (surface && work & layout) {
+        surface.layout(examples)
+        surface.renderer.canvas.hidden = true
+      }
+    }
   }
 
   function lost() {
     if (disposed) return
-    frames.rest()
+    stop()
+    surface?.dispose()
+    surface = undefined
     for (const { state } of examples) if (state && typeof state === 'object') state.list.dispose()
     renderer?.dispose()
     renderer = null
@@ -231,8 +276,22 @@ export function createParticleGallery(options: { still: boolean }) {
     starting = true
     const { width, height } = EXAMPLE_SIZE
     try {
-      renderer = await openBillboardSurface(width, height, lost, undefined, failures > 0)
+      if (
+        grid &&
+        !failures &&
+        !options.still &&
+        new URLSearchParams(location.search).has('gpuGallery', '1')
+      ) {
+        const root = grid
+        surface = await import('./gallerySurface')
+          .then(m => m.gallerySurface(root, lost))
+          .catch(() => undefined)
+      }
+      renderer =
+        surface?.renderer ??
+        (await openBillboardSurface(width, height, lost, undefined, failures > 0))
       if (disposed) {
+        surface?.dispose()
         renderer?.dispose()
         renderer = null
         return
@@ -241,8 +300,10 @@ export function createParticleGallery(options: { still: boolean }) {
         for (const example of examples) {
           if (example.state && typeof example.state === 'object') draw(example, example.state)
         }
-      schedule()
+      schedule(layout)
     } catch {
+      surface?.dispose()
+      surface = undefined
       renderer?.dispose()
       renderer = null
     } finally {
@@ -251,19 +312,25 @@ export function createParticleGallery(options: { still: boolean }) {
   }
 
   return {
+    mount(root: HTMLElement) {
+      grid = root
+      resize?.observe(root)
+    },
     /** Play a template on a canvas until the returned function is called. */
     show(template: ParticleStudioTemplate, canvas: HTMLCanvasElement, onDrawn: () => void) {
-      if (!canvas.getContext('2d')) return () => {}
       canvas.width = EXAMPLE_SIZE.width
       canvas.height = EXAMPLE_SIZE.height
       const example: Example = { template, canvas, onDrawn, visible: !observer, state: null }
       examples.add(example)
       observer?.observe(canvas)
-      if (renderer) schedule()
-      else void start()
+      resize?.observe(canvas)
+      if (renderer) schedule(layout)
+      else queueMicrotask(() => void start())
       return () => {
         examples.delete(example)
         observer?.unobserve(canvas)
+        resize?.unobserve(canvas)
+        if (!disposed) schedule(layout)
         if (example.state && typeof example.state === 'object') {
           example.state.list.dispose()
           example.state.runtime.dispose()
@@ -272,7 +339,10 @@ export function createParticleGallery(options: { still: boolean }) {
     },
     dispose() {
       disposed = true
+      stop()
       frames.dispose()
+      resize?.disconnect()
+      surface?.dispose()
       observer?.disconnect()
       for (const { state } of examples)
         if (state && typeof state === 'object') {

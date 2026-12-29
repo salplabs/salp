@@ -6,6 +6,7 @@
   "main": "./src/index.ts",
   "exports": {
     ".": "./src/index.ts",
+    "./gpu": "./src/gpu.ts",
     "./core": "./src/core.ts"
   },
   "scripts": {
@@ -15,6 +16,7 @@
   },
   "dependencies": {
     "@salpland/asset-source": "workspace:*",
+    "@salpland/gpu": "workspace:*",
     "@salpland/molang": "workspace:*",
     "@salpland/pyrosome": "workspace:*",
     "@salpland/task-queue": "workspace:*"

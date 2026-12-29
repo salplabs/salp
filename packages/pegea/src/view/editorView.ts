@@ -1,3 +1,4 @@
+import { clock } from '@salpland/gpu'
 import { part } from './element'
 import { graphemes } from '../text/columns'
 import { FADED, INVALID, PLAIN } from '../language/tokens'
@@ -366,7 +367,7 @@ export class EditorView {
     if (surface) this.canvas.prepend(surface.element)
     this.#createBoxes()
     this.rows.setPainter(surface?.createPainter(this.#domPainter) ?? this.#domPainter)
-    clearTimeout(this.#blinkTimer)
+    // The timer belongs to the view and will draw its current surface.
     for (const row of this.rows.all) row.gap = row.left = NaN
     this.#configureSurface()
     // Waiting for the next frame would show an empty one, unless there was none yet.
@@ -409,9 +410,10 @@ export class EditorView {
   dispose(): void {
     if (this.#isDisposed) return
     this.#isDisposed = true
-    cancelAnimationFrame(this.#frame)
+    clock.cancelAnimationFrame(this.#frame)
     clearTimeout(this.#idle)
     clearTimeout(this.#ahead)
+    clock.cancelAnimationFrame(this.#caretFrame)
     clearTimeout(this.#blinkTimer)
     for (const cleanup of this.#documentCleanups) cleanup()
     for (const cleanup of this.#cleanups) cleanup()
@@ -595,7 +597,7 @@ export class EditorView {
   }
 
   readonly requestRender = (): void => {
-    if (!this.#isDisposed) this.#frame ||= requestAnimationFrame(this.#render)
+    if (!this.#isDisposed) this.#frame ||= clock.requestAnimationFrame(this.#render, -1)
   }
 
   /** The first visible line, and how many pixels of it are scrolled away. */
@@ -1177,7 +1179,7 @@ export class EditorView {
 
   readonly #render = (): void => {
     const start = performance.now()
-    if (this.#frame) cancelAnimationFrame(this.#frame)
+    if (this.#frame) clock.cancelAnimationFrame(this.#frame)
     this.#frame = 0
     if (!this.height) return
     // Features bring their own colors, and may load after the editor.
@@ -1227,7 +1229,7 @@ export class EditorView {
     this.#keepPlace()
     if (!this.#surface) {
       clearTimeout(this.#ahead)
-      if (this.#isFar) this.#ahead = window.setTimeout(() => this.requestRender(), AHEAD_DELAY_MS)
+      if (this.#isFar) this.#ahead = window.setTimeout(this.requestRender, AHEAD_DELAY_MS)
     }
     this.#placeRows()
     this.#renderBoxes()
@@ -1714,15 +1716,22 @@ export class EditorView {
     this.#blinkTimer ||= window.setTimeout(this.#blinkAgain, CARET_BLINK_MS)
   }
 
-  /** Keys come faster than this, so they do not start a timer each. */
+  #caretFrame = 0
+
+  /** Only a surface needs a frame. Keep the timer marked active until
+   * then so typing just moves the deadline. */
   readonly #blinkAgain = (): void => {
-    this.#blinkTimer = 0
+    if (this.#surface && !this.#caretFrame) {
+      this.#caretFrame = clock.requestAnimationFrame(this.#blinkAgain)
+      return
+    }
+    this.#caretFrame = this.#blinkTimer = 0
     if (!this.input.focused) return
-    const rest = this.#caretShownAt + CARET_BLINK_MS - performance.now()
+    const now = performance.now()
+    const rest = this.#caretShownAt + CARET_BLINK_MS - now
     if (rest <= 1) {
-      this.#caretShownAt = performance.now()
+      this.#caretShownAt = now
       this.#showCaret(!this.#isCaretShown)
-      // Nothing else changed, unless a frame is on its way already.
       if (!this.#frame) {
         this.#resizeCanvas()
         this.#drawSurface()

@@ -32,6 +32,7 @@ export const glyphWidth = (glyph: number): number => (glyph >> 1) & WIDEST_GLYPH
  * - `glyph` places a glyph in a row. Its instance number selects a page, so scrolling only
  *   changes the places of the rows.
  */
+// Paint kinds 1 and 2 are WAVE and OUTLINE. 8 and 9 select mask and color glyphs.
 export const SHADER = `
 struct Settings { size: vec2f, rowHeight: f32, scale: f32, palette: array<vec4f, ${COLORS}> }
 struct Frame { tops: array<vec4i, ${MAX_ROWS / 4}>, left: i32, pageSize: u32, padding: vec2u }
@@ -39,7 +40,7 @@ struct Frame { tops: array<vec4i, ${MAX_ROWS / 4}>, left: i32, pageSize: u32, pa
 @group(0) @binding(1) var atlas: texture_2d<f32>;
 @group(0) @binding(2) var<uniform> frame: Frame;
 
-struct Corner {
+struct Out {
   @builtin(position) position: vec4f,
   @location(0) texel: vec2f,
   @location(1) @interpolate(flat) color: vec4f,
@@ -47,66 +48,52 @@ struct Corner {
   @location(3) @interpolate(flat) size: vec2f
 }
 
-const WAVE = 1u;
-const OUTLINE = 2u;
-const MASK = 8u;
-const COLORED = 9u;
-
-fn place(index: u32, origin: vec2f, size: vec2f, glyph: u32, color: u32, shape: u32) -> Corner {
-  let offset = size * vec2f(f32(index & 1), f32(index >> 1));
-  let place = (origin + offset) / settings.size;
-  var result: Corner;
-  result.position = vec4f(place.x * 2 - 1, 1 - place.y * 2, 0, 1);
-  result.texel = offset;
-  result.color = settings.palette[color];
-  result.kind = shape;
-  result.size = size;
-  if (glyph != 0) {
-    result.texel += vec2f(f32(glyph >> 17), f32((glyph >> 10) & 127) * settings.rowHeight);
-    result.kind = MASK + (glyph & 1);
-  }
-  return result;
+fn place(i: u32, origin: vec2f, size: vec2f, glyph: u32, color: u32, shape: u32) -> Out {
+  let offset = size * vec2f(vec2u(i & 1, i >> 1));
+  let p = (origin + offset) / settings.size;
+  let uv = vec2f(f32(glyph >> 17), f32((glyph >> 10) & 127) * settings.rowHeight);
+  let kind = select(shape, 8u + (glyph & 1), glyph != 0);
+  return Out(vec4f(p.x * 2 - 1, 1 - p.y * 2, 0, 1), offset + uv, settings.palette[color], kind, size);
 }
 
 @vertex fn box(
-  @builtin(vertex_index) index: u32,
+  @builtin(vertex_index) i: u32,
   @location(0) box: vec4i,
   @location(1) glyph: u32,
   @location(2) paint: u32
-) -> Corner {
-  return place(index, vec2f(box.xy), vec2f(box.zw), glyph, paint & 255, paint >> 8);
+) -> Out {
+  return place(i, vec2f(box.xy), vec2f(box.zw), glyph, paint & 255, paint >> 8);
 }
 
 @vertex fn glyph(
-  @builtin(vertex_index) index: u32,
+  @builtin(vertex_index) i: u32,
   @builtin(instance_index) instance: u32,
-  @location(0) place_color: i32,
+  @location(0) packed: i32,
   @location(1) glyph: u32
-) -> Corner {
+) -> Out {
   let row = ${MAX_ROWS - 1}u - instance / frame.pageSize;
-  let left = ((place_color & -256) + (frame.left << 8)) >> 8;
+  let left = ((packed & -256) + (frame.left << 8)) >> 8;
   let origin = vec2i(left, frame.tops[row >> 2][row & 3]);
   let size = vec2f(f32((glyph >> 1) & 511), settings.rowHeight);
-  return place(index, vec2f(origin), size, glyph, u32(place_color & 255), 0);
+  return place(i, vec2f(origin), size, glyph, u32(packed & 255), 0);
 }
 
-@fragment fn shade(corner: Corner) -> @location(0) vec4f {
-  if (corner.kind == 0) { return corner.color; }
-  let texel = textureLoad(atlas, vec2i(corner.texel), 0);
-  if (corner.kind == MASK) { return corner.color * texel.a; }
-  if (corner.kind == COLORED) { return vec4f(texel.rgb * texel.a, texel.a); }
-  let at = corner.texel;
-  if (corner.kind == WAVE) {
-    let height = corner.size.y - settings.scale;
-    let step = 3.14159 / height;
-    let middle = corner.size.y / 2 + sin(at.x * step) * height / 2;
-    let slope = cos(at.x * step) * 1.57;
-    let distance = abs(at.y - middle) / sqrt(1 + slope * slope);
-    return corner.color * clamp(settings.scale / 2 + 0.5 - distance, 0, 1);
+@fragment fn shade(c: Out) -> @location(0) vec4f {
+  let at = c.texel;
+  let color = c.color;
+  let size = c.size;
+  let scale = settings.scale;
+  if (c.kind >= 8u) {
+    let t = textureLoad(atlas, vec2i(at), 0);
+    return select(color * t.a, vec4f(t.rgb * t.a, t.a), c.kind == 9u);
   }
-  if (corner.kind == OUTLINE) {
-    let edge = min(min(at.x, at.y), min(corner.size.x - at.x, corner.size.y - at.y));
-    return select(vec4f(), corner.color, edge < settings.scale);
+  if (c.kind == 1u) {
+    let h = size.y - scale;
+    let angle = at.x * (3.14159 / h);
+    let slope = cos(angle) * 1.57;
+    let d = abs(at.y - (size.y + sin(angle) * h) / 2) / sqrt(1 + slope * slope);
+    return color * clamp(scale / 2 + 0.5 - d, 0, 1);
   }
-  return corner.color;
+  if (c.kind == 2u && all(min(at, size - at) >= vec2f(scale))) { return vec4f(); }
+  return color;
 }`

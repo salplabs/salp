@@ -78,15 +78,15 @@ export class Color {
   }
 }
 class Resource {
-  private listeners?: Set<() => void>
+  #listeners?: Set<() => void>
   addEventListener(_type: 'dispose', fn: () => void) {
-    ;(this.listeners ??= new Set()).add(fn)
+    ;(this.#listeners ??= new Set()).add(fn)
   }
   removeEventListener(_type: 'dispose', fn: () => void) {
-    this.listeners?.delete(fn)
+    this.#listeners?.delete(fn)
   }
   dispose() {
-    this.listeners?.forEach(fn => fn())
+    this.#listeners?.forEach(fn => fn())
   }
 }
 type Options = {
@@ -146,9 +146,10 @@ export type TypedArray =
   | Int32Array
   | Float64Array
 export class BufferAttribute {
-  private revision = 0
+  #revision = 0
+  #spare?: { start: number; count: number }
   get version() {
-    return this.revision
+    return this.#revision
   }
   // The range union is complete only back to the revision at which the
   // first outstanding edit started. Other views may already be further behind.
@@ -181,14 +182,20 @@ export class BufferAttribute {
     return this.array[i * this.itemSize + 3]!
   }
   set needsUpdate(v: boolean) {
-    if (v) this.revision++
+    if (v) this.#revision++
   }
   addUpdateRange(start: number, count: number) {
-    if (!this.updateRanges.length) this.rangeBase = this.revision
-    this.updateRanges.push({ start, count })
+    if (!this.updateRanges.length) this.rangeBase = this.#revision
+    const range = this.#spare
+    if (range) {
+      this.#spare = undefined
+      range.start = start
+      range.count = count
+      this.updateRanges.push(range)
+    } else this.updateRanges.push({ start, count })
   }
   clearUpdateRanges() {
-    this.updateRanges.length = 0
+    while (this.updateRanges.length) this.#spare = this.updateRanges.pop()
   }
   clone() {
     return new BufferAttribute(this.array.slice(), this.itemSize, this.normalized)

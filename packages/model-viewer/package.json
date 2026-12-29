@@ -27,6 +27,7 @@
     "test": "vp test --fsModuleCachePath=node_modules/.cache/vitest"
   },
   "dependencies": {
+    "@salpland/gpu": "workspace:*",
     "@salpland/molang": "workspace:*",
     "@salpland/particle-renderer": "workspace:*",
     "@salpland/pyrosome": "workspace:*",

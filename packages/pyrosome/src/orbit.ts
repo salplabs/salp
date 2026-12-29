@@ -1,3 +1,4 @@
+import { clock, finishFrame } from '@salpland/gpu'
 /**
  * Draws a view only when asked, and goes on by itself as long as `draw` says
  * that something still moves. A view at rest has no frame pending.
@@ -14,7 +15,7 @@ export function frameLoop(
     last = 0,
     disposed = false
   function request() {
-    if (!id && !disposed) id = requestAnimationFrame(frame)
+    if (!id && !disposed) id = clock.requestAnimationFrame(frame)
   }
   function frame(now: number) {
     id = 0
@@ -28,7 +29,7 @@ export function frameLoop(
     if (moving) request()
   }
   function cancel() {
-    cancelAnimationFrame(id)
+    clock.cancelAnimationFrame(id)
     id = 0
   }
   /** Drops the pending frame, and with it the time since the last one. */
@@ -43,6 +44,7 @@ export function frameLoop(
     now() {
       cancel()
       run(performance.now(), true)
+      finishFrame?.()
     },
     dispose() {
       rest()

@@ -23,7 +23,7 @@ export let connected: TextGpu | null = null
 export function connectGpu(): Promise<TextGpu | null> {
   return (shared ??= connect()
     .catch(error => {
-      console.warn('The DOM draws the code editor, because the GPU did not start.', error)
+      console.warn('WebGPU unavailable.', error)
       return null
     })
     .then(gpu => (connected = gpu)))

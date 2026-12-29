@@ -1,3 +1,4 @@
+import { batch as displayBatch } from '@salpland/gpu'
 import {
   varyings,
   fragmentEntry,
@@ -152,6 +153,7 @@ export async function createBillboardSurface(
       dispose() {
         if (disposed) return
         disposed = true
+        displayBatch?.flush(canvas)
         sprites.release(image)
         vertices?.destroy()
         transform.destroy()
@@ -162,22 +164,25 @@ export async function createBillboardSurface(
     canvas,
     batch,
     primitive(input) {
-      return gpuPrimitive(device, format, () => pass, input, samples)
+      return gpuPrimitive(canvas, device, format, () => pass, input, samples)
     },
     ground(matrix, params) {
       grid ??= gpuGround(device, format, samples)
       grid.draw(pass, matrix, params)
     },
     begin() {
-      pass = shared ? shared() : target!.begin()
+      return (pass = shared ? shared() : target!.begin())
     },
     end() {
       target?.end(pass)
     },
     dispose() {
+      displayBatch?.flush(canvas)
       sprites.dispose()
       grid?.dispose()
       target?.dispose()
     }
   }
 }
+
+export { createTarget }

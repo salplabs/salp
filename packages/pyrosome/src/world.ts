@@ -49,14 +49,15 @@ export class WorldFrame {
 }
 export async function openWorld(
   canvas: HTMLCanvasElement,
-  lost?: (event?: Event) => void
+  lost?: (event?: Event) => void,
+  fallback?: () => HTMLCanvasElement
 ): Promise<WorldPass> {
   const pass = await tryGpu(async () =>
     (await import('./worldGpu')).gpuWorld(canvas, glslFaceUv(true), lost)
   )
   if (pass) return pass
   const { glWorld } = await import('./worldGl')
-  return glWorld(canvas, glslFaceUv(false), lost)
+  return glWorld(fallback?.() ?? canvas, glslFaceUv(false), lost)
 }
 
 // Both devices decode the same four words, diagonal, winding and AO.
@@ -88,4 +89,50 @@ export function terrainVertex(gpu: boolean) {
    if(kind<2){p=vec3(base.x,x,y);}else if(kind<4){p=vec3(x,base.x,y);}else{p=vec3(x,y,base.x);}
  }`
   return gpu ? wg(code) : code
+}
+
+// Consecutive coplanar faces with the same material, section, dimensions
+// and constant AO project UV from position. Their interior edges contribute
+// no shading information. Keep the original records for edits and subranges.
+export function strips(data: Uint32Array) {
+  for (let i = 0; i < data.length; i += 64) {
+    const f = data[i + 3]!,
+      kind = f & 255,
+      step = data[i + 2]! & 65535
+    if ((kind !== 1 && kind !== 2 && kind !== 5) || ((f >> 8) & 255) % 85) return false
+    for (let j = i + 4; j < i + 64; j += 4) {
+      if (
+        data[j + 3] !== f ||
+        data[j + 2] !== data[i + 2] ||
+        data[j + 1] !== data[i + 1] ||
+        (data[j]! & 65535) !== (data[i]! & 65535) ||
+        data[j]! >> 16 !== (data[j - 4]! >> 16) + step
+      )
+        return false
+    }
+  }
+  return true
+}
+
+/** A page can retain a proven suffix after a sparse upload. Never join
+ * across an unverified write, a draw boundary or a translucent face. */
+export class TerrainStrips {
+  #first: number[] = []
+  #end: number[] = []
+  reset(page: number) {
+    this.#first[page] = this.#end[page] = 0
+  }
+  write(page: number, start: number, data: Uint32Array) {
+    const stop = start + data.length / 4
+    if (stop >= this.#end[page]! && start % 16 === 0 && stop % 16 === 0 && strips(data)) {
+      this.#first[page] = start
+      this.#end[page] = stop
+    } else if (start < this.#end[page]!) {
+      this.#first[page] = Math.max(this.#first[page]!, Math.ceil(stop / 16) * 16)
+    }
+  }
+  begin(page: number, from: number, to: number) {
+    const begin = Math.max(this.#first[page]!, Math.ceil(from / 16) * 16)
+    return begin < to && to <= this.#end[page]! && to % 16 === 0 ? begin : to
+  }
 }

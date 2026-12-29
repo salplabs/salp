@@ -353,10 +353,8 @@ export class Matrix4 extends Affine {
         y = b[i + 1]!,
         z = b[i + 2]!,
         w = b[i + 3]!
-      t[i] = x * a[0]! + y * a[4]! + z * a[8]! + w * a[12]!
-      t[i + 1] = x * a[1]! + y * a[5]! + z * a[9]! + w * a[13]!
-      t[i + 2] = x * a[2]! + y * a[6]! + z * a[10]! + w * a[14]!
-      t[i + 3] = x * a[3]! + y * a[7]! + z * a[11]! + w * a[15]!
+      for (let j = 0; j < 4; j++)
+        t[i + j] = x * a[j]! + y * a[j + 4]! + z * a[j + 8]! + w * a[j + 12]!
     }
     return t === product ? this.fromArray(t) : this
   }
@@ -390,21 +388,37 @@ export class Matrix4 extends Affine {
     z: number,
     w: number
   ) {
-    const t = this.elements
-    t[0] = (1 - 2 * (y * y + z * z)) * sx
-    t[1] = 2 * (x * y + z * w) * sx
-    t[2] = 2 * (x * z - y * w) * sx
-    t[4] = 2 * (x * y - z * w) * sy
-    t[5] = (1 - 2 * (x * x + z * z)) * sy
-    t[6] = 2 * (y * z + x * w) * sy
-    t[8] = 2 * (x * z + y * w) * sz
-    t[9] = 2 * (y * z - x * w) * sz
-    t[10] = (1 - 2 * (x * x + y * y)) * sz
-    t[12] = px
-    t[13] = py
-    t[14] = pz
-    t[3] = t[7] = t[11] = 0
-    t[15] = 1
+    product[0] = px
+    product[1] = py
+    product[2] = pz
+    product[3] = sx
+    product[4] = sy
+    product[5] = sz
+    product[6] = x
+    product[7] = y
+    product[8] = z
+    product[9] = w
+    return this.composeColumn(product, 0)
+  }
+  composeColumn(v: Float64Array, i: number) {
+    const out = this.elements
+    // Cyclic quaternion basis. Keep all ten inputs in the joint column.
+    for (let axis = 0; axis < 3; axis++) {
+      const j = (axis + 1) % 3,
+        k = (axis + 2) % 3
+      const x = v[i + 6 + axis]!,
+        y = v[i + 6 + j]!,
+        z = v[i + 6 + k]!,
+        w = v[i + 9]!,
+        scale = v[i + 3 + axis]!
+      const start = axis * 4
+      out[start + axis] = (1 - 2 * (y * y + z * z)) * scale
+      out[start + j] = 2 * (x * y + z * w) * scale
+      out[start + k] = 2 * (x * z - y * w) * scale
+      out[start + 3] = 0
+      out[12 + axis] = v[i + axis]!
+    }
+    out[15] = 1
     return this
   }
   determinant() {

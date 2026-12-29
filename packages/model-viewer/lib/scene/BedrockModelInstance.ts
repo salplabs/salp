@@ -16,7 +16,12 @@ import {
   type Ray
 } from '@salpland/scene'
 import type { Intersection } from '@salpland/scene'
-import { compileBedrockGeometry, compileLocators, patchCubeUvs } from '../core/geometryCompiler'
+import {
+  compileBedrockGeometry,
+  compileLocators,
+  patchAxisBox,
+  patchCubeUvs
+} from '../core/geometryCompiler'
 import { compileCubePatches } from '../core/compileCubePatches'
 import { ElementBoundsIndex } from './ElementBoundsIndex'
 import { BorrowedAttributesGeometry } from './BorrowedAttributesGeometry'
@@ -171,7 +176,6 @@ export class BedrockModelInstance {
   private hiddenBoneIndices: Uint8Array
   // The compiler emits each bone's cubes in source order before its polygon mesh.
   private cubeRuns?: Uint32Array
-  private dirtyEpoch = 0
   private dirtyMarks?: Uint32Array
   /** Bones by name, rebuilt with the skeleton; a rebuild replaces both maps. */
   private bonesByName: ReadonlyMap<string, Bone> = new Map()
@@ -407,20 +411,28 @@ export class BedrockModelInstance {
     locatorsOnly?: boolean
   } {
     if (this.disposed) return { rebuilt: false }
+    let locatorsOnly = _changes.length > 0
+    let uvsOnly = locatorsOnly
+    let geometry = false
+    for (let i = 0; i < _changes.length; i++) {
+      const kind = _changes[i]!.kind
+      locatorsOnly &&= kind === 'locator'
+      uvsOnly &&= kind === 'cube-uv'
+      geometry ||= kind === 'cube-geometry'
+    }
     if (
-      _changes.length &&
-      _changes.every(change => change.kind === 'locator') &&
+      locatorsOnly &&
       next.bones?.length === this.compiled.bones.length &&
       next.bones.every((bone, i) => bone.name === this.compiled.bones[i]!.name)
     ) {
       this.compiled.locators = compileLocators(next, this.compiled.bones)
       return { rebuilt: false, locatorsOnly: true }
     }
-    if (_changes.length > 0 && _changes.every(change => change.kind === 'cube-uv')) {
+    if (uvsOnly) {
       const materialElements = this.updateUvs(next, _changes)
       if (materialElements) return { rebuilt: false, materialElements }
     }
-    if (_changes.some(change => change.kind === 'cube-geometry')) {
+    if (geometry) {
       const materialElements = this.updateCubes(next, _changes)
       if (materialElements) return { rebuilt: false, materialElements }
     }
@@ -506,58 +518,67 @@ export class BedrockModelInstance {
       return null
     const elements = this.changedCubeElements(changes)
     if (!elements) return null
-    for (const element of elements) {
-      const bone = this.compiled.elements.bone[element]!
+    for (let i = 0; i < elements.length; i++) {
+      const bone = this.compiled.elements.bone[elements[i]!]!
       if ((next.bones?.[bone]?.cubes?.length ?? 0) !== this.cubeRuns![bone * 2 + 1]) return null
     }
-    const result = compileCubePatches(next, this.compiled, elements)
-    if (!result) return null
-    if (this.localGeometryEligible === undefined) {
-      this.localGeometryEligible =
-        this.compiled.axisBoxes ||
-        (finiteColumn(this.compiled.positions) && finiteColumn(this.compiled.normals))
-    }
-    if (!this.localGeometryEligible) return null
-    this.geometryBounds ??= new ElementBoundsIndex(this.compiled.elements)
     const geometry = this.geometry
     const position = geometry?.getAttribute('position') as BufferAttribute | undefined
     const normal = geometry?.getAttribute('normal') as BufferAttribute | undefined
     const uv = geometry?.getAttribute('uv') as ModelUvs | undefined
     const faces = this.compiled.faces
-    this.compiled.axisBoxes &&= result.data.axisBoxes
-    const sourceFaces = result.data.faces
-    for (let element = 0; element < result.targets.length; element++) {
-      const current = result.targets[element]!
-      const layout = this.compiled.elements
-      // Every cube emits a contiguous run of quads. Copy the complete
-      // run once and queue one dirty span per attribute, even for custom UVs.
-      const count = layout.faceCount[current]!
-      if (count) {
-        const first = layout.firstFace[current]!,
-          from = result.data.elements.firstFace[element]!
-        const v = faces.vertexStart[first]!,
-          src = sourceFaces.vertexStart[from]!
-        for (let i = 0; i < count * 12; i++) {
-          this.compiled.positions[v * 3 + i] = result.data.positions[src * 3 + i]!
-          this.compiled.normals[v * 3 + i] = result.data.normals[src * 3 + i]!
-        }
-        for (let i = 0; i < count * 8; i++)
-          this.compiled.uvs[v * 2 + i] = result.data.uvs[src * 2 + i]!
-        for (let i = 0; i < count; i++)
-          faces.uvRotation[first + i] = sourceFaces.uvRotation[from + i]!
-        if (position) appendUpdateRange(position, v * 3, count * 12)
-        if (normal) appendUpdateRange(normal, v * 3, count * 12)
-      }
+    if (patchAxisBox(next, this.compiled, elements)) {
+      const current = elements[0]!
+      const start = faces.vertexStart[this.compiled.elements.firstFace[current]!]!
+      if (position) appendUpdateRange(position, start * 3, 72)
       if (uv) this.patchUvs(uv, current)
-      for (let axis = 0; axis < 6; axis++)
-        this.compiled.elements.bounds[current * 6 + axis] =
-          result.data.elements.bounds[element * 6 + axis]!
-      this.geometryBounds.update(current)
+      if (this.geometryBounds) this.geometryBounds.update(current)
+      else this.geometryBounds = new ElementBoundsIndex(this.compiled.elements)
+    } else {
+      const result = compileCubePatches(next, this.compiled, elements)
+      if (!result) return null
+      if (this.localGeometryEligible === undefined) {
+        this.localGeometryEligible =
+          this.compiled.axisBoxes ||
+          (finiteColumn(this.compiled.positions) && finiteColumn(this.compiled.normals))
+      }
+      if (!this.localGeometryEligible) return null
+      this.geometryBounds ??= new ElementBoundsIndex(this.compiled.elements)
+      this.compiled.axisBoxes &&= result.data.axisBoxes
+      const sourceFaces = result.data.faces
+      for (let element = 0; element < result.targets.length; element++) {
+        const current = result.targets[element]!
+        const layout = this.compiled.elements
+        // Every cube emits a contiguous run of quads. Copy the complete
+        // run once and queue one dirty span per attribute, even for custom UVs.
+        const count = layout.faceCount[current]!
+        if (count) {
+          const first = layout.firstFace[current]!,
+            from = result.data.elements.firstFace[element]!
+          const v = faces.vertexStart[first]!,
+            src = sourceFaces.vertexStart[from]!
+          for (let i = 0; i < count * 12; i++) {
+            this.compiled.positions[v * 3 + i] = result.data.positions[src * 3 + i]!
+            this.compiled.normals[v * 3 + i] = result.data.normals[src * 3 + i]!
+          }
+          for (let i = 0; i < count * 8; i++)
+            this.compiled.uvs[v * 2 + i] = result.data.uvs[src * 2 + i]!
+          for (let i = 0; i < count; i++)
+            faces.uvRotation[first + i] = sourceFaces.uvRotation[from + i]!
+          if (position) appendUpdateRange(position, v * 3, count * 12)
+          if (normal) appendUpdateRange(normal, v * 3, count * 12)
+        }
+        if (uv) this.patchUvs(uv, current)
+        for (let axis = 0; axis < 6; axis++)
+          this.compiled.elements.bounds[current * 6 + axis] =
+            result.data.elements.bounds[element * 6 + axis]!
+        this.geometryBounds.update(current)
+      }
     }
-    this.compiled.bounds = this.geometryBounds.bounds()
-    for (const attribute of [position, normal, uv]) {
-      if (attribute && attribute.updateRanges.length) commitColumn(attribute)
-    }
+    this.geometryBounds.bounds(this.compiled.bounds)
+    if (position?.updateRanges.length) commitColumn(position)
+    if (normal?.updateRanges.length) commitColumn(normal)
+    if (uv?.updateRanges.length) commitColumn(uv)
     if (this.geometry) {
       this.geometry.boundingBox = null
       this.geometry.boundingSphere = null
@@ -566,21 +587,15 @@ export class BedrockModelInstance {
   }
 
   private changedCubeElements(changes: readonly GeometryChange[]): number[] | undefined {
-    if (
-      !changes.length ||
-      changes.some(change => change.kind !== 'cube-uv' && change.kind !== 'cube-geometry')
-    )
-      return undefined
+    if (!changes.length) return undefined
+    const first = changes[0]!.kind
+    if (first !== 'cube-uv' && first !== 'cube-geometry') return undefined
     this.prepareMaterialLayout()
-    const elements: number[] = []
     const runs = this.cubeRuns!
-    const marks = this.dirtyMarks!
-    this.dirtyEpoch = (this.dirtyEpoch + 1) >>> 0
-    if (!this.dirtyEpoch) {
-      marks.fill(0)
-      this.dirtyEpoch = 1
-    }
-    for (const change of changes) {
+    // A single drag needs no model-sized duplicate tracking.
+    const elements = changes.length > 1 ? new Array<number>(changes.length) : undefined
+    for (let i = 0; i < changes.length; i++) {
+      const change = changes[i]!
       if (change.kind !== 'cube-uv' && change.kind !== 'cube-geometry') return undefined
       const bone = this.boneNameIndices.get(change.bone)
       if (
@@ -591,10 +606,26 @@ export class BedrockModelInstance {
       )
         return undefined
       const element = runs[bone * 2]! + change.cube
-      if (marks[element] === this.dirtyEpoch) continue
-      marks[element] = this.dirtyEpoch
-      elements.push(element)
+      if (!elements) return [element]
+      elements[i] = element
     }
+    if (!elements) return undefined
+    // Validate before setting any marks. Compact in source order and
+    // clear just the words touched by this batch, even on a huge model.
+    const marks = (this.dirtyMarks ??= new Uint32Array(
+      Math.ceil(this.compiled.elements.count / 32)
+    ))
+    let used = 0
+    for (let i = 0; i < elements.length; i++) {
+      const element = elements[i]!
+      const word = element >>> 5
+      const bit = 1 << (element & 31)
+      if (marks[word]! & bit) continue
+      marks[word]! |= bit
+      elements[used++] = element
+    }
+    for (let i = 0; i < used; i++) marks[elements[i]! >>> 5] = 0
+    elements.length = used
     return elements
   }
 
@@ -826,7 +857,6 @@ export class BedrockModelInstance {
     if (this.cubeRuns) return
     const { elements, bones } = this.compiled
     const runs = (this.cubeRuns = new Uint32Array(bones.length * 2))
-    this.dirtyMarks = new Uint32Array(elements.count)
     for (let i = 0; i < elements.count; i++) {
       if (elements.kind[i] !== ELEMENT_CUBE) continue
       const offset = elements.bone[i]! * 2

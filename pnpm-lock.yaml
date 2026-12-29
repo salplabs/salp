@@ -112,6 +112,9 @@ importers:
       '@salpland/extension-salp-vanilla-packs':
         specifier: workspace:*
         version: link:../../extensions/salp-vanilla-packs
+      '@salpland/gpu':
+        specifier: workspace:*
+        version: link:../../packages/gpu
       '@salpland/ide-core':
         specifier: workspace:*
         version: link:../../packages/ide-core
@@ -768,6 +771,9 @@ importers:
 
   packages/model-viewer:
     dependencies:
+      '@salpland/gpu':
+        specifier: workspace:*
+        version: link:../gpu
       '@salpland/molang':
         specifier: workspace:*
         version: link:../molang
@@ -811,6 +817,9 @@ importers:
       '@salpland/asset-source':
         specifier: workspace:*
         version: link:../asset-source
+      '@salpland/gpu':
+        specifier: workspace:*
+        version: link:../gpu
       '@salpland/molang':
         specifier: workspace:*
         version: link:../molang

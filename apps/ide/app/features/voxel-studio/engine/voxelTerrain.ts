@@ -238,10 +238,10 @@ export function createVoxelTerrain(
     for (let word = 3; word < quads.length; word += VOXEL_QUAD_WORDS)
       quads[word] = (quads[word]! & 0xffff) | high
     const previous = section.range
-    // Allocate before releasing so the old range stays drawable until replaced.
-    const range = count > 0 ? arena.allocate(count) : null
+    // A material edit can keep its address, the visibility walk and draw buckets.
+    const range = previous?.count === count ? previous : count > 0 ? arena.allocate(count) : null
     if (range) pass.upload(range.page, range.start, quads)
-    if (previous) arena.release(previous)
+    if (previous && previous !== range) arena.release(previous)
     const cell = input.cell
       ? ([input.cell.x, input.cell.y, input.cell.z] as [number, number, number])
       : null
@@ -251,6 +251,19 @@ export function createVoxelTerrain(
       section.cell?.[2] !== cell?.[2]
     )
       gridDirty = true
+    const visibility = input.cell?.visibility ?? ALL_FACES_CONNECTED
+    if (fresh || gridDirty || !!previous !== !!range) partitionDirty = true
+    if (
+      partitionDirty ||
+      previous !== range ||
+      far !== section.far ||
+      section.solid !== input.solid ||
+      section.cutout !== input.cutout ||
+      visibility !== section.visibility
+    )
+      visibleDirty = true
+    for (let i = 0; !visibleDirty && i < 6; i++)
+      if (section.bounds[i] !== input.bounds[i]) visibleDirty = true
     section.origin = origin
     section.far = far
     section.range = range
@@ -259,9 +272,7 @@ export function createVoxelTerrain(
     section.blended = count - input.solid - input.cutout
     section.bounds.set(input.bounds)
     section.cell = cell
-    section.visibility = input.cell?.visibility ?? ALL_FACES_CONNECTED
-    visibleDirty = true
-    partitionDirty = true
+    section.visibility = visibility
   }
 
   /** Remove a section, or with `fade` let it fade out first. */

@@ -37,7 +37,12 @@ export function ParticleStart() {
         disabled={busy()}
         onPick={async path => started(await studio.assets.copyEffect(path))}
       />
-      <div class="grid grid-cols-2 gap-2" role="list" aria-label="Templates">
+      <div
+        ref={gallery.mount}
+        class="relative isolate grid grid-cols-2 gap-2 has-[:disabled]:[&>canvas]:opacity-50"
+        role="list"
+        aria-label="Templates"
+      >
         <For each={PARTICLE_TEMPLATES}>
           {template => (
             <div role="listitem" class="min-w-0">

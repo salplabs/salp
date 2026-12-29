@@ -1,4 +1,4 @@
-import { isWebKit } from '@salpland/gpu'
+import { batch, isWebKit } from '@salpland/gpu'
 import { MOST_LINES, OWN_COLOR, packGlyph, WIDEST_GLYPH } from './shader'
 
 const WIDTH = 2048
@@ -108,6 +108,7 @@ export class GlyphAtlas {
 
   /** Continues in a larger texture, where all glyphs keep their places. */
   #enlarge(): void {
+    batch?.flush()
     const { device, texture } = this
     this.texture = this.#createTexture(Math.min(LARGEST_HEIGHT, texture.height * 2))
     const encoder = device.createCommandEncoder()
@@ -117,6 +118,7 @@ export class GlyphAtlas {
   }
 
   reset(): void {
+    batch?.flush()
     this.#nextLeft = this.#nextLine = this.#sentLeft = 0
     this.overflowed = false
     this.generation++

@@ -1,3 +1,4 @@
+import { batch } from '@salpland/gpu'
 import { onLoss } from './device'
 
 /** A surface owns its multisample targets. Reallocate only on pixel size changes. */
@@ -27,17 +28,18 @@ export function createTarget(
     })
   let colorAttachment: GPURenderPassColorAttachment
   let descriptor: GPURenderPassDescriptor
-  let encoder: GPUCommandEncoder
   const commands: GPUCommandBuffer[] = []
+  let encoder: GPUCommandEncoder
   return {
     begin() {
+      const view = context.getCurrentTexture().createView()
       if (!depth || depth.width !== canvas.width || depth.height !== canvas.height) {
         color?.destroy()
         depth?.destroy()
         if (sampleCount > 1) color = target(format)
         depth = target('depth24plus')
         colorAttachment = {
-          view: color?.createView() ?? context.getCurrentTexture().createView(),
+          view: color?.createView() ?? view,
           loadOp: 'clear',
           storeOp: color ? 'discard' : 'store',
           clearValue: background ?? [0, 0, 0, 0]
@@ -53,18 +55,23 @@ export function createTarget(
         }
       }
       encoder = device.createCommandEncoder()
-      if (color) colorAttachment.resolveTarget = context.getCurrentTexture().createView()
-      else colorAttachment.view = context.getCurrentTexture().createView()
+      if (color) colorAttachment.resolveTarget = view
+      else colorAttachment.view = view
       return encoder.beginRenderPass(descriptor)
     },
-    end(pass: GPURenderPassEncoder) {
+    end(pass: GPURenderPassEncoder, display = false) {
       pass.end()
-      commands[0] = encoder.finish()
-      device.queue.submit(commands)
-      commands.length = 0
+      const command = encoder.finish()
+      if (display && batch) batch.add(device.queue, command, canvas)
+      else {
+        commands[0] = command
+        device.queue.submit(commands)
+        commands.length = 0
+      }
       colorAttachment.resolveTarget = undefined
     },
     dispose() {
+      batch?.flush(canvas)
       release()
       color?.destroy()
       depth?.destroy()

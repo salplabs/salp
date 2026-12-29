@@ -1,3 +1,4 @@
+import { clock } from '@salpland/gpu'
 import {
   COLLAPSED,
   FRAME,
@@ -243,7 +244,7 @@ export class GraphView {
     scene.height = height
     this.#density = density
     this.#surface.resize(scene.width, scene.height, this.#density)
-    cancelAnimationFrame(this.#frame)
+    clock.cancelAnimationFrame(this.#frame)
     this.#frame = 0
     // Resizing a canvas empties it, so waiting for the next frame would flicker.
     this.draw()
@@ -251,7 +252,8 @@ export class GraphView {
 
   /** Draws in the next frame. Has to be called after changes to the graph. */
   readonly invalidate = (): void => {
-    if (!this.#frame && !this.#isDisposed) this.#frame = requestAnimationFrame(this.#onFrame)
+    if (!this.#frame && !this.#isDisposed)
+      this.#frame = clock.requestAnimationFrame(this.#onFrame, -1)
   }
 
   readonly #onFrame = (): void => {
@@ -934,7 +936,7 @@ export class GraphView {
 
   dispose(): void {
     this.#isDisposed = true
-    cancelAnimationFrame(this.#frame)
+    clock.cancelAnimationFrame(this.#frame)
     clearTimeout(this.#restTimer)
     this.#resizes?.disconnect()
     this.#watchDensity()

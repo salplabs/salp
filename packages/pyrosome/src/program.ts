@@ -106,6 +106,16 @@ export function glSurface(
   antialias = true,
   powerPreference?: WebGLPowerPreference
 ) {
+  const gl = tryGlSurface(canvas, antialias, powerPreference)
+  if (!gl) throw new Error('WebGL2 unavailable')
+  return gl
+}
+
+export function tryGlSurface(
+  canvas: HTMLCanvasElement,
+  antialias = true,
+  powerPreference?: WebGLPowerPreference
+) {
   const gl = canvas.getContext('webgl2', { alpha: true, antialias, powerPreference })
   if (gl) {
     gl.enable(gl.DEPTH_TEST)

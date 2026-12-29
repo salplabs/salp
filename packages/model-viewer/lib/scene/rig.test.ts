@@ -1,3 +1,4 @@
+import { Skeleton } from './skeleton'
 import { expect, it } from 'vite-plus/test'
 import { Bone, Group, Matrix4 } from '@salpland/scene'
 import { RigPose } from './rig'
@@ -32,4 +33,34 @@ it('packs mirrored, rotated and translated poses at GPU precision without dirtyi
   expect(rig.setVisible(0, false)).toBe(true)
   expect(rig.isVisible(0)).toBe(false)
   expect(rig.setVisible(0, true)).toBe(true)
+})
+
+it('updates hinge joints once and preserves the full rotation when a second axis moves', () => {
+  const tree = new Skeleton(1)
+  const joint = tree.joints[0]!
+  const reference = new Bone()
+  tree.add(joint)
+  for (const order of ['XYZ', 'ZYX', 'YXZ', 'ZXY'] as const) {
+    for (const angles of [
+      [0.35, 0, 0],
+      [0, -0.73, 0],
+      [0, 0, 1.3],
+      [0.2, 0.3, 1],
+      [0, 0, 0]
+    ] as const) {
+      const [x, y, z] = angles
+      reference.rotation.set(x, y, z, order)
+      joint.rotation.set(x, y, z, order)
+      expect(tree.local.count).toBe(1)
+      tree.updateMatrixWorld()
+      reference.updateMatrixWorld()
+      for (let j = 0; j < 16; j++)
+        expect(joint.matrixWorld.elements[j]).toBeCloseTo(reference.matrixWorld.elements[j]!, 12)
+      joint.rotation.set(x, y, z, order)
+      expect(tree.local.count).toBe(0)
+    }
+  }
+  reference.rotation.set(0, 0.4, 0)
+  joint.quaternion.setFromEuler(reference.rotation)
+  expect(joint.rotation.y).toBeCloseTo(0.4, 12)
 })

@@ -75,6 +75,25 @@ function setup(source = fixture()) {
 const change = (cube = 0): GeometryChange => ({ kind: 'cube-geometry', bone: 'hand', cube })
 
 describe('sparse geometry updates', () => {
+  it('clears only touched words after a batch and skips duplicate tracking on single edits', () => {
+    const { source, instance, close } = setup()
+    try {
+      const bounds = instance.data.bounds
+      instance.updateGeometry(source, [change(1)])
+      expect(instance['dirtyMarks']).toBeUndefined()
+      expect(instance.data.bounds).toBe(bounds)
+      for (let i = 0; i < 3; i++) {
+        const changes = [change(31), change(32), change(0), change(31), change(0)]
+        const result = instance.updateGeometry(source, changes)
+        expect(result.materialElements).toEqual([31, 32, 0])
+      }
+      expect(instance['dirtyMarks']).toEqual(new Uint32Array(2))
+      expect(instance.data).toEqual(compileBedrockGeometry(source))
+    } finally {
+      close()
+    }
+  })
+
   it('matches every canonical buffer, metadata, and exact bound after repeated local edits', () => {
     const { source, instance, close } = setup()
     const compiled = instance.data

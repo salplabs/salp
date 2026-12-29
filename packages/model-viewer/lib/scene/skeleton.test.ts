@@ -1,3 +1,4 @@
+import { Skeleton } from './skeleton'
 import { expect, it, vi } from 'vite-plus/test'
 import { Group, Matrix4 } from '@salpland/scene'
 import { BedrockModelInstance } from './BedrockModelInstance'
@@ -55,4 +56,32 @@ it('visits only changed branches and uploads only the affected skin rows', () =>
   next.update()
   expect(next.boneMatrix(67, matrix).elements[13]).toBe(7)
   model.dispose()
+})
+
+it('switches hinge axes and compound rotations without leaving stale joint components', () => {
+  const tree = new Skeleton(8)
+  const joint = tree.joints[6]!
+  const reference = new Group()
+  tree.add(joint)
+  tree.updateMatrixWorld()
+  for (const order of ['XYZ', 'ZYX', 'YXZ', 'ZXY'] as const) {
+    for (const [x, y, z] of [
+      [1, 0, 0],
+      [0, -1, 0],
+      [0, 0, 0.4],
+      [0.2, 0.4, -0.5],
+      [0, 0, 0]
+    ] as const) {
+      reference.rotation.set(x, y, z, order)
+      joint.rotation.set(x, y, z, order)
+      joint.rotation.set(x, y, z, order)
+      expect(tree.local.count).toBe(1)
+      tree.updateMatrixWorld()
+      reference.updateMatrixWorld()
+      for (let i = 0; i < 16; i++)
+        expect(joint.matrixWorld.elements[i]).toBeCloseTo(reference.matrixWorld.elements[i]!, 12)
+      joint.rotation.set(x, y, z, order)
+      expect(tree.local.count).toBe(0)
+    }
+  }
 })

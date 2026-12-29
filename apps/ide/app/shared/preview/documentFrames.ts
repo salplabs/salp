@@ -22,6 +22,9 @@ export function createDraftReader() {
     value: unknown
   }
   const states = new WeakMap<PreviewDocument, State>()
+  // Tape consumes the span synchronously and only reads the insert length.
+  const change = { from: 0, to: 0, insert: { length: 0 } }
+  const changes = [change]
   return async (document: PreviewDocument, snapshot: PreviewSnapshot) => {
     const text = snapshot.text ?? snapshot.source
     const state = states.get(document)
@@ -41,12 +44,17 @@ export function createDraftReader() {
     const { tape } = state
     if (revision !== state.revision) {
       const edit = snapshot.sourceEdit
-      const change =
-        edit && (edit.base ?? revision - 1) === state.revision
-          ? { from: edit.from, to: edit.to, insert: { length: edit.added } }
-          : { from: 0, to: tape.text.length, insert: text }
+      if (edit && (edit.base ?? revision - 1) === state.revision) {
+        change.from = edit.from
+        change.to = edit.to
+        change.insert.length = edit.added
+      } else {
+        change.from = 0
+        change.to = tape.text.length
+        change.insert.length = text.length
+      }
       state.revision = revision
-      if (tape.update(text, [change])) state.value = tape.snapshot(state.value)
+      if (tape.update(text, changes)) state.value = tape.snapshot(state.value)
     }
     if (tape.isBroken) throw new SyntaxError('Incomplete JSONC')
     return state.value

@@ -1,6 +1,7 @@
+import { batch } from '@salpland/gpu'
 import { openWorld, type BlockShape, type BlockBatch } from '@salpland/pyrosome/world'
 import { frameLoop } from '@salpland/pyrosome/orbit'
-import { GuideList, reopen } from '@salpland/model-viewer/scene'
+import { GuideList, reopen, SharedGlView } from '@salpland/model-viewer/scene'
 import type * as Three from '@salpland/scene'
 import type { VoxelGpuMesh, WorldBlockLibrary } from '@salpland/ide-runtime/protocol'
 import { compileBedrockGeometry } from '@salpland/model-viewer/core'
@@ -109,15 +110,36 @@ export async function createVoxelRenderer(options: {
   let disposed = false
   let recovering = true
   let interrupted = false
-  const [three, initial] = await Promise.all([
+  // Opt in while we measure the price of presenting the extra canvas copy.
+  let shared: SharedGlView | undefined
+  const fallback =
+    new URLSearchParams(globalThis.location?.search).get('renderHost') === 'shared'
+      ? () =>
+          disposed ? options.canvas : (shared ??= new SharedGlView(options.canvas, true)).acquire()
+      : undefined
+  const [scene, world] = await Promise.allSettled([
     import('~/shared/preview/scenePrimitives'),
-    openWorld(options.canvas, lost)
+    openWorld(options.canvas, lost, fallback)
   ])
+  if (world.status === 'rejected') {
+    shared?.dispose()
+    throw world.reason
+  }
+  if (scene.status === 'rejected') {
+    world.value.dispose()
+    shared?.dispose()
+    throw scene.reason
+  }
+  const three = scene.value
+  const initial = world.value
   let pass = initial
   if (interrupted) {
     initial.dispose()
     // The renderer is not exposed yet, so opening cannot be cancelled.
-    pass = (await reopen(openReplacement, () => false))!
+    pass = (await reopen(openReplacement, () => false).catch(error => {
+      shared?.dispose()
+      throw error
+    }))!
   }
   recovering = false
   const guides = new GuideList()
@@ -479,12 +501,15 @@ export async function createVoxelRenderer(options: {
     voxelTerrain.dispose()
     guides.dispose()
     pass.dispose()
-    if (event) options.canvas.addEventListener('webglcontextrestored', restore, { once: true })
+    if (event)
+      (shared?.source ?? options.canvas).addEventListener('webglcontextrestored', restore, {
+        once: true
+      })
     else restore()
   }
   async function openReplacement() {
     interrupted = false
-    const next = await openWorld(options.canvas, lost)
+    const next = await openWorld(options.canvas, lost, fallback)
     if (!interrupted) return next
     next.dispose()
     throw new Error('World graphics device lost while opening.')
@@ -583,6 +608,7 @@ export async function createVoxelRenderer(options: {
       h = Math.floor(height * ratio)
     const resized = options.canvas.width !== w || options.canvas.height !== h
     if (resized) {
+      batch?.flush(options.canvas)
       options.canvas.width = w
       options.canvas.height = h
     }
@@ -656,6 +682,7 @@ export async function createVoxelRenderer(options: {
       clearTimeout(atlasFlushTimer)
       atlasFlushTimer = null
     }
+    shared?.begin()
     voxelTerrain.begin(camera)
     voxelTerrain.draw(false)
     overlays.updateMatrixWorld()
@@ -678,6 +705,7 @@ export async function createVoxelRenderer(options: {
     guides.collect(overlays)
     guides.draw(pass, voxelTerrain.viewProjection)
     pass.end()
+    shared?.present()
     const active = continuous || voxelTerrain.animating()
     if (options.onStats) {
       while (frameCount && now - frameTimes[frameHead]! > 1000) {
@@ -715,7 +743,8 @@ export async function createVoxelRenderer(options: {
   function dispose() {
     if (disposed) return
     disposed = true
-    if (recovering) options.canvas.removeEventListener('webglcontextrestored', restore)
+    if (recovering)
+      (shared?.source ?? options.canvas).removeEventListener('webglcontextrestored', restore)
     frames.dispose()
     if (atlasFlushTimer !== null) clearTimeout(atlasFlushTimer)
     atlasFlushTimer = null
@@ -733,6 +762,7 @@ export async function createVoxelRenderer(options: {
       guides.dispose()
       pass.dispose()
     }
+    shared?.dispose()
     atlas.dispose()
   }
 

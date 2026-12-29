@@ -5,7 +5,9 @@ export function geometryBytes() {
 }
 let device,
   querySet,
+  computePass,
   cursor,
+  submissions = 0,
   uploads = 0,
   draws = 0
 function hook(proto, key, count) {
@@ -36,6 +38,7 @@ export function install(backend) {
   }
   if (backend === 'gl') Object.defineProperty(navigator, 'gpu', { value: undefined })
   else if (window.GPUAdapter) {
+    hook(GPUQueue.prototype, 'submit', () => submissions++)
     hook(GPUDevice.prototype, 'createBuffer', ([d]) => {
       if (d.mappedAtCreation) geometry += d.size
     })
@@ -49,15 +52,36 @@ export function install(backend) {
       )
       return device
     }
-    const begin = GPUCommandEncoder.prototype.beginRenderPass
-    GPUCommandEncoder.prototype.beginRenderPass = function (desc) {
-      if (!querySet) return begin.call(this, desc)
-      const timestampWrites = {
-        querySet,
-        beginningOfPassWriteIndex: cursor++,
-        endOfPassWriteIndex: cursor++
+    const bundleDraws = new WeakMap()
+    for (const method of ['draw', 'drawIndirect']) {
+      const record = GPURenderBundleEncoder.prototype[method]
+      GPURenderBundleEncoder.prototype[method] = function (...args) {
+        bundleDraws.set(this, (bundleDraws.get(this) ?? 0) + 1)
+        return record.apply(this, args)
       }
-      return begin.call(this, { ...desc, timestampWrites })
+    }
+    const finish = GPURenderBundleEncoder.prototype.finish
+    GPURenderBundleEncoder.prototype.finish = function (...args) {
+      const bundle = finish.apply(this, args)
+      bundleDraws.set(bundle, bundleDraws.get(this))
+      return bundle
+    }
+    hook(GPURenderPassEncoder.prototype, 'executeBundles', ([bundles]) => {
+      for (const bundle of bundles) draws += bundleDraws.get(bundle) ?? 0
+    })
+    const timestampWrites = {}
+    const compute = { timestampWrites }
+    for (const method of ['beginRenderPass', 'beginComputePass']) {
+      const begin = GPUCommandEncoder.prototype[method]
+      GPUCommandEncoder.prototype[method] = function (desc) {
+        if (!querySet) return begin.call(this, desc)
+        if (method === 'beginComputePass') computePass[cursor / 2] = 1
+        timestampWrites.querySet = querySet
+        timestampWrites.beginningOfPassWriteIndex = cursor++
+        timestampWrites.endOfPassWriteIndex = cursor++
+        if (!desc) return begin.call(this, compute)
+        return begin.call(this, { ...desc, timestampWrites })
+      }
     }
     hook(
       GPUQueue.prototype,
@@ -107,11 +131,14 @@ export function destroyDevice() {
 }
 export function meters(frames, canvases, backend) {
   const split = new Uint32Array(frames),
-    ends = [0],
+    ends = new Uint32Array(frames + 1),
     contexts = []
+  let end = 0
   cursor = 0
-  if (backend === 'gpu' && device?.features.has('timestamp-query'))
+  if (backend === 'gpu' && device?.features.has('timestamp-query')) {
+    computePass = new Uint8Array(frames * 4)
     querySet = device.createQuerySet({ type: 'timestamp', count: frames * 8 })
+  }
   if (backend === 'gl')
     for (const canvas of canvases) {
       const gl = canvas.getContext('webgl2'),
@@ -121,7 +148,7 @@ export function meters(frames, canvases, backend) {
     }
   return {
     begin(i) {
-      uploads = draws = 0
+      submissions = uploads = draws = 0
       if (contexts.length) {
         const { gl, ext, queries } = contexts[0]
         gl.beginQuery(ext.TIME_ELAPSED_EXT, queries[i])
@@ -140,7 +167,8 @@ export function meters(frames, canvases, backend) {
         const { gl, ext } = contexts.at(-1)
         gl.endQuery(ext.TIME_ELAPSED_EXT)
       }
-      ends.push(cursor)
+      ends[++end] = cursor
+      row.submissions = submissions
       row.bytes = uploads
       row.draws = draws
     },
@@ -165,6 +193,9 @@ export function meters(frames, canvases, backend) {
           let ns = 0n
           for (let j = ends[i]; j < ends[i + 1]; j += 2) {
             if (canvases.length === 2 && j === split[i]) rows[i].entities = Number(ns) / 1e6
+            if (computePass[j / 2])
+              rows[i].compute =
+                (rows[i].compute ?? 0) + Number(timestamps[j + 1] - timestamps[j]) / 1e6
             ns += timestamps[j + 1] - timestamps[j]
           }
           if (canvases.length === 2) rows[i].terrain = Number(ns) / 1e6 - rows[i].entities

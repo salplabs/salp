@@ -15,9 +15,14 @@ function expectParity(order: ParticleRenderOrder, arena: ParticleArena) {
     (left, right) =>
       right.worldPosition.distanceToSquared(camera) - left.worldPosition.distanceToSquared(camera)
   )
-  expect(
-    order.sort(arena.activeParticles, arena.capacity, camera).map(particle => particle.slot)
-  ).toEqual(expected.map(particle => particle.slot))
+  const { slots, worldPosition } = arena.columns
+  expect(Array.from(slots.subarray(0, arena.activeCount))).toEqual(
+    arena.activeParticles.map(p => p.slot)
+  )
+  const indices = order.indices(arena.activeCount, arena.capacity, camera, worldPosition, slots)
+  expect(Array.from(indices.subarray(0, arena.activeCount), i => slots[i])).toEqual(
+    expected.map(p => p.slot)
+  )
 }
 
 it('matches stable camera-distance sorting through coherent frames, jumps, ties and slot churn', () => {
@@ -74,27 +79,17 @@ it('orders large changing columns exactly through quantization collisions and eq
   for (const spread of [1, 1e15, 0]) {
     arena.activeParticles[4000]!.worldPosition.x = spread
     expectParity(order, arena)
-    const active = arena.activeParticles
-    expect(order.sort(active, arena.capacity, camera, arena.columns.worldPosition)).toEqual(
-      [...active].sort(
-        (a, b) =>
-          b.worldPosition.distanceToSquared(camera) - a.worldPosition.distanceToSquared(camera)
-      )
-    )
   }
 })
 
 it('does not narrow an active index when a batch grows past 65536', () => {
   const n = 65537
-  const active = Array.from({ length: n }, (_, i) => ({
-    slot: i,
-    activeIndex: i
-  })) as ParticleArena['activeParticles']
+  const slots = Uint32Array.from({ length: n }, (_, i) => i)
   const positions = new Float64Array(n * 3)
   positions[(n - 1) * 3] = 999
   const order = new ParticleRenderOrder()
-  order.sort(active.slice(0, n - 1), n - 1, camera, positions)
-  const result = order.sort(active, n, camera, positions)
-  expect(result[0]).toBe(active[n - 1])
-  expect(result.slice(1).every((p, i) => p === active[i])).toBe(true)
+  order.indices(n - 1, n - 1, camera, positions, slots)
+  const result = order.indices(n, n, camera, positions, slots)
+  expect(result[0]).toBe(n - 1)
+  expect(result.slice(1).every((p, i) => p === i)).toBe(true)
 })

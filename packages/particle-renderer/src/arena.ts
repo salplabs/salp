@@ -38,7 +38,8 @@ class ParticleColumns {
   uvWidth!: Float32Array
   uvHeight!: Float32Array
   uvFrame!: Int32Array
-  freeSlots!: Uint32Array
+  /** Live slots in active order followed by the free stack. */
+  slots!: Uint32Array
   hasPreviousPlaneValue!: Uint8Array
   uvReady!: Uint8Array
 
@@ -77,7 +78,7 @@ class ParticleColumns {
     this.uvWidth = column(Float32Array, this.uvWidth)
     this.uvHeight = column(Float32Array, this.uvHeight)
     this.uvFrame = column(Int32Array, this.uvFrame)
-    this.freeSlots = column(Uint32Array, this.freeSlots)
+    this.slots = column(Uint32Array, this.slots)
     this.hasPreviousPlaneValue = column(Uint8Array, this.hasPreviousPlaneValue)
     this.uvReady = column(Uint8Array, this.uvReady)
   }
@@ -381,7 +382,6 @@ export class ParticleArena {
   private readonly states: ParticleState[] = []
   private _capacity = 0
   private _activeCount = 0
-  private freeCount = 0
   private _growths = 0
   private _poolMisses = 0
 
@@ -409,12 +409,12 @@ export class ParticleArena {
   }
 
   acquire(): ParticleState | undefined {
-    if (this.freeCount === 0) {
+    if (this._activeCount === this._capacity) {
       if (this._capacity >= this.maxCapacity) return undefined
       this._poolMisses++
       this.grow(Math.min(this.maxCapacity, Math.max(this._capacity * 2, this._capacity + 1)))
     }
-    const slot = this.columns.freeSlots[--this.freeCount]!
+    const slot = this.columns.slots[this._activeCount]!
     const particle = (this.states[slot] ??= new ParticleState(this.columns, slot))
     particle.activeIndex = this._activeCount
     this.activeParticles[this._activeCount] = particle
@@ -429,6 +429,7 @@ export class ParticleArena {
     const lastIndex = this._activeCount - 1
     if (index !== lastIndex) {
       const replacement = this.activeParticles[lastIndex]!
+      this.columns.slots[index] = replacement.slot
       this.activeParticles[index] = replacement
       if (this.views) this.views[index] = this.views[lastIndex]!
       replacement.activeIndex = index
@@ -437,7 +438,7 @@ export class ParticleArena {
     this.activeParticles.length = this._activeCount
     if (this.views) this.views.length = this._activeCount
     particle.activeIndex = -1
-    this.columns.freeSlots[this.freeCount++] = particle.slot
+    this.columns.slots[lastIndex] = particle.slot
   }
 
   clear() {
@@ -468,7 +469,7 @@ export class ParticleArena {
     columns.color.fill(1, oldCapacity * 4)
     for (let slot = oldCapacity; slot < nextCapacity; slot++) {
       columns.worldQuaternion[slot * 4 + 3] = 1
-      columns.freeSlots[this.freeCount++] = slot
+      columns.slots[oldCapacity + nextCapacity - 1 - slot] = slot
     }
     this._capacity = nextCapacity
     if (oldCapacity > 0) this._growths++
