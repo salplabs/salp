@@ -17,7 +17,7 @@ export function blocks(pass) {
   const shape = pass.shape()
   shape.update(buffer.vertices, buffer.indices)
   const count = 1024
-  const batch = shape.instances(-128, -128, -1, count)
+  const batch = shape.instances(-128, -256, -2, count)
   const cells = new Int16Array(3 * count)
   for (let i = 0; i < count; i++) {
     cells[i * 3] = (i % 32) * 8

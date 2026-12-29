@@ -92,6 +92,13 @@ async function terrain(target, n, withBlocks) {
   const bucket = { firsts: new Int32Array(1), counts: new Int32Array([PAGE_WIDTH * 6]), length: 1 }
   for (let i = 0; i < 16; i += 5) f.data[i] = f.data[i + 16] = 1
   f.data[16] = f.data[21] = 1 / 512
+  if (withBlocks) {
+    // Look across the placed shapes and the 8 streamed rows behind them.
+    f.data[16] = 1 / 256
+    f.data[21] = 1 / 144
+    f.data[26] = 1 / 8
+    f.words[33] = -128
+  }
   f.data[43] = 2000
   f.data.fill(1, 44)
   for (let i = 0; i < PAGE_WIDTH; i++)
@@ -106,9 +113,10 @@ async function terrain(target, n, withBlocks) {
   }
   for (let r = 0; r < regions; r++) stream(r)
   return {
-    step(i) {
+    step(i, drawModels = true) {
       const r = i % regions
       f.words[32] = i
+      if (withBlocks) f.words[35] = i * 16
       pass.page(r, 0)
       stream(r)
       for (let k = 0; k < 4; k++) edit[k] = page[k]
@@ -116,7 +124,7 @@ async function terrain(target, n, withBlocks) {
       pass.upload(r, 0, edit)
       pass.begin(f, atlas)
       for (let j = 0; j < regions; j++) pass.draw(j, bucket, 0)
-      models?.draw()
+      if (drawModels) models?.draw()
       pass.end()
     },
     dispose() {
@@ -145,7 +153,7 @@ window.stress = async function (backend, kind, n, frames, aa = false, recover = 
     terrainOnly = kind === 'world' || kind === 'voxel',
     crowd = kind === 'crowd',
     sparse = kind === 'sparse',
-    studio = kind === 'studio',
+    studio = kind === 'studio' || kind === 'studioWarm',
     worker = kind === 'worker',
     model = studio || combined || sparse || crowd || worker || kind === 'model'
   const target = canvas(),
@@ -313,6 +321,10 @@ window.stress = async function (backend, kind, n, frames, aa = false, recover = 
       initial.bufferBytes = geometryBytes() - baseBytes
     }
     const before = views.map(pixels)
+    if (kind === 'voxel') {
+      world.step(0, false)
+      if (pixels(worldCanvas)[0] === before[0][0]) throw Error('No visible block models')
+    }
     if (recover && renderer && !world) {
       const ready = new Promise(r => (restored = r))
       if (backend === 'gpu') destroyDevice()
