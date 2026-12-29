@@ -57,3 +57,22 @@ it('filters 5,000 items within a frame that has other work to do', () => {
   expect(matcher.count).toBeGreaterThan(500)
   expect(typical).toBeLessThan(LONGEST_FILTER_MS)
 })
+
+it('uses one score array besides the supplied order and keeps ties stable when filtering', () => {
+  const names = ['ride', 'rider', 'Ride', 'ride', 'block']
+  const order = Int32Array.of(3, 2, 1, 0, 4)
+  const matcher = new Matcher(names, order, 0)
+  const bytes = Object.values(matcher).reduce<number>(
+    (n, v) => n + (ArrayBuffer.isView(v) && v !== order ? v.byteLength : 0),
+    0
+  )
+  expect(bytes).toBeLessThanOrEqual(8 * names.length)
+  for (const query of ['', 'r', 'ri', 'ride', 'ride', 'ridex', 'b', 'R', '']) {
+    matcher.filter(query)
+    const fresh = new Matcher(names, order, 0)
+    fresh.filter(query)
+    const list = (m: Matcher) => Array.from({ length: m.count }, (_, i) => m.at(i))
+    expect(list(matcher)).toEqual(list(fresh))
+    if (query === 'ride') expect(list(matcher)).toEqual([0, 3, 2, 1])
+  }
+})

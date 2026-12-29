@@ -159,7 +159,7 @@ export class Completion {
   onText(text: string): boolean {
     if (!this.isShown || text.length !== 1 || !this.typed) return false
     const { items, defaults } = this.list!
-    const item = items[this.list!.matcher.matches[this.rows.selected]!]!
+    const item = items[this.list!.matcher.at(this.rows.selected)]!
     if ((item.commitCharacters ?? defaults?.commitCharacters)?.includes(text))
       this.accept(this.rows.selected)
     return false
@@ -288,7 +288,7 @@ export class Completion {
 
   private itemAt(row: number): lsp.CompletionItem {
     const { items, matcher } = this.list!
-    return items[matcher.matches[row]!]!
+    return items[matcher.at(row)]!
   }
 
   private readonly renderRow = ({ element, icon, label, detail }: ListRow, row: number): void => {
