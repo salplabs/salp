@@ -1,4 +1,4 @@
-import type { Text } from '../text/text'
+import { CHUNK_SIZE, type Text } from '../text/text'
 
 /** Mapping positions needs only the length of the inserted text. */
 export interface ChangeRange {
@@ -27,19 +27,49 @@ export function sortChanges(changes: Changes): Changes {
 
 export function applyChanges(text: Text, changes: Changes): Text {
   for (let index = changes.length - 1; index >= 0; index--) {
-    const { from, to, insert } = changes[index]!
-    text = text.replace(from, to, insert)
+    let { from, to, insert } = changes[index]!
+    // Limit both the gap copied per edit and the string built per batch.
+    // Large pastes keep their own trees. Reversed ranges go to replace for validation.
+    let tail = ''
+    while (index && from <= to && insert.length <= 64 && tail.length < CHUNK_SIZE) {
+      const previous = changes[index - 1]!
+      if (from - previous.to > 64 || previous.insert.length > 64 || previous.from > previous.to)
+        break
+      tail = text.slice(previous.to, from) + insert.toString() + tail
+      from = previous.from
+      insert = previous.insert
+      index--
+    }
+    text = text.replace(from, to, tail ? text.create(insert.toString() + tail) : insert)
   }
   return text
+}
+
+/** Consecutive identical replacements can share one immutable tree. */
+export function repeatedText(text: Text) {
+  let previous: string | undefined
+  let value: Text
+  return (source: string) => {
+    if (source !== previous) {
+      previous = source
+      value = text.create(source)
+    }
+    return value
+  }
 }
 
 /** The changes that restore `before` from the text these changes produced. */
 export function invertChanges(before: Text, changes: Changes): Changes {
   let shift = 0
+  const create = repeatedText(before)
   return changes.map(({ from, to, insert }) => {
     const start = from + shift
     shift += insert.length - (to - from)
-    return { from: start, to: start + insert.length, insert: before.cut(from, to) }
+    return {
+      from: start,
+      to: start + insert.length,
+      insert: to - from <= 64 ? create(before.slice(from, to)) : before.cut(from, to)
+    }
   })
 }
 
@@ -94,16 +124,15 @@ export function changesTo(text: Text, next: string): Changes {
 export function addInverse(steps: Changes[], inverse: Changes): void {
   const previous = steps.at(-1)
   if (previous?.length === 1 && inverse.length === 1) {
-    const [earlier] = previous as [Change]
-    const [later] = inverse as [Change]
+    const earlier = previous[0]!
+    const { from, to, insert } = inverse[0]!
     let merged: Change | undefined
-    if (!later.insert.length && !earlier.insert.length && later.from === earlier.to)
-      merged = { from: earlier.from, to: later.to, insert: later.insert }
-    else if (later.from === later.to && earlier.from === earlier.to) {
-      if (later.from === earlier.from - later.insert.length)
-        merged = { from: later.from, to: later.from, insert: later.insert.append(earlier.insert) }
-      else if (later.from === earlier.from)
-        merged = { from: later.from, to: later.from, insert: earlier.insert.append(later.insert) }
+    if (!insert.length && !earlier.insert.length && from === earlier.to)
+      merged = { from: earlier.from, to, insert }
+    else if (from === to && earlier.from === earlier.to) {
+      if (from === earlier.from - insert.length)
+        merged = { from, to, insert: insert.append(earlier.insert) }
+      else if (from === earlier.from) merged = { from, to, insert: earlier.insert.append(insert) }
     }
     if (merged) {
       steps[steps.length - 1] = [merged]

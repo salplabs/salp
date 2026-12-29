@@ -1,6 +1,6 @@
 import { graphemes } from '../text/columns'
 import type { Text } from '../text/text'
-import type { Change } from './changes'
+import { repeatedText, type Change } from './changes'
 import type { EditorModel } from './editorModel'
 import {
   createSelection,
@@ -25,14 +25,13 @@ const BEFORE_QUOTE = /["'`\w\\]/
 
 /** The next position that does not split a visible character. */
 export function moveByCharacter(text: Text, position: number, direction: -1 | 1): number {
-  if (direction < 0 ? position === 0 : position === text.length) return position
-  const from = direction < 0 ? Math.max(0, position - 64) : position
-  const nearby = text.slice(from, direction < 0 ? position : Math.min(text.length, position + 64))
-  const char = direction < 0 ? nearby.at(-1)! : nearby[0]!
-  if (char === '\n' || PLAIN.test(direction < 0 ? nearby.slice(-2) : nearby.slice(0, 2)))
+  const nearby = charBeside(text, position, direction, 64)
+  if (!nearby) return position
+  const back = direction < 0
+  const edge = back ? nearby.length - 1 : 0
+  if (nearby[edge] === '\n' || PLAIN.test(back ? nearby.slice(-2) : nearby.slice(0, 2)))
     return position + direction
-  const { length } = graphemes(nearby).containing(direction < 0 ? nearby.length - 1 : 0)!.segment
-  return position + direction * length
+  return position + direction * graphemes(nearby).containing(edge)!.segment.length
 }
 
 /** Start and end of the character at an offset, which can consist of several code points. */
@@ -50,11 +49,7 @@ const kindOf = (char: string): CharKind =>
 /** Skips characters of one kind, without leaving the line. */
 export function skipKind(text: Text, position: number, direction: -1 | 1, kind: CharKind): number {
   while (true) {
-    const from = direction < 0 ? Math.max(0, position - WINDOW) : position
-    const nearby = text.slice(
-      from,
-      direction < 0 ? position : Math.min(text.length, position + WINDOW)
-    )
+    const nearby = charBeside(text, position, direction, WINDOW)
     for (let index = 0; index < nearby.length; index++) {
       const char = nearby[direction < 0 ? nearby.length - 1 - index : index]!
       if (char === '\n' || kindOf(char) !== kind) return position + direction * index
@@ -64,10 +59,10 @@ export function skipKind(text: Text, position: number, direction: -1 | 1, kind: 
   }
 }
 
-export const charBeside = (text: Text, position: number, direction: -1 | 1) =>
+export const charBeside = (text: Text, position: number, direction: -1 | 1, size = 1) =>
   direction < 0
-    ? text.slice(Math.max(0, position - 1), position)
-    : text.slice(position, Math.min(text.length, position + 1))
+    ? text.slice(Math.max(0, position - size), position)
+    : text.slice(position, Math.min(text.length, position + size))
 
 export function moveByWord(text: Text, position: number, direction: -1 | 1): number {
   if (charBeside(text, position, direction) === '\n') return position + direction
@@ -80,9 +75,7 @@ export function wordAt(text: Text, position: number): SelectionRange {
   const after = charBeside(text, position, 1)
   const before = charBeside(text, position, -1)
   const char =
-    after && after !== '\n' && (kindOf(after) === 'word' || !before || kindOf(before) !== 'word')
-      ? after
-      : before
+    after && after !== '\n' && (LETTER.test(after) || !LETTER.test(before)) ? after : before
   if (!char || char === '\n') return { anchor: position, head: position }
   const kind = kindOf(char)
   return { anchor: skipKind(text, position, -1, kind), head: skipKind(text, position, 1, kind) }
@@ -90,18 +83,19 @@ export function wordAt(text: Text, position: number): SelectionRange {
 
 type Move = (range: SelectionRange, index: number) => number
 
+function movedSelection({ selection: { ranges, main } }: EditorModel, extend: boolean, move: Move) {
+  return createSelection(
+    ranges.map((range, index) => {
+      const head = move(range, index)
+      return { anchor: extend ? range.anchor : head, head }
+    }),
+    main
+  )
+}
+
 /** Moves every caret, or the end of every selection. */
 export function moveSelection(model: EditorModel, extend: boolean, move: Move): void {
-  const { ranges, main } = model.selection
-  model.select(
-    createSelection(
-      ranges.map((range, index) => {
-        const head = move(range, index)
-        return { anchor: extend ? range.anchor : head, head }
-      }),
-      main
-    )
-  )
+  model.select(movedSelection(model, extend, move))
 }
 
 /** The first character after the indentation, or the line start when already there. */
@@ -123,38 +117,38 @@ export function replaceSelections(
   replace: (range: SelectionRange, index: number) => Replacement,
   group?: string
 ): void {
-  const { ranges, main } = model.selection
-  const changes: Change[] = new Array(ranges.length)
-  const carets: SelectionRange[] = new Array(ranges.length)
-  let count = 0
+  const changes: Change[] = []
   let shift = 0
   let end = 0
-  for (let index = 0; index < ranges.length; index++) {
-    const range = ranges[index]!
+  const create = repeatedText(model.text)
+  const selection = movedSelection(model, false, (range, index) => {
     const { from = rangeFrom(range), to = rangeTo(range), insert, caret } = replace(range, index)
     // Two carets that delete towards each other must not delete the same text twice.
     const start = Math.max(from, end)
     end = Math.max(to, start)
-    if (start !== end || insert)
-      changes[count++] = { from: start, to: end, insert: model.text.create(insert) }
+    if (start !== end || insert) changes.push({ from: start, to: end, insert: create(insert) })
     const head = start + shift + (caret ?? insert.length)
-    carets[index] = { anchor: head, head }
     shift += insert.length - (end - start)
-  }
-  changes.length = count
-  if (count) model.edit({ changes, selection: createSelection(carets, main), group })
+    return head
+  })
+  if (changes.length) model.edit({ changes, selection, group })
 }
 
-/** What closes a character when it is typed, or an empty string. */
-const closerOf = ({ language }: EditorModel, char: string): string => {
+/** Find a matching closer, or search from the closing side for an opener. */
+function pairedWith({ language }: EditorModel, char: string, side = 0): string {
   const { pairs = '' } = language
-  for (let at = 0; at < pairs.length; at += 2) if (pairs[at] === char) return pairs[at + 1]!
+  for (let at = side; at < pairs.length; at += 2) if (pairs[at] === char) return pairs[at ^ 1]!
   return ''
 }
-const isCloser = ({ language }: EditorModel, char: string): boolean => {
-  const { pairs = '' } = language
-  for (let at = 1; at < pairs.length; at += 2) if (pairs[at] === char) return true
-  return false
+
+function atCarets(
+  { text, selection }: EditorModel,
+  test: (before: string, after: string) => boolean
+) {
+  return selection.ranges.every(
+    ({ anchor, head }) =>
+      anchor === head && test(charBeside(text, head, -1), charBeside(text, head, 1))
+  )
 }
 
 export function insertText(model: EditorModel, insert: string): void {
@@ -163,29 +157,23 @@ export function insertText(model: EditorModel, insert: string): void {
 
 /** Inserts a typed character, closing brackets and quotes and stepping over closers. */
 export function typeText(model: EditorModel, typed: string, closesPairs = true): void {
-  const { text } = model
   const { ranges } = model.selection
   if (typed.length !== 1 || !closesPairs) return insertText(model, typed)
   if (
-    isCloser(model, typed) &&
-    ranges.every(
-      range =>
-        isCaret(range) &&
-        charBeside(text, range.head, 1) === typed &&
-        charBeside(text, range.head, -1) !== '\\'
-    )
+    pairedWith(model, typed, 1) &&
+    atCarets(model, (before, after) => after === typed && before !== '\\')
   )
     return moveSelection(model, false, ({ head }) => head + 1)
-  const closer = closerOf(model, typed)
+  const closer = pairedWith(model, typed)
   if (!closer) return insertText(model, typed)
   if (!ranges.some(isCaret)) return surround(model, typed, closer)
-  const closes = ranges.every(
-    ({ anchor, head }) =>
-      anchor === head &&
-      BEHIND_PAIR.test(charBeside(text, head, 1)) &&
-      (typed !== closer || !BEFORE_QUOTE.test(charBeside(text, head, -1)))
+  if (
+    !atCarets(
+      model,
+      (before, after) => BEHIND_PAIR.test(after) && (typed !== closer || !BEFORE_QUOTE.test(before))
+    )
   )
-  if (!closes) return insertText(model, typed)
+    return insertText(model, typed)
   replaceSelections(model, () => ({ insert: typed + closer, caret: 1 }), 'type')
 }
 
@@ -194,11 +182,13 @@ function surround(model: EditorModel, open: string, close: string): void {
   const { text } = model
   const { ranges, main } = model.selection
   const changes: Change[] = []
+  const left = text.create(open)
+  const right = text.create(close)
   const inside = ranges.map((range, index) => {
-    const [from, to] = [rangeFrom(range), rangeTo(range)]
-    changes.push({ from, to: from, insert: text.create(open) })
-    changes.push({ from: to, to, insert: text.create(close) })
-    const shift = index * (open.length + close.length) + open.length
+    const from = rangeFrom(range)
+    const to = rangeTo(range)
+    changes.push({ from, to: from, insert: left }, { from: to, to, insert: right })
+    const shift = index * 2 + 1
     return { anchor: range.anchor + shift, head: range.head + shift }
   })
   model.edit({ changes, selection: createSelection(inside, main) })
@@ -209,13 +199,9 @@ export function deleteTo(model: EditorModel, move: (position: number) => number)
   replaceSelections(
     model,
     range => {
-      if (!isCaret(range)) return { insert: '' }
-      const target = move(range.head)
-      return {
-        from: Math.min(range.head, target),
-        to: Math.max(range.head, target),
-        insert: ''
-      }
+      const { head } = range
+      const anchor = isCaret(range) ? move(head) : range.anchor
+      return { from: Math.min(head, anchor), to: Math.max(head, anchor), insert: '' }
     },
     'delete'
   )
@@ -223,14 +209,7 @@ export function deleteTo(model: EditorModel, move: (position: number) => number)
 
 export function deleteBackward(model: EditorModel, inPairs = true): void {
   const { text } = model
-  const inPair =
-    inPairs &&
-    model.selection.ranges.every(range => {
-      const before = charBeside(text, range.head, -1)
-      const closer = isCaret(range) && before && closerOf(model, before)
-      return !!closer && closer === charBeside(text, range.head, 1)
-    })
-  if (inPair)
+  if (inPairs && atCarets(model, (before, after) => !!after && pairedWith(model, before) === after))
     replaceSelections(model, ({ head }) => ({ from: head - 1, to: head + 1, insert: '' }), 'delete')
   else deleteTo(model, position => moveByCharacter(text, position, -1))
 }
@@ -239,8 +218,7 @@ export function deleteBackward(model: EditorModel, inPairs = true): void {
 export function simplifySelection(model: EditorModel): boolean {
   const { ranges } = model.selection
   const main = mainRange(model.selection)
-  if (ranges.length > 1) model.select({ ranges: [main], main: 0 })
-  else if (!isCaret(main)) model.select(singleSelection(main.head))
-  else return false
+  if (ranges.length === 1 && isCaret(main)) return false
+  model.select(singleSelection(ranges.length > 1 ? main.anchor : main.head, main.head))
   return true
 }
