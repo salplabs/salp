@@ -190,6 +190,27 @@ it.each(['position', 'normal', 'index', 'rigBone'] as const)(
   }
 )
 
+it('keeps replacement UV attributes and arrays live through local and full edits', () => {
+  const source = boxes(0)
+  source.bones![0]!.cubes!.push(...boxes(16).bones![0]!.cubes!)
+  const instance = new BedrockModelInstance(source, resolve)
+  const mesh = instance.renderMeshes[0]!
+  const list = new EntityDrawList(true)
+  const draw = () => list.collect(mesh, new Float32Array(16))[0]!.mesh
+  expect(draw().boxes).toBeDefined()
+  const uv = mesh.geometry.getAttribute('uv').clone()
+  mesh.geometry.setAttribute('uv', uv)
+  expect(draw().uvs).toBe(uv.array)
+  for (const local of [true, false]) {
+    source.bones![0]!.cubes![0]!.uv = [local ? 4 : 7, 0]
+    instance.updateGeometry(source, local ? [{ kind: 'cube-uv', bone: 'a', cube: 0 }] : [])
+    expect(draw().uvs[0]).toBe(compileBedrockGeometry(source).uvs[0]! / 32)
+  }
+  uv.array = uv.array.slice()
+  uv.needsUpdate = true
+  expect(draw().uvs).toBe(uv.array)
+})
+
 it('keeps compiler-owned position and normal revisions packed', () => {
   const source = boxes(0)
   source.bones![0]!.cubes!.push(...boxes(16).bones![0]!.cubes!)

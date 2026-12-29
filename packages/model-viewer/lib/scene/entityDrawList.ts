@@ -1,4 +1,4 @@
-import type { ModelUvs } from './modelUvs'
+import { ModelUvs } from './modelUvs'
 import { Skeleton } from './skeleton'
 import type { ModelTexture as Texture } from './imageCache'
 import { entityTime, type EntityTextureMaterial } from '../entityTextureMaterial'
@@ -71,11 +71,12 @@ export class EntityDrawList {
     if (this.refreshPose) obj.updatePose()
     const pose = obj.rig.matrices
     const materials = obj.material
-    const uv = geometry.getAttribute('uv') as ModelUvs
+    const uv = geometry.getAttribute('uv')
     const position = geometry.getAttribute('position')
     const normal = geometry.getAttribute('normal')
     const bones = geometry.getAttribute('rigBone')
     const boxes =
+      uv instanceof ModelUvs &&
       uv.boxes &&
       uv.source.axisBoxes &&
       position.array === uv.source.positions &&
@@ -120,6 +121,7 @@ export class EntityDrawList {
       entry.mesh.indices = index.array as Uint32Array
       entry.mesh.positions = position.array as Float32Array
       entry.mesh.normals = normal.array as Float32Array
+      entry.mesh.uvs = boxes ?? (uv.array as Float32Array)
       entry.mesh.bones = bones.array as Uint16Array
     }
     entry.mesh.poseStart = obj.rig.poseStart

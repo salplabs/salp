@@ -10,7 +10,7 @@ export class ModelUvs extends BufferAttribute {
     super(new Float32Array(0), 2)
     if (source.axisBoxes && source.indices.length >= 32 * 36)
       this.boxes = new Float32Array((source.indices.length / 36) * 32)
-    this.update(source, 0, source.uvs.length)
+    ModelUvs.update(this, source, 0, source.uvs.length)
   }
   override getX(i: number) {
     return this.boxes
@@ -36,23 +36,29 @@ export class ModelUvs extends BufferAttribute {
   private expand() {
     this.boxes = undefined
     this.values = new Float32Array(this.source.uvs.length)
-    this.update(this.source, 0, this.values.length)
+    ModelUvs.update(this, this.source, 0, this.values.length)
   }
-  update(source: CompiledBedrockGeometry, start: number, count: number): void {
-    this.source = source
+  static update(
+    attribute: BufferAttribute,
+    source: CompiledBedrockGeometry,
+    start: number,
+    count: number
+  ): void {
+    if (attribute instanceof ModelUvs) attribute.source = source
     const { uvs, positions, boneIndices, textureSize } = source
     const width = textureSize[0],
       height = textureSize[1]
-    const out = this.boxes
-    if (!out) {
-      if (!this.values.length) this.values = new Float32Array(uvs.length)
+    if (!(attribute instanceof ModelUvs) || !attribute.boxes) {
+      if (!attribute.array.length) attribute.array = new Float32Array(uvs.length)
+      const values = attribute.array
       for (let i = start; i < start + count; i += 2) {
-        this.values[i] = uvs[i]! / width
-        this.values[i + 1] = 1 - uvs[i + 1]! / height
+        values[i] = uvs[i]! / width
+        values[i + 1] = 1 - uvs[i + 1]! / height
       }
       return
     }
-    if (!source.axisBoxes) return this.expand()
+    if (!source.axisBoxes) return attribute.expand()
+    const out = attribute.boxes
     // 128 bytes: two opposite bind corners, joint and the actual normalized
     // TL/BR of each face. Selecting endpoints avoids shader rounding.
     for (let i = start / 48; i < (start + count) / 48; i++) {

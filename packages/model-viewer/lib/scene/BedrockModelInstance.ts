@@ -455,7 +455,7 @@ export class BedrockModelInstance {
     if (sharedGeometry) {
       const position = sharedGeometry.getAttribute('position') as BufferAttribute
       const normal = sharedGeometry.getAttribute('normal') as BufferAttribute
-      const uvAttribute = sharedGeometry.getAttribute('uv') as ModelUvs
+      const uvAttribute = sharedGeometry.getAttribute('uv')
       // Stable attribute identities keep GPU allocations. The compiler owns the only
       // CPU copy, including after a same-topology replacement.
       if (sharedGeometry.index && this.ranges) {
@@ -471,7 +471,7 @@ export class BedrockModelInstance {
       const bones = sharedGeometry.getAttribute('rigBone')
       bones.array = compiled.boneIndices
       if (bones.version) commitColumn(bones)
-      uvAttribute.update(compiled, 0, compiled.uvs.length)
+      ModelUvs.update(uvAttribute, compiled, 0, compiled.uvs.length)
       for (const attribute of [position, normal, uvAttribute]) {
         attribute.clearUpdateRanges()
         attribute.addUpdateRange(0, attribute.count * attribute.itemSize)
@@ -522,7 +522,7 @@ export class BedrockModelInstance {
     const geometry = this.geometry
     const position = geometry?.getAttribute('position') as BufferAttribute | undefined
     const normal = geometry?.getAttribute('normal') as BufferAttribute | undefined
-    const uv = geometry?.getAttribute('uv') as ModelUvs | undefined
+    const uv = geometry?.getAttribute('uv')
     const faces = this.compiled.faces
     this.compiled.axisBoxes &&= result.data.axisBoxes
     const sourceFaces = result.data.faces
@@ -604,18 +604,18 @@ export class BedrockModelInstance {
     if (!elements) return null
     const geometry = this.geometry
     if (!geometry || !patchCubeUvs(next, this.compiled, elements)) return null
-    const attribute = geometry.getAttribute('uv') as ModelUvs
+    const attribute = geometry.getAttribute('uv')
     for (const element of elements) this.patchUvs(attribute, element)
     if (attribute.updateRanges.length) attribute.needsUpdate = true
     return elements
   }
 
-  private patchUvs(attribute: ModelUvs, element: number) {
+  private patchUvs(attribute: BufferAttribute, element: number) {
     const { faces, elements } = this.compiled
     const count = elements.faceCount[element]! * 8
     if (!count) return
     const start = faces.vertexStart[elements.firstFace[element]!]! * 2
-    attribute.update(this.compiled, start, count)
+    ModelUvs.update(attribute, this.compiled, start, count)
     appendUpdateRange(attribute, start, count)
   }
 
