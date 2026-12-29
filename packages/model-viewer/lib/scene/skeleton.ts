@@ -80,6 +80,23 @@ class Joint extends Bone {
     this.rotation.linked = this.quaternion
     this.quaternion.linked = this.rotation
   }
+  override updateMatrix() {
+    const v = this.tree.values,
+      i = this.index * 10
+    this.matrix.composeValues(
+      v[i]!,
+      v[i + 1]!,
+      v[i + 2]!,
+      v[i + 3]!,
+      v[i + 4]!,
+      v[i + 5]!,
+      v[i + 6]!,
+      v[i + 7]!,
+      v[i + 8]!,
+      v[i + 9]!
+    )
+    this.matrixWorldNeedsUpdate = true
+  }
   protected override sync() {
     super.sync()
     this.tree.world.add(this.index)

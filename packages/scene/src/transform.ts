@@ -388,25 +388,36 @@ export class Matrix4 extends Affine {
     return this
   }
   compose(p: Point3, q: Rotation, s: Point3) {
-    const { x, y, z, w } = q
-    return this.set(
-      (1 - 2 * (y * y + z * z)) * s.x,
-      2 * (x * y - z * w) * s.y,
-      2 * (x * z + y * w) * s.z,
-      p.x,
-      2 * (x * y + z * w) * s.x,
-      (1 - 2 * (x * x + z * z)) * s.y,
-      2 * (y * z - x * w) * s.z,
-      p.y,
-      2 * (x * z - y * w) * s.x,
-      2 * (y * z + x * w) * s.y,
-      (1 - 2 * (x * x + y * y)) * s.z,
-      p.z,
-      0,
-      0,
-      0,
-      1
-    )
+    return this.composeValues(p.x, p.y, p.z, s.x, s.y, s.z, q.x, q.y, q.z, q.w)
+  }
+  composeValues(
+    px: number,
+    py: number,
+    pz: number,
+    sx: number,
+    sy: number,
+    sz: number,
+    x: number,
+    y: number,
+    z: number,
+    w: number
+  ) {
+    const t = this.elements
+    t[0] = (1 - 2 * (y * y + z * z)) * sx
+    t[1] = 2 * (x * y + z * w) * sx
+    t[2] = 2 * (x * z - y * w) * sx
+    t[4] = 2 * (x * y - z * w) * sy
+    t[5] = (1 - 2 * (x * x + z * z)) * sy
+    t[6] = 2 * (y * z + x * w) * sy
+    t[8] = 2 * (x * z + y * w) * sz
+    t[9] = 2 * (y * z - x * w) * sz
+    t[10] = (1 - 2 * (x * x + y * y)) * sz
+    t[12] = px
+    t[13] = py
+    t[14] = pz
+    t[3] = t[7] = t[11] = 0
+    t[15] = 1
+    return this
   }
   determinant() {
     const a = this.elements
