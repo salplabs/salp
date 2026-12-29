@@ -1,7 +1,7 @@
 import { spriteTextures } from './spriteTextures'
 import { glPrimitives } from './primitive'
 import { glGround } from './ground'
-import { glSurface, linkProgram, glTexture, paintTexture } from './program'
+import { watchContext, glSurface, linkProgram, glTexture, paintTexture } from './program'
 import {
   BILLBOARD_FIELDS,
   SpriteStream,
@@ -27,9 +27,7 @@ export function createGlSurface(
   const gl = glSurface(canvas)
   if (!gl) return null
   const body = spriteShader(false)
-  const header = '#version 300 es\nprecision highp float;\n'
-  const vertex = `${header}
-    uniform mat4 transform;
+  const vertex = `    uniform mat4 transform;
     in vec3 center;in vec4 q,color,rect;in vec2 extent;
     out vec2 coord;out vec4 tint;
     void main(){
@@ -37,12 +35,11 @@ export function createGlSurface(
       ${body.vertex}
       gl_Position=p;coord=rect.xy+uv*rect.zw;tint=color;
     }`
-  const fragment = `${header}
-    uniform sampler2D sprite;uniform int mode;
+  const fragment = `    uniform sampler2D sprite;uniform int mode;
     in vec2 coord;in vec4 tint;out vec4 result;
     void main(){vec2 uv=coord;${body.fragment}}`
   const program = linkProgram(gl, vertex, fragment, BILLBOARD_FIELDS)
-  if (!shared) canvas.addEventListener('webglcontextlost', onLost)
+  const releaseContext = watchContext(canvas, gl, shared ? undefined : onLost, !shared)
   gl.useProgram(program)
   const transform = gl.getUniformLocation(program, 'transform')
   const material = gl.getUniformLocation(program, 'mode')
@@ -155,13 +152,12 @@ export function createGlSurface(
       }
     },
     dispose() {
-      canvas.removeEventListener('webglcontextlost', onLost)
       sprites.dispose()
       helpers?.dispose()
       grid?.dispose()
       gl.deleteProgram(program)
-      if (!shared) gl.getExtension('WEBGL_lose_context')?.loseContext()
+      releaseContext()
     }
   }
 }
-export { linkProgram } from './program'
+export { linkSource as linkProgram } from './program'

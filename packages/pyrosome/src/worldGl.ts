@@ -1,4 +1,12 @@
-import { glTexture, glSurface, tileAttributes, linkProgram } from './program'
+import {
+  uploadRows,
+  watchContext,
+  atlasTexture,
+  glTexture,
+  glSurface,
+  tileAttributes,
+  linkProgram
+} from './program'
 import { glPrimitives } from './primitive'
 import {
   terrainVertex,
@@ -9,151 +17,102 @@ import {
   type WorldAtlas
 } from './world'
 // WorldFrame is already laid out in std140 lanes for the two backends.
-const uniforms = `layout(std140) uniform Frame {
- mat4 uView,uProjection;
- ivec4 block;
- vec4 fraction,fog;
- vec3 uTints[6];
-};`
-const vertex = (uv: string) => /* glsl */ `#version 300 es
-precision highp float;
-precision highp int;
-precision highp usampler2D;
-precision highp isampler2D;
-uniform usampler2D uQuads;
-uniform isampler2D uOrigins;
-${uniforms}
-out vec2 vVoxelUv;
-flat out int vMaterial;
-out float vLight;
-flat out float vShade;
-flat out int vFar;
-flat out int vFade;
-flat out float vFadeProgress;
-out float vFogDepth;
-${uv}
+const frameBlock = `layout(std140) uniform Frame{mat4 view,proj;ivec4 block;vec4 fraction,fog;vec3 tints[6];};
+`
+// Keep the origin flags intact. Only fading fragments need the timestamp.
+const vertexHeader = `${frameBlock}
+out vec2 uv;flat out int id;out float lightness;flat out float side;
+flat out int flags;out float depth;
+void project(vec3 p){
+ vec4 v=view*vec4(p,1.);
+ depth=-v.z;
+ gl_Position=proj*v;
+}
+`
+const vertex = (faceUv: string) => `${vertexHeader}
+uniform highp usampler2D uQuads;
+uniform highp isampler2D uOrigins;
+${faceUv}
 #define select(a,b,c) ((c)?(b):(a))
-int low(uint value) {
-  return int(value<<16u)>>16;
-}
-void main() {
-  int quad=gl_VertexID>>2;
-  uint k=uint(gl_VertexID&3);
-  uvec4 q=texelFetch(uQuads,ivec2(quad&${PAGE_WIDTH - 1},quad>>${Math.log2(PAGE_WIDTH)}),0);
-  uint a=q.x,b=q.y,s=q.z,f=q.w;
-  ${terrainVertex(false)}
-  vMaterial=int(b>>16u);
-  vShade=shade;
-  vVoxelUv=faceUv(face,p)/16.;
-  vLight=float(light)/3.;
-  int slot = int(f>>16u);
-  ivec4 originRecord = texelFetch(uOrigins, ivec2(slot & 255, slot >> 8), 0);
-  vFar = originRecord.w & 1;
-  vFade = (originRecord.w >> 1) & 3;
-  int elapsed = (block.w - ((originRecord.w >> 3) & ${CLOCK_MASK})) & ${CLOCK_MASK};
-  vFadeProgress = min(1.0, float(elapsed) / ${FADE_MS.toFixed(1)});
-  vec3 relative = vec3(originRecord.xyz - block.xyz) - fraction.xyz;
-  vec4 view = uView * vec4(relative + p / 16.0, 1.0);
-  vFogDepth = -view.z;
-  gl_Position = uProjection * view;
-}
-`
-function fragmentSource(solidPass: boolean, model = false) {
-  return /* glsl */ `#version 300 es
-precision highp float;
-precision highp int;
-precision highp sampler2DArray;
-uniform sampler2DArray uAtlas;
-uniform sampler2D uMaterialTable;
-uniform sampler2D uColorTable;
-${solidPass ? '' : 'uniform float uTranslucent;'}
-${model ? 'in vec4 fallback;' : ''}
-${uniforms}
-in vec2 vVoxelUv;
-flat in int vMaterial;
-in float vLight;
-flat in float vShade;
-flat in int vFar;
-flat in int vFade;
-flat in float vFadeProgress;
-in float vFogDepth;
-out vec4 fragColor;
-vec3 linearToSrgb(vec3 color) {
-  return mix(color * 12.92, pow(color, vec3(0.41666)) * 1.055 - vec3(0.055), vec3(greaterThan(color, vec3(0.0031308))));
-}
-vec3 fallbackColor() {
-  ${model ? 'return fallback.rgb;' : 'return texelFetch(uColorTable,ivec2(vMaterial&255,vMaterial>>8),0).rgb;'}
-}
-void main() {
-${
-  solidPass
-    ? ''
-    : `  if (vFade != 0) {
-    float noise = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
-    if (((vFade & 2) != 0) == (noise < vFadeProgress)) discard;
-  }`
-}
-  vec4 surface = vec4(0.0);
-  bool textured = false;
-${solidPass ? '' : '  int alphaMode = 1;'}
-  if (vMaterial > 0) {
-    vec4 entry = texelFetch(uMaterialTable, ivec2(vMaterial & 255, vMaterial >> 8), 0);
-    float slot = floor(entry.r * 255.0 + 0.5) + floor(entry.g * 255.0 + 0.5) * 256.0;
-    if (slot > 0.5) {
-      vec2 tiled = ${model ? 'clamp(vVoxelUv,vec2(.00001),vec2(.99999))' : 'fract(vVoxelUv+vec2(.00001))'};
-      textured = true;
-      surface = textureGrad(uAtlas, vec3(tiled.x, 1.0 - tiled.y, slot - 1.0), dFdx(vVoxelUv) * vec2(1.0, -1.0), dFdy(vVoxelUv) * vec2(1.0, -1.0));
-      int tint = int(floor(entry.b * 255.0 + 0.5));
-      if (tint > 0) surface.rgb *= uTints[tint];
-${solidPass ? '' : '      alphaMode = int(floor(entry.a * 255.0 + 0.5));'}
-    }
-  }
-  if (!textured) surface = vec4(fallbackColor(), 1.0);
-${
-  solidPass
-    ? '  else if (surface.a < 0.99) surface.rgb = mix(fallbackColor(), surface.rgb, surface.a);'
-    : `  if (uTranslucent < 0.5) {
-    if (vFar != 0) {
-      surface = vec4(mix(fallbackColor(), surface.rgb, surface.a), 1.0);
-    } else if (alphaMode == 0) {
-      surface.a = 1.0;
-    } else if (surface.a < 0.3) {
-      discard;
-    }
-  } else if (surface.a < 0.001) {
-    discard;
-  }`
-}
-  float ambient = 0.42 + 0.58 * vLight;
-  vec3 lit = surface.rgb * vShade * ambient;
-  float fogAmount = smoothstep(fraction.w, fog.w, vFogDepth);
-  float alpha = ${solidPass ? '1.0' : 'uTranslucent > 0.5 ? ' + (model ? 'surface.a' : 'max(surface.a,0.55)*0.78') + ' : 1.0'};
-  vec3 color = mix(lit, fog.xyz, fogAmount);
-  fragColor = vec4(linearToSrgb(color)*alpha, alpha);
-}
-`
-}
-
-const modelVertex = `#version 300 es
-layout(location=0) in vec3 point;
-layout(location=1) in vec2 uv;
-layout(location=2) in vec4 color;
-layout(location=3) in uint flags;
-layout(location=4) in vec3 cell;
-precision highp float;
-precision highp int;
-${uniforms}
-uniform ivec3 uOrigin;
-out vec2 vVoxelUv;flat out int vMaterial;out float vLight;flat out float vShade;
-flat out int vFar;flat out int vFade;flat out float vFadeProgress;out float vFogDepth;out vec4 fallback;
+int low(uint v){return int(v<<16u)>>16;}
 void main(){
- vVoxelUv=uv/16.;vMaterial=int(flags&65535u);vLight=color.a;fallback=color;
- int face=int(flags>>16u);
- vShade=face==0?1.:face==1?.5:face==2?.82:.66;
- vFar=0;vFade=0;vFadeProgress=0.;
- vec4 view=uView*vec4(vec3(uOrigin-block.xyz)-fraction.xyz+cell+point/16.,1.);
- vFogDepth=-view.z;gl_Position=uProjection*view;
+ int i=gl_VertexID>>2;
+ uint k=uint(gl_VertexID&3);
+ uvec4 q=texelFetch(uQuads,ivec2(i&${PAGE_WIDTH - 1},i>>${Math.log2(PAGE_WIDTH)}),0);
+ uint a=q.x,b=q.y,s=q.z,f=q.w;
+ ${terrainVertex(false)}
+ id=int(b>>16u);
+ side=shade;
+ uv=faceUv(face,p)/16.;
+ lightness=float(light)/3.;
+ int j=int(f>>16u);
+ ivec4 o=texelFetch(uOrigins,ivec2(j&255,j>>8),0);
+ flags=o.w;
+ project(vec3(o.xyz-block.xyz)-fraction.xyz+p/16.);
 }`
+const modelVertex = `${vertexHeader}
+layout(location=0) in vec3 point;
+layout(location=1) in vec2 tex;
+layout(location=2) in vec4 color;
+layout(location=3) in uint data;
+layout(location=4) in vec3 cell;
+uniform ivec3 uOrigin;
+out vec4 fallback;
+void main(){
+ uv=tex/16.;id=int(data&65535u);lightness=color.a;fallback=color;
+ int f=int(data>>16u);
+ side=f==0?1.:f==1?.5:f==2?.82:.66;
+ flags=0;
+ project(vec3(uOrigin-block.xyz)-fraction.xyz+cell+point/16.);
+}`
+
+// RGBA8UI carries the exact layer bytes, tint and alpha mode. Keep the
+// solid program free of discard so it can reject occluded fragments early.
+function fragmentSource(solid: boolean, model: boolean) {
+  return `${frameBlock}
+uniform highp sampler2DArray uAtlas;
+uniform highp usampler2D uMaterialTable;
+uniform sampler2D uColorTable;
+uniform float uTranslucent;
+${model ? 'in vec4 fallback;' : ''}
+in vec2 uv;flat in int id;in float lightness;flat in float side;
+flat in int flags;in float depth;
+out vec4 result;
+void main(){
+ ${
+   solid || model
+     ? ''
+     : `if((flags&6)!=0){
+  int t=(block.w-(flags>>3))&${CLOCK_MASK};
+  float noise=fract(52.9829189*fract(dot(gl_FragCoord.xy,vec2(.06711056,.00583715))));
+  if(((flags&4)!=0)==(noise<min(1.,float(t)/${FADE_MS}.)))discard;
+ }`
+ }
+ ivec2 at=ivec2(id&255,id>>8);
+ vec3 base=${model ? 'fallback.rgb' : 'texelFetch(uColorTable,at,0).rgb'};
+ uvec4 e=texelFetch(uMaterialTable,at,0);
+ uint layer=e.r+256u*e.g;
+ vec4 p=vec4(base,1.);
+ if(id>0&&layer>0u){
+  vec2 q=${model ? 'clamp(uv,vec2(.00001),vec2(.99999))' : 'fract(uv+.00001)'};
+  p=textureGrad(uAtlas,vec3(q.x,1.-q.y,float(layer)-1.),dFdx(uv)*vec2(1.,-1.),dFdy(uv)*vec2(1.,-1.));
+  if(e.b>0u)p.rgb*=tints[e.b];
+  ${solid ? 'if(p.a<.99)p.rgb=mix(base,p.rgb,p.a);' : ''}
+ }
+ float alpha=1.;
+ ${
+   solid
+     ? ''
+     : `if(uTranslucent>.5){
+   if(p.a<.001)discard;
+   alpha=${model ? 'p.a' : 'max(p.a,.55)*.78'};
+ }else if((flags&1)!=0){p.rgb=mix(base,p.rgb,p.a);}
+ else if(e.a!=0u&&p.a<.3)discard;`
+ }
+ vec3 c=mix(p.rgb*side*(.42+.58*lightness),fog.xyz,smoothstep(fraction.w,fog.w,depth));
+ result=vec4(mix(c*12.92,pow(c,vec3(.41666))*1.055-.055,vec3(greaterThan(c,vec3(.0031308))))*alpha,alpha);
+}`
+}
 export function glWorld(
   canvas: HTMLCanvasElement,
   uv: string,
@@ -198,30 +157,16 @@ export function glWorld(
   }
   function upload(page: number, start: number, quads: Uint32Array) {
     bind(0, pages[page]!)
-    // A range spans a partial first row, whole rows and a partial last row.
-    let quad = start
-    const end = start + quads.length / 4
-    while (quad < end) {
-      const column = quad % PAGE_WIDTH
-      const row = Math.floor(quad / PAGE_WIDTH)
-      const rows = column === 0 ? Math.floor((end - quad) / PAGE_WIDTH) : 0
-      const width = rows > 0 ? PAGE_WIDTH : Math.min(PAGE_WIDTH - column, end - quad)
-      const height = Math.max(1, rows)
-      const offset = (quad - start) * 4
-      gl.texSubImage2D(
-        gl.TEXTURE_2D,
-        0,
-        column,
-        row,
-        width,
-        height,
-        gl.RGBA_INTEGER,
-        gl.UNSIGNED_INT,
-        quads,
-        offset
-      )
-      quad += width * height
-    }
+    uploadRows(
+      gl,
+      quads,
+      PAGE_WIDTH,
+      gl.RGBA_INTEGER,
+      gl.UNSIGNED_INT,
+      start,
+      start + quads.length / 4,
+      start
+    )
   }
 
   const helpers = glPrimitives(gl)
@@ -232,7 +177,7 @@ export function glWorld(
     gl.activeTexture(gl.TEXTURE0 + unit)
     gl.bindTexture(array ? gl.TEXTURE_2D_ARRAY : gl.TEXTURE_2D, texture)
   }
-  const table = glTexture(gl, 2, gl.RGBA8, 256, 16),
+  const table = glTexture(gl, 2, gl.RGBA8UI, 256, 16),
     colors = glTexture(gl, 3, gl.RGBA8, 256, 16)
   let atlas: WebGLTexture | null = null,
     pixels: Uint8Array | undefined,
@@ -242,18 +187,8 @@ export function glWorld(
   function sync(a: WorldAtlas) {
     if (a.pixels !== pixels) {
       gl.deleteTexture(atlas)
-      atlas = gl.createTexture()
-      bind(4, atlas, true)
-      gl.texStorage3D(
-        gl.TEXTURE_2D_ARRAY,
-        1 + Math.log2(a.size),
-        gl.SRGB8_ALPHA8,
-        a.size,
-        a.size,
-        a.layers
-      )
-      gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_MAG_FILTER, gl.NEAREST)
-      gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_MIN_FILTER, gl.NEAREST_MIPMAP_LINEAR)
+      gl.activeTexture(gl.TEXTURE0 + 4)
+      atlas = atlasTexture(gl, a.size, a.layers, true)
       if (anisotropy)
         gl.texParameterf(gl.TEXTURE_2D_ARRAY, anisotropy.TEXTURE_MAX_ANISOTROPY_EXT, 4)
       pixels = a.pixels
@@ -279,7 +214,7 @@ export function glWorld(
     uploaded = a.uploaded
     bind(2, table)
     if (version !== a.version)
-      gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, 256, 16, gl.RGBA, gl.UNSIGNED_BYTE, a.table)
+      gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, 256, 16, gl.RGBA_INTEGER, gl.UNSIGNED_BYTE, a.table)
     bind(3, colors)
     if (version !== a.version)
       gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, 256, 16, gl.RGBA, gl.UNSIGNED_BYTE, a.colors)
@@ -314,7 +249,7 @@ export function glWorld(
     gl.uniform1f(program.alpha, +blend)
     return program
   }
-  if (lost) canvas.addEventListener('webglcontextlost', lost)
+  const releaseContext = watchContext(canvas, gl, lost)
   return {
     maxLayers: gl.getParameter(gl.MAX_ARRAY_TEXTURE_LAYERS),
     primitive: helpers.create,
@@ -431,7 +366,7 @@ export function glWorld(
       gl.bindVertexArray(null)
     },
     dispose() {
-      if (lost) canvas.removeEventListener('webglcontextlost', lost)
+      releaseContext()
       helpers.dispose()
       for (const p of programs) gl.deleteProgram(p.p)
       for (const t of [...pages, origin, atlas, table, colors]) gl.deleteTexture(t)

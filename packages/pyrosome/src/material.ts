@@ -1,6 +1,6 @@
-import { surfacePipeline } from './pipeline'
+import { writable, surfacePipeline } from './pipeline'
 import { tryGpu } from './fallback'
-import { glSurface, linkProgram, glTexture } from './program'
+import { watchContext, glSurface, linkProgram, glTexture } from './program'
 import { createTarget } from './target'
 import { perDevice } from './device'
 import { glMaterialShader, gpuMaterialShader } from './materialShader'
@@ -36,7 +36,7 @@ export function glMaterial(canvas: HTMLCanvasElement, lost: () => void): Materia
     gl.bindTexture(gl.TEXTURE_2D, blank)
   }
   const sizes = new Int32Array(14)
-  canvas.addEventListener('webglcontextlost', lost)
+  const releaseContext = watchContext(canvas, gl, lost)
   return {
     upload(slot, image, frame = -1) {
       gl.activeTexture(gl.TEXTURE0 + slot)
@@ -82,7 +82,7 @@ export function glMaterial(canvas: HTMLCanvasElement, lost: () => void): Materia
       gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 2 * (params[18]! + 1), 5 + params[19]!)
     },
     dispose() {
-      canvas.removeEventListener('webglcontextlost', lost)
+      releaseContext()
       for (const texture of textures) gl.deleteTexture(texture)
       gl.deleteTexture(blank)
       gl.deleteProgram(program)
@@ -108,10 +108,7 @@ export async function gpuMaterial(
   const { device, format, programs: program } = gpu
   const target = createTarget(canvas, device, format, lost)
   if (!target) return null
-  const buffer = device.createBuffer({
-    size: bytes,
-    usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST
-  })
+  const buffer = writable(device, bytes)
   const sampler = device.createSampler({ minFilter: 'linear', magFilter: 'nearest' })
   const textures: (GPUTexture | null)[] = Array(7).fill(null)
   const blank = device.createTexture({

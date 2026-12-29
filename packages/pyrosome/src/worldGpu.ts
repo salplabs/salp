@@ -1,4 +1,16 @@
-import { surfacePipeline, tileLayout } from './pipeline'
+import {
+  bindings,
+  writable,
+  bind,
+  bindingLayout,
+  uniformSlot,
+  vertexStorage,
+  fragmentStorage,
+  arraySlot,
+  samplerSlot,
+  surfacePipeline,
+  tileLayout
+} from './pipeline'
 import { perDevice } from './device'
 import { gpuPrimitive } from './primitive'
 import { createTarget } from './target'
@@ -13,12 +25,7 @@ import {
 
 const shader = (faceUv: string) => `
 struct Frame {view:mat4x4f,proj:mat4x4f,block:vec4i,fraction:vec4f,fog:vec4f,tints:array<vec4f,6>}
-@group(0) @binding(0) var<uniform> u:Frame;
-@group(0) @binding(1) var atlas:texture_2d_array<f32>;
-@group(0) @binding(2) var pixels:sampler;
-@group(0) @binding(3) var<storage,read> table:array<u32>;
-@group(0) @binding(4) var<storage,read> colors:array<u32>;
-@group(0) @binding(5) var<storage,read> origins:array<vec4i>;
+${bindings('<uniform> u:Frame', ' atlas:texture_2d_array<f32>', ' pixels:sampler', '<storage,read> table:array<u32>', '<storage,read> colors:array<u32>', '<storage,read> origins:array<vec4i>')}
 @group(1) @binding(0) var<storage,read> data:array<u32>;
 override mode:u32=0u;
 struct Out{
@@ -93,8 +100,7 @@ fn cell(i:u32)->f32{
 // One dispatch per level for all layers appended this frame. Sample in linear
 // light and encode to sRGB explicitly because storage views are unorm.
 const mipShader = `
-@group(0) @binding(0) var src:texture_2d_array<f32>;
-@group(0) @binding(1) var dst:texture_storage_2d_array<rgba8unorm,write>;
+${bindings(' src:texture_2d_array<f32>', ' dst:texture_storage_2d_array<rgba8unorm,write>')}
 @compute @workgroup_size(8,8) fn mip(@builtin(global_invocation_id) id:vec3u){
  if(any(id.xy>=textureDimensions(dst))){return;}
  let q=vec2i(id.xy)*2;
@@ -105,22 +111,16 @@ const mipShader = `
 }`
 const tileFormat = 'rgba8unorm-srgb'
 async function compile(device: GPUDevice, format: GPUTextureFormat, uv: string) {
-  const storage = (binding: number, visibility: number) => ({
-    binding,
-    visibility,
-    buffer: { type: 'read-only-storage' as const }
-  })
-  const global = device.createBindGroupLayout({
-    entries: [
-      { binding: 0, visibility: 3, buffer: {} },
-      { binding: 1, visibility: 2, texture: { viewDimension: '2d-array' } },
-      { binding: 2, visibility: 2, sampler: {} },
-      storage(3, 2),
-      storage(4, 2),
-      storage(5, 1)
-    ]
-  })
-  const local = device.createBindGroupLayout({ entries: [storage(0, 1)] })
+  const global = bindingLayout(
+    device,
+    uniformSlot,
+    arraySlot,
+    samplerSlot,
+    fragmentStorage,
+    fragmentStorage,
+    vertexStorage
+  )
+  const local = bindingLayout(device, vertexStorage)
   const layout = device.createPipelineLayout({ bindGroupLayouts: [global, local] })
   const module = device.createShaderModule({ code: shader(uv) })
   const mip = device.createShaderModule({ code: mipShader })
@@ -173,14 +173,13 @@ export async function gpuWorld(
   if (!target) return null
   const queue = device.queue
   const allocate = (size: number, usage: number = GPUBufferUsage.STORAGE) =>
-    device.createBuffer({ size: Math.ceil(size / 4) * 4, usage: usage | GPUBufferUsage.COPY_DST })
+    writable(device, size, usage)
   const pair = new Int16Array(2)
   const uniform = allocate(272, GPUBufferUsage.UNIFORM),
     table = allocate(16384),
     colors = allocate(16384)
   let origins = allocate(16)
-  const group = (buffer: GPUBuffer) =>
-    device.createBindGroup({ layout: local, entries: [{ binding: 0, resource: { buffer } }] })
+  const group = (buffer: GPUBuffer) => bind(device, local, { buffer })
   const pages: ({ buffer: GPUBuffer; group: GPUBindGroup } | undefined)[] = []
   let frame: GPUBindGroup | undefined, texture: GPUTexture
   let pixels: Uint8Array | undefined,
@@ -231,16 +230,7 @@ export async function gpuWorld(
         range.format = tileFormat
         range.usage = GPUTextureUsage.TEXTURE_BINDING
         const src = texture.createView(range)
-        compute.setBindGroup(
-          0,
-          device.createBindGroup({
-            layout,
-            entries: [
-              { binding: 0, resource: src },
-              { binding: 1, resource: dst }
-            ]
-          })
-        )
+        compute.setBindGroup(0, bind(device, layout, src, dst))
         const size = Math.ceil((a.size >> level) / 8)
         compute.dispatchWorkgroups(size, size, layers)
       }
@@ -253,24 +243,20 @@ export async function gpuWorld(
       queue.writeBuffer(table, 0, a.table)
       queue.writeBuffer(colors, 0, a.colors)
     }
-    frame ??= device.createBindGroup({
-      layout: global,
-      entries: [
-        { binding: 0, resource: { buffer: uniform } },
-        {
-          binding: 1,
-          resource: texture.createView({
-            dimension: '2d-array',
-            format: tileFormat,
-            usage: GPUTextureUsage.TEXTURE_BINDING
-          })
-        },
-        { binding: 2, resource: sampler },
-        { binding: 3, resource: { buffer: table } },
-        { binding: 4, resource: { buffer: colors } },
-        { binding: 5, resource: { buffer: origins } }
-      ]
-    })
+    frame ??= bind(
+      device,
+      global,
+      { buffer: uniform },
+      texture.createView({
+        dimension: '2d-array',
+        format: tileFormat,
+        usage: GPUTextureUsage.TEXTURE_BINDING
+      }),
+      sampler,
+      { buffer: table },
+      { buffer: colors },
+      { buffer: origins }
+    )
   }
   function use(mode: number) {
     if (current !== mode) pass.setPipeline(pipelines[(current = mode)]!)

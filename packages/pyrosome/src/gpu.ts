@@ -1,4 +1,13 @@
-import { surfacePipeline } from './pipeline'
+import {
+  bindings,
+  writable,
+  bind,
+  bindingLayout,
+  uniformSlot,
+  imageSlot,
+  samplerSlot,
+  surfacePipeline
+} from './pipeline'
 import { spriteTextures } from './spriteTextures'
 import { gpuPrimitive } from './primitive'
 import { gpuGround } from './ground'
@@ -20,9 +29,7 @@ struct Vertex {
   @location(0) uv: vec2f,
   @location(1) tint: vec4f
 }
-@group(0) @binding(0) var<uniform> transform: mat4x4f;
-@group(0) @binding(1) var sprite: texture_2d<f32>;
-@group(0) @binding(2) var pixels: sampler;
+${bindings('<uniform> transform: mat4x4f', ' sprite: texture_2d<f32>', ' pixels: sampler')}
 @vertex fn vertex(@builtin(vertex_index) i:u32, @location(0) center:vec3f,
   @location(1) q:vec4f, @location(2) extent:vec2f, @location(3) tint:vec4f,
   @location(4) rect:vec4f) -> Vertex {
@@ -39,13 +46,7 @@ override mode:u32;
 
 async function compile(device: GPUDevice, format: GPUTextureFormat, samples: number) {
   const module = device.createShaderModule({ code: shader })
-  const layout = device.createBindGroupLayout({
-    entries: [
-      { binding: 0, visibility: GPUShaderStage.VERTEX, buffer: {} },
-      { binding: 1, visibility: GPUShaderStage.FRAGMENT, texture: {} },
-      { binding: 2, visibility: GPUShaderStage.FRAGMENT, sampler: {} }
-    ]
-  })
+  const layout = bindingLayout(device, uniformSlot, imageSlot, samplerSlot)
   const pipelineLayout = device.createPipelineLayout({ bindGroupLayouts: [layout] })
   function pipeline(mode: BillboardMode | 'glow', layout: (typeof spriteLayouts)[number]) {
     const buffers: GPUVertexBufferLayout[] = []
@@ -128,18 +129,8 @@ export async function createBillboardSurface(
     let disposed = false
     const packed = new SpriteStream()
     let vertices: GPUBuffer | undefined
-    const transform = device.createBuffer({
-      size: 64,
-      usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST
-    })
-    const bindings = device.createBindGroup({
-      layout,
-      entries: [
-        { binding: 0, resource: { buffer: transform } },
-        { binding: 1, resource: texture.createView() },
-        { binding: 2, resource: sampler }
-      ]
-    })
+    const transform = writable(device, 64)
+    const bindings = bind(device, layout, { buffer: transform }, texture.createView(), sampler)
     return {
       draw(matrix: Float32Array<ArrayBuffer>, stream: Float32Array<ArrayBuffer>, count: number) {
         if (!count) return
@@ -150,10 +141,7 @@ export async function createBillboardSurface(
         if (!vertices || vertices.size < length * 4) {
           capacity = Math.max(capacity, count)
           vertices?.destroy()
-          vertices = device.createBuffer({
-            size: 4 * (capacity * stride + prefix),
-            usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST
-          })
+          vertices = writable(device, 4 * (capacity * stride + prefix), GPUBufferUsage.VERTEX)
         }
         device.queue.writeBuffer(transform, 0, matrix)
         device.queue.writeBuffer(vertices, 0, compact ? packed.data : stream, 0, length)

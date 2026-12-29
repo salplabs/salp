@@ -1,4 +1,14 @@
-import { surfacePipeline } from './pipeline'
+import {
+  bindings,
+  writable,
+  bind,
+  bindingLayout,
+  uniformSlot,
+  vertexStorage,
+  imageSlot,
+  samplerSlot,
+  surfacePipeline
+} from './pipeline'
 import { corners, masks, refresh, entityFragment, EntityUniforms } from './entityUniforms'
 import type { EntityImage, EntityMesh, EntityPass } from './entity'
 import { createBillboardSurface } from './gpu'
@@ -24,32 +34,23 @@ function covered(image: EntityImage, rect?: import('./entity').PixelRect) {
 const shader = (solid = false) => `
 
 struct Draw {clip:mat4x4f,world:mat4x4f,anim:vec4f,light:vec4f,tint:vec4f,dye:vec4f,overlay:vec4f,options:vec4f}
-@group(0) @binding(0) var<uniform> u:Draw;
-@group(0) @binding(1) var<storage,read> bones:array<u32>;
-@group(0) @binding(2) var<storage,read> pose:array<vec4f>;
-@group(0) @binding(3) var<storage,read> visible:array<u32>;
-@group(0) @binding(4) var pixels:sampler;
-@group(0) @binding(5) var base:texture_2d<f32>;
-@group(0) @binding(6) var layer1:texture_2d<f32>;
-@group(0) @binding(7) var layer2:texture_2d<f32>;
-@group(0) @binding(8) var layer3:texture_2d<f32>;
+${bindings('<uniform> u:Draw', '<storage,read> bones:array<u32>', '<storage,read> pose:array<vec4f>', '<storage,read> visible:array<u32>', ' pixels:sampler', ' base:texture_2d<f32>', ' layer1:texture_2d<f32>', ' layer2:texture_2d<f32>', ' layer3:texture_2d<f32>')}
 fn flag(bit:u32)->bool{return (u32(u.options.x)&bit)!=0u;}
 struct Out{@builtin(position) clip:vec4f,@location(0) tex:vec2f,@location(1) shade:f32,@location(2) depth:f32}
 @vertex fn vertex(@builtin(vertex_index) id:u32,@location(0) origin:vec3f,@location(1) normal:vec3f,@location(2) uv:vec2f)->Out{
  let bone=(bones[id>>1u]>>((id&1u)*16u))&65535u;
  return project(bone,origin,normal,uv);
 }
-fn record(i:u32)->vec4f{
- return bitcast<vec4f>(vec4u(bones[i],bones[i+1u],bones[i+2u],bones[i+3u]));
-}
+// The two entry points never access both views of binding 1.
+@group(0) @binding(1) var<storage,read> boxes:array<vec4f>;
 @vertex fn box(@builtin(vertex_index) v:u32,@builtin(instance_index) index:u32)->Out{
- let i=index*32u;
- let lo=record(i);let hi=record(i+4u);
+ let i=index*8u;
+ let lo=boxes[i];let hi=boxes[i+1u];
  let origin=select(lo.xyz,hi.xyz,((vec3u(${masks})>>vec3u(v))&vec3u(1u))!=vec3u(0u));
  let f=v>>2u;
  var n=vec3f(0.);
  n[f>>1u]=f32(f&1u)*2.-1.;
- let r=record(i+8u+4u*f);
+ let r=boxes[i+2u+f];
  let uv=select(r.xy,r.zw,(vec2u(v)&vec2u(1u,2u))!=vec2u(0u));
  return project(u32(lo.w),origin,n,uv);
 }
@@ -74,22 +75,18 @@ fn over(a:vec4f,b:vec4f)->vec4f{return vec4f(mix(a.rgb,b.rgb,b.a),max(a.a,b.a));
 async function compile(device: GPUDevice, format: GPUTextureFormat, sampleCount: number) {
   const module = device.createShaderModule({ code: shader() })
   const solid = device.createShaderModule({ code: shader(true) })
-  const layout = device.createBindGroupLayout({
-    entries: [
-      { binding: 0, visibility: 3, buffer: { type: 'uniform' } },
-      ...[1, 2, 3].map(binding => ({
-        binding,
-        visibility: GPUShaderStage.VERTEX,
-        buffer: { type: 'read-only-storage' as const }
-      })),
-      { binding: 4, visibility: GPUShaderStage.FRAGMENT, sampler: {} },
-      ...[5, 6, 7, 8].map(binding => ({
-        binding,
-        visibility: GPUShaderStage.FRAGMENT,
-        texture: {}
-      }))
-    ]
-  })
+  const layout = bindingLayout(
+    device,
+    uniformSlot,
+    vertexStorage,
+    vertexStorage,
+    vertexStorage,
+    samplerSlot,
+    imageSlot,
+    imageSlot,
+    imageSlot,
+    imageSlot
+  )
   const pipelineLayout = device.createPipelineLayout({ bindGroupLayouts: [layout] })
   const pipelines = await Promise.all(
     Array.from({ length: 18 }, (_, slot) => {
@@ -250,10 +247,7 @@ export async function gpuEntity(
         const data = uniforms.pack(list)
         if (!params || params.size < data.byteLength) {
           params?.destroy()
-          params = device.createBuffer({
-            size: data.byteLength,
-            usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST
-          })
+          params = writable(device, data.byteLength)
           slots.length = 0
         }
         device.queue.writeBuffer(
@@ -316,18 +310,16 @@ export async function gpuEntity(
           slot.images[2] !== maps[2] ||
           slot.images[3] !== maps[3]
         ) {
-          const group = device.createBindGroup({
+          const group = bind(
+            device,
             layout,
-            entries: [
-              { binding: 0, resource: { buffer: params!, offset: i * uniforms.stride, size: 224 } },
-              ...[b.bones, b.pose, b.state].map((buffer, binding) => ({
-                binding: binding + 1,
-                resource: { buffer }
-              })),
-              { binding: 4, resource: sampler },
-              ...[0, 1, 2, 3].map(j => ({ binding: 5 + j, resource: image(maps[j] ?? maps[0]!) }))
-            ]
-          })
+            { buffer: params!, offset: i * uniforms.stride, size: 224 },
+            { buffer: b.bones },
+            { buffer: b.pose },
+            { buffer: b.state },
+            sampler,
+            ...[0, 1, 2, 3].map(j => image(maps[j] ?? maps[0]!))
+          )
           slots[i] = slot = { mesh: m, images: maps.slice(), group }
         }
         const next =
