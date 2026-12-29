@@ -32,7 +32,35 @@ Write TypeScript with the same discipline as native systems code, obsessing over
 
 ## Complex scene measurements
 
-On Apple M6, macOS 27.0.1, Node 26.12.1, headless Chrome under `nice`, one 1280 × 720 canvas per view, DPR 1. Models use single sampling here. Terrain keeps its four-sample target. The same benchmark ran on the engine before this work (`aca94e3`) and on this branch, alternating and swapping the order over three rounds of 60 frames each, after 12 warm frames. Each cell is the median of the rounds, as median / p95 in milliseconds. Results vary with load and core scheduling. The 16.67 ms headless frame interval cannot establish 120 Hz presentation or input-to-photon latency.
+### Repeated geometry, particle streams and compiler delivery
+
+The same headless Chrome stress harness ran against `c1e68ab` and this revision, in alternating order with the second round reversed. Each run warmed up for 12 frames and measured 45 at 1280 × 720, DPR 1, without model AA. Each cell gives the median of three medians, the median of three p95s and the largest maximum in milliseconds. One-minute load averages ranged from 6.49 to 11.53. Both frame hashes matched the baseline in every pair. The headless surface runs at 60 Hz.
+
+| Backend | Fixture         |           CPU before |             CPU after |              GPU before |             GPU after |
+| ------- | --------------- | -------------------: | --------------------: | ----------------------: | --------------------: |
+| WebGPU  | combined:50000  |  2.005 / 2.84 / 5.57 |   1.9 / 2.455 / 3.155 |   6.095 / 6.291 / 7.602 | 4.719 / 4.784 / 7.209 |
+| WebGPU  | crowd:50000     |  3.25 / 3.97 / 4.905 |   2.73 / 3.745 / 7.66 |   2.359 / 2.359 / 2.556 | 1.704 / 1.704 / 1.966 |
+| WebGPU  | particles:50000 |  1.715 / 2.17 / 5.55 |   1.64 / 2.245 / 5.21 |    0.59 / 0.655 / 0.655 |  0.59 / 0.655 / 0.655 |
+| WebGL2  | combined:50000  |  1.87 / 2.14 / 4.535 |   1.51 / 2.18 / 4.475 | 7.704 / 12.711 / 14.416 | 7.53 / 12.268 / 14.87 |
+| WebGL2  | crowd:50000     | 2.83 / 3.415 / 5.415 |    2.89 / 4.27 / 7.82 |    2.416 / 2.67 / 3.017 | 2.416 / 2.448 / 2.705 |
+| WebGL2  | particles:50000 | 0.91 / 1.305 / 2.815 | 1.185 / 1.785 / 5.505 |   0.646 / 0.662 / 0.996 | 0.654 / 0.683 / 0.908 |
+
+- The crowd uses 25 pages for 3,125 independent poses. Identical translated boxes cost 16 bytes each plus one 960-byte template per page, or 16.48 bytes per cube here, excluding poses and visibility. Nonmatching shapes can still cost 960 bytes each. The private compiler reuses scratch columns up to 256 boxes. Reading the public columns or attributes restores ordinary mutable arrays. Edited and borrowed meshes retain their CPU data.
+- Peak sampled JS heap plus backing storage fell from 183,727,553 to 80,437,497 bytes on WebGPU and from 180,022,174 to 81,819,543 on WebGL2. After close and GC the totals were 4,301,116 and 6,634,342. Sampled allocations per frame increased from 19,860 to 32,249 bytes on WebGPU. The 2 ms crowd CPU goal remains open. WebGPU hierarchy and submission p95 were 1.145 and 2.37 ms, WebGL2 1.425 and 2.24. A larger page cut draws to three but raised WebGPU CPU p95 from 3.08 to 3.885 ms in a separate trial.
+- With at least 32 sprites sharing orientation and UVs, each upload has nine floats per sprite plus eight constants per batch. At 50,000 this reduced total WebGPU uploads from 3,400,256 to 1,800,384 bytes and WebGL2 from 3,400,000 to 1,800,000. The original 68-byte CPU record remains. Packing costs another 1.8 MB of staging and increased WebGL2 submission p95 from 0.125 to 0.57 ms. Varying orientation or UVs keeps the full stream.
+- WebGPU draws terrain in four-vertex strips and skips discard when every uploaded base texel passes the alpha cutoff. Combined entity and terrain p95 were 2.032 and 2.753 ms. The two WebGL2 context queries gave 6.073 and 6.237 ms. Their sum includes scheduling waits, so it cannot establish a hardware limit. The combined target is below 6 ms.
+- The [size test](../packages/pyrosome/bench/size.test.mjs) measures the ungrouped distribution, down from 46,712 to 46,630 gzip bytes. Its new limit is below 46,632. The 32,000-byte goal remains open. The old grouped test remains an additional guard only. Release IDE JS went from 2,845,356 to 2,727,561 gzip bytes across all chunks. Including 27,807 for the separate compiler gives 2,755,368, or 86,576 below #103. The JS chunk count changed from 198 to 244. The saving includes changes in splitting.
+- The IDE waits for the compiler module on first import. Hosts without that alias instantiate the embedded release bytes synchronously. Six fresh local IDE loads returned 4.25 for the first expression, `math.sqrt(16)+.25F`. Median import through evaluation fell from 20.1 to 10.1 ms. This excludes navigation, server latency and preview rendering.
+
+The release compiler has a 28 KiB gzip guard. A separate size probe of the ungrouped entries measured 46,631 bytes with the original shader strings, 46,031 with whitespace removed and 36,507 with the detected shader literals replaced by empty strings. The last build cannot draw. Reaching 32,000 needs changes outside shader text too.
+
+A second paired sweep used 20 measured frames per run. Both frame hashes matched in all three pairs on each backend. WebGPU GPU p95 for 10,000 animated cubes fell from 1.18 to 0.852 ms, for 50,000 from 3.015 to 2.163 ms and for one moving joint in 50,000 cubes from 2.753 to 2.097 ms. Terrain alone at 524,288 quads went from 5.439 to 5.571 ms on WebGPU and 5.998 to 5.973 ms on WebGL2. The 50,000-cube model CPU p95 went from 2.01 to 2.15 ms on WebGPU and 1.915 to 1.825 on WebGL2.
+
+The separate 45-frame guard run failed. Crowd CPU p95 reached 6.97 / 6.265 ms and particle CPU 5.91 / 5.855 ms on WebGPU / WebGL2. Combined WebGPU CPU p95 was 4.91 ms and WebGL2 GPU p95 was 12.228 ms. With 6× CPU throttling over 12 frames the crowd, particles and combined cases took 14.165, 8.335 and 9.53 ms CPU p95 on WebGPU and 10.11, 6.4 and 7.325 ms on WebGL2. Throttling cannot reproduce a phone GPU.
+
+### Earlier comparison ending at c1e68ab
+
+On Apple M6, macOS 27.0.1, Node 26.12.1, headless Chrome under `nice`, one 1280 × 720 canvas per view, DPR 1. Models use single sampling here. Terrain keeps its four-sample target. The same benchmark ran on the engine before this work (`aca94e3`) and on `c1e68ab`, alternating and swapping the order over three rounds of 60 frames each, after 12 warm frames. Each cell is the median of the rounds, as median / p95 in milliseconds. Results vary with load and core scheduling. The 16.67 ms headless frame interval cannot establish 120 Hz presentation or input-to-photon latency.
 
 | Backend | Fixture         |    CPU before |   CPU after |   GPU before |    GPU after |
 | ------- | --------------- | ------------: | ----------: | -----------: | -----------: |
@@ -56,7 +84,7 @@ Terrain alone (`world:524288`, four rounds of 120 frames) kept its WebGPU time, 
 - The world moves across packed terrain, replaces a 2,048-quad page and edits one record per frame. This measures rendering and streaming after meshing. At 1,048,576 quads the indexed WebGPU path took 5.18 / 8.26 / 8.39 ms on the GPU. Culling and merging require the mesher's visibility, lighting and UV information. Dropping small faces or changing resolution would change coverage. The combined fixture uses 262,144 terrain quads in a second view, the animated model, blended particles and a changing Tape revision. GPU time sums both views. A real IDE compositor and operating-system input are outside this fixture.
 - Frames include the rAF harness and allocation sampling. In the 50,000-cube WebGPU crowd, sampled peak JS heap / backing storage was 46.81 / 133.65 MB, dropping to 2.02 / 1.09 MB after close and GC, from 2.01 / 1.09 MB before open. These are sampled high-water marks during playback, excluding GPU residency and worker heap. Allocation is still measurable, particularly in cube patch compilation, controller results and matrix updates. The frame budgets remain open.
 
-### Limits and variability
+### Earlier limits and variability
 
 The targets are p95 CPU ≤4 ms and p95 GPU ≤6 ms. The crowd misses the CPU target narrowly (4.25 ms on WebGPU, 4.37 ms on WebGL2). The combined scene misses the GPU target narrowly on WebGPU (6.1 ms) and clearly on WebGL2 (12.9 ms). On a busy computer the crowd and the particles take longer: earlier 40-frame runs recorded a CPU p95 of 7.29 and 5.58 ms.
 
@@ -75,7 +103,7 @@ RATE=6 FRAMES=20 nice pnpm -C packages/pyrosome bench:browser --stress
 CASES='model:10000 sparse:50000 particles:10000' FRAMES=8 nice pnpm -C packages/pyrosome bench:browser --stress --aa --loss
 ```
 
-`BACKENDS='gpu gl'` selects the backend order. `RAW=1` includes the individual rows. The stress guard fails on missing GPU timing, CPU p95 above 4 ms, GPU p95 above 6 ms and structural regressions in uploads, sorting, dispatch and draw counts. It currently reports misses. WebGPU uses pass timestamps and WebGL2 uses disjoint timer queries per context. Unsupported timers give no GPU result. Upload counters track explicit stream writes, excluding initial mapped buffers. CDP samples allocations at 8 KiB intervals. The harness polls heap use every 50 ms during the trace.
+`BACKENDS='gpu gl'` selects the backend order. `RAW=1` includes the individual rows. The stress guard also checks the 2 ms crowd CPU target, 90.5 MB crowd memory ceiling, 2 MB particle stream ceiling and strict combined GPU target at 50,000. It fails on missing GPU timing, CPU p95 above 4 ms, GPU p95 above 6 ms and structural regressions in uploads, sorting, dispatch and draw counts. It currently reports misses. WebGPU uses pass timestamps and WebGL2 uses disjoint timer queries per context. Unsupported timers give no GPU result. Upload counters track explicit stream writes, excluding initial mapped buffers. CDP samples allocations at 8 KiB intervals. The harness polls heap use every 50 ms during the trace.
 
 Remaining acceptance work includes real 120 Hz input and presentation, a phone, controlled Bedrock reference captures, moving transform handles, all gallery and embedded view loss paths and a combined production IDE trace. Check pending-close races and stale asynchronous publication in each consumer. Keep the 42,000-byte size guard and both backends. The site hero now uses WebGL2 and scene primitives. All channels of the 3840 × 1926 image matched the former generator in the local comparison.
 
