@@ -6,7 +6,7 @@
  *
  * Only `states`, `initial_state`, `transitions`, `animations`, `on_entry`,
  * `on_exit` and `blend_transition` are read, so a behavior-pack controller
- * (no animations, commands in its scripts) reads the same way.
+ * (commands and events in its scripts) reads the same way.
  */
 import {
   appendJsoncArrayItem,
@@ -100,6 +100,42 @@ export function readControllerGraph(id: string, controller: unknown): Controller
   }
 }
 
+/** Never offer lossy edits when a row would be silently omitted or flattened. */
+export function controllerProblem(value: unknown): string | null {
+  if (!isObject(value) || !isObject(value.states))
+    return 'Expected a controller with a states object.'
+  if (value.initial_state !== undefined && typeof value.initial_state !== 'string')
+    return 'Expected a state name in initial_state.'
+  const scalar = (item: unknown) =>
+    typeof item === 'string' || typeof item === 'number' || typeof item === 'boolean'
+  for (const [name, state] of Object.entries(value.states)) {
+    if (!name.trim() || !isObject(state)) return 'Expected named state objects.'
+    for (const key of ['animations', 'transitions']) {
+      const list = state[key]
+      if (list === undefined) continue
+      if (
+        !Array.isArray(list) ||
+        !list.every(
+          item =>
+            (key === 'animations' && typeof item === 'string') ||
+            (isObject(item) && Object.keys(item).length > 0 && Object.values(item).every(scalar))
+        )
+      )
+        return 'Check ' + key + ' in state ' + name + '.'
+    }
+    for (const key of ['on_entry', 'on_exit']) {
+      const lines = state[key]
+      if (
+        lines !== undefined &&
+        typeof lines !== 'string' &&
+        !(Array.isArray(lines) && lines.every(line => typeof line === 'string'))
+      )
+        return 'Check ' + key + ' in state ' + name + '.'
+    }
+  }
+  return null
+}
+
 export type StatePosition = { x: number; y: number }
 
 /**
@@ -123,12 +159,14 @@ export function layoutControllerGraph(
         last = column + 2
       }
   const bottoms = new Map<number, number>()
-  const positions: Record<string, StatePosition> = {}
+  const positions: Record<string, StatePosition> = Object.create(null)
   for (const state of graph.states) {
     const column = depth.get(state.name) ?? last
     const y = bottoms.get(column) ?? 0
     bottoms.set(column, y + size.height(state) + size.gap)
-    positions[state.name] = saved[state.name] ?? { x: column * size.column, y }
+    positions[state.name] = Object.hasOwn(saved, state.name)
+      ? saved[state.name]!
+      : { x: column * size.column, y }
   }
   return positions
 }
@@ -178,6 +216,7 @@ export function controllerEdits(root: string, id: string) {
 
   return {
     read,
+    problem: (source: string) => controllerProblem(jsoncNodeValue(source, controller)),
     // Graph labels collapse boolean, number and string conditions to the same text.
     sameTransitions(before: string, after: string, name: string) {
       return JSON.stringify(transitions(before, name)) === JSON.stringify(transitions(after, name))
@@ -291,15 +330,46 @@ export function controllerEdits(root: string, id: string) {
       name: string,
       animations: readonly ControllerStateAnimation[]
     ): string | null {
+      if (animations.some(item => !item.name.trim())) return null
+      const pointer = childPointer(state(name), 'animations')
+      const before = jsoncNodeValue(source, pointer)
       const value = animations.map(entry =>
         entry.weight === null ? entry.name : { [entry.name]: entry.weight }
       )
-      const pointer = childPointer(state(name), 'animations')
-      if (jsoncNodeValue(source, pointer) === undefined)
+      if (before === undefined)
         return value.length
           ? appendJsoncObjectProperty(source, state(name), 'animations', value)
           : source
-      return replaceJsoncValue(source, pointer, value)
+      if (!Array.isArray(before)) return null
+      // Keep the original literals and comments for unchanged rows, including grouped weights.
+      let next: string | null = source
+      let index = 0
+      for (const [at, item] of before.entries()) {
+        const original =
+          typeof item === 'string'
+            ? [[item, null] as const]
+            : isObject(item)
+              ? Object.entries(item)
+              : []
+        if (!original.length || !next) return null
+        const unchanged = original.every(([key, weight], offset) => {
+          const row = animations[index + offset]
+          return row?.name === key && row.weight === (weight === null ? null : text(weight))
+        })
+        if (!unchanged) {
+          if (original.length !== 1) return null
+          if (index >= value.length) {
+            for (let tail = before.length - 1; tail >= at && next; tail--)
+              next = removeJsoncNode(next, childPointer(pointer, tail))
+            return next
+          }
+          next = replaceJsoncValue(next, childPointer(pointer, at), value[index])
+        }
+        index += original.length
+      }
+      for (; index < value.length && next; index++)
+        next = appendJsoncArrayItem(next, pointer, value[index])
+      return next
     },
 
     /** Replace a state's `on_entry` or `on_exit` lines; none removes the key. */

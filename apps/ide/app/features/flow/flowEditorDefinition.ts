@@ -1,3 +1,7 @@
+import type { ControllerLink } from './controllerLinks'
+import { CONTROLLER_LAYOUT } from '../shared/controllerLayout'
+import { editorSessionContext } from '~/workbench/editor/editorDefinitions'
+import type { ModelPreviewContext } from '~/shared/preview/previewContext'
 import { createFlowTab, type FlowEditorCapabilities } from './flowContracts'
 import { recoveryTabInput } from '~/workbench/editor/editorTabRecovery'
 import { hostErrorFromUnknown } from '@salpland/ide-runtime/protocol'
@@ -28,9 +32,10 @@ export function createFlowSession(context: EditorSessionFactoryContext): EditorS
   if (context.tab.kind !== 'flow')
     throw new Error('Flow session factory received another tab kind.')
   const { sourceResource, parseJson, readExternalText } = createSessionTools(context)
+  const layoutPath = context.tab.controllerSide ? CONTROLLER_LAYOUT : FLOW_LAYOUT_FILE
   const readOptionalLayout = async () => {
     try {
-      return await readExternalText(FLOW_LAYOUT_FILE)
+      return await readExternalText(layoutPath)
     } catch (cause) {
       if (hostErrorFromUnknown(cause).code === 'not-found') return undefined
       throw cause
@@ -45,8 +50,15 @@ export function createFlowSession(context: EditorSessionFactoryContext): EditorS
     // The graph reads the text itself, edit by edit, so nobody has to parse the whole file for it.
   ) => sourceResource(path, 'json', parseJson, options?.load, options?.revert, false, true)
   return {
+    context: () => context.services.getContext?.('model'),
     resources: [
-      acquireFlowResource(context.tab.path, context.resources, acquireDocument, readOptionalLayout)
+      acquireFlowResource(
+        context.tab.path,
+        context.resources,
+        acquireDocument,
+        readOptionalLayout,
+        layoutPath
+      )
     ]
   }
 }
@@ -56,7 +68,11 @@ export const flowActionAdapter: EditorActionAdapter<FlowEditorViewState> = {
   writeState: (viewState, state) => void Object.assign(viewState, state),
   createSettingsGroups: () => createFlowActionGroups(),
   createGroups: context =>
-    createFlowActionGroups(context.pane?.capabilities?.flow as FlowEditorCapabilities | undefined)
+    context.session.tab.kind === 'flow' && context.session.tab.controllerSide
+      ? []
+      : createFlowActionGroups(
+          context.pane?.capabilities?.flow as FlowEditorCapabilities | undefined
+        )
 }
 
 export const flowEditorDefinition: EditorPaneDefinition = {
@@ -65,7 +81,14 @@ export const flowEditorDefinition: EditorPaneDefinition = {
     restoreTab: stored => {
       const input = recoveryTabInput(stored)
       return input && typeof stored.documentId === 'string'
-        ? createFlowTab({ ...input, documentId: stored.documentId })
+        ? createFlowTab({
+            ...input,
+            documentId: stored.documentId,
+            controllerSide:
+              stored.controllerSide === 'client' || stored.controllerSide === 'server'
+                ? stored.controllerSide
+                : undefined
+          })
         : null
     }
   },
@@ -89,6 +112,18 @@ export const flowEditorDefinition: EditorPaneDefinition = {
       documents.find(resource => resource.sourcePaths?.some(path => path === FLOW_LAYOUT_FILE))
     return {
       documentKey: tab?.id ?? '',
+      controllerSide: tab?.controllerSide,
+      controllerFocus: tab?.controllerFocus,
+      project: tab?.controllerSide
+        ? editorSessionContext<ModelPreviewContext>(context.session)
+        : null,
+      onOpenFile: ({ path, openerId, focusPart }: ControllerLink) =>
+        context.actions.emit({
+          type: 'open-with',
+          path,
+          openerId,
+          options: focusPart ? { focusPart } : undefined
+        }),
       viewState: context.viewState,
       sourceResource: source,
       layoutResource: layout,

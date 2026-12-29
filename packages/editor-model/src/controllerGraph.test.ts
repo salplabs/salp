@@ -158,3 +158,33 @@ describe('controller graphs', () => {
     expect(edits.setTransitionTarget(source, 'walking', 0, 'swim')).toBeNull()
   })
 })
+
+it('keeps unresolved names, typed weights, comments and other controllers when editing animations', () => {
+  const original = `{"animation_controllers":{"controller.animation.pig.move":{"states":{"default":{"animations":["unknown", /* keep */ {"walk":0.50,"idle":true},"run"],"blend_transition":{"0.0":0.5},"sound_effects":[{"effect":"oink"}]}}},"other":{"states":{}}}}`
+  const rows = edits.read(original).states[0]!.animations
+  expect(
+    edits.setStateAnimations(original, 'default', [
+      ...rows.slice(0, 3),
+      { name: 'rest', weight: null }
+    ])
+  ).toBe(original.replace('"run"', '"rest"'))
+  expect(edits.setStateAnimations(original, 'default', [{ name: '', weight: '1' }])).toBeNull()
+})
+
+it('round trips server commands, events and aliases through state renames', () => {
+  const original = `{"animation_controllers":{"controller.animation.pig.move":{"initial_state":"waiting","states":{"waiting":{"animations":["tick"],"on_entry":["/say hello","@s start"],"on_exit":["/say bye"],"transitions":[{"waiting":"q.is_alive"}]},"other":{"transitions":[{"waiting":true}]}}}}}`
+  expect(edits.problem(original)).toBeNull()
+  expect(edits.renameState(original, 'waiting', 'ready')).toBe(
+    original.replaceAll('"waiting"', '"ready"')
+  )
+  for (const invalid of [
+    '{"animations":123}',
+    '{"transitions":[null]}',
+    '{"on_exit":[{}]}',
+    'false'
+  ]) {
+    expect(
+      edits.problem(original.replace('{"transitions":[{"waiting":true}]}', invalid))
+    ).toBeTruthy()
+  }
+})

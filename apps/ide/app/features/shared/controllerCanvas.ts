@@ -261,6 +261,13 @@ export class ControllerCanvas implements Host {
     this.view.invalidate()
   }
 
+  focusState(name: string): void {
+    const node = this.nodes.get(name)
+    if (node === undefined) return
+    this.select(node)
+    this.view.fit(true)
+  }
+
   /** The place of the only selected card in the window. */
   selectedRect(): DOMRect | null {
     const [node, ...others] = this.selection()

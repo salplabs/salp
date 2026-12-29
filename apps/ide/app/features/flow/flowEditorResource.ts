@@ -27,13 +27,14 @@ export function acquireFlowResource(
       revert?: () => Promise<string | undefined>
     }
   ) => EditorResourceHandle<DocumentResource<unknown>>,
-  readOptionalLayout: () => Promise<string | undefined>
+  readOptionalLayout: () => Promise<string | undefined>,
+  layoutPath = FLOW_LAYOUT_FILE
 ): EditorResourceHandle<FlowResource> {
   const normalizedSource = normalizeDocumentPath(sourcePath)
   const identity = 'flow:' + normalizedSource
   return store.acquire(identity, () => {
     const source = acquireDocument(normalizedSource)
-    const layout = acquireDocument(FLOW_LAYOUT_FILE, {
+    const layout = acquireDocument(layoutPath, {
       load: readOptionalLayout,
       revert: async () => (await readOptionalLayout()) ?? ''
     })

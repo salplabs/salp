@@ -1,3 +1,7 @@
+import type { ControllerSide } from '../../../../app/features/flow/controllerFiles'
+import type { ControllerLink } from '../../../../app/features/flow/controllerLinks'
+import type { ModelPreviewContext } from '../../../../app/shared/preview/previewContext'
+import type { ControllerFlowModel } from '../../../features/flow/ControllerFlow'
 import { createEffect, createMemo, createSignal, untrack } from '@solidjs/signals'
 import { FlowPane } from '../../../../app/features/flow/flowPane'
 import type { EditorPaneHandle } from '../../../../app/workbench/editor/editorRegistry'
@@ -12,6 +16,10 @@ import { codeOptionsOf } from '../json-form/codeOptions'
 import { jsonRowCommandForKey } from '../json-form/rowCommands'
 
 type FlowProps = {
+  controllerSide?: ControllerSide
+  controllerFocus?: { id: string }
+  project?: ModelPreviewContext | null
+  onOpenFile?(link: ControllerLink): void
   documentKey?: string
   filePath?: string
   viewState?: Record<string, unknown>
@@ -59,6 +67,48 @@ export function useNativeFlowPane(input: NativePaneAdapterInput) {
       return () => setPane(null)
     }
     const isCurrent = () => input.isCurrent(session, key)
+    const side = untrack(props).controllerSide
+    if (side) {
+      const model: ControllerFlowModel = {
+        source,
+        layout,
+        side,
+        get controllerFocus() {
+          return props().controllerFocus
+        },
+        get readonly() {
+          return !!props().readonly
+        },
+        get project() {
+          return props().project
+        },
+        openSource: () => {
+          if (isCurrent()) props().onOpenSource?.()
+        },
+        openFile: link => {
+          if (isCurrent()) props().onOpenFile?.(link)
+        }
+      }
+      setHandle({
+        undo: () => !model.readonly && source.undo(),
+        redo: () => !model.readonly && source.redo(),
+        canUndo: () => !model.readonly && source.transactionEntries('undo').length > 0,
+        canRedo: () => !model.readonly && source.transactionEntries('redo').length > 0,
+        revert: () => source.revert(),
+        focusEditor: () => model.focus?.()
+      })
+      setPane({
+        type: 'feature',
+        renderer: 'controller-flow',
+        key,
+        connectionId: Symbol('controller-flow'),
+        model
+      })
+      return () => {
+        setHandle(null)
+        setPane(null)
+      }
+    }
     const current = untrack(
       () =>
         new FlowPane({

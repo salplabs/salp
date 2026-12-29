@@ -1,3 +1,4 @@
+import { controllerSide } from './controllerFiles'
 import { createFlowTab } from './flowContracts'
 import { openSourceDocument } from '~/shared/documentOpeners'
 import type { FileOpenerDefinition } from '~/shared/fileOpeners'
@@ -15,9 +16,18 @@ export const flowFileOpeners: readonly FileOpenerDefinition[] = [
       id: 'flow.open',
       title: 'Open Flow Editor',
       category: 'Flow',
-      keywords: ['flow', 'entity', 'component', 'event', 'graph']
+      keywords: [
+        'flow',
+        'entity',
+        'component',
+        'event',
+        'graph',
+        'animation',
+        'controller',
+        'state'
+      ]
     },
-    supports: ({ fileType }) => fileType === 'entity',
+    supports: ({ fileType }) => fileType === 'entity' || !!controllerSide(fileType),
     open: (request, host) =>
       openSourceDocument(
         host,
@@ -25,11 +35,22 @@ export const flowFileOpeners: readonly FileOpenerDefinition[] = [
         'Could not open Flow Editor',
         (input, documents) => {
           const path = input.path
-          if (!ENTITY_FILE.test(path))
-            throw new Error('Flow Editor only supports behavior-pack entity files.')
-          documents.openSourceEditor(input, document =>
-            createFlowTab({ path: document.path, documentId: document.id })
+          const side = controllerSide(request.fileType)
+          if (!side && !ENTITY_FILE.test(path))
+            throw new Error('Flow Editor supports behavior entities and animation controllers.')
+          const controllerFocus =
+            side && request.focusPart?.kind === 'controller'
+              ? { id: request.focusPart.id }
+              : undefined
+          const opened = documents.openSourceEditor(input, document =>
+            createFlowTab({
+              controllerFocus,
+              controllerSide: side,
+              path: document.path,
+              documentId: document.id
+            })
           )
+          if (controllerFocus) opened.tab.controllerFocus = controllerFocus
         },
         request
       )

@@ -57,3 +57,9 @@ pnpm -C apps/ide test app/features/flow solid/features/flow
 ```
 
 The tests of `editor-flow` edit random files in random ways and compare the graph with one that is read from scratch. They also fail when opening or typing gets slow.
+
+## Animation controllers
+
+The file opener records the Bedrock controller side on the Flow tab. The native adapter mounts `ControllerFlow` for these tabs and binds edits to the canonical document. Both Flow and Model Studio render `studio/ControllerEditor`, which uses the shared `ControllerCanvas` and `controllerEdits` from `@salpland/editor-model`. Model Studio supplies live transition values. Both editors use `salp/controller-layouts.json`, with server layouts keyed separately from client layouts.
+
+Animation aliases belong to the owning entity or attachable. `controllerLinks` resolves them through the project index and shows every matching owner when a controller is shared.

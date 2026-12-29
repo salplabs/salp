@@ -676,3 +676,17 @@ it('stops the sound that plays from its row', async () => {
   fireEvent.click(await screen.findByRole('menuitem', { name: 'Stop sound' }))
   await waitFor(() => expect(stopSound).toHaveBeenCalled())
 })
+
+it('opens an animation controller in Flow from Behaviour', async () => {
+  const { heading } = setup()
+  const behaviour = screen.getByRole('group', { name: 'Behaviour' })
+  fireEvent.contextMenu(within(behaviour).getByRole('button', { name: /^move/ }))
+  flush()
+  const menu = await screen.findByRole('menu', { name: 'Motion and behaviour actions' })
+  fireEvent.click(within(menu).getByRole('menuitem', { name: 'Open in Flow' }))
+  expect(heading.openController).toHaveBeenCalledWith(
+    'controller.animation.pig.move',
+    'clientAnimationController',
+    'flow'
+  )
+})
