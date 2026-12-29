@@ -97,9 +97,15 @@ function compile(
     propertyStrings
   } = spec
   const words = new Map<string, number>()
+  // A length modulo 32 can reject a lookup. The map resolves collisions.
+  let lengths = 0
   const normalize = (text: string) => (caseInsensitive ? text.toLowerCase() : text)
   function add(list: string | undefined, role: number) {
-    if (list) for (const word of list.trim().split(/\s+/)) words.set(normalize(word), role)
+    if (list)
+      for (const word of list.trim().split(/\s+/)) {
+        lengths |= 1 << word.length
+        words.set(normalize(word), role)
+      }
   }
   add(spec.types, TYPE)
   add(spec.constants, CONSTANT)
@@ -184,7 +190,9 @@ function compile(
         at = endOfWord(text, at)
         const role =
           wordRole?.(text, from, at, text.charCodeAt(from - 1), text.charCodeAt(at)) ||
-          (at - from <= 64 && words.get(normalize(text.slice(from, at)))) ||
+          (at - from <= 64 &&
+            lengths & (1 << (at - from)) &&
+            words.get(normalize(text.slice(from, at)))) ||
           NAME
         runs.add(from, at, role)
       } else if (!action) at++

@@ -127,6 +127,11 @@ const bench = {
   lensRows: () => view.layout.height / view.lineHeight - model.text.lines,
   generate(size: number, kind = 'json', compiled = false): void {
     language = kind === 'molang' ? (compiled ? molangSpec : molang) : compiled ? jsonSpec : json
+    if (kind === 'mixed') {
+      const row = '  "世界": "é ⭐️ 東京 👩‍💻",\n  "مرحبا": "العالم 123",\n  "name": "aאבג字",\n'
+      text = row.repeat(Math.ceil(size / row.length))
+      return
+    }
     if (kind === 'molang') {
       const expression = 'return math.sin(query.anim_time * 90) + variable.speed * 0.25; // speed\n'
       text = expression.repeat(Math.ceil(size / expression.length))
@@ -221,6 +226,17 @@ const bench = {
     view.dispose()
     model.dispose()
     view = model = undefined!
+  },
+  /** Same view and input, different document, as on a tab switch in the IDE. */
+  switchToSmall() {
+    view.input.element.blur()
+    const old = model
+    model = new EditorModel(new EditorDocument('small', language))
+    view.open(model)
+    view.flush()
+    old.dispose()
+    text = ''
+    if (view.rows.all[0]?.text !== 'small') throw Error('failed to switch documents')
   },
   forgetText: () => void (text = ''),
   async goToMiddle(): Promise<void> {

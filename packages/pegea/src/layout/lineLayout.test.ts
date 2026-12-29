@@ -120,6 +120,7 @@ it('reserves ten thousand fixed blocks without mounting any and changes only the
   const lines = Int32Array.from({ length: 10000 }, (_, i) => i * 3)
   layout.fixedBlocks(0, 30000, lines, 18)
   expect(layout.height).toBe(780000)
+  expect(layout['data'].byteLength).toBeLessThan(281000)
   expect(layout.topOf(15000)).toBe(390018)
   expect(layout.blocks).toHaveLength(0)
   const before = layout.version

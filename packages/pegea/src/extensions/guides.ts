@@ -34,19 +34,19 @@ export function guides(view: EditorView) {
 class Guides {
   constructor(private readonly view: EditorView) {}
   structure = -1
-  private tabSize = 0
+  #tabSize = 0
   readonly paint = () => {
     const { view } = this
-    if (this.tabSize !== view.tabSize) {
+    if (this.#tabSize !== view.tabSize) {
       this.indentStep = -1
-      this.tabSize = view.tabSize
+      this.#tabSize = view.tabSize
     }
     this.structure = view.structure
-    if (view.options.indentGuides !== false) this.placeGuides()
-    if (view.options.whitespace) this.placeWhitespace()
+    if (view.options.indentGuides !== false) this.#placeGuides()
+    if (view.options.whitespace) this.#placeWhitespace()
   }
   /** Shows a dot for every space and an arrow for every tab. */
-  private placeWhitespace(): void {
+  #placeWhitespace(): void {
     const { plan, over, lineHeight } = this.view
     for (let index = plan.firstVisible; index <= plan.lastVisible; index++) {
       const row = this.view.rows.all[index]!
@@ -64,7 +64,7 @@ class Guides {
   }
 
   /** Vertical lines at each level of indentation. Lines next to each other share theirs. */
-  private placeGuides(): void {
+  #placeGuides(): void {
     const { plan, under, lineHeight, charWidth } = this.view
     const { all } = this.view.rows
     if (this.indentStep < 0) this.indentStep = indentStep(this.view.model.text, this.view.tabSize)
@@ -93,23 +93,26 @@ class Guides {
       while (open < depth) guideTops[open++] = top
       bottom = top + lineHeight
     }
-    this.placeActiveGuide(step)
+    this.#placeActiveGuide(step)
   }
   private readonly guideTops: number[] = []
   /** Columns per level in this file, 0 without any, or -1 if that has to be found out. */
   indentStep = -1
 
   /** Points out the guide of the block that the caret is in. */
-  private placeActiveGuide(step: number): void {
+  #placeActiveGuide(step: number): void {
     const { text, selection } = this.view.model
     const { head } = mainRange(selection)
     // The end of the block may have come into view.
-    const isUnknown = this.scopeEnd === text.lines && this.view.endOfView > this.scopeSoughtTo
+    const isUnknown = this.scopeEnd === text.lines && this.view.endOfView > this.#scopeSoughtTo
     if (head !== this.scopedAt || text !== this.scopedText || isUnknown) {
       this.scopedAt = head
       this.scopedText = text
-      this.scopeSoughtTo = Math.min(text.length, Math.max(head, this.view.endOfView) + SOUGHT_AHEAD)
-      this.findScope(head)
+      this.#scopeSoughtTo = Math.min(
+        text.length,
+        Math.max(head, this.view.endOfView) + SOUGHT_AHEAD
+      )
+      this.#findScope(head)
     }
     const { scopedLine: line, scopeEnd } = this
     const { layout } = this.view
@@ -127,13 +130,13 @@ class Guides {
   /** First and last line of the block around the caret, if there is more than one between them. */
   private scopedLine = -1
   private scopeEnd = -1
-  private scopeSoughtTo = 0
+  #scopeSoughtTo = 0
 
-  private findScope(head: number): void {
+  #findScope(head: number): void {
     const { text, language } = this.view.model
     this.scopedLine = this.scopeEnd = -1
     if (language.findBrackets) {
-      const to = this.scopeSoughtTo
+      const to = this.#scopeSoughtTo
       let from = head
       for (let opener = text.openerBefore(head); opener >= 0; opener = text.openerBefore(opener)) {
         const closer = text.closerAfter(from, to)
