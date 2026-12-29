@@ -1,5 +1,5 @@
-import { expect, it } from 'vite-plus/test'
-import { SpriteStream } from '../src/billboards'
+import { expect, it, vi } from 'vite-plus/test'
+import { interleaved, SpriteStream } from '../src/billboards'
 
 it('retains all variable lanes and falls back on a single different UV or rotation', () => {
   const stream = new SpriteStream(),
@@ -61,4 +61,55 @@ it('keeps only moving centres for uniform bursts and promotes interior changes e
   data[17 * 33 + 3] = 1
   expect(packed.pack(data, 64)).toBe(false)
   expect(packed.layout).toBe(0)
+})
+
+it('validates every mutable lane after growth, truncation and late edits on both packers', () => {
+  const capacity = 2048
+  const fast = interleaved(capacity)
+  const plain = new Float32Array(17 * capacity + 7).subarray(7)
+  const a = new SpriteStream(),
+    b = new SpriteStream()
+  for (let i = 0; i < capacity; i++)
+    fast.set([i, -i, i * 3, 0, -0, 0, 1, -2, Infinity, 2, -1, 0.5, 0.25, 1, 1, -1, -1], i * 17)
+  function compare(count: number, mode: number) {
+    plain.set(fast)
+    const bytes = new Uint8Array(fast.slice().buffer)
+    expect(a.pack(fast, count)).toBe(mode > 0)
+    expect(b.pack(plain, count)).toBe(mode > 0)
+    expect(a.layout).toBe(mode)
+    expect(b.layout).toBe(mode)
+    expect(
+      new Uint8Array(fast.buffer, fast.byteOffset, fast.byteLength).every((v, i) => v === bytes[i])
+    ).toBe(true)
+    if (mode) {
+      const size = 17 + (count - 1) * (mode === 2 ? 3 : 9)
+      expect(a.data.subarray(0, size).every((v, i) => Object.is(v, b.data[i]))).toBe(true)
+    }
+  }
+  compare(capacity, 2)
+  expect(a.data.buffer).toBe(fast.buffer)
+  for (let lane = 3; lane < 17; lane++) {
+    const k = 17 * (capacity - 2) + lane,
+      old = fast[k]!
+    fast[k] = old === 0 ? -old : NaN
+    compare(capacity, lane < 7 || lane >= 13 ? 0 : 1)
+    compare(capacity - 2, 2)
+    fast[k] = old
+  }
+  compare(capacity, 2)
+})
+
+it('accepts a large mutable batch without WebAssembly and keeps edits visible', () => {
+  vi.stubGlobal('WebAssembly', undefined)
+  try {
+    const data = interleaved(4096)
+    expect(data.byteLength).toBe(data.buffer.byteLength)
+    const stream = new SpriteStream()
+    expect(stream.pack(data, 4096)).toBe(true)
+    data[17 * 4094 + 6] = -0
+    expect(stream.pack(data, 4096)).toBe(false)
+    expect(stream.layout).toBe(0)
+  } finally {
+    vi.unstubAllGlobals()
+  }
 })

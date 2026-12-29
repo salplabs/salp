@@ -321,6 +321,13 @@ window.stress = async function (backend, kind, n, frames, aa = false, recover = 
     const initial = {}
     step(0, initial)
     const open = performance.now() - start
+    // CDP excludes Wasm linear memory from backingStorageSize. Include
+    // the whole page-rounded allocation, including unused tail space.
+    if (sprites)
+      initial.streamBuffers = sprites.effects.reduce(
+        (total, effect) => total + effect.data.buffer.byteLength,
+        0
+      )
     if (mobs || model) {
       initial.cubes = mobs?.cubes ?? n
       initial.bufferBytes = geometryBytes() - baseBytes
