@@ -103,6 +103,58 @@ export class Text {
     return this.root && from < to ? sliceTree(this.root, from, to) : ''
   }
 
+  /**
+   * Common prefix or suffix of two ranges. Stay within both leaves so
+   * comparing misaligned chunks never joins or flattens their strings.
+   * Positions are the start for a prefix and the exclusive end for a suffix.
+   */
+  common(left: number, other: Text | string, right: number, length: number, backwards = false) {
+    const delta = backwards ? -length : 0
+    this.checkRange(left + delta, left + delta + length)
+    if (right + delta < 0 || right + delta + length > other.length) throw new RangeError()
+    let same = 0
+    while (same < length) {
+      let x = this.root!
+      let y = typeof other === 'string' ? null : other.root!
+      let a = left + (backwards ? -same : same)
+      let b = right + (backwards ? -same : same)
+      // Descent stops at a shared subtree, even when the edit shifted it.
+      while (x !== y || a !== b) {
+        if (!isLeaf(x) && (!y || x.height >= y.height)) {
+          if (a - +backwards < x.left.length) x = x.left
+          else {
+            a -= x.left.length
+            x = x.right
+          }
+        } else if (y && !isLeaf(y)) {
+          if (b - +backwards < y.left.length) y = y.left
+          else {
+            b -= y.left.length
+            y = y.right
+          }
+        } else break
+      }
+      const n = Math.min(
+        length - same,
+        backwards ? a : x.length - a,
+        y ? (backwards ? b : y.length - b) : Infinity
+      )
+      if (isLeaf(x) && (!y || isLeaf(y)) && (x !== y || a !== b)) {
+        const start = x.from + a - (backwards ? n : 0)
+        const at = (y ? y.from : 0) + b - (backwards ? n : 0)
+        const l = x.chunk.text.slice(start, start + n)
+        const r = (y ? y.chunk.text : (other as string)).slice(at, at + n)
+        if (l !== r) {
+          let i = backwards ? n - 1 : 0
+          while (l.charCodeAt(i) === r.charCodeAt(i)) i += backwards ? -1 : 1
+          return same + (backwards ? n - 1 - i : i)
+        }
+      }
+      same += n
+    }
+    return same
+  }
+
   /** The characters between two positions, in pieces of at most {@link CHUNK_SIZE}. */
   *chunks(from = 0, to = this.length): Generator<string> {
     this.checkRange(from, to)

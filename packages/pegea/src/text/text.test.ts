@@ -109,3 +109,18 @@ it('shares break tables across equal-width records but validates interior breaks
   expect(text.lineStart(1025)).toBe(CHUNK_SIZE * 2 + 63)
   expect(text.lineStart(1537)).toBe(CHUNK_SIZE * 3 + 64)
 })
+
+it('compares in either direction across shared, shifted and independently split leaves', () => {
+  const source = '0123456789\n'.repeat(30000)
+  const a = Text.of(source)
+  const at = CHUNK_SIZE * 5 + 13
+  const changed = source.slice(0, at) + '!!' + source.slice(at)
+  for (const other of [changed, Text.of(changed), a.replace(at, at, a.create('!!'))]) {
+    expect(a.common(0, other, 0, a.length)).toBe(at)
+    expect(a.common(a.length, other, other.length, a.length, true)).toBe(a.length - at)
+    expect(a.common(at, other, at + 2, a.length - at)).toBe(a.length - at)
+    expect(a.common(at, other, at, 12000, true)).toBe(12000)
+    expect(a.common(1, other, 1, 0)).toBe(0)
+    expect(() => a.common(1, other, 1, 2, true)).toThrow(RangeError)
+  }
+})

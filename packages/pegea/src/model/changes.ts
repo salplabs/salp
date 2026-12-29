@@ -55,40 +55,12 @@ export function mapPosition(position: number, changes: Changes, side: -1 | 1): n
   return position + shift
 }
 
-/**
- * Common prefix or suffix, bounded by the shorter interval. Only the piece
- * that differs needs a character walk. Both strings and trees can supply it.
- */
-export function common(
-  a: Text,
-  left: number,
-  b: Text | string,
-  right: number,
-  length: number,
-  backwards = false
-) {
-  let same = 0
-  while (same < length) {
-    const n = Math.min(32768, length - same)
-    const offset = backwards ? -same - n : same
-    const x = a.slice(left + offset, left + offset + n)
-    const y = b.slice(right + offset, right + offset + n)
-    if (x !== y) {
-      let i = backwards ? n - 1 : 0
-      while (x.charCodeAt(i) === y.charCodeAt(i)) i += backwards ? -1 : 1
-      return same + (backwards ? n - 1 - i : i)
-    }
-    same += n
-  }
-  return same
-}
-
 /** The one edit between a text and a string. */
 export function changesTo(text: Text, next: string): Changes {
   const shorter = Math.min(text.length, next.length)
-  let start = common(text, 0, next, 0, shorter)
+  let start = text.common(0, next, 0, shorter)
   if (start === text.length && start === next.length) return []
-  let end = common(text, text.length, next, next.length, shorter - start, true)
+  let end = text.common(text.length, next, next.length, shorter - start, true)
   // Characters that take two units are only replaced as a whole.
   if ((next.charCodeAt(start - 1) & 0xfc00) === 0xd800) start--
   if ((next.charCodeAt(next.length - end) & 0xfc00) === 0xdc00) end--

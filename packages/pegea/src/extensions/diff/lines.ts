@@ -1,4 +1,4 @@
-import { common, type Change, type Changes } from '../../model/changes'
+import type { Change, Changes } from '../../model/changes'
 import type { Text } from '../../text/text'
 import { FIELDS, Hunks, SequenceDiff } from './sequences'
 
@@ -25,15 +25,14 @@ export function compareLines(
   if (oldTo - oldFrom === 1 && newTo - newFrom === 1 && oldEnd - oldStart !== newEnd - newStart)
     return hunks.add(oldFrom, oldTo, newFrom, newTo)
   // Most of a file is the same as before, so that is skipped a chunk at a time.
-  const same = common(old, oldStart, next, newStart, Math.min(oldEnd - oldStart, newEnd - newStart))
+  const same = old.common(oldStart, next, newStart, Math.min(oldEnd - oldStart, newEnd - newStart))
   let first = old.lineAt(oldStart + same)
   // A line that only one of them ends here is not the same.
   if (oldStart + same === oldEnd && newStart + same === newEnd) return
   const skipped = first - oldFrom
   first = newFrom + skipped
   oldFrom += skipped
-  const end = common(
-    old,
+  const end = old.common(
     oldEnd,
     next,
     newEnd,

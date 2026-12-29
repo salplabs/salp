@@ -99,7 +99,7 @@ export class Blocks {
       const block = layout.blocks[layout.blockFrom(line)]
       if (!block || block.line > last) break
       line = layout.visibleLine(block.line)
-      if (line === block.line) this.placeLine(line, base, left, width)
+      if (line === block.line) this.#placeLine(line, base, left, width)
       line = layout.moveBy(line, 1)
     }
     let kept = 0
@@ -108,7 +108,7 @@ export class Blocks {
       if (block.frame !== this.frame) {
         // Whoever types in a block can scroll it away without losing anything.
         const isUsed = element.contains(document.activeElement) && layout.blocks.includes(block)
-        if (isUsed && !layout.isHidden(block.line)) this.placeLine(block.line, base, left, width)
+        if (isUsed && !layout.isHidden(block.line)) this.#placeLine(block.line, base, left, width)
         else {
           this.observer.unobserve(element)
           element.remove()
@@ -125,7 +125,7 @@ export class Blocks {
     this.observer.disconnect()
   }
 
-  private placeLine(line: number, base: number, left: number, width: number): void {
+  #placeLine(line: number, base: number, left: number, width: number): void {
     const { layout } = this
     const blocks = layout.blocks as readonly MountedBlock[]
     let above = layout.outerTopOf(line) - base
