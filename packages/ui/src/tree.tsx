@@ -1,14 +1,4 @@
-import {
-  children as resolveChildren,
-  createContext,
-  createMemo,
-  For,
-  omit,
-  onSettled,
-  Show,
-  untrack,
-  useContext
-} from 'solid-js'
+import { createContext, createMemo, For, omit, Show, useContext } from 'solid-js'
 import type { JSX } from '@solidjs/web'
 import { Icon, Mark, Spinner, type IconProps } from './primitives'
 import { ToolbarButton, type ToolbarButtonProps } from './toolbar'
@@ -32,15 +22,16 @@ export function Tree<T>(props: TreeProps<T>) {
   return <VirtualTree {...rest} class={classes(t.root, props.class)} />
 }
 
-type RowState = {
-  readonly selected: boolean
-  readonly focused: boolean
-  readonly active: boolean
-  readonly disabled: boolean
-}
-const RowContext = createContext<RowState | null>(null)
+/** Whether the row around an action is disabled. */
+const RowDisabledContext = createContext<() => boolean>(() => false)
 
-export type TreeRowProps = JSX.HTMLAttributes<HTMLDivElement> & {
+type Highlights = readonly (readonly [number, number])[]
+export type TreeTwistie = 'open' | 'closed' | 'loading' | 'none' | 'hidden'
+/**
+ * One row of a tree. It is a single flat template, because a list creates and updates many: name
+ * further attributes here instead of passing the rest on.
+ */
+export type TreeRowProps = {
   label: string
   description?: string
   depth?: number
@@ -63,83 +54,46 @@ export type TreeRowProps = JSX.HTMLAttributes<HTMLDivElement> & {
   labelTone?: string
   labelClass?: JSX.ClassValue
   iconClass?: JSX.ClassValue
-  twistie?: 'open' | 'closed' | 'loading' | 'none' | 'hidden'
+  twistie?: TreeTwistie
   dimmed?: boolean
   strikethrough?: boolean
-  highlights?: readonly (readonly [number, number])[]
+  highlights?: Highlights
   /** Replaces the default indent, indicator and icon. */
   leading?: JSX.Element
   /** Replaces the label, allowing inline controls to retain their owner. */
   children?: JSX.Element
   actions?: JSX.Element
   decorations?: JSX.Element
+  class?: JSX.ClassValue
+  'aria-current'?: 'true'
+  'aria-description'?: string
+  'data-outliner-key'?: string
+  onClick?: JSX.EventHandlerUnion<HTMLDivElement, MouseEvent>
+  onPointerDown?: JSX.EventHandlerUnion<HTMLDivElement, PointerEvent>
+  onPointerEnter?: JSX.EventHandlerUnion<HTMLDivElement, PointerEvent>
+  onPointerLeave?: JSX.EventHandlerUnion<HTMLDivElement, PointerEvent>
 }
 
 /** Pure row chrome. Tree owns treeitem semantics, expansion and keyboard behavior. */
 export function TreeRow(props: TreeRowProps) {
-  const state: RowState = {
-    get selected() {
-      return props.selected ?? false
-    },
-    get focused() {
-      return props.focused ?? false
-    },
-    get active() {
-      return props.active ?? false
-    },
-    get disabled() {
-      return props.disabled ?? false
-    }
-  }
   return (
-    <RowContext value={state}>
+    <RowDisabledContext value={() => props.disabled ?? false}>
       <TreeRowContent {...props} />
-    </RowContext>
+    </RowDisabledContext>
   )
 }
 
-/** Slots must resolve under RowContext so custom composition inherits row state. */
+/** Slots must resolve under the context so that actions inherit the row's state. */
 function TreeRowContent(props: TreeRowProps) {
-  const content = resolveChildren(() => props.children)
-  const leading = resolveChildren(() => props.leading)
-  const actions = resolveChildren(() => props.actions)
-  const decorations = resolveChildren(() => props.decorations)
-  const rest = omit(
-    props,
-    'label',
-    'description',
-    'depth',
-    'icon',
-    'iconColor',
-    'loading',
-    'expanded',
-    'directory',
-    'flat',
-    'variant',
-    'selected',
-    'focused',
-    'disabled',
-    'cut',
-    'preview',
-    'active',
-    'deleted',
-    'dropTarget',
-    'labelTone',
-    'labelClass',
-    'iconClass',
-    'twistie',
-    'dimmed',
-    'strikethrough',
-    'highlights',
-    'leading',
-    'children',
-    'actions',
-    'decorations',
-    'class'
-  )
   return (
     <div
-      {...rest}
+      aria-current={props['aria-current']}
+      aria-description={props['aria-description']}
+      data-outliner-key={props['data-outliner-key']}
+      onClick={props.onClick}
+      onPointerDown={props.onPointerDown}
+      onPointerEnter={props.onPointerEnter}
+      onPointerLeave={props.onPointerLeave}
       class={classes(
         props.variant === 'panel' ? t.panelRow : t.row,
         HOVER_SCOPE_CLASS,
@@ -148,11 +102,12 @@ function TreeRowContent(props: TreeRowProps) {
       data-slot="row"
       data-selected={props.selected ? '' : undefined}
       data-focused={props.focused ? '' : undefined}
+      data-active={props.active ? '' : undefined}
       data-disabled={props.disabled ? '' : undefined}
       data-dimmed={props.cut || props.dimmed ? '' : undefined}
       data-drop-target={props.dropTarget ? '' : undefined}
     >
-      {leading() ?? (
+      {props.leading ?? (
         <>
           <TreeIndent depth={props.depth ?? 0} />
           <TreeIndicator
@@ -166,61 +121,71 @@ function TreeRowContent(props: TreeRowProps) {
           </Show>
         </>
       )}
-      <Show
-        when={props.variant === 'panel'}
-        fallback={
-          <TreeContent>
-            {content() ?? (
-              <TreeLabel
-                label={props.label}
-                highlights={props.highlights}
-                preview={props.preview}
-                deleted={props.deleted || props.strikethrough}
-                tone={props.labelTone}
-                class={props.labelClass}
-              />
-            )}
-            <Show when={props.description}>
-              <TreeDescription>{props.description}</TreeDescription>
-            </Show>
-          </TreeContent>
-        }
-      >
-        <span data-slot="content" class={t.panelContent}>
-          {content()}
-        </span>
-      </Show>
-      <Show when={actions()}>
-        <TreeActions>{actions()}</TreeActions>
-      </Show>
-      <Show when={decorations()}>
-        <TreeDecorations>{decorations()}</TreeDecorations>
-      </Show>
+      <span data-slot="content" class={props.variant === 'panel' ? t.panelContent : t.content}>
+        {props.children ?? (
+          <TreeLabel
+            label={props.label}
+            highlights={props.highlights}
+            preview={props.preview}
+            deleted={props.deleted || props.strikethrough}
+            tone={props.labelTone}
+            class={props.labelClass}
+          />
+        )}
+        <Show when={props.variant !== 'panel' && props.description}>
+          <TreeDescription>{props.description}</TreeDescription>
+        </Show>
+      </span>
+      {withSlot(
+        () => props.actions,
+        actions => (
+          <span
+            data-slot="actions"
+            data-tree-action=""
+            inert={props.disabled ?? false}
+            class={t.actions}
+          >
+            {actions}
+          </span>
+        )
+      )}
+      {withSlot(
+        () => props.decorations,
+        decorations => (
+          <span data-slot="decorations" class={t.decorations}>
+            {decorations}
+          </span>
+        )
+      )}
     </div>
   )
+}
+
+/** Reads a slot once, for the check and the insertion, because each read creates its components. */
+function withSlot(read: () => JSX.Element, wrap: (content: JSX.Element) => JSX.Element) {
+  const content = read()
+  return content ? wrap(content) : undefined
 }
 
 export function TreeIndent(props: { depth: number; step?: number; class?: JSX.ClassValue }) {
   const depth = () => (Number.isFinite(props.depth) ? Math.max(0, Math.floor(props.depth)) : 0)
   const step = () => (Number.isFinite(props.step) ? Math.max(1, props.step!) : 12)
   return (
-    <Show when={depth() > 0}>
-      <span
-        aria-hidden="true"
-        data-slot="indent"
-        class={classes(t.indent, props.class)}
-        style={{
-          width: `${depth() * step()}px`,
-          'background-position-x': `${step() / 2 + 2}px`,
-          'background-size': `${step()}px 100%`
-        }}
-      />
-    </Show>
+    <span
+      aria-hidden="true"
+      data-slot="indent"
+      class={classes(t.indent, props.class)}
+      style={{
+        width: `${depth() * step()}px`,
+        'background-position-x': `${step() / 2 + 2}px`,
+        'background-size': `${step()}px 100%`
+      }}
+    />
   )
 }
 
 export function TreeIndicator(props: {
-  state?: 'open' | 'closed' | 'loading' | 'none' | 'hidden'
+  state?: TreeTwistie
   directory?: boolean
   expanded?: boolean
   loading?: boolean
@@ -231,195 +196,101 @@ export function TreeIndicator(props: {
       ? 'loading'
       : (props.state ?? (props.directory ? (props.expanded ? 'open' : 'closed') : 'none'))
   return (
-    <Show when={state() !== 'hidden'}>
-      <span
-        aria-hidden="true"
-        data-slot="indicator"
-        data-sidebar-twistie=""
-        class={classes(t.indicator, props.class)}
+    <span
+      aria-hidden="true"
+      data-slot="indicator"
+      data-sidebar-twistie=""
+      data-state={state()}
+      class={classes(t.indicator, props.class)}
+    >
+      <svg
+        viewBox="0 0 24 24"
+        fill="none"
+        stroke="currentColor"
+        stroke-width="2"
+        stroke-linecap="round"
+        stroke-linejoin="round"
+        class={t.twistie}
       >
-        <Show
-          when={state() === 'loading'}
-          fallback={
-            <Show when={state() === 'open' || state() === 'closed'}>
-              <Icon
-                name="chevron-right"
-                size={14}
-                class={classes(
-                  'transition-transform duration-[var(--salp-motion-normal)] ease-[var(--salp-ease)] motion-reduce:transition-none',
-                  { 'rotate-90': state() === 'open' }
-                )}
-              />
-            </Show>
-          }
-        >
-          <Spinner />
-        </Show>
-      </span>
-    </Show>
+        <path d="m9 18 6-6-6-6" />
+      </svg>
+      <Show when={state() === 'loading'}>
+        <Spinner />
+      </Show>
+    </span>
   )
 }
 
-export type TreeIconProps = IconProps & {
+export type TreeIconProps = Pick<IconProps, 'name' | 'size' | 'label' | 'title'> & {
   color?: string | null
-  selected?: boolean
-  focused?: boolean
+  class?: JSX.ClassValue
 }
 export function TreeIcon(props: TreeIconProps) {
-  const row = useContext(RowContext)
-  const selected = () => props.selected ?? row?.selected ?? false
-  const focused = () => props.focused ?? row?.focused ?? false
-  const customColor = () => props.color != null || props.class != null
-  const rest = omit(props, 'color', 'selected', 'focused', 'class', 'style', 'size')
-  const style = (): IconProps['style'] => {
-    const color =
-      props.color ?? (!customColor() && selected() ? 'var(--salp-text-highlighted)' : undefined)
-    if (typeof props.style === 'string') return `${color ? `color:${color};` : ''}${props.style}`
-    return { color, ...(typeof props.style === 'object' ? props.style : {}) }
-  }
   return (
     <Icon
-      {...rest}
+      name={props.name}
+      label={props.label}
+      title={props.title}
       size={props.size ?? 16}
-      class={classes(t.icon, { [t.iconTone]: !customColor() }, props.class)}
-      style={style()}
-      data-selected={selected() ? '' : undefined}
-      data-focused={focused() ? '' : undefined}
+      class={classes(
+        t.icon,
+        { [t.iconTone]: props.color == null && props.class == null },
+        props.class
+      )}
+      style={{ color: props.color ?? undefined }}
     />
   )
 }
 
-export type TreeLabelProps = JSX.HTMLAttributes<HTMLSpanElement> & {
+export type TreeLabelProps = {
   label: string
-  highlights?: readonly (readonly [number, number])[]
-  selected?: boolean
-  focused?: boolean
-  active?: boolean
+  highlights?: Highlights
   preview?: boolean
   deleted?: boolean
   tone?: string
+  class?: JSX.ClassValue
 }
 export function TreeLabel(props: TreeLabelProps) {
-  const row = useContext(RowContext)
-  const content = resolveChildren(() => props.children)
-  const rest = omit(
-    props,
-    'label',
-    'highlights',
-    'selected',
-    'focused',
-    'active',
-    'preview',
-    'deleted',
-    'tone',
-    'class',
-    'children',
-    'style'
-  )
-  const segments = createMemo(() => {
-    const out: { text: string; match: boolean }[] = []
-    let cursor = 0
-    for (const [rawStart, rawEnd] of props.highlights ?? []) {
-      const start = Math.max(cursor, Math.min(props.label.length, rawStart))
-      const end = Math.max(start, Math.min(props.label.length, rawEnd))
-      if (start > cursor) out.push({ text: props.label.slice(cursor, start), match: false })
-      if (end > start) out.push({ text: props.label.slice(start, end), match: true })
-      cursor = end
-    }
-    if (cursor < props.label.length) out.push({ text: props.label.slice(cursor), match: false })
-    return out
-  })
-  const style = (): TreeLabelProps['style'] => {
-    const tone = (props.selected ?? row?.selected) ? undefined : props.tone
-    return typeof props.style === 'string'
-      ? `${tone ? `color:${tone};` : ''}${props.style}`
-      : { color: tone, ...(typeof props.style === 'object' ? props.style : {}) }
-  }
   return (
     <span
-      {...rest}
       data-slot="label"
       class={classes(t.label, props.class)}
-      style={style()}
-      data-selected={(props.selected ?? row?.selected) ? '' : undefined}
-      data-focused={(props.focused ?? row?.focused) ? '' : undefined}
-      data-active={(props.active ?? row?.active) ? '' : undefined}
+      style={{ '--tree-label-tone': props.tone }}
       data-preview={props.preview ? '' : undefined}
       data-deleted={props.deleted ? '' : undefined}
     >
-      {content() ?? (
-        <For each={segments()}>
-          {segment => (segment.match ? <Mark class={t.match}>{segment.text}</Mark> : segment.text)}
-        </For>
-      )}
+      <Show when={props.highlights?.length} fallback={props.label}>
+        <HighlightedText text={props.label} highlights={props.highlights!} />
+      </Show>
     </span>
   )
 }
 
-type PartProps = JSX.HTMLAttributes<HTMLSpanElement>
-export function TreeContent(props: PartProps) {
-  const rest = omit(props, 'class', 'children')
-  const content = resolveChildren(() => props.children)
-  return (
-    <span {...rest} data-slot="content" class={classes(t.content, props.class)}>
-      {content()}
-    </span>
-  )
-}
-export function TreeDescription(props: PartProps) {
-  const rest = omit(props, 'class', 'children')
-  const content = resolveChildren(() => props.children)
-  return (
-    <span {...rest} data-slot="description" class={classes(t.description, props.class)}>
-      {content()}
-    </span>
-  )
-}
-export function TreeDecorations(props: PartProps) {
-  const rest = omit(props, 'class', 'children')
-  const content = resolveChildren(() => props.children)
-  return (
-    <span {...rest} data-slot="decorations" class={classes(t.decorations, props.class)}>
-      {content()}
-    </span>
-  )
-}
-export function TreeActions(
-  props: PartProps & { disabled?: boolean; reveal?: 'always' | 'hover' }
-) {
-  const row = useContext(RowContext)
-  const disabled = createMemo(() => props.disabled ?? row?.disabled ?? false)
-  const rest = omit(props, 'class', 'children', 'disabled', 'reveal')
-  const content = resolveChildren(() => props.children)
-  let element: HTMLSpanElement | undefined
-  onSettled(() => {
-    const target = element
-    if (!target) return
-    const block = (event: Event) => {
-      if (untrack(disabled)) {
-        event.preventDefault()
-        event.stopImmediatePropagation()
-      }
+function HighlightedText(props: { text: string; highlights: Highlights }) {
+  const segments = createMemo(() => {
+    const out: { text: string; match: boolean }[] = []
+    let cursor = 0
+    for (const [rawStart, rawEnd] of props.highlights) {
+      const start = Math.max(cursor, Math.min(props.text.length, rawStart))
+      const end = Math.max(start, Math.min(props.text.length, rawEnd))
+      if (start > cursor) out.push({ text: props.text.slice(cursor, start), match: false })
+      if (end > start) out.push({ text: props.text.slice(start, end), match: true })
+      cursor = end
     }
-    for (const name of ['click', 'pointerdown', 'keydown'])
-      target.addEventListener(name, block, true)
-    return () => {
-      for (const name of ['click', 'pointerdown', 'keydown'])
-        target.removeEventListener(name, block, true)
-    }
+    if (cursor < props.text.length) out.push({ text: props.text.slice(cursor), match: false })
+    return out
   })
   return (
-    <span
-      {...rest}
-      ref={node => {
-        element = node
-      }}
-      data-slot="actions"
-      data-tree-action=""
-      inert={disabled()}
-      class={classes(t.actions, props.reveal === 'hover' && HOVER_ACTIONS_CLASS, props.class)}
-    >
-      {content()}
+    <For each={segments()}>
+      {segment => (segment.match ? <Mark class={t.match}>{segment.text}</Mark> : segment.text)}
+    </For>
+  )
+}
+
+export function TreeDescription(props: { class?: JSX.ClassValue; children?: JSX.Element }) {
+  return (
+    <span data-slot="description" class={classes(t.description, props.class)}>
+      {props.children}
     </span>
   )
 }
@@ -435,19 +306,21 @@ export function TreeActionSpacer() {
 
 /** The shared compact action slot keeps hover/focus revelation and dirty-status replacement aligned. */
 export function TreeActionButton(props: TreeActionButtonProps) {
-  const row = useContext(RowContext)
-  const placeholder = resolveChildren(() => props.placeholder)
+  const rowDisabled = useContext(RowDisabledContext)
   const rest = omit(props, 'class', 'reveal', 'placeholder', 'disabled')
   return (
     <span class={classes(t.actionSlot, t.actionSize[props.size ?? 'xs'])} data-tree-action="">
-      <Show when={placeholder()}>
-        <span class={t.actionPlaceholder} aria-hidden="true">
-          {placeholder()}
-        </span>
-      </Show>
+      {withSlot(
+        () => props.placeholder,
+        placeholder => (
+          <span class={t.actionPlaceholder} aria-hidden="true">
+            {placeholder}
+          </span>
+        )
+      )}
       <ToolbarButton
         {...rest}
-        disabled={props.disabled || row?.disabled}
+        disabled={props.disabled || rowDisabled()}
         size={props.size ?? 'xs'}
         variant={props.variant ?? 'ghost'}
         // The shared rule outranks the button's disabled opacity, so disabled actions hide too.

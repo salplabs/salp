@@ -29,7 +29,7 @@ import { useExplorerCommands } from '../../app/components/sidebar/views/explorer
 import type { useExplorerTree } from '../../app/components/sidebar/views/explorer/useExplorerTree'
 import type { SidebarHost, SidebarProjectOperation } from '../../app/shared/sidebarHost'
 import { createExplorerClipboardStore } from '../../app/utils/explorerClipboard'
-import { explorerSnapshot } from '../../test/explorer'
+import { explorerIcons, explorerSnapshot } from '../../test/explorer'
 
 function fileRow(index: number): ExplorerEntryRow {
   const name = `file-${String(index).padStart(4, '0')}.json`
@@ -88,7 +88,6 @@ function commands(): ExplorerCommands {
     explorerKeydown: vi.fn(),
     prepareExplorerMenu: vi.fn(() => [[{ id: 'rename', label: 'Rename…', icon: 'pencil' }]]),
     runExplorerMenuItem: vi.fn(),
-    requestExplorerFileIcon: vi.fn(),
     beginExplorerDrag: vi.fn(() => ({
       path: 'file-0000.json',
       entryKind: 'file' as const,
@@ -350,7 +349,6 @@ describe('native Solid Explorer', () => {
     await settled()
     const tree = view.getByRole('tree', { name: 'Project files' })
     expect(within(tree).getAllByRole('treeitem').length).toBeLessThan(40)
-    expect(view.actions.requestExplorerFileIcon.mock.calls.length).toBeLessThan(40)
     expect(view.getByText('file-0000.json')).toBeDefined()
     tree.focus()
     await settled()
@@ -362,7 +360,9 @@ describe('native Solid Explorer', () => {
     view.setState(previous => ({
       ...previous,
       rows: previous.rows.map(row => ({ ...row })),
-      icons: { 'file-0999.json': { icon: 'mdi-code-json', color: '#f59e0b' } }
+      resolveIcon: explorerIcons({
+        'file-0999.json': { icon: 'mdi-code-json', color: '#f59e0b' }
+      })
     }))
     await settled()
     expect(document.activeElement).toBe(active)
@@ -474,7 +474,7 @@ describe('native Solid Explorer', () => {
     view.setState(previous => ({
       ...previous,
       rows: previous.rows.map(row => ({ ...row })),
-      icons: { 'file-0001.json': { icon: 'file-code' } }
+      resolveIcon: explorerIcons({ 'file-0001.json': { icon: 'file-code' } })
     }))
     flush()
     expect(view.getByRole('textbox', { name: 'Rename' })).toBe(input)
@@ -681,7 +681,9 @@ describe('native Solid Explorer', () => {
 
   it('renders native delete confirmation and submits saved group names with current input', async () => {
     const state = initialState()
-    state.icons = { 'RP/texture.png': { icon: 'i-lucide-image', color: '#ff8800' } }
+    state.resolveIcon = explorerIcons({
+      'RP/texture.png': { icon: 'i-lucide-image', color: '#ff8800' }
+    })
     state.deleteDialog = {
       ...state.deleteDialog,
       open: true,
@@ -693,16 +695,12 @@ describe('native Solid Explorer', () => {
     }
     const view = setup(state)
     const dialog = within(document.body).getByRole('dialog', { name: 'Move to Project Trash?' })
-    expect(view.actions.requestExplorerFileIcon).not.toHaveBeenCalledWith('RP/texture.png')
     fireEvent.click(
       within(dialog).getByRole('button', { name: 'Connected files, 0 of 2 selected' })
     )
     flush()
     const selectAll = within(dialog).getByRole('checkbox', { name: 'Select all' })
     const texture = within(dialog).getByRole('checkbox', { name: 'RP/texture.png' })
-    await vi.waitFor(() =>
-      expect(view.actions.requestExplorerFileIcon).toHaveBeenCalledWith('RP/texture.png')
-    )
     const glyph = texture.closest('li')?.querySelector<HTMLElement>('[data-icon="image"]')
     expect(glyph?.style.color).toBe('rgb(255, 136, 0)')
     expect(selectAll.getAttribute('aria-checked')).toBe('false')

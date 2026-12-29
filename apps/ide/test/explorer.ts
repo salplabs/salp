@@ -1,4 +1,10 @@
-import type { ExplorerSnapshot } from '../solid/explorer/contracts'
+import type { ExplorerEntry, ExplorerIcon, ExplorerSnapshot } from '../solid/explorer/contracts'
+
+/** Icons for a test's files by path; the rest get the plain ones. */
+export const explorerIcons =
+  (icons: Readonly<Record<string, ExplorerIcon>> = {}) =>
+  (path: string, kind: ExplorerEntry['kind']): ExplorerIcon =>
+    icons[path] ?? { icon: kind === 'directory' ? 'folder' : 'file' }
 
 export function explorerSnapshot(
   projectName: string,
@@ -24,7 +30,7 @@ export function explorerSnapshot(
       loading: false,
       error: null
     },
-    icons: {},
+    resolveIcon: explorerIcons(),
     decorations: {
       activePath: null,
       dirtyPaths: new Set(),

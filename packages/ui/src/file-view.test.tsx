@@ -63,7 +63,12 @@ it('builds folders from paths, lists them first in numeric order and searches ig
     { path: 'BP', name: 'BP', kind: 'directory' as const }
   ]
   const view = render(() => <FileView entries={entries} label="Files" />)
-  const titles = () => screen.getAllByRole('treeitem').map(row => row.textContent)
+  // Rows keep their elements while the list changes, so the elements aren't in the order they show.
+  const titles = () =>
+    screen
+      .getAllByRole('treeitem')
+      .sort((a, b) => Number(a.dataset.index) - Number(b.dataset.index))
+      .map(row => row.textContent)
   try {
     expect(titles()).toEqual(['BP', 'RP', 'b2.json', 'b10.json'])
     fireEvent.input(screen.getByRole('textbox', { name: 'Search files' }), {

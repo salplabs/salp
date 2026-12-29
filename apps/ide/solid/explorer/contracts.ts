@@ -1,5 +1,5 @@
 /** Plain, renderer-neutral Explorer state. Canonical owners expose values and semantic commands through this boundary. */
-export type ExplorerIcon = { icon: string; color?: string }
+export type ExplorerIcon = { icon: string; color?: string | null }
 export type ExplorerMenuItem = {
   id: string
   label: string
@@ -44,7 +44,6 @@ export type ExplorerEntryRow = ExplorerEntry & {
   depth: number
   expanded: boolean
   loading: boolean
-  icon?: ExplorerIcon
   highlights?: readonly (readonly [number, number])[]
 }
 type ExplorerInputRow = {
@@ -172,7 +171,8 @@ export type ExplorerSnapshot = {
     retentionDays?: number
   }
   /** Requested mounted files only; classification updates do not replace the row collection. */
-  icons: Readonly<Record<string, ExplorerIcon>>
+  /** Reactive: whoever reads it follows the icon of that entry. */
+  resolveIcon(path: string, kind: ExplorerEntryKind, expanded?: boolean): ExplorerIcon
   /** Volatile per-path status columns; updates do not replace the structural row collection. */
   decorations: ExplorerDecorations
   revealRequest: {
@@ -248,7 +248,6 @@ export type ExplorerCommands = {
   ): void
   prepareExplorerMenu(key: string | null, selectedKeys: readonly string[]): ExplorerMenuGroups
   runExplorerMenuItem(id: string): void
-  requestExplorerFileIcon(path: string): void
   /** Admits a drag of an entry, with the selection when it holds it; `null` when it can't move. */
   beginExplorerDrag(
     key: string,

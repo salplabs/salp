@@ -1,4 +1,4 @@
-import { createEffect, createMemo, createSignal, untrack } from '@solidjs/signals'
+import { createEffect, createMemo, createSignal, markRaw, untrack } from '@solidjs/signals'
 
 import type { ProjectFileSystem } from '@salpland/ide-runtime/protocol'
 import { shouldShowExplorerEntry } from '@salpland/ide-runtime/browser/shell'
@@ -14,14 +14,14 @@ import {
   type FileTreeEntry
 } from '~/utils/fileTree'
 
-export type ExplorerEntryRow = {
+/** An entry where it shows. It stays the same object until something about it changes. */
+export type ExplorerEntryRow = FileTreeEntry & {
   type: 'entry'
   key: string
-  entry: FileTreeEntry
   depth: number
   expanded: boolean
   loading: boolean
-  highlights?: Array<[number, number]>
+  highlights?: readonly (readonly [number, number])[]
 }
 
 export type ExplorerInputRow = {
@@ -344,12 +344,15 @@ export function useExplorerTree(options: {
     { defer: true }
   )
 
+  /** The rows of each listing, in its order, so that opening a folder only makes rows for its files. */
+  const shownRows = new WeakMap<readonly FileTreeEntry[], ExplorerEntryRow[]>()
+  /** Raw: a view reads thousands of rows, and a store would follow each of their fields. */
   const rows = createMemo<ExplorerRow[]>(() => {
     const out: ExplorerRow[] = []
     const create = pendingCreate[0]()
     if (isFiltering()) {
       const tree = filterTree[0]()
-      if (!tree) return out
+      if (!tree) return markRaw(out)
       const collapsed = filterCollapsed[0]()
       const query = filterQuery[0]()
       const walk = (parent: string, depth: number) => {
@@ -359,7 +362,9 @@ export function useExplorerTree(options: {
           out.push({
             type: 'entry',
             key: entry.path,
-            entry,
+            path: entry.path,
+            name: entry.name,
+            kind: entry.kind,
             depth,
             expanded: open,
             loading: false,
@@ -369,7 +374,7 @@ export function useExplorerTree(options: {
         }
       }
       walk('', 0)
-      return out
+      return markRaw(out)
     }
 
     const map = children[0]()
@@ -379,21 +384,34 @@ export function useExplorerTree(options: {
       if (create && create.parent === parent) {
         out.push({ type: 'input', key: EXPLORER_INPUT_KEY, depth, parent, kind: create.kind })
       }
-      for (const entry of map.get(parent) ?? []) {
-        const isOpen = entry.kind === 'directory' && open.has(entry.path)
-        out.push({
-          type: 'entry',
-          key: entry.path,
-          entry,
-          depth,
-          expanded: isOpen,
-          loading: busy.has(entry.path)
-        })
+      const entries = map.get(parent)
+      if (!entries) return
+      const known = shownRows.get(entries)
+      const rows: ExplorerEntryRow[] = known ?? []
+      if (!known) shownRows.set(entries, rows)
+      for (let index = 0; index < entries.length; index++) {
+        const entry = entries[index]!
+        const isFolder = entry.kind === 'directory'
+        const isOpen = isFolder && open.has(entry.path)
+        const loading = isFolder && busy.has(entry.path)
+        let row = rows[index]
+        if (row?.depth !== depth || row.expanded !== isOpen || row.loading !== loading)
+          rows[index] = row = {
+            type: 'entry',
+            key: entry.path,
+            path: entry.path,
+            name: entry.name,
+            kind: entry.kind,
+            depth,
+            expanded: isOpen,
+            loading
+          }
+        out.push(row)
         if (isOpen) walk(entry.path, depth + 1)
       }
     }
     walk('', 0)
-    return out
+    return markRaw(out)
   })
 
   function siblingNames(parent: string): string[] {

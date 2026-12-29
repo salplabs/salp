@@ -387,7 +387,7 @@ describe('Explorer session bridge', () => {
       })
     )
   })
-  it('retains lazy tree loading and classifies requested mounted files without replacing rows', async () => {
+  it('retains lazy tree loading and classifies files without replacing rows', async () => {
     const test = fixture()
     await loaded(test)
     expect(test.list.mock.calls.map(call => call[0])).toEqual([''])
@@ -417,17 +417,11 @@ describe('Explorer session bridge', () => {
     })
     expect(test.bridge.snapshot().decorations.activePath).toBe('BP/two.json')
     expect(test.bridge.snapshot().rows).toBe(rows)
-    test.bridge.commands.requestExplorerFileIcon('BP/one.json')
-    test.bridge.commands.requestExplorerFileIcon('BP/one.json')
-    test.bridge.commands.requestExplorerFileIcon('unknown.json')
-    await whenSettled()
-    expect(test.bridge.snapshot().icons).toEqual({
-      'BP/one.json': { icon: 'i-lucide-file-json', color: '#aa0000' }
-    })
-    expect(test.resolveIcon).toHaveBeenCalledTimes(1)
+    const icon = () => test.bridge.snapshot().resolveIcon('BP/one.json', 'file')
+    expect(icon()).toEqual({ icon: 'i-lucide-file-json', color: '#aa0000' })
     test.color[1](() => '#00aa00')
     await whenSettled()
-    expect(test.bridge.snapshot().icons['BP/one.json']?.color).toBe('#00aa00')
+    expect(icon().color).toBe('#00aa00')
     expect(test.bridge.snapshot().rows).toBe(rows)
     test.bridge.commands.openExplorerEntry('BP/one.json')
     expect(test.openFile).toHaveBeenLastCalledWith('BP/one.json', {
@@ -441,31 +435,6 @@ describe('Explorer session bridge', () => {
       side: true,
       preserveFocus: false
     })
-  })
-
-  it('resolves requested connected-file icons even when the files are outside the visible tree', async () => {
-    const test = fixture()
-    const path = 'RP/textures/fox.png'
-    test.featureGroups.seedMembers.mockResolvedValue([path])
-    test.host.listProjectFiles = () => ['loose.json', path]
-    await loaded(test)
-    const commands = test.bridge.commands
-    commands.requestExplorerFileIcon(path)
-    const menu = commands.prepareExplorerMenu('loose.json', ['loose.json'])
-    commands.runExplorerMenuItem(menuId(menu, 'Delete'))
-    await vi.waitFor(() =>
-      expect(test.bridge.snapshot().deleteDialog.connected).toEqual([file(path)])
-    )
-    expect(test.resolveIcon).not.toHaveBeenCalled()
-    commands.requestExplorerFileIcon(path)
-    await whenSettled()
-    expect(test.bridge.snapshot().icons[path]).toEqual({
-      icon: 'i-lucide-file-json',
-      color: '#aa0000'
-    })
-    commands.setExplorerDeleteOpen(false)
-    await whenSettled()
-    expect(test.bridge.snapshot().icons[path]).toBeUndefined()
   })
 
   it('preserves an active file filter for passive editor changes and clears it for explicit reveals', async () => {

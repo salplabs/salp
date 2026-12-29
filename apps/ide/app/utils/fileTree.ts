@@ -275,3 +275,10 @@ export function validateEntryName(
     return { text: 'Leading or trailing whitespace will be removed.', severity: 'warning' }
   return null
 }
+
+/** The row with this key. A plain loop: this runs per key press, over every open file. */
+export function findRow<Row extends { key: string }>(rows: readonly Row[], key: string | null) {
+  if (key === null) return undefined
+  for (let index = 0; index < rows.length; index++) if (rows[index]!.key === key) return rows[index]
+  return undefined
+}

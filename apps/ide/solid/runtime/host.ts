@@ -183,7 +183,6 @@ export function createWorkbenchHost(): WorkbenchHostController {
       explorerKeydown: (...args) => call('explorerKeydown', ...args),
       prepareExplorerMenu: (...args) => call('prepareExplorerMenu', ...args),
       runExplorerMenuItem: (...args) => call('runExplorerMenuItem', ...args),
-      requestExplorerFileIcon: (...args) => call('requestExplorerFileIcon', ...args),
       beginExplorerDrag: (...args) => call('beginExplorerDrag', ...args),
       endExplorerDrag: (...args) => call('endExplorerDrag', ...args),
       moveExplorerEntries: (...args) => call('moveExplorerEntries', ...args),

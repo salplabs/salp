@@ -12,7 +12,7 @@ import {
   type MenuHeader,
   classes
 } from '@salpland/ui'
-import type { ExplorerEntryRow, ExplorerIcon, ExplorerRow } from './contracts'
+import type { ExplorerEntryRow, ExplorerRow, ExplorerSnapshot } from './contracts'
 import type { SolidExplorerProps } from './types'
 import { menuItems, parentPath } from './explorerMenus'
 import { afterFirstPaint } from '../utils/afterFirstPaint'
@@ -278,17 +278,17 @@ export function ExplorerFiles(props: SolidExplorerProps) {
 function menuHeader(
   row: ExplorerRow | null,
   selected: readonly ExplorerRow[],
-  state: { projectName: string; icons: Readonly<Record<string, ExplorerIcon>> }
+  state: Pick<ExplorerSnapshot, 'projectName' | 'resolveIcon'>
 ): MenuHeader {
   const entries = selected.filter(item => item.type === 'entry')
   if (row?.type !== 'entry')
     return { icon: 'folder', title: state.projectName || 'Project', detail: 'Project root' }
   if (entries.length > 1 && entries.some(item => item.key === row.key))
     return { icon: 'files', title: `${entries.length} items`, detail: 'Selection' }
-  const icon = row.icon ?? state.icons[row.path]
+  const { icon, color } = state.resolveIcon(row.path, row.kind, row.expanded)
   return {
-    icon: icon?.icon ?? (row.kind === 'directory' ? 'folder' : 'file'),
-    iconColor: icon?.color,
+    icon,
+    iconColor: color ?? undefined,
     title: row.name,
     detail: parentPath(row.path) || 'Project root'
   }

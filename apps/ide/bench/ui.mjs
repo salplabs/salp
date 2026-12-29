@@ -229,6 +229,10 @@ async function measure(browser, url) {
   await click(row)
   await pause(800)
   await run('arrow key in the explorer', 20, 150, arrow)
+  await mouse('mouseWheel', row, { deltaX: 0, deltaY: -100_000 })
+  await pause(500)
+  const folder = await centerOf('[role=treeitem][aria-level="2"][aria-expanded=true]')
+  await run('open or close a folder', 12, 400, () => click(folder))
   return { heap, results }
 }
 

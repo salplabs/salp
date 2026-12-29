@@ -1,4 +1,4 @@
-import { onSettled, Show } from 'solid-js'
+import { createMemo, Show } from 'solid-js'
 import { TreeActionButton, TreeRow } from '@salpland/ui'
 import type { ExplorerOpenEditorRow } from './contracts'
 import type { SolidExplorerProps } from './types'
@@ -11,8 +11,7 @@ export function OpenEditorRow(
     focused: boolean
   }
 ) {
-  onSettled(() => props.commands.requestExplorerFileIcon(props.row.path))
-  const appearance = () => props.state.icons[props.row.path] ?? { icon: 'file' }
+  const appearance = createMemo(() => props.state.resolveIcon(props.row.path, 'file'))
   return (
     <TreeRow
       label={props.row.title}
