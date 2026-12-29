@@ -15,13 +15,14 @@ interface SearchToolbarProps {
   request?: number
   multiline?: boolean
   expanded?: boolean
+  onExpandedChange?(open: boolean): void
   findLabel?: string
   replaceLabel?: string
   findOptions?: JSX.Element
   replaceOptions?: JSX.Element
   onText(value: string): void
   onReplacement(value: string): void
-  onFind(direction: -1 | 1): void
+  onFind?(direction: -1 | 1): void
   onSelectAll?(): void
   onReplace(): void
   onReplaceAll(): void
@@ -71,7 +72,7 @@ export function SearchToolbar(props: SearchToolbarProps) {
           if (props.disabled) return
           if (event.target.name === 'replace') {
             if (canReplace() && !replaceDisabled()) props.onReplace()
-          } else props.onFind(event.shiftKey ? -1 : 1)
+          } else props.onFind?.(event.shiftKey ? -1 : 1)
         }
       }}
     >
@@ -83,7 +84,10 @@ export function SearchToolbar(props: SearchToolbarProps) {
           variant="ghost"
           class="mt-0.5 shrink-0"
           aria-expanded={expanded() ? 'true' : 'false'}
-          onClick={() => setExpanded(open => !open)}
+          onClick={() => {
+            if (props.onExpandedChange) props.onExpandedChange(!expanded())
+            else setExpanded(open => !open)
+          }}
         />
       </Show>
       <div class="flex min-w-0 flex-1 flex-col gap-1">
@@ -94,35 +98,37 @@ export function SearchToolbar(props: SearchToolbarProps) {
             onValueChange={props.onText}
             name="search"
             ariaLabel={props.findLabel ?? 'Find in file'}
-            placeholder="Find"
+            placeholder={props.findLabel ?? 'Find'}
             invalid={props.invalid}
 
             trailing={props.findOptions}
           />
-          <span
-            role="status"
-            class={`min-w-14 shrink-0 px-1 text-center tabular-nums ${props.error ? 'text-[var(--salp-danger)]' : 'text-[var(--salp-text-muted)]'}`}
-          >
-            {props.status || 'No results'}
-          </span>
-          <ToolbarButton
-            icon="arrow-up"
-            label="Previous match"
-            shortcuts={['Shift', 'Enter']}
-            size="xs"
-            variant="ghost"
-            disabled={props.disabled}
-            onClick={() => props.onFind(-1)}
-          />
-          <ToolbarButton
-            icon="arrow-down"
-            label="Next match"
-            shortcuts={['Enter']}
-            size="xs"
-            variant="ghost"
-            disabled={props.disabled}
-            onClick={() => props.onFind(1)}
-          />
+          <Show when={props.onFind}>
+            <span
+              role="status"
+              class={`min-w-14 shrink-0 px-1 text-center tabular-nums ${props.error ? 'text-[var(--salp-danger)]' : 'text-[var(--salp-text-muted)]'}`}
+            >
+              {props.status || 'No results'}
+            </span>
+            <ToolbarButton
+              icon="arrow-up"
+              label="Previous match"
+              shortcuts={['Shift', 'Enter']}
+              size="xs"
+              variant="ghost"
+              disabled={props.disabled}
+              onClick={() => props.onFind?.(-1)}
+            />
+            <ToolbarButton
+              icon="arrow-down"
+              label="Next match"
+              shortcuts={['Enter']}
+              size="xs"
+              variant="ghost"
+              disabled={props.disabled}
+              onClick={() => props.onFind?.(1)}
+            />
+          </Show>
           <Show when={props.onSelectAll}>
             <ToolbarButton
               icon="text-select"

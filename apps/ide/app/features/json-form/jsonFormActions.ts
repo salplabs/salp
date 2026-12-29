@@ -13,33 +13,23 @@ export function createJsonFormActionGroups(target: JsonFormActionTarget): IdeAct
   const groups: IdeActionGroup[] = [
     createJsonFormRowActionGroup(target),
     {
-      id: 'json-form-find',
-      actions: [],
-      entries: [
-        {
-          type: 'search',
-          id: 'jsonForm.find',
-          label: 'Find a setting',
-          placeholder: 'Find a setting…',
-          value: () => target.query?.() ?? '',
-          onInput: value => target.setQuery?.(value),
-          onKeydown: event => {
-            if (event.key === 'Escape') target.setQuery?.('')
-          }
-        }
-      ]
-    },
-    {
       id: 'json-form-view',
       actions: [
+        {
+          id: 'jsonForm.find',
+          title: 'Find a setting',
+          icon: 'i-lucide-search',
+          control: 'toggle',
+          pressed: () => !!target.searchMode?.(),
+          run: () => target.setSearch?.(target.searchMode?.() ? null : 'find')
+        },
         {
           id: 'jsonForm.replace',
           title: 'Replace string values',
           icon: 'i-lucide-replace',
-          control: 'toggle',
-          pressed: () => target.showsReplace?.() ?? false,
+          surfaces: { tabBar: false },
           disabled: () => !target.canReplace?.(),
-          run: () => target.toggleReplace?.()
+          run: () => target.setSearch?.('replace')
         },
         {
           id: 'jsonForm.showAllOptional',

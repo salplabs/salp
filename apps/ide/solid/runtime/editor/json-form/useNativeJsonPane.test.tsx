@@ -292,7 +292,7 @@ it('previews string changes, rejects a replaced source and shares one undo step'
   const f = await open(await resourceOf('{"name":"Bee","other":"Bee"}'))
   const view = f.show()
   const second = (await open(f.resource, 'second')).show()
-  f.adapter.handle()!.capabilities!.jsonForm!.toggleReplace!()
+  f.adapter.handle()!.capabilities!.jsonForm!.setSearch!('replace')
   flush()
   const toolbar = view.querySelector('form[aria-label="Find and replace in file"]')!
   const fields = toolbar.querySelectorAll('textarea')
@@ -332,7 +332,7 @@ it('previews string changes, rejects a replaced source and shares one undo step'
 it('replaces just the displayed multiline string with Enter', async () => {
   const f = await open(await resourceOf(JSON.stringify(['Bee\nBee', 'Bee\nBee'])))
   const view = f.show()
-  f.adapter.handle()!.capabilities!.jsonForm!.toggleReplace!()
+  f.adapter.handle()!.capabilities!.jsonForm!.setSearch!('replace')
   flush()
   const search = view.querySelector('textarea[name="search"]')!
   const replace = view.querySelector('textarea[name="replace"]')!
@@ -346,4 +346,28 @@ it('replaces just the displayed multiline string with Enter', async () => {
   flush()
   expect(JSON.parse(f.resource.document.text.toString())).toEqual(['Bee\nBee', 'Fox\nFox'])
   expect(view.textContent).toContain('1 of 1')
+})
+
+it('uses one search field for settings and string replacement and clears the filter on close', async () => {
+  const f = await open()
+  const view = f.show()
+  const pane = f.model().getSnapshot()
+  pane.setSearch('find')
+  flush()
+  const field = view.querySelector('input[aria-label="Find a setting"]')!
+  fireEvent.input(field, { target: { value: 'health' } })
+  flush()
+  expect(pane.json.form.query).toBe('health')
+  expect(view.querySelector('input[name="search"]')).toBe(field)
+  fireEvent.click(view.querySelector('[aria-label="Show replace"]')!)
+  flush()
+  expect(view.querySelector<HTMLTextAreaElement>('textarea[name="search"]')?.value).toBe('health')
+  expect(pane.json.form.query).toBe('')
+  fireEvent.click(view.querySelector('[aria-label="Hide replace"]')!)
+  flush()
+  expect(pane.json.form.query).toBe('health')
+  fireEvent.keyDown(view.querySelector('input[name="search"]')!, { key: 'Escape' })
+  flush()
+  expect(pane.json.form.query).toBe('')
+  expect(view.querySelector('[name="search"]')).toBeNull()
 })

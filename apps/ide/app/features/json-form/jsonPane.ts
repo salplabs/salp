@@ -44,7 +44,7 @@ export class JsonPane {
   readonly transformers: TransformerFile
   readonly page = new Cell<JsonPage>({ title: '', isAtTop: true })
   readonly shown: Cell<Shown>
-  readonly showsReplace = new Cell(false)
+  readonly searchMode = new Cell<'find' | 'replace' | null>(null)
   readonly isBroken = new Cell(false)
   /** The line that cannot be read, counted from 1. */
   readonly brokenLine = new Cell(0)
@@ -82,7 +82,10 @@ export class JsonPane {
       showsKeys: state.showKeys
     })
     view.showsKeys = state.showKeys
-    if (state.query) form.setQuery(state.query)
+    if (state.query) {
+      this.searchMode.set('find')
+      form.setQuery(state.query)
+    }
     if (state.active !== null) form.activate(form.rows.of(form.tape.find(state.active)))
     view.element.setAttribute('aria-label', 'Settings')
 
@@ -138,6 +141,7 @@ export class JsonPane {
   setReadonly(isReadonly: boolean): void {
     this.isReadonly.set(isReadonly)
     this.json.setReadonly(isReadonly)
+    if (isReadonly && this.searchMode.now === 'replace') this.setSearch('find')
   }
 
   private readonly layOut = (): void => {
@@ -189,11 +193,21 @@ export class JsonPane {
     run(this.json.view, command)
   }
 
+  setSearch(mode: 'find' | 'replace' | null): void {
+    const { form, view } = this.json
+    view.field.finish(true)
+    this.searchMode.set(mode)
+    if (!mode) {
+      this.setQuery('')
+      view.focus()
+    } else form.setQuery(mode === 'find' ? this.shown.now.query : '')
+  }
+
   setQuery(query: string): void {
     if (query === this.shown.now.query) return
     const { form, view } = this.json
     view.field.finish(true)
-    form.setQuery(query)
+    if (this.searchMode.now !== 'replace') form.setQuery(query)
     this.shown.set({ ...this.shown.now, query })
     if (!query) view.show(form.active, true)
   }
@@ -228,7 +242,7 @@ export class JsonPane {
   }
 
   leave(): void {
-    if (this.shown.now.query) this.setQuery('')
+    if (this.searchMode.now) this.setSearch(null)
     else this.json.view.leave()
   }
 
@@ -295,14 +309,9 @@ export class JsonPane {
       jsonForm: {
         runRowCommand: command => this.run(command),
         canRunRowCommand: command => canRun(this.json.view, command),
-        showsReplace: () => this.showsReplace.value,
+        searchMode: () => this.searchMode.value,
+        setSearch: mode => this.setSearch(mode),
         canReplace: () => !this.isReadonly.value && !this.isBroken.value,
-        toggleReplace: () => {
-          this.json.view.field.finish(true)
-          this.showsReplace.set(!this.showsReplace.now)
-        },
-        query: () => this.shown.value.query,
-        setQuery: query => this.setQuery(query),
         problemCount: () => this.problems.value.length,
         hasErrors: () => this.problems.value.some(({ severity }) => severity !== 'warning'),
         problems: count =>

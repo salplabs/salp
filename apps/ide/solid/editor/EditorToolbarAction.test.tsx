@@ -128,12 +128,12 @@ describe('editor action presentation contract', () => {
             ]
           },
           { type: 'divider' },
-          { type: 'search', id: 'find', label: 'Find settings', value: '', onInput: vi.fn() }
+          { id: 'find', title: 'Find settings', run: vi.fn() }
         ]
       }
     ]
     const { view, refresh } = toolbar(groups)
-    expect(view.getByRole('textbox', { name: 'Find settings' })).toBeDefined()
+    expect(view.getByRole('button', { name: 'Find settings' })).toBeDefined()
     expect(view.getByRole('separator')).toBeDefined()
     fireEvent.click(view.getByRole('button', { name: 'Problems' }))
     flush()
@@ -155,30 +155,6 @@ describe('editor action presentation contract', () => {
     refresh()
     expect(badge()).toBeNull()
     view.unmount()
-  })
-
-  it('keeps its search field while the query changes', () => {
-    const onInput = vi.fn()
-    const query = { value: '' }
-    const { view, refresh } = toolbar([
-      {
-        id: 'form',
-        actions: [],
-        entries: [
-          { type: 'search', id: 'find', label: 'Find', value: () => query.value, onInput },
-          { id: 'save', title: 'Save', run: vi.fn() }
-        ]
-      }
-    ])
-    const field = view.getByRole<HTMLInputElement>('textbox', { name: 'Find' })
-    const save = view.getByRole('button', { name: 'Save' })
-    fireEvent.input(field, { target: { value: 'pig' } })
-    expect(onInput).toHaveBeenCalledExactlyOnceWith('pig')
-    query.value = 'pig'
-    refresh()
-    expect(view.getByRole('textbox', { name: 'Find' })).toBe(field)
-    expect(field.value).toBe('pig')
-    expect(view.getByRole('button', { name: 'Save' })).toBe(save)
   })
 
   it.each(['action', 'toggle', 'menu'] as const)(

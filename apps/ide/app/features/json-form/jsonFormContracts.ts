@@ -60,11 +60,9 @@ export type JsonFormCommandTarget = {
 }
 
 type JsonFormEditorCapabilities = JsonFormCommandTarget & {
-  showsReplace?: () => boolean
-  toggleReplace?: () => void
+  searchMode?: () => 'find' | 'replace' | null
+  setSearch?: (mode: 'find' | 'replace' | null) => void
   canReplace?: () => boolean
-  query?: () => string
-  setQuery?: (value: string) => void
   problemCount?: () => number
   /** Whether anything is worse than a warning. */
   hasErrors?: () => boolean

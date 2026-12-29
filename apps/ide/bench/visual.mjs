@@ -274,7 +274,8 @@ async function measure(browser, url, cpu) {
     await pause(600)
     await run('undo', 8, index => press('z', 90, { modifiers: primary + (index % 2 ? 8 : 0) }), 500)
   }
-  const search = await centerOf('input[placeholder^="Find a setting"]')
+  await click(await centerOf('button[aria-label="Find a setting"]'))
+  const search = await centerOf('input[aria-label="Find a setting"]')
   await click(search)
   const word = 'melee_at'
   await run(

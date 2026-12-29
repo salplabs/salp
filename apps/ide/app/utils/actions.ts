@@ -103,21 +103,7 @@ type IdeActionControl =
 export type IdeAction = IdeActionCommon & IdeActionControl
 
 export type IdeActionDivider = { type: 'divider' }
-/**
- * A search field in an editor's action bar (e.g. "Find a setting"). It is a
- * toolbar control only: menus and the command palette skip it.
- */
-export type IdeActionSearch = {
-  type: 'search'
-  id: string
-  label: string
-  placeholder?: string
-  value: ActionValue<string>
-  onInput: (value: string) => void
-  /** Escape or Enter inside the field. */
-  onKeydown?: (event: KeyboardEvent) => void
-}
-export type IdeActionEntry = IdeAction | IdeActionDivider | IdeActionSearch
+export type IdeActionEntry = IdeAction | IdeActionDivider
 
 export type IdeActionGroup = {
   id: string
@@ -539,7 +525,6 @@ function menuEntriesForGroups(
     const entries: MenuEntry[] = []
     for (const entry of groupEntries(group)) {
       if ('type' in entry) {
-        if (entry.type === 'search') continue
         if (entries.length > 0 && entries[entries.length - 1]?.type !== 'separator')
           entries.push({ type: 'separator' })
         continue
