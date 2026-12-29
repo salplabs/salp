@@ -13,10 +13,10 @@ use salp_syntax::Revision;
 
 type Overlay = SourceContent<Revision>;
 impl Overlay {
-    fn materialize(&self) -> SourceContent {
+    fn materialize(self) -> SourceContent {
         match self {
-            Self::Text(text) => SourceContent::Text(Arc::clone(text)),
-            Self::Binary(bytes) => SourceContent::Binary(bytes.clone()),
+            Self::Text(text) => SourceContent::Text(Arc::clone(&text)),
+            Self::Binary(bytes) => SourceContent::Binary(bytes),
         }
     }
 }
@@ -63,21 +63,23 @@ impl WorkspaceSources {
     /// of the same edit shares it instead of copying.
     pub fn equal_text(&self, path: &Utf8Path, text: &str) -> Option<Arc<str>> {
         let state = self.lock();
-        state
+        let matched = state
             .overlays
             .values()
             .filter_map(|lane| lane.get_path(path))
             .find_map(|source| match source {
-                Overlay::Text(s) if s.equals(text) => Some(Arc::clone(s)),
+                Overlay::Text(s) if s.equals(text) => Some(s.clone()),
                 _ => None,
-            })
-            .or_else(|| {
-                state
-                    .saved_sources
-                    .get_path(path)?
-                    .shared_text()
-                    .filter(|s| s.as_ref() == text)
-            })
+            });
+        if let Some(revision) = matched {
+            drop(state);
+            return Some(Arc::clone(&revision));
+        }
+        state
+            .saved_sources
+            .get_path(path)?
+            .shared_text()
+            .filter(|s| s.as_ref() == text)
     }
 
     pub fn set_saved(&self, path: Utf8PathBuf, source: Option<SourceContent>) {
@@ -173,32 +175,38 @@ impl WorkspaceSources {
         state.saved_meta.get_path(path).cloned()
     }
 
+    // Copy only the handles under the lock. Joining large edited documents
+    // must not hold up an unrelated editor publishing its next change.
+    fn capture_overlays(lane: &BTreeMap<PathKey, Overlay>) -> Vec<(PathKey, Overlay)> {
+        lane.iter().map(|(p, s)| (p.clone(), s.clone())).collect()
+    }
+
     /// The editor overlays `owner` published, without saved text.
     pub fn overlays_of(&self, owner: &str) -> BTreeMap<PathKey, SourceContent> {
-        self.lock()
+        let captured = self
+            .lock()
             .overlays
             .get(owner)
+            .map(Self::capture_overlays)
+            .unwrap_or_default();
+        captured
             .into_iter()
-            .flatten()
-            .map(|(p, s)| (p.clone(), s.materialize()))
+            .map(|(p, s)| (p, s.materialize()))
             .collect()
     }
 
     pub fn snapshot(&self, owner: Option<&str>) -> SourceSnapshot {
         let state = self.lock();
-        let Some(overlays) = owner
-            .and_then(|owner| state.overlays.get(owner))
-            .filter(|overlays| !overlays.is_empty())
-        else {
-            return SourceSnapshot::from_shared(state.revision, Arc::clone(&state.saved_sources));
+        let revision = state.revision;
+        let saved = Arc::clone(&state.saved_sources);
+        let Some(overlays) = owner.and_then(|owner| state.overlays.get(owner)) else {
+            return SourceSnapshot::from_shared(revision, saved);
         };
-        let mut sources = (*state.saved_sources).clone();
-        sources.extend(
-            overlays
-                .iter()
-                .map(|(path, source)| (path.clone(), source.materialize())),
-        );
-        SourceSnapshot::new(state.revision, sources)
+        let captured = Self::capture_overlays(overlays);
+        drop(state);
+        let mut sources = (*saved).clone();
+        sources.extend(captured.into_iter().map(|(p, s)| (p, s.materialize())));
+        SourceSnapshot::new(revision, sources)
     }
 
     /// Explicit watch events invalidate even same-length edits with unchanged

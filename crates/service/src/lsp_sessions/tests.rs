@@ -4286,3 +4286,74 @@ fn shared_overlay_cost() {
         }
     }
 }
+
+#[test]
+fn shared_overlay_keeps_the_surviving_alias_after_a_single_path_edit() {
+    use serde_json::json;
+    let first = "file:///Work/Pack/BP/scripts/main.ts";
+    let second = "file:///Work/Pack/BP/scripts/Main.ts";
+    for closing in [first, second] {
+        let (mut state, sources) = folded_session(first);
+        let check = |expected| {
+            let overlay = sources.overlays_of("editor");
+            assert_eq!(overlay.len(), 1);
+            assert_eq!(
+                sources
+                    .snapshot(Some("editor"))
+                    .source(camino::Utf8Path::new("BP/scripts/main.ts")),
+                Some(expected)
+            );
+        };
+        state.send_batch(vec![json!({
+            "method":"textDocument/didOpen",
+            "params":{"textDocument":{"uri":second,"languageId":"typescript","version":1,"text":"second"}}
+        })]).unwrap();
+        check("second");
+        state.send_batch(vec![json!({
+            "method":"textDocument/didChange",
+            "params":{"textDocument":{"uri":first,"version":2},"contentChanges":[{"text":"latest"}]}
+        })]).unwrap();
+        check("latest");
+        let close = |uri: &str| json!({"method":"textDocument/didClose","params":{"textDocument":{"uri":uri}}});
+        state.send_batch(vec![close(closing)]).unwrap();
+        check(if closing == first { "second" } else { "latest" });
+        state
+            .send_batch(vec![close(if closing == first { second } else { first })])
+            .unwrap();
+        assert!(sources.overlays_of("editor").is_empty());
+    }
+}
+
+#[test]
+fn build_snapshot_keeps_its_revision_as_two_sessions_edit_the_same_path() {
+    use serde_json::json;
+    let sources = Arc::new(salp_workspace::WorkspaceSources::default());
+    let path = camino::Utf8Path::new("BP/0.json");
+    let uri = "file:///salp/test/BP/0.json";
+    let original = format!("{{\"a\":\"{}\"}}", "x".repeat(8192));
+    let mut clients = ["first", "second"].map(|owner| {
+        let mut state = test_state();
+        state.bind_sources(sources.clone(), owner.into());
+        state.send_batch(vec![json!({"method":"textDocument/didOpen",
+            "params":{"textDocument":{"uri":uri,"languageId":"json","version":1,"text":original}}})]).unwrap();
+        state
+    });
+    let edit = |state: &mut LspSessionState, version, insert| {
+        let batch =
+            super::session::decode_messages(&[editor_frame(1, version, 6, 6, insert)]).unwrap();
+        state.send_editor_batch(batch).unwrap();
+    };
+    edit(&mut clients[0], 2, "a");
+    let building = sources.snapshot(Some("first"));
+    edit(&mut clients[1], 2, "b");
+    edit(&mut clients[0], 3, "c");
+    for (view, prefix) in [
+        (building, "a"),
+        (sources.snapshot(Some("first")), "ca"),
+        (sources.snapshot(Some("second")), "b"),
+    ] {
+        let mut expected = original.clone();
+        expected.insert_str(6, prefix);
+        assert_eq!(view.source(path), Some(expected.as_str()));
+    }
+}
