@@ -109,21 +109,14 @@ export function geometryDraft(source: GeometryDocument) {
         const v = adopt(input, node, key)
         if (!Object.hasOwn(node.value, key) || node.value[key] !== v) {
           record(node, key)
-          if (key === '__proto__')
-            Object.defineProperty(node.value, key, {
-              value: v,
-              writable: true,
-              configurable: true,
-              enumerable: true
-            })
-          else Reflect.set(node.value, key, v)
+          node.value[key] = v
         }
         return true
       },
       deleteProperty(_, key: string) {
         if (Object.hasOwn(node.value, key)) {
           record(node, key)
-          Reflect.deleteProperty(node.value, key)
+          delete node.value[key]
         }
         return true
       }
@@ -156,4 +149,23 @@ export function geometryDraft(source: GeometryDocument) {
       return edits
     }
   }
+}
+
+/** What a list of changes made of a model, or what it was before them. */
+export function replay(
+  source: GeometryDocument,
+  fields: readonly FieldChange[],
+  direction: 'undo' | 'redo'
+) {
+  const draft = geometryDraft(source)
+  for (const { path, before, after } of fields) {
+    const value = direction === 'undo' ? before : after
+    const owner = at(draft.view, path.slice(0, -1)) as Fields | undefined
+    // Without its owner, a field comes back with the change of that one.
+    if (!owner || typeof owner !== 'object') continue
+    if (value === undefined) delete owner[path.at(-1)!]
+    else owner[path.at(-1)!] = value
+  }
+  draft.finish()
+  return draft.base
 }

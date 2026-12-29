@@ -808,7 +808,10 @@ function locatorToValue(locator: EditableLocator) {
   }
 }
 
-export function geometryToValue(geometry: EditableGeometry): unknown {
+export function geometryToValue(
+  geometry: EditableGeometry,
+  boneValue: (bone: EditableBone, index: number) => unknown = boneToValue
+): unknown {
   return geometry.rawValue !== undefined
     ? geometry.rawValue
     : {
@@ -821,15 +824,19 @@ export function geometryToValue(geometry: EditableGeometry): unknown {
                 ...geometry.description,
                 ...geometry.rawDescriptionFields
               },
-        bones: geometry.rawBones !== undefined ? geometry.rawBones : geometry.bones.map(boneToValue)
+        bones: geometry.rawBones !== undefined ? geometry.rawBones : geometry.bones.map(boneValue)
       }
 }
 
-export function geometryDocumentValue(document: GeometryDocument) {
+export function geometryDocumentValue(
+  document: GeometryDocument,
+  value: (geometry: EditableGeometry, index: number) => unknown = geometry =>
+    geometryToValue(geometry)
+) {
   return {
     format_version: document.formatVersion || '1.12.0',
     ...document.extras,
-    'minecraft:geometry': document.geometries.map(geometryToValue)
+    'minecraft:geometry': document.geometries.map(value)
   }
 }
 export function serializeGeometryDocument(document: GeometryDocument): string {

@@ -4,9 +4,10 @@ import {
   parseGeometryDocument,
   promoteGeometryBones,
   promoteCubeField,
+  serializeGeometryDocument,
   type GeometryDocument
 } from '@salpland/editor-model'
-import { geometryDraft } from './runtime/geometryDraft'
+import { geometryDraft, replay } from './runtime/geometryDraft'
 import { geometryEdits, modelTape } from './modelSourceEdits'
 
 function setup(source: string) {
@@ -20,7 +21,7 @@ function setup(source: string) {
       const before = draft.base
       action(draft.view)
       const fields = draft.finish()
-      if (fields.length) document.apply(geometryEdits(tape, before, draft.base, fields))
+      if (fields.length) document.apply(geometryEdits(tape, before, draft.base))
       expect(tape.isBroken).toBe(false)
       return document.text.toString()
     }
@@ -111,3 +112,60 @@ it('moves a bone with its comment and original number spelling', () => {
     '{"minecraft:geometry":[{"bones":[\n  {"name":"b"},\n  // first\n  {"name":"a","x":1e4}\n]}]}'
   )
 })
+
+const BONE = '{"name":"a","pivot":[1,2,3],"cubes":[{"origin":[0,0,0],"size":[1,2,3],"uv":[0,0]}]}'
+it.each([
+  [
+    'a list',
+    `{"minecraft:geometry":[{"description":{"identifier":"geometry.a"},"bones":[${BONE}]}]}`
+  ],
+  [
+    'one object',
+    `{"minecraft:geometry":{"description":{"identifier":"geometry.a"},"bones":[${BONE}]}}`
+  ],
+  ['an old file', `{"format_version":"1.8.0","geometry.a":{"texturewidth":32,"bones":[${BONE}]}}`]
+])('writes and replays random edits of %s', async (_, source) => {
+  let seed = 11
+  const pick = (count: number) => {
+    seed = (Math.imul(1664525, seed) + 1013904223) >>> 0
+    return Math.floor((seed / 4294967296) * count)
+  }
+  const document = new EditorDocument(source)
+  const tape = modelTape(document)
+  const draft = geometryDraft(parseGeometryDocument(tape.value(0))!)
+  const text = serializeGeometryDocument
+  for (let i = 0; i < 400; i++) {
+    const before = draft.base
+    for (let step = pick(3); step >= 0; step--) {
+      const geometry = draft.view.geometries[0]!
+      const { bones } = geometry
+      const bone = bones[pick(bones.length)]!
+      const kind = pick(10)
+      if (kind === 0) bones.splice(pick(bones.length + 1), 0, newBone(`n${i}${step}`))
+      else if (kind === 1 && bones.length > 1)
+        bones.splice(pick(bones.length), 1 + pick(2) * +(bones.length > 3))
+      else if (kind === 2)
+        bones.splice(pick(bones.length), 0, ...bones.splice(pick(bones.length), 1))
+      else if (kind === 3) bone.pivot = [pick(9), 0, pick(9)]
+      else if (kind === 4 && bone.cubes[0]) bone.cubes[0].origin[pick(3)] = pick(9)
+      else if (kind === 5) bone.cubes.push(newBone('').cubes[0]!)
+      else if (kind === 6) bone.cubes.splice(pick(bone.cubes.length + 1), 1)
+      else if (kind === 7) bone.name = `r${i}${step}`
+      else if (kind === 8) geometry.description.texture_width = 16 * (1 + pick(4))
+      else if (bone.mirror) delete bone.mirror
+      else bone.mirror = true
+    }
+    const fields = draft.finish()
+    const after = draft.base
+    if (fields.length) document.apply(geometryEdits(tape, before, after))
+    expect(tape.isBroken).toBe(false)
+    const read = parseGeometryDocument(JSON.parse(document.text.toString()))!
+    expect(JSON.parse(text(read))).toEqual(JSON.parse(text(after)))
+    expect(JSON.parse(text(replay(after, fields, 'undo')))).toEqual(JSON.parse(text(before)))
+    expect(JSON.parse(text(replay(before, fields, 'redo')))).toEqual(JSON.parse(text(after)))
+  }
+})
+
+function newBone(name: string): GeometryDocument['geometries'][number]['bones'][number] {
+  return { name, pivot: [0, 1, 0], cubes: [{ origin: [1, 1, 1], size: [2, 2, 2], uv: [4, 4] }] }
+}

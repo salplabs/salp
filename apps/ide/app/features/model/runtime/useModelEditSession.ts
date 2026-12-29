@@ -1,4 +1,4 @@
-import { geometryDraft, type FieldChange } from './geometryDraft'
+import { geometryDraft, plainGeometry, type FieldChange } from './geometryDraft'
 import type { Accessor, Signal } from '@solidjs/signals'
 import { untrack } from '@solidjs/signals'
 import { whenSettled as nextTick } from '~/runtime/settled'
@@ -299,23 +299,21 @@ export function useModelEditSession(options: ModelEditSessionOptions) {
   function publishPreview() {
     cancelDeferredPublish()
     if (phase !== 'active' || !gesture || !draft) return
-    const fields = draft.changes()
-    if (!fields.length) return
+    if (!draft.changes().length) return
     gesture.published = true
-    trackPreviewPublication(gesture.before, true, fields, draft.view)
+    trackPreviewPublication(gesture.before, true, plainGeometry(draft.view))
     status[1]('Unsaved model changes')
   }
 
   function trackPreviewPublication(
     state: ModelResourceState,
     dirty: boolean,
-    fields?: FieldChange[],
     geometry?: GeometryDocument
   ) {
     const resource = options.modelResource()
     if (!resource) return
     const sequence = ++publicationSequence
-    const task = resource.publish(state, dirty, fields, geometry)
+    const task = resource.publish(state, dirty, geometry)
     pendingTasks.add(task)
     void task.then(
       () => {

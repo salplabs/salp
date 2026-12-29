@@ -1,6 +1,6 @@
 import { cloneJson } from '@salpland/json-source'
 import { applyChanges, type Changes } from '@salpland/pegea/document'
-import { geometryDraft, type FieldChange } from './runtime/geometryDraft'
+import { replay, type FieldChange } from './runtime/geometryDraft'
 import { geometryEdits, animationEdits, curveEdits, modelTape } from './modelSourceEdits'
 import {
   getOwner,
@@ -158,7 +158,7 @@ export type ModelResource = ReturnType<typeof createResourceCollection<ModelReso
   publish(
     state: ModelResourceState,
     dirty?: boolean,
-    fields?: FieldChange[],
+    /** The model as it is during a gesture, before its text changes. */
     geometry?: GeometryDocument
   ): Promise<void>
 }
@@ -424,25 +424,7 @@ export function acquireModelResource(
         const projected = collection.snapshot().value
         if (projected) update({ ...projected, ...views[direction] })
       })
-      if (
-        fields?.length &&
-        geometry &&
-        fields.every(
-          f =>
-            f.path.length > 4 &&
-            f.path.at(-1) !== 'length' &&
-            (typeof f.before !== 'object' ||
-              (Array.isArray(f.before) &&
-                f.before.length <= 3 &&
-                f.before.every(v => typeof v !== 'object'))) &&
-            (typeof f.after !== 'object' ||
-              (Array.isArray(f.after) &&
-                f.after.length <= 3 &&
-                f.after.every(v => typeof v !== 'object'))) &&
-            f.before !== undefined &&
-            f.after !== undefined
-        )
-      ) {
+      if (fields?.length && geometry) {
         const delta = fields
         transaction.onStage = direction => {
           if (
@@ -455,20 +437,11 @@ export function acquireModelResource(
             return
           const value = collection.snapshot().value
           if (!value?.geometry) return
-          const draft = geometryDraft(value.geometry)
-          for (const field of delta) {
-            let owner: unknown = draft.view
-            for (const key of field.path.slice(0, -1))
-              owner = (owner as Record<string, unknown>)?.[key]
-            if (!owner || typeof owner !== 'object') return
-            Reflect.set(
-              owner,
-              field.path.at(-1)!,
-              direction === 'undo' ? field.before : field.after
-            )
-          }
-          draft.finish()
-          update({ ...value, geometry: draft.base, ...views[direction] })
+          update({
+            ...value,
+            geometry: replay(value.geometry, delta, direction),
+            ...views[direction]
+          })
         }
       }
     }
@@ -522,7 +495,7 @@ export function acquireModelResource(
           if (fields.length && geometry && before.geometry && state.geometry)
             stage(
               geometry,
-              geometryEdits(modelTape(geometry.document), before.geometry, state.geometry, fields)
+              geometryEdits(modelTape(geometry.document), before.geometry, state.geometry)
             )
           if (
             animation &&
@@ -681,10 +654,10 @@ export function acquireModelResource(
         if (memberDraft.animation) modelTape(memberDraft.animation.document)
         return true
       },
-      publish(state, dirty = true, fields, geometry) {
+      publish(state, dirty = true, geometry) {
         const child = memberDraft.geometry
         if (
-          fields &&
+          geometry &&
           (!child ||
             changed(child) ||
             isReadonlyResourcePath(seed) ||
@@ -692,9 +665,9 @@ export function acquireModelResource(
         )
           return Promise.resolve()
         let preview = state.geometrySourceSnapshot
-        if (fields && child && state.geometry && geometry) {
+        if (geometry && child && state.geometry) {
           const tape = modelTape(child.document)
-          const changes = geometryEdits(tape, state.geometry, geometry, fields)
+          const changes = geometryEdits(tape, state.geometry, geometry)
           preview = applyChanges(tape.text, changes).toString()
           if (state.geometrySourceSnapshot?.includes('\r\n'))
             preview = preview.replaceAll('\n', '\r\n')
