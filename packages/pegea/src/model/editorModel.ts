@@ -1,16 +1,17 @@
 import type { Language } from '../language/language'
 import type { Text } from '../text/text'
-import { mapPosition, type Changes } from './changes'
 import { EditorDocument, type DocumentEdit, type Update } from './document'
 import {
   clampSelection,
-  createSelection,
+  mapSelection,
   sameSelection,
   singleSelection,
   type Selection
 } from './selection'
 
 export interface Edit extends DocumentEdit {
+  /** Apply only the specified changes, without mirroring them to linked ranges. */
+  readonly exact?: boolean
   /** Positions in the new text. Without it, the selection moves with the text around it. */
   readonly selection?: Selection
 }
@@ -24,7 +25,7 @@ export class EditorModel {
   /** What the selection becomes with the edit that is under way. */
   #nextSelection: Selection | undefined
   /** Where the carets were since the last edit, to go back to. */
-  #earlier: Selection[] = []
+  readonly #earlier: Selection[] = []
   readonly #listeners = new Set<(update: Update) => void>()
   readonly #unsubscribe: () => void
 
@@ -59,7 +60,7 @@ export class EditorModel {
       if (edit.selection) this.select(edit.selection)
       return true
     }
-    if (this.extendEdit) edit = this.extendEdit(edit)
+    if (this.extendEdit && !edit.exact) edit = this.extendEdit(edit)
     this.#nextSelection = edit.selection
     try {
       return this.document.edit({ ...edit, selection: this.#currentSelection })
@@ -110,7 +111,7 @@ export class EditorModel {
 
   #updated(update: Update): void {
     if (update.changes.length) {
-      if (this.#earlier.length) this.#earlier = []
+      this.#earlier.length = 0
       this.#currentSelection =
         this.#nextSelection ?? mapSelection(this.#currentSelection, update.changes)
     }
@@ -121,12 +122,3 @@ export class EditorModel {
     this.#listeners.forEach(listener => listener(update))
   }
 }
-
-const mapSelection = ({ ranges, main }: Selection, changes: Changes): Selection =>
-  createSelection(
-    ranges.map(({ anchor, head }) => ({
-      anchor: mapPosition(anchor, changes, -1),
-      head: mapPosition(head, changes, -1)
-    })),
-    main
-  )
