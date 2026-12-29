@@ -138,3 +138,34 @@ it('inserts items before an existing value without reprinting it', () => {
     run('[\n  1.0,\n  3e0,\n]', (tape, edits) => edits.insertBefore(tape.find('/1'), [2]))
   ).toBe('[\n  1.0,\n  2,\n  3e0,\n]')
 })
+
+it('keeps final block comments on their list items and leaves a prefix alone', () => {
+  const source = '[0, 1, 2 /* A */, 3 /* B */]'
+  const moved = move(source, 3, 2)!
+  expect(moved).toBe('[0, 1, 3 /* B */, 2 /* A */]')
+  expect(run(moved, (tape, edits) => edits.remove(tape.find('/3')))).toBe('[0, 1, 3 /* B */]')
+  expect(run(source, (tape, edits) => edits.insertBefore(tape.find('/3'), [4]))).toBe(
+    '[0, 1, 2 /* A */, 4, 3 /* B */]'
+  )
+})
+
+it('carries edited strings with their comments during a move', () => {
+  expect(
+    run('[0, "a" /* A */, "b"]', (_, edits) =>
+      edits.move(0, 1, 2, { replacements: new Map([[1, 'new']]) })
+    )
+  ).toBe('[0, "b", "new" /* A */]')
+})
+
+it('protects comments when inserting beside an item and optionally breaks a line for moves', () => {
+  expect(run('[1 /* keep */, 2]', (_, edits) => edits.insertAfter(1, null, 3))).toBe(
+    '[1 /* keep */, 3, 2]'
+  )
+  expect(run('[1 /* keep */]', (_, edits) => edits.append(0, null, 2))).toBe('[1 /* keep */, 2]')
+  expect(run('[1, // keep\n 2]', (_, edits) => edits.insertAfter(1, null, 3))).toBe(
+    '[1, // keep\n3,\n 2]'
+  )
+  expect(
+    run('[1, // one\n 2, 3]', (_, edits) => edits.move(0, 0, 1, { separateLines: true }))
+  ).toBe('[2,\n 1, // one\n  3]')
+})

@@ -1,516 +1,347 @@
-import {
-  appendJsoncArrayItem,
-  appendJsoncObjectProperty,
-  blankJsoncComments,
-  hasJsoncValue,
-  isJsonObject,
-  jsoncArrayLength,
-  jsoncNodeLocation,
-  pathPointer,
-  removeJsoncNode,
-  replaceJsoncValue,
-  setJsoncPath
-} from '@salpland/json-source'
+import { ARRAY, Copy, Edits, NONE, OBJECT } from '@salpland/json-source/tape'
 import {
   buttonRows,
   commandRows,
-  retainCommands,
-  type CommandChange,
-  type Origins,
-  sceneRows,
   editRows,
   positions,
+  sceneRows,
   type SceneRows,
+  type CommandChange,
   type RowChange
 } from './dialogueRows'
 import type { StudioCell } from '../../studio/runtime/types'
 import {
   isDialogueRawText,
-  normalizeDialogueDocument,
-  removeDialogueSceneReferences,
-  renameDialogueSceneReferences,
   renderDialogueText,
+  parseStructuredCommand,
+  updateStructuredCommandTarget,
   type DialogueButton,
-  type DialogueDocument,
-  type DialogueScene,
   type DialogueText
 } from '../model'
+import { fields, requireList } from './dialogueEdits'
+import type { DialogueSource, RowPatch, SceneItem } from './dialogueSource'
 
-const scenesPointer = '/minecraft:npc_dialogue/scenes'
-
-type ListEdit = {
-  pointer: string
-  before: unknown[]
-  after: unknown[]
-  origins?: readonly (number | null)[]
-}
-
-/** Normalization hides non-string commands. Match the remaining strings to their source spans. */
-function editScenes(
-  source: string,
-  before: DialogueScene[],
-  after: DialogueScene[],
-  change?: Origins
-) {
-  const commands: ListEdit[] = []
-  source = editFields(source, before, after, ['minecraft:npc_dialogue', 'scenes'], commands, change)
-  return applyListEdits(source, commands)
-}
-
-function moveOrRemoveRow(
-  source: string,
-  pointer: string,
-  before: unknown[],
-  from: number,
-  to?: number
-) {
-  if (from < 0 || from >= before.length || (to !== undefined && (to < 0 || to >= before.length)))
-    return null
-  const origins = before.map((_, i) => i)
-  origins.splice(from, 1)
-  if (to !== undefined) origins.splice(to, 0, from)
-  return applyListEdits(source, [{ pointer, before, after: origins.map(i => before[i]), origins }])
-}
-
-function applyListEdits(source: string, lists: ListEdit[]) {
-  if (!lists.length) return source
-  const uncommented = lists.some(edit => edit.origins) ? blankJsoncComments(source) : source
-  const edits: { start: number; end: number; text: string }[] = []
-  for (const { pointer, before, after, origins } of lists) {
-    if (origins) {
-      // A structural edit moves whole rows, including their comments between separators.
-      const list = jsoncNodeLocation(source, pointer)
-      if (!list || hasJsoncValue(source, `${pointer}/${before.length}`))
-        throw new Error(
-          pointer.endsWith('commands')
-            ? 'Fix non-string commands before changing the length of this command list.'
-            : `Could not match the entries in ${pointer}.`
-        )
-      const start = list.valueStart + 1
-      const end = list.end - 1
-      let cursor = start
-      const rows = before.map((_, index) => {
-        const span = jsoncNodeLocation(source, `${pointer}/${index}`)
-        if (!span) throw new Error(`Could not match the entries in ${pointer}.`)
-        const comma = uncommented.indexOf(',', span.end)
-        const stop = comma >= 0 && comma < end ? comma : end
-        // A same-line comment after the comma documents the preceding command.
-        const comment =
-          stop < end
-            ? (/^[ \t]*\/\/[^\r\n]*(?:\r\n|[\r\n])/.exec(source.slice(stop + 1, end))?.[0] ?? '')
-            : ''
-        const row = {
-          comment,
-          leading: source.slice(cursor, span.start),
-          value: source.slice(span.start, span.end),
-          trailing: source.slice(span.end, stop)
-        }
-        cursor = stop + 1 + comment.length
-        return row
-      })
-      const trailingComma = cursor <= end
-      const text = after
-        .map((command, i) => {
-          const index = origins[i]
-          const separator = i + 1 < after.length || trailingComma ? ',' : ''
-          if (index == null) return JSON.stringify(command) + separator
-          const row = rows[index]
-          if (!row) throw new Error(`Could not match the entries in ${pointer}.`)
-          const value = before[index] === command ? row.value : JSON.stringify(command)
-          return row.leading + value + row.trailing + separator + row.comment
-        })
-        .join('')
-      edits.push({ start, end, text: text + source.slice(cursor, end) })
-      continue
-    }
-    let index = 0
-    for (let raw = 0; index < before.length; raw++) {
-      const span = jsoncNodeLocation(source, `${pointer}/${raw}`)
-      if (!span) throw new Error(`Could not match the entries in ${pointer}.`)
-      if (source[span.start] !== '"') continue
-      if (before[index] !== after[index])
-        edits.push({ start: span.start, end: span.end, text: JSON.stringify(after[index]) })
-      index++
-    }
-  }
-  let offset = 0
-  const parts: string[] = []
-  for (const edit of edits.sort((a, b) => a.start - b.start)) {
-    parts.push(source.slice(offset, edit.start), edit.text)
-    offset = edit.end
-  }
-  return parts.join('') + source.slice(offset)
-}
-
-/** Change only edited fields so comments in the enclosing scene and its siblings survive. */
-function editFields(
-  source: string,
-  before: unknown,
-  after: unknown,
-  path: (string | number)[],
-  commands: ListEdit[],
-  change?: Origins
-): string {
-  if (before === after) return source
-  const commandList =
-    (path.length === 4 && (path[3] === 'on_open_commands' || path[3] === 'on_close_commands')) ||
-    (path.length === 6 && path[3] === 'buttons' && path[5] === 'commands')
-  if (Array.isArray(before) && before.length && Array.isArray(after) && change?.has(after)) {
-    commands.push({ pointer: pathPointer(path), before, after, origins: change.get(after) })
-    return source
-  }
-  if (commandList && Array.isArray(before)) {
-    if (Array.isArray(after) && before.length === after.length) {
-      if (before.some((value, i) => value !== after[i]))
-        commands.push({ pointer: pathPointer(path), before, after })
-      return source
-    }
-    if (!Array.isArray(after) && jsoncArrayLength(source, pathPointer(path)) !== before.length)
-      throw new Error('Fix non-string commands before changing the length of this command list.')
-  }
-  if (Array.isArray(before) && Array.isArray(after)) {
-    const shared = Math.min(before.length, after.length)
-    let end = shared
-    if (before.length !== after.length) {
-      // Preserve the untouched suffix when inserting or removing a choice or command.
-      const pointer = pathPointer(path)
-      if (jsoncArrayLength(source, pointer) !== before.length)
-        throw new Error(`Could not match the entries in ${pointer}.`)
-      // Prefer appending if the new last item is identical to an existing one.
-      const appending =
-        before.length < after.length &&
-        before.every((entry, i) => JSON.stringify(entry) === JSON.stringify(after[i]))
-      while (
-        !appending &&
-        end &&
-        JSON.stringify(before[before.length - shared + end - 1]) ===
-          JSON.stringify(after[after.length - shared + end - 1])
-      )
-        end--
-      for (let i = before.length - shared - 1; i >= 0; i--) {
-        const removed = removeJsoncNode(source, `${pointer}/${end + i}`)
-        if (removed === null) throw new Error(`Could not remove from ${pointer}.`)
-        source = removed
-      }
-      for (let i = 0; i < after.length - shared; i++) {
-        const inserted = insertItem(source, pointer, shared + i, end + i, after[end + i])
-        if (!inserted) throw new Error(`Could not insert into ${pointer}.`)
-        source = inserted
-      }
-    }
-    for (let i = 0; i < end; i++)
-      source = editFields(source, before[i], after[i], [...path, i], commands, change)
-    return source
-  }
-  if (isJsonObject(before) && isJsonObject(after)) {
-    for (const key of new Set([...Object.keys(before), ...Object.keys(after)]))
-      source = editFields(source, before[key], after[key], [...path, key], commands, change)
-    return source
-  }
-  return setJsoncPath(source, path, after)
-}
-
-function insertItem(
-  source: string,
-  pointer: string,
-  length: number,
-  index: number,
-  value: unknown
-) {
-  if (!length) return appendJsoncArrayItem(source, pointer, value)
-  // Reuse the same source boundaries for insertion, deletion and reordering.
-  const before = Array.from({ length }, (_, i) => i)
-  const origins: (number | null)[] = [...before]
-  origins.splice(index, 0, null)
-  return applyListEdits(source, [{ pointer, before, after: origins.map(i => i ?? value), origins }])
-}
-
+export type Change = (file: DialogueSource, edits: Edits, patches: RowPatch[]) => void
 type Context = {
   notifyDraftLoss: () => void
   commitTag: () => void
-  rows: () => SceneRows[]
+  file: () => DialogueSource
   selectedRows: () => SceneRows | undefined
   select: (index: number, owner: object) => void
-  transformSource: (
-    update: (source: string, parsed: unknown, rows: SceneRows[]) => string | null,
-    structural?: boolean
-  ) => Promise<void>
+  transformSource: (change: Change) => Promise<void>
   captureView: () => () => boolean
   referenceStatus: StudioCell<string | null>
 }
-/** Shared dialogue scene commands algorithms, retaining the controller's single state owner. */
+
+function buttonAt(file: DialogueSource, item: SceneItem, index: number) {
+  const t = file.tape
+  let entry = t.named(item.entry, 'buttons') + 1
+  for (let i = 0; i < index; i++) entry = t.after(entry)
+  return entry
+}
+
 export function createDialogueSceneCommands(bindings: Context) {
+  const commit = bindings.transformSource
   function updateFormatVersion(value: string) {
-    return bindings.transformSource(source => {
-      const next = value.trim()
-      const edited =
-        replaceJsoncValue(source, '/format_version', next) ??
-        appendJsoncObjectProperty(source, '', 'format_version', next)
-      if (edited === null)
-        throw new Error('Could not update format_version without reformatting the source.')
-      return edited
+    return commit(({ tape, format }, edits) => {
+      const entry = tape.named(0, 'format_version')
+      if (entry === NONE && tape.kind(0) === OBJECT) edits.append(0, 'format_version', value.trim())
+      else if (entry !== NONE && format !== value.trim()) edits.replace(entry, value.trim())
     })
   }
-
-  function commitDocument(
-    edit: (
-      source: string,
-      document: DialogueDocument,
-      scenes: DialogueScene[],
-      rows: SceneRows[]
-    ) => string | null,
-    structural = false
-  ) {
-    return bindings.transformSource((source, value, rows) => {
-      if (value === null) return null
-      const document = normalizeDialogueDocument(value)
-      const edited = edit(source, document, document['minecraft:npc_dialogue'].scenes ?? [], rows)
-      if (edited === null)
-        throw new Error('Could not update the dialogue source without reformatting it.')
-      return edited
-    }, structural)
-  }
-
-  function updateScene(
-    mutator: (
-      scene: DialogueScene,
-      document: DialogueDocument,
-      rows: SceneRows,
-      origins: Origins
-    ) => void,
-    change?: RowChange,
+  function selected(
+    change: (item: SceneItem, file: DialogueSource, edits: Edits, row: SceneRows) => void,
     owner = bindings.selectedRows()?.id
   ) {
-    return commitDocument((source, document, scenes, rows) => {
-      const index = rows.findIndex(row => row.id === owner)
-      if (!scenes[index]) {
-        bindings.notifyDraftLoss()
-        return source
-      }
-      const next = structuredClone(document)
-      const nextScenes = next['minecraft:npc_dialogue'].scenes!
-      const origins: Origins = new Map()
-      if (change) origins.set(change.after, change.origins)
-      const current = rows[index]!
-      rows[index] = { ...current, buttons: current.buttons.slice() }
-      mutator(nextScenes[index]!, next, rows[index], origins)
-      return editScenes(source, scenes, nextScenes, origins)
+    return commit((file, edits, patches) => {
+      const item = owner && file.owners.get(owner)
+      if (!item) return bindings.notifyDraftLoss()
+      const row = { ...item.row, buttons: item.row.buttons.slice() }
+      change(item, file, edits, row)
+      patches.push({ at: item.index, remove: 1, rows: [row] })
+    })
+  }
+  function updateScene(
+    field: 'npc_name' | 'text',
+    value: DialogueText | undefined,
+    change?: RowChange
+  ) {
+    return selected(({ scene, entry }, { tape }, edits) => {
+      if (value === undefined && typeof scene[field] !== 'string') return
+      fields(tape, edits, entry, { [field]: scene[field] }, { [field]: value }, change)
     })
   }
 
-  function renameSceneTag(owner: object, value: string) {
-    return updateScene(
-      (scene, document, row) => {
-        const old = scene.scene_tag
-        row.tag = { ...row.tag, name: value }
-        scene.scene_tag = value
-        if (!document['minecraft:npc_dialogue'].scenes?.some(other => other.scene_tag === old))
-          renameDialogueSceneReferences(document, old, value)
-      },
-      undefined,
-      owner
-    )
-  }
-
-  function asRichText(value: DialogueText | undefined): Exclude<DialogueText, string> {
-    if (isDialogueRawText(value)) return structuredClone(value) as Exclude<DialogueText, string>
-    return {
-      rawtext: typeof value === 'string' ? [{ text: value }] : []
+  /** Only the last owner of a tag takes its incoming links with it. */
+  function references(
+    file: DialogueSource,
+    edits: Edits,
+    patches: RowPatch[],
+    item: SceneItem,
+    rename?: string
+  ) {
+    const tag = item.scene.scene_tag
+    if (!tag || file.tags.get(tag)?.size !== 1 || rename === '') return 0
+    let count = 0
+    for (const source of file.incoming.get(tag) ?? []) {
+      if (source === item && rename === undefined) continue
+      const row = { ...source.row, buttons: source.row.buttons.slice() }
+      const empty: number[] = []
+      function list(parent: number, key: string, commands: string[] | undefined, ids: object[]) {
+        if (!commands?.length) return ids
+        const after: string[] = [],
+          origins: number[] = []
+        commands.forEach((value, i) => {
+          const matches = parseStructuredCommand(value)?.target === tag
+          if (matches) count++
+          if (matches && rename === undefined) return
+          after.push(matches ? (updateStructuredCommandTarget(value, rename!) ?? value) : value)
+          origins.push(i)
+        })
+        if (!after.length && parent === source.entry) {
+          const entry = file.tape.named(parent, key)
+          requireList(file.tape, entry, commands.length)
+          empty.push(entry)
+          return []
+        }
+        fields(
+          file.tape,
+          edits,
+          parent,
+          { [key]: commands },
+          { [key]: after.length ? after : undefined },
+          { after, origins },
+          true
+        )
+        return origins.map(i => ids[i]!)
+      }
+      for (const kind of ['open', 'close'] as const) {
+        const field = `on_${kind}_commands` as const
+        row[kind] = list(source.entry, field, source.scene[field], row[kind])
+      }
+      if (empty.length)
+        edits.removeAll(
+          source.entry,
+          empty.sort((a, b) => a - b)
+        )
+      source.scene.buttons?.forEach((button, i) => {
+        const current = row.buttons[i]!
+        row.buttons[i] = {
+          ...current,
+          commands: list(buttonAt(file, source, i), 'commands', button.commands, current.commands)
+        }
+      })
+      patches.push({ at: source.index, remove: 1, rows: [row] })
     }
+    return count
   }
-
-  function asPlainText(value: DialogueText | undefined): string {
+  function renameSceneTag(owner: object, value: string) {
+    return commit((file, edits, patches) => {
+      const item = file.owners.get(owner)
+      if (!item) return bindings.notifyDraftLoss()
+      if (item.scene.scene_tag === value) return
+      fields(
+        file.tape,
+        edits,
+        item.entry,
+        { scene_tag: item.scene.scene_tag },
+        { scene_tag: value }
+      )
+      references(file, edits, patches, item, value)
+      const row = patches.find(p => p.at === item.index)?.rows[0] ?? { ...item.row }
+      row.tag = { ...row.tag, name: value }
+      if (!patches.some(p => p.at === item.index))
+        patches.push({ at: item.index, remove: 1, rows: [row] })
+    })
+  }
+  function asRichText(value: DialogueText | undefined): Exclude<DialogueText, string> {
+    if (isDialogueRawText(value)) return value
+    return { rawtext: typeof value === 'string' ? [{ text: value }] : [] }
+  }
+  function asPlainText(value: DialogueText | undefined) {
     return typeof value === 'string' ? value : renderDialogueText(value)
   }
 
-  function addScene() {
-    const isCurrent = bindings.captureView()
-    return commitDocument((source, _document, scenes, rows) => {
-      const scene = { scene_tag: `scene_${scenes.length + 1}`, text: '' }
-      const edited = hasJsoncValue(source, scenesPointer)
-        ? insertItem(source, scenesPointer, scenes.length, scenes.length, scene)
-        : appendJsoncObjectProperty(source, '/minecraft:npc_dialogue', 'scenes', [scene])
-      rows.push(sceneRows(scene))
-      if (edited && isCurrent()) {
-        bindings.commitTag()
-        bindings.select(scenes.length, rows[scenes.length]!.id)
+  function insert(copy: boolean) {
+    const owner = bindings.selectedRows()?.id
+    const current = bindings.captureView()
+    return commit((file, edits, patches) => {
+      const { tape, list, items } = file
+      const original = copy && owner ? file.owners.get(owner) : undefined
+      if (copy && !original) return
+      let tag = 'scene_' + (items.length + 1)
+      const index = original ? original.index + 1 : items.length
+      if (original) {
+        const base = (original.scene.scene_tag || tag) + '_copy'
+        tag = base
+        for (let i = 2; file.tags.has(tag); i++) tag = base + '_' + i
+        const entry = original.entry
+        if (tape.kind(entry) !== OBJECT) return
+        const key = tape.named(entry, 'scene_tag')
+        const raw = edits.copy(entry)
+        const offset = tape.start(entry)
+        const source =
+          key === NONE
+            ? raw.source.slice(0, 1) +
+              '"scene_tag": ' +
+              JSON.stringify(tag) +
+              (tape.childCount(entry) ? ', ' : '') +
+              raw.source.slice(1)
+            : raw.source.slice(0, tape.start(key) - offset) +
+              JSON.stringify(tag) +
+              raw.source.slice(tape.end(key) - offset)
+        const duplicate = new Copy(source, raw.indent)
+        if (index === items.length) edits.append(list, null, duplicate)
+        else edits.insertAfter(entry, null, duplicate)
+      } else {
+        const scene = { scene_tag: tag, text: '' }
+        if (list !== NONE) edits.append(list, null, scene)
+        else {
+          const parent = tape.named(0, 'minecraft:npc_dialogue')
+          if (
+            parent === NONE ||
+            tape.kind(parent) !== OBJECT ||
+            tape.named(parent, 'scenes') !== NONE
+          )
+            return
+          edits.append(parent, 'scenes', [scene])
+        }
       }
-      return edited
-    }, true)
+      const row = sceneRows({ ...original?.scene, scene_tag: tag })
+      patches.push({ at: index, remove: 0, rows: [row] })
+      if (current()) {
+        bindings.commitTag()
+        bindings.select(index, row.id)
+      }
+    })
   }
-
   function deleteScene() {
-    const owner = bindings.selectedRows()?.id
-    const isCurrent = bindings.captureView()
-    return commitDocument((source, document, scenes, rows) => {
-      const index = rows.findIndex(row => row.id === owner)
-      const deletedTag = scenes[index]?.scene_tag
-      if (deletedTag === undefined) return source
-      const removed = moveOrRemoveRow(source, scenesPointer, scenes, index)
-      if (removed === null) return null
-      scenes.splice(index, 1)
-      rows.splice(index, 1)
-      const next = structuredClone(document)
-      const origins: Origins = new Map()
-      const removedReferences = scenes.some(scene => scene.scene_tag === deletedTag)
-        ? 0
-        : removeDialogueSceneReferences(next, deletedTag, origins)
-      const after = next['minecraft:npc_dialogue'].scenes!
-      if (removedReferences)
-        after.forEach((scene, i) => {
-          rows[i] = retainCommands(rows[i]!, scene, origins)
-        })
-      const edited = removedReferences ? editScenes(removed, scenes, after, origins) : removed
-      if (!isCurrent()) return edited
-      bindings.referenceStatus[1](
-        removedReferences
-          ? `Removed ${removedReferences} command reference${removedReferences === 1 ? '' : 's'} to “${deletedTag}”.`
-          : null
-      )
-      return edited
-    }, true)
+    const owner = bindings.selectedRows()?.id,
+      current = bindings.captureView()
+    return commit((file, edits, patches) => {
+      const item = owner && file.owners.get(owner)
+      if (!item) return
+      const removed = references(file, edits, patches, item)
+      edits.remove(item.entry)
+      patches.push({ at: item.index, remove: 1, rows: [] })
+      if (current())
+        bindings.referenceStatus[1](
+          removed
+            ? `Removed ${removed} command reference${removed === 1 ? '' : 's'} to “${item.scene.scene_tag}”.`
+            : null
+        )
+    })
   }
-
-  function duplicateScene() {
-    const owner = bindings.selectedRows()?.id
-    const isCurrent = bindings.captureView()
-    return commitDocument((source, _document, nextScenes, rows) => {
-      const sceneIndex = rows.findIndex(row => row.id === owner)
-      const original = nextScenes[sceneIndex]
-      if (!original) return source
-      const base = original.scene_tag || `scene_${nextScenes.length + 1}`
-      const used = new Set(nextScenes.map(scene => scene.scene_tag))
-      let tag = `${base}_copy`
-      let suffix = 2
-      while (used.has(tag)) tag = `${base}_copy_${suffix++}`
-      const edited = insertItem(source, scenesPointer, nextScenes.length, sceneIndex + 1, {
-        ...original,
-        scene_tag: tag
-      })
-      if (!edited) return null
-      rows.splice(sceneIndex + 1, 0, sceneRows({ ...original, scene_tag: tag }))
-      if (isCurrent()) {
-        bindings.commitTag()
-        bindings.select(sceneIndex + 1, rows[sceneIndex + 1]!.id)
-      }
-      return edited
-    }, true)
+  function reorderScenes(from: number, to: number) {
+    const a = bindings.file().items[from]?.row.id,
+      b = bindings.file().items[to]?.row.id
+    return commit((file, edits, patches) => {
+      const start = a && file.owners.get(a)?.index,
+        end = b && file.owners.get(b)?.index
+      if (start === undefined || end === undefined || start === end) return
+      if (!edits.move(file.list, start, end, { separateLines: true }))
+        throw new Error('Could not move this scene past a comment.')
+      const at = Math.min(start, end),
+        rows = file.items.slice(at, Math.max(start, end) + 1).map(item => item.row)
+      patches.push({ at, remove: rows.length, rows: editRows(rows, start - at, end - at) })
+    })
   }
-
-  function reorderScenes(fromIndex: number, toIndex: number) {
-    const from = bindings.rows()[fromIndex]?.id
-    const to = bindings.rows()[toIndex]?.id
-    const isCurrent = bindings.captureView()
-    return commitDocument((source, _document, scenes, rows) => {
-      const start = rows.findIndex(row => row.id === from)
-      const end = rows.findIndex(row => row.id === to)
-      if (start < 0 || end < 0 || start === end) return source
-      const edited = moveOrRemoveRow(source, scenesPointer, scenes, start, end)
-      if (edited && isCurrent()) bindings.commitTag()
-      rows.splice(0, rows.length, ...editRows(rows, start, end))
-      return edited
-    }, true)
-  }
-
   function addButton() {
-    updateScene((scene, _document, row) => {
-      if ((scene.buttons?.length ?? 0) >= 6) return
+    return selected(({ entry, scene }, { tape }, edits, row) => {
+      if (row.buttons.length >= 6) return
       const button = { name: 'New choice', commands: [] }
-      scene.buttons = [...(scene.buttons ?? []), button]
+      const list = tape.named(entry, 'buttons')
+      if (list === NONE && tape.kind(entry) === OBJECT) edits.append(entry, 'buttons', [button])
+      else if (scene.buttons && tape.kind(list) === ARRAY) edits.append(list, null, button)
+      else return
       row.buttons.push(buttonRows(button))
     })
   }
-
-  function applyCommands(
-    current: string[],
-    ids: object[],
-    after: string[],
-    change: CommandChange,
-    tag: SceneRows['tag'],
-    origins: Origins
-  ) {
-    const next = commandRows(current, ids, after, change, tag)
-    after.splice(0, after.length, ...next.values)
-    if (change.origins) origins.set(after, positions(ids, next.keys))
-    return next.keys
-  }
-
   function updateButton(
     buttonIndex: number,
     mutator: (button: DialogueButton) => void,
     change?: CommandChange | RowChange
   ) {
     const owner = bindings.selectedRows()?.buttons[buttonIndex]?.id
-    return updateScene(
-      (scene, _document, row, origins) => {
-        const index = row.buttons.findIndex(button => button.id === owner)
-        const button = scene.buttons?.[index]
-        if (!button) return bindings.notifyDraftLoss()
-        const previous = button.commands ?? []
-        if (change && 'previous' in change && change.previous.length !== previous.length)
-          return bindings.notifyDraftLoss()
-        mutator(button)
-        const current = row.buttons[index]!
-        const after = button.commands ?? []
-        const commands =
-          change && 'previous' in change
-            ? applyCommands(previous, current.commands, after, change, row.tag, origins)
-            : after.map((_, i) => current.commands[i] ?? {})
-        row.buttons[index] = { ...current, commands }
-      },
-      change && 'after' in change ? change : undefined
-    )
-  }
-
-  function changeButtonPosition(buttonIndex: number, to?: number, copy = false) {
-    const scene = bindings.selectedRows()
-    const owner = scene?.buttons[buttonIndex]?.id
-    const target = to === undefined ? undefined : scene?.buttons[to]?.id
-    return commitDocument((source, _document, scenes, rows) => {
-      const index = rows.findIndex(row => row.id === scene?.id)
-      const row = rows[index]
-      const buttons = scenes[index]?.buttons
-      if (!row || !buttons) return source
-      const from = row.buttons.findIndex(button => button.id === owner)
-      const end =
-        to === undefined ? undefined : row.buttons.findIndex(button => button.id === target)
-      const button = buttons[from]
-      if (!button || (end !== undefined && end < 0) || (copy && buttons.length >= 6)) return source
-      const pointer = `${scenesPointer}/${index}/buttons`
-      rows[index] = {
-        ...row,
-        buttons: copy
-          ? editRows(row.buttons, null, from + 1, buttonRows(button))
-          : editRows(row.buttons, from, end)
-      }
-      return copy
-        ? insertItem(source, pointer, buttons.length, from + 1, button)
-        : moveOrRemoveRow(source, pointer, buttons, from, end)
+    return selected((item, file, edits, row) => {
+      const index = row.buttons.findIndex(button => button.id === owner)
+      const button = item.scene.buttons?.[index]
+      if (!button) return bindings.notifyDraftLoss()
+      const previous = button.commands ?? []
+      if (change && 'previous' in change && change.previous.length !== previous.length)
+        return bindings.notifyDraftLoss()
+      const next = { ...button }
+      mutator(next)
+      const current = row.buttons[index]!
+      let gesture = change && 'after' in change ? change : undefined
+      if (change && 'previous' in change) {
+        const { values, keys } = commandRows(
+          previous,
+          current.commands,
+          next.commands ?? [],
+          change,
+          row.tag
+        )
+        next.commands = values
+        if (change.origins) gesture = { after: values, origins: positions(current.commands, keys) }
+        row.buttons[index] = { ...current, commands: keys }
+      } else if (button.commands !== next.commands)
+        row.buttons[index] = {
+          ...current,
+          commands: next.commands?.map((_, i) => current.commands[i] ?? {}) ?? []
+        }
+      fields(file.tape, edits, buttonAt(file, item, index), button, next, gesture, true)
     })
   }
-
+  function changeButtonPosition(index: number, to?: number, copy = false) {
+    const buttons = bindings.selectedRows()?.buttons
+    const owner = buttons?.[index]?.id,
+      target = to === undefined ? undefined : buttons?.[to]?.id
+    return selected((item, file, edits, row) => {
+      const from = row.buttons.findIndex(b => b.id === owner)
+      const end = to === undefined ? undefined : row.buttons.findIndex(b => b.id === target)
+      const button = item.scene.buttons?.[from]
+      if (!button || (end !== undefined && end < 0) || (copy && row.buttons.length >= 6)) return
+      const entry = buttonAt(file, item, from)
+      if (copy) edits.insertAfter(entry, null, edits.copy(entry))
+      else if (end === undefined) edits.remove(entry)
+      else if (!edits.move(file.tape.parent(entry), from, end, { separateLines: true })) return
+      row.buttons = copy
+        ? editRows(row.buttons, null, from + 1, buttonRows(button))
+        : editRows(row.buttons, from, end)
+    })
+  }
   function updateCommands(kind: 'open' | 'close', value: string[], change: CommandChange) {
     const owner = bindings.selectedRows()?.lists[kind]
-    return updateScene((scene, _document, row, origins) => {
+    return selected(({ scene, entry }, { tape }, edits, row) => {
       if (row.lists[kind] !== owner)
         return void bindings.referenceStatus[1]('This command list changed before your edit.')
-      const field = kind === 'open' ? 'on_open_commands' : 'on_close_commands'
-      const commands = [...value]
-      row[kind] = applyCommands(scene[field] ?? [], row[kind], commands, change, row.tag, origins)
-      if (commands.length) scene[field] = commands
-      else Reflect.deleteProperty(scene, field)
+      const field = `on_${kind}_commands` as const
+      const { values, keys } = commandRows(scene[field] ?? [], row[kind], value, change, row.tag)
+      const gesture = change.origins
+        ? { after: values, origins: positions(row[kind], keys) }
+        : undefined
+      fields(
+        tape,
+        edits,
+        entry,
+        { [field]: scene[field] },
+        { [field]: values.length ? values : undefined },
+        gesture,
+        true
+      )
+      row[kind] = keys
     })
   }
-
   return {
     updateFormatVersion,
     updateScene,
     renameSceneTag,
     asRichText,
     asPlainText,
-    addScene,
+    addScene: () => insert(false),
     deleteScene,
-    duplicateScene,
+    duplicateScene: () => insert(true),
     reorderScenes,
     addButton,
     updateButton,
