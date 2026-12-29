@@ -1,0 +1,171 @@
+import {
+  FormDocument,
+  PROBLEM,
+  type FormIssueSeverity,
+  type FormOptions,
+  type FormSchema
+} from '@salpland/editor-json-form'
+import { FormView, menuOf, type FormCommand, type FormHost } from '@salpland/editor-json-form/view'
+import { NONE } from '@salpland/json-source/tape'
+import type { EditorDocument } from '@salpland/pegea/document'
+import { writeClipboardText, type MenuItem } from '@salpland/ui'
+import { displayKeybindParts, resolveKeybind } from '~/utils/actions'
+import { Cell } from '~/utils/cell'
+import type { CodeEditorInput } from '~/workbench/codeEditor/types'
+import { openCodeField, paintCode } from './formCode'
+import { FormSchemas } from './formSchemas'
+import { createJsonFormRowActionGroup } from './jsonFormCommands'
+
+export interface JsonFormOptions extends FormOptions {
+  readonly filePath?: string
+  /** Tells the code fields of this form from those of others. */
+  readonly identity: string
+  codeOptions?(): Partial<CodeEditorInput>
+  commandForKey?(event: KeyboardEvent): FormCommand | undefined
+}
+
+/** What there is to say about the active row. */
+export interface FormAbout {
+  readonly name: string
+  readonly text: string
+  readonly tone: FormIssueSeverity | 'help'
+}
+
+/** The keys of row commands, as the user has set them. */
+const shortcutsOf = () =>
+  new Map(
+    createJsonFormRowActionGroup({}).actions.flatMap(action => {
+      const keys = resolveKeybind(action)
+      return keys ? [[action.id.slice('jsonForm.'.length), displayKeybindParts(keys)] as const] : []
+    })
+  )
+
+const NAME_SHARE = 'salp:json-form:name-share'
+
+/** A form for JSON, wherever the IDE has one: the text, its rows, and what the server knows. */
+export class JsonForm implements FormHost {
+  readonly form: FormDocument
+  readonly view: FormView
+  readonly schemas: FormSchemas
+  readonly about = new Cell<FormAbout | null>(null)
+  readonly menuItems = new Cell<readonly (readonly MenuItem[])[]>([])
+  readonly commandForKey: FormHost['commandForKey']
+  gesture: FormHost['gesture']
+  readonly paintCode = paintCode
+  onMoved: (() => void) | undefined
+
+  constructor(
+    document: EditorDocument,
+    private readonly settings: JsonFormOptions
+  ) {
+    this.commandForKey = settings.commandForKey
+    this.form = new FormDocument(document, settings)
+    this.schemas = new FormSchemas(this.form, settings.filePath ?? '')
+    this.view = new FormView(this.form, this)
+    const share = Number(localStorage.getItem(NAME_SHARE))
+    if (share) this.view.setNameShare(share)
+  }
+
+  setReadonly(isReadonly: boolean): void {
+    if (this.form.isReadonly === isReadonly) return
+    // What somebody has typed so far is still theirs.
+    this.view.field.finish(true)
+    this.form.isReadonly = isReadonly
+    this.view.refresh()
+  }
+
+  // What the view asks for
+
+  options(entry: number) {
+    return this.schemas.options(entry)
+  }
+
+  openCode(parent: HTMLElement, row: number, leave: (isApplied: boolean, step?: 1 | -1) => void) {
+    const { identity, filePath = '', codeOptions } = this.settings
+    const options = codeOptions?.() ?? {}
+    return openCodeField(parent, { form: this.form, row, leave, identity, filePath, options })
+  }
+
+  menu(): void {
+    const shortcuts = shortcutsOf()
+    this.menuItems.set(
+      menuOf(this.view).map(group =>
+        group.map(({ id, label, icon, command, isDanger, run }) => ({
+          id,
+          label,
+          iconName: icon,
+          danger: isDanger,
+          shortcuts: command && shortcuts.get(command),
+          onSelect: run
+        }))
+      )
+    )
+  }
+
+  copy(text: string): void {
+    void writeClipboardText(text)
+  }
+
+  drawn(first: number, last: number): void {
+    this.schemas.show(first, last)
+  }
+
+  moved(): void {
+    this.describe()
+    this.onMoved?.()
+  }
+
+  resized(share: number): void {
+    localStorage.setItem(NAME_SHARE, share.toFixed(3))
+  }
+
+  private describe(): void {
+    const { form } = this
+    const { active, rows } = form
+    const { now } = this.about
+    if (active === NONE) {
+      if (now) this.about.set(null)
+      return
+    }
+    const about = this.aboutRow(active, rows.kind[active] === PROBLEM)
+    if (about.name !== now?.name || about.text !== now.text || about.tone !== now.tone)
+      this.about.set(about)
+  }
+
+  private aboutRow(row: number, isProblem: boolean): FormAbout {
+    const { form } = this
+    if (form.selectedCount > 1)
+      return {
+        name: `${form.selectedCount} selected`,
+        text: 'What you type goes into all of them.',
+        tone: 'help'
+      }
+    if (isProblem) {
+      const { message, severity, help } = form.problems[form.rows.detail[row]!]!
+      return { name: '', text: help ? `${message} ${help}` : message, tone: severity }
+    }
+    const schema = form.schemaOf(row)
+    return { name: form.isItem(row) ? '' : form.nameOf(row), text: textOf(schema), tone: 'help' }
+  }
+
+  dispose(): void {
+    this.view.dispose()
+    this.schemas.dispose()
+    this.form.dispose()
+  }
+}
+
+function textOf(schema: FormSchema | null): string {
+  if (!schema) return ''
+  const { title, constraints, default: usual } = schema
+  const description = schema.description === title ? '' : schema.description
+  const { minimum, maximum } = constraints
+  const facts: string[] = []
+  if (minimum !== undefined && maximum !== undefined) facts.push(`${minimum} to ${maximum}`)
+  else if (minimum !== undefined) facts.push(`At least ${minimum}`)
+  else if (maximum !== undefined) facts.push(`At most ${maximum}`)
+  if (usual !== undefined && usual !== null && typeof usual !== 'object' && usual !== '')
+    facts.push(`Default ${String(usual)}`)
+  const text = facts.join(' · ')
+  return description && text ? `${description} (${text})` : (description ?? '') || text
+}

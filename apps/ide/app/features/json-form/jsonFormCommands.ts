@@ -8,12 +8,15 @@ const commands = [
   ['previousRow', 'Select previous setting', { key: 'ArrowUp' }],
   ['firstRow', 'Select first setting', { key: 'Home' }],
   ['lastRow', 'Select last setting', { key: 'End' }],
-  ['expand', 'Expand setting or select child', { key: 'ArrowRight' }],
-  ['collapse', 'Collapse setting or select parent', { key: 'ArrowLeft' }],
+  ['expand', 'Open setting or go inside', { key: 'ArrowRight' }],
+  ['collapse', 'Close setting or go outside', { key: 'ArrowLeft' }],
   ['edit', 'Edit selected setting', { key: 'Enter' }],
+  ['add', 'Add a setting', { key: 'Enter', primary: true }],
+  ['rename', 'Rename setting', { key: 'F2' }],
+  ['selectAlike', 'Select all settings alike', { key: 'l', primary: true }],
   ['moveDown', 'Move setting down', { key: 'ArrowDown', alt: true }],
   ['moveUp', 'Move setting up', { key: 'ArrowUp', alt: true }],
-  ['duplicate', 'Duplicate list item', { key: 'd', primary: true }],
+  ['duplicate', 'Duplicate setting', { key: 'd', primary: true }],
   ['delete', 'Remove selected setting', { key: 'Delete' }],
   ['deleteBackward', 'Remove selected setting with Backspace', { key: 'Backspace' }]
 ] as const satisfies ReadonlyArray<readonly [JsonFormCommand, string, ActionKeybind]>

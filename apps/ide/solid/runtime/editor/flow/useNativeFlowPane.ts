@@ -1,119 +1,115 @@
-import { createEffect, createMemo, createSignal, getOwner, untrack } from '@solidjs/signals'
-import { flowInputsEqual } from '../../../../app/features/flow/runtime/runtime'
-import { createLifetime } from '../../../../app/runtime/owner'
-import { editorPanelCacheForSession } from '../../../../app/workbench/panels/editorPanelLayoutCache'
+import { createEffect, createMemo, createSignal, untrack } from '@solidjs/signals'
+import { FlowPane } from '../../../../app/features/flow/flowPane'
 import type { EditorPaneHandle } from '../../../../app/workbench/editor/editorRegistry'
-import type { FlowEditorWorkspaceProps } from '../../../../app/features/flow/runtime/contracts'
-import type { NativeFeaturePane } from '../../../editor/nativePane'
+import type { IdeLanguageClient } from '../../../../app/workbench/lsp/ideLanguageClient'
+import type { DocumentResource } from '../../../../app/workbench/resources/editorResources'
+import type { LanguageServerConnection } from '@salpland/ide-runtime/browser'
+import type { FlowServices } from '../../../features/flow/contracts'
+import type { NativePane } from '../../../editor/nativePane'
 import type { NativePaneAdapterInput } from '../nativePaneInput'
-import { createFlowNativeModel } from '../../../features/flow/model/model'
+import { waitForText } from '../waitForText'
+import { codeOptionsOf } from '../json-form/codeOptions'
 import { jsonRowCommandForKey } from '../json-form/rowCommands'
-/** A native view lifetime borrows a coherently admitted session and resources. */
+
+type FlowProps = {
+  documentKey?: string
+  filePath?: string
+  viewState?: Record<string, unknown>
+  sourceResource?: DocumentResource<unknown>
+  layoutResource?: DocumentResource<unknown>
+  readonly?: boolean
+  lspConnection?: LanguageServerConnection | null
+  lspClient?: IdeLanguageClient | null
+  lspUri?: string | null
+  onOpenSource?(): void
+  onStateChange?(state: unknown): void
+}
+
+/** One pane per open file. It works on the documents of the session, and owns nothing of them. */
 export function useNativeFlowPane(input: NativePaneAdapterInput) {
-  const [pane, setPane] = createSignal<NativeFeaturePane | null>(null)
+  const [pane, setPane] = createSignal<NativePane | null>(null)
   const [handle, setHandle] = createSignal<EditorPaneHandle | null>(null)
-  const parent = getOwner()
+  const [flow, setFlow] = createSignal<FlowPane | null>(null)
+  const props = () => input.props() as FlowProps
   const admission = createMemo(
     () => {
-      const key = input.key(),
-        session = input.session(),
-        context = input.context(),
-        props = input.props()
+      const context = input.context()
+      const session = input.session()
+      const { documentKey, filePath, sourceResource: source, layoutResource: layout } = props()
       const kind = input.kind?.() ?? context?.tab.kind ?? session?.tab.kind
-      const ready =
-        !!context &&
-        props.documentKey === session?.tab.id &&
-        !!props.filePath &&
-        !!props.sourceResource &&
-        !!props.layoutResource
-      return { key, session, kind, ready, props }
+      const isReady = kind === 'flow' && !!context && documentKey === session?.tab.id
+      const key = input.key()
+      if (!isReady || !filePath || !source || !layout) return { key, session }
+      const waiting = waitForText(source, key, input.retry)
+      return { key, session, filePath, source, layout, waiting }
     },
     {
       equals: (a, b) =>
-        a.key === b.key && a.session === b.session && a.kind === b.kind && a.ready === b.ready
+        a.key === b.key &&
+        a.session === b.session &&
+        a.source === b.source &&
+        a.layout === b.layout &&
+        a.waiting?.type === b.waiting?.type
     }
   )
-  createEffect(admission, ({ key, session, kind, ready, props: initial }) => {
-    setPane(null)
-    setHandle(null)
-    if (!session || kind !== 'flow' || !ready) return
-    const lifetime = createLifetime(parent)
-    let disposed = false
-    const current = () => !disposed && input.isCurrent(session, key)
-    const source = initial.sourceResource as FlowEditorWorkspaceProps['sourceResource']
-    const layout = initial.layoutResource as FlowEditorWorkspaceProps['layoutResource']
-    const retained = new Map(
-      ['filePath', 'documentKey', 'viewState', 'onStateChange', 'onOpenSource'].map(name => [
-        name,
-        initial[name]
-      ])
-    )
-    retained.set('sourceResource', source)
-    retained.set('layoutResource', layout)
-    retained.set('panelCache', editorPanelCacheForSession(session))
-    // Native memo equality cuts canonical toolbar/view-state feedback at the
-    // service facts this controller actually consumes.
-    const facts = lifetime.run(() =>
-      createMemo(
-        () => {
-          const incoming = input.props()
-          return {
-            modelValue: source?.read().source ?? incoming.modelValue,
-            layoutValue: layout?.read().source ?? incoming.layoutValue,
-            readonly: incoming.readonly,
-            parseJsonc: incoming.parseJsonc,
-            lspConnection: incoming.lspConnection,
-            lspClient: incoming.lspClient,
-            lspUri: incoming.lspUri
+  createEffect(admission, ({ key, session, filePath, source, layout, waiting }) => {
+    if (!session || !filePath || !source || !layout) return
+    if (waiting) {
+      setPane(waiting)
+      return () => setPane(null)
+    }
+    const isCurrent = () => input.isCurrent(session, key)
+    const current = untrack(
+      () =>
+        new FlowPane({
+          filePath,
+          source,
+          layout,
+          viewState: { ...props().viewState },
+          openSource: () => {
+            if (isCurrent()) untrack(props).onOpenSource?.()
+          },
+          saveState: state => {
+            if (isCurrent()) untrack(props).onStateChange?.(state)
           }
-        },
-        { equals: flowInputsEqual }
-      )
+        })
     )
-    const props = new Proxy({} as FlowEditorWorkspaceProps, {
-      get(_target, name) {
-        if (retained.has(name as string)) return retained.get(name as string)
-        return Reflect.get(facts(), name)
-      }
-    })
-    const native = lifetime.run(() =>
-      createFlowNativeModel(
-        props,
-        current,
-        (pointer, language) =>
-          untrack(() => {
-            const context = input.context()
-            return {
-              modelValue: '',
-              language,
-              documentKey: `${key}:field:${pointer}`,
-              filePath: props.filePath,
-              fontSize: context?.fontSize,
-              tabSize: context?.tabSize,
-              indentSpaces: context?.indentSpaces,
-              lspClient: context?.lspClient,
-              lspUri: context?.lspUri,
-              lspFeatureMode: 'interactive'
-            }
-          }),
-        jsonRowCommandForKey
-      )
-    )
-    const panels = native.controller.panelLayout
-    session.panels = panels
-    setHandle(native.handle)
+    const services: FlowServices = {
+      identity: key,
+      filePath,
+      commandForKey: jsonRowCommandForKey,
+      codeOptions: () => codeOptionsOf(input)
+    }
+    setFlow(current)
+    setHandle(current.handle)
     setPane({
       type: 'feature',
       renderer: 'flow',
       key,
       connectionId: Symbol('flow-pane'),
-      model: native.model
+      model: { getSnapshot: () => current, subscribe: () => () => {}, commands: services }
     })
     return () => {
-      disposed = true
-      lifetime.dispose()
-      if (session.panels === panels) delete session.panels
+      void current.flush().catch(() => undefined)
+      current.dispose()
+      setFlow(null)
+      setHandle(null)
+      setPane(null)
     }
   })
+  createEffect(
+    () => {
+      const { readonly, lspConnection, lspClient, lspUri } = props()
+      return {
+        current: flow(),
+        isReadonly: readonly === true,
+        server: { connection: lspConnection, client: lspClient, uri: lspUri }
+      }
+    },
+    ({ current, isReadonly, server }) => {
+      current?.setReadonly(isReadonly)
+      current?.catalogs.connect(server)
+    }
+  )
   return { pane, handle }
 }

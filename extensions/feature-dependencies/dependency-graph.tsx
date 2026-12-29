@@ -1,14 +1,13 @@
-import { createSignal, createUniqueId, For, onSettled, Show, untrack } from 'solid-js'
+import { createSignal, onCleanup, onSettled, Show, untrack } from 'solid-js'
 import type { FeatureGroup, ProjectFiles } from '@salpland/ide-extension-api'
-import {
-  Button,
-  GraphCanvas,
-  GraphNode,
-  GraphRow,
-  GraphWire,
-  type GraphViewport
-} from '@salpland/ui'
-import { cardHeight, cardWidth, layoutGroup } from './layout'
+import { GraphView, neighbour } from '@salpland/catena'
+import { Graph, heightOf, leftPin, NONE, rightPin, rowBits, SELECTED } from '@salpland/catena/graph'
+import { Button } from '@salpland/ui'
+import { readGraphTheme, watchGraphTheme } from '@salpland/ui/graph-theme'
+import { layoutGroup } from './layout'
+
+const CARD = { width: 240, height: heightOf(2) }
+const PIN = 1
 
 const fileName = (path: string) => path.split('/').at(-1) ?? path
 const kindLabel = (kind: string) =>
@@ -16,173 +15,93 @@ const kindLabel = (kind: string) =>
     .replace(/([a-z])([A-Z])/g, '$1 $2')
     .replace(/[_-]/g, ' ')
     .toLowerCase()
-const wireColor = 'var(--salp-info)'
-const panKeys: Record<string, [number, number]> = {
-  ArrowLeft: [48, 0],
-  ArrowRight: [-48, 0],
-  ArrowUp: [0, 48],
-  ArrowDown: [0, -48]
-}
+const messageOf = (cause: unknown) => (cause instanceof Error ? cause.message : String(cause))
 
+/** The files of a feature as cards, with a wire from each to those it uses. */
 export function DependencyGraph(props: {
   group: FeatureGroup
   files: Pick<ProjectFiles, 'icon' | 'open'>
 }) {
   const group = untrack(() => props.group)
-  const graph = layoutGroup(group)
-  const marker = `dependency-arrow-${createUniqueId()}`
-  const [viewport, setViewport] = createSignal<GraphViewport>({ x: 24, y: 24, scale: 1 })
+  const [selected, setSelected] = createSignal<string | null>(null)
+  const [zoom, setZoom] = createSignal(100)
   const [openError, setOpenError] = createSignal('')
-  const [opening, setOpening] = createSignal(false)
-  let canvas!: HTMLElement
-  let drag: { id: number; x: number; y: number } | undefined
+  let canvas!: HTMLDivElement
 
-  function fit() {
-    const { clientWidth: width, clientHeight: height } = canvas
-    const scale = Math.max(
-      0.1,
-      Math.min(1, (width - 44) / graph.width, (height - 44) / graph.height)
-    )
-    setViewport({
-      scale,
-      x: (width - graph.width * scale) / 2,
-      y: (height - graph.height * scale) / 2
-    })
-  }
-  onSettled(() => {
-    fit()
-    const resize = new ResizeObserver(fit)
-    resize.observe(canvas)
-    return () => resize.disconnect()
-  })
-  function pan(x: number, y: number) {
-    setViewport(view => ({ ...view, x: view.x + x, y: view.y + y }))
-  }
-  function zoom(factor: number, x = canvas.clientWidth / 2, y = canvas.clientHeight / 2) {
-    setViewport(view => {
-      const scale = Math.max(0.1, Math.min(2, view.scale * factor))
-      const ratio = scale / view.scale
-      return { scale, x: x - (x - view.x) * ratio, y: y - (y - view.y) * ratio }
-    })
-  }
-  async function openFile(path: string) {
+  async function openFile(path: string | null) {
+    if (!path) return
     setOpenError('')
-    setOpening(true)
     try {
       await props.files.open(path)
     } catch (cause) {
-      setOpenError(cause instanceof Error ? cause.message : String(cause))
-    } finally {
-      setOpening(false)
+      setOpenError(messageOf(cause))
     }
   }
 
+  const { graph, colors, paths } = untrack(() => createGraph(group, props.files))
+  const view = new GraphView(graph, {
+    legalTypes: () => 0,
+    connect() {},
+    selected: () => setSelected(selectedPath()),
+    open: node => void openFile(node === NONE ? null : paths[node]!),
+    drawn: () => setZoom(Math.round(view.scene.scale * 100))
+  })
+  const selectedNode = () => {
+    for (let at = 0; at < graph.nodeCount; at++)
+      if (graph.hasFlag(graph.order[at]!, SELECTED)) return graph.order[at]!
+    return NONE
+  }
+  const selectedPath = () => (selectedNode() === NONE ? null : paths[selectedNode()]!)
+  const applyTheme = () =>
+    view.setTheme(
+      readGraphTheme(document.body, ({ info, muted }, read) => ({
+        kinds: colors.map(color => (color ? read(color) : muted)),
+        pins: [muted, info],
+        wires: [info],
+        dashed: [false]
+      }))
+    )
+  view.isReadonly = true
+  view.shouldFit = true
+  view.element.setAttribute('role', 'application')
+  view.element.setAttribute('aria-label', 'Feature dependency graph')
+  view.element.addEventListener('keydown', event => {
+    if (event.ctrlKey || event.metaKey || event.altKey) return
+    const direction = /^Arrow(Left|Right|Up|Down)$/.exec(event.key)?.[1]!.toLowerCase()
+    if (direction) {
+      const from = selectedNode()
+      const next = from === NONE ? graph.order[0]! : neighbour(graph, from, direction as 'left')
+      if (next === NONE) return
+      view.selectNone()
+      graph.setFlag(next, SELECTED, true)
+      setSelected(paths[next]!)
+      view.invalidate()
+    } else if (event.key === 'Enter') void openFile(selectedPath())
+    else if (event.key === 'Home') view.fit()
+    else return
+    event.preventDefault()
+  })
+  applyTheme()
+  const stop = watchGraphTheme(applyTheme)
+  onSettled(() => {
+    canvas.append(view.element)
+    view.measure()
+  })
+  onCleanup(() => {
+    stop()
+    view.dispose()
+  })
+
+  const zoomBy = (factor: number) => {
+    const { width, height } = view.scene
+    view.zoom(factor, width / 2, height / 2)
+  }
   return (
     <section class="relative flex min-h-0 min-w-0 flex-1">
-      <GraphCanvas
-        ref={element => {
-          canvas = element
-        }}
-        viewport={viewport()}
-        ariaLabel="Feature dependency graph"
-        tabindex="0"
-        class="cursor-grab active:cursor-grabbing"
-        onPointerDown={event => {
-          if (
-            event.button !== 0 ||
-            (event.target instanceof Element && event.target.closest('button'))
-          )
-            return
-          canvas.setPointerCapture(event.pointerId)
-          drag = { id: event.pointerId, x: event.clientX, y: event.clientY }
-        }}
-        onPointerMove={event => {
-          if (drag?.id !== event.pointerId) return
-          pan(event.clientX - drag.x, event.clientY - drag.y)
-          drag = { id: event.pointerId, x: event.clientX, y: event.clientY }
-        }}
-        onLostPointerCapture={() => {
-          drag = undefined
-        }}
-        onWheel={event => {
-          const bounds = canvas.getBoundingClientRect()
-          zoom(
-            Math.exp(-event.deltaY * 0.002),
-            event.clientX - bounds.left,
-            event.clientY - bounds.top
-          )
-        }}
-        onKeyDown={event => {
-          if (event.target !== canvas) return
-          const delta = panKeys[event.key]
-          if (delta) {
-            event.preventDefault()
-            pan(...delta)
-          }
-        }}
-        wires={
-          <>
-            <defs>
-              <marker
-                id={marker}
-                viewBox="0 0 8 8"
-                refX="7"
-                refY="4"
-                markerWidth="8"
-                markerHeight="8"
-                markerUnits="userSpaceOnUse"
-                orient="auto-start-reverse"
-              >
-                <path d="M 0 0 L 8 4 L 0 8 Z" fill={wireColor} />
-              </marker>
-            </defs>
-            <For each={graph.wires}>
-              {wire => (
-                <GraphWire
-                  path={wire.path}
-                  color={wireColor}
-                  marker-start={wire.mutual ? `url(#${marker})` : undefined}
-                  marker-end={`url(#${marker})`}
-                />
-              )}
-            </For>
-          </>
-        }
-      >
-        <For each={graph.nodes} keyed={node => node.path}>
-          {node => {
-            const appearance = () => props.files.icon(node().path, node().kind)
-            return (
-              <GraphNode
-                tabindex={-1}
-                class="[&_.salp-graph-node-header]:cursor-inherit [&_.salp-graph-node-header]:active:cursor-inherit"
-                x={node().x}
-                y={node().y}
-                width={cardWidth}
-                height={cardHeight}
-                icon={appearance().icon}
-                accent={appearance().color ?? 'var(--salp-text-muted)'}
-                primary={node().path === group.seedPath}
-                title={<span title={node().path}>{fileName(node().path)}</span>}
-                ariaLabel={node().path}
-              >
-                <GraphRow label={node().identifiers[0] ?? kindLabel(node().kind)}>
-                  <Button
-                    class="ms-auto"
-                    size="2xs"
-                    variant="ghost"
-                    icon="i-lucide-arrow-up-right"
-                    aria-label={`Open file ${node().path}`}
-                    title="Open file"
-                    disabled={opening()}
-                    onClick={() => void openFile(node().path)}
-                  />
-                </GraphRow>
-              </GraphNode>
-            )
-          }}
-        </For>
-      </GraphCanvas>
+      <div
+        ref={canvas}
+        class="min-h-0 min-w-0 flex-1 overflow-hidden bg-[var(--salp-graph-canvas)]"
+      />
       <div class="absolute bottom-3 left-3 flex items-center gap-1 rounded-lg border border-[var(--salp-border)] bg-[var(--salp-surface)] p-1 shadow-md">
         <Button
           size="sm"
@@ -190,10 +109,10 @@ export function DependencyGraph(props: {
           icon="minus"
           aria-label="Zoom out"
           title="Zoom out"
-          onClick={() => zoom(0.8)}
+          onClick={() => zoomBy(0.8)}
         />
         <span class="w-10 text-center text-xs tabular-nums text-[var(--salp-text-muted)]">
-          {Math.round(viewport().scale * 100)}%
+          {zoom()}%
         </span>
         <Button
           size="sm"
@@ -201,7 +120,7 @@ export function DependencyGraph(props: {
           icon="plus"
           aria-label="Zoom in"
           title="Zoom in"
-          onClick={() => zoom(1.25)}
+          onClick={() => zoomBy(1.25)}
         />
         <Button
           size="sm"
@@ -209,8 +128,28 @@ export function DependencyGraph(props: {
           icon="maximize"
           aria-label="Fit graph"
           title="Fit graph"
-          onClick={fit}
+          onClick={() => view.fit()}
         />
+        <Button
+          size="sm"
+          variant="ghost"
+          icon="i-lucide-arrow-up-right"
+          disabled={!selected()}
+          title="Double-click a card to open its file"
+          onClick={() => void openFile(selected())}
+        >
+          Open file
+        </Button>
+        <Show when={selected()}>
+          {path => (
+            <span
+              role="status"
+              class="max-w-80 truncate pe-2 text-xs text-[var(--salp-text-muted)]"
+            >
+              {path()}
+            </span>
+          )}
+        </Show>
       </div>
       <Show when={openError()}>
         <p
@@ -222,4 +161,34 @@ export function DependencyGraph(props: {
       </Show>
     </section>
   )
+}
+
+/** The cards, the color of every kind of card, and the file of every card. */
+function createGraph(group: FeatureGroup, files: Pick<ProjectFiles, 'icon'>) {
+  const graph = new Graph()
+  const { strings } = graph
+  const { nodes, targets } = layoutGroup(group, CARD)
+  const colors: string[] = []
+  const paths: string[] = []
+  const byPath = new Map<string, number>()
+  const used = new Set([...targets.values()].flatMap(uses => [...uses]))
+  for (const { member, x, y } of nodes) {
+    const color = files.icon(member.path, member.kind).color ?? ''
+    if (!colors.includes(color) && colors.length < 16) colors.push(color)
+    const node = graph.addNode(Math.max(0, colors.indexOf(color)))
+    paths[node] = member.path
+    byPath.set(member.path, node)
+    graph.setRowCount(node, 2)
+    const row = graph.firstRow[node]!
+    const note = member.path === group.seedPath ? 'this file' : kindLabel(member.kind)
+    const pins = rowBits(used.has(member.path) ? PIN : 0, targets.has(member.path) ? PIN : 0)
+    graph.setRow(row, strings.id(fileName(member.path)), strings.id(note), pins)
+    graph.setRow(row + 1, strings.id(member.identifiers[0] ?? kindLabel(member.kind)), 0, 0)
+    graph.sizeNode(node, CARD.width, CARD.height)
+    graph.moveNode(node, x, y)
+  }
+  const header = (path: string) => graph.firstRow[byPath.get(path)!]!
+  for (const [from, uses] of targets)
+    for (const to of uses) graph.connect(rightPin(header(from)), leftPin(header(to)))
+  return { graph, colors, paths }
 }

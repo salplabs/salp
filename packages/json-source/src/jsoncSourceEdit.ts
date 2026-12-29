@@ -36,7 +36,7 @@ type StructureLocation = {
   end: number
 }
 
-export type JsoncNodeLocation = {
+type JsoncNodeLocation = {
   start: number
   end: number
   keyStart?: number
@@ -44,8 +44,6 @@ export type JsoncNodeLocation = {
   valueStart?: number
   valueEnd?: number
 }
-
-export type JsoncDropPlacement = 'before' | 'after' | 'auto'
 
 type PropertyLocation = StructureLocation & {
   keyEnd?: number
@@ -229,7 +227,7 @@ function parsePointerSegments(pointer: string): string[] | null {
   return segments
 }
 
-export function parseArraySegment(segment: string): number {
+function parseArraySegment(segment: string): number {
   if (segment.length === 0) return -1
   if (segment.length > 1 && segment.charCodeAt(0) === 48) return -1
   let value = 0
@@ -924,6 +922,14 @@ function appendAtContainer(
   key: string | null,
   value: unknown
 ): string {
+  const body = source.slice(container.start, container.end)
+  // A container on one line stays on it, unless the new value needs lines of its own.
+  if (!container.empty && !/[\r\n]/.test(body) && (value === null || typeof value !== 'object')) {
+    const at = container.trailingCommaEnd ?? container.lastValueEnd
+    const name = key === null ? '' : `${JSON.stringify(key)}: `
+    const [before, after] = container.trailingCommaEnd ? [' ', ','] : [', ', '']
+    return `${source.slice(0, at)}${before}${name}${JSON.stringify(value)}${after}${source.slice(at)}`
+  }
   const lineEnding = source.includes('\r\n') ? '\r\n' : '\n'
   const closeLineStart = source.lastIndexOf('\n', container.end - 2) + 1
   const closeIndent = source.slice(closeLineStart, container.end - 1).match(/^[\t ]*/)?.[0] ?? ''
@@ -1037,15 +1043,6 @@ export function renameJsoncProperty(
   return `${source.slice(0, property.start)}${JSON.stringify(key)}${source.slice(property.keyEnd)}`
 }
 
-export function uniqueJsoncObjectKey(source: string, parent: string, base: string): string {
-  const keys = new Set(jsoncObjectKeys(source, parent))
-  return uniqueKey(
-    base,
-    key => keys.has(key),
-    attempt => (attempt === 1 ? '_copy' : `_copy${attempt}`)
-  )
-}
-
 /** Duplicate a selected object property or array item. */
 export function duplicateJsoncNode(
   source: string,
@@ -1093,7 +1090,7 @@ export function duplicateJsoncNode(
   return { source: next, pointer: `${parent}/${escapePointerSegment(key)}` }
 }
 
-export function swapJsoncArrayItems(
+function swapJsoncArrayItems(
   source: string,
   parent: string,
   left: number,
@@ -1105,25 +1102,6 @@ export function swapJsoncArrayItems(
   const info = inspectContainer(source, located.tokens, located.valueToken, true)
   const firstNode = info?.children[left]
   const secondNode = info?.children[right]
-  if (!firstNode || !secondNode) return null
-  const earlier = firstNode.start < secondNode.start ? firstNode : secondNode
-  const later = firstNode.start < secondNode.start ? secondNode : firstNode
-  return `${source.slice(0, earlier.start)}${source.slice(later.start, later.end)}${source.slice(earlier.end, later.start)}${source.slice(earlier.start, earlier.end)}${source.slice(later.end)}`
-}
-
-/** Swap two sibling object properties without reserializing the object. */
-export function swapJsoncObjectProperties(
-  source: string,
-  parent: string,
-  left: string,
-  right: string
-): string | null {
-  if (left === right) return null
-  const located = locateTarget(source, parent)
-  if (!located || located.tokens.kinds[located.valueToken] !== TK_LBRACE) return null
-  const info = inspectContainer(source, located.tokens, located.valueToken, false, true)
-  const firstNode = info?.byKey?.get(left)
-  const secondNode = info?.byKey?.get(right)
   if (!firstNode || !secondNode) return null
   const earlier = firstNode.start < secondNode.start ? firstNode : secondNode
   const later = firstNode.start < secondNode.start ? secondNode : firstNode
@@ -1142,112 +1120,6 @@ export function moveJsoncArrayItem(
   const next = swapJsoncArrayItems(source, parent, from, to)
   if (!next) return null
   return { source: next, pointer: `${parent}/${to}` }
-}
-
-/** Move an object property by one sibling position. */
-export function moveJsoncObjectProperty(
-  source: string,
-  pointer: string,
-  delta: -1 | 1
-): { source: string; pointer: string } | null {
-  const parent = parentPointerOf(pointer)
-  const key = lastPointerSegmentOf(pointer)
-  const keys = jsoncObjectKeys(source, parent)
-  const from = keys.indexOf(key)
-  const to = from + delta
-  if (from < 0 || to < 0 || to >= keys.length) return null
-  const next = swapJsoncObjectProperties(source, parent, key, keys[to]!)
-  if (!next) return null
-  return { source: next, pointer: `${parent}/${escapePointerSegment(key)}` }
-}
-
-/**
- * Move siblings in one source edit, preserving member text and separators
- * between slots. Return the pointers for the moved nodes.
- */
-export function moveJsoncNodes(
-  source: string,
-  pointers: readonly string[],
-  targetPointer: string,
-  placement: JsoncDropPlacement = 'auto'
-): { source: string; pointers: string[] } | null {
-  const selected = [...new Set(pointers)].filter(Boolean)
-  if (!selected.length || !targetPointer || selected.includes(targetPointer)) return null
-  const parent = parentPointerOf(targetPointer)
-  if (selected.some(pointer => parentPointerOf(pointer) !== parent)) return null
-  const located = locateTarget(source, parent)
-  if (!located) return null
-  const isArray = located.tokens.kinds[located.valueToken] === TK_LBRACKET
-  const info = inspectContainer(source, located.tokens, located.valueToken, isArray, !isArray)
-  if (!info) return null
-  const container = info.container
-
-  const order =
-    container.kind === 'array'
-      ? Array.from({ length: container.childCount }, (_, item) => String(item))
-      : (container.childKeys ?? [])
-  const orderIndex = new Map<string, number>()
-  for (let i = 0; i < order.length; i++) orderIndex.set(order[i]!, i)
-  const selectedKeys = selected.map(lastPointerSegmentOf)
-  const selectedSet = new Set(selectedKeys)
-  const targetKey = lastPointerSegmentOf(targetPointer)
-  if (selectedKeys.some(key => !orderIndex.has(key)) || !orderIndex.has(targetKey)) return null
-
-  const firstSelected = orderIndex.get(selectedKeys[0]!)!
-  const targetIndex = orderIndex.get(targetKey)!
-  const moveAfterTarget =
-    placement === 'after' || (placement === 'auto' && firstSelected < targetIndex)
-  const remaining = order.filter(key => !selectedSet.has(key))
-  const insertionIndex = remaining.indexOf(targetKey) + (moveAfterTarget ? 1 : 0)
-  const desired = [...remaining]
-  desired.splice(insertionIndex, 0, ...selectedKeys)
-
-  // Collect every member's original [start, end] span once, then splice the
-  // permuted member slices back into the original slot positions in a single
-  // pass so all separating commas, whitespace and comments remain intact.
-  const count = order.length
-  const slotStarts = new Int32Array(count)
-  const slotEnds = new Int32Array(count)
-  const memberSlices: string[] = new Array(count)
-  for (let i = 0; i < count; i++) {
-    const key = order[i]!
-    const node = container.kind === 'array' ? info.children[i] : info.byKey?.get(key)
-    // Duplicate object keys resolve to one node; refuse rather than drop a member.
-    if (!node || (i > 0 && node.start < slotEnds[i - 1]!)) return null
-    slotStarts[i] = node.start
-    slotEnds[i] = node.end
-    memberSlices[i] = source.slice(node.start, node.end)
-  }
-
-  let changed = false
-  for (let i = 0; i < count; i++) {
-    if (desired[i] !== order[i]) {
-      changed = true
-      break
-    }
-  }
-
-  let next = source
-  if (changed && count > 0) {
-    const parts: string[] = [source.slice(0, slotStarts[0]!)]
-    for (let i = 0; i < count; i++) {
-      if (i > 0) parts.push(source.slice(slotEnds[i - 1]!, slotStarts[i]!))
-      parts.push(memberSlices[orderIndex.get(desired[i]!)!]!)
-    }
-    parts.push(source.slice(slotEnds[count - 1]!))
-    next = parts.join('')
-  }
-
-  const desiredIndex = new Map<string, number>()
-  for (let i = 0; i < desired.length; i++) desiredIndex.set(desired[i]!, i)
-
-  return {
-    source: next,
-    pointers: selectedKeys.map(
-      key =>
-        `${parent}/${escapePointerSegment(container.kind === 'array' ? String(desiredIndex.get(key)) : key)}`
-    )
-  }
 }
 
 /** Append an array item without rewriting existing members. */

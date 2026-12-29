@@ -139,6 +139,16 @@ pub struct BedrockSchemaReference {
     pub scope: String,
 }
 
+/// A place that a schema has for a reference, for example for the name of an event.
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SchemaReferencePlace {
+    /// Keys from the location down, with `*` for the items of a list.
+    pub path: Vec<String>,
+    /// The title of each key, or nothing if it has none.
+    pub titles: Vec<String>,
+}
+
 #[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "typescript", ts(rename = "JsonEditorValue", optional_fields = nullable))]

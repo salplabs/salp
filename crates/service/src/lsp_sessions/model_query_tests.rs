@@ -183,6 +183,7 @@ async fn native_model_worker_releases_actor_and_rejects_an_edit_before_delivery(
                         pointers: vec![String::new()],
                         recursive: true,
                         skip_validation: None,
+                        known: None,
                     },
                 )
                 .await

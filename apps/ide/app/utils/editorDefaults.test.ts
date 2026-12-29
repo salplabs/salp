@@ -33,6 +33,16 @@ describe('default editors per file type', () => {
     ).toBeUndefined()
   })
 
+  it('opens JSON as settings on a phone, unless somebody has chosen otherwise', () => {
+    const entity = { path: 'BP/entities/a.json', fileType: 'entity' }
+    const script = { path: 'BP/scripts/main.ts', fileType: null }
+    const model = { path: 'RP/models/a.json', fileType: 'geometry' }
+    expect(defaultEditorFor(entity, 'balanced', {}, true)).toBe('json-form')
+    expect(defaultEditorFor(entity, 'coder', {}, true)).toBe(TEXT_EDITOR)
+    expect(defaultEditorFor(script, 'balanced', {}, true)).toBeUndefined()
+    expect(defaultEditorFor(model, 'balanced', {}, true)).toBe('model-edit')
+  })
+
   it('opens everything visually under Visual and as text under Code, except binary structures', () => {
     expect(defaultEditorFor({ path: 'BP/items/a.json', fileType: 'item' }, 'artist', {})).toBe(
       'json-form'

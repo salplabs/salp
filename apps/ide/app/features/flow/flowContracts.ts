@@ -1,3 +1,4 @@
+import type { FlowAlignment } from '@salpland/editor-flow'
 import { createTabId, titleFromPath, type IdeTabBase } from '~/workbench/editor/ideTabs'
 
 export interface IdeFlowTab extends IdeTabBase {
@@ -26,51 +27,39 @@ export function createFlowTab(input: IdeFlowTabInput): IdeFlowTab {
   }
 }
 
-export type FlowEditorCapabilities = {
-  openSource?: () => void
-  focusSearch?: () => void
-  showShortcuts?: () => void
-  selectAll?: () => void
-  fitView?: () => void
-  focusSelection?: () => void
-  reLayout?: () => void
-  expandAll?: () => void
-  toggleSelectionCollapsed?: () => void
-  nextSearchMatch?: () => void
-  zoomIn?: () => void
-  zoomOut?: () => void
-  resetZoom?: () => void
-  minimapVisible?: () => boolean
-  snapToGrid?: () => boolean
-  toggleMinimap?: () => void
-  toggleSnapToGrid?: () => void
-  quickAdd?: () => void
-  alignSelection?: (
-    mode:
-      | 'left'
-      | 'center'
-      | 'right'
-      | 'top'
-      | 'middle'
-      | 'bottom'
-      | 'distribute-horizontal'
-      | 'distribute-vertical'
-  ) => void
-  nudgeSelection?: (x: number, y: number) => void
-  navigateSelection?: (direction: 'left' | 'right' | 'up' | 'down') => void
-  addGroup?: () => void | Promise<void>
-  addEvent?: () => void
-  deleteSelection?: () => void | Promise<void>
-  duplicateSelection?: () => void | Promise<void>
-  copySelection?: () => boolean | Promise<boolean>
-  pasteClipboard?: () => boolean | Promise<boolean>
-  canEdit?: () => boolean
-  canAlignSelection?: () => boolean
-  canDeleteSelection?: () => boolean
-  canDuplicateSelection?: () => boolean
-  canToggleSelectionCollapsed?: () => boolean
-  canCopySelection?: () => boolean
-  canPasteClipboard?: () => boolean
+/** What commands and shortcuts can do with an open flow editor. */
+export interface FlowEditorCapabilities {
+  openSource(): void
+  find(): void
+  findNext(): void
+  showShortcuts(): void
+  selectAll(): void
+  fitView(): void
+  focusSelection(): void
+  arrange(): void
+  expandAll(): void
+  toggleCollapsed(): void
+  zoomIn(): void
+  zoomOut(): void
+  resetZoom(): void
+  hasMinimap(): boolean
+  isSnapping(): boolean
+  toggleMinimap(): void
+  toggleSnapping(): void
+  add(): void
+  addEvent(): void
+  addGroup(): void
+  align(alignment: FlowAlignment): void
+  nudge(x: number, y: number): void
+  navigate(direction: 'left' | 'right' | 'up' | 'down'): void
+  deleteSelection(): void
+  duplicate(): void
+  copy(): void
+  paste(): void
+  canEdit(): boolean
+  canAlign(): boolean
+  canDelete(): boolean
+  hasSelection(): boolean
 }
 
 declare module '~/workbench/editor/ideTabs' {

@@ -45,9 +45,71 @@ export type FormConstraints = {
 }
 
 export type FormProperty = {
-  name: string
-  required: boolean
-  schema: FormSchema
+  readonly name: string
+  readonly required: boolean
+  readonly schema: FormSchema
+  /** What {@link titleOf} and {@link isSuggested} say, for those that build their schema late. */
+  readonly title?: string | null
+  readonly isSuggested?: boolean
+}
+
+/** The name of a member as people say it, if the schema has one. */
+export const titleOf = (property: FormProperty): string | null | undefined =>
+  property.title === undefined ? property.schema.title : property.title
+
+/** Whether a member is worth offering to somebody who doesn't have it. */
+export const isSuggested = (property: FormProperty): boolean =>
+  property.isSuggested ?? (!property.schema.hidden && !property.schema.deprecated)
+
+/**
+ * A member that reads its schema when somebody looks at it. A group can have hundreds of possible
+ * members, and a form shows only a few of them.
+ */
+class LazyProperty implements FormProperty {
+  constructor(private readonly property: JsonEditorProperty) {}
+
+  get name(): string {
+    return this.property.name
+  }
+
+  get required(): boolean {
+    return this.property.required
+  }
+
+  get title(): string | null {
+    return this.property.title ?? null
+  }
+
+  get isSuggested(): boolean {
+    return !this.property.do_not_suggest && !this.property.deprecated
+  }
+
+  get schema(): FormSchema {
+    return formSchemaFromEditorProperty(this.property)
+  }
+}
+
+const propertyLists = new WeakMap<readonly JsonEditorProperty[], FormProperty[]>()
+
+function propertiesOf(list: readonly JsonEditorProperty[]): FormProperty[] {
+  let properties = propertyLists.get(list)
+  if (!properties)
+    propertyLists.set(list, (properties = list.map(property => new LazyProperty(property))))
+  return properties
+}
+
+const propertyNames = new WeakMap<readonly FormProperty[], Map<string, FormProperty>>()
+
+/** The member of a schema with a name. */
+export function propertyOf(schema: FormSchema | null, name: string): FormProperty | undefined {
+  if (!schema?.properties.length) return undefined
+  const { properties } = schema
+  let names = propertyNames.get(properties)
+  if (!names) {
+    names = new Map(properties.map(property => [property.name, property]))
+    propertyNames.set(properties, names)
+  }
+  return names.get(name)
 }
 
 /** Keys an object accepts beyond its listed properties (`additionalProperties`, `patternProperties`). */
@@ -76,8 +138,6 @@ export type FormSchema = {
   types: FormJsonType[]
   /** Enum/const values and other known values offered in a picker. */
   options: FormOption[]
-  /** `options` are the only choices (set by hosts that lay out their own rows). */
-  closed?: boolean
   default?: unknown
   snippets: unknown[]
   examples: unknown[]
@@ -92,10 +152,6 @@ export type FormSchema = {
   items: FormSchema | null
   embeddedLanguages: JsonEditorEmbeddedLanguage[]
   reference: JsonEditorReference | null
-  /** Shaped from the current value because no schema describes it. */
-  inferred: boolean
-  /** Object members have not been resolved yet and may be loaded on demand. */
-  partial: boolean
 }
 
 export function emptyFormSchema(overrides: Partial<FormSchema> = {}): FormSchema {
@@ -113,8 +169,6 @@ export function emptyFormSchema(overrides: Partial<FormSchema> = {}): FormSchema
     items: null,
     embeddedLanguages: [],
     reference: null,
-    inferred: false,
-    partial: false,
     ...overrides
   }
 }
@@ -172,17 +226,11 @@ export function formSchemaFromEditorProperty(property: JsonEditorProperty): Form
     readOnly: property.read_only,
     deprecated: property.deprecated,
     hidden: property.do_not_suggest,
-    properties: property.properties.map(child => ({
-      name: child.name,
-      required: child.required,
-      schema: formSchemaFromEditorProperty(child)
-    })),
+    properties: propertiesOf(property.properties),
     dynamic: property.dynamic ? formDynamicFromEditor(property.dynamic) : null,
     items: property.items ? formSchemaFromEditorProperty(property.items) : null,
     embeddedLanguages: property.embedded_languages ?? [],
-    reference: property.reference ?? null,
-    // Non-recursive models strip nested members; load them when expanded.
-    partial: types.includes('object') && !property.properties.length
+    reference: property.reference ?? null
   })
   stripUndefined(schema.constraints)
   propertyCache.set(property, schema)
@@ -201,8 +249,7 @@ function formDynamicFromEditor(dynamic: JsonEditorDynamicProperty): FormDynamicP
         ? literals.map(value => ({ value }))
         : dynamic.values.map(value => ({ value })),
       default: dynamic.default,
-      snippets: dynamic.default_snippets,
-      partial: types.includes('object') || !types.length
+      snippets: dynamic.default_snippets
     }),
     keyPatterns: dynamic.key_patterns,
     keyPatternRequired: dynamic.key_pattern_required,
@@ -213,21 +260,42 @@ function formDynamicFromEditor(dynamic: JsonEditorDynamicProperty): FormDynamicP
   }
 }
 
-/** The object schema an editor model describes at its pointer. */
-export function formSchemaFromEditorModel(
-  model: JsonEditorModel,
-  overrides: Partial<FormSchema> = {}
-): FormSchema {
-  return emptyFormSchema({
-    types: ['object'],
-    properties: model.properties.map(property => ({
-      name: property.name,
-      required: property.required,
-      schema: formSchemaFromEditorProperty(property)
-    })),
-    dynamic: model.dynamicProperties ? formDynamicFromEditor(model.dynamicProperties) : null,
-    ...overrides
-  })
+const modelSchemas = new WeakMap<object, FormSchema>()
+
+/** What an editor model says about an object. Models with the same members share it. */
+export function formSchemaFromEditorModel(model: JsonEditorModel): FormSchema {
+  const { properties, dynamicProperties: dynamic } = model
+  // Shapes without listed members can share one empty list, and only differ in this.
+  const shape = dynamic ?? properties
+  let schema = modelSchemas.get(shape)
+  if (!schema) {
+    schema = emptyFormSchema({
+      types: ['object'],
+      properties: propertiesOf(properties),
+      dynamic: dynamic ? formDynamicFromEditor(dynamic) : null
+    })
+    modelSchemas.set(shape, schema)
+  }
+  return schema
+}
+
+const itemSchemas = new WeakMap<FormSchema, WeakMap<FormSchema, FormSchema>>()
+
+/**
+ * A list whose items have the members of one schema, and everything else of the one that the group
+ * around the list has for them, such as choices for those that are texts.
+ */
+export function withItemMembers(list: FormSchema, members: FormSchema): FormSchema {
+  const { items } = list
+  if (!items) return members
+  let known = itemSchemas.get(list)
+  if (!known) itemSchemas.set(list, (known = new WeakMap()))
+  let schema = known.get(members)
+  if (!schema) {
+    const { properties, dynamic } = members.items!
+    known.set(members, (schema = { ...list, items: { ...items, properties, dynamic } }))
+  }
+  return schema
 }
 
 function stripUndefined(value: Record<string, unknown>) {

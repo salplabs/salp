@@ -144,7 +144,3 @@ function addLabels({ labels, labelOffsets }: Row, offset: number, span: HTMLElem
   const swatch = here.find(label => label.swatch)?.swatch
   if (swatch) span.style.setProperty('--salp-code-swatch', swatch)
 }
-
-/** @internal */
-export const isWebKit = (): boolean =>
-  /AppleWebKit/.test(navigator.userAgent) && !/Chrom/.test(navigator.userAgent)

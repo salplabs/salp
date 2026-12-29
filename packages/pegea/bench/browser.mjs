@@ -1,10 +1,7 @@
 import { existsSync } from 'node:fs'
-import { mkdtemp, readFile, rm } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { readFile } from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
-import { build, preview } from 'vite-plus'
-import { median, openBrowser, pause } from './chromium.mjs'
+import { median, openBrowser, pause, servePage } from './chromium.mjs'
 
 /**
  * Measures the editor in a real browser, where layout, the graphics card and memory count as well.
@@ -121,37 +118,17 @@ async function measure({ send, evaluate, load, metric }, url) {
   return { results, scaled }
 }
 
-const outDir = await mkdtemp(join(tmpdir(), 'salp-bench-page-'))
-await build({ root, configFile: false, logLevel: 'error', build: { outDir, emptyOutDir: true } })
-const server = await preview({
-  root,
-  configFile: false,
-  logLevel: 'error',
-  build: { outDir },
-  preview: {
-    host: '127.0.0.1',
-    port: 0,
-    // Such a page may read the clock to 5 µs instead of 100.
-    headers: {
-      'Cross-Origin-Opener-Policy': 'same-origin',
-      'Cross-Origin-Embedder-Policy': 'require-corp'
-    }
-  }
-})
 const runs = []
-try {
+await servePage(root, async url => {
   for (let round = 0; round < rounds; round++) {
     const browser = await openBrowser()
     try {
-      runs.push(await measure(browser, server.resolvedUrls.local[0]))
+      runs.push(await measure(browser, url))
     } finally {
       await browser.close()
     }
   }
-} finally {
-  await server.close()
-  await rm(outDir, { recursive: true, force: true })
-}
+})
 
 const limitsPath = new URL('limits.json', import.meta.url)
 const allLimits = existsSync(limitsPath) ? JSON.parse(await readFile(limitsPath, 'utf8')) : {}

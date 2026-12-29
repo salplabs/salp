@@ -10,7 +10,6 @@ type JsonFormActionTarget = NonNullable<EditorPaneCapabilities['jsonForm']>
 /** The Visual Editor's controls, shown in the shared editor action bar. */
 export function createJsonFormActionGroups(target: JsonFormActionTarget): IdeActionGroup[] {
   const problems = () => target.problemCount?.() ?? 0
-  // Panel toggles (the outline) come from JSON_FORM_PANELS.
   const groups: IdeActionGroup[] = [
     createJsonFormRowActionGroup(target),
     {
@@ -35,7 +34,7 @@ export function createJsonFormActionGroups(target: JsonFormActionTarget): IdeAct
       actions: [
         {
           id: 'jsonForm.showAllOptional',
-          title: 'Show every optional setting inline',
+          title: 'Show every possible setting',
           icon: 'i-lucide-list-plus',
           control: 'toggle',
           pressed: () => target.showAllOptional?.() ?? false,
@@ -66,12 +65,7 @@ export function createJsonFormActionGroups(target: JsonFormActionTarget): IdeAct
           icon: 'i-lucide-circle-alert',
           color: 'error',
           badge: () => problems(),
-          badgeColor: () => {
-            const details = target.problems?.()
-            return details?.length && details.every(problem => problem.severity === 'warning')
-              ? 'warning'
-              : 'error'
-          },
+          badgeColor: () => (target.hasErrors?.() === false ? 'warning' : 'error'),
           disabled: () => problems() === 0,
           // The pill opens the list; the command and its shortcut go to the next one.
           submenu: () => [
@@ -89,18 +83,14 @@ export function createJsonFormActionGroups(target: JsonFormActionTarget): IdeAct
             },
             {
               id: 'json-form-problems-list',
-              actions: (target.problems?.() ?? [])
-                .slice(0, MAX_LISTED_PROBLEMS)
-                .map((problem, index) => ({
-                  id: `jsonForm.problem.${index}`,
-                  title: `${problem.location} — ${problem.message.replace(/`/g, '')}`,
-                  icon:
-                    problem.severity === 'warning'
-                      ? 'i-lucide-triangle-alert'
-                      : 'i-lucide-circle-x',
-                  surfaces: { command: false },
-                  run: () => target.revealProblem?.(problem.pointer)
-                }))
+              actions: (target.problems?.(MAX_LISTED_PROBLEMS) ?? []).map((problem, index) => ({
+                id: `jsonForm.problem.${index}`,
+                title: `${problem.location} — ${problem.message.replace(/`/g, '')}`,
+                icon:
+                  problem.severity === 'warning' ? 'i-lucide-triangle-alert' : 'i-lucide-circle-x',
+                surfaces: { command: false },
+                run: () => target.revealProblem?.(index)
+              }))
             }
           ],
           run: () => target.nextProblem?.()

@@ -169,7 +169,8 @@ export {
   requestJsonEditorModel,
   requestJsonEditorModels,
   requestJsonTransformers,
-  requestJsonEditorCompletionPage
+  requestJsonEditorCompletionPage,
+  requestSchemaReferencePlaces
 } from './jsonEditor'
 export { dynamicEntryStarter } from './jsonDynamicProperties'
 export { toIconName } from './iconify'
