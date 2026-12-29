@@ -523,8 +523,8 @@ async function drawPegea() {
             letterSpacing: '-0.052em',
             lineHeight: 0.98
           },
-          box({}, 'A code editor for'),
-          box({}, 'gigabyte files')
+          box({}, 'An engine for'),
+          box({}, 'code editors')
         )
       ),
       { width, height, fonts }

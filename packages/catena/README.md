@@ -1,13 +1,13 @@
 <p>
   <a href="#try-it">
-    <img src="images/hero.webp" width="100%" alt="Catena: A node editor for huge graphs. A glowing chain of salps swims over a sea of cards and wires, and its last links become cards of a Minecraft entity.">
+    <img src="images/hero.webp" width="100%" alt="Catena: An engine for node editors. A glowing chain of salps swims over a sea of cards and wires, and its last links become cards of a Minecraft entity.">
   </a>
 </p>
 
 # Catena
 
-**The graph that keeps up with your hand.**\
-Pan, zoom and drag through thousands of cards. Your graphics card draws them, or the DOM where there is no WebGPU.
+**It draws the cards and wires, and lets you move them.**\
+What they mean is up to the app around it.
 
 [**Try it**](#try-it) ·
 [How fast](#fast-however-large-it-gets) ·
