@@ -279,7 +279,8 @@ export function patchCubeUvs(
   const w = finiteNum(source.description?.texture_width, 16)
   const h = finiteNum(source.description?.texture_height, 16)
   if ((w > 0 ? w : 16) !== textureSize[0] || (h > 0 ? h : 16) !== textureSize[1]) return false
-  for (const element of dirty) {
+  for (let i = 0; i < dirty.length; i++) {
+    const element = dirty[i]!
     const index = elements.bone[element]!
     const bone = source.bones?.[index]
     const cube = bone?.cubes?.[elements.cube[element]!]
@@ -319,7 +320,8 @@ export function patchCubeUvs(
     }
     if (at !== end) return false
   }
-  for (const element of dirty) {
+  for (let i = 0; i < dirty.length; i++) {
+    const element = dirty[i]!
     const bone = source.bones![elements.bone[element]!]!
     const cube = bone.cubes![elements.cube[element]!]!
     const size = cube.size!
@@ -349,6 +351,86 @@ export function patchCubeUvs(
       }
     }
   }
+  return true
+}
+
+/** Common drag/resize of one box. Validate before touching any live column.
+ * Root bones with no bind rotation have an identity geometry transform even
+ * with a nonzero pivot. The normals and topology already match. */
+export function patchAxisBox(
+  source: IGeoSchema,
+  data: CompiledBedrockGeometry,
+  dirty: readonly number[]
+) {
+  if (!data.axisBoxes || dirty.length !== 1 || source.bones?.length !== data.bones.length)
+    return false
+  const { elements, positions } = data
+  const element = dirty[0]!,
+    index = elements.bone[element]!
+  const bone = source.bones[index]!,
+    old = data.bones[index]!
+  const cube = bone?.cubes?.[elements.cube[element]!]
+  if (
+    !cube ||
+    elements.kind[element] !== ELEMENT_CUBE ||
+    (bone.pivot != null && (!Array.isArray(bone.pivot) || bone.pivot.length < 3)) ||
+    cube.rotation ||
+    (cube.uv != null && !Array.isArray(cube.uv)) ||
+    old.parentIndex !== -1 ||
+    bone.parent != null ||
+    bone.rotation ||
+    bone.bind_pose_rotation ||
+    old.rotation[0] ||
+    old.rotation[1] ||
+    old.rotation[2] ||
+    old.renderGroupId !== (bone.render_group_id ?? 0) ||
+    old.pivot[0] !== -(bone.pivot?.[0] ?? 0) ||
+    old.pivot[1] !== (bone.pivot?.[1] ?? 0) ||
+    old.pivot[2] !== (bone.pivot?.[2] ?? 0)
+  )
+    return false
+  const { origin, size } = cube
+  if (!Array.isArray(origin) || origin.length < 3 || !Array.isArray(size) || size.length < 3)
+    return false
+  const inflate = cube.inflate ?? bone.inflate ?? 0
+  if (
+    typeof inflate !== 'number' ||
+    typeof origin[0] !== 'number' ||
+    typeof origin[1] !== 'number' ||
+    typeof origin[2] !== 'number'
+  )
+    return false
+  const x = -(origin[0] + size[0])
+  const x0 = x - inflate,
+    x1 = x + size[0] + inflate
+  const y0 = origin[1] - inflate,
+    y1 = origin[1] + size[1] + inflate
+  const z0 = origin[2] - inflate,
+    z1 = origin[2] + size[2] + inflate
+  if (
+    !Number.isFinite(
+      Math.fround(
+        Math.max(Math.abs(x0), Math.abs(x1), Math.abs(y0), Math.abs(y1), Math.abs(z0), Math.abs(z1))
+      )
+    ) ||
+    !patchCubeUvs(source, data, dirty)
+  )
+    return false
+  let at = data.faces.vertexStart[elements.firstFace[element]!]! * 3
+  for (let i = 0; i < 24; i++) {
+    const c = FACE_CORNER_INDICES[i]!
+    positions[at++] = (c & 1 ? x1 : x0) + 0
+    positions[at++] = (c & 2 ? y1 : y0) + 0
+    positions[at++] = (c & 4 ? z1 : z0) + 0
+  }
+  const b = elements.bounds,
+    o = element * 6
+  b[o] = Math.min(x0, x1) + 0
+  b[o + 1] = Math.min(y0, y1) + 0
+  b[o + 2] = Math.min(z0, z1) + 0
+  b[o + 3] = Math.max(x0, x1) + 0
+  b[o + 4] = Math.max(y0, y1) + 0
+  b[o + 5] = Math.max(z0, z1) + 0
   return true
 }
 

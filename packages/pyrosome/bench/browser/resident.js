@@ -22,6 +22,24 @@ async function checkOrder(device, format) {
     acceleration: [0, 0, 0],
     tint: [1, 1, 1, 1]
   }
+  const flat = await createGpuParticles(device, format, 1, null, [effect])
+  const overlay = await createGpuParticles(device, format, 1, null, [
+    { ...effect, overlays: [effect.tint] }
+  ])
+  try {
+    if (flat.bytes !== seeds.byteLength + 48 + 80 || overlay.bytes !== flat.bytes + 16)
+      throw Error('Duplicated motion or unexpected flat sprite scratch')
+    device.createCommandEncoder = () => {
+      throw Error('Flat particles dispatched compute')
+    }
+    flat.prepare(identity, { x: 0, y: 0, z: 0 }, 0)
+    flat.update(0, 0, seeds.subarray(0, 8))
+    flat.prepare(identity, { x: 0, y: 0, z: 0 }, 1)
+  } finally {
+    delete device.createCommandEncoder
+    flat.dispose()
+    overlay.dispose()
+  }
   try {
     device.createBuffer = function (desc) {
       return create.call(this, { ...desc, usage: desc.usage | GPUBufferUsage.COPY_SRC })
@@ -155,19 +173,12 @@ export async function checkResident() {
     ctx.drawImage(view, 0, 0)
     return ctx.getImageData(0, 0, view.width, view.height).data
   }
-  let worst = 0,
-    maxMean = 0
-  const frames = 120
-  await window.stress(
-    'gpu',
-    'combinedGpu',
-    50000,
-    frames,
-    true,
-    false,
-    true,
-    false,
-    (view, reference) => {
+  const results = {}
+  for (const kind of ['combinedGpu', 'combinedLayers', 'combinedFlat']) {
+    let worst = 0,
+      maxMean = 0
+    const frames = 120
+    await window.stress('gpu', kind, 50000, frames, true, false, true, false, (view, reference) => {
       const pixels = read(view)
       reference()
       const control = read(view)
@@ -183,7 +194,8 @@ export async function checkResident() {
       maxMean = Math.max(maxMean, absolute / pixels.length)
       if (changed > view.width * view.height * 0.001 || absolute / pixels.length > 0.05)
         throw Error('Particle output diverged ' + changed)
-    }
-  )
-  return { frames, worst, maxMean }
+    })
+    results[kind] = { frames, worst, maxMean }
+  }
+  return results
 }

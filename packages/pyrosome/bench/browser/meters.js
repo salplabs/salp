@@ -52,10 +52,12 @@ export function install(backend) {
       return device
     }
     const bundleDraws = new WeakMap()
-    const indirect = GPURenderBundleEncoder.prototype.drawIndirect
-    GPURenderBundleEncoder.prototype.drawIndirect = function (...args) {
-      bundleDraws.set(this, (bundleDraws.get(this) ?? 0) + 1)
-      return indirect.apply(this, args)
+    for (const method of ['draw', 'drawIndirect']) {
+      const record = GPURenderBundleEncoder.prototype[method]
+      GPURenderBundleEncoder.prototype[method] = function (...args) {
+        bundleDraws.set(this, (bundleDraws.get(this) ?? 0) + 1)
+        return record.apply(this, args)
+      }
     }
     const finish = GPURenderBundleEncoder.prototype.finish
     GPURenderBundleEncoder.prototype.finish = function (...args) {

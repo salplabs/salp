@@ -16,7 +16,12 @@ import {
   type Ray
 } from '@salpland/scene'
 import type { Intersection } from '@salpland/scene'
-import { compileBedrockGeometry, compileLocators, patchCubeUvs } from '../core/geometryCompiler'
+import {
+  compileBedrockGeometry,
+  compileLocators,
+  patchAxisBox,
+  patchCubeUvs
+} from '../core/geometryCompiler'
 import { compileCubePatches } from '../core/compileCubePatches'
 import { ElementBoundsIndex } from './ElementBoundsIndex'
 import { BorrowedAttributesGeometry } from './BorrowedAttributesGeometry'
@@ -472,58 +477,67 @@ export class BedrockModelInstance {
       return null
     const elements = this.changedCubeElements(changes)
     if (!elements) return null
-    for (const element of elements) {
-      const bone = this.compiled.elements.bone[element]!
+    for (let i = 0; i < elements.length; i++) {
+      const bone = this.compiled.elements.bone[elements[i]!]!
       if ((next.bones?.[bone]?.cubes?.length ?? 0) !== this.cubeRuns![bone * 2 + 1]) return null
     }
-    const result = compileCubePatches(next, this.compiled, elements)
-    if (!result) return null
-    if (this.localGeometryEligible === undefined) {
-      this.localGeometryEligible =
-        this.compiled.axisBoxes ||
-        (finiteColumn(this.compiled.positions) && finiteColumn(this.compiled.normals))
-    }
-    if (!this.localGeometryEligible) return null
-    this.geometryBounds ??= new ElementBoundsIndex(this.compiled.elements)
     const geometry = this.geometry
     const position = geometry?.getAttribute('position') as BufferAttribute | undefined
     const normal = geometry?.getAttribute('normal') as BufferAttribute | undefined
     const uv = geometry?.getAttribute('uv') as ModelUvs | undefined
     const faces = this.compiled.faces
-    this.compiled.axisBoxes &&= result.data.axisBoxes
-    const sourceFaces = result.data.faces
-    for (let element = 0; element < result.targets.length; element++) {
-      const current = result.targets[element]!
-      const layout = this.compiled.elements
-      // Every cube emits a contiguous run of quads. Copy the complete
-      // run once and queue one dirty span per attribute, even for custom UVs.
-      const count = layout.faceCount[current]!
-      if (count) {
-        const first = layout.firstFace[current]!,
-          from = result.data.elements.firstFace[element]!
-        const v = faces.vertexStart[first]!,
-          src = sourceFaces.vertexStart[from]!
-        for (let i = 0; i < count * 12; i++) {
-          this.compiled.positions[v * 3 + i] = result.data.positions[src * 3 + i]!
-          this.compiled.normals[v * 3 + i] = result.data.normals[src * 3 + i]!
-        }
-        for (let i = 0; i < count * 8; i++)
-          this.compiled.uvs[v * 2 + i] = result.data.uvs[src * 2 + i]!
-        for (let i = 0; i < count; i++)
-          faces.uvRotation[first + i] = sourceFaces.uvRotation[from + i]!
-        if (position) appendUpdateRange(position, v * 3, count * 12)
-        if (normal) appendUpdateRange(normal, v * 3, count * 12)
-      }
+    if (patchAxisBox(next, this.compiled, elements)) {
+      const current = elements[0]!
+      const start = faces.vertexStart[this.compiled.elements.firstFace[current]!]!
+      if (position) appendUpdateRange(position, start * 3, 72)
       if (uv) this.patchUvs(uv, current)
-      for (let axis = 0; axis < 6; axis++)
-        this.compiled.elements.bounds[current * 6 + axis] =
-          result.data.elements.bounds[element * 6 + axis]!
-      this.geometryBounds.update(current)
+      if (this.geometryBounds) this.geometryBounds.update(current)
+      else this.geometryBounds = new ElementBoundsIndex(this.compiled.elements)
+    } else {
+      const result = compileCubePatches(next, this.compiled, elements)
+      if (!result) return null
+      if (this.localGeometryEligible === undefined) {
+        this.localGeometryEligible =
+          this.compiled.axisBoxes ||
+          (finiteColumn(this.compiled.positions) && finiteColumn(this.compiled.normals))
+      }
+      if (!this.localGeometryEligible) return null
+      this.geometryBounds ??= new ElementBoundsIndex(this.compiled.elements)
+      this.compiled.axisBoxes &&= result.data.axisBoxes
+      const sourceFaces = result.data.faces
+      for (let element = 0; element < result.targets.length; element++) {
+        const current = result.targets[element]!
+        const layout = this.compiled.elements
+        // Every cube emits a contiguous run of quads. Copy the complete
+        // run once and queue one dirty span per attribute, even for custom UVs.
+        const count = layout.faceCount[current]!
+        if (count) {
+          const first = layout.firstFace[current]!,
+            from = result.data.elements.firstFace[element]!
+          const v = faces.vertexStart[first]!,
+            src = sourceFaces.vertexStart[from]!
+          for (let i = 0; i < count * 12; i++) {
+            this.compiled.positions[v * 3 + i] = result.data.positions[src * 3 + i]!
+            this.compiled.normals[v * 3 + i] = result.data.normals[src * 3 + i]!
+          }
+          for (let i = 0; i < count * 8; i++)
+            this.compiled.uvs[v * 2 + i] = result.data.uvs[src * 2 + i]!
+          for (let i = 0; i < count; i++)
+            faces.uvRotation[first + i] = sourceFaces.uvRotation[from + i]!
+          if (position) appendUpdateRange(position, v * 3, count * 12)
+          if (normal) appendUpdateRange(normal, v * 3, count * 12)
+        }
+        if (uv) this.patchUvs(uv, current)
+        for (let axis = 0; axis < 6; axis++)
+          this.compiled.elements.bounds[current * 6 + axis] =
+            result.data.elements.bounds[element * 6 + axis]!
+        this.geometryBounds.update(current)
+      }
     }
-    this.compiled.bounds = this.geometryBounds.bounds()
-    for (const attribute of [position, normal, uv]) {
-      if (attribute && attribute.updateRanges.length) attribute.needsUpdate = true
-    }
+    this.compiled.bounds = this.geometryBounds.bounds(this.compiled.bounds)
+    if (position?.updateRanges.length) position.needsUpdate = true
+    if (normal?.updateRanges.length) normal.needsUpdate = true
+    if (uv?.updateRanges.length) uv.needsUpdate = true
     if (this.geometry) {
       this.geometry.boundingBox = null
       this.geometry.boundingSphere = null
@@ -546,7 +560,8 @@ export class BedrockModelInstance {
       marks.fill(0)
       this.dirtyEpoch = 1
     }
-    for (const change of changes) {
+    for (let i = 0; i < changes.length; i++) {
+      const change = changes[i]!
       if (change.kind !== 'cube-uv' && change.kind !== 'cube-geometry') return undefined
       const bone = this.boneNameIndices.get(change.bone)
       if (

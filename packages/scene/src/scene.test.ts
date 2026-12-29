@@ -1,5 +1,6 @@
 import { expect, it } from 'vite-plus/test'
 import {
+  BufferAttribute,
   Box3,
   BoxGeometry,
   Euler,
@@ -67,4 +68,24 @@ it('handles parallel, degenerate and behind-camera segments', () => {
   expect(ray.distanceSqToSegment(new Vector3(2, 0, -2), new Vector3(2, 0, -4), hit)).toBe(4)
   expect(ray.distanceSqToSegment(new Vector3(1, 0, 1), new Vector3(1, 0, 1), hit)).toBe(2)
   expect(ray.distanceSqToSegment(new Vector3(-1, 0, 2), new Vector3(1, 0, 2), hit)).toBe(4)
+})
+
+it('reuses a consumed span without aliasing outstanding edits or losing their base', () => {
+  const values = new BufferAttribute(new Float32Array(24), 3)
+  values.addUpdateRange(3, 3)
+  const span = values.updateRanges[0]
+  values.needsUpdate = true
+  values.clearUpdateRanges()
+  values.clearUpdateRanges()
+  values.addUpdateRange(9, 3)
+  values.needsUpdate = true
+  values.addUpdateRange(18, 6)
+  expect(values.updateRanges[0]).toBe(span)
+  expect(values.rangeBase).toBe(1)
+  expect(values.updateRanges).toEqual([
+    { start: 9, count: 3 },
+    { start: 18, count: 6 }
+  ])
+  values.clearUpdateRanges()
+  expect(values.updateRanges).toHaveLength(0)
 })

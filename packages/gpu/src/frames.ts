@@ -19,6 +19,10 @@ export function shareFrames() {
     running: Slot[] = []
   let lanes: number[] = [],
     spareLanes: number[] = []
+  // Keep the high-water capacity. Truncating to zero can discard an
+  // array's backing store even when the next frame is identical.
+  let count = 0,
+    runningCount = 0
   let first = 1,
     start = 1,
     live = 0,
@@ -46,7 +50,8 @@ export function shareFrames() {
       }
     } finally {
       queue = undefined
-      commands.length = owners.length = 0
+      while (commands.length) commands.pop()
+      while (owners.length) owners.pop()
     }
   }
   const group: Batch = {
@@ -78,13 +83,15 @@ export function shareFrames() {
     deadline = now + 1000 / 120 - 2
     sample = false
     start = first
-    first += running.length
+    first += count
+    runningCount = count
+    count = 0
     batch = group
     try {
       // Stable within a lane. The callback stays in its original slot so that
       // earlier lanes can still cancel a later one by its original handle.
       for (let lane = -1; lane <= 1; lane++)
-        for (let i = 0; i < running.length; i++) {
+        for (let i = 0; i < runningCount; i++) {
           if (order[i] !== lane) continue
           const draw = running[i]
           if (!draw) continue
@@ -97,31 +104,32 @@ export function shareFrames() {
           }
         }
     } finally {
-      running.length = order.length = 0
+      runningCount = 0
       batch = undefined
       flush()
-      owners.length = 0
+      while (owners.length) owners.pop()
     }
   }
 
   setClock(
     {
       requestAnimationFrame(draw, lane = 0) {
-        lanes.push(lane)
+        lanes[count] = lane
         ticket ??= requestAnimationFrame(tick)
         live++
-        return first + pending.push(draw) - 1
+        pending[count] = draw
+        return first + count++
       },
       cancelAnimationFrame(id) {
         if (id < first) {
-          if (id >= start && id - start < running.length) running[id - start] = undefined
-        } else if (pending[id - first]) {
+          if (id >= start && id - start < runningCount) running[id - start] = undefined
+        } else if (id - first < count && pending[id - first]) {
           pending[id - first] = undefined
           if (!--live) {
             cancelAnimationFrame(ticket!)
             ticket = undefined
-            first += pending.length
-            pending.length = lanes.length = 0
+            first += count
+            count = 0
           }
         }
       }

@@ -39,24 +39,29 @@ With `?gpuGallery=1`, animated examples share one transparent WebGPU canvas. Vis
 
 ### Results on the same Mac
 
-These runs compare three paths in the same build. Each draws the same two antialiased 1280 × 720 views, 50,000 cubes, four effects totaling 50,000 particles and 262,144 terrain quads. Each of six fresh Chromium processes ran all three variants with 12 warm-up frames and 60 measured frames per variant. Three ran in the listed order and three in reverse. Timings are the median of the six run-level p95s. GPU time sums timestamped passes including compute. Uploads count queue writes. The allocation estimate uses Chrome sampling and includes the fixture.
+The original resident experiment reduced CPU p95 from 4.508 to 1.638 ms and uploads from 682,900 to 82,500 bytes. GPU pass p95 went up from 5.735 to 6.095 ms. It allocated an estimated 31,184 bytes per frame.
 
-| Measurement                        | CPU interleaved | CPU compact | GPU resident |
-| ---------------------------------- | --------------: | ----------: | -----------: |
-| CPU p95                            |        4.508 ms |    4.362 ms |     1.638 ms |
-| GPU pass p95                       |        5.735 ms |    5.767 ms |     6.095 ms |
-| Upload bytes per frame             |         682,900 |     682,900 |       82,500 |
-| Sampled allocation bytes per frame |          31,733 |      28,109 |       31,184 |
-| Live JS heap over baseline         |         9.01 MB |     8.20 MB |      8.99 MB |
-| Backing storage over baseline      |        68.18 MB |    68.05 MB |     66.08 MB |
-| Draws per frame                    |             135 |         135 |          135 |
-| Queue submissions per frame        |               1 |           1 |            1 |
+A second pass removed work from three places. A drag on a single unrotated box under an unchanged root can update the existing positions, UVs and bounds directly. Other edits keep the compiler's checks for topology, transforms and face layout. The scheduler reuses its callback slots and the preview parser reuses the edit span. Analytic particle layers can now reuse one simulation, and solid sprites can skip sorting altogether.
 
-CPU p95 varied with run order and machine state, from 1.17 to 5.27 ms for interleaved and 0.32 to 2.00 ms for resident. The resident path spent less CPU time in every pair. It hit the 2 ms CPU and 100 KB upload targets. GPU time and allocations exceeded the 4 ms and 4 KB targets. The GPU path is useful when CPU work is limiting. More GPU work can hurt on slower devices. The three-editor test observed zero submissions on an idle frame. These 60 Hz runs cannot establish 120 Hz presentation.
+The new runs use two antialiased 1280 × 720 views, 50,000 cubes, four draws totaling 50,000 sprites and 262,144 terrain quads. Each of six fresh Chromium processes ran all five variants with 12 warm-up frames and 60 measured frames each. Three ran in the listed order and three in reverse. Each frame kept 135 draws and one submission. The table shows medians across the six runs. GPU time sums timestamped passes including compute. Uploads count queue writes. Allocations use Chrome heap sampling and include the fixture.
 
-The resident path uses 3,211,624 bytes of GPU buffers in this fixture, including 1,605,824 bytes of seeds and effect parameters shared across cameras. Each extra camera owns its own order, positions, uniforms, indirect counts and scratch. Browser heap counters exclude GPU allocations. The data does not establish a total memory reduction.
+| Measurement                        | CPU interleaved | CPU compact | GPU sorted | GPU layered |  GPU flat |
+| ---------------------------------- | --------------: | ----------: | ---------: | ----------: | --------: |
+| CPU p95                            |        3.440 ms |    2.883 ms |   0.372 ms |    0.392 ms |  0.348 ms |
+| GPU pass p95                       |        5.603 ms |    5.374 ms |   5.439 ms |    5.177 ms |  4.981 ms |
+| Uploaded bytes per frame           |         682,900 |     682,900 |     82,500 |      82,500 |    82,500 |
+| Sampled allocation bytes per frame |          19,066 |      12,783 |     10,115 |      11,547 |    15,166 |
+| Live JS heap over baseline         |         8.99 MB |     8.38 MB |    8.58 MB |     8.32 MB |   8.96 MB |
+| Backing storage over baseline      |        68.18 MB |    68.39 MB |   66.02 MB |    65.68 MB |  66.07 MB |
+| Analytic GPU buffer bytes          |               — |           — |  3,211,624 |     803,032 | 1,600,272 |
 
-The Pyrosome and scene bundle is 44,006 bytes gzip, up 6 bytes from the first shared host. All existing distribution budgets passed. The optional gallery module is 1.02 kB gzip in the web build. The separate analytic particle entry measured 3,676 bytes gzip with the shared GPU package external. It stays out of the default IDE build.
+Timing varied widely with machine state. The interleaved CPU p95 ranged from 1.11 to 4.64 ms. Compare each GPU variant to its control in the same process before drawing conclusions. Flat sprites reduced GPU p95 in all six pairs by a median 0.524 ms. Layers won three pairs. Independent sorted effects lost four, with a median **increase of 0.295 ms** despite the lower aggregate median. Keep that path opt-in for CPU-bound workloads.
+
+The two specialized cases use properties of the fixture. The four tints follow identical trajectories, so the layered case draws the same 12,500 sorted positions four times. The control texture is uniformly white, so the flat case draws four independent populations using their tint alone. Neither shortcut applies to arbitrary textured effects with independent motion.
+
+All analytic runs met the 2 ms CPU and 100 KB upload targets. **The 4 ms GPU and 4 KB allocation goals remain open.** The first case in each process pays larger JIT costs. Four successive 240-frame flat traces in one process sampled 11,621, 4,205, 4,956 and 5,642 bytes per frame. The trace still includes number boxing during bone animation, camera and geometry math, the benchmark driver and GPU API instrumentation. Browser heap counters exclude GPU allocations. The three-editor test observed zero submissions on an idle frame. This 60 Hz setup cannot establish 120 Hz presentation.
+
+Pyrosome and scene together measured 44,044 bytes gzip, up 38 bytes from the first resident pass. All existing distribution budgets passed. The optional gallery module is 1.02 kB gzip in the web build. The separate analytic particle entry measured 4,058 bytes gzip with the shared GPU package external. It stays out of the default IDE build.
 
 ### Compatibility and checks
 
@@ -64,9 +69,11 @@ The CPU renderer sorts numeric active indices. The arena uses one column for act
 
 The opt-in `@salpland/particle-renderer/gpu` entry accepts fixed XY sprites with velocity, constant acceleration and optional sinusoidal Z motion. Call `createGpuParticles(device, format, sampleCount, textureView, effects)` and pass the result and time in seconds after the two ordinary particle arguments to `ViewportRenderer.render`. Use `view()` for an additional camera, `update(effect, firstSlot, seeds)` for a contiguous edit and `dispose()` on each view. The caller owns the texture and recreates the set after device loss. Scripted effects, collisions, changing appearance and CPU inspection continue through the existing runtime. There is no automatic conversion of arbitrary particle documents.
 
-The compute pass evaluates positions, conservatively clips entire quads and sorts each effect by squared camera distance with slot order breaking ties. Local runs of 256 merge into a permutation that the vertex shader reads through a reusable indirect render bundle. An unchanged camera, time and seed revision replay the previous result. No production readback is needed.
+Pass `null` for the texture of a solid-color effect. Its vertex shader evaluates motion directly and only the 80-byte frame uniform is private to each camera. Identical source-over writes within a layer can be reordered because the pass never writes depth. To draw more tints over the same population, set `overlays` to an ordered array of RGBA tuples. Each draw binds a constant tint with zero vertex stride. Edits to the population affect every layer.
 
-The diagnostic reads back exact sort order and indirect counts for ties, partial visibility, an empty effect and a sparse edit after the original camera closes. The animated comparison tests all RGBA channels against the compact CPU path. Across 120 consecutive frames up to 71 of 921,600 pixels changed in a frame (0.008%). The largest frame mean absolute difference was 0.00105 on the 0–255 channel scale, rounded up. Single-precision motion and ordering can differ from CPU arithmetic. The diagnostic rejects more than 0.1% changed pixels or a frame mean above 0.05. It does not measure perceived flicker.
+For textured effects the compute pass evaluates positions, conservatively clips entire quads and sorts each effect by squared camera distance with slot order breaking ties. Local runs of 256 merge into a permutation that the vertex shader reads through a reusable indirect render bundle. An unchanged camera, time and seed revision replay the previous result. No production readback is needed.
+
+The diagnostic reads back exact sort order and indirect counts for ties, partial visibility, an empty effect and a sparse edit after the original camera closes. The animated comparison tests all RGBA channels against the compact CPU path. Across 120 consecutive frames per variant, at most 112 of 921,600 pixels changed for sorted and layered draws (0.0122%) and 82 for flat draws (0.0089%). The largest frame mean absolute difference was 0.00239 on the 0–255 channel scale, rounded up. Single-precision motion and ordering can differ from CPU arithmetic. The diagnostic rejects more than 0.1% changed pixels or a frame mean above 0.05. It does not measure perceived flicker.
 
 ## Reproduce
 
@@ -74,9 +81,9 @@ From `packages/pyrosome`, with Chromium and hardware WebGPU available, run the f
 
 ```sh
 node bench/shared.mjs
-BACKENDS=gpu CASES='combined:50000 combinedBurst:50000 combinedGpu:50000' FRAMES=60 RAW=1 node bench/browser.mjs --stress --aa --shared --rounds=3
-BACKENDS=gpu CASES='combinedGpu:50000 combinedBurst:50000 combined:50000' FRAMES=60 RAW=1 node bench/browser.mjs --stress --aa --shared --rounds=3
-BACKENDS=gpu CASES=combinedGpu:50000 FRAMES=8 node bench/browser.mjs --stress --aa --shared --loss
+BACKENDS=gpu CASES='combined:50000 combinedBurst:50000 combinedGpu:50000 combinedLayers:50000 combinedFlat:50000' FRAMES=60 RAW=1 node bench/browser.mjs --stress --aa --shared --rounds=3
+BACKENDS=gpu CASES='combinedFlat:50000 combinedLayers:50000 combinedGpu:50000 combinedBurst:50000 combined:50000' FRAMES=60 RAW=1 node bench/browser.mjs --stress --aa --shared --rounds=3
+BACKENDS=gpu CASES='combinedFlat:50000 combinedGpu:50000 combinedLayers:50000' FRAMES=8 node bench/browser.mjs --stress --aa --shared --loss
 CASES=combined:50000 FRAMES=40 node bench/browser.mjs --stress --aa
 CASES=combined:50000 FRAMES=40 node bench/browser.mjs --stress --aa --shared
 ```

@@ -73,16 +73,19 @@ function particles(count, burst) {
     }
   }
 }
-async function residentParticles(count, aa) {
+async function residentParticles(count, aa, flat, layered) {
   const { createGpuParticles } = await import('../../../particle-renderer/src/gpu')
   const { device, format } = await connectGpu()
-  const texture = device.createTexture({
-    size: [16, 16],
-    format: 'rgba8unorm',
-    usage: GPUTextureUsage.COPY_DST | GPUTextureUsage.TEXTURE_BINDING
-  })
-  device.queue.writeTexture({ texture }, image().data, { bytesPerRow: 64 }, [16, 16])
-  const effects = Array.from({ length: 4 }, (_, k) => {
+  const texture = flat
+    ? null
+    : device.createTexture({
+        size: [16, 16],
+        format: 'rgba8unorm',
+        usage: GPUTextureUsage.COPY_DST | GPUTextureUsage.TEXTURE_BINDING
+      })
+  if (texture) device.queue.writeTexture({ texture }, image().data, { bytesPerRow: 64 }, [16, 16])
+  const tint = k => [1, k / 4, 0.5, 0.5]
+  const effects = Array.from({ length: layered ? 1 : 4 }, (_, k) => {
     const seeds = new Float32Array(count * 2)
     for (let i = 0; i < count / 4; i++) {
       seeds[i * 8] = (i % 100) - 50
@@ -95,21 +98,22 @@ async function residentParticles(count, aa) {
       frequency: 1,
       acceleration: [0, 0, 0],
       extent: [0.45, 0.45],
-      tint: [1, k / 4, 0.5, 0.5]
+      tint: tint(k),
+      overlays: layered ? [tint(1), tint(2), tint(3)] : undefined
     }
   })
   const particles = await createGpuParticles(
     device,
     format,
     aa ? 4 : 1,
-    texture.createView(),
+    texture?.createView() ?? null,
     effects
   )
   return {
     particles,
     dispose() {
       particles.dispose()
-      texture.destroy()
+      texture?.destroy()
     }
   }
 }
@@ -209,7 +213,9 @@ window.stress = async function (
       throw Error('Use combined or combinedBurst and --aa for the shared GL context')
     shareFrames()
   }
-  const resident = kind === 'combinedGpu'
+  const flat = kind === 'combinedFlat'
+  const layered = kind === 'combinedLayers'
+  const resident = kind === 'combinedGpu' || flat || layered
   if (resident && (backend !== 'gpu' || n % 4))
     throw Error('Use WebGPU and a multiple of four particles')
   const combined = kind === 'combined' || kind === 'combinedBurst' || resident,
@@ -252,7 +258,7 @@ window.stress = async function (
     })
   let world = combined || terrainOnly ? await openTerrain() : null
   if (world) views.push(worldCanvas)
-  let gpu = resident ? await residentParticles(n, aa) : undefined
+  let gpu = resident ? await residentParticles(n, aa, flat, layered) : undefined
   const sprites =
     (combined && !resident) || kind === 'particles' || kind === 'burst'
       ? particles(n, kind === 'burst' || kind === 'combinedBurst')
@@ -433,7 +439,7 @@ window.stress = async function (
       await ready
       if (gpu) {
         gpu.dispose()
-        gpu = await residentParticles(n, aa)
+        gpu = await residentParticles(n, aa, flat, layered)
       }
       if (world) {
         if (!worldLost) throw Error('Terrain and model did not share graphics loss')

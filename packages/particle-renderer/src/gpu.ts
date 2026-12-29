@@ -10,13 +10,22 @@ export interface AnalyticEffect {
   acceleration: readonly [number, number, number]
   extent: readonly [number, number]
   tint: readonly [number, number, number, number]
+  /** Further draws of this same moving population, in source-over order. */
+  overlays?: readonly AnalyticEffect['tint'][]
 }
 
 const types = /* wgsl */ `
 struct Frame { vp:mat4x4f, eyeTime:vec4f }
-struct Effect { params:vec4f, tint:vec4f, acceleration:vec4f }
+struct Effect { params:vec4f, acceleration:vec4f }
 @group(0) @binding(0) var<uniform> frame:Frame;
 @group(0) @binding(1) var<storage,read> effects:array<Effect>;
+struct Seed { p:vec4f, v:vec4f }
+fn position(s:Seed,e:Effect)->vec3f{
+    let t=frame.eyeTime.w;
+    let angle=t*e.params.w;
+    let wave=s.p.w*sin(angle)+s.v.w*cos(angle);
+    return s.p.xyz+t*(s.v.xyz+0.5*t*e.acceleration.xyz)+vec3f(0,0,wave);
+}
 fn before(a:vec2u,b:vec2u)->bool {
   return a.x>b.x || (a.x==b.x && a.y<b.y);
 }
@@ -24,7 +33,6 @@ fn before(a:vec2u,b:vec2u)->bool {
 const motion =
   types +
   /* wgsl */ `
-struct Seed { p:vec4f, v:vec4f }
 struct Draw { vertices:u32, count:atomic<u32>, first:u32, instance:u32 }
 @group(0) @binding(2) var<storage,read> seeds:array<Seed>;
 @group(0) @binding(3) var<storage,read_write> centers:array<vec4f>;
@@ -40,10 +48,7 @@ fn step(@builtin(global_invocation_id) id:vec3u,@builtin(local_invocation_index)
   var key=0u;
   if(id.x<u32(e.params.x)){
     let s=seeds[slot];
-    let t=frame.eyeTime.w;
-    let angle=t*e.params.w;
-    let wave=s.p.w*sin(angle)+s.v.w*cos(angle);
-    let p=s.p.xyz+t*(s.v.xyz+0.5*t*e.acceleration.xyz)+vec3f(0,0,wave);
+    let p=position(s,e);
     centers[slot]=vec4f(p,1);
     // Conservative bounds of the whole quad in homogeneous clip coordinates.
     let c=frame.vp*vec4f(p,1);
@@ -96,6 +101,32 @@ fn combine(@builtin(global_invocation_id) id:vec3u){
   dst[base+pair+id.x%width+(lo-start)]=a;
 }`
 
+const vertex = /* wgsl */ `
+struct Out { @builtin(position) clip:vec4f, @location(0) uv:vec2f, @location(1) tint:vec4f }
+@vertex fn vertex(@builtin(vertex_index) v:u32,@builtin(instance_index) i:u32,@location(0) tint:vec4f)->Out{
+  let group=v/4u;
+  let e=effects[group];
+  let uv=vec2f(f32(v&1u),f32((v>>1u)&1u));
+`
+const corners = /* wgsl */ `
+  let corner=(uv*2.-1.)*vec2f(1,-1)*e.params.yz;
+  var clip=frame.vp*(p+vec4f(corner,0,0));
+  clip.z=(clip.z+clip.w)*0.5;
+  return Out(clip,uv,tint);
+}
+`
+// Within a flat-color effect every covered sample receives the same
+// straight-alpha source. Reordering those identical writes cannot affect
+// the result. Preserve effect order, including across transparent layers.
+const flat =
+  types +
+  /* wgsl */ `
+@group(0) @binding(2) var<storage,read> seeds:array<Seed>;
+${vertex}
+  let p=vec4f(position(seeds[u32(e.acceleration.w)+i],e),1);
+${corners}
+@fragment fn fragment(in:Out)->@location(0) vec4f{return in.tint;}`
+
 const gather =
   types +
   /* wgsl */ `
@@ -103,34 +134,39 @@ const gather =
 @group(0) @binding(3) var<storage,read> order:array<vec2u>;
 @group(0) @binding(4) var sprite:texture_2d<f32>;
 @group(0) @binding(5) var pixels:sampler;
-struct Out { @builtin(position) clip:vec4f, @location(0) uv:vec2f, @location(1) tint:vec4f }
-@vertex fn vertex(@builtin(vertex_index) v:u32,@builtin(instance_index) i:u32)->Out{
-  let group=v/4u;
-  let e=effects[group];
-  let uv=vec2f(f32(v&1u),f32((v>>1u)&1u));
+${vertex}
   let p=centers[order[u32(e.acceleration.w)+i].y];
-  let corner=(uv*2.-1.)*vec2f(1,-1)*e.params.yz;
-  var clip=frame.vp*(p+vec4f(corner,0,0));
-  clip.z=(clip.z+clip.w)*0.5;
-  return Out(clip,uv,e.tint);
-}
+${corners}
 @fragment fn fragment(in:Out)->@location(0) vec4f{
   return textureSample(sprite,pixels,in.uv)*in.tint;
 }`
 
-async function pipelines(device: GPUDevice, format: GPUTextureFormat, sampleCount: number) {
-  const module = device.createShaderModule({ code: gather })
+async function pipelines(
+  device: GPUDevice,
+  format: GPUTextureFormat,
+  sampleCount: number,
+  solid: boolean
+) {
+  const module = device.createShaderModule({ code: solid ? flat : gather })
   const compute = (code: string) =>
     device.createComputePipelineAsync({
       layout: 'auto',
       compute: { module: device.createShaderModule({ code }) }
     })
   const [step, combine, draw] = await Promise.all([
-    compute(motion),
-    compute(merge),
+    solid ? null : compute(motion),
+    solid ? null : compute(merge),
     device.createRenderPipelineAsync({
       layout: 'auto',
-      vertex: { module },
+      vertex: {
+        module,
+        buffers: [
+          {
+            arrayStride: 0,
+            attributes: [{ shaderLocation: 0, offset: 0, format: 'float32x4' }]
+          }
+        ]
+      },
       fragment: {
         module,
         targets: [
@@ -153,12 +189,13 @@ async function pipelines(device: GPUDevice, format: GPUTextureFormat, sampleCoun
 const cache = new WeakMap<GPUDevice, Map<string, ReturnType<typeof pipelines>>>()
 
 /** Fixed capacity, one shared storage arena per column. Caller owns the texture.
+ * Pass null for untextured solid-color quads. They need no sorting or scratch.
  * Call prepare() before drawing. Use view() for each additional camera. */
 export async function createGpuParticles(
   device: GPUDevice,
   format: GPUTextureFormat,
   sampleCount: number,
-  texture: GPUTextureView,
+  texture: GPUTextureView | null,
   effects: readonly AnalyticEffect[]
 ) {
   const limit = device.limits.maxComputeWorkgroupsPerDimension
@@ -167,26 +204,30 @@ export async function createGpuParticles(
   const offsets = new Uint32Array(effects.length)
   let capacity = 0,
     rows = 1,
-    index = 0
+    index = 0,
+    layers = 0
   for (const effect of effects) {
     if (effect.extent[0] < 0 || effect.extent[1] < 0) throw RangeError('Negative particle extent')
     if (effect.seeds.length % 8) throw RangeError('Incomplete particle seed')
     const blocks = Math.max(1, Math.ceil(effect.seeds.length / 2048))
     offsets[index++] = capacity
-    capacity += blocks * 256
+    capacity += texture ? blocks * 256 : effect.seeds.length / 8
+    layers += 1 + (effect.overlays?.length ?? 0)
     rows = Math.max(rows, blocks)
   }
+  capacity = Math.max(1, capacity)
   const stride = rows * 256
   if (
     rows > limit ||
+    layers * 16 > device.limits.maxBufferSize ||
     capacity * 32 > Math.min(device.limits.maxStorageBufferBindingSize, device.limits.maxBufferSize)
   )
     throw RangeError('Particle storage limit')
   let variants = cache.get(device)
   if (!variants) cache.set(device, (variants = new Map()))
-  const key = format + ':' + sampleCount
+  const key = format + ':' + sampleCount + (texture ? 'texture' : 'flat')
   let pending = variants.get(key)
-  if (!pending) variants.set(key, (pending = pipelines(device, format, sampleCount)))
+  if (!pending) variants.set(key, (pending = pipelines(device, format, sampleCount, !texture)))
   const { step, combine, draw } = await pending
   function allocate(
     buffers: GPUBuffer[],
@@ -200,7 +241,13 @@ export async function createGpuParticles(
   }
   const shared: GPUBuffer[] = []
   const seeds = allocate(shared, capacity * 32, GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST)
-  const params = allocate(shared, effects.length * 48, GPUBufferUsage.STORAGE, true)
+  const params = allocate(shared, effects.length * 32, GPUBufferUsage.STORAGE, true)
+  // Zero stride supplies one constant tint for the entire draw. Each
+  // overlay replays the same sorted order and indirect count.
+  const colors = allocate(shared, layers * 16, GPUBufferUsage.VERTEX, true)
+  const tints = new Float32Array(colors.getMappedRange())
+  const ends = new Uint32Array(effects.length)
+  let layer = 0
   const values = new Float32Array(params.getMappedRange())
   let revision = 0
   const views = new Set<object>()
@@ -231,14 +278,17 @@ export async function createGpuParticles(
         effect.seeds.length / 8,
         ...effect.extent,
         effect.frequency,
-        ...effect.tint,
         ...effect.acceleration,
         offsets[i]!
       ],
-      i * 12
+      i * 8
     )
+    tints.set(effect.tint, 4 * layer++)
+    if (effect.overlays) for (const tint of effect.overlays) tints.set(tint, 4 * layer++)
+    ends[i] = layer
   })
   params.unmap()
+  colors.unmap()
   function group(
     pipeline: GPUComputePipeline | GPURenderPipeline,
     ...inputs: (GPUBuffer | GPUTextureView | GPUSampler)[]
@@ -251,8 +301,8 @@ export async function createGpuParticles(
       }))
     })
   }
-  const sharedBytes = seeds.size + params.size
-  const sampler = device.createSampler()
+  const sharedBytes = seeds.size + params.size + colors.size
+  const sampler = texture && device.createSampler()
   // Separate scratch and indirect counts let two cameras use one simulation
   // without submitting between views. Seed edits invalidate every camera.
   function view() {
@@ -263,44 +313,56 @@ export async function createGpuParticles(
     let version = -1
     const frame = allocate(local, 80, GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST)
     const data = new Float32Array(20)
-    const centers = allocate(local, capacity * 16)
-    const args = allocate(
-      local,
-      counts.length * 16,
-      GPUBufferUsage.STORAGE | GPUBufferUsage.INDIRECT | GPUBufferUsage.COPY_DST
-    )
-    let src = allocate(local, capacity * 8),
-      dst = rows > 1 ? allocate(local, capacity * 8) : src
-
-    const start = group(step, frame, params, seeds, centers, src, args)
-    const runs: GPUBindGroup[] = []
-    for (let width = 256; width < stride; width *= 2) {
-      const value = allocate(local, 4, GPUBufferUsage.UNIFORM, true)
-      new Uint32Array(value.getMappedRange())[0] = width
-      value.unmap()
-      runs.push(
-        device.createBindGroup({
-          layout: combine.getBindGroupLayout(0),
-          entries: [
-            { binding: 1, resource: { buffer: params } },
-            { binding: 2, resource: { buffer: src } },
-            { binding: 3, resource: { buffer: dst } },
-            { binding: 4, resource: { buffer: value } }
-          ]
-        })
-      )
-      const swap = src
-      src = dst
-      dst = swap
-    }
     const bundle = device.createRenderBundleEncoder({
       colorFormats: [format],
       depthStencilFormat: 'depth24plus',
       sampleCount
     })
     bundle.setPipeline(draw)
-    bundle.setBindGroup(0, group(draw, frame, params, centers, src, texture, sampler))
-    for (let i = 0; i < counts.length; i++) bundle.drawIndirect(args, i * 16)
+    const runs: GPUBindGroup[] = []
+    let args: GPUBuffer, start: GPUBindGroup
+    if (!texture) {
+      bundle.setBindGroup(0, group(draw, frame, params, seeds))
+    } else {
+      const centers = allocate(local, capacity * 16)
+      args = allocate(
+        local,
+        counts.length * 16,
+        GPUBufferUsage.STORAGE | GPUBufferUsage.INDIRECT | GPUBufferUsage.COPY_DST
+      )
+      let src = allocate(local, capacity * 8),
+        dst = rows > 1 ? allocate(local, capacity * 8) : src
+
+      start = group(step!, frame, params, seeds, centers, src, args)
+
+      for (let width = 256; width < stride; width *= 2) {
+        const value = allocate(local, 4, GPUBufferUsage.UNIFORM, true)
+        new Uint32Array(value.getMappedRange())[0] = width
+        value.unmap()
+        runs.push(
+          device.createBindGroup({
+            layout: combine!.getBindGroupLayout(0),
+            entries: [
+              { binding: 1, resource: { buffer: params } },
+              { binding: 2, resource: { buffer: src } },
+              { binding: 3, resource: { buffer: dst } },
+              { binding: 4, resource: { buffer: value } }
+            ]
+          })
+        )
+        const swap = src
+        src = dst
+        dst = swap
+      }
+      bundle.setBindGroup(0, group(draw, frame, params, centers, src, texture, sampler!))
+    }
+    for (let i = 0, k = 0; i < counts.length; i++) {
+      for (; k < ends[i]!; k++) {
+        bundle.setVertexBuffer(0, colors, k * 16, 16)
+        if (texture) bundle.drawIndirect(args!, i * 16)
+        else bundle.draw(4, counts[i]! / 8, 4 * i)
+      }
+    }
     const bundles = [bundle.finish()]
     views.add(owner)
     return {
@@ -313,7 +375,7 @@ export async function createGpuParticles(
       prepare(matrix: Float32Array, eye: { x: number; y: number; z: number }, seconds: number) {
         if (!views.has(owner)) throw Error('Disposed particle view')
         if (
-          version === revision &&
+          (version === revision || (!step && version >= 0)) &&
           data[19] === Math.fround(seconds) &&
           data[16] === Math.fround(eye.x) &&
           data[17] === Math.fround(eye.y) &&
@@ -330,13 +392,17 @@ export async function createGpuParticles(
         data[18] = eye.z
         data[19] = seconds
         device.queue.writeBuffer(frame, 0, data)
+        if (!step) {
+          version = revision
+          return
+        }
         const encoder = device.createCommandEncoder()
         encoder.clearBuffer(args)
         const pass = encoder.beginComputePass()
         pass.setPipeline(step)
         pass.setBindGroup(0, start)
         pass.dispatchWorkgroups(rows, counts.length)
-        if (runs.length) pass.setPipeline(combine)
+        if (runs.length) pass.setPipeline(combine!)
         for (const run of runs) {
           pass.setBindGroup(0, run)
           pass.dispatchWorkgroups(rows, counts.length)
