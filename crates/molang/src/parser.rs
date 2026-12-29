@@ -4,17 +4,17 @@ use miette::{Diagnostic, NamedSource, SourceSpan};
 use salp_text::LineIndex;
 use thiserror::Error;
 
+use crate::Span;
 use crate::ast::{BinaryOp, Kind, MolangDocument, NodeId, PostfixOp, UnaryOp};
 use crate::json_host::EmbeddedMolang;
 use crate::lexer::{self, SpannedToken, TokenKind};
 use crate::math_builtin::MathBuiltin;
-use crate::semantic_tokens::{semantic_spans_with_trivia, SemanticSpan, SemanticSpans};
-use crate::Span;
+use crate::semantic_tokens::{SemanticSpan, SemanticSpans, semantic_spans_with_trivia};
 
 mod variables;
 pub use variables::VariableExpression;
 
-pub use salp_molang_syntax::{diagnostic_message, MolangIssueKind, ParseDiagnostic};
+pub use salp_molang_syntax::{MolangIssueKind, ParseDiagnostic, diagnostic_message};
 
 /// Recovering parse result used by IDEs and host-document validation.
 #[derive(Debug, Clone)]
@@ -160,11 +160,11 @@ pub fn parse_strict(source: &str, name: impl Into<String>) -> Result<MolangDocum
     }
 }
 
-pub(crate) fn parse_preview_expression(source: &str) -> MolangDocument {
+pub(crate) fn parse_preview_expression<const HOST_NUMBERS: bool>(source: &str) -> MolangDocument {
     if let Some((dot, uppercase)) = simple_path_dot(source) {
         return path_document(std::sync::Arc::from(source), dot, uppercase);
     }
-    Parser::<false>::new(source, std::sync::Arc::from(source))
+    Parser::<false, HOST_NUMBERS>::new(source, std::sync::Arc::from(source))
         .with_preview()
         .parse_document()
 }
@@ -290,7 +290,7 @@ impl ExpressionFormatter {
     }
 }
 
-struct Parser<'a, const STREAM: bool> {
+struct Parser<'a, const STREAM: bool, const HOST_NUMBERS: bool = false> {
     fold: bool,
     redirect_scopes: smallvec::SmallVec<[Span; 1]>,
     lookahead: SpannedToken,
@@ -305,7 +305,7 @@ struct Parser<'a, const STREAM: bool> {
     tasks: smallvec::SmallVec<[Task; 32]>,
     scratch: smallvec::SmallVec<[NodeId; 16]>,
 }
-impl<'a, const STREAM: bool> Parser<'a, STREAM> {
+impl<'a, const STREAM: bool, const HOST_NUMBERS: bool> Parser<'a, STREAM, HOST_NUMBERS> {
     fn new(source: &'a str, owner: std::sync::Arc<str>) -> Self {
         let mut diagnostics = Vec::new();
         let mut text_count = 0;
@@ -560,6 +560,11 @@ impl<'a, const STREAM: bool> Parser<'a, STREAM> {
         (self.ast, self.tokens, self.redirect_scopes)
     }
     fn number(&self, text: &str) -> f64 {
+        // The JS instruction writer forwards the literal by span. Its linker
+        // converts it once. Native evaluation still needs the actual value.
+        if HOST_NUMBERS {
+            return f64::NAN;
+        }
         if let [digit @ b'0'..=b'9'] = text.as_bytes() {
             return f64::from(*digit - b'0');
         }
@@ -692,7 +697,11 @@ impl<'a, const STREAM: bool> Parser<'a, STREAM> {
                         TokenKind::Dot => {
                             let number =
                                 self.expect(TokenKind::Number, MolangIssueKind::ExpectedDigits);
-                            let value = self.number(&format!("0.{}", number.text(self.source)));
+                            let value = if HOST_NUMBERS {
+                                f64::NAN
+                            } else {
+                                self.number(&format!("0.{}", number.text(self.source)))
+                            };
                             result = self.ast.push(Kind::Number(value), start..number.span.end);
                         }
                         TokenKind::LBrace => {
