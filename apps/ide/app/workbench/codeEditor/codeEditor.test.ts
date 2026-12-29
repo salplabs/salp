@@ -443,3 +443,29 @@ it('restores nested folds only for the same live tab and text', () => {
   other.insert(0, ' ')
   expect(openEditor({}, options).editor.view.layout.isFolded).toBe(false)
 })
+
+it('colors an already open file on local discovery and keeps its edits without a server', async () => {
+  const { setEditorLanguages } = await import('../../extensions/languages')
+  const { editor, insert, text, press } = openEditor({
+    filePath: 'sky.glsl',
+    modelValue: 'uniform vec3 sky;'
+  })
+  insert(0, ' ')
+  try {
+    setEditorLanguages([
+      {
+        id: 'shader',
+        extensions: ['.glsl'],
+        lexer: { keywords: 'uniform', types: 'vec3', brackets: '{}' }
+      }
+    ])
+    editor.view.flush()
+    expect(editor.document.language.name).toBe('shader')
+    expect(editor.view.rows.all[0]?.element.outerHTML).toContain('keyword')
+    press('z', { ctrlKey: true })
+    expect(text()).toBe('uniform vec3 sky;')
+  } finally {
+    setEditorLanguages([])
+  }
+  expect(editor.document.language.name).toBe('Plain text')
+})

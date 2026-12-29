@@ -561,7 +561,13 @@ impl PluginRegistry {
             .find(|language| language.id == id)
             .expect("manifests validate loader languages")
             .clone();
-        let path = resolve_plugin_path(&plugin.root, &contribution.path);
+        let path = resolve_plugin_path(
+            &plugin.root,
+            contribution
+                .path
+                .as_deref()
+                .expect("validated language loader"),
+        );
         let module = self
             .take_guest(&path, prepared_guests)
             .map_err(|error| PipelineError::other(format!("language `{id}` of {error}")))?;
@@ -1004,7 +1010,13 @@ fn collect_guest_requests(
                             .find(|item| item.id == *language)
                         {
                             push(
-                                resolve_plugin_path(&plugin.root, &contribution.path),
+                                resolve_plugin_path(
+                                    &plugin.root,
+                                    contribution
+                                        .path
+                                        .as_deref()
+                                        .expect("validated language loader"),
+                                ),
                                 extension,
                             );
                         }

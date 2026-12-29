@@ -217,6 +217,7 @@ impl Dispatcher {
                     "extension": language.extension,
                     "extensions": contribution.extensions,
                     "lineComment": contribution.line_comment,
+                    "lexer": contribution.lexer,
                     "completionTriggers": contribution.completion_triggers,
                     "indentation": contribution.indentation,
                 })

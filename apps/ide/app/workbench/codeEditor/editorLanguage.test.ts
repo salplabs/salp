@@ -21,3 +21,34 @@ describe('editorLanguage path helpers', () => {
     }
   })
 })
+
+it('discovers and colors an offline language without changing server routing', async () => {
+  const { editorLanguages, setEditorLanguages, followEditorLanguages } =
+    await import('../../extensions/languages')
+  const { codeLanguage } = await import('./languages')
+  const shader = {
+    id: 'shader',
+    extensions: ['.glsl'],
+    lexer: { keywords: 'uniform', brackets: '{}' },
+    indentation: { width: 3 }
+  }
+  let changed = 0
+  const stop = followEditorLanguages(() => changed++)
+  try {
+    setEditorLanguages([shader])
+    expect(languageFromPath('sky.glsl', editorLanguages())).toBe('shader')
+    expect(languageFromPath('sky.glsl', [])).toBe('plaintext')
+    const language = codeLanguage('shader', editorLanguages())
+    expect(language.indentUnit).toBe('   ')
+    expect(language.scan).toBeDefined()
+    expect(language.findBrackets).toBeDefined()
+    expect(codeLanguage('shader', editorLanguages([shader]))).toBe(language)
+    expect(codeLanguage('shader', [{ ...shader, lexer: { brackets: '(' } }]).name).toBe(
+      'Plain text'
+    )
+  } finally {
+    stop()
+    setEditorLanguages([])
+  }
+  expect(changed).toBe(1)
+})

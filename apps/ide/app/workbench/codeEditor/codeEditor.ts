@@ -1,3 +1,4 @@
+import { editorLanguages, followEditorLanguages } from '../../extensions/languages'
 import { announce } from '@salpland/ui'
 import {
   changesTo,
@@ -144,7 +145,10 @@ export class CodeEditor {
     this.document = resource?.document ?? new EditorDocument(normalized(input.modelValue))
     const { document } = this
     this.client = input.lspClient ?? null
-    document.language = codeLanguage(this.language, this.client?.contributedLanguages)
+    document.language = codeLanguage(
+      this.language,
+      editorLanguages(this.client?.contributedLanguages)
+    )
     this.model = new EditorModel(document)
     this.restoredVersion = document.version
     const tab = options.viewState?.()
@@ -186,6 +190,11 @@ export class CodeEditor {
     if (this.view.hasFocus) focused()
     this.cleanups.push(
       attachKeys(this),
+      followEditorLanguages(() => {
+        this.updateLanguage()
+        this.attachClient()
+        this.updateHover()
+      }),
       () => content.removeEventListener('focusin', focused),
       () => matches.dispose(),
       subscribePreferences((_, changed) => this.preferenceChanged(changed)),
@@ -328,7 +337,7 @@ export class CodeEditor {
       bracketColors: values.editorBracketPairColors,
       whitespace: values.editorWhitespace,
       wraps: values.editorWordWrap,
-      scrollBeyondLastLine: true,
+      scrollBeyondLastLine: !isField,
       ...(isField
         ? { gutter: false, activeLine: false, indentGuides: false, mostRows: MOST_FIELD_ROWS }
         : {
@@ -378,11 +387,14 @@ export class CodeEditor {
     if (!filePath) return language
     // Another language than the one that the path names was chosen for this editor.
     if (language !== 'plaintext' && language !== languageFromPath(filePath)) return language
-    return languageFromPath(filePath, this.client?.contributedLanguages)
+    return languageFromPath(filePath, editorLanguages(this.client?.contributedLanguages))
   }
 
   private updateLanguage(): void {
-    this.document.language = codeLanguage(this.language, this.client?.contributedLanguages)
+    this.document.language = codeLanguage(
+      this.language,
+      editorLanguages(this.client?.contributedLanguages)
+    )
     this.updateDirectives()
   }
 
