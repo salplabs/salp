@@ -72,11 +72,11 @@ async function measure(browser, url) {
   const centerOf = (selector, text) => wait(`${centers(selector, text)}[0]`, text ?? selector)
   const mouse = (type, [x, y], rest = {}) =>
     send('Input.dispatchMouseEvent', { type, x, y, ...rest })
-  const click = async (point, count = 1) => {
+  const click = async (point, count = 1, button = 'left') => {
     await mouse('mouseMoved', point)
     for (let clickCount = 1; clickCount <= count; clickCount++)
       for (const type of ['mousePressed', 'mouseReleased'])
-        await mouse(type, point, { button: 'left', clickCount })
+        await mouse(type, point, { button, clickCount })
   }
   const press = async (key, code, text) => {
     const event = { key, code: key.length === 1 ? `Key${key.toUpperCase()}` : key }
@@ -90,13 +90,15 @@ async function measure(browser, url) {
     await send('Input.dispatchKeyEvent', { type: 'keyUp', ...event, windowsVirtualKeyCode })
   }
   const arrow = step => (step % 2 ? press('ArrowUp', 38) : press('ArrowDown', 40))
-  const togglePalette = async open => {
-    if (!open) return press('Escape', 27)
-    const isMac = await evaluate('navigator.platform.startsWith("Mac")')
-    const key = { key: 'p', code: 'KeyP', windowsVirtualKeyCode: 80, modifiers: isMac ? 4 : 2 }
-    await send('Input.dispatchKeyEvent', { type: 'rawKeyDown', ...key })
-    await send('Input.dispatchKeyEvent', { type: 'keyUp', ...key })
+  const isMac = await evaluate('navigator.platform.startsWith("Mac")')
+  const shortcut = async (key, code, windowsVirtualKeyCode, alt = false) => {
+    const modifiers = (isMac ? 4 : 2) + (alt ? 1 : 0)
+    const event = { key, code, windowsVirtualKeyCode, modifiers }
+    await send('Input.dispatchKeyEvent', { type: 'rawKeyDown', ...event })
+    await send('Input.dispatchKeyEvent', { type: 'keyUp', ...event })
   }
+  const escape = () => press('Escape', 27)
+  const togglePalette = open => (open ? shortcut('p', 'KeyP', 80) : escape())
 
   await click(await centerOf('button', 'Continue'))
   await wait(`${visible('[role=treeitem]')}.length > 1`, 'the explorer')
@@ -114,7 +116,7 @@ async function measure(browser, url) {
 
   /** Opens files the way people do, and keeps their tabs. */
   const tabCount = () => evaluate(`${visible('[data-tab-id]')}.length`)
-  for (const name of ['thing_0100', 'thing_1502', 'thing_0104', 'thing_0108', 'thing_0102']) {
+  const openFile = async name => {
     const before = await tabCount()
     await togglePalette(true)
     await pause(500)
@@ -126,6 +128,8 @@ async function measure(browser, url) {
     await click((await evaluate(centers('[data-tab-id]'))).at(-1), 2)
     await pause(400)
   }
+  for (const name of ['thing_0100', 'thing_1502', 'thing_0104', 'thing_0108', 'thing_0102'])
+    await openFile(name)
   await pause(2000)
   const tabs = await evaluate(centers('[data-tab-id]'))
   const sidebarButton = await centerOf('[aria-label="Toggle Primary Sidebar"]')
@@ -221,16 +225,33 @@ async function measure(browser, url) {
   await run('switch sidebar view', 16, 400, index => click(views[index % 2]))
   await run('toggle the sidebar', 12, 500, () => click(sidebarButton))
   await run('toggle the bottom panel', 12, 500, () => click(panelButton))
-  await run(
-    'open a menu',
-    10,
-    350,
-    () => click(menu),
-    () => press('Escape', 27)
-  )
+  await run('open a menu', 10, 350, () => click(menu), escape)
   // An open menu would take the next click and the keys after it.
-  await press('Escape', 27)
+  await escape()
   await wait(`!${visible('[role=menu]')}.length`, 'the menu close')
+  await run('open the menu of a file', 10, 350, () => click(row, 1, 'right'), escape)
+  await escape()
+  await run('open the menu of a tab', 10, 450, () => click(tabs[0], 1, 'right'), escape)
+  await escape()
+  await pause(500)
+  await run('open the settings', 10, 700, () => shortcut(',', 'Comma', 188), escape)
+  await escape()
+  await pause(700)
+  const split = await centerOf('[aria-label="Split editor right"]')
+  const groups = visible('[data-salp-editor-group]')
+  // Browsers keep the shortcut without Alt for their own tabs.
+  const closeTab = () => shortcut('w', 'KeyW', 87, true)
+  // A split takes its tab along, so the tab is closed there and opened here again.
+  const join = async () => {
+    if ((await evaluate(`${groups}.length`)) === 1) return
+    await closeTab()
+    await wait(`${groups}.length === 1`, 'one editor group')
+    await openFile('thing_0102')
+  }
+  await click(tabs.at(-1))
+  await pause(500)
+  await run('split the editor', 4, 700, () => click(split), join)
+  await join()
   await run('scroll the explorer', 90, 16, index =>
     mouse('mouseWheel', row, { deltaX: 0, deltaY: index % 60 < 30 ? 90 : -90 })
   )

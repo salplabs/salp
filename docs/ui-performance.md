@@ -31,7 +31,7 @@ The brief for Pegea, applied to Solid:
 
 | Number     | What it is                                                                | Goal              |
 | ---------- | ------------------------------------------------------------------------- | ----------------- |
-| `response` | Main-thread time until the first frame after the input                    | below 8 ms        |
+| `response` | Main-thread time from the press to the first frame after its click or key | below 8 ms        |
 | `frame`    | Main-thread time of the slowest frame after that, such as in an animation | below 8 ms        |
 | `work`     | All main-thread time, with everything that follows                        | see below         |
 | `memory`   | What scripts allocate, because the garbage collector stops the app for it | only what changed |
@@ -88,6 +88,9 @@ These move to [Solid rules](solid-frontend.md) as the work lands.
 - **Draw when something changed.** A canvas asks for one frame when what it shows changes, and for the next one only while something moves. An outside object that changes with each frame reports the frame, and memos read it then. No polling.
 - **A portal's `mount` reads one memo.** The portal takes its content out of the page and puts it back whenever something that `mount` reads changes, even if the target is the same.
 - **Read layout once per frame, before writing.** Fixed-size rows and panels use `contain`, so the browser can skip the rest of the page.
+- **Let the `ResizeObserver` measure first.** It reports a new element before the next paint, when the layout is ready anyway. A read in `onSettled` lays out the half-built page once more.
+- **Don't switch an inherited property on a container.** `visibility`, `pointer-events`, `inert` and ordinary custom properties restyle everything inside. Use `clip-path`, `z-index` or `content-visibility`, or register the property with `inherits: false`. A popup gets its limits before it shows for the first time.
+- **What opens as it mounts is made at once.** Give signals their open value at the start, instead of opening in an effect, which makes a second render and layout.
 
 ## The work
 
@@ -131,7 +134,7 @@ These appear everywhere, so each saved layer counts many times.
 - The items of the activity bar exist once. Each reads for itself whether it is active and which number it shows.
 - The Mac menu is updated in a task of its own, at most twice per second while typing.
 
-The items of an open menu are still ui-sdk's, which is most of what opening one costs. Buttons inside a `Toolbar` are too, for its arrow keys.
+Step 8 replaced what was still ui-sdk's in menus and toolbars.
 
 ### 4. Tab switches — done
 
@@ -177,6 +180,20 @@ An idle window uses less than half a millisecond of main-thread time per second,
 
 Still open: the same measurement in the desktop app.
 
+### 8. The first frame — in progress
+
+Every click and key shows its result within 8.3 ms of main-thread time.
+
+- Dialogs, tabs, menus, hints, toasts, popovers, toolbars, form controls and collapsibles are small Solid components on the browser's own `popover`, focus and CSS transitions. Most of them mount several times faster than the ui-sdk parts they replace.
+- A dialog no longer makes the page behind it `inert`, which restyled all of it.
+- Popovers and menus are made and laid out once when they open.
+- A parked sidebar view stays where it was and keeps its layout (`content-visibility`), so going back to it is a repaint.
+- A tab with a visual editor shows first, and its studio mounts after that paint.
+- Lists that know how tall they will be (`expectedHeight`) only make the rows that fit.
+- Block and pack icons are encoded off the main thread.
+
+Still above the goal: splitting the editor, the first time a tab's menu opens, starting a build with many panels open, and the frames after the first one while studios, textures and structures load (18–36 ms). What is left there is mostly the number of elements, so it needs fewer of them.
+
 ## Order
 
 | Order | Step      | Why                                                          |
@@ -187,12 +204,13 @@ Still open: the same measurement in the desktop app.
 | Done  | 4         | Pegea's own changes have landed                              |
 | Done  | 5         | Largest change; the count tests from step 0 protect it       |
 | Done  | 6 and 7   | Build on all of the above                                    |
+| Now   | 8         | What people notice first                                     |
 
 Steps 2 and 3 change the same components, so do them one after the other.
 
 ## What we leave alone
 
-- **Solid and ui-sdk stay.** The time goes into how we use them. If a single ui-sdk part can't reach its target, replace that part.
+- **Solid and ui-sdk stay.** The time goes into how we use them. If a single ui-sdk part can't reach its target, replace that part, as step 8 does.
 - **The flow editor**, which is being rewritten.
 - **Texture painting**, which already redraws only what changed.
 - **Visual JSON forms** already show only the rows on screen. They gain from steps 2 and 3.

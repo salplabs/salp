@@ -1,5 +1,7 @@
 const CATEGORIES = 'devtools.timeline,disabled-by-default-devtools.timeline,toplevel'
 const PRESSES = new Set(['keydown', 'mousedown', 'wheel'])
+/** What makes something happen. A frame between a press and its click only shows the press. */
+const ACTIONS = new Set(['keydown', 'click', 'contextmenu', 'wheel'])
 
 async function traceEvents(browser, step) {
   const events = []
@@ -32,6 +34,7 @@ export async function traceFrames(browser, step) {
   const inputs = own.filter(event => event.name === 'EventDispatch')
   const input = inputs.find(event => PRESSES.has(event.args.data.type)) ?? inputs[0]
   if (!input) return undefined
+  const action = inputs.find(event => ACTIONS.has(event.args.data.type)) ?? input
 
   // Tasks contain other events: count only the outermost.
   const tasks = []
@@ -45,7 +48,7 @@ export async function traceFrames(browser, step) {
   let from = input.ts
   let first = true
   for (const event of own) {
-    if (event.name !== 'Commit' || event.ts < input.ts) continue
+    if (event.name !== 'Commit' || event.ts < action.ts) continue
     const until = event.ts + event.dur
     let busy = 0
     for (const [start, stop] of tasks)
