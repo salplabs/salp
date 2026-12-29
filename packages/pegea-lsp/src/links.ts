@@ -15,7 +15,7 @@ import { LONGEST_EXAMINED } from './labels'
 import { offsetOf } from './positions'
 
 const LINK = defineMark({ paint: paintOf(defineColor('link')), place: 'under' })
-const isMac = /Mac|iP(hone|ad|od)/.test(navigator.platform)
+const isMac = typeof navigator !== 'undefined' && /Mac|iP(hone|ad|od)/.test(navigator.platform)
 const isHeld = (event: MouseEvent | KeyboardEvent) => (isMac ? event.metaKey : event.ctrlKey)
 
 export interface LinkHost {

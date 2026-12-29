@@ -43,7 +43,8 @@ export function runCommand(view: EditorView, command: Command, extend = false): 
   return true
 }
 
-export const isMac = /Mac|iP(hone|ad|od)/.test(navigator.platform)
+export const isMac =
+  typeof navigator !== 'undefined' && /Mac|iP(hone|ad|od)/.test(navigator.platform)
 
 const byCharacter =
   (direction: -1 | 1): Command =>

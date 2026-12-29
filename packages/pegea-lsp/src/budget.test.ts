@@ -89,3 +89,39 @@ it('preserves preselection when the largest completion key exceeds 32 bits', () 
   expect(matcher.at(1)).toBe(0)
   expect(matcher.at(length - 1)).toBe(length - 2)
 })
+
+// Resolve the public package names as a host would, including each package's sideEffects rules.
+it('keeps headless helpers independent of the view and client', async () => {
+  const entry = fileURLToPath(new URL('headless.ts', import.meta.url))
+  const [{ output }] = (await build({
+    configFile: false,
+    logLevel: 'silent',
+    plugins: [
+      {
+        name: 'headless-consumer',
+        resolveId(id) {
+          if (id === entry) return id
+        },
+        load(id) {
+          if (id === entry)
+            return `
+          export { createSelection, rangeTo, mapPosition } from '@salpland/pegea'
+          export { offsetOf, positionOf } from '@salpland/pegea-lsp'
+        `
+        }
+      }
+    ],
+    build: { write: false, minify: true, lib: { entry, formats: ['es'], fileName: 'headless' } }
+  })) as unknown as [{ output: { code: string; exports: string[] }[] }]
+  expect(output).toHaveLength(1)
+  const chunk = output[0]!
+  expect(chunk.exports.toSorted()).toEqual([
+    'createSelection',
+    'mapPosition',
+    'offsetOf',
+    'positionOf',
+    'rangeTo'
+  ])
+  expect(chunk.code).not.toMatch(/navigator|window|document/)
+  expect(gzipSync(chunk.code).length).toBeLessThan(1000)
+}, 60_000)
