@@ -46,6 +46,8 @@ export class LineLayout {
   height: number
   /** Changes whenever a line gets another height. */
   version = 0
+  /** Changes whenever lines come back that a fold had hidden. */
+  unfolded = 0
 
   constructor(
     public lineHeight: number,
@@ -178,6 +180,7 @@ export class LineLayout {
     const { entries, height } = this.folds.get(key)!
     const next = line + 1 + this.hiddenBelow(line)
     this.folds.delete(key)
+    this.unfolded++
     this.set(line, FOLD, 0)
     this.set(line, HIDDEN, 0)
     const top = this.outerTopOf(line + 1)
