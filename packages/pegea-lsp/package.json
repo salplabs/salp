@@ -11,6 +11,7 @@
   ],
   "exports": {
     ".": "./src/index.ts",
+    "./protocol": "./src/protocol.ts",
     "./testServer": "./src/testServer.ts"
   },
   "scripts": {

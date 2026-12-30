@@ -21,7 +21,7 @@ import {
   createOpfsProject,
   hubCapabilities,
   importArchiveProject,
-  inspectWebCatalogProject,
+  checkWebCatalogProject,
   linkProjectsLibrary,
   listWebCatalog,
   loadScaffoldCatalog,
@@ -32,7 +32,9 @@ import {
   scheduleIdleBuildWasmPrefetch,
   setCatalogProjectFavorite,
   setUpFolder,
+  takeWebStartup,
   unlinkProjectsLibrary,
+  type CheckedWebProject,
   type ConfirmFolderSetup,
   type LinkedLibraryEntry,
   type OpenedProject,
@@ -328,6 +330,8 @@ export function useProjectWorkspace(options: ProjectWorkspaceOptions = {}) {
     verifiedFolders.delete(path)
     return verifiedAt !== undefined && Date.now() - verifiedAt < VERIFIED_FOLDER_MS
   }
+  /** The browser project that the restore is about to open, as it was just read. */
+  let restorable: CheckedWebProject | null = null
 
   /** `null` when the check itself failed, so callers only act on a folder that is really gone. */
   async function nativeFolderExists(path: string): Promise<boolean | null> {
@@ -444,7 +448,8 @@ export function useProjectWorkspace(options: ProjectWorkspaceOptions = {}) {
   async function prepareInitialRestore(
     catalog: { projects: ProjectCatalogEntry[]; libraries: LinkedLibraryEntry[] },
     isCurrent: () => boolean,
-    selected?: { id: string; path: string } | null
+    selected?: { id: string; path: string } | null,
+    prebooted?: Promise<CheckedWebProject | null>
   ): Promise<boolean> {
     if (initialPlanSettled) return false
     const saved = catalog.projects.find(entry => entry.id === options.initialProjectId)
@@ -470,7 +475,15 @@ export function useProjectWorkspace(options: ProjectWorkspaceOptions = {}) {
         permission: valid ? 'granted' : 'missing',
         error: valid ? undefined : 'Project folder is missing.'
       }
-    } else checked = await inspectWebCatalogProject(saved)
+    } else {
+      const project = (await prebooted) ?? (await checkWebCatalogProject(saved))
+      if (!isCurrent()) return false
+      checked = project.entry
+      if (project.handle) {
+        restorable = project
+        verifiedFolders.set(checked.id, Date.now())
+      }
+    }
     if (!isCurrent()) return false
     updateWorkspace(
       state =>
@@ -652,12 +665,24 @@ export function useProjectWorkspace(options: ProjectWorkspaceOptions = {}) {
           libraries: checkedLibraries
         })
       } else {
+        // Read at entry, before this code had loaded. Later scans need fresh data.
+        const taken = takeWebStartup()
+        const startup =
+          request === 1 && taken?.projectId === options.initialProjectId ? taken : null
         publish(
           await listWebCatalog({
             signal: abort.signal,
+            metadata: startup?.catalog,
             onMetadata: async metadata => {
               publish(metadata)
-              await prepareInitialRestore(metadata, isCurrent)
+              const restores = await prepareInitialRestore(
+                metadata,
+                isCurrent,
+                null,
+                startup?.project
+              )
+              // Other projects can wait until the restored one has the main thread.
+              if (restores && isCurrent()) await whenIdle(abort.signal)
               if (!isCurrent()) abort.abort()
             }
           })
@@ -705,12 +730,11 @@ export function useProjectWorkspace(options: ProjectWorkspaceOptions = {}) {
       if (opened) {
         markStartup(STARTUP_MARKS.projectActivated)
         updateWorkspace(state => (state.buildMode = opened.buildMode))
-        // A listed native project only changes its recency. Web opens can
-        // change permissions and validity, so they still need reconciliation.
-        if (
-          catalogMutations === 0 &&
-          (opened.origin !== 'native' || !touchCatalogProject(opened.id))
-        )
+        // A listed native project only changes its recency, and so does the one
+        // that a browser restores. Other web opens can change permissions and
+        // validity, so they still need reconciliation.
+        const isListed = opened.origin === 'native' || opened.id === restorable?.entry.id
+        if (catalogMutations === 0 && !(isListed && touchCatalogProject(opened.id)))
           void refreshCatalog()
       }
     },
@@ -1149,11 +1173,28 @@ export function useProjectWorkspace(options: ProjectWorkspaceOptions = {}) {
         return
       }
 
-      await activate(await openCatalogProject(projectId, { mode: commandState.buildMode }))
+      const checked = restorable?.entry.id === projectId ? restorable : undefined
+      await activate(
+        checked
+          ? await openCatalogProject(projectId, { mode: commandState.buildMode }, checked)
+          : await openCatalogProject(projectId, { mode: commandState.buildMode })
+      )
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err))
     } finally {
       finishLoad()
+    }
+  }
+
+  const openWebProject = catalogAction(openFromCatalog)
+  async function openProject(projectId: string) {
+    // Keep the launch scan alive while the restored project opens.
+    if (hostPorts.kind === 'tauri') return openFromCatalog(projectId)
+    if (restorable?.entry.id !== projectId || !takeVerifiedFolder(projectId)) restorable = null
+    try {
+      await (restorable ? openFromCatalog : openWebProject)(projectId)
+    } finally {
+      restorable = null
     }
   }
 
@@ -1384,8 +1425,7 @@ export function useProjectWorkspace(options: ProjectWorkspaceOptions = {}) {
     hasProject,
     ensureScaffoldCatalog,
     refreshCatalog,
-    // Keep the native launch scan alive while the restored project opens.
-    openProject: hostPorts.kind === 'tauri' ? openFromCatalog : catalogAction(openFromCatalog),
+    openProject,
     setBuildMode,
     setBuildProfile,
     configureSession,

@@ -1,6 +1,6 @@
 import type * as lsp from 'vscode-languageserver-protocol'
 import {
-  CLIENT_CAPABILITIES,
+  initializeParams,
   type Method,
   type Notifications,
   type Params,
@@ -27,6 +27,8 @@ export interface ServerMessage {
 
 /** Carries messages to a language server and back, in order. */
 export interface Transport {
+  /** What the server said it can do, if the host already introduced the client to it. */
+  readonly greeting?: lsp.InitializeResult
   /** Optional in-process commands. False requests the ordinary JSON-RPC path. */
   commands?: {
     [M in keyof Notifications]?: (params: Notifications[M]) => boolean
@@ -156,16 +158,17 @@ export class LspConnection {
     this.disconnect()
     this.#transport = transport
     this.#unsubscribe = transport.subscribe(this.#receive)
-    const { rootUri, name = 'salp', initializationOptions } = this.options
-    const call = this.#createCall('initialize', {
-      processId: null,
-      clientInfo: { name },
-      rootUri,
-      capabilities: CLIENT_CAPABILITIES,
-      initializationOptions
-    })
-    this.#dispatch(call)
-    const { capabilities } = await call.answer
+    let { greeting } = transport
+    if (!greeting) {
+      const { rootUri, initializationOptions, name } = this.options
+      const call = this.#createCall(
+        'initialize',
+        initializeParams(rootUri, initializationOptions, name)
+      )
+      this.#dispatch(call)
+      greeting = await call.answer
+    }
+    const { capabilities } = greeting
     if (this.#transport !== transport) throw closed()
     this.capabilities = capabilities
     this.notify('initialized', {})

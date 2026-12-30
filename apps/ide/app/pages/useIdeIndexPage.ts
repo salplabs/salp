@@ -267,13 +267,7 @@ export function useIdeIndexPage() {
       documents,
       captureFileChangeNotifications: () => previewServices.captureFileChangeNotifications(),
       rename: input => applyExplorerMutation(input)
-    }),
-    async resolveDirectoryHandle(project) {
-      if (project.origin === 'native') {
-        return null
-      }
-      return resolveWebProjectDirectoryHandle(project)
-    }
+    })
   })
   const previewServices = useIdePreviewServices({
     workspace,

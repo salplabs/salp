@@ -29,7 +29,13 @@ type LanguageSessionOptions = {
   /** Skip the redundant `project/protocolInfo` call when already verified by the host. */
   skipProtocolCheck?: boolean
   /** Attach directly to a host-prewarmed session instead of calling `language/openSession`. */
-  existingSession?: { sessionId: string; rootUri: string }
+  existingSession?: {
+    sessionId: string
+    rootUri: string
+    /** What the server said when the host initialized it. */
+    greeting?: LanguageServerConnection['greeting']
+    batch?: LspMessageBatch
+  }
   /** Release host resources once the session is disposed. */
   release?: () => Promise<void> | void
 }
@@ -71,7 +77,7 @@ function encodeMessages(messages: (string | Uint8Array)[]): Uint8Array[] {
   return messages.map(message => (typeof message === 'string' ? encoder.encode(message) : message))
 }
 
-function decodeBatch(batch: { messages: Uint8Array[]; pending: boolean }): LspMessageBatch {
+export function decodeBatch(batch: { messages: Uint8Array[]; pending: boolean }): LspMessageBatch {
   return {
     messages: batch.messages.map(message =>
       message[0] === 255 ? binaryAnswer(message) : decoder.decode(message)
@@ -152,6 +158,7 @@ export async function openLanguageSession(
   const connection: LanguageServerConnection = {
     rootUri: opened.rootUri,
     sessionId,
+    greeting: options.existingSession?.greeting,
     ready,
     toFileUri: projectPath => joinWorkspaceUri(opened.rootUri, projectPath),
     toProjectPath: fileUri => relativePathFromWorkspaceUri(opened.rootUri, fileUri),
@@ -293,5 +300,6 @@ export async function openLanguageSession(
     }
   }
 
+  if (options.existingSession?.batch) transport.applyBatch(options.existingSession.batch)
   return { connection, fail }
 }

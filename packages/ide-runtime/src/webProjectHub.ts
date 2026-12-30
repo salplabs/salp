@@ -487,24 +487,73 @@ function reconcileCatalog(current: CatalogMeta, baseline: CatalogMeta, scanned: 
   })
 }
 
+/** A saved project whose folder, permission and config were read, and its folder. */
+export type CheckedWebProject = {
+  entry: ProjectCatalogEntry
+  /** Null unless the project can be opened as it is. */
+  handle: FileSystemDirectoryHandle | null
+}
+
 /** Check one saved project without requesting a permission grant or scanning other folders. */
-export async function inspectWebCatalogProject(
+export async function checkWebCatalogProject(
   project: ProjectCatalogEntry
-): Promise<ProjectCatalogEntry> {
+): Promise<CheckedWebProject> {
   try {
     const handle = await resolveWebProjectDirectoryHandle(project)
-    if (!handle) return { ...project, permission: 'missing', valid: false, error: 'Handle missing' }
+    if (!handle)
+      return {
+        entry: { ...project, permission: 'missing', valid: false, error: 'Handle missing' },
+        handle: null
+      }
+    // The folder cannot be read without the permission, which then is the answer.
+    const config = directoryHasConfig(handle)
+    void config.catch(() => undefined)
     const permission = permissionFromState(await queryHandlePermission(handle))
-    if (permission !== 'granted') return { ...project, permission }
-    const valid = await directoryHasConfig(handle)
-    return { ...project, permission, valid, error: valid ? undefined : 'Missing config.json' }
+    if (permission !== 'granted') return { entry: { ...project, permission }, handle: null }
+    const valid = await config
+    return {
+      entry: { ...project, permission, valid, error: valid ? undefined : 'Missing config.json' },
+      handle: valid ? handle : null
+    }
   } catch (error) {
     return {
-      ...project,
-      permission: 'unknown',
-      error: error instanceof Error ? error.message : String(error)
+      entry: {
+        ...project,
+        permission: 'unknown',
+        error: error instanceof Error ? error.message : String(error)
+      },
+      handle: null
     }
   }
+}
+
+/** What the page reads about the remembered project before the workbench has loaded. */
+export type WebStartup = {
+  projectId: string
+  catalog: Promise<CatalogMeta>
+  /** Null when the catalog does not list the project any more. */
+  project: Promise<CheckedWebProject | null>
+}
+
+let startup: WebStartup | null = null
+
+/** Read the catalog and check the remembered project once, for everyone who needs them. */
+export function beginWebStartup(projectId: string): WebStartup {
+  const catalog = loadCatalogMeta()
+  const project = catalog.then(({ projects }) => {
+    const entry = projects.find(entry => entry.id === projectId)
+    return entry ? checkWebCatalogProject(entry) : null
+  })
+  // Whoever takes the record reports a catalog that cannot be read.
+  void project.catch(() => undefined)
+  return (startup = { projectId, catalog, project })
+}
+
+/** The first catalog scan takes the record. Everything later reads anew. */
+export function takeWebStartup(): WebStartup | null {
+  const taken = startup
+  startup = null
+  return taken
 }
 
 /** Publish saved metadata before filesystem discovery and permission checks. */
@@ -512,10 +561,12 @@ export async function listWebCatalog(
   options: {
     onMetadata?: (catalog: CatalogMeta) => void | Promise<void>
     signal?: AbortSignal
+    /** The catalog, if it has just been read. */
+    metadata?: Promise<CatalogMeta>
   } = {}
 ): Promise<CatalogMeta> {
   const scan = ++catalogScan
-  const baseline = await loadCatalogMeta()
+  const baseline = await (options.metadata ?? loadCatalogMeta())
   options.signal?.throwIfAborted()
   // A remembered project is verified first; unrelated discovery starts afterward.
   await options.onMetadata?.({
@@ -724,11 +775,15 @@ async function openFromHandle(
    * How the project relates to the catalog when the caller already knows:
    * `new` has no entry yet, `existing` reopens one. Otherwise it is matched by handle.
    */
-  catalog?: 'new' | 'existing'
+  catalog?: 'new' | 'existing',
+  /** Permission and config were read just now. */
+  checked = false
 ): Promise<OpenedProject> {
-  await requireHandlePermission(handle)
-  if (!(await directoryHasConfig(handle))) {
-    throw new Error('Selected folder is not a Salp project (missing config.json).')
+  if (!checked) {
+    await requireHandlePermission(handle)
+    if (!(await directoryHasConfig(handle))) {
+      throw new Error('Selected folder is not a Salp project (missing config.json).')
+    }
   }
 
   const matched = catalog
@@ -797,6 +852,7 @@ async function openFromHandle(
     locationKey,
     libraryId: meta.libraryId,
     fs: createHandleFileSystem(handle),
+    directoryHandle: handle,
     session,
     buildMode: (options?.mode as SalpBuildMode | undefined) ?? 'debug'
   }
@@ -1045,16 +1101,18 @@ export async function createLibraryProject(
   )
 }
 
+/** `checked` is the project if it was read moments ago, for the restore at startup. */
 export async function openCatalogProject(
   projectId: string,
-  options?: BuildOptions
+  options?: BuildOptions,
+  checked?: CheckedWebProject
 ): Promise<OpenedProject> {
-  const meta = await loadCatalogMeta()
-  const entry = meta.projects.find(p => p.id === projectId)
+  const entry =
+    checked?.entry ?? (await loadCatalogMeta()).projects.find(entry => entry.id === projectId)
   if (!entry) {
     throw new Error('Project not found in catalog.')
   }
-  const handle = await resolveWebProjectDirectoryHandle(entry)
+  const handle = checked?.handle ?? (await resolveWebProjectDirectoryHandle(entry))
   if (!handle) {
     throw new Error('Stored folder handle is missing. Re-open the project folder.')
   }
@@ -1070,7 +1128,8 @@ export async function openCatalogProject(
       favorite: entry.favorite
     },
     options,
-    'existing'
+    'existing',
+    !!checked?.handle
   )
 }
 

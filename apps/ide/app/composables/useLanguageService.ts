@@ -152,8 +152,6 @@ export type UseLanguageServiceOptions = {
     options: { recursive?: boolean; ignoreIfNotExists?: boolean } | undefined,
     owner: LanguageOperationOwner
   ) => Promise<boolean> | boolean
-  /** Resolve a web directory handle for the active project when available. */
-  resolveDirectoryHandle?: (project: OpenedProject) => Promise<FileSystemDirectoryHandle | null>
 }
 
 /**
@@ -452,22 +450,17 @@ export function useLanguageService(options: UseLanguageServiceOptions) {
       recovering ? 'Reconnecting to the language server…' : 'Connecting to the language server…'
     )
     try {
-      await disposeCurrent()
-      if (!connectGate.isCurrent(generation)) return
-      const directoryHandle = options.resolveDirectoryHandle
-        ? await options.resolveDirectoryHandle(project)
-        : undefined
-      if (!connectGate.isCurrent(generation)) {
-        return
-      }
       // Load the client module in parallel with the handshake. The opening owns
       // the connection until both settle, so a stale generation or a failed
       // import disposes it here and disposeCurrent() can wait on it.
       const clientModule = import('~/workbench/lsp/ideLanguageClient')
+      void clientModule.catch(() => undefined)
+      await disposeCurrent()
+      if (!connectGate.isCurrent(generation)) return
       const opening = openLanguageServer({
         projectId: project.id,
         projectPath: project.origin === 'native' ? project.locationKey : undefined,
-        directoryHandle: directoryHandle ?? undefined,
+        directoryHandle: project.directoryHandle,
         onConnectionError: cause => scheduleRecovery(project, generation, cause)
       }).then(async lsp => {
         try {

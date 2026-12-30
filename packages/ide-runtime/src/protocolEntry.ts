@@ -210,3 +210,4 @@ export type {
 
 export type { CommandBarSymbol } from './documentSymbols'
 export type { IdeProjectConfigSnapshot } from './projectConfig'
+export { LANGUAGE_INITIALIZATION } from './languageServer'

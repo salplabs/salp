@@ -4,7 +4,9 @@
  */
 export {
   listWebCatalog,
-  inspectWebCatalogProject,
+  checkWebCatalogProject,
+  takeWebStartup,
+  type CheckedWebProject,
   openDirectFolder,
   createOpfsProject,
   importArchiveProject,

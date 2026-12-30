@@ -5,6 +5,9 @@ import type { JigsawPreviewInput, JigsawPreviewResult } from './jigsawPreview'
 import type { LanguageQueryConnection } from './languageQueries'
 export type WorkspaceSnapshot = LspWorkspaceSnapshot<string>
 
+/** How the editors introduce themselves to the server, on every host. */
+export const LANGUAGE_INITIALIZATION = { workspaceDiagnostics: true }
+
 /**
  * Runtime-neutral language-server connection used by web workers and Tauri.
  * Carries the messages of the editors, and adds typed project queries, URI

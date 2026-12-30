@@ -111,8 +111,10 @@ import {
   importArchiveProject,
   listWebCatalog,
   linkProjectsLibrary,
-  inspectWebCatalogProject,
+  beginWebStartup,
+  checkWebCatalogProject,
   openCatalogProject,
+  takeWebStartup,
   openDirectFolder,
   renameCatalogProject,
   removeCatalogProject,
@@ -123,6 +125,7 @@ import {
   deleteDirectoryHandle,
   ensureHandlePermission,
   getDirectoryHandle,
+  loadCatalogMeta,
   queryHandlePermission,
   updateCatalogMeta
 } from './catalogStore'
@@ -269,9 +272,8 @@ describe('OPFS project discovery', () => {
       fakeDirectory('existing', { 'config.json': fakeFile('config.json') })
     )
     testState.opfsError = new Error('Temporarily unavailable')
-    expect(await inspectWebCatalogProject(entry)).toMatchObject({
-      permission: 'granted',
-      valid: true
+    expect(await checkWebCatalogProject(entry)).toMatchObject({
+      entry: { permission: 'granted', valid: true }
     })
     await expect(removeCatalogProject(entry.id, false)).rejects.toThrow('Temporarily unavailable')
   })
@@ -289,7 +291,10 @@ describe('OPFS project discovery', () => {
     expect((await listWebCatalog()).projects).toMatchObject([
       { id: entry.id, permission: 'missing', valid: false }
     ])
-    expect(await inspectWebCatalogProject(entry)).toMatchObject({ permission: 'missing' })
+    expect(await checkWebCatalogProject(entry)).toMatchObject({
+      entry: { permission: 'missing' },
+      handle: null
+    })
     await removeCatalogProject(entry.id, false)
     expect(testState.handles.size).toBe(0)
     expect(testState.metadata.projects).toEqual([])
@@ -319,9 +324,9 @@ describe('OPFS project discovery', () => {
       new DOMException('Access revoked', 'NotAllowedError')
     )
     testState.metadata.projects = [catalogEntry()]
-    expect(await inspectWebCatalogProject(testState.metadata.projects[0]!)).toMatchObject({
-      permission: 'unknown',
-      error: 'Access revoked'
+    expect(await checkWebCatalogProject(testState.metadata.projects[0]!)).toMatchObject({
+      entry: { permission: 'unknown', error: 'Access revoked' },
+      handle: null
     })
   })
 
@@ -1386,10 +1391,9 @@ it('verifies one remembered project without requesting permission or discovering
   )
   const storage = vi.fn()
   vi.stubGlobal('navigator', { storage: { getDirectory: storage } })
-  await expect(inspectWebCatalogProject(saved)).resolves.toMatchObject({
-    id: saved.id,
-    permission: 'granted',
-    valid: true
+  await expect(checkWebCatalogProject(saved)).resolves.toMatchObject({
+    entry: { id: saved.id, permission: 'granted', valid: true },
+    handle: testState.handles.get(saved.id)
   })
   expect(ensureHandlePermission).not.toHaveBeenCalled()
   expect(storage).not.toHaveBeenCalled()
@@ -1414,4 +1418,41 @@ it('awaits priority metadata work before discovery and cancels an abandoned star
   priority.resolve()
   await expect(scan).rejects.toMatchObject({ name: 'AbortError' })
   expect(storage).not.toHaveBeenCalled()
+})
+
+it.each([
+  // Folders: catalog, handle, permission and config once each.
+  { origin: 'fsa-direct', catalog: 1, handle: 1 },
+  // Browser storage confirms the folder's identity, then once more after the session opened.
+  { origin: 'opfs', catalog: 3, handle: 1 }
+] as const)('reads the facts of a restored $origin project once', async expected => {
+  const folder = fakeDirectory('existing', { 'config.json': fakeFile('config.json') })
+  const config = vi.spyOn(folder, 'getFileHandle')
+  testState.opfsRoot = opfsRoot(folder)
+  testState.metadata.projects = [catalogEntry({ origin: expected.origin })]
+  testState.handles.set('existing', folder)
+  const load = vi.mocked(loadCatalogMeta)
+
+  beginWebStartup('existing')
+  const startup = takeWebStartup()!
+  expect(takeWebStartup()).toBeNull()
+  const metadata = Promise.withResolvers<void>()
+  const idle = Promise.withResolvers<void>()
+  const scan = listWebCatalog({
+    metadata: startup.catalog,
+    onMetadata: () => (metadata.resolve(), idle.promise)
+  })
+  await metadata.promise
+  const checked = (await startup.project)!
+  expect(checked).toMatchObject({ entry: { valid: true, permission: 'granted' }, handle: folder })
+  const opened = await openCatalogProject('existing', undefined, checked)
+  expect(opened.directoryHandle).toBe(folder)
+
+  expect(load).toHaveBeenCalledTimes(expected.catalog)
+  expect(getDirectoryHandle).toHaveBeenCalledTimes(expected.handle)
+  expect(queryHandlePermission).toHaveBeenCalledOnce()
+  expect(ensureHandlePermission).not.toHaveBeenCalled()
+  expect(config).toHaveBeenCalledOnce()
+  idle.resolve()
+  await scan
 })

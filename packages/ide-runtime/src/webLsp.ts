@@ -3,11 +3,14 @@ import { shareWorkspaceWasmWithWorker } from './wasmModuleShare'
 import { registerActiveLanguageWorkerClient } from './languageOps'
 import { STORAGE_AREAS, type Request } from '@salpland/protocol'
 import type { LanguageServerConnection, OpenLanguageServerOptions } from './languageServer'
-import { openLanguageSession, type LanguageSession } from './languageSession'
-import type { LspWorkerReply, LspWorkerRequest } from './lspWorker'
+import { initializeParams } from '@salpland/pegea-lsp/protocol'
+import { LANGUAGE_INITIALIZATION } from './languageServer'
+import { decodeBatch, openLanguageSession, type LanguageSession } from './languageSession'
+import type { LspWorkerReply, LspWorkerRequest, OpenedLspWorker } from './lspWorker'
 import { createVirtualWorkspaceRootUri } from './lspUris'
 import { LSP_TRANSPORT_TIMEOUT_MS } from './lspTransport'
 import { HostFailure } from './protocol'
+import type { ServerMessage } from '@salpland/pegea-lsp'
 import { workerPanicMessage } from './workerPanic'
 import { createServiceClient } from './serviceClient'
 import { decodeResponseFrame, installsVanilla, serviceFrameCall } from './serviceFrames'
@@ -222,7 +225,7 @@ let prebooted: PrebootEntry | null = null
  */
 export function startPrebootWebLanguageServer(
   projectId: string,
-  directoryHandle: FileSystemDirectoryHandle
+  directoryHandle: Promise<FileSystemDirectoryHandle | null>
 ): void {
   if (prebooted || typeof Worker === 'undefined') return
   let errorHandler: ((error: Error) => void) | undefined
@@ -302,14 +305,20 @@ export async function openWebLanguageServer(
   return openWebLanguageServerInternal(options)
 }
 
+const NO_DIRECTORY = 'Web LSP requires a FileSystemDirectoryHandle'
+
+/** The editors number their requests from 1. */
+const INITIALIZE_ID = 0
+
 async function openWebLanguageServerInternal(
-  options: OpenLanguageServerOptions & { projectId: string },
+  options: Omit<OpenLanguageServerOptions, 'directoryHandle'> & {
+    projectId: string
+    directoryHandle?: FileSystemDirectoryHandle | Promise<FileSystemDirectoryHandle | null>
+  },
   internal?: { deferSharedRegistration?: (register: () => void) => void }
 ): Promise<LanguageServerConnection> {
-  const handle = options.directoryHandle
-  if (!handle) {
-    throw new Error('Web LSP requires a FileSystemDirectoryHandle')
-  }
+  if (!options.directoryHandle) throw new Error(NO_DIRECTORY)
+  // The script and the engine load while the page still looks for the folder.
   const worker = new Worker(new URL('./lspWorker.ts', import.meta.url), { type: 'module' })
   deliverBedrockDataToWorker(worker)
   shareWorkspaceWasmWithWorker(worker)
@@ -371,15 +380,29 @@ async function openWebLanguageServerInternal(
   }
 
   try {
-    await channel.call(
-      { kind: 'registerRoot', rootPath: WORKER_ROOT_PATH },
-      await toWorkerRoot(handle)
+    const handle = await options.directoryHandle
+    if (!handle) throw new Error(NO_DIRECTORY)
+    const rootUri = options.rootUri ?? createVirtualWorkspaceRootUri(options.projectId)
+    const initialize = new TextEncoder().encode(
+      JSON.stringify({
+        jsonrpc: '2.0',
+        id: INITIALIZE_ID,
+        method: 'initialize',
+        params: initializeParams(rootUri, LANGUAGE_INITIALIZATION)
+      })
     )
+    // The worker checks the protocol of its engine, so the first round trip is the last.
+    const opened = (await channel.call(
+      { kind: 'open', rootPath: WORKER_ROOT_PATH, rootUri, initialize },
+      await toWorkerRoot(handle)
+    )) as OpenedLspWorker
+    const existingSession = openedSession(opened)
     session = await new Promise<LanguageSession>((resolve, reject) => {
       opening = reject
       openLanguageSession(client, {
         path: WORKER_ROOT_PATH,
-        rootUri: options.rootUri ?? createVirtualWorkspaceRootUri(options.projectId),
+        skipProtocolCheck: true,
+        existingSession,
         onConnectionError: options.onConnectionError,
         release: async () => {
           const releaseError = channel.terminate()
@@ -402,5 +425,24 @@ async function openWebLanguageServerInternal(
       })
     }
     throw failure
+  }
+}
+
+/** Takes the answer to `initialize` out of what the server said first. */
+function openedSession({ sessionId, rootUri, frame }: OpenedLspWorker) {
+  const { response } = decodeResponseFrame(frame)
+  if (response.type !== 'messages') throw new Error(`language/sendMessages: ${response.type}`)
+  const { messages, pending } = decodeBatch(response)
+  const parsed = messages.map(message =>
+    typeof message === 'string' ? (JSON.parse(message) as ServerMessage) : message
+  )
+  const answer = parsed.find(({ id, method }) => id === INITIALIZE_ID && method === undefined)
+  if (!answer?.result)
+    throw new Error(answer?.error?.message ?? 'The language server did not answer initialize')
+  return {
+    sessionId,
+    rootUri,
+    greeting: answer.result as LanguageServerConnection['greeting'],
+    batch: { messages: parsed.filter(message => message !== answer), pending }
   }
 }

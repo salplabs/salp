@@ -64,7 +64,7 @@ vi.mock('@salpland/ide-runtime/browser/hub', async original => ({
   listWebCatalog: ports.projects,
   openCatalogProject: ports.openCatalog,
   removeCatalogProject: ports.removeCatalog,
-  inspectWebCatalogProject: ports.inspect,
+  checkWebCatalogProject: ports.inspect,
   importArchiveProject: ports.importArchive,
   createOpfsProject: ports.createOpfs,
   // Prefetch no-ops under Vitest; stub so the mount path stays explicit.
@@ -90,6 +90,10 @@ const catalog: ScaffoldCatalog = {
   experimentalGameplay: [],
   individualFiles: []
 }
+const checked = (entry: ProjectCatalogEntry) => ({
+  entry,
+  handle: entry.valid && entry.permission === 'granted' ? {} : null
+})
 const mounted: Array<ReturnType<typeof mountOwner>> = []
 beforeEach(() => {
   vi.resetAllMocks()
@@ -101,11 +105,7 @@ beforeEach(() => {
   ports.list.mockResolvedValue([])
   ports.readText.mockResolvedValue('{}')
   ports.projects.mockResolvedValue({ projects: [], libraries: [] })
-  ports.inspect.mockImplementation(async entry => ({
-    ...entry,
-    permission: 'granted',
-    valid: true
-  }))
+  ports.inspect.mockImplementation(async entry => checked({ ...entry, valid: true }))
   ports.importParent = '/imports'
   ports.pickImport.mockImplementation(async () => ports.importParent)
   ports.importExists.mockResolvedValue(false)
@@ -1103,7 +1103,7 @@ it('resolves an absent remembered workspace before catalog metadata arrives', as
 })
 
 it('verifies only the remembered browser project before unrelated catalog discovery', async () => {
-  const check = Promise.withResolvers<ProjectCatalogEntry>()
+  const check = Promise.withResolvers<ReturnType<typeof checked>>()
   const scan = Promise.withResolvers<Catalog>()
   const discovery = vi.fn()
   const saved = entry('remembered')
@@ -1117,21 +1117,61 @@ it('verifies only the remembered browser project before unrelated catalog discov
   await flushPromises()
   expect(ports.inspect).toHaveBeenCalledExactlyOnceWith(saved)
   expect(discovery).not.toHaveBeenCalled()
-  check.resolve({ ...saved, valid: true })
+  check.resolve(checked({ ...saved, valid: true }))
   await expect(workspace.initialProjectPlan).resolves.toMatchObject({
     id: 'remembered',
     valid: true
   })
-  await flushPromises()
-  expect(discovery).toHaveBeenCalledOnce()
+  // It waits until the restored project leaves the main thread idle.
+  await vi.waitFor(() => expect(discovery).toHaveBeenCalledOnce())
   expect(workspace.snapshot().catalogBusy).toBe(true)
   scan.resolve({ projects: [saved, entry('unrelated')], libraries: [] })
   await flushPromises()
 })
 
+it('restores a browser project from one check and leaves the running scan alone', async () => {
+  const saved = entry('remembered')
+  const scan = Promise.withResolvers<Catalog>()
+  let signal: AbortSignal | undefined
+  ports.projects.mockImplementation(async options => {
+    signal = options.signal
+    await options.onMetadata({ projects: [saved], libraries: [] })
+    return scan.promise
+  })
+  const session = { dispose: vi.fn(async () => {}) }
+  ports.openCatalog.mockImplementation(async id => ({
+    ...saved,
+    id,
+    fs: {},
+    session,
+    buildMode: 'debug'
+  }))
+  const workspace = setup({ initialProjectId: saved.id })
+  await workspace.initialProjectPlan
+  await workspace.openProject(saved.id)
+  await flushPromises()
+  expect(ports.inspect).toHaveBeenCalledOnce()
+  expect(ports.openCatalog).toHaveBeenCalledExactlyOnceWith(
+    saved.id,
+    { mode: 'debug' },
+    await ports.inspect.mock.results[0]!.value
+  )
+  expect(ports.projects).toHaveBeenCalledOnce()
+  expect(signal!.aborted).toBe(false)
+  expect(workspace.snapshot().catalogProjects[0]!.lastOpenedAt).toBeGreaterThan(saved.lastOpenedAt)
+  scan.resolve({ projects: [saved], libraries: [] })
+  await flushPromises()
+
+  // The user opening it again is a new question.
+  await workspace.openProject(saved.id)
+  await flushPromises()
+  expect(ports.openCatalog).toHaveBeenLastCalledWith(saved.id, { mode: 'debug' })
+  expect(ports.projects).toHaveBeenCalledTimes(2)
+})
+
 it('does not restore a saved grant that now requires a user gesture', async () => {
   const saved = entry('remembered')
-  ports.inspect.mockResolvedValue({ ...saved, permission: 'prompt', valid: true })
+  ports.inspect.mockResolvedValue(checked({ ...saved, permission: 'prompt', valid: true }))
   ports.projects.mockImplementation(async ({ onMetadata }) => {
     const metadata = { projects: [saved], libraries: [] }
     await onMetadata(metadata)

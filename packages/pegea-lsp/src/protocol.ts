@@ -141,3 +141,16 @@ export const CLIENT_CAPABILITIES: lsp.ClientCapabilities = {
   },
   window: { showMessage: {}, workDoneProgress: true }
 }
+
+/** What the server hears first. A host can send it before the code of the editors has loaded. */
+export const initializeParams = (
+  rootUri: string | null,
+  initializationOptions?: unknown,
+  name = 'salp'
+): lsp.InitializeParams => ({
+  processId: null,
+  clientInfo: { name },
+  rootUri,
+  capabilities: CLIENT_CAPABILITIES,
+  initializationOptions
+})

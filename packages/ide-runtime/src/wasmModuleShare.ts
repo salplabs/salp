@@ -7,8 +7,8 @@ import {
 /**
  * One compiled workspace engine for every worker that runs it.
  *
- * The page compiles the module when the first worker asks and keeps it, so the
- * build and language workers only instantiate it, however far apart they start.
+ * The page starts to compile the module with the first worker that will run it, or
+ * before, and keeps it, so the build and language workers only instantiate it.
  * Each worker asks over its own port. A worker without a port, or whose page
  * could not compile the module, loads the engine itself.
  */
@@ -19,6 +19,10 @@ type WasmShareMessage = { type: typeof WASM_SHARE_MESSAGE; port: MessagePort }
 
 let compiled: Promise<WebAssembly.Module> | undefined
 let pagePort: MessagePort | undefined
+const offered = Promise.withResolvers<void>()
+
+/** Worker: resolves once the page offered its engine, before any request arrives. */
+export const workspaceModuleOffered = offered.promise
 
 // The web build ships one gzip file. Feed decompressed chunks straight to
 // the compiler while Cache Storage keeps only the compressed response.
@@ -52,7 +56,8 @@ export function wasmFetchLock(kind: string): string {
   return `salp-wasm-${kind}-fetch`
 }
 
-function sharedWorkspaceModule(): Promise<WebAssembly.Module> {
+/** Page: download and compile the engine, or join the attempt that is already under way. */
+export function sharedWorkspaceModule(): Promise<WebAssembly.Module> {
   if (compiled) return compiled
   const attempt = compileWorkspaceModule()
   compiled = attempt
@@ -64,6 +69,8 @@ function sharedWorkspaceModule(): Promise<WebAssembly.Module> {
 
 /** Page: let a newly spawned worker ask for the compiled workspace engine. */
 export function shareWorkspaceWasmWithWorker(worker: Worker): void {
+  // Without waiting for the worker's own script. A failure is reported once the worker asks.
+  void sharedWorkspaceModule().catch(() => undefined)
   const { port1, port2 } = new MessageChannel()
   port1.onmessage = () => {
     void sharedWorkspaceModule()
@@ -85,6 +92,7 @@ export function installWasmShareReceiver(scope: EventTarget): void {
     if (data?.type !== WASM_SHARE_MESSAGE) return
     event.stopImmediatePropagation()
     pagePort = data.port
+    offered.resolve()
   })
 }
 

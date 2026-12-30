@@ -422,6 +422,8 @@ export type OpenedProject = {
   locationKey: string
   libraryId?: string
   fs: ProjectFileSystem
+  /** The folder on the web, which the language server reads by itself. */
+  directoryHandle?: FileSystemDirectoryHandle
   git?: ProjectGit
   session: ProjectSession
   buildMode: SalpBuildMode

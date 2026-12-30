@@ -1,6 +1,7 @@
 import type { PeekLease } from '@salpland/pegea/extensions/peek'
 import type { EditorDocument } from '@salpland/pegea'
 import { openExternalUri } from '@salpland/ide-runtime/browser/shell'
+import { LANGUAGE_INITIALIZATION } from '@salpland/ide-runtime/protocol'
 import { parseVanillaResourcePath } from '@salpland/ide-runtime/vanilla-resource'
 import { LanguageClient, type DocumentationHost, type OpenDocument } from '@salpland/pegea-lsp'
 import { documentCardTheme } from '@salpland/ui/document-card'
@@ -79,7 +80,7 @@ export class IdeLanguageClient extends LanguageClient {
     super(
       {
         rootUri: project.rootUri,
-        initializationOptions: { workspaceDiagnostics: true },
+        initializationOptions: LANGUAGE_INITIALIZATION,
         onNotification: (method, params) => this.notified(method, params),
         onRequest: method => (method === 'window/workDoneProgress/create' ? null : undefined),
         onError: (error, method) => project.onServerLog?.('warning', `${method}: ${error.message}`)

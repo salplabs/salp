@@ -1,13 +1,8 @@
 import { beforeEach, describe, expect, it, vi } from 'vite-plus/test'
 
 import { isBedrockDataMessage } from './bedrockDataShare'
-import {
-  decodeFrame,
-  encodeFrame,
-  PROTOCOL_VERSION,
-  STORAGE_AREAS,
-  type Request
-} from '@salpland/protocol'
+import { decodeFrame, encodeFrame, STORAGE_AREAS, type Request } from '@salpland/protocol'
+import { LspConnection } from '@salpland/pegea-lsp'
 import { runLanguageQuery } from './languageQueries'
 import {
   removeStorage,
@@ -15,10 +10,13 @@ import {
   requestVanillaInstallArchive,
   type VanillaVersion
 } from './vanilla'
-import { openWebLanguageServer } from './webLsp'
+import { openWebLanguageServer, startPrebootWebLanguageServer } from './webLsp'
 
 // Fake workers answer every message; the share has its own tests.
-vi.mock('./wasmModuleShare', () => ({ shareWorkspaceWasmWithWorker: vi.fn() }))
+vi.mock('./wasmModuleShare', () => ({
+  shareWorkspaceWasmWithWorker: vi.fn(),
+  workspaceModuleOffered: Promise.resolve()
+}))
 
 class CloneFailingWorker {
   static instances: CloneFailingWorker[] = []
@@ -46,7 +44,7 @@ class CloneFailingWorker {
 }
 
 type WorkerRequest =
-  | { id: number; kind: 'registerRoot'; rootPath: string }
+  | { id: number; kind: 'open'; rootPath: string; rootUri: string; initialize: Uint8Array }
   | { id: number; kind: 'frame'; domain: string; type: string; frame: ArrayBuffer }
 
 /** Fake language worker answering the forwarder protocol with a scripted service. */
@@ -75,7 +73,11 @@ class ServiceWorker {
     queueMicrotask(() => {
       const response = this.respond(type)
       // The worker transfers WASM reply frames unparsed.
-      const result = request.kind === 'frame' ? encodeFrame(response).buffer : response
+      const frame = encodeFrame(response).buffer
+      const result =
+        request.kind === 'frame'
+          ? frame
+          : { sessionId: 'web-1', rootUri: 'file:///salp/workspace/worker-test', frame }
       this.onmessage?.({ data: { id: request.id, ok: true, result } } as MessageEvent)
     })
   }
@@ -83,17 +85,15 @@ class ServiceWorker {
   respond(type: string): unknown {
     const language = (response: Record<string, unknown>) => ({ domain: 'language', response })
     switch (type) {
-      case 'registerRoot':
-        return null
-      case 'protocolInfo':
-        return {
-          domain: 'project',
-          response: {
-            type: 'protocolInfo',
-            protocolVersion: PROTOCOL_VERSION,
-            capabilities: ['language']
-          }
-        }
+      case 'open':
+        return language({
+          type: 'messages',
+          messages: [
+            { jsonrpc: '2.0', id: 0, result: { capabilities: { hoverProvider: true } } },
+            { jsonrpc: '2.0', method: 'salp/languages' }
+          ].map(message => new TextEncoder().encode(JSON.stringify(message))),
+          pending: false
+        })
       case 'openSession':
         return language({
           type: 'sessionOpened',
@@ -178,13 +178,46 @@ describe('web language server', () => {
     await close
     expect(terminate).toHaveBeenCalledOnce()
     expect(worker.requests).toEqual([
-      'registerRoot',
-      'protocolInfo',
-      'openSession',
+      'open',
       'awaitWorkspaceSeed',
       'awaitMessages',
       'disposeSession'
     ])
+  })
+
+  it('sends one message until the server is initialized, and keeps what it said meanwhile', async () => {
+    const connection = await open('one-round-trip')
+    const worker = ServiceWorker.instances[0]!
+    // Reading the index is not part of the handshake.
+    expect(worker.requests.slice(0, 2)).toEqual(['open', 'awaitWorkspaceSeed'])
+    expect(worker.requests).not.toContain('sendMessages')
+    const received = vi.fn()
+    const client = new LspConnection({
+      rootUri: connection.rootUri,
+      onNotification: received
+    })
+    await client.connect(connection)
+    expect(client.capabilities).toEqual({ hoverProvider: true })
+    expect(received).toHaveBeenCalledExactlyOnceWith('salp/languages', undefined)
+    await vi.waitFor(() => expect(worker.requests).toContain('sendMessages'))
+    expect(worker.requests.filter(type => type === 'open')).toHaveLength(1)
+    client.disconnect()
+    await connection.dispose()
+  })
+
+  it('starts the worker before the folder is known, and stops it if there is none', async () => {
+    const folder = Promise.withResolvers<FileSystemDirectoryHandle | null>()
+    startPrebootWebLanguageServer('early', folder.promise)
+    const worker = ServiceWorker.instances[0]!
+    expect(worker.requests).toEqual([])
+    folder.resolve({} as FileSystemDirectoryHandle)
+    const connection = await open('early')
+    expect(ServiceWorker.instances).toHaveLength(1)
+    await connection.dispose()
+
+    startPrebootWebLanguageServer('gone', Promise.resolve(null))
+    await vi.waitFor(() => expect(ServiceWorker.instances[1]?.terminated).toBe(true))
+    expect(ServiceWorker.instances[1]!.requests).toEqual([])
   })
 
   it('rejects when the worker cannot clone a directory handle instead of loading main-thread WASM', async () => {
@@ -336,7 +369,8 @@ describe('web language server', () => {
               domain: 'vanilla',
               response: { type: 'progress', progress: { phase: 'unpack' } }
             })
-          return encodeFrame(worker.respond(request.type))
+          const isOpening = request.type === 'sendMessages' && dispatched.length === 2
+          return encodeFrame(worker.respond(isOpening ? 'open' : request.type))
         }
       })
     }))

@@ -29,12 +29,12 @@ async function spawn(page: typeof import('./wasmModuleShare')) {
   return worker
 }
 
-it('compiles once, only when asked, for workers that start at different times', async () => {
+it('compiles once, before a worker asks, for workers that start at different times', async () => {
   const fetchMock = vi.fn(async () => wasmResponse())
   vi.stubGlobal('fetch', fetchMock)
   const page = await import('./wasmModuleShare')
   const first = await spawn(page)
-  expect(fetchMock).not.toHaveBeenCalled()
+  await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledOnce())
   expect(await first.requestWorkspaceModule()).toBeInstanceOf(WebAssembly.Module)
   const second = await spawn(page)
   expect(await second.requestWorkspaceModule()).toBeInstanceOf(WebAssembly.Module)
@@ -42,7 +42,7 @@ it('compiles once, only when asked, for workers that start at different times', 
 })
 
 it('lets a worker load the engine itself after a failure, then compiles for the next one', async () => {
-  vi.stubGlobal('fetch', vi.fn().mockRejectedValueOnce(new TypeError('offline')))
+  vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new TypeError('offline')))
   const page = await import('./wasmModuleShare')
   const failed = await spawn(page)
   expect(await failed.requestWorkspaceModule()).toBeNull()
@@ -76,16 +76,19 @@ it('shares one complete module between concurrent workers with no follow-up fetc
 })
 
 it('allows a new worker to retry after an invalid module', async () => {
-  const fetchMock = vi
-    .fn(async () => wasmResponse())
-    .mockResolvedValueOnce(
-      new Response('broken', { headers: { 'Content-Type': 'application/wasm' } })
-    )
+  let isBroken = true
+  const fetchMock = vi.fn(async () =>
+    isBroken
+      ? new Response('broken', { headers: { 'Content-Type': 'application/wasm' } })
+      : wasmResponse()
+  )
   vi.stubGlobal('fetch', fetchMock)
   const page = await import('./wasmModuleShare')
   expect(await (await spawn(page)).requestWorkspaceModule()).toBeNull()
+  isBroken = false
+  const failures = fetchMock.mock.calls.length
   expect(await (await spawn(page)).requestWorkspaceModule()).toBeInstanceOf(WebAssembly.Module)
-  expect(fetchMock).toHaveBeenCalledTimes(2)
+  expect(fetchMock).toHaveBeenCalledTimes(failures + 1)
 })
 
 it('compiles a gzip workspace stream from the web build and keeps the compressed bytes offline', async () => {

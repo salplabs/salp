@@ -34,6 +34,8 @@ export function createLspTransport(options: {
   onFailure: (error: Error) => void
 }) {
   const subscribers = new Set<MessageHandler>()
+  /** What a prewarmed server said before the editors were there to listen. */
+  let early: ServerMessage[] | null = []
   /** Requests of the app that did not come from the client of the editors, by id. */
   const answers = new Map<string, MessageHandler>()
   /** Listen-loop generation; bump retires an in-flight awaitMessages drain. */
@@ -61,7 +63,8 @@ export function createLspTransport(options: {
         return
       }
     }
-    for (const handler of subscribers) handler(message)
+    if (early) early.push(message)
+    else for (const handler of subscribers) handler(message)
   }
 
   /** Every message is parsed once, here, for everyone who listens. */
@@ -153,12 +156,16 @@ export function createLspTransport(options: {
     },
     clearSubscribers() {
       subscribers.clear()
+      early = null
       answers.clear()
     },
     handlers: {
       send: (message: string, info: MessageInfo) => sendQueue.send(message, info),
       subscribe(handler: MessageHandler) {
         subscribers.add(handler)
+        const missed = early
+        early = null
+        if (missed) for (const message of missed) handler(message)
         return () => void subscribers.delete(handler)
       },
       expectAnswer(id: string, handler: MessageHandler) {
