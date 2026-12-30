@@ -372,9 +372,9 @@ async fn run_once(
     let (setup_result, (discovered_result, discover_ms)) =
         futures_util::future::join(setup_future, discover_future).await;
     #[cfg(feature = "plugins")]
-    let (manifests, registry, cache, setup_ms) = setup_result;
+    let (manifests, registry, mut cache, setup_ms) = setup_result;
     #[cfg(not(feature = "plugins"))]
-    let (manifests, cache, setup_ms) = setup_result;
+    let (manifests, mut cache, setup_ms) = setup_result;
     profile.setup_ms = setup_ms;
     // Files no plugin rule checks are not read or run for plugin rules; a
     // registry that failed to load reports its error once instead.
@@ -388,9 +388,6 @@ async fn run_once(
     };
     #[cfg(not(feature = "plugins"))]
     let plugin_checks = |_: &str| false;
-    #[cfg_attr(not(any(feature = "language", feature = "plugins")), allow(unused_mut))]
-    let mut memo = cache.as_ref().map(|(_, loaded)| loaded.clone());
-
     // Project files: every discovered path, with text read on demand.
     let read_phase = Instant::now();
     let discovered = discovered_result.map_err(|error| LintError::Discover(error.to_string()))?;
@@ -438,7 +435,7 @@ async fn run_once(
     if run_language {
         let phase = Instant::now();
         let mut language = language::LanguageRun {
-            memo: memo.as_mut(),
+            memo: cache.as_mut().map(|(_, memo)| memo),
             filter: &filter,
             rules: &rules,
             profile: &mut profile,
@@ -530,7 +527,7 @@ async fn run_once(
                     &rules,
                     manifests.installed().as_deref(),
                     files,
-                    memo.as_mut(),
+                    cache.as_mut().map(|(_, memo)| memo),
                     &mut profile,
                 );
                 for diagnostic in &found {
@@ -567,13 +564,13 @@ async fn run_once(
         diagnostics.extend(language::build_failure(&error, &rules, &diagnostics));
     }
 
-    if let (Some((key, loaded)), Some(mut memo)) = (cache, memo) {
+    if let Some((key, memo)) = &mut cache {
         // A whole-project run knows every live file: forget deleted or renamed ones.
         if filter.0.is_empty() {
             memo.retain_paths(&checked_paths);
         }
-        if memo != loaded {
-            memo::save(fs, &key, &memo).await;
+        if memo.changed {
+            memo::save(fs, key, memo).await;
         }
     }
     let files_checked = checked_paths

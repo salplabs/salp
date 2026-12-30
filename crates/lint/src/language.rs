@@ -122,13 +122,7 @@ pub(crate) async fn snapshot(
         .filter_map(|(path, text)| Some((path.clone(), text.clone()?)))
         .collect();
     let (captured, languages) = futures_util::future::join(
-        salp_typescript::load_sources_with_captured(
-            fs,
-            None,
-            Some(config_source),
-            false,
-            &scripts,
-        ),
+        salp_typescript::load_sources_with_captured(fs, None, Some(config_source), false, &scripts),
         salp_workspace::ExtensionFiles::load(fs),
     )
     .await;

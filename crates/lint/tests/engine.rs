@@ -611,7 +611,12 @@ async fn unchanged_files_reuse_persisted_results() {
     write(dir.path(), "BP/functions/two.mcfunction", "say hi\n");
     let cold = lint(dir.path(), request(dir.path())).await;
     assert!(cold.profile.cache_misses > 0);
+    // Trailing whitespace survives loading but would be lost on serialization.
+    let memo = dir.path().join("salp/.local/cache/db/lint.json");
+    let marked = fs::read_to_string(&memo).unwrap() + "\n ";
+    fs::write(&memo, &marked).unwrap();
     let warm = lint(dir.path(), request(dir.path())).await;
+    assert_eq!(fs::read_to_string(&memo).unwrap(), marked);
     assert_eq!(warm.profile.cache_misses, 0, "{:?}", warm.profile);
     assert!(warm.profile.cache_hits > 0);
     assert_eq!(cold.diagnostics, warm.diagnostics);

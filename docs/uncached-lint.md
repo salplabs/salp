@@ -1,12 +1,17 @@
 # Uncached project lint
 
+> The measurements below are historical. They compare the original change with
+> 2307acc2, before the backend replaced Salsa with paged snapshots, and have not
+> been repeated on the current code. The sections on reuse and on repeating the
+> run describe the current code.
+
 A full check of Mojang's sample packs fell from 302 to 254 ms. A generated
 pack with many missing textures fell from 347 to 222 ms. The two workloads
 exercise different costs. MyProject, AstroExp and Blightbound were unavailable
 locally. We cannot apportion the historical 3.3 seconds in #31 from file
 counts alone.
 
-## Release measurements
+## Historical release measurements
 
 Apple M6, 12 logical processors, macOS, baseline 2307acc2. Six alternating
 pairs per project, reversing the starting revision each pair, serialized
@@ -40,7 +45,7 @@ pairs (medians). Mixed went from 2.56/0.42 to 1.35/0.33 seconds and Mojang
 from 0.88/0.26 to 0.84/0.25. The stripped probe shrank from 42,973,040 to
 42,956,504 bytes. These measurements cover the probe only.
 
-## Where the baseline spends time
+## Where the historical baseline spent time
 
 A separate 1 ms macOS sample of mixed showed 3,300 inclusive validation
 samples among 3,333 in document findings. Failure diagnostics accounted
@@ -95,10 +100,10 @@ Keep those numbers separate from wall benchmarks.
 
 ## What a fresh process still reuses
 
-- Persisted lint results normally key the whole run by engine versions, rule settings, installed manifests and plugin versions. Four project hashes can retain sweep fingerprints and unused-file reports. A language entry needs both a file hash (including transformed output) and the project fingerprint. A plugin entry needs the content hash. A complete hit can skip installation, indexing, the reference graph and all diagnostics. Previously `no_cache` skipped reading and saving but still computed those hashes, split the inventory twice, copied findings and populated a throwaway memo. It now has no memo. Hashes required to check fixes against the original source still run. A retained backend still supplies its own inventory.
-- TypeScript discovery walks beyond pack roots to find configuration, declarations and imports. It previously read pack scripts again. It can now take successful disk reads from lint, retaining its own exclusions and error handling. Overlay text is applied after discovery. A config overlay keeps the original disk discovery path. A second walk, path checks and the script checker's captured project remain. The script batch runs on one worker while other workers take pack files.
-- Salsa retains source parses, classification, per-file facts, index partitions and declarations within a run. A sweep fingerprint requests declarations and therefore pays for much of the index. Skipping that fingerprint moves the necessary index work to batch startup. The unused-file rule still needs a whole-project graph. Repeated editor requests can hide both costs. The shared source store can reuse a live JSON arena by allocation identity. Strict errors and tolerant facts use the same recovered parse. A file's embedded command and Molang work happens during snapshot construction. Only extension documents need the separate projection step.
-- Each JSON file gets an active validation context over the shared index. Transformed files can use a separate context. Validators share compiled schema nodes when recorded context reads match. Closed-file checks bypass open-document result reuse. Compiled validators did not save the work of building failure messages. Within one validation, identical unions reuse their list only for identical branch sources in the same order. No new cache is needed. The merge now keeps branch positions and uses temporary sets to retain the first occurrence of each string or other JSON value. Only the best three ranked fixes survive a scan. Entries with equal scores retain their order.
+- Persisted lint results normally key the whole run by engine versions, rule settings, installed manifests and plugin versions. Four project hashes can retain sweep fingerprints and unused-file reports. A language entry needs both a file hash (including transformed output) and the project fingerprint. A plugin entry needs the content hash. A complete hit can skip installation, indexing, the reference graph and all diagnostics. A cached run updates the loaded memo in place and writes it only after a miss or removal. It hashes each text once for both the project hash and its file key, and again only when it stores a new result. Previously `no_cache` skipped reading and saving but still computed those hashes, split the inventory twice, copied findings and populated a throwaway memo. It now has no memo. Hashes required to check fixes against the original source still run. A retained backend still supplies its own inventory.
+- TypeScript discovery walks beyond pack roots to find configuration, declarations and imports. It previously read pack scripts again. It can now take successful disk reads from lint, retaining its own exclusions and error handling. Overlay text is applied after discovery. The config text lint uses, overlay included, decides what discovery excludes. A second walk, path checks and the script checker's captured project remain. The script batch runs on one worker while other workers take pack files.
+- The source database and project index retain source parses, classification, per-file facts, index partitions and declarations within a run. A sweep fingerprint requests declarations and therefore pays for much of the index. Skipping that fingerprint moves the necessary index work to batch startup. The unused-file rule still needs a whole-project graph. Repeated editor requests can hide both costs. The shared source store can reuse a live JSON arena by allocation identity. Strict errors and tolerant facts use the same recovered parse. A file's embedded command and Molang work happens during snapshot construction. Only extension documents need the separate projection step.
+- Each JSON file gets an active validation context over the shared index. Transformed files can use a separate context. Validators share compiled schema nodes when recorded context reads match. Closed-file checks bypass open-document result reuse. Compiled validators did not save the work of building failure messages. Within one validation, identical unions reuse their list only for identical branch sources in the same order. No new cache is needed. The merge now keeps branch positions as pairs of 32-bit indices and uses temporary sets to retain the first occurrence of each string or other JSON value. Only the best three ranked fixes survive a scan. Entries with equal scores retain their order.
 - Native lint normally starts up to the available processor count, with a locked queue and result vector and a short database checkout per file. Schema and semantic checks run after checkout. Plugin checking uses a separate pool after the language stage and skips files that match no rule. Ignore directives can require a separate comment scan when a plugin has no parser trivia. These changes do not reserve cores, alter editor priorities or measure frame latency.
 
 ## How to repeat the run
