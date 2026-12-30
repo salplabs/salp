@@ -154,3 +154,17 @@ export function completionAnswer(bytes: Uint8Array): ServerMessage {
   }
   return { id: view.getUint32(2, true), result: { isIncomplete: !!(flags & 1), items } }
 }
+
+export type LspMessageBatch = {
+  messages: (string | ServerMessage)[]
+  pending: boolean
+}
+
+export function decodeBatch(batch: { messages: Uint8Array[]; pending: boolean }): LspMessageBatch {
+  return {
+    messages: batch.messages.map(message =>
+      message[0] === 255 ? binaryAnswer(message) : decoder.decode(message)
+    ),
+    pending: batch.pending
+  }
+}

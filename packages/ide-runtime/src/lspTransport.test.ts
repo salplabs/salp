@@ -1,5 +1,15 @@
 import { describe, expect, it, vi } from 'vite-plus/test'
-import { createLspTransport, type LspMessageBatch } from './lspTransport'
+import type { LspMessageBatch } from './lspBinary'
+import { serviceLink } from './lspLink'
+import { createLspTransport } from './lspTransport'
+
+type Host = Parameters<typeof serviceLink>[0]
+const transportOf = ({
+  onFailure = vi.fn(),
+  ...host
+}: Host & { onFailure?: (error: Error) => void }) =>
+  createLspTransport(serviceLink(host), onFailure)
+
 describe('diagnostics completion barrier', () => {
   it('waits for the in-flight drain and delivers the final pending batch before returning', async () => {
     const first = Promise.withResolvers<LspMessageBatch>(),
@@ -8,8 +18,7 @@ describe('diagnostics completion barrier', () => {
       .fn()
       .mockReturnValueOnce(first.promise)
       .mockReturnValueOnce(last.promise)
-    const transport = createLspTransport({
-      isActive: () => true,
+    const transport = transportOf({
       send: async () => undefined,
       awaitMessages,
       onFailure: vi.fn()
@@ -37,8 +46,7 @@ describe('diagnostics completion barrier', () => {
       .mockReturnValueOnce(analysis.promise)
       .mockResolvedValue({ messages: ['{"method":"new diagnostics"}'], pending: false })
     const send = vi.fn(() => sync.promise)
-    const transport = createLspTransport({
-      isActive: () => true,
+    const transport = transportOf({
       send,
       awaitMessages,
       onFailure: vi.fn()
@@ -63,8 +71,7 @@ describe('diagnostics completion barrier', () => {
   })
   it('rejects failed analysis and retired connections instead of returning clean diagnostics', async () => {
     const onFailure = vi.fn()
-    const transport = createLspTransport({
-      isActive: () => true,
+    const transport = transportOf({
       send: async () => undefined,
       awaitMessages: async () => {
         throw new Error('worker failed')
@@ -74,15 +81,14 @@ describe('diagnostics completion barrier', () => {
     await expect(transport.whenIdle()).rejects.toThrow('worker failed')
     expect(onFailure).toHaveBeenCalledOnce()
     const gate = Promise.withResolvers<LspMessageBatch>()
-    const retired = createLspTransport({
-      isActive: () => true,
+    const retired = transportOf({
       send: async () => undefined,
       awaitMessages: () => gate.promise,
       onFailure
     })
     const waiting = retired.whenIdle()
     await Promise.resolve()
-    retired.stop()
+    retired.stop(new Error('The language connection changed'))
     gate.resolve({ messages: [], pending: false })
     await expect(waiting).rejects.toThrow('connection changed')
   })
@@ -94,16 +100,15 @@ describe('diagnostics completion barrier', () => {
       .fn()
       .mockReturnValueOnce(first.promise)
       .mockReturnValueOnce(second.promise)
-    const transport = createLspTransport({
-      isActive: () => true,
+    const transport = transportOf({
       send: async () => undefined,
       awaitMessages,
       onFailure: vi.fn()
     })
     const delivered: (string | undefined)[] = []
     transport.handlers.subscribe(message => delivered.push(message.method))
-    const firstListen = transport.listen()
-    const secondListen = transport.listen()
+    const firstListen = transport.link.listen()
+    const secondListen = transport.link.listen()
     expect(secondListen).toBe(firstListen)
     expect(awaitMessages).toHaveBeenCalledOnce()
     first.resolve({ messages: ['{"method":"a"}'], pending: false })
@@ -114,8 +119,7 @@ describe('diagnostics completion barrier', () => {
   })
 
   it('hands an answer only to the request that waits for it', async () => {
-    const transport = createLspTransport({
-      isActive: () => true,
+    const transport = transportOf({
       send: async () => undefined,
       awaitMessages: async () => ({ messages: [], pending: false }),
       onFailure: vi.fn()
@@ -127,5 +131,30 @@ describe('diagnostics completion barrier', () => {
     transport.applyBatch({ messages: ['{"id":"ide-1","result":1}', '{"id":1}'], pending: false })
     expect(answered.mock.calls).toEqual([[{ id: 'ide-1', result: 1 }]])
     expect(everyone.mock.calls).toEqual([[{ id: 1 }]])
+  })
+
+  it('fails once and drops queued work when a host call stalls', async () => {
+    vi.useFakeTimers()
+    try {
+      const onFailure = vi.fn()
+      const send = vi.fn(() => new Promise<undefined>(() => {}))
+      const awaitMessages = async () => ({ messages: [], pending: false })
+      const { link, handlers } = transportOf({ send, awaitMessages, onFailure })
+      handlers.send('{"id":1}', { method: 'textDocument/foldingRange', id: 1 })
+      await vi.advanceTimersByTimeAsync(10_000)
+      handlers.send('{}', { method: 'textDocument/didChange' })
+      const synchronized = expect(link.barrier.wait()).rejects.toThrow('transport stalled')
+      await vi.advanceTimersByTimeAsync(5_999)
+      expect(onFailure).not.toHaveBeenCalled()
+      await vi.advanceTimersByTimeAsync(1)
+      await synchronized
+      expect(onFailure).toHaveBeenCalledOnce()
+      handlers.send('{"id":3}', { method: 'textDocument/hover', id: 3 })
+      await vi.runAllTimersAsync()
+      expect(send).toHaveBeenCalledOnce()
+      expect(onFailure).toHaveBeenCalledOnce()
+    } finally {
+      vi.useRealTimers()
+    }
   })
 })

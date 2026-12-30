@@ -1,5 +1,6 @@
 import { decodeFrame, encodeFrame } from '@salpland/protocol'
 import { frameCall, replyResponse } from './test/serviceFixtures'
+import { TestMessageChannel } from './test/messageChannel'
 import { afterEach, expect, it, vi } from 'vite-plus/test'
 
 const state = vi.hoisted(() => {
@@ -97,7 +98,8 @@ it('opens a project with one request, forwards service requests and lets edits p
     kind: 'open',
     rootPath: 'browser-lsp',
     rootUri: 'file:///workspace',
-    initialize
+    initialize,
+    port: new TestMessageChannel().port1
   })
   expect(loadWorkspaceWasm).toHaveBeenCalledOnce()
   expect(state.registerProjectRoot).toHaveBeenCalledExactlyOnceWith('browser-lsp', {})

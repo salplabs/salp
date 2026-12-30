@@ -5,11 +5,12 @@ import { STORAGE_AREAS, type Request } from '@salpland/protocol'
 import type { LanguageServerConnection, OpenLanguageServerOptions } from './languageServer'
 import { initializeParams } from '@salpland/pegea-lsp/protocol'
 import { LANGUAGE_INITIALIZATION } from './languageServer'
-import { decodeBatch, openLanguageSession, type LanguageSession } from './languageSession'
+import { closed, openLanguageSession, type LanguageSession } from './languageSession'
+import { decodeBatch } from './lspBinary'
+import { portLink } from './lspPort'
 import type { LspWorkerReply, LspWorkerRequest, OpenedLspWorker } from './lspWorker'
 import { createVirtualWorkspaceRootUri } from './lspUris'
-import { LSP_TRANSPORT_TIMEOUT_MS } from './lspTransport'
-import { HostFailure } from './protocol'
+import { LSP_TRANSPORT_TIMEOUT_MS } from './lspPump'
 import type { ServerMessage } from '@salpland/pegea-lsp'
 import { workerPanicMessage } from './workerPanic'
 import { createServiceClient } from './serviceClient'
@@ -115,15 +116,7 @@ function createWorkerChannel(worker: Worker, onFailure: (error: Error) => void) 
 
   function release(): Error | null {
     const releaseError = terminate()
-    rejectPending(
-      releaseError ??
-        new HostFailure({
-          code: 'closed',
-          message: 'LSP connection disposed',
-          paths: [],
-          causes: []
-        })
-    )
+    rejectPending(releaseError ?? closed())
     return releaseError
   }
 
@@ -161,16 +154,7 @@ function createWorkerChannel(worker: Worker, onFailure: (error: Error) => void) 
 
   function call(body: WorkerRequestBody, root?: WorkerRoot): Promise<unknown> {
     if (failure) return Promise.reject(failure)
-    if (terminated) {
-      return Promise.reject(
-        new HostFailure({
-          code: 'closed',
-          message: 'LSP connection disposed',
-          paths: [],
-          causes: []
-        })
-      )
-    }
+    if (terminated) return Promise.reject(closed())
     const id = nextId++
     return new Promise((resolve, reject) => {
       const deadline = deadlineFor(body)
@@ -192,7 +176,7 @@ function createWorkerChannel(worker: Worker, onFailure: (error: Error) => void) 
         // its ProjectFileSystem handle; frames are transferred.
         worker.postMessage(
           { request: { ...body, id }, handle: root },
-          body.kind === 'frame' ? [body.frame] : []
+          body.kind === 'frame' ? [body.frame] : [body.port]
         )
       } catch (error) {
         pending.delete(id)
@@ -202,7 +186,7 @@ function createWorkerChannel(worker: Worker, onFailure: (error: Error) => void) 
     })
   }
 
-  return { call, terminate: release, signal: lifetime.signal }
+  return { call, fail, terminate: release, signal: lifetime.signal }
 }
 
 const PREBOOT_UNCLAIMED_TTL_MS = 15_000
@@ -391,9 +375,10 @@ async function openWebLanguageServerInternal(
         params: initializeParams(rootUri, LANGUAGE_INITIALIZATION)
       })
     )
+    const { port1, port2 } = new MessageChannel()
     // The worker checks the protocol of its engine, so the first round trip is the last.
     const opened = (await channel.call(
-      { kind: 'open', rootPath: WORKER_ROOT_PATH, rootUri, initialize },
+      { kind: 'open', rootPath: WORKER_ROOT_PATH, rootUri, initialize, port: port2 },
       await toWorkerRoot(handle)
     )) as OpenedLspWorker
     const existingSession = openedSession(opened)
@@ -403,6 +388,8 @@ async function openWebLanguageServerInternal(
         path: WORKER_ROOT_PATH,
         skipProtocolCheck: true,
         existingSession,
+        // A port that fails takes the worker with it, like any other failure of it.
+        link: events => portLink(port1)({ ...events, onFailure: channel.fail }),
         onConnectionError: options.onConnectionError,
         release: async () => {
           const releaseError = channel.terminate()

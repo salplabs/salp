@@ -12,6 +12,7 @@ import {
   ownedBuffer,
   type ServiceFrameCall
 } from './serviceFrames'
+import { serveEditorPort } from './lspPort'
 import { loadWorkspaceWasm } from './wasmArtifacts'
 import { workspaceModuleOffered } from './wasmModuleShare'
 import { reportWorkerPanics } from './workerPanic'
@@ -24,7 +25,14 @@ import { fromWorkerRoot, type WorkerRoot } from './workerRoots'
  * with the same `ServiceClient` it uses for the desktop host.
  */
 export type LspWorkerRequest =
-  | { id: number; kind: 'open'; rootPath: string; rootUri: string; initialize: Uint8Array }
+  | {
+      id: number
+      kind: 'open'
+      rootPath: string
+      rootUri: string
+      initialize: Uint8Array
+      port: MessagePort
+    }
   | (ServiceFrameCall & { id: number })
 
 export type LspWorkerReply =
@@ -56,8 +64,15 @@ function loadWasm(): Promise<LanguageWasmModule> {
   return attempt
 }
 
+/** Editor messages and requests that change the session take turns, wherever they came in. */
+function inOrder<T>(work: () => Promise<T>): Promise<T> {
+  const result = mutations.then(work)
+  mutations = result.catch(() => undefined)
+  return result
+}
+
 async function open(
-  { rootPath, rootUri, initialize }: Extract<LspWorkerRequest, { kind: 'open' }>,
+  { rootPath, rootUri, initialize, port }: Extract<LspWorkerRequest, { kind: 'open' }>,
   root: WorkerRoot | undefined
 ): Promise<OpenedLspWorker> {
   if (!root) throw new Error('opening a project requires a directory handle')
@@ -76,6 +91,10 @@ async function open(
       request: { type: 'sendMessages', sessionId, messages: [initialize] }
     })
   )
+  serveEditorPort(port, sessionId, (bytes, isOrdered) => {
+    const run = async () => mod.dispatch(bytes)
+    return isOrdered ? inOrder(run) : run()
+  })
   return { sessionId, rootUri: openedUri, frame: ownedBuffer(frame) }
 }
 

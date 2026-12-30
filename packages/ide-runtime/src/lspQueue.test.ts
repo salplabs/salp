@@ -1,37 +1,29 @@
-import { describe, expect, it, vi } from 'vite-plus/test'
-import type { ServerMessage } from '@salpland/pegea-lsp'
-import { LspSendQueue } from './lspQueue'
+import { describe, expect, it } from 'vite-plus/test'
+import { laneOf, LspSendQueue } from './lspQueue'
 
 /** What a client says about a message when it sends it. */
-function send(queue: LspSendQueue, message: string): void {
+function send(queue: { send: LspSendQueue['send'] }, message: string): void {
   const { method, id, params } = JSON.parse(message)
-  queue.send(message, { method, id: id ?? params?.id, uri: params?.textDocument?.uri })
+  queue.send(message, laneOf(method), id ?? params?.id)
 }
 
 function blockedQueue() {
   const { promise: syncReleased, resolve: releaseSync } = Promise.withResolvers<void>()
   const executed: string[][] = []
-  const responses: ServerMessage[] = []
-  const queue = new LspSendQueue(
-    async messages => {
-      executed.push(messages.map(message => (JSON.parse(message) as { method: string }).method))
-      if (executed.length === 1) await syncReleased
-    },
-    { onResponse: response => responses.push(response) }
-  )
-  return { queue, executed, responses, releaseSync }
+  const queue = new LspSendQueue(async messages => {
+    executed.push(messages.map(message => (JSON.parse(message) as { method: string }).method))
+    if (executed.length === 1) await syncReleased
+  })
+  return { queue, executed, releaseSync }
 }
 describe('LspSendQueue', () => {
   it('prioritizes interactive requests behind the sync barrier', async () => {
     const { promise: syncReleased, resolve: releaseSync } = Promise.withResolvers<void>()
     const executed: string[][] = []
-    const queue = new LspSendQueue(
-      async messages => {
-        executed.push(messages.map(message => (JSON.parse(message) as { method: string }).method))
-        if (executed.length === 1) await syncReleased
-      },
-      { onResponse: vi.fn() }
-    )
+    const queue = new LspSendQueue(async messages => {
+      executed.push(messages.map(message => (JSON.parse(message) as { method: string }).method))
+      if (executed.length === 1) await syncReleased
+    })
 
     send(queue, '{"jsonrpc":"2.0","id":1,"method":"initialize"}')
     await Promise.resolve()
@@ -54,12 +46,9 @@ describe('LspSendQueue', () => {
 
   it('batches same-turn synchronization and completion into one host call', async () => {
     const executed: string[][] = []
-    const queue = new LspSendQueue(
-      async messages => {
-        executed.push(messages.map(message => (JSON.parse(message) as { method: string }).method))
-      },
-      { onResponse: vi.fn() }
-    )
+    const queue = new LspSendQueue(async messages => {
+      executed.push(messages.map(message => (JSON.parse(message) as { method: string }).method))
+    })
 
     send(queue, '{"jsonrpc":"2.0","method":"textDocument/didChange"}')
     send(queue, '{"jsonrpc":"2.0","id":3,"method":"textDocument/completion"}')
@@ -71,12 +60,9 @@ describe('LspSendQueue', () => {
 
   it('does not move later synchronization ahead of an issued request', async () => {
     const executed: string[][] = []
-    const queue = new LspSendQueue(
-      async messages => {
-        executed.push(messages.map(message => (JSON.parse(message) as { method: string }).method))
-      },
-      { onResponse: vi.fn() }
-    )
+    const queue = new LspSendQueue(async messages => {
+      executed.push(messages.map(message => (JSON.parse(message) as { method: string }).method))
+    })
 
     send(queue, '{"jsonrpc":"2.0","id":3,"method":"textDocument/completion"}')
     send(queue, '{"jsonrpc":"2.0","method":"textDocument/didChange"}')
@@ -86,7 +72,7 @@ describe('LspSendQueue', () => {
   })
 
   it('settles a cancelled queued request without sending it to the host', async () => {
-    const { queue, executed, responses, releaseSync } = blockedQueue()
+    const { queue, executed, releaseSync } = blockedQueue()
 
     send(queue, '{"jsonrpc":"2.0","id":1,"method":"initialize"}')
     await Promise.resolve()
@@ -96,16 +82,12 @@ describe('LspSendQueue', () => {
     await new Promise(resolve => setTimeout(resolve, 0))
 
     expect(executed).toEqual([['initialize']])
-    expect(responses).toEqual([
-      {
-        id: 8,
-        error: { code: -32800, message: 'Request cancelled before dispatch' }
-      }
-    ])
+    // Both the request and its cancellation are done, without an answer.
+    expect(queue.settled).toBe(3)
   })
 
   it('keeps the requests of two editors that show the same file', async () => {
-    const { queue, executed, responses, releaseSync } = blockedQueue()
+    const { queue, executed, releaseSync } = blockedQueue()
     const request = (id: number) =>
       JSON.stringify({
         jsonrpc: '2.0',
@@ -126,17 +108,13 @@ describe('LspSendQueue', () => {
       ['textDocument/inlayHint'],
       ['textDocument/inlayHint']
     ])
-    expect(responses).toEqual([])
   })
 
   it('sends background requests one at a time', async () => {
     const executed: string[][] = []
-    const queue = new LspSendQueue(
-      async messages => {
-        executed.push(messages.map(message => (JSON.parse(message) as { method: string }).method))
-      },
-      { onResponse: vi.fn() }
-    )
+    const queue = new LspSendQueue(async messages => {
+      executed.push(messages.map(message => (JSON.parse(message) as { method: string }).method))
+    })
     const request = (id: number, method: string) =>
       JSON.stringify({
         jsonrpc: '2.0',
@@ -159,13 +137,9 @@ describe('LspSendQueue', () => {
 
   it('forwards cancellation when the request has already reached the host', async () => {
     const executed: string[] = []
-    const onResponse = vi.fn()
-    const queue = new LspSendQueue(
-      async messages => {
-        executed.push(...messages)
-      },
-      { onResponse }
-    )
+    const queue = new LspSendQueue(async messages => {
+      executed.push(...messages)
+    })
     send(queue, '{"jsonrpc":"2.0","id":"hover","method":"textDocument/hover"}')
     await new Promise(resolve => setTimeout(resolve, 0))
     send(queue, '{"jsonrpc":"2.0","method":"$/cancelRequest","params":{"id":"hover"}}')
@@ -175,47 +149,11 @@ describe('LspSendQueue', () => {
       'textDocument/hover',
       '$/cancelRequest'
     ])
-    expect(onResponse).not.toHaveBeenCalled()
-  })
-
-  it('fails once and drops queued work when a host call stalls', async () => {
-    vi.useFakeTimers()
-    try {
-      const failures: Error[] = []
-      const executed: string[][] = []
-      const queue = new LspSendQueue(
-        async messages => {
-          executed.push(messages)
-          await new Promise<void>(() => {})
-        },
-        {
-          onResponse: vi.fn(),
-          executionTimeoutMs: 25,
-          onFailure: error => failures.push(error)
-        }
-      )
-
-      send(queue, '{"jsonrpc":"2.0","id":1,"method":"textDocument/foldingRange"}')
-      await vi.advanceTimersByTimeAsync(0)
-      send(queue, '{"jsonrpc":"2.0","id":2,"method":"textDocument/completion"}')
-      await vi.advanceTimersByTimeAsync(25)
-
-      expect(failures).toHaveLength(1)
-      expect(failures[0]?.message).toContain('transport stalled')
-      expect(queue.queuedCount).toBe(0)
-      expect(executed).toHaveLength(1)
-
-      send(queue, '{"jsonrpc":"2.0","id":3,"method":"textDocument/hover"}')
-      await vi.runAllTimersAsync()
-      expect(executed).toHaveLength(1)
-      expect(failures).toHaveLength(1)
-    } finally {
-      vi.useRealTimers()
-    }
+    expect(queue.settled).toBe(2)
   })
 })
 
-describe('LspSendQueue.whenSynchronized', () => {
+describe('LspSendQueue barrier', () => {
   const didChange = (version: number) =>
     JSON.stringify({
       jsonrpc: '2.0',
@@ -226,17 +164,14 @@ describe('LspSendQueue.whenSynchronized', () => {
   it('waits for queued document sync and ignores later edits', async () => {
     const delivered: string[][] = []
     const { promise: gate, resolve: release } = Promise.withResolvers<void>()
-    const queue = new LspSendQueue(
-      async messages => {
-        await gate
-        delivered.push(messages)
-      },
-      { onResponse: () => {} }
-    )
-    await expect(queue.whenSynchronized()).resolves.toBeUndefined()
+    const queue = new LspSendQueue(async messages => {
+      await gate
+      delivered.push(messages)
+    })
+    await expect(queue.barrier.wait()).resolves.toBeUndefined()
     send(queue, didChange(2))
     let synced = false
-    const barrier = queue.whenSynchronized().then(() => {
+    const barrier = queue.barrier.wait().then(() => {
       synced = true
     })
     await Promise.resolve()
@@ -247,13 +182,10 @@ describe('LspSendQueue.whenSynchronized', () => {
   })
 
   it('rejects waiters when the queue fails', async () => {
-    const queue = new LspSendQueue(
-      async () => {
-        throw new Error('host gone')
-      },
-      { onResponse: () => {} }
-    )
+    const queue = new LspSendQueue(async () => {
+      throw new Error('host gone')
+    })
     send(queue, didChange(2))
-    await expect(queue.whenSynchronized()).rejects.toThrow('host gone')
+    await expect(queue.barrier.wait()).rejects.toThrow('host gone')
   })
 })

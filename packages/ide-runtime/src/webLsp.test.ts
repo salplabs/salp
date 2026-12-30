@@ -10,6 +10,8 @@ import {
   requestVanillaInstallArchive,
   type VanillaVersion
 } from './vanilla'
+import { serveEditorPort } from './lspPort'
+import { TestMessageChannel } from './test/messageChannel'
 import { openWebLanguageServer, startPrebootWebLanguageServer } from './webLsp'
 
 // Fake workers answer every message; the share has its own tests.
@@ -44,7 +46,7 @@ class CloneFailingWorker {
 }
 
 type WorkerRequest =
-  | { id: number; kind: 'open'; rootPath: string; rootUri: string; initialize: Uint8Array }
+  | { id: number; kind: 'open'; rootPath: string; rootUri: string; port: MessagePort }
   | { id: number; kind: 'frame'; domain: string; type: string; frame: ArrayBuffer }
 
 /** Fake language worker answering the forwarder protocol with a scripted service. */
@@ -72,6 +74,13 @@ class ServiceWorker {
     if (ServiceWorker.silent.has(type)) return
     queueMicrotask(() => {
       const response = this.respond(type)
+      if (request.kind === 'open')
+        serveEditorPort(request.port, 'web-1', async bytes => {
+          const { type } = decodeFrame<Request>(bytes).request
+          this.requests.push(type)
+          if (ServiceWorker.silent.has(type)) return new Promise(() => {})
+          return encodeFrame(this.respond(type))
+        })
       // The worker transfers WASM reply frames unparsed.
       const frame = encodeFrame(response).buffer
       const result =
@@ -141,6 +150,7 @@ beforeEach(() => {
   ServiceWorker.backgroundMessages = []
   vi.clearAllMocks()
   vi.stubGlobal('Worker', ServiceWorker)
+  vi.stubGlobal('MessageChannel', TestMessageChannel)
 })
 
 describe('web language server', () => {
@@ -171,6 +181,7 @@ describe('web language server', () => {
     const connection = await open('await-close')
     await connection.ready
     const worker = ServiceWorker.instances[0]!
+    await vi.waitFor(() => expect(worker.requests).toContain('awaitMessages'))
     const terminate = vi.spyOn(worker, 'terminate')
     const close = connection.dispose()
     expect(connection.dispose()).toBe(close)

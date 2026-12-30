@@ -1,4 +1,5 @@
-import { binaryAnswer, completionCommand, editorCommand } from './lspBinary'
+import { decodeBatch, type LspMessageBatch } from './lspBinary'
+import { serviceLink, type ConnectLink } from './lspLink'
 import type { LanguageQuery, LanguageRequest } from '@salpland/protocol'
 import {
   beginOwnershipClose,
@@ -15,7 +16,7 @@ import type {
   WorkspaceSnapshot
 } from './languageServer'
 import { joinWorkspaceUri, relativePathFromWorkspaceUri } from './lspUris'
-import { createLspTransport, type LspMessageBatch } from './lspTransport'
+import { createLspTransport } from './lspTransport'
 import { HostFailure, assertProtocol } from './protocol'
 import { servicePayload, type ServiceClient } from './serviceClient'
 import { normalizeStructurePreview } from './structureService'
@@ -36,6 +37,8 @@ type LanguageSessionOptions = {
     greeting?: LanguageServerConnection['greeting']
     batch?: LspMessageBatch
   }
+  /** Carries editor traffic beside the client. Without it, each batch is a request. */
+  link?: ConnectLink
   /** Release host resources once the session is disposed. */
   release?: () => Promise<void> | void
 }
@@ -70,23 +73,13 @@ function finishDispose(life: SessionLifecycle): SessionLifecycle {
 }
 
 const encoder = new TextEncoder()
-const decoder = new TextDecoder()
 
 /** JSON-RPC and binary commands share one ordered list of frame blobs. */
 function encodeMessages(messages: (string | Uint8Array)[]): Uint8Array[] {
   return messages.map(message => (typeof message === 'string' ? encoder.encode(message) : message))
 }
 
-export function decodeBatch(batch: { messages: Uint8Array[]; pending: boolean }): LspMessageBatch {
-  return {
-    messages: batch.messages.map(message =>
-      message[0] === 255 ? binaryAnswer(message) : decoder.decode(message)
-    ),
-    pending: batch.pending
-  }
-}
-
-function closed(): HostFailure {
+export function closed(): HostFailure {
   return new HostFailure({
     code: 'closed',
     message: 'LSP connection disposed',
@@ -126,22 +119,23 @@ export async function openLanguageSession(
   function fail(cause: unknown): void {
     if (!acceptsWork(life) || failure) return
     failure = cause instanceof Error ? cause : new Error(String(cause))
-    transport.stop()
+    transport.stop(failure)
     console.error('[salp-lsp]', failure)
     options.onConnectionError?.(failure)
   }
 
-  const transport = createLspTransport({
-    isActive: () => acceptsWork(life) && !failure,
-    send: async messages =>
-      acceptsWork(life)
-        ? decodeBatch(
+  const transport = createLspTransport(
+    options.link ??
+      serviceLink({
+        send: async messages =>
+          decodeBatch(
             await language({ type: 'sendMessages', sessionId, messages: encodeMessages(messages) })
-          )
-        : undefined,
-    awaitMessages: async () => decodeBatch(await language({ type: 'awaitMessages', sessionId })),
-    onFailure: fail
-  })
+          ),
+        awaitMessages: async () => decodeBatch(await language({ type: 'awaitMessages', sessionId }))
+      }),
+    fail
+  )
+  const { link } = transport
 
   function ensureOpen(): void {
     if (!acceptsWork(life)) throw closed()
@@ -151,7 +145,7 @@ export async function openLanguageSession(
   // Indexing may outlast any request deadline; the editor can use the
   // session before it finishes. Background diagnostics start once it does.
   const ready = language({ type: 'awaitWorkspaceSeed', sessionId }).then(() => {
-    void transport.listen()
+    void link.listen()
   })
   void ready.catch(fail)
 
@@ -163,43 +157,27 @@ export async function openLanguageSession(
     toFileUri: projectPath => joinWorkspaceUri(opened.rootUri, projectPath),
     toProjectPath: fileUri => relativePathFromWorkspaceUri(opened.rootUri, fileUri),
     ...transport.handlers,
+    // The link ignores what comes after its end.
     commands: {
-      'textDocument/didChange'({ textDocument, contentChanges }) {
+      'textDocument/didChange'({ textDocument: { uri, version }, contentChanges }) {
         const edit = contentChanges[0]
         if (contentChanges.length !== 1 || !edit || !('range' in edit) || !edit.range) return false
-        const { uri, version } = textDocument
-        const bytes = editorCommand(uri, edit.range, version, edit.text)
-        if (!bytes) return false
-        if (acceptsWork(life) && !failure)
-          transport.sendQueue.send(bytes, { method: 'textDocument/didChange', uri })
-        return true
+        return link.edit(uri, version, edit.range, edit.text)
       },
       'textDocument/completion'(
         { textDocument: { uri }, position, context, workDoneToken, partialResultToken },
         id
       ) {
         if (workDoneToken !== undefined || partialResultToken !== undefined) return false
-        const { triggerKind, triggerCharacter } = context ?? {}
-        const bytes = completionCommand(uri, position, id, triggerKind, triggerCharacter)
-        if (!bytes) return false
-        if (acceptsWork(life) && !failure)
-          transport.sendQueue.send(bytes, { method: 'textDocument/completion', uri, id })
-        return true
+        return link.complete(uri, id, position, context?.triggerKind, context?.triggerCharacter)
       },
       'textDocument/semanticTokens/range'(
         { textDocument: { uri }, range, workDoneToken, partialResultToken },
         id
       ) {
         if (workDoneToken !== undefined || partialResultToken !== undefined) return false
-        const bytes = editorCommand(uri, range, id)
-        if (!bytes) return false
-        if (acceptsWork(life) && !failure)
-          transport.sendQueue.send(bytes, { method: 'textDocument/semanticTokens/range', uri, id })
-        return true
+        return link.tokens(uri, id, range)
       }
-    },
-    send(message, info) {
-      if (acceptsWork(life) && !failure) transport.sendQueue.send(message, info)
     },
     async waitForDiagnostics() {
       ensureOpen()
@@ -249,7 +227,7 @@ export async function openLanguageSession(
       ensureOpen()
       await ready
       // Assemble against every edit the editor has already sent.
-      await transport.sendQueue.whenSynchronized()
+      await link.barrier.wait()
       ensureOpen()
       const result = await language({
         type: 'assembleJigsaw',
@@ -264,7 +242,7 @@ export async function openLanguageSession(
     async query(query: LanguageQuery, signal?: AbortSignal) {
       ensureOpen()
       // Answer against every edit the editor has already sent.
-      await transport.sendQueue.whenSynchronized()
+      await link.barrier.wait()
       ensureOpen()
       return (await language({ type: 'query', sessionId, query }, signal)).result
     },
@@ -272,7 +250,7 @@ export async function openLanguageSession(
       if (disposeTail) return disposeTail
       const failed = failure !== null
       life = beginDispose(life)
-      transport.stop()
+      transport.stop(closed())
       transport.clearSubscribers()
       disposeTail = (async () => {
         const failures: unknown[] = []
