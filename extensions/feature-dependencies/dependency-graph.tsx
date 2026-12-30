@@ -1,7 +1,16 @@
 import { createSignal, onCleanup, onSettled, Show, untrack } from 'solid-js'
 import type { FeatureGroup, ProjectFiles } from '@salpland/ide-extension-api'
 import { GraphView, neighbour } from '@salpland/catena'
-import { Graph, heightOf, leftPin, NONE, rightPin, rowBits, SELECTED } from '@salpland/catena/graph'
+import {
+  Graph,
+  heightOf,
+  leftPin,
+  NONE,
+  rightPin,
+  rowBits,
+  SELECTED,
+  type Texts
+} from '@salpland/catena/graph'
 import { Button } from '@salpland/ui'
 import { readGraphTheme, watchGraphTheme } from '@salpland/ui/graph-theme'
 import { layoutGroup } from './layout'
@@ -38,8 +47,8 @@ export function DependencyGraph(props: {
     }
   }
 
-  const { graph, colors, paths } = untrack(() => createGraph(group, props.files))
-  const view = new GraphView(graph, {
+  const { graph, colors, paths, texts } = untrack(() => createGraph(group, props.files))
+  const view = new GraphView(graph, texts, {
     legalTypes: () => 0,
     connect() {},
     selected: () => setSelected(selectedPath()),
@@ -166,10 +175,10 @@ export function DependencyGraph(props: {
 /** The cards, the color of every kind of card, and the file of every card. */
 function createGraph(group: FeatureGroup, files: Pick<ProjectFiles, 'icon'>) {
   const graph = new Graph()
-  const { strings } = graph
   const { nodes, targets } = layoutGroup(group, CARD)
   const colors: string[] = []
   const paths: string[] = []
+  const members: FeatureGroup['members'][number][] = []
   const byPath = new Map<string, number>()
   const used = new Set([...targets.values()].flatMap(uses => [...uses]))
   for (const { member, x, y } of nodes) {
@@ -177,18 +186,28 @@ function createGraph(group: FeatureGroup, files: Pick<ProjectFiles, 'icon'>) {
     if (!colors.includes(color) && colors.length < 16) colors.push(color)
     const node = graph.addNode(Math.max(0, colors.indexOf(color)))
     paths[node] = member.path
+    members[node] = member
     byPath.set(member.path, node)
     graph.setRowCount(node, 2)
     const row = graph.firstRow[node]!
-    const note = member.path === group.seedPath ? 'this file' : kindLabel(member.kind)
     const pins = rowBits(used.has(member.path) ? PIN : 0, targets.has(member.path) ? PIN : 0)
-    graph.setRow(row, strings.id(fileName(member.path)), strings.id(note), pins)
-    graph.setRow(row + 1, strings.id(member.identifiers[0] ?? kindLabel(member.kind)), 0, 0)
+    graph.setRow(row, pins)
     graph.sizeNode(node, CARD.width, CARD.height)
     graph.moveNode(node, x, y)
   }
   const header = (path: string) => graph.firstRow[byPath.get(path)!]!
   for (const [from, uses] of targets)
     for (const to of uses) graph.connect(rightPin(header(from)), leftPin(header(to)))
-  return { graph, colors, paths }
+  const texts: Texts = {
+    label(row) {
+      const { path, identifiers, kind } = members[graph.nodeOfRow(row)]!
+      return graph.indexOfRow(row) ? (identifiers[0] ?? kindLabel(kind)) : fileName(path)
+    },
+    detail(row) {
+      const { path, kind } = members[graph.nodeOfRow(row)]!
+      if (graph.indexOfRow(row)) return ''
+      return path === group.seedPath ? 'this file' : kindLabel(kind)
+    }
+  }
+  return { graph, colors, paths, texts }
 }

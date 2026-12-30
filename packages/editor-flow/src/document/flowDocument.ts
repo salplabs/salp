@@ -15,6 +15,7 @@ import {
   rowBits,
   SELECTED,
   SlotSet,
+  type Texts,
   WARNING
 } from '@salpland/catena/graph'
 import type { EventSlot } from './actions'
@@ -115,8 +116,11 @@ const NAMES: FlowNames = {
  * The graph of an entity file, which follows every edit of its text, whoever made it. An edit reads
  * and builds again only the component, group or event it is in, and every card stays the same one
  * while its name or place in the file changes.
+ *
+ * The graph only knows where rows are in the file. What they say is read from there once they are
+ * on the screen.
  */
-export class FlowDocument {
+export class FlowDocument implements Texts {
   readonly graph: Graph
   /** Shared with everything else that shows the document. */
   readonly tape: Tape
@@ -158,15 +162,7 @@ export class FlowDocument {
   private readonly collapsed = new Set<string>()
   private readonly pointers = new Map<number, string>()
 
-  /**
-   * The readable names of keys by their number, or 0 for those that did not come up yet, then the
-   * same for what components and their properties are called.
-   */
-  private readonly labels = [new Int32Array(256), new Int32Array(256), new Int32Array(256)]
-
   // The rows of the card that is being built.
-  private rowLabels = new Int32Array(64)
-  private rowDetails = new Int32Array(64)
   private rowKinds = new Int32Array(64)
   private rowEntries = new Int32Array(64)
   private rowStart = 0
@@ -181,8 +177,7 @@ export class FlowDocument {
     const { shared, tags } = this.reader
     this.tape = shared.tape
     this.cards = tags
-    // Names in the file and on cards have the same numbers.
-    const graph = (this.graph = new Graph(shared.strings))
+    const graph = (this.graph = new Graph())
     this.room = new Room(graph, CARD_GAP, (node, y) => this.move(node, graph.box[node * 4]!, y))
     if (positions) this.remember(positions)
     this.entity = this.findEntity()
@@ -314,7 +309,7 @@ export class FlowDocument {
     if (name === 'components') {
       const frame = this.card(section, DEFAULTS, FRAME)
       this.begin()
-      this.row('Components', '', rowBits(0, FIRE), section)
+      this.row(section, rowBits(0, FIRE))
       this.end(frame)
       this.projectComponents(frame, section)
     } else if (name === 'component_groups' || name === 'events')
@@ -329,7 +324,7 @@ export class FlowDocument {
     else if (name === 'component_groups') {
       const frame = this.card(item, GROUP, FRAME)
       this.begin()
-      this.row(tape.key(item), '', GROUP_HEADER, item)
+      this.row(item, GROUP_HEADER)
       this.end(frame)
       this.define(frame, tape.key(item) * 2 + GROUPS)
       this.projectComponents(frame, item)
@@ -354,12 +349,7 @@ export class FlowDocument {
     this.release(node)
     this.begin()
     const name = tape.keyText(entry)
-    this.row(
-      this.componentLabel(entry),
-      tape.kind(entry) === OBJECT ? '' : this.summary(entry),
-      rowBits(0, !this.triggers || this.triggers.has(name) ? FIRE : 0),
-      entry
-    )
+    this.row(entry, rowBits(0, !this.triggers || this.triggers.has(name) ? FIRE : 0))
     this.projectProperties(node, entry)
     this.end(node)
     this.unstack(frame)
@@ -394,9 +384,7 @@ export class FlowDocument {
         this.projectComponent(graph.parent[node]!, entry)
         continue
       }
-      const row = graph.firstRow[node]!
-      const bits = rowBits(0, triggers.has(name) ? FIRE : 0)
-      graph.setRow(row, graph.label[row]!, graph.detail[row]!, bits)
+      graph.setRow(graph.firstRow[node]!, rowBits(0, triggers.has(name) ? FIRE : 0))
     }
     if (reprojected) {
       this.finish()
@@ -408,25 +396,7 @@ export class FlowDocument {
   setNames(names: FlowNames): void {
     const { graph } = this
     this.names = names
-    this.labels[1]!.fill(0)
-    this.labels[2]!.fill(0)
-    for (let at = 0; at < graph.nodeCount; at++) {
-      const node = graph.order[at]!
-      if (kindOf(graph.look[node * 2]!) !== COMPONENT) continue
-      const component = graph.tag[node]!
-      const first = graph.firstRow[node]!
-      this.relabel(first, this.componentLabel(component))
-      for (let row = first + 1; row < first + graph.rowCount[node]!; row++) {
-        const owner = this.propertyOf(component, component + graph.rowTag[row]!)
-        // What is about the component as a whole has a name of its own.
-        if (owner !== component) this.relabel(row, this.propertyLabel(owner))
-      }
-    }
-  }
-
-  private relabel(row: number, label: number): void {
-    const { graph } = this
-    graph.setRow(row, label, graph.detail[row]!, graph.row[row * 2 + 1]!)
+    for (let at = 0; at < graph.nodeCount; at++) graph.rewrite(graph.order[at]!)
   }
 
   /** The property that an entry is, or that has it in a list, or else the component itself. */
@@ -458,10 +428,11 @@ export class FlowDocument {
       if (shown === MOST_PROPERTIES) hidden++
       else {
         shown++
-        this.row(this.propertyLabel(at), this.summary(at) || '…', 0, at)
+        this.row(at)
       }
     }
-    if (hidden) this.row(`${hidden} more`, '…', 0, component)
+    // Nothing is in front of the component, so this can say how many there are.
+    if (hidden) this.row(component - hidden)
   }
 
   /** A null step denotes a list item. A wildcard also accepts the single-object form. */
@@ -511,13 +482,7 @@ export class FlowDocument {
       tape.kind(entry) === STRING &&
       this.isScalarSlot(tape.keyText(component), path)
     ) {
-      this.linkRow(
-        node,
-        this.propertyLabel(this.propertyOf(component, entry)),
-        entry,
-        entry,
-        this.scalarOwner(tape.keyText(component), tape.keyText(entry), tape.parent(entry))
-      )
+      this.linkRow(node, component, entry)
     }
     if (path && entry !== component) path.pop()
   }
@@ -527,32 +492,34 @@ export class FlowDocument {
     const { tape } = this
     const event = tape.kind(entry) === OBJECT ? tape.named(entry, 'event') : NONE
     if (event === NONE || tape.kind(event) !== STRING) return false
-    const owner = this.propertyOf(component, entry)
-    const label = owner === component ? 'Triggers' : this.propertyLabel(owner)
-    this.linkRow(node, label, entry, event)
+    this.linkRow(node, component, entry)
     return true
   }
 
+  /** The name of the event that something triggers, or that it is itself. */
+  private eventOf(definition: number): number {
+    const { tape } = this
+    return tape.kind(definition) === STRING ? definition : tape.named(definition, 'event')
+  }
+
+  /** The other entity that gets the event of a definition, or null if that is this one. */
+  private targetOf(owner: number, definition: number): string | null {
+    const { tape } = this
+    const target =
+      tape.kind(definition) === STRING
+        ? this.scalarOwner(tape.keyText(owner), tape.keyText(definition), tape.parent(definition))
+        : tape.string(tape.named(definition, 'target'))
+    return target === 'self' ? null : target
+  }
+
   /** A row that is wired to an event. `definition` can say that another entity gets the event. */
-  private linkRow(
-    node: number,
-    label: string | number,
-    definition: number,
-    event: number,
-    owner: string | null = null
-  ): void {
-    const { tape, graph } = this
+  private linkRow(node: number, owner: number, definition: number): void {
+    const { tape } = this
+    const event = this.eventOf(definition)
     const name = tape.string(event)!
-    const target = owner || tape.string(tape.named(definition, 'target'))
-    const isElsewhere = target !== null && target !== 'self'
-    const condition = this.condition(tape.named(definition, 'filters'))
-    const row = this.row(
-      label,
-      isElsewhere ? `${name} · ${target}` : condition ? `if ${condition}` : name,
-      rowBits(0, EVENT_LINK),
-      definition
-    )
-    const id = graph.strings.id(isElsewhere ? `${name}\n${target}` : name)
+    const target = this.targetOf(owner, definition)
+    const row = this.row(definition, rowBits(0, EVENT_LINK))
+    const id = tape.strings.id(target === null ? name : `${name}\n${target}`)
     this.mention(node, row, id * 2 + EVENTS, TRIGGERS, event)
   }
 
@@ -561,7 +528,7 @@ export class FlowDocument {
     const node = this.card(entry, EVENT, 0)
     this.release(node)
     this.begin()
-    this.row(tape.key(entry), '', EVENT_HEADER, entry)
+    this.row(entry, EVENT_HEADER)
     this.projectResponses(node, entry)
     this.end(node)
     this.define(node, tape.key(entry) * 2 + EVENTS)
@@ -577,29 +544,20 @@ export class FlowDocument {
       if (name === 'add' || name === 'remove') {
         const isAdd = name === 'add'
         const list = this.groupList(at)
-        const count = tape.kind(list) === ARRAY ? tape.childCount(list) : 1
-        const first = tape.string(tape.kind(list) === ARRAY ? (count ? list + 1 : NONE) : list)
-        const row = this.row(
-          isAdd ? 'Add' : 'Remove',
-          count === 1 && first !== null ? first : `${count} groups`,
-          rowBits(0, isAdd ? ADD_LINK : REMOVE_LINK),
-          at
-        )
+        const row = this.row(at, rowBits(0, isAdd ? ADD_LINK : REMOVE_LINK))
         const style = isAdd ? ADDS : REMOVES
         if (tape.kind(list) !== ARRAY) this.mentionGroup(node, row, list, style)
         else
           for (let item = list + 1; item < tape.after(list); item = tape.after(item))
             this.mentionGroup(node, row, item, style)
       } else if (name === 'trigger') {
-        const event = tape.kind(at) === STRING ? at : tape.named(at, 'event')
-        if (event !== NONE && tape.kind(event) === STRING) this.linkRow(node, 'Trigger', at, event)
-        else this.row('Trigger', '', 0, at)
-      } else if (name === 'filters') this.row('Only if', this.condition(at), 0, at)
-      else if (this.isStepList(at)) {
-        const steps = countOf(tape.childCount(at), 'step')
-        const row = this.row(this.labelOf(at), steps, rowBits(0, STEPS_LINK), at)
+        const event = this.eventOf(at)
+        if (event !== NONE && tape.kind(event) === STRING) this.linkRow(node, block, at)
+        else this.row(at)
+      } else if (name !== 'filters' && this.isStepList(at)) {
+        const row = this.row(at, rowBits(0, STEPS_LINK))
         // Builds another card, so what this one has so far is kept.
-        // Nested lists borrow the unused tail of the same four columns.
+        // Nested lists borrow the unused tail of the same columns.
         const start = this.rowStart
         const rows = this.rows
         this.rowStart += rows
@@ -608,7 +566,7 @@ export class FlowDocument {
         this.rows = rows
         const reference = this.addReference(node, row, NONE, CONTINUES, at)
         this.references[reference * REFERENCE + WIRE] = card
-      } else if (name !== 'weight') this.row(this.labelOf(at), this.summary(at), 0, at)
+      } else if (name !== 'weight') this.row(at)
     }
   }
 
@@ -619,16 +577,9 @@ export class FlowDocument {
     this.owners.set(node, owner)
     this.release(node)
     this.begin()
-    this.row(this.labelOf(list), '', rowBits(STEPS_IN, 0), list)
-    let index = 1
+    this.row(list, rowBits(STEPS_IN, 0))
     for (let at = list + 1; at < tape.after(list); at = tape.after(at)) {
-      const weight = tape.named(at, 'weight')
-      this.row(
-        `${index++}`,
-        weight === NONE ? '' : `weight ${tape.source(weight)}`,
-        rowBits(0, RESPOND, index > 2 ? DIVIDED : 0),
-        at
-      )
+      this.row(at, rowBits(0, RESPOND, at > list + 1 ? DIVIDED : 0))
       this.projectResponses(node, at)
     }
     this.end(node)
@@ -659,7 +610,86 @@ export class FlowDocument {
   private mentionGroup(node: number, row: number, entry: number, style: ReferenceStyle): void {
     const name = this.tape.string(entry)
     if (name !== null)
-      this.mention(node, row, this.graph.strings.id(name) * 2 + GROUPS, style, entry)
+      this.mention(node, row, this.tape.strings.id(name) * 2 + GROUPS, style, entry)
+  }
+
+  // What rows say
+
+  label(row: number): string {
+    const { graph, tape, names } = this
+    const node = graph.nodeOfRow(row)
+    const kind = kindOf(graph.look[node * 2]!)
+    if (kind === MENTIONED) return this.mentionOf(node)[0]
+    const own = graph.tag[node]!
+    const entry = this.entryOfRow(row)
+    if (!graph.indexOfRow(row)) {
+      const key = tape.keyText(own)
+      return kind === COMPONENT
+        ? names.component(key)
+        : kind === EVENT || kind === GROUP
+          ? key
+          : readableName(key)
+    }
+    if (kind === COMPONENT) {
+      if (graph.rowTag[row]! < 0) return `${-graph.rowTag[row]!} more`
+      const owner = this.propertyOf(own, entry)
+      // What is about the component as a whole has a name of its own.
+      const isWhole = owner === own && tape.kind(entry) !== STRING
+      return isWhole ? 'Triggers' : names.property(tape.keyText(owner))
+    }
+    if (graph.pinType(rightPin(row)) === RESPOND) return `${tape.indexOf(entry) + 1}`
+    const key = tape.keyText(entry)
+    return key === 'filters' ? 'Only if' : readableName(key)
+  }
+
+  detail(row: number): string {
+    const { graph, tape } = this
+    const node = graph.nodeOfRow(row)
+    const kind = kindOf(graph.look[node * 2]!)
+    if (kind === MENTIONED) {
+      const [text, target] = this.mentionOf(node)
+      return target ? `on ${target}` : isBuiltIn(text) ? 'built in' : 'missing'
+    }
+    const entry = this.entryOfRow(row)
+    if (!graph.indexOfRow(row))
+      return kind === COMPONENT && tape.kind(entry) !== OBJECT ? this.summary(entry) : ''
+    const type = graph.pinType(rightPin(row))
+    if (type === EVENT_LINK) {
+      const name = tape.string(this.eventOf(entry)) ?? ''
+      const target = this.targetOf(graph.tag[node]!, entry)
+      const condition = target === null ? this.condition(tape.named(entry, 'filters')) : ''
+      return target !== null ? `${name} · ${target}` : condition ? `if ${condition}` : name
+    }
+    if (type === ADD_LINK || type === REMOVE_LINK) {
+      const list = this.groupList(entry)
+      const isList = tape.kind(list) === ARRAY
+      const count = isList ? tape.childCount(list) : 1
+      const only = count === 1 ? tape.string(isList ? list + 1 : list) : null
+      return only ?? `${count} groups`
+    }
+    if (type === STEPS_LINK) return countOf(tape.childCount(entry), 'step')
+    if (type === RESPOND) {
+      const weight = tape.named(entry, 'weight')
+      return weight === NONE ? '' : `weight ${tape.source(weight)}`
+    }
+    if (kind === COMPONENT) return (graph.rowTag[row]! >= 0 && this.summary(entry)) || '…'
+    const key = tape.keyText(entry)
+    if (key === 'trigger') return ''
+    return key === 'filters' ? this.condition(entry) : this.summary(entry)
+  }
+
+  /** The name that a card stands for, and the other entity that has it, if somebody says so. */
+  private mentionOf(node: number): [name: string, target?: string] {
+    return this.namesOf(this.nameOf[node]!)
+  }
+
+  private namesOf(name: number): [name: string, target?: string] {
+    return this.tape.strings.text(name >> 1).split('\n') as [string, string?]
+  }
+
+  /** Whether a card stands for an event of another entity. */
+  isElsewhere(node: number): boolean {
+    return kindOf(this.graph.look[node * 2]!) === MENTIONED && !!this.mentionOf(node)[1]
   }
 
   /** A few words about a value. */
@@ -755,35 +785,12 @@ export class FlowDocument {
     this.rows = 0
   }
 
-  /** The number of the readable name of a key. The same few keys come up all the time. */
-  private labelOf(entry: number): number {
-    return this.named(0, entry, readableName)
-  }
-
-  private componentLabel(entry: number): number {
-    return this.named(1, entry, this.names.component)
-  }
-
-  private propertyLabel(entry: number): number {
-    return this.named(2, entry, this.names.property)
-  }
-
-  private named(list: number, entry: number, say: (key: string) => string): number {
-    const key = this.tape.key(entry)
-    let labels = this.labels[list]!
-    if (key >= labels.length) labels = this.labels[list] = grown(labels, key + 1)
-    const { strings } = this.graph
-    return (labels[key] ||= strings.id(say(strings.text(key))))
-  }
-
-  private row(label: string | number, detail: string, bits: number, entry: number): number {
-    const { strings } = this.graph
+  private row(entry: number, bits = 0): number {
     const at = this.rowStart + this.rows++
-    if (at === this.rowLabels.length)
-      for (const name of ['rowLabels', 'rowDetails', 'rowKinds', 'rowEntries'] as const)
-        this[name] = grown(this[name], at + 1, 0)
-    this.rowLabels[at] = typeof label === 'string' ? strings.id(label) : label
-    this.rowDetails[at] = detail ? strings.id(detail) : 0
+    if (at === this.rowKinds.length) {
+      this.rowKinds = grown(this.rowKinds, at + 1)
+      this.rowEntries = grown(this.rowEntries, at + 1)
+    }
     this.rowKinds[at] = bits
     this.rowEntries[at] = entry
     return at - this.rowStart
@@ -797,14 +804,11 @@ export class FlowDocument {
     const own = graph.tag[node]!
     for (let at = 0; at < rows; at++) {
       const source = this.rowStart + at
-      graph.setRow(
-        first + at,
-        this.rowLabels[source]!,
-        this.rowDetails[source]!,
-        this.rowKinds[source]!
-      )
+      graph.setRow(first + at, this.rowKinds[source]!)
       graph.rowTag[first + at] = this.rowEntries[source]! - own
     }
+    // The same rows can say something else now.
+    graph.rewrite(node)
     if (!graph.hasFlag(node, FRAME)) {
       const before = graph.box[node * 4 + 3]!
       graph.sizeNode(node, CARD_WIDTH, heightOf(rows))
@@ -821,11 +825,11 @@ export class FlowDocument {
     }
   }
 
-  /** The entry that a row shows. */
+  /** The entry that a row shows. That for properties without a row has the whole component. */
   entryOfRow(row: number): number {
     const { graph } = this
-    const node = graph.nodeOfRow(row)
-    return graph.tag[node] === NONE ? NONE : graph.tag[node]! + graph.rowTag[row]!
+    const own = graph.tag[graph.nodeOfRow(row)]!
+    return own === NONE ? NONE : own + Math.max(0, graph.rowTag[row]!)
   }
 
   entryOf(node: number): number {
@@ -995,18 +999,11 @@ export class FlowDocument {
   /** Shows a name that nothing in this file has, and wires all that mention it. */
   private mentionCard(name: number, near: number): void {
     const { graph } = this
-    const [text, target] = graph.strings.text(name >> 1).split('\n') as [string, string | undefined]
-    const node = graph.addNode(MENTIONED, target ? EXTERNAL : EXTERNAL | WARNING)
+    const [text, target] = this.namesOf(name)
+    const node = graph.addNode(MENTIONED, target || isBuiltIn(text) ? EXTERNAL : EXTERNAL | WARNING)
     graph.setRowCount(node, 1)
     const isEvent = (name & 1) === EVENTS
-    const detail = target ? `on ${target}` : text.startsWith('minecraft:') ? 'built in' : 'missing'
-    if (detail === 'built in') graph.setFlag(node, WARNING, false)
-    graph.setRow(
-      graph.firstRow[node]!,
-      graph.strings.id(text),
-      graph.strings.id(detail),
-      rowBits(isEvent ? EVENT_IN : GROUP_IN, 0)
-    )
+    graph.setRow(graph.firstRow[node]!, rowBits(isEvent ? EVENT_IN : GROUP_IN, 0))
     graph.sizeNode(node, CARD_WIDTH, heightOf(1))
     this.mentioned.push(node)
     this.owners.set(node, near)
@@ -1016,7 +1013,7 @@ export class FlowDocument {
 
   /** The card of an event or a component group. */
   cardOf(name: string, isGroup: boolean): number {
-    const id = this.graph.strings.find(name)
+    const id = this.tape.strings.find(name)
     const at = id * 2 + (isGroup ? GROUPS : EVENTS)
     return id < 0 || at >= this.target.length ? NONE : this.target[at]!
   }
@@ -1159,7 +1156,7 @@ export class FlowDocument {
   /** Names a card that stands for a name, because nothing in the file has a JSON pointer for it. */
   private mentionKey(node: number): string {
     const name = this.nameOf[node]!
-    const text = this.graph.strings.text(name >> 1).replace('\n', ' on ')
+    const text = this.tape.strings.text(name >> 1).replace('\n', ' on ')
     return `${(name & 1) === EVENTS ? 'event' : 'group'} ${text}`
   }
 
@@ -1405,6 +1402,9 @@ export class FlowDocument {
 }
 
 const countOf = (count: number, noun: string) => `${count} ${noun}${count === 1 ? '' : 's'}`
+
+/** Whether the game has something with this name, so nobody has to define it. */
+const isBuiltIn = (name: string) => name.startsWith('minecraft:')
 
 /** What an event definition consists of, next to what it is for. */
 const isPartOfTrigger = (key: string) => key === 'event' || key === 'target'

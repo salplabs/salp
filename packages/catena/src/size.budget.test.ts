@@ -30,7 +30,7 @@ async function bundle(entry: string) {
 it('keeps renderers out of public graph helpers', async () => {
   const code = await bundle('../bench/headless.ts')
   expect(code).toContain('leftPin')
-  expect(code).toContain('Strings')
+  expect(code).toContain('rowBits')
   expect(code).not.toContain('navigator')
   expect(gzipSync(code).length).toBeLessThan(512)
 }, 60_000)

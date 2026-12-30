@@ -58,15 +58,14 @@ function open(source = ENTITY) {
   return { document, flow, edit, replace }
 }
 
-const titleOf = ({ graph }: FlowDocument, node: number) =>
-  graph.strings.text(graph.label[graph.firstRow[node]!]!)
+const titleOf = (flow: FlowDocument, node: number) => flow.label(flow.graph.firstRow[node]!)
 
 /** Everything the graph shows, without the numbers of nodes and wires. */
 function describe(flow: FlowDocument): string[] {
   const { graph } = flow
   const nameOf = (node: number) =>
     kindOf(graph.look[node * 2]!) === MENTIONED
-      ? `? ${titleOf(flow, node)} ${graph.strings.text(graph.detail[graph.firstRow[node]!]!)}`
+      ? `? ${titleOf(flow, node)} ${flow.detail(graph.firstRow[node]!)}`
       : flow.tape.pointer(graph.tag[node]!)
   const lines: string[] = []
   for (let at = 0; at < graph.nodeCount; at++) {
@@ -74,9 +73,7 @@ function describe(flow: FlowDocument): string[] {
     const first = graph.firstRow[node]!
     const rows = []
     for (let row = first; row < first + graph.rowCount[node]!; row++)
-      rows.push(
-        `${graph.strings.text(graph.label[row]!)}=${graph.strings.text(graph.detail[row]!)}#${graph.row[row * 2 + 1]}`
-      )
+      rows.push(`${flow.label(row)}=${flow.detail(row)}#${graph.row[row * 2 + 1]}`)
     const parent = graph.parent[node]!
     lines.push(
       `${kindOf(graph.look[node * 2]!)} ${nameOf(node)} in ${parent === NONE ? '-' : nameOf(parent)}: ${rows.join(', ')} ${graph.box[node * 4 + 3]}`
@@ -208,9 +205,33 @@ it.each([3, 17, 99, 2024])(
     ]
     let { document, flow, edit } = open()
     let compared = 0
+    // What is on the screen: texts are only read again for cards that say they have changed.
+    let changes = flow.graph.watch()
+    let screen = new Map<number, string>()
+    const textsOf = (node: number) => {
+      const { graph } = flow
+      const first = graph.firstRow[node]!
+      return Array.from({ length: graph.rowCount[node]! }, (_, index) =>
+        [flow.label(first + index), flow.detail(first + index)].join('=')
+      ).join()
+    }
+    const drawScreen = () => {
+      const { graph } = flow
+      const live = new Set(graph.order.subarray(0, graph.nodeCount))
+      for (const node of screen.keys()) if (!live.has(node)) screen.delete(node)
+      for (const node of live)
+        if (!screen.has(node) || changes.contents.has(node)) screen.set(node, textsOf(node))
+      changes.clear()
+      for (const node of live) expect(screen.get(node)).toBe(textsOf(node))
+    }
     for (let step = 0; step < 3000; step++) {
       const { tape } = flow
-      if (step % 60 === 0 || tape.count < 8) ({ document, flow, edit } = open())
+      if (step % 60 === 0 || tape.count < 8) {
+        ;({ document, flow, edit } = open())
+        changes = flow.graph.watch()
+        screen = new Map()
+        drawScreen()
+      }
       const current = flow.tape
       const entry = 1 + random(current.count - 1)
       const memberStart = current.memberStart(entry)
@@ -244,6 +265,7 @@ it.each([3, 17, 99, 2024])(
           changes: [{ from: 0, to: document.text.length, insert: document.text.create(ENTITY) }]
         })
       }
+      drawScreen()
       if (step % 4) continue
       compared++
       const fresh = new FlowDocument(new EditorDocument(document.text.toString()))
@@ -295,10 +317,10 @@ it('calls components something else without building any card again', () => {
   const wires = Array.from(graph.wireTag)
   flow.setNames(names)
   const fresh = new FlowDocument(new EditorDocument(source), undefined, names)
-  const labels = ({ graph }: FlowDocument) =>
+  const labels = (flow: FlowDocument, { graph } = flow) =>
     Array.from(graph.order.subarray(0, graph.nodeCount), node =>
       Array.from({ length: graph.rowCount[node]! }, (_, index) =>
-        graph.strings.text(graph.label[graph.firstRow[node]! + index]!)
+        flow.label(graph.firstRow[node]! + index)
       )
     )
   expect(labels(flow)).toEqual(labels(fresh))

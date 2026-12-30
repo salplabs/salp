@@ -63,8 +63,8 @@ export interface FlowPaneOptions {
 /** Which wire it is, whatever number it has. */
 interface WireMark {
   readonly node: number
-  /** The number of the name that it leads to. */
-  readonly target: number
+  /** The name of what it leads to. */
+  readonly target: string
   readonly style: number
   /** Its place among those that look the same. */
   readonly index: number
@@ -74,7 +74,7 @@ interface WireMark {
 interface RowMark {
   readonly node: number
   readonly index: number
-  readonly label: number
+  readonly label: string
   /** How many rows its card had. */
   readonly count: number
 }
@@ -180,7 +180,7 @@ export class FlowPane implements Host {
     this.naming = flowNames([], this.state.now.showsKeys)
     this.flow = new FlowDocument(source.document, saved ?? undefined, this.naming)
     this.actions = new FlowActions(this.flow)
-    this.view = new GraphView(this.flow.graph, this)
+    this.view = new GraphView(this.flow.graph, this.flow, this)
     this.catalogs = new FlowCatalogs(filePath, source.document, () => {
       const { tape } = this.flow
       const version = tape.count ? tape.named(0, 'format_version') : NONE
@@ -262,8 +262,12 @@ export class FlowPane implements Host {
     this.stats.set(`${graph.nodeCount} cards · ${graph.wireCount} wires`)
     // Pins, rows and wires can be others now.
     if (view.scene.wirePin !== NONE) view.cancel()
-    view.scene.selectedWire = this.markedWire()
-    view.scene.selectedRow = this.rowOf(this.rowMark)
+    // In broken text nothing moved, and names can be half of what the marks know.
+    const { isBroken: isTorn } = flow.tape
+    if (!isTorn) {
+      view.scene.selectedWire = this.markedWire()
+      view.scene.selectedRow = this.rowOf(this.rowMark)
+    }
     const overlay = this.overlay.now
     if (overlay?.kind === 'palette') this.close()
     else if (overlay && !isBroken) {
@@ -282,7 +286,7 @@ export class FlowPane implements Host {
       }
     }
     const { count, wire } = this.selection.now
-    if (count || wire !== NONE) this.selected()
+    if (!isTorn && (count || wire !== NONE)) this.selected()
     view.invalidate()
   }
 
@@ -508,20 +512,21 @@ export class FlowPane implements Host {
     for (let wire = 0; wire < graph.wireEnd; wire++) {
       if (!graph.isWire(wire) || graph.wireStyle(wire) !== style) continue
       const isFrom = graph.nodeOfRow(graph.wireFrom(wire) >> 1) === node
-      if (isFrom && graph.label[graph.wireTo(wire) >> 1] === target) wires.push(wire)
+      if (isFrom && flow.label(graph.wireTo(wire) >> 1) === target) wires.push(wire)
     }
     return wires.sort((a, b) => flow.entryOfWire(a) - flow.entryOfWire(b))
   }
 
   private markWire(wire: number): void {
-    const { graph } = this.flow
+    const { flow } = this
+    const { graph } = flow
     if (wire === NONE || !graph.isWire(wire)) {
       this.wireMark = null
       return
     }
     const mark = {
       node: graph.nodeOfRow(graph.wireFrom(wire) >> 1),
-      target: graph.label[graph.wireTo(wire) >> 1]!,
+      target: flow.label(graph.wireTo(wire) >> 1),
       style: graph.wireStyle(wire)
     }
     this.wireMark = { ...mark, index: this.wiresLike(mark).indexOf(wire) }
@@ -533,25 +538,27 @@ export class FlowPane implements Host {
   }
 
   private markRow(row: number): RowMark | null {
-    const { graph } = this.flow
+    const { flow } = this
+    const { graph } = flow
     if (row === NONE) return null
     const node = graph.nodeOfRow(row)
-    const { [row]: label } = graph.label
-    return { node, index: graph.indexOfRow(row), label: label!, count: graph.rowCount[node]! }
+    const count = graph.rowCount[node]!
+    return { node, index: graph.indexOfRow(row), label: flow.label(row), count }
   }
 
   /** The row that a mark stands for now, or {@link NONE} if nobody can tell. */
   private rowOf(mark: RowMark | null): number {
-    const { graph } = this.flow
+    const { flow } = this
+    const { graph } = flow
     if (!mark || !graph.isLive(mark.node)) return NONE
     const { node, index, label } = mark
     const first = graph.firstRow[node]!
     const isSameCount = graph.rowCount[node] === mark.count
-    if (!index || (isSameCount && graph.label[first + index] === label)) return first + index
+    if (!index || (isSameCount && flow.label(first + index) === label)) return first + index
     // Steps have nothing but their number for a name.
-    if (!/^\d+$/.test(graph.strings.text(label)))
+    if (!/^\d+$/.test(label))
       for (let row = first + 1; row < first + graph.rowCount[node]!; row++)
-        if (graph.label[row] === label) return row
+        if (flow.label(row) === label) return row
     return isSameCount ? first + index : NONE
   }
 
@@ -588,12 +595,12 @@ export class FlowPane implements Host {
     // Both ends are in the same place of the file, so one edit follows the other as a single step.
     const node = graph.nodeOfRow(from >> 1)
     const type = graph.pinType(from)
-    const label = graph.label[from >> 1]
+    const label = flow.label(from >> 1)
     const group = this.nextGroup()
     if (!this.apply(actions.disconnect(wire), group) || !graph.isLive(node)) return
     const first = graph.firstRow[node]!
     for (let row = first; row < first + graph.rowCount[node]!; row++)
-      if (graph.pinType(rightPin(row)) === type && graph.label[row] === label) {
+      if (graph.pinType(rightPin(row)) === type && flow.label(row) === label) {
         this.connectPins(rightPin(row), to, false, group)
         return
       }
@@ -719,8 +726,8 @@ export class FlowPane implements Host {
   }
 
   title(node: number): string {
-    const { graph } = this.flow
-    return graph.strings.text(graph.label[graph.firstRow[node]!]!)
+    const { flow } = this
+    return flow.label(flow.graph.firstRow[node]!)
   }
 
   /** The name that a card has in the file, if what it shows is there. */
@@ -739,18 +746,16 @@ export class FlowPane implements Host {
 
   /** A card, and one of its rows if it is not the first one. */
   describePart(node: number, index: number): string {
-    const { graph } = this.flow
-    const { strings } = graph
+    const { flow } = this
     const title = this.title(node)
-    return index ? `${title} · ${strings.text(graph.label[graph.firstRow[node]! + index]!)}` : title
+    return index ? `${title} · ${flow.label(flow.graph.firstRow[node]! + index)}` : title
   }
 
   private describe(node: number, row: number): string {
-    const { graph } = this.flow
+    const { flow } = this
     const name = `${this.kindName(node)} ${this.title(node)}`
-    if (row === NONE || !graph.indexOfRow(row)) return name
-    const { strings } = graph
-    return `${name}: ${strings.text(graph.label[row]!)} ${strings.text(graph.detail[row]!)}`
+    if (row === NONE || !flow.graph.indexOfRow(row)) return name
+    return `${name}: ${flow.label(row)} ${flow.detail(row)}`
   }
 
   private describeWire(wire: number): string {
@@ -1025,9 +1030,10 @@ export class FlowPane implements Host {
 
   /** Adds an event or a group that so far is only mentioned. */
   private define(node: number): void {
-    const { graph } = this.flow
+    const { flow } = this
+    const { graph } = flow
     const isEvent = graph.pinType(leftPin(graph.firstRow[node]!)) === EVENT_IN
-    if (graph.strings.text(graph.detail[graph.firstRow[node]!]!).startsWith('on ')) {
+    if (flow.isElsewhere(node)) {
       this.tell('This event belongs to another entity.')
       return
     }

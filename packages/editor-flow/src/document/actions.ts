@@ -88,12 +88,8 @@ export class FlowActions {
 
   /** The event of another entity is not one that this file can trigger on itself. */
   canTarget(to: number): boolean {
-    const { graph } = this.flow
-    const target = graph.nodeOfRow(pinRow(to))
-    return (
-      kindOf(graph.look[target * 2]!) !== MENTIONED ||
-      !graph.strings.text(graph.detail[graph.firstRow[target]!]!).startsWith('on ')
-    )
+    const { flow } = this
+    return !flow.isElsewhere(flow.graph.nodeOfRow(pinRow(to)))
   }
 
   /** Whether a wire of legal types makes sense: it is not there yet, and there is somebody to ask. */
@@ -125,9 +121,7 @@ export class FlowActions {
 
   /** The name of the event or the component group that a pin on the left belongs to. */
   private nameOf(pin: number): string {
-    const { graph } = this.flow
-    const row = pinRow(pin)
-    return graph.strings.text(graph.label[row]!)
+    return this.flow.label(pinRow(pin))
   }
 
   connect(from: number, to: number, options: ConnectOptions = {}): Changes | Question | null {

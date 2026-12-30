@@ -296,7 +296,7 @@ describe('editing on a card', () => {
     const { graph } = flow
     const first = graph.firstRow[node]!
     for (let row = first; row < first + graph.rowCount[node]!; row++)
-      if (graph.strings.text(graph.label[row]!) === label) return row
+      if (flow.label(row) === label) return row
     throw new Error(`There is no ${label}`)
   }
 
