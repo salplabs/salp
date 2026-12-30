@@ -822,3 +822,47 @@ it('restores a trailing line property without mistaking commas in comments for s
   expect(document_.text.toString()).toBe('{"a":1, "x":2\n/* , */ , "b":3}')
   expect(form.active).toBe(row('x'))
 })
+
+it('finishes a large opening on subsequent frames and scrolls both ways', async () => {
+  const { form } = open(
+    Array.from({ length: 5000 }, (_, i) => i),
+    { progressive: true }
+  )
+  expect(form.isOpening).toBe(true)
+  for (let n = 0; n < 3 && form.isOpening; n++) await new Promise(requestAnimationFrame)
+  expect(form.rows.count).toBe(5000)
+  for (const at of [100, 101, 102, 101, 100, 4998, 0]) {
+    view.element.scrollTop = at * 28
+    view.element.dispatchEvent(new Event('scroll'))
+    expect(names()).toContain(String(at + 1))
+  }
+})
+
+it('uses the row schema for hover and only describes the settled row', () => {
+  vi.useFakeTimers()
+  try {
+    open(ENTITY, { shape: { loot: { description: 'Drops' } } })
+    const schema = vi.spyOn(view.form, 'schemaAt')
+    const first = line('name').firstElementChild!
+    const second = line('loot').firstElementChild!
+    pointer(first, 'pointerover', 0, 0)
+    pointer(second, 'pointerover', 0, 0)
+    expect(schema).not.toHaveBeenCalled()
+    expect(second.hasAttribute('title')).toBe(false)
+    vi.advanceTimersByTime(180)
+    expect(first.hasAttribute('title')).toBe(false)
+    expect(second.getAttribute('title')).toContain('Drops')
+  } finally {
+    vi.useRealTimers()
+  }
+})
+
+it('reaches the true end before the background listing completes', () => {
+  const { form } = open(
+    Array.from({ length: 5000 }, (_, i) => i),
+    { progressive: true }
+  )
+  press('End')
+  expect(form.active).toBe(4999)
+  expect(form.isOpening).toBe(false)
+})

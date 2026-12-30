@@ -1,7 +1,7 @@
 /** Everything that rows show is drawn by few elements: switches, swatches and bars are backgrounds. */
 const STYLE = `
 .form{--form-row:28px;--form-name:44%;position:relative;overflow:auto;height:100%;outline:none;background:var(--salp-surface);
- overscroll-behavior:contain;overflow-anchor:none;font-size:12px;color:var(--salp-text);
+ will-change:scroll-position;overscroll-behavior:contain;overflow-anchor:none;font-size:12px;color:var(--salp-text);
  user-select:none;-webkit-user-select:none;-webkit-tap-highlight-color:transparent}
 .form-fitted{background:none;height:auto;max-height:100%;flex:0 1 auto}
 .form-touch{--form-row:52px;font-size:15px;touch-action:pan-y}
@@ -64,11 +64,12 @@ const STYLE = `
 .form-annotated>.form-value{right:32%}
 .form-annotation{left:68%;right:56px;padding:0 6px}
 .form-alone>.form-value{display:none}
-.form-tools{will-change:transform;position:absolute;top:0;right:4px;height:var(--form-row);display:flex;align-items:center;gap:2px;z-index:1}
-.form-touch .form-tools,.form-tools[hidden]{display:none}
+.form-tools{contain:strict;width:46px;will-change:transform,opacity;position:absolute;top:0;right:4px;height:var(--form-row);display:flex;align-items:center;gap:2px;z-index:1}
+.form-touch .form-tools{display:none}
+.form-tools[hidden]{display:flex;opacity:0;pointer-events:none;visibility:hidden}
 .form-tools button{all:unset;width:22px;height:22px;border-radius:5px;text-align:center;font-size:15px;line-height:21px;color:var(--salp-text-muted)}
 .form-tools button:hover{background:var(--salp-state-hover);color:var(--salp-text)}
-.form-tools button[hidden]{display:none}
+.form-tools button[hidden]{display:block;visibility:hidden}
 .form-divider{position:absolute;top:0;bottom:0;left:var(--form-name);width:7px;margin-left:-4px;cursor:col-resize;touch-action:none}
 .form-divider:hover{background:linear-gradient(var(--salp-border-accented,var(--salp-border)) 0 0) center/1px 100% no-repeat}
 .form-touch .form-divider{display:none}

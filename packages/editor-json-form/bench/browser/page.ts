@@ -103,6 +103,8 @@ function problems(count: number, text = 'is not a name') {
   return issues
 }
 
+let firstScreen = 0,
+  complete = 0
 let groups = 0
 let edits = 0
 const pointer = (type: string, target: Element, clientX: number, clientY: number) =>
@@ -173,8 +175,11 @@ const actions: Record<string, (frame: number) => void> = {
 Object.assign(globalThis, {
   bench: {
     isReady: true,
+    opening: () => [firstScreen, complete],
     nextFrame,
     async open(count: number, isOpen: boolean, comments = false): Promise<void> {
+      const start = performance.now()
+      firstScreen = 0
       const source = entity(count)
       document_ = new EditorDocument(
         comments
@@ -185,11 +190,17 @@ Object.assign(globalThis, {
       )
       groups = count
       form = new FormDocument(document_, { comments: true })
-      view = new FormView(form, { drawn: () => {} })
+      view = new FormView(form, {
+        drawn: () => {
+          firstScreen ||= performance.now() - start
+        }
+      })
       document.getElementById('form')!.append(view.element)
-      if (isOpen) form.setOpen(0, true, true)
+      if (isOpen) form.setOpen(0, true, true, true)
+      while (form.isOpening) await nextFrame()
       answer(0, form.rows.count, count)
       await nextFrame()
+      complete = performance.now() - start
     },
     look(top: number): void {
       view.element.scrollTop = top

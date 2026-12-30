@@ -69,7 +69,8 @@ async function measure(browser, url, cpu) {
     const { max, parts } = await traceWork(browser, () =>
       evaluate(`bench.open(${GROUPS}, true, ${comments}).then(bench.nextFrame)`)
     )
-    return { median: max, p95: max, max, garbage: 0, parts }
+    const [first, complete] = await evaluate('bench.opening()')
+    return { median: max, p95: max, max, garbage: 0, parts, first, complete }
   }
   results['open, first time'] = await open()
   await evaluate('bench.close(), bench.nextFrame()')
@@ -146,6 +147,9 @@ await servePage(root, async url => {
         cell(of('p95'), limit[name]?.[0]),
         cell(of('max')),
         cell(of('garbage'), limit[name]?.[1], 1),
+        runs[0].results[name].complete
+          ? `first DOM ${of('first').toFixed(2)} ms, ready ${of('complete').toFixed(2)} ms`
+          : '',
         showsParts ? parts.join(', ') : ''
       )
     }

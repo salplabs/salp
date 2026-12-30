@@ -32,7 +32,7 @@ CONTROLS[NOTHING] = 'form-nothing'
 
 /** One line on the screen. It shows one row after the other, and writes only what is different. */
 export class RowElement {
-  readonly element: HTMLElement
+  readonly element: HTMLElement & { formLine?: RowElement }
   readonly name: HTMLElement
   readonly value: HTMLElement
   row = NONE
@@ -55,6 +55,7 @@ export class RowElement {
 
   constructor(owner: Document, id: string) {
     this.element = owner.createElement('div')
+    this.element.formLine = this
     this.element.id = id
     this.element.className = 'form-row'
     this.element.setAttribute('role', 'treeitem')
@@ -87,13 +88,13 @@ export class RowElement {
     if (y === this.y) return
     if (this.y < 0) this.element.style.display = ''
     this.y = y
-    // Each transform would be a layer of its own when the page is put together.
-    this.element.style.top = `${y}px`
+    this.element.style.transform = `translateY(${y}px)`
   }
 
   draw({ form, host, showsKeys }: FormView, row: number): void {
     const { rows, tape } = form
     const { element } = this
+    if (this.name.hasAttribute('title')) this.name.removeAttribute('title')
     this.row = row
     const kind = rows.kind[row]!
     const entry = rows.entry[row]!

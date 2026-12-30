@@ -47,6 +47,12 @@ The row builder merges ranges in source order and skips closed subtrees. Each bl
 
 Use **Comment out** or Ctrl/Cmd+/ on one authored object property. **Restore** validates a single property on demand. A quoted line comment also gets its own row after another member. The command wraps the original key, value and following comma, leaving a legal JSONC trailing comma when disabling the last member. Embedded block terminators split the wrapper into adjacent comments. Restore joins these fragments and checks the current neighbours and schema before committing one edit. Use Source for ambiguous groups of properties.
 
+## Progressive opening
+
+Standalone panes starting at the top use `progressive: true`. For large trees the model parses the full tape, then lists roughly the first 96 rows. The view resumes interrupted groups on subsequent frames. It checks a 3 ms budget after each 4,096-row batch. A long comment or group can exceed that target. The scrollbar grows as rows arrive. End finishes the list immediately. A structural edit, schema relist or filter change supersedes pending work. Saved scroll positions, active selections and paged forms use the synchronous path.
+
+The browser benchmark still waits for the full listing, schema answers and diagnostics. Opening rows report the busiest frame, the time to populate the first DOM rows and elapsed time to complete the opening draw. These measurements include fixture generation. The first DOM update precedes browser paint.
+
 ## Cache audit
 
 - **Removed** — the lowercased document, lowercase labels, filtered suggestion arrays, sorted open pointers, the last shape, per-shape member and position caches, the global property conversion cache and the validation regex map. Each lazy property owns its normalized schema.

@@ -108,11 +108,14 @@ export function validateDynamicKey(
     FormDynamicProperties,
     'keyPatterns' | 'keyPatternRequired' | 'namePatterns'
   > | null,
-  existing: Iterable<string>
+  existing: Iterable<string> | ((name: string) => boolean)
 ): string | null {
   const name = key.trim()
   if (!name) return 'Enter a name.'
-  for (const entry of existing) if (entry === name) return 'An entry with that name already exists.'
+  const duplicate = 'An entry with that name already exists.'
+  if (typeof existing === 'function') {
+    if (existing(name)) return duplicate
+  } else for (const entry of existing) if (entry === name) return duplicate
   if (!dynamic) return null
   const matches = (pattern: string) => compilePattern(pattern)?.test(name) ?? true
   const broken = dynamic.namePatterns.find(entry => !matches(entry.pattern))
