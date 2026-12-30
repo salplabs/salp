@@ -749,6 +749,62 @@ it('rejects broken delimiters, stale drafts and readonly comment edits', () => {
   expect(view.field.isOpen).toBe(false)
 })
 
+it('keeps the draft of a comment that edits elsewhere move, and gives the focus back', () => {
+  const form = openComments('{"n":1,"a":{"b":1}, // keep\n /* note */ "c":2}')
+  view.go(form.rows.count - 2)
+  press('Enter')
+  type(' mine ')
+  document_.edit({ changes: [{ from: 5, to: 6, insert: document_.text.create('1000') }] })
+  insert('"new":0, /* other */')
+  expect(isTyping()).toBe(true)
+  press('Enter')
+  expect(document_.text.toString()).toBe(
+    '{"new":0, /* other */"n":1000,"a":{"b":1}, // keep\n /* mine */ "c":2}'
+  )
+  click(line('a').querySelector('.form-annotation')!)
+  type(' lost')
+  const from = document_.text.toString().indexOf('keep')
+  document_.edit({ changes: [{ from, to: from + 4, insert: document_.text.create('theirs') }] })
+  expect(view.field.isOpen).toBe(false)
+  expect(document.activeElement).toBe(view.element)
+  expect(document_.text.toString()).toContain('// theirs\n')
+})
+
+it('restores the comment that was chosen after edits that move or remove others', () => {
+  const form = openComments('{"a":{}, /*"x":1,*/ "b":0, /*"y":2,*/ "c":0 /*one\ntwo*/}')
+  view.go(form.rows.count - 1)
+  expect(form.label(form.active)).toBe('Comment')
+  insert('/* new */')
+  expect(form.commentLine(form.active)).toBe('two*/')
+  form.remove([form.tape.find('/a')])
+  expect(form.commentLine(form.active)).toBe('two*/')
+
+  const chosen = view.rowsElement.querySelectorAll('.form-restore > .form-value')
+  view.flush()
+  const target = [...chosen].find(value => value.parentElement!.textContent!.includes('"y"'))!
+  pointer(target, 'pointerdown', 0, 0)
+  insert('\n//"z":3\n')
+  pointer(target, 'pointerup', 0, 0)
+  click(target)
+  expect(form.tape.find('/y')).not.toBe(NONE)
+  expect(form.tape.find('/z')).toBe(NONE)
+  expect(form.tape.find('/x')).toBe(NONE)
+})
+
+it('drags a setting past the comments between others', () => {
+  const form = openComments('{"a":1,\n// one\n"b":2,\n/* two */\n"c":3\n// end\n}')
+  const drag = (name: string, y: number) => {
+    const target = line(name).children[0]!
+    pointer(target, 'pointerdown', 10, row(name) * 28)
+    pointer(target, 'pointermove', 12, y)
+    pointer(target, 'pointerup', 12, y)
+  }
+  drag('a', 5 * 28)
+  expect(form.tape.keyText(form.tape.lastOf(0))).toBe('a')
+  drag('a', 0)
+  expect(form.tape.keyText(1)).toBe('a')
+})
+
 it('keeps comments outside a relisted group aligned and limits the DOM to the viewport', () => {
   const form = openComments('{"a":{ "b":1 }, // a\n "c":2 // c\n}')
   insert(' ')
@@ -792,6 +848,16 @@ it.each([
   form.undo()
   expect(form.tape.find('/x')).toBe(NONE)
   form.undo()
+  expect(document_.text.toString()).toBe(source)
+})
+
+it('restores a property right away that has a comment before its value', () => {
+  const source = '{"a": /* k */ 1}'
+  const form = openComments(source)
+  view.go(row('a'))
+  press('/', { ctrlKey: true })
+  expect(form.tape.find('/a')).toBe(NONE)
+  press('/', { ctrlKey: true })
   expect(document_.text.toString()).toBe(source)
 })
 

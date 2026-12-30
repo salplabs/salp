@@ -230,24 +230,28 @@ export class Gestures {
     const parent = tape.parent(rows.entry[dragged]!)
     const y = clientY - view.rowsElement.getBoundingClientRect().top
     const at = Math.round(y / rowHeight)
+    const group = rows.parent[dragged]!
+    const last = group === NONE ? rows.count : rows.after(group)
     let place = 0
     let line = NONE
     let nearest = Infinity
     let end = NONE
-    for (let row = 0; row <= rows.count; row++) {
-      const isInside = row < rows.count && isWithin(tape, rows.entry[row]!, parent)
-      if (isInside) end = row + 1
-      const isSibling =
-        isInside && rows.kind[row] === FIELD && tape.parent(rows.entry[row]!) === parent
-      if (!isSibling && !(row === end && end !== NONE)) continue
-      if (Math.abs(row - at) < nearest) {
-        nearest = Math.abs(row - at)
-        line = row
-        drag.to = place
-      }
-      if (!isSibling) break
+    const offer = (row: number) => {
+      const distance = Math.abs(row - at)
+      if (distance >= nearest) return
+      nearest = distance
+      line = row
+      drag.to = place
+    }
+    // Comments between the siblings belong to the group around them.
+    for (let row = group + 1; row < last; row++) {
+      if (!isWithin(tape, rows.entry[row]!, parent)) continue
+      end = row + 1
+      if (rows.kind[row] !== FIELD || tape.parent(rows.entry[row]!) !== parent) continue
+      offer(row)
       place++
     }
+    if (end !== NONE) offer(end)
     // Its own place becomes free, so everything behind it moves up.
     if (drag.to > tape.indexOf(rows.entry[dragged]!)) drag.to--
     this.drop.hidden = line === NONE

@@ -40,8 +40,9 @@ export class Field {
   private part = 0
   private control = 0
   private isName = false
+  /** Whether the comment of the row is edited instead of its value, and which kind it is. */
+  private commentEdit: 'line' | 'block' | null = null
   /** The version of the text after the last step that was written, or {@link NONE}. */
-  private commentEdit: { from: number; to: number; block: boolean; version: number } | null = null
   private written = NONE
   private isStepping = false
   private code: CodeField | null = null
@@ -94,24 +95,29 @@ export class Field {
     return [this.input, this.codeSlot]
   }
 
-  /** Edit just the body, leaving delimiters and the line ending outside the transaction. */
+  /** The body of the comment in a row, without its delimiters and the end of its line. */
+  private bodyOf(row: number) {
+    const { form } = this.view
+    const index = row === NONE ? NONE : form.commentIndex(row)
+    if (index === NONE) return null
+    const { text } = form.document
+    const from = form.comments!.start(index) + 2
+    let to = form.comments!.end(index)
+    const isBlock = text.slice(from - 2, from) === '/*'
+    if (isBlock) to -= 2
+    else if (text.slice(to - 1, to) === '\r') to--
+    return { from, to, isBlock, body: text.slice(from, to) }
+  }
+
   comment(row: number): void {
     this.finish(true)
     const { form } = this.view
-    const index = form.commentIndex(row)
-    if (index === NONE || !form.isEditable(row)) return
-    const ranges = form.comments!
-    const { text, version } = form.document
-    const start = ranges.start(index)
-    const block = text.slice(start, start + 2) === '/*'
-    const from = start + 2
-    let to = ranges.end(index)
-    if (block) to -= 2
-    else if (text.slice(to - 1, to) === '\r') to--
+    const found = this.bodyOf(row)
+    if (!found || !form.isEditable(row)) return
+    const { body, isBlock } = found
     this.open(row, false)
-    this.commentEdit = { from, to, block, version }
+    this.commentEdit = isBlock ? 'block' : 'line'
     this.control = TEXT
-    const body = text.slice(from, to)
     this.before = withoutReturns(body)
     this.hasReturns = body !== this.before
     this.input.setAttribute('aria-label', 'Edit comment')
@@ -261,9 +267,10 @@ export class Field {
   follow(): void {
     if (!this.isOpen) return
     const { form } = this.view
-    if (this.commentEdit && this.commentEdit.version !== form.document.version) return this.close()
     const row = form.rowAt(this.at!)
-    const isKnown = row !== NONE && (this.isName || form.control(row) > TOGGLE)
+    const isKnown = this.commentEdit
+      ? this.isSameComment(this.bodyOf(row))
+      : row !== NONE && (this.isName || form.control(row) > TOGGLE)
     const isPart = !this.isName && this.control === VECTOR
     if (!isKnown || (isPart && form.control(row) !== VECTOR)) {
       const { activeElement } = this.input.ownerDocument
@@ -279,6 +286,11 @@ export class Field {
       this.row = row
       this.place()
     }
+  }
+
+  /** Somebody else may have written another comment, or put one in its place. */
+  private isSameComment(found: { readonly body: string } | null, before = this.before): boolean {
+    return !!found && withoutReturns(found.body) === before
   }
 
   private choose(row: number, text?: string): void {
@@ -387,7 +399,7 @@ export class Field {
   private read(): unknown {
     const { text, control, view, row } = this
     const { form } = view
-    if (this.commentEdit && (this.commentEdit.block ? text.includes('*/') : text.includes('\n')))
+    if (this.commentEdit && text.includes(this.commentEdit === 'block' ? '*/' : '\n'))
       return undefined
     if (control === NUMBER || control === VECTOR) {
       const number = evaluateNumberExpression(text)
@@ -435,7 +447,7 @@ export class Field {
   }
 
   private leave(isApplied: boolean): boolean {
-    const { text, before, isName, row, written, view } = this
+    const { text, before, isName, row, written, view, commentEdit } = this
     const { form } = view
     if (!isApplied) {
       this.close()
@@ -444,14 +456,15 @@ export class Field {
       form.undo()
       return true
     }
-    const comment = this.commentEdit
     const value = isName ? text.trim() : this.read()
     this.close()
     if (value === undefined || (text === before && written === NONE)) return false
-    if (comment) {
-      const { from, to, version } = comment
-      if (version === form.document.version && form.isEditable(row))
+    if (commentEdit) {
+      const found = this.bodyOf(row)
+      if (this.isSameComment(found, before) && form.isEditable(row)) {
+        const { from, to } = found!
         form.apply([{ from, to, insert: form.document.text.create(value as string) }])
+      }
     } else if (isName) form.rename(form.rows.entry[row]!, value as string)
     else this.write(value, row)
     return false

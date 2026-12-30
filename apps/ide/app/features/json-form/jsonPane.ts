@@ -1,6 +1,6 @@
 import type { FormCommand } from '@salpland/editor-json-form/view'
 import { canRun, run } from '@salpland/editor-json-form/view'
-import type { FormIssue } from '@salpland/editor-json-form'
+import { COMMENT, type FormIssue } from '@salpland/editor-json-form'
 import { NONE } from '@salpland/json-source/tape'
 import { Text } from '@salpland/pegea/document'
 import { Cell } from '~/utils/cell'
@@ -256,7 +256,11 @@ export class JsonPane {
     const { text } = form.document
     let offset = 0
     if (form.isBroken) offset = tape.problem
-    else if (active !== NONE) offset = tape.start(rows.entry[active]!)
+    else if (active !== NONE)
+      offset =
+        rows.kind[active] === COMMENT
+          ? tape.comments.start(form.commentIndex(active))
+          : tape.start(rows.entry[active]!)
     const line = text.lineAt(offset)
     this.options.openSource?.({ line, character: offset - text.lineStart(line) })
   }

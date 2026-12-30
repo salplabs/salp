@@ -74,8 +74,9 @@ export interface Candidate {
 
 /** What a row shows, wherever it goes. An absent setting is known by its owner and name. */
 export interface Place {
-  readonly commentRow?: number
   readonly handle: number
+  /** Which comment before or behind the start of the value it is, or its end. */
+  readonly comment?: { readonly nth: number; readonly isAfter: boolean; readonly line: number }
   readonly name: string | null
   /** How far below its value a problem is, or 0. */
   readonly problem: number
@@ -1130,22 +1131,60 @@ export class FormDocument {
   /** What to remember of a row in order to find it after any edit. */
   placeAt(row: number): Place {
     const { rows } = this
+    if (rows.kind[row] === COMMENT) return this.placeOfComment(row)
     const entry = rows.entry[row]!
     return {
-      commentRow: rows.kind[row] === COMMENT ? row : undefined,
       handle: this.handleOf(entry),
       name: rows.kind[row] === ABSENT ? this.nameOf(row) : null,
       problem: rows.kind[row] === PROBLEM ? row - rows.of(entry) : 0
     }
   }
 
+  /** Comments have no numbers, so they are counted from the value before them or around them. */
+  private placeOfComment(row: number): Place {
+    const { rows, tape } = this
+    const ranges = this.comments!
+    const index = this.commentIndex(row)
+    const start = ranges.start(index)
+    const owner = rows.entry[row]!
+    const end = tape.after(owner)
+    let entry = owner
+    for (let at = owner + 1; at < end && tape.memberStart(at) < start; at = tape.after(at))
+      entry = at
+    const isAfter = start >= tape.end(entry)
+    const nth = index - ranges.lowerBound(isAfter ? tape.end(entry) : tape.start(entry))
+    const line = Math.max(0, -rows.detail[row]!)
+    return { handle: this.handleOf(entry), name: null, problem: 0, comment: { nth, isAfter, line } }
+  }
+
+  private rowOfComment(place: Place, entry: number): number {
+    const { rows, tape } = this
+    const { nth, isAfter, line } = place.comment!
+    const index = nth + this.comments!.lowerBound(isAfter ? tape.end(entry) : tape.start(entry))
+    const row = this.rowWithComment(index)
+    if (row === NONE) return NONE
+    // Behind the last one there, the same number belongs to a comment of another value.
+    const found = this.placeOfComment(row)
+    if (found.handle !== place.handle || found.comment!.isAfter !== isAfter) return NONE
+    const isThere = line && row + line < rows.count && rows.kind[row + line] === COMMENT
+    return isThere && rows.detail[row + line] === -line ? row + line : row
+  }
+
+  /** The first row of a comment that has rows of its own. */
+  private rowWithComment(index: number): number {
+    const { kind, detail, count } = this.rows
+    for (let row = 0; row < count; row++)
+      if (kind[row] === COMMENT && detail[row] === index) return row
+    return NONE
+  }
+
   /** The row of a place, or {@link NONE} if it is gone or in a closed group. */
-  rowAt({ handle, name, problem, commentRow }: Place): number {
+  rowAt(place: Place): number {
     const { rows } = this
-    if (commentRow !== undefined)
-      return commentRow < rows.count && rows.kind[commentRow] === COMMENT ? commentRow : NONE
+    const { handle, name, problem } = place
     const entry = this.entryOf(handle)
     if (entry === NONE) return NONE
+    if (place.comment) return this.rowOfComment(place, entry)
     const field = rows.of(entry)
     if (name === null) {
       for (let row = Math.min(field + problem, rows.count - 1); row > field; row--)
@@ -1495,7 +1534,8 @@ export class FormDocument {
             { from, to: from, insert: text.create('/*') },
             { from: to, to, insert: text.create('*/') }
           ]
-      return this.apply(changes) ? active : NONE
+      // A comment within the property has had a row before it.
+      return this.apply(changes) ? this.rowWithComment(ranges.lowerBound(from)) : NONE
     }
 
     const index = this.commentIndex(active)

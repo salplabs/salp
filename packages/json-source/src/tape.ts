@@ -753,7 +753,9 @@ export class Tape<T extends Source = Text> {
       first += size[first]!
     }
     let next = first
-    while (next < end && this.memberStart(next) < to) next += size[next]!
+    // Items whose start was lost in broken text are at the end of it, where nothing else has to be.
+    const behind = this.isBroken ? to + 1 : to
+    while (next < end && this.memberStart(next) < behind) next += size[next]!
     const close = start[container]! + length[container]! - 1 + delta
     const isObject = entries.kind[container] === OBJECT
     const isResync = (at: number) => {

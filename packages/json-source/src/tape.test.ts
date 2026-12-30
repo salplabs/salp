@@ -413,3 +413,15 @@ it('stops reading at the next member after editing a short block comment', () =>
   expect(furthest).toBeLessThan(1024)
   expect(tape.comments.multiline(0)).toBe(false)
 })
+
+it('reads an item again that has lost its start while the text was broken', () => {
+  const { document, tape, edit } = open('[{"a":1},{"b":2}]')
+  // Without its bracket, the second item begins where the broken part ends.
+  edit(9, 10, '')
+  expect(tape.isBroken).toBe(true)
+  edit(6, 6, ' ')
+  expect(tape.isBroken).toBe(true)
+  edit(10, 10, '{')
+  expect(tape.isBroken).toBe(false)
+  expect(dump(tape)).toEqual(dump(new Tape(document.text, new Strings())))
+})

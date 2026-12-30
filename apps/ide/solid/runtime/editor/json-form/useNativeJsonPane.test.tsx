@@ -301,3 +301,14 @@ it('toggles a property through the shared document history', async () => {
   await f.resource.redo()
   expect(f.resource.document.text.toString()).toBe(disabled)
 })
+
+it('opens the text at the comment that is active', async () => {
+  const f = await open(await resourceOf('{\n  "name": "Bee",\n  /* a */\n  "enabled": false\n}'))
+  f.show()
+  const pane = f.model().getSnapshot()
+  const openSource = vi.fn()
+  pane['options'] = { ...pane['options'], openSource }
+  pane.json.view.go(1)
+  pane.openSource()
+  expect(openSource).toHaveBeenCalledWith({ line: 2, character: 2 })
+})
