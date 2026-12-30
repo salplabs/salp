@@ -728,6 +728,76 @@ pub(crate) fn extract_document_data<'doc>(
     known_files: &BTreeSet<String>,
     entry: &mut EntryBuilder,
 ) -> BTreeMap<String, BTreeMap<String, Value>> {
+    let whole = json.map(Place::root);
+    extract_place(
+        instructions,
+        whole,
+        embedded,
+        lang,
+        file_path,
+        source,
+        commands,
+        pack_roots,
+        known_files,
+        entry,
+    )
+}
+
+/// A value and how the walk of its document gets there.
+pub(crate) struct Place<'doc> {
+    pub node: JsonNode<'doc>,
+    /// Of the rules' paths, or `None` at the root.
+    pub state: Option<PointerState>,
+    segments: Vec<(PointerSegment<'doc>, usize)>,
+}
+
+impl<'doc> Place<'doc> {
+    pub fn root(node: JsonNode<'doc>) -> Self {
+        Self {
+            node,
+            state: None,
+            segments: Vec::new(),
+        }
+    }
+
+    fn copy_segments(&self) -> Vec<(PointerSegment<'doc>, usize)> {
+        let copy = |segment: &PointerSegment<'doc>| match segment {
+            PointerSegment::Key(key) => PointerSegment::Key(key),
+            PointerSegment::Index(index) => PointerSegment::Index(*index),
+        };
+        self.segments
+            .iter()
+            .map(|(segment, _)| (copy(segment), 0))
+            .collect()
+    }
+
+    fn pointer(&self) -> String {
+        let mut path = PointerPath {
+            segments: self.copy_segments(),
+            ..PointerPath::default()
+        };
+        path.as_pointer().to_owned()
+    }
+}
+
+/// [`extract_document_data`] for the rows of one value.
+#[allow(clippy::too_many_arguments)]
+fn extract_place<'doc>(
+    instructions: &CompiledLightningInstructions,
+    place: Option<Place<'doc>>,
+    embedded: Option<&salp_bedrock_catalog::EmbeddedLanguages>,
+    lang: Option<&crate::LangDocument>,
+    file_path: &str,
+    source: &str,
+    commands: &dyn Fn(Option<NodeId>, &str) -> Arc<salp_language_analysis::CommandDocument>,
+    pack_roots: &PackRoots,
+    known_files: &BTreeSet<String>,
+    entry: &mut EntryBuilder,
+) -> BTreeMap<String, BTreeMap<String, Value>> {
+    let (json, state, above) = match place {
+        Some(place) => (Some(place.node), place.state, place.segments),
+        None => (None, None, Vec::new()),
+    };
     let mut schemas: BTreeMap<String, BTreeMap<String, Value>> = BTreeMap::new();
     let ExtractionScratch {
         segments,
@@ -740,6 +810,7 @@ pub(crate) fn extract_document_data<'doc>(
         rendered,
         ..PointerPath::default()
     };
+    pointer.segments.extend(above);
     let mut emit_at = |index: usize,
                        pointer_str: &str,
                        range: Option<std::ops::Range<usize>>,
@@ -925,7 +996,13 @@ pub(crate) fn extract_document_data<'doc>(
                 );
             }
         } else {
-            walk_compiled_paths(json, &instructions.paths, &mut pointer, &mut on_path_match);
+            walk_compiled_paths(
+                json,
+                &instructions.paths,
+                state,
+                &mut pointer,
+                &mut on_path_match,
+            );
         }
     }
     // Every script.query and the command calls share one parse. `select`
@@ -1370,6 +1447,186 @@ thread_local! {
     static SCRATCH: std::cell::Cell<Option<ExtractionScratch>> = const { std::cell::Cell::new(None) };
 }
 
+#[cfg(test)]
+thread_local! {
+    /// Values this thread's walks read.
+    pub(crate) static VALUES_READ: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// What the rows of a file depend on.
+pub(crate) struct Rules<'a> {
+    pub instructions: &'a CompiledLightningInstructions,
+    pub embedded: Option<&'a salp_bedrock_catalog::EmbeddedLanguages>,
+    pub file_path: &'a str,
+    pub commands: &'a dyn Fn(Option<NodeId>, &str) -> Arc<salp_language_analysis::CommandDocument>,
+    pub roots: &'a PackRoots,
+    pub known_files: &'a BTreeSet<String>,
+}
+
+impl Rules<'_> {
+    /// The rows of the document `new` that `change` made of `old`, whose rows
+    /// are `held`: `None` when they are the same. Only the smallest value
+    /// around the change is read. `Err` when more has to be: a rule above
+    /// reads into that value, or its strings are read as another language.
+    pub fn change(
+        &self,
+        held: &crate::LightningFileEntry,
+        old: JsonNode<'_>,
+        new: JsonNode<'_>,
+        change: salp_syntax::TextChange,
+    ) -> Result<Option<crate::LightningFileEntry>, ()> {
+        let instructions = self.instructions;
+        let paths = PointerAutomaton::new(&instructions.paths).map_err(drop)?;
+        let languages = self
+            .embedded
+            .filter(|_| {
+                let mut rules = instructions.rules.iter();
+                rules.any(|rule| rule.host == LightningHost::Embedded)
+            })
+            .map(|embedded| embedded.automaton());
+        let mut language = languages
+            .as_ref()
+            .map_or(PointerState::DEAD, |languages| languages.root());
+        let mut state = paths.root();
+        let mut place = Place::root(new);
+        let mut before = old;
+        // Whether a rule above emits this member's key, with its pointer.
+        let mut named = false;
+        // The array whose items a rule at it emits, which is then read whole.
+        let mut listed = None;
+        while let Some((segment, old, new)) = changed_child(before, place.node, change) {
+            let node = place.node;
+            if state.is_hit() {
+                let whole = |rule| {
+                    let rule = &instructions.rules[usize::from(rule)];
+                    rule.select == Field::Json || !rule.value_schema.is_empty()
+                };
+                if paths.rules(state).any(whole) {
+                    return Err(());
+                }
+            }
+            if !node.is_array() {
+                named = state.is_hit() || listed.is_some();
+                listed = None;
+            } else if state.is_hit() && listed.is_none() {
+                listed = Some((place.segments.len(), before, node, state, language, named));
+            }
+            (state, language) = match segment {
+                PointerSegment::Key(key) => (
+                    paths.key(state, key),
+                    languages
+                        .as_ref()
+                        .map_or(PointerState::DEAD, |l| l.key(language, key)),
+                ),
+                PointerSegment::Index(index) => (
+                    paths.index(state, index),
+                    languages
+                        .as_ref()
+                        .map_or(PointerState::DEAD, |l| l.index(language, index)),
+                ),
+            };
+            place.segments.push((segment, 0));
+            (before, place.node) = (old, new);
+            if state.is_dead() && language.is_dead() && listed.is_none() {
+                return held.moved(change).ok_or(());
+            }
+        }
+        if let Some((depth, old, new, ..)) = listed {
+            place.segments.truncate(depth);
+            (before, place.node) = (old, new);
+            (state, language, named) = listed.map(|at| (at.3, at.4, at.5)).unwrap();
+        }
+        if !language.is_dead() {
+            return Err(());
+        }
+        let pointer = place.pointer();
+        // A definition's schema is kept by its name, not by its place.
+        let defines = |rule: &LightningRule| {
+            let key = &instructions.keys[rule.key as usize];
+            !rule.value_schema.is_empty()
+                && held
+                    .rows_under(key, &pointer)
+                    .iter()
+                    .any(|rows| !rows.is_empty())
+        };
+        if instructions.rules.iter().any(defines) {
+            return Err(());
+        }
+        let extract = |place: Place<'_>, commands: &dyn Fn(Option<NodeId>, &str) -> _| {
+            let mut entry = EntryBuilder::default();
+            let schemas = extract_place(
+                instructions,
+                Some(place),
+                None,
+                None,
+                self.file_path,
+                "",
+                commands,
+                self.roots,
+                self.known_files,
+                &mut entry,
+            );
+            let rows = entry.finish(held.file_type.clone(), BTreeMap::new());
+            schemas.is_empty().then_some(rows).ok_or(())
+        };
+        place.state = Some(state);
+        let old = Place {
+            node: before,
+            state: place.state,
+            segments: place.copy_segments(),
+        };
+        // Shared commands are those of the new text.
+        let old = extract(old, &|_, source| {
+            let (command, ..) = salp_language_analysis::embedded_command_source(source);
+            Arc::new(salp_language_analysis::CommandDocument::new(command))
+        })?;
+        let new = extract(place, self.commands)?;
+        let moved = held.moved(change).ok_or(())?;
+        let edited = moved
+            .as_ref()
+            .unwrap_or(held)
+            .with_rows(&pointer, named, &old, &new)
+            .ok_or(())?;
+        Ok(edited.or(moved))
+    }
+}
+
+/// The value in both containers that holds all of `change`. What is around it
+/// parses the same in both: the text before it is the same, and so is the text
+/// after the end it has in both.
+fn changed_child<'a, 'b>(
+    old: JsonNode<'a>,
+    new: JsonNode<'b>,
+    change: salp_syntax::TextChange,
+) -> Option<(PointerSegment<'b>, JsonNode<'a>, JsonNode<'b>)> {
+    let holds = |old: JsonNode<'_>, new: JsonNode<'_>| {
+        let (a, b) = (old.span(), new.span());
+        old.kind() == new.kind()
+            && !old.is_incomplete()
+            && !new.is_incomplete()
+            && a.start == b.start
+            && a.start < change.start
+            && change.old_end < a.end
+            && change.new_end < b.end
+            && a.end - change.old_end == b.end - change.new_end
+    };
+    if let (Some(old), Some(new)) = (old.as_object(), new.as_object()) {
+        return old
+            .members()
+            .zip(new.members())
+            .take_while(|(_, new)| new.key.span().start < change.start)
+            .find(|(old, new)| holds(old.value, new.value))
+            .map(|(old, new)| (PointerSegment::Key(new.key.as_str()), old.value, new.value));
+    }
+    let (old, new) = (old.as_array()?, new.as_array()?);
+    old.iter()
+        .zip(new.iter())
+        .take_while(|(_, new)| new.span().start < change.start)
+        .enumerate()
+        .find(|(_, (old, new))| holds(*old, *new))
+        .map(|(index, (old, new))| (PointerSegment::Index(index), old, new))
+}
+
 /// An emptied `items` as a vector of another element type with the same
 /// layout, here only a longer borrow; collecting in place keeps the allocation.
 fn recycle<T, U>(mut items: Vec<T>) -> Vec<U> {
@@ -1597,6 +1854,7 @@ fn walk_schema_strings<'doc>(
 fn walk_compiled_paths<'doc>(
     value: JsonNode<'doc>,
     paths: &[u8],
+    state: Option<PointerState>,
     source_path: &mut PointerPath<'doc>,
     on_match: &mut impl FnMut(usize, &mut PointerPath<'doc>, JsonNode<'doc>),
 ) {
@@ -1604,7 +1862,8 @@ fn walk_compiled_paths<'doc>(
     let Ok(automaton) = PointerAutomaton::new(paths) else {
         return;
     };
-    walk_paths(&automaton, value, automaton.root(), source_path, on_match);
+    let state = state.unwrap_or(automaton.root());
+    walk_paths(&automaton, value, state, source_path, on_match);
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1619,6 +1878,8 @@ fn walk_paths_and_embedded<'doc>(
     on_path: &mut impl FnMut(usize, &mut PointerPath<'doc>, JsonNode<'doc>),
     on_embedded: &mut impl FnMut(NodeId, &'doc str, EmbeddedKind, &mut PointerPath<'doc>),
 ) {
+    #[cfg(test)]
+    VALUES_READ.set(VALUES_READ.get() + 1);
     if emb_state.is_dead() {
         walk_paths(path_aut, value, path_state, source_path, on_path);
         return;
@@ -1804,6 +2065,8 @@ fn walk_paths<'doc>(
     source_path: &mut PointerPath<'doc>,
     on_match: &mut impl FnMut(usize, &mut PointerPath<'doc>, JsonNode<'doc>),
 ) {
+    #[cfg(test)]
+    VALUES_READ.set(VALUES_READ.get() + 1);
     if state.is_hit() {
         for rule in automaton.rules(state) {
             on_match(usize::from(rule), source_path, value);
@@ -2157,6 +2420,7 @@ mod tests {
         walk_compiled_paths(
             document.root().unwrap(),
             &compiled,
+            None,
             &mut pointer,
             &mut |rule, path, _| seen.push((rule, path.as_pointer().to_owned())),
         );

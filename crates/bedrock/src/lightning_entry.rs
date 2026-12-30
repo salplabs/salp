@@ -515,6 +515,148 @@ impl LightningFileEntry {
         [&rows[exact_start..exact_end], &rows[below_start..below_end]]
     }
 
+    /// These rows after a `change` of the file that none of them is about:
+    /// `Some(None)` when no position moves, `None` when one is inside.
+    pub(crate) fn moved(&self, change: salp_syntax::TextChange) -> Option<Option<Self>> {
+        // Other ranges are places in a string.
+        let of_file: Vec<bool> = self
+            .key_names()
+            .iter()
+            .map(|name| self.text(*name).starts_with("use:"))
+            .collect();
+        let mut ranges = self.row_ranges().to_vec();
+        let mut moved = false;
+        for (range, key) in ranges.iter_mut().zip(self.row_keys()) {
+            if !of_file[*key as usize] || *range == NO_RANGE || range.end <= change.start {
+                continue;
+            }
+            if range.start < change.old_end {
+                return None;
+            }
+            moved |= change.old_end != change.new_end;
+            let place = |at: u32| at - change.old_end + change.new_end;
+            *range = Span::new(place(range.start), place(range.end));
+        }
+        Some(moved.then(|| {
+            let mut entry = self.clone();
+            let start = entry.spans.len() - ranges.len();
+            entry.spans[start..].copy_from_slice(&ranges);
+            entry
+        }))
+    }
+
+    /// These rows with those of `rows` in place of those of `old`, all at
+    /// `scope` or below: `Some(None)` when they are the same, `None` when only
+    /// a full extraction knows their order or keys. With `named`, rows at
+    /// `scope` before them stay.
+    pub(crate) fn with_rows(
+        &self,
+        scope: &str,
+        named: bool,
+        old: &Self,
+        rows: &Self,
+    ) -> Option<Option<Self>> {
+        if old.rows().eq(rows.rows()) {
+            return Some(None);
+        }
+        let paths = self.row_paths();
+        let inside = |path: &Span| {
+            let rest = self.text(*path).strip_prefix(scope);
+            rest.is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
+        };
+        let end = paths.iter().rposition(inside)? + 1;
+        let start = end.checked_sub(old.row_count())?;
+        let mut others = paths[..start].iter();
+        if start == end
+            || !(start..end).map(|at| self.row_at(at)).eq(old.rows())
+            || others.any(|path| inside(path) && !(named && self.text(*path) == scope))
+        {
+            return None;
+        }
+        // Texts of replaced rows stay behind until they are half of it all.
+        let used = |spans: &[Span]| {
+            let own = spans.iter().filter(|span| span.start & IN_SOURCE == 0);
+            own.map(|span| span.len()).sum::<u32>() as usize
+        };
+        let live = used(paths) + used(self.row_values());
+        if self.text.len() > 2 * live + 1024 {
+            return None;
+        }
+        let keys = rows
+            .key_names()
+            .iter()
+            .map(|name| self.key_index(rows.text(*name)))
+            .collect::<Option<Vec<u32>>>()?;
+        let offset = self.text.len() as u32;
+        let text = [&*self.text, &*rows.text].concat();
+        let added = |spans: &[Span]| -> Vec<Span> {
+            let place = |span: &Span| Span::new(span.start + offset, span.end + offset);
+            spans.iter().map(place).collect()
+        };
+        let splice =
+            |old: &[Span], new: &[Span]| [&old[..start], &added(new), &old[end..]].concat();
+        let new_keys: Vec<u32> = rows
+            .row_keys()
+            .iter()
+            .map(|key| keys[*key as usize])
+            .collect();
+        let row_keys = [
+            &self.row_keys()[..start],
+            &new_keys,
+            &self.row_keys()[end..],
+        ]
+        .concat();
+        let row_values = splice(self.row_values(), rows.row_values());
+        let mut spans = splice(paths, rows.row_paths());
+        spans.extend_from_slice(&row_values);
+        spans.extend_from_slice(self.key_names());
+        let mut numbers = row_keys.clone();
+        let mut ends = 0;
+        for key in 0..self.keys {
+            if self.row_keys()[start..end].contains(&key) || new_keys.contains(&key) {
+                let mut values: Vec<Span> = row_keys
+                    .iter()
+                    .zip(&row_values)
+                    .filter(|(row, _)| **row == key)
+                    .map(|(_, value)| *value)
+                    .collect();
+                let slice = |span: &Span| resolve(&text, self.source.as_deref(), *span);
+                values.sort_unstable_by(|a, b| slice(a).cmp(slice(b)));
+                values.dedup_by(|b, a| slice(a) == slice(b));
+                if values.is_empty() {
+                    return None;
+                }
+                spans.extend_from_slice(&values);
+                ends += values.len() as u32;
+            } else {
+                let values = self.key_values(key as usize).spans;
+                spans.extend_from_slice(values);
+                ends += values.len() as u32;
+            }
+            numbers.push(ends);
+        }
+        let ranges = |entry: &Self| match entry.row_ranges() {
+            [] => vec![NO_RANGE; entry.row_count()],
+            ranges => ranges.to_vec(),
+        };
+        let held = ranges(self);
+        let ranges = [&held[..start], &ranges(rows), &held[end..]].concat();
+        if ranges.iter().any(|range| *range != NO_RANGE) {
+            spans.extend_from_slice(&ranges);
+        }
+        Some(Some(Self {
+            file_type: self.file_type.clone(),
+            text: text.into(),
+            source: self.source.clone(),
+            spans: spans.into(),
+            rows: row_keys.len() as u32,
+            numbers: numbers.into(),
+            keys: self.keys,
+            extra: self.extra.clone(),
+            row_index: RowIndex::default(),
+        }))
+    }
+
     pub fn row(&self, index: usize) -> Option<Row<'_>> {
         (index < self.row_count()).then(|| self.row_at(index))
     }

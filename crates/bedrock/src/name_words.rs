@@ -3,6 +3,7 @@
 //! translation key.
 
 use crate::SortedNames;
+use salp_syntax::{Revision, TextChange};
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
@@ -71,8 +72,16 @@ fn count(counts: &mut Counts, word: &str, added: bool) -> bool {
 }
 
 impl WordCounts {
-    pub(crate) fn change(&mut self, before: Option<&str>, after: Option<&str>) -> bool {
-        let words = |text: Option<&str>| text.map(|text| NameWords::of(text, false));
+    /// A file has the words of `after` instead of those of `before`. Reads
+    /// only the words an edit touches, and the rest for those that differ.
+    pub(crate) fn change(&mut self, before: Option<&Revision>, after: Option<&Revision>) -> bool {
+        if let (Some(before), Some(after)) = (before, after) {
+            let Some(change) = before.change_to(after) else {
+                return false;
+            };
+            return self.edit(before, after, change);
+        }
+        let words = |text: Option<&Revision>| text.map(|text| NameWords::of(text, false));
         let before = words(before).unwrap_or_default();
         let after = words(after).unwrap_or_default();
         if before == after {
@@ -89,6 +98,52 @@ impl WordCounts {
                 .filter(|word| !new.prefixes.contains(word))
             {
                 changed |= count(&mut self.prefixes, word, added);
+            }
+        }
+        changed
+    }
+
+    fn edit(&mut self, before: &str, after: &str, change: TextChange) -> bool {
+        // The words touching the change, and what follows them.
+        let start = before[..change.start as usize]
+            .trim_end_matches(is_word)
+            .len();
+        let window = |text: &'_ str, end: u32| {
+            let rest = &text[end as usize..];
+            let tail = rest.trim_start_matches(is_word);
+            let next = tail.chars().next().map_or(0, char::len_utf8);
+            start..text.len() - tail.len() + next
+        };
+        let old = &before[window(before, change.old_end)];
+        let new = &after[window(after, change.new_end)];
+        let mut words: [Vec<(&str, bool)>; 2] = Default::default();
+        for (text, words) in [old, new].into_iter().zip(&mut words) {
+            each_word(text, |word, dotted, prefix| {
+                if dotted {
+                    words.push((trim(word), false));
+                }
+                if prefix {
+                    words.push((word, true));
+                }
+            });
+            words.sort_unstable();
+            words.dedup();
+        }
+        let [old, new] = words;
+        let mut changed = false;
+        for (words, others, text, added) in [(&old, &new, after, false), (&new, &old, before, true)]
+        {
+            for &(word, prefix) in words {
+                // The file counts once, however often it has the word.
+                if others.contains(&(word, prefix)) || has_word(text, word, prefix) {
+                    continue;
+                }
+                let counts = if prefix {
+                    &mut self.prefixes
+                } else {
+                    &mut self.words[shard(word)]
+                };
+                changed |= count(counts, word, added);
             }
         }
         changed
@@ -112,21 +167,16 @@ impl NameWords {
         let mut dotted = Vec::new();
         let mut others = Vec::new();
         let mut prefixes = Vec::new();
-        for part in source.split_inclusive(|c| !is_word(c)) {
-            let word = part.trim_end_matches(|c| !is_word(c));
-            if !word.contains(char::is_alphabetic) {
-                continue;
+        each_word(source, |word, is_dotted, prefix| {
+            if prefix {
+                prefixes.push(word);
             }
-            if word.contains(['.', ':']) {
-                let next = part[word.len()..].chars().next();
-                if word.ends_with(is_separator) && matches!(next, Some('"' | '\'' | '`' | '$')) {
-                    prefixes.push(word);
-                }
+            if is_dotted {
                 dotted.push(trim(word));
             } else if plain {
                 others.push(trim(word));
             }
-        }
+        });
         Self {
             dotted: SortedNames::new(dotted),
             plain: SortedNames::new(others),
@@ -153,6 +203,45 @@ impl NameWords {
     pub(crate) fn has_prefixes(&self) -> bool {
         !self.prefixes.is_empty()
     }
+}
+
+/// Call `visit` with each word that has a letter, whether it has a `.` or `:`,
+/// and whether something is appended to it.
+fn each_word<'a>(source: &'a str, mut visit: impl FnMut(&'a str, bool, bool)) {
+    for part in source.split_inclusive(|c| !is_word(c)) {
+        let word = part.trim_end_matches(|c| !is_word(c));
+        if !word.contains(char::is_alphabetic) {
+            continue;
+        }
+        let dotted = word.contains(['.', ':']);
+        let next = part[word.len()..].chars().next();
+        let prefix =
+            dotted && word.ends_with(is_separator) && matches!(next, Some('"' | '\'' | '`' | '$'));
+        visit(word, dotted, prefix);
+    }
+}
+
+/// Whether `text` has the trimmed `word`, or with `prefix` the whole one that
+/// something is appended to.
+fn has_word(text: &str, word: &str, prefix: bool) -> bool {
+    memchr::memmem::find_iter(text.as_bytes(), word).any(|at| {
+        let start = text[..at].trim_end_matches(is_word).len();
+        let end = at + word.len();
+        let tail = text[end..].trim_start_matches(is_word);
+        let next = tail.chars().next().map_or(0, char::len_utf8);
+        let mut found = false;
+        each_word(
+            &text[start..text.len() - tail.len() + next],
+            |other, dotted, is_prefix| {
+                found |= if prefix {
+                    is_prefix && other == word
+                } else {
+                    dotted && trim(other) == word
+                };
+            },
+        );
+        found
+    })
 }
 
 pub(crate) fn is_word(c: char) -> bool {
@@ -189,9 +278,59 @@ mod tests {
     }
 
     #[test]
+    fn random_edits_count_like_whole_texts() {
+        let mut seed = 0x1234_5671_u32;
+        let mut next = move |bound: usize| {
+            seed ^= seed << 13;
+            seed ^= seed >> 17;
+            seed ^= seed << 5;
+            seed as usize % bound
+        };
+        let parts = [
+            "a.b", "demo:", "demo:x", ".", ":", "/", "é.ü", "a", "1.5", "\"", "'", " ", "$", "`",
+            "_", "\n", "a.b.", "-",
+        ];
+        let mut texts = vec![Revision::from(""); 3];
+        let mut counts = WordCounts::default();
+        for text in &texts {
+            counts.change(None, Some(text));
+        }
+        for step in 0..20_000 {
+            let file = next(texts.len());
+            let old = texts[file].clone();
+            let boundary = |at: usize| (0..=at).rev().find(|at| old.is_char_boundary(*at)).unwrap();
+            let (a, b) = (boundary(next(old.len() + 1)), boundary(next(old.len() + 1)));
+            let start = a.min(b);
+            let limit = if old.len() > 60 { 60 } else { 3 };
+            let end = boundary(a.max(b).min(start + limit).max(start));
+            let new: String = (0..next(4)).map(|_| parts[next(parts.len())]).collect();
+            let text = Revision::from([&old[..start], &new, &old[end..]].concat().as_str());
+            let held = counts.clone();
+            let changed = counts.change(Some(&old), Some(&text));
+            texts[file] = text;
+            let mut fresh = WordCounts::default();
+            for text in &texts {
+                fresh.change(None, Some(text));
+            }
+            assert!(
+                counts.words == fresh.words,
+                "step {step}: {old:?} to {:?}",
+                texts[file]
+            );
+            assert_eq!(counts.prefixes, fresh.prefixes, "step {step}");
+            let keys = |counts: &WordCounts| {
+                let all = counts.words.iter().chain([&counts.prefixes]);
+                all.map(|counts| counts.keys().cloned().collect())
+                    .collect::<Vec<Vec<_>>>()
+            };
+            assert_eq!(changed, keys(&held) != keys(&fresh), "step {step}");
+        }
+    }
+
+    #[test]
     fn an_edit_copies_only_the_shards_of_its_words() {
         let mut counts = WordCounts::default();
-        let text = |i: usize| format!("\"demo.word_{i}\"");
+        let text = |i: usize| Revision::from(format!("\"demo.word_{i}\"").as_str());
         for i in 0..1000 {
             assert!(counts.change(None, Some(&text(i))));
         }

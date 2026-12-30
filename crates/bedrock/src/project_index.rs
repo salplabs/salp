@@ -1226,6 +1226,71 @@ pub(crate) fn lightning_entry_for_file(
     Some(entry.finish(file_type, schemas))
 }
 
+/// The rows of a JSON file after an edit of `old` made it `new`; see
+/// [`Rules::change`](crate::lightning_cache::Rules::change). `held` are those
+/// of `old`.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn edited_lightning_entry(
+    path: &str,
+    held: &LightningFileEntry,
+    old: &salp_json::JsonDocument,
+    new: &salp_json::JsonDocument,
+    catalog: &BedrockCatalog,
+    pack_roots: &PackRoots,
+    known_files: &BTreeSet<String>,
+    commands: &dyn Fn(
+        Option<salp_json::NodeId>,
+        &str,
+    ) -> Arc<salp_language_analysis::CommandDocument>,
+) -> Result<Option<LightningFileEntry>, ()> {
+    if !old.is_tolerant() || !new.is_tolerant() {
+        return Err(());
+    }
+    let change = old.revision().change_to(new.revision()).ok_or(())?;
+    let (old, root) = (old.root().ok_or(())?, new.root().ok_or(())?);
+    let kind = &*held.file_type;
+    let transformed = match kind {
+        "ui" => salp_bedrock_catalog::is_transformed_ui(new.source()),
+        _ => salp_bedrock_catalog::is_transformed_revision(new.revision()),
+    };
+    let marked = held.data(salp_bedrock_catalog::TRANSFORMED_KEY).is_some();
+    let instructions = compiled_lightning(catalog, kind).ok_or(())?;
+    // Declarations can depend on any part of the file. They are few, and their
+    // walk goes nowhere else.
+    let declared = catalog.schema_index_values(kind, root);
+    if transformed != marked {
+        return Err(());
+    }
+    let embedded = catalog.embedded_languages(kind).ok();
+    let rules = crate::lightning_cache::Rules {
+        instructions: &instructions,
+        embedded: embedded.as_ref(),
+        file_path: path,
+        commands,
+        roots: pack_roots,
+        known_files,
+    };
+    let edited = rules.change(held, old, root, change)?;
+    // They come after the rows of rules, unless those have them already.
+    let before = catalog.schema_index_values(kind, old);
+    if declared != before || edited.is_some() {
+        let entry = edited.as_ref().unwrap_or(held);
+        let has = |entry: &LightningFileEntry, row: &salp_bedrock_catalog::SchemaIndexValue| {
+            let mut at = entry.rows_for_key(&row.cache_key);
+            at.any(|other| other.to_index_value() == *row)
+        };
+        // One that is gone may have had a row of its own.
+        if !declared.iter().all(|row| has(entry, row))
+            || before
+                .iter()
+                .any(|row| !declared.contains(row) && has(entry, row))
+        {
+            return Err(());
+        }
+    }
+    Ok(edited)
+}
+
 /// Distinct indexed reference sites, ordered by file and JSON pointer.
 pub struct LensReferences<'a> {
     pub value: String,

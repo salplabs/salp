@@ -231,7 +231,7 @@ mod tests {
     fn used_with(key: &str, text: &str, content: &ContentIdentifiers) -> bool {
         let key = AuthoredKey::new(key, Some("demo")).unwrap_or_else(|| panic!("{key} is checked"));
         let mut counts = WordCounts::default();
-        counts.change(None, Some(text));
+        counts.change(None, Some(&text.into()));
         let none = WordCounts::default();
         let used = |counts, outputs: &[Arc<NameWords>]| {
             key.used(&KeyUses {

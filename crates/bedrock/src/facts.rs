@@ -20,8 +20,8 @@ use crate::pack_spider::{
     EVENT_USES, GROUP_USES,
 };
 use crate::project_index::{
-    ends_with_ignore_ascii_case, file_contribution, lightning_entry_for_file,
-    BedrockLanguageInputs, BedrockProjectIndexParts, ProjectTranslations,
+    edited_lightning_entry, ends_with_ignore_ascii_case, file_contribution,
+    lightning_entry_for_file, BedrockLanguageInputs, BedrockProjectIndexParts, ProjectTranslations,
 };
 use crate::project_index_session::Source;
 use crate::translation_uses::{
@@ -137,11 +137,25 @@ impl<'a> Input<'a> {
         paths: &BTreeSet<String>,
         languages: &BedrockLanguageInputs,
     ) -> Option<SharedLightningEntry> {
+        let document = OnceCell::new();
+        self.extract_edit(path, roots, paths, languages, None, &document)
+    }
+
+    /// [`Self::extract`], starting from the rows of the document before an
+    /// edit. Those are returned themselves when none changed.
+    fn extract_edit(
+        self,
+        path: &str,
+        roots: &PackRoots,
+        paths: &BTreeSet<String>,
+        languages: &BedrockLanguageInputs,
+        held: Option<(&SharedLightningEntry, &JsonDocument)>,
+        document: &OnceCell<Arc<JsonDocument>>,
+    ) -> Option<SharedLightningEntry> {
         let text = self.text();
         if text.is_empty() && self.bytes().is_none() {
             return None;
         }
-        let document = OnceCell::new();
         let json = || document.get_or_init(|| self.read_json());
         let kind = kind_with(path, roots, json)?;
         let parsed = indexes_json(path, text)
@@ -170,6 +184,26 @@ impl<'a> Input<'a> {
                 })
             }
         };
+        if let (Some((held, old)), true) = (held, self.bytes().is_none()) {
+            let edited = (indexes_json(path, text) && held.file_type == kind).then(|| {
+                let catalog = indexing_catalog()?;
+                edited_lightning_entry(path, held, old, json(), catalog, roots, paths, &commands)
+                    .ok()
+            });
+            #[cfg(test)]
+            EDITS.with_borrow_mut(|edits| {
+                edits[match edited.as_ref().and_then(Option::as_ref) {
+                    Some(None) => 0,
+                    Some(Some(_)) => 1,
+                    None => 2,
+                }] += 1;
+            });
+            match edited.flatten() {
+                Some(Some(entry)) => return Some(SharedLightningEntry::new(entry)),
+                Some(None) => return Some(held.clone()),
+                None => {}
+            }
+        }
         let lang = match self {
             Self::Session(_) => languages.documents.get(path).map(Arc::as_ref),
             Self::Database(db, file) => {
@@ -204,6 +238,13 @@ impl<'a> Input<'a> {
             }
         }
     }
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Edits on this thread that kept all rows, replaced some, and read the
+    /// file in full.
+    pub(crate) static EDITS: std::cell::RefCell<[usize; 3]> = const { std::cell::RefCell::new([0; 3]) };
 }
 
 /// The definition of the file at `path`, whose content is read only when its
@@ -286,10 +327,7 @@ impl Words {
         if let Some(Input::Database(db, file)) = next {
             *self.text(file) = Some(file.revision(db).clone());
         }
-        self.counts.change(
-            before.map(AsRef::as_ref),
-            next.map(|input| input.text().as_ref()),
-        )
+        self.counts.change(before, next.map(Input::text))
     }
 }
 
@@ -297,6 +335,8 @@ impl Words {
 pub(crate) struct Facts {
     pub paths: Arc<BTreeSet<String>>,
     pub store: Arc<LightningStore>,
+    /// The file edited last and the document its rows in `store` are of.
+    edited: Option<(String, Arc<JsonDocument>)>,
     catalogs: Arc<TextureCatalogs>,
     languages: Arc<BedrockLanguageInputs>,
     pub translations: Arc<ProjectTranslations>,
@@ -547,17 +587,31 @@ impl Facts {
             }
         }
 
+        let last = self.edited.take().filter(|_| !effect.membership);
         let mut rows = Vec::new();
         // Whether files name something else now, not only somewhere else.
         let (mut catalog, mut names, mut scripts) = (false, false, false);
         for change in changes {
             let path = change.path.as_str();
             let file = pack.files.get(path);
-            let old = self.store.get(path);
-            let mut next =
-                file.and_then(|file| file.extract(path, roots, &self.paths, &self.languages));
-            if let Some(entry) = &mut next {
+            let held = self.store.shared(path);
+            let old = held.map(SharedLightningEntry::value);
+            let document = OnceCell::new();
+            let from = last
+                .as_ref()
+                .filter(|(last, _)| last == path)
+                .and_then(|(_, document)| Some((held?, &**document)));
+            let mut next = file.and_then(|file| {
+                file.extract_edit(path, roots, &self.paths, &self.languages, from, &document)
+            });
+            let same = held
+                .zip(next.as_ref())
+                .is_some_and(|(held, next)| std::ptr::eq(held.value(), next.value()));
+            if let Some(entry) = next.as_mut().filter(|_| !same) {
                 self.resolve(entry, roots);
+            }
+            if let ([_], Some(document)) = (changes, document.into_inner()) {
+                self.edited = Some((path.to_owned(), document));
             }
             let jigsaw = indexing_catalog().is_some_and(|catalog| {
                 match catalog.classify_pack_path(path, roots) {
@@ -577,7 +631,7 @@ impl Facts {
             }) {
                 self.layer.take();
             }
-            if old == next.as_deref() {
+            if same || old == next.as_deref() {
                 continue;
             }
             catalog |= affected().any(|entry| is_resolution_catalog_type(&entry.file_type));

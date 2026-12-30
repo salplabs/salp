@@ -326,6 +326,188 @@ fn random_edits_match_the_database() {
     }
 }
 
+/// The rows of an edited document are those a full extraction finds, in the
+/// same order and at the same places.
+#[test]
+fn random_edits_inside_documents_equal_full_extraction() {
+    let entity = r#"{"format_version":"1.21.0","minecraft:entity":{"description":{"identifier":"demo:bee","animations":{"walk":"animation.bee.walk"},"scripts":{"animate":["walk"]},"properties":{"demo:mode":{"type":"enum","values":["a","b"],"default":"a"},"demo:level":{"type":"int","range":[0,4],"default":0}}},"component_groups":{"g1":{"minecraft:variant":{"value":1}},"g2":{"minecraft:transformation":{"into":"demo:cow<demo:wake>","add":{"component_groups":["g1"]}}}},"components":{"minecraft:type_family":{"family":["bee","mob"]},"minecraft:health":{"value":10,"max":20},"minecraft:timer":{"time":[1,2],"time_down_event":{"event":"demo:wake"}},"minecraft:loot":{"table":"loot_tables/entities/bee.json"}},"events":{"demo:wake":{"add":{"component_groups":["g1"]},"queue_command":{"command":["function demo/start","tag @s add tired"]},"set_property":{"demo:level":"q.variant + 1"}},"demo:sleep":{"sequence":[{"remove":{"component_groups":["g1"]}},{"trigger":"demo:wake"}]}}}}"#;
+    let client = r#"{"format_version":"1.10.0","minecraft:client_entity":{"description":{"identifier":"demo:bee","materials":{"default":"entity"},"textures":{"default":"textures/items/hat","angry":"textures/blocks/gold"},"geometry":{"default":"geometry.bee"},"scripts":{"pre_animation":["v.speed = 1;","v.wing = v.speed * 2;"],"animate":["walk",{"fly":"v.speed > 0"}]},"animations":{"walk":"animation.bee.walk","fly":"controller.animation.bee.fly"},"render_controllers":["controller.render.bee"]}}}"#;
+    let sounds = r#"{"format_version":"1.20.20","sound_definitions":{"demo.ping":{"category":"ui","sounds":["sounds/ping",{"name":"sounds/pong","volume":1}]},"demo.pong":{"sounds":["sounds/pong"]}}}"#;
+    let recipe = r##"{"format_version":"1.20","minecraft:recipe_shaped":{"description":{"identifier":"demo:hat"},"tags":["crafting_table"],"pattern":["#A#"," # "],"key":{"#":{"item":"demo:hat"},"A":{"item":"minecraft:stick"}},"result":{"item":"demo:hat","count":2}}}"##;
+    let block = r#"{"format_version":"1.21.0","minecraft:block":{"description":{"identifier":"demo:lamp","states":{"demo:lit":[false,true],"demo:n":{"values":{"min":0,"max":3}}}},"components":{"minecraft:material_instances":{"*":{"texture":"glow"}},"minecraft:geometry":"geometry.bee"},"permutations":[{"condition":"q.block_state('demo:lit')","components":{"minecraft:light_emission":15}}]}}"#;
+    let ui = r#"{"namespace":"hud","root@common.panel":{"type":"panel","$size|default":[1,2],"controls":[{"a@hud.b":{"texture":"textures/ui/a"}}]},"b":{"type":"label","text":"demo.quest.text"}}"#;
+    let documents = [
+        ("BP/entities/bee.json", entity),
+        ("RP/entity/bee.json", client),
+        ("RP/sounds/sound_definitions.json", sounds),
+        ("BP/recipes/hat.json", recipe),
+        (BLOCK, block),
+        ("RP/ui/hud.json", ui),
+    ];
+    let atlas = r#"{"texture_data":{"glow":{"textures":"textures/blocks/gold"},"glow2":{"textures":["textures/blocks/a","textures/blocks/b"]}}}"#;
+    super::super::facts::EDITS.take();
+    let mut seed = 0x6b8b_4567_u32;
+    let mut next = move |bound: usize| {
+        seed ^= seed << 13;
+        seed ^= seed >> 17;
+        seed ^= seed << 5;
+        seed as usize % bound
+    };
+    for (path, original) in documents.into_iter().chain([(ATLAS, atlas)]) {
+        let mut session = project();
+        session.apply_file_change(ATLAS, Some(atlas.into()));
+        session.apply_file_change("RP/textures/blocks/gold.png", Some("".into()));
+        session.apply_file_change("RP/texts/en_US.lang", Some("demo.quest.text=A".into()));
+        session.apply_file_change(path, Some(original.into()));
+        session.facts();
+        let mut text = original.to_owned();
+        let mut broken = 0;
+        for step in 0..500 {
+            // Mostly words and values, sometimes structure or anything else.
+            let quoted: Vec<usize> = text.match_indices('"').map(|(at, _)| at).collect();
+            let numbers: Vec<usize> = text
+                .match_indices(|c: char| c.is_ascii_digit())
+                .map(|(at, _)| at)
+                .collect();
+            let strings = &quoted[..quoted.len() / 2 * 2];
+            let mut edited = text.clone();
+
+            match next(12) {
+                0..=4 if !strings.is_empty() => {
+                    let pair = next(strings.len() / 2) * 2;
+                    let (start, end) = (strings[pair] + 1, strings[pair + 1]);
+                    let at = (start..=start + next(end - start + 1))
+                        .rev()
+                        .find(|at| text.is_char_boundary(*at))
+                        .unwrap();
+                    edited.insert_str(at, ["x", ":", "é", "q.", "g1", "v.a", "@s ", "/"][next(8)]);
+                }
+                5 | 6 if !strings.is_empty() => {
+                    let pair = next(strings.len() / 2) * 2;
+                    let value = [
+                        "demo:bee",
+                        "demo:wake",
+                        "g1",
+                        "tag @s add x",
+                        "v.b = 1;",
+                        "glow2",
+                        "walk",
+                        "textures/blocks/gold",
+                        "@import",
+                    ][next(9)];
+                    edited.replace_range(strings[pair] + 1..strings[pair + 1], value);
+                }
+                7 if !numbers.is_empty() => {
+                    let at = numbers[next(numbers.len())];
+                    edited.replace_range(at..=at, ["3", "10", "0"][next(3)]);
+                }
+                8 | 9 => {
+                    let open: Vec<usize> =
+                        text.match_indices(['{', '[']).map(|(at, _)| at).collect();
+                    let at = open[next(open.len())];
+                    let empty = text[at + 1..].trim_start().starts_with(['}', ']']);
+                    let comma = if empty { "" } else { "," };
+                    let member = if text.as_bytes()[at] == b'{' {
+                        [
+                            r#""demo:new":{"add":{"component_groups":["g2"]}}"#,
+                            r#""event":"demo:wake""#,
+                            r#""identifier":"demo:two""#,
+                            r#""textures":["glow","textures/blocks/gold"]"#,
+                            r#""$x":1"#,
+                        ][next(5)]
+                    } else {
+                        [
+                            r#""g2""#,
+                            r#"{"trigger":"demo:sleep"}"#,
+                            "7",
+                            r#""sounds/ping""#,
+                        ][next(4)]
+                    };
+                    edited.insert_str(at + 1, &format!("{member}{comma}"));
+                }
+                10 => {
+                    let at = next(text.len());
+                    if text.is_char_boundary(at) {
+                        edited.insert_str(at, ["\n", " ", "/* x */", "}", "\"", ","][next(6)]);
+                    }
+                }
+                _ => edited = original.to_owned(),
+            }
+            if !JsonDocument::parse(edited.as_str()).is_tolerant() {
+                // Typing passes through broken text and back.
+                broken += 1;
+                if broken % 4 != 0 {
+                    continue;
+                }
+            }
+            // Edits come as replacements in the open document.
+            let before = session.files[path].text().clone();
+            let change = salp_syntax::TextChange::between(&text, &edited);
+            if let Some(change) = change {
+                let range = change.start as usize..change.old_end as usize;
+                let new = &edited[change.start as usize..change.new_end as usize];
+                let revision = before.replace(range, new).unwrap();
+                assert_eq!(&*revision, edited);
+                session.apply_file_change(path, Some(revision));
+            }
+            let fresh = ProjectIndexSession::from_files(
+                session.settings.clone(),
+                session.files(),
+                session.roots.clone(),
+            );
+            let [held, full] = [&session, &fresh].map(|s| s.facts().store.get(path).cloned());
+            assert_eq!(held, full, "{path} step {step}\n{text}\n{edited}");
+            text = edited;
+            if text.len() > 3 * original.len() || !JsonDocument::parse(text.as_str()).is_tolerant()
+            {
+                text = original.to_owned();
+                session.apply_file_change(path, Some(original.into()));
+            }
+        }
+        compare(&session);
+    }
+    let [kept, replaced, full] = super::super::facts::EDITS.take();
+    eprintln!("{kept} kept, {replaced} replaced, {full} in full");
+    assert!(
+        kept > 300 && replaced > 300,
+        "{kept} kept, {replaced} replaced, {full} full"
+    );
+}
+
+/// Typing reads the edited value and no other, however large the file is.
+#[test]
+fn typing_reads_one_value_at_any_document_size() {
+    let path = "BP/entities/bee.json";
+    let work = [20, 400].map(|count| {
+        let groups: Vec<String> = (0..count)
+            .map(|at| {
+                format!(r#""g{at}":{{"minecraft:type_family":{{"family":["f{at}"]}},"minecraft:health":{{"value":1{at}}}}}"#)
+            })
+            .collect();
+        let text = format!(
+            r#"{{"minecraft:entity":{{"description":{{"identifier":"demo:bee"}},"component_groups":{{{}}}}}}}"#,
+            groups.join(",")
+        );
+        let mut session = project();
+        session.apply_file_change(path, Some(text.as_str().into()));
+        session.facts();
+        let mut values = Vec::new();
+        for (from, to) in [("demo:bee", "demo:bees"), ("\"f7\"", "\"f7x\""), (":17}", ":187}"), ("demo:bees", "demo:bee")] {
+            let at = session.files[path].text().find(from).unwrap();
+            let next = session.files[path].text().replace(at..at + from.len(), to).unwrap();
+            crate::lightning_cache::VALUES_READ.take();
+            session.apply_file_change(path, Some(next));
+            values.push(crate::lightning_cache::VALUES_READ.take());
+        }
+        values
+    });
+    eprintln!("values read: {work:?}");
+    // The first edit after opening reads the whole file.
+    assert!(work[1][0] > 10 * work[0][0], "{work:?}");
+    assert_eq!(work[0][1..], work[1][1..]);
+    assert!(work[0][1..].iter().all(|values| *values <= 8), "{work:?}");
+}
+
 #[test]
 fn image_rules_ignore_other_files_of_the_exact_name() {
     let mut session = project();
