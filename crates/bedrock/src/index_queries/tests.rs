@@ -2319,8 +2319,6 @@ fn random_edits_on_branches_match_fresh_databases() {
     }
 }
 
-/// A slot nobody read before the edit holds no result to tell the two texts
-/// apart by.
 #[test]
 fn detached_parses_go_with_their_snapshot() {
     let mut db = IndexDatabase::default();
@@ -2361,6 +2359,8 @@ fn detached_parses_go_with_their_snapshot() {
     }
 }
 
+/// A slot nobody read before the edit holds no result to tell the two texts
+/// apart by.
 #[test]
 fn a_file_first_read_after_a_snapshot_has_its_own_results_on_each_side() {
     // With nothing read yet, and with a neighbour's results in place.
