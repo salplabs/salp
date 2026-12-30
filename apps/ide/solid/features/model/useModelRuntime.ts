@@ -219,7 +219,9 @@ function createModelRuntime(source: ModelPaneModel) {
         reload: preview.exposed.reload,
         focusEditor: preview.exposed.focusSelection
       })
-  Object.assign(handle, { persistTransientState: () => untrack(preview.persistSession) })
+  Object.assign(handle, {
+    persistTransientState: () => (disposed ? undefined : untrack(preview.persistSession))
+  })
   onSettled(() => {
     if (api) api.previewRef[1](preview.exposed)
     const disconnect = source.commands.connect(handle, api?.modelPanelLayout)

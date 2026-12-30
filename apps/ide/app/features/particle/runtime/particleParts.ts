@@ -280,6 +280,7 @@ export function createParticleParts(options: {
     },
     () => {
       if (timer) clearTimeout(timer)
+      settled[1](false)
       timer = setTimeout(() => {
         timer = null
         void untrack(update)

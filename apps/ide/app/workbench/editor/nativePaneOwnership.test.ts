@@ -92,13 +92,16 @@ async function mountPane(
   owners.push(owner)
   let acceptedTab = tab
   const [readTab, publishTab] = createSignal(tab)
+  const [focused, setFocused] = createSignal(true)
   const props = {
     get tab() {
       return readTab()
     },
     isCurrentTab: (tab: import('./ideTabs').IdeTab, host: TabHost) =>
       acceptedTab === tab && tabHost === host,
-    focused: true,
+    get focused() {
+      return focused()
+    },
     services,
     actions: actionBridge,
     tabHost,
@@ -126,11 +129,27 @@ async function mountPane(
       publishTab(next)
       await whenSettled()
     },
+    async setFocused(value: boolean) {
+      setFocused(value)
+      await whenSettled()
+    },
     unmount: () => owner.dispose()
   }
 }
 
 describe('native pane resource ownership', () => {
+  it('saves the state of a pane once when it closes, and never when the focus moves', async () => {
+    const persist = vi.fn()
+    const tab = createFileTab({ id: 'pane', path: 'one.json', documentId: 'one', preview: false })
+    const handle: EditorPaneHandle = { persistTransientState: persist }
+    const pane = await mountPane(createHost(), tab, actions, () => handle)
+    await pane.setFocused(false)
+    await pane.setFocused(true)
+    expect(persist).not.toHaveBeenCalled()
+    pane.unmount()
+    expect(persist).toHaveBeenCalledOnce()
+  })
+
   it('keeps the canonical resource across remounts and reflects sibling edits', async () => {
     const resources = new EditorResourceRegistry()
     const host = createHost(createDefinition(), resources)
