@@ -4,7 +4,7 @@
   "type": "module",
   "scripts": {
     "deploy:cloudflare": "void deploy --platform cloudflare",
-    "build:cloudflare": "pnpm -C ../../packages/molang build:compiler --release && pnpm build",
+    "build:cloudflare": "pnpm -C ../../packages/molang build:compiler --release && pnpm -C ../../packages/image-codec build --release && pnpm build",
     "dev": "astro dev --port 3001",
     "build": "astro build",
     "preview": "astro preview --port 3001",

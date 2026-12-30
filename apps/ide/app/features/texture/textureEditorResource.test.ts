@@ -1,3 +1,4 @@
+import { StudioDelta, StudioSnapshot, textureEdit, type EditedImage } from './model/texturePixels'
 import { createRoot, flush as flushSignals } from '@solidjs/signals'
 import { createTextureStudio } from './studio/createTextureStudio'
 import { describe, expect, it, vi } from 'vitest'
@@ -258,6 +259,88 @@ describe('Texture Studio resource', () => {
         { ...state(2), imageData: unreadableImage, contentRevision: 5 }
       )
     ).toBe(false)
+  })
+
+  it('adopts a fresh studio strip once, protects ordinary inputs and reopens the encoded pixels', async () => {
+    const store = new EditorResourceRegistry()
+    const path = 'RP/textures/cow.tga'
+    let disk = await bytes(1)
+    const handle = acquireTextureResource(path, store, {
+      saveBytes: async (_, next) => {
+        disk = next.slice()
+        return true
+      }
+    })
+    try {
+      const resource = handle.resource
+      await resource.load(disk)
+      const before = resource.snapshot().value!.imageData
+      const painted = image(22)
+      const rect = { x: 0, y: 0, width: 1, height: 1 }
+      await resource.commit(new StudioSnapshot(painted, 1, before.data, rect), {
+        dirty: { fromRevision: 0, rect }
+      })
+      const adopted = resource.snapshot().value!.imageData as EditedImage
+      expect(adopted.data).toBe(painted.data)
+      expect(adopted[textureEdit]?.base.deref()).toBe(before.data)
+      expect(before.data[0]).toBe(1)
+      await resource.save()
+      const ordinary = state(33, 2)
+      await resource.commit(ordinary)
+      ordinary.imageData.data.fill(42)
+      expect(resource.snapshot().value!.imageData.data[0]).toBe(33)
+      expect(adopted.data[0]).toBe(22)
+      await resource.load(disk)
+      expect(resource.snapshot().value!.imageData.data).toEqual(painted.data)
+    } finally {
+      handle.release()
+      store.clear()
+    }
+  })
+
+  it('drains a burst once on save while keeping each delta independently undoable', async () => {
+    const store = new EditorResourceRegistry()
+    const path = 'RP/textures/burst.tga'
+    const overlays: Uint8Array[] = []
+    let disk = await bytes(1)
+    const handle = acquireTextureResource(path, store, {
+      publishBinaryOverlay: (_, data) => {
+        overlays.push(data)
+      },
+      saveBytes: async (_, data) => {
+        disk = data.slice()
+        return true
+      }
+    })
+    try {
+      const resource = handle.resource
+      await resource.load(disk)
+      overlays.length = 0
+      const start = resource.snapshot().value!
+      const rect = { x: 0, y: 0, width: 1, height: 1 }
+      const first = new StudioDelta(start, [{ rect, pixels: Uint32Array.of(0xff00000b) }], 1)
+      const second = new StudioDelta(first, [{ rect, pixels: Uint32Array.of(0xff000016) }], 2)
+      const commits = [resource.commit(first), resource.commit(second)]
+      await resource.save()
+      expect(await Promise.all(commits)).toEqual([true, true])
+      expect(overlays).toHaveLength(1)
+      expect((await decodeImageBytes(path, disk)).data[0]).toBe(22)
+      expect(resource.history.undoSize).toBe(2)
+      // Publishing the tail must never flatten the intermediate revision.
+      expect(first.previous).toBe(start)
+      expect(second.previous).toBeUndefined()
+      expect(first.imageData.data[0]).toBe(11)
+      expect(start.imageData.data[0]).toBe(1)
+      await resource.undo()
+      expect(resource.snapshot().value!.imageData.data[0]).toBe(11)
+      await resource.redo()
+      expect(resource.snapshot().value!.imageData.data[0]).toBe(22)
+      await resource.load(disk)
+      expect(resource.snapshot().value!.imageData.data[0]).toBe(22)
+    } finally {
+      handle.release()
+      store.clear()
+    }
   })
 
   it('keeps pixels and content revisions in one chronological history', async () => {

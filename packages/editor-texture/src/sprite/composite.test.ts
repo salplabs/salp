@@ -82,3 +82,29 @@ describe('compositeFrame', () => {
     expect(compositeFrame(sprite, 'f1')).toEqual(expected)
   })
 })
+
+it.each(BLEND_MODES)(
+  'matches a full %s composite for dabs across tile edges and clipped corners',
+  mode => {
+    const sprite = twoLayers({ blend: mode, opacity: 127 })
+    for (const [key, cel] of sprite.cels) {
+      const edit = new PixelEdit(cel.image)
+      edit.writePixels(
+        cel.image.bounds(),
+        new Uint32Array(randomRgba(40, 40, key === 'l1/f1' ? 1 : 2).buffer)
+      )
+      edit.finish()
+    }
+    const full = compositeFrame(sprite, 'f1')
+    for (const start of [-3, 0, 29, 37]) {
+      const out = compositeFrame(sprite, 'f1', {
+        rect: { x: start, y: start, width: 8, height: 8 }
+      })
+      for (let i = 0; i < 64; i++) {
+        const x = start + (i % 8),
+          y = start + (i >> 3)
+        expect(out[i]).toBe(x < 0 || y < 0 || x >= 40 || y >= 40 ? 0 : full[y * 40 + x])
+      }
+    }
+  }
+)

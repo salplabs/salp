@@ -1,3 +1,5 @@
+import { TiledImage } from './sprite/tiledImage'
+import { randomRgba } from './sprite/testImages'
 import { describe, expect, it } from 'vite-plus/test'
 import { extractPalette, sortPaletteColors } from './extractPalette'
 
@@ -56,4 +58,13 @@ describe('sortPaletteColors', () => {
       '#ffaaaa'
     ])
   })
+})
+
+it('samples a tiled cel in exactly the same order as the flattened pixels', () => {
+  const data = randomRgba(257, 103, 7)
+  const tiled = TiledImage.fromRgba(257, 103, data)
+  for (const limit of [undefined, 512, 1])
+    expect(extractPalette(tiled, 64, limit)).toEqual(
+      extractPalette({ width: 257, height: 103, data } as ImageData, 64, limit)
+    )
 })

@@ -301,3 +301,125 @@ describe('decoded binary value ownership', () => {
     expect(f.disposeValue.mock.calls).toEqual([[value]])
   })
 })
+
+it('owns one commit snapshot and saves its encoded revision independently of later edits', async () => {
+  const saving = Promise.withResolvers<void>()
+  const finish = Promise.withResolvers<void>()
+  const clone = vi.fn((v: Uint8Array) => v.slice())
+  const saved: number[] = []
+  const resource = createBinaryResource<Uint8Array>({
+    identity: 'binary:snapshot',
+    clone,
+    decode: input => input.slice(),
+    encode: value => value,
+    save: async input => {
+      saving.resolve()
+      await finish.promise
+      saved.push(input[0]!)
+    }
+  })
+  try {
+    await resource.load(bytes(1))
+    const edit = bytes(2)
+    await resource.commit(edit)
+    const first = resource.snapshot().value!
+    edit[0] = 42
+    expect(first[0]).toBe(2)
+    clone.mockClear()
+    const save = resource.save()
+    await saving.promise
+    expect(clone).not.toHaveBeenCalled()
+    const later = resource.commit(bytes(3))
+    finish.resolve()
+    await Promise.all([save, later])
+    expect(saved).toEqual([2])
+    expect(resource.snapshot().value![0]).toBe(3)
+    expect(first[0]).toBe(2)
+    await resource.undo()
+    expect(resource.snapshot().value![0]).toBe(2)
+    expect(resource.snapshot().value).not.toBe(first)
+    await resource.redo()
+    expect(resource.snapshot().value![0]).toBe(3)
+  } finally {
+    finish.resolve()
+    resource.dispose()
+  }
+})
+
+describe('deferred binary overlays', () => {
+  it('surfaces a delayed encoder failure and publishes a later edit', async () => {
+    const resource = createBinaryResource<number>({
+      identity: 'test:deferred-failure',
+      decode: input => input[0]!,
+      encode: value => {
+        if (value === 2) throw new Error('codec failed')
+        return bytes(value)
+      },
+      clone: value => value,
+      overlayDelay: () => 60000
+    })
+    try {
+      await resource.load(bytes(1))
+      const failed = expect(resource.commit(2)).rejects.toThrow('codec failed')
+      await expect(resource.flush!()).rejects.toThrow('codec failed')
+      await failed
+      expect(resource.snapshot().error).toBe('codec failed')
+      const next = resource.commit(3)
+      await resource.flush!()
+      expect(await next).toBe(true)
+      expect(resource.snapshot().bytes).toEqual(bytes(3))
+      expect(resource.snapshot().error).toBeNull()
+    } finally {
+      resource.dispose()
+    }
+  })
+
+  it.each(['close', 'dispose', 'flush', 'timer'] as const)(
+    'handles %s with a pending edit',
+    async action => {
+      const encoded: number[] = []
+      const resource = createBinaryResource<number>({
+        identity: 'test:deferred',
+        decode: input => input[0]!,
+        encode: value => {
+          encoded.push(value)
+          return bytes(value)
+        },
+        clone: value => value,
+        overlayDelay: () => (action === 'timer' ? 5 : 60000)
+      })
+      try {
+        await resource.load(bytes(1))
+        const edit = resource.commit(2)
+        await whenSettled()
+        expect(resource.snapshot().value).toBe(2)
+        if (action !== 'timer') {
+          expect(resource.hasPendingWork!()).toBe(true)
+          await resource[action]!()
+        }
+        expect(await edit).toBe(action !== 'dispose')
+        expect(encoded).toEqual(action === 'dispose' ? [] : [2])
+        expect(resource.hasPendingWork!()).toBe(false)
+      } finally {
+        resource.dispose()
+      }
+    }
+  )
+})
+
+it('ends an edit quietly when disposal cancels its encoder', async () => {
+  const encoder = Promise.withResolvers<Uint8Array>()
+  const encode = vi.fn((_value: number) => encoder.promise)
+  const resource = createBinaryResource<number>({
+    identity: 'test:cancelled-encoder',
+    decode: input => input[0]!,
+    encode,
+    clone: value => value
+  })
+  await resource.load(bytes(1))
+  const committed = resource.commit(2)
+  await vi.waitFor(() => expect(encode).toHaveBeenCalledOnce())
+  resource.dispose()
+  encoder.reject(new DOMException('Disposed', 'AbortError'))
+  await expect(committed).resolves.toBe(false)
+})

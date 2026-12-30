@@ -1,6 +1,3 @@
-import pngUrl from '@jsquash/png/codec/pkg/squoosh_png_bg.wasm?url'
-import { makeImageData } from '@salpland/asset-source/imageData'
-
 export function extensionOf(path: string): string {
   const base = path.split('/').pop() ?? path
   const dot = base.lastIndexOf('.')
@@ -34,14 +31,8 @@ export function mimeForImagePath(path: string): string {
   }
 }
 
-const tgaCodec = () => import('@lunapaint/tga-codec')
-
-async function decodeTgaBytes(bytes: Uint8Array): Promise<ImageData> {
-  const { decodeTga } = await tgaCodec()
-  const decoded = await decodeTga(bytes)
-  const { data, width, height } = decoded.image
-  return makeImageData(width, height, new Uint8ClampedArray(data))
-}
+/** Loaded with the first image that needs it. */
+const codec = () => import('@salpland/image-codec')
 
 async function decodeBrowserImage(bytes: Uint8Array, mime: string): Promise<ImageData> {
   const blob = new Blob([bytes.slice().buffer as ArrayBuffer], { type: mime })
@@ -69,40 +60,21 @@ async function decodeBrowserImage(bytes: Uint8Array, mime: string): Promise<Imag
   }
 }
 
-async function pngCodec() {
-  const png = await import('@jsquash/png/codec/pkg/squoosh_png.js')
-  await png.default(pngUrl)
-  return png
-}
-
 export async function decodeImageBytes(path: string, bytes: Uint8Array): Promise<ImageData> {
-  if (isTgaPath(path)) {
-    return decodeTgaBytes(bytes)
-  }
-  if (extensionOf(path) === 'png') {
-    // Canvas premultiplies alpha, losing transparent colors and rounding translucent ones.
-    const image = (await pngCodec()).decode(bytes)
-    if (!image) throw new Error('Could not decode PNG.')
-    return image
-  }
+  const extension = extensionOf(path)
+  // Canvas premultiplies alpha, losing transparent colors and rounding translucent ones.
+  if (extension === 'png' || extension === 'tga')
+    return (await codec()).decodeImage(extension, bytes)
   return decodeBrowserImage(bytes, mimeForImagePath(path))
 }
 
 export async function encodeImageBytes(path: string, imageData: ImageData): Promise<Uint8Array> {
-  if (isTgaPath(path)) {
-    const { encodeTga } = await tgaCodec()
-    const encoded = await encodeTga({
-      data: new Uint8Array(imageData.data),
-      width: imageData.width,
-      height: imageData.height
-    })
-    return new Uint8Array(encoded.data)
-  }
   const extension = extensionOf(path)
-  if (extension !== 'png' && extension !== 'jpg' && extension !== 'jpeg') {
+  if (extension === 'png' || extension === 'tga')
+    return (await codec()).encodeImage(extension, imageData)
+  if (extension !== 'jpg' && extension !== 'jpeg') {
     throw new Error(`Editing .${extension || 'unknown'} textures is not supported.`)
   }
-  if (extension === 'png') return imageDataToPngBytes(imageData)
   const temp = document.createElement('canvas')
   temp.width = imageData.width
   temp.height = imageData.height
@@ -116,23 +88,18 @@ export async function encodeImageBytes(path: string, imageData: ImageData): Prom
   return new Uint8Array(await blob.arrayBuffer())
 }
 
-export async function imageDataToPngBytes(imageData: ImageData): Promise<Uint8Array> {
-  const { width, height, data } = imageData
-  const pixels = new Uint8Array(data.buffer, data.byteOffset, data.byteLength)
-  const bytes = (await pngCodec()).encode(pixels, width, height, 8)
-  if (!bytes) throw new Error('Could not encode PNG.')
-  return bytes
+export async function imageDataToPngBytes(imageData: ImageData): Promise<Uint8Array<ArrayBuffer>> {
+  return (await codec()).encodeImage('png', imageData)
 }
 
 export async function imageDataToPreviewUrl(imageData: ImageData): Promise<string> {
   const bytes = await imageDataToPngBytes(imageData)
-  return URL.createObjectURL(new Blob([bytes.slice().buffer as ArrayBuffer], { type: 'image/png' }))
+  return URL.createObjectURL(new Blob([bytes], { type: 'image/png' }))
 }
 
 export async function imageBytesToPreviewUrl(path: string, bytes: Uint8Array): Promise<string> {
   if (isTgaPath(path)) {
-    const imageData = await decodeTgaBytes(bytes)
-    return imageDataToPreviewUrl(imageData)
+    return imageDataToPreviewUrl(await decodeImageBytes(path, bytes))
   }
   const copy = new Uint8Array(bytes)
   return URL.createObjectURL(

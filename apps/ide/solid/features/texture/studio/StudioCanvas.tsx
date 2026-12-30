@@ -1,3 +1,4 @@
+import { frameLoop } from '@salpland/pyrosome/orbit'
 import { createEffect, createSignal, onCleanup, onSettled, Show, untrack } from 'solid-js'
 import {
   Icon,
@@ -54,6 +55,10 @@ export function StudioCanvas(props: {
   controls(controls: CanvasControls): void
 }) {
   const studio = untrack(() => props.studio)
+  const damage = studio.views.open()
+  onCleanup(damage.dispose)
+  let pixelsPending = false
+  let previewPending = true
   let host!: HTMLDivElement
   let canvas!: HTMLCanvasElement
   let preview!: HTMLCanvasElement
@@ -62,7 +67,6 @@ export function StudioCanvas(props: {
   const [hover, setHover] = createSignal<Hover | null>(null)
   const [panning, setPanning] = createSignal(false)
   let fitted = false
-  let frame = 0
   let pan: { x: number; y: number; camera: Camera } | null = null
   let pointerId: number | null = null
   /** The button of the press in progress, so its color becomes a recent color. */
@@ -72,17 +76,23 @@ export function StudioCanvas(props: {
     typeof document !== 'undefined' &&
     getComputedStyle(document.documentElement).colorScheme.includes('dark')
 
-  function draw() {
-    if (frame) return
-    frame = requestAnimationFrame(() => {
-      frame = 0
-      paint()
-    })
-  }
+  const frames = frameLoop(() => {
+    paint()
+    return false
+  })
+  const draw = frames.request
 
   /** Draw now; `draw` batches to the next frame. A camera just set is passed, as its signal reads stale until settled. */
   function paint(view: Camera = untrack(camera)) {
     if (!renderer) return
+    if (pixelsPending) {
+      pixelsPending = false
+      const sprite = untrack(studio.sprite)
+      const id = untrack(studio.frameId)
+      const dirty = damage.take(id)
+      if (sprite) renderer.setFrame(sprite, id, dirty, untrack(studio.onionFrames))
+      if (dirty !== null) previewPending = true
+    }
     renderer.camera = view
     renderer.theme = dark() ? DARK_RENDER_THEME : LIGHT_RENDER_THEME
     const point = untrack(hover)
@@ -106,7 +116,10 @@ export function StudioCanvas(props: {
       mirrorX: untrack(studio.settings).mirrorX,
       mirrorY: untrack(studio.settings).mirrorY
     })
-    drawPreview()
+    if (previewPending) {
+      previewPending = false
+      drawPreview()
+    }
   }
 
   function drawPreview() {
@@ -178,8 +191,7 @@ export function StudioCanvas(props: {
         }
         setCamera(view)
       }
-      cancelAnimationFrame(frame)
-      frame = 0
+      frames.rest()
       paint(view)
     })
     observer.observe(host)
@@ -188,11 +200,14 @@ export function StudioCanvas(props: {
     const current = untrack(studio.sprite)
     if (current) {
       // A full draw covers whatever was waiting.
-      studio.takeRedraw()
+      damage.take(untrack(studio.frameId))
       renderer.setFrame(current, untrack(studio.frameId), undefined, untrack(studio.onionFrames))
       draw()
     }
-    return () => observer.disconnect()
+    return () => {
+      observer.disconnect()
+      renderer = null
+    }
   })
 
   // Pixels: recomposite the dirty region, or everything after structural changes.
@@ -205,7 +220,12 @@ export function StudioCanvas(props: {
     }),
     ({ sprite, frameId, onion }) => {
       if (!sprite || !renderer) return
-      renderer.setFrame(sprite, frameId, studio.takeRedraw(), onion)
+      pixelsPending = true
+      if (!fitted) {
+        renderer.setFrame(sprite, frameId, damage.take(frameId), onion)
+        pixelsPending = false
+        previewPending = true
+      }
       if (!fitted && renderer.viewport.width) {
         fitted = true
         renderer.camera = untrack(camera)
@@ -218,6 +238,7 @@ export function StudioCanvas(props: {
   createEffect(studio.displayFilter, filter => {
     if (!renderer) return
     renderer.setDisplayFilter(filter)
+    previewPending = true
     draw()
   })
   createEffect(
@@ -242,7 +263,7 @@ export function StudioCanvas(props: {
     }, 90)
     return () => clearInterval(timer)
   })
-  onCleanup(() => cancelAnimationFrame(frame))
+  onCleanup(frames.dispose)
   // Switching windows mid-press never delivers the release.
   const onBlur = () => {
     pan = null
@@ -252,13 +273,15 @@ export function StudioCanvas(props: {
   window.addEventListener('blur', onBlur)
   onCleanup(() => window.removeEventListener('blur', onBlur))
 
-  function local(event: PointerEvent | WheelEvent | MouseEvent) {
-    const rect = canvas.getBoundingClientRect()
+  function local(
+    event: PointerEvent | WheelEvent | MouseEvent,
+    rect = canvas.getBoundingClientRect()
+  ) {
     return { x: event.clientX - rect.left, y: event.clientY - rect.top }
   }
 
-  function toolPointer(event: PointerEvent): ToolPointer {
-    const point = local(event)
+  function toolPointer(event: PointerEvent, rect?: DOMRect): ToolPointer {
+    const point = local(event, rect)
     const texel = renderer!.toTexel(point.x, point.y)
     const button: ToolButton =
       event.button === 2 || (event.buttons & 2) !== 0 ? 'secondary' : 'primary'
@@ -346,9 +369,11 @@ export function StudioCanvas(props: {
     if (event.pointerType === 'mouse' && event.buttons === 0) return finishPress()
     const tool = untrack(studio.tool)
     // Coalesced events keep fast strokes from skipping the samples the browser merged.
-    const samples = event.getCoalescedEvents?.() ?? [event]
-    for (const sample of samples.length ? samples : [event])
-      studio.tools.move(tool, toolPointer(sample))
+    const samples = event.getCoalescedEvents?.()
+    if (samples?.length) {
+      const rect = canvas.getBoundingClientRect()
+      for (const sample of samples) studio.tools.move(tool, toolPointer(sample, rect))
+    } else studio.tools.move(tool, toolPointer(event))
     studio.commands.live()
     draw()
   }

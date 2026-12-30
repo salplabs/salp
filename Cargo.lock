@@ -5004,7 +5004,7 @@ dependencies = [
  "criterion",
  "flate2",
  "indexmap 2.15.0",
- "png",
+ "salp_image_codec",
  "salp_protocol",
  "serde",
  "serde_json",
@@ -5203,11 +5203,11 @@ dependencies = [
  "camino",
  "icu_normalizer",
  "miette",
- "png",
  "rayon",
  "salp_bedrock_formats",
  "salp_fs",
  "salp_host",
+ "salp_image_codec",
  "salp_json",
  "salp_protocol",
  "salp_syntax",
@@ -5282,6 +5282,17 @@ dependencies = [
  "wasm-bindgen",
  "wasm-bindgen-futures",
  "web-sys",
+]
+
+[[package]]
+name = "salp_image_codec"
+version = "0.1.0"
+
+[[package]]
+name = "salp_image_codec_wasm"
+version = "0.1.0"
+dependencies = [
+ "salp_image_codec",
 ]
 
 [[package]]
@@ -5541,7 +5552,6 @@ dependencies = [
  "miette",
  "notify",
  "oxc_sourcemap",
- "png",
  "qrcodegen",
  "rayon",
  "salp_analysis",
@@ -5555,6 +5565,7 @@ dependencies = [
  "salp_export",
  "salp_fs",
  "salp_host",
+ "salp_image_codec",
  "salp_json",
  "salp_knowledge",
  "salp_lint",

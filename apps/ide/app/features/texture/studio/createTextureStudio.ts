@@ -2,10 +2,12 @@ import { createMemo, createSignal, untrack } from '@solidjs/signals'
 import { extractPalette, flipbookIntervalMs } from '@salpland/editor-texture'
 import {
   DEFAULT_TOOL_SETTINGS,
+  changeBounds,
   getCel,
   packHex,
   packRgba,
   Selection,
+  SpriteViews,
   ToolSession,
   type PackedColor,
   type Sprite,
@@ -165,15 +167,10 @@ export function createTextureStudio(options: TextureStudioOptions) {
     { dirty: undefined },
     { equals: false }
   )
-  /**
-   * What the renderer has not drawn yet. Requests in one batch merge, so an
-   * overlay-only redraw (a selection change) cannot hide pixels changed just
-   * before it, as a cancelled stroke followed by a deselect would.
-   */
-  let pendingDirty: PixelRect | null | undefined = undefined
+  const views = new SpriteViews()
   function setRedraw(next: StudioRedraw) {
-    pendingDirty = mergeDirty(pendingDirty, next.dirty)
-    setRedrawSignal({ dirty: pendingDirty })
+    views.redraw(next.dirty)
+    setRedrawSignal(next)
   }
   /** A color filter preview is open, for the dialog to close when something else ends it. */
   const [filtering, setFiltering] = createSignal(false)
@@ -229,13 +226,7 @@ export function createTextureStudio(options: TextureStudioOptions) {
     previewUpdated: options.previewUpdated,
     replaced: next => {
       const image = next.cels.values().next().value?.image
-      const colors = image
-        ? extractPalette(
-            { data: image.toRgba(), width: image.width, height: image.height } as ImageData,
-            64,
-            65_536
-          )
-        : []
+      const colors = image ? extractPalette(image, 64, 65_536) : []
       // A new or near-empty texture starts from a general-purpose ramp palette.
       setTextureColors(
         (colors.length > 1 ? colors : STARTER_PALETTE).flatMap(hex => packHex(hex) ?? [])
@@ -253,7 +244,12 @@ export function createTextureStudio(options: TextureStudioOptions) {
     settle: () => settle()
   })
 
-  function publish(next: Sprite, dirty: PixelRect | null | undefined, live = false) {
+  function publish(
+    next: Sprite,
+    dirty: PixelRect | null | undefined,
+    live = false,
+    change?: SpriteChange
+  ) {
     // Keep the active layer and frame valid after structural changes.
     if (!next.layers.some(layer => layer.id === untrack(layerId)))
       setLayerId(next.layers.at(-1)!.id)
@@ -264,12 +260,15 @@ export function createTextureStudio(options: TextureStudioOptions) {
       setSelection(null)
     // A gesture in progress only redraws its pixels; views of the sprite (layer and
     // frame thumbnails) recomposite once it commits, not on every pointer move.
-    if (!live || next !== untrack(sprite)) setSprite(next)
+    if (!live || next !== untrack(sprite)) {
+      views.publish(next !== untrack(sprite) ? undefined : dirty, change)
+      setSprite(next)
+    }
     setRedraw({ dirty })
   }
 
   function afterChange(change: SpriteChange) {
-    publish(change.sprite, change.structure ? undefined : unionOf(change))
+    publish(change.sprite, changeBounds(change), false, change)
   }
 
   const host: ToolHost = {
@@ -564,7 +563,8 @@ export function createTextureStudio(options: TextureStudioOptions) {
     )
   }
 
-  const layers = createMemo(() => [...(sprite()?.layers ?? [])].reverse())
+  const orderedLayers = createMemo(() => sprite()?.layers)
+  const layers = createMemo(() => [...(orderedLayers() ?? [])].reverse())
   const frames = createMemo(() => sprite()?.frames ?? [])
   const activeLayer = createMemo(
     () => sprite()?.layers.find(layer => layer.id === layerId()) ?? null
@@ -608,12 +608,7 @@ export function createTextureStudio(options: TextureStudioOptions) {
     playing,
     sprite,
     redraw,
-    /** Take what must be redrawn since the last take; the renderer calls it as it draws. */
-    takeRedraw(): PixelRect | null | undefined {
-      const dirty = pendingDirty
-      pendingDirty = null
-      return dirty
-    },
+    views,
     layers,
     frames,
     activeLayer,
@@ -826,31 +821,3 @@ export function createTextureStudio(options: TextureStudioOptions) {
 }
 
 export type TextureStudio = ReturnType<typeof createTextureStudio>
-
-/** `undefined` redraws everything, `null` only overlays, a rect those pixels. */
-function mergeDirty(
-  left: PixelRect | null | undefined,
-  right: PixelRect | null | undefined
-): PixelRect | null | undefined {
-  if (left === undefined || right === undefined) return undefined
-  if (!left) return right
-  if (!right) return left
-  return unionRect(left, right)
-}
-
-function unionRect(left: PixelRect, right: PixelRect): PixelRect {
-  const x = Math.min(left.x, right.x)
-  const y = Math.min(left.y, right.y)
-  return {
-    x,
-    y,
-    width: Math.max(left.x + left.width, right.x + right.width) - x,
-    height: Math.max(left.y + left.height, right.y + right.height) - y
-  }
-}
-
-function unionOf(change: SpriteChange): PixelRect | null {
-  let rect: PixelRect | null = null
-  for (const { bounds } of change.pixels) rect = rect ? unionRect(rect, bounds) : { ...bounds }
-  return rect
-}

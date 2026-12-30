@@ -2,7 +2,7 @@
 //! edge with the label in Minecraft-style pixel letters, so "PR 42" and "dev"
 //! packs are told apart in the pack list without reading their names.
 
-use salp_bedrock_formats::texture_tiles::check_png_palette;
+use salp_image_codec::png;
 
 /// Icons up to this side are labeled; larger images stay as they are.
 const MAX_SIDE: u32 = 4096;
@@ -59,7 +59,7 @@ pub(crate) fn label_icon(png: &[u8], label: &str) -> Option<Vec<u8>> {
         image = image.enlarged(MIN_SIDE.div_ceil(side));
     }
     image.draw_label(label);
-    image.encode()
+    Some(image.encode())
 }
 
 struct Image {
@@ -71,48 +71,20 @@ struct Image {
 
 impl Image {
     fn decode(bytes: &[u8]) -> Option<Self> {
-        let mut decoder = png::Decoder::new(std::io::Cursor::new(bytes));
-        decoder.set_transformations(
-            png::Transformations::EXPAND
-                | png::Transformations::ALPHA
-                | png::Transformations::STRIP_16,
-        );
-        let mut reader = decoder.read_info().ok()?;
-        check_png_palette(reader.info()).ok()?;
-        let (width, height) = (reader.info().width, reader.info().height);
-        if width == 0 || height == 0 || width > MAX_SIDE || height > MAX_SIDE {
+        let header = png::Header::read(bytes).ok()?;
+        if header.width > MAX_SIDE || header.height > MAX_SIDE {
             return None;
         }
-        let mut buffer = vec![0; reader.output_buffer_size()?];
-        let frame = reader.next_frame(&mut buffer).ok()?;
-        buffer.truncate(frame.buffer_size());
-        let pixels = match frame.color_type {
-            png::ColorType::Rgba => buffer,
-            png::ColorType::GrayscaleAlpha => buffer
-                .as_chunks::<2>()
-                .0
-                .iter()
-                .flat_map(|p| [p[0], p[0], p[0], p[1]])
-                .collect(),
-            _ => return None,
-        };
-        let (width, height) = (width as usize, height as usize);
-        (pixels.len() == width * height * 4).then_some(Self {
-            width,
-            height,
-            pixels,
+        let image = png::Decoder::default().decode(bytes).ok()?;
+        Some(Self {
+            width: image.width as usize,
+            height: image.height as usize,
+            pixels: image.rgba,
         })
     }
 
-    fn encode(&self) -> Option<Vec<u8>> {
-        let mut output = Vec::new();
-        let mut encoder = png::Encoder::new(&mut output, self.width as u32, self.height as u32);
-        encoder.set_color(png::ColorType::Rgba);
-        encoder.set_depth(png::BitDepth::Eight);
-        let mut writer = encoder.write_header().ok()?;
-        writer.write_image_data(&self.pixels).ok()?;
-        writer.finish().ok()?;
-        Some(output)
+    fn encode(&self) -> Vec<u8> {
+        png::encode(self.width as u32, &self.pixels)
     }
 
     fn enlarged(&self, factor: usize) -> Self {
@@ -532,7 +504,6 @@ mod tests {
             pixels,
         }
         .encode()
-        .unwrap()
     }
 
     #[test]
@@ -579,10 +550,10 @@ mod tests {
         let mut image = Image::decode(&icon(128)).unwrap();
         let corner = (127 * 128) * 4 + 3;
         image.pixels[corner] = 0;
-        let labeled = label_icon(&image.encode().unwrap(), "dev").unwrap();
+        let labeled = label_icon(&image.encode(), "dev").unwrap();
         assert_eq!(Image::decode(&labeled).unwrap().pixels[corner], 0);
         image.pixels.fill(0);
-        let labeled = label_icon(&image.encode().unwrap(), "dev").unwrap();
+        let labeled = label_icon(&image.encode(), "dev").unwrap();
         assert_eq!(Image::decode(&labeled).unwrap().pixels[corner], 0xff);
     }
 
@@ -606,19 +577,5 @@ mod tests {
         };
         assert_eq!(wrapped("feat/new-mobs"), ["feat/new-", "mobs"]);
         assert_eq!(wrapped("feature/a-really-long"), ["feature/a", "really.."]);
-    }
-
-    #[test]
-    fn icons_with_a_damaged_palette_stay_as_they_are() {
-        for (length, labeled) in [(3, true), (4, false), (257 * 3, false)] {
-            let mut bytes = Vec::new();
-            let mut encoder = png::Encoder::new(&mut bytes, 1, 1);
-            encoder.set_color(png::ColorType::Indexed);
-            encoder.set_palette(vec![10; length]);
-            let mut writer = encoder.write_header().unwrap();
-            writer.write_image_data(&[0]).unwrap();
-            writer.finish().unwrap();
-            assert_eq!(label_icon(&bytes, "dev").is_some(), labeled, "{length}");
-        }
     }
 }

@@ -100,7 +100,7 @@ js-sys = "0.3.108"
 
 [dev-dependencies]
 salp_pipeline.workspace = true
-png.workspace = true
+salp_image_codec.workspace = true
 salp_bundler = { workspace = true }
 tokio = { workspace = true, features = ["macros", "rt-multi-thread", "time"] }
 salp_fs = { workspace = true, features = ["native", "test-support"] }

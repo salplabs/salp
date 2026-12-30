@@ -56,6 +56,10 @@ Previews, studios and go-to-definition look for a file in this order:
 - When a project closes, everything still waiting for it is cancelled. A write that has started finishes, but its result never reaches the next project.
 - `apps/site` is a separate website and imports nothing from the app.
 
+## Images
+
+`salp_image_codec` is the only PNG and TGA code. The CLI and services link it, and the app loads it as a small WebAssembly module through `@salpland/image-codec`. Browsers can't replace it: a canvas changes the colors of transparent pixels. The release build of the module has a size limit.
+
 ## Molang in previews
 
 A preview runs Molang on every frame. `salp_molang_compiler` parses it once in WebAssembly, and `@salpland/molang` runs the result in JavaScript. It never uses `eval`. An expression with an error counts as `0`.

@@ -2,6 +2,7 @@ import type { PixelRect } from '../pixelRegion'
 import type { PaintPoint } from '../texturePaint'
 import { compositeFrame } from '../sprite/composite'
 import type { PackedColor } from '../sprite/packedColor'
+import { clipRect } from '../sprite/tiledImage'
 import type { Sprite } from '../sprite/sprite'
 import type { Selection } from '../tools/selection'
 
@@ -79,7 +80,8 @@ export class SpriteRenderer {
   private readonly context: CanvasRenderingContext2D
   private frame: Layered | null = null
   private onion: { before: Layered | null; after: Layered | null } = { before: null, after: null }
-  private onionKey = ''
+  private before: string | null = null
+  private after: string | null = null
   private sprite: Sprite | null = null
   private frameId: string | null = null
   private filter: DisplayFilter | null = null
@@ -148,18 +150,40 @@ export class SpriteRenderer {
     if (resized) this.frame = layer(sprite.width, sprite.height)
     this.sprite = sprite
     this.frameId = frameId
-    if (full) paint(this.frame!, sprite, frameId, this.filter)
-    else if (dirty) paint(this.frame!, sprite, frameId, this.filter, dirty)
-    const onionKey = onion ? `${onion.before}|${onion.after}` : ''
-    // Ghosts recomposite two whole frames; on large atlases only when the frames change.
-    const cheap = sprite.width * sprite.height <= 512 * 512
-    if (onion !== undefined && (full || onionKey !== this.onionKey || (cheap && dirty !== null))) {
-      this.onionKey = onionKey
-      this.onion = {
-        before: onion.before ? ghost(sprite, onion.before, frameId, 'rgba(255,72,72,1)') : null,
-        after: onion.after ? ghost(sprite, onion.after, frameId, 'rgba(72,140,255,1)') : null
-      }
+    const before = onion?.before ?? null
+    const after = onion?.after ?? null
+    const ghostsChanged = before !== this.before || after !== this.after
+    this.before = before
+    this.after = after
+    if (!before) this.onion.before = null
+    if (!after) this.onion.after = null
+    const whole = { x: 0, y: 0, width: sprite.width, height: sprite.height }
+    const area = full ? whole : dirty && clipRect(dirty, sprite.width, sprite.height)
+    // Compare both neighbours against the *unfiltered* frame before tinting it.
+    const shown = area ? compositeFrame(sprite, frameId, { rect: area }) : null
+    const region = ghostsChanged ? whole : area
+    if (region && (before || after)) {
+      const current = region === area && shown ? shown : compositeFrame(sprite, frameId)
+      if (before)
+        this.onion.before = ghost(
+          resized ? null : this.onion.before,
+          sprite,
+          before,
+          current,
+          region,
+          'rgba(255,72,72,1)'
+        )
+      if (after)
+        this.onion.after = ghost(
+          resized ? null : this.onion.after,
+          sprite,
+          after,
+          current,
+          region,
+          'rgba(72,140,255,1)'
+        )
     }
+    if (area && shown) paint(this.frame!, shown, area, this.filter)
   }
 
   /** Show composited pixels through `filter` (or as they are); repaints the shown frame. */
@@ -167,7 +191,12 @@ export class SpriteRenderer {
     if (filter === this.filter) return
     this.filter = filter
     if (this.frame && this.sprite && this.frameId)
-      paint(this.frame, this.sprite, this.frameId, filter)
+      paint(
+        this.frame,
+        compositeFrame(this.sprite, this.frameId),
+        { x: 0, y: 0, width: this.sprite.width, height: this.sprite.height },
+        filter
+      )
   }
 
   /** Largest zoom that fits the sprite with a margin, crisp on this display. */
@@ -496,19 +525,12 @@ function layer(width: number, height: number): Layered {
 
 function paint(
   target: Layered,
-  sprite: Sprite,
-  frameId: string,
-  filter: DisplayFilter | null,
-  rect?: PixelRect
+  pixels: Uint32Array,
+  rect: PixelRect,
+  filter: DisplayFilter | null
 ) {
-  const area = rect ?? { x: 0, y: 0, width: sprite.width, height: sprite.height }
-  const x = Math.max(0, area.x)
-  const y = Math.max(0, area.y)
-  const width = Math.min(sprite.width, area.x + area.width) - x
-  const height = Math.min(sprite.height, area.y + area.height) - y
-  if (width <= 0 || height <= 0) return
-  const pixels = compositeFrame(sprite, frameId, { rect: { x, y, width, height } })
-  filter?.(pixels, { x, y, width, height })
+  const { x, y, width, height } = rect
+  filter?.(pixels, rect)
   const bytes = new Uint8ClampedArray(
     pixels.buffer as ArrayBuffer,
     pixels.byteOffset,
@@ -522,21 +544,22 @@ function paint(
  * opaque textures a whole-frame ghost would cover everything; the difference
  * is what an animator needs to see.
  */
-function ghost(sprite: Sprite, frameId: string, current: string, color: string): Layered {
-  const target = layer(sprite.width, sprite.height)
-  const other = compositeFrame(sprite, frameId)
-  const shown = compositeFrame(sprite, current)
+function ghost(
+  previous: Layered | null,
+  sprite: Sprite,
+  frameId: string,
+  shown: Uint32Array,
+  rect: PixelRect,
+  color: string
+): Layered {
+  const target = previous ?? layer(sprite.width, sprite.height)
+  const other = compositeFrame(sprite, frameId, { rect })
   for (let index = 0; index < other.length; index++)
     if (other[index] === shown[index]) other[index] = 0
-  const bytes = new Uint8ClampedArray(
-    other.buffer as ArrayBuffer,
-    other.byteOffset,
-    other.byteLength
-  )
-  target.context.putImageData(new ImageData(bytes, sprite.width, sprite.height), 0, 0)
+  paint(target, other, rect, null)
   target.context.globalCompositeOperation = 'source-atop'
   target.context.globalAlpha = 0.6
   target.context.fillStyle = color
-  target.context.fillRect(0, 0, sprite.width, sprite.height)
+  target.context.fillRect(rect.x, rect.y, rect.width, rect.height)
   return target
 }

@@ -1,3 +1,4 @@
+import { StudioDelta } from './model/texturePixels'
 import { describe, expect, it } from 'vitest'
 import { makeImageData as createImage } from '@salpland/asset-source/imageData'
 import { ResourceTransactions } from '@salpland/ide-core/workspace'
@@ -529,4 +530,44 @@ describe('sprite history eviction', () => {
     expect(history.canUndo).toBe(false)
     expect(history.dirty).toBe(true)
   })
+})
+
+it('packs linked frame rectangles without retaining the gap, including after a history fold', () => {
+  const history = createPixelPatchHistory({ byteBudget: 64 })
+  const start = stateWith(createImage(8, 1024))
+  const edit = (before: TextureResourceState, n: number) => {
+    const after = new StudioDelta(
+      before,
+      [0, 1023].map(y => ({
+        rect: { x: 2, y, width: 1, height: 1 },
+        pixels: Uint32Array.of(n)
+      })),
+      n
+    )
+    expect(history.push({ before, after })).toBe(true)
+    return after
+  }
+  const first = edit(start, 1)
+  const second = edit(first, 2)
+  const third = edit(second, 3)
+  expect(history.undoSize).toBe(3)
+  expect(third.previous).toBe(second)
+  const check = (image: ImageData, n: number) => {
+    expect(image.data[8]).toBe(n)
+    expect(image.data[8 + 1023 * 32]).toBe(n)
+    expect(image.data[8 + 512 * 32]).toBe(0)
+  }
+  check(history.stateAt(1).imageData, 1)
+  check(history.peekUndo()!.before.imageData, 2)
+  history.undo()
+  check(third.readPixels(), 3)
+  check(history.peekRedo()!.after.imageData, 3)
+  history.redo()
+  const fourth = edit(third, 4)
+  const fifth = edit(fourth, 5)
+  edit(fifth, 6)
+  expect(history.undoSize).toBe(4)
+  check(history.stateAt(1).imageData, 3)
+  check(history.stateAt(history.undoSize).imageData, 6)
+  check(history.stateAt(0).imageData, 0)
 })

@@ -21,6 +21,7 @@ oxc_formatter_core = { git = "https://github.com/oxc-project/oxc", rev = "949033
 
 salp_editor_types = { path = "crates/editor_types" }
 salp_host = { path = "crates/host" }
+salp_image_codec = { path = "crates/image_codec" }
 salp_bundler = { path = "crates/bundler" }
 salp_language_analysis = { path = "crates/language_analysis" }
 smallvec = "1.16.7"
@@ -73,8 +74,6 @@ serde_json = { version = "1.0.157", features = ["preserve_order", "raw_value"] }
 sha2 = "0.11.3"
 xxhash-rust = { version = "0.8.21", features = ["xxh3"] }
 flate2 = { version = "1.1.11", default-features = false, features = ["rust_backend"] }
-# Block texture tiles: pure-Rust PNG decoding for native and WASM services.
-png = { version = "0.18.1", default-features = false }
 # Build scripts and the bundle compiler link the C encoder. Hosts decode zstd
 # frames with `salp_zstd`.
 zstd = { version = "0.14.6", default-features = false }
