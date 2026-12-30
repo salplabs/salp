@@ -76,6 +76,17 @@ type ViewState = {
   time?: number
   previewSettings?: ParticlePreviewSettings
   previewSettingsVersion?: number
+  camera?: { path: string }
+  framed?: FramedStage
+}
+
+/** What was on the stage when the camera was last framed. */
+type FramedStage = {
+  movement: string
+  shown: string | null
+  linkedBounds: boolean
+  /** The chosen entity when the tab was left, even if it was not shown. */
+  entity?: string | null
 }
 
 type ParticleProblem = {
@@ -469,8 +480,11 @@ export function createParticleStudio(
 
   function saveSession() {
     if (undecided()) return
+    // Every update copies the state of the tab, so this is a single one.
+    const camera = transport.preview[0]()?.getCamera?.()
     features.updateViewState(draft =>
       Object.assign(draft, {
+        ...(camera && { camera }),
         view: view[0](),
         sections: { ...openSections },
         cameraView: transport.cameraView[0](),
@@ -479,7 +493,8 @@ export function createParticleStudio(
         ready: transport.ready(),
         time: transport.time[0](),
         previewSettings: settingsSnapshot(),
-        previewSettingsVersion: PARTICLE_PREVIEW_SETTINGS_VERSION
+        previewSettingsVersion: PARTICLE_PREVIEW_SETTINGS_VERSION,
+        ...(framed && framedPath === props.path && { framed: { ...framed, entity: entityPath() } })
       })
     )
   }
@@ -534,7 +549,6 @@ export function createParticleStudio(
     selection++
     part[1](null)
     solo[1](null)
-    framed = null
     loading[1](true)
     try {
       const resource = features.document()
@@ -583,8 +597,10 @@ export function createParticleStudio(
       await assets.refreshTexturePath()
       await whenSettled()
       const preview = transport.preview[0]()
-      preview?.setCameraView?.(cameraView)
-      if (session?.projection) preview?.setProjection?.(session.projection)
+      if (!hasCamera()) {
+        preview?.setCameraView?.(cameraView)
+        if (session?.projection) preview?.setProjection?.(session.projection)
+      }
       if (session && restorePlayback)
         await preview?.restoreParticlePlayback?.(session.time ?? 0, session.playing === true)
     } catch (error) {
@@ -617,7 +633,17 @@ export function createParticleStudio(
   }
   // An effect opens filling the stage, however small or large it is. A moving
   // emitter covers more ground and an entity takes room, so both frame again.
-  let framed: string | null = null
+  let framed: FramedStage | null = null
+  let framedPath: string | null = null
+  // A tab that comes back keeps its camera while the entity and the linked
+  // effects it was framed with load again.
+  let returning = false
+  const savedView = () => {
+    const saved = features.viewState() as ViewState | null
+    return saved?.camera?.path === props.path ? saved : null
+  }
+  const hasCamera = () => (framed && framedPath === props.path) || savedView() !== null
+  const entityPath = () => previewSettings.entity?.path ?? null
   createEffect(
     () =>
       [
@@ -625,13 +651,32 @@ export function createParticleStudio(
         rootTraces.effect(),
         previewSettings.movement,
         entity.shown(),
-        !!parts.bounds()
+        !!parts.bounds(),
+        entityPath(),
+        !loading[0]() && !entity.loading() && parts.settled()
       ] as const,
-    ([ready, traced, movement, shown, linkedBounds]) =>
+    ([ready, traced, movement, shown, linkedBounds, wanted, isSettled]) =>
       untrack(() => {
-        const view = JSON.stringify([movement, shown, linkedBounds])
-        if (!ready || !traced || framed === view || traced.movement !== movement) return
-        framed = view
+        if (!ready || !traced || traced.movement !== movement) return
+        if (framedPath !== props.path) {
+          framedPath = props.path
+          framed = savedView()?.framed ?? null
+          returning = framed !== null
+        }
+        const stage = { movement: JSON.stringify(movement), shown, linkedBounds }
+        const isSame =
+          framed?.movement === stage.movement &&
+          framed.shown === shown &&
+          framed.linkedBounds === linkedBounds
+        if (returning && framed?.movement === stage.movement && framed.entity === wanted) {
+          // What cannot come back, such as a deleted entity, leaves the camera alone too.
+          if (!isSame && isSettled) framed = stage
+          returning = !isSame && !isSettled
+          return
+        }
+        returning = false
+        if (isSame) return
+        framed = stage
         frame()
       })
   )
@@ -715,6 +760,7 @@ export function createParticleStudio(
 
   const exposed = {
     panels: layout,
+    persistTransientState: saveSession,
     flush: async () => {
       await features.document()?.flush()
       await props.links?.flush()

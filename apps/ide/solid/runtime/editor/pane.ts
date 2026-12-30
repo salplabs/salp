@@ -188,12 +188,13 @@ export function createWorkbenchPane(input: PaneInput): EditorPaneHandle {
           }
         }
       }
-      // Capture this presentation capability for cleanup before a replacement is published.
-      return () => {
-        void nativeHandle?.persistTransientState?.()
-      }
     }
   )
+  // Saves before a replacement is published. It must not depend on the focus: saving copies the
+  // state of the tab.
+  createEffect(native.handle, nativeHandle => () => {
+    void nativeHandle?.persistTransientState?.()
+  })
   onCleanup(() => {
     active = false
     pendingReveal = null

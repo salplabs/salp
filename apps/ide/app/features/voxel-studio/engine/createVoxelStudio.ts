@@ -158,6 +158,7 @@ export function createVoxelStudio(options: {
   let noticeTimer: ReturnType<typeof setTimeout> | null = null
   let lastUpdate = 0
   let lastSourcePosition: Cell | null = null
+  /** Until then the camera is not worth keeping: the next pane of the tab has to frame the content. */
   let framed = false
   let preview: ToolPreview | null = null
 
@@ -827,7 +828,7 @@ export function createVoxelStudio(options: {
   function saveCamera() {
     if (saveCameraTimer) clearTimeout(saveCameraTimer)
     saveCameraTimer = setTimeout(() => {
-      if (navigation) {
+      if (navigation && framed) {
         const camera = navigation.snapshot()
         updatePersisted(draft => {
           draft.camera = camera
@@ -1101,7 +1102,7 @@ export function createVoxelStudio(options: {
   onCleanup(() => {
     lifecycle = disposeStudio(lifecycle)
     endDrag()
-    if (navigation) {
+    if (navigation && framed) {
       const camera = navigation.snapshot()
       updatePersisted(draft => {
         draft.camera = camera
@@ -1168,7 +1169,7 @@ export function createVoxelStudio(options: {
     flush: edits.flush,
     persistTransientState: () => ({
       ...snapshotState(),
-      ...(navigation ? { camera: navigation.snapshot() } : {})
+      ...(navigation && framed ? { camera: navigation.snapshot() } : {})
     }),
     jumpHistory,
     setView,

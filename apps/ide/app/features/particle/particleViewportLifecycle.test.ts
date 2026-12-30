@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { createStore, onSettled } from '@solidjs/signals'
+import type { ViewportOrbit } from '@salpland/model-viewer/orbit'
 import { flushPromises, mountOwner } from '../../../test/owner'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
@@ -18,6 +19,7 @@ const counts = vi.hoisted(() => ({
 }))
 const playback = vi.hoisted(() => ({
   direction: [] as number[],
+  controls: null as InstanceType<typeof ViewportOrbit> | null,
   rateMode: 'steady',
   emits: 0,
   texturePath: null as string | null,
@@ -37,6 +39,7 @@ vi.mock('@salpland/model-viewer/orbit', async importOriginal => {
       constructor(...args: ConstructorParameters<typeof ViewportOrbit>) {
         super(...args)
         counts.controls++
+        playback.controls = this
       }
       override update(redraw = true) {
         super.update(redraw)
@@ -93,7 +96,8 @@ afterEach(() => vi.unstubAllGlobals())
 function mountPanel(
   identity: string,
   props: Pick<ParticlePreviewPanelInput, 'path' | 'initialPlaying' | 'previewSettings'>,
-  source: unknown = { particle_effect: { components: {} } }
+  source: unknown = { particle_effect: { components: {} } },
+  viewState?: Record<string, unknown>
 ) {
   const resource = createPreviewResource(identity, runtime =>
     (runtime as { dispose: () => void }).dispose()
@@ -111,7 +115,7 @@ function mountPanel(
           requestLightningCacheData: async () => []
         }
       },
-      featureStateRuntime()
+      featureStateRuntime(undefined, viewState)
     )
     onSettled(() => {
       api.canvasHostRef[1](document.createElement('div'))
@@ -163,6 +167,42 @@ describe('particle viewport lifecycle', () => {
     expect(counts.rendererDispose).toBe(1)
     expect(counts.controlsDispose).toBe(1)
   })
+  it.each(['perspective', 'orthographic'] as const)(
+    'looks from the same %s camera when its tab opens in another pane',
+    async projection => {
+      const viewState = {}
+      const open = async () => {
+        const panel = mountPanel('moved-preview', { path: 'test.json' }, undefined, viewState)
+        await vi.waitFor(() =>
+          expect(panel.api.exposed.getParticlePlaybackState().ready).toBe(true)
+        )
+        return panel
+      }
+      /** What is on the stage: two points, seen through the camera. */
+      const seen = () => {
+        const { object, target } = playback.controls!
+        object.updateMatrixWorld()
+        return [target.clone(), target.clone().set(5, 3, -4)].flatMap(point =>
+          point.project(object).toArray().slice(0, 2)
+        )
+      }
+      const first = await open()
+      if (projection === 'orthographic') first.api.setCameraView('front')
+      first.api.frameAll({ min: [-40, 0, -10], max: [90, 50, 10] })
+      playback.controls!.zoom(0.6)
+      playback.controls!.pan(0.1, 0.2)
+      playback.controls!.object.updateMatrixWorld()
+      const before = seen()
+      const target = playback.controls!.target.toArray()
+      first.wrapper.unmount()
+
+      const second = await open()
+      expect(playback.controls!.target.toArray()).toEqual(target)
+      seen().forEach((value, index) => expect(value).toBeCloseTo(before[index]!, 5))
+      expect(second.api.exposed.getParticlePlaybackState().projection).toBe(projection)
+      second.wrapper.unmount()
+    }
+  )
   it('draws while it plays, and only when something changed while it is paused', async () => {
     let frame: ((now: number) => void) | null = null
     let now = 0

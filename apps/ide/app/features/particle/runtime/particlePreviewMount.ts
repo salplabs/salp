@@ -34,6 +34,8 @@ type Context = {
   playing: StudioCell<boolean>
   captureCameraSnapshot: () => void
   cameraSnapshot: CameraSnapshot | null
+  /** The camera an earlier pane of this tab left behind. */
+  savedCamera: () => CameraSnapshot | null
   props: Readonly<ParticlePreviewPanelInput>
   renderer: ParticleViewport | null
   scene: Scene | null
@@ -98,8 +100,6 @@ export function createParticlePreviewMount(bindings: Context) {
       : null
     if (restorePlayback) bindings.pendingPlayback = restorePlayback
     bindings.captureCameraSnapshot()
-    const restoreCamera =
-      bindings.cameraSnapshot?.path === bindings.props.path ? bindings.cameraSnapshot : null
     const reuseViewport =
       preservePlayback &&
       !!bindings.renderer &&
@@ -148,6 +148,7 @@ export function createParticlePreviewMount(bindings: Context) {
       // Keep the WebGL scene transparent like the model preview. The host
       // surface owns the background, so theme changes repaint this
       // preview without rebuilding the particle runtime or its canvas.
+      let restoreCamera: CameraSnapshot | null = null
       if (!reuseViewport) {
         const viewport = await openParticleViewport(canvas, () => {
           if (bindings.renderer !== viewport) return
@@ -174,6 +175,8 @@ export function createParticlePreviewMount(bindings: Context) {
         bindings.scene.add(bindings.axesHelper)
         bindings.attachmentGroup = new three.Group()
         bindings.scene.add(bindings.attachmentGroup)
+        const lastCamera = bindings.cameraSnapshot ?? bindings.savedCamera()
+        restoreCamera = lastCamera?.path === bindings.props.path ? lastCamera : null
         bindings.camera = new three.PerspectiveCamera(70, width / height, 0.01, 2000)
         if (restoreCamera) {
           bindings.camera.position.set(...restoreCamera.position)
@@ -205,7 +208,7 @@ export function createParticlePreviewMount(bindings: Context) {
         throw new Error('Viewport is not ready.')
       if (!reuseViewport) {
         const requestedView = bindings.cameraView[0]()
-        bindings.setProjection(bindings.projection[0]())
+        bindings.setProjection(restoreCamera?.projection ?? bindings.projection[0]())
         if (!restoreCamera) bindings.setCameraView(requestedView)
         else if (bindings.camera) {
           bindings.camera.zoom = restoreCamera.zoom

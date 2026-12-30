@@ -18,6 +18,8 @@ import { resolvePreviewColorMode } from '~/shared/preview/previewColorMode'
 import type { ParticlePreviewSettings } from '../types'
 import type { CameraSnapshot, ParticlePreviewPanelInput } from './particlePreviewContracts'
 
+const HALF_FOV_TANGENT = Math.tan((70 * Math.PI) / 360)
+
 type Context = {
   camera: PerspectiveCamera | OrthographicCamera | null
   controls: ViewportOrbit | null
@@ -44,6 +46,8 @@ type Context = {
 export function createParticlePreviewCamera(bindings: Context) {
   function captureCameraSnapshot() {
     if (!bindings.camera || !bindings.controls) return
+    const orthographic = 'top' in bindings.camera ? bindings.camera : null
+    const distance = Math.max(1, bindings.camera.position.distanceTo(bindings.controls.target))
     bindings.cameraSnapshot = {
       path: bindings.props.path,
       position: [
@@ -54,7 +58,10 @@ export function createParticlePreviewCamera(bindings: Context) {
       target: [bindings.controls.target.x, bindings.controls.target.y, bindings.controls.target.z],
       view: bindings.cameraView[0](),
       up: bindings.camera.up.toArray() as [number, number, number],
-      zoom: bindings.camera.zoom
+      projection: orthographic ? 'orthographic' : 'perspective',
+      zoom: orthographic
+        ? (orthographic.zoom * distance * HALF_FOV_TANGENT) / orthographic.top
+        : bindings.camera.zoom
     }
   }
 
@@ -102,7 +109,7 @@ export function createParticlePreviewCamera(bindings: Context) {
     const { width, height } = bindings.canvasSize()
     const previous = bindings.camera
     const distance = Math.max(1, previous.position.distanceTo(bindings.controls.target))
-    const halfHeight = distance * Math.tan((70 * Math.PI) / 360)
+    const halfHeight = distance * HALF_FOV_TANGENT
     bindings.camera =
       value === 'perspective'
         ? new bindings.threeModule.PerspectiveCamera(70, width / height, 0.01, 2000)
@@ -118,8 +125,7 @@ export function createParticlePreviewCamera(bindings: Context) {
     bindings.camera.up.copy(previous.up)
     bindings.camera.quaternion.copy(previous.quaternion)
     if ('top' in previous && value === 'perspective') {
-      const distance =
-        (previous.top - previous.bottom) / (2 * previous.zoom * Math.tan((70 * Math.PI) / 360))
+      const distance = (previous.top - previous.bottom) / (2 * previous.zoom * HALF_FOV_TANGENT)
       bindings.camera.position
         .copy(bindings.controls.target)
         .add(

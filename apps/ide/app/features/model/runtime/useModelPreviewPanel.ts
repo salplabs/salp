@@ -30,7 +30,8 @@ import type {
   ModelViewerHit,
   ModelViewerProjection,
   ModelViewerSelection,
-  ModelViewerTransformSpace
+  ModelViewerTransformSpace,
+  ModelViewerViewport
 } from '@salpland/model-viewer/editor'
 import {
   assetPathsMatch,
@@ -250,10 +251,20 @@ type ModelPreviewPanelEmits = {
   /** Fired after geometry meshes are ready (initial mount or setModel). */
   'model-ready': []
 }
+type SavedCamera = {
+  path: string
+  seed: string | null
+  /** Framed while the model was still unknown, and only overlays were drawn. */
+  overlayOnly: boolean
+  viewport: ModelViewerViewport
+}
+
 export type ViewerHandle = {
   loadedModel: Promise<void>
   dispose: () => void
   positionCamera: (scale?: number, rotate?: boolean) => void
+  getViewport?: () => ModelViewerViewport
+  setViewport?: (viewport: ModelViewerViewport) => void
   requestRendering: (immediate?: boolean) => void
   pick: (
     clientX: number,
@@ -1040,6 +1051,38 @@ export function useModelPreviewPanel(
     return next
   }
 
+  /** What the next viewer of this model needs to look from here. */
+  function cameraToKeep(): SavedCamera | undefined {
+    const viewport = viewerSnapshot()?.getViewport?.()
+    if (!viewport || !mountedPath) return
+    const overlayOnly = drawnGeometry === EMPTY_GEOMETRY
+    // What stands in for a model that loads again must not replace the camera of the model.
+    if (overlayOnly && savedCamera()?.overlayOnly === false) return
+    return { path: mountedPath, seed: mountedSeedIdentifier, overlayOnly, viewport }
+  }
+
+  function savedCamera() {
+    const saved = untrack(sessionViewState)?.modelCamera as SavedCamera | undefined
+    return saved?.path === mountedPath && saved.seed === mountedSeedIdentifier ? saved : undefined
+  }
+
+  /** Runs before the pane goes, while its tab still accepts what it leaves behind. */
+  function persistSession() {
+    const camera = cameraToKeep()
+    const session = props.path &&
+      !props.geometryOverride && {
+        path: props.path,
+        selectedGeometry: selectedGeometry[0](),
+        selectedTexture: selectedTexture[0]()
+      }
+    if ((!camera && !session) || !untrack(sessionViewState)) return
+    // Every update copies the state of the tab, so this is a single one.
+    runtime.updateViewState(draft => {
+      if (camera) draft.modelCamera = camera
+      if (session) draft.modelPreviewSession = session
+    })
+  }
+
   function disposeViewerOnly(options?: { replaceCanvas?: boolean }) {
     resizeDebouncer?.cancel()
     releaseEntityEffects()
@@ -1193,6 +1236,9 @@ export function useModelPreviewPanel(
     })
     if (!runtimeSession.attach(instance, generation)) return null
     configureEditorControls()
+    // After the settings, whose projection can be the one of an item that was shown.
+    const saved = savedCamera()
+    if (saved?.overlayOnly === (geo === EMPTY_GEOMETRY)) instance.setViewport?.(saved.viewport)
     instance.addCameraListener?.(state => emit('camera-change', state))
     emit('model-ready')
     return instance
@@ -1475,6 +1521,11 @@ export function useModelPreviewPanel(
     textureDocumentUnsubscribe?.()
     textureDocumentUnsubscribe = null
     if (!keepViewer) {
+      const camera = cameraToKeep()
+      if (camera)
+        runtime.updateViewState(draft => {
+          draft.modelCamera = camera
+        })
       disposeViewerOnly({ replaceCanvas: true })
     }
     if (!sameSource) forgetBlock()
@@ -1884,17 +1935,7 @@ export function useModelPreviewPanel(
   let indexReloadTimer: ReturnType<typeof setTimeout> | null = null
   onBeforeUnmount(() => {
     if (indexReloadTimer) clearTimeout(indexReloadTimer)
-    const sessionViewStateValue10 = sessionViewState()
-    if (props.path && !props.geometryOverride) {
-      if (sessionViewStateValue10)
-        runtime.updateViewState(draft => {
-          draft.modelPreviewSession = {
-            path: props.path,
-            selectedGeometry: selectedGeometry[0](),
-            selectedTexture: selectedTexture[0]()
-          }
-        })
-    }
+    persistSession()
     resizeObserver?.disconnect()
     resizeDebouncer?.cancel()
     stopColorMode?.()
@@ -3438,6 +3479,7 @@ export function useModelPreviewPanel(
     onViewportClick,
     onViewportPointerDown,
     setBiomeTintCategoryOverride,
+    persistSession,
     exposed
   }
 }
