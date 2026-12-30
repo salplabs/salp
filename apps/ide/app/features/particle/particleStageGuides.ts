@@ -12,6 +12,8 @@ const GIZMO_COLOR = 0x38bdf8
 const ACCELERATION_COLOR = 0xf59e0b
 const KILL_PLANE_COLOR = 0xf87171
 const HANDLE_COLOR = 0xffffff
+/** The dark rim keeps handles visible on the light theme and on bright particles. */
+const HANDLE_RIM_COLOR = 0x1f2937
 const CIRCLE_SEGMENTS = 48
 /** Bounds the entity preview attachment passes to entity_aabb emitters. */
 const ENTITY_BOUNDS = { min: [-0.5, 0, -0.5], max: [0.5, 2, 0.5] } as const
@@ -215,15 +217,13 @@ export function createParticleGuides(
 
   // The stage raycasts handles by their user data.
   for (const handle of particleStageHandles(guides)) {
-    const mesh = new three.Mesh(
-      new three.SphereGeometry(unit * (handle.key === 'offset' ? 0.09 : 0.07), 12, 8),
-      new three.MeshBasicMaterial({
-        color: HANDLE_COLOR,
-        depthTest: false,
-        transparent: true,
-        opacity: 0.95
-      })
-    )
+    const ball = (radius: number, color: number) =>
+      new three.Mesh(
+        new three.SphereGeometry(radius, 12, 8),
+        new three.MeshBasicMaterial({ color, depthTest: false, transparent: true, opacity: 0.95 })
+      )
+    const radius = unit * (handle.key === 'offset' ? 0.09 : 0.07)
+    const mesh = ball(radius, HANDLE_COLOR)
     mesh.name = `particle-handle:${handle.id}`
     mesh.userData.particleHandle = handle
     mesh.renderOrder = 12
@@ -231,7 +231,10 @@ export function createParticleGuides(
       .fromArray(handle.position)
       .sub(new three.Vector3().fromArray(outline.offset))
       .multiplyScalar(unit)
-    group.add(mesh)
+    const rim = ball(radius * 1.35, HANDLE_RIM_COLOR)
+    rim.renderOrder = 11.5
+    rim.position.copy(mesh.position)
+    group.add(rim, mesh)
   }
   return group
 }

@@ -111,9 +111,10 @@ export function createParticlePicking(bindings: {
     line = new three.Line(
       new three.BufferGeometry().setAttribute('position', new three.BufferAttribute(coords, 3)),
       new three.LineBasicMaterial({
-        color: 0xffffff,
+        // Readable on the light and the dark theme.
+        color: 0x94a3b8,
         transparent: true,
-        opacity: 0.7,
+        opacity: 0.95,
         depthTest: false
       })
     )

@@ -109,10 +109,10 @@ export interface IOptions {
 /** Blockbench-like preview chrome. */
 const VIEWPORT_THEME: Record<
   ModelViewerColorMode,
-  { background: number; gridCenter: number; grid: number }
+  { background: number; gridCenter: number; grid: number; hover: number }
 > = {
-  dark: { background: 0x1b1b1b, gridCenter: 0x5c5c5c, grid: 0x3a3a3a },
-  light: { background: 0xffffff, gridCenter: 0xb0b0b0, grid: 0xd8d8d8 }
+  dark: { background: 0x1b1b1b, gridCenter: 0x5c5c5c, grid: 0x3a3a3a, hover: 0xffffff },
+  light: { background: 0xffffff, gridCenter: 0xb0b0b0, grid: 0xd8d8d8, hover: 0x1b1b1b }
 }
 
 export type ModelViewerHit = {
@@ -171,7 +171,6 @@ export type ModelViewerCameraState = {
 
 const CAMERA_TWEEN_MS = 180
 const SELECTION_OUTLINE_COLOR = 0xffd166
-const HOVER_OUTLINE_COLOR = 0xffffff
 
 /** Read-only coordinate annotations authored in Bedrock entity space. */
 export type ModelPreviewOverlay = {
@@ -337,7 +336,7 @@ export class ModelEditorViewport {
   protected extraSelections: ModelViewerSelection[] = []
   protected hoverOverlay: Mesh | null = null
   protected readonly hoverOverlayMaterial = new LineBasicMaterial({
-    color: HOVER_OUTLINE_COLOR,
+    color: VIEWPORT_THEME.light.hover,
     transparent: true,
     opacity: 0.6,
     depthTest: false,
@@ -798,6 +797,7 @@ export class ModelEditorViewport {
       ? ''
       : new Color(theme.background).getStyle()
     this.replaceGroundGrid(theme.gridCenter, theme.grid)
+    this.hoverOverlayMaterial.color.set(theme.hover)
     ;(this.itemDisplay?.frame.material as LineBasicMaterial | undefined)?.color.set(
       theme.gridCenter
     )
