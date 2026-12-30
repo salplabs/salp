@@ -133,7 +133,7 @@ export function TextureStudio(props: { model: TexturePaneModel }) {
   )
   createEffect(panelOptions, () => layout.refreshDescriptors(), { defer: true })
   // Which tints apply comes from the project index; the panel searches palettes when opened.
-  createEffect(path, () => void studio.biome.refresh())
+  createEffect(path, file => void studio.biome.refresh(false, file))
   // Which models draw it comes from the index too; a saved definition can change that.
   createEffect(
     () => [path(), snapshot().context, snapshot().context?.indexReady?.()] as const,

@@ -38,11 +38,7 @@ import { layerFilePathFor } from '@salpland/editor-texture/sprite'
 import { decodeImageBytes, encodeImageBytes } from '~/shared/image/imageCodec'
 import { documentPathSuffix, normalizeDocumentPath } from '~/workbench/editor/documentIdentity'
 import { resolvePreviewTexturePath, type PreviewAssetStore } from '~/shared/preview/assetStore'
-import {
-  cloneTextureResourceState,
-  sameTextureContent,
-  textureSetMapPadding
-} from './textureResourceValues'
+import { receiveTexture, sameTextureContent, textureSetMapPadding } from './textureResourceValues'
 
 /** Shared flipbook session state for a texture-set's primary color source. */
 export type TextureSetAnimationState = {
@@ -909,7 +905,7 @@ export function acquireTextureResource(
       createProjectBinaryResource<TextureResourceState>({
         identity,
         path,
-        clone: cloneTextureResourceState,
+        clone: receiveTexture,
         equals: sameTextureContent,
         history,
         additionalChanges: {

@@ -27,9 +27,12 @@ import {
 } from '@salpland/editor-texture/sprite'
 import {
   decodeImageBytes,
+  extensionOf,
+  imageBytesToPreviewUrl,
   imageDataToPngBytes,
   imageDataToPreviewUrl
 } from '~/shared/image/imageCodec'
+import { StudioSnapshot } from '../model/texturePixels'
 import { isOpenedFilePath } from '~/utils/openedFiles'
 import type { ImageEditContext } from '~/shared/preview/previewContext'
 import {
@@ -621,6 +624,7 @@ export function createStudioDocument(options: StudioDocumentOptions) {
     const state = resource?.value.value
     if (!current || !resource || !state) return
     const previousToken = token
+    const base = lastStrip?.rgba
     const patched =
       change && lastStrip && lastStrip.token === previousToken
         ? patchSpriteStrip(current.sprite, lastStrip, change)
@@ -629,17 +633,18 @@ export function createStudioDocument(options: StudioDocumentOptions) {
     recordStep(resource, current)
     lastStrip = { token, width: strip.width, height: strip.height, rgba: strip.rgba }
     publishing = true
-    void resource.commit(
-      {
-        ...state,
-        imageData: makeImageData(strip.width, strip.height, strip.rgba),
-        contentRevision: token
-      },
+    const published = resource.commit(
+      new StudioSnapshot(
+        makeImageData(strip.width, strip.height, strip.rgba),
+        token,
+        base,
+        patched?.dirty
+      ),
       patched ? { dirty: { fromRevision: previousToken, rect: patched.dirty } } : undefined
     )
     writeLayers()
     syncFlipbook()
-    schedulePreview()
+    schedulePreview(published)
   }
 
   /**
@@ -703,18 +708,36 @@ export function createStudioDocument(options: StudioDocumentOptions) {
     }
   }
 
-  function schedulePreview() {
+  function schedulePreview(published?: Promise<boolean>) {
     clearTimeout(previewTimer)
-    previewTimer = setTimeout(() => {
-      const imageData = options.resource()?.value.value?.imageData
-      if (!imageData || disposed) return
-      void imageDataToPreviewUrl(imageData).then(url => {
-        if (disposed) return URL.revokeObjectURL(url)
-        if (previewUrl) URL.revokeObjectURL(previewUrl)
-        previewUrl = url
-        options.previewUpdated(url)
-      })
+    const resource = bound
+    const revision = token
+    let ready = false
+    void published?.then(
+      ok => {
+        ready = ok
+      },
+      () => {
+        ready = false
+      }
+    )
+    const timer = setTimeout(async () => {
+      // Only a completed commit proves that the binary overlay contains this
+      // revision. History and external changes can still be encoding.
+      if (!resource || disposed || timer !== previewTimer || bound !== resource) return
+      const { value, bytes } = resource.snapshot()
+      if (!value) return
+      const path = options.path()
+      const url =
+        ready && bytes && value.contentRevision === revision && extensionOf(path) === 'png'
+          ? await imageBytesToPreviewUrl(path, bytes)
+          : await imageDataToPreviewUrl(value.imageData)
+      if (disposed || timer !== previewTimer || bound !== resource) return URL.revokeObjectURL(url)
+      if (previewUrl) URL.revokeObjectURL(previewUrl)
+      previewUrl = url
+      options.previewUpdated(url)
     }, 250)
+    previewTimer = timer
   }
 
   // Bind to the resource, and rebind when a texture set switches maps.

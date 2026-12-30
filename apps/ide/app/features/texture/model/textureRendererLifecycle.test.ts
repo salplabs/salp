@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { StudioSnapshot } from './texturePixels'
 import { beforeEach, afterEach, it, expect, vi } from 'vitest'
 import { createTextureSetRenderer } from './textureSetRenderer'
 import { openMaterial } from '@salpland/pyrosome/material'
@@ -149,5 +150,32 @@ it('advances all strip layers by offset without copying pixels or resending repe
   renderer.setFrame(2)
   renderer.render()
   expect(upload).toHaveBeenCalledTimes(4)
+  renderer.dispose()
+})
+
+it('only patches a matching material frame, falling back after skipped edits or frame changes', async () => {
+  const { renderer } = await setup()
+  function show(pixels: ImageData) {
+    renderer.update({ frame: 1, color: { imageData: pixels } })
+    renderer.render()
+  }
+  function paint(previous: ImageData, y: number) {
+    const next = image(4, 12) as ImageData
+    return new StudioSnapshot(next, 3, previous.data, { x: 1, y, width: 2, height: 3 }).imageData
+  }
+  const start = image(4, 12) as ImageData
+  show(start)
+  const outside = paint(start, 0)
+  show(outside)
+  expect(upload).toHaveBeenCalledOnce()
+  const clipped = paint(outside, 3)
+  show(clipped)
+  expect(upload).toHaveBeenLastCalledWith(0, clipped, 1, { left: 1, top: 0, right: 3, bottom: 2 })
+  const skipped = paint(paint(clipped, 5), 6)
+  show(skipped)
+  expect(upload).toHaveBeenLastCalledWith(0, skipped, 1)
+  renderer.setFrame(0)
+  renderer.render()
+  expect(upload).toHaveBeenLastCalledWith(0, skipped, 0)
   renderer.dispose()
 })

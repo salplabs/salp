@@ -13,6 +13,7 @@ import { encodeImageBytes } from '../../../app/shared/image/imageCodec'
 import {
   layerFilePathFor,
   SPRITE_HISTORY_LIMIT,
+  SpriteViews,
   applySpriteEdit,
   createSprite
 } from '@salpland/editor-texture/sprite'
@@ -80,6 +81,7 @@ it('explains why Merge down is unavailable over a zero-opacity layer', () => {
   const layers = [sprite.layers[1]!, { ...sprite.layers[0]!, opacity: 0 }]
   const edit = vi.fn()
   const studio = {
+    views: new SpriteViews(),
     layers: () => layers,
     layerId: () => layers[0]!.id,
     activeLayer: () => layers[0],
@@ -323,5 +325,33 @@ it('keeps rejected layers protected until moving the old file to Trash succeeds'
   expect(screen.getByRole('listbox', { name: 'Layers' }).children.length).toBe(2)
   expect(await resource.resource.save()).toBe(true)
   expect(JSON.parse(disk.get(layers)!).layers).toHaveLength(2)
+  view.unmount()
+})
+
+it('commits a cancelled touch stroke once and undoes it after a second finger intervenes', async () => {
+  const { source, view, resource } = await openTexture()
+  const canvas = screen.getByLabelText('Editable texture canvas') as HTMLCanvasElement
+  canvas.hasPointerCapture = id => id === 7
+  canvas.setPointerCapture = vi.fn()
+  const touch = {
+    pointerType: 'touch',
+    pointerId: 7,
+    button: 0,
+    buttons: 1,
+    clientX: 0,
+    clientY: 0
+  }
+  fireEvent.pointerDown(canvas, touch)
+  fireEvent.pointerDown(canvas, { ...touch, pointerId: 8, clientX: 1 })
+  fireEvent.pointerCancel(canvas, touch)
+  await source.handle()!.flush!()
+  await settledTick()
+  flush()
+  expect(resource.resource.history.undoSize).toBe(1)
+  expect([...resource.resource.snapshot().value!.imageData.data]).toEqual([
+    0, 0, 0, 255, 200, 100, 50, 128
+  ])
+  await source.handle()!.undo!()
+  await vi.waitFor(() => expect(resource.resource.snapshot().value!.imageData.data[0]).toBe(10))
   view.unmount()
 })

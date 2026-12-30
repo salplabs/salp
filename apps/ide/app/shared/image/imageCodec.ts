@@ -40,7 +40,11 @@ async function decodeTgaBytes(bytes: Uint8Array): Promise<ImageData> {
   const { decodeTga } = await tgaCodec()
   const decoded = await decodeTga(bytes)
   const { data, width, height } = decoded.image
-  return makeImageData(width, height, new Uint8ClampedArray(data))
+  return makeImageData(
+    width,
+    height,
+    new Uint8ClampedArray(data.buffer, data.byteOffset, data.byteLength)
+  )
 }
 
 async function decodeBrowserImage(bytes: Uint8Array, mime: string): Promise<ImageData> {
@@ -92,11 +96,15 @@ export async function encodeImageBytes(path: string, imageData: ImageData): Prom
   if (isTgaPath(path)) {
     const { encodeTga } = await tgaCodec()
     const encoded = await encodeTga({
-      data: new Uint8Array(imageData.data),
+      data: new Uint8Array(
+        imageData.data.buffer,
+        imageData.data.byteOffset,
+        imageData.data.byteLength
+      ),
       width: imageData.width,
       height: imageData.height
     })
-    return new Uint8Array(encoded.data)
+    return encoded.data
   }
   const extension = extensionOf(path)
   if (extension !== 'png' && extension !== 'jpg' && extension !== 'jpeg') {

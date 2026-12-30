@@ -1,3 +1,4 @@
+import { textureEdit, type EditedImage } from './texturePixels'
 import { openMaterial, type MaterialPass, type Pixels } from '@salpland/pyrosome/material'
 import { frameLoop, orbit } from '@salpland/pyrosome/orbit'
 import { parseBedrockHexColorOrDefault } from '@salpland/particle-renderer/core'
@@ -212,7 +213,29 @@ export function createTextureSetRenderer(
               old.height === image.height)))
       )
         continue
-      if (slot < 0) pass.upload(i, image)
+      const edit = (image as EditedImage | null)?.[textureEdit]
+      if (
+        edit &&
+        old &&
+        image &&
+        slot === uploadedSlot &&
+        old.width === image.width &&
+        old.height === image.height &&
+        edit.base.deref() === old.data
+      ) {
+        const rect = edit.rect
+        if (rect) {
+          // Damage is in strip coordinates, but the GPU holds one square slot.
+          const start = slot < 0 ? 0 : slot * image.width
+          const top = Math.max(0, rect.y - start)
+          const bottom = Math.min(
+            slot < 0 ? image.height : image.width,
+            rect.y + rect.height - start
+          )
+          if (bottom > top)
+            pass.upload(i, image, slot, { left: rect.x, top, right: rect.x + rect.width, bottom })
+        }
+      } else if (slot < 0) pass.upload(i, image)
       else pass.upload(i, image, slot)
       uploaded[i] = image
     }

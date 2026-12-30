@@ -301,3 +301,47 @@ describe('decoded binary value ownership', () => {
     expect(f.disposeValue.mock.calls).toEqual([[value]])
   })
 })
+
+it('owns one commit snapshot and saves its encoded revision independently of later edits', async () => {
+  const saving = Promise.withResolvers<void>()
+  const finish = Promise.withResolvers<void>()
+  const clone = vi.fn((v: Uint8Array) => v.slice())
+  const saved: number[] = []
+  const resource = createBinaryResource<Uint8Array>({
+    identity: 'binary:snapshot',
+    clone,
+    decode: input => input.slice(),
+    encode: value => value,
+    save: async input => {
+      saving.resolve()
+      await finish.promise
+      saved.push(input[0]!)
+    }
+  })
+  try {
+    await resource.load(bytes(1))
+    const edit = bytes(2)
+    await resource.commit(edit)
+    const first = resource.snapshot().value!
+    edit[0] = 42
+    expect(first[0]).toBe(2)
+    clone.mockClear()
+    const save = resource.save()
+    await saving.promise
+    expect(clone).not.toHaveBeenCalled()
+    const later = resource.commit(bytes(3))
+    finish.resolve()
+    await Promise.all([save, later])
+    expect(saved).toEqual([2])
+    expect(resource.snapshot().value![0]).toBe(3)
+    expect(first[0]).toBe(2)
+    await resource.undo()
+    expect(resource.snapshot().value![0]).toBe(2)
+    expect(resource.snapshot().value).not.toBe(first)
+    await resource.redo()
+    expect(resource.snapshot().value![0]).toBe(3)
+  } finally {
+    finish.resolve()
+    resource.dispose()
+  }
+})

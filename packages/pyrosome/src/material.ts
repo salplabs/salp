@@ -1,8 +1,9 @@
 import { writable, variants, bind } from './pipeline'
 import { tryGpu } from './fallback'
-import { watchContext, glSurface, linkProgram, glTexture } from './program'
+import { paintTexture as paintGl, watchContext, glSurface, linkProgram, glTexture } from './program'
 import { createTarget } from './target'
-import { perDevice } from './device'
+import type { PixelRect } from './entity'
+import { paintTexture as paintGpu, perDevice } from './device'
 import { glMaterialShader, gpuMaterialShader } from './materialShader'
 
 export interface Pixels {
@@ -11,7 +12,7 @@ export interface Pixels {
   data: Uint8Array | Uint8ClampedArray
 }
 export interface MaterialPass {
-  upload(slot: number, image: Pixels | null, frame?: number): void
+  upload(slot: number, image: Pixels | null, frame?: number, rect?: PixelRect): void
   draw(params: Float32Array<ArrayBuffer>): void
   dispose(): void
 }
@@ -36,7 +37,7 @@ export function glMaterial(canvas: HTMLCanvasElement, lost: () => void): Materia
   const sizes = new Int32Array(14)
   const releaseContext = watchContext(canvas, gl, lost)
   return {
-    upload(slot, image, frame = -1) {
+    upload(slot, image, frame = -1, rect) {
       gl.activeTexture(gl.TEXTURE0 + slot)
       if (!image) {
         gl.deleteTexture(textures[slot]!)
@@ -44,9 +45,8 @@ export function glMaterial(canvas: HTMLCanvasElement, lost: () => void): Materia
         gl.bindTexture(gl.TEXTURE_2D, blank)
         return
       }
-      const { width, data } = image
+      const { width } = image
       const height = frame < 0 ? image.height : width
-      const offset = frame < 0 ? 0 : frame * width * height * 4
       if (!textures[slot] || sizes[slot * 2] !== width || sizes[slot * 2 + 1] !== height) {
         gl.deleteTexture(textures[slot]!)
         textures[slot] = glTexture(
@@ -57,21 +57,11 @@ export function glMaterial(canvas: HTMLCanvasElement, lost: () => void): Materia
           height,
           gl.LINEAR
         )
+        rect = undefined
         sizes[slot * 2] = width
         sizes[slot * 2 + 1] = height
       }
-      gl.texSubImage2D(
-        gl.TEXTURE_2D,
-        0,
-        0,
-        0,
-        width,
-        height,
-        gl.RGBA,
-        gl.UNSIGNED_BYTE,
-        data,
-        offset
-      )
+      paintGl(gl, image, rect, frame)
     },
     draw(params) {
       gl.viewport(0, 0, canvas.width, canvas.height)
@@ -116,7 +106,7 @@ export async function gpuMaterial(
   const layout = program.getBindGroupLayout(0)
   let bindings: GPUBindGroup | undefined
   return {
-    upload(slot, image, frame = -1) {
+    upload(slot, image, frame = -1, rect) {
       let texture = textures[slot]
       if (!image) {
         texture?.destroy()
@@ -125,9 +115,8 @@ export async function gpuMaterial(
         bindings = undefined
         return
       }
-      const { width, data } = image
+      const { width } = image
       const height = frame < 0 ? image.height : width
-      const offset = frame < 0 ? 0 : frame * width * height * 4
       if (!texture || texture.width !== width || texture.height !== height) {
         texture?.destroy()
         texture = textures[slot] = device.createTexture({
@@ -135,15 +124,11 @@ export async function gpuMaterial(
           format: slot === 0 ? 'rgba8unorm-srgb' : 'rgba8unorm',
           usage: GPUTextureUsage.COPY_DST | GPUTextureUsage.TEXTURE_BINDING
         })
+        rect = undefined
         views[slot] = texture.createView()
         bindings = undefined
       }
-      device.queue.writeTexture(
-        { texture },
-        data as Uint8Array<ArrayBuffer>,
-        { offset, bytesPerRow: width * 4 },
-        [width, height]
-      )
+      paintGpu(device, image, texture, rect, frame)
     },
     draw(params) {
       bindings ??= bind(device, layout, { buffer }, sampler, ...views)

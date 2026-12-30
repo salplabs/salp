@@ -382,11 +382,11 @@ function createOwnedBinaryResource<T>(
     return true
   }
 
-  function writeValue(next: T): void {
+  function writeOwnedValue(next: T): void {
     cancelLoad()
     draft.loading = false
     const previous = draft.value
-    draft.value = options.clone(next)
+    draft.value = next
     draft.revision++
     if (previous !== null && previous !== draft.value) disposeValue(previous)
     releaseOrphans()
@@ -405,7 +405,7 @@ function createOwnedBinaryResource<T>(
       transaction.members.add(resource)
       transactionOwner.changed()
     }
-    writeValue(next)
+    writeOwnedValue(options.clone(next))
     return true
   }
 
@@ -464,7 +464,8 @@ function createOwnedBinaryResource<T>(
         transaction.members.add(resource)
       transactionOwner.changed()
     }
-    writeValue(nextValue)
+    // The commit already owns this clone. History snapshots its own transition.
+    writeOwnedValue(nextValue)
     if (!contentUnchanged) await publishValue(draft.value as T, draft.revision)
     return !lifecycle.isDisposed()
   }
@@ -489,7 +490,7 @@ function createOwnedBinaryResource<T>(
       throw new Error('Resource transaction staging invariant failed.')
     reloadIntent++
     const item = direction === 'undo' ? history.undo() : history.redo()
-    writeValue(direction === 'undo' ? item!.before : item!.after)
+    writeOwnedValue(options.clone(direction === 'undo' ? item!.before : item!.after))
   }
 
   async function saveNow(): Promise<boolean> {
@@ -503,10 +504,9 @@ function createOwnedBinaryResource<T>(
     )
       return false
     const saveRevision = draft.revision
-    const savedValue = options.clone(draft.value as T)
-    const snapshotBytes = new Uint8Array(draft.bytes)
     const needsEncoding = options.encodeOnCommit === false || encodedRevision !== saveRevision
-    let encoded: Uint8Array | null = null
+    const savedValue = needsEncoding ? options.clone(draft.value as T) : undefined
+    let encoded: Uint8Array | null = needsEncoding ? null : new Uint8Array(draft.bytes)
     return lifecycle.save(
       async isCurrent => {
         if (options.readExternal) {
@@ -534,7 +534,7 @@ function createOwnedBinaryResource<T>(
           }
         }
         if (!isCurrent()) return
-        encoded = needsEncoding ? new Uint8Array(await options.encode(savedValue)) : snapshotBytes
+        if (!encoded) encoded = new Uint8Array(await options.encode(savedValue as T))
         if (!isCurrent()) return
         savingBytes = encoded
         try {

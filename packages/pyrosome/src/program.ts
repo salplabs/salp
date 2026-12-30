@@ -1,3 +1,4 @@
+import type { Pixels } from './material'
 import type { EntityImage, PixelRect } from './entity'
 const prefix = '#version 300 es\nprecision highp float;precision highp int;\n'
 export function linkProgram(
@@ -51,7 +52,12 @@ export function glTexture(
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE)
   return t
 }
-export function paintTexture(gl: WebGL2RenderingContext, img: EntityImage, rect?: PixelRect) {
+export function paintTexture(
+  gl: WebGL2RenderingContext,
+  img: EntityImage | Pixels,
+  rect?: PixelRect,
+  frame = -1
+) {
   if (!('data' in img)) gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, gl.RGBA, gl.UNSIGNED_BYTE, img)
   else {
     const x = rect?.left ?? 0,
@@ -64,11 +70,11 @@ export function paintTexture(gl: WebGL2RenderingContext, img: EntityImage, rect?
         x,
         y,
         (rect?.right ?? img.width) - x,
-        (rect?.bottom ?? img.height) - y,
+        (rect?.bottom ?? (frame < 0 ? img.height : img.width)) - y,
         gl.RGBA,
         gl.UNSIGNED_BYTE,
         img.data,
-        (y * img.width + x) * 4
+        ((y + (frame < 0 ? 0 : frame * img.width)) * img.width + x) * 4
       )
     } finally {
       if (rect) gl.pixelStorei(gl.UNPACK_ROW_LENGTH, 0)

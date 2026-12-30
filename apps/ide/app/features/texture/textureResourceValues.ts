@@ -1,6 +1,13 @@
 import { cloneImageData } from '@salpland/asset-source/imageData'
+import { StudioSnapshot } from './model/texturePixels'
 import type { TexturePadding } from '@salpland/editor-texture'
 import type { TextureResourceState } from './textureEditorResource'
+
+export function receiveTexture(value: TextureResourceState): TextureResourceState {
+  return value instanceof StudioSnapshot
+    ? { imageData: value.imageData, contentRevision: value.contentRevision }
+    : cloneTextureResourceState(value)
+}
 
 export function cloneTextureResourceState(value: TextureResourceState): TextureResourceState {
   return {
