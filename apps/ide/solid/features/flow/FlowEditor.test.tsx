@@ -158,13 +158,49 @@ describe('buttons in headers', () => {
     expect(await detailOf('x'.repeat(100))).toMatch(/^x+…\u00a0+$/)
   })
 
-  it('open a collapsed group to show what they have added', async () => {
-    const { pane, card } = await show()
+  it('add to an event what it does not do yet', async () => {
+    const { pane, json, getByRole, findByRole } = await show(
+      ENTITY.replace('"demo:grown": {}', '"demo:grown": { "sequence": [{}] }')
+    )
+    pane.catalogs.catalog.set({
+      ...pane.catalogs.catalog.now,
+      responses: ['randomize', 'sequence'].map(name => ({
+        name,
+        label: name,
+        description: '',
+        value: [{}]
+      }))
+    })
+    draw(pane)
+    fireEvent.click(getByRole('button', { name: 'Add response to demo:grown' }))
+    flush()
+    const dialog = await findByRole('dialog')
+    expect(dialog.textContent).toContain('randomize')
+    expect(dialog.textContent).not.toContain('sequence')
+    // Groups can be added as well, but come after what the event does itself.
+    expect(dialog.textContent!.indexOf('randomize')).toBeLessThan(
+      dialog.textContent!.indexOf('demo:baby')
+    )
+    const field = await findByRole('combobox')
+    type(field, 'randomize')
+    await vi.waitFor(() => expect(dialog.querySelector('[data-highlighted]')).not.toBeNull())
+    press(field, 'Enter')
+    expect(json().events['demo:grown']).toEqual({ sequence: [{}], randomize: [{}] })
+  })
+
+  it('open a collapsed group to show what they have added, as one step for undo', async () => {
+    const { pane, card, json } = await show()
     const frame = card('demo:baby', GROUP)
     pane.toggleCollapsed([frame])
     pane.addComponent('minecraft:scale', {}, { x: 0, y: 0 }, frame)
     expect(pane.flow.graph.hasFlag(frame, COLLAPSED)).toBe(false)
     expect(pane.selection.now.node).toBe(card('scale'))
+    await pane.handle.undo!()
+    expect(json().component_groups['demo:baby']).not.toHaveProperty('minecraft:scale')
+
+    pane.toggleCollapsed([card('demo:baby', GROUP)])
+    pane.addComponent('minecraft:ageable', {}, { x: 0, y: 0 }, card('demo:baby', GROUP))
+    expect(pane.flow.graph.hasFlag(card('demo:baby', GROUP), COLLAPSED)).toBe(true)
   })
 
   it('are not there when nothing can be added', async () => {

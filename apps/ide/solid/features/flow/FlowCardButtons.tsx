@@ -16,6 +16,11 @@ export function FlowCardButtons(props: { pane: FlowPane }) {
 function CardButton(props: { pane: FlowPane; button: number }) {
   const { pane, button } = props
   const isEdit = (button & 1) === 1
+  const tooltip = isEdit
+    ? 'Edit component'
+    : pane.isEvent(button >> 1)
+      ? 'Add response'
+      : 'Add component'
   let element!: HTMLDivElement
   onCleanup(() => pane.releaseButton(element))
   return (
@@ -30,7 +35,7 @@ function CardButton(props: { pane: FlowPane; button: number }) {
         size="2xs"
         icon={isEdit ? 'pencil' : 'plus'}
         label={pane.buttonLabel(button)}
-        tooltip={isEdit ? 'Edit component' : 'Add component'}
+        tooltip={tooltip}
         // The canvas has keys for both, and a tab stop for each card would be too many.
         tabindex="-1"
         onClick={() => pane.pressButton(button)}

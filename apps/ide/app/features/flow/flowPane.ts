@@ -49,7 +49,13 @@ import type { FlowEditorCapabilities } from './flowContracts'
 import { flowEditorViewState, withRecent, type FlowEditorViewState } from './flowEditorState'
 import { flowMenu, type FlowMenuItem } from './flowMenu'
 import type { PaletteSection } from './flowPalette'
-import { addPalette, componentPalette, findPalette, questionPalette } from './flowPalettes'
+import {
+  addPalette,
+  componentPalette,
+  eventPalette,
+  findPalette,
+  questionPalette
+} from './flowPalettes'
 import { flowTheme } from './flowTheme'
 import { watchGraphTheme } from '@salpland/ui/graph-theme'
 
@@ -122,11 +128,13 @@ const BUTTON = 20
 const BUTTON_INSET = 12
 /** Between a button and the texts next to it. */
 const BUTTON_GAP = 4
+/** CSS pixels that a finger may move during a tap, as in the view. */
+const TAP_REACH = 4
 const BLANK = '\u00a0'
 /** From further away, nobody could hit them. */
 const BUTTONS_SCALE = 0.5
 
-/** A button in the header of a card, which adds something to a frame or edits a component. */
+/** A button in the header of a card, which adds something to a frame or an event, or edits a component. */
 export const buttonOf = (node: number, isEdit: boolean): number => node * 2 + +isEdit
 
 /** Undo must not take back what was moved in another file, whose cards share the layout file. */
@@ -190,9 +198,11 @@ export class FlowPane implements Host {
   private readonly named = new Cell(0)
   /** The button that a finger went down on. */
   private touched = NONE
+  private touchedX = 0
+  private touchedY = 0
   private font = ''
   private readonly ruler = document.createElement('canvas').getContext('2d')
-  /** Of frames, by their node. */
+  /** Of frames, by their node. Every frame that is drawn needs them, and measuring makes garbage. */
   private readonly nameWidths: (number | undefined)[] = []
   /** As wide as a button, in the font of the cards. */
   private blanks = ''
@@ -239,21 +249,27 @@ export class FlowPane implements Host {
     // The view can put another surface on top of what is there, for example that of the GPU.
     this.buttonLayer.style.cssText = 'position:absolute;left:0;top:0;z-index:1'
     element.append(this.buttonLayer)
-    // A click on a button must not move its card or select anything, and leaves the focus where it is.
+    // A click on a button must not move its card. What it opens takes the focus from the canvas.
     this.buttonLayer.addEventListener('pointerdown', event => {
       if (event.pointerType !== 'touch') {
-        if (!event.button) event.stopPropagation()
+        if (event.button) return
+        event.stopPropagation()
+        element.focus({ preventScroll: true })
         return
       }
       // A finger can be one of two, so the view hears of it. It then gets the click as well.
       const { target } = event
       const touched = this.buttonElements.find(other => other.element.contains(target as Node))
       this.touched = touched && event.isPrimary ? touched.button : NONE
+      this.touchedX = event.clientX
+      this.touchedY = event.clientY
     })
     element.addEventListener('click', event => {
       const { touched } = this
       this.touched = NONE
-      if (touched !== NONE && !this.buttonLayer.contains(event.target as Node))
+      // A finger that has moved a card or the canvas can still end in a click.
+      const way = Math.hypot(event.clientX - this.touchedX, event.clientY - this.touchedY)
+      if (touched !== NONE && way < TAP_REACH && !this.buttonLayer.contains(event.target as Node))
         this.pressButton(touched)
     })
     this.buttonLayer.addEventListener('mousedown', event => event.preventDefault())
@@ -307,7 +323,7 @@ export class FlowPane implements Host {
     this.isReadonly.set(isReadonly)
     this.view.isReadonly = isReadonly || this.flow.isBroken
     // The next frame shows or hides the buttons in the headers.
-    this.view.invalidate()
+    this.rewriteHeaders()
   }
 
   get canEdit(): boolean {
@@ -769,16 +785,15 @@ export class FlowPane implements Host {
   /** Runs in every frame. Solid only hears of buttons that come or go. */
   private placeButtons(): void {
     const { view, flow, buttons, shownButtons: shown } = this
-    const { graph } = flow
     const { scene } = view
     const { data, count } = scene.visible
     shown.length = 0
     if (scene.scale >= BUTTONS_SCALE && !flow.isBroken)
       for (let at = 0; at < count; at++) {
         const node = data[at]!
-        const isFrame = graph.hasFlag(node, FRAME)
-        if (isFrame ? view.isReadonly : !this.isComponent(node)) continue
-        if (this.canShowButton(node)) shown.push(buttonOf(node, !isFrame))
+        const kind = this.buttonKind(node)
+        if (!kind || (kind === 'add' && view.isReadonly)) continue
+        if (this.canShowButton(node)) shown.push(buttonOf(node, kind === 'edit'))
       }
     const { now } = buttons
     if (shown.length !== now.length || shown.some((button, at) => button !== now[at]))
@@ -786,8 +801,12 @@ export class FlowPane implements Host {
     for (const { button, element } of this.buttonElements) this.placeButton(button, element)
   }
 
-  private isComponent(node: number): boolean {
-    return kindOf(this.flow.graph.look[node * 2]!) === COMPONENT
+  /** What the button of a card does: groups and events have a plus, and components a pencil. */
+  private buttonKind(node: number): 'add' | 'edit' | null {
+    const { graph } = this.flow
+    const kind = kindOf(graph.look[node * 2]!)
+    if (graph.hasFlag(node, FRAME) || kind === EVENT) return 'add'
+    return kind === COMPONENT ? 'edit' : null
   }
 
   /** The middle of the button of a card, on the canvas. */
@@ -824,8 +843,9 @@ export class FlowPane implements Host {
     const { graph } = flow
     const text = flow.detail(row)
     const node = graph.nodeOfRow(row)
-    if (graph.indexOfRow(row) || !(this.isComponent(node) || graph.hasFlag(node, FRAME)))
-      return text
+    if (graph.indexOfRow(row)) return text
+    const kind = this.buttonKind(node)
+    if (!kind || (kind === 'add' && this.isReadonly.now)) return text
     const room = BUTTON_INSET + BUTTON + BUTTON_GAP - TEXT_INSET
     this.blanks ||= BLANK.repeat(Math.ceil(room / this.measure(BLANK, 400)))
     if (!text) return this.blanks
@@ -834,16 +854,25 @@ export class FlowPane implements Host {
     const width = this.measure(text, 400)
     const rest = most - this.measure(this.blanks, 400)
     if (width <= rest) return text + this.blanks
-    const kept = Math.floor((text.length * rest) / width) - 2
-    return `${text.slice(0, Math.max(0, kept))}…${this.blanks}`
+    let kept = Math.floor((text.length * rest) / width)
+    while (kept > 0 && this.measure(`${text.slice(0, kept)}…`, 400) > rest) kept--
+    return `${text.slice(0, kept)}…${this.blanks}`
   }
 
   private readonly onFont = (): void => {
     this.nameWidths.length = 0
     this.blanks = ''
+    this.rewriteHeaders()
+  }
+
+  private rewriteHeaders(): void {
     const { graph } = this.flow
     for (let at = 0; at < graph.nodeCount; at++) graph.rewrite(graph.order[at]!)
     this.view.invalidate()
+  }
+
+  isEvent(node: number): boolean {
+    return kindOf(this.flow.graph.look[node * 2]!) === EVENT
   }
 
   /** What a button does and to which card, for those who can't see where it is. */
@@ -851,7 +880,8 @@ export class FlowPane implements Host {
     const { value: version } = this.named
     const node = button >> 1
     const name = version >= 0 && this.flow.graph.isLive(node) ? this.title(node) : ''
-    return button & 1 ? `Edit component ${name}` : `Add component to ${name}`
+    if (button & 1) return `Edit component ${name}`
+    return this.isEvent(node) ? `Add response to ${name}` : `Add component to ${name}`
   }
 
   private buttonY(node: number): number {
@@ -881,6 +911,7 @@ export class FlowPane implements Host {
     if (!graph.isLive(node)) return
     this.select([node])
     if (button & 1) this.edit(graph.firstRow[node]!, true)
+    else if (this.isEvent(node)) this.addToEvent(node)
     else this.addToFrame(node)
   }
 
@@ -1027,20 +1058,30 @@ export class FlowPane implements Host {
     })
   }
 
+  /** Where a list opens that belongs to a button. */
+  private belowButton(node: number): Point {
+    return { x: this.buttonX(node) - BUTTON / 2, y: this.buttonY(node) + BUTTON / 2 + 4 }
+  }
+
   /** Opens the list of the components that a frame does not have yet, at a place or below its button. */
-  addToFrame(
-    frame: number,
-    place: Point = {
-      x: this.buttonX(frame) - BUTTON / 2,
-      y: this.buttonY(frame) + BUTTON / 2 + 4
-    }
-  ): void {
+  addToFrame(frame: number, place = this.belowButton(frame)): void {
     if (!this.canEdit) return
     this.openOverlay({
       kind: 'palette',
       title: `Add to ${this.title(frame)}`,
       ...place,
       sections: query => componentPalette(this, frame, place, query)
+    })
+  }
+
+  /** Opens the list of what an event can do, below its button. */
+  addToEvent(event: number): void {
+    if (!this.canEdit) return
+    this.openOverlay({
+      kind: 'palette',
+      title: `Add to ${this.title(event)}`,
+      ...this.belowButton(event),
+      sections: query => eventPalette(this, event, query)
     })
   }
 
@@ -1129,7 +1170,7 @@ export class FlowPane implements Host {
         : actions.addComponent(frame, name, value)
     const isAdded = this.apply(changes)
     flow.nextPlace = null
-    this.addedComponent(frame, name)
+    this.addedComponent(frame, name, isAdded)
     if (!isAdded) this.tell('This component is there already.')
   }
 
@@ -1143,14 +1184,15 @@ export class FlowPane implements Host {
   }
 
   /** Remembers a component, and shows its card. */
-  private addedComponent(owner: number, name: string): void {
+  private addedComponent(owner: number, name: string, isNew = true): void {
     const { graph } = this.flow
     this.remember({ recent: withRecent(this.state.now.recent, name) })
     const frame = owner === NONE ? this.defaultFrame() : owner
     for (let at = 0; at < graph.nodeCount; at++) {
       const node = graph.order[at]!
       if (graph.parent[node] !== frame || this.keyOf(node) !== name) continue
-      if (graph.visibleNode(node) !== node) this.toggleCollapsed([frame])
+      // No step of its own for undo. The layout file follows when the entity is saved.
+      if (isNew && graph.visibleNode(node) !== node) this.flow.setCollapsed(frame, false)
       this.show(node, false)
       return
     }

@@ -114,6 +114,15 @@ export const componentPalette = (
   query: string
 ): PaletteSection[] => searchPalette(components(pane, frame, place), query)
 
+/** What an event does not do yet, and then every event and group that it could be connected to. */
+export function eventPalette(pane: FlowPane, event: number, query: string): PaletteSection[] {
+  const { flow } = pane
+  const row = flow.graph.firstRow[event]!
+  const block = flow.entryOf(event)
+  const added = responses(pane, row, name => flow.tape.named(block, name) === NONE)
+  return searchPalette([...added, ...targets(pane, rightPin(row))], query)
+}
+
 /** All components: for a frame, those it does not have yet, or else for the place they go to. */
 function components(pane: FlowPane, frame: number, place: Point): PaletteSection[] {
   const { flow, catalogs, state } = pane
@@ -219,7 +228,11 @@ function targets(pane: FlowPane, pin: number): PaletteSection[] {
 }
 
 /** What an event or a step can do besides triggering events and changing groups. */
-function responses(pane: FlowPane, row: number): PaletteSection[] {
+function responses(
+  pane: FlowPane,
+  row: number,
+  isFree: (name: string) => boolean = () => true
+): PaletteSection[] {
   const { catalog } = pane.catalogs
   const name = pane.title(pane.flow.graph.nodeOfRow(row))
   return [
@@ -227,7 +240,7 @@ function responses(pane: FlowPane, row: number): PaletteSection[] {
       id: 'responses',
       label: `Do in ${name}`,
       items: catalog.value.responses
-        .filter(entry => entry.name !== 'filters' && entry.name !== 'trigger')
+        .filter(entry => entry.name !== 'filters' && entry.name !== 'trigger' && isFree(entry.name))
         .map(entry => ({
           id: `response ${entry.name}`,
           label: entry.label,
@@ -239,24 +252,28 @@ function responses(pane: FlowPane, row: number): PaletteSection[] {
     {
       id: 'filters',
       label: 'Only if',
-      items: catalog.value.filters.map(entry => ({
-        id: `filter ${entry.description}`,
-        label: entry.label,
-        detail: entry.description,
-        icon: 'filter',
-        run: () => pane.addResponse(row, entry.name, entry.value)
-      }))
+      items: catalog.value.filters
+        .filter(entry => isFree(entry.name))
+        .map(entry => ({
+          id: `filter ${entry.description}`,
+          label: entry.label,
+          detail: entry.description,
+          icon: 'filter',
+          run: () => pane.addResponse(row, entry.name, entry.value)
+        }))
     },
     {
       id: 'drafts',
       label: 'Unused drafts',
-      items: pane.unplaced.map(draft => ({
-        id: `draft ${draft.id}`,
-        label: draft.label,
-        detail: draft.name,
-        icon: 'archive',
-        run: () => pane.placeDraft(row, draft)
-      }))
+      items: pane.unplaced
+        .filter(draft => isFree(draft.name))
+        .map(draft => ({
+          id: `draft ${draft.id}`,
+          label: draft.label,
+          detail: draft.name,
+          icon: 'archive',
+          run: () => pane.placeDraft(row, draft)
+        }))
     }
   ]
 }
