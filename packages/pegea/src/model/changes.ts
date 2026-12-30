@@ -51,10 +51,13 @@ export function applyChanges(text: Text, changes: Changes): Text {
 /** The changes that restore `before` from the text these changes produced. */
 export function invertChanges(before: Text, changes: Changes): Changes {
   let shift = 0
+  let cut: Text | undefined
   return changes.map(({ from, to, insert }) => {
     const start = from + shift
     shift += insert.length - (to - from)
-    return { from: start, to: start + insert.length, insert: before.cut(from, to) }
+    // Replacing a word everywhere takes the same one out each time, so all of them share it.
+    if (cut?.toString() !== before.slice(from, to)) cut = before.cut(from, to)
+    return { from: start, to: start + insert.length, insert: cut }
   })
 }
 

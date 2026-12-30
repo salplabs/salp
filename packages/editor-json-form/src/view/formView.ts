@@ -216,7 +216,10 @@ export class FormView {
   }
 
   private readonly onScroll = (): void => {
-    this.top = this.element.scrollTop
+    const { scrollTop } = this.element
+    // Whoever scrolls the form from here has drawn it already.
+    if (scrollTop === this.top) return
+    this.top = scrollTop
     this.draw()
   }
 
@@ -379,7 +382,7 @@ export class FormView {
       top = isCentered ? y - height / 3 : y + rowHeight - height
     else return
     this.scrollTo(top)
-    this.draw()
+    this.flush()
   }
 
   focus(): void {
@@ -539,7 +542,7 @@ export class FormView {
       return
     }
     const candidates = form.candidates(owner)
-    const shape = form.shapeOf(owner, form.schemaAt(owner))
+    const shape = form.shapeOf(owner, form.schemaAt(owner))?.schema ?? null
     const row = form.rows.of(owner)
     const pointer = tape.pointer(owner)
     const isFree = !shape || !!shape.dynamic || !shape.properties.length

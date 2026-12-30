@@ -1,6 +1,6 @@
-import { forEachPiece, type Changes, type Text } from '@salpland/pegea/document'
+import { forEachPiece, type Change, type Text } from '@salpland/pegea/document'
 import { grown } from '@salpland/columns'
-import { ARRAY, Edits, STRING, type Tape } from '@salpland/json-source/tape'
+import { ARRAY, NONE, STRING, type Tape } from '@salpland/json-source/tape'
 import type { FormDocument } from './formDocument'
 
 /** Longer texts are compared with the whole file at once, because every piece would overlap. */
@@ -9,28 +9,17 @@ const LONGEST_PIECEWISE = 1024
 export const literalPattern = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 
 /**
- * Finds a text in the pieces of a file, without a copy of the file. `visit` gets the last character
- * of what `pattern` found, which is `needle` or a part of it, and returns where to go on.
+ * Goes through a file in pieces, without a copy of it, to look for a text. A match belongs to the
+ * piece it starts in, so `scan` leaves out those that start at `before` or behind it.
  */
 export function scanText(
   text: Text,
-  pattern: RegExp,
   needle: string,
-  visit: (last: number) => number
+  scan: (piece: string, offset: number, before: number) => void
 ): void {
   const { length } = needle
-  const rest = needle.slice(1).toLowerCase()
-  let next = 0
-  const scan = (piece: string, offset: number, before: number) => {
-    pattern.lastIndex = Math.max(0, next - offset)
-    while (pattern.test(piece)) {
-      const last = offset + pattern.lastIndex - 1
-      if (last - length + 1 >= before) break
-      next = visit(last)
-      pattern.lastIndex = next - offset
-    }
-  }
   if (length > LONGEST_PIECEWISE) return scan(text.toString(), 0, text.length)
+  const rest = needle.slice(1).toLowerCase()
   forEachPiece(text, (piece, offset) => {
     // The first character of this piece must be behind the first one of a match that crosses into
     // it. Most boundaries after bulk edits fail this test.
@@ -49,11 +38,10 @@ export function scanText(
 /** The first entry from another one on that is not over at a position. Groups are where they start. */
 export function entryBehind(tape: Tape, entry: number, position: number): number {
   const { count } = tape
-  while (
-    entry < count &&
-    (tape.kind(entry) <= ARRAY ? tape.start(entry) : tape.end(entry)) <= position
-  )
-    entry++
+  while (entry < count)
+    if (tape.end(entry) <= position) entry = tape.after(entry)
+    else if (tape.kind(entry) <= ARRAY && tape.start(entry) <= position) entry++
+    else break
   return entry
 }
 
@@ -66,6 +54,10 @@ export class StringMatches {
   count = 0
   occurrences = 0
   private entries = new Int32Array(16)
+  /** Where the text is in the file, and the first such place of each value. */
+  private places = new Int32Array(16)
+  private firsts = new Int32Array(16)
+  private placeCount = 0
   private readonly version: number
 
   constructor(
@@ -73,34 +65,70 @@ export class StringMatches {
     private readonly find: string
   ) {
     const { tape, document } = form
+    const { text } = tape
     this.version = document.version
-    if (!find || !form.canEdit || tape.text !== document.text) return
+    if (!find || !form.canEdit || text !== document.text) return
     // Only an escaped string can have one of these. Any other has to be decoded to be sure, too.
     const isEscaped = JSON.stringify(find).length !== find.length + 2
     let entry = 0
-    scanText(
-      tape.text,
-      new RegExp(isEscaped ? '\\\\' : `${literalPattern(find)}|\\\\`, 'g'),
-      isEscaped ? '\\' : find,
-      last => {
+    let next = 0
+    scanText(text, isEscaped ? '\\' : find, (piece, offset, before) => {
+      let from = Math.max(0, next - offset)
+      let hit = isEscaped ? NONE : piece.indexOf(find, from)
+      let slash = piece.indexOf('\\', from)
+      for (;;) {
+        const isPlain = hit >= 0 && (slash < 0 || hit < slash)
+        const at = offset + (isPlain ? hit : slash)
+        if (at < offset || at >= before) return
+        const last = isPlain ? at + find.length - 1 : at
         entry = entryBehind(tape, entry, last)
-        if (entry === tape.count) return tape.text.length
-        const start = tape.start(entry)
-        if (tape.kind(entry) !== STRING || start > last) return Math.max(last + 1, start)
-        this.add(entry)
-        return tape.end(entry)
+        if (entry === tape.count) next = text.length
+        else if (tape.kind(entry) !== STRING || tape.start(entry) > last)
+          next = Math.max(last + 1, tape.start(entry))
+        else if (isPlain) {
+          this.add(entry)
+          if (this.placeCount === this.places.length)
+            this.places = grown(this.places, this.placeCount * 2)
+          this.places[this.placeCount++] = at
+          this.occurrences++
+          next = last + 1
+        } else {
+          this.addDecoded(entry)
+          next = tape.end(entry)
+        }
+        // One of them can be far away, so it is looked for again only once it is passed.
+        from = next - offset
+        if (hit >= 0 && hit < from) hit = piece.indexOf(find, from)
+        if (slash >= 0 && slash < from) slash = piece.indexOf('\\', from)
       }
-    )
+    })
   }
 
   private add(entry: number): void {
-    const { find, form } = this
-    const value = form.tape.string(entry)!
+    const { count } = this
+    if (count && this.entries[count - 1] === entry) return
+    if (count === this.entries.length) {
+      this.entries = grown(this.entries, count * 2)
+      this.firsts = grown(this.firsts, count * 2)
+    }
+    this.entries[count] = entry
+    this.firsts[count] = this.placeCount
+    this.count++
+  }
+
+  /** Something in the file stands for another character, so the text has no places in there. */
+  private addDecoded(entry: number): void {
+    if (this.count && this.entries[this.count - 1] === entry) {
+      const first = this.firsts[--this.count]!
+      this.occurrences -= this.placeCount - first
+      this.placeCount = first
+    }
+    const { find } = this
+    const value = this.form.tape.string(entry)!
     let at = value.indexOf(find)
     if (at < 0) return
+    this.add(entry)
     for (; at >= 0; at = value.indexOf(find, at + find.length)) this.occurrences++
-    if (this.count === this.entries.length) this.entries = grown(this.entries, this.count * 2)
-    this.entries[this.count++] = entry
   }
 
   /** The file has changed since, so there is nothing to say about it or to replace any more. */
@@ -125,14 +153,30 @@ export class StringMatches {
     )
   }
 
-  private changes(replacement: string, first: number, end: number): Changes {
+  private changes(replacement: string, first: number, end: number): Change[] {
     const { tape } = this.form
-    const edits = new Edits(tape)
-    for (let at = first; at < Math.min(end, this.count); at++) {
-      const entry = this.entries[at]!
-      edits.replace(entry, replaceText(tape.string(entry)!, this.find, replacement))
+    const { text } = tape
+    // All of them share it, however many there are.
+    const insert = text.create(JSON.stringify(replacement).slice(1, -1))
+    const changes: Change[] = []
+    for (let index = first; index < Math.min(end, this.count); index++) {
+      let place = this.firsts[index]!
+      const last = index + 1 < this.count ? this.firsts[index + 1]! : this.placeCount
+      if (place === last) {
+        const entry = this.entries[index]!
+        const value = replaceText(tape.string(entry)!, this.find, replacement)
+        changes.push({
+          from: tape.start(entry),
+          to: tape.end(entry),
+          insert: text.create(JSON.stringify(value))
+        })
+      }
+      for (; place < last; place++) {
+        const from = this.places[place]!
+        changes.push({ from, to: from + this.find.length, insert })
+      }
     }
-    return edits.finish()
+    return changes
   }
 }
 

@@ -67,10 +67,19 @@ class Columns {
   reserve(count: number): void {
     if (count <= this.kind.length) return
     // Half as much again, because what is not used is the largest part of a file in memory.
-    const length = Math.max(count, this.kind.length + (this.kind.length >> 1))
+    this.resize(Math.max(count, this.kind.length + (this.kind.length >> 1)))
+  }
+
+  /** Lets go of most of the room that a guess was wrong about. */
+  trim(): void {
+    const { count } = this
+    if (this.kind.length > count + (count >> 3) + 64) this.resize(count + (count >> 4))
+  }
+
+  private resize(length: number): void {
     for (const name of COLUMNS) {
       const column = new (this[name].constructor as typeof Int32Array)(length)
-      column.set(this[name])
+      column.set(this[name].subarray(0, length))
       this[name] = column as Int32Array<ArrayBuffer> & Uint8Array<ArrayBuffer>
     }
   }
@@ -549,14 +558,20 @@ export class Tape<T extends Source = Text> {
     if (!this.count) return
     const { parent, size } = this.entries
     /** The way to the last entry. The next one often has the same groups around it. */
-    const path = ['/']
+    const path = ['']
     const way = [0]
     const indices = [0]
     for (const pointer of pointers) {
-      while (path.length > 1 && !pointer.startsWith(path[path.length - 1]!)) path.pop()
       let depth = path.length
+      let from = path[depth - 1]!.length
+      while (
+        depth > 1 &&
+        (pointer.length <= from || pointer[from] !== '/' || !pointer.startsWith(path[depth - 1]!))
+      ) {
+        path.pop()
+        from = path[--depth - 1]!.length
+      }
       let entry = way[depth - 1]!
-      let from = path[depth - 1]!.length - 1
       while (from < pointer.length) {
         const slash = pointer.indexOf('/', from + 1)
         const to = slash < 0 ? pointer.length : slash
@@ -585,7 +600,8 @@ export class Tape<T extends Source = Text> {
           if (parent[at] !== entry) break
         }
         way[depth++] = entry = at
-        path.push(`${pointer.slice(0, to)}/`)
+        // The whole one, mostly, which needs no copy.
+        path.push(pointer.slice(0, to))
         from = to
       }
       found(entry, from >= pointer.length, pointer)
@@ -689,7 +705,7 @@ export class Tape<T extends Source = Text> {
         added += insert.length - (to - from)
       }
       const begin = start[at]! + delta
-      reader.open(this.text, begin)
+      reader.open(this.text, begin, begin + length[at]! + added)
       const isString = kind[at] === STRING
       const stop = isString ? this.readString(begin) : this.readLiteral(begin)
       if (stop !== begin + length[at]! + added) return false
@@ -963,6 +979,7 @@ export class Tape<T extends Source = Text> {
     this.comments.take(this.pending)
     // The next edits need little room, so the old entries are let go.
     this.fresh = new Columns(64)
+    fresh.trim()
     this.entries = fresh
     this.members.fill(0)
     this.brokenFrom = this.brokenTo = NONE
@@ -1105,6 +1122,7 @@ export class Tape<T extends Source = Text> {
     return key
   }
 
+  /** Reads the value whose first character {@link skip} has stopped at. */
   private readValue(
     position: number,
     keyBack: number,
@@ -1114,7 +1132,7 @@ export class Tape<T extends Source = Text> {
   ): number {
     const { reader, fresh } = this
     const start = position
-    const code = reader.at(position)
+    const { code } = reader
     const { owner } = this
     let entry: number
     if (code === 123 || code === 91) {
@@ -1157,24 +1175,27 @@ export class Tape<T extends Source = Text> {
     const start = position
     const { reader } = this
     let code = reader.at(position)
-    // Most of them are whole numbers.
-    if (code > 48 && code <= 57)
+    // Most of them are plain numbers. Only a zero cannot have another digit behind it.
+    if (code === 48) code = reader.at(++position)
+    else while (code >= 48 && code <= 57) code = reader.at(++position)
+    if (code === 46 && position > start) {
+      const point = position
       do code = reader.at(++position)
       while (code >= 48 && code <= 57)
-    const whole = position
-    for (; ; code = reader.at(++position)) {
-      // Letters, digits and the signs of numbers.
-      if (!(
-        (code >= 48 && code <= 57) ||
-        (code >= 97 && code <= 122) ||
-        code === 45 ||
-        code === 46 ||
-        code === 43 ||
-        code === 69
-      ))
-        break
+      if (position === point + 1) return ~start
     }
-    if (position === whole && position > start) return position
+    const plain = position
+    // Letters, digits and the signs of numbers.
+    while (
+      (code >= 48 && code <= 57) ||
+      (code >= 97 && code <= 122) ||
+      code === 45 ||
+      code === 46 ||
+      code === 43 ||
+      code === 69
+    )
+      code = reader.at(++position)
+    if (position === plain && position > start) return position
     return position > start && LITERALS.test(reader.slice(start, position)) ? position : ~start
   }
 }

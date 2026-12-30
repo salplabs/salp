@@ -798,6 +798,16 @@ describe('replacing literal text in authored strings', () => {
       expect(matches.occurrences).toBe(
         found.reduce((sum, { value }) => sum + value.split(find).length - 1, 0)
       )
+      const before = document.text.toString()
+      for (const replacement of ['', 'x"\\\n', find + find]) {
+        expect(new StringMatches(view, find).replace(replacement)).toBe(found.length > 0)
+        if (!found.length) continue
+        const expected = strings.map(value => value.replaceAll(find, () => replacement))
+        expect(JSON.parse(document.text.toString())).toEqual(expected)
+        expect(view.tape.value(0)).toEqual(expected)
+        undo(document)
+        expect(document.text.toString()).toBe(before)
+      }
     }
   })
 })

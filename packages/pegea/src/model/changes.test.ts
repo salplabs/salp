@@ -277,3 +277,20 @@ it('restores a single caret inside a JSON brace pair after deleting and undoing'
   expect(model.selection).toEqual(singleSelection(5))
   model.dispose()
 })
+
+it('keeps a word that is replaced everywhere only once for undoing', () => {
+  const text = Text.of('fox bee fox cat fox')
+  const insert = Text.of('mouse')
+  const changes = [0, 4, 8, 12, 16].map(from => ({ from, to: from + 3, insert }))
+  const inverse = invertChanges(text, changes)
+  expect(inverse.map(change => change.insert.toString())).toEqual([
+    'fox',
+    'bee',
+    'fox',
+    'cat',
+    'fox'
+  ])
+  const same = invertChanges(text, [changes[0]!, changes[2]!, changes[4]!])
+  expect(new Set(same.map(change => change.insert)).size).toBe(1)
+  expect(applyChanges(applyChanges(text, changes), inverse).toString()).toBe(text.toString())
+})
