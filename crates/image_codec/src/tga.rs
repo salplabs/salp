@@ -64,17 +64,21 @@ pub fn encode(width: u32, rgba: &[u8]) -> Vec<u8> {
     assert!(pixels.len().is_multiple_of(columns));
     let rows = pixels.len() / columns;
     assert!(columns <= 65535 && rows <= 65535);
-    let (mut alpha, mut tint) = (255, 0);
+    let (mut alpha, mut tint, mut fine) = (!0, 0, 0);
     for part in pixels.chunks(1024) {
-        for &[r, g, b, a] in part {
-            alpha &= a;
-            tint |= (r ^ g) | (g ^ b);
+        for pixel in part {
+            let pixel = u32::from_le_bytes(*pixel);
+            alpha &= pixel;
+            // Red against green, and green against blue.
+            tint |= (pixel ^ pixel >> 8) & 0xffff;
+            // Five bits are enough if the low three repeat the high ones.
+            fine |= (pixel ^ pixel >> 5) & 0x0007_0707;
         }
-        if alpha < 255 && tint > 0 {
+        if alpha >> 24 < 255 && tint > 0 {
             break;
         }
     }
-    let (opaque, gray) = (alpha == 255, tint == 0);
+    let (opaque, gray) = (alpha >> 24 == 255, tint == 0);
 
     let mut out = Vec::with_capacity(1024 + rgba.len() / 8);
     out.resize(12, 0);
@@ -91,6 +95,12 @@ pub fn encode(width: u32, rgba: &[u8]) -> Vec<u8> {
             Some([level, a])
         });
         (11, 16)
+    } else if opaque && fine == 0 {
+        packets(pixels, columns, &mut out, |[r, g, b, _]| {
+            let [r, g, b] = [r, g, b].map(|value| u16::from(value >> 3));
+            Some((r << 10 | g << 5 | b).to_le_bytes())
+        });
+        (10, 15)
     } else if opaque {
         packets(pixels, columns, &mut out, |[r, g, b, _]| Some([b, g, r]));
         (10, 24)

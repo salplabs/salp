@@ -66,6 +66,12 @@ fn the_smallest_format_is_written() {
     // White is the highest color there is.
     let white = |i| [[255; 4], [1, 2, 3, 4]][i as usize % 2];
     check(&white, [1, 9, 8], 18 + 2 * 4 + packets + 4096);
+    // More than 256 colors of five bits a channel.
+    let coarse = |i| {
+        let wide = |value: u32| (value << 3 | value >> 2) as u8;
+        [wide(i * 7 % 32), wide(i / 32 % 32), 255, 255]
+    };
+    check(&coarse, [0, 10, 15], 18 + packets + 4096 * 2);
     let gray = |i| [mix(i, 251), mix(i, 251), mix(i, 251), 255];
     check(&gray, [0, 11, 8], 18 + packets + 4096);
     let mask = |i| [mix(i, 251), mix(i, 251), mix(i, 251), (i / 64) as u8];
