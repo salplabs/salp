@@ -1377,3 +1377,20 @@ fn one_shift_covers_typing_and_deletion_then_rebases_for_a_new_leaf() {
         index = tokens;
     }
 }
+
+#[test]
+fn an_array_does_not_read_as_a_struct() {
+    #[derive(Debug, PartialEq, serde::Deserialize)]
+    struct Pack {
+        name: String,
+    }
+    #[derive(Debug, PartialEq, serde::Deserialize)]
+    struct Config {
+        pack: Pack,
+    }
+    let error = crate::from_str::<Config>(r#"{"pack": ["Example"]}"#).unwrap_err();
+    assert!(
+        error.to_string().contains(crate::ARRAY_FOR_OBJECT),
+        "{error}"
+    );
+}

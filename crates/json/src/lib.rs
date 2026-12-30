@@ -13,6 +13,7 @@ mod fuzzy;
 pub mod json;
 pub mod source;
 pub mod transformer;
+mod value_de;
 
 mod line_comment;
 pub mod pointer_automaton;
@@ -25,6 +26,10 @@ pub use document::{
     JsonObject, JsonPath, JsonPathPart, JsonReadError, JsonWriteOptions, NodeId, ProjectionError,
     StringWriter, TextChange, MAX_NESTING,
 };
+/// Said by both decoders, so it reads the same for a config and a request.
+pub(crate) const ARRAY_FOR_OBJECT: &str =
+    "expected an object with named fields (`{ ... }`), found an array (`[ ... ]`)";
+
 pub use fuzzy::{ascii_letters, fuzzy_completion_score, FuzzyQuery};
 pub use salp_syntax::{Comment, CommentKind, Severity, Span, Trivia};
 
@@ -47,5 +52,6 @@ pub use transformer::{
     TextRange, TransformerArgument, TransformerComment, TransformerParseDiagnostic,
     TransformerStatement, TransformerSyntax,
 };
+pub use value_de::from_value;
 
 pub use salp_syntax::{JsonSyntax, Revision};
