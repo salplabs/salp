@@ -236,7 +236,8 @@ export function createParticlePreviewCamera(bindings: Context) {
     bindings.emitterGizmo = createParticleGuides(
       bindings.threeModule,
       guides,
-      resolvePreviewColorMode()
+      resolvePreviewColorMode(),
+      window.matchMedia?.('(pointer: coarse)').matches ? 'finger' : 'mouse'
     )
     // Dragging a handle changes the guides with every move.
     highlightParticleHandle(bindings.emitterGizmo, bindings.hoveredHandle())

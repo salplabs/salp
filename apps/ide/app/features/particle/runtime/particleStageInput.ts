@@ -43,7 +43,12 @@ export function attachParticleStageInput(host: HTMLElement, bindings: Bindings):
     if (!three || !camera || !gizmo) return null
     raycaster ??= new three.Raycaster()
     raycaster.setFromCamera(pointer(three, event), camera)
-    return particleHandleAt(gizmo, raycaster.ray)
+    // A laptop with a touchscreen has handles for a mouse, but a finger still needs more room.
+    return particleHandleAt(
+      gizmo,
+      raycaster.ray,
+      event.pointerType === 'touch' ? 'finger' : 'mouse'
+    )
   }
 
   function pointer(three: ThreeModule, event: PointerEvent, rect = host.getBoundingClientRect()) {
