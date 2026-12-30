@@ -1,5 +1,5 @@
 export * from './graph'
-export { neighbour, nodeAt, pinAt, rowAt, wireAt } from './geometry'
+export { neighbour, nodeAt, nodeAt, pinAt, rowAt, wireAt } from './geometry'
 export { Scene, type Surface, type Theme } from './scene'
 export { GRID_STEP, GraphView, type Host } from './view'
 export { Minimap } from './minimap'

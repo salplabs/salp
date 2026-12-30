@@ -106,6 +106,14 @@ export function addPalette(
     : [creation, ...searchPalette(sections, query)]
 }
 
+/** Every component that a frame does not have yet. */
+export const componentPalette = (
+  pane: FlowPane,
+  frame: number,
+  place: Point,
+  query: string
+): PaletteSection[] => searchPalette(components(pane, frame, place), query)
+
 /** All components: for a frame, those it does not have yet, or else for the place they go to. */
 function components(pane: FlowPane, frame: number, place: Point): PaletteSection[] {
   const { flow, catalogs, state } = pane

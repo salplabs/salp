@@ -202,7 +202,7 @@ function cardMenu(pane: FlowPane, { node, pin, x, y }: FlowMenuTarget): FlowMenu
       label: 'Add component…',
       iconName: 'plus',
       disabled,
-      onSelect: () => pane.add(NONE, x, y)
+      onSelect: () => pane.addToFrame(node, { x, y })
     })
     add.push({
       id: 'collapse',

@@ -9,7 +9,7 @@ import {
   COLLAPSED,
   SELECTED
 } from '@salpland/catena/graph'
-import { GraphView, Minimap, neighbour, type Host } from '@salpland/catena'
+import { GraphView, Minimap, neighbour, nodeAt, type Host } from '@salpland/catena'
 import {
   align,
   COMPONENT,
@@ -47,7 +47,7 @@ import type { FlowEditorCapabilities } from './flowContracts'
 import { flowEditorViewState, withRecent, type FlowEditorViewState } from './flowEditorState'
 import { flowMenu, type FlowMenuItem } from './flowMenu'
 import type { PaletteSection } from './flowPalette'
-import { addPalette, findPalette, questionPalette } from './flowPalettes'
+import { addPalette, componentPalette, findPalette, questionPalette } from './flowPalettes'
 import { flowTheme } from './flowTheme'
 import { watchGraphTheme } from '@salpland/ui/graph-theme'
 
@@ -115,6 +115,15 @@ export interface FlowSelection {
 const NOTHING: FlowSelection = { count: 0, node: NONE, row: NONE, wire: NONE, summary: '' }
 const NOTICE_MS = 5000
 
+/** The size of a button in a header, and how far it is from the pin at the right, on the canvas. */
+const BUTTON = 20
+const BUTTON_INSET = 12
+/** From further away, nobody could hit them. */
+const BUTTONS_SCALE = 0.5
+
+/** A button in the header of a card, which adds something to a frame or edits a component. */
+export const buttonOf = (node: number, isEdit: boolean): number => node * 2 + +isEdit
+
 /** Undo must not take back what was moved in another file, whose cards share the layout file. */
 const layoutOwners = new WeakMap<ResourceTransaction, string>()
 /** Copies between files. The clipboard of the system has the same as text. */
@@ -141,6 +150,10 @@ export class FlowPane implements Host {
   readonly layoutError = new Cell<string | null>(null)
   readonly stats = new Cell('')
   readonly zoom = new Cell(100)
+  /** The buttons in the headers on the screen, see {@link buttonOf}. */
+  readonly buttons = new Cell<readonly number[]>([])
+  /** Inside of the view, so that the wheel and the pointer do the same above a button. */
+  readonly buttonLayer = document.createElement('div')
 
   private readonly layoutFile: FlowLayoutFile
   private readonly key: string
@@ -165,6 +178,9 @@ export class FlowPane implements Host {
   /** What components are called now. */
   naming: ComponentNames
   private overlayElement: HTMLElement | null = null
+  private readonly buttonElements: { button: number; element: HTMLElement }[] = []
+  /** Those of this frame, which are used again so that moving the camera makes no garbage. */
+  private readonly shownButtons: number[] = []
   private overlayWidth = 0
   private overlayHeight = 0
   private readonly overlaySize: ResizeObserver | undefined
@@ -200,6 +216,13 @@ export class FlowPane implements Host {
       },
       { capture: true }
     )
+    element.append(this.buttonLayer)
+    // A click on a button must not move its card or select anything, and leaves the focus where it is.
+    this.buttonLayer.addEventListener('pointerdown', event => {
+      if (!event.button) event.stopPropagation()
+    })
+    this.buttonLayer.addEventListener('mousedown', event => event.preventDefault())
+    this.buttonLayer.addEventListener('dblclick', event => event.stopPropagation())
     const theme = flowTheme(document.body)
     this.view.setTheme(theme)
     this.minimap = new Minimap(this.view, theme)
@@ -684,6 +707,93 @@ export class FlowPane implements Host {
     // The first frame comes before the constructor has made it.
     this.minimap?.update()
     this.placeOverlay()
+    this.placeButtons()
+  }
+
+  // Buttons in headers
+
+  bindButton(button: number, element: HTMLElement): void {
+    this.buttonElements.push({ button, element })
+    this.placeButton(button, element)
+  }
+
+  releaseButton(element: HTMLElement): void {
+    const at = this.buttonElements.findIndex(other => other.element === element)
+    if (at >= 0) this.buttonElements.splice(at, 1)
+  }
+
+  /** Runs in every frame. Solid only hears of buttons that come or go. */
+  private placeButtons(): void {
+    const { view, flow, buttons, shownButtons: shown } = this
+    const { graph } = flow
+    const { scene } = view
+    const { data, count } = scene.visible
+    shown.length = 0
+    if (scene.scale >= BUTTONS_SCALE && !flow.isBroken) {
+      // Frames are first in the list.
+      if (!view.isReadonly)
+        for (let at = 0; at < count && graph.hasFlag(data[at]!, FRAME); at++)
+          if (!this.isButtonCovered(data[at]!)) shown.push(buttonOf(data[at]!, false))
+      const node = this.editableNode()
+      if (node !== NONE) shown.push(buttonOf(node, true))
+    }
+    const { now } = buttons
+    if (shown.length !== now.length || shown.some((button, at) => button !== now[at]))
+      buttons.set(shown.slice())
+    for (const { button, element } of this.buttonElements) this.placeButton(button, element)
+  }
+
+  /** The component below the pointer, or else the only one that is selected, as for a finger. */
+  private editableNode(): number {
+    const { view, flow, selection } = this
+    const { graph } = flow
+    const { hoveredNode, wirePin } = view.scene
+    if (wirePin !== NONE) return NONE
+    for (const node of [hoveredNode, selection.now.node])
+      if (
+        graph.isLive(node) &&
+        graph.visibleNode(node) === node &&
+        kindOf(graph.look[node * 2]!) === COMPONENT &&
+        !this.isButtonCovered(node)
+      )
+        return node
+    return NONE
+  }
+
+  /** The middle of the button of a card, on the canvas. */
+  private buttonX(node: number): number {
+    const { box } = this.flow.graph
+    return box[node * 4]! + box[node * 4 + 2]! - BUTTON_INSET - BUTTON / 2
+  }
+
+  private buttonY(node: number): number {
+    const { graph } = this.flow
+    return graph.pinY(leftPin(graph.firstRow[node]!))
+  }
+
+  /** Buttons are above all cards, so those of a card behind another one must go. */
+  private isButtonCovered(node: number): boolean {
+    const { graph } = this.flow
+    const top = nodeAt(graph, this.buttonX(node), this.buttonY(node), this.view.scene.visible)
+    return top !== node
+  }
+
+  private placeButton(button: number, element: HTMLElement): void {
+    const { scene } = this.view
+    const node = button >> 1
+    if (!this.flow.graph.isLive(node)) return
+    const x = (this.buttonX(node) - BUTTON / 2 - scene.x) * scene.scale
+    const y = (this.buttonY(node) - BUTTON / 2 - scene.y) * scene.scale
+    element.style.transform = `translate(${x}px,${y}px) scale(${scene.scale})`
+  }
+
+  pressButton(button: number): void {
+    const { graph } = this.flow
+    const node = button >> 1
+    if (!graph.isLive(node)) return
+    this.select([node])
+    if (button & 1) this.edit(graph.firstRow[node]!, true)
+    else this.addToFrame(node)
   }
 
   // What is selected
@@ -824,6 +934,23 @@ export class FlowPane implements Host {
             : PIN_NAMES[graph.pinType(pin)]!,
       ...place,
       sections: query => addPalette(this, pin, place, query)
+    })
+  }
+
+  /** Opens the list of the components that a frame does not have yet, at a place or below its button. */
+  addToFrame(
+    frame: number,
+    place: Point = {
+      x: this.buttonX(frame) - BUTTON / 2,
+      y: this.buttonY(frame) + BUTTON / 2 + 4
+    }
+  ): void {
+    if (!this.canEdit) return
+    this.openOverlay({
+      kind: 'palette',
+      title: `Add to ${this.title(frame)}`,
+      ...place,
+      sections: query => componentPalette(this, frame, place, query)
     })
   }
 

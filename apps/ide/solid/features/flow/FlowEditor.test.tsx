@@ -2,8 +2,9 @@ import { fireEvent, render } from '@solidjs/testing-library'
 import { flush } from 'solid-js'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { NONE } from '@salpland/catena/graph'
+import { GROUP } from '@salpland/editor-flow'
 import { singleSelection } from '@salpland/pegea/document'
-import type { FlowPane } from '../../../app/features/flow/flowPane'
+import { buttonOf, type FlowPane } from '../../../app/features/flow/flowPane'
 import { closeFlowPanes, ENTITY, openFlowPane } from '../../../app/features/flow/flowPaneFixture'
 import { jsonRowCommandForKey } from '../../runtime/editor/json-form/rowCommands'
 import type { FlowServices } from './contracts'
@@ -91,6 +92,60 @@ describe('a value on its card', () => {
   })
 })
 
+/** Lays out the canvas, which has no size in tests, and draws a frame. */
+const draw = (pane: FlowPane) => {
+  Object.defineProperties(pane.view.element, {
+    clientWidth: { value: 4000, configurable: true },
+    clientHeight: { value: 3000, configurable: true }
+  })
+  pane.view.measure()
+  pane.view.draw()
+  flush()
+}
+
+describe('buttons in headers', () => {
+  it('add a component to the group they belong to', async () => {
+    const { pane, card, json, getAllByRole, findByRole } = await show()
+    pane.catalogs.catalog.set({
+      ...pane.catalogs.catalog.now,
+      components: ['minecraft:ageable', 'minecraft:scale'].map(name => ({ name, value: {} }))
+    } as typeof pane.catalogs.catalog.now)
+    draw(pane)
+    expect(getAllByRole('button', { name: 'Add component' })).toHaveLength(2)
+    const at = pane.buttons.now.indexOf(buttonOf(card('demo:baby', GROUP), false))
+    fireEvent.click(getAllByRole('button', { name: 'Add component' })[at]!)
+    flush()
+    const dialog = await findByRole('dialog')
+    expect(dialog.textContent).not.toMatch(/ageable/i)
+    const field = await findByRole('combobox')
+    type(field, 'scale')
+    await vi.waitFor(() => expect(dialog.querySelector('[data-highlighted]')).not.toBeNull())
+    press(field, 'Enter')
+    expect(json().component_groups['demo:baby']).toHaveProperty('minecraft:scale')
+    expect(json().components).not.toHaveProperty('minecraft:scale')
+  })
+
+  it('open the form of the component that is selected, or below the pointer', async () => {
+    const { pane, card, getByRole, queryByRole, findByRole } = await show()
+    draw(pane)
+    expect(queryByRole('button', { name: 'Edit component' })).toBeNull()
+    pane.select([card('health')])
+    draw(pane)
+    fireEvent.click(getByRole('button', { name: 'Edit component' }))
+    flush()
+    expect((await findByRole('dialog')).ariaLabel ?? '').toContain('Health')
+  })
+
+  it('are not there when nothing can be added', async () => {
+    const { pane, queryByRole, getAllByRole } = await show()
+    draw(pane)
+    expect(getAllByRole('button', { name: 'Add component' })).toHaveLength(2)
+    pane.setReadonly(true)
+    draw(pane)
+    expect(queryByRole('button', { name: 'Add component' })).toBeNull()
+  })
+})
+
 describe('a form next to its card', () => {
   const open = async () => {
     const shown = await show()
@@ -104,6 +159,42 @@ describe('a form next to its card', () => {
     const heading = () => dialog.querySelector('span')!.textContent
     return { ...shown, dialog, tree, heading }
   }
+
+  it('has the keyboard, on the row it was opened for', async () => {
+    const { pane, tree, header, findByRole } = await open()
+    expect(document.activeElement).toBe(tree)
+    expect(tree.querySelector('[aria-selected=true]')?.textContent).toContain('Health')
+    pane.close()
+    flush()
+    expect(document.activeElement).toBe(pane.view.element)
+
+    pane.edit(header('health') + 1, true)
+    flush()
+    const next = (await findByRole('dialog')).querySelector('[role=tree]')!
+    expect(document.activeElement).toBe(next)
+    expect(next.querySelector('[aria-selected=true]')?.textContent).toContain('Value')
+  })
+
+  it('keeps the keyboard when the menu that opened it closes', async () => {
+    const { pane, card, findByRole } = await show()
+    pane.select([card('health')])
+    pane.view.element.focus()
+    const { box } = pane.flow.graph
+    const at = card('health') * 4
+    draw(pane)
+    // The other mouse button, as the view passes it on once it is up again.
+    const { x, y, scale } = pane.view.scene
+    const clientX = (box[at]! + 20 - x) * scale
+    const clientY = (box[at + 1]! + 10 - y) * scale
+    fireEvent.contextMenu(pane.view.element, { button: 2, clientX, clientY })
+    flush()
+    const items = [...document.querySelectorAll('[role=menuitem]')]
+    fireEvent.click(items.find(item => item.textContent?.includes('Edit all properties'))!)
+    flush()
+    const tree = (await findByRole('dialog')).querySelector('[role=tree]')
+    await new Promise(resolve => setTimeout(resolve, 50))
+    expect(document.activeElement).toBe(tree)
+  })
 
   it('goes on to the groups around the component', async () => {
     const { tree, heading, queryByRole, json, entity } = await open()

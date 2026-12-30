@@ -828,3 +828,22 @@ describe('saving places', () => {
     expect(place()).toEqual([100, 200])
   })
 })
+
+describe('the menu of a group', () => {
+  it('lists only the components that the group does not have yet', async () => {
+    const { pane, card, json } = await openFlowPane()
+    pane.catalogs.catalog.set({
+      ...pane.catalogs.catalog.now,
+      components: ['minecraft:ageable', 'minecraft:scale'].map(name => ({ name, value: {} }))
+    } as typeof pane.catalogs.catalog.now)
+    flush()
+    const node = card('demo:baby', GROUP)
+    pane.select([node])
+    const items = flowMenu(pane, { node, pin: NONE, wire: NONE, ...here }).flat()
+    items.find(({ id }) => id === 'component')!.onSelect!()
+    expect(pane.overlay.now).toMatchObject(here)
+    expect(listed(pane).map(({ id }) => id)).toEqual(['component minecraft:scale'])
+    pick(pane, 'scale')
+    expect(json().component_groups['demo:baby']).toHaveProperty('minecraft:scale')
+  })
+})
