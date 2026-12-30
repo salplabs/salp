@@ -5,6 +5,7 @@ import {
   breaksBefore,
   buildTree,
   CHUNK_SIZE,
+  createLeaf,
   cutLeaf,
   isLeaf,
   join,
@@ -37,22 +38,14 @@ let breaks: Uint16Array | undefined
 let count = 0
 /** What the run does to the lexer, or -1 if it has to be read for that. */
 let flow: Flow = UNCHANGED
-/** What the leaf that is being edited turns into. */
-let parts: Tree[] = []
+/** What the leaf that is being edited turns into. Emptied, not replaced, as every key needs one. */
+const parts: Tree[] = []
 
 function flush(): void {
   if (!run) return
   // Joins what the run was added up from, or it keeps the old chunks. Most lexers do that as well.
   if (flow < 0) run.charCodeAt(0)
-  parts.push(
-    cutLeaf(
-      { text: run, breaks: count ? breaks!.slice(0, count) : none, index: undefined },
-      0,
-      run.length,
-      lexer,
-      flow
-    )
-  )
+  parts.push(createLeaf(run, count ? breaks!.slice(0, count) : none, lexer, flow))
   run = ''
   count = 0
   flow = UNCHANGED
@@ -87,12 +80,13 @@ function insertNext(): void {
 
 function takeParts(): MaybeTree {
   const result = buildTree(parts, 0, parts.length)
-  parts = []
+  // Unlike a length of 0, this keeps the room.
+  while (parts.pop());
   return result
 }
 
 /** Where the next edit starts. */
-const startOf = () => (index < edits.length ? edits[index]!.from : Infinity)
+const startOf = () => edits[index]?.from ?? Infinity
 
 function walk(tree: Tree, start: number): MaybeTree {
   const end = start + tree.length
@@ -100,27 +94,27 @@ function walk(tree: Tree, start: number): MaybeTree {
   if (!run && done <= start && startOf() > end) return tree
   if (!isLeaf(tree)) {
     const left = walk(tree.left, start)
-    return join(left, walk(tree.right, start + tree.left.length))
+    return join(left, walk(tree.right, start + tree.left.length), tree)
   }
   const { chunk } = tree
-  const shift = tree.from - start
-  let line = breaksBefore(chunk, tree.from)
+  /** The first newline that is not copied yet. Leaves that are kept do not need it. */
+  let line: number | undefined
+  done = Math.max(done, start)
   for (;;) {
     const next = startOf()
-    const from = Math.max(start, done)
-    const to = Math.min(end, next)
-    if (from < to) {
+    const length = Math.min(end, next) - done
+    if (length > 0) {
+      const from = tree.from + done - start
       // Gaps between edits are copied, and so is what is left of a leaf next to little text.
-      if (next - from <= NEARBY || run.length + to - from <= MERGE_SIZE) {
-        while (line < chunk.breaks.length && chunk.breaks[line]! < from + shift) line++
-        line = add(tree, from + shift, to - from, line)
+      if (next - done <= NEARBY || run.length + length <= MERGE_SIZE) {
+        line ??= breaksBefore(chunk, from)
+        while (line < chunk.breaks.length && chunk.breaks[line]! < from) line++
+        line = add(tree, from, length, line)
       } else {
         flush()
-        parts.push(
-          to - from === tree.length ? tree : cutLeaf(chunk, from + shift, to - from, lexer)
-        )
+        parts.push(length === tree.length ? tree : cutLeaf(chunk, from, length, lexer))
       }
-      done = to
+      done += length
     }
     if (next > end) break
     insertNext()
@@ -142,9 +136,9 @@ export function editTree(tree: MaybeTree, all: readonly TextEdit[], by: Lexer): 
   index = done = count = 0
   run = ''
   flow = UNCHANGED
-  parts = []
+  takeParts()
   const edited = tree && walk(tree, 0)
-  while (index < edits.length) insertNext()
+  while (edits[index]) insertNext()
   flush()
   edits = []
   breaks = undefined

@@ -175,6 +175,27 @@ it.runIf(isEnabled)('overlapping delimiters and replacement snapshots', () => {
   )
 })
 
+it.runIf(isEnabled)('one caret in a text', () => {
+  const entry = '  "minecraft:thing": { "value": 1, "name": "entry", "on": true },\n'
+  const start = Text.of(entry.repeat(1e6 / entry.length), json)
+  const middle = start.length >> 1
+  const typed = start.create('x')
+  const none = start.create('')
+  const keys: Record<string, (text: Text, index: number) => Text> = {
+    'type a word that never ends': (text, index) =>
+      text.replace(middle + index, middle + index, typed),
+    'type over what follows': (text, index) =>
+      text.replace(middle + index, middle + index + 1, typed),
+    'replace the last character': text => text.replace(middle, middle + 1, typed),
+    'type at one place': text => text.replace(middle, middle, typed),
+    'delete backward': (text, index) => text.replace(middle - index - 1, middle - index, none)
+  }
+  for (const [name, key] of Object.entries(keys)) {
+    let text = start
+    measure(`1 MB: ${name}`, index => (text = key(text, index)))
+  }
+})
+
 it.runIf(isEnabled)('many edits of a text', () => {
   const entry = '  "minecraft:thing": { "value": 1, "name": "entry", "on": true },\n'
   for (const [name, line] of [

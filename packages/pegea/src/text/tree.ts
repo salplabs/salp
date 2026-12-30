@@ -59,17 +59,13 @@ export const none: Uint16Array = new Uint16Array(0)
 // share it within a job without keeping it alive across collections.
 let shared: WeakRef<Uint16Array> | undefined
 
-function createChunk(text: string, previous: Uint16Array = none): Chunk {
-  return { text, breaks: newlineOffsets(text, previous), index: undefined }
-}
-
 export function lineScratch(): Uint16Array {
   let scratch = shared?.deref()
   if (!scratch) shared = new WeakRef((scratch = new Uint16Array(CHUNK_SIZE)))
   return scratch
 }
 
-function newlineOffsets(text: string, previous: Uint16Array): Uint16Array {
+function newlineOffsets(text: string, previous = none): Uint16Array {
   let at = text.indexOf('\n')
   if (at < 0) return none
   const found = lineScratch()
@@ -86,7 +82,6 @@ function newlineOffsets(text: string, previous: Uint16Array): Uint16Array {
 
 /** Number of newlines in `chunk` before `offset`. */
 export function breaksBefore(chunk: Chunk, offset: number): number {
-  if (!offset) return 0
   if (offset === chunk.text.length) return chunk.breaks.length
   let low = 0
   let high = chunk.breaks.length
@@ -116,12 +111,20 @@ export function cutLeaf(chunk: Chunk, from: number, length: number, lexer: Lexer
   }
 }
 
-function branch(left: Tree, right: Tree): Branch {
+/** A leaf with a chunk of its own. */
+export const createLeaf = (text: string, breaks: Uint16Array, lexer: Lexer, flow?: Flow): Leaf =>
+  cutLeaf({ text, breaks, index: undefined }, 0, text.length, lexer, flow)
+
+/** `old` may be any branch. If its parts move the lexer the same way, so does it. */
+function branch(left: Tree, right: Tree, old?: Branch): Branch {
   return {
     height: Math.max(left.height, right.height) + 1,
     length: left.length + right.length,
     breaks: left.breaks + right.breaks,
-    flow: composeFlow(left.flow, right.flow),
+    flow:
+      old?.left.flow === left.flow && old.right.flow === right.flow
+        ? old.flow
+        : composeFlow(left.flow, right.flow),
     left,
     right,
     entered: -1,
@@ -137,35 +140,29 @@ function balance(left: Tree, right: Tree): Tree {
   if (left.height > right.height + 1) {
     const { left: outer, right: inner } = left as Branch
     if (outer.height >= inner.height) return branch(outer, branch(inner, right))
-    const { left: a, right: b } = inner as Branch
-    return branch(branch(outer, a), branch(b, right))
+    return branch(branch(outer, (inner as Branch).left), branch((inner as Branch).right, right))
   }
   if (right.height > left.height + 1) {
     const { left: inner, right: outer } = right as Branch
     if (outer.height >= inner.height) return branch(branch(left, inner), outer)
-    const { left: a, right: b } = inner as Branch
-    return branch(branch(left, a), branch(b, outer))
+    return branch(branch(left, (inner as Branch).left), branch((inner as Branch).right, outer))
   }
   return branch(left, right)
 }
 
 /** Concatenates two trees in time proportional to their height difference. */
-export function join(left: MaybeTree, right: MaybeTree): MaybeTree {
+export function join(left: MaybeTree, right: MaybeTree, old?: Branch): MaybeTree {
   if (!left) return right
   if (!right) return left
-  return joinTrees(left, right)
-}
-
-function joinTrees(left: Tree, right: Tree): Tree {
   if (left.height > right.height + 1) {
     const parent = left as Branch
-    return balance(parent.left, joinTrees(parent.right, right))
+    return balance(parent.left, join(parent.right, right)!)
   }
   if (right.height > left.height + 1) {
     const parent = right as Branch
-    return balance(joinTrees(left, parent.left), parent.right)
+    return balance(join(left, parent.left)!, parent.right)
   }
-  return branch(left, right)
+  return branch(left, right, old)
 }
 
 /** Reads characters without intermediate objects. Most reads stay inside one leaf. */
@@ -184,15 +181,13 @@ export function sliceTree(tree: Tree, from: number, to: number): string {
 
 /** Joins neighbours. They can be of any height, but those of equal height need no balancing. */
 export function buildTree(parts: readonly Tree[], from: number, to: number): MaybeTree {
-  if (from === to) return null
-  if (to - from === 1) return parts[from]!
+  if (to - from < 2) return parts[from] ?? null
   const middle = (from + to) >> 1
-  return joinTrees(buildTree(parts, from, middle)!, buildTree(parts, middle, to)!)
+  return join(buildTree(parts, from, middle), buildTree(parts, middle, to))
 }
 
 export function treeOf(text: string, lexer: Lexer): MaybeTree {
-  if (text.length <= CHUNK_SIZE)
-    return text ? cutLeaf(createChunk(text), 0, text.length, lexer) : null
+  if (text.length <= CHUNK_SIZE) return text ? createLeaf(text, newlineOffsets(text), lexer) : null
   const leaves: Leaf[] = []
   let previous: Leaf | undefined
   for (let from = 0; from < text.length;) {
@@ -208,7 +203,7 @@ export function treeOf(text: string, lexer: Lexer): MaybeTree {
     previous =
       previous?.chunk.text === part
         ? { ...previous }
-        : cutLeaf(createChunk(part, previous?.chunk.breaks), 0, part.length, lexer)
+        : createLeaf(part, newlineOffsets(part, previous?.chunk.breaks), lexer)
     leaves.push(previous)
     from += part.length
   }
