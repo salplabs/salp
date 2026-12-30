@@ -342,7 +342,8 @@ export function serveEditorPort(
       at = next
       switch (kind) {
         case KIND.open:
-          documents[document] = text
+          // A view would keep the whole buffer, which also has the text of the file that opens.
+          documents[document] = text.slice()
           break
         case KIND.close:
           delete documents[document]
