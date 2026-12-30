@@ -20,7 +20,7 @@ import { createDraftReader } from '../../../../apps/ide/app/shared/preview/docum
 const frame = () => new Promise(r => requestAnimationFrame(r))
 const canvas = () => Object.assign(document.createElement('canvas'), { width: 1280, height: 720 })
 const image = () => ({ width: 16, height: 16, data: new Uint8Array(1024).fill(255) })
-function particles(count) {
+function particles(count, burst) {
   const effects = []
   for (let k = 0; k < 4; k++) {
     const n = count / 4,
@@ -29,13 +29,16 @@ function particles(count) {
     billboardBatch.count = n
     const positions = new Float64Array(n * 3),
       order = new ParticleRenderOrder(),
-      data = billboardBatch.data
+      direct = burst && !!billboardBatch.writeCenters,
+      data = direct ? billboardBatch.begin(n, n, true) : billboardBatch.data
+    if (direct) data.set([0, 0, 0, 1, 0.45, 0.45, 1, k / 4, 0.5, 0.5, 0, 0, 1, 1])
     for (let i = 0; i < n; i++) {
       positions[3 * i] = (i % 100) - 50
       positions[3 * i + 1] = (Math.floor(i / 100) % 100) - 50
-      data.set([0, 0, 0, 0, 0, 0, 1, 0.45, 0.45, 1, k / 4, 0.5, 0.5, 0, 0, 1, 1], i * 17)
+      if (!direct)
+        data.set([0, 0, 0, 0, 0, 0, 1, 0.45, 0.45, 1, k / 4, 0.5, 0.5, 0, 0, 1, 1], i * 17)
     }
-    effects.push({ billboardBatch, active, positions, order })
+    effects.push({ direct, data, billboardBatch, active, positions, order })
   }
   return {
     effects,
@@ -43,23 +46,21 @@ function particles(count) {
       let motion = 0,
         sort = 0,
         pack = 0
-      for (const {
-        billboardBatch: { data, count },
-        active,
-        positions,
-        order
-      } of effects) {
+      for (const { billboardBatch, direct, data, active, positions, order } of effects) {
+        const count = billboardBatch.count
         const a = performance.now()
         for (let i = 0; i < count; i++) positions[3 * i + 2] = Math.sin(i * 1.71 + t) * 32
         const b = performance.now()
         const sorted = order.sort(active, count, camera, positions)
         const c = performance.now()
-        for (let i = 0; i < count; i++) {
-          const j = sorted[i].slot * 3
-          data[17 * i] = positions[j]
-          data[17 * i + 1] = positions[j + 1]
-          data[17 * i + 2] = positions[j + 2]
-        }
+        if (direct) billboardBatch.writeCenters(sorted, positions, count)
+        else
+          for (let i = 0; i < count; i++) {
+            const j = sorted[i].slot * 3
+            data[17 * i] = positions[j]
+            data[17 * i + 1] = positions[j + 1]
+            data[17 * i + 2] = positions[j + 2]
+          }
         motion += b - a
         sort += c - b
         pack += performance.now() - c
@@ -149,7 +150,7 @@ function pixels(c) {
 }
 window.install = install
 window.stress = async function (backend, kind, n, frames, aa = false, recover = false) {
-  const combined = kind === 'combined',
+  const combined = kind === 'combined' || kind === 'combinedBurst',
     terrainOnly = kind === 'world' || kind === 'voxel',
     crowd = kind === 'crowd',
     sparse = kind === 'sparse',
@@ -186,7 +187,10 @@ window.stress = async function (backend, kind, n, frames, aa = false, recover = 
       ? await terrain(worldCanvas, combined ? 262144 : n, kind === 'voxel')
       : null
   if (world) views.push(worldCanvas)
-  const sprites = combined || kind === 'particles' ? particles(n) : undefined
+  const sprites =
+    combined || kind === 'particles' || kind === 'burst'
+      ? particles(n, kind === 'burst' || kind === 'combinedBurst')
+      : undefined
   const mobs = kind === 'mobs' ? await populate(scene, rigs, bones, n) : undefined
   if (model) {
     const per = crowd ? 16 : sparse ? 8 : 50
@@ -317,6 +321,13 @@ window.stress = async function (backend, kind, n, frames, aa = false, recover = 
     const initial = {}
     step(0, initial)
     const open = performance.now() - start
+    // CDP excludes Wasm linear memory from backingStorageSize. Include
+    // the whole page-rounded allocation, including unused tail space.
+    if (sprites)
+      initial.streamBuffers = sprites.effects.reduce(
+        (total, effect) => total + effect.data.buffer.byteLength,
+        0
+      )
     if (mobs || model) {
       initial.cubes = mobs?.cubes ?? n
       initial.bufferBytes = geometryBytes() - baseBytes
@@ -492,6 +503,14 @@ window.checkConsumers = async function (backend, aa) {
     const cutout = draw(0)
     if (cutout === solid || cutout !== draw(1) || cutout !== draw(2))
       throw Error('Stale cutout coverage')
+    // Request writable UVs after every view has cached the box stream.
+    // The next draw must expand, retire old buffers and keep the same pixels.
+    if (
+      !rig.renderMeshes[0].geometry.getAttribute('uv').array.length ||
+      draw(0) !== cutout ||
+      draw(1) !== cutout
+    )
+      throw Error('Expanded UVs differ')
     if (warnings !== +fail) throw Error('Unexpected fallback reports ' + warnings)
     return [first, painted, clipped, solid, cutout]
   } finally {

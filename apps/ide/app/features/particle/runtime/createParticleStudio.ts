@@ -47,6 +47,7 @@ import type { EffectFiring, ParticleUser } from '../../shared/effectFirings'
 import { covering, createParticleParts } from './particleParts'
 import { createParticleTraces, type ParticleTraces } from './particleTraces'
 import { createParticleTransport } from './particleTransport'
+import { createQuietRevision } from './quietRevision'
 
 export type ParticleStudioProps = {
   path: string
@@ -296,13 +297,14 @@ export function createParticleStudio(
     const identifier = effect?.description?.identifier
     return typeof identifier === 'string' ? identifier.replace(/^[^:]+:/, '') : null
   }
+  const hasHandles = createMemo(() => (stage.guides()?.editable.length ?? 0) > 0)
   const footerHints = features.footerHints(
     () => props.footerHints,
     () =>
       particleEditorFooterHints({
         playing: transport.playing[0](),
         picked: picked[0]() !== null,
-        handles: (stage.guides()?.editable.length ?? 0) > 0
+        handles: hasHandles()
       })
   )
 
@@ -697,8 +699,9 @@ export function createParticleStudio(
     { defer: true }
   )
   // The project's materials come from its index, which can answer later than the file opens.
+  const revision = createQuietRevision(() => props.context)
   createEffect(
-    () => [props.context, props.context?.revision?.()] as const,
+    () => [props.context, revision()] as const,
     () => void untrack(assets.refreshMaterials)
   )
   onSettled(() => {

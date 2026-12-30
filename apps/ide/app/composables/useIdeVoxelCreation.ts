@@ -17,7 +17,7 @@ import {
   parseJsonc,
   type OpenedProject
 } from '@salpland/ide-runtime/browser'
-import { appendJsoncObjectProperty } from '@salpland/json-source'
+import { editJsonc, appendJsoncObjectProperty } from '@salpland/json-source'
 import { dispatchWorkspaceMutations } from '~/utils/workspaceEvents'
 import type { useIdeDocuments } from './useIdeDocuments'
 import { useDialogTask } from './useDialogTask'
@@ -192,7 +192,9 @@ export function useIdeVoxelCreation(options: VoxelCreationOptions) {
     const source = await operation.readText('config.json')
     const parsed = await operation.run(() => parseJsonc(source))
     if (typeof parsed === 'object' && parsed !== null && Object.hasOwn(parsed, 'worlds')) return
-    const updated = appendJsoncObjectProperty(source, '', 'worlds', [DEFAULT_WORLD_GLOB])
+    const updated = editJsonc(source, file =>
+      appendJsoncObjectProperty(file, '', 'worlds', [DEFAULT_WORLD_GLOB])
+    )
     if (!updated) throw new Error('Could not add the default `worlds` entry to config.json.')
     await operation.fs.writeText('config.json', updated)
     const resource = options.documents.getResource('config.json')

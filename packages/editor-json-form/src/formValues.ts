@@ -55,7 +55,7 @@ export function emptyValueForType(
     )
   }
   if (type === 'array') {
-    const minimum = schema?.constraints.minItems ?? 0
+    const minimum = schema?.constraints.min_items ?? 0
     const items: unknown[] = []
     while (items.length < minimum && schema?.items) items.push(starterValue(schema.items))
     return items
@@ -72,8 +72,8 @@ function clampNumber(value: number, schema?: FormSchema): number {
   let result = value
   if (constraints.minimum !== undefined && result < constraints.minimum)
     result = constraints.minimum
-  if (constraints.exclusiveMinimum !== undefined && result <= constraints.exclusiveMinimum) {
-    result = constraints.exclusiveMinimum + (constraints.multipleOf ?? 1)
+  if (constraints.exclusive_minimum !== undefined && result <= constraints.exclusive_minimum) {
+    result = constraints.exclusive_minimum + (constraints.multiple_of ?? 1)
   }
   if (constraints.maximum !== undefined && result > constraints.maximum)
     result = constraints.maximum
@@ -138,27 +138,6 @@ export function starterValue(
     schema.types[0] ??
     (schema.properties.length || schema.dynamic ? 'object' : schema.items ? 'array' : null)
   return emptyValueForType(type, schema)
-}
-
-export function jsonEqual(left: unknown, right: unknown): boolean {
-  if (left === right) return true
-  if (typeof left !== 'object' || typeof right !== 'object' || left === null || right === null)
-    return false
-  if (Array.isArray(left) !== Array.isArray(right)) return false
-  if (Array.isArray(left)) {
-    const other = right as unknown[]
-    return (
-      left.length === other.length && left.every((item, index) => jsonEqual(item, other[index]))
-    )
-  }
-  const leftKeys = Object.keys(left)
-  const rightRecord = right as Record<string, unknown>
-  if (leftKeys.length !== Object.keys(rightRecord).length) return false
-  return leftKeys.every(
-    key =>
-      Object.prototype.hasOwnProperty.call(rightRecord, key) &&
-      jsonEqual((left as Record<string, unknown>)[key], rightRecord[key])
-  )
 }
 
 /** Label for a property key: `minecraft:collision_box` → `Collision box`. */

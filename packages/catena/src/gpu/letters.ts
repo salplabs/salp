@@ -1,4 +1,4 @@
-import { FRAME, FRAME_HEADER, type Graph, HEADER, ROW, SLOT_BITS } from '../graph'
+import { FRAME, FRAME_HEADER, type Graph, HEADER, ROW, SLOT_BITS, type Texts } from '../graph'
 import { FONT_SIZE, TEXT_INSET } from '../scene'
 import { grown } from '@salpland/columns'
 import { Ranges, type SlotSet } from '../slots'
@@ -31,7 +31,10 @@ export class Letters {
   #staged = new Int32Array(GLYPH * 128)
   #written = 0
 
-  constructor(private readonly graph: Graph) {}
+  constructor(
+    private readonly graph: Graph,
+    private readonly texts: Texts
+  ) {}
 
   /** Notes which nodes have other texts than before. */
   change({ list, count }: Pick<SlotSet, 'list' | 'count'>): void {
@@ -60,7 +63,7 @@ export class Letters {
   }
 
   #layoutNode(node: number, glyphs: TextGlyphs): void {
-    const { graph } = this
+    const { graph, texts } = this
     const rows = graph.rowCount[node]!
     const firstRow = graph.firstRow[node]!
     this.#written = 0
@@ -71,8 +74,8 @@ export class Letters {
       const row = firstRow + index
       const top = index ? header + (index - 0.5) * ROW : header / 2
       const small = index ? SMALL : 0
-      const label = graph.strings.text(graph.label[row]!)
-      const detail = graph.strings.text(graph.detail[row]!)
+      const label = texts.label(row)
+      const detail = texts.detail(row)
       // Both get what they need, but the detail at most half of the row.
       let used = 0
       if (detail) {

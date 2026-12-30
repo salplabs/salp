@@ -83,6 +83,18 @@ pub fn project_output_roots(config: &ProjectConfig) -> Vec<Utf8PathBuf> {
     roots
 }
 
+/// New projects reserve the project root only. Respect an existing broader rule.
+pub const TARGET_IGNORE: &str = "/target/";
+
+pub fn ignores_target(ignore: &str) -> bool {
+    ignore.lines().any(|line| {
+        matches!(
+            line.trim(),
+            TARGET_IGNORE | "target/" | "/target" | "target"
+        )
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -9,7 +9,9 @@ import {
 
 import { hostErrorFromUnknown } from '@salpland/ide-runtime/protocol'
 import type { OpenedProject } from '@salpland/ide-runtime/browser/shell'
-import { parseContentLog } from '~/utils/contentLog'
+import { browserStorage, readStored, writeStored } from '~/utils/persistentStorage'
+import type { ProblemDiagnostic } from '~/utils/problems'
+import { contentLogFolders, parseContentLog } from '~/utils/contentLog'
 
 const MAX_BYTES = 512 * 1024
 
@@ -21,29 +23,38 @@ export function useContentLogDiagnostics(options: {
   /** Optional startup gate: when false, auto-polling waits until enabled flips true. */
   enabled?: Accessor<boolean>
 }) {
+  const storage = browserStorage()
+  const preference = () => `salp-ide-other-packs:${options.project()?.id}`
+  const [showOther, setShowOther] = createSignal(() => readStored(storage, preference()) === 'true')
+  function toggleOther() {
+    const next = !showOther()
+    writeStored(storage, preference(), String(next))
+    setShowOther(next)
+  }
   const paths = createSignal<string[]>([])
   const selectedPath = createSignal<string | null>(null)
   const path = createSignal<string | null>(null)
   const error = createSignal<string | null>(null)
   const truncated = createSignal(false)
   const following = createSignal(true)
-  const snapshot = createSignal({
+  const empty = () => ({
+    sources: new Map<string, string | null>(),
     text: '',
     files: [] as string[],
     root: '',
     complete: false,
     boundary: 0
   })
+  const snapshot = createSignal(empty())
   const rawText = createMemo(() => snapshot[0]().text)
-  const problems = createMemo(() =>
-    parseContentLog(
-      snapshot[0]().text,
-      snapshot[0]().files,
-      snapshot[0]().root,
-      snapshot[0]().complete,
-      snapshot[0]().boundary
-    )
-  )
+  const parsed = createMemo(() => {
+    const { text, files, root, complete, boundary, sources } = snapshot[0]()
+    const otherPacks = new Map<string, ProblemDiagnostic[]>()
+    const problems = parseContentLog(text, files, root, complete, boundary, sources, otherPacks)
+    return { problems, otherPacks }
+  })
+  let opened = Date.now()
+  let identified = new Map<string, string | null | undefined>()
   let generation = 0
   let timer: ReturnType<typeof setTimeout> | undefined
   let endOffset = 0n
@@ -84,6 +95,27 @@ export function useContentLogDiagnostics(options: {
         options.files()
       ])
       if (current !== generation) return
+      const root = options.project()?.locationKey ?? ''
+      const changed = path[0]() !== result.path || endOffset > BigInt(result.endOffset)
+      const resetSources = changed || markPending
+      if (resetSources) identified = new Map()
+      if (changed) buildMark = null
+      if (result.path && result.modifiedMs != null && result.modifiedMs < opened) {
+        buildMark = { path: result.path, offset: BigInt(result.endOffset) }
+      }
+      if (root && (changed || markPending || result.text !== lastRead.text)) {
+        const present = contentLogFolders(result.text)
+        for (const folder of identified.keys()) if (!present.has(folder)) identified.delete(folder)
+        const folders = [...present].filter(folder => !identified.has(folder))
+        if (folders.length) {
+          const packs = await tauriServiceRequest({
+            domain: 'contentLog',
+            request: { type: 'identify', projectPath: root, folders }
+          }).catch(() => null)
+          if (current !== generation) return
+          for (const folder of folders) identified.set(folder, packs?.sources[folder])
+        }
+      }
       paths[1](() => result.paths)
       if (path[0]() !== result.path) cleared = null
       path[1](() => result.path)
@@ -115,16 +147,19 @@ export function useContentLogDiagnostics(options: {
         }
       }
       truncated[1](() => result.truncated)
-      const root = options.project()?.locationKey ?? ''
       const boundary = boundaryIn(text, textStart, result.path)
       if (
+        resetSources ||
         snapshot[0]().text !== text ||
         snapshot[0]().files !== files ||
         snapshot[0]().root !== root ||
         snapshot[0]().complete ||
         snapshot[0]().boundary !== boundary
       ) {
-        snapshot[1](() => ({ text, files, root, complete: false, boundary }))
+        const sources = new Map<string, string | null>()
+        for (const [folder, source] of identified)
+          if (source !== undefined) sources.set(folder, source)
+        snapshot[1](() => ({ text, files, root, complete: false, boundary, sources }))
       }
       error[1](() => null)
     } catch (cause) {
@@ -188,6 +223,7 @@ export function useContentLogDiagnostics(options: {
             : text,
         files,
         root: options.project()?.locationKey ?? '',
+        sources: new Map(),
         complete: true,
         boundary: 0
       }))
@@ -256,7 +292,9 @@ export function useContentLogDiagnostics(options: {
         paths[1](() => [])
         path[1](() => null)
         selectedPath[1](() => null)
-        snapshot[1](() => ({ text: '', files: [], root: '', complete: false, boundary: 0 }))
+        opened = Date.now()
+        identified = new Map()
+        snapshot[1](empty)
         error[1](() => null)
         truncated[1](() => false)
         cleared = null
@@ -271,7 +309,10 @@ export function useContentLogDiagnostics(options: {
   )
   onCleanup(stop)
   return {
-    problems,
+    problems: createMemo(() => parsed().problems),
+    otherPacks: createMemo(() => parsed().otherPacks),
+    showOther,
+    toggleOther,
     rawText,
     paths,
     selectedPath,

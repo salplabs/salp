@@ -72,8 +72,9 @@ Semantic token requests with identical document, revision and range share
 one worker. The dispatcher submits the requested job before filling remaining
 worker slots with diagnostics. Ready JSON and mcfunction jobs read their
 document without holding a database view. Cold jobs release that view after
-snapshot preparation, before walking tokens. Queued database readers can
-still delay an edit when a query needs the database.
+snapshot preparation, before walking tokens. A request takes that view only
+when the token worker is free, so waiting requests never delay an edit.
+Queued diagnostics of other open files still hold one and can delay it.
 Cancellation detaches a waiter and stops work when none remain.
 The worker handle distinguishes a late result from a reused request ID.
 A cancelled database read terminates the job without publishing empty data.

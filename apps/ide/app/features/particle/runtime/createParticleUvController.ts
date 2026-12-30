@@ -12,6 +12,7 @@ import { assetPathsMatch, resolvePreviewTextureSource } from '~/shared/preview/a
 import { studioLiteralNumber } from '~/utils/studioInteractions'
 import type { ParticleEffectEdit } from '@salpland/editor-particle'
 import type { ParticleStudio } from './createParticleStudio'
+import { createQuietRevision } from './quietRevision'
 
 const UV = '/particle_effect/components/minecraft:particle_appearance_billboard/uv'
 
@@ -32,18 +33,21 @@ export function createParticleUvController(studio: ParticleStudio) {
     }
   }
 
+  const revision = createQuietRevision(() => ctx.context)
   const imageSize = createSignal<[number, number] | null>(null)
+  // Every edit makes a new configuration; only another texture has to be read again.
+  const reference = createMemo(() => config()?.texture)
   const texture = createMemo(
     async () => {
-      const reference = config()?.texture,
+      const texture = reference(),
         context = ctx.context,
         path = ctx.path,
         resolvedPath = texturePath[0]()
-      void context?.revision?.()
-      if (!reference || !context)
+      revision()
+      if (!texture || !context)
         return {
           url: null,
-          error: reference ? null : 'Choose a texture or sprite first.'
+          error: texture ? null : 'Choose a texture or sprite first.'
         }
       let retired = false
       let release: (() => void) | undefined
@@ -53,8 +57,8 @@ export function createParticleUvController(studio: ParticleStudio) {
       })
       try {
         const source = context.assetStore
-          ? await context.assetStore.resolveAssetReference(reference, path, resolvedPath)
-          : await resolvePreviewTextureSource(context, reference, path, resolvedPath)
+          ? await context.assetStore.resolveAssetReference(texture, path, resolvedPath)
+          : await resolvePreviewTextureSource(context, texture, path, resolvedPath)
         release = source?.release
         if (retired) {
           release?.()
@@ -64,7 +68,7 @@ export function createParticleUvController(studio: ParticleStudio) {
           ? { url: source.url, error: null }
           : {
               url: null,
-              error: `“${reference}” is not a texture file in this project, so its UVs cannot be shown.`
+              error: `“${texture}” is not a texture file in this project, so its UVs cannot be shown.`
             }
       } catch (error) {
         return { url: null, error: error instanceof Error ? error.message : String(error) }

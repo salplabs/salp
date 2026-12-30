@@ -411,11 +411,11 @@ impl ProjectFs for CompiledFs {
             paths.extend(
                 within(&files, &key)
                     .filter(|path| {
-                        let below = &path.as_str()[key.len()..];
-                        let folders = below.rsplit_once('/').map_or("", |(folders, _)| folders);
-                        !folders
-                            .split('/')
-                            .any(|name| ignored_directory_names.contains(&name))
+                        !salp_fs::is_pruned_below(
+                            Utf8Path::new(&key),
+                            path.parent().unwrap_or(Utf8Path::new("")),
+                            ignored_directory_names,
+                        )
                     })
                     .cloned(),
             );

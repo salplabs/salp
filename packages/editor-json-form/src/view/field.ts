@@ -1,12 +1,23 @@
 import { evaluateNumberExpression } from '@salpland/editor-model/numberExpression'
 import { NONE } from '@salpland/json-source/tape'
-import { CHOICE, CODE, fitted, LIST, NOTHING, NUMBER, rangeOf, TOGGLE, VECTOR } from '../control'
+import {
+  CHOICE,
+  CODE,
+  fitted,
+  LIST,
+  NOTHING,
+  NUMBER,
+  rangeOf,
+  TEXT,
+  TOGGLE,
+  VECTOR
+} from '../control'
 import type { Place } from '../formDocument'
 import type { FormOption } from '../formSchema'
-import { starterValue } from '../formValues'
 import { ABSENT, FIELD } from '../rows'
 import type { FormView } from './formView'
 import type { PickerItem } from './picker'
+import { make } from './style'
 
 /** An editor for code that takes the place of the input. */
 export interface CodeField {
@@ -29,12 +40,15 @@ export class Field {
   private part = 0
   private control = 0
   private isName = false
+  /** Whether the comment of the row is edited instead of its value, and which kind it is. */
+  private commentEdit: 'line' | 'block' | null = null
   /** The version of the text after the last step that was written, or {@link NONE}. */
   private written = NONE
   private isStepping = false
   private code: CodeField | null = null
   private readonly codeSlot: HTMLElement
-  private readonly color: HTMLInputElement
+  /** Only there once somebody picks a color, because it takes the browser milliseconds. */
+  private color?: HTMLInputElement
   private group = Symbol()
   private before = ''
   /** Its lines end the way they do on Windows, which no input keeps. */
@@ -43,21 +57,14 @@ export class Field {
 
   constructor(private readonly view: FormView) {
     const owner = view.element.ownerDocument
-    this.input = owner.createElement('textarea')
-    this.input.className = 'form-field'
+    this.input = make(owner, 'textarea', 'form-field')
     this.input.rows = 1
     this.input.hidden = true
     this.input.spellcheck = false
     this.input.autocapitalize = 'off'
     this.input.setAttribute('autocomplete', 'off')
-    this.codeSlot = owner.createElement('div')
-    this.codeSlot.className = 'form-field'
+    this.codeSlot = make(owner, 'div', 'form-field')
     this.codeSlot.hidden = true
-    this.color = owner.createElement('input')
-    this.color.type = 'color'
-    this.color.className = 'form-color-input'
-    this.color.tabIndex = -1
-    this.color.setAttribute('aria-hidden', 'true')
     this.input.addEventListener('input', () => {
       this.input.removeAttribute('aria-invalid')
       if (view.picker.isOpen) view.picker.search(this.input.value)
@@ -85,7 +92,41 @@ export class Field {
   }
 
   get elements(): HTMLElement[] {
-    return [this.input, this.codeSlot, this.color]
+    return [this.input, this.codeSlot]
+  }
+
+  /** The body of the comment in a row, without its delimiters and the end of its line. */
+  private bodyOf(row: number) {
+    const { form } = this.view
+    const index = row === NONE ? NONE : form.commentIndex(row)
+    if (index === NONE) return null
+    const { text } = form.document
+    const from = form.comments!.start(index) + 2
+    let to = form.comments!.end(index)
+    const isBlock = text.slice(from - 2, from) === '/*'
+    if (isBlock) to -= 2
+    else if (text.slice(to - 1, to) === '\r') to--
+    return { from, to, isBlock, body: text.slice(from, to) }
+  }
+
+  comment(row: number): void {
+    this.finish(true)
+    const { form } = this.view
+    const found = this.bodyOf(row)
+    if (!found || !form.isEditable(row)) return
+    const { body, isBlock } = found
+    this.open(row, false)
+    this.commentEdit = isBlock ? 'block' : 'line'
+    this.control = TEXT
+    this.before = withoutReturns(body)
+    // A comment of one line ends its new lines the way the file does.
+    const { text } = form.document
+    const end = text.lineEnd(0)
+    this.hasReturns = body !== this.before || text.slice(Math.max(0, end - 1), end) === '\r'
+    this.input.setAttribute('aria-label', 'Edit comment')
+    this.input.inputMode = 'text'
+    this.input.placeholder = 'Comment'
+    this.reveal(this.before, false)
   }
 
   /** Edits the value of a row. `text` replaces what is there, as if somebody typed over it. */
@@ -138,9 +179,17 @@ export class Field {
 
   /** The picker of the system changes the color while it is open, as one step for undo. */
   pickColor(row: number): void {
-    const { view, color } = this
+    const { view } = this
     const { form } = view
     this.finish(true)
+    if (!this.color) {
+      this.color = make(view.element.ownerDocument, 'input', 'form-color-input')
+      this.color.type = 'color'
+      this.color.tabIndex = -1
+      this.color.setAttribute('aria-hidden', 'true')
+      view.rowsElement.append(this.color)
+    }
+    const { color } = this
     view.activate(row, true)
     view.show(row)
     const text = String(form.value(row) ?? '')
@@ -162,7 +211,7 @@ export class Field {
   rename(row: number): void {
     const { form } = this.view
     this.finish(true)
-    if (row === NONE || form.rows.kind[row] !== FIELD || form.isItem(row)) return
+    if (!form.hasName(row)) return
     if (!form.isRemovable(form.rows.entry[row]!)) return
     this.open(row, true)
     this.before = form.nameOf(row)
@@ -204,6 +253,10 @@ export class Field {
     const { style } = element
     const isPaged = form.isPaged
     style.transform = `translateY(${this.row * view.rowHeight + 2}px)`
+    if (this.commentEdit) {
+      style.left = style.right = '8px'
+      return
+    }
     style.left = isName ? `${isPaged ? 8 : 18 + form.rows.depth[this.row]! * 14}px` : ''
     style.right = isName && !isPaged ? 'calc(100% - var(--form-name))' : ''
     if (isName || control !== VECTOR || isPaged) return
@@ -218,7 +271,9 @@ export class Field {
     if (!this.isOpen) return
     const { form } = this.view
     const row = form.rowAt(this.at!)
-    const isKnown = row !== NONE && (this.isName || form.control(row) > TOGGLE)
+    const isKnown = this.commentEdit
+      ? this.isSameComment(this.bodyOf(row))
+      : row !== NONE && (this.isName || form.control(row) > TOGGLE)
     const isPart = !this.isName && this.control === VECTOR
     if (!isKnown || (isPart && form.control(row) !== VECTOR)) {
       const { activeElement } = this.input.ownerDocument
@@ -234,6 +289,11 @@ export class Field {
       this.row = row
       this.place()
     }
+  }
+
+  /** Somebody else may have written another comment, or put one in its place. */
+  private isSameComment(found: { readonly body: string } | null, before = this.before): boolean {
+    return !!found && withoutReturns(found.body) === before
   }
 
   private choose(row: number, text?: string): void {
@@ -303,8 +363,7 @@ export class Field {
       const { form } = view
       this.finish(true)
       // Nothing to say about an absent setting still means that it is wanted.
-      if (!isName && !text && form.rows.kind[row] === ABSENT)
-        form.commit(row, starterValue(form.schemaOf(row)))
+      if (!isName && !text && form.rows.kind[row] === ABSENT) form.commitStarter(row)
       view.focus()
     } else if (key === 'Escape') {
       event.preventDefault()
@@ -343,6 +402,8 @@ export class Field {
   private read(): unknown {
     const { text, control, view, row } = this
     const { form } = view
+    if (this.commentEdit && text.includes(this.commentEdit === 'block' ? '*/' : '\n'))
+      return undefined
     if (control === NUMBER || control === VECTOR) {
       const number = evaluateNumberExpression(text)
       return number === null || !Number.isFinite(number) ? undefined : number
@@ -389,7 +450,7 @@ export class Field {
   }
 
   private leave(isApplied: boolean): boolean {
-    const { text, before, isName, row, written, view } = this
+    const { text, before, isName, row, written, view, commentEdit } = this
     const { form } = view
     if (!isApplied) {
       this.close()
@@ -401,7 +462,13 @@ export class Field {
     const value = isName ? text.trim() : this.read()
     this.close()
     if (value === undefined || (text === before && written === NONE)) return false
-    if (isName) form.rename(form.rows.entry[row]!, value as string)
+    if (commentEdit) {
+      const found = this.bodyOf(row)
+      if (this.isSameComment(found, before) && form.isEditable(row)) {
+        const { from, to } = found!
+        form.apply([{ from, to, insert: form.document.text.create(value as string) }])
+      }
+    } else if (isName) form.rename(form.rows.entry[row]!, value as string)
     else this.write(value, row)
     return false
   }
@@ -414,6 +481,7 @@ export class Field {
   private close(): void {
     this.request++
     this.row = NONE
+    this.commentEdit = null
     this.at = null
     this.view.form.held = NONE
     this.view.picker.close()

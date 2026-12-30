@@ -22,15 +22,16 @@ const primary = (
 ): ActionKeybind => ({ key, primary: true, ...extra })
 
 export const configurableEditorCommandMetadata: readonly ConfigurableEditorCommandMeta[] = [
+  // Mod+Alt+Left/Right belong to Go Back and Go Forward, which also work from the editor.
   {
     id: 'editor.wordPartLeft',
     label: 'Move by Word Part Left',
-    defaultKeybind: primary('ArrowLeft', { alt: true, shift: false })
+    defaultKeybind: primary('k', { second: { key: 'ArrowLeft', shift: false } })
   },
   {
     id: 'editor.wordPartRight',
     label: 'Move by Word Part Right',
-    defaultKeybind: primary('ArrowRight', { alt: true, shift: false })
+    defaultKeybind: primary('k', { second: { key: 'ArrowRight', shift: false } })
   },
   {
     id: 'editor.selectPartLeft',

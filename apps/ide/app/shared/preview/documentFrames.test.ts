@@ -1,10 +1,5 @@
 import { expect, it, vi } from 'vitest'
-import {
-  createDocumentFrames,
-  createDraftReader,
-  draftChange,
-  parsePreviewChange
-} from './documentFrames'
+import { createDocumentFrames, draftChange, parsePreviewChange } from './documentFrames'
 
 it('coalesces independent documents and skips stale overlays without reading on admission', () => {
   let revision = 0
@@ -86,25 +81,4 @@ it('defers reentrant edits to the next frame', () => {
   expect(publish).toHaveBeenCalledOnce()
   request.mock.calls[1]![0](2)
   expect(publish).toHaveBeenCalledTimes(2)
-})
-
-it('shares intact JSON branches through single, coalesced, invalid and out-of-order drafts', async () => {
-  const read = createDraftReader()
-  const doc = { snapshot: () => ({ revision: 0, source: '' }) }
-  const draft = (
-    revision: number,
-    source: string,
-    sourceEdit?: { base?: number; from: number; to: number; added: number }
-  ) => read(doc, { revision, source, sourceEdit }) as Promise<{ a: number[]; b: number[] }>
-  const before = await draft(1, '{"a":[1],"b":[2]}')
-  const next = await draft(2, '{"a":[4],"b":[2]}', { from: 6, to: 7, added: 1 })
-  expect(next.b).toBe(before.b)
-  expect(next.a).toEqual([4])
-  await expect(draft(3, '{"a":[-],"b":[2]}', { from: 6, to: 7, added: 1 })).rejects.toThrow()
-  const repaired = await draft(5, '{"a":[-12],"b":[2]}', { base: 3, from: 7, to: 7, added: 2 })
-  expect(repaired.a).toEqual([-12])
-  expect(repaired.b).toBe(before.b)
-  expect((await draft(4, '{"a":[0],"b":[2]}')).a).toEqual([0])
-  expect((await draft(6, '{"a":[-12],"b":[3]}', { from: 16, to: 17, added: 1 })).a).toBe(repaired.a)
-  expect(before.a).toEqual([1])
 })

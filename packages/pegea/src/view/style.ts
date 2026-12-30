@@ -61,7 +61,7 @@ const CSS_TEXT = `
 }
 .salp-code-canvas{position:relative;min-width:100%;min-height:100%;overflow:clip}
 .salp-code-gutter{
-  position:sticky;left:0;z-index:1;height:100%;contain:strict;user-select:none;-webkit-user-select:none;
+  position:sticky;left:0;z-index:2;height:100%;contain:strict;user-select:none;-webkit-user-select:none;
   background:var(--salp-code-background);color:var(--salp-code-gutter);text-align:right
 }
 .salp-code-line-numbers{position:absolute;right:16px;white-space:pre}

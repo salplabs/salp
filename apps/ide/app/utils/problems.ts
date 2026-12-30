@@ -12,6 +12,7 @@ export type ProblemDiagnostic = Omit<LspDiagnostic, 'range'> & {
   range?: LspDiagnostic['range']
   /** Absent for the language server's own diagnostics. */
   provider?: ProblemProvider
+  packFolder?: string
   raw?: string
   summary?: string
   context?: string
@@ -34,6 +35,7 @@ export type ProblemItem = {
   line: number | null
   column: number | null
   provider: ProblemProvider
+  packFolder?: string
   raw?: string
   context?: string
   logLevel?: string
@@ -45,6 +47,7 @@ export type ProblemItem = {
 }
 
 type ProblemGroup = {
+  otherPack?: boolean
   path: string
   name: string
   directory: string
@@ -69,6 +72,7 @@ function messageText(diagnostic: ProblemDiagnostic) {
 export function groupProblems(
   problems: ReadonlyMap<string, readonly ProblemDiagnostic[]>,
   options: {
+    otherPack?: boolean
     sources?: ReadonlySet<ProblemProvider>
     text?: string
     /** Severities to hide (1 error, 2 warning, 3 info, 4 hint — 3 and 4 toggle together). */
@@ -104,6 +108,7 @@ export function groupProblems(
         column: diagnostic.range ? diagnostic.range.start.character + 1 : null,
         provider,
         raw: diagnostic.raw,
+        packFolder: diagnostic.packFolder,
         context: diagnostic.context,
         logLevel: diagnostic.logLevel,
         firstTimestamp: diagnostic.firstTimestamp,
@@ -123,6 +128,7 @@ export function groupProblems(
     )
     const slash = path.lastIndexOf('/')
     groups.push({
+      otherPack: options.otherPack,
       path,
       name: !path ? 'Project / runtime' : slash < 0 ? path : path.slice(slash + 1),
       directory: slash < 0 ? '' : path.slice(0, slash),
@@ -276,8 +282,9 @@ export function problemDetails(item: ProblemItem): string {
   return [
     item.message,
     item.context,
+    item.packFolder,
     item.source,
-    item.stale ? 'Not reported since the last build; may already be fixed.' : undefined,
+    item.stale ? 'From an earlier load. This problem may already be fixed.' : undefined,
     item.logLevel ? `Log level: ${item.logLevel}` : undefined,
     times ? `Time: ${times}` : undefined,
     item.occurrences > 1 ? `Occurrences: ${item.occurrences}` : undefined

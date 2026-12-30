@@ -243,7 +243,7 @@ impl ProjectBuildHost {
         for change in changes {
             match change {
                 BuildChange::Directory(path) => {
-                    let packs = self.inner.ignore.pack_sources();
+                    let packs = self.inner.exclusions.ignore().pack_sources();
                     let expanded = if packs.contains(path) || packs.has_root_under(path) {
                         if reread_sources {
                             self.inner.directory_changes_with_fresh_reads(path).await?

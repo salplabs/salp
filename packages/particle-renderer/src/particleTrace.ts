@@ -64,7 +64,12 @@ export type ParticleTraceInput = {
   duration: number
   /** A `particle` event starts an effect as one particle; the velocity is its own. */
   emitOne?: ParticleEffectInstanceOptions['emitOne']
+  /** Asked between slices of work. A trace that nobody waits for any more stops where it is. */
+  isCurrent?(): boolean
 }
+
+/** How long a trace keeps the thread, in milliseconds, so that 120 frames a second still fit. */
+const SLICE_MS = 3
 
 /** Step a separate, invisible run of the effect; `visit` returns false to stop early. */
 async function run(
@@ -91,7 +96,13 @@ async function run(
     if (visit(effect, 0) === false) return step
     let index = 1
     effect.onParticleRemoved = particle => removed(particle, index * step)
+    let sliceStart = performance.now()
     for (; index <= steps; index++) {
+      if (performance.now() - sliceStart > SLICE_MS) {
+        await new Promise(resolve => setTimeout(resolve))
+        if (input.isCurrent?.() === false) break
+        sliceStart = performance.now()
+      }
       effect.advance(step, true)
       if (visit(effect, index * step) === false) break
     }

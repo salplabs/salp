@@ -2799,6 +2799,43 @@ async fn feature_groups_exclude_dash_builds_and_gitignored_outputs() {
 }
 
 #[test]
+fn editor_writes_follow_workspace_discovery() {
+    let mut state = test_state();
+    let ignored = [
+        "target/a.json",
+        "BP/.git/a.json",
+        "BP/node_modules/a.json",
+        "salp/.local/state.json",
+    ];
+    let kept = "BP/loot_tables/salp/target/a.json";
+    state
+        .apply_file_changes(
+            ignored
+                .into_iter()
+                .chain([kept])
+                .map(|path| WorkspaceFileChangeDto {
+                    path: path.into(),
+                    source: Some("{}".into()),
+                    revision: None,
+                })
+                .collect(),
+        )
+        .unwrap();
+    let binary = "BP/.git/a.mcstructure";
+    state
+        .apply_binary_changes(vec![(binary.into(), Some(Arc::from([1u8])), None)])
+        .unwrap();
+    let analysis = state.server.analysis();
+    assert!(analysis.saved_project_source(kept).is_some());
+    for path in ignored.into_iter().chain([binary]) {
+        assert!(
+            !analysis.contains_project_file(&format!("file:///salp/test/{path}")),
+            "{path}"
+        );
+    }
+}
+
+#[test]
 fn workspace_change_batches_preserve_seed_journal_and_reject_retired_sessions() {
     let mut state = test_state();
     let changes = (0..32)

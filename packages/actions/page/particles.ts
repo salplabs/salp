@@ -147,7 +147,7 @@ export class ParticleView implements View {
       if (this.runtime)
         for (const effect of this.runtime.effects) {
           const batch = effect.billboardBatch
-          if (batch) expandBillboardBounds(bounds, batch.data, batch.count)
+          if (batch) expandBillboardBounds(bounds, batch.stream, batch.count, batch.centersOnly)
         }
     }
     const { min, max } = bounds

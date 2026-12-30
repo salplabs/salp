@@ -409,6 +409,39 @@ async function checkWorld(backend: 'gpu' | 'gl') {
   ctx.drawImage(canvas, 0, 0)
   const last = ctx.getImageData(32, 32, 1, 1).data
   if (last[0]! < 220 || last[1]! > 5) throw Error('Missing second terrain index window ' + last)
+  // Compare whole and split ranges, including a partial AO change, a
+  // hole and a replacement page. Vary the atlas so a stretched UV fails.
+  const strip = new Uint32Array(32 * 4)
+  for (let i = 0; i < 32; i++) strip.set([(i - 16) << 16, 0x1fff8, 0x100001, 0xff05], i * 4)
+  a.pixels = pixels.slice()
+  for (let i = 0; i < 4096; i++) a.pixels[i * 4 + 1] = (i % 64) * 4
+  pass.page(0, 1)
+  pass.upload(0, 0, strip)
+  const render = (length: number) => {
+    pass.begin(frame, a)
+    pass.draw(
+      0,
+      {
+        firsts: new Int32Array([0, 24 * 7]),
+        counts: new Int32Array([length === 1 ? 192 : 42, 150]),
+        length
+      },
+      0
+    )
+    pass.end()
+    ctx.drawImage(canvas, 0, 0)
+    return ctx.getImageData(0, 0, 64, 64).data
+  }
+  let previous: Uint8ClampedArray | undefined
+  for (const i of [-1, 3, 28]) {
+    if (i === 3) pass.upload(0, i, new Uint32Array([-13 << 16, 0x1fff8, 0x100001, 0x5505]))
+    if (i === 28) pass.upload(0, i, new Uint32Array(4))
+    const result = render(1),
+      original = render(2)
+    if (result.every((v, k) => v === previous?.[k]) || result.some((v, k) => v !== original[k]))
+      throw Error('Terrain strip changed frame or missed edit ' + i)
+    previous = result
+  }
   batch.dispose()
   shape.dispose()
   pass.dispose()

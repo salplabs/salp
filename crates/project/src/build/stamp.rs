@@ -171,7 +171,8 @@ pub async fn inputs_unchanged(
     config: &ProjectConfig,
     sources: &TrustedSources,
 ) -> Result<bool, BuildError> {
-    Ok(changed_inputs(source_fs, config, sources)
+    let files = salp_workspace::discover_pack_files(source_fs, config).await?;
+    Ok(changed_inputs(source_fs, files, sources)
         .await?
         .is_some_and(|changed| changed.is_empty()))
 }
@@ -181,11 +182,10 @@ pub async fn inputs_unchanged(
 #[cfg(not(target_arch = "wasm32"))]
 async fn changed_inputs(
     source_fs: &dyn ProjectFs,
-    config: &ProjectConfig,
+    files: Vec<Utf8PathBuf>,
     sources: &TrustedSources,
 ) -> Result<Option<Vec<String>>, BuildError> {
     let inputs = &sources.files;
-    let files = salp_workspace::discover_pack_files(source_fs, config).await?;
     if files.len() != inputs.len()
         || files
             .iter()
@@ -280,7 +280,10 @@ pub(crate) async fn reuse_unread(
     else {
         return Ok(StampCheck::Full);
     };
-    let Some(changed) = changed_inputs(source_fs, config, &recorded.sources).await? else {
+    let exclusions = super::load::build_exclusions(source_fs, config, options).await;
+    let files =
+        salp_workspace::discover_pack_files_with_exclusions(source_fs, config, &exclusions).await?;
+    let Some(changed) = changed_inputs(source_fs, files, &recorded.sources).await? else {
         return Ok(StampCheck::Full);
     };
     if !changed.is_empty() {

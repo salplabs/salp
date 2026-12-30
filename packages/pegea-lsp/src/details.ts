@@ -89,8 +89,8 @@ function addWithCode(element: HTMLElement, text: string): void {
 }
 
 /**
- * Formatters usually answer with all of the text. Only the white space between words is different,
- * and changing no more than that keeps carets, folds and problems where they are.
+ * Formatters usually answer with all of the text. Mostly the white space between words is different,
+ * and changing no more than that keeps carets, folds, breakpoints and problems where they are.
  */
 export function whitespaceChanges(text: Text, change: Change): Change[] {
   const { from, to } = change
@@ -107,8 +107,12 @@ export function whitespaceChanges(text: Text, change: Change): Change[] {
       isDone !== (afterStart === after.length) ||
       (!isDone && before.charCodeAt(beforeStart) !== after.charCodeAt(afterStart))
     )
-      // Characters changed as well, so this replaces everything between what stays the same.
-      return [...changesTo(text, text.slice(0, from) + after + text.slice(to, text.length))]
+      // Characters changed as well, such as quotes and semicolons in scripts.
+      return (
+        changesBetweenWords(text, from, before, after) ?? [
+          ...changesTo(text, text.slice(0, from) + after + text.slice(to, text.length))
+        ]
+      )
     if (!isSameSpan(before, beforeEnd, beforeStart, after, afterEnd, afterStart))
       changes.push({
         from: from + beforeEnd,
@@ -118,6 +122,93 @@ export function whitespaceChanges(text: Text, change: Change): Change[] {
     if (isDone) return changes
     beforeEnd = beforeStart + 1
     afterEnd = afterStart + 1
+  }
+}
+
+/** Names and numbers, with everything that is not ASCII. The rest is punctuation and white space. */
+const WORDS = /\.?\d[\w.$]*|[\w$\u0080-\uffff]+/g
+/** Text between two words is rarely this long. Comparing it costs its length squared. */
+const MOST_COMPARED = 10_000
+
+/** Changes only what is between the same words, or returns null if there are other words. */
+function changesBetweenWords(
+  text: Text,
+  offset: number,
+  before: string,
+  after: string
+): Change[] | null {
+  const words = [...before.matchAll(WORDS)]
+  const wordsAfter = [...after.matchAll(WORDS)]
+  if (words.length !== wordsAfter.length) return null
+  const changes: Change[] = []
+  let from = 0
+  let fromAfter = 0
+  for (let index = 0; index <= words.length; index++) {
+    const word = words[index]
+    const wordAfter = wordsAfter[index]
+    const to = word?.index ?? before.length
+    const toAfter = wordAfter?.index ?? after.length
+    addChanges(
+      changes,
+      text,
+      offset + from,
+      before.slice(from, to),
+      after.slice(fromAfter, toAfter)
+    )
+    if (!word || !wordAfter) break
+    from = to + word[0].length
+    fromAfter = toAfter + wordAfter[0].length
+    if (word[0] !== wordAfter[0])
+      changes.push({ from: offset + to, to: offset + from, insert: text.create(wordAfter[0]) })
+  }
+  return changes
+}
+
+/** Adds what turns one short text into another, and keeps the most characters that it can. */
+function addChanges(
+  changes: Change[],
+  text: Text,
+  offset: number,
+  before: string,
+  after: string
+): void {
+  if (before === after) return
+  const width = after.length + 1
+  const isLong = before.length * after.length > MOST_COMPARED
+  // How many characters stay the same from a place in both texts on.
+  const same = new Uint16Array(isLong ? 0 : (before.length + 1) * width)
+  if (!isLong)
+    for (let i = before.length - 1; i >= 0; i--)
+      for (let j = after.length - 1; j >= 0; j--)
+        same[i * width + j] =
+          before[i] === after[j]
+            ? same[(i + 1) * width + j + 1]! + 1
+            : Math.max(same[(i + 1) * width + j]!, same[i * width + j + 1]!)
+  let i = 0
+  let j = 0
+  while (i < before.length || j < after.length) {
+    const from = i
+    const fromAfter = j
+    while (
+      (i < before.length || j < after.length) &&
+      (isLong || i === before.length || j === after.length || before[i] !== after[j])
+    )
+      if (
+        j === after.length ||
+        (i < before.length && same[(i + 1) * width + j]! >= same[i * width + j + 1]!)
+      )
+        i++
+      else j++
+    if (i > from || j > fromAfter)
+      changes.push({
+        from: offset + from,
+        to: offset + i,
+        insert: text.create(after.slice(fromAfter, j))
+      })
+    while (i < before.length && j < after.length && before[i] === after[j]) {
+      i++
+      j++
+    }
   }
 }
 

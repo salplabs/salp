@@ -762,6 +762,26 @@ impl WorkspaceDiagnosticScheduler {
         self.swept.as_ref()
     }
 
+    /// Replace the pool with one that holds each job until an edit cancels it.
+    #[cfg(test)]
+    pub(crate) fn hold_jobs(&mut self) {
+        fn hold(job: DiagnosticJob) -> DiagnosticResult {
+            let started = Instant::now();
+            while !job.is_cancelled() && started.elapsed() < Duration::from_secs(10) {
+                std::thread::sleep(Duration::from_millis(1));
+            }
+            run_diagnostics(job)
+        }
+        self.worker = Some(WorkerPool::spawn("held", hold, 2, self.wake.clone()));
+    }
+
+    /// Undo [`Self::hold_jobs`].
+    #[cfg(test)]
+    pub(crate) fn release_jobs(&mut self) {
+        self.worker = None;
+        self.enable();
+    }
+
     #[cfg(test)]
     pub(crate) fn queued_and_in_flight(&self) -> (usize, usize) {
         (self.queue.len(), self.in_flight.len())
@@ -1335,6 +1355,8 @@ impl SemanticScheduler {
     ) -> (Vec<Value>, Vec<CompletedTokens>) {
         let now = Instant::now();
         let mut responses = Vec::new();
+        // Collect first: a finished job frees the worker for the next request.
+        let mut finished = self.worker.completed();
         let mut full = !self.worker.available();
         self.requests.retain_mut(|request| {
             if full
@@ -1375,9 +1397,7 @@ impl SemanticScheduler {
                     request.due = None;
                     full = !self.worker.available();
                 }
-                Err(SubmitError::Full(_)) => {
-                    full = true;
-                }
+                Err(SubmitError::Full(_)) => full = true,
                 Err(SubmitError::Closed(_)) => {
                     request.terminate(&mut responses, -32603, "semantic-token worker disconnected");
                     return false;
@@ -1385,8 +1405,10 @@ impl SemanticScheduler {
             }
             true
         });
+        // A worker without a thread has its answers already.
+        finished.extend(self.worker.completed());
         let mut completed = Vec::new();
-        for result in self.worker.completed() {
+        for result in finished {
             // The cancellation flag lives through delivery. Its identity is
             // unique even across a close/reopen with reused version and id.
             let Some(i) = self
@@ -1459,10 +1481,11 @@ mod tests {
         );
         let uri = "file:///workspace/a.json";
         for i in 0..16 {
-            let path = format!("file:///workspace/{i}.json");
+            let (language, text) = [("json", "{}"), ("molang", "true"), ("lang", "a=b")][i % 3];
+            let path = format!("file:///workspace/{i}.{language}");
             server
                 .analysis
-                .open_document(path.clone(), "json".into(), 1, "{}".into(), true);
+                .open_document(path.clone(), language.into(), 1, text.into(), true);
             server
                 .semantic_tokens
                 .schedule(json!(i), path, 1, None, None, Instant::now());

@@ -1,4 +1,5 @@
 import {
+  type Jsonc,
   appendJsoncObjectProperty,
   childPointer,
   hasJsoncValue,
@@ -60,7 +61,7 @@ export type ParticleEffectEdit =
 const COMPONENTS = '/particle_effect/components'
 const EVENTS = '/particle_effect/events'
 
-export function applyParticleEffectEdit(source: string, edit: ParticleEffectEdit): string | null {
+export function applyParticleEffectEdit(source: Jsonc, edit: ParticleEffectEdit): Jsonc | null {
   switch (edit.kind) {
     case 'set':
       return setJsoncPath(source, edit.pointer, edit.value)
@@ -88,7 +89,7 @@ export function applyParticleEffectEdit(source: string, edit: ParticleEffectEdit
     case 'template':
       return applyParticleTemplate(source, edit.template, edit.texture, edit.mode, edit.layout)
     case 'batch': {
-      let result: string | null = source
+      let result: Jsonc | null = source
       for (const entry of edit.edits) {
         result = applyParticleEffectEdit(result, entry)
         if (result === null) return null
@@ -98,18 +99,18 @@ export function applyParticleEffectEdit(source: string, edit: ParticleEffectEdit
   }
 }
 
-function addSetting(source: string, id: string): string | null {
+function addSetting(source: Jsonc, id: string): Jsonc | null {
   const setting = particleSetting(id)
   if (!setting) return null
   const pointer = particleSettingPointer(setting)
-  let result: string | null = source
+  let result: Jsonc | null = source
   if (setting.needs && !hasJsoncValue(result, particleComponentPointer(setting.needs)))
     result = setJsoncPath(result, particleComponentPointer(setting.needs), {})
   if (!result || hasJsoncValue(result, pointer)) return result
   return setJsoncPath(result, pointer, structuredClone(setting.seed))
 }
 
-function removeSetting(source: string, id: string): string | null {
+function removeSetting(source: Jsonc, id: string): Jsonc | null {
   const setting = particleSetting(id)
   if (!setting) return null
   const pointer = particleSettingPointer(setting)
@@ -123,7 +124,7 @@ function removeSetting(source: string, id: string): string | null {
   return removeJsoncNode(result, component)
 }
 
-function switchChoice(source: string, id: ParticleChoiceId, option: string): string | null {
+function switchChoice(source: Jsonc, id: ParticleChoiceId, option: string): Jsonc | null {
   const options = PARTICLE_CHOICES[id]
   const target = options.find(entry => entry.id === option)
   if (!target) return null
@@ -131,7 +132,7 @@ function switchChoice(source: string, id: ParticleChoiceId, option: string): str
     hasJsoncValue(source, particleComponentPointer(entry.component))
   )
   if (authored.length === 1 && authored[0] === target) return source
-  let result: string | null = source
+  let result: Jsonc | null = source
   // Keep the first authored option's position and comments by renaming it.
   const [current, ...stale] = authored.filter(entry => entry !== target)
   for (const entry of stale) {
@@ -170,10 +171,10 @@ function switchChoice(source: string, id: ParticleChoiceId, option: string): str
   return result
 }
 
-function renameEvent(source: string, from: string, to: string): string | null {
+function renameEvent(source: Jsonc, from: string, to: string): Jsonc | null {
   const name = to.trim()
   if (!name || name === from) return source
-  let result: string | null = source
+  let result: Jsonc | null = source
   if (hasJsoncValue(result, childPointer(EVENTS, from))) {
     result = renameJsoncProperty(result, childPointer(EVENTS, from), name)
     if (!result) return null

@@ -218,12 +218,7 @@ class ChangeCard {
     const end = text.lineEnd(to - 1)
     inserted.push(start, end, INSERTED)
     if (kind !== 'modified') return
-    const oldStart = base.lineStart(oldFrom)
-    const oldEnd = base.lineEnd(oldTo - 1)
-    const isLong = Math.max(end - start, oldEnd - oldStart) > LONGEST_COMPARED
-    const words = isLong
-      ? { removed: [], added: [] }
-      : changedWords(base.slice(oldStart, oldEnd), text.slice(start, end))
+    const words = changedWords(change, base, text, LONGEST_COMPARED)
     this.removed!.mark(words.removed)
     for (let at = 0; at < words.added.length; at += 2)
       inserted.push(start + words.added[at]!, start + words.added[at + 1]!, INSERTED_TEXT)

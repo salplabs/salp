@@ -1,4 +1,5 @@
 import { createMemo } from '@solidjs/signals'
+import { jsonEquals } from '@salpland/json-source/jsonEquals'
 import {
   particleComponentPointer,
   particleEmitterShapeOutline,
@@ -62,43 +63,47 @@ export function createParticleStage(options: {
     } satisfies Record<ParticleHandleKey, string | null>
   })
 
-  const guides = createMemo<ParticleStageGuides | null>(() => {
-    const shape = outline()
-    if (!shape) return null
-    const at = pointers()
-    const acceleration = open.motion ? numbers(document.value(ACCELERATION), 3) : null
-    const killPlane = open.end ? numbers(document.value(KILL_PLANE), 4) : null
-    const radius = document.value(COLLISION_RADIUS)
-    const collisionRadius = open.collision && typeof radius === 'number' ? radius : null
-    const editable: ParticleHandleKey[] = []
-    if (!options.readonly() && document.editable()) {
-      // An absent value is the game's default, which a drag may replace.
-      const plain = (pointer: string | null, length: number) => {
-        const value = pointer && document.value(pointer)
-        return (
-          value === undefined ||
-          (length === 1 ? typeof value === 'number' : !!numbers(value, length))
-        )
+  const guides = createMemo<ParticleStageGuides | null>(
+    () => {
+      const shape = outline()
+      if (!shape) return null
+      const at = pointers()
+      const acceleration = open.motion ? numbers(document.value(ACCELERATION), 3) : null
+      const killPlane = open.end ? numbers(document.value(KILL_PLANE), 4) : null
+      const radius = document.value(COLLISION_RADIUS)
+      const collisionRadius = open.collision && typeof radius === 'number' ? radius : null
+      const editable: ParticleHandleKey[] = []
+      if (!options.readonly() && document.editable()) {
+        // An absent value is the game's default, which a drag may replace.
+        const plain = (pointer: string | null, length: number) => {
+          const value = pointer && document.value(pointer)
+          return (
+            value === undefined ||
+            (length === 1 ? typeof value === 'number' : !!numbers(value, length))
+          )
+        }
+        if (open.shape && at.offset) {
+          if (shape.kind !== 'entity_aabb' && plain(at.offset, 3)) editable.push('offset')
+          if ((shape.kind === 'sphere' || shape.kind === 'disc') && plain(at.radius, 1))
+            editable.push('radius')
+          if (shape.kind === 'box' && plain(at.half_dimensions, 3)) editable.push('half_dimensions')
+          if (numbers(document.value(at.direction!), 3)) editable.push('direction')
+        }
+        if (acceleration) editable.push('acceleration')
+        if (killPlane) editable.push('kill_plane')
+        if (collisionRadius !== null) editable.push('collision_radius')
       }
-      if (open.shape && at.offset) {
-        if (shape.kind !== 'entity_aabb' && plain(at.offset, 3)) editable.push('offset')
-        if ((shape.kind === 'sphere' || shape.kind === 'disc') && plain(at.radius, 1))
-          editable.push('radius')
-        if (shape.kind === 'box' && plain(at.half_dimensions, 3)) editable.push('half_dimensions')
-        if (numbers(document.value(at.direction!), 3)) editable.push('direction')
+      return {
+        outline: shape,
+        acceleration: acceleration as ParticleStageGuides['acceleration'],
+        killPlane: killPlane as ParticleStageGuides['killPlane'],
+        collisionRadius,
+        editable
       }
-      if (acceleration) editable.push('acceleration')
-      if (killPlane) editable.push('kill_plane')
-      if (collisionRadius !== null) editable.push('collision_radius')
-    }
-    return {
-      outline: shape,
-      acceleration: acceleration as ParticleStageGuides['acceleration'],
-      killPlane: killPlane as ParticleStageGuides['killPlane'],
-      collisionRadius,
-      editable
-    }
-  })
+    },
+    // Most edits change nothing that is drawn here.
+    { equals: jsonEquals }
+  )
 
   /** A handle drag is one gesture, so it undoes in one step. */
   function onHandle(

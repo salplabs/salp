@@ -2,15 +2,14 @@ import { ARRAY, NONE, OBJECT } from '@salpland/json-source/tape'
 import { TOGGLE } from '../control'
 import type { Candidate, FormDocument } from '../formDocument'
 import type { FormOption, FormSchema } from '../formSchema'
-import { validateDynamicKey } from '../formValidation'
-import { humanizeKey, starterValue } from '../formValues'
-import { ABSENT, FIELD, PROBLEM } from '../rows'
+import { humanizeKey } from '../formValues'
+import { ABSENT, COMMENT, FIELD, PROBLEM } from '../rows'
 import { commandForKey, run, toggle, use, type FormCommand } from './commands'
 import { Field, type CodeField } from './field'
 import { Gestures } from './gestures'
 import { Picker } from './picker'
 import { RowElement } from './rowElement'
-import { addStyle } from './style'
+import { addStyle, make, mark } from './style'
 
 /** What a form needs from the app around it. It works without any of it. */
 export interface FormHost {
@@ -27,6 +26,7 @@ export interface FormHost {
   paintCode?(text: string, schema: FormSchema): Node
   /** The menu for the active row is about to open, with the `contextmenu` event that comes next. */
   menu?(): void
+  commentError?(message: string): void
   copy?(text: string): void
   /** A value changes step by step, which is a single change in the end. */
   gesture?(phase: 'start' | 'end'): void
@@ -38,7 +38,7 @@ export interface FormHost {
   resized?(share: number): void
 }
 
-const OVERSCAN = 6
+const OVERSCAN = 3
 const MOST_PINS = 5
 const ROW = 28
 const TOUCH_ROW = 52
@@ -71,6 +71,7 @@ export class FormView {
   private readonly size: ResizeObserver | undefined
   private readonly scrolls = new Map<string, number>()
   private frame = 0
+  private hint = 0
   /** Everything has to be drawn again, or else only these rows. */
   private isStale = true
   /** The rows on the screen are not those of the form any more. */
@@ -94,23 +95,18 @@ export class FormView {
     owner: Document = document
   ) {
     addStyle(owner)
-    const make = (className: string) => {
-      const element = owner.createElement('div')
-      element.className = className
-      return element
-    }
-    this.element = make('form')
+    this.element = make(owner, 'div', 'form')
     this.element.tabIndex = 0
     this.element.setAttribute('role', 'tree')
     this.element.setAttribute('aria-multiselectable', 'true')
-    this.pinsElement = make('form-pins')
+    this.pinsElement = make(owner, 'div', 'form-pins')
     this.pinsElement.setAttribute('aria-hidden', 'true')
-    this.rowsElement = make('form-rows')
+    this.rowsElement = make(owner, 'div', 'form-rows')
     this.rowsElement.setAttribute('role', 'presentation')
-    this.tools = make('form-tools')
+    this.tools = make(owner, 'div', 'form-tools')
     this.tools.hidden = true
     this.addButton = this.tool('+', 'Add', () => this.add(this.form.rows.entry[this.toolsRow]!))
-    this.tool('⋯', 'More', button => {
+    this.tool('', 'More', button => {
       const { left, bottom } = button.getBoundingClientRect()
       this.openMenu(this.toolsRow, left, bottom)
     })
@@ -161,7 +157,7 @@ export class FormView {
   }
 
   private tool(text: string, label: string, act: (button: HTMLElement) => void): HTMLButtonElement {
-    const button = this.element.ownerDocument.createElement('button')
+    const button = make(this.element.ownerDocument, 'button')
     button.type = 'button'
     button.tabIndex = -1
     button.textContent = text
@@ -180,6 +176,7 @@ export class FormView {
     this.stop()
     this.size?.disconnect()
     cancelAnimationFrame(this.frame)
+    clearTimeout(this.hint)
     this.frame = -1
     this.gestures.dispose()
     this.picker.dispose()
@@ -232,7 +229,8 @@ export class FormView {
     const first = Math.max(0, Math.floor(this.top / rowHeight) - OVERSCAN)
     const last = Math.min(count, Math.ceil((this.top + height) / rowHeight) + OVERSCAN) - 1
     const size = Math.ceil(height / rowHeight) + 2 * OVERSCAN + 1
-    if (pool.length < size) {
+    const resized = pool.length < size
+    if (resized) {
       for (const line of pool) line.hide()
       while (pool.length < size) {
         const line = new RowElement(element.ownerDocument, `${id}-${pool.length}`)
@@ -241,20 +239,25 @@ export class FormView {
         rowsElement.append(line.element)
       }
     }
-    for (let row = first; row <= last; row++) {
+    // On native scroll the browser already moves the overlapping rows.
+    const delta = !resized && !isFresh && !stale.length && first <= this.last && last >= this.first
+    const from = delta && first >= this.first ? this.last + 1 : first
+    const to = delta && last <= this.last ? this.first - 1 : last
+    for (let row = from; row <= to; row++) {
       const line = pool[row % pool.length]!
       if (!isFresh && line.row === row && !stale.includes(row)) continue
       line.moveTo(row * rowHeight)
       line.draw(this, row)
+      if (row === this.toolsRow) this.explain(row)
     }
-    for (const line of pool) if (line.row < first || line.row > last) line.hide()
+    if (last - first + 1 < pool.length)
+      for (const line of pool) if (line.row < first || line.row > last) line.hide()
     this.drawPins(isFresh)
     const { active } = form
     const described = active >= first && active <= last ? active % pool.length : NONE
     if (described !== this.described) {
       this.described = described
-      if (described === NONE) element.removeAttribute('aria-activedescendant')
-      else element.setAttribute('aria-activedescendant', `${id}-${described}`)
+      mark(element, 'aria-activedescendant', described === NONE ? null : `${id}-${described}`)
     }
     if (isFresh || first !== this.first || last !== this.last) {
       this.first = first
@@ -325,8 +328,9 @@ export class FormView {
   rowOf(target: EventTarget | null): number {
     const element = (target as HTMLElement | null)?.closest?.<HTMLElement>('.form-row')
     if (!element) return NONE
-    const lines = element.parentElement === this.pinsElement ? this.pins : this.pool
-    const line = lines.find(line => line.element === element)
+    if (element.parentElement !== this.pinsElement && element.parentElement !== this.rowsElement)
+      return NONE
+    const line = (element as RowElement['element']).formLine
     if (!line) return NONE
     if (this.isRelisted) {
       // What the user has hit can be somewhere else by now.
@@ -507,7 +511,7 @@ export class FormView {
   /** What can be edited or is shown has changed as a whole. */
   refresh(): void {
     this.field.finish(true)
-    this.form.refresh()
+    this.form.relist()
   }
 
   setShowsKeys(showsKeys: boolean): void {
@@ -536,9 +540,6 @@ export class FormView {
     const shape = form.shapeOf(owner, form.schemaAt(owner))
     const row = form.rows.of(owner)
     const pointer = tape.pointer(owner)
-    const names: string[] = []
-    for (let at = owner + 1; at < tape.after(owner); at = tape.after(at))
-      names.push(tape.keyText(at))
     const isFree = !shape || !!shape.dynamic || !shape.properties.length
     if (row !== NONE) this.show(row)
     picker.open(
@@ -546,16 +547,13 @@ export class FormView {
         label: isFree ? 'Find or name a setting' : 'Find a setting',
         anchor: row === NONE ? topOf(this.element) : this.rectOf(row),
         isSheet: this.isTouch,
-        checkOther: isFree
-          ? text => validateDynamicKey(text, shape?.dynamic ?? null, names)
-          : undefined,
+        checkOther: isFree ? form.checkSettingName(owner, shape) : undefined,
         choose: (item, text) => {
           const candidate = item?.value as Candidate | undefined
           // An edit from somewhere else can have moved the group.
           const at = tape.find(pointer)
           const schema = candidate ? candidate.schema : (shape?.dynamic?.schema ?? null)
-          const value = schema || !isFree ? starterValue(schema) : similar(form, at)
-          if (at !== NONE && form.addMember(at, candidate?.name ?? text, value)) this.added()
+          if (form.addSetting(at, candidate?.name ?? text, schema, isFree)) this.added()
           else this.focus()
         },
         cancel: () => this.focus()
@@ -589,21 +587,32 @@ export class FormView {
     if (this.tools.contains(event.target as Node)) return
     const row = this.isPin(event.target) ? NONE : this.rowOf(event.target)
     const { form, tools } = this
-    const isShown = row !== NONE && form.rows.kind[row] === FIELD && !this.isField(event.target)
-    tools.hidden = !isShown
+    if (row === this.toolsRow && !tools.hidden) return
+    clearTimeout(this.hint)
+    const isShown = row !== NONE && form.rows.kind[row] === FIELD
+    if (tools.hidden === isShown) tools.hidden = !isShown
     if (!isShown) {
       if (row !== NONE && form.rows.kind[row] === PROBLEM)
         this.describe(row, form.problems[form.rows.detail[row]!]!.message)
       return
     }
-    if (row !== this.toolsRow || tools.hidden) {
-      this.toolsRow = row
-      tools.style.transform = `translateY(${row * this.rowHeight}px)`
-    }
-    this.addButton.hidden = !form.hasMembers(row) || !form.canAdd(form.rows.entry[row]!)
-    const { description } = form.schemaOf(row) ?? {}
-    const name = this.showsKeys ? form.label(row) : form.nameOf(row)
-    this.describe(row, description ? `${name}\n${description}` : name)
+    this.toolsRow = row
+    tools.style.transform = `translateY(${row * this.rowHeight}px)`
+    const canAdd = form.hasMembers(row) && form.canAdd(form.rows.entry[row]!, row)
+    if (this.addButton.hidden === canAdd) this.addButton.hidden = !canAdd
+    this.explain(row)
+  }
+
+  /** Says what a row is about, once the pointer has stayed there for a moment. */
+  private explain(row: number): void {
+    clearTimeout(this.hint)
+    this.hint = window.setTimeout(() => {
+      const { form, tools } = this
+      if (tools.hidden || row !== this.toolsRow || form.rows.kind[row] !== FIELD) return
+      const { description } = form.schemaOf(row) ?? {}
+      const name = this.showsKeys ? form.label(row) : form.nameOf(row)
+      this.describe(row, description ? `${name}\n${description}` : name)
+    }, 150)
   }
 
   private describe(row: number, text: string): void {
@@ -725,6 +734,15 @@ export class FormView {
     }
     if (event.shiftKey) return this.extend(row)
     if (event.metaKey || event.ctrlKey) return this.toggleSelected(row)
+    if (
+      form.rows.kind[row] === COMMENT ||
+      (target as HTMLElement).classList.contains('form-annotation')
+    ) {
+      this.activate(row)
+      if ((target as HTMLElement).closest('.form-restore > .form-value')) run(this, 'toggleComment')
+      else this.field.comment(row)
+      return
+    }
     const isValue = !!(target as HTMLElement).closest('.form-value')
     this.activate(row, isValue)
     const part = Number((target as HTMLElement).closest<HTMLElement>('[data-part]')?.dataset.part)
@@ -742,9 +760,4 @@ const isSwatch = ({ target, clientX }: MouseEvent) =>
 function topOf(element: HTMLElement): DOMRect {
   const { left, top, width } = element.getBoundingClientRect()
   return new DOMRect(left + 8, top, width - 16, 4)
-}
-
-/** Without a schema, a new member is of the same kind as the last one. */
-function similar(form: FormDocument, owner: number): unknown {
-  return owner === NONE ? '' : form.itemStarter(owner)
 }

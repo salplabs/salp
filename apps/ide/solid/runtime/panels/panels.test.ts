@@ -56,6 +56,7 @@ it('lists built-in UI extensions in Extensions and controls their existing lifet
 const runtime = vi.hoisted(() => ({
   list: vi.fn(),
   listNative: vi.fn(),
+  worldIcon: vi.fn(async (_project: string, _path: string) => null),
   plan: vi.fn(),
   execute: vi.fn(),
   deleteWorld: vi.fn(),
@@ -72,12 +73,12 @@ vi.mock('@salpland/ide-runtime/browser', () => ({
   openMinecraftWorld: runtime.launch
 }))
 vi.mock('@salpland/ide-runtime/desktop', () => ({
-  listNativeMinecraftWorlds: runtime.listNative,
+  listNativeWorlds: runtime.listNative,
   planNativeWorldSync: runtime.plan,
   executeNativeWorldSync: runtime.execute,
   deleteConfiguredWorld: runtime.deleteWorld,
   deleteInstalledWorld: runtime.deleteWorld,
-  loadNativeWorldIcon: async () => null,
+  loadNativeWorldIcon: runtime.worldIcon,
   nativeBdsServer: runtime.bds
 }))
 vi.mock('~/composables/useIdePrefs', () => ({
@@ -1058,6 +1059,11 @@ describe('sidebar panels', () => {
         confirmLabel: 'Overwrite',
         description: expect.stringContaining(`${plan.source} → ${plan.destination}.`)
       })
+      if (!push)
+        expect(runtime.plan).toHaveBeenCalledWith(
+          '/project',
+          expect.objectContaining({ installedPath: installed.path })
+        )
       expect(runtime.execute).not.toHaveBeenCalled()
       expect(model.busy()).toBe(false)
       await model.settle(model.confirmation()!.id, true)
@@ -1067,6 +1073,36 @@ describe('sidebar panels', () => {
     }
   )
 
+  it('shows project worlds first, with all installed worlds available for search and pull', async () => {
+    const test = fixture()
+    test.workspace.select(previous => ({ ...previous, kind: 'tauri', projectPath: '/project' }))
+    await whenSettled()
+    runtime.list.mockResolvedValue([])
+    runtime.listNative.mockResolvedValue({
+      projectWorlds: [],
+      minecraftRoots: ['/minecraft'],
+      minecraftWorlds: [
+        { name: 'A', path: '/minecraft/A', belongsToProject: false },
+        { name: 'Z', path: '/preview/Z', belongsToProject: true, edition: 'preview' }
+      ]
+    })
+    const { model } = test.setup(() => createWorlds({ ...test.options, active: () => true }))
+    await vi.waitFor(() => expect(model.listed()).toBe(true))
+    expect(runtime.listNative).toHaveBeenCalledWith('/project')
+    const names = () => model.rows().minecraft.map(row => row.title)
+    expect(names()).toEqual(['Z'])
+    expect(runtime.worldIcon).not.toHaveBeenCalledWith('/project', '/minecraft/A')
+    model.toggleAll()
+    await whenSettled()
+    expect(names()).toEqual(['Z', 'A'])
+    await vi.waitFor(() =>
+      expect(runtime.worldIcon).toHaveBeenCalledWith('/project', '/minecraft/A')
+    )
+    model.toggleAll()
+    model.setFilter('a')
+    await whenSettled()
+    expect(names()).toEqual(['A'])
+  })
   it('shows and opens installed worlds as Minecraft knows them', async () => {
     const test = fixture()
     test.workspace.select(previous => ({ ...previous, kind: 'tauri', projectPath: '/project' }))

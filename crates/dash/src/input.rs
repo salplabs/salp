@@ -28,14 +28,12 @@ impl Input {
     /// Every file in the packs, in path order.
     pub(crate) async fn files(&self, packs: &PackSources) -> Result<Vec<PathKey>, FsError> {
         let mut files = BTreeSet::new();
+        let pruned = packs.prune_rules();
         for root in packs.roots() {
-            if !self.fs.exists(root).await? {
+            if salp_fs::is_pruned_directory(root, &pruned) || !self.fs.exists(root).await? {
                 continue;
             }
-            let walked = self
-                .fs
-                .walk_files_filtered(root, salp_workspace::IGNORED_ROOT_NAMES)
-                .await?;
+            let walked = self.fs.walk_files_filtered(root, &pruned).await?;
             files.extend(walked.into_iter().map(PathKey::from));
         }
         files.extend(self.overlays.keys().cloned());

@@ -52,19 +52,20 @@ pub async fn load_sources_with_captured(
     let parsed =
         project_source.and_then(|source| salp_project_config::parse_project_config(source).ok());
     let excluded = salp_workspace::SourceExclusions::new(fs, parsed.as_ref()).await;
-    let pruned = excluded.ignore().prune(&[
-        ".git",
-        "target",
-        ".nuxt",
-        ".output",
-        ".cache",
-        ".pnpm",
-        "node_modules",
-    ]);
-    let paths = fs
+    let mut pruned = excluded.ignore().prune_rules();
+    pruned.extend([".nuxt", ".output", ".cache", ".pnpm"]);
+    let mut paths = fs
         .walk_files_filtered(Utf8Path::new(""), &pruned)
         .await
         .map_err(|e| TypeScriptError::Analysis(e.to_string()))?;
+    // Extension authors edit scripts here, alongside Salp's private state.
+    // Enter just this subtree, with the same dependency and VCS exclusions.
+    let extensions = Utf8Path::new(salp_project_config::extension::EXTENSION_ROOT);
+    paths.extend(
+        fs.walk_files_filtered(extensions, &pruned)
+            .await
+            .map_err(|e| TypeScriptError::Analysis(e.to_string()))?,
+    );
     let mut scripts = Vec::new();
     let mut data_json = Vec::new();
     for path in paths {
@@ -1573,6 +1574,9 @@ import data from "./real.json";"#;
             ("tsconfig.json", br#"{"extends":["./configs/base.json","@tsconfig/strictest/tsconfig.json"]}"#.to_vec()),
             ("configs/base.json", br#"{"compilerOptions":{"strict":true}}"#.to_vec()),
             ("BP/scripts/settings.json", br#"{"value":1}"#.to_vec()),
+            ("BP/scripts/target/salp/main.ts", b"export {};".to_vec()),
+            ("salp/extensions/hello/loaders/hello.ts", b"export {};".to_vec()),
+            ("salp/.local/generated.ts", vec![0xff]),
             ("generated/dev/main.js", b"const generated = 'skip';".to_vec()),
             ("generated/release/bp/main.ts", b"const generated = 'skip';".to_vec()),
             ("generated/release/rp/main.js", b"const generated = 'skip';".to_vec()),
@@ -1586,6 +1590,10 @@ import data from "./real.json";"#;
         ]);
         let sources = load_sources(&fs, None).await.unwrap();
         assert!(sources.files.contains_key("BP/scripts/main.ts"));
+        assert!(sources.files.contains_key("BP/scripts/target/salp/main.ts"));
+        assert!(sources
+            .files
+            .contains_key("salp/extensions/hello/loaders/hello.ts"));
         assert!(sources.files.contains_key("configs/base.json"));
         assert!(sources.files.contains_key("BP/scripts/settings.json"));
         assert!(sources

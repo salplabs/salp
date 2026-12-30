@@ -150,6 +150,10 @@ pub struct WorldEntry {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "typescript", ts(optional))]
     pub display_name: Option<String>,
+    /// Set for installed worlds when a project is open.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "typescript", ts(optional))]
+    pub belongs_to_project: Option<bool>,
     /// The Minecraft it is installed in.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "typescript", ts(optional))]

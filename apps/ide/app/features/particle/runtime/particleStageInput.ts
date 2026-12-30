@@ -29,7 +29,7 @@ type Bindings = {
  */
 export function attachParticleStageInput(host: HTMLElement, bindings: Bindings): () => void {
   let press: { x: number; y: number } | null = null
-  let drag: { handle: ParticleStageHandle; pointerId: number } | null = null
+  let drag: { handle: ParticleStageHandle; pointerId: number; rect: DOMRect } | null = null
 
   function hit(event: PointerEvent): ParticleStageHandle | null {
     const three = bindings.three()
@@ -46,8 +46,7 @@ export function attachParticleStageInput(host: HTMLElement, bindings: Bindings):
     return (first?.object.userData.particleHandle as ParticleStageHandle | undefined) ?? null
   }
 
-  function pointer(three: ThreeModule, event: PointerEvent) {
-    const rect = host.getBoundingClientRect()
+  function pointer(three: ThreeModule, event: PointerEvent, rect = host.getBoundingClientRect()) {
     return new three.Vector2(
       ((event.clientX - rect.left) / Math.max(1, rect.width)) * 2 - 1,
       -((event.clientY - rect.top) / Math.max(1, rect.height)) * 2 + 1
@@ -55,13 +54,13 @@ export function attachParticleStageInput(host: HTMLElement, bindings: Bindings):
   }
 
   /** The pointer ray and view direction in the emitter's parent space, in blocks. */
-  function localRay(event: PointerEvent) {
+  function localRay(event: PointerEvent, rect: DOMRect) {
     const three = bindings.three()
     const camera = bindings.camera()
     const parent = bindings.gizmo()?.parent
     if (!three || !camera || !parent) return null
     const raycaster = new three.Raycaster()
-    raycaster.setFromCamera(pointer(three, event), camera)
+    raycaster.setFromCamera(pointer(three, event, rect), camera)
     parent.updateWorldMatrix(true, false)
     const inverse = parent.matrixWorld.clone().invert()
     const origin = raycaster.ray.origin.clone().applyMatrix4(inverse)
@@ -86,7 +85,8 @@ export function attachParticleStageInput(host: HTMLElement, bindings: Bindings):
     press = null
     event.preventDefault()
     event.stopPropagation()
-    drag = { handle, pointerId: event.pointerId }
+    // The stage keeps its place during a drag, and measuring it again would force a layout.
+    drag = { handle, pointerId: event.pointerId, rect: host.getBoundingClientRect() }
     bindings.setOrbit(false)
     host.style.cursor = 'grabbing'
     bindings.onHandle('start', handle.key, null)
@@ -98,7 +98,7 @@ export function attachParticleStageInput(host: HTMLElement, bindings: Bindings):
   function onMove(event: PointerEvent) {
     if (!drag || event.pointerId !== drag.pointerId) return
     const guides = bindings.guides()
-    const local = localRay(event)
+    const local = localRay(event, drag.rect)
     if (!guides || !local) return
     const value = particleHandleValue(drag.handle, guides, local.ray, local.view)
     if (value !== null) bindings.onHandle?.('move', drag.handle.key, value)

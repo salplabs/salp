@@ -13,6 +13,9 @@ export interface EditStream {
   readonly updateRanges: readonly { start: number; count: number }[]
 }
 export interface EntityMesh {
+  /** Single draw of axis-aligned compiler boxes. Each UV revision also
+   * covers every position edit. Use a new mesh when this proof expires. */
+  boxes?: Float32Array<ArrayBuffer>
   edits?: readonly EditStream[]
 
   positions: Float32Array

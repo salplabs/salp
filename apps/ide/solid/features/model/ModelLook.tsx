@@ -1,3 +1,4 @@
+import { type Jsonc } from '@salpland/json-source'
 import { createEffect, createMemo, createSignal, For, onCleanup, Show } from 'solid-js'
 import { TooltipArea, Badge, Empty, EmptyState, InspectorSection, Switch } from '@salpland/ui'
 import { fieldLiteral, readRenderController, renderControllerEdits } from '@salpland/editor-model'
@@ -108,7 +109,7 @@ export function ModelLook(props: {
   const editable = (id: string) => exposed().canWriteProject() && !!targets()[id] && !locked(id)
   const [editError, setEditError] = createSignal<string | null>(null)
   /** Edit a render controller's file, save it and run the entity again. */
-  const edit = async (id: string, change: (text: string) => string | null) =>
+  const edit = async (id: string, change: (text: Jsonc) => Jsonc | null) =>
     setEditError(await exposed().editRenderController(id, change))
   const [duplicating, setDuplicating] = createSignal(false)
   const duplicate = async (id: string) => {

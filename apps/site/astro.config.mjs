@@ -1,3 +1,4 @@
+import { deviceLiterals } from '../../packages/pyrosome/deviceLiterals.mjs'
 import { comparisonIcons } from '../../packages/actions/page/icons.ts'
 import { defineConfig } from 'astro/config'
 import mdx from '@astrojs/mdx'
@@ -38,7 +39,7 @@ export default defineConfig({
   },
   vite: {
     define: { __ICONS__: JSON.stringify(comparisonIcons) },
-    plugins: [tailwindcss(), siteIcons({ root })],
+    plugins: [deviceLiterals, tailwindcss(), siteIcons({ root })],
     resolve: {
       dedupe: ['solid-js', '@solidjs/web', '@solidjs/signals']
     },

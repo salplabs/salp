@@ -228,7 +228,7 @@ fn lint_fix_adds_project_ignores() {
         String::from_utf8_lossy(&output.stderr)
     );
     let ignore = fs::read_to_string(cwd.join(".gitignore")).unwrap();
-    assert!(ignore.lines().any(|line| line == "target/"));
+    assert!(ignore.lines().any(|line| line == "/target/"));
     fs::remove_dir_all(cwd).unwrap();
 }
 
@@ -899,7 +899,7 @@ fn check_data_rejects_invalid_artifacts_and_voxel_catalogs() {
         ),
         (
             "compiled/schema/inventory.json",
-            Some(r#"{"version":2,"value":{"reach":{"keys":"x","ends":[2],"reaches":[0],"edges":[],"kinds":[],"overrides":[]}}}"#.as_bytes()),
+            Some(r#"{"version":3,"value":{"reach":{"keys":"x","ends":[2],"reaches":[0],"edges":[],"kinds":[],"overrides":[]}}}"#.as_bytes()),
             "key range out of bounds",
         ),
         (
@@ -2363,6 +2363,77 @@ fn world_project() -> tempfile::TempDir {
 }
 
 #[test]
+fn world_list_marks_only_project_and_copied_worlds_and_preserves_every_entry() {
+    let dir = world_project();
+    let cwd = dir.path();
+    let write = |path, text| support::write(cwd, path, text);
+    write(
+        "custom.json",
+        r#"{"name":"test","packs":{"behaviorPack":"BP","resourcePack":"RP"},"worlds":["two/*"]}"#,
+    );
+    write(
+        "BP/manifest.json",
+        r#"{"header":{"uuid":"aaaaaaaa-0000-0000-0000-000000000001"},"dependencies":[{"uuid":"cccccccc-0000-0000-0000-000000000001"}]}"#,
+    );
+    write(
+        "RP/manifest.json",
+        r#"{"header":{"uuid":"bbbbbbbb-0000-0000-0000-000000000001"}}"#,
+    );
+    write(
+        "minecraftWorlds/b/world_behavior_packs.json",
+        r#"[{"pack_id":"AAAAAAAA-0000-0000-0000-000000000001"}]"#,
+    );
+    write(
+        "minecraftWorlds/c/world_resource_packs.json",
+        r#"[{"pack_id":"bbbbbbbb-0000-0000-0000-000000000001"}]"#,
+    );
+    write(
+        "minecraftWorlds/a/world_behavior_packs.json",
+        r#"[{"pack_id":"cccccccc-0000-0000-0000-000000000001"}]"#,
+    );
+    write("minecraftWorlds/a/world_resource_packs.json", "{");
+    let run = |args: &[&str]| {
+        let output = isolated(Command::new(binary_path()))
+            .current_dir(cwd)
+            .env("SALP_DATA_HOME", cwd.join("state"))
+            .env("SALP_COM_MOJANG_PATH", cwd.join("minecraftWorlds"))
+            .arg("world")
+            .args(args)
+            .args(["--config", "custom.json", "--json"])
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        serde_json::from_slice::<serde_json::Value>(&output.stdout).unwrap()
+    };
+    let list = || {
+        run(&["list"])["result"]["worlds"]["minecraftWorlds"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|world| {
+                (
+                    world["name"].as_str().unwrap().to_string(),
+                    world["belongsToProject"].as_bool().unwrap(),
+                )
+            })
+            .collect::<Vec<_>>()
+    };
+    run(&["pull", "--world", "lobby", "--dry-run"]);
+    assert_eq!(
+        list(),
+        [
+            ("b".into(), true),
+            ("c".into(), true),
+            ("a".into(), false),
+            ("lobby".into(), false)
+        ]
+    );
+    run(&["pull", "--world", "lobby", "--force"]);
+    write("minecraftWorlds/lobby/levelname.txt", "Renamed");
+    assert_eq!(list()[2], ("lobby".into(), true));
+}
+
+#[test]
 fn world_sync_uses_the_selected_configuration() {
     let dir = world_project();
     let cwd = dir.path().canonicalize().unwrap();
@@ -3151,4 +3222,31 @@ fn ci_without_a_reader_finishes_its_exports_and_the_report() {
     let errors = String::from_utf8_lossy(&output.stderr);
     assert!(errors.contains("check found 1 error(s)"), "{errors}");
     fs::remove_dir_all(cwd).unwrap();
+}
+
+#[test]
+fn check_validates_ui_texture_metadata_in_custom_resource_packs() {
+    let root = tempfile::tempdir().unwrap();
+    support::write(
+        root.path(),
+        "config.json",
+        r#"{"name":"test","packs":{"resourcePack":"art"}}"#,
+    );
+    let path = "art/textures/ui/panel.json";
+    let check = |source| {
+        support::write(root.path(), path, source);
+        isolated(Command::new(binary_path()))
+            .args(["check", "--category", "language", "--format", "json"])
+            .current_dir(root.path())
+            .output()
+            .unwrap()
+    };
+    let valid = check(r#"{"nineslice_size":[1,2,3,4],"base_size":[16,20]}"#);
+    assert!(valid.status.success(), "{valid:?}");
+    let invalid = check(r#"{"nineslice_size":[1,2],"base_size":[16,20]}"#);
+    assert!(!invalid.status.success(), "{invalid:?}");
+    assert!(
+        String::from_utf8_lossy(&invalid.stdout).contains(path),
+        "{invalid:?}"
+    );
 }

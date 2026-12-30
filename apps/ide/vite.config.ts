@@ -1,3 +1,4 @@
+import { deviceLiterals } from '../../packages/pyrosome/deviceLiterals.mjs'
 import { bundledNotices } from './build/bundledNotices.mjs'
 import { defineConfig } from 'vite-plus'
 import { defaultClientConditions, type Plugin } from 'vite'
@@ -70,6 +71,7 @@ const desktopBuild = process.env.SALP_DESKTOP_BUILD === '1'
 
 export default defineConfig(({ mode, command }) => ({
   plugins: [
+    deviceLiterals,
     // Icon literals must be owned before the Solid compiler lowers their JSX props.
     solidIcons({ root }),
     bundledNotices({ root: join(root, '../..') }),
@@ -193,9 +195,10 @@ export default defineConfig(({ mode, command }) => ({
                     priority: 10
                   },
                   {
-                    // Share small rendering helpers without pulling in the editor view.
+                    // style reads TOKEN_CSS from painter, which calls palette at module load.
+                    // Keep all three together so the language client can load first.
                     name: 'pegeaPaint',
-                    test: /\/packages\/pegea\/src\/(view\/(element|labels|palette|style)|marks\/markSet)\.ts$/,
+                    test: /\/packages\/pegea\/src\/(view\/(element|labels|painter|palette|style)|marks\/markSet)\.ts$/,
                     includeDependenciesRecursively: false
                   },
                   {

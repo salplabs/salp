@@ -2161,9 +2161,11 @@ impl DraftFs {
             .filter(|(path, file)| file.now.is_some() && !known.contains(*path))
             .filter(|(path, _)| is_within(path.as_str(), root.as_str()))
             .filter(|(path, _)| {
-                let below = path.as_str()[root.as_str().len()..].trim_start_matches('/');
-                let folders = below.rsplit_once('/').map_or("", |(folders, _)| folders);
-                !folders.split('/').any(|part| ignored.contains(&part))
+                !salp_fs::is_pruned_below(
+                    &root,
+                    path.parent().unwrap_or(Utf8Path::new("")),
+                    ignored,
+                )
             })
             .map(|(path, _)| path.to_path_buf())
             .collect()

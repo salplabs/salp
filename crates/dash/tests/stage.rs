@@ -54,6 +54,31 @@ async fn files(stage: &DashStage, root: &str) -> Vec<String> {
 const ALL: &str = r#"["generatorScripts","typeScript","entityIdentifierAlias","customEntityComponents","customItemComponents","customBlockComponents","customCommands","moLang","formatVersionCorrection",["simpleRewrite",{"packName":"Demo"}]]"#;
 
 #[tokio::test]
+async fn pack_namespaces_survive_dash_and_filtered_walks() {
+    let source = "BP/loot_tables/salp/target/a.json";
+    let (_, mut stage) = stage(
+        &[
+            (source, "{}"),
+            ("BP/loot_tables/salp/node_modules/a.json", "{}"),
+            ("BP/.git/a.json", "{}"),
+            ("BP/builds/a.json", "{}"),
+        ],
+        "[]",
+        BuildMode::Debug,
+    );
+    sync(&mut stage).await;
+    let rules = salp_workspace::ProjectIgnore::default().prune_rules();
+    for root in ["BP", "BP/loot_tables/salp"] {
+        let walked = stage
+            .fs()
+            .walk_files_filtered(Utf8Path::new(root), &rules)
+            .await
+            .unwrap();
+        assert_eq!(walked, [source]);
+    }
+}
+
+#[tokio::test]
 async fn comments_leave_the_rest_of_a_file_alone() {
     let source = r#"/* one */ { // "two"
         "minecraft:entity": { /* " */ "description": { "identifier": "demo:pig" /**/ },

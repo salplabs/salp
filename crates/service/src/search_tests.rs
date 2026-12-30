@@ -599,17 +599,24 @@ async fn unsaved_documents_follow_project_exclusions_without_needing_a_file_on_d
         sources: Arc::default(),
         revision: None,
     };
-    let overlays =
-        ["BP/new.json", "./BP/ignored/new.json", "target/new.json"].map(|path| SearchDocument {
-            path: path.into(),
-            source: "needle".into(),
-        });
+    let overlays = [
+        "BP/salp/target/new.json",
+        "./BP/ignored/new.json",
+        "target/new.json",
+        "salp/new.json",
+        "BP/.git/new.json",
+        "BP/node_modules/new.json",
+    ]
+    .map(|path| SearchDocument {
+        path: path.into(),
+        source: "needle".into(),
+    });
     let found = state
         .find(request(0, overlays.into()), &SearchCancellation::default())
         .await
         .unwrap();
     assert_eq!(found.len(), 1);
-    assert_eq!(found[0].path, "BP/new.json");
+    assert_eq!(found[0].path, "BP/salp/target/new.json");
 }
 
 #[tokio::test]

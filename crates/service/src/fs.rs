@@ -1334,6 +1334,42 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn native_listings_include_ignored_and_hidden_directories() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().to_string_lossy();
+        std::fs::write(dir.path().join(".gitignore"), "private/\n").unwrap();
+        let names = [
+            "salp",
+            "target",
+            "node_modules",
+            ".git",
+            "private",
+            "._folder",
+            "__MACOSX",
+        ];
+        for parent in ["", "BP"] {
+            for name in names {
+                std::fs::create_dir_all(dir.path().join(parent).join(name)).unwrap();
+            }
+            let FsResponse::Entries { entries } =
+                list_entries(&NativeHost::new(), request(&root, parent))
+                    .await
+                    .unwrap()
+            else {
+                panic!("expected entries");
+            };
+            for name in names {
+                assert!(
+                    entries
+                        .iter()
+                        .any(|entry| entry.name == name && entry.kind == FsEntryKind::Directory),
+                    "{parent}/{name}"
+                );
+            }
+        }
+    }
+
+    #[tokio::test]
     async fn listing_returns_authored_case_on_insensitive_volumes() {
         let dir = tempfile::tempdir().expect("tempdir");
         let authored = dir.path().join("BP/Entities");

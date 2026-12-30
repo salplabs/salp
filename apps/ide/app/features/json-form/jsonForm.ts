@@ -110,6 +110,10 @@ export class JsonForm implements FormHost {
     this.schemas.show(first, last)
   }
 
+  commentError(text: string): void {
+    this.about.set({ name: 'Comment', text, tone: 'warning' })
+  }
+
   moved(): void {
     this.describe()
     this.onMoved?.()

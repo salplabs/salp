@@ -290,6 +290,14 @@ describe('keys', () => {
     expect(text()).toBe('say')
   })
 
+  it('leaves the keys of Go Back and Go Forward to the application', () => {
+    const { press, select, selection } = openEditor({ modelValue: 'oneTwo three' })
+    select(3)
+    expect(press('ArrowLeft', { ctrlKey: true, altKey: true })).toBe(false)
+    expect(press('ArrowRight', { ctrlKey: true, altKey: true })).toBe(false)
+    expect(selection()).toEqual([3])
+  })
+
   it('formats with a key that would type a character otherwise', () => {
     const { press, editor } = openEditor({ modelValue: 'a' })
     const format = vi.spyOn(editor, 'format').mockResolvedValue(true)
@@ -398,6 +406,11 @@ describe('the GPU', () => {
     // Only the editor that is still open.
     expect(drawWithGpu).toHaveBeenCalledTimes(2)
   })
+})
+
+it('wraps fields whatever the preference for files is', () => {
+  expect(openEditor({ isField: true }).editor.view.options.wraps).toBe(true)
+  expect(openEditor().editor.view.options.wraps).toBe(false)
 })
 
 it('enables reading before focus and keeps the GPU preference for later', () => {

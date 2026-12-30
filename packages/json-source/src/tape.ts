@@ -1,4 +1,5 @@
-import { grown } from '@salpland/columns'
+import { CommentRanges, MULTILINE, TRAILING } from './commentRanges'
+import { grown, type Strings } from '@salpland/columns'
 import type { Text } from '@salpland/pegea/document'
 
 /**
@@ -10,14 +11,6 @@ import type { Text } from '@salpland/pegea/document'
  * as soon as it arrives at the start of an old one, since the file is the same from there. Edits
  * that only change texts and numbers, wherever they are, read nothing but these.
  */
-
-/** Every name once, as a small number. */
-export interface Names {
-  id(name: string): number
-  /** The number of a name, or -1 if nothing had it so far. */
-  find(name: string): number
-  text(id: number): string
-}
 
 /** A text that is read in pieces: a string, or the one of an editor. */
 export type Source = Pick<Text, 'length' | 'slice'>
@@ -46,46 +39,50 @@ const MOST_SEARCHES = 8
 const escaped = (name: string) =>
   /[~/]/.test(name) ? name.replaceAll('~', '~0').replaceAll('/', '~1') : name
 
+const COLUMNS = ['kind', 'start', 'length', 'size', 'parent', 'keyBack', 'key'] as const
+
 class Columns {
-  kind = new Uint8Array(64)
-  start = new Int32Array(64)
-  length = new Int32Array(64)
+  kind: Uint8Array<ArrayBuffer>
+  start: Int32Array<ArrayBuffer>
+  length: Int32Array<ArrayBuffer>
   /** Entries up to the next sibling, itself included. */
-  size = new Int32Array(64)
+  size: Int32Array<ArrayBuffer>
   /** The container around it, or {@link NONE}. */
-  parent = new Int32Array(64)
+  parent: Int32Array<ArrayBuffer>
   /** From the start of the key to the start of the value, or 0 without a key. */
-  keyBack = new Int32Array(64)
-  key = new Int32Array(64)
-  /**
-   * What the owner of the tape made of the entry. Stays with it when the file changes. Empty as long
-   * as nothing owns one.
-   */
-  node = new Int32Array(0)
+  keyBack: Int32Array<ArrayBuffer>
+  key: Int32Array<ArrayBuffer>
   count = 0
+
+  constructor(room: number) {
+    this.kind = new Uint8Array(room)
+    this.start = new Int32Array(room)
+    this.length = new Int32Array(room)
+    this.size = new Int32Array(room)
+    this.parent = new Int32Array(room)
+    this.keyBack = new Int32Array(room)
+    this.key = new Int32Array(room)
+  }
 
   reserve(count: number): void {
     if (count <= this.kind.length) return
-    const length = Math.max(count, this.kind.length * 2)
-    this.kind = grown(this.kind, length)
-    for (const name of ['start', 'length', 'size', 'parent', 'keyBack', 'key'] as const)
-      this[name] = grown(this[name], length)
-    if (this.node.length) this.node = grown(this.node, length)
-  }
-
-  addOwners(): void {
-    this.node = new Int32Array(this.kind.length).fill(NONE)
+    // Half as much again, because what is not used is the largest part of a file in memory.
+    const length = Math.max(count, this.kind.length + (this.kind.length >> 1))
+    for (const name of COLUMNS) {
+      const column = new (this[name].constructor as typeof Int32Array)(length)
+      column.set(this[name])
+      this[name] = column as Int32Array<ArrayBuffer> & Uint8Array<ArrayBuffer>
+    }
   }
 
   push(kind: number, start: number, keyBack: number, key: number, parent: number): number {
     const at = this.count++
-    this.reserve(this.count)
+    if (at === this.kind.length) this.reserve(this.count)
     this.kind[at] = kind
     this.start[at] = start
     this.parent[at] = parent
     this.keyBack[at] = keyBack
     this.key[at] = key
-    if (this.node.length) this.node[at] = NONE
     return at
   }
 
@@ -94,18 +91,8 @@ class Columns {
     const { count } = this
     const next = first + from.count
     this.reserve(count + next - end)
-    for (const name of [
-      'kind',
-      'start',
-      'length',
-      'size',
-      'parent',
-      'keyBack',
-      'key',
-      'node'
-    ] as const) {
+    for (const name of COLUMNS) {
       const column = this[name]
-      if (!column.length) continue
       if (next !== end) column.copyWithin(next, end, count)
       const source = from[name]
       // Faster than a view of the source for the few entries of a typical edit.
@@ -134,15 +121,29 @@ class Reader {
     this.piece = text.slice(from, to)
   }
 
+  /** The character that {@link pastSpace} has stopped at, or -1 behind the end. */
+  code = 0
+
   /** The first position from here on without white space. */
   pastSpace(position: number): number {
     for (;;) {
       const { piece } = this
       const { length } = piece
       let at = position - this.base
-      while (at < length && isSpace(piece.charCodeAt(at))) at++
+      while (at < length) {
+        // Mostly the indentation of a line.
+        const code = piece.charCodeAt(at)
+        if (code !== 32 && !isSpace(code)) {
+          this.code = code
+          return at + this.base
+        }
+        at++
+      }
       position = at + this.base
-      if (at < length || this.at(position) < 0) return position
+      if (this.at(position) < 0) {
+        this.code = -1
+        return position
+      }
     }
   }
 
@@ -164,17 +165,29 @@ class Reader {
 
   /** The character at a position, or -1 behind the end. Never goes back before where it was opened. */
   at(position: number): number {
-    if (position >= this.end) {
-      const text = this.text!
-      if (position >= text.length) return -1
-      const end = Math.min(
-        text.length,
-        Math.max(position + 1, this.end + Math.max(256, this.piece.length))
-      )
-      this.piece += text.slice(this.end, end)
-      this.end = end
-    }
+    if (position >= this.end && !this.extend(position)) return -1
     return this.piece.charCodeAt(position - this.base)
+  }
+
+  /** Where the next `text` starts, or the end of everything. */
+  find(text: string, position: number): number {
+    for (;;) {
+      const at = this.piece.indexOf(text, position - this.base)
+      if (at >= 0) return at + this.base
+      if (!this.extend(this.end)) return this.end
+    }
+  }
+
+  private extend(position: number): boolean {
+    const text = this.text!
+    if (position >= text.length) return false
+    const end = Math.min(
+      text.length,
+      Math.max(position + 1, this.end + Math.max(256, this.piece.length))
+    )
+    this.piece += text.slice(this.end, end)
+    this.end = end
+    return true
   }
 
   /** Lets go of the text, which can be a large one. */
@@ -184,9 +197,77 @@ class Reader {
     this.text = undefined
   }
 
+  /** Whether a quoted text without anything special in it starts at a position. */
+  hasQuoted(text: string, position: number): boolean {
+    const { piece } = this
+    const at = position - this.base
+    // Behind the end of the piece it is not found, and is read the longer way.
+    return (
+      piece.charCodeAt(at + text.length + 1) === 34 &&
+      piece.charCodeAt(at) === 34 &&
+      piece.startsWith(text, at + 1)
+    )
+  }
+
   slice(from: number, to: number): string {
-    this.at(to - 1)
+    if (to > this.end) this.extend(to - 1)
     return this.piece.slice(from - this.base, to - this.base)
+  }
+}
+
+/**
+ * The numbers that one reader of a tape gave to entries. They stay with their entries when the file
+ * changes. Each reader has its own, so that several can share a tape.
+ */
+export class Tags {
+  private column: Int32Array<ArrayBuffer>
+  /** The numbers of entries that are gone, until the reader has seen to them. */
+  lost = new Int32Array(16)
+  lostCount = 0
+
+  constructor(private readonly tape: { readonly count: number }) {
+    this.column = new Int32Array(tape.count + (tape.count >> 3) + 16).fill(NONE)
+  }
+
+  /** The number of an entry, or {@link NONE}. */
+  of(entry: number): number {
+    return this.column[entry]!
+  }
+
+  set(entry: number, tag: number): void {
+    this.column[entry] = tag
+  }
+
+  /** Writes down where the entry of every number is now, from the entry `first` on. */
+  locate(places: Int32Array, first: number): void {
+    const { column, tape } = this
+    for (let at = first; at < tape.count; at++) if (column[at] !== NONE) places[column[at]!] = at
+  }
+
+  /**
+   * Puts `count` entries in the place of those from `first` to `end`, before the tape does.
+   * `origins` has the old entry that each of them stands for, and `moved` room for as many tags.
+   */
+  splice(first: number, end: number, count: number, origins: Int32Array, moved: Int32Array): void {
+    const all = this.tape.count
+    const next = first + count
+    if (all + next - end > this.column.length) this.column = grown(this.column, all + next - end)
+    const { column } = this
+    for (let at = 0; at < count; at++) {
+      const origin = origins[at]!
+      moved[at] = NONE
+      if (origin === NONE) continue
+      moved[at] = column[origin]!
+      column[origin] = NONE
+    }
+    // Nothing stands for what is left.
+    for (let at = first; at < end; at++) {
+      if (column[at] === NONE) continue
+      if (this.lostCount === this.lost.length) this.lost = grown(this.lost, this.lostCount + 1)
+      this.lost[this.lostCount++] = column[at]!
+    }
+    if (next !== end) column.copyWithin(next, end, all)
+    for (let at = 0; at < count; at++) column[first + at] = moved[at]!
   }
 }
 
@@ -198,27 +279,43 @@ export interface Damage {
   end: number
   /** Only values are new. The same entries are in the same places. */
   isSameShape: boolean
-  /** Entries are somewhere else now, or something else has their place. */
-  hasMoved: boolean
+  /** A single member is new, and has the name of the old one. */
+  isOneValue: boolean
+  /** How many entries and comments there are more than before, unless the whole file is new. */
+  grown: number
+  grownComments: number
 }
 
 export class Tape<T extends Source = Text> {
-  private entries = new Columns()
-  private fresh = new Columns()
+  readonly comments = new CommentRanges()
+  private readonly pending = new CommentRanges()
+  commentsChanged = false
+  private entries = new Columns(0)
+  private fresh = new Columns(64)
   private readonly reader = new Reader()
   /** Where the text is broken, or {@link NONE}. The entries are those from before. */
   brokenFrom = NONE
   brokenTo = NONE
+  /** The last text that could be read, and where its entries were, while the text is broken. */
+  private last: { text: T; start: Int32Array; length: Int32Array } | undefined
   /** The first thing that is wrong with a text that cannot be read. */
   problem = 0
-  /** What owned the entries that disappeared with the last update. */
-  lost = new Int32Array(16)
-  lostCount = 0
   /** The container that is being read. */
   private owner = NONE
-  private hasOwners = false
-  /** The last edit changed only the value of one member. */
-  private isOneValue = false
+  /**
+   * For each name, the last one that was the first in it, and the last one that came behind it.
+   * Files repeat the same few groups, so most names are known before they are read. The first two
+   * places are for what has no name.
+   */
+  private following = new Int32Array(256)
+  /** For each name, the member of the last object that was visited and has it, until the next edit. */
+  private members = new Int32Array(0)
+  private visited = NONE
+  /** The numbers that readers gave to entries. */
+  private tags: Tags[] = []
+  /** The old entry that each one that was read stands for, and room for the tags of these. */
+  private origins = new Int32Array(0)
+  private moved = new Int32Array(0)
   /** Texts and numbers that the last edit changed, and by how much they grew. */
   private leaves = new Int32Array(16)
   private growth = new Int32Array(16)
@@ -227,14 +324,16 @@ export class Tape<T extends Source = Text> {
     first: 0,
     end: 0,
     isSameShape: false,
-    hasMoved: false
+    isOneValue: false,
+    grown: 0,
+    grownComments: 0
   }
 
   constructor(
     public text: T,
-    readonly strings: Names
+    readonly strings: Strings
   ) {
-    this.readAll()
+    if (!this.readAll()) this.brokenFrom = 0
     this.reader.close()
   }
 
@@ -273,17 +372,15 @@ export class Tape<T extends Source = Text> {
     return key < 0 ? '' : this.strings.text(key)
   }
 
-  node(entry: number): number {
-    return this.hasOwners ? this.entries.node[entry]! : NONE
+  /** Room for the numbers of another reader, until {@link removeTags}. */
+  addTags(): Tags {
+    const tags = new Tags(this)
+    this.tags.push(tags)
+    return tags
   }
 
-  setNode(entry: number, node: number): void {
-    if (!this.hasOwners) {
-      this.hasOwners = true
-      this.entries.addOwners()
-      this.fresh.addOwners()
-    }
-    this.entries.node[entry] = node
+  removeTags(tags: Tags): void {
+    this.tags = this.tags.filter(other => other !== tags)
   }
 
   /** The first entry behind a value and everything in it. */
@@ -306,6 +403,30 @@ export class Tape<T extends Source = Text> {
     return entry === NONE ? NONE : this.child(entry, this.strings.find(name))
   }
 
+  /** Takes down where the members of an object are, for {@link has}. */
+  visit(entry: number): void {
+    const { key, size } = this.entries
+    if (this.strings.size > this.members.length)
+      this.members = grown(this.members, this.strings.size)
+    const { members } = this
+    this.visited = entry
+    // The game uses the last one of two members with the same name.
+    const end = this.after(entry)
+    for (let at = entry + 1; at < end; at += size[at]!) members[key[at]!] = at
+  }
+
+  /** Whether the object that was visited last has a member with a name. */
+  has(key: number): boolean {
+    return this.entries.parent[this.members[key]!] === this.visited
+  }
+
+  /** The last member of a container, or the last one before another. */
+  lastOf(entry: number, before = this.after(entry)): number {
+    let last = NONE
+    for (let at = entry + 1; at < before; at = this.after(at)) last = at
+    return last
+  }
+
   childCount(entry: number): number {
     let count = 0
     const end = this.after(entry)
@@ -326,22 +447,31 @@ export class Tape<T extends Source = Text> {
     return index
   }
 
-  /** Tells every owner from `first` on where its entry is now. */
-  retag(tags: Int32Array, first: number): void {
-    if (!this.hasOwners) return
-    const { node, count } = this.entries
-    for (let at = first; at < count; at++) if (node[at] !== NONE) tags[node[at]!] = at
+  /** With `isIntact`, what it was in the last text that could be read. */
+  source(entry: number, isIntact = false): string {
+    return this.within(entry, isIntact, 0)
   }
 
-  source(entry: number): string {
-    return this.text.slice(this.start(entry), this.end(entry))
+  private within(entry: number, isIntact: boolean, inset: number): string {
+    const { last } = this
+    const { start, length } = (isIntact && last) || this.entries
+    const from = start[entry]! + inset
+    const to = start[entry]! + length[entry]! - inset
+    // Where the text is broken, there may be nothing left of it.
+    return to <= from ? '' : ((isIntact && last) || this).text.slice(from, to)
   }
 
-  /** The text of a string, or null for anything else. */
-  string(entry: number): string | null {
+  /** The text of a string, or null for anything else. `isIntact` is that of {@link source}. */
+  string(entry: number, isIntact = false): string | null {
     if (entry === NONE || this.entries.kind[entry] !== STRING) return null
-    const inner = this.text.slice(this.start(entry) + 1, this.end(entry) - 1)
-    return inner.includes('\\') ? unescapeString(inner) : inner
+    const inner = this.within(entry, isIntact, 1)
+    if (!inner.includes('\\')) return inner
+    try {
+      return unescapeString(inner)
+    } catch {
+      // What is left can also end within an escape.
+      return inner
+    }
   }
 
   /** The value with everything in it. For small ones, such as the selected component. */
@@ -369,50 +499,6 @@ export class Tape<T extends Source = Text> {
       else members[key] = value
     }
     return members
-  }
-
-  /**
-   * The value of the whole file. With the one from before the last edit that could be read, only what
-   * changed and everything around it is new, so readers can skip what is still the same object.
-   */
-  snapshot(previous?: unknown): unknown {
-    if (this.isBroken || !this.count) throw new SyntaxError('Incomplete JSONC')
-    const { container, first } = this.damage
-    if (container === NONE || previous === undefined) return this.value(0)
-    const { parent } = this.entries
-    const path: number[] = []
-    for (let at = this.isOneValue ? first : container; parent[at] !== NONE; at = parent[at]!)
-      path.push(at)
-    return this.renew(previous, path, path.length)
-  }
-
-  private renew(old: unknown, path: readonly number[], level: number): unknown {
-    if (!level) {
-      if (this.isOneValue) return this.value(this.damage.first)
-      const { container, first, end } = this.damage
-      if (!Array.isArray(old)) return this.value(container)
-      let index = 0
-      for (let at = container + 1; at < first; at = this.after(at)) index++
-      const items = old.slice(0, index)
-      for (let at = first; at < end; at = this.after(at)) items.push(this.value(at))
-      // Whatever follows the new ones is the same as before.
-      let rest = 0
-      for (let at = end; at < this.after(container); at = this.after(at)) rest++
-      for (let at = old.length - rest; at < old.length; at++) items.push(old[at])
-      return items
-    }
-    const member = path[level - 1]!
-    if (Array.isArray(old)) {
-      const items = old.slice()
-      const index = this.indexOf(member)
-      items[index] = this.renew(old[index], path, level - 1)
-      return items
-    }
-    // Another member with the same name comes later, so this one cannot be seen.
-    if (this.child(this.parent(member), this.key(member)) !== member) return old
-    const name = this.keyText(member)
-    const members = old as Record<string, unknown>
-    return { ...members, [name]: this.renew(members[name], path, level - 1) }
   }
 
   /** The JSON pointer of an entry. */
@@ -445,23 +531,65 @@ export class Tape<T extends Source = Text> {
 
   /** The entry at a JSON pointer, or {@link NONE}. */
   find(pointer: string): number {
-    if (!this.count || (pointer && pointer[0] !== '/') || /~(?![01])/.test(pointer)) return NONE
-    let entry = 0
-    for (const segment of pointer.split('/').slice(1)) {
-      const name = segment.includes('~')
-        ? segment.replaceAll('~1', '/').replaceAll('~0', '~')
-        : segment
-      if (this.kind(entry) === ARRAY) {
-        let index = Number(name)
-        const end = this.after(entry)
-        let at = entry + 1
-        while (at < end && index-- > 0) at = this.after(at)
-        if (at >= end || !/^\d+$/.test(name)) return NONE
-        entry = at
-      } else entry = this.named(entry, name)
-      if (entry === NONE) return NONE
+    let at = NONE
+    this.findAll([pointer], (entry, isThere) => {
+      if (isThere) at = entry
+    })
+    return at
+  }
+
+  /**
+   * Finds the entries of many JSON pointers, which is fastest in the order of the file. If one leads
+   * to nothing, `found` gets the last entry on the way there.
+   */
+  findAll(
+    pointers: Iterable<string>,
+    found: (entry: number, isThere: boolean, pointer: string) => void
+  ): void {
+    if (!this.count) return
+    const { parent, size } = this.entries
+    /** The way to the last entry. The next one often has the same groups around it. */
+    const path = ['/']
+    const way = [0]
+    const indices = [0]
+    for (const pointer of pointers) {
+      while (path.length > 1 && !pointer.startsWith(path[path.length - 1]!)) path.pop()
+      let depth = path.length
+      let entry = way[depth - 1]!
+      let from = path[depth - 1]!.length - 1
+      while (from < pointer.length) {
+        const slash = pointer.indexOf('/', from + 1)
+        const to = slash < 0 ? pointer.length : slash
+        let name = pointer.slice(from + 1, to)
+        const end = entry + size[entry]!
+        let at = NONE
+        if (pointer[from] !== '/') break
+        if (this.kind(entry) === ARRAY) {
+          const index = /^\d+$/.test(name) ? Number(name) : Infinity
+          // From the item before it, if that was the last one here.
+          const isBehind = parent[way[depth]!] === entry && indices[depth]! <= index
+          let place = isBehind ? indices[depth]! : 0
+          for (at = isBehind ? way[depth]! : entry + 1; at < end && place < index; place++)
+            at += size[at]!
+          if (at >= end) break
+          indices[depth] = index
+        } else {
+          if (name.includes('~')) {
+            if (/~(?![01])/.test(name)) break
+            name = name.replaceAll('~1', '/').replaceAll('~0', '~')
+          }
+          const id = this.strings.find(name)
+          // Most of the time, this is another member of an object that was visited already.
+          if (parent[this.members[id]!] !== entry) this.visit(entry)
+          at = this.members[id]!
+          if (parent[at] !== entry) break
+        }
+        way[depth++] = entry = at
+        path.push(`${pointer.slice(0, to)}/`)
+        from = to
+      }
+      found(entry, from >= pointer.length, pointer)
     }
-    return entry
   }
 
   /** The innermost entry around a position, or {@link NONE}. */
@@ -489,8 +617,9 @@ export class Tape<T extends Source = Text> {
   }
 
   private read(text: T, changes: readonly Span[]): boolean {
-    this.lostCount = 0
-    const delta = text.length - this.text.length
+    this.commentsChanged = false
+    const { text: before } = this
+    const delta = text.length - before.length
     this.text = text
     if (!changes.length) return !this.isBroken
     if (!this.isBroken && this.count && this.updateLeaves(changes)) return true
@@ -508,6 +637,7 @@ export class Tape<T extends Source = Text> {
       while (container !== NONE) {
         if (this.readMembers(container, first, last, delta)) {
           this.brokenFrom = this.brokenTo = NONE
+          this.last = undefined
           return true
         }
         // Its brackets do not match any more, so whatever is around it has to be read.
@@ -517,7 +647,12 @@ export class Tape<T extends Source = Text> {
       }
     }
     if (this.readAll()) return true
+    if (!this.isBroken) {
+      const { start, length, count } = this.entries
+      this.last = { text: before, start: start.slice(0, count), length: length.slice(0, count) }
+    }
     this.shift(from, to, delta)
+    this.comments.shiftAround(from, to, delta)
     this.brokenFrom = from
     this.brokenTo = to + delta
     return false
@@ -573,6 +708,7 @@ export class Tape<T extends Source = Text> {
       const leaf = this.leaves[index]!
       const grown = this.growth[index]!
       if (sum) start[leaf]! += sum
+      if (grown) this.comments.growAfter(start[leaf]! + length[leaf]!, grown)
       const next = index + 1 < leaves ? this.leaves[index + 1]! : count
       sum += grown
       if (sum) for (let at = leaf + 1; at < next; at++) start[at]! += sum
@@ -591,9 +727,9 @@ export class Tape<T extends Source = Text> {
     damage.container = container
     damage.first = from
     damage.end = to + size[to]!
-    this.isOneValue = from === to
+    damage.isOneValue = from === to
     damage.isSameShape = true
-    damage.hasMoved = false
+    damage.grown = damage.grownComments = 0
     return true
   }
 
@@ -631,7 +767,9 @@ export class Tape<T extends Source = Text> {
       first += size[first]!
     }
     let next = first
-    while (next < end && this.memberStart(next) < to) next += size[next]!
+    // Items whose start was lost in broken text are at the end of it, where nothing else has to be.
+    const behind = this.isBroken ? to + 1 : to
+    while (next < end && this.memberStart(next) < behind) next += size[next]!
     const close = start[container]! + length[container]! - 1 + delta
     const isObject = entries.kind[container] === OBJECT
     const isResync = (at: number) => {
@@ -639,11 +777,18 @@ export class Tape<T extends Source = Text> {
       return next < end && this.memberStart(next) + delta === at
     }
     fresh.count = 0
+    this.pending.count = 0
     this.owner = NONE
     reader.open(this.text, position)
-    const stop = this.readBody(isObject, position, isFirst, 0, isResync)
+    let named = container
+    while (named !== NONE && entries.key[named]! < 0) named = entries.parent[named]!
+    const around = named === NONE ? NONE : entries.key[named]!
+    const stop = this.readBody(isObject, position, isFirst, 0, around, isResync)
     if (stop < 0 || (this.stoppedAtClose && stop !== close + 1)) return false
     if (this.stoppedAtClose) next = end
+    const { count } = this.comments
+    this.commentsChanged = this.comments.splice(position, stop - delta, delta, this.pending)
+    this.damage.grownComments = this.comments.count - count
     this.replace(container, first, next, delta)
     return true
   }
@@ -652,16 +797,15 @@ export class Tape<T extends Source = Text> {
   private replace(container: number, first: number, next: number, delta: number): void {
     const { entries, fresh, damage } = this
     damage.isSameShape = this.hasSameShape(first, next)
-    this.isOneValue =
+    this.members.fill(0)
+    damage.isOneValue =
       first < next &&
       fresh.count > 0 &&
       this.after(first) === next &&
       fresh.size[0] === fresh.count &&
       entries.key[first] === fresh.key[0]
-    if (this.hasOwners) {
-      this.adopt(first, next, 0, fresh.count)
-      for (let at = first; at < next; at++) this.lose(entries.node[at]!)
-    }
+    // With the same shape, everything stands for what had its place.
+    if (!damage.isSameShape) this.followTags(first, next)
     // The start of everything behind the change moves, and all containers around it grow.
     const grown = fresh.count - (next - first)
     for (let at = container; at !== NONE; at = entries.parent[at]!) {
@@ -680,7 +824,22 @@ export class Tape<T extends Source = Text> {
     damage.container = container
     damage.first = first
     damage.end = end
-    damage.hasMoved = !damage.isSameShape || this.lostCount > 0
+    damage.grown = grown
+  }
+
+  /** Lets readers keep the numbers of entries whose place others take. */
+  private followTags(first: number, next: number): void {
+    const { tags } = this
+    const { count } = this.fresh
+    if (!tags.length) return
+    if (this.origins.length < count) {
+      this.origins = new Int32Array(count + (count >> 3))
+      this.moved = new Int32Array(this.origins.length)
+    }
+    this.origins.fill(NONE, 0, count)
+    this.adopt(first, next, 0, count)
+    for (let at = 0; at < tags.length; at++)
+      tags[at]!.splice(first, next, count, this.origins, this.moved)
   }
 
   private hasSameShape(first: number, next: number): boolean {
@@ -697,7 +856,7 @@ export class Tape<T extends Source = Text> {
   }
 
   /**
-   * Gives new entries what belonged to the old ones they stand for: a member with the same name, a
+   * Finds the old entries that new ones stand for: a member with the same name, a
    * member that was renamed, or an item in the same place.
    */
   private adopt(first: number, end: number, freshFirst: number, freshEnd: number): void {
@@ -778,48 +937,40 @@ export class Tape<T extends Source = Text> {
 
   private adoptOne(at: number, freshAt: number): void {
     const { entries, fresh } = this
-    if (fresh.node[freshAt] !== NONE) return
-    fresh.node[freshAt] = entries.node[at]!
-    entries.node[at] = NONE
+    this.origins[freshAt] = at
     if (entries.kind[at] === fresh.kind[freshAt])
       this.adopt(at + 1, at + entries.size[at]!, freshAt + 1, freshAt + fresh.size[freshAt]!)
-  }
-
-  private lose(node: number): void {
-    if (node === NONE) return
-    if (this.lostCount === this.lost.length) {
-      const lost = new Int32Array(this.lostCount * 2)
-      lost.set(this.lost)
-      this.lost = lost
-    }
-    this.lost[this.lostCount++] = node
   }
 
   /** Reads the whole text. */
   private readAll(): boolean {
     const { fresh, reader, entries } = this
     fresh.count = 0
+    // A guess that most files need to grow from once at most.
+    fresh.reserve(this.count + (this.count >> 4) || this.text.length >> 5)
+    this.pending.count = 0
     this.owner = NONE
     reader.open(this.text, 0, this.text.length)
     let position = this.skip(0)
-    if (position >= 0) position = this.readValue(position, 0, NONE, 0)
+    if (position >= 0) position = this.readValue(position, 0, NONE, 0, NONE)
     if (position >= 0) position = this.skip(position)
     if (position !== this.text.length) {
       this.problem = position < 0 ? ~position : position
       return false
     }
-    if (this.hasOwners) {
-      this.adopt(0, entries.count, 0, fresh.count)
-      for (let at = 0; at < entries.count; at++) this.lose(entries.node[at]!)
-    }
-    this.fresh = entries
+    this.followTags(0, entries.count)
+    this.commentsChanged = !!(this.comments.count || this.pending.count)
+    this.comments.take(this.pending)
+    // The next edits need little room, so the old entries are let go.
+    this.fresh = new Columns(64)
     this.entries = fresh
+    this.members.fill(0)
     this.brokenFrom = this.brokenTo = NONE
+    this.last = undefined
     this.damage.container = NONE
     this.damage.first = 0
     this.damage.end = this.entries.count
     this.damage.isSameShape = false
-    this.damage.hasMoved = true
     return true
   }
 
@@ -840,23 +991,46 @@ export class Tape<T extends Source = Text> {
 
   private stoppedAtClose = false
 
-  private skip(position: number): number {
+  private skip(position: number, previous = NONE): number {
+    position = this.reader.pastSpace(position)
+    return this.reader.code === 47 ? this.skipComments(position, previous) : position
+  }
+
+  /** Apart from {@link skip}, which is small enough for the browser to copy it to where it is used. */
+  private skipComments(position: number, previous: number): number {
     const { reader } = this
-    for (;;) {
-      let code = reader.at(position)
-      if (isSpace(code)) code = reader.at((position = reader.pastSpace(position)))
-      if (code !== 47) return position
-      code = reader.at(position + 1)
+    const isBlank = (at: number) => reader.at(at) === 32 || reader.at(at) === 9
+    while (reader.code === 47) {
+      const start = position
+      let tag = 0
+      const code = reader.at(position + 1)
       if (code === 47) {
-        position += 2
-        while ((code = reader.at(position)) !== 10 && code !== -1) position++
+        if (previous !== NONE) {
+          let at = start
+          while (at > previous && (isBlank(at - 1) || reader.at(at - 1) === 44)) at--
+          if (at === previous) {
+            // A disabled property gets its own row even after another member.
+            at = start + 2
+            while (isBlank(at)) at++
+            if (reader.at(at) !== 34) tag = TRAILING
+          }
+        }
+        position = reader.find('\n', position + 2)
       } else if (code === 42) {
-        position += 2
-        while (reader.at(position) !== 42 || reader.at(position + 1) !== 47)
-          if (reader.at(position++) === -1) return ~(position - 1)
-        position += 2
+        const end = reader.find('*/', position + 2)
+        if (end === this.text.length) return ~end
+        // Searching for a newline past the delimiter can read the entire unchanged suffix.
+        for (let at = position + 2; at < end; at++)
+          if (reader.at(at) === 10) {
+            tag = MULTILINE
+            break
+          }
+        position = end + 2
       } else return ~position
+      this.pending.push(start, position, tag)
+      position = reader.pastSpace(position)
     }
+    return position
   }
 
   /** Reads the members of a container up to its bracket, or to one that is known already. */
@@ -865,15 +1039,18 @@ export class Tape<T extends Source = Text> {
     position: number,
     isFirst: boolean,
     level: number,
+    around: number,
     isKnown?: (at: number) => boolean
   ): number {
     const { reader } = this
     const close = isObject ? 125 : 93
     let needsComma = !isFirst
+    let previous = isFirst ? NONE : position
+    let place = around * 2 + 2
     for (;;) {
-      position = this.skip(position)
+      position = this.skip(position, previous)
       if (position < 0) return position
-      const code = reader.at(position)
+      const { code } = reader
       if (code === close) {
         this.stoppedAtClose = true
         return position + 1
@@ -890,25 +1067,51 @@ export class Tape<T extends Source = Text> {
       }
       if (isObject) {
         const start = position
-        position = this.readString(position)
-        if (position < 0) return position
-        const inner = reader.slice(start + 1, position - 1)
-        let key = inner.includes('\\') ? NONE : this.strings.find(inner)
-        // A name of its own, because a part of the text would keep all of it.
-        if (key < 0) key = this.strings.id(unescapeString(inner))
+        let key = this.following[place]!
+        const name = this.strings.text(key)
+        if (reader.hasQuoted(name, position)) position += name.length + 2
+        else {
+          position = this.readString(position)
+          if (position < 0) return position
+          key = this.keyOf(reader.slice(start + 1, position - 1), place)
+        }
+        place = key * 2 + 3
+        if (reader.at(position) !== 58) {
+          position = this.skip(position)
+          if (position < 0) return position
+          if (reader.at(position) !== 58) return ~position
+        }
+        // Mostly a single space.
+        if (reader.at(++position) === 32) position++
         position = this.skip(position)
         if (position < 0) return position
-        if (reader.at(position) !== 58) return ~position
-        position = this.skip(position + 1)
-        if (position < 0) return position
-        position = this.readValue(position, position - start, key, level + 1)
-      } else position = this.readValue(position, 0, NONE, level + 1)
+        position = this.readValue(position, position - start, key, level + 1, around)
+      } else position = this.readValue(position, 0, NONE, level + 1, around)
       if (position < 0) return position
-      needsComma = true
+      previous = position
+      if (reader.at(position) === 44) position++
+      else needsComma = true
     }
   }
 
-  private readValue(position: number, keyBack: number, key: number, level: number): number {
+  /** The number of a name that comes in a `place` where another one was expected. */
+  private keyOf(inner: string, place: number): number {
+    const isPlain = !inner.includes('\\')
+    let key = isPlain ? this.strings.find(inner) : NONE
+    // A name of its own, because a part of the text would keep all of it.
+    if (key < 0) key = this.strings.id(unescapeString(inner))
+    if (isPlain) this.following[place] = key
+    if (key * 2 + 4 > this.following.length) this.following = grown(this.following, key * 2 + 4)
+    return key
+  }
+
+  private readValue(
+    position: number,
+    keyBack: number,
+    key: number,
+    level: number,
+    around: number
+  ): number {
     const { reader, fresh } = this
     const start = position
     const code = reader.at(position)
@@ -918,7 +1121,7 @@ export class Tape<T extends Source = Text> {
       if (level > MOST_LEVELS) return ~position
       entry = fresh.push(code === 123 ? OBJECT : ARRAY, start, keyBack, key, owner)
       this.owner = entry
-      position = this.readBody(code === 123, position + 1, true, level)
+      position = this.readBody(code === 123, position + 1, true, level, key < 0 ? around : key)
       this.owner = owner
     } else if (code === 34) {
       entry = fresh.push(STRING, start, keyBack, key, owner)

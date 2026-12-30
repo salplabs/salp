@@ -163,6 +163,9 @@ importers:
       '@tauri-apps/api':
         specifier: ^2.13.0
         version: 2.13.0
+      ignore:
+        specifier: 7.0.18
+        version: 7.0.18
       marked:
         specifier: 18.4.4
         version: 18.4.4
@@ -546,6 +549,9 @@ importers:
       '@salpland/catena':
         specifier: workspace:*
         version: link:../catena
+      '@salpland/columns':
+        specifier: workspace:*
+        version: link:../columns
       '@salpland/editor-json-form':
         specifier: workspace:*
         version: link:../editor-json-form

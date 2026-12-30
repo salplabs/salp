@@ -57,6 +57,7 @@ export type SalpEditorWorkspaceInput = {
   formatOnSaveJson: boolean
   formatOnSaveJsonc: boolean
   formatOnSaveMcfunction: boolean
+  formatOnSaveScript: boolean
   resolveFileIcon: ((path: string) => { icon: string; color?: string }) | null
   /** Explicit project source/subscription port, independent of feature contexts. */
   projectResourceServices?: ProjectResourceServices | null
@@ -553,7 +554,8 @@ export function useSalpEditorWorkspace(
     return formatOnSaveEnabled(path, {
       json: props.formatOnSaveJson,
       jsonc: props.formatOnSaveJsonc,
-      mcfunction: props.formatOnSaveMcfunction
+      mcfunction: props.formatOnSaveMcfunction,
+      script: props.formatOnSaveScript
     })
   }
 

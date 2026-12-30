@@ -331,6 +331,7 @@ struct Definition {
     extensions: Vec<String>,
     /// Bridge `detect.fileContent` paths used when an external file has no pack path.
     content_paths: Vec<String>,
+    path_content: Vec<String>,
     /// Bridge `detect.packType` — filters paths with explicit pack roots.
     pack_types: Vec<String>,
 }
@@ -487,6 +488,7 @@ struct PreparedDefinition {
     scope_prefixes: Vec<String>,
     extensions: Vec<String>,
     content_paths: Vec<String>,
+    path_content: Vec<String>,
     pack_types: Vec<String>,
 }
 
@@ -533,6 +535,9 @@ struct RawDetect {
     file_extensions: Vec<String>,
     #[serde(default, rename = "fileContent")]
     file_content: Vec<String>,
+    /// A matching folder may hold other JSON. Require one of these paths in nonempty documents.
+    #[serde(default, rename = "pathContent")]
+    path_content: Vec<String>,
     #[serde(default, rename = "packType")]
     pack_type: Matchers,
 }
@@ -2454,6 +2459,7 @@ impl BedrockCatalog {
                 scope_prefixes,
                 extensions: raw.detect.file_extensions,
                 content_paths: raw.detect.file_content,
+                path_content: raw.detect.path_content,
                 pack_types,
             });
         }
@@ -2510,6 +2516,7 @@ impl BedrockCatalog {
                     scope_prefixes: raw.scope_prefixes,
                     extensions: raw.extensions,
                     content_paths: raw.content_paths,
+                    path_content: raw.path_content,
                     pack_types: raw.pack_types,
                 })
             })

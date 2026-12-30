@@ -47,6 +47,7 @@ import {
   type BlockTextureBatch,
   type OpenedProject
 } from '@salpland/ide-runtime/browser'
+import { valueOf } from '@salpland/json-source/tape'
 import { IMAGE_EXTENSIONS } from '@salpland/ide-runtime/protocol'
 
 import {
@@ -60,11 +61,7 @@ import {
   type TexturePaletteStore
 } from '~/shared/assets/texturePalettes'
 import { PreviewAssetStore } from '~/shared/preview/assetStore'
-import {
-  createDocumentFrames,
-  createDraftReader,
-  draftChange
-} from '~/shared/preview/documentFrames'
+import { createDocumentFrames, draftChange } from '~/shared/preview/documentFrames'
 import { createAssetKindResolver } from '~/shared/preview/assetKinds'
 import {
   parseVanillaResourcePath,
@@ -141,7 +138,6 @@ export function useIdePreviewServices(options: IdePreviewServicesOptions) {
   const featureImportsState = createSignal<'not-built' | 'stale' | 'ready'>('not-built')
   let featureGroupsRequest = 0
   let releasePreviewAssets: (() => void) | undefined
-  const readDraft = createDraftReader()
   const frames = createDocumentFrames(
     path => documents.getResource(path),
     (path, snapshot) => {
@@ -153,7 +149,9 @@ export function useIdePreviewServices(options: IdePreviewServicesOptions) {
           snapshot,
           assetKindForPath,
           parseJsonc,
-          document && /\.jsonc?$/i.test(path) ? () => readDraft(document, snapshot) : undefined
+          document && 'text' in snapshot && /\.jsonc?$/i.test(path)
+            ? async () => valueOf(document.document, snapshot, snapshot.sourceEdit)
+            : undefined
         )
       )
     }

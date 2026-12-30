@@ -201,7 +201,7 @@ describe('schemas', () => {
 
   it('keeps small lists of numbers in one row', () => {
     const { form: view } = form({ size: [1, 2, 3] })
-    const three = { minItems: 3, maxItems: 3 }
+    const three = { min_items: 3, max_items: 3 }
     setModel(view, '', schema({ size: { types: ['array'], constraints: three } }))
     expect(lines(view)).toEqual(['Size'])
   })
@@ -210,7 +210,7 @@ describe('schemas', () => {
 describe('following an edit', () => {
   it('turns a list into numbers of one row, and back', () => {
     const { form: view, document } = form('{"size": [1, 2]}', { open: ['', '/size'] })
-    const pair = { minItems: 2, maxItems: 2 }
+    const pair = { min_items: 2, max_items: 2 }
     setModel(view, '', schema({ size: { types: ['array'], constraints: pair } }))
     expect(view.rows.count).toBe(1)
     const write = (from: number, to: number, insert: string) =>
@@ -531,7 +531,7 @@ const PART = {
 }
 
 describe('any order of edits', () => {
-  const pair = { types: ['array' as const], constraints: { minItems: 2, maxItems: 2 } }
+  const pair = { types: ['array' as const], constraints: { min_items: 2, max_items: 2 } }
   const inner = schema({ value: pair, max: { required: true }, a: pair, key_1: { required: true } })
   const outer = schema({ family: pair, key_2: { required: true }, key_3: {} })
   const kinds = [inner, outer, null]
@@ -609,7 +609,7 @@ describe('any order of edits', () => {
       }
       const { active } = view
       const changed = columns(view)
-      view.refresh()
+      view.relist()
       expect(changed).toEqual(columns(view))
       expect(view.active).toBe(active)
       if (!hasSchemas) {
@@ -628,7 +628,7 @@ describe('any order of edits', () => {
       if (view.active !== NONE) expect(view.active).toBeLessThan(view.rows.count)
       let selected = 0
       for (let at = 0; at < view.tape.count; at++) {
-        const id = view.tape.node(at)
+        const id = view['tags'].of(at)
         if (id === NONE) continue
         expect(view['entries'][id]).toBe(at)
         if (view.isMarked(at)) selected++
@@ -719,4 +719,61 @@ describe('a second look', () => {
     expect(it.paste('Cow')).toBe(true)
     expect(read(document)).toEqual({ name: 'Cow' })
   })
+})
+
+it('finds literal punctuation across split text pieces after an edit', () => {
+  const { document, form: view } = form({
+    first: 'a'.repeat(50000) + 'b'.repeat(50000),
+    other: 'axb'
+  })
+  const at = view.tape.start(1) + 50001
+  document.edit({ changes: [{ from: at, to: at, insert: document.text.create('.') }] })
+  view.setQuery('A.B')
+  expect(lines(view)).toEqual(['First'])
+  undo(document)
+  expect(lines(view)).toEqual([])
+})
+
+it('updates issue text in place and keeps missing and escaped paths attached to their owner', () => {
+  const { form: view } = form({ 'a/b': { '~': 1 }, c: { d: 1 } })
+  const update = (message: string) =>
+    view.setIssues(
+      new Map([
+        ['/a~1b/~0/missing', [{ message, severity: 'error' as const }]],
+        ['/c/d', [{ message: 'second', severity: 'error' as const }]]
+      ])
+    )
+  update('first')
+  update('changed')
+  expect(view.problemEntry(0)).toBe(view.tape.find('/a~1b/~0'))
+  expect(
+    lines(view)
+      .map(line => line.trim())
+      .filter(line => line.startsWith('!'))
+  ).toEqual(['! changed', '! second'])
+  view.setOpen(view.tape.find('/a~1b'), false)
+  expect(
+    lines(view)
+      .map(line => line.trim())
+      .filter(line => line.startsWith('!'))
+  ).toEqual(['! second'])
+})
+
+it('lists numbers in one row again although something is wrong with them', () => {
+  const { document, form: view } = form('{"a":[1,2,true],"b":0}', { open: ['', '/a'] })
+  setModel(view, '', schema({ a: { constraints: { min_items: 3, max_items: 3 } } }))
+  view.setIssues(new Map([['/a', [{ message: 'odd', severity: 'error' as const }]]]))
+  const write = (from: string, to: string) => {
+    const at = document.text.toString().indexOf(from)
+    document.edit({
+      changes: [{ from: at, to: at + from.length, insert: document.text.create(to) }]
+    })
+    const shown = lines(view)
+    view.relist()
+    expect(shown).toEqual(lines(view))
+    return shown.length
+  }
+  expect(lines(view)).toHaveLength(6)
+  expect(write('true', '3')).toBe(3)
+  expect(write('3', 'true')).toBe(6)
 })

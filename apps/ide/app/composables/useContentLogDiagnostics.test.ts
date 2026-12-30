@@ -23,6 +23,11 @@ const snapshot = (text: string, path = '/logs/ContentLog.txt') => ({
   truncated: false
 })
 beforeEach(() => {
+  const storage = new Map<string, string>()
+  vi.stubGlobal('localStorage', {
+    getItem: (key: string) => storage.get(key) ?? null,
+    setItem: (key: string, value: string) => storage.set(key, value)
+  })
   vi.useFakeTimers()
   request.mockReset()
   scope = createLifetime()
@@ -30,6 +35,7 @@ beforeEach(() => {
 afterEach(() => {
   scope.dispose()
   vi.useRealTimers()
+  vi.unstubAllGlobals()
 })
 function setup() {
   const project = createSignal({ id: 'a', locationKey: '/project' } as OpenedProject)
@@ -181,4 +187,63 @@ it('marks findings logged before the last successful build as stale, by byte off
   await vi.advanceTimersByTimeAsync(2000)
   expect(log.problems().get('')).toMatchObject([{ message: 'fresh' }])
   expect(log.problems().get('')?.[0]?.stale).toBeUndefined()
+})
+
+it('keeps verified foreign packs out of counts and remembers the filter per project', async () => {
+  const folder = 'C:/com.mojang/minecraftWorlds/other/behavior_packs/BP'
+  const raw = `[Json][error]-actor_definitions | ${folder} | entities/a.json | bad field\n`
+  const old = raw + '[Json][warning]-unknown\n'
+  request.mockImplementation(({ request }) =>
+    request.type === 'identify'
+      ? Promise.resolve({ sources: { [folder]: null } })
+      : Promise.resolve({ ...snapshot(old), modifiedMs: Date.now() - 10000 })
+  )
+  const { log, project } = setup()
+  await flush()
+  expect(log.problems().get('')).toMatchObject([{ message: 'unknown', stale: true }])
+  expect(log.problems().has('BP/entities/a.json')).toBe(false)
+  expect(log.otherPacks().get(folder)).toMatchObject([{ raw, stale: true }])
+  expect(log.showOther()).toBe(false)
+  log.toggleOther()
+  await flush()
+  expect(log.showOther()).toBe(true)
+  request.mockResolvedValue(snapshot(old + '[Json][warning]-new\n'))
+  await vi.advanceTimersByTimeAsync(2000)
+  expect(
+    log
+      .problems()
+      .get('')
+      ?.map(item => !!item.stale)
+  ).toEqual([true, false])
+  expect(request.mock.calls.filter(([call]) => call.request.type === 'identify')).toHaveLength(1)
+  const before = project[0]()
+  project[1](() => ({ ...before, id: 'different' }))
+  await flush()
+  expect(log.showOther()).toBe(false)
+  project[1](() => before)
+  await flush()
+  expect(log.showOther()).toBe(true)
+  log.toggleOther()
+})
+
+it('keeps imported folders visible and unattached without native identification', async () => {
+  const text =
+    '[Json][error]-actor_definitions | C:/other/behavior_packs/BP | entities/a.json | bad field\n[Json][error]-entities/a.json | another error\n'
+  const log = scope.run(() =>
+    useContentLogDiagnostics({
+      project: () => ({ id: 'web', locationKey: 'web' }) as OpenedProject,
+      native: () => false,
+      files: () => ['BP/entities/a.json']
+    })
+  )!
+  await flush()
+  await log.importLog({
+    name: 'log.txt',
+    size: text.length,
+    slice: () => ({ text: async () => text })
+  } as unknown as File)
+  await flush()
+  expect(request).not.toHaveBeenCalled()
+  expect(log.problems().get('')).toMatchObject([{ message: 'bad field' }])
+  expect(log.problems().get('BP/entities/a.json')).toMatchObject([{ message: 'another error' }])
 })

@@ -1119,7 +1119,7 @@ impl Analysis {
                     })
                 });
                 if respelled {
-                    project.remove_overlay(&mut self.db, relative.clone());
+                    project.retire_editors(&mut self.db, &relative);
                 }
             }
         }

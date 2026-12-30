@@ -1,4 +1,4 @@
-import { NONE } from '@salpland/json-source/tape'
+import { NONE, OBJECT } from '@salpland/json-source/tape'
 import {
   CHOICE,
   CODE,
@@ -15,8 +15,9 @@ import {
 import type { FormDocument } from '../formDocument'
 import type { FormSchema } from '../formSchema'
 import { lineOf, previewOf } from '../formText'
-import { ABSENT, PROBLEM } from '../rows'
+import { ABSENT, COMMENT, FIELD, PROBLEM } from '../rows'
 import type { FormView } from './formView'
+import { make, mark } from './style'
 
 const CONTROLS: string[] = []
 CONTROLS[GROUP] = 'form-group form-stacked'
@@ -32,11 +33,12 @@ CONTROLS[NOTHING] = 'form-nothing'
 
 /** One line on the screen. It shows one row after the other, and writes only what is different. */
 export class RowElement {
-  readonly element: HTMLElement
+  readonly element: HTMLElement & { formLine?: RowElement }
   readonly name: HTMLElement
   readonly value: HTMLElement
   row = NONE
 
+  private annotation?: HTMLElement
   private readonly parts: HTMLElement[] = []
   private classes = ''
   private label = ''
@@ -53,15 +55,13 @@ export class RowElement {
   private y = -1
 
   constructor(owner: Document, id: string) {
-    this.element = owner.createElement('div')
+    this.element = make(owner, 'div', 'form-row')
+    this.element.formLine = this
     this.element.id = id
-    this.element.className = 'form-row'
     this.element.setAttribute('role', 'treeitem')
     this.element.setAttribute('aria-level', '1')
-    this.name = owner.createElement('span')
-    this.name.className = 'form-name'
-    this.value = owner.createElement('span')
-    this.value.className = 'form-value'
+    this.name = make(owner, 'span', 'form-name')
+    this.value = make(owner, 'span', 'form-value')
     // Text that stays only has to be measured again when it is different.
     this.nameText = owner.createTextNode('')
     this.valueText = owner.createTextNode('')
@@ -86,13 +86,13 @@ export class RowElement {
     if (y === this.y) return
     if (this.y < 0) this.element.style.display = ''
     this.y = y
-    // Each transform would be a layer of its own when the page is put together.
-    this.element.style.top = `${y}px`
+    this.element.style.transform = `translateY(${y}px)`
   }
 
   draw({ form, host, showsKeys }: FormView, row: number): void {
     const { rows, tape } = form
     const { element } = this
+    if (this.name.hasAttribute('title')) this.name.removeAttribute('title')
     this.row = row
     const kind = rows.kind[row]!
     const entry = rows.entry[row]!
@@ -105,7 +105,29 @@ export class RowElement {
     let code: FormSchema | null = null
     let checked: string | null = null
     let isVector = false
-    if (kind === PROBLEM) {
+    if (kind === FIELD && rows.detail[row]! < 0) {
+      if (!this.annotation) {
+        this.annotation = make(element.ownerDocument, 'span', 'form-annotation')
+        element.append(this.annotation)
+      }
+      this.annotation.hidden = false
+      const note = form.commentLine(row)
+      if (this.annotation.textContent !== note) this.annotation.textContent = note
+      classes += ' form-annotated'
+    } else if (this.annotation) this.annotation.hidden = true
+    if (kind === COMMENT) {
+      label = form.commentLine(row)
+      classes += ' form-comment'
+      if (
+        rows.detail[row]! >= 0 &&
+        /^\/[*/]\s*"/.test(label) &&
+        form.tape.kind(rows.entry[row]!) === OBJECT &&
+        form.isEditable(row)
+      ) {
+        text = 'Restore'
+        classes += ' form-restore'
+      } else classes += ' form-alone'
+    } else if (kind === PROBLEM) {
       const issue = form.problems[rows.detail[row]!]!
       label = issue.message.replaceAll('`', '')
       text = form.fixesOf(row)[0]?.title.replaceAll('`', '') ?? ''
@@ -134,7 +156,8 @@ export class RowElement {
         isOpen = form.showsMembers(row)
         if (isOpen) classes += ' form-open'
         else {
-          text = previewOf(tape, entry, form.shapeOf(entry, schema))
+          const shape = form.shapeOf(entry, schema)
+          text = previewOf(tape, entry, shape && form.shapes.of(shape))
           if (form.problems.length) count = form.problemsInside(entry)
         }
       } else if (control === VECTOR) isVector = true
@@ -165,8 +188,7 @@ export class RowElement {
     }
     if (checked !== this.checked) {
       this.checked = checked
-      if (checked === null) element.removeAttribute('aria-checked')
-      else element.setAttribute('aria-checked', checked)
+      mark(element, 'aria-checked', checked)
     }
     if (label !== this.label) this.nameText.data = this.label = label
     if (isVector) this.drawParts(form, entry)
@@ -189,13 +211,11 @@ export class RowElement {
     }
     if (isOpen !== this.isOpen) {
       this.isOpen = isOpen
-      if (isOpen === null) element.removeAttribute('aria-expanded')
-      else element.setAttribute('aria-expanded', String(isOpen))
+      mark(element, 'aria-expanded', isOpen === null ? null : String(isOpen))
     }
     if (count !== this.count) {
       this.count = count
-      if (count) element.dataset.count = String(count)
-      else delete element.dataset.count
+      mark(element, 'data-count', count ? String(count) : null)
     }
   }
 
@@ -204,7 +224,7 @@ export class RowElement {
     const { parts, value } = this
     const count = tape.childCount(entry)
     while (parts.length < count) {
-      const part = value.ownerDocument.createElement('span')
+      const part = make(value.ownerDocument, 'span')
       part.dataset.part = String(parts.length)
       parts.push(part)
     }

@@ -8,6 +8,7 @@ import {
   createSelection,
   isCaret,
   mainRange,
+  mapOrdered,
   rangeFrom,
   rangeTo,
   type SelectionRange
@@ -231,25 +232,18 @@ export function commentLines(model: EditorModel, mode: 'add' | 'remove' | 'toggl
 
 /** Edits so that carets at a changed place end up behind what was inserted. */
 function editAround(model: EditorModel, changes: Change[]): boolean {
-  const move = (position: number) => {
-    let shift = 0
-    for (const { from, to, insert } of changes) {
+  let index = 0
+  let shift = 0
+  const selection = mapOrdered(model.selection, position => {
+    for (; index < changes.length; index++) {
+      const { from, to, insert } = changes[index]!
       if (from > position) break
       if (position < to) return from + shift + insert.length
       shift += insert.length - (to - from)
     }
     return position + shift
-  }
-  return model.edit({
-    changes,
-    selection: createSelection(
-      model.selection.ranges.map(({ anchor, head }) => ({
-        anchor: move(anchor),
-        head: move(head)
-      })),
-      model.selection.main
-    )
   })
+  return model.edit({ changes, selection })
 }
 
 /** Turns every selection into a comment, or back. Without one, this is about the whole line. */

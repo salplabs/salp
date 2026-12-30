@@ -65,7 +65,13 @@ import {
 } from '~/features/voxel-studio/engine/blockModels'
 import { loadWorldBlockLibrary } from '~/features/shared/worldBlocks'
 import type { WorldBlockLibrary } from '@salpland/ide-runtime/protocol'
-import { childPointer, jsoncNodeLocation, jsoncNodeValue } from '@salpland/json-source'
+import {
+  editJsonc,
+  Jsonc,
+  childPointer,
+  jsoncNodeLocation,
+  jsoncNodeValue
+} from '@salpland/json-source'
 import { cloneImageData } from '@salpland/asset-source/imageData'
 import { sameImageDataContent } from '~/features/texture/textureResourceValues'
 import type { LinkedFiles } from '~/workbench/editor/linkedFiles'
@@ -2564,7 +2570,7 @@ export function useModelPreviewPanel(
         if (!path) continue
         const file = files.get(path) ?? { path, text: await context.readText(path) }
         const root = jsoncNodeValue(
-          file.text,
+          new Jsonc(file.text),
           controller ? '/animation_controllers' : '/animations'
         )
         const definition = (root as Record<string, unknown> | undefined)?.[id]
@@ -2604,6 +2610,7 @@ export function useModelPreviewPanel(
     to: string
   ) {
     const text = await context.readText(owner)
+    const file = new Jsonc(text)
     const declared = {
       animation: 'animations',
       texture: 'textures',
@@ -2613,7 +2620,7 @@ export function useModelPreviewPanel(
     const key = ['minecraft:client_entity', 'minecraft:attachable']
       .map(root =>
         jsoncNodeLocation(
-          text,
+          file,
           childPointer(
             childPointer(childPointer(childPointer('', root), 'description'), declared),
             from
@@ -2680,7 +2687,7 @@ export function useModelPreviewPanel(
    */
   async function editProjectFile(
     path: string,
-    change: (text: string) => string | null,
+    change: (file: Jsonc) => Jsonc | null,
     what: string,
     reload: () => Promise<void>
   ): Promise<string | null> {
@@ -2688,7 +2695,7 @@ export function useModelPreviewPanel(
     if (!context?.writeText) return 'This preview cannot change files.'
     try {
       const text = await context.readText(path)
-      const next = change(text)
+      const next = editJsonc(text, change)
       if (next === null) return `That change does not fit ${what} as it is now.`
       if (next === text) return null
       await fileHistory.write(path, next)
@@ -2849,7 +2856,7 @@ export function useModelPreviewPanel(
      * Change the block's file: one undo step; the block is read and drawn
      * again. Returns why it could not, or null.
      */
-    editBlock: async (change: (text: string) => string | null): Promise<string | null> => {
+    editBlock: async (change: (file: Jsonc) => Jsonc | null): Promise<string | null> => {
       const file = exposed.blockFile()
       if (!file) return 'This block cannot change here.'
       return editProjectFile(file, change, 'the block file', reloadBlock)
@@ -3000,7 +3007,7 @@ export function useModelPreviewPanel(
      * returns the new text, or null when the change does not fit. One undo
      * step; the entity reloads. Returns why it could not, or null.
      */
-    editEntity: async (change: (text: string) => string | null): Promise<string | null> => {
+    editEntity: async (change: (file: Jsonc) => Jsonc | null): Promise<string | null> => {
       const owner = entityOwnerPath[0]()
       if (!owner) return 'No entity file to change.'
       return editProjectFile(owner, change, 'the entity file', exposed.reloadEntity)
@@ -3101,7 +3108,7 @@ export function useModelPreviewPanel(
      */
     editRenderController: async (
       id: string,
-      change: (text: string) => string | null
+      change: (file: Jsonc) => Jsonc | null
     ): Promise<string | null> => {
       const target = await exposed.renderControllerToEdit(id).catch((cause: unknown) => ({
         error: cause instanceof Error ? cause.message : String(cause)
@@ -3155,7 +3162,7 @@ export function useModelPreviewPanel(
           original,
           target: { path: targetPath, text: targetText }
         })
-        const entityAfter = switchRenderControllerEdit(entityText, id, to)
+        const entityAfter = editJsonc(entityText, file => switchRenderControllerEdit(file, id, to))
         if (!placed || !entityAfter) return { error: `${id} cannot be copied for this entity.` }
         await fileHistory.writeAll([
           { path: owner, before: entityText, after: entityAfter },

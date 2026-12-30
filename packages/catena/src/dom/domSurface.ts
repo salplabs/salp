@@ -13,6 +13,7 @@ import {
   NONE,
   ROW,
   SELECTED,
+  type Texts,
   WARNING
 } from '../graph'
 import { wireReach } from '../geometry'
@@ -110,7 +111,10 @@ export class DomSurface implements Surface {
   #selected = NONE
   #overlay = false
 
-  constructor(private readonly graph: Graph) {
+  constructor(
+    private readonly graph: Graph,
+    private readonly texts: Texts
+  ) {
     this.#changes = graph.watch()
     const { element } = this
     const world = this.#world
@@ -300,7 +304,7 @@ export class DomSurface implements Surface {
   }
 
   #write(card: Card): void {
-    const { graph } = this
+    const { graph, texts } = this
     const first = graph.firstRow[card.node]!
     const detailLevel = graph.hasFlag(card.node, FRAME) ? 2 : this.#detail
     const count = Math.min(graph.rowCount[card.node]!, detailLevel === 2 ? Infinity : 1)
@@ -320,8 +324,8 @@ export class DomSurface implements Surface {
       }
       if (!row.firstChild)
         row.append(document.createElement('span'), document.createElement('span'))
-      const label = graph.strings.text(graph.label[first + index]!)
-      const detail = graph.strings.text(graph.detail[first + index]!)
+      const label = texts.label(first + index)
+      const detail = texts.detail(first + index)
       if (row.firstChild!.textContent !== label) row.firstChild!.textContent = label
       if (row.lastChild!.textContent !== detail) row.lastChild!.textContent = detail
     }

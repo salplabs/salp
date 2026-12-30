@@ -1,4 +1,4 @@
-import { BoneColumns } from './renderControllers'
+import { BoneColumns, RenderControllerRuntime } from './renderControllers'
 import { rgba } from '../fixtures/rgba'
 import { describe, expect, it } from 'vite-plus/test'
 import { EntityRuntime, type EntityDefinition } from './entityRuntime'
@@ -569,4 +569,31 @@ describe('Model geometry passes', () => {
     expect(passes.get('#wearer')!.instance.data.textureSize).toEqual([16, 16])
     model.dispose()
   })
+})
+
+it('retains unconditional draw passes while reevaluating hurt and switching runtimes', () => {
+  const query = { hurt_time: 0, is_on_fire: 0 }
+  const create = (name: string) =>
+    new RenderControllerRuntime(
+      {
+        render_controllers: ['main', 'trim'],
+        textures: { default: name },
+        geometry: { trim: 'extra' }
+      },
+      { main: {}, trim: { geometry: 'Geometry.trim' } },
+      { query }
+    )
+  const a = create('first'),
+    b = create('next')
+  const columns = new BoneColumns(['head', 'body'])
+  const first = a.draw(columns)
+  const idle = a.draw(columns)
+  expect(idle.passes).toBe(first.passes)
+  query.hurt_time = 1
+  expect(a.draw(columns).overlay).toEqual([1, 0, 0, 0.5])
+  expect(idle.overlay).toBeNull()
+  query.hurt_time = 0
+  expect(a.draw(columns)).toBe(idle)
+  expect(b.draw(columns).texture).toBe('next')
+  expect(a.draw(columns).texture).toBe('first')
 })
