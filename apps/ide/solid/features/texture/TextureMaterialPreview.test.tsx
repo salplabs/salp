@@ -30,17 +30,20 @@ it('draws a still material only when the view changes', async () => {
   const view = render(() => <TextureMaterialPreview material={material} />)
   flush()
   await vi.waitFor(() => expect(frames).toHaveLength(1))
-  frames.pop()!(0)
-  expect(pass.draw).toHaveBeenCalledTimes(1)
-  expect(frames).toHaveLength(0)
+  // jsdom counts as WebKit, which needs the last frame in each of its three buffers.
+  const draw = () => {
+    pass.draw.mockClear()
+    for (let index = 0; index < 10; index++) frames.pop()?.(index * 16)
+    expect(pass.draw).toHaveBeenCalledTimes(3)
+    expect(frames).toHaveLength(0)
+  }
+  draw()
 
   const canvas = view.container.querySelector('canvas')!
   canvas.dispatchEvent(new WheelEvent('wheel', { deltaY: 100 }))
   canvas.dispatchEvent(new WheelEvent('wheel', { deltaY: 100 }))
   expect(frames).toHaveLength(1)
-  frames.pop()!(16)
-  expect(pass.draw).toHaveBeenCalledTimes(2)
-  expect(frames).toHaveLength(0)
+  draw()
 
   view.unmount()
   expect(pass.dispose).toHaveBeenCalledOnce()

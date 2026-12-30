@@ -2,7 +2,11 @@
 import { expect, it, vi } from 'vitest'
 import { particleStageHandles, type ParticleStageGuides } from '@salpland/editor-particle'
 import * as three from '~/shared/preview/scenePrimitives'
-import { createParticleGuides, highlightParticleHandle } from './particleStageGuides'
+import {
+  createParticleGuides,
+  highlightParticleHandle,
+  particleHandleAt
+} from './particleStageGuides'
 import { attachParticleStageInput } from './runtime/particleStageInput'
 
 const guides: ParticleStageGuides = {
@@ -21,6 +25,10 @@ const guides: ParticleStageGuides = {
   collisionRadius: null,
   editable: ['offset', 'radius', 'acceleration']
 }
+
+/** Every point of a ball is as far from its center. */
+const radiusOf = (ball: InstanceType<typeof three.Mesh>) =>
+  new three.Vector3().fromArray(ball.geometry.getAttribute('position').array).length()
 
 it.each(['mouse', 'finger'] as const)('lights up a handle once when a %s reaches it', pointer => {
   const group = createParticleGuides(three, guides, 'dark', pointer)
@@ -68,4 +76,37 @@ it.each(['mouse', 'finger'] as const)('lights up a handle once when a %s reaches
     expect(onHover.mock.calls).toEqual([[id], [null]])
     expect(ball.scale.x).toBe(1)
   }
+})
+
+it.each(['mouse', 'finger'] as const)('lets a %s grab all of what lights up', pointer => {
+  const group = createParticleGuides(three, guides, 'dark', pointer)
+  const unit = 16
+  for (const { id } of particleStageHandles(guides)) {
+    const ball = group.getObjectByName(`particle-handle:${id}`)!
+    const halo = ball.userData.halo as InstanceType<typeof three.Mesh>
+    highlightParticleHandle(group, id)
+    group.updateMatrixWorld()
+    const lit = radiusOf(halo) * halo.scale.x
+    const center = new three.Vector3().setFromMatrixPosition(ball.matrixWorld)
+    const beside = (distance: number) => {
+      const ray = new three.Raycaster(
+        center.clone().add(new three.Vector3(distance, 0, 50)),
+        new three.Vector3(0, 0, -1)
+      ).ray
+      return particleHandleAt(group, ray, pointer)?.id
+    }
+    expect(beside(lit * 0.99)).toBe(id)
+    expect(beside(0.15 * unit)).not.toBe(id)
+  }
+})
+
+it('makes handles less than half as large for a mouse', () => {
+  const radius = (pointer: 'mouse' | 'finger') => {
+    const group = createParticleGuides(three, guides, 'dark', pointer)
+    const ball = group.children.find(child => child.userData.particleHandle) as InstanceType<
+      typeof three.Mesh
+    >
+    return radiusOf(ball)
+  }
+  expect(radius('mouse')).toBeLessThan(radius('finger') / 2)
 })

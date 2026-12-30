@@ -19,14 +19,14 @@ const HANDLE_COLORS = {
   dark: { shape: 0xbae6fd, motion: 0xfde68a, killPlane: 0xfecaca }
 } as const
 const HALO_OPACITY = 0.2
-/**
- * In blocks: the radius of a handle, and how close to its center the pointer has to get. A mouse
- * needs less to aim at than a finger. All of what lights up can be grabbed.
- */
+/** The radius of a handle in blocks. A mouse needs less to aim at than a finger. */
 const HANDLE_SIZES = {
-  mouse: { offset: 0.028, other: 0.023, reach: 0.1 },
-  finger: { offset: 0.062, other: 0.05, reach: 0.145 }
+  mouse: { offset: 0.028, other: 0.023 },
+  finger: { offset: 0.062, other: 0.05 }
 } as const
+type HandlePointer = keyof typeof HANDLE_SIZES
+/** How close to its center the pointer has to get, in blocks. All of what lights up can be grabbed. */
+const HANDLE_REACH = { mouse: 0.1, finger: 0.145 } as const
 const CIRCLE_SEGMENTS = 48
 /** Bounds the entity preview attachment passes to entity_aabb emitters. */
 const ENTITY_BOUNDS = { min: [-0.5, 0, -0.5], max: [0.5, 2, 0.5] } as const
@@ -100,14 +100,13 @@ export function createParticleGuides(
   three: ThreeModule,
   guides: ParticleStageGuides,
   mode: PreviewColorMode,
-  pointer: keyof typeof HANDLE_SIZES
+  pointer: HandlePointer
 ): InstanceType<ThreeModule['Group']> {
   const { outline } = guides
   const unit = BEDROCK_MODEL_UNITS_PER_BLOCK
   const group = new three.Group()
   group.name = 'particle-stage-guides'
   const size = HANDLE_SIZES[pointer]
-  group.userData.handleReach = size.reach * unit
   group.position.set(outline.offset[0] * unit, outline.offset[1] * unit, outline.offset[2] * unit)
   const approximate = outline.approximate
   const radius = Math.max(outline.radius * unit, 0.01)
@@ -274,11 +273,14 @@ type Ray = InstanceType<ThreeModule['Raycaster']>['ray']
  */
 export function particleHandleAt(
   guides: Guides,
-  { origin, direction }: Ray
+  { origin, direction }: Ray,
+  pointer: HandlePointer
 ): ParticleStageHandle | null {
   const parent = guides.matrixWorld.elements
   const reach =
-    (guides.userData.handleReach as number) * Math.hypot(parent[0]!, parent[1]!, parent[2]!)
+    HANDLE_REACH[pointer] *
+    BEDROCK_MODEL_UNITS_PER_BLOCK *
+    Math.hypot(parent[0]!, parent[1]!, parent[2]!)
   let closest = reach * reach
   let found: ParticleStageHandle | null = null
   for (const child of guides.children) {
