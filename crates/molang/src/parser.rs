@@ -1089,6 +1089,22 @@ mod tests {
     }
 
     #[test]
+    fn edited_source_stays_readable_after_parsing() {
+        let text = format!("Q.life_time + 1{}", " ".repeat(5000));
+        let original = salp_syntax::Revision::from(text.as_str());
+        let edited = original.replace(2..11, "HEALTH").unwrap();
+        assert!(edited.contiguous().is_none());
+        let parsed = parse_shared(edited);
+        assert!(parsed.diagnostics().is_empty());
+        assert_eq!(
+            parsed.expression.source(),
+            text.replace("life_time", "HEALTH")
+        );
+        assert_eq!(parsed.expression.to_string(), "q.health+1");
+        assert_eq!(original.as_ref(), text);
+    }
+
+    #[test]
     fn parser_records_exact_redirect_scopes() {
         for source in [
             "v.x",
