@@ -340,6 +340,7 @@ function createSpatialRuntime(model: SpatialPaneModel) {
     dimension,
     layer,
     catalog,
+    library,
     /** The shared vanilla packs state, for the "no vanilla packs" notice. */
     vanilla: {
       state: vanillaPacks.state,

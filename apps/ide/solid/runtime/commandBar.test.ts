@@ -347,12 +347,16 @@ it('searches only the vanilla release the service selects', async () => {
     files: [{ path: 'behavior_pack/entities/bee.json', size: 1 }]
   } as never)
   const test = await fixture({ mode: 'quickOpen' })
+  // The project's own files don't need it.
+  expect(vanillaPacks.installedCatalog).not.toHaveBeenCalled()
   test.bar.setFileSource('vanilla')
-  await whenSettled()
+  await vi.waitFor(async () => {
+    await whenSettled()
+    expect(JSON.stringify(rows(test))).toContain(
+      vanillaResourcePath(version, 'behavior_pack/entities/bee.json')
+    )
+  })
   expect(vanillaPacks.installedCatalog).toHaveBeenCalledTimes(1)
-  expect(JSON.stringify(rows(test))).toContain(
-    vanillaResourcePath(version, 'behavior_pack/entities/bee.json')
-  )
 })
 
 it('retires the project symbol search when switching to document symbols', async () => {

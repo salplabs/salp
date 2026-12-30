@@ -145,10 +145,10 @@ export function createCommandBar(
             : false
   )
   createEffect(
-    () => page.command.open && page.command.mode === 'quickOpen',
-    open => {
+    () => page.command.open && page.command.mode === 'quickOpen' && fileSource() !== 'project',
+    wanted => {
       let current = true
-      if (open) {
+      if (wanted) {
         setVanillaLoading(true)
         void (async () => {
           try {

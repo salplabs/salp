@@ -89,21 +89,24 @@ export function SettingsWindow(props: { settings: Settings }) {
   const sections = () => settings().sections()
   const sectionOf = (id: string) => sections().find(section => section.id === id)
   const EDITOR_DEFAULT = 'editor-default-'
-  const entries = createMemo(() => [
-    ...settingsEntries(settings().fields(), sections()).filter(
-      entry => entry.id !== RELOAD_SETTING || settings().reloadPolicy()
-    ),
-    ...settings()
-      .editorDefaults()
-      .filter(() => !!sectionOf('editors'))
-      .map(row => ({
-        id: EDITOR_DEFAULT + row.id,
-        section: 'editors',
-        group: 'file-types',
-        label: row.label,
-        keywords: `default editor open ${row.options.map(option => option.label).join(' ')}`
-      }))
-  ])
+  const entries = createMemo(
+    () => [
+      ...settingsEntries(settings().fields(), sections()).filter(
+        entry => entry.id !== RELOAD_SETTING || settings().reloadPolicy()
+      ),
+      ...settings()
+        .editorDefaults()
+        .filter(() => !!sectionOf('editors'))
+        .map(row => ({
+          id: EDITOR_DEFAULT + row.id,
+          section: 'editors',
+          group: 'file-types',
+          label: row.label,
+          keywords: `default editor open ${row.options.map(option => option.label).join(' ')}`
+        }))
+    ],
+    { lazy: true }
+  )
   const editorRow = (id: string) =>
     settings()
       .editorDefaults()
@@ -111,7 +114,8 @@ export function SettingsWindow(props: { settings: Settings }) {
   const changeEditorDefault = (category: string, editor: string) =>
     settings().setEditorDefault(category, editor)
   const searching = () => !!query().trim()
-  const results = createMemo(() => searchSettings(entries(), sections(), query()))
+  // Only a search reads these.
+  const results = createMemo(() => searchSettings(entries(), sections(), query()), { lazy: true })
   const modified = createMemo(() => settings().fields().filter(isModified))
   const countBy = (items: readonly { section: string }[]) =>
     items.reduce(
@@ -119,7 +123,7 @@ export function SettingsWindow(props: { settings: Settings }) {
       new Map<string, number>()
     )
   const modifiedCounts = createMemo(() => countBy(modified()))
-  const resultCounts = createMemo(() => countBy(results()))
+  const resultCounts = createMemo(() => countBy(results()), { lazy: true })
   const isKeybindPage = () => selected() === KEYBINDS || selected().endsWith('-keybinds')
 
   const elements = createMemo<SidebarWindowElement[]>(() => {
