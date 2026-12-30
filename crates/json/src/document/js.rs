@@ -53,7 +53,7 @@ impl JsonDocument {
                         || self
                             .raw_text(node)
                             .starts_with(|first: char| first.is_ascii_digit()))
-                        && is_array_index(self.text_of(node)) =>
+                        && array_index(self.text_of(node)).is_some() =>
                 {
                     rewrites
                         .objects
@@ -158,13 +158,15 @@ impl JsonDocument {
                 let object = self.node(super::NodeId(id)).as_object().unwrap();
                 let mut members = object.entry_ids();
                 if rewritten[first] == id {
-                    members.sort_by_key(|&(key, _)| {
+                    // The index above the position; no index is `u32::MAX`.
+                    let rank = |(at, &(key, _)): (usize, &(u32, u32))| {
                         let name = self.text_of(self.raw(super::NodeId(key)));
-                        match is_array_index(name) {
-                            true => (0, name.parse::<u64>().unwrap_or_default()),
-                            false => (1, 0),
-                        }
-                    });
+                        (u64::from(array_index(name).unwrap_or(u32::MAX)) << 32) | at as u64
+                    };
+                    let mut order: Vec<u64> = members.iter().enumerate().map(rank).collect();
+                    order.sort_unstable();
+                    let member = |at: u64| members[at as u32 as usize];
+                    members = order.into_iter().map(member).collect();
                 }
                 out.push('{');
                 for (at, (key, value)) in members.into_iter().enumerate() {
@@ -194,15 +196,14 @@ impl JsonDocument {
 }
 
 /// A key JavaScript orders before all others: a canonical index below 2³² − 1.
-fn is_array_index(key: &str) -> bool {
-    let bytes = key.as_bytes();
-    !bytes.is_empty()
-        && bytes.len() <= 10
-        && bytes.iter().all(u8::is_ascii_digit)
-        && (bytes[0] != b'0' || bytes.len() == 1)
-        && key
-            .parse::<u64>()
-            .is_ok_and(|index| index < u64::from(u32::MAX))
+fn array_index(key: &str) -> Option<u32> {
+    let canonical = match key.as_bytes() {
+        [b'0'] => true,
+        [b'1'..=b'9', rest @ ..] => rest.iter().all(u8::is_ascii_digit),
+        _ => false,
+    };
+    let index = canonical.then(|| key.parse().ok())?;
+    index.filter(|index| *index < u32::MAX)
 }
 
 /// Whether `JSON.stringify` writes these escapes as they are: the short

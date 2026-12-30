@@ -1337,8 +1337,7 @@ impl<'s, 't> Parser<'s, 't> {
         };
         let mut shadowed = Vec::new();
         if members <= 8 {
-            // Keep the diagnostic order for small objects. Each earlier
-            // occurrence only needs reporting once.
+            // Each earlier occurrence only needs reporting once.
             let mut seen = [0; 8];
             let mut used = 0;
             for key in keys() {
@@ -1392,7 +1391,6 @@ impl<'s, 't> Parser<'s, 't> {
                 }
                 slots[slot] = key;
             }
-            shadowed.sort_unstable_by(|a, b| text(*a).cmp(text(*b)).then(a.cmp(b)));
         }
         let mut count = 0;
         if !shadowed.is_empty() {

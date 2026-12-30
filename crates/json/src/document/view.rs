@@ -785,33 +785,35 @@ impl<'d> JsonObject<'d> {
         ))
     }
 
-    /// Reordered comparisons and merges sort two words per member.
-    /// Full text breaks ties, even for long names with identical ends.
-    fn sorted_keys(self) -> Vec<(u32, NodeId)> {
-        let doc = self.0.doc;
-        let mut keys = Vec::with_capacity(self.len());
-        keys.extend(
-            self.members()
-                .map(|member| (key_hash(member.key.as_str()), member.key.id())),
-        );
-        keys.sort_unstable_by(|&(a, i), &(b, j)| {
-            a.cmp(&b)
-                .then_with(|| doc.text_of(doc.raw(i)).cmp(doc.text_of(doc.raw(j))))
-        });
-        keys
+    /// The key of every member in one flat table, each at the first free slot
+    /// from where its name falls. Zero is free: node 0 is the root, not a key.
+    fn key_slots(self) -> Vec<u32> {
+        let members = self.len();
+        let mut slots = vec![0; (members + members / 2 + 1).next_power_of_two()];
+        for member in self.members() {
+            let mut slot = key_slot(member.key.as_str(), slots.len());
+            while slots[slot] != 0 {
+                slot = (slot + 1) & (slots.len() - 1);
+            }
+            slots[slot] = member.key.id().0;
+        }
+        slots
     }
 
-    fn find_sorted(self, keys: &[(u32, NodeId)], name: &str) -> Option<JsonNode<'d>> {
+    /// [`Self::get`] through the table of [`Self::key_slots`].
+    fn find_slot(self, slots: &[u32], name: &str) -> Option<JsonNode<'d>> {
         let doc = self.0.doc;
-        let hash = key_hash(name);
-        let slot = keys
-            .binary_search_by(|&(h, id)| {
-                h.cmp(&hash)
-                    .then_with(|| doc.text_of(doc.raw(id)).cmp(name))
-            })
-            .ok()?;
-        let (_, key) = keys[slot];
-        Some(JsonNode::new(doc, NodeId(key.0 + 1)))
+        let mut slot = key_slot(name, slots.len());
+        loop {
+            let key = slots[slot];
+            if key == 0 {
+                return None;
+            }
+            if doc.text_of(doc.raw(NodeId(key))) == name {
+                return Some(JsonNode::new(doc, NodeId(key + 1)));
+            }
+            slot = (slot + 1) & (slots.len() - 1);
+        }
     }
 
     /// Only names still awaiting their last occurrence need a position.
@@ -844,22 +846,28 @@ impl<'d> JsonObject<'d> {
     }
 }
 
-fn key_hash(key: &str) -> u32 {
-    (super::parse::fingerprint(key.as_bytes()) >> 32) as u32
+/// Where `name` falls in a table of `slots`. Hashes all of it, so long names
+/// with equal ends spread too.
+#[inline]
+fn key_slot(name: &str, slots: usize) -> usize {
+    let mut hasher = salp_syntax::FastHasher::default();
+    std::hash::Hasher::write(&mut hasher, name.as_bytes());
+    let hash = std::hash::Hasher::finish(&hasher);
+    (((hash >> 32) * slots as u64) >> 32) as usize
 }
 
 /// Finds many members of one object. Names are usually asked for in the order
-/// the object has them; once too many are not, a sorted list answers.
+/// the object has them; once too many are not, a table of its keys answers.
 pub(super) struct MemberLookup<'d> {
     object: JsonObject<'d>,
     /// The members behind the last one found.
     ahead: JsonMembers<'d>,
     searches: u32,
-    sorted: Vec<(u32, NodeId)>,
+    slots: Vec<u32>,
 }
 
 impl<'d> MemberLookup<'d> {
-    /// Searches through the whole object before sorting its members pays off.
+    /// Searches through the whole object before a table of its keys pays off.
     const SEARCHES: u32 = 12;
 
     pub(super) fn new(object: JsonObject<'d>) -> Self {
@@ -867,7 +875,7 @@ impl<'d> MemberLookup<'d> {
             object,
             ahead: object.members(),
             searches: 0,
-            sorted: Vec::new(),
+            slots: Vec::new(),
         }
     }
 
@@ -886,10 +894,10 @@ impl<'d> MemberLookup<'d> {
             };
             return found;
         }
-        if self.sorted.is_empty() {
-            self.sorted = self.object.sorted_keys();
+        if self.slots.is_empty() {
+            self.slots = self.object.key_slots();
         }
-        self.object.find_sorted(&self.sorted, key)
+        self.object.find_slot(&self.slots, key)
     }
 }
 
@@ -1133,11 +1141,11 @@ fn same_members<'a, 'b>(
             _ => break x,
         }
     };
-    let names = (b.len() > 16).then(|| b.sorted_keys());
+    let names = (b.len() > 16).then(|| b.key_slots());
     loop {
         let name = member.key.as_str();
         let value = match &names {
-            Some(ids) => b.find_sorted(ids, name),
+            Some(slots) => b.find_slot(slots, name),
             None => b.get(name),
         };
         if !value.is_some_and(|value| leaves_equal(member.value, value, pending)) {

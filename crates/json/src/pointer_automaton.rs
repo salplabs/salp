@@ -287,12 +287,28 @@ const ANY: u32 = u32::MAX - 1;
 /// The label of a move that reads nothing, after [`ANY`].
 const NOTHING: u32 = u32::MAX;
 
+/// A move by a label to a state, the label in the upper half: moves sort by
+/// label, then by state, as plain numbers.
+type Move = u64;
+
+fn to_move(label: u32, to: u32) -> Move {
+    (u64::from(label) << 32) | u64::from(to)
+}
+
+fn label_of(step: Move) -> u32 {
+    (step >> 32) as u32
+}
+
+fn target_of(step: Move) -> u32 {
+    step as u32
+}
+
 /// A [`PointerNfa`] with its segments numbered in byte order, without the
 /// moves that lead to no rule.
 struct Graph<'n> {
     labels: Vec<&'n str>,
-    /// By state, its moves as sorted `(label, to)`.
-    moves: Groups<(u32, u32)>,
+    /// By state, its moves, sorted.
+    moves: Groups<Move>,
     accepts: Groups<PointerRule>,
     live: Vec<bool>,
 }
@@ -314,18 +330,18 @@ impl<'n> Graph<'n> {
             .collect();
         names.sort_unstable();
         let mut labels: Vec<&str> = Vec::new();
-        let mut label_of = vec![0u32; nfa.moves.len()];
+        let mut labels_of = vec![0u32; nfa.moves.len()];
         for (_, name, at) in names {
             if labels.last() != Some(&name) {
                 labels.push(name);
             }
-            label_of[at as usize] = labels.len() as u32 - 1;
+            labels_of[at as usize] = labels.len() as u32 - 1;
         }
         let live = nfa.live();
         let kept = nfa
             .moves
             .iter()
-            .zip(&label_of)
+            .zip(&labels_of)
             .filter(|(step, _)| live[step.to as usize])
             .map(|(step, &label)| {
                 let label = match step.reads {
@@ -333,7 +349,7 @@ impl<'n> Graph<'n> {
                     Reads::Any => ANY,
                     Reads::Nothing => NOTHING,
                 };
-                (step.from, (label, step.to))
+                (step.from, to_move(label, step.to))
             });
         let mut moves = Groups::new(nfa.len(), kept);
         for state in 0..nfa.len() {
@@ -386,8 +402,8 @@ impl Subsets<'_> {
             }
             self.entered.push(state);
             let moves = self.graph.moves.of(state as usize).iter().rev();
-            let empty = moves.take_while(|(label, _)| *label == NOTHING);
-            self.pending.extend(empty.map(|(_, to)| *to));
+            let empty = moves.take_while(|step| label_of(**step) == NOTHING);
+            self.pending.extend(empty.map(|step| target_of(*step)));
         }
         self.entered.sort_unstable();
         let id = self.sets.intern(&self.entered);
@@ -403,8 +419,8 @@ impl Subsets<'_> {
 /// [`DEAD`].
 struct Dfa {
     root: u32,
-    /// By state, its edges as `(label, to)`, sorted.
-    edges: Groups<(u32, u32)>,
+    /// By state, its edges, sorted.
+    edges: Groups<Move>,
     fallback: Vec<u32>,
     /// By state, its set of rules, or [`DEAD`] for none.
     accept: Vec<u32>,
@@ -432,7 +448,7 @@ impl Dfa {
         let mut edges = Groups::empty();
         let mut fallback = Vec::new();
         let mut accept = Vec::new();
-        let mut literal: Vec<(u32, u32)> = Vec::new();
+        let mut literal: Vec<Move> = Vec::new();
         let mut wildcard: Vec<u32> = Vec::new();
         let mut rules: Vec<PointerRule> = Vec::new();
         let mut state = 0;
@@ -444,10 +460,10 @@ impl Dfa {
             for &member in members {
                 let moves = graph.moves.of(member as usize);
                 let (names, rest) =
-                    moves.split_at(moves.partition_point(|(label, _)| *label < ANY));
+                    moves.split_at(moves.partition_point(|step| label_of(*step) < ANY));
                 literal.extend_from_slice(names);
-                let any = rest.iter().take_while(|(label, _)| *label == ANY);
-                wildcard.extend(any.map(|(_, to)| *to));
+                let any = rest.iter().take_while(|step| label_of(**step) == ANY);
+                wildcard.extend(any.map(|step| target_of(*step)));
                 rules.extend_from_slice(graph.accepts.of(member as usize));
             }
             // One member's moves are sorted already.
@@ -459,11 +475,13 @@ impl Dfa {
             accept.push(rule_sets.intern(&rules));
             subsets.pending.extend_from_slice(&wildcard);
             fallback.push(subsets.enter()?);
-            for moves in literal.chunk_by(|a, b| a.0 == b.0) {
+            for moves in literal.chunk_by(|a, b| label_of(*a) == label_of(*b)) {
                 // A wildcard matches the literal key too.
-                subsets.pending.extend(moves.iter().map(|(_, to)| *to));
+                let targets = moves.iter().map(|step| target_of(*step));
+                subsets.pending.extend(targets);
                 subsets.pending.extend_from_slice(&wildcard);
-                edges.items.push((moves[0].0, subsets.enter()?));
+                let to = subsets.enter()?;
+                edges.items.push(to_move(label_of(moves[0]), to));
             }
             edges.close();
             state += 1;
@@ -481,16 +499,16 @@ impl Dfa {
     /// order, so equal rule sets encode equally. `resolved` holds the rules of
     /// each rule set, then those of states without one.
     fn minimize<'r>(&self, resolved: &'r [Vec<PointerRule>]) -> Minimal<'r> {
-        let mut kinds: Vec<&[PointerRule]> = resolved.iter().map(Vec::as_slice).collect();
-        kinds.sort_unstable();
-        kinds.dedup();
-        let kind_of: Vec<u32> = resolved
-            .iter()
-            .map(|rules| kinds.partition_point(|kind| *kind < rules.as_slice()) as u32)
-            .collect();
+        let highest = resolved.iter().filter_map(|rules| rules.last()).max();
+        let mut kinds = Sets::new(highest.map_or(0, |&rule| usize::from(rule) + 1));
+        let kind_of: Vec<u32> = resolved.iter().map(|rules| kinds.intern(rules)).collect();
         let no_rules = resolved.len() - 1;
-        let kind = |state: usize| kind_of[(self.accept[state] as usize).min(no_rules)];
-        let classes = Classes::refine(self, kinds.len(), kind);
+        let set = |state: usize| (self.accept[state] as usize).min(no_rules);
+        // No rules at all are the last kind.
+        let last = kinds.sets.len() as u32;
+        let classes = Classes::refine(self, last as usize + 1, |state| {
+            kind_of[set(state)].min(last)
+        });
         let mut numbers = Numbers {
             classes: &classes,
             number: vec![DEAD; self.fallback.len()],
@@ -507,15 +525,15 @@ impl Dfa {
             let state = state as usize;
             let fallback = numbers.of(self.fallback[state]);
             minimal.fallback.push(fallback);
-            for &(label, to) in self.edges.of(state) {
-                let to = numbers.of(to);
+            for &edge in self.edges.of(state) {
+                let to = numbers.of(target_of(edge));
                 // An edge that leads where the fallback does is dropped.
                 if to != fallback {
-                    minimal.edges.items.push((label, to));
+                    minimal.edges.items.push(to_move(label_of(edge), to));
                 }
             }
             minimal.edges.close();
-            minimal.rules.push(kinds[kind(state) as usize]);
+            minimal.rules.push(&resolved[set(state)]);
             next += 1;
         }
         minimal
@@ -531,8 +549,8 @@ impl Dfa {
                 let own = |state: u32| {
                     let edges = self.edges.of(state as usize).iter();
                     edges
-                        .map(|&(label, to)| (label, classes.of(to)))
-                        .filter(|(_, class)| *class != fallback)
+                        .map(|edge| to_move(label_of(*edge), classes.of(target_of(*edge))))
+                        .filter(|edge| target_of(*edge) != fallback)
                 };
                 own(a).cmp(own(b))
             })
@@ -635,8 +653,8 @@ impl Numbers<'_> {
 /// The automaton to encode. A state it leads to may be [`DEAD`].
 struct Minimal<'r> {
     root: u32,
-    /// By state, its edges as `(label, to)`, sorted.
-    edges: Groups<(u32, u32)>,
+    /// By state, its edges, sorted.
+    edges: Groups<Move>,
     fallback: Vec<u32>,
     rules: Vec<&'r [PointerRule]>,
 }
@@ -657,8 +675,8 @@ impl Minimal<'_> {
     /// `names` are the labels the edges number, not all of which are used.
     fn encode(&self, names: &[&str]) -> Vec<u8> {
         let mut used = vec![false; names.len()];
-        for &(label, _) in &self.edges.items {
-            used[label as usize] = true;
+        for edge in &self.edges.items {
+            used[label_of(*edge) as usize] = true;
         }
         let mut label_ids = vec![0u32; names.len()];
         let mut index = vec![false; names.len()];
@@ -681,7 +699,7 @@ impl Minimal<'_> {
                 if edges.is_empty() && self.fallback[state] == DEAD {
                     target |= LEAF;
                 }
-                if edges.iter().any(|(label, _)| index[*label as usize]) {
+                if edges.iter().any(|edge| index[label_of(*edge) as usize]) {
                     target |= DIGITS;
                 }
                 target
@@ -707,9 +725,12 @@ impl Minimal<'_> {
             end
         });
         push_words(&mut bytes, std::iter::once(0).chain(ends));
-        let label_ids = edges.iter().map(|(label, _)| label_ids[*label as usize]);
+        let label_ids = edges.iter().map(|edge| label_ids[label_of(*edge) as usize]);
         push_words(&mut bytes, label_ids);
-        push_words(&mut bytes, edges.iter().map(|(_, to)| target(*to)));
+        push_words(
+            &mut bytes,
+            edges.iter().map(|edge| target(target_of(*edge))),
+        );
         push_words(&mut bytes, [rules as u32]);
         let rules = self.rules.iter().copied().flatten();
         push_words(&mut bytes, rules.map(|rule| u32::from(*rule)));

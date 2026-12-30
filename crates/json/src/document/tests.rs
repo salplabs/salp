@@ -1038,10 +1038,10 @@ mod well_formed_path {
     }
 }
 
-/// Every member but the last of each name is shadowed and reported, in name
-/// order, for small objects and ones large enough to hash.
+/// Every member but the last of each name is shadowed, and reported in the
+/// order of what repeats it, for small objects and ones large enough to hash.
 #[test]
-fn duplicate_members_shadow_all_but_the_last_in_name_order() {
+fn duplicate_members_shadow_all_but_the_last_in_the_order_they_repeat() {
     use super::{JsonIssueKind, SHADOWED};
     for size in [3usize, 8, 9, 20, 64, 65, 300] {
         // Names repeat at different distances; `n7` and `n70` share a head.
@@ -1062,13 +1062,15 @@ fn duplicate_members_shadow_all_but_the_last_in_name_order() {
                 .join(", ")
         );
         let document = JsonDocument::parse(source.as_str());
-        let mut expected: Vec<(String, usize)> = names
+        // The nearest earlier member of the same name, by its repetition.
+        let expected: Vec<(String, usize)> = names
             .iter()
             .enumerate()
-            .filter(|(i, name)| names[i + 1..].contains(name))
-            .map(|(i, name)| (name.clone(), i))
+            .filter_map(|(i, name)| {
+                let earlier = names[..i].iter().rposition(|other| other == name)?;
+                Some((name.clone(), earlier))
+            })
             .collect();
-        expected.sort();
         let reported: Vec<String> = document
             .issues()
             .iter()
@@ -1129,7 +1131,7 @@ fn shared_key_edges_preserve_decoded_duplicates_and_diagnostic_order() {
     let third = source
         .find(r#""minecraft:variant_0002_component_enabled""#)
         .unwrap();
-    assert_eq!(spans, [third, first, second]);
+    assert_eq!(spans, [first, second, third]);
 }
 
 #[test]
