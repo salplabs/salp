@@ -2476,6 +2476,116 @@ fn incremental_updates_match_fresh_build_across_all_indexed_queries() {
         ),
     );
     assert_full_parity("block state domain edit", &session);
+
+    // 8. Random edits, additions, removals and renames
+    let mut seed = 0x2545_f491_u32;
+    let mut next = move |bound: usize| {
+        seed ^= seed << 13;
+        seed ^= seed >> 17;
+        seed ^= seed << 5;
+        seed as usize % bound
+    };
+    for step in 0..120 {
+        let entity = format!("BP/entities/{}.json", ["alpha", "beta", "gamma"][next(3)]);
+        let (path, source) = match next(6) {
+            0 | 1 => {
+                let source = entity_src(
+                    ["demo:alpha", "demo:beta", "demo:alpha_v2"][next(3)],
+                    next(3) as u32,
+                    ["demo:go", "demo:spark"][next(2)],
+                );
+                // The same facts at other places, or none while it is broken.
+                let source = match next(4) {
+                    0 => format!("\n\n{source}"),
+                    1 => source[..source.len() - 1 - next(source.len() / 2)].to_owned(),
+                    _ => source,
+                };
+                (entity, Some(source))
+            }
+            2 => (
+                "BP/scripts/main.ts".to_owned(),
+                Some(format!(
+                    "blockComponentRegistry.registerCustomComponent('demo:{}', {{}});\nentity.triggerEvent('demo:{}');\n",
+                    ["glow", "dim"][next(2)],
+                    ["go", "gone"][next(2)],
+                )),
+            ),
+            3 => (
+                "RP/texts/en_US.lang".to_owned(),
+                Some(format!(
+                    "entity.demo:{}.name=A\ndemo.unused.tip=Unused\n",
+                    ["alpha", "beta"][next(2)]
+                )),
+            ),
+            4 => (entity, None),
+            _ => {
+                let held = session.file(&entity).map(|file| file.source.to_string());
+                session.apply_file_change(&*entity, None);
+                let to = format!("BP/entities/{}.json", ["moved", "aaa"][next(2)]);
+                (to, held)
+            }
+        };
+        session.apply_file_change(path, source.map(Into::into));
+        assert_full_parity(&format!("random step {step}"), &session);
+    }
+}
+
+#[test]
+fn schema_contexts_outlive_edits_that_name_nothing_else() {
+    let entity = |name: &str, event: &str| {
+        format!(
+            r#"{{"format_version":"1.21.0","minecraft:entity":{{"description":{{"identifier":"{name}"}},"components":{{"minecraft:type_family":{{"family":["mob"]}}}},"events":{{"{event}":{{}}}}}}}}"#
+        )
+    };
+    let file = |path: &str, source: String| BedrockProjectFile {
+        path: path.into(),
+        source: source.into(),
+    };
+    let mut session = crate::ProjectIndexSession::from_files(
+        Default::default(),
+        vec![
+            file("BP/entities/a.json", entity("demo:a", "demo:go")),
+            file("BP/entities/b.json", entity("demo:b", "demo:stop")),
+        ],
+        Default::default(),
+    );
+    let query = |key: &str| IndexQuery {
+        kind: "entity".into(),
+        key: key.into(),
+        ..Default::default()
+    };
+    let names = |session: &crate::ProjectIndexSession, key: &str| {
+        session
+            .schema_context()
+            .shared_reference_values(&query(key))
+    };
+    let context = session.schema_context();
+    let identifiers = names(&session, "identifier");
+    let events = names(&session, "event");
+    assert_eq!(events.to_vec(), ["demo:go", "demo:stop"]);
+
+    // Everything moves, and nothing is named differently.
+    let moved = format!("\n\n{}", entity("demo:a", "demo:go"));
+    session.apply_file_change("BP/entities/a.json", Some(moved.into()));
+    assert!(Arc::ptr_eq(&context, &session.schema_context()));
+
+    // Only the names of the renamed event change.
+    session.apply_file_change(
+        "BP/entities/a.json",
+        Some(entity("demo:a", "demo:went").into()),
+    );
+    assert!(!Arc::ptr_eq(&context, &session.schema_context()));
+    assert_eq!(
+        names(&session, "event").to_vec(),
+        ["demo:stop", "demo:went"]
+    );
+    assert_eq!(
+        names(&session, "identifier").files_epoch(),
+        identifiers.files_epoch()
+    );
+    // The held context still answers for its own revision.
+    let held = context.shared_reference_values(&query("event"));
+    assert_eq!(held.epoch(), events.epoch());
 }
 
 #[test]

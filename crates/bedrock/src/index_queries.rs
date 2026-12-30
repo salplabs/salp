@@ -847,7 +847,11 @@ impl ActiveContext {
                 && held.path == *path
                 && held.format_version.as_deref() == format_version
                 && held.template == template
-                && held.rows == rows
+                && held.rows.len() == rows.len()
+                && held.rows.iter().zip(&rows).all(|(a, b)| match (a, b) {
+                    (Some(a), Some(b)) => a.same_references(b),
+                    (a, b) => a.is_none() && b.is_none(),
+                })
             {
                 return held;
             }

@@ -684,11 +684,7 @@ impl BedrockCatalog {
             .and_then(|_| self.reference_set_at(schema))
         {
             known = true;
-            let member = instance.as_str().is_some_and(|text| {
-                values
-                    .binary_search_by(|value| value.as_str().cmp(text))
-                    .is_ok()
-            });
+            let member = instance.as_str().is_some_and(|text| values.contains(text));
             if !member {
                 return Some(false);
             }
@@ -830,7 +826,9 @@ impl BedrockCatalog {
             found = true;
         }
         if let Some(values) = self.value_names_at(schema) {
-            metadata.property_name_values.extend(values.iter().cloned());
+            metadata
+                .property_name_values
+                .extend(values.iter().map(str::to_owned));
             found = true;
         }
         if let Some(reference) = schema.get("$ref").and_then(Schema::as_str) {

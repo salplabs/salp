@@ -40,7 +40,7 @@ pub fn feature_catalog(
         features
             .entry((namespace.to_owned(), stem.to_owned()))
             .or_default()
-            .push((version, path.clone(), identifier.to_owned()));
+            .push((version, path.to_owned(), identifier.to_owned()));
     }
     let mut entries: Vec<FeatureCatalogEntry> = features
         .into_values()

@@ -38,7 +38,7 @@ enum Source<'s> {
     Enum(EnumValues<'s>),
     /// A project reference set: sorted, without repetition.
     Names {
-        values: Arc<Vec<String>>,
+        values: crate::Names,
         descriptions: ReferenceDescriptions,
     },
 }
@@ -115,9 +115,9 @@ impl<'s> SchemaMetadataSink<'s> for ValueMenu<'s> {
         }
     }
 
-    fn record_value_set(&mut self, values: Arc<Vec<String>>, descriptions: ReferenceDescriptions) {
+    fn record_value_set(&mut self, values: crate::Names, descriptions: ReferenceDescriptions) {
         let known = self.sources.iter().any(
-            |source| matches!(source, Source::Names { values: known, .. } if Arc::ptr_eq(known, &values)),
+            |source| matches!(source, Source::Names { values: known, .. } if known.is(&values)),
         );
         if !known {
             self.sources.push(Source::Names {
@@ -195,13 +195,7 @@ impl<'s> ValueMenu<'s> {
                     rank_sorted(names, at, query, keep, &mut found);
                 }
                 Source::Names { values, .. } => {
-                    rank_sorted(
-                        values.iter().map(String::as_str),
-                        at,
-                        query,
-                        keep,
-                        &mut found,
-                    );
+                    rank_sorted(values.iter(), at, query, keep, &mut found);
                 }
             }
         }
@@ -461,15 +455,15 @@ mod tests {
     #[test]
     fn project_sets_are_shared_and_yield_to_descriptions_of_the_schema() {
         let node = SchemaArc::from_value(&json!({"enum": ["b"], "description": "of the schema"}));
-        let values = Arc::new(["a", "b", "c"].map(str::to_owned).to_vec());
+        let values: crate::Names = ["a", "b", "c"].into_iter().collect();
         let mut menu = ValueMenu::default();
-        menu.record_value_set(Arc::clone(&values), Default::default());
-        menu.record_value_set(Arc::clone(&values), Default::default());
+        menu.record_value_set(values.clone(), Default::default());
+        menu.record_value_set(values.clone(), Default::default());
         menu.record_enum(EnumValues::of(node.get()).unwrap());
         menu.end_schema();
         assert_eq!(menu.sources.len(), 2);
-        // The menu and this test hold it; no copy was made.
-        assert_eq!(Arc::strong_count(&values), 2);
+        // No copy was made.
+        assert!(matches!(&menu.sources[1], Source::Names { values: held, .. } if held.is(&values)));
         let page = menu.page("", 2);
         assert!(page.has_more);
         assert_eq!(

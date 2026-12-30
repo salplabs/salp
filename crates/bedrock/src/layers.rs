@@ -1074,7 +1074,7 @@ impl GroupSource for Layers<'_> {
             .project
             .into_iter()
             .flat_map(|project| project.store.entries_of_type(kind))
-            .map(|(path, entry)| (Cow::Borrowed(path.as_str()), entry))
+            .map(|(path, entry)| (Cow::Borrowed(path), entry))
             .collect();
         if let Some(vanilla) = self.vanilla {
             files.extend(

@@ -1,6 +1,6 @@
 //! Immutable Bedrock project view shared by the workspace and standalone sessions.
 
-use salp_bedrock_catalog::{BedrockProjectSettings, PackRoots};
+use salp_bedrock_catalog::{BedrockProjectSettings, Names, PackRoots};
 
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet};
@@ -203,9 +203,9 @@ pub struct BedrockProjectIndex {
     /// `salp.check.usedElsewhere`: what is used outside what the index sees.
     keep: Arc<salp_project_config::keep::KeepList>,
     /// Entity event names any project file uses; derived from `lightning`.
-    entity_event_uses: Arc<crate::SortedNames>,
+    entity_event_uses: Names,
     /// `identifier\0group` pairs transformations add; derived from `lightning`.
-    component_group_uses: Arc<crate::SortedNames>,
+    component_group_uses: Names,
     /// Entity properties the latest transformed build outputs declare, fresh
     /// or stale: a stale one is not in `lightning` until the next build.
     built_entity_properties: Arc<crate::SortedNames>,
@@ -300,8 +300,8 @@ pub(crate) struct BedrockProjectIndexParts {
     pub(crate) lightning: Arc<LightningStore>,
     pub(crate) context: Arc<crate::BedrockSchemaContext>,
     pub(crate) keep: Arc<salp_project_config::keep::KeepList>,
-    pub(crate) entity_event_uses: Arc<crate::SortedNames>,
-    pub(crate) component_group_uses: Arc<crate::SortedNames>,
+    pub(crate) entity_event_uses: Names,
+    pub(crate) component_group_uses: Names,
     pub(crate) built_entity_properties: Arc<crate::SortedNames>,
     pub(crate) unreferenced_translations: Arc<crate::SortedNames>,
     pub(crate) unbuilt: Arc<crate::unbuilt::UnbuiltFiles>,
@@ -462,13 +462,7 @@ impl BedrockProjectIndex {
         });
         let declared = vanilla.is_some_and(|values| values.contains(name))
             || self.built_entity_properties.contains(name)
-            || salp_bedrock_catalog::SchemaReferenceSource::project_values(
-                self.lightning.as_ref(),
-                "entity",
-                "property",
-            )
-            .binary_search_by(|value| value.as_str().cmp(name))
-            .is_ok();
+            || self.lightning.names_in("entity", "property").contains(name);
         Lookup::new(declared, self.may_change("entity"))
     }
 
@@ -581,7 +575,7 @@ impl BedrockProjectIndex {
                 || self.languages.catalogs == other.languages.catalogs)
             && shared_eq(&self.keep, &other.keep)
             // Which transformation adds which group: not in the cache values.
-            && shared_eq(&self.component_group_uses, &other.component_group_uses)
+            && self.component_group_uses == other.component_group_uses
             // Stale build outputs are not in the cache values.
             && shared_eq(&self.built_entity_properties, &other.built_entity_properties)
             // Uses are any text of a file, not only its cache values.
@@ -936,7 +930,7 @@ impl BedrockProjectIndex {
         for (file, entry) in self.lightning.entries() {
             occurrences.extend(entry.rows().filter(|row| wanted(file, row)).map(|row| {
                 PathOccurrence {
-                    file: file.clone(),
+                    file: file.to_owned(),
                     pointer: row.path.to_owned(),
                     range: row.range,
                     path: row.value.to_owned(),

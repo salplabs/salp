@@ -26,7 +26,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 
 use crate::{BedrockProjectSettings, BedrockSchemaError, PackRoots};
-use crate::{SchemaDocumentReferences, SchemaReferenceSource};
+use crate::{Names, SchemaDocumentReferences, SchemaReferenceSource};
 
 /// One answer the semantic context gave while a schema was projected. A result
 /// derived from projections stays valid in another context that gives the same
@@ -46,15 +46,15 @@ impl ContextRead {
 
 #[derive(Debug, Clone)]
 enum Read {
-    References(Box<IndexQuery>, Arc<Vec<String>>),
+    References(Box<IndexQuery>, Names),
     /// The files that define the names of a query, which descriptions show.
-    ReferencePaths(Box<IndexQuery>, Arc<ValuePaths>),
+    ReferencePaths(Box<IndexQuery>, Names),
     /// A read of a reference to files in a pack, with the inventory and roots
     /// that alone decide it. They outlive most edits, so that comparing them
     /// saves listing every file again.
     InPack(Box<(Read, PackRoots)>, Arc<BTreeSet<String>>),
     /// The files a string completion source lists.
-    CompletionSet(CompletionSource, Arc<Vec<String>>),
+    CompletionSet(CompletionSource, Names),
     Completion(CompletionSource, Arc<Value>),
     /// The active document's parsed `format_version`, which a traversal
     /// compared with an `x-salp-requires` `formatVersion` bound.
@@ -111,14 +111,37 @@ pub(crate) fn recording_reads<T>(f: impl FnOnce() -> T) -> (T, Vec<ContextRead>)
     (value, reads)
 }
 
-type SchemaValueMemo = Vec<(
-    (usize, Box<str>),
-    Arc<dyn std::any::Any + Send + Sync>,
-    crate::SchemaReferenceValues,
-)>;
+/// The value lists of one schema reference, for contexts with the same base
+/// that give the same answers. It keeps its catalog's sources alive, so their
+/// address stays unique.
+#[derive(Debug, Clone)]
+struct SchemaValues {
+    catalog: Arc<dyn std::any::Any + Send + Sync>,
+    reference: Box<str>,
+    base: ProjectionBase,
+    /// The [`BedrockSchemaContext::data`] `reads` were last checked for.
+    data: (u64, u64),
+    reads: Arc<[ContextRead]>,
+    values: crate::SchemaReferenceValues,
+}
 
-/// Read lists checked against one context, by address; each keeps its list alive.
-type VerifiedReads = BTreeMap<usize, (Arc<[ContextRead]>, bool)>;
+/// Names worked out from the project's, which they follow: they stay as they
+/// are while none of the tables they read changed.
+#[derive(Debug, Clone)]
+struct Derived {
+    /// The [`BedrockSchemaContext::data`] `epochs` were last checked for.
+    data: u64,
+    /// See [`BedrockSchemaContext::epochs`].
+    epochs: Box<[u64]>,
+    names: Names,
+}
+
+/// By serialized query.
+type DerivedNames = Arc<RwLock<BTreeMap<String, Derived>>>;
+
+/// Queries for what a file names, such as an owner being typed, add up. Past
+/// this many, those the last revision did not ask are dropped.
+const MANY_DERIVED: usize = 256;
 
 /// What projection reads from a context directly rather than through a
 /// recorded query. Results projected under one base are reusable under an
@@ -245,7 +268,7 @@ impl Place {
 pub(crate) struct DefinitionUsers {
     users: BTreeMap<String, DefinitionUser>,
     /// The project files that have each name.
-    names: Arc<BTreeMap<String, Vec<String>>>,
+    names: Names,
     prefix: String,
     outside: OutsideNames,
 }
@@ -265,11 +288,11 @@ impl DefinitionUsers {
             return Vec::new();
         }
         let name = text.strip_prefix(&self.prefix).unwrap_or(text);
-        let named: BTreeSet<&String> = self.names.get(name).into_iter().flatten().collect();
+        let named: BTreeSet<&str> = self.names.paths(name).collect();
         self.users
             .iter()
             .filter(|(_, user)| {
-                !user.files.iter().any(|file| named.contains(file))
+                !user.files.iter().any(|file| named.contains(file.as_str()))
                     && !user.vanilla.iter().any(|known| known == name)
             })
             .map(|(identifier, _)| identifier.as_str())
@@ -306,20 +329,20 @@ pub struct BedrockSchemaContext {
     pub(crate) active_entry: Option<Arc<SchemaDocumentReferences>>,
     /// Where suggestions are asked for, when names there have an owner.
     pub(crate) place: Option<Arc<Place>>,
-    queries: Arc<RwLock<BTreeMap<String, Arc<Vec<String>>>>>,
+    /// Which revision of the project's names `references` is.
+    data: u64,
+    // The rest is shared with the contexts of every active document and of
+    // later revisions, each of which checks what it reads.
+    queries: DerivedNames,
     /// The files each path reference lists. They are the same for every active
     /// document, and the first one to ask reads the inventory for all.
-    path_values: FileLists<Vec<String>>,
+    path_values: FileLists,
     /// The file behind each value of [`Self::path_values`], shared alike.
-    path_sources: FileLists<ValuePaths>,
-    /// Defining paths this context narrowed or renamed, by serialized query.
-    sources: Arc<RwLock<BTreeMap<String, Arc<ValuePaths>>>>,
+    path_sources: FileLists,
+    /// Defining paths this context narrowed or renamed.
+    sources: DerivedNames,
     completions: Arc<RwLock<BTreeMap<String, Arc<Value>>>>,
-    /// Schema reference value lists, by catalog identity and reference. Each
-    /// entry keeps its catalog's sources alive so the address stays unique.
-    schema_values: Arc<RwLock<SchemaValueMemo>>,
-    /// Verified read lists, by address; each entry keeps its list alive.
-    verified: Arc<RwLock<VerifiedReads>>,
+    schema_values: Arc<RwLock<Vec<SchemaValues>>>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize, Serialize)]
@@ -1268,10 +1291,23 @@ pub(crate) fn version_range_matches(spec: &Value, version: &str) -> Option<bool>
 }
 
 /// By serialized query.
-type FileLists<T> = Arc<Mutex<BTreeMap<String, Arc<OnceLock<Arc<T>>>>>>;
+type FileLists = Arc<Mutex<BTreeMap<String, Arc<OnceLock<Names>>>>>;
+
+/// `values` as documents write the names of `query`.
+fn written(query: &IndexQuery, mut values: Vec<String>) -> Names {
+    for value in &mut values {
+        if matches!(query.transform, Some(ValueTransform::ShortName)) {
+            *value = value.rsplit(['.', ':']).next().unwrap_or(value).to_owned();
+        }
+        if let Some(prefix) = &query.prefix {
+            *value = format!("{prefix}{value}");
+        }
+    }
+    values.into_iter().collect()
+}
 
 /// The list of `key`, which the first document to ask makes for all.
-fn file_list<T>(lists: &FileLists<T>, key: &str, make: impl FnOnce() -> T) -> Arc<T> {
+fn file_list(lists: &FileLists, key: &str, make: impl FnOnce() -> Names) -> Names {
     let list = {
         let mut lists = lists.lock().unwrap();
         match lists.get(key) {
@@ -1279,17 +1315,14 @@ fn file_list<T>(lists: &FileLists<T>, key: &str, make: impl FnOnce() -> T) -> Ar
             None => Arc::clone(lists.entry(key.to_owned()).or_default()),
         }
     };
-    Arc::clone(list.get_or_init(|| Arc::new(make())))
+    list.get_or_init(make).clone()
 }
-
-/// The project files that define each name of a query, in path order.
-type ValuePaths = BTreeMap<String, Vec<String>>;
 
 /// Where the names of a reference set are from, as menus show it. Shares the
 /// index's paths; empty for sets without provenance.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct ReferenceDescriptions {
-    paths: Arc<ValuePaths>,
+    paths: Names,
     label: String,
     key_label: String,
     unit: String,
@@ -1297,23 +1330,23 @@ pub(crate) struct ReferenceDescriptions {
 
 impl ReferenceDescriptions {
     pub(crate) fn get(&self, value: &str) -> Option<String> {
-        self.describe(self.paths.get(value)?)
+        self.describe(self.paths.paths(value))
     }
 
     /// Every described name, in order.
     pub(crate) fn iter(&self) -> impl Iterator<Item = (&str, String)> + '_ {
         self.paths
-            .iter()
-            .filter_map(|(value, defining)| Some((value.as_str(), self.describe(defining)?)))
+            .entries()
+            .filter_map(|(value, defining)| Some((value, self.describe(defining)?)))
     }
 
-    fn describe(&self, defining: &[String]) -> Option<String> {
-        match defining {
-            [] => None,
-            [path] => Some(format_reference_source(&self.label, path)),
-            _ => Some(crate::reference_presentation::format_membership_detail(
+    fn describe<'p>(&self, mut defining: impl ExactSizeIterator<Item = &'p str>) -> Option<String> {
+        match defining.len() {
+            0 => None,
+            1 => Some(format_reference_source(&self.label, defining.next()?)),
+            files => Some(crate::reference_presentation::format_membership_detail(
                 &self.key_label,
-                defining.len(),
+                files,
                 &self.unit,
             )),
         }
@@ -1333,8 +1366,10 @@ impl BedrockSchemaContext {
     ) -> Self {
         let settings = Arc::new(settings);
         let settings_id = settings_id(&settings);
+        let id = NEXT_CONTEXT_ID.fetch_add(1, Ordering::Relaxed);
         Self {
-            id: NEXT_CONTEXT_ID.fetch_add(1, Ordering::Relaxed),
+            id,
+            data: id,
             indexed: true,
             unbuilt: UnbuiltSources::among(&files),
             settings,
@@ -1347,6 +1382,33 @@ impl BedrockSchemaContext {
         }
     }
 
+    /// This context after edits that added and removed no file. What was worked
+    /// out from names that are still the same stays.
+    pub fn with_references(
+        &self,
+        references: Option<Arc<dyn SchemaReferenceSource>>,
+        custom_components: Arc<BTreeMap<String, BTreeSet<String>>>,
+    ) -> Self {
+        let id = NEXT_CONTEXT_ID.fetch_add(1, Ordering::Relaxed);
+        for derived in [&self.queries, &self.sources] {
+            let mut derived = derived.write().unwrap();
+            if derived.len() > MANY_DERIVED {
+                derived.retain(|_, held| held.data == self.data);
+            }
+        }
+        let mut context = Self {
+            id,
+            data: id,
+            references,
+            ..self.clone()
+        };
+        if self.custom_components != custom_components {
+            context.custom_components = custom_components;
+            context.completions = Default::default();
+        }
+        context
+    }
+
     /// The same inputs without a project index behind them, for a file outside
     /// any project or a project whose files are not read yet: a name missing
     /// here may still exist.
@@ -1354,6 +1416,7 @@ impl BedrockSchemaContext {
         Self {
             id: NEXT_CONTEXT_ID.fetch_add(1, Ordering::Relaxed),
             indexed: false,
+            queries: Default::default(),
             ..self
         }
     }
@@ -1390,16 +1453,11 @@ impl BedrockSchemaContext {
     pub(crate) fn admits_reference(
         &self,
         query: &IndexQuery,
-        values: &[String],
+        values: &Names,
         text: Option<&str>,
         document: &salp_json::JsonDocument,
     ) -> bool {
-        let listed = |text: &str| {
-            values
-                .binary_search_by(|value| value.as_str().cmp(text))
-                .is_ok()
-        };
-        if text.is_some_and(listed) {
+        if text.is_some_and(|text| values.contains(text)) {
             return true;
         }
         text.is_some_and(|text| self.declares(query, text))
@@ -1506,11 +1564,6 @@ impl BedrockSchemaContext {
             active: Some(Arc::new(ActiveDocument { path })),
             document_version: DocumentVersion::parse(format_version),
             active_entry: entry.map(Arc::new),
-            queries: Default::default(),
-            sources: Default::default(),
-            completions: Default::default(),
-            schema_values: Default::default(),
-            verified: Default::default(),
             ..self.clone()
         }
     }
@@ -1527,52 +1580,20 @@ impl BedrockSchemaContext {
         }
     }
 
-    /// Whether this context gives every recorded answer again. Cached entries
-    /// share read lists, so each list is verified once per context.
-    #[inline]
-    pub(crate) fn answers_match(&self, reads: &Arc<[ContextRead]>) -> bool {
-        // Records of format-bounded members read only the format version:
-        // answered here, without the memo's lock.
-        let mut versions_only = true;
-        for read in reads.iter() {
-            match read.read {
-                Read::FormatVersion(version) if version != self.document_version => return false,
-                Read::FormatVersion(_) => {}
-                _ => {
-                    versions_only = false;
-                    break;
-                }
-            }
-        }
-        versions_only || self.project_answers_match(reads)
-    }
-
-    /// [`Self::answers_match`] for reads of the project, checked once.
-    fn project_answers_match(&self, reads: &Arc<[ContextRead]>) -> bool {
-        let address = reads.as_ptr() as usize;
-        if let Some((_, matches)) = self.verified.read().unwrap().get(&address) {
-            return *matches;
-        }
-        // Project lists are memoized by the reference source, so a matching
-        // answer is usually the very list that was recorded.
-        let matches = reads.iter().all(|read| self.answers(&read.key, &read.read));
-        self.verified
-            .write()
-            .unwrap()
-            .insert(address, (Arc::clone(reads), matches));
-        matches
+    /// Whether this context gives every recorded answer again. Names answer
+    /// with their epochs, so this costs a few lookups.
+    pub(crate) fn answers_match(&self, reads: &[ContextRead]) -> bool {
+        reads.iter().all(|read| self.answers(&read.key, &read.read))
     }
 
     /// Whether this context gives the answer `read` recorded under `key`.
     fn answers(&self, key: &str, read: &Read) -> bool {
         match read {
             Read::References(query, values) => {
-                let current = self.query_values_keyed(query, &key[1..]);
-                Arc::ptr_eq(&current, values) || *current == **values
+                self.query_values_keyed(query, &key[1..]).same_names(values)
             }
             Read::ReferencePaths(query, paths) => {
-                let current = self.value_paths(query, &key[1..]);
-                Arc::ptr_eq(&current, paths) || *current == **paths
+                self.value_paths(query, &key[1..]).same_files(paths)
             }
             Read::InPack(inner, files) => {
                 let (inner, roots) = &**inner;
@@ -1580,8 +1601,7 @@ impl BedrockSchemaContext {
                     || self.answers(key, inner)
             }
             Read::CompletionSet(source, values) => {
-                let current = self.file_values(source, &key[1..]);
-                Arc::ptr_eq(&current, values) || *current == **values
+                self.file_values(source, &key[1..]).same_names(values)
             }
             Read::Completion(source, value) => {
                 let current = self.completion_value(source);
@@ -1618,7 +1638,6 @@ impl BedrockSchemaContext {
         Self {
             id: NEXT_CONTEXT_ID.fetch_add(1, Ordering::Relaxed),
             document_version: version,
-            verified: Default::default(),
             ..self.clone()
         }
     }
@@ -1661,7 +1680,7 @@ impl BedrockSchemaContext {
 
     /// Query retained reference inputs. Results are sorted and deduplicated.
     pub fn reference_values(&self, query: &IndexQuery) -> Vec<String> {
-        (*self.recorded_reference_set(query)).clone()
+        self.recorded_reference_set(query).to_vec()
     }
 
     /// The patterns `salp.check.definedElsewhere` lists for `query`, if it lists any.
@@ -1713,16 +1732,15 @@ impl BedrockSchemaContext {
                 }
                 Some(())
             };
-            let paths = references.project_value_paths(kind, &used_by.key);
-            for path in paths.get(definition).into_iter().flatten() {
+            for path in references.names(kind, &used_by.key).paths(definition) {
                 user(&|key| references.reference_values(kind, Some(path), key))?;
             }
-            let replaced = references.project_values(kind, "identifier");
+            let replaced = references.names(kind, "identifier");
             for (identifier, members) in vanilla_definitions(kind).into_iter().flatten() {
                 let uses = members
                     .get(&used_by.key)
                     .is_some_and(|used| used.iter().any(|name| name == definition));
-                if uses && replaced.binary_search(identifier).is_err() {
+                if uses && !replaced.contains(identifier) {
                     user(&|key| members.get(key).cloned().unwrap_or_default())?;
                 }
             }
@@ -1733,7 +1751,7 @@ impl BedrockSchemaContext {
     /// The project's users of the definition an owned `query` is for that don't
     /// have `text`, by identifier. Empty while a build may add names to them,
     /// and for a name from outside the project.
-    pub(crate) fn users_lacking(&self, query: &IndexQuery, text: &str) -> Arc<Vec<String>> {
+    pub(crate) fn users_lacking(&self, query: &IndexQuery, text: &str) -> Names {
         if query.used_by.is_none() {
             return Default::default();
         }
@@ -1751,35 +1769,31 @@ impl BedrockSchemaContext {
         if self.may_miss(query, true, None) {
             return None;
         }
-        let paths = |kind: &str, key: &str| references.project_value_paths(kind, key);
-        let owners = paths(&query.kind, "identifier");
+        let owners = references.names(&query.kind, "identifier");
         // By identifier: a pack may define an entity once more for older versions
         // of the game, with fewer names, and an attachable may share the
         // identifier of the entity its item throws.
         let mut users: BTreeMap<String, DefinitionUser> = BTreeMap::new();
         for kind in &used_by.kinds {
-            for path in paths(kind, &used_by.key)
-                .get(definition)
-                .into_iter()
-                .flatten()
-            {
+            for path in references.names(kind, &used_by.key).paths(definition) {
                 let values = |key: &str| references.reference_values(kind, Some(path), key);
                 let identifier = values("identifier").into_iter().next();
                 let user = users
-                    .entry(identifier.unwrap_or_else(|| path.clone()))
+                    .entry(identifier.unwrap_or_else(|| path.to_owned()))
                     .or_default();
                 match &used_by.through {
-                    None if *kind == query.kind => user.files.push(path.clone()),
+                    None if *kind == query.kind => user.files.push(path.to_owned()),
                     None => {}
                     Some(through) => {
                         for owner in values(through) {
-                            match owners.get(&owner) {
-                                Some(files) => user.files.extend(files.iter().cloned()),
-                                None => user.vanilla.extend(
+                            let files = owners.paths(&owner);
+                            if files.len() == 0 {
+                                user.vanilla.extend(
                                     self.members(&query.kind, &owner, &query.key)
                                         .unwrap_or_default(),
-                                ),
+                                );
                             }
+                            user.files.extend(files.map(str::to_owned));
                         }
                     }
                 }
@@ -1787,7 +1801,7 @@ impl BedrockSchemaContext {
         }
         Some(DefinitionUsers {
             users,
-            names: paths(&query.kind, &query.key),
+            names: references.names(&query.kind, &query.key),
             prefix: query.prefix.clone().unwrap_or_default(),
             outside: self.outside_names(query),
         })
@@ -1799,8 +1813,9 @@ impl BedrockSchemaContext {
         let owner = query.owned_by.as_ref()?;
         let references = self.references.as_ref()?;
         let defining = |kind: &str, key: &str, name: &str| {
-            let paths = references.project_value_paths(kind, key);
-            paths.get(name).cloned().unwrap_or_default()
+            let names = references.names(kind, key);
+            let paths: Vec<String> = names.paths(name).map(str::to_owned).collect();
+            paths
         };
         let Some(used_by) = &query.used_by else {
             return Some(defining(&query.kind, "identifier", owner));
@@ -1848,43 +1863,112 @@ impl BedrockSchemaContext {
     }
 
     /// [`Self::reference_values`] without the copy, for membership tests.
-    pub fn shared_reference_values(&self, query: &IndexQuery) -> Arc<Vec<String>> {
+    pub fn shared_reference_values(&self, query: &IndexQuery) -> Names {
         // Plain project-scope queries already come from the shared reference
         // source. When no read recorder is active (such as mcfunction
         // validation), read them directly without serializing a cache key or
         // cloning the query.
-        if !is_recording_reads()
-            && query.path.is_none()
-            && query.scope == QueryScope::Project
-            && query.transform.is_none()
-            && query.prefix.is_none()
-            && query.owner.is_none()
-            && self.declared(query).is_none()
-        {
-            return self
-                .references
-                .as_ref()
-                .map_or_else(Default::default, |references| {
-                    references.project_values(&query.kind, &query.key)
-                });
+        if !is_recording_reads() && query.lacking.is_none() && query.owned_by.is_none() {
+            if let Some(names) = self.plain_names(query) {
+                return names;
+            }
         }
         self.recorded_reference_set(query)
     }
 
-    pub(crate) fn recorded_reference_set(&self, query: &IndexQuery) -> Arc<Vec<String>> {
+    /// The names of `query` when it asks for all of the project's as they are.
+    fn plain_names(&self, query: &IndexQuery) -> Option<Names> {
+        let plain = query.path.is_none()
+            && query.scope == QueryScope::Project
+            && query.transform.is_none()
+            && query.prefix.is_none()
+            && query.owner.is_none()
+            && self.declared(query).is_none();
+        plain.then(|| self.project_names(&query.kind, &query.key))
+    }
+
+    fn project_names(&self, kind: &str, key: &str) -> Names {
+        self.references
+            .as_ref()
+            .map_or_else(Default::default, |references| references.names(kind, key))
+    }
+
+    /// The epochs of every table of the project the answer to `query` reads:
+    /// it stays the same as long as they do.
+    fn epochs(&self, query: &IndexQuery) -> Box<[u64]> {
+        let mut epochs = Vec::new();
+        let mut read = |kind: &str, key: &str| {
+            epochs.push(self.project_names(kind, key).files_epoch());
+        };
+        if query.path.is_some() {
+            return Default::default();
+        }
+        read(&query.kind, &query.key);
+        if query.owned_by.is_some() {
+            read(&query.kind, "identifier");
+            if let Some(used_by) = &query.used_by {
+                read(&query.kind, TRANSFORMED_KEY);
+                for kind in &used_by.kinds {
+                    for key in [&*used_by.key, &*query.key, "identifier", TRANSFORMED_KEY] {
+                        read(kind, key);
+                    }
+                    if let Some(through) = &used_by.through {
+                        read(kind, through);
+                    }
+                }
+            }
+        }
+        epochs.into()
+    }
+
+    /// What `make` works out for `query`, whose serialized form is `key`,
+    /// unless `held` has it from the same tables.
+    fn derived(
+        &self,
+        held: &DerivedNames,
+        query: &IndexQuery,
+        key: &str,
+        make: impl FnOnce() -> Names,
+    ) -> Names {
+        let document = |path: &ReferencePath| path.base == ReferencePathBase::Document;
+        let key = if query.scope == QueryScope::Pack || query.path.as_ref().is_some_and(document) {
+            let active = self.active.as_ref().map_or("", |active| &active.path);
+            Cow::Owned(format!("{key}\n{active}"))
+        } else {
+            Cow::Borrowed(key)
+        };
+        if let Some(held) = held.read().unwrap().get(&*key) {
+            if held.data == self.data {
+                return held.names.clone();
+            }
+        }
+        let epochs = self.epochs(query);
+        if let Some(held) = held.write().unwrap().get_mut(&*key) {
+            if held.epochs == epochs {
+                held.data = self.data;
+                return held.names.clone();
+            }
+        }
+        let names = make();
+        let derived = Derived {
+            data: self.data,
+            epochs,
+            names: names.clone(),
+        };
+        held.write().unwrap().insert(key.into_owned(), derived);
+        names
+    }
+
+    pub(crate) fn recorded_reference_set(&self, query: &IndexQuery) -> Names {
         self.recorded_reference_set_keyed(query, &query_key(query))
     }
 
     /// [`Self::recorded_reference_set`] with the query's [`query_key`], which
     /// validators compute once per reference keyword.
-    pub(crate) fn recorded_reference_set_keyed(
-        &self,
-        query: &IndexQuery,
-        key: &Arc<str>,
-    ) -> Arc<Vec<String>> {
+    pub(crate) fn recorded_reference_set_keyed(&self, query: &IndexQuery, key: &Arc<str>) -> Names {
         let values = self.query_values_keyed(query, &key[1..]);
         if is_recording_reads() {
-            let read = Read::References(Box::new(query.clone()), Arc::clone(&values));
+            let read = Read::References(Box::new(query.clone()), values.clone());
             record_reads(&[ContextRead {
                 key: Arc::clone(key),
                 read: self.read_of(query, read),
@@ -1922,11 +2006,11 @@ impl BedrockSchemaContext {
 
     /// The files that define each name of `query`, as a recorded read: a file
     /// can move without changing any name.
-    fn recorded_value_paths(&self, query: &IndexQuery) -> Arc<ValuePaths> {
+    fn recorded_value_paths(&self, query: &IndexQuery) -> Names {
         let key = query_key(query);
         let paths = self.value_paths(query, &key[1..]);
         if is_recording_reads() {
-            let read = Read::ReferencePaths(Box::new(query.clone()), Arc::clone(&paths));
+            let read = Read::ReferencePaths(Box::new(query.clone()), paths.clone());
             record_reads(&[ContextRead {
                 key: format!("p{}", &key[1..]).into(),
                 read: self.read_of(query, read),
@@ -1937,93 +2021,68 @@ impl BedrockSchemaContext {
 
     /// The files that define each name of `query`, whose serialized form is
     /// `key`.
-    fn value_paths(&self, query: &IndexQuery, key: &str) -> Arc<ValuePaths> {
+    fn value_paths(&self, query: &IndexQuery, key: &str) -> Names {
         if query.path.is_none()
             && query.scope == QueryScope::Project
             && query.owned_by.is_none()
             && query.transform.is_none()
             && query.prefix.is_none()
         {
-            // Memoized by the reference source, and shared by every document.
-            return self
-                .references
-                .as_ref()
-                .map_or_else(Default::default, |references| {
-                    references.project_value_paths(&query.kind, &query.key)
-                });
+            return self.project_names(&query.kind, &query.key);
         }
         if let Some(spec) = &query.path {
-            if spec.base == ReferencePathBase::Pack {
-                return file_list(&self.path_sources, key, || {
-                    self.file_value_paths(query, key, spec)
-                });
-            }
+            let make = || self.file_value_paths(query, key, spec);
+            return match spec.base {
+                ReferencePathBase::Pack => file_list(&self.path_sources, key, make),
+                ReferencePathBase::Document => self.derived(&self.sources, query, key, make),
+            };
         }
-        if let Some(paths) = self.sources.read().unwrap().get(key) {
-            return Arc::clone(paths);
-        }
-        let paths = if let Some(spec) = &query.path {
-            self.file_value_paths(query, key, spec)
-        } else if query.scope == QueryScope::Document {
+        if query.scope == QueryScope::Document {
             let active = self.active.as_ref().map(|active| &active.path);
-            active.map_or_else(Default::default, |path| {
+            return active.map_or_else(Default::default, |path| {
                 let values = self.query_values_keyed(query, key);
-                values
-                    .iter()
-                    .map(|value| (value.clone(), vec![path.clone()]))
-                    .collect()
-            })
-        } else {
+                let values = values.iter();
+                Names::with_paths(values.map(|value| (value.to_owned(), vec![path.clone()])))
+            });
+        }
+        self.derived(&self.sources, query, key, || {
             let directory = match query.scope {
                 QueryScope::Project => None,
                 QueryScope::Pack => self.active_pack_texts_directory(),
                 other => query_pack_directory(&self.roots, other),
             };
             self.project_paths_within(query, directory.as_deref())
-        };
-        let paths = Arc::new(paths);
-        self.sources
-            .write()
-            .unwrap()
-            .insert(key.to_owned(), Arc::clone(&paths));
-        paths
+        })
     }
 
     /// The file each value of a path reference names.
-    fn file_value_paths(&self, query: &IndexQuery, key: &str, spec: &ReferencePath) -> ValuePaths {
-        self.query_values_keyed(query, key)
-            .iter()
-            .filter_map(|value| {
-                let path = self.resolve_file_reference(spec, value)?;
-                Some((value.clone(), vec![path]))
-            })
-            .collect()
+    fn file_value_paths(&self, query: &IndexQuery, key: &str, spec: &ReferencePath) -> Names {
+        let values = self.query_values_keyed(query, key);
+        Names::with_paths(values.iter().filter_map(|value| {
+            let path = self.resolve_file_reference(spec, value)?;
+            Some((value.to_owned(), vec![path]))
+        }))
     }
 
     /// The files below `directory` that define each name of `query`, by the
     /// name as documents write it.
-    fn project_paths_within(&self, query: &IndexQuery, directory: Option<&str>) -> ValuePaths {
-        let mut found = ValuePaths::new();
-        let Some(references) = &self.references else {
-            return found;
-        };
+    fn project_paths_within(&self, query: &IndexQuery, directory: Option<&str>) -> Names {
+        let mut found = BTreeMap::new();
         let owners = self.owner_paths(query);
-        for (raw, defining) in references
-            .project_value_paths(&query.kind, &query.key)
-            .iter()
-        {
+        for (raw, defining) in self.project_names(&query.kind, &query.key).entries() {
             let defining: Vec<String> = defining
-                .iter()
                 .filter(|path| {
                     directory.is_none_or(|directory| path_in_directory(path, directory))
-                        && owners.as_ref().is_none_or(|owners| owners.contains(path))
+                        && owners
+                            .as_ref()
+                            .is_none_or(|owners| owners.iter().any(|owner| owner == path))
                 })
-                .cloned()
+                .map(str::to_owned)
                 .collect();
             if defining.is_empty() {
                 continue;
             }
-            let mut value = raw.clone();
+            let mut value = raw.to_owned();
             if matches!(query.transform, Some(ValueTransform::ShortName)) {
                 value = value.rsplit(['.', ':']).next().unwrap_or(&value).to_owned();
             }
@@ -2032,7 +2091,7 @@ impl BedrockSchemaContext {
             }
             found.entry(value).or_insert(defining);
         }
-        found
+        Names::with_paths(found)
     }
 
     fn active_workspace_path(&self) -> Option<String> {
@@ -2071,9 +2130,6 @@ impl BedrockSchemaContext {
         if query.kind.is_empty() || query.key.is_empty() {
             return Vec::new();
         }
-        let Some(references) = &self.references else {
-            return Vec::new();
-        };
         let value = match query.prefix.as_deref() {
             Some(prefix) => match value.strip_prefix(prefix) {
                 Some(value) => value,
@@ -2081,21 +2137,21 @@ impl BedrockSchemaContext {
             },
             None => value,
         };
-        let paths = references.project_value_paths(&query.kind, &query.key);
+        let names = self.project_names(&query.kind, &query.key);
         if matches!(query.transform, Some(ValueTransform::ShortName)) {
-            let mut found = Vec::new();
-            for (raw, defining) in paths.iter() {
+            let mut found: Vec<String> = Vec::new();
+            for (raw, defining) in names.entries() {
                 if raw.rsplit(['.', ':']).next() == Some(value) {
                     for path in defining {
-                        if !found.contains(path) {
-                            found.push(path.clone());
+                        if !found.iter().any(|known| known == path) {
+                            found.push(path.to_owned());
                         }
                     }
                 }
             }
             found
         } else {
-            paths.get(value).cloned().unwrap_or_default()
+            names.paths(value).map(str::to_owned).collect()
         }
     }
 
@@ -2147,64 +2203,111 @@ impl BedrockSchemaContext {
         reference: &str,
         compute: impl FnOnce() -> crate::SchemaReferenceValues,
     ) -> crate::SchemaReferenceValues {
-        let catalog_ptr = Arc::as_ptr(&catalog) as *const () as usize;
-        if let Some((_, _, values)) = self
+        let base = self.projection_base();
+        let same = |held: &SchemaValues| {
+            Arc::ptr_eq(&held.catalog, &catalog)
+                && *held.reference == *reference
+                && held.base == base
+        };
+        // The context's own id too: its document is not in the project's data.
+        let data = (self.id, self.data);
+        let held = self
             .schema_values
             .read()
             .unwrap()
             .iter()
-            .find(|((ptr, name), _, _)| *ptr == catalog_ptr && name.as_ref() == reference)
-        {
-            return values.clone();
+            .find(|held| same(held))
+            .cloned();
+        if let Some(held) = held {
+            if held.data == data {
+                record_reads(&held.reads);
+                return held.values;
+            }
+            if self.answers_match(&held.reads) {
+                record_reads(&held.reads);
+                let mut entries = self.schema_values.write().unwrap();
+                if let Some(held) = entries.iter_mut().find(|held| same(held)) {
+                    held.data = data;
+                }
+                return held.values;
+            }
         }
-        let values = compute();
+        let (values, reads) = recording_reads(compute);
+        record_reads(&reads);
+        let made = SchemaValues {
+            data,
+            reads: reads.into(),
+            values: values.clone(),
+            base,
+            reference: reference.into(),
+            catalog: Arc::clone(&catalog),
+        };
         let mut entries = self.schema_values.write().unwrap();
-        if let Some((_, _, existing)) = entries
-            .iter()
-            .find(|((ptr, name), _, _)| *ptr == catalog_ptr && name.as_ref() == reference)
-        {
-            return existing.clone();
+        match entries.iter_mut().find(|held| same(held)) {
+            Some(held) => *held = made,
+            None => entries.push(made),
         }
-        entries.push(((catalog_ptr, Box::from(reference)), catalog, values.clone()));
         values
     }
 
-    /// The values of `query`, cached by its serialized `key`.
-    fn query_values_keyed(&self, query: &IndexQuery, key: &str) -> Arc<Vec<String>> {
-        if let Some(values) = self.queries.read().unwrap().get(key) {
-            return Arc::clone(values);
-        }
-        let key = key.to_owned();
+    /// The values of `query`, whose serialized form is `key`.
+    fn query_values_keyed(&self, query: &IndexQuery, key: &str) -> Names {
         if let Some(path) = &query.path {
             if path.base == ReferencePathBase::Document {
-                let Some(source) = self.active_workspace_path() else {
-                    return Arc::new(Vec::new());
-                };
-                let values = self
-                    .files
-                    .iter()
-                    .filter(|target| *target != &source && path.matches_document_file(target))
-                    .map(|target| {
+                return self.derived(&self.queries, query, key, || {
+                    let Some(source) = self.active_workspace_path() else {
+                        return Names::default();
+                    };
+                    let targets = self
+                        .files
+                        .iter()
+                        .filter(|target| *target != &source && path.matches_document_file(target));
+                    let relative = targets.map(|target| {
                         salp_project_config::extension::relative_transformer_path(&source, target)
-                    })
-                    .collect();
-                return self.store_query_values(query, key, values);
+                    });
+                    written(query, relative.collect())
+                });
             }
-            let values = self.file_values(&path.files_completion_source(), &key);
+            let values = self.file_values(&path.files_completion_source(), key);
             if query.prefix.is_some() || query.transform.is_some() {
-                return self.store_query_values(query, key, values.to_vec());
+                return self.derived(&self.queries, query, key, || {
+                    written(query, values.to_vec())
+                });
             }
-            self.queries
-                .write()
-                .unwrap()
-                .insert(key, Arc::clone(&values));
             return values;
         }
+        let owned = query.lacking.is_some() || query.owned_by.is_some();
+        if query.scope == QueryScope::Document && !owned {
+            return written(query, self.document_values(query));
+        }
+        if !owned {
+            if let Some(names) = self.plain_names(query) {
+                return names;
+            }
+        }
+        self.derived(&self.queries, query, key, || self.derive(query))
+    }
+
+    /// The active document's names, which replace those it has in the index
+    /// even when it has no `kind` or `key`.
+    fn document_values(&self, query: &IndexQuery) -> Vec<String> {
+        if let Some(entry) = &self.active_entry {
+            let values = (entry.kind == query.kind).then(|| entry.values.get(&query.key));
+            return values.flatten().cloned().unwrap_or_default();
+        }
+        let (Some(active), Some(references)) = (&self.active, &self.references) else {
+            return Vec::new();
+        };
+        references.reference_values(&query.kind, Some(&active.path), &query.key)
+    }
+
+    /// The values of a `query` that selects from the project's names or
+    /// changes them. Reads no table [`Self::epochs`] leaves out.
+    fn derive(&self, query: &IndexQuery) -> Names {
         if let Some(name) = &query.lacking {
             let users = self.users(query);
             let lacking = users.iter().flat_map(|users| users.lacking(name));
-            let lacking = lacking.map(str::to_owned).collect();
-            return self.store_query_values(&IndexQuery::default(), key, lacking);
+            return lacking.collect();
         }
         if let Some(owner) = &query.owned_by {
             let values = match &query.used_by {
@@ -2214,31 +2317,10 @@ impl BedrockSchemaContext {
                     .users_members(query, used_by, owner)
                     .map(|_| vec![owner.clone()]),
                 Some(used_by) => self.users_members(query, used_by, owner),
-            }
-            .unwrap_or_default();
-            return self.store_query_values(query, key, values);
+            };
+            return written(query, values.unwrap_or_default());
         }
-        let configured = self.declared(query);
-        if query.scope == QueryScope::Project
-            && configured.is_none()
-            && query.owner.is_none()
-            && query.transform.is_none()
-            && query.prefix.is_none()
-        {
-            // Sorted and deduplicated already, and shared by every document.
-            let values = self
-                .references
-                .as_ref()
-                .map_or_else(Default::default, |references| {
-                    references.project_values(&query.kind, &query.key)
-                });
-            self.queries
-                .write()
-                .unwrap()
-                .insert(key, Arc::clone(&values));
-            return values;
-        }
-        if query.scope == QueryScope::Pack || query.scope.pack_type().is_some() {
+        if query.scope != QueryScope::Project {
             let directory = if query.scope == QueryScope::Pack {
                 self.active_pack_texts_directory()
             } else {
@@ -2251,82 +2333,29 @@ impl BedrockSchemaContext {
                     })
                 })
                 .unwrap_or_default();
-            return self.store_query_values(query, key, values);
+            return written(query, values);
         }
-        let file = (query.scope == QueryScope::Document)
-            .then(|| self.active.as_ref().map(|active| active.path.as_str()))
-            .flatten();
-        let mut values = if let Some(entry) = self
-            .active_entry
-            .as_ref()
-            .filter(|_| query.scope == QueryScope::Document)
-        {
-            // The active entry replaces the indexed document, even when its
-            // kind/key is absent. Do not fetch and clone values only to discard
-            // them immediately in favor of this authoritative overlay.
-            if entry.kind == query.kind {
-                entry.values.get(&query.key).cloned().unwrap_or_default()
-            } else {
-                Vec::new()
-            }
-        } else if query.scope == QueryScope::Document && file.is_none() {
-            Vec::new()
-        } else {
-            self.references
-                .as_ref()
-                .map(|references| references.reference_values(&query.kind, file, &query.key))
-                .unwrap_or_default()
-        };
-        if query.scope == QueryScope::Project {
-            // Editors suggest the declared names that are no patterns.
+        let mut values = self.project_names(&query.kind, &query.key).to_vec();
+        // Editors suggest the declared names that are no patterns.
+        values.extend(
+            self.declared(query)
+                .into_iter()
+                .flatten()
+                .filter(|name| !name.contains(['*', '?', '\\']))
+                .cloned(),
+        );
+        // Until its owner is known, a name may be any entity's.
+        if query.owner.is_some() {
             values.extend(
-                configured
+                vanilla_definitions(&query.kind)
                     .into_iter()
+                    .flat_map(BTreeMap::values)
+                    .filter_map(|members| members.get(&query.key))
                     .flatten()
-                    .filter(|name| !name.contains(['*', '?', '\\']))
                     .cloned(),
             );
-            // Until its owner is known, a name may be any entity's.
-            if query.owner.is_some() {
-                values.extend(
-                    vanilla_definitions(&query.kind)
-                        .into_iter()
-                        .flat_map(BTreeMap::values)
-                        .filter_map(|members| members.get(&query.key))
-                        .flatten()
-                        .cloned(),
-                );
-            }
         }
-        self.store_query_values(query, key, values)
-    }
-
-    fn store_query_values(
-        &self,
-        query: &IndexQuery,
-        cache_key: String,
-        mut values: Vec<String>,
-    ) -> Arc<Vec<String>> {
-        for value in &mut values {
-            if matches!(query.transform, Some(ValueTransform::ShortName)) {
-                *value = value.rsplit(['.', ':']).next().unwrap_or(value).to_owned();
-            }
-            if let Some(prefix) = &query.prefix {
-                *value = format!("{prefix}{value}");
-            }
-        }
-        let values: Arc<Vec<_>> = Arc::new(
-            values
-                .into_iter()
-                .collect::<BTreeSet<_>>()
-                .into_iter()
-                .collect(),
-        );
-        self.queries
-            .write()
-            .unwrap()
-            .insert(cache_key, Arc::clone(&values));
-        values
+        written(query, values)
     }
 
     /// `texts` beside the active file, in project-relative form.
@@ -2358,7 +2387,11 @@ impl BedrockSchemaContext {
     }
 
     fn completion_value(&self, source: &CompletionSource) -> Arc<Value> {
-        let key = serde_json::to_string(source).expect("typed completion source serializes");
+        let mut key = serde_json::to_string(source).expect("typed completion source serializes");
+        if matches!(source, CompletionSource::Template { .. }) {
+            // It can name the file.
+            key.extend(self.active.iter().flat_map(|active| ["\n", &active.path]));
+        }
         if let Some(value) = self.completions.read().unwrap().get(&key) {
             return Arc::clone(value);
         }
@@ -2371,10 +2404,7 @@ impl BedrockSchemaContext {
     }
 
     /// The strings a [`COMPLETION_SET_KEYWORD`] marker's source offers.
-    pub(crate) fn completion_set_for(
-        &self,
-        marker: crate::schema_ir::Schema<'_>,
-    ) -> Option<Arc<Vec<String>>> {
+    pub(crate) fn completion_set_for(&self, marker: crate::schema_ir::Schema<'_>) -> Option<Names> {
         self.completion_set(&CompletionSource::deserialize(marker).ok()?)
     }
 
@@ -2391,7 +2421,7 @@ impl BedrockSchemaContext {
 
     /// The sorted strings a string-valued completion source offers, or `None`
     /// for sources that produce object properties.
-    fn completion_set(&self, source: &CompletionSource) -> Option<Arc<Vec<String>>> {
+    fn completion_set(&self, source: &CompletionSource) -> Option<Names> {
         let values = match source {
             CompletionSource::Files {
                 output: FileOutput::Properties,
@@ -2404,7 +2434,7 @@ impl BedrockSchemaContext {
                 if is_recording_reads() {
                     record_reads(&[ContextRead {
                         key: format!("f{key}").into(),
-                        read: Read::CompletionSet(source.clone(), Arc::clone(&values)),
+                        read: Read::CompletionSet(source.clone(), values.clone()),
                     }]);
                 }
                 return Some(values);
@@ -2418,16 +2448,16 @@ impl BedrockSchemaContext {
                     key: "uuid".into(),
                     read: Read::Volatile,
                 }]);
-                return Some(Arc::new(vec![uuid::Uuid::new_v4().to_string()]));
+                return Some([uuid::Uuid::new_v4().to_string()].into_iter().collect());
             }
             _ => return None,
         };
-        Some(Arc::new(values.into_iter().collect()))
+        Some(values.into_iter().collect())
     }
 
     /// The files `source` lists, read from the inventory once for every active
     /// document. `key` is unique to the source or the query that has it.
-    fn file_values(&self, source: &CompletionSource, key: &str) -> Arc<Vec<String>> {
+    fn file_values(&self, source: &CompletionSource, key: &str) -> Names {
         file_list(&self.path_values, key, || {
             let values = self.file_completion_values(source).unwrap_or_default();
             values.into_iter().collect()
@@ -3472,7 +3502,7 @@ mod test_inputs {
                 .flat_map(|(_, values)| values.clone())
                 .collect()
         }
-        fn project_value_paths(&self, kind: &str, key: &str) -> Arc<BTreeMap<String, Vec<String>>> {
+        fn names(&self, kind: &str, key: &str) -> Names {
             let mut paths: BTreeMap<String, Vec<String>> = BTreeMap::new();
             for ((entry_kind, entry_path, entry_key), values) in &self.0 {
                 if entry_kind != kind || entry_key != key {
@@ -3485,7 +3515,7 @@ mod test_inputs {
                     }
                 }
             }
-            Arc::new(paths)
+            Names::with_paths(paths)
         }
         fn block_state_domains(&self, _block: &str) -> Option<BTreeMap<String, Vec<Value>>> {
             None
@@ -3509,7 +3539,7 @@ pub(crate) fn editor_values(context: &BedrockSchemaContext, schema: &Value) -> V
             let query = IndexQuery::deserialize(schema.get(REFERENCE_SET_KEYWORD)?).ok()?;
             Some(context.recorded_reference_set(&query))
         })
-        .map_or(Value::Null, |values| json!(*values))
+        .map_or(Value::Null, |values| json!(values.to_vec()))
 }
 
 #[cfg(test)]
@@ -4433,7 +4463,7 @@ mod tests {
                     .clone(),
             )
             .unwrap();
-            assert_eq!(*context.recorded_reference_set(&query), ["demo:tick"]);
+            assert_eq!(context.reference_values(&query), ["demo:tick"]);
             let validator =
                 crate::catalog::TestValidator::with_context(&schema, Arc::clone(&context));
             for valid in [

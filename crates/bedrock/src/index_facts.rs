@@ -1,7 +1,6 @@
 //! Catalog and extraction rules shared by standalone pack sessions and the
 //! workspace database. Inputs are immutable views of the current revision.
 use crate::lightning_cache::InventoryNeed;
-use crate::pack_spider::SharedLightningEntry;
 use crate::project_index::{ends_with_ignore_ascii_case, is_script_path, ProjectTranslations};
 use crate::PackRoots;
 use std::collections::{BTreeMap, BTreeSet};
@@ -61,21 +60,19 @@ pub(crate) fn is_language_catalog_path(path: &str) -> bool {
     path.rsplit('/').next() == Some("languages.json")
 }
 
-pub(crate) fn add_components(
-    components: &mut BTreeMap<String, BTreeSet<String>>,
-    entry: &crate::LightningFileEntry,
-) {
-    for (key, kind) in [
+/// The custom components scripts register, by the kind of file that uses them.
+pub(crate) fn custom_components(
+    store: &crate::LightningStore,
+) -> BTreeMap<String, BTreeSet<String>> {
+    [
         ("blockCustomComponent", "block"),
         ("itemCustomComponent", "item"),
-    ] {
-        for name in entry.data(key).into_iter().flatten() {
-            components
-                .entry(kind.into())
-                .or_default()
-                .insert(name.to_owned());
-        }
-    }
+    ]
+    .into_iter()
+    .map(|(key, kind)| (kind.to_owned(), store.kind_values("script", key)))
+    .filter(|(_, names)| !names.is_empty())
+    .map(|(kind, names)| (kind, names.into_iter().collect()))
+    .collect()
 }
 
 /// Cache keys of the entity events a file uses.
@@ -87,49 +84,33 @@ pub(crate) const EVENT_USE_KEYS: &[&str] = &[
     "spawnedEntityEvent",
 ];
 
-pub(crate) fn event_names<'a>(
-    entries: impl Iterator<Item = &'a SharedLightningEntry>,
-) -> crate::SortedNames {
-    crate::SortedNames::new(
-        entries
-            .flat_map(|entry| {
-                EVENT_USE_KEYS
-                    .iter()
-                    .filter_map(move |key| entry.value().data(key))
-            })
-            .flat_map(|values| values.iter()),
-    )
-}
-
-pub(crate) fn component_groups<'a>(
-    entries: impl Iterator<Item = &'a SharedLightningEntry>,
-) -> crate::SortedNames {
+/// The component groups a transformation in this entity file adds, each as
+/// `target\0group`; the target is empty when it is not known.
+pub(crate) fn component_groups(entry: &crate::LightningFileEntry) -> Vec<String> {
     // A transformation component's pointer: the rows' paths up to it.
     fn owner(path: &str) -> Option<&str> {
         path.rfind("minecraft:transformation")
             .map(|at| &path[..at + "minecraft:transformation".len()])
     }
-    let mut pairs = Vec::new();
-    for entry in entries {
-        let mut groups = entry.rows_for_key("transformationGroup").peekable();
-        if groups.peek().is_none() {
-            continue;
-        }
-        let targets: Vec<(&str, &str)> = entry
-            .rows_for_key("transformationTarget")
-            .filter_map(|row| {
-                let target = row.value.split_once('<').map_or(row.value, |(id, _)| id);
-                Some((owner(row.path)?, target))
-            })
-            .collect();
-        for row in groups {
+    if entry.file_type != "entity" || entry.data("transformationGroup").is_none() {
+        return Vec::new();
+    }
+    let targets: Vec<(&str, &str)> = entry
+        .rows_for_key("transformationTarget")
+        .filter_map(|row| {
+            let target = row.value.split_once('<').map_or(row.value, |(id, _)| id);
+            Some((owner(row.path)?, target))
+        })
+        .collect();
+    entry
+        .rows_for_key("transformationGroup")
+        .map(|row| {
             let target = owner(row.path)
                 .and_then(|owner| targets.iter().find(|(known, _)| *known == owner))
                 .map_or("", |(_, target)| target);
-            pairs.push(format!("{target}\0{}", row.value));
-        }
-    }
-    crate::SortedNames::new(pairs.iter().map(String::as_str))
+            format!("{target}\0{}", row.value)
+        })
+        .collect()
 }
 
 pub(crate) fn feature_catalog_for(

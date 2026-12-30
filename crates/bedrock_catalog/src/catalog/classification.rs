@@ -665,7 +665,7 @@ impl BedrockCatalog {
         );
         values
             .iter()
-            .map(|value| (value.clone(), descriptions.get(value)))
+            .map(|value| (value.to_owned(), descriptions.get(value)))
             .collect()
     }
 

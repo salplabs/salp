@@ -227,11 +227,7 @@ impl BedrockCatalog {
             };
             let lacking = named
                 .iter()
-                .filter(|(names, _)| {
-                    names
-                        .binary_search_by(|known| known.as_str().cmp(name))
-                        .is_ok()
-                })
+                .filter(|(names, _)| names.contains(name))
                 .map(|(_, users)| {
                     users
                         .as_ref()

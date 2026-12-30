@@ -1,9 +1,8 @@
 //! Catalog semantic projection over immutable project index facts.
 use crate::pack_spider::{LightningFileEntry, LightningStore};
-use salp_bedrock_catalog::{SchemaDocumentReferences, SchemaReferenceSource};
+use salp_bedrock_catalog::{Names, SchemaDocumentReferences, SchemaReferenceSource};
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
-use std::sync::Arc;
 
 impl LightningFileEntry {
     pub(crate) fn schema_references(&self) -> SchemaDocumentReferences {
@@ -12,6 +11,20 @@ impl LightningFileEntry {
             values: self.data_map(),
             schemas: self.schemas().cloned().unwrap_or_default(),
         }
+    }
+
+    /// Whether schemas read the same from both: any of the values below.
+    pub(crate) fn same_references(&self, other: &Self) -> bool {
+        // Which domains win depends on where they are.
+        let domains = |entry: &Self| {
+            let rows = entry.rows_for_key("stateDomains");
+            rows.map(|row| (row.path.to_owned(), row.value.to_owned()))
+                .collect::<Vec<_>>()
+        };
+        self.same_data(other)
+            && self.schemas() == other.schemas()
+            && self.resolved_texture_paths() == other.resolved_texture_paths()
+            && domains(self) == domains(other)
     }
 }
 impl SchemaReferenceSource for LightningStore {
@@ -22,7 +35,7 @@ impl SchemaReferenceSource for LightningStore {
             };
             return crate::pack_spider::entry_values_for_key(entry, key);
         }
-        self.kind_values(kind, key).as_ref().clone()
+        self.kind_values(kind, key)
     }
     fn owned_values(&self, kind: &str, identifier: &str, key: &str) -> Option<Vec<String>> {
         let mut found = None;
@@ -32,8 +45,11 @@ impl SchemaReferenceSource for LightningStore {
         }
         found
     }
-    fn project_values(&self, kind: &str, key: &str) -> Arc<Vec<String>> {
-        self.sorted_kind_values(kind, key)
+    fn names(&self, kind: &str, key: &str) -> Names {
+        if key == "texturePath" {
+            return self.kind_values(kind, key).into_iter().collect();
+        }
+        self.names_in(kind, key)
     }
     fn reference_values_within(&self, kind: &str, directory: &str, key: &str) -> Vec<String> {
         let directory = directory.trim_matches('/');
@@ -50,9 +66,6 @@ impl SchemaReferenceSource for LightningStore {
             }
         }
         values.into_iter().collect()
-    }
-    fn project_value_paths(&self, kind: &str, key: &str) -> Arc<BTreeMap<String, Vec<String>>> {
-        self.kind_value_paths(kind, key)
     }
     fn block_state_domains(&self, block: &str) -> Option<BTreeMap<String, Vec<Value>>> {
         let mut states = BTreeMap::new();

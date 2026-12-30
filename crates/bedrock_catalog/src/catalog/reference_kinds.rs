@@ -731,7 +731,7 @@ mod tests {
                         let owner = used.unwrap_or_else(|| identifier.clone());
                         // All geometries of a user have to be known.
                         let owned = project.owned_query(&query, &owner)?;
-                        let names = project.reference_values(&owned);
+                        let names = project.shared_reference_values(&owned);
                         Some((owned, names))
                     },
                 );
@@ -747,7 +747,7 @@ mod tests {
                     !project.admits_reference(&owner, &names, Some(MISSPELLED), &document),
                     "{schema}: {entry:?}"
                 );
-                for name in &names {
+                for name in names.iter() {
                     assert!(project.admits_reference(&owner, &names, Some(name), &document));
                 }
             } else if query.scope == crate::QueryScope::Document {
@@ -760,7 +760,12 @@ mod tests {
                     }),
                 );
                 assert!(
-                    !own.admits_reference(&query, &[], Some(MISSPELLED), &document),
+                    !own.admits_reference(
+                        &query,
+                        &crate::Names::default(),
+                        Some(MISSPELLED),
+                        &document
+                    ),
                     "{schema}: {entry:?}"
                 );
             } else {

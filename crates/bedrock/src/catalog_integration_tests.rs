@@ -949,11 +949,10 @@ fn reference_completions_include_feature_label_and_defining_path() {
     assert_eq!(
         index
             .lightning
-            .project_value_paths("entity", "identifier")
-            .get("demo:cow")
-            .cloned()
-            .unwrap_or_default(),
-        vec!["BP/entities/cow.json".to_owned()]
+            .names("entity", "identifier")
+            .paths("demo:cow")
+            .collect::<Vec<_>>(),
+        ["BP/entities/cow.json"]
     );
     assert_eq!(
         catalog.reference_source_label("entity", "BP/entities/cow.json"),
@@ -998,14 +997,10 @@ fn family_reference_completions_use_membership_counts() {
     assert_eq!(
         index
             .lightning
-            .project_value_paths("entity", "family")
-            .get("mob")
-            .cloned()
-            .unwrap_or_default(),
-        vec![
-            "BP/entities/cow.json".to_owned(),
-            "BP/entities/pig.json".to_owned()
-        ]
+            .names("entity", "family")
+            .paths("mob")
+            .collect::<Vec<_>>(),
+        ["BP/entities/cow.json", "BP/entities/pig.json"]
     );
 }
 

@@ -4229,8 +4229,8 @@ fn uuid_completions_stay_fresh_while_their_projection_is_cached() {
         [0, 1].map(|_| schemas.context.completion_set_for(marker).unwrap())
     });
     assert_ne!(values[0], values[1]);
-    assert!(uuid::Uuid::parse_str(&values[0][0]).is_ok());
-    assert!(!schemas.context.answers_match(&reads.into()));
+    assert!(uuid::Uuid::parse_str(values[0].get(0).unwrap()).is_ok());
+    assert!(!schemas.context.answers_match(&reads));
 }
 
 #[test]
@@ -6563,10 +6563,10 @@ impl crate::SchemaReferenceSource for Names {
         let names = self.1.iter().filter(|_| kind == self.0);
         names.map(|(name, _)| (*name).to_owned()).collect()
     }
-    fn project_value_paths(&self, kind: &str, _: &str) -> Arc<BTreeMap<String, Vec<String>>> {
+    fn names(&self, kind: &str, _: &str) -> crate::Names {
         let names = self.1.iter().filter(|_| kind == self.0);
         let paths = names.map(|(name, path)| ((*name).to_owned(), vec![(*path).to_owned()]));
-        Arc::new(paths.collect())
+        crate::Names::with_paths(paths)
     }
     fn block_state_domains(&self, _: &str) -> Option<BTreeMap<String, Vec<Value>>> {
         None

@@ -7,14 +7,14 @@
 //! into a CSR of dense [`FileId`]s: connect matches are a sorted posting list,
 //! and the flood reads neighbor slices instead of scanning every file of a type.
 
-use salp_bedrock_catalog::PackRoots;
 #[cfg(test)]
 use salp_bedrock_catalog::SchemaIndexValue;
+use salp_bedrock_catalog::{Names, PackRoots};
 
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, HashSet, VecDeque};
 use std::hash::Hash;
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, OnceLock, RwLock};
 
 use salp_fs::normalize_slashes;
 
@@ -145,429 +145,255 @@ impl std::ops::Deref for SharedLightningEntry {
     }
 }
 
-/// In-memory lightning store partitioned by `file_type` (`kind`).
+/// Lightning entries by path and by `file_type` (`kind`), with the names that
+/// each kind's files have.
 ///
-/// Each kind owns its sorted entries and derived per-key inverted tables
-/// (`KindTable`) behind an `Arc`, so editing a file of one kind reuses every
-/// other kind's entries and symbol tables without copying or re-indexing them.
-/// Cross-kind operations share a lazily materialized path-ordered view.
+/// A file keeps its slot while it is in the store, so an edit replaces one
+/// entry and changes the [`Names`] of the values it adds or removes, whatever
+/// else the project has. A clone shares everything an edit leaves alone.
 #[derive(Debug, Default, Clone)]
 pub struct LightningStore {
-    by_kind: BTreeMap<String, Arc<KindTable>>,
-    flat: OnceLock<Arc<FlatEntries>>,
+    /// By slot.
+    paths: Arc<Vec<Arc<str>>>,
+    entries: Vec<Arc<Page>>,
+    /// Slots of removed files, used again by the next ones.
+    free: Vec<u32>,
+    all: Files,
+    kinds: BTreeMap<Cow<'static, str>, Arc<Files>>,
+}
+
+type Page = [Option<SharedLightningEntry>; 64];
+
+/// Some files and the names in them.
+#[derive(Debug, Default)]
+struct Files {
+    /// In path order.
+    slots: Arc<Vec<u32>>,
+    /// The names of each cache key asked for so far, sorted by key.
+    columns: RwLock<Vec<(Arc<str>, Names)>>,
+}
+
+impl Clone for Files {
+    fn clone(&self) -> Self {
+        Self {
+            slots: self.slots.clone(),
+            columns: RwLock::new(self.columns.read().unwrap().clone()),
+        }
+    }
+}
+
+/// Every value under [`EVENT_USE_KEYS`](crate::index_facts::EVENT_USE_KEYS).
+pub(crate) const EVENT_USES: &str = "\0event";
+/// See [`component_groups`](crate::index_facts::component_groups).
+pub(crate) const GROUP_USES: &str = "\0group";
+
+#[cfg(test)]
+thread_local! {
+    /// How often this thread read the names of an entry.
+    static NAMES_READ: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// The sorted, distinct names `entry` has under `key`.
+fn names_of<'e>(entry: &'e LightningFileEntry, key: &str) -> Vec<Cow<'e, str>> {
+    #[cfg(test)]
+    NAMES_READ.set(NAMES_READ.get() + 1);
+    let mut names: Vec<Cow<str>> = match key {
+        EVENT_USES => crate::index_facts::EVENT_USE_KEYS
+            .iter()
+            .filter_map(|key| entry.data(key))
+            .flatten()
+            .map(Cow::Borrowed)
+            .collect(),
+        GROUP_USES => {
+            let groups = crate::index_facts::component_groups(entry);
+            groups.into_iter().map(Cow::Owned).collect()
+        }
+        key => {
+            return entry
+                .data(key)
+                .into_iter()
+                .flatten()
+                .map(Cow::Borrowed)
+                .collect()
+        }
+    };
+    names.sort_unstable();
+    names.dedup();
+    names
+}
+
+/// Where `path` is among `slots`, or belongs.
+fn place(slots: &[u32], paths: &[Arc<str>], path: &str) -> Result<usize, usize> {
+    let at = |slot: &u32| (*paths[*slot as usize]).cmp(path);
+    // Files mostly arrive in path order.
+    if slots.last().is_none_or(|last| at(last).is_lt()) {
+        return Err(slots.len());
+    }
+    slots.binary_search_by(at)
+}
+
+impl Files {
+    fn names(&self, store: &LightningStore, key: &str) -> Names {
+        let find =
+            |columns: &[(Arc<str>, Names)]| columns.binary_search_by(|(held, _)| (**held).cmp(key));
+        let columns = self.columns.read().unwrap();
+        if let Ok(at) = find(&columns) {
+            return columns[at].1.clone();
+        }
+        drop(columns);
+        let mut files = 0;
+        let mut named = Vec::new();
+        for &slot in self.slots.iter() {
+            let names = names_of(store.at(slot), key);
+            files += usize::from(!names.is_empty());
+            named.extend(names.into_iter().map(|name| (name, slot)));
+        }
+        let mut pairs: Vec<(&str, u32)> =
+            named.iter().map(|(name, slot)| (&**name, *slot)).collect();
+        // Stable, so each name's files stay in path order.
+        pairs.sort_by(|a, b| a.0.cmp(b.0));
+        let names = Names::from_pairs(&pairs, files, Arc::clone(&store.paths));
+        let mut columns = self.columns.write().unwrap();
+        match find(&columns) {
+            Ok(at) => columns[at].1.clone(),
+            Err(at) => {
+                columns.insert(at, (key.into(), names.clone()));
+                names
+            }
+        }
+    }
+
+    /// The file at `slot` had the names of `old` and now has those of `new`.
+    fn change(
+        &mut self,
+        paths: &Arc<Vec<Arc<str>>>,
+        slot: u32,
+        old: Option<&LightningFileEntry>,
+        new: Option<&LightningFileEntry>,
+    ) {
+        let place = place(&self.slots, paths, &paths[slot as usize]);
+        match (place, new) {
+            (Err(at), Some(_)) => Arc::make_mut(&mut self.slots).insert(at, slot),
+            (Ok(at), None) => {
+                Arc::make_mut(&mut self.slots).remove(at);
+            }
+            _ => {}
+        }
+        for (key, names) in self.columns.get_mut().unwrap() {
+            let [old, new] =
+                [old, new].map(|entry| entry.map_or_else(Vec::new, |entry| names_of(entry, key)));
+            let (old, new) = (
+                old.iter().map(|name| &**name),
+                new.iter().map(|name| &**name),
+            );
+            names.change(slot, old, new, paths);
+        }
+    }
 }
 
 impl PartialEq for LightningStore {
     fn eq(&self, other: &Self) -> bool {
-        self.by_kind.len() == other.by_kind.len()
-            && self
-                .by_kind
-                .iter()
-                .zip(other.by_kind.iter())
-                .all(|((k1, t1), (k2, t2))| k1 == k2 && (Arc::ptr_eq(t1, t2) || t1 == t2))
+        self.compare(other, PartialEq::eq)
     }
 }
 impl Eq for LightningStore {}
 
-/// Flat CSR posting list mapping each distinct raw cache value of one
-/// `(file_type, cache_key)` pair to its sorted local `u32` entry slots in path order.
-/// Distinct values are packed in one [`crate::SortedNames`] buffer (two allocations)
-/// rather than one `String` per value.
-#[derive(Debug, Default)]
-struct KeyTable {
-    values: crate::SortedNames,
-    offsets: Box<[u32]>,
-    slots: Box<[u32]>,
-    /// Owned sorted value list, built on demand for [`SchemaReferenceSource::project_values`].
-    owned_values: OnceLock<Arc<Vec<String>>>,
-    /// Value -> defining paths map, built on demand for [`SchemaReferenceSource::project_value_paths`].
-    value_paths: OnceLock<Arc<BTreeMap<String, Vec<String>>>>,
-}
-
-impl KeyTable {
-    fn build(entries: &[SharedLightningEntry], cache_key: &str) -> Self {
-        let mut pairs: Vec<(&str, u32)> = Vec::new();
-        for (slot, entry) in entries.iter().enumerate() {
-            let Some(values) = entry.value().data(cache_key) else {
-                continue;
-            };
-            for value in values {
-                pairs.push((value, u32::try_from(slot).expect("file slot fits in u32")));
-            }
-        }
-        if pairs.is_empty() {
-            return Self::default();
-        }
-        pairs.sort_unstable();
-        // Each entry already has distinct values for this key.
-        let mut distinct = Vec::with_capacity(pairs.len());
-        let mut offsets = Vec::with_capacity(pairs.len() + 1);
-        let mut slots = Vec::with_capacity(pairs.len());
-        offsets.push(0);
-        let mut iter = pairs.into_iter().peekable();
-        while let Some((value, first_slot)) = iter.next() {
-            distinct.push(value);
-            slots.push(first_slot);
-            while let Some((_, next_slot)) = iter.next_if(|(next_val, _)| *next_val == value) {
-                slots.push(next_slot);
-            }
-            offsets.push(u32::try_from(slots.len()).expect("postings fit in u32"));
-        }
-        let values = crate::SortedNames::from_sorted(&distinct);
-        Self {
-            values,
-            offsets: offsets.into(),
-            slots: slots.into(),
-            owned_values: OnceLock::new(),
-            value_paths: OnceLock::new(),
-        }
-    }
-
-    fn slots_for(&self, value: &str) -> &[u32] {
-        let Some(index) = self.values.position(value) else {
-            return &[];
-        };
-        let start = self.offsets[index] as usize;
-        let end = self.offsets[index + 1] as usize;
-        &self.slots[start..end]
-    }
-
-    fn owned_values(&self) -> Arc<Vec<String>> {
-        Arc::clone(
-            self.owned_values
-                .get_or_init(|| Arc::new(self.values.iter().map(str::to_owned).collect())),
-        )
-    }
-
-    fn value_paths(&self, paths: &[String]) -> Arc<BTreeMap<String, Vec<String>>> {
-        Arc::clone(self.value_paths.get_or_init(|| {
-            let mut map = BTreeMap::new();
-            for index in 0..self.values.len() {
-                let start = self.offsets[index] as usize;
-                let end = self.offsets[index + 1] as usize;
-                let mut list: Vec<String> = Vec::with_capacity(end - start);
-                for &slot in &self.slots[start..end] {
-                    let path = &paths[slot as usize];
-                    if list.last() != Some(path) {
-                        list.push(path.clone());
-                    }
-                }
-                map.insert(self.values.get(index).to_owned(), list);
-            }
-            Arc::new(map)
-        }))
-    }
-}
-
-/// All lightning entries of a single `file_type`, sorted by path, together
-/// with lazily built per-key inverted indices that survive edits to any other
-/// file type.
-#[derive(Debug, Default)]
-pub(crate) struct KindTable {
-    file_type: String,
-    /// Sorted, unique paths, parallel to `entries`.
-    paths: Arc<Vec<String>>,
-    entries: Vec<SharedLightningEntry>,
-    /// Per-key inverted tables, built on first query and retained across edits
-    /// to other kinds.
-    keys: std::sync::RwLock<BTreeMap<String, Arc<KeyTable>>>,
-    /// Distinct cache keys present in any entry of this kind, built on first
-    /// `key_table` lookup so queries for absent keys return empty without allocating a table.
-    present_keys: OnceLock<crate::SortedNames>,
-    /// Merged `texturePath` list preserving `resolved_texture_paths` order.
-    texture_paths: OnceLock<Arc<Vec<String>>>,
-    /// Sorted, deduplicated `texturePath` list for `project_values`.
-    sorted_texture_paths: OnceLock<Arc<Vec<String>>>,
-}
-
-impl Clone for KindTable {
-    fn clone(&self) -> Self {
-        // Copy-on-write mutations invalidate every derived table.
-        Self::from_sorted_entries(
-            self.file_type.clone(),
-            self.paths.clone(),
-            self.entries.clone(),
-        )
-    }
-}
-
-impl PartialEq for KindTable {
-    fn eq(&self, other: &Self) -> bool {
-        self.file_type == other.file_type
-            && self.paths == other.paths
-            && self.entries == other.entries
-    }
-}
-impl Eq for KindTable {}
-
-impl KindTable {
-    fn from_sorted_entries(
-        file_type: String,
-        paths: Arc<Vec<String>>,
-        entries: Vec<SharedLightningEntry>,
-    ) -> Self {
-        Self {
-            file_type,
-            paths,
-            entries,
-            keys: std::sync::RwLock::new(BTreeMap::new()),
-            present_keys: OnceLock::new(),
-            texture_paths: OnceLock::new(),
-            sorted_texture_paths: OnceLock::new(),
-        }
-    }
-
-    pub(crate) fn is_empty(&self) -> bool {
-        self.entries.is_empty()
-    }
-
-    fn clear_derived(&mut self) {
-        self.keys = std::sync::RwLock::new(BTreeMap::new());
-        self.present_keys = OnceLock::new();
-        self.texture_paths = OnceLock::new();
-        self.sorted_texture_paths = OnceLock::new();
-    }
-
-    fn insert(&mut self, path: String, entry: SharedLightningEntry) {
-        self.clear_derived();
-        if self.paths.last().is_none_or(|last| *last < path) {
-            Arc::make_mut(&mut self.paths).push(path);
-            self.entries.push(entry);
-            return;
-        }
-        match self.paths.binary_search(&path) {
-            Ok(slot) => self.entries[slot] = entry,
-            Err(slot) => {
-                Arc::make_mut(&mut self.paths).insert(slot, path);
-                self.entries.insert(slot, entry);
-            }
-        }
-    }
-
-    fn remove(&mut self, path: &str) -> bool {
-        let Ok(slot) = self.paths.binary_search_by(|item| item.as_str().cmp(path)) else {
-            return false;
-        };
-        self.clear_derived();
-        Arc::make_mut(&mut self.paths).remove(slot);
-        self.entries.remove(slot);
-        true
-    }
-
-    fn get(&self, path: &str) -> Option<&SharedLightningEntry> {
-        let first = self.paths.first()?;
-        let last = self.paths.last()?;
-        if path < first.as_str() || path > last.as_str() {
-            return None;
-        }
-        let slot = self
-            .paths
-            .binary_search_by(|item| item.as_str().cmp(path))
-            .ok()?;
-        Some(&self.entries[slot])
-    }
-
-    fn has_key(&self, cache_key: &str) -> bool {
-        let keys = self.present_keys.get_or_init(|| {
-            // A file type typically emits fewer than a dozen distinct cache keys,
-            // so deduplicating inline avoids collecting and sorting thousands of duplicates.
-            let mut names: Vec<&str> = Vec::new();
-            for entry in &self.entries {
-                for (key, _) in entry.value().data_groups() {
-                    if !names.contains(&key) {
-                        names.push(key);
-                    }
-                }
-            }
-            crate::SortedNames::new(names)
-        });
-        keys.contains(cache_key)
-    }
-
-    fn key_table(&self, cache_key: &str) -> Arc<KeyTable> {
-        static EMPTY: OnceLock<Arc<KeyTable>> = OnceLock::new();
-        if let Some(table) = self.keys.read().unwrap().get(cache_key) {
-            return Arc::clone(table);
-        }
-        if !self.has_key(cache_key) {
-            return Arc::clone(EMPTY.get_or_init(|| Arc::new(KeyTable::default())));
-        }
-        let built = Arc::new(KeyTable::build(&self.entries, cache_key));
-        let mut guard = self.keys.write().unwrap();
-        Arc::clone(
-            guard
-                .entry(cache_key.to_owned())
-                .or_insert_with(|| Arc::clone(&built)),
-        )
-    }
-
-    fn key_values(&self, cache_key: &str) -> Arc<Vec<String>> {
-        if cache_key == "texturePath" {
-            return self.texture_paths();
-        }
-        self.key_table(cache_key).owned_values()
-    }
-
-    fn sorted_key_values(&self, cache_key: &str) -> Arc<Vec<String>> {
-        if cache_key == "texturePath" {
-            return Arc::clone(self.sorted_texture_paths.get_or_init(|| {
-                let mut values = self.texture_paths().as_ref().clone();
-                values.sort();
-                values.dedup();
-                Arc::new(values)
-            }));
-        }
-        self.key_table(cache_key).owned_values()
-    }
-
-    pub(crate) fn texture_paths(&self) -> Arc<Vec<String>> {
-        Arc::clone(self.texture_paths.get_or_init(|| {
-            let mut resolved = UniqueList::new();
-            let mut raw = BTreeSet::new();
-            for entry in &self.entries {
-                if let Some(values) = entry.value().data("texturePath") {
-                    raw.extend(values.iter().map(str::to_owned));
-                }
-                if !entry.resolved_texture_paths().is_empty() {
-                    append_unique(
-                        &mut resolved,
-                        entry.resolved_texture_paths().iter().cloned(),
-                    );
-                }
-            }
-            resolved.extend(raw);
-            Arc::new(resolved.into_vec())
-        }))
-    }
-
-    pub(crate) fn value_paths(&self, cache_key: &str) -> Arc<BTreeMap<String, Vec<String>>> {
-        self.key_table(cache_key).value_paths(&self.paths)
-    }
-
-    pub(crate) fn entries_iter(&self) -> impl Iterator<Item = (&String, &LightningFileEntry)> {
-        self.paths
-            .iter()
-            .zip(self.entries.iter().map(SharedLightningEntry::value))
-    }
-
-    pub(crate) fn same_data(&self, other: &Self) -> bool {
-        self.file_type == other.file_type
-            && self.paths == other.paths
-            && self
-                .entries
-                .iter()
-                .zip(other.entries.iter())
-                .all(|(a, b)| Arc::ptr_eq(&a.value, &b.value) || a.value.same_data(&b.value))
-    }
-}
-
-/// Lazily materialized cross-kind path-ordered view over a [`LightningStore`].
-#[derive(Debug)]
-struct FlatEntries {
-    kinds: Box<[Arc<KindTable>]>,
-    /// `(kind_index, local_slot)` in global path order.
-    order: Box<[(u32, u32)]>,
-    /// File type -> global slots in path order.
-    by_type: BTreeMap<String, Vec<u32>>,
-}
-
-impl FlatEntries {
-    fn build(by_kind: &BTreeMap<String, Arc<KindTable>>) -> Self {
-        let kinds: Box<[Arc<KindTable>]> = by_kind.values().cloned().collect();
-        let total: usize = kinds.iter().map(|table| table.paths.len()).sum();
-        let mut order: Vec<(u32, u32)> = Vec::with_capacity(total);
-        for (kind_index, table) in kinds.iter().enumerate() {
-            let kind_index = u32::try_from(kind_index).expect("kind slot fits in u32");
-            for local in 0..u32::try_from(table.paths.len()).expect("file slots fit in u32") {
-                order.push((kind_index, local));
-            }
-        }
-        order.sort_unstable_by(|&(ka, sa), &(kb, sb)| {
-            kinds[ka as usize].paths[sa as usize].cmp(&kinds[kb as usize].paths[sb as usize])
-        });
-        let mut by_type: BTreeMap<String, Vec<u32>> = BTreeMap::new();
-        for (global, &(kind_index, _)) in order.iter().enumerate() {
-            let global = u32::try_from(global).expect("global file slot fits in u32");
-            let file_type = &kinds[kind_index as usize].file_type;
-            match by_type.get_mut(file_type.as_str()) {
-                Some(slots) => slots.push(global),
-                None => {
-                    by_type.insert(file_type.clone(), vec![global]);
-                }
-            }
-        }
-        Self {
-            kinds,
-            order: order.into_boxed_slice(),
-            by_type,
-        }
-    }
-
-    fn len(&self) -> usize {
-        self.order.len()
-    }
-
-    fn path(&self, slot: usize) -> &String {
-        let (kind, local) = self.order[slot];
-        &self.kinds[kind as usize].paths[local as usize]
-    }
-
-    fn entry(&self, slot: usize) -> &LightningFileEntry {
-        let (kind, local) = self.order[slot];
-        self.kinds[kind as usize].entries[local as usize].value()
-    }
-
-    fn shared(&self, slot: usize) -> &SharedLightningEntry {
-        let (kind, local) = self.order[slot];
-        &self.kinds[kind as usize].entries[local as usize]
-    }
-
-    fn slot(&self, path: &str) -> Option<usize> {
-        self.order
-            .binary_search_by(|&(kind, local)| {
-                self.kinds[kind as usize].paths[local as usize]
-                    .as_str()
-                    .cmp(path)
-            })
-            .ok()
-    }
-
-    fn slots_of_type(&self, file_type: &str) -> &[u32] {
-        self.by_type.get(file_type).map_or(&[], Vec::as_slice)
-    }
-}
-
 impl LightningStore {
-    fn flat(&self) -> &FlatEntries {
-        self.flat
-            .get_or_init(|| Arc::new(FlatEntries::build(&self.by_kind)))
+    fn at(&self, slot: u32) -> &SharedLightningEntry {
+        self.entries[slot as usize / 64][slot as usize % 64]
+            .as_ref()
+            .expect("a listed slot has an entry")
     }
 
-    pub(crate) fn kind_values(&self, file_type: &str, key: &str) -> Arc<Vec<String>> {
-        static EMPTY: OnceLock<Arc<Vec<String>>> = OnceLock::new();
-        match self.by_kind.get(file_type) {
-            Some(table) => table.key_values(key),
-            None => Arc::clone(EMPTY.get_or_init(|| Arc::new(Vec::new()))),
-        }
+    fn row(&self, slot: u32) -> (&str, &LightningFileEntry) {
+        (&self.paths[slot as usize], self.at(slot).value())
     }
 
-    pub(crate) fn sorted_kind_values(&self, file_type: &str, key: &str) -> Arc<Vec<String>> {
-        static EMPTY: OnceLock<Arc<Vec<String>>> = OnceLock::new();
-        match self.by_kind.get(file_type) {
-            Some(table) => table.sorted_key_values(key),
-            None => Arc::clone(EMPTY.get_or_init(|| Arc::new(Vec::new()))),
-        }
-    }
-
-    pub(crate) fn kind_value_paths(
+    /// Whether both hold the same paths, with entries that are `same` or one
+    /// allocation.
+    fn compare(
         &self,
-        file_type: &str,
+        other: &Self,
+        same: impl Fn(&LightningFileEntry, &LightningFileEntry) -> bool,
+    ) -> bool {
+        let same = |a: &SharedLightningEntry, b: &SharedLightningEntry| {
+            Arc::ptr_eq(&a.value, &b.value) || same(a, b)
+        };
+        if Arc::ptr_eq(&self.paths, &other.paths) && Arc::ptr_eq(&self.all.slots, &other.all.slots)
+        {
+            let mut pages = self.entries.iter().zip(&other.entries);
+            return pages.all(|(a, b)| {
+                Arc::ptr_eq(a, b)
+                    || a.iter().zip(b.iter()).all(|(a, b)| match (a, b) {
+                        (Some(a), Some(b)) => same(a, b),
+                        (a, b) => a.is_none() && b.is_none(),
+                    })
+            });
+        }
+        self.len() == other.len()
+            && self
+                .all
+                .slots
+                .iter()
+                .zip(other.all.slots.iter())
+                .all(|(&a, &b)| {
+                    self.paths[a as usize] == other.paths[b as usize]
+                        && same(self.at(a), other.at(b))
+                })
+    }
+
+    fn slots_of_type(&self, kind: &str) -> &[u32] {
+        self.kinds.get(kind).map_or(&[], |files| &files.slots)
+    }
+
+    /// The names the files of `kind` have under `key`, except that derived
+    /// texture paths are not among those of `texturePath`.
+    pub(crate) fn names_in(&self, kind: &str, key: &str) -> Names {
+        self.kinds
+            .get(kind)
+            .map_or_else(Names::default, |files| files.names(self, key))
+    }
+
+    /// The names any file has under `key`.
+    pub(crate) fn names_in_all(&self, key: &str) -> Names {
+        self.all.names(self, key)
+    }
+
+    /// The files with a value under `key`.
+    pub(crate) fn entries_with(
+        &self,
         key: &str,
-    ) -> Arc<BTreeMap<String, Vec<String>>> {
-        static EMPTY: OnceLock<Arc<BTreeMap<String, Vec<String>>>> = OnceLock::new();
-        match self.by_kind.get(file_type) {
-            Some(table) => table.value_paths(key),
-            None => Arc::clone(EMPTY.get_or_init(|| Arc::new(BTreeMap::new()))),
+    ) -> impl Iterator<Item = (&str, &LightningFileEntry)> {
+        let names = self.names_in_all(key);
+        let slots: BTreeSet<u32> = names
+            .iter()
+            .flat_map(|name| names.slots(name))
+            .copied()
+            .collect();
+        slots.into_iter().map(|slot| self.row(slot))
+    }
+
+    /// How many files of `kind` there are.
+    pub(crate) fn count(&self, kind: &str) -> usize {
+        self.slots_of_type(kind).len()
+    }
+
+    /// `kind`'s `texturePath` values: derived ones as the files name them,
+    /// then the raw ones.
+    fn texture_paths(&self, kind: &str) -> Vec<String> {
+        let mut paths = UniqueList::new();
+        for (_, entry) in self.entries_of_type(kind) {
+            append_unique(&mut paths, entry.resolved_texture_paths().iter().cloned());
+        }
+        paths.extend(self.names_in(kind, "texturePath").to_vec());
+        paths.into_vec()
+    }
+
+    pub(crate) fn kind_values(&self, kind: &str, key: &str) -> Vec<String> {
+        if key == "texturePath" {
+            self.texture_paths(kind)
+        } else {
+            self.names_in(kind, key).to_vec()
         }
     }
 
@@ -577,44 +403,31 @@ impl LightningStore {
         file_type: &str,
         cache_key: &str,
         value: &str,
-    ) -> Vec<(&String, &LightningFileEntry)> {
-        let Some(table) = self.by_kind.get(file_type) else {
-            return Vec::new();
-        };
-        let key_table = table.key_table(cache_key);
-        key_table
-            .slots_for(value)
-            .iter()
-            .map(|&slot| {
-                (
-                    &table.paths[slot as usize],
-                    table.entries[slot as usize].value(),
-                )
-            })
-            .collect()
+    ) -> Vec<(&str, &LightningFileEntry)> {
+        let names = self.names_in(file_type, cache_key);
+        let slots = names.slots(value).iter();
+        slots.map(|&slot| self.row(slot)).collect()
     }
 
     /// Every file's rows of `key` whose value is `value`, as `(path, row)`,
-    /// looked up via per-kind inverted tables instead of scanning all entries.
+    /// by kind, then by path.
     pub(crate) fn rows_with_value<'s>(
         &'s self,
         key: &str,
         value: &str,
     ) -> Vec<(&'s str, crate::lightning_entry::Row<'s>)> {
-        let mut rows = Vec::new();
-        for table in self.by_kind.values() {
-            let key_table = table.key_table(key);
-            for &slot in key_table.slots_for(value) {
-                let path = table.paths[slot as usize].as_str();
-                let entry = table.entries[slot as usize].value();
-                for &row_idx in entry.rows_with_value(key, value) {
-                    if let Some(row) = entry.row(row_idx as usize) {
-                        rows.push((path, row));
-                    }
-                }
-            }
-        }
-        rows
+        let names = self.names_in_all(key);
+        let mut files: Vec<_> = names
+            .slots(value)
+            .iter()
+            .map(|&slot| self.row(slot))
+            .collect();
+        files.sort_by(|(_, a), (_, b)| a.file_type.cmp(&b.file_type));
+        let rows = |(path, entry): (&'s str, &'s LightningFileEntry)| {
+            let rows = entry.rows_with_value(key, value).iter();
+            rows.filter_map(move |&row| Some((path, entry.row(row as usize)?)))
+        };
+        files.into_iter().flat_map(rows).collect()
     }
 
     /// Visit every declared identifier across all files in path order.
@@ -631,117 +444,117 @@ impl LightningStore {
     }
 
     /// Whether `other` holds the exact same paths, file types and cache data
-    /// (ignoring row spans and derived texture paths), skipping identical
-    /// `KindTable`s by pointer identity.
+    /// (ignoring row spans and derived texture paths).
     pub(crate) fn same_data(&self, other: &Self) -> bool {
-        self.by_kind.len() == other.by_kind.len()
-            && self
-                .by_kind
-                .iter()
-                .zip(other.by_kind.iter())
-                .all(|((k1, t1), (k2, t2))| k1 == k2 && (Arc::ptr_eq(t1, t2) || t1.same_data(t2)))
+        self.compare(other, LightningFileEntry::same_data)
     }
 
-    /// Every file's entry, in global path order.
-    pub(crate) fn entries(&self) -> impl Iterator<Item = (&String, &LightningFileEntry)> {
-        let flat = self.flat();
-        (0..flat.len()).map(|slot| (flat.path(slot), flat.entry(slot)))
+    pub(crate) fn len(&self) -> usize {
+        self.all.slots.len()
+    }
+
+    /// The file at `rank` in path order.
+    pub(crate) fn ranked(&self, rank: usize) -> (&str, &LightningFileEntry) {
+        self.row(self.all.slots[rank])
+    }
+
+    /// The index of `path` in path order.
+    pub(crate) fn rank(&self, path: &str) -> Option<usize> {
+        place(&self.all.slots, &self.paths, path).ok()
+    }
+
+    /// Every file's entry, in path order.
+    pub(crate) fn entries(&self) -> impl Iterator<Item = (&str, &LightningFileEntry)> {
+        self.all.slots.iter().map(|&slot| self.row(slot))
     }
 
     /// Entries of one file type, in path order.
     pub fn entries_of_type(
         &self,
         file_type: &str,
-    ) -> impl Iterator<Item = (&String, &LightningFileEntry)> {
-        self.by_kind
-            .get(file_type)
-            .into_iter()
-            .flat_map(|table| table.entries_iter())
+    ) -> impl Iterator<Item = (&str, &LightningFileEntry)> {
+        self.slots_of_type(file_type)
+            .iter()
+            .map(|&slot| self.row(slot))
     }
 
     pub(crate) fn shared(&self, path: &str) -> Option<&SharedLightningEntry> {
-        if let Some(flat) = self.flat.get() {
-            return Some(flat.shared(flat.slot(path)?));
-        }
-        for table in self.by_kind.values() {
-            if let Some(entry) = table.get(path) {
-                return Some(entry);
-            }
-        }
-        None
+        Some(self.at(self.all.slots[self.rank(path)?]))
     }
 
-    /// The slot of `path`: its index in global path order.
-    pub(crate) fn slot(&self, path: &str) -> Option<usize> {
-        self.flat().slot(path)
+    fn of_type(&self, file_type: &str, path: &str) -> Option<&LightningFileEntry> {
+        self.get(path).filter(|entry| entry.file_type == file_type)
     }
 
     /// Every path with its entry, in path order.
     #[cfg(test)]
     fn iter_shared(&self) -> impl Iterator<Item = (&str, &SharedLightningEntry)> {
-        let flat = self.flat();
-        (0..flat.len()).map(|slot| (flat.path(slot).as_str(), flat.shared(slot)))
+        let slots = self.all.slots.iter();
+        slots.map(|&slot| (&*self.paths[slot as usize], self.at(slot)))
     }
 
     pub fn insert(&mut self, path: String, entry: LightningFileEntry) {
-        self.insert_shared(path, SharedLightningEntry::new(entry));
+        self.set(&path, Some(SharedLightningEntry::new(entry)));
     }
 
-    pub(crate) fn insert_shared(&mut self, path: String, entry: SharedLightningEntry) {
-        self.flat = OnceLock::new();
-        let target_kind = entry.file_type.to_string();
-        // If `path` already existed under a different kind, remove it there first.
-        let mut empty_kind = None;
-        for (kind, table) in &mut self.by_kind {
-            if kind != &target_kind && table.get(&path).is_some() {
-                let table_mut = Arc::make_mut(table);
-                table_mut.remove(&path);
-                if table_mut.is_empty() {
-                    empty_kind = Some(kind.clone());
+    /// Put `next` in place of what `path` had.
+    pub(crate) fn set(&mut self, path: &str, next: Option<SharedLightningEntry>) {
+        let slot = match place(&self.all.slots, &self.paths, path) {
+            Ok(at) => self.all.slots[at],
+            Err(_) if next.is_none() => return,
+            Err(_) => {
+                let paths = Arc::make_mut(&mut self.paths);
+                if let Some(slot) = self.free.pop() {
+                    paths[slot as usize] = path.into();
+                    slot
+                } else {
+                    paths.push(path.into());
+                    if paths.len() > self.entries.len() * 64 {
+                        self.entries.push(Arc::new([const { None }; 64]));
+                    }
+                    u32::try_from(paths.len() - 1).expect("file slots fit in u32")
                 }
-                break;
+            }
+        };
+        let page = Arc::make_mut(&mut self.entries[slot as usize / 64]);
+        let held = &mut page[slot as usize % 64];
+        let old = std::mem::replace(held, next.clone());
+        let [old, new] = [&old, &next].map(|entry| entry.as_ref().map(SharedLightningEntry::value));
+        self.all.change(&self.paths, slot, old, new);
+        let moved = old.map(|entry| &entry.file_type) != new.map(|entry| &entry.file_type);
+        if let Some(old) = old.filter(|_| moved) {
+            let files = self
+                .kinds
+                .get_mut(&old.file_type)
+                .expect("a file's kind is listed");
+            Arc::make_mut(files).change(&self.paths, slot, Some(old), None);
+            if files.slots.is_empty() {
+                self.kinds.remove(&old.file_type);
             }
         }
-        if let Some(kind) = empty_kind {
-            self.by_kind.remove(&kind);
+        let Some(new) = new else {
+            self.free.push(slot);
+            return;
+        };
+        let old = old.filter(|_| !moved);
+        // Rows that only moved leave every name.
+        if old.is_none_or(|old| !old.same_data(new)) {
+            let files = self.kinds.entry(new.file_type.clone()).or_default();
+            Arc::make_mut(files).change(&self.paths, slot, old, Some(new));
         }
-        let table = self.by_kind.entry(target_kind.clone()).or_insert_with(|| {
-            Arc::new(KindTable::from_sorted_entries(
-                target_kind,
-                Arc::default(),
-                Vec::new(),
-            ))
-        });
-        Arc::make_mut(table).insert(path, entry);
     }
 
     pub(crate) fn kinds(&self) -> impl Iterator<Item = &str> {
-        self.by_kind.keys().map(String::as_str)
-    }
-
-    /// Avoid building the global path permutation for order-independent folds.
-    pub(crate) fn rows_by_kind(&self) -> impl Iterator<Item = (&str, &SharedLightningEntry)> {
-        self.by_kind
-            .values()
-            .flat_map(|table| table.paths.iter().map(String::as_str).zip(&table.entries))
-    }
-
-    pub(crate) fn remove(&mut self, kind: &str, path: &str) {
-        self.flat.take();
-        if let Some(table) = self.by_kind.get_mut(kind) {
-            Arc::make_mut(table).remove(path);
-            if table.is_empty() {
-                self.by_kind.remove(kind);
-            }
-        }
+        self.kinds.keys().map(|kind| &**kind)
     }
 
     pub(crate) fn texture_catalogs(&self) -> TextureCatalogs {
         TextureCatalogs::new(
-            self.by_kind
+            self.kinds
                 .iter()
                 .filter(|(kind, _)| is_resolution_catalog_type(kind))
-                .flat_map(|(_, table)| table.paths.iter().map(String::as_str).zip(&table.entries)),
+                .flat_map(|(_, files)| files.slots.iter())
+                .map(|&slot| (&*self.paths[slot as usize], self.at(slot))),
         )
     }
 
@@ -753,22 +566,17 @@ impl LightningStore {
         roots: &PackRoots,
         known: &BTreeSet<String>,
     ) {
-        self.flat.take();
-        for (kind, table) in &mut self.by_kind {
+        for (kind, files) in &self.kinds {
             if !resolves_textures(kind) {
                 continue;
             }
-            let mut changed = false;
-            for slot in 0..table.entries.len() {
-                let entry = &table.entries[slot];
+            for &slot in files.slots.iter() {
+                let (page, slot) = (slot as usize / 64, slot as usize % 64);
+                let entry = self.entries[page][slot].as_ref();
+                let entry = entry.expect("a listed slot has an entry");
                 let next = catalogs.resolve(entry, roots, known);
                 if !Arc::ptr_eq(&next.value, &entry.value) {
-                    let table = Arc::make_mut(table);
-                    if !changed {
-                        table.clear_derived();
-                        changed = true;
-                    }
-                    table.entries[slot] = next;
+                    Arc::make_mut(&mut self.entries[page])[slot] = Some(next);
                 }
             }
         }
@@ -790,44 +598,17 @@ impl LightningStore {
         matches_one_of: &[String],
         fetch_all: bool,
     ) -> Vec<String> {
-        let Some(table) = self.by_kind.get(file_type) else {
-            return Vec::new();
-        };
-        if matches_one_of.is_empty() || table.entries.is_empty() {
-            return Vec::new();
-        }
-        let index = table.key_table(where_key);
-        if matches_one_of.len() == 1 {
-            let slots = index.slots_for(&matches_one_of[0]);
-            if !fetch_all {
-                return slots
-                    .first()
-                    .map(|&slot| vec![table.paths[slot as usize].clone()])
-                    .unwrap_or_default();
-            }
-            return slots
-                .iter()
-                .map(|&slot| table.paths[slot as usize].clone())
-                .collect();
-        }
+        let names = self.names_in(file_type, where_key);
+        let path = |slot: &u32| &*self.paths[*slot as usize];
+        let matched = matches_one_of.iter().map(|wanted| names.slots(wanted));
         if !fetch_all {
-            return matches_one_of
-                .iter()
-                .filter_map(|wanted| index.slots_for(wanted).first().copied())
-                .min()
-                .map(|slot| vec![table.paths[slot as usize].clone()])
-                .unwrap_or_default();
+            let first = matched.filter_map(|slots| slots.first()).map(path).min();
+            return first.map(str::to_owned).into_iter().collect();
         }
-        let mut matched: Vec<u32> = matches_one_of
-            .iter()
-            .flat_map(|wanted| index.slots_for(wanted).iter().copied())
-            .collect();
-        matched.sort_unstable();
-        matched.dedup();
-        matched
-            .into_iter()
-            .map(|slot| table.paths[slot as usize].clone())
-            .collect()
+        let mut paths: Vec<&str> = matched.flatten().map(path).collect();
+        paths.sort_unstable();
+        paths.dedup();
+        paths.into_iter().map(str::to_owned).collect()
     }
 
     pub fn find_multiple(
@@ -860,47 +641,44 @@ impl LightningStore {
         cache_key: Option<&str>,
     ) -> BTreeMap<String, Vec<String>> {
         if let Some(wanted) = cache_key {
-            if let Some(path) = file_path {
-                let Some(entry) = self
-                    .by_kind
-                    .get(file_type)
-                    .and_then(|table| table.get(path))
-                else {
-                    return BTreeMap::new();
-                };
-                let values = entry_values_for_key(entry.value(), wanted);
-                return if wanted != "texturePath" && entry.value().data(wanted).is_none() {
-                    BTreeMap::new()
-                } else {
-                    BTreeMap::from([(wanted.to_owned(), values)])
-                };
-            }
-            let Some(table) = self.by_kind.get(file_type) else {
-                return BTreeMap::new();
+            let (values, known) = match file_path {
+                Some(path) => {
+                    let Some(entry) = self.of_type(file_type, path) else {
+                        return BTreeMap::new();
+                    };
+                    (
+                        entry_values_for_key(entry, wanted),
+                        entry.data(wanted).is_some(),
+                    )
+                }
+                None => {
+                    let values = self.kind_values(file_type, wanted);
+                    // A key can also be there without a value.
+                    let known = !values.is_empty()
+                        || self.entries_of_type(file_type).any(|(_, entry)| {
+                            wanted == "texturePath" || entry.data(wanted).is_some()
+                        });
+                    (values, known)
+                }
             };
-            if table.is_empty() {
-                return BTreeMap::new();
-            }
-            let values = table.key_values(wanted);
-            if values.is_empty() && wanted != "texturePath" && !table.has_key(wanted) {
-                return BTreeMap::new();
-            }
-            return BTreeMap::from([(wanted.to_owned(), values.as_ref().clone())]);
+            return (known || (wanted == "texturePath" && file_path.is_some()))
+                .then(|| (wanted.to_owned(), values))
+                .into_iter()
+                .collect();
         }
 
         let mut merged: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
         let mut resolved_texture_paths = UniqueList::new();
-
-        let Some(table) = self.by_kind.get(file_type) else {
-            return BTreeMap::new();
+        let entries: Vec<&LightningFileEntry> = match file_path {
+            Some(path) => self.of_type(file_type, path).into_iter().collect(),
+            None => self
+                .entries_of_type(file_type)
+                .map(|(_, entry)| entry)
+                .collect(),
         };
-        let entries = match file_path {
-            Some(path) => table.get(path).map_or(&[][..], std::slice::from_ref),
-            None => table.entries.as_slice(),
-        };
 
-        for entry in entries {
-            for (key, values) in entry.value().data_groups() {
+        for entry in &entries {
+            for (key, values) in entry.data_groups() {
                 merged
                     .entry(key.to_owned())
                     .or_default()
@@ -926,9 +704,9 @@ impl LightningStore {
     #[cfg(test)]
     pub fn cache_schema_data(&self) -> BTreeMap<(String, String), Vec<String>> {
         let mut result = BTreeMap::new();
-        for file_type in self.by_kind.keys() {
+        for file_type in self.kinds() {
             for (cache_key, values) in self.cache_data_for(file_type, None, None) {
-                result.insert((file_type.clone(), cache_key), values);
+                result.insert((file_type.to_owned(), cache_key), values);
             }
         }
         result
@@ -1979,14 +1757,13 @@ impl LightningStore {
         values: LightningValues<'_>,
     ) -> Option<&str> {
         kinds.iter().find_map(|kind| {
-            let table = self.by_kind.get(kind)?;
-            let index = table.key_table(key);
-            // Each posting is already in path order.
-            let slot = values
+            let names = self.names_in(kind, key);
+            // Each name's files are already in path order.
+            values
                 .iter()
-                .filter_map(|value| index.slots_for(value).first())
-                .min()?;
-            Some(table.paths[*slot as usize].as_str())
+                .filter_map(|value| names.slots(value).first())
+                .map(|slot| &*self.paths[*slot as usize])
+                .min()
         })
     }
 }
@@ -2011,21 +1788,17 @@ impl GroupSource for LightningStore {
         }
         let mut paths = Vec::new();
         for kind in kinds {
-            let Some(table) = self.by_kind.get(kind) else {
-                continue;
-            };
-            let index = table.key_table(key);
-            let slots = matches
-                .iter()
-                .flat_map(|value| index.slots_for(value).iter().copied());
+            let names = self.names_in(kind, key);
             // The caller already deduplicates and sorts all edges together.
-            paths.extend(slots.map(|slot| table.paths[slot as usize].clone()));
+            for value in matches {
+                paths.extend(names.paths(value).map(str::to_owned));
+            }
         }
         paths
     }
     fn files_of_type(&self, kind: &str) -> Vec<(Cow<'_, str>, &LightningFileEntry)> {
         self.entries_of_type(kind)
-            .map(|(path, entry)| (Cow::Borrowed(path.as_str()), entry))
+            .map(|(path, entry)| (Cow::Borrowed(path), entry))
             .collect()
     }
 }
@@ -2035,14 +1808,9 @@ impl GroupSource for LightningStore {
 /// once per rule before resolving any source records.
 fn may_name(store: &LightningStore, lookup: &MatchedFileLookup, path: &str) -> bool {
     lookup.find.as_slice().iter().any(|kind| {
-        store.by_kind.get(kind).is_some_and(|table| {
-            table.get(path).is_some()
-                || (lookup.then_lookup.is_none()
-                    && !table
-                        .key_table(&lookup.include_key)
-                        .slots_for(path)
-                        .is_empty())
-        })
+        store.of_type(kind, path).is_some()
+            || (lookup.then_lookup.is_none()
+                && store.names_in(kind, &lookup.include_key).contains(path))
     }) || lookup
         .then_lookup
         .as_deref()
@@ -2059,7 +1827,7 @@ pub(crate) fn incoming_files<'a>(store: &'a LightningStore, path: &str) -> BTree
         |entry| Cow::Borrowed(&*entry.file_type),
     );
     let mut incoming = BTreeSet::new();
-    for (source_kind, table) in &store.by_kind {
+    for source_kind in store.kinds() {
         let Some(rules) = instruction_for_file_type(source_kind) else {
             continue;
         };
@@ -2070,17 +1838,15 @@ pub(crate) fn incoming_files<'a>(store: &'a LightningStore, path: &str) -> BTree
             else {
                 continue;
             };
-            let index = table.key_table(&rule.matches);
+            let names = store.names_in(source_kind, &rule.matches);
             for value in values {
-                for &slot in index.slots_for(value) {
-                    let source = table.paths[slot as usize].as_str();
+                for &slot in names.slots(value) {
+                    let (source, entry) = store.row(slot);
                     if rule.should_find_multiple != Some(false)
-                        || table.entries[slot as usize]
-                            .data(&rule.matches)
-                            .is_some_and(|matches| {
-                                store.first_matching(rule.find.as_slice(), &rule.where_key, matches)
-                                    == Some(path)
-                            })
+                        || entry.data(&rule.matches).is_some_and(|matches| {
+                            store.first_matching(rule.find.as_slice(), &rule.where_key, matches)
+                                == Some(path)
+                        })
                     {
                         incoming.insert(source);
                     }
@@ -2089,16 +1855,15 @@ pub(crate) fn incoming_files<'a>(store: &'a LightningStore, path: &str) -> BTree
         }
         if rules.include_kinds.iter().any(|k| k == kind.as_ref()) {
             for key in &rules.include_files {
-                for &slot in table.key_table(key).slots_for(path) {
-                    incoming.insert(table.paths[slot as usize].as_str());
-                }
+                let names = store.names_in(source_kind, key);
+                incoming.extend(names.slots(path).iter().map(|&slot| store.row(slot).0));
             }
         }
         for rule in &rules.include_matched_files {
             if !may_name(store, &rule.lookup, path) {
                 continue;
             }
-            for (source, entry) in table.entries_iter() {
+            for (source, entry) in store.entries_of_type(source_kind) {
                 if entry.data(&rule.matches).is_none() {
                     continue;
                 }
@@ -2110,19 +1875,19 @@ pub(crate) fn incoming_files<'a>(store: &'a LightningStore, path: &str) -> BTree
                     &mut paths,
                 );
                 if paths.contains(path) {
-                    incoming.insert(source.as_str());
+                    incoming.insert(source);
                 }
             }
         }
         // Derived textures and sidecars have no raw posting list.
         if resolves_textures(source_kind) {
-            for (source, entry) in table.entries_iter() {
+            for (source, entry) in store.entries_of_type(source_kind) {
                 if entry
                     .feature_group_texture_paths()
                     .iter()
                     .any(|texture| texture == path)
                 {
-                    incoming.insert(source.as_str());
+                    incoming.insert(source);
                 }
             }
         }
@@ -2685,16 +2450,16 @@ pub struct PackSpiderGraph {
 impl PackSpiderGraph {
     /// Expand every indexed file's PackSpider out-edges once.
     pub fn build(store: &LightningStore) -> Self {
-        let flat = store.flat();
-        let indexed_count = flat.len();
+        let indexed_count = store.len();
         let mut offsets = Vec::with_capacity(indexed_count + 1);
         let mut neighbors = Vec::new();
         offsets.push(0);
         let mut external_paths: Vec<String> = Vec::new();
         let mut external_ids: BTreeMap<String, u32> = BTreeMap::new();
         for slot in 0..indexed_count {
-            for next in entry_neighbors(store, flat.path(slot), flat.entry(slot)) {
-                let id = match flat.slot(&next) {
+            let (path, entry) = store.ranked(slot);
+            for next in entry_neighbors(store, path, entry) {
+                let id = match store.rank(&next) {
                     Some(found) if found != slot => FileId::pack(found, false),
                     Some(_) => continue,
                     None => {
@@ -2736,7 +2501,7 @@ impl PackSpiderGraph {
         if id.is_external() {
             &self.external_paths[index - self.indexed_count as usize]
         } else {
-            store.flat().path(index).as_str()
+            store.ranked(index).0
         }
     }
 
@@ -2804,15 +2569,14 @@ pub(crate) fn feature_groups_with_graph_and_classification(
     let mut visit_gen = vec![0u32; graph.file_count()];
     let mut gen = 0u32;
 
-    let flat = store.flat();
     for seed_type in seed_types {
-        for &slot in flat.slots_of_type(seed_type) {
-            let slot = slot as usize;
+        for (path, _) in store.entries_of_type(seed_type) {
+            let slot = store.rank(path).expect("the store has its own files");
             if claimed[slot] {
                 continue;
             }
             let seed_id = FileId::pack(slot, false);
-            let seed_path = normalize_slashes(flat.path(slot));
+            let seed_path = normalize_slashes(path);
 
             gen = gen.wrapping_add(1);
             if gen == 0 {
@@ -2833,7 +2597,7 @@ pub(crate) fn feature_groups_with_graph_and_classification(
                 let entry = if id.is_external() {
                     None
                 } else {
-                    Some(flat.entry(id.index()))
+                    Some(store.ranked(id.index()).1)
                 };
                 let kind = entry
                     .map(|item| item.file_type.to_string())
@@ -2928,6 +2692,7 @@ pub(crate) fn classify_member_kind(path: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use salp_bedrock_catalog::TRANSFORMED_KEY;
 
     #[test]
     fn store_keeps_path_order_for_any_insert_order() {
@@ -2946,7 +2711,7 @@ mod tests {
         assert_eq!(sorted, shuffled);
         let order: Vec<_> = shuffled
             .entries_of_type("entity")
-            .map(|(path, _)| path.as_str())
+            .map(|(path, _)| path)
             .collect();
         assert_eq!(order, paths);
 
@@ -2954,7 +2719,7 @@ mod tests {
         shuffled.insert("BP/b.json".into(), entry("item", id("BP/b.json")));
         let entities: Vec<_> = shuffled
             .entries_of_type("entity")
-            .map(|(path, _)| path.as_str())
+            .map(|(path, _)| path)
             .collect();
         assert_eq!(entities, ["BP/a.json", "BP/c.json", "BP/d.json"]);
         assert_eq!(shuffled.get("BP/b.json").unwrap().file_type, "item");
@@ -2963,6 +2728,187 @@ mod tests {
             ["BP/d.json"]
         );
         assert!(shuffled.get("BP/missing.json").is_none());
+    }
+
+    const KINDS: [&str; 4] = ["entity", "item", "clientEntity", "terrainTexture"];
+    const KEYS: [&str; 8] = [
+        "identifier",
+        "family",
+        "eventTrigger",
+        "entityEvent",
+        "texturePath",
+        "transformationGroup",
+        TRANSFORMED_KEY,
+        "absent",
+    ];
+
+    /// Every table and list order of `store` is that of one built at once.
+    fn assert_same_as_fresh(store: &LightningStore, files: &BTreeMap<String, LightningFileEntry>) {
+        let mut fresh = LightningStore::default();
+        for (path, entry) in files {
+            fresh.insert(path.clone(), entry.clone());
+        }
+        assert_eq!(*store, fresh);
+        assert!(store.same_data(&fresh) && fresh.same_data(store));
+        assert!(store.entries().eq(fresh.entries()));
+        assert!(store.kinds().eq(fresh.kinds()));
+        assert_eq!(store.cache_schema_data(), fresh.cache_schema_data());
+        for (rank, path) in files.keys().enumerate() {
+            assert_eq!(store.rank(path), Some(rank));
+            assert_eq!(store.ranked(rank), fresh.ranked(rank));
+        }
+        let same = |a: &Names, b: &Names| {
+            assert_eq!(a.to_vec(), b.to_vec());
+            assert_eq!(a.file_count(), b.file_count());
+            for ((_, a), (_, b)) in a.entries().zip(b.entries()) {
+                assert!(a.eq(b));
+            }
+            a.to_vec()
+        };
+        for key in KEYS.into_iter().chain([EVENT_USES, GROUP_USES]) {
+            let names = same(&store.names_in_all(key), &fresh.names_in_all(key));
+            for name in &names {
+                assert_eq!(
+                    store.rows_with_value(key, name),
+                    fresh.rows_with_value(key, name)
+                );
+            }
+            let marked = |store: &LightningStore| {
+                let files = store.entries_with(key);
+                files
+                    .map(|(path, _)| path.to_owned())
+                    .collect::<BTreeSet<_>>()
+            };
+            assert_eq!(marked(store), marked(&fresh));
+            for kind in KINDS {
+                let names = same(&store.names_in(kind, key), &fresh.names_in(kind, key));
+                assert_eq!(store.kind_values(kind, key), fresh.kind_values(kind, key));
+                assert_eq!(
+                    store.cache_data_for(kind, None, Some(key)),
+                    fresh.cache_data_for(kind, None, Some(key))
+                );
+                for all in [false, true] {
+                    let some = names.iter().rev().step_by(3).cloned().collect::<Vec<_>>();
+                    assert_eq!(
+                        store.find(kind, key, &some, all),
+                        fresh.find(kind, key, &some, all)
+                    );
+                }
+                for name in &names {
+                    assert_eq!(
+                        store.entries_with_value(kind, key, name),
+                        fresh.entries_with_value(kind, key, name)
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn random_edits_leave_every_table_as_a_fresh_store_builds_it() {
+        let mut seed = 0x51ed_270b_u32;
+        let mut next = move |bound: usize| {
+            seed ^= seed << 13;
+            seed ^= seed >> 17;
+            seed ^= seed << 5;
+            seed as usize % bound
+        };
+        let mut store = LightningStore::default();
+        let mut files: BTreeMap<String, LightningFileEntry> = BTreeMap::new();
+        let mut held = Vec::new();
+        for round in 0..1500 {
+            let path = format!("BP/{}.json", next(90));
+            let mut rows = Vec::new();
+            for _ in 0..next(9) {
+                let key = KEYS[next(KEYS.len() - 1)];
+                let at = next(2);
+                let owner = format!("/{at}/minecraft:transformation/{}", next(9));
+                rows.push(row(key, &owner, &format!("n{}", next(40))));
+                rows.push(row(
+                    "transformationTarget",
+                    &owner,
+                    &format!("t{}<x>", next(3)),
+                ));
+            }
+            let kind = KINDS[next(KINDS.len())];
+            let mut entry = LightningFileEntry::from_rows(kind, rows);
+            if next(4) == 0 {
+                entry.set_texture_paths(vec![format!("RP/{}.png", next(9))], Vec::new());
+            }
+            match next(5) {
+                // Remove, rename, or add and edit.
+                0 => {
+                    files.remove(&path);
+                    store.set(&path, None);
+                }
+                1 => {
+                    let to = format!("BP/{}.json", next(90));
+                    if let Some(entry) = files.remove(&path) {
+                        store.set(&path, None);
+                        store.insert(to.clone(), entry.clone());
+                        files.insert(to, entry);
+                    }
+                }
+                _ => {
+                    store.insert(path.clone(), entry.clone());
+                    files.insert(path, entry);
+                }
+            }
+            if round % 100 == 0 {
+                held.push((store.clone(), files.clone()));
+            }
+            if round % 10 == 0 {
+                assert_same_as_fresh(&store, &files);
+            }
+        }
+        // Edits after a clone never reach it.
+        for (store, files) in &held {
+            assert_same_as_fresh(store, files);
+        }
+    }
+
+    fn row(key: &str, path: &str, value: &str) -> SchemaIndexValue {
+        SchemaIndexValue {
+            range: None,
+            cache_key: key.into(),
+            path: path.into(),
+            value: value.into(),
+        }
+    }
+
+    /// An edit reads the names of its own file, and later lookups those of
+    /// none, however many files there are.
+    #[test]
+    fn renaming_costs_one_file_at_any_size() {
+        let work = [1500, 6000].map(|count| {
+            let file = |at: usize, name: &str| {
+                let family = format!("family{}", at % 10);
+                let data = [("identifier", vec![name]), ("family", vec![&*family])];
+                entry("entity", data.into())
+            };
+            let mut store = LightningStore::default();
+            for at in 0..count {
+                store.insert(
+                    format!("BP/{at:05}.json"),
+                    file(at, &format!("demo:e{at:05}")),
+                );
+            }
+            let names = |store: &LightningStore| {
+                ["identifier", "family"].map(|key| store.names_in("entity", key))
+            };
+            let [_, families] = names(&store);
+            store.names_in_all(EVENT_USES);
+            let before = NAMES_READ.get();
+            store.insert("BP/00700.json".into(), file(700, "demo:typed"));
+            let [identifiers, same] = names(&store);
+            assert_eq!(
+                identifiers.paths("demo:typed").next(),
+                Some("BP/00700.json")
+            );
+            assert_eq!(same.files_epoch(), families.files_epoch());
+            NAMES_READ.get() - before
+        });
+        assert_eq!(work, [6, 6]);
     }
 
     fn entry(file_type: &str, data: BTreeMap<&str, Vec<&str>>) -> LightningFileEntry {
@@ -3001,7 +2947,7 @@ mod tests {
 
     fn check_single_file_reports(store: &LightningStore) {
         let graph = crate::ReferenceGraph::build(store);
-        for id in 0..store.flat().len() {
+        for id in 0..store.len() {
             let path = graph.path(store, id as u32);
             for target in std::iter::once(path).chain(
                 graph
@@ -4468,9 +4414,9 @@ mod tests {
                 .any(|value| matches_one_of.iter().any(|m| m == value))
             {
                 if !fetch_all {
-                    return vec![path.clone()];
+                    return vec![path.to_owned()];
                 }
-                resulting.push(path.clone());
+                resulting.push(path.to_owned());
             }
         }
         resulting
@@ -4749,7 +4695,7 @@ mod tests {
             for (path, catalog) in store.entries_of_type("soundDefinition") {
                 for reference in &references {
                     if let Some(values) = matched_catalog_values(catalog, &lookup, reference) {
-                        expected.insert(path.clone());
+                        expected.insert(path.to_owned());
                         expected.extend(values.into_iter().map(str::to_owned));
                     }
                 }

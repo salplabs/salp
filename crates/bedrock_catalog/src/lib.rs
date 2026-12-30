@@ -1,6 +1,7 @@
 //! Stateless Bedrock file catalog, schema validation, completion and texture-set parsing.
 mod catalog;
 pub mod compiled;
+mod names;
 mod pattern;
 mod projection;
 mod reference_presentation;
@@ -18,6 +19,7 @@ pub use catalog::{
     FeatureDuplication, FeatureMembership, FileFeatureView, MissingName, OwnedMember,
     SchemaReferenceValues, UndeclaredName, UNDECLARED_HELP,
 };
+pub use names::Names;
 pub use projection::{
     BedrockProjectSettings, PackRoots, SchemaDocumentReferences, SchemaIndexValue,
     SchemaReferenceSource,

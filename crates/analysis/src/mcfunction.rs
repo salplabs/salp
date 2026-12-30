@@ -4,14 +4,14 @@ use std::sync::{Arc, OnceLock};
 
 use salp_bedrock::BedrockProjectIndex;
 use salp_bedrock_catalog::{
-    BedrockCatalog, BedrockSchemaContext, MissingName, SchemaReferenceValues,
+    BedrockCatalog, BedrockSchemaContext, MissingName, Names, SchemaReferenceValues,
 };
 use salp_mcfunction::{
     normalize_function_name, CommandCatalog, CommandDocument, CompletionCandidate, MatchResult,
     SchemaValueProvider,
 };
 
-type SharedValueLists = Box<[Arc<Vec<String>>]>;
+type SharedValueLists = Box<[Names]>;
 
 /// Lock-free flat value tables indexed by [`CommandCatalog`]'s dense reference
 /// IDs, shared across worker threads analyzing one immutable project snapshot.
@@ -183,7 +183,7 @@ impl<'a> LspSchemaValueProvider<'a> {
         &self,
         id: Option<u16>,
         queries: &[salp_bedrock_catalog::IndexQuery],
-        f: impl FnOnce(&[Arc<Vec<String>>]) -> R,
+        f: impl FnOnce(&[Names]) -> R,
     ) -> R {
         if let Some(slot) = id.and_then(|id| {
             self.schema_table
@@ -237,12 +237,6 @@ fn name_key(reference: &str) -> &'static str {
         Some("structure_identifiers") => "structure",
         _ => "",
     }
-}
-
-fn is_sorted_member(values: &[String], value: &str) -> bool {
-    values
-        .binary_search_by(|known| known.as_str().cmp(value))
-        .is_ok()
 }
 
 impl SchemaValueProvider for LspSchemaValueProvider<'_> {
@@ -372,7 +366,7 @@ impl SchemaValueProvider for LspSchemaValueProvider<'_> {
     ) -> bool {
         self.catalog.is_some()
             && queries.iter().any(|query| {
-                is_sorted_member(&self.context.shared_reference_values(query), value)
+                self.context.shared_reference_values(query).contains(value)
                     || self.document_names(&query.key).any(|name| name == value)
             })
     }
@@ -401,8 +395,7 @@ impl SchemaValueProvider for LspSchemaValueProvider<'_> {
                 return false;
             }
             !lists.iter().zip(queries).any(|(values, query)| {
-                is_sorted_member(values, value)
-                    || self.document_names(&query.key).any(|name| name == value)
+                values.contains(value) || self.document_names(&query.key).any(|name| name == value)
             })
         })
     }
@@ -431,7 +424,7 @@ impl SchemaValueProvider for LspSchemaValueProvider<'_> {
             }
             Some(
                 if lists.iter().zip(queries).any(|(values, query)| {
-                    is_sorted_member(values, test)
+                    values.contains(test)
                         || self.document_names(&query.key).any(|name| name == test)
                 }) {
                     MatchResult::Full

@@ -1325,7 +1325,7 @@ struct Run<'v, 'e, 'd> {
     confirmed: Vec<*const Target>,
     /// Reference-set values read in this pass, by the schema value naming
     /// the set; as few as the reference keywords a document reaches.
-    sets: Vec<(crate::schema_ir::NodeId, Option<Arc<Vec<String>>>)>,
+    sets: Vec<(crate::schema_ir::NodeId, Option<crate::Names>)>,
     unions: Unions<'v>,
     /// Document-scoped values read so far: checks that read any are not
     /// reusable, as their answer depends on more than their own value.
@@ -2035,7 +2035,7 @@ impl<'v, 'e, 'd> Run<'v, 'e, 'd> {
         }) {
             return true;
         }
-        let values = Arc::clone(values);
+        let values = values.clone();
         self.reject(
             collect,
             Kind::Reference(Options::References(values), Missing::of(query)),
@@ -2911,7 +2911,7 @@ impl Types {
 /// Allowed values, borrowed from the schema where possible.
 enum Options<'v> {
     Values(Array<'v>),
-    References(Arc<Vec<String>>),
+    References(crate::Names),
     /// Distinct alternatives from tied union branches.
     Merged(Arc<UnionOptions<'v>>),
     Single(Schema<'v>),
@@ -2935,7 +2935,7 @@ impl Options<'_> {
                 let (part, at) = values.order[index];
                 values.parts[part as usize].value(at as usize)
             }
-            Self::References(values) => Value::String(values[index].clone()),
+            Self::References(values) => values.get(index).map_or(Value::Null, Value::from),
         }
     }
 
@@ -2947,7 +2947,7 @@ impl Options<'_> {
                 let (part, at) = values.order[index];
                 values.parts[part as usize].text(at as usize)
             }
-            Self::References(values) => Some(&values[index]),
+            Self::References(values) => values.get(index),
         }
     }
 
@@ -2962,7 +2962,7 @@ impl Options<'_> {
         match (self, other) {
             (Self::Single(a), Self::Single(b)) => a.id() == b.id(),
             (Self::Values(a), Self::Values(b)) => a.node().id() == b.node().id(),
-            (Self::References(a), Self::References(b)) => Arc::ptr_eq(a, b),
+            (Self::References(a), Self::References(b)) => a.is(b),
             (Self::Merged(a), Self::Merged(b)) => Arc::ptr_eq(a, b),
             _ => false,
         }
@@ -4294,6 +4294,8 @@ mod tests {
             if round % 11 == 0 {
                 names.push(written.clone());
             }
+            names.sort();
+            names.dedup();
             let local = written
                 .split_once(':')
                 .map_or(&*written, |(_, local)| local);
@@ -4343,7 +4345,7 @@ mod tests {
                 .take(MAX_SCHEMA_FIXES)
                 .map(|(_, value)| value)
                 .collect::<Vec<_>>();
-            let options = Options::References(Arc::new(names));
+            let options = Options::References(names.into_iter().collect());
             assert_eq!(closest(&options, Some(&written)), expected);
         }
     }
@@ -4351,20 +4353,20 @@ mod tests {
     #[test]
     fn union_lists_are_shared_only_for_the_same_reference_sources() {
         let mut unions = Unions::default();
-        let common = Arc::new(vec!["shared".to_owned()]);
-        let owner = Arc::new(vec!["first".to_owned()]);
+        let common: crate::Names = ["shared"].into_iter().collect();
+        let owner: crate::Names = ["first"].into_iter().collect();
         let mut merge = |values| {
             let Options::Merged(list) = unions.merge(vec![
-                Options::References(Arc::clone(&common)),
+                Options::References(common.clone()),
                 Options::References(values),
             ]) else {
                 unreachable!()
             };
             list
         };
-        let first = merge(Arc::clone(&owner));
+        let first = merge(owner.clone());
         assert!(Arc::ptr_eq(&first, &merge(owner)));
-        let second = Options::Merged(merge(Arc::new(vec!["second".to_owned()])));
+        let second = Options::Merged(merge(["second"].into_iter().collect()));
         assert_eq!(second.len(), 2);
         assert_eq!(second.text(0), Some("shared"));
         assert_eq!(second.text(1), Some("second"));
@@ -4421,33 +4423,29 @@ mod tests {
         let schema = SchemaArc::from_value(&Value::Array(values));
         let mut unions = Unions::default();
         let inner = unions.merge(vec![Options::Values(schema.get().as_array().unwrap())]);
-        let names = Arc::new(vec!["a".to_owned(), "é".to_owned()]);
-        let merged = unions.merge(vec![inner, Options::References(Arc::clone(&names))]);
+        let names: crate::Names = ["a", "é"].into_iter().collect();
+        let merged = unions.merge(vec![inner, Options::References(names.clone())]);
         assert_eq!(
             (0..merged.len())
                 .map(|i| merged.value(i))
                 .collect::<Vec<_>>(),
             vec![json!("b"), json!(1), json!("a"), json!("1"), json!("é")]
         );
-        assert!(std::ptr::eq(merged.text(4).unwrap(), names[1].as_str()));
+        assert!(std::ptr::eq(merged.text(4).unwrap(), names.get(1).unwrap()));
     }
 
     #[test]
     fn large_union_borrows_names_and_keeps_the_first_three_tied_fixes() {
-        let names = Arc::new(
-            (0..4096)
-                .map(|i| format!("tile_{i:04}"))
-                .collect::<Vec<_>>(),
-        );
+        let names: crate::Names = (0..4096).map(|i| format!("tile_{i:04}")).collect();
         let schema = SchemaArc::from_value(&json!(["tile_0002", "tile_0001", "tile_0002"]));
         let options = Unions::default().merge(vec![
             Options::Values(schema.get().as_array().unwrap()),
-            Options::References(Arc::clone(&names)),
+            Options::References(names.clone()),
         ]);
         assert_eq!(options.len(), names.len());
         assert!(std::ptr::eq(
             options.text(4095).unwrap(),
-            names[4095].as_str()
+            names.get(4095).unwrap()
         ));
         assert_eq!(
             closest(&options, Some("tile_")),

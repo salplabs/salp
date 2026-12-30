@@ -72,7 +72,7 @@ impl ReferenceGraph {
 
     /// The node of `path`, when the store holds it or an edge names it.
     pub fn id(&self, store: &LightningStore, path: &str) -> Option<u32> {
-        if let Some(slot) = store.slot(path) {
+        if let Some(slot) = store.rank(path) {
             return Some(slot as u32);
         }
         self.named_order

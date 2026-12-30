@@ -563,7 +563,7 @@ impl Matchers {
 }
 
 /// Reference-set values with their `"Label · path"` descriptions.
-pub(crate) type DescribedValueSet = (Arc<Vec<String>>, ReferenceDescriptions);
+pub(crate) type DescribedValueSet = (crate::Names, ReferenceDescriptions);
 
 /// Bundled schemas are sizeable, so keep their JSON text indexed separately
 /// from the parsed documents.  A CLI lint normally touches only a handful of
@@ -874,7 +874,7 @@ trait SchemaMetadataSink<'s> {
     }
 
     /// A project reference set allowed here, sorted and without repetition.
-    fn record_value_set(&mut self, values: Arc<Vec<String>>, descriptions: ReferenceDescriptions);
+    fn record_value_set(&mut self, values: crate::Names, descriptions: ReferenceDescriptions);
 
     fn is_complete(&self) -> bool {
         false
@@ -1028,7 +1028,7 @@ impl<'s> SchemaMetadataSink<'s> for SchemaMetadata {
         );
     }
 
-    fn record_value_set(&mut self, values: Arc<Vec<String>>, descriptions: ReferenceDescriptions) {
+    fn record_value_set(&mut self, values: crate::Names, descriptions: ReferenceDescriptions) {
         for value in values.iter() {
             let description = descriptions.get(value);
             self.add_value(MetadataValue::Text(value), description.as_deref(), false);
@@ -1142,13 +1142,13 @@ impl<'s> SchemaMetadataSink<'s> for CompletionPropertyMetadata {
         });
     }
 
-    fn record_value_set(&mut self, values: Arc<Vec<String>>, _descriptions: ReferenceDescriptions) {
+    fn record_value_set(&mut self, values: crate::Names, _descriptions: ReferenceDescriptions) {
         if self.first_value_option.is_some() {
             return;
         }
-        if let Some(value) = values.first() {
+        if let Some(value) = values.get(0) {
             self.first_value_option = Some(BedrockSchemaValue {
-                value: Value::String(value.clone()),
+                value: Value::String(value.to_owned()),
                 description: None,
             });
         }
@@ -3806,9 +3806,9 @@ impl<'s> SchemaMetadataSink<'s> for CompletionDocumentationBuilder {
         }
     }
 
-    fn record_value_set(&mut self, values: Arc<Vec<String>>, descriptions: ReferenceDescriptions) {
+    fn record_value_set(&mut self, values: crate::Names, descriptions: ReferenceDescriptions) {
         if let BedrockCompletionTarget::Value(label) = &self.target {
-            if values.binary_search(label).is_err() {
+            if !values.contains(label) {
                 return;
             }
             self.value_found = true;
@@ -3819,8 +3819,8 @@ impl<'s> SchemaMetadataSink<'s> for CompletionDocumentationBuilder {
         }
         // A property asks for values only to list them, without descriptions.
         for value in values.iter() {
-            if !self.allowed_values.contains(value.as_str()) {
-                self.allowed_values.insert(value.clone());
+            if !self.allowed_values.contains(value) {
+                self.allowed_values.insert(value.to_owned());
             }
         }
     }
@@ -3879,16 +3879,13 @@ impl BedrockCatalog {
     /// The sorted project values a [`REFERENCE_SET_KEYWORD`] node allows, read
     /// from this catalog's context instead of an `enum` copied into the schema.
     /// An empty set constrains nothing, as the projected `{}` it replaces did.
-    pub(crate) fn reference_set_at(&self, schema: Schema<'_>) -> Option<Arc<Vec<String>>> {
+    pub(crate) fn reference_set_at(&self, schema: Schema<'_>) -> Option<crate::Names> {
         self.reference_names_at(schema).map(|(_, values)| values)
     }
 
     /// The names a [`REFERENCE_SET_KEYWORD`] node allows here, if any, and the
     /// query they answer.
-    fn reference_names_at(
-        &self,
-        schema: Schema<'_>,
-    ) -> Option<(crate::IndexQuery, Arc<Vec<String>>)> {
+    fn reference_names_at(&self, schema: Schema<'_>) -> Option<(crate::IndexQuery, crate::Names)> {
         use serde::Deserialize;
         let query =
             crate::schema_keywords::IndexQuery::deserialize(schema.get(REFERENCE_SET_KEYWORD)?)
@@ -3900,7 +3897,7 @@ impl BedrockCatalog {
     }
 
     /// The strings a string completion source offers here, if any.
-    fn completion_names_at(&self, schema: Schema<'_>) -> Option<Arc<Vec<String>>> {
+    fn completion_names_at(&self, schema: Schema<'_>) -> Option<crate::Names> {
         self.schemas
             .context
             .completion_set_for(schema.get(crate::schema_keywords::COMPLETION_SET_KEYWORD)?)
@@ -3909,7 +3906,7 @@ impl BedrockCatalog {
 
     /// The strings a value set marker allows here: a project reference set or
     /// a string completion source, both read from this catalog's context.
-    fn value_names_at(&self, schema: Schema<'_>) -> Option<Arc<Vec<String>>> {
+    fn value_names_at(&self, schema: Schema<'_>) -> Option<crate::Names> {
         self.reference_set_at(schema)
             .or_else(|| self.completion_names_at(schema))
     }
@@ -4634,12 +4631,12 @@ enum SchemaValueList {
     /// define more; `outside` are the names from elsewhere, when a name
     /// nothing defines is reported.
     Names {
-        values: Arc<Vec<String>>,
+        values: crate::Names,
         open: bool,
         outside: Option<Box<OutsideNames>>,
     },
     /// A reference or completion set: sorted and deduplicated.
-    Sorted(Arc<Vec<String>>),
+    Sorted(crate::Names),
     /// A large all-string `enum` of a chunk, read in place.
     Shared(SchemaArc),
     /// An authored `enum`, in authored order.
@@ -4649,9 +4646,7 @@ enum SchemaValueList {
 impl SchemaValueList {
     fn iter(&self) -> Box<dyn Iterator<Item = &str> + '_> {
         match self {
-            Self::Names { values, .. } | Self::Sorted(values) => {
-                Box::new(values.iter().map(String::as_str))
-            }
+            Self::Names { values, .. } | Self::Sorted(values) => Box::new(values.iter()),
             Self::Inline(values) => Box::new(values.iter().map(String::as_str)),
             Self::Shared(set) => Box::new(
                 set.get()
@@ -4668,21 +4663,16 @@ impl SchemaValueList {
     }
 
     fn contains(&self, value: &str) -> bool {
-        let sorted = |values: &[String]| {
-            values
-                .binary_search_by(|known| known.as_str().cmp(value))
-                .is_ok()
-        };
         match self {
             Self::Names {
                 values, outside, ..
             } => {
-                sorted(values)
+                values.contains(value)
                     || outside
                         .as_ref()
                         .is_some_and(|outside| outside.contains(value))
             }
-            Self::Sorted(values) => sorted(values),
+            Self::Sorted(values) => values.contains(value),
             Self::Shared(set) => set
                 .get()
                 .as_array()

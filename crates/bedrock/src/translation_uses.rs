@@ -13,7 +13,7 @@
 //!   (`biome.demo:void.name`) any file's text counts.
 
 use crate::name_words::{is_separator, is_word, NameWords, WordCounts};
-use crate::SortedNames;
+use salp_bedrock_catalog::Names;
 use std::sync::Arc;
 
 /// Names the game builds from manifests and `skins.json`.
@@ -63,9 +63,9 @@ impl ContentKind {
 /// may be more than the index holds.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct ContentIdentifiers {
-    pub(crate) entities: Option<SortedNames>,
-    pub(crate) items: Option<SortedNames>,
-    pub(crate) blocks: Option<SortedNames>,
+    pub(crate) entities: Option<Vec<Names>>,
+    pub(crate) items: Option<Vec<Names>>,
+    pub(crate) blocks: Option<Vec<Names>>,
 }
 
 /// What translation keys are looked up in.
@@ -174,8 +174,10 @@ impl<'a> AuthoredKey<'a> {
             .map(|(dot, _)| &self.key[start..colon_end + dot])
             .chain([&self.key[start..]]);
         let content = uses.content;
-        let defined = |names: &Option<SortedNames>, name: &str| {
-            names.as_ref().is_none_or(|names| names.contains(name))
+        let defined = |tables: &Option<Vec<Names>>, name: &str| {
+            tables
+                .as_ref()
+                .is_none_or(|tables| tables.iter().any(|names| names.contains(name)))
         };
         match ContentKind::of_prefix(&self.key[..start]) {
             Some(ContentKind::Entity) => identifiers.any(|name| defined(&content.entities, name)),
@@ -214,7 +216,7 @@ mod tests {
     /// Whether `key` is used by `text` in a project that defines one entity,
     /// item and block.
     fn used(key: &str, text: &str) -> bool {
-        let names = |name| Some(SortedNames::new([name]));
+        let names = |name| Some(vec![[name].into_iter().collect()]);
         used_with(
             key,
             text,
@@ -297,7 +299,7 @@ mod tests {
         };
         assert!(used_with("entity.demo:gone.name", "", &content));
         let content = ContentIdentifiers {
-            items: Some(SortedNames::default()),
+            items: Some(Vec::new()),
             ..content
         };
         assert!(!used_with("item.demo:gone.name", "", &content));

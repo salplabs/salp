@@ -6,9 +6,8 @@
 //! Every table is behind an `Arc`, so a copy of [`Facts`] costs its pointers
 //! and an edit copies only the tables a snapshot still holds.
 use crate::index_facts::{
-    add_components, component_groups, event_names, feature_catalog_for, indexes_json,
-    indexing_catalog, inventory_need, is_lang_path, is_language_catalog_path, is_pack_script_path,
-    EVENT_USE_KEYS,
+    custom_components, feature_catalog_for, indexes_json, indexing_catalog, inventory_need,
+    is_lang_path, is_language_catalog_path, is_pack_script_path,
 };
 use crate::index_queries::{
     json_parse, json_read, lang_analysis, mcfunction_read, shared_embedded_commands, ActiveContext,
@@ -18,6 +17,7 @@ use crate::lightning_cache::{path_has_file_extension, IMAGE_SUFFIXES, TEXTURE_SE
 use crate::name_words::{NameWords, WordCounts};
 use crate::pack_spider::{
     is_resolution_catalog_type, resolves_textures, SharedLightningEntry, TextureCatalogs,
+    EVENT_USES, GROUP_USES,
 };
 use crate::project_index::{
     ends_with_ignore_ascii_case, file_contribution, lightning_entry_for_file,
@@ -303,13 +303,9 @@ pub(crate) struct Facts {
     scripts: usize,
     // Only projects with authored translation keys need this relationship.
     pub words: OnceLock<Words>,
-    // These are also the immutable snapshot's tables. Only keys their
-    // respective folds read can make them change.
-    events: Arc<SortedNames>,
-    groups: Arc<SortedNames>,
     components: Arc<BTreeMap<String, BTreeSet<String>>>,
-    marked: Arc<[(String, String)]>,
-    /// Schemas read no text, so it outlives edits that only change words.
+    /// Schemas read names, so it outlives edits that only change text or move
+    /// it. After other edits the next one keeps what it still answers.
     context: OnceLock<Arc<BedrockSchemaContext>>,
     unused: OnceLock<Arc<SortedNames>>,
     pub index: OnceLock<Arc<BedrockProjectIndex>>,
@@ -358,29 +354,19 @@ fn affects_textures(path: &str, known: &BTreeSet<String>) -> bool {
         })
 }
 
-/// Whether the project-wide folds read something else from `next`. They keep
-/// names, not positions, so typing above a call changes none of them.
-fn uses_differ(old: Option<&LightningFileEntry>, next: Option<&LightningFileEntry>) -> bool {
-    let moved = old.map(|entry| &entry.file_type) != next.map(|entry| &entry.file_type);
-    let differs = |key: &&str| {
-        let [old, next] = [old, next].map(|entry| entry.and_then(|entry| entry.data(key)));
-        (moved && old.or(next).is_some())
-            || !old.into_iter().flatten().eq(next.into_iter().flatten())
-            || old.is_some() != next.is_some()
-    };
-    // Component groups also read which entity a row's pointer belongs to.
-    [old, next]
-        .into_iter()
-        .flatten()
-        .any(|entry| entry.data("transformationGroup").is_some())
-        || EVENT_USE_KEYS
-            .iter()
-            .chain(&[
-                TRANSFORMED_KEY,
-                "blockCustomComponent",
-                "itemCustomComponent",
-            ])
-            .any(differs)
+/// Whether schemas can read nothing else from `next`. Positions are not names.
+fn same_names(old: Option<&LightningFileEntry>, next: Option<&LightningFileEntry>) -> bool {
+    match (old, next) {
+        (Some(old), Some(next)) => old.same_references(next),
+        (old, next) => old.is_none() && next.is_none(),
+    }
+}
+
+/// Whether a build may change another kind of file now.
+fn marks_differ(old: Option<&LightningFileEntry>, next: Option<&LightningFileEntry>) -> bool {
+    let [old, next] = [old, next]
+        .map(|entry| entry.map(|entry| (&entry.file_type, entry.data(TRANSFORMED_KEY).is_some())));
+    old != next
 }
 
 /// Whether translation keys are looked up in something else in `next`.
@@ -419,7 +405,7 @@ impl Facts {
             facts.scripts += usize::from(runtime_script(path, pack.roots));
             facts.set_language(path, Some(file));
             if let Some(entry) = extract(position, path, file, &facts.languages) {
-                store.insert_shared(path.to_owned(), entry);
+                store.set(path, Some(entry));
             }
             position += 1;
         });
@@ -427,8 +413,8 @@ impl Facts {
         let catalogs = store.texture_catalogs();
         store.refresh_textures(&catalogs, pack.roots, &facts.paths);
         facts.catalogs = Arc::new(catalogs);
+        facts.components = Arc::new(custom_components(&store));
         facts.store = Arc::new(store);
-        facts.collect_uses();
         facts
     }
 
@@ -474,51 +460,17 @@ impl Facts {
         ));
     }
 
-    fn collect_uses(&mut self) {
-        let mut components = BTreeMap::new();
-        let mut marked = Vec::new();
-        for (path, entry) in self.store.rows_by_kind() {
-            if entry.file_type == "script" {
-                add_components(&mut components, entry);
-            }
-            if entry.data(TRANSFORMED_KEY).is_some() {
-                marked.push((path.to_owned(), entry.file_type.to_string()));
-            }
-        }
-        self.marked = marked.into();
-        // An unrelated use changing keeps the tables others may compare by pointer.
-        if *self.components != components {
-            self.components = Arc::new(components);
-        }
-        let events = event_names(self.store.rows_by_kind().map(|(_, entry)| entry));
-        if *self.events != events {
-            self.events = Arc::new(events);
-        }
-        let groups = component_groups(
-            self.store
-                .rows_by_kind()
-                .filter_map(|(_, entry)| (entry.file_type == "entity").then_some(entry)),
-        );
-        if *self.groups != groups {
-            self.groups = Arc::new(groups);
-        }
-    }
-
     /// Drop what depends on settings, build state and outputs.
     pub fn forget_settings(&mut self) {
-        self.forget_rows();
+        self.forget_index();
+        self.context.take();
+        self.contexts.get_mut().clear();
         self.unused.take();
     }
 
     fn forget_index(&mut self) {
         self.index.take();
         self.reworded = None;
-    }
-
-    fn forget_rows(&mut self) {
-        self.forget_index();
-        self.context.take();
-        self.contexts.get_mut().clear();
     }
 
     /// The context of an active file: `make` gets the one it had.
@@ -546,7 +498,9 @@ impl Facts {
                     effect.membership = true;
                     effect.jigsaw = true;
                     self.layer.take();
-                    self.forget_rows();
+                    self.forget_index();
+                    self.context.take();
+                    self.contexts.get_mut().clear();
                 }
                 added_or_removed.push(path);
                 let paths = Arc::make_mut(&mut self.paths);
@@ -594,7 +548,8 @@ impl Facts {
         }
 
         let mut rows = Vec::new();
-        let (mut catalog, mut uses) = (false, false);
+        // Whether files name something else now, not only somewhere else.
+        let (mut catalog, mut names, mut scripts) = (false, false, false);
         for change in changes {
             let path = change.path.as_str();
             let file = pack.files.get(path);
@@ -626,24 +581,20 @@ impl Facts {
                 continue;
             }
             catalog |= affected().any(|entry| is_resolution_catalog_type(&entry.file_type));
-            uses |= uses_differ(old, next.as_deref());
-            if identifiers_differ(old, next.as_deref()) {
+            names |= !same_names(old, next.as_deref());
+            scripts |= affected().any(|entry| entry.file_type == "script");
+            if marks_differ(old, next.as_deref()) || identifiers_differ(old, next.as_deref()) {
                 self.unused.take();
             }
-            let removed = old.filter(|_| next.is_none()).map(|e| e.file_type.clone());
-            rows.push((path, next, removed));
+            rows.push((path, next));
         }
         effect.rows = !rows.is_empty();
         if effect.rows {
             self.layer.take();
-            self.forget_rows();
+            self.forget_index();
             let store = Arc::make_mut(&mut self.store);
-            for (path, next, removed) in rows {
-                if let Some(next) = next {
-                    store.insert_shared(path.to_owned(), next);
-                } else if let Some(kind) = removed {
-                    store.remove(&kind, path);
-                }
+            for (path, next) in rows {
+                store.set(path, next);
             }
         }
         if effect.membership {
@@ -656,7 +607,7 @@ impl Facts {
                 added_or_removed.iter().any(|path| need.reads(path))
             }) {
                 for (other, old) in self.store.entries_of_type(kind) {
-                    if edited.contains(other.as_str()) {
+                    if edited.contains(other) {
                         continue;
                     }
                     let Some(mut entry) = pack
@@ -669,8 +620,10 @@ impl Facts {
                     self.resolve(&mut entry, roots);
                     if entry.value() != old {
                         catalog |= is_resolution_catalog_type(&entry.file_type);
-                        uses |= uses_differ(Some(old), Some(&entry));
-                        updates.push((other.clone(), entry));
+                        if marks_differ(Some(old), Some(&entry)) {
+                            self.unused.take();
+                        }
+                        updates.push((other.to_owned(), entry));
                     }
                 }
             }
@@ -678,7 +631,7 @@ impl Facts {
                 effect.rows = true;
                 let store = Arc::make_mut(&mut self.store);
                 for (path, entry) in updates {
-                    store.insert_shared(path, entry);
+                    store.set(&path, Some(entry));
                 }
             }
         }
@@ -692,9 +645,19 @@ impl Facts {
         {
             Arc::make_mut(&mut self.store).refresh_textures(&self.catalogs, roots, &self.paths);
         }
-        if uses {
-            self.unused.take();
-            self.collect_uses();
+        if scripts {
+            let components = custom_components(&self.store);
+            if *self.components != components {
+                self.components = Arc::new(components);
+            }
+        }
+        if names || catalog {
+            self.contexts.get_mut().clear();
+            if let Some(context) = self.context.take() {
+                let store = self.store.clone();
+                let next = context.with_references(Some(store), self.components.clone());
+                self.context = OnceLock::from(Arc::new(next));
+            }
         }
         effect
     }
@@ -744,9 +707,9 @@ impl Facts {
         });
         crate::unbuilt::UnbuiltFiles::new(
             self.context(pack),
-            self.marked
-                .iter()
-                .map(|(path, kind)| (path.as_str(), kind.as_str())),
+            self.store
+                .entries_with(TRANSFORMED_KEY)
+                .map(|(path, entry)| (path, &*entry.file_type)),
             changed,
         )
     }
@@ -775,8 +738,8 @@ impl Facts {
                 lightning: self.store.clone(),
                 context: self.context(pack).clone(),
                 keep: keep.clone(),
-                entity_event_uses: self.events.clone(),
-                component_group_uses: self.groups.clone(),
+                entity_event_uses: self.store.names_in_all(EVENT_USES),
+                component_group_uses: self.store.names_in_all(GROUP_USES),
                 built_entity_properties: outputs.properties.clone(),
                 unreferenced_translations: unused.clone(),
                 unbuilt: Arc::new(self.unbuilt(pack)),
@@ -874,21 +837,24 @@ impl Facts {
             })
         };
         let identifiers = |kind: ContentKind| {
-            let mut names = Vec::new();
+            let mut tables = Vec::new();
             for &file_type in kind.file_types() {
                 if context.may_change(file_type) {
                     return None;
                 }
-                for (path, entry) in self.store.entries_of_type(file_type) {
-                    match entry.data("identifier") {
-                        Some(identifiers) => names.extend(identifiers),
-                        None if read_by_build(path) => {}
-                        // A syntax error may hide it.
-                        None => return None,
-                    }
+                let names = self.store.names_in(file_type, "identifier");
+                // A syntax error may hide one.
+                let named = |(path, entry): (&str, &LightningFileEntry)| {
+                    entry.data("identifier").is_some() || read_by_build(path)
+                };
+                if names.file_count() != self.store.count(file_type)
+                    && !self.store.entries_of_type(file_type).all(named)
+                {
+                    return None;
                 }
+                tables.push(names);
             }
-            Some(SortedNames::new(names))
+            Some(tables)
         };
         // Without the behavior pack, its content is only named.
         let content = if pack.roots.behavior_pack.is_some() {
