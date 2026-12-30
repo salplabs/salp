@@ -52,7 +52,7 @@ export function useNativeModelPane(input: NativePaneAdapterInput) {
         resource,
         viewState: () => session.viewState,
         updateViewState: edit => {
-          if (current()) session.updateViewState?.(edit)
+          if (lifetime.active) session.updateViewState?.(edit)
         },
         panelCache: editorPanelCacheForSession(session),
         emit(event, ...args) {
@@ -165,7 +165,11 @@ export function useNativeModelPane(input: NativePaneAdapterInput) {
       )
     )
     release = () => {
-      lifetime.dispose()
+      try {
+        void lifetime.persistTransientState()
+      } finally {
+        lifetime.dispose()
+      }
     }
     return () => {
       release?.()

@@ -3,6 +3,7 @@ import { Alert, ToolbarButton, Slider } from '@salpland/ui'
 import { advanceFlipbookPlayback, flipbookIntervalMs } from '@salpland/editor-texture'
 import {
   createTextureSetRenderer,
+  type MaterialOrbit,
   type TextureSetRenderer
 } from '../../../app/features/texture/model/textureSetRenderer'
 import { textureMaterialPreview } from './materialPreview'
@@ -10,7 +11,13 @@ import { copyTextureRecord } from './snapshot'
 import type { TextureMaterialSnapshot } from './contracts'
 
 /** The renderer belongs to the mounted material canvas, independently of the resource. */
-export function TextureMaterialPreview(props: { material: TextureMaterialSnapshot }) {
+export function TextureMaterialPreview(props: {
+  material: TextureMaterialSnapshot
+  /** Where an earlier preview of this material was left. */
+  orbit?: MaterialOrbit
+  /** Follows the camera in place; read it to keep where it looks from. */
+  orbitRef?(orbit: MaterialOrbit): void
+}) {
   const material = createMemo(() => copyTextureRecord(props.material))
   const [error, setError] = createSignal<string | null>(null)
   const [light, setLight] = createSignal(1.35)
@@ -92,8 +99,10 @@ export function TextureMaterialPreview(props: { material: TextureMaterialSnapsho
         boxThickness: 0.04,
         lightIntensity: untrack(light),
         onError: cause => setError(cause instanceof Error ? cause.message : String(cause)),
-        heightmapEnabled: untrack(preview)?.heightmap
+        heightmapEnabled: untrack(preview)?.heightmap,
+        orbit: untrack(() => props.orbit)
       })
+      untrack(() => props.orbitRef)?.(renderer.orbit)
       update()
       const observer = new ResizeObserver(() => renderer?.resize())
       observer.observe(host)

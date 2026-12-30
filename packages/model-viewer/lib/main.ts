@@ -249,7 +249,8 @@ type OnionSkinOptions = {
   /** When set, only outline meshes under these bone pivots. */
   bones?: string[] | null
 }
-type ModelViewerViewport = {
+/** Where a camera looks from, to look from there again. */
+export type ModelViewerViewport = {
   projection: ModelViewerProjection
   position: [number, number, number]
   rotation: [number, number, number]
@@ -1732,6 +1733,33 @@ export class ModelEditorViewport {
     this.rebuildWireframe()
     this.rebuildSelectionOverlay()
     this.requestRendering(true)
+  }
+
+  /** The model view's camera, already where a running flight takes it. */
+  getViewport(): ModelViewerViewport {
+    if (this.itemDisplay) return this.itemDisplay.viewport
+    const viewport = this.captureViewport()
+    const flight = this.cameraTween
+    return flight
+      ? {
+          ...viewport,
+          position: flight.toPosition.toArray() as [number, number, number],
+          target: flight.toTarget.toArray() as [number, number, number],
+          zoom: flight.toZoom
+        }
+      : viewport
+  }
+
+  /** Look from a viewport that an earlier viewer of the same model had. */
+  setViewport(viewport: ModelViewerViewport) {
+    if (this.disposed) return
+    this.cameraTween = null
+    this.restoreViewport(viewport)
+    const distance = this.camera.position.distanceTo(this.controls.target)
+    this.perspectiveCamera.far = Math.max(this.perspectiveCamera.far, distance * 8)
+    this.perspectiveCamera.updateProjectionMatrix()
+    this.notifyCameraListeners()
+    this.requestRendering()
   }
 
   protected captureViewport(): ModelViewerViewport {

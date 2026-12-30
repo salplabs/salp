@@ -327,6 +327,7 @@ export function createParticlePreviewPanel(
     previewTime,
     playing,
     captureCameraSnapshot,
+    savedCamera: () => (features.viewState()?.camera ?? null) as CameraSnapshot | null,
     get cameraSnapshot() {
       return cameraSnapshot
     },
@@ -741,7 +742,18 @@ export function createParticlePreviewPanel(
     ],
     requestFrame
   )
+  /** The tab's next pane looks from here. */
+  function saveCamera() {
+    captureCameraSnapshot()
+    const camera = cameraSnapshot
+    if (camera)
+      features.updateViewState(draft => {
+        draft.camera = camera
+      })
+  }
+
   onCleanup(() => {
+    untrack(saveCamera)
     if (liveReloadFrame !== null) cancelAnimationFrame(liveReloadFrame)
     resizeObserver?.disconnect()
     resizeObserver = null
@@ -815,6 +827,7 @@ export function createParticlePreviewPanel(
     previewSettings,
     marker: picking.marker,
     updateParticleSource,
+    saveCamera,
     exposed
   }
 }

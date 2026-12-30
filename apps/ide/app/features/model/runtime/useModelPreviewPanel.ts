@@ -30,7 +30,8 @@ import type {
   ModelViewerHit,
   ModelViewerProjection,
   ModelViewerSelection,
-  ModelViewerTransformSpace
+  ModelViewerTransformSpace,
+  ModelViewerViewport
 } from '@salpland/model-viewer/editor'
 import {
   assetPathsMatch,
@@ -252,10 +253,14 @@ type ModelPreviewPanelEmits = {
   /** Fired after geometry meshes are ready (initial mount or setModel). */
   'model-ready': []
 }
+type SavedCamera = { path: string; seed: string | null; viewport: ModelViewerViewport }
+
 export type ViewerHandle = {
   loadedModel: Promise<void>
   dispose: () => void
   positionCamera: (scale?: number, rotate?: boolean) => void
+  getViewport?: () => ModelViewerViewport
+  setViewport?: (viewport: ModelViewerViewport) => void
   requestRendering: (immediate?: boolean) => void
   pick: (
     clientX: number,
@@ -1042,7 +1047,38 @@ export function useModelPreviewPanel(
     return next
   }
 
+  /** The next viewer of this model, in this pane or in the one its tab opens next, looks from here. */
+  function saveCamera() {
+    const viewport = viewerSnapshot()?.getViewport?.()
+    if (!viewport || !mountedPath) return
+    const camera: SavedCamera = { path: mountedPath, seed: mountedSeedIdentifier, viewport }
+    runtime.updateViewState(draft => {
+      draft.modelCamera = camera
+    })
+  }
+
+  function restoreCamera(viewer: ViewerHandle) {
+    const saved = untrack(sessionViewState)?.modelCamera as SavedCamera | undefined
+    if (saved?.path === mountedPath && saved.seed === mountedSeedIdentifier)
+      viewer.setViewport?.(saved.viewport)
+  }
+
+  /** Runs before the pane goes, while its tab still accepts what it leaves behind. */
+  function persistSession() {
+    saveCamera()
+    if (!props.path || props.geometryOverride || !untrack(sessionViewState)) return
+    const session = {
+      path: props.path,
+      selectedGeometry: selectedGeometry[0](),
+      selectedTexture: selectedTexture[0]()
+    }
+    runtime.updateViewState(draft => {
+      draft.modelPreviewSession = session
+    })
+  }
+
   function disposeViewerOnly(options?: { replaceCanvas?: boolean }) {
+    saveCamera()
     resizeDebouncer?.cancel()
     releaseEntityEffects()
     const viewer = viewerSnapshot()
@@ -1184,6 +1220,7 @@ export function useModelPreviewPanel(
     applyViewerBiomeTint(instance)
     instance.setCoordinateOverlays?.(props.coordinateOverlays ?? [])
     instance.positionCamera()
+    restoreCamera(instance)
     // Layout may not be final on first paint — resize once the host has dimensions.
     requestAnimationFrame(() => {
       if (!runtimeSession.isCurrent(generation) || viewerSnapshot() !== instance) {
@@ -1892,17 +1929,7 @@ export function useModelPreviewPanel(
   let indexReloadTimer: ReturnType<typeof setTimeout> | null = null
   onBeforeUnmount(() => {
     if (indexReloadTimer) clearTimeout(indexReloadTimer)
-    const sessionViewStateValue10 = sessionViewState()
-    if (props.path && !props.geometryOverride) {
-      if (sessionViewStateValue10)
-        runtime.updateViewState(draft => {
-          draft.modelPreviewSession = {
-            path: props.path,
-            selectedGeometry: selectedGeometry[0](),
-            selectedTexture: selectedTexture[0]()
-          }
-        })
-    }
+    persistSession()
     resizeObserver?.disconnect()
     resizeDebouncer?.cancel()
     colorModeObserver?.disconnect()
@@ -3447,6 +3474,7 @@ export function useModelPreviewPanel(
     onViewportClick,
     onViewportPointerDown,
     setBiomeTintCategoryOverride,
+    persistSession,
     exposed
   }
 }

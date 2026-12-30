@@ -1,4 +1,4 @@
-import { createMemo, createSignal, For, Show, untrack } from 'solid-js'
+import { createMemo, createSignal, For, Show, untrack, type ComponentProps } from 'solid-js'
 import { Alert, Button, Empty, InspectorSection, NumberField, Select, Slider } from '@salpland/ui'
 import type { TextureSetResource } from '../../../../app/features/texture/textureEditorResource'
 import type { TextureStudio } from '../../../../app/features/texture/studio/createTextureStudio'
@@ -13,12 +13,14 @@ const mapLabel = (name: string) => name.replaceAll('_', ' ')
  * map the canvas paints, and the set's fields. Without a set, one action
  * creates it.
  */
-export function StudioMaterial(props: {
-  set: TextureSetResource | null
-  material: TextureMaterialSnapshot | null
-  fields: TextureSetFieldCommands
-  setUp(): void
-}) {
+export function StudioMaterial(
+  props: {
+    set: TextureSetResource | null
+    material: TextureMaterialSnapshot | null
+    fields: TextureSetFieldCommands
+    setUp(): void
+  } & Pick<ComponentProps<typeof TextureMaterialPreview>, 'orbit' | 'orbitRef'>
+) {
   const [error, setError] = createSignal<string | null>(null)
   const [saving, setSaving] = createSignal<string | null>(null)
   return (
@@ -36,7 +38,11 @@ export function StudioMaterial(props: {
       }
     >
       <div class="flex min-h-0 min-w-0 flex-1 flex-col gap-2 overflow-y-auto p-2">
-        <TextureMaterialPreview material={props.material!} />
+        <TextureMaterialPreview
+          material={props.material!}
+          orbit={props.orbit}
+          orbitRef={props.orbitRef}
+        />
         <Show when={error()}>
           <Alert tone="warning" description={error() ?? ''} />
         </Show>

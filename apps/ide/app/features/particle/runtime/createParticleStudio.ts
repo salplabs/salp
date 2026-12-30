@@ -76,7 +76,12 @@ type ViewState = {
   time?: number
   previewSettings?: ParticlePreviewSettings
   previewSettingsVersion?: number
+  camera?: { path: string }
+  framed?: FramedStage
 }
+
+/** What was on the stage when the camera was last framed. */
+type FramedStage = { movement: string; shown: string | null; linkedBounds: boolean }
 
 type ParticleProblem = {
   id: string
@@ -479,7 +484,8 @@ export function createParticleStudio(
         ready: transport.ready(),
         time: transport.time[0](),
         previewSettings: settingsSnapshot(),
-        previewSettingsVersion: PARTICLE_PREVIEW_SETTINGS_VERSION
+        previewSettingsVersion: PARTICLE_PREVIEW_SETTINGS_VERSION,
+        ...(framed && framedPath === props.path && { framed })
       })
     )
   }
@@ -534,7 +540,6 @@ export function createParticleStudio(
     selection++
     part[1](null)
     solo[1](null)
-    framed = null
     loading[1](true)
     try {
       const resource = features.document()
@@ -583,8 +588,10 @@ export function createParticleStudio(
       await assets.refreshTexturePath()
       await whenSettled()
       const preview = transport.preview[0]()
-      preview?.setCameraView?.(cameraView)
-      if (session?.projection) preview?.setProjection?.(session.projection)
+      if (!hasCamera()) {
+        preview?.setCameraView?.(cameraView)
+        if (session?.projection) preview?.setProjection?.(session.projection)
+      }
       if (session && restorePlayback)
         await preview?.restoreParticlePlayback?.(session.time ?? 0, session.playing === true)
     } catch (error) {
@@ -617,7 +624,16 @@ export function createParticleStudio(
   }
   // An effect opens filling the stage, however small or large it is. A moving
   // emitter covers more ground and an entity takes room, so both frame again.
-  let framed: string | null = null
+  let framed: FramedStage | null = null
+  let framedPath: string | null = null
+  // A tab that comes back keeps its camera while the entity and the linked
+  // effects it was framed with load again.
+  let returning = false
+  const savedView = () => {
+    const saved = features.viewState() as ViewState | null
+    return saved?.camera?.path === props.path ? saved : null
+  }
+  const hasCamera = () => (framed && framedPath === props.path) || savedView() !== null
   createEffect(
     () =>
       [
@@ -629,9 +645,21 @@ export function createParticleStudio(
       ] as const,
     ([ready, traced, movement, shown, linkedBounds]) =>
       untrack(() => {
-        const view = JSON.stringify([movement, shown, linkedBounds])
-        if (!ready || !traced || framed === view || traced.movement !== movement) return
-        framed = view
+        if (!ready || !traced || traced.movement !== movement) return
+        if (framedPath !== props.path) {
+          framedPath = props.path
+          framed = savedView()?.framed ?? null
+          returning = framed !== null
+        }
+        const stage = { movement: JSON.stringify(movement), shown, linkedBounds }
+        const moved = framed?.movement !== stage.movement
+        if (!moved && framed?.shown === shown && framed.linkedBounds === linkedBounds) {
+          returning = false
+          return
+        }
+        if (returning && !moved) return
+        returning = false
+        framed = stage
         frame()
       })
   )
@@ -715,6 +743,7 @@ export function createParticleStudio(
 
   const exposed = {
     panels: layout,
+    persistTransientState: saveSession,
     flush: async () => {
       await features.document()?.flush()
       await props.links?.flush()

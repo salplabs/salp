@@ -85,9 +85,8 @@ function createModelRuntime(source: ModelPaneModel) {
   const ports: ModelRuntime = {
     resource: createMemo(() => publication().resource),
     viewState: createMemo(() => publication().viewState),
-    updateViewState: edit => {
-      if (current()) source.commands.updateViewState(edit)
-    },
+    // The pane saves its last state while its tab is already in the background.
+    updateViewState: source.commands.updateViewState,
     panels: (descriptors, initial, options) => {
       const view = source.commands.viewState()?.modelView as { layout?: unknown } | undefined
       const restored = view?.layout ? initial : (source.commands.panelCache?.load() ?? initial)
@@ -220,6 +219,7 @@ function createModelRuntime(source: ModelPaneModel) {
         reload: preview.exposed.reload,
         focusEditor: preview.exposed.focusSelection
       })
+  Object.assign(handle, { persistTransientState: () => untrack(preview.persistSession) })
   onSettled(() => {
     if (api) api.previewRef[1](preview.exposed)
     const disconnect = source.commands.connect(handle, api?.modelPanelLayout)

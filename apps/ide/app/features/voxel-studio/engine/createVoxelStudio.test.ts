@@ -44,7 +44,7 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
-function mountStudio() {
+function mountStudio(viewState: Record<string, unknown> = {}) {
   // Surface sampling misses this buried cell; the authoritative read does not.
   let epoch = 0
   const [historyGeneration, setHistoryGeneration] = createSignal(0)
@@ -79,7 +79,7 @@ function mountStudio() {
   app = mountOwner(() => {
     studio = createVoxelStudio({
       source,
-      viewState: {},
+      viewState,
       textureContext: () => null,
       library: () => null,
       libraryReady: () => null,
@@ -103,6 +103,29 @@ describe('world studio commits', () => {
     expect(studio.persistTransientState().selection).toEqual(before)
     studio.onKeyDown(new KeyboardEvent('keydown', { key: 'Escape' }))
     expect(studio.persistTransientState().selection).toBeNull()
+  })
+
+  it('looks from the same place when its tab opens in another pane', async () => {
+    vi.stubGlobal(
+      'ResizeObserver',
+      class {
+        observe() {}
+        disconnect() {}
+      }
+    )
+    const open = async (viewState?: Record<string, unknown>) => {
+      const { studio } = mountStudio(viewState)
+      studio.canvas[1](document.createElement('canvas'))
+      studio.viewport[1](document.createElement('div'))
+      await vi.waitFor(() => expect(studio.ready[0](), studio.notice[0]()?.message).toBe(true))
+      return studio
+    }
+    const first = await open()
+    first.frameBox({ min: { x: 3, y: 4, z: 5 }, max: { x: 9, y: 9, z: 9 } })
+    const left = first.persistTransientState()
+    app!.unmount()
+    const second = await open({ studio: left })
+    expect(second.persistTransientState().camera).toEqual(left.camera)
   })
 
   it('ignores other pointers and stops extending a canceled selection drag', async () => {

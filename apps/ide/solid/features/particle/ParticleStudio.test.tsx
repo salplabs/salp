@@ -12,6 +12,18 @@ import { canonicalFeatureFixture } from '../../runtime/editor/remainders/canonic
 import { ParticleEditor } from './ParticleEditor'
 
 const counts = vi.hoisted(() => ({ renderer: 0, dispose: 0 }))
+const orbits = vi.hoisted(() => [] as import('@salpland/model-viewer/orbit').ViewportOrbit[])
+vi.mock('@salpland/model-viewer/orbit', async original => {
+  const { ViewportOrbit } = await original<typeof import('@salpland/model-viewer/orbit')>()
+  return {
+    ViewportOrbit: class extends ViewportOrbit {
+      constructor(...args: ConstructorParameters<typeof ViewportOrbit>) {
+        super(...args)
+        orbits.push(this)
+      }
+    }
+  }
+})
 vi.mock('~/features/particle/runtime/particleViewport', async () => {
   const { mockParticleRenderer } = await import('../../../test/particleRenderer')
   const Renderer = mockParticleRenderer(counts, 'dispose')
@@ -676,4 +688,37 @@ it('opens unattached, or on the entity another studio opened it from', async () 
   fireEvent.click(view.getByRole('button', { name: /^Scenario/ }))
   flush()
   expect(view.getByText('demo:imp')).toBeTruthy()
+})
+
+it('keeps the camera when its tab comes back', async () => {
+  const f = await fixture()
+  const open = async () => {
+    orbits.length = 0
+    const view = render(() => <ParticleEditor model={f.model()} />)
+    cleanups.push(view.unmount)
+    await vi.waitFor(() => {
+      flush()
+      expect(view.getByRole('region', { name: 'Recipe' })).toBeTruthy()
+      expect(orbits).toHaveLength(1)
+    })
+    // The effect is traced and framed a little later.
+    await new Promise(resolve => setTimeout(resolve, 300))
+    await settle(f)
+    return { view, orbit: orbits[0]! }
+  }
+  const camera = ({ object, target }: (typeof orbits)[number]) => [
+    ...object.position.toArray(),
+    ...target.toArray()
+  ]
+  const first = await open()
+  const framed = camera(first.orbit)
+  first.orbit.object.position.set(300, 200, 100)
+  first.orbit.target.set(7, 8, 9)
+  first.orbit.update()
+  const left = camera(first.orbit)
+  expect(left).not.toEqual(framed)
+  first.view.unmount()
+
+  const second = await open()
+  camera(second.orbit).forEach((value, index) => expect(value).toBeCloseTo(left[index]!, 5))
 })
