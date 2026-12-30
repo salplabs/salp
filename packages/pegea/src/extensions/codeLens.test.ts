@@ -127,11 +127,14 @@ it('keeps the first-line lens visible when a long file opens at the top', async 
   )
   const { model, view } = createEditor('say hello\n'.repeat(100))
   const lines = Int32Array.of(0)
+  let offline = false
+  const places = vi.fn(async () => (offline ? undefined : { lines, positions: lines, ids: lines }))
+  const open = vi.fn()
   const lens = codeLens(view, {
-    places: async () => ({ lines, positions: lines, ids: lines }),
+    places,
     counts: async () => [1],
     label: () => '1 connected file',
-    open: vi.fn()
+    open
   })
   try {
     await vi.advanceTimersByTimeAsync(180)
@@ -139,6 +142,29 @@ it('keeps the first-line lens visible when a long file opens at the top', async 
     expect(view.layout.topOf(0)).toBe(view.lineHeight)
     expect(view.scrollTop).toBe(0)
     expect(lens.title).toBe('1 connected file')
+    const first = view.blockLayer.querySelector('button')!
+    for (const insert of ['a', '\n']) {
+      model.edit({ changes: [{ from: 0, to: 0, insert: model.text.create(insert) }] })
+      view.flush()
+      expect(view.layout.topOf(0)).toBe(view.lineHeight)
+      await vi.advanceTimersByTimeAsync(545)
+      view.flush()
+      expect(first.textContent).toBe('1 connected file')
+      expect(view.layout.topOf(0)).toBe(view.lineHeight)
+      await vi.advanceTimersByTimeAsync(120)
+    }
+    offline = true
+    model.edit({ changes: [{ from: 1, to: 1, insert: model.text.create('!') }] })
+    await vi.advanceTimersByTimeAsync(650)
+    first.click()
+    expect(open).not.toHaveBeenCalled()
+    offline = false
+    lens.refresh()
+    await vi.advanceTimersByTimeAsync(650)
+    view.flush()
+    expect(places).toHaveBeenCalledTimes(5)
+    first.click()
+    expect(open).toHaveBeenCalledWith(0, 0)
   } finally {
     lens.dispose()
     view.dispose()
@@ -218,6 +244,57 @@ it('keeps visible and collapsed lenses stable until the new counts arrive', asyn
     expect(first.textContent).toBe('8 files')
     first.click()
     expect(open).toHaveBeenCalledTimes(2)
+  } finally {
+    lens.dispose()
+    view.dispose()
+    model.dispose()
+    vi.useRealTimers()
+  }
+})
+
+it('retains unresolved heights and the overlapping labels while scrolling through an edit', async () => {
+  stubPage()
+  vi.useFakeTimers()
+  vi.stubGlobal(
+    'IntersectionObserver',
+    class {
+      observe() {}
+      disconnect() {}
+    }
+  )
+  const { model, view } = createEditor('abc\n'.repeat(100))
+  const ids = Int32Array.from({ length: 60 }, (_, i) => i)
+  const lens = codeLens(view, {
+    places: async () => {
+      const lines = ids.map(id => id + model.text.lines - 101)
+      return { ids, lines, positions: lines.map(line => model.text.lineStart(line)) }
+    },
+    counts: async rows => rows.map(id => id + 1),
+    label: n => n + ' files',
+    open: vi.fn()
+  })
+  try {
+    await vi.advanceTimersByTimeAsync(50)
+    view.flush()
+    const before = view.layout.height
+    model.edit({ changes: [{ from: 0, to: 0, insert: model.text.create('\n') }] })
+    view.flush()
+    expect(view.layout.height).toBe(before + view.lineHeight)
+    await vi.advanceTimersByTimeAsync(700)
+    view.scrollToLine(10)
+    view.flush()
+    await vi.advanceTimersByTimeAsync(120)
+    const shown = () =>
+      [...view.blockLayer.querySelectorAll('button')].map(b => b.textContent).filter(Boolean)
+    const labels = shown()
+    expect(labels.length).toBeGreaterThan(3)
+    model.edit({ changes: [{ from: 1, to: 1, insert: model.text.create('!') }] })
+    view.scrollToLine(11)
+    view.flush()
+    expect(shown()).toEqual(labels.slice(1))
+    view.scrollToLine(10)
+    view.flush()
+    expect(shown()).toEqual(labels.slice(1))
   } finally {
     lens.dispose()
     view.dispose()

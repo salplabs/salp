@@ -12,7 +12,7 @@ import { indentOf, linePrefix } from '../text/indent'
 import type { Text } from '../text/text'
 import type { EditorModel } from '../model/editorModel'
 import { isCaret, mainRange, rangeFrom, rangeTo } from '../model/selection'
-import { Blocks, type BlockContent, type BlockHandle } from './blocks'
+import { Blocks, clipGutter, type BlockContent, type BlockHandle } from './blocks'
 import { FOLD_WIDTH, Shapes, type Boxes } from './boxes'
 import { attachInput, type InputHandler } from './input'
 import type { Label, LabelSet } from './labels'
@@ -241,10 +241,7 @@ export class EditorView {
     this.#overLayer = this.#createLayer()
     this.#caretLayer = this.#createLayer()
     this.blockLayer = this.#createLayer('blocks')
-    this.#blocks = new Blocks(this.blockLayer, this.layout, isUrgent => {
-      this.requestRender()
-      if (isUrgent) this.flush()
-    })
+    this.#blocks = new Blocks(this)
     this.#createBoxes()
     this.#domPainter = new SpanPainter(!this.nativeSelection, this)
     this.rows = new Rows(this.content, this.#domPainter, {
@@ -1234,11 +1231,7 @@ export class EditorView {
     this.#renderBoxes()
     this.#blocks.place(
       Math.min(this.preparedFrom, this.vertical.offset - this.height / 2),
-      Math.max(this.preparedTo, this.vertical.offset + this.height * 1.5),
-      this.vertical.base,
-      this.width - this.gutterWidth,
-      this.horizontal,
-      !!this.#surface
+      Math.max(this.preparedTo, this.vertical.offset + this.height * 1.5)
     )
     if (this.#caretMoved || !this.input.focused) this.#blink()
     this.#drawSurface()
@@ -1431,7 +1424,7 @@ export class EditorView {
       if (row.isDomDrawn) {
         // It is above the surface, but must not cover the gutter there.
         const hidden = Math.max(0, this.horizontal.offset - this.horizontal.base - left)
-        row.element.style.clipPath = hidden ? `inset(0 0 0 ${hidden}px)` : ''
+        clipGutter(row.element, hidden)
       }
     }
     if (this.#surface || options.lineNumbers === false || options.gutter === false) return

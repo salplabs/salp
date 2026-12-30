@@ -14,7 +14,7 @@ export function suggestions(
   const { model } = view
   const labels = new LabelSet()
   const hide = view.showLabels(labels)
-  let at = -1,
+  let at: number,
     rest = '',
     block: BlockHandle | undefined
   const selection = () => mainRange(model.selection)
@@ -24,17 +24,12 @@ export function suggestions(
     model.selection.ranges.length === 1 &&
     isCaret(selection()) &&
     !blocked()
-  const clear = () => {
-    if (!rest) return
-    labels.setLabels([], [])
+  const show = (text = '') => {
     block?.remove()
     block = undefined
-    rest = ''
-  }
-  const show = (text: string) => {
-    clear()
-    if (!text) return
+    if (rest && !text) labels.setLabels([], [])
     rest = text
+    if (!text) return
     at = selection().head
     const lines = text.split('\n')
     labels.setLabels([at], [{ text: lines.shift()!, onClick: () => accept() }])
@@ -42,7 +37,7 @@ export function suggestions(
       const element = document.createElement('div')
       element.style.cssText = 'white-space:pre;color:var(--salp-code-label);user-select:none'
       element.textContent = lines.join('\n')
-      element.setAttribute('aria-hidden', 'true')
+      element.ariaHidden = 'true'
       block = view.addBlocks([
         {
           line: model.text.lineAt(at),
@@ -57,11 +52,11 @@ export function suggestions(
   const ask = pause(async signal => {
     if (!allowed()) return
     const text = await provide(selection().head, signal)
-    if (!signal.aborted && allowed() && text) show(text)
+    if (!signal.aborted && allowed()) show(text)
   })
   const stop = model.subscribe(({ changes }) => {
     ask()
-    if (!allowed()) return clear()
+    if (!allowed()) return show()
     const c = changes[0]
     if (
       rest &&
@@ -72,10 +67,9 @@ export function suggestions(
       rest.startsWith(c!.insert.toString()) &&
       selection().head === at + c!.insert.length
     ) {
-      show(rest.slice(c!.insert.length))
-      return
+      return show(rest.slice(c!.insert.length))
     }
-    clear()
+    show()
     ask(250)
   })
   function accept(word = false) {
@@ -86,7 +80,7 @@ export function suggestions(
   }
   const dismiss = () => {
     ask()
-    clear()
+    show()
   }
   const key = (e: KeyboardEvent) => {
     if (!rest || e.isComposing || !allowed()) return false
@@ -99,7 +93,7 @@ export function suggestions(
   }
   view.keyHandlers.push(key)
   const update = view.onRendered(() => {
-    if (rest && !allowed()) clear()
+    if (rest && !allowed()) show()
   })
   ask(250)
   return {

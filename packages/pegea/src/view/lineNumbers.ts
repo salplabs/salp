@@ -10,12 +10,12 @@ export class LineNumbers {
   readonly #texts: HTMLElement[] = []
   /** Lies above the number in the text, so that moving the caret does not rewrite that. */
   readonly #active = part('line-number-active', this.#container)
-  #first = -1
-  #last = -1
-  #version = -1
-  #top = NaN
-  #activeLine = -1
-  #activeTop = NaN
+  #first?: number
+  #last?: number
+  #version?: number
+  #top?: number
+  #activeLine?: number
+  #activeTop?: number
 
   constructor(private readonly gutter: HTMLElement) {}
 
