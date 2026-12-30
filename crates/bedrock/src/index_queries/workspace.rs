@@ -273,7 +273,8 @@ fn sorted(db: &IndexDatabase, files: &[SourceFile]) -> Arc<[SourceFile]> {
 /// Changed files a state always takes over one by one.
 const RESEED: usize = 64;
 
-/// Everything derived from one project at one generation.
+/// Everything derived from one project at one generation. A write under a
+/// snapshot clones it, so whatever grows with the project is behind an `Arc`.
 #[derive(Clone)]
 pub(super) struct State {
     data: Arc<Data>,
@@ -291,9 +292,9 @@ pub(super) struct State {
     pub snapshot: OnceLock<IndexSnapshot>,
     pub graph: OnceLock<Arc<crate::PackSpiderGraph>>,
     pub references: OnceLock<Arc<crate::ReferenceGraph>>,
-    pub groups: OnceLock<FeatureGroups>,
+    pub groups: OnceLock<Arc<FeatureGroups>>,
     pub jigsaw: OnceLock<super::JigsawPackView>,
-    pub unused_files: OnceLock<UnusedFilesView>,
+    pub unused_files: OnceLock<Arc<UnusedFilesView>>,
 }
 
 fn members(files: &[SourceFile]) -> Arc<[u64]> {
@@ -943,5 +944,14 @@ mod tests {
         files[0].set_revision(&mut db, "say 2".into());
         assert_ne!(address(&db), first);
         assert_eq!(address(&snapshot), first);
+        // A branch shares even the largest answers its edit left alone.
+        let groups = |db: &IndexDatabase| {
+            std::ptr::from_ref(super::super::pack_feature_groups(db, workspace)) as usize
+        };
+        let held = groups(&db);
+        let snapshot = db.clone();
+        files[0].set_revision(&mut db, "say 3".into());
+        assert_eq!(groups(&db), held);
+        assert_eq!(groups(&snapshot), held);
     }
 }

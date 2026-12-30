@@ -408,15 +408,17 @@ pub struct FeatureGroups {
 
 pub fn pack_feature_groups(db: &IndexDatabase, workspace: IndexWorkspace) -> &FeatureGroups {
     let state = workspace.state(db);
-    state.groups.get_or_init(|| FeatureGroups {
-        groups: crate::pack_spider::feature_groups_with_graph_and_classification(
-            &state.facts.store,
-            pack_spider_graph(state),
-            &indexing_catalog()
-                .map(|catalog| catalog.pack_spider_seed_types())
-                .unwrap_or_default(),
-            &|path| member_kind(db, state, path),
-        ),
+    state.groups.get_or_init(|| {
+        Arc::new(FeatureGroups {
+            groups: crate::pack_spider::feature_groups_with_graph_and_classification(
+                &state.facts.store,
+                pack_spider_graph(state),
+                &indexing_catalog()
+                    .map(|catalog| catalog.pack_spider_seed_types())
+                    .unwrap_or_default(),
+                &|path| member_kind(db, state, path),
+            ),
+        })
     })
 }
 
@@ -611,7 +613,7 @@ pub fn pack_unused_files(db: &IndexDatabase, workspace: IndexWorkspace) -> &Unus
     let state = workspace.state(db);
     state.unused_files.get_or_init(|| {
         if state.facts.unbuilt(&state.pack(db)).may_use(None) {
-            return UnusedFilesView { files: Vec::new() };
+            return Arc::new(UnusedFilesView { files: Vec::new() });
         }
         let roots = state.roots();
         let texts: Vec<_> = state
@@ -635,7 +637,7 @@ pub fn pack_unused_files(db: &IndexDatabase, workspace: IndexWorkspace) -> &Unus
             state.keep(),
         );
         files.sort_by(|a, b| a.path.cmp(&b.path));
-        UnusedFilesView { files }
+        Arc::new(UnusedFilesView { files })
     })
 }
 
