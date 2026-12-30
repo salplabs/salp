@@ -556,7 +556,8 @@ pub fn parsed_document(db: &dyn IndexDb, file: SourceFile) -> ParsedDocument {
 /// Owned syntax results for a stable source identity. No database borrow is retained.
 #[derive(Debug, Clone, PartialEq, Eq, salsa::SalsaValue)]
 pub struct CommandAnalysis {
-    pub source: Arc<str>,
+    #[salsa_value(unsafe(prove_safe_to_retain_manually))]
+    pub source: salp_json::Revision,
     #[salsa_value(unsafe(prove_safe_to_retain_manually))]
     pub document: Arc<salp_language_analysis::CommandDocument>,
 }
@@ -568,17 +569,16 @@ impl Hash for CommandAnalysis {
 /// A whole-file mcfunction document, read by every consumer of the file.
 #[salsa::tracked(returns(ref))]
 pub fn mcfunction_analysis(db: &dyn IndexDb, file: SourceFile) -> CommandAnalysis {
-    let source = Arc::clone(file.content(db));
+    let source = file.revision(db).clone();
     // An edit splices into the previous revision's parse.
     let spliced = file.parse_base(db).as_ref().and_then(|base| {
         let previous = base.downcast::<salp_language_analysis::CommandDocument>()?;
-        let change = salp_syntax::TextChange::between(previous.source(), &source)?;
-        previous.reparse(Arc::clone(&source), change)
+        let change = previous.ast().revision().change_to(&source)?;
+        previous.reparse(source.clone(), change)
     });
-    let document =
-        Arc::new(spliced.unwrap_or_else(|| {
-            salp_language_analysis::CommandDocument::parse(Arc::clone(&source))
-        }));
+    let document = Arc::new(
+        spliced.unwrap_or_else(|| salp_language_analysis::CommandDocument::parse(source.clone())),
+    );
     CommandAnalysis { source, document }
 }
 
@@ -661,7 +661,8 @@ pub fn embedded_commands(
 
 #[derive(Debug, Clone, PartialEq, Eq, salsa::SalsaValue)]
 pub struct TranslationAnalysis {
-    pub source: Arc<str>,
+    #[salsa_value(unsafe(prove_safe_to_retain_manually))]
+    pub source: salp_json::Revision,
     #[salsa_value(unsafe(prove_safe_to_retain_manually))]
     pub document: Arc<crate::LangDocument>,
 }
@@ -672,16 +673,15 @@ impl Hash for TranslationAnalysis {
 }
 #[salsa::tracked]
 pub fn lang_analysis(db: &dyn IndexDb, file: SourceFile) -> TranslationAnalysis {
-    let content = file.content(db);
-    let source = Arc::clone(content);
+    let content = file.revision(db);
+    let source = content.clone();
     // A value edit splices into the previous revision's parse.
     let spliced = file.parse_base(db).as_ref().and_then(|base| {
         let previous = base.downcast::<crate::LangDocument>()?;
-        let change = salp_syntax::TextChange::between(previous.source(), content)?;
-        previous.reparse(Arc::clone(content), change)
+        let change = previous.revision().change_to(content)?;
+        previous.reparse(content.clone(), change)
     });
-    let document =
-        Arc::new(spliced.unwrap_or_else(|| crate::LangDocument::parse(Arc::clone(content))));
+    let document = Arc::new(spliced.unwrap_or_else(|| crate::LangDocument::parse(content.clone())));
     TranslationAnalysis { source, document }
 }
 
@@ -835,13 +835,14 @@ pub struct FileContribution {
 }
 #[salsa::tracked]
 pub fn file_contribution_query(db: &dyn IndexDb, file: SourceFile) -> FileContribution {
-    let input = BedrockProjectFile {
-        path: file.path(db).clone(),
-        source: Arc::clone(file.content(db)),
+    let path = file.path(db);
+    let contribution = if is_lang_path(path) {
+        file_contribution(path, Arc::clone(&lang_analysis(db, file).document))
+    } else {
+        FileIndexContribution::default()
     };
-    let lang = is_lang_path(&input.path).then(|| &lang_analysis(db, file).document);
     FileContribution {
-        contribution: Arc::new(file_contribution(&input, lang)),
+        contribution: Arc::new(contribution),
     }
 }
 fn is_lang_path(path: &str) -> bool {

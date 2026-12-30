@@ -5348,6 +5348,7 @@ dependencies = [
  "camino",
  "futures-util",
  "salp_protocol",
+ "salp_syntax",
  "serde",
  "serde_json",
  "thiserror 2.0.24",

@@ -246,9 +246,10 @@ impl ExtensionModule {
 
     pub fn project(
         &self,
-        source: Arc<str>,
+        source: impl Into<salp_json::Revision>,
         cancelled: Option<&Arc<AtomicBool>>,
     ) -> Result<Projection, ExtensionError> {
+        let source = source.into();
         let bytes = self.call(wire::HOOK_PROJECT, source.as_bytes(), cancelled)?;
         Projection::decode(source, &bytes).map_err(ExtensionError::Failed)
     }
@@ -434,10 +435,11 @@ pub struct Projection {
 
 impl Projection {
     /// Check and adopt an encoded document of `source`.
-    pub fn decode(source: Arc<str>, bytes: &[u8]) -> Result<Self, String> {
+    pub fn decode(source: impl Into<salp_json::Revision>, bytes: &[u8]) -> Result<Self, String> {
+        let source = source.into();
         let records =
             wire::read_document(bytes, source.len()).map_err(|error| error.to_string())?;
-        let mut builder = DocumentBuilder::new(Arc::clone(&source)).map_err(|e| e.to_string())?;
+        let mut builder = DocumentBuilder::new(source.clone()).map_err(|e| e.to_string())?;
         let mut issues = Vec::new();
         let mut transformers = Vec::new();
         let mut transformer_header: Vec<Span> = Vec::new();
@@ -526,15 +528,16 @@ pub struct ProjectedDocument {
 impl ProjectedDocument {
     pub fn parse(
         language: &ExtensionModule,
-        source: Arc<str>,
+        source: impl Into<salp_json::Revision>,
         previous: Option<&Self>,
         cancelled: Option<&Arc<AtomicBool>>,
     ) -> Result<Self, ExtensionError> {
+        let source = source.into();
         if let Some(previous) = previous.filter(|previous| previous.language.same(language)) {
             if previous.projection.document.source() == &*source {
                 return Ok(previous.clone());
             }
-            if let Some(projection) = previous.scalar_edit(Arc::clone(&source))? {
+            if let Some(projection) = previous.scalar_edit(source.clone())? {
                 let reused_nodes = projection.document.node_count().saturating_sub(1);
                 return Ok(Self {
                     language: language.clone(),
@@ -553,7 +556,10 @@ impl ProjectedDocument {
     /// The previous projection with one scalar replaced, when the edit lies
     /// inside a single scalar the language can read on its own and touches
     /// no repeated span.
-    fn scalar_edit(&self, source: Arc<str>) -> Result<Option<Projection>, ExtensionError> {
+    fn scalar_edit(
+        &self,
+        source: salp_json::Revision,
+    ) -> Result<Option<Projection>, ExtensionError> {
         let previous = &self.projection.document;
         if !self.projection.issues.is_empty()
             || !self.projection.transformers.is_empty()

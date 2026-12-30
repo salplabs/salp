@@ -158,7 +158,7 @@ pub(crate) fn content_from_pipeline(content: &ModuleContent) -> ModuleContentVie
 /// JSON.
 pub(crate) fn load_text(
     path: &Utf8Path,
-    source: &Arc<str>,
+    source: &salp_json::Revision,
     document: impl FnOnce() -> Arc<salp_json::JsonDocument>,
     loader: BuiltinLoader,
     mode: BuildMode,
@@ -169,7 +169,7 @@ pub(crate) fn load_text(
             salp_pipeline::load_json_document(path, document(), mode, options.get())
         }
         // The module shares the input's text allocation.
-        BuiltinLoader::Lang => salp_pipeline::load_lang_shared(path, Arc::clone(source)),
+        BuiltinLoader::Lang => salp_pipeline::load_lang_shared(path, source.clone()),
         BuiltinLoader::Bytes | BuiltinLoader::Passthrough => Ok(salp_pipeline::LoadOutput::plain(
             ModuleContent::bytes(source.as_bytes()),
             Vec::new(),
@@ -195,7 +195,7 @@ pub fn loaded_module(
     let path = file.path(db);
     let loaded = load_text(
         Utf8Path::new(path),
-        file.content(db),
+        file.revision(db),
         // The revision's one parse, shared with index and editor queries in
         // the same database; the loader only decides strict acceptance.
         || salp_source::json_document(db, file),
@@ -364,7 +364,7 @@ mod tests {
         let ModuleContent::Lang(text) = module_content_to_pipeline(&loaded.content) else {
             panic!("lang stays lang");
         };
-        assert!(Arc::ptr_eq(&text.segments()[0], file.content(&db)));
+        assert!(text.segments()[0].same(file.revision(&db)));
     }
 
     #[test]

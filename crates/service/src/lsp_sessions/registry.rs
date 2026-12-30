@@ -847,7 +847,7 @@ impl LanguageSessions {
                                 .files
                                 .into_iter()
                                 .filter(|(path, source)| previous.files.get(path) != Some(source))
-                                .map(|(path, source)| (path, Some(source.to_string()))),
+                                .map(|(path, source)| (path, Some(source))),
                         );
                         next = worker_actor
                             .call(move |state| {

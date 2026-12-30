@@ -42,7 +42,7 @@ impl InputFile {
 
     pub(crate) fn into_content(self) -> salp_workspace::SourceContent {
         match self.shared {
-            Some(source) => source.into(),
+            Some(source) => source,
             None => salp_workspace::SourceContent::from(self.owned),
         }
     }

@@ -6,7 +6,7 @@ use salp_text::LineIndex;
 use serde::Serialize;
 
 /// Line indexes of large related sources shared by several related locations,
-/// keyed by `Arc` address. A finding points into very few distinct files.
+/// keyed by the address and length of the source slice. A finding points into very few distinct files.
 #[derive(Default)]
 struct RelatedLines(Vec<(*const str, LineIndex)>);
 
@@ -16,7 +16,7 @@ impl RelatedLines {
         if !repeated || source.len() < 8192 {
             return LineIndex::new(source).byte_range_to_lsp(source, related.range.clone());
         }
-        let key = std::sync::Arc::as_ptr(source);
+        let key = std::ptr::from_ref(source.as_ref());
         let index = match self
             .0
             .iter()
@@ -267,7 +267,7 @@ mod tests {
             },
             related: vec![FindingRelated {
                 uri: "file:///proj/BP/scripts/other.ts".into(),
-                source: Arc::from("export const value = 1\n"),
+                source: "export const value = 1\n".into(),
                 range: 13..18,
                 message: "declared here".into(),
             }],
@@ -331,13 +331,13 @@ mod tests {
         finding.related = (0..40)
             .map(|index| FindingRelated {
                 uri: format!("file:///proj/related_{}.ts", index % 2),
-                source: Arc::clone(&sources[index % 2]),
+                source: sources[index % 2].clone().into(),
                 range: index..index + 4,
                 message: format!("location {index}"),
             })
             .chain(std::iter::once(FindingRelated {
                 uri: "not a uri".into(),
-                source: Arc::clone(&sources[0]),
+                source: sources[0].clone().into(),
                 range: 0..1,
                 message: "dropped".into(),
             }))
@@ -365,13 +365,13 @@ mod tests {
             related: vec![
                 FindingRelated {
                     uri: "file:///one.ts".into(),
-                    source: Arc::clone(&related_source),
+                    source: related_source.clone().into(),
                     range: 1..5,
                     message: "one".into(),
                 },
                 FindingRelated {
                     uri: "file:///one.ts".into(),
-                    source: Arc::clone(&related_source),
+                    source: related_source.clone().into(),
                     range: 99_999..99_999,
                     message: "two".into(),
                 },

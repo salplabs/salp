@@ -165,7 +165,7 @@ fn scan_chunk<M: FileMatcher>(
     let matches = files[start..end]
         .iter()
         .filter_map(|file| {
-            let source = file.content(db);
+            let source = file.revision(db);
             if !matcher.may_match(source) {
                 return None;
             }

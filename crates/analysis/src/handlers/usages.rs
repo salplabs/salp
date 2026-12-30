@@ -78,7 +78,7 @@ impl Analysis {
         files.retain(|unused| {
             let source = project
                 .file(&unused.path)
-                .map(|file| file.content(&self.db));
+                .map(|file| file.revision(&self.db));
             !source
                 .and_then(|source| salp_language_analysis::ignores(&unused.path, source, None))
                 .is_some_and(|mut ignores| ignores.silence("std/asset/unreferenced", None))
@@ -409,7 +409,7 @@ impl Analysis {
             let Some(file) = project.file(path) else {
                 continue;
             };
-            let source = file.content(&self.db);
+            let source = file.revision(&self.db);
             let mut first = target.span.filter(|&(start, end)| {
                 source.get(start..end).is_some()
                     && !project.indexes_transformed_text(&self.db, path)

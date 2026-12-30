@@ -245,9 +245,9 @@ impl NativeWorkspace {
                         );
                         continue;
                     }
-                    server.apply_workspace_file_change(
+                    server.apply_workspace_file_revision(
                         path.as_str(),
-                        source.as_ref().and_then(SourceContent::text),
+                        source.as_ref().and_then(SourceContent::revision).cloned(),
                         None,
                     );
                 }

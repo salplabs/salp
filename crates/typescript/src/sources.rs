@@ -3,7 +3,8 @@ use std::sync::Arc;
 
 use camino::{Utf8Path, Utf8PathBuf};
 use futures_util::stream::{self, StreamExt, TryStreamExt};
-use salp_fs::{project_child, ProjectFs, ProjectFsExt};
+use salp_fs::{project_child, ProjectFs, ProjectFsExt, SharedSource};
+use salp_json::Revision;
 
 use crate::acquisition::{local_config_path, package_name};
 use crate::{is_declaration, is_script, Sources, TypeScriptError};
@@ -46,7 +47,7 @@ pub async fn load_sources_with_captured(
     config: Option<&str>,
     project_source: Option<&str>,
     best_effort: bool,
-    captured: &BTreeMap<String, Arc<str>>,
+    captured: &BTreeMap<String, Revision>,
 ) -> Result<Sources, TypeScriptError> {
     let parsed =
         project_source.and_then(|source| salp_project_config::parse_project_config(source).ok());
@@ -236,18 +237,45 @@ async fn included(
 async fn read_into(
     fs: &(impl ProjectFs + ?Sized),
     mut paths: Vec<Utf8PathBuf>,
-    captured: &BTreeMap<String, Arc<str>>,
+    captured: &BTreeMap<String, Revision>,
     best_effort: bool,
-    files: &mut BTreeMap<String, Arc<str>>,
+    files: &mut BTreeMap<String, Revision>,
 ) -> Result<(), TypeScriptError> {
-    paths.retain(|path| {
+    paths.retain_mut(|path| {
         if let Some(source) = captured.get(path.as_str()) {
-            files.insert(path.to_string(), Arc::clone(source));
+            files.insert(std::mem::take(path).into_string(), source.clone());
             false
         } else {
             true
         }
     });
+    if paths.is_empty() {
+        return Ok(());
+    }
+    let mut store = |path: Utf8PathBuf, result: Result<SharedSource, salp_fs::FsError>| {
+        let source = match result {
+            Ok(SharedSource::Text(source)) => source,
+            Ok(SharedSource::Binary(bytes)) => match std::str::from_utf8(&bytes) {
+                Ok(text) => text.into(),
+                Err(_) if best_effort => return Ok(()),
+                Err(error) => return Err(TypeScriptError::Analysis(format!("{path}: {error}"))),
+            },
+            // Deleted since it was listed.
+            Err(salp_fs::FsError::NotFound { .. }) => return Ok(()),
+            Err(_) if best_effort => return Ok(()),
+            Err(error) => return Err(TypeScriptError::Analysis(format!("{path}: {error}"))),
+        };
+        files.insert(path.into_string(), source);
+        Ok(())
+    };
+    // A workspace filesystem already owns the text, including declarations
+    // outside the pack roots. A plain read would copy it through a byte Vec.
+    if let Ok(Some(shared)) = fs.read_shared_sources(&paths).await {
+        for (path, read) in paths.into_iter().zip(shared) {
+            store(path, read.map(|(source, _)| source))?;
+        }
+        return Ok(());
+    }
     let mut reads = stream::iter(paths)
         .map(|path| async move {
             let result = fs.read(&path).await;
@@ -255,18 +283,7 @@ async fn read_into(
         })
         .buffered(SOURCE_READ_CONCURRENCY);
     while let Some((path, result)) = reads.next().await {
-        let source = match result {
-            Ok(bytes) => match String::from_utf8(bytes) {
-                Ok(source) => source,
-                Err(_) if best_effort => continue,
-                Err(error) => return Err(TypeScriptError::Analysis(format!("{path}: {error}"))),
-            },
-            // Deleted since it was listed.
-            Err(salp_fs::FsError::NotFound { .. }) => continue,
-            Err(_) if best_effort => continue,
-            Err(error) => return Err(TypeScriptError::Analysis(format!("{path}: {error}"))),
-        };
-        files.insert(path.into_string(), source.into());
+        store(path, result.map(SharedSource::from))?;
     }
     Ok(())
 }
@@ -307,7 +324,7 @@ fn types_package(name: &str) -> String {
 ///
 /// Type acquisition plans from the same capture, so the record of declarations
 /// an earlier acquisition installed is kept too.
-pub fn select_inputs(candidates: &BTreeMap<String, Arc<str>>) -> BTreeMap<String, Arc<str>> {
+pub fn select_inputs(candidates: &BTreeMap<String, Revision>) -> BTreeMap<String, Revision> {
     let names = candidates
         .iter()
         .flat_map(|(path, source)| json_names(path, source, |path| candidates.get(path)))
@@ -315,7 +332,7 @@ pub fn select_inputs(candidates: &BTreeMap<String, Arc<str>>) -> BTreeMap<String
     candidates
         .iter()
         .filter(|(path, _)| required(path) || names.contains(basename(path)))
-        .map(|(path, source)| (path.clone(), Arc::clone(source)))
+        .map(|(path, source)| (path.clone(), source.clone()))
         .collect()
 }
 
@@ -323,12 +340,12 @@ pub fn select_inputs(candidates: &BTreeMap<String, Arc<str>>) -> BTreeMap<String
 /// basename so a first or last mention only visits matching candidates.
 pub struct InputSelection {
     sources: Arc<Sources>,
-    data: std::collections::HashMap<String, BTreeMap<String, Arc<str>>>,
+    data: std::collections::HashMap<String, BTreeMap<String, Revision>>,
     uses: BTreeMap<String, usize>,
 }
 
 impl InputSelection {
-    pub fn new(candidates: BTreeMap<String, Arc<str>>) -> Self {
+    pub fn new(candidates: BTreeMap<String, Revision>) -> Self {
         let mut uses = BTreeMap::new();
         let mut data = std::collections::HashMap::<String, BTreeMap<_, _>>::new();
         let mut files: BTreeMap<_, _> = candidates
@@ -355,7 +372,7 @@ impl InputSelection {
                 files.extend(
                     matches
                         .iter()
-                        .map(|(path, text)| (path.clone(), Arc::clone(text))),
+                        .map(|(path, text)| (path.clone(), text.clone())),
                 );
             }
         }
@@ -386,7 +403,7 @@ impl InputSelection {
     pub fn update(
         &mut self,
         path: &str,
-        text: Option<Arc<str>>,
+        text: Option<Revision>,
         configs: &BTreeSet<String>,
     ) -> bool {
         let name = basename(path);
@@ -399,12 +416,12 @@ impl InputSelection {
                     .get_mut(name)
                     .and_then(|files| files.get_mut(path))
                 {
-                    *old = Arc::clone(text);
+                    *old = text.clone();
                 } else {
                     self.data
                         .entry(name.to_owned())
                         .or_default()
-                        .insert(path.to_owned(), Arc::clone(text));
+                        .insert(path.to_owned(), text.clone());
                 }
             } else if let Some(files) = self.data.get_mut(name) {
                 files.remove(path);
@@ -417,16 +434,15 @@ impl InputSelection {
             }
         }
         let previous = self.sources.files.get(path);
-        match (previous, &text) {
-            (None, None) => return false,
-            (Some(old), Some(new)) if Arc::ptr_eq(old, new) || old == new => return false,
-            _ => {}
+        if previous == text.as_ref() {
+            return false;
         }
         let mut rediscover =
             previous.is_none() || text.is_none() || compiler || configs.contains(path);
-        let old_names =
-            |path: &str, source: &str| json_names(path, source, |key| self.sources.files.get(key));
-        let new_names = |root: &str, source: &str| {
+        let old_names = |path: &str, source: &Revision| {
+            json_names(path, source, |key| self.sources.files.get(key))
+        };
+        let new_names = |root: &str, source: &Revision| {
             json_names(root, source, |key| {
                 if key == path {
                     text.as_ref()
@@ -487,7 +503,7 @@ impl InputSelection {
                         Arc::make_mut(&mut self.sources).files.extend(
                             matches
                                 .iter()
-                                .map(|(path, text)| (path.clone(), Arc::clone(text))),
+                                .map(|(path, text)| (path.clone(), text.clone())),
                         );
                         rediscover = true;
                     }
@@ -513,14 +529,14 @@ fn required(path: &str) -> bool {
 }
 
 pub(crate) fn package_config_path(
-    files: &BTreeMap<String, Arc<str>>,
+    files: &BTreeMap<String, Revision>,
     root: &str,
     suffix: &str,
 ) -> String {
     let relative = if suffix.is_empty() {
         files
             .get(&format!("{root}/package.json"))
-            .and_then(|text| package_config(text))
+            .and_then(package_config)
             .unwrap_or_else(|| "tsconfig.json".to_owned())
     } else {
         suffix.to_owned()
@@ -528,12 +544,12 @@ pub(crate) fn package_config_path(
     salp_fs::normalize_lexical_path(Utf8Path::new(&format!("{root}/{relative}"))).into_string()
 }
 
-fn package_config(source: &str) -> Option<String> {
-    let package = salp_json::JsonDocument::parse_strict(source, None).ok()?;
+fn package_config(source: &Revision) -> Option<String> {
+    let package = salp_json::JsonDocument::parse_strict(source.clone(), None).ok()?;
     Some(package.root()?.get("tsconfig")?.as_str()?.to_owned())
 }
 
-fn package_config_names(source: &str) -> BTreeSet<String> {
+fn package_config_names(source: &Revision) -> BTreeSet<String> {
     let mut names = BTreeSet::new();
     if let Some(path) = package_config(source) {
         let name = basename(&path);
@@ -549,8 +565,8 @@ fn package_config_names(source: &str) -> BTreeSet<String> {
 
 fn json_names<'a>(
     path: &str,
-    source: &str,
-    lookup: impl Fn(&str) -> Option<&'a Arc<str>>,
+    source: &Revision,
+    lookup: impl Fn(&str) -> Option<&'a Revision>,
 ) -> BTreeSet<String> {
     if path.starts_with("node_modules/") || path.contains("/node_modules/") {
         return BTreeSet::new();
@@ -580,13 +596,30 @@ fn json_names<'a>(
                 names.json.extend(package_config_names(metadata));
             }
         }
-    } else if is_script(path) && source.contains(".json") {
+    } else if is_script(path) && may_mention_json(source) {
         // Selection only needs data basenames, never package resolution.
         for (_, literal) in string_literals(path, source) {
             names.mention_json(literal);
         }
     }
     names.json
+}
+
+/// Avoid joining an edited script just to rule out JSON references. A partial
+/// suffix at a piece boundary may continue in the next piece.
+fn may_mention_json(source: &Revision) -> bool {
+    let mut found = false;
+    let mut remaining = source.len();
+    source.for_each_chunk(|chunk| {
+        remaining -= chunk.len();
+        found = found
+            || chunk.contains(".json")
+            || (remaining != 0
+                && [".", ".j", ".js", ".jso"]
+                    .iter()
+                    .any(|suffix| chunk.ends_with(suffix)));
+    });
+    found
 }
 
 /// Package and JSON names a set of sources mentions: a superset of what the
@@ -604,7 +637,7 @@ struct Mentions {
 }
 
 impl Mentions {
-    fn scan(&mut self, path: &str, source: &str) {
+    fn scan(&mut self, path: &str, source: &Revision) {
         let from = Utf8Path::new(path).parent().unwrap_or(Utf8Path::new(""));
         let name = path.rsplit('/').next().unwrap_or(path);
         if name.ends_with(".json") || name.ends_with(".jsonc") {
@@ -641,13 +674,13 @@ impl Mentions {
 
     /// Dependencies of a `package.json` or manifest, and the packages and
     /// files a tsconfig extends or lists as types.
-    fn scan_json(&mut self, path: &str, source: &str, inherited: bool) {
+    fn scan_json(&mut self, path: &str, source: &Revision, inherited: bool) {
         let from = Utf8Path::new(path).parent().unwrap_or(Utf8Path::new(""));
         let name = basename(path);
         let document = if matches!(name, "package.json" | "manifest.json") {
-            salp_json::JsonDocument::parse_strict(source, None)
+            salp_json::JsonDocument::parse_strict(source.clone(), None)
         } else {
-            salp_json::JsonDocument::parse_tolerant(source, None)
+            salp_json::JsonDocument::parse_tolerant(source.clone(), None)
         };
         let Ok(document) = document else {
             return;
@@ -923,10 +956,10 @@ impl NodeModules {
 /// Desktop commands require `Send` futures; a borrowed closure in a stream
 /// adapter can lose that for every lifetime and fail only in the shell crate.
 #[cfg(not(target_arch = "wasm32"))]
-const _: fn(&dyn ProjectFs, &BTreeMap<String, Arc<str>>) = capture_futures_are_send;
+const _: fn(&dyn ProjectFs, &BTreeMap<String, Revision>) = capture_futures_are_send;
 
 #[cfg(not(target_arch = "wasm32"))]
-fn capture_futures_are_send(fs: &dyn ProjectFs, captured: &BTreeMap<String, Arc<str>>) {
+fn capture_futures_are_send(fs: &dyn ProjectFs, captured: &BTreeMap<String, Revision>) {
     fn send<T: Send>(_: T) {}
     send(load_sources(fs, None));
     send(load_sources_with_captured(fs, None, None, true, captured));
@@ -985,7 +1018,7 @@ mod tests {
             .contains_key("data.json"));
         let candidates = inputs
             .into_iter()
-            .map(|(path, text)| (path.to_owned(), Arc::from(text)))
+            .map(|(path, text)| (path.to_owned(), Revision::from(text)))
             .collect();
         assert!(select_inputs(&candidates).contains_key("data.json"));
     }
@@ -1005,7 +1038,7 @@ mod tests {
             .contains_key("next.json"));
         let candidates = inputs
             .into_iter()
-            .map(|(path, text)| (path.to_owned(), Arc::from(text)))
+            .map(|(path, text)| (path.to_owned(), Revision::from(text)))
             .collect();
         assert!(select_inputs(&candidates).contains_key("next.json"));
         assert!(InputSelection::new(candidates)
@@ -1031,7 +1064,7 @@ mod tests {
             .contains_key("data.json"));
         let candidates = inputs
             .into_iter()
-            .map(|(path, text)| (path.to_owned(), Arc::from(text)))
+            .map(|(path, text)| (path.to_owned(), Revision::from(text)))
             .collect();
         assert!(select_inputs(&candidates).contains_key("data.json"));
     }
@@ -1063,7 +1096,7 @@ mod tests {
             .contains_key("base.jsonc.json"));
         let candidates = inputs
             .into_iter()
-            .map(|(path, text)| (path.to_owned(), Arc::from(text)))
+            .map(|(path, text)| (path.to_owned(), Revision::from(text)))
             .collect();
         assert!(select_inputs(&candidates).contains_key("base.jsonc.json"));
         assert!(InputSelection::new(candidates)
@@ -1086,7 +1119,7 @@ mod tests {
         ];
         let files = entries
             .into_iter()
-            .map(|(path, text)| (path.to_owned(), Arc::from(text)))
+            .map(|(path, text)| (path.to_owned(), Revision::from(text)))
             .collect();
         assert!(!select_inputs(&files).contains_key(entity));
         let mut live = InputSelection::new(files);
@@ -1095,13 +1128,13 @@ mod tests {
         assert!(!live.sources().files.contains_key(config));
         live.update(
             "tsconfig.json",
-            Some(Arc::from(r#"{"extends":"preset"}"#)),
+            Some(Revision::from(r#"{"extends":"preset"}"#)),
             &configs,
         );
         assert!(live.sources().files.contains_key(config));
         live.update(package, None, &configs);
         assert!(!live.sources().files.contains_key(config));
-        live.update(package, Some(Arc::from(metadata)), &configs);
+        live.update(package, Some(Revision::from(metadata)), &configs);
         assert!(live.sources().files.contains_key(config));
     }
 
@@ -1182,7 +1215,7 @@ mod tests {
         let fs = MemFs::with_files(entries);
         let candidates = entries
             .into_iter()
-            .map(|(key, value)| (key.to_owned(), Arc::from(value)))
+            .map(|(key, value)| (key.to_owned(), Revision::from(value)))
             .collect();
         let direct = load_sources(&fs, None).await.unwrap();
         let selected = select_inputs(&candidates);
@@ -1202,7 +1235,7 @@ mod tests {
             (path, "{}"),
         ]
         .into_iter()
-        .map(|(path, text)| (path.to_owned(), Arc::from(text)))
+        .map(|(path, text)| (path.to_owned(), Revision::from(text)))
         .collect();
         assert!(select_inputs(&candidates).contains_key(path));
         assert!(InputSelection::new(candidates)
@@ -1245,7 +1278,7 @@ mod tests {
             .contains_key("data.json"));
         let candidates = inputs
             .into_iter()
-            .map(|(path, text)| (path.to_owned(), Arc::from(text)))
+            .map(|(path, text)| (path.to_owned(), Revision::from(text)))
             .collect();
         assert!(select_inputs(&candidates).contains_key("data.json"));
     }
@@ -1268,7 +1301,7 @@ mod tests {
         let sources = load_sources(&fs, None).await.unwrap();
         let candidates = inputs
             .into_iter()
-            .map(|(path, text)| (path.to_owned(), Arc::from(text)))
+            .map(|(path, text)| (path.to_owned(), Revision::from(text)))
             .collect();
         let direct = select_inputs(&candidates);
         assert!(direct.contains_key("configs/shared.json"));
@@ -1281,7 +1314,7 @@ mod tests {
         let configs = crate::configuration_paths(selected.sources());
         assert!(selected.update(
             "configs/base.json",
-            Some(Arc::from(r#"{"extends":"./next.json"}"#)),
+            Some(Revision::from(r#"{"extends":"./next.json"}"#)),
             &configs
         ));
         assert!(selected.sources().files.contains_key("configs/next.json"));
@@ -1292,7 +1325,7 @@ mod tests {
         let configs = crate::configuration_paths(selected.sources());
         assert!(selected.update(
             "configs/next.json",
-            Some(Arc::from(r#"{"extends":["./base", "./shared"]}"#)),
+            Some(Revision::from(r#"{"extends":["./base", "./shared"]}"#)),
             &configs
         ));
         assert!(selected.sources().files.contains_key("configs/shared.json"));
@@ -1327,7 +1360,7 @@ mod tests {
         let sources = load_sources(&fs, None).await.unwrap();
         let candidates = inputs
             .into_iter()
-            .map(|(path, text)| (path.to_owned(), Arc::from(text)))
+            .map(|(path, text)| (path.to_owned(), Revision::from(text)))
             .collect();
         assert!(sources.files.contains_key("data.json"));
         assert!(select_inputs(&candidates).contains_key("data.json"));
@@ -1391,6 +1424,20 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn compiler_sources_share_workspace_reads_outside_captured_packs() {
+        let owner = Arc::new(salp_workspace::WorkspaceSources::default());
+        let fs = owner.filesystem(Arc::new(MemFs::with_files([
+            ("main.ts", "import 'example';"),
+            ("node_modules/example/index.d.ts", "export {};"),
+        ])));
+        let sources = load_sources(fs.as_ref(), None).await.unwrap();
+        for path in ["main.ts", "node_modules/example/index.d.ts"] {
+            let saved = owner.saved_revision(Utf8Path::new(path)).unwrap();
+            assert!(sources.files[path].same(&saved));
+        }
+    }
+
+    #[tokio::test]
     async fn captured_candidates_share_text_and_still_discover_other_sources() {
         // Invalid disk bytes prove selected captured files are never reread.
         let fs = MemFs::with_files([
@@ -1406,15 +1453,15 @@ mod tests {
                 b"export const value: number;".to_vec(),
             ),
         ]);
-        let source: Arc<str> = "{}".into();
+        let source: Revision = "{}".into();
         let captured = BTreeMap::from([
-            ("BP/entity.json".into(), Arc::clone(&source)),
+            ("BP/entity.json".into(), source.clone()),
             ("unselected.png".into(), "not a script source".into()),
         ]);
         let result = load_sources_with_captured(&fs, None, Some("{}"), false, &captured)
             .await
             .unwrap();
-        assert!(Arc::ptr_eq(&result.files["BP/entity.json"], &source));
+        assert!(result.files["BP/entity.json"].same(&source));
         assert!(result.files.contains_key("scripts/main.ts"));
         assert!(result.files.contains_key("node_modules/example/index.d.ts"));
         assert!(!result.files.contains_key("unselected.png"));
@@ -1561,21 +1608,21 @@ mod tests {
         let files = BTreeMap::from([
             (
                 "src/main.ts".into(),
-                Arc::from("import './table.json'; load('data/info.jsonc');"),
+                Revision::from("import './table.json'; load('data/info.jsonc');"),
             ),
             (
                 "tsconfig.json".into(),
-                Arc::from(r#"{"extends":"./shared/base"}"#),
+                Revision::from(r#"{"extends":"./shared/base"}"#),
             ),
             (
                 "node_modules/lib/index.d.ts".into(),
-                Arc::from("import './ignored.json';"),
+                Revision::from("import './ignored.json';"),
             ),
-            ("a/table.json".into(), Arc::from("{}")),
-            ("b/table.json".into(), Arc::from("{}")),
-            ("data/info.jsonc".into(), Arc::from("{}")),
-            ("shared/base.json".into(), Arc::from("{}")),
-            ("ignored.json".into(), Arc::from("{}")),
+            ("a/table.json".into(), Revision::from("{}")),
+            ("b/table.json".into(), Revision::from("{}")),
+            ("data/info.jsonc".into(), Revision::from("{}")),
+            ("shared/base.json".into(), Revision::from("{}")),
+            ("ignored.json".into(), Revision::from("{}")),
         ]);
         let selected = select_inputs(&files);
         assert_eq!(selected.len(), files.len() - 1);
@@ -1583,14 +1630,55 @@ mod tests {
     }
 
     #[test]
+    fn selection_scans_across_script_pieces_only_when_json_is_possible() {
+        let base = Revision::from(format!("{}import './tableon';", " ".repeat(8192)));
+        let script = base.replace(0..1, "  ").unwrap();
+        assert!(!may_mention_json(&script));
+        let mut pieces = 0;
+        script.for_each_chunk(|_| pieces += 1);
+        assert!(pieces > 1);
+        let offset = script.len() - 4;
+        let script = script.replace(offset..offset, ".js").unwrap();
+        script.for_each_chunk(|chunk| assert!(!chunk.contains(".json")));
+        let selection = InputSelection::new(BTreeMap::from([
+            ("main.ts".into(), script),
+            ("table.json".into(), "{}".into()),
+        ]));
+        assert!(selection.sources().files.contains_key("table.json"));
+    }
+
+    #[test]
+    fn selection_retains_split_data_revisions_across_script_edits() {
+        let original = Revision::from(format!(r#"{{"value":"{}"}}"#, "x".repeat(8192)));
+        let edited = original.replace(1024..1025, "λ").unwrap();
+        let mut selection = InputSelection::new(BTreeMap::from([
+            ("main.ts".into(), "export {};".into()),
+            ("data.json".into(), original.clone()),
+        ]));
+        let before = Arc::clone(selection.sources());
+        let configs = BTreeSet::new();
+        assert!(!selection.update("data.json", Some(edited.clone()), &configs));
+        assert!(Arc::ptr_eq(selection.sources(), &before));
+        assert!(selection.update("main.ts", Some("import './data.json';".into()), &configs));
+        let selected = Arc::clone(selection.sources());
+        assert!(selected.files["data.json"].same(&edited));
+        assert!(!selection.update("data.json", Some(original.clone()), &configs));
+        assert!(selection.sources().files["data.json"].same(&original));
+        assert!(selected.files["data.json"].same(&edited));
+        let mut chunks = 0;
+        edited.for_each_chunk(|_| chunks += 1);
+        assert!(chunks > 1, "selection should not flatten data");
+    }
+
+    #[test]
     fn removing_the_last_reference_and_its_file_together_drops_both() {
         let candidates = BTreeMap::from([
             (
                 "main.ts".to_owned(),
-                Arc::from("load('a/data.json'); load('b/data.json');"),
+                Revision::from("load('a/data.json'); load('b/data.json');"),
             ),
-            ("a/data.json".to_owned(), Arc::from("{}")),
-            ("b/data.json".to_owned(), Arc::from("{}")),
+            ("a/data.json".to_owned(), Revision::from("{}")),
+            ("b/data.json".to_owned(), Revision::from("{}")),
         ]);
         let mut selection = InputSelection::new(candidates.clone());
         assert_eq!(selection.sources().files, candidates);
@@ -1604,11 +1692,13 @@ mod tests {
         let mut names = Mentions::default();
         names.scan(
             "main.ts",
-            r#"import a from "a"; export * from 'b/sub'; const c = require("c");
+            &Revision::from(
+                r#"import a from "a"; export * from 'b/sub'; const c = require("c");
 const d = await import('@d/e/f');
 /// <reference types="g" />
 declare module "h" {}
 const text = "not-a-package"; load('data/table.json');"#,
+            ),
         );
         let packages = names
             .packages

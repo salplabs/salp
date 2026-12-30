@@ -172,10 +172,15 @@ impl ArtifactStore {
     }
 
     pub fn insert_json(&self, document: &Arc<JsonDocument>) {
+        // The store is keyed by a contiguous allocation. Do not copy a
+        // split editor revision just to make it eligible for reuse.
+        let Some(source) = document.revision().contiguous() else {
+            return;
+        };
         let Ok(mut json) = self.json.lock() else {
             return;
         };
-        json.insert(key(document.source()), Arc::downgrade(document));
+        json.insert(key(source), Arc::downgrade(document));
         // Drop dead entries now and then, so the map tracks live parses.
         if self.inserted.fetch_add(1, Ordering::Relaxed) % 256 == 255 {
             json.retain(|_, document| document.strong_count() > 0);
@@ -368,6 +373,18 @@ pub struct SharedArtifacts {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn recording_an_edit_does_not_join_the_buffer_for_a_weak_entry() {
+        let store = ArtifactStore::new();
+        let base = Arc::new(JsonDocument::parse(format!(r#"["{}"]"#, "a".repeat(8192))));
+        store.insert_json(&base);
+        let next = base.revision().replace(20..20, "x").unwrap();
+        let (doc, _, _) = base.reparse_revision(next.clone(), None).unwrap();
+        store.insert_json(&Arc::new(doc));
+        assert!(next.contiguous().is_none());
+        assert!(Arc::ptr_eq(&base, &store.json(base.source()).unwrap()));
+    }
 
     #[test]
     fn a_newer_publication_or_retirement_rejects_older_preparations() {

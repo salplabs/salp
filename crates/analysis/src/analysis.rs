@@ -424,7 +424,7 @@ impl Analysis {
                 project
                     .files()
                     .filter(|(path, _)| salp_project_config::extension::is_manifest_path(path))
-                    .map(|(path, file)| (path, file.content(&self.db))),
+                    .map(|(path, file)| (path, file.revision(&self.db))),
             )
             .into(),
             None => load_transformers().into(),
@@ -504,7 +504,7 @@ impl Analysis {
         match project.editor_path(uri).as_deref() {
             Some("config.json") => {
                 let text = document.text.clone();
-                self.apply_workspace_file_change("config.json", Some(&text), None)
+                self.apply_workspace_file_revision("config.json", Some(text), None)
             }
             Some(path) if !path.is_empty() => {
                 let text = document.text.clone();
@@ -1017,7 +1017,7 @@ impl Analysis {
                 })
                 .map(|(path, file)| ScriptInput {
                     path: path.to_owned(),
-                    content: Arc::clone(file.content(&self.db)),
+                    content: file.revision(&self.db).clone(),
                 })
                 .collect()
         });
@@ -1079,7 +1079,7 @@ impl Analysis {
 
     /// Saved text the project holds for `relative_path`, so a host installing
     /// a snapshot reuses it instead of copying equal text again.
-    pub fn saved_project_source(&self, relative_path: &str) -> Option<Arc<str>> {
+    pub fn saved_project_source(&self, relative_path: &str) -> Option<salp_source::Revision> {
         let path = normalize_slashes(relative_path.trim_start_matches('/'));
         self.project.as_ref()?.saved_source(&path).cloned()
     }
@@ -1118,6 +1118,13 @@ impl Analysis {
         project.files_under(directory)
     }
 
+    /// Reuse an existing allocation when the host only provides a string.
+    pub fn reuse_saved_text(&self, path: &str, text: &str) -> salp_source::Revision {
+        self.saved_project_source(path)
+            .filter(|held| held.equals(text))
+            .unwrap_or_else(|| text.into())
+    }
+
     /// Apply a host file change to the project; deleting a folder deletes the
     /// files in it. Returns whether project inputs (or the host revision)
     /// changed.
@@ -1125,6 +1132,17 @@ impl Analysis {
         &mut self,
         relative_path: &str,
         source: Option<&str>,
+        revision: Option<u64>,
+    ) -> bool {
+        let source = source.map(|text| self.reuse_saved_text(relative_path, text));
+        self.apply_workspace_file_revision(relative_path, source, revision)
+    }
+
+    /// Publish the host file without copying an existing revision.
+    pub fn apply_workspace_file_revision(
+        &mut self,
+        relative_path: &str,
+        source: Option<salp_json::Revision>,
         revision: Option<u64>,
     ) -> bool {
         self.revoke_lint_leases();
@@ -1149,6 +1167,7 @@ impl Analysis {
         let mut config = None;
         let mut changed = false;
         if relative == "config.json" {
+            let source = source.as_deref();
             // Config edits retarget the requires/catalog inputs.
             changed = project.observe_config_source(&mut self.db, source);
             let extensions = project.extension_files(&self.db);
@@ -1303,7 +1322,7 @@ impl Analysis {
                     .and_then(|document| document.effective_snapshot().cached_projection(language));
                 DocumentSnapshot::extension(
                     version,
-                    Arc::clone(text.materialize_arc()),
+                    text.clone(),
                     line_index,
                     Arc::clone(language),
                     previous,
@@ -1382,7 +1401,7 @@ impl Analysis {
                 document.version,
                 crate::FileFindings {
                     path: uri.to_owned(),
-                    source: Arc::clone(document.text.materialize_arc()),
+                    source: document.text.clone(),
                     findings,
                 },
             ));
@@ -1411,7 +1430,7 @@ impl Analysis {
             document.version,
             crate::FileFindings {
                 path: uri.to_owned(),
-                source: Arc::clone(document.text.materialize_arc()),
+                source: document.text.clone(),
                 findings,
             },
         ))
@@ -1486,17 +1505,10 @@ pub struct SweepInputs {
     scripts: Option<Arc<[ScriptInput]>>,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 struct ScriptInput {
     path: String,
-    content: Arc<str>,
-}
-
-impl PartialEq for ScriptInput {
-    fn eq(&self, other: &Self) -> bool {
-        self.path == other.path
-            && (Arc::ptr_eq(&self.content, &other.content) || self.content == other.content)
-    }
+    content: salp_source::Revision,
 }
 
 impl SweepInputs {

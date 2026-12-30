@@ -1597,38 +1597,33 @@ fn union_find_nodes(
 }
 
 pub(crate) fn file_contribution(
-    file: &BedrockProjectFile,
-    lang: Option<&Arc<crate::LangDocument>>,
+    path: &str,
+    document: Arc<crate::LangDocument>,
 ) -> FileIndexContribution {
     let mut contribution = FileIndexContribution::default();
-    if ends_with_ignore_ascii_case(&file.path, ".lang") {
-        let document = lang
-            .cloned()
-            .unwrap_or_else(|| Arc::new(crate::LangDocument::parse(Arc::clone(&file.source))));
-        // Each key's last entry, in key order: the last of each run of the
-        // document's key order, which keeps a key's entries in file order.
-        let order = document.key_order();
-        let key = |index: u32| document.entry(index as usize).key();
-        let entries: Vec<u32> = order
-            .iter()
-            .enumerate()
-            .filter(|&(at, &index)| {
-                order
-                    .get(at + 1)
-                    .is_none_or(|&next| key(next) != key(index))
-            })
-            .map(|(_, &index)| index)
-            .collect();
-        if entries.is_empty() {
-            return contribution;
-        }
-        contribution.translations = Some(Arc::new(TranslationFile {
-            document,
-            entries,
-            path: normalize_slashes(&file.path),
-            locale: lang_locale(&file.path),
-        }));
+    // Each key's last entry, in key order: the last of each run of the
+    // document's key order, which keeps a key's entries in file order.
+    let order = document.key_order();
+    let key = |index: u32| document.entry(index as usize).key();
+    let entries: Vec<u32> = order
+        .iter()
+        .enumerate()
+        .filter(|&(at, &index)| {
+            order
+                .get(at + 1)
+                .is_none_or(|&next| key(next) != key(index))
+        })
+        .map(|(_, &index)| index)
+        .collect();
+    if entries.is_empty() {
+        return contribution;
     }
+    contribution.translations = Some(Arc::new(TranslationFile {
+        document,
+        entries,
+        path: normalize_slashes(path),
+        locale: lang_locale(path),
+    }));
     contribution
 }
 

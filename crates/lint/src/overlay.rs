@@ -132,7 +132,7 @@ impl OverlayLint {
         let mut base = snapshot
             .files
             .iter()
-            .map(|file| (file.path.clone(), Arc::clone(&file.source)))
+            .map(|file| (file.path.clone(), file.source.materialize_arc().clone()))
             .collect::<BTreeMap<_, _>>();
         base.insert(crate::project::CONFIG_PATH.into(), Arc::from(config_source));
         let languages = salp_analysis::Languages::load(fs).await;

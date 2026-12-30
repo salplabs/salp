@@ -2,7 +2,9 @@
 
 pub use salp_syntax::Severity as LangIssueSeverity;
 use salp_syntax::{Comment, CommentKind, Issue, IssueKind, Span, Trivia};
-use std::{ops::Range, sync::Arc};
+use std::ops::Range;
+#[cfg(test)]
+use std::sync::Arc;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum LangIssueKind {
@@ -125,7 +127,7 @@ impl PartialEq for LangEntry<'_> {
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct LangDocument {
-    source: Arc<str>,
+    source: salp_syntax::Revision,
     entries: Vec<LangEntryRecord>,
     issues: Vec<LangIssue>,
     trivia: Trivia,
@@ -166,7 +168,7 @@ impl LangDocument {
     pub fn source(&self) -> &str {
         &self.source
     }
-    pub fn source_arc(&self) -> &Arc<str> {
+    pub fn revision(&self) -> &salp_syntax::Revision {
         &self.source
     }
     pub fn records(&self) -> &[LangEntryRecord] {
@@ -244,10 +246,10 @@ pub fn parse(source: &str) -> LangDocument {
 }
 
 impl LangDocument {
-    pub fn parse(source: impl Into<Arc<str>>) -> Self {
-        let source: Arc<str> = source.into();
+    pub fn parse(source: impl Into<salp_syntax::Revision>) -> Self {
+        let source = source.into();
         let mut document = LangDocument {
-            source: Arc::clone(&source),
+            source: source.clone(),
             ..Default::default()
         };
         if source.len() > u32::MAX as usize {
@@ -375,47 +377,45 @@ impl LangDocument {
     /// a key or a line's structure, so such a change keeps them all; only
     /// the line's record and value comment are rebuilt, and later positions
     /// shift. `None` asks for a full parse.
-    pub fn reparse(&self, source: Arc<str>, change: salp_syntax::TextChange) -> Option<Self> {
-        let (start, old_end, new_end) = (
-            change.start as usize,
-            change.old_end as usize,
-            change.new_end as usize,
-        );
-        let breaks = |text: &str| text.bytes().any(|byte| byte == b'\n' || byte == b'\r');
-        if breaks(self.source.get(start..old_end)?) || breaks(source.get(start..new_end)?) {
-            return None;
-        }
+    pub fn reparse(
+        &self,
+        source: impl Into<salp_syntax::Revision>,
+        change: salp_syntax::TextChange,
+    ) -> Option<Self> {
+        let source = source.into();
         // The entry whose value holds the change.
         let index = self
             .entries
             .partition_point(|entry| entry.line.end < change.start);
         let entry = *self.entries.get(index)?;
-        let equals = entry.key.end as usize + self.source[entry.key.end as usize..].find('=')?;
-        if start <= equals || old_end > entry.line.end as usize {
+        if change.start < entry.value.start {
             return None;
         }
-        let shift = change.suffix_shift(self.source.len(), source.len())?;
-        // With its line break, or a `\r` in front of that would count as one.
-        let raw = source.get(entry.line.start as usize..)?;
-        let line = Self::parse(raw.split_inclusive('\n').next()?);
-        let [record] = line.entries[..] else {
-            return None;
-        };
-        let offset = entry.line.start;
-        let place = |span: Span| Span::new(span.start + offset, span.end + offset);
-        let record = LangEntryRecord {
-            key: place(record.key),
-            value: place(record.value),
-            line: place(record.line),
-            comment: if record.comment.is_empty() {
-                record.comment
-            } else {
-                place(record.comment)
+        // The key, separator and key diagnostics are unchanged. Only a
+        // tab followed by '#' separates a value from a trailing comment.
+        let (record, shift) = crate::edited_line(
+            &self.source,
+            &source,
+            Span::new(entry.value.start, entry.line.end),
+            change,
+            |value, shift| {
+                let start = entry.value.start;
+                let end = start + value.len() as u32;
+                let (value_end, comment) = match memchr::memmem::find(value.as_bytes(), b"\t#") {
+                    Some(at) => (start + at as u32, Span::new(start + at as u32 + 1, end)),
+                    None => (end, Span::empty(0)),
+                };
+                (
+                    LangEntryRecord {
+                        key: entry.key,
+                        value: Span::new(start, value_end),
+                        line: Span::new(entry.line.start, end),
+                        comment,
+                    },
+                    shift,
+                )
             },
-        };
-        if record.key != entry.key {
-            return None;
-        }
+        )?;
         let after = |span| shift.suffix(span);
         let mut entries = Vec::with_capacity(self.entries.len());
         entries.extend_from_slice(&self.entries[..index]);
@@ -450,10 +450,12 @@ impl LangDocument {
         let resume = comments.partition_point(|comment| comment.span.start < entry.line.end);
         let mut spliced = Vec::with_capacity(comments.len() + 1);
         spliced.extend_from_slice(&comments[..split]);
-        spliced.extend(line.trivia.comments().iter().map(|comment| Comment {
-            span: place(comment.span),
-            ..*comment
-        }));
+        if !record.comment.is_empty() {
+            spliced.push(Comment {
+                span: record.comment,
+                kind: CommentKind::Line,
+            });
+        }
         spliced.extend(comments[resume..].iter().map(|comment| Comment {
             span: after(comment.span),
             ..*comment

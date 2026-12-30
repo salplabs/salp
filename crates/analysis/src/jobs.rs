@@ -74,7 +74,7 @@ impl JobContext {
 
 enum DiagnosticDocument {
     Open(Document),
-    Project(Arc<str>),
+    Project(salp_source::Revision),
 }
 
 pub struct DiagnosticJob {
@@ -117,7 +117,7 @@ impl DiagnosticJob {
     pub(crate) fn project(
         context: JobContext,
         uri: String,
-        source: Arc<str>,
+        source: salp_source::Revision,
         file: SourceFile,
         revision: u64,
         cancelled: Arc<AtomicBool>,
@@ -177,11 +177,9 @@ pub fn run_diagnostics(job: DiagnosticJob) -> DiagnosticResult {
         DiagnosticDocument::Open(document) => {
             (document.version, document.language, document.text.clone())
         }
-        DiagnosticDocument::Project(source) => (
-            0,
-            crate::Language::detect(&uri, ""),
-            Arc::clone(source).into(),
-        ),
+        DiagnosticDocument::Project(source) => {
+            (0, crate::Language::detect(&uri, ""), source.clone())
+        }
     };
     let extension = (matches!(document, DiagnosticDocument::Project(_))
         && language == crate::Language::Other)
@@ -284,7 +282,7 @@ pub fn run_diagnostics(job: DiagnosticJob) -> DiagnosticResult {
             DiagnosticDocument::Project(source) if extension.is_some() => {
                 Some(crate::DocumentSnapshot::extension(
                     0,
-                    Arc::clone(source),
+                    source.clone(),
                     salp_text::LineIndex::new(source),
                     extension.clone().expect("checked above"),
                     None,
@@ -426,7 +424,7 @@ pub(crate) fn run_project_batch_file(
     mcfunction_schema: Option<&crate::mcfunction::McfunctionSchemaTable>,
     uri: &str,
     db_path: &str,
-    source: &Arc<str>,
+    source: &salp_source::Revision,
     file: SourceFile,
 ) -> Option<Vec<crate::Finding>> {
     if cancelled.load(Ordering::Acquire) {
@@ -464,7 +462,7 @@ pub(crate) fn run_project_batch_file(
         (
             crate::DocumentSnapshot::extension(
                 0,
-                Arc::clone(source),
+                source.clone(),
                 salp_text::LineIndex::new(source),
                 extension,
                 None,
@@ -775,7 +773,7 @@ impl Analysis {
         DiagnosticJob::project(
             JobContext::new(self, None, script_inputs),
             uri,
-            Arc::clone(file.content(&self.db)),
+            file.revision(&self.db).clone(),
             file,
             self.project_revision(),
             cancelled,

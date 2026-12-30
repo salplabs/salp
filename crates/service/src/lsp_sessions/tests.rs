@@ -103,7 +103,7 @@ async fn seed_stamps_pair_captured_text_with_its_read_and_stat_assets() {
         .shared_text()
         .unwrap();
     let mut snapshot = test_snapshot("file:///salp/test", &[("BP/a.png", ""), ("BP/b.json", "")]);
-    snapshot.files[1].source = captured;
+    snapshot.files[1].source = captured.into();
     // A write racing seed installation must not stamp the old text as fresh.
     salp_fs::ProjectFs::write(&fs, path, b"changed")
         .await

@@ -46,6 +46,12 @@ impl Piece {
     }
 }
 
+impl Default for Revision {
+    fn default() -> Self {
+        Self(Storage::Flat(Arc::default()))
+    }
+}
+
 impl From<Arc<str>> for Revision {
     fn from(s: Arc<str>) -> Self {
         Self(Storage::Flat(s))
@@ -143,7 +149,52 @@ fn reuse(pieces: &mut [Piece], len: usize) -> Option<Piece> {
     })
 }
 
+/// Match from either end. Equal windows into one allocation skip even the
+/// byte comparison. Every completed piece ends on a character boundary.
+fn common(mut a: &[Piece], mut b: &[Piece], limit: usize, reverse: bool) -> usize {
+    let mut matched = 0;
+    let (mut i, mut j) = (0, 0);
+    while matched < limit {
+        let x = a[if reverse { a.len() - 1 } else { 0 }].text();
+        let y = b[if reverse { b.len() - 1 } else { 0 }].text();
+        let n = (x.len() - i).min(y.len() - j).min(limit - matched);
+        let offset = |len: usize, used| if reverse { len - used - n } else { used };
+        let (u, v) = (offset(x.len(), i), offset(y.len(), j));
+        let p = &x.as_bytes()[u..u + n];
+        let q = &y.as_bytes()[v..v + n];
+        if !std::ptr::eq(p.as_ptr(), q.as_ptr()) {
+            let mut k = if reverse {
+                crate::change::common_suffix(p, q)
+            } else {
+                crate::change::common_prefix(p, q)
+            };
+            if k != n {
+                let boundary = |s: &str, at: usize, k| {
+                    s.is_char_boundary(if reverse { at + n - k } else { at + k })
+                };
+                while !boundary(x, u, k) || !boundary(y, v, k) {
+                    k -= 1;
+                }
+                return matched + k;
+            }
+        }
+        matched += n;
+        i += n;
+        j += n;
+        if i == x.len() {
+            a = if reverse { &a[..a.len() - 1] } else { &a[1..] };
+            i = 0;
+        }
+        if j == y.len() {
+            b = if reverse { &b[..b.len() - 1] } else { &b[1..] };
+            j = 0;
+        }
+    }
+    matched
+}
+
 impl Split {
+    #[inline]
     fn flat(&self, borrow: bool) -> &Piece {
         self.contiguous.get_or_init(|| {
             let mut pieces = self.pieces.lock().unwrap().take().unwrap();
@@ -168,6 +219,7 @@ impl Split {
 }
 
 impl AsRef<str> for Revision {
+    #[inline]
     fn as_ref(&self) -> &str {
         match &self.0 {
             Storage::Flat(text) => text,
@@ -178,6 +230,7 @@ impl AsRef<str> for Revision {
 
 impl Deref for Revision {
     type Target = str;
+    #[inline]
     fn deref(&self) -> &str {
         self.as_ref()
     }
@@ -215,6 +268,15 @@ impl Revision {
         })))
     }
 
+    /// Borrow an existing slice without making a split edit contiguous.
+    #[inline]
+    pub fn contiguous(&self) -> Option<&str> {
+        match &self.0 {
+            Storage::Flat(text) => Some(text),
+            Storage::Split(s) => s.contiguous.get().map(Piece::text),
+        }
+    }
+
     /// The few ownership boundaries that need exactly an Arc<str> cannot
     /// represent a subrange. Prefer borrowing this revision for queries.
     pub fn materialize_arc(&self) -> &Arc<str> {
@@ -231,6 +293,7 @@ impl Revision {
         }
     }
 
+    #[inline]
     pub fn len(&self) -> usize {
         match &self.0 {
             Storage::Flat(s) => s.len(),
@@ -263,6 +326,32 @@ impl Revision {
             data: Arc::clone(self.materialize_arc()),
             bytes: 0..self.len(),
         }])
+    }
+
+    /// The same minimal UTF-8 edit as TextChange::between, including for
+    /// repeated text. A retained previous parse never forces a flat copy.
+    pub fn change_to(&self, next: &Self) -> Option<crate::TextChange> {
+        if self.same(next) {
+            return None;
+        }
+        if let (Some(a), Some(b)) = (self.contiguous(), next.contiguous()) {
+            return crate::TextChange::between(a, b);
+        }
+        let limit = self.len().min(next.len());
+        self.with_pieces(|old| {
+            next.with_pieces(|new| {
+                let start = common(old, new, limit, false);
+                if start == limit && self.len() == next.len() {
+                    return None;
+                }
+                let suffix = common(old, new, limit - start, true);
+                Some(crate::TextChange {
+                    start: start.try_into().ok()?,
+                    old_end: (self.len() - suffix).try_into().ok()?,
+                    new_end: (next.len() - suffix).try_into().ok()?,
+                })
+            })
+        })
     }
 
     /// Visit the complete UTF-8 document in order without allocating a flat
@@ -453,6 +542,48 @@ impl PartialEq<Arc<str>> for Revision {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn split_changes_match_flat_utf8_edits_in_both_directions() {
+        let mut text = "aé雪🦀aaaaaaaa".repeat(640);
+        let mut current = Revision::from(text.as_str());
+        let mut state = 101u32;
+        let mut random = || {
+            state = state.wrapping_mul(1664525).wrapping_add(1013904223);
+            state as usize
+        };
+        for i in 0..512 {
+            let mut start = match i % 8 {
+                0 => 0,
+                1 => text.len(),
+                _ => random() % text.len(),
+            };
+            while !text.is_char_boundary(start) {
+                start -= 1;
+            }
+            let mut end = (start + random() % 7).min(text.len());
+            while !text.is_char_boundary(end) {
+                end += 1;
+            }
+            let insert = ["", "aa", "ê", "雪", "🦁", "🦀a", "ab", "aaaa"][random() % 8];
+            let next = current.replace(start..end, insert).unwrap();
+            let mut expected = text.clone();
+            expected.replace_range(start..end, insert);
+            let split = next.contiguous().is_none();
+            assert_eq!(
+                current.change_to(&next),
+                crate::TextChange::between(&text, &expected)
+            );
+            assert_eq!(
+                next.change_to(&current),
+                crate::TextChange::between(&expected, &text)
+            );
+            assert_eq!(next.change_to(&Revision::from(expected.as_str())), None);
+            assert_eq!(next.contiguous().is_none(), split);
+            current = next;
+            text = expected;
+        }
+    }
+
     #[test]
     fn undo_rejoins_the_original_and_large_deletes_release_it() {
         let original: Arc<str> = "abc".repeat(8192).into();

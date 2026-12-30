@@ -114,7 +114,7 @@ impl PartialEq for JsonParse {
     fn eq(&self, other: &Self) -> bool {
         self.tokens.is_some() == other.tokens.is_some()
             && (Arc::ptr_eq(&self.document, &other.document)
-                || self.document.source() == other.document.source())
+                || self.document.revision() == other.document.revision())
     }
 }
 impl Eq for JsonParse {}

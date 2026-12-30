@@ -172,7 +172,7 @@ impl ProjectIndexSession {
         let path = salp_fs::normalize_slashes(&path.into());
         match (self.files.get(&path).copied(), source) {
             (Some(file), Some(source)) => {
-                if file.content(&self.db).as_ref() != source.as_ref() {
+                if !file.revision(&self.db).equals(&source) {
                     file.set_revision(&mut self.db).to(source.into());
                 }
             }

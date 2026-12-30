@@ -324,7 +324,7 @@ impl Project {
             if later.path != first.path {
                 return false;
             }
-            first.source = Arc::clone(&later.source);
+            first.source = later.source.clone();
             if later.bytes.is_some() {
                 first.bytes = later.bytes.take();
             }
@@ -386,7 +386,7 @@ impl Project {
                 Some((
                     file.path,
                     SourceLanes {
-                        disk: Some(file.source.into()),
+                        disk: Some(file.source),
                         overlay,
                         bytes: file.bytes,
                     },
@@ -689,7 +689,7 @@ impl Project {
         ExtensionFiles::from_manifests(
             self.sources
                 .members()
-                .map(|(path, file)| (path, file.content(db).as_ref())),
+                .map(|(path, file)| (path, file.revision(db).as_ref())),
         )
     }
 
@@ -722,7 +722,7 @@ impl Project {
         for (path, file) in self.sources.members() {
             if (path.ends_with(".json") || path.ends_with(".jsonc"))
                 && !self.effective.built_from.contains_key(path)
-                && salp_bedrock_catalog::is_transformed(file.content(db))
+                && salp_bedrock_catalog::is_transformed(file.revision(db))
             {
                 fragments.entry(path.to_owned()).or_default();
             }
@@ -1202,24 +1202,15 @@ impl Project {
         &mut self,
         db: &mut SalpDatabase,
         relative_path: String,
-        source: Option<&str>,
+        source: Option<Revision>,
     ) {
+        if source.is_some() && self.sources.disk(&relative_path) == source.as_ref() {
+            return;
+        }
         let transformed = self.is_unbuilt_transformed(&relative_path);
-        let mut update = match source {
-            Some(source)
-                if self
-                    .sources
-                    .disk(&relative_path)
-                    .is_some_and(|held| held.as_ref() == source) =>
-            {
-                return;
-            }
-            Some(source) => self
-                .sources
-                .set_disk(db, &relative_path, Some(source.into())),
-            None => self.sources.set_disk(db, &relative_path, None),
-        };
-        if source.is_none() {
+        let removed = source.is_none();
+        let mut update = self.sources.set_disk(db, &relative_path, source);
+        if removed {
             let cleared = self.sources.set_bytes(db, &relative_path, None);
             update.content |= cleared.content;
         }
@@ -1304,6 +1295,10 @@ impl Project {
         self.sources.members_under(directory)
     }
 
+    pub(crate) fn shared_revision(&self, relative_path: &str) -> Option<Revision> {
+        self.sources.effective(relative_path).cloned()
+    }
+
     /// Effective immutable text, sharing storage with disk/overlay owners.
     pub(crate) fn shared_source(&self, relative_path: &str) -> Option<Arc<str>> {
         self.sources
@@ -1312,10 +1307,8 @@ impl Project {
     }
 
     /// Saved text the project holds, so a host can reuse it instead of a copy.
-    pub(crate) fn saved_source(&self, relative_path: &str) -> Option<&Arc<str>> {
-        self.sources
-            .disk(relative_path)
-            .map(Revision::materialize_arc)
+    pub(crate) fn saved_source(&self, relative_path: &str) -> Option<&Revision> {
+        self.sources.disk(relative_path)
     }
 
     /// Without build outputs every indexed span already points into an

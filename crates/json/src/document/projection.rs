@@ -32,13 +32,13 @@ struct Frame {
 /// A checked semantic document builder. Strings/keys/numbers use decoded
 /// storage; every node's span addresses the original language's UTF-8 source.
 pub struct DocumentBuilder {
-    source: Arc<str>,
+    source: crate::Revision,
     arena: super::Arena,
     frames: Vec<Frame>,
 }
 
 impl DocumentBuilder {
-    pub fn new(source: impl Into<Arc<str>>) -> Result<Self, ProjectionError> {
+    pub fn new(source: impl Into<crate::Revision>) -> Result<Self, ProjectionError> {
         let source = source.into();
         u32::try_from(source.len()).map_err(|_| ProjectionError("source exceeds 4 GiB".into()))?;
         Ok(Self {
@@ -227,7 +227,7 @@ impl DocumentBuilder {
             return Err(ProjectionError("unfinished semantic document".into()));
         }
         Ok(JsonDocument {
-            source: self.source.into(),
+            source: self.source,
             projected: true,
             shift: Default::default(),
             arena: Arc::new(self.arena),
@@ -243,7 +243,7 @@ impl JsonDocument {
     pub fn replace_projected_scalar(
         &self,
         id: super::NodeId,
-        source: Arc<str>,
+        source: crate::Revision,
         replacement: &JsonDocument,
     ) -> Option<Self> {
         if !self.projected
@@ -339,7 +339,7 @@ impl JsonDocument {
             arena.escapes = escapes;
         }
         Some(Self {
-            source: source.into(),
+            source,
             projected: true,
             shift: Default::default(),
             arena: Arc::new(arena),
@@ -495,7 +495,7 @@ mod tests {
         let mut current = scalar("null");
         for next in [&empty, &null].into_iter().cycle().take(129) {
             current = current
-                .replace_projected_scalar(NodeId::ROOT, next.shared_source().clone(), next)
+                .replace_projected_scalar(NodeId::ROOT, next.revision().clone(), next)
                 .unwrap();
             assert!(current.root().unwrap().json_eq(next.root().unwrap()));
         }

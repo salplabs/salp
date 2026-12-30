@@ -287,6 +287,17 @@ impl Dispatcher {
         source: Option<&str>,
         revision: Option<u64>,
     ) {
+        let source = source.map(|text| self.analysis.reuse_saved_text(relative_path, text));
+        self.apply_workspace_file_revision(relative_path, source, revision)
+    }
+
+    /// Publish the host file without copying an existing revision.
+    pub fn apply_workspace_file_revision(
+        &mut self,
+        relative_path: &str,
+        source: Option<salp_fs::Revision>,
+        revision: Option<u64>,
+    ) {
         let mut changed = match source {
             None => self.analysis.project_files_under(relative_path),
             Some(_) => Vec::new(),
@@ -294,7 +305,7 @@ impl Dispatcher {
         changed.push(relative_path.to_owned());
         if self
             .analysis
-            .apply_workspace_file_change(relative_path, source, revision)
+            .apply_workspace_file_revision(relative_path, source, revision)
         {
             for path in &changed {
                 if let Some(uri) = self.analysis.project_file_uri(path) {

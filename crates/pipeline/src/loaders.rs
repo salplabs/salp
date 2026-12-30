@@ -176,11 +176,14 @@ pub fn load_json_document(
 
 /// Load a language file, preserving its source and leading transformer directives.
 pub fn load_lang(path: &Utf8Path, bytes: &[u8]) -> Result<LoadOutput, BuiltinLoadError> {
-    load_lang_shared(path, Arc::from(std::str::from_utf8(bytes)?))
+    load_lang_shared(path, std::str::from_utf8(bytes)?.into())
 }
 
 /// [`load_lang`] over text another owner holds; the module shares it.
-pub fn load_lang_shared(path: &Utf8Path, source: Arc<str>) -> Result<LoadOutput, BuiltinLoadError> {
+pub fn load_lang_shared(
+    path: &Utf8Path,
+    source: salp_json::Revision,
+) -> Result<LoadOutput, BuiltinLoadError> {
     let transformers = line_transformers(path, &source, "##")?;
     Ok(LoadOutput::plain(
         ModuleContent::shared_lang(source),

@@ -186,7 +186,7 @@ fn function_page(
         salp_language_analysis::is_function_path(path).then(|| {
             (
                 path,
-                file.content(db).as_ref(),
+                file.revision(db).as_ref(),
                 salp_bedrock::index_queries::mcfunction_analysis(db, file)
                     .document
                     .as_ref(),

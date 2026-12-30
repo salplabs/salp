@@ -146,7 +146,7 @@ impl ModuleContent {
     }
 
     /// Lang content sharing `text` (the source input's allocation).
-    pub fn shared_lang(text: Arc<str>) -> Self {
+    pub fn shared_lang(text: impl Into<salp_json::Revision>) -> Self {
         Self::Lang(Arc::new(LangText::shared(text)))
     }
 

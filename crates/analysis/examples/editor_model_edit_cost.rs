@@ -1,7 +1,6 @@
 //! Manual probe: visual-editor schema batches on a large entity before and after an edit.
 //! Reports observations, never timing assertions.
 use salp_analysis::{Analysis, WorkspaceFileEntry, WorkspaceSnapshot};
-use std::sync::Arc;
 use std::time::Instant;
 
 const URI: &str = "file:///salp/workspace/BP/entities/large.json";
@@ -107,7 +106,7 @@ fn main() {
             files: vec![WorkspaceFileEntry {
                 bytes: None,
                 path: "BP/entities/large.json".into(),
-                source: Arc::from(first.as_str()),
+                source: salp_json::Revision::from(first.as_str()),
             }],
             revision: 0,
         })

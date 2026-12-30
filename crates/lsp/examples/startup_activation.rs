@@ -5,7 +5,7 @@
 //! activation, and initial workspace seed installation. It excludes Tauri,
 //! filesystem discovery, IPC, rendering, and subsequent background diagnostics.
 
-use std::{sync::Arc, time::Instant};
+use std::time::Instant;
 
 use salp_lsp::{Dispatcher, WorkspaceFileEntry, WorkspaceSnapshot};
 
@@ -27,7 +27,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         files: (0..file_count)
             .map(|index| WorkspaceFileEntry { bytes: None,
                 path: format!("BP/entities/entity_{index}.json"),
-                source: Arc::from(format!(
+                source: salp_fs::Revision::from(format!(
                     r#"{{"minecraft:entity":{{"description":{{"identifier":"startup:entity_{index}"}}}}}}"#
                 )),
             })

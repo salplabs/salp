@@ -25,7 +25,7 @@ const SNAPSHOT_READ_CONCURRENCY: usize = 32;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WorkspaceFileEntry {
     pub path: String,
-    pub source: Arc<str>,
+    pub source: salp_source::Revision,
     /// Bytes of a binary file the index reads (see
     /// [`salp_bedrock::indexes_binary_contents`]); its `source` is empty.
     pub bytes: Option<Arc<[u8]>>,
@@ -73,15 +73,15 @@ impl WorkspaceSnapshot {
                     bytes: None,
                     path: path.to_string(),
                     source: match content {
-                        SourceContent::Text(source) => source.materialize_arc().clone(),
-                        SourceContent::Binary(_) => Arc::from(""),
+                        SourceContent::Text(source) => source.clone(),
+                        SourceContent::Binary(_) => "".into(),
                     },
                 }),
                 WorkspacePathKind::Asset => files.push(WorkspaceFileEntry {
                     bytes: salp_bedrock::indexes_binary_contents(path.as_str())
                         .then(|| content.shared_bytes()),
                     path: path.to_string(),
-                    source: Arc::from(""),
+                    source: "".into(),
                 }),
                 WorkspacePathKind::Skip => {}
             }
@@ -101,7 +101,7 @@ impl WorkspaceSnapshot {
             .into_iter()
             .map(|file| BedrockProjectFile {
                 path: file.path,
-                source: file.source,
+                source: file.source.materialize_arc().clone(),
             })
             .collect()
     }
@@ -112,7 +112,7 @@ impl WorkspaceSnapshot {
             .iter()
             .map(|file| BedrockProjectFile {
                 path: file.path.clone(),
-                source: Arc::clone(&file.source),
+                source: file.source.materialize_arc().clone(),
             })
             .collect()
     }
@@ -209,7 +209,7 @@ pub async fn capture(
     let config_path = policy.config_path;
     let best_effort = policy.best_effort;
     let config_text = match sources.read_shared(fs, config_path).await {
-        Ok(SourceContent::Text(config)) => Some(config.materialize_arc().clone()),
+        Ok(SourceContent::Text(config)) => Some(config),
         Ok(SourceContent::Binary(_)) => {
             return Err(WorkspaceError::Fs("config is not valid UTF-8".into()))
         }
@@ -276,7 +276,7 @@ pub async fn capture(
     for entry in &manifests.entries {
         match &entry.source {
             Ok(source) => {
-                files.insert(entry.path.to_string(), Arc::clone(source));
+                files.insert(entry.path.to_string(), Arc::clone(source).into());
             }
             Err(_) if best_effort => {}
             Err(error) => {
@@ -300,7 +300,7 @@ pub async fn capture(
                 if salp_bedrock::indexes_binary_contents(path.as_str()) {
                     binary_paths.push(path.clone());
                 }
-                files.insert(path.to_string(), Arc::from(""));
+                files.insert(path.to_string(), salp_source::Revision::default());
             }
             // What the project's own loaders read, so that an edit or a
             // deletion shows that the last build is out of date.
@@ -319,10 +319,10 @@ pub async fn capture(
     while let Some((path, result)) = reads.next().await {
         match result {
             Ok(SourceContent::Text(source)) => {
-                files.insert(path.to_string(), source.materialize_arc().clone());
+                files.insert(path.to_string(), source);
             }
             Ok(SourceContent::Binary(_)) if loaders.reads(path) => {
-                files.insert(path.to_string(), Arc::from(""));
+                files.insert(path.to_string(), salp_source::Revision::default());
             }
             Ok(SourceContent::Binary(_)) if best_effort => {}
             Ok(SourceContent::Binary(_)) => {
@@ -850,7 +850,7 @@ mod tests {
         );
         let seeded = WorkspaceSnapshot::from_source_snapshot("file:///project", "{}", &captured);
         assert_eq!(seeded.revision, captured.revision);
-        assert!(Arc::ptr_eq(&seeded.files[0].source, &text));
+        assert!(std::ptr::eq(seeded.files[0].source.as_ref(), text.as_ref()));
         assert!(Arc::ptr_eq(&seeded.bedrock_files()[0].source, &text));
         assert!(Arc::ptr_eq(&seeded.into_bedrock_files()[0].source, &text));
     }
@@ -865,12 +865,12 @@ mod tests {
                 WorkspaceFileEntry {
                     bytes: None,
                     path: "BP/z.json".into(),
-                    source: Arc::clone(&text),
+                    source: text.clone().into(),
                 },
                 WorkspaceFileEntry {
                     bytes: None,
                     path: "BP/a.json".into(),
-                    source: Arc::clone(&text),
+                    source: text.clone().into(),
                 },
             ],
             revision: 41,
@@ -883,11 +883,11 @@ mod tests {
         assert!(normalized
             .files
             .iter()
-            .all(|file| Arc::ptr_eq(&file.source, &text)));
+            .all(|file| std::ptr::eq(file.source.as_ref(), text.as_ref())));
         assert!(normalized
             .into_bedrock_files()
             .iter()
-            .all(|file| Arc::ptr_eq(&file.source, &text)));
+            .all(|file| std::ptr::eq(file.source.as_ref(), text.as_ref())));
     }
 
     #[tokio::test]
@@ -953,22 +953,20 @@ mod tests {
             .find(|file| file.path == manifest.as_str())
             .unwrap();
         let saved = sources.snapshot(None);
-        assert!(Arc::ptr_eq(
-            &entry.source,
-            &saved.content(manifest).unwrap().shared_text().unwrap()
-        ));
+        assert!(entry
+            .source
+            .same(saved.content(manifest).unwrap().revision().unwrap()));
         let script = snapshot
             .files
             .iter()
             .find(|file| file.path == "BP/scripts/main.ts")
             .expect("pack script captured");
         assert!(
-            Arc::ptr_eq(
-                &script.source,
-                &saved
+            script.source.same(
+                saved
                     .content(Utf8Path::new("BP/scripts/main.ts"))
                     .unwrap()
-                    .shared_text()
+                    .revision()
                     .unwrap()
             ),
             "parallel script capture must preserve WorkspaceSources allocations for pack files"

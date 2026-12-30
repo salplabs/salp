@@ -179,7 +179,7 @@ struct PendingFile {
     path: String,
     db_path: String,
     uri: String,
-    source: Arc<str>,
+    source: salp_source::Revision,
     file: SourceFile,
 }
 
@@ -212,7 +212,7 @@ pub(crate) fn prepare(analysis: &Analysis, paths: &[String]) -> LintJobs {
             }
             let file = analysis.project_source_file(&uri)?;
             let db_path = file.path(&analysis.db).clone();
-            let source: Arc<str> = Arc::clone(file.content(&analysis.db));
+            let source = file.revision(&analysis.db).clone();
             Some(PendingFile {
                 path: path.clone(),
                 db_path,
@@ -486,7 +486,7 @@ mod minecraft_samples_tests {
                 .map(|(path, source)| WorkspaceFileEntry {
                     bytes: None,
                     path: (*path).into(),
-                    source: Arc::from(*source),
+                    source: salp_source::Revision::from(*source),
                 })
                 .collect(),
         }
@@ -603,7 +603,7 @@ mod minecraft_samples_tests {
         let files: Vec<WorkspaceFileEntry> = (0..64)
             .map(|i| WorkspaceFileEntry { bytes: None,
                 path: format!("BP/entities/e{i:03}.json"),
-                source: Arc::from(format!(
+                source: salp_source::Revision::from(format!(
                     r#"{{"format_version":"1.21.0","minecraft:entity":{{"description":{{"identifier":"demo:e{i:03}"}},"components":{{"minecraft:health":{{"value":10}}}}}}}}"#
                 )),
             })

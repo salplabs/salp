@@ -95,7 +95,7 @@ pub(crate) fn convert(file: &FileFindings, rules: &RuleSet) -> Vec<LintDiagnosti
 
 pub(crate) struct CompilerConfigs {
     pub(crate) authored: BTreeSet<String>,
-    pub(crate) disk: BTreeMap<String, Option<Arc<str>>>,
+    pub(crate) disk: BTreeMap<String, Option<salp_json::Revision>>,
 }
 
 pub(crate) async fn snapshot(
@@ -110,9 +110,12 @@ pub(crate) async fn snapshot(
     let (rules, filter) = policy;
     // Configurations and installed declarations usually live outside pack
     // roots. They affect both analysis and persisted diagnostic fingerprints.
-    let mut captured = salp_typescript::load_sources(fs, None)
-        .await
-        .map_err(|error| LintError::Language(error.to_string()))?;
+    let (captured, languages) = futures_util::future::join(
+        salp_typescript::load_sources_with_config(fs, None, Some(config_source), false),
+        salp_workspace::ExtensionFiles::load(fs),
+    )
+    .await;
+    let mut captured = captured.map_err(|error| LintError::Language(error.to_string()))?;
     // Keep on-disk configs and potential extends targets distinct from
     // configs the acquisition step adds only to the analysis snapshot.
     let mut paths = salp_typescript::acquisition_configuration_paths(&captured);
@@ -126,10 +129,11 @@ pub(crate) async fn snapshot(
         .collect();
     for (path, source) in &sources.overlays {
         if salp_typescript::is_script(path) || path.ends_with(".json") || path.ends_with(".jsonc") {
-            captured.files.insert(path.clone(), Arc::clone(source));
+            captured
+                .files
+                .insert(path.clone(), Arc::clone(source).into());
         }
     }
-    let languages = salp_workspace::ExtensionFiles::load(fs).await;
     let config = salp_project_config::parse_project_config(config_source);
     let loaders = config
         .as_ref()
@@ -144,7 +148,11 @@ pub(crate) async fn snapshot(
             continue;
         }
         // A binary file is listed too: a loader may make names of it.
-        if let Some(text) = text.clone().or_else(|| own.then(|| Arc::from(""))) {
+        if let Some(text) = text
+            .clone()
+            .map(salp_json::Revision::from)
+            .or_else(|| own.then(|| "".into()))
+        {
             captured.files.insert(path.clone(), text);
         }
     }
@@ -194,7 +202,7 @@ pub(crate) async fn snapshot(
     let authored = salp_typescript::configuration_paths(&captured);
     let mut files = captured.files;
     for path in assets {
-        files.entry(path.clone()).or_insert_with(|| Arc::from(""));
+        files.entry(path.clone()).or_insert_with(|| "".into());
     }
     Ok((
         WorkspaceSnapshot {

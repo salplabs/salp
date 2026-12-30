@@ -168,7 +168,7 @@ impl BundleContext<'_> {
     pub(crate) fn source_text(&self, path: &Utf8Path) -> Option<Arc<str>> {
         self.compiler
             .and_then(|compiler| match compiler.source(path) {
-                Some(SharedSource::Text(text)) => Some(text),
+                Some(SharedSource::Text(text)) => Some(text.materialize_arc().clone()),
                 _ => None,
             })
     }

@@ -1,6 +1,6 @@
 //! Flat Molang syntax storage and borrowed, Copy node views.
 use salp_syntax::{Idx, Span, Trivia};
-use std::{fmt, ops::Index, sync::Arc};
+use std::{fmt, ops::Index};
 
 salp_syntax::define_index! { pub struct NodeId; }
 salp_syntax::define_index! { pub struct TextId; }
@@ -194,7 +194,7 @@ impl<I: Idx, A: smallvec::Array<Item: fmt::Debug + Copy>> std::ops::IndexMut<I>
 /// Cloning copies flat buffers; dropping never traverses syntax.
 #[derive(Debug, Clone)]
 pub struct MolangDocument {
-    source: Arc<str>,
+    source: salp_syntax::Revision,
     pub(crate) nodes: InlineArena<NodeId, [Node; 1]>,
     pub(crate) edges: Vec<NodeId>,
     texts: InlineArena<TextId, [Text; 2]>,
@@ -209,7 +209,7 @@ pub struct MolangDocument {
     pub(crate) execution: crate::execution::Cache,
 }
 impl MolangDocument {
-    pub(crate) fn lowercase_pair(source: Arc<str>, dot: usize) -> Self {
+    pub(crate) fn lowercase_pair(source: salp_syntax::Revision, dot: usize) -> Self {
         let text = |start, end| Text {
             span: Span::from_usize(start, end),
             normalized: false,
@@ -224,16 +224,16 @@ impl MolangDocument {
         }
     }
     pub fn number(source: &str, value: f64) -> Self {
-        let mut ast = Self::new(Arc::from(source));
+        let mut ast = Self::new(source.into());
         ast.root = ast.push(Kind::Number(value), 0..source.len());
         ast
     }
     pub fn number_at(value: f64, span: crate::Span) -> Self {
-        let mut ast = Self::new(Arc::from(""));
+        let mut ast = Self::new("".into());
         ast.root = ast.push(Kind::Number(value), span);
         ast
     }
-    pub(crate) fn new(source: Arc<str>) -> Self {
+    pub(crate) fn new(source: salp_syntax::Revision) -> Self {
         Self {
             source,
             nodes: InlineArena::new(),
@@ -256,7 +256,7 @@ impl MolangDocument {
     pub fn source(&self) -> &str {
         &self.source
     }
-    pub fn source_arc(&self) -> &Arc<str> {
+    pub fn revision(&self) -> &salp_syntax::Revision {
         &self.source
     }
     pub fn records(&self) -> &[Node] {
@@ -274,7 +274,7 @@ impl MolangDocument {
         !self.issues.is_empty()
     }
     /// Reuse storage between expressions in the same host document.
-    pub(crate) fn reset_parse(&mut self, source: Arc<str>) {
+    pub(crate) fn reset_parse(&mut self, source: salp_syntax::Revision) {
         self.source = source;
         self.nodes.raw.clear();
         self.edges.clear();

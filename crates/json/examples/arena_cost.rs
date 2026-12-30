@@ -79,6 +79,16 @@ fn main() {
     let dense: Arc<str> = format!("[{}0]", "123,".repeat(250000)).into();
     let broken: Arc<str> = wide[..wide.len() - 2].into();
     let long: Arc<str> = format!(r#"["{}"]"#, "a".repeat(4_000_000)).into();
+    // A background reader keeps the old document live while the editor
+    // inserts a character in the middle of a four-megabyte string.
+    let retained = JsonDocument::parse(long.clone());
+    measure("retained_string_edit", 100, || {
+        let next = retained
+            .revision()
+            .replace(2_000_000..2_000_000, "x")
+            .unwrap();
+        retained.reparse_revision(next, None).unwrap()
+    });
     let deep: Arc<str> = "[".repeat(100000).into();
     for (label, src, n) in [
         ("entity", &entity, 300),

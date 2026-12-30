@@ -95,7 +95,7 @@ impl JsonDocument {
             return None;
         }
         u32::try_from(source.len()).ok()?;
-        let change = TextChange::between(&self.source, &source)?;
+        let change = self.source.change_to(&source)?;
         let ready = index.and_then(JsonSourceIndex::ready_tokens);
         if let Some(result) = self.edit_plain_string(None, &source, change) {
             let updated = match (index, ready) {
@@ -178,8 +178,10 @@ impl JsonDocument {
         {
             return None;
         }
-        let inserted = &source.as_bytes()[change.start as usize..change.new_end as usize];
-        if super::parse::skip_string_body(inserted, 0) != inserted.len() {
+        let inserted = change.start as usize..change.new_end as usize;
+        if !source.read(inserted.clone(), |text| {
+            super::parse::skip_string_body(text.as_bytes(), 0) == text.len()
+        })? {
             return None;
         }
 
@@ -245,48 +247,50 @@ impl JsonDocument {
             return None;
         }
         let new_end = shift(old.end, delta) as usize;
-        let text = source.get(old.start as usize..new_end)?;
-        let text_len = text.len();
+        let range = old.start as usize..new_end;
+        let text_len = range.len();
+        if old.is_container() && text_len > self.source.len() / 2 {
+            return None;
+        }
 
         let mut sub_tokens = Vec::new();
         let record = tokens.is_some().then_some(&mut sub_tokens);
-        let sub = if old.is_container() {
-            // Past half the document a full parse is cheaper. A stray
-            // closer can depend on recovery outside this subtree.
-            if text_len > self.source.len() / 2 {
-                return None;
-            }
-            let sub = Parser::parse_arena(text, record);
-            if depth - 1 + sub.max_depth() > MAX_NESTING
-                || sub.issues.iter().any(|issue| {
-                    matches!(
-                        text.as_bytes().get(issue.span.start as usize),
-                        Some(b'}' | b']')
+        let sub = source.read(range, |text| {
+            let sub = if old.is_container() {
+                // A stray closer can depend on recovery outside this subtree.
+                let sub = Parser::parse_arena(text, record);
+                if depth - 1 + sub.max_depth() > MAX_NESTING
+                    || sub.issues.iter().any(|issue| {
+                        matches!(
+                            text.as_bytes().get(issue.span.start as usize),
+                            Some(b'}' | b']')
+                        )
+                    })
+                {
+                    return None;
+                }
+                sub
+            } else {
+                if self
+                    .issues()
+                    .iter()
+                    .any(|issue| issue.span.start >= old.start && issue.span.start <= old.end)
+                {
+                    return None;
+                }
+                let sub = Parser::parse_scalar(text, old.kind(), record)?;
+                if old.kind() == JsonKind::Key
+                    && self.names_sibling(
+                        target,
+                        super::node_text(text, &sub.strings, &sub.escapes, sub.nodes[0]),
                     )
-                })
-            {
-                return None;
-            }
-            sub
-        } else {
-            if self
-                .issues()
-                .iter()
-                .any(|issue| issue.span.start >= old.start && issue.span.start <= old.end)
-            {
-                return None;
-            }
-            let sub = Parser::parse_scalar(text, old.kind(), record)?;
-            if old.kind() == JsonKind::Key
-                && self.names_sibling(
-                    target,
-                    super::node_text(text, &sub.strings, &sub.escapes, sub.nodes[0]),
-                )
-            {
-                return None;
-            }
-            sub
-        };
+                {
+                    return None;
+                }
+                sub
+            };
+            Some(sub)
+        })??;
         let sub_nodes = &sub.nodes;
         let root = *sub_nodes.first()?;
         if root.kind() != old.kind()
@@ -822,6 +826,34 @@ mod tests {
 
     /// A key edit reparses only the key, even in the root object, unless the
     /// object has duplicate keys or the new name is a sibling's.
+    #[test]
+    fn retained_key_and_value_edits_keep_the_new_revision_split() {
+        let text = format!(r#"{{"alpha":"snow","other":"{}"}}"#, "x".repeat(8192));
+        let base = JsonDocument::parse(text.as_str());
+        for warm in [false, true] {
+            let index = JsonSourceIndex::lazy(base.revision().clone());
+            if warm {
+                index.tokens();
+            }
+            for word in ["alpha", "snow"] {
+                let at = text.find(word).unwrap() + 1;
+                let next = base.revision().replace(at..at, "雪").unwrap();
+                let (doc, updated, bytes) =
+                    base.reparse_revision(next.clone(), Some(&index)).unwrap();
+                assert!(bytes < 16);
+                assert!(doc.revision().same(&next));
+                assert!(next.contiguous().is_none());
+                let mut expected = text.clone();
+                expected.insert(at, '雪');
+                let (fresh, tokens) = JsonDocument::parse_with_tokens(expected.as_str());
+                assert_eq!(doc, fresh);
+                assert_eq!(updated.unwrap().tokens(), tokens);
+                assert_eq!(doc.source(), expected);
+                assert_eq!(base.source(), text);
+            }
+        }
+    }
+
     #[test]
     fn a_key_edit_reparses_only_the_key_unless_names_collide() {
         let source = r#"{"alpha": 1, "beta": {"gamma": 2, "delta": 3}}"#;

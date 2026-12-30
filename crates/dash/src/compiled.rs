@@ -214,7 +214,7 @@ impl ProjectFs for CompiledFs {
                     .map(|(source, metadata)| (source, untimed(metadata)))),
                 Found::Content(content) => {
                     let metadata = metadata_of(&content);
-                    Ok(Some((content.into(), metadata)))
+                    Ok(Some((content, metadata)))
                 }
                 Found::Folder | Found::Missing => Err(not_found(path)),
             }
@@ -238,7 +238,7 @@ impl ProjectFs for CompiledFs {
                 |path, found| match found {
                     Found::Content(content) => {
                         let metadata = metadata_of(&content);
-                        Ok((content.into(), metadata))
+                        Ok((content, metadata))
                     }
                     _ => Err(not_found(path)),
                 },

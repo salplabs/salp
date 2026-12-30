@@ -1297,7 +1297,7 @@ impl Compiler for ScopedCompiler<'_> {
     fn source(&self, path: &Utf8Path) -> Option<SharedSource> {
         self.sources
             .get(path)
-            .map(|text| SharedSource::Text(Arc::clone(text)))
+            .map(|text| SharedSource::Text(Arc::clone(text).into()))
     }
 
     fn source_paths_under(&self, root: &Utf8Path) -> Vec<Utf8PathBuf> {
@@ -1769,7 +1769,7 @@ async fn flat_link_cache_relinks_only_edited_module_and_revalidates_exports() {
         fn source(&self, path: &Utf8Path) -> Option<SharedSource> {
             self.sources
                 .get(path)
-                .map(|t| SharedSource::Text(Arc::clone(t)))
+                .map(|t| SharedSource::Text(Arc::clone(t).into()))
         }
         fn entry_graph(&self, entry: &Utf8Path) -> Option<Arc<EntryGraph>> {
             self.compiler.inner.entry_graph(entry)

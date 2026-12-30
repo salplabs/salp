@@ -1,6 +1,7 @@
 //! Script computations shared by the editor, background diagnostics, and lint.
 use crate::{Analysis, Language};
 use lsp_types::{Diagnostic, DiagnosticSeverity};
+use salp_source::Revision;
 use salp_typescript::{Sources, TypeScriptProject};
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
@@ -102,7 +103,7 @@ struct CapturedDocument {
     shadowed: Option<String>,
     active: bool,
     version: i32,
-    text: salp_source::Revision,
+    text: Revision,
 }
 
 type OpenDocuments = Arc<[CapturedDocument]>;
@@ -156,14 +157,14 @@ impl CapturedInputs {
                     if !relevant(path) {
                         return None;
                     }
-                    Some((path.to_owned(), project.shared_source(path)?))
+                    Some((path.to_owned(), project.shared_revision(path)?))
                 })
             })
             .collect::<BTreeMap<_, _>>();
         let documents = open_documents(analysis, root);
         for (path, text) in open_sources(&documents) {
             if let Some(text) = text {
-                candidates.insert(path.to_owned(), Arc::clone(text));
+                candidates.insert(path.to_owned(), text.clone());
             } else {
                 candidates.remove(path);
             }
@@ -221,7 +222,9 @@ impl CapturedInputs {
             self.journal = Some(project.journal_cursor());
             for path in written {
                 // Only members are candidates, as in `build`.
-                let saved = project.file(path).and_then(|_| project.shared_source(path));
+                let saved = project
+                    .file(path)
+                    .and_then(|_| project.shared_revision(path));
                 rediscover |= self.selection.update(path, saved, &self.config_paths);
             }
         } else if self.project_revision != analysis.project_revision {
@@ -250,7 +253,7 @@ impl CapturedInputs {
             if !open.contains_key(path) {
                 let saved = project
                     .filter(|project| project.file(path).is_some())
-                    .and_then(|project| project.shared_source(path));
+                    .and_then(|project| project.shared_revision(path));
                 rediscover |= self.selection.update(path, saved, &self.config_paths);
             }
         }
@@ -265,14 +268,14 @@ impl CapturedInputs {
 }
 
 /// A live editor wins over a disk spelling shadowed by another editor.
-fn open_sources(documents: &[CapturedDocument]) -> BTreeMap<&str, Option<&Arc<str>>> {
-    let mut open: BTreeMap<&str, Option<&Arc<str>>> = BTreeMap::new();
+fn open_sources(documents: &[CapturedDocument]) -> BTreeMap<&str, Option<&Revision>> {
+    let mut open: BTreeMap<&str, Option<&Revision>> = BTreeMap::new();
     for document in documents {
         if let Some(path) = document.shadowed.as_deref() {
             open.entry(path).or_insert(None);
         }
         if let Some(path) = document.path.as_deref().filter(|_| document.active) {
-            open.insert(path, Some(document.text.materialize_arc()));
+            open.insert(path, Some(&document.text));
         }
     }
     open
@@ -598,7 +601,7 @@ impl ScriptSnapshot {
                         .flatten()
                         .filter_map(|related| {
                             let path = script_path(self, related.location.uri.as_str());
-                            let source = Arc::clone(self.sources.files.get(&path)?);
+                            let source = self.sources.files.get(&path)?.clone();
                             let range = if cache_related && source.len() >= 8192 {
                                 let lines = related_indices
                                     .entry(path)
@@ -1028,11 +1031,8 @@ mod tests {
         let during = analysis.typescript_sources().unwrap();
         assert_eq!(during.files[helper].as_ref(), edited);
         assert_eq!(before.files[helper].as_ref(), "export const count = 3;");
-        assert!(Arc::ptr_eq(
-            &before.files[declaration],
-            &during.files[declaration]
-        ));
-        assert!(!Arc::ptr_eq(&before.files[helper], &during.files[helper]));
+        assert!(before.files[declaration].same(&during.files[declaration]));
+        assert!(!before.files[helper].same(&during.files[helper]));
         analysis.commit_project_now();
         assert!(Arc::ptr_eq(
             &during,
@@ -1049,6 +1049,39 @@ mod tests {
             .files
             .contains_key(helper));
         assert!(before.files.contains_key(helper));
+    }
+
+    #[test]
+    fn script_capture_keeps_the_editors_split_revision() {
+        let mut analysis = project();
+        let uri = "file:///my%20project/BP/scripts/helper.ts";
+        let path = "BP/scripts/helper.ts";
+        analysis.open_document(
+            uri.into(),
+            "typescript".into(),
+            1,
+            format!("// {}", "x".repeat(8192)),
+            true,
+        );
+        let before = analysis.typescript_sources().unwrap();
+        let change = analysis
+            .prepare_document_change(
+                uri,
+                2,
+                vec![crate::DocumentContentChange {
+                    range: Some(((0, 128), (0, 129))),
+                    text: "λ".into(),
+                }],
+            )
+            .unwrap();
+        assert!(analysis.apply_document_change(change, true));
+        let after = analysis.typescript_sources().unwrap();
+        assert!(after.files[path].same(&analysis.documents[uri].text));
+        assert!(!before.files[path].same(&after.files[path]));
+        assert_eq!(
+            before.files[path].read(128..129, str::to_owned).as_deref(),
+            Some("x")
+        );
     }
 
     #[test]
@@ -1119,12 +1152,12 @@ mod tests {
         let project = analysis.project.as_mut().unwrap();
         for index in 0..crate::project::JOURNAL_LIMIT {
             let text = format!("{{\"value\":{index}}}");
-            project.set_disk(&mut analysis.db, "BP/data.json".into(), Some(&text));
+            project.set_disk(&mut analysis.db, "BP/data.json".into(), Some(text.into()));
         }
         project.set_disk(
             &mut analysis.db,
             helper.into(),
-            Some("export const count = 9;"),
+            Some("export const count = 9;".into()),
         );
         // A document change refreshes the capture before the revision moves.
         analysis.open_document(
@@ -1185,7 +1218,7 @@ mod tests {
                 files: vec![WorkspaceFileEntry {
                     bytes: None,
                     path: "other.ts".into(),
-                    source: Arc::from("export const other = true;"),
+                    source: Revision::from("export const other = true;"),
                 }],
                 revision: 1,
             })
@@ -1706,19 +1739,19 @@ mod tests {
                 files: vec![
                     WorkspaceFileEntry { bytes: None,
                         path: "node_modules/@minecraft/server/package.json".into(),
-                        source: Arc::from(r#"{"name":"@minecraft/server","version":"1.18.0","types":"index.d.ts"}"#),
+                        source: Revision::from(r#"{"name":"@minecraft/server","version":"1.18.0","types":"index.d.ts"}"#),
                     },
                     WorkspaceFileEntry { bytes: None,
                         path: "node_modules/@minecraft/server/index.d.ts".into(),
-                        source: Arc::from("export class World {\n  /** Send a message to players. */\n  sendMessage(message: string): void;\n  readonly fixtureApiVersion: '1.18.0';\n}\nexport const world: World;\n"),
+                        source: Revision::from("export class World {\n  /** Send a message to players. */\n  sendMessage(message: string): void;\n  readonly fixtureApiVersion: '1.18.0';\n}\nexport const world: World;\n"),
                     },
                     WorkspaceFileEntry { bytes: None,
                         path: "BP/scripts/helper.ts".into(),
-                        source: Arc::from("export const count = 3;"),
+                        source: Revision::from("export const count = 3;"),
                     },
                     WorkspaceFileEntry { bytes: None,
                         path: "BP/scripts/main.ts".into(),
-                        source: Arc::from(
+                        source: Revision::from(
                             "import { count } from './helper';\nconst value: string = count;",
                         ),
                     },
@@ -2015,8 +2048,7 @@ mod tests {
                 }
                 assert_eq!(attempts.get(), 3);
                 let mut next = (*sources).clone();
-                next.files
-                    .insert("other.ts".into(), Arc::from("export {};"));
+                next.files.insert("other.ts".into(), "export {};".into());
                 cached.ask(&Arc::new(next), None, |_| Ok(())).unwrap();
             })
             .unwrap();
@@ -2136,7 +2168,7 @@ mod tests {
                     .map(|(path, source)| WorkspaceFileEntry {
                         bytes: None,
                         path: (*path).into(),
-                        source: Arc::from(*source),
+                        source: Revision::from(*source),
                     })
                     .collect(),
             })
@@ -2172,12 +2204,12 @@ mod tests {
                     WorkspaceFileEntry {
                         bytes: None,
                         path: "BP/scripts/main.ts".into(),
-                        source: Arc::from("const x: number = 'bad';"),
+                        source: Revision::from("const x: number = 'bad';"),
                     },
                     WorkspaceFileEntry {
                         bytes: None,
                         path: "BP/scripts/helper.ts".into(),
-                        source: Arc::from("export const h = 1;"),
+                        source: Revision::from("export const h = 1;"),
                     },
                 ],
             })
@@ -2259,27 +2291,27 @@ mod tests {
                     WorkspaceFileEntry {
                         bytes: None,
                         path: "tsconfig.json".into(),
-                        source: Arc::from(r#"{"extends":"./tsconfig.base.json"}"#),
+                        source: Revision::from(r#"{"extends":"./tsconfig.base.json"}"#),
                     },
                     WorkspaceFileEntry {
                         bytes: None,
                         path: "tsconfig.base.json".into(),
-                        source: Arc::from(r#"{"compilerOptions":{"strict":true}}"#),
+                        source: Revision::from(r#"{"compilerOptions":{"strict":true}}"#),
                     },
                     WorkspaceFileEntry {
                         bytes: None,
                         path: "tsconfig.alt.json".into(),
-                        source: Arc::from(r#"{"compilerOptions":{"strict":false}}"#),
+                        source: Revision::from(r#"{"compilerOptions":{"strict":false}}"#),
                     },
                     WorkspaceFileEntry {
                         bytes: None,
                         path: "BP/scripts/main.ts".into(),
-                        source: Arc::from("export const a = 1;"),
+                        source: Revision::from("export const a = 1;"),
                     },
                     WorkspaceFileEntry {
                         bytes: None,
                         path: "BP/entities/x.json".into(),
-                        source: Arc::from("{}"),
+                        source: Revision::from("{}"),
                     },
                 ],
             })

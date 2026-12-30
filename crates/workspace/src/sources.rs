@@ -144,7 +144,7 @@ impl WorkspaceSources {
     /// overlapping reads of a file and copying consumers hold their own. Never
     /// pair a captured document with a newer read of other text or an unstamped
     /// editor save.
-    pub fn saved_text_metadata(&self, path: &Utf8Path, text: &Arc<str>) -> Option<FsMetadata> {
+    pub fn saved_text_metadata(&self, path: &Utf8Path, text: &Revision) -> Option<FsMetadata> {
         let state = self.lock();
         let SourceContent::Text(saved) = state.saved_sources.get_path(path)? else {
             return None;
@@ -595,7 +595,7 @@ impl ProjectFs for SourceFs {
                 .sources
                 .read_shared_with_metadata(self.inner.as_ref(), path)
                 .await?;
-            Ok(Some((source.into(), metadata)))
+            Ok(Some((source, metadata)))
         })
     }
     fn read_shared_sources<'a>(
@@ -607,12 +607,7 @@ impl ProjectFs for SourceFs {
                 .sources
                 .read_shared_batch(self.inner.as_ref(), paths)
                 .await?;
-            Ok(Some(
-                reads
-                    .into_iter()
-                    .map(|read| read.map(|(source, metadata)| (source.into(), metadata)))
-                    .collect(),
-            ))
+            Ok(Some(reads))
         })
     }
     fn lock_file<'a>(&'a self, path: &'a Utf8Path) -> FsFuture<'a, salp_fs::WriteLock> {
@@ -880,7 +875,7 @@ mod tests {
         let fs = sources.filesystem(Arc::clone(&inner));
         let path = Utf8Path::new("BP/a.json");
         let text = |source: Option<(SharedSource, _)>| match source {
-            Some((SharedSource::Text(text), _)) => text,
+            Some((SharedSource::Text(text), _)) => text.materialize_arc().clone(),
             _ => panic!("shared text"),
         };
         let first = text(fs.read_shared_source(path).await.unwrap());
@@ -975,17 +970,25 @@ mod tests {
         assert!(Arc::ptr_eq(&first, &second));
         assert_eq!(fs.snapshot_reads.load(Ordering::SeqCst), 1);
         assert_eq!(fs.reads.load(Ordering::SeqCst), 1);
-        assert_eq!(sources.saved_text_metadata(path, &first).unwrap().len, 3);
+        assert_eq!(
+            sources
+                .saved_text_metadata(path, &first.clone().into())
+                .unwrap()
+                .len,
+            3
+        );
         // Equal text in another allocation gets the same metadata.
-        let copy = Arc::from("old");
+        let copy = Revision::from("old");
         assert_eq!(sources.saved_text_metadata(path, &copy).unwrap().len, 3);
         for other in ["new", "older"] {
-            let other = Arc::from(other);
+            let other = Revision::from(other);
             assert!(sources.saved_text_metadata(path, &other).is_none());
         }
         // The filesystem's combined operation also retains the saved source.
         sources.invalidate(path);
-        assert!(sources.saved_text_metadata(path, &first).is_none());
+        assert!(sources
+            .saved_text_metadata(path, &first.clone().into())
+            .is_none());
         // An editor save has no stamp, even of the same text.
         sources.set_saved(path.to_owned(), Some(SourceContent::from("old")));
         assert!(sources.saved_text_metadata(path, &copy).is_none());

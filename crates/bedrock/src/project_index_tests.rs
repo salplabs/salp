@@ -928,7 +928,10 @@ fn translation_lookups_match_a_merged_key_map() {
     let mut merged = BTreeMap::<String, Vec<BedrockTranslation>>::new();
     for file in &files {
         if file.path.to_ascii_lowercase().ends_with(".lang") {
-            let contribution = file_contribution(file, None);
+            let contribution = file_contribution(
+                &file.path,
+                std::sync::Arc::new(crate::LangDocument::parse(file.source.clone())),
+            );
             for entry in contribution
                 .translations
                 .iter()

@@ -18,7 +18,7 @@ fn translations_keep_shared_source_and_last_values() {
         ],
     );
     let document = index.language_document("RP/texts/en_US.lang").unwrap();
-    assert!(Arc::ptr_eq(document.source_arc(), &source));
+    assert!(std::ptr::eq(document.source(), source.as_ref()));
     assert_eq!(document.trivia().comments().len(), 2);
     let translations = index.translation_matches("a");
     assert_eq!(translations.len(), 2);

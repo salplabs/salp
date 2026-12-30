@@ -386,7 +386,7 @@ fn build_and_language_engines_of_one_root_parse_a_revision_once() {
             files: vec![salp_analysis::WorkspaceFileEntry {
                 bytes: None,
                 path: "BP/entities/demo.json".into(),
-                source: Arc::clone(&text),
+                source: Arc::clone(&text).into(),
             }],
             revision: 0,
         })
@@ -457,7 +457,7 @@ fn the_index_reads_fresh_build_outputs_instead_of_authored_files() {
             files: vec![salp_analysis::WorkspaceFileEntry {
                 bytes: None,
                 path: "BP/entities/a.json".into(),
-                source: Arc::clone(&authored),
+                source: Arc::clone(&authored).into(),
             }],
             revision: 0,
         })
@@ -532,7 +532,7 @@ fn unused_translation_keys_read_generated_content() {
     let file = |path: &str, source: Arc<str>| salp_analysis::WorkspaceFileEntry {
         bytes: None,
         path: path.into(),
-        source,
+        source: source.into(),
     };
     let mut analysis = salp_analysis::Analysis::try_new().unwrap();
     analysis.share_artifacts(std::sync::Arc::clone(&store), None);
@@ -636,7 +636,7 @@ fn outputs_are_up_to_date_for_the_editor_that_holds_them() {
         let file = |path: &str, source: Arc<str>| salp_analysis::WorkspaceFileEntry {
             bytes: None,
             path: path.into(),
-            source,
+            source: source.into(),
         };
         analysis
             .install_project(salp_analysis::WorkspaceSnapshot {
@@ -748,7 +748,7 @@ fn files_a_build_changed_without_a_mark_wait_for_the_next_one() {
             files: vec![salp_analysis::WorkspaceFileEntry {
                 bytes: None,
                 path: COW.into(),
-                source: Arc::clone(&cow),
+                source: Arc::clone(&cow).into(),
             }],
             revision: 0,
         })
@@ -801,7 +801,7 @@ fn unused_files_wait_for_the_build_of_what_may_name_them() {
     let file = |path: &str, source: Arc<str>| salp_analysis::WorkspaceFileEntry {
         bytes: None,
         path: path.into(),
-        source,
+        source: source.into(),
     };
     let table: Arc<str> = r#"{"pools":[]}"#.into();
     analysis
@@ -884,7 +884,7 @@ fn an_output_spelled_in_other_case_replaces_its_authored_file() {
             files: vec![salp_analysis::WorkspaceFileEntry {
                 bytes: None,
                 path: "BP/entities/Cow.json".into(),
-                source: Arc::clone(&authored),
+                source: Arc::clone(&authored).into(),
             }],
             revision: 0,
         })
@@ -933,12 +933,12 @@ fn a_stale_output_still_declares_its_properties() {
                 salp_analysis::WorkspaceFileEntry {
                     bytes: None,
                     path: "BP/entities/merged.json".into(),
-                    source: Arc::clone(&authored),
+                    source: Arc::clone(&authored).into(),
                 },
                 salp_analysis::WorkspaceFileEntry {
                     bytes: None,
                     path: "BP/entities/reader.json".into(),
-                    source: reader,
+                    source: reader.into(),
                 },
             ],
             revision: 0,
@@ -1000,12 +1000,12 @@ fn an_output_is_stale_once_a_source_it_read_changes() {
                 salp_analysis::WorkspaceFileEntry {
                     bytes: None,
                     path: "BP/entities/child.json".into(),
-                    source: Arc::clone(&child),
+                    source: Arc::clone(&child).into(),
                 },
                 salp_analysis::WorkspaceFileEntry {
                     bytes: None,
                     path: "BP/other/base.json".into(),
-                    source: Arc::clone(&base),
+                    source: Arc::clone(&base).into(),
                 },
             ],
             revision: 0,
@@ -1067,12 +1067,12 @@ fn generated_outputs_keep_last_good_facts_and_coarse_outputs_yield() {
                 salp_analysis::WorkspaceFileEntry {
                     bytes: None,
                     path: "BP/generators/demo.gen.ts".into(),
-                    source: Arc::clone(&generator),
+                    source: Arc::clone(&generator).into(),
                 },
                 salp_analysis::WorkspaceFileEntry {
                     bytes: None,
                     path: "BP/entities/listing.json".into(),
-                    source: Arc::clone(&listing),
+                    source: Arc::clone(&listing).into(),
                 },
             ],
             revision: 0,
@@ -1203,7 +1203,7 @@ fn stale_outputs_still_use_translation_keys() {
     let file = |path: &str, source: Arc<str>| salp_analysis::WorkspaceFileEntry {
         bytes: None,
         path: path.into(),
-        source,
+        source: source.into(),
     };
     let mut analysis = salp_analysis::Analysis::try_new().unwrap();
     analysis.share_artifacts(Arc::clone(&store), None);

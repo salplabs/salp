@@ -388,7 +388,7 @@ type OneShotLoad<'a> = (
     &'a str,
     salp_project_config::builtins::BuiltinLoader,
     crate::queries::LoaderOptions,
-    &'a Arc<str>,
+    &'a salp_json::Revision,
 );
 
 #[allow(clippy::too_many_arguments)]
@@ -439,15 +439,7 @@ async fn discover_and_load_modules(
                 snapshot.content(path),
             ) {
                 let options = capture.loader_options(loader);
-                one_shot_pure.push((
-                    id,
-                    path,
-                    loader,
-                    loader_name,
-                    builtin,
-                    options,
-                    text.materialize_arc(),
-                ));
+                one_shot_pure.push((id, path, loader, loader_name, builtin, options, text));
                 continue;
             }
         } else if let Some(loaded) =
@@ -480,7 +472,7 @@ async fn discover_and_load_modules(
         let loaded = crate::queries::load_text(
             path,
             text,
-            || Arc::new(salp_json::JsonDocument::parse(Arc::clone(text))),
+            || Arc::new(salp_json::JsonDocument::parse((*text).clone())),
             *builtin,
             mode,
             options,

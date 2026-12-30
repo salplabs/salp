@@ -224,7 +224,7 @@ pub(crate) struct LspSessionState {
     /// Generation of the sources last captured for acquisition.
     type_inputs_captured: Option<u64>,
     /// Plan digest per captured file, with the text it was computed from.
-    type_input_keys: BTreeMap<String, (Option<Arc<str>>, Option<u64>)>,
+    type_input_keys: BTreeMap<String, (Option<salp_source::Revision>, Option<u64>)>,
     /// The last capture found no scripts. Until one appears, edits keep that
     /// capture instead of rebuilding script sources on every keystroke.
     type_sources_absent: bool,
@@ -484,7 +484,7 @@ impl LspSessionState {
             };
             analysis
                 .saved_project_source(&rel)
-                .is_none_or(|saved| !doc.text.equals(&saved))
+                .is_none_or(|saved| doc.text != saved)
         })
     }
 
@@ -904,8 +904,7 @@ impl LspSessionState {
             None => self
                 .server
                 .typescript_sources()
-                .and_then(|sources| sources.files.get(path.as_str()).cloned())
-                .map(Into::into),
+                .and_then(|sources| sources.files.get(path.as_str()).cloned()),
         };
         self.compare_type_input(&path, text.as_deref());
     }
@@ -988,7 +987,7 @@ impl LspSessionState {
         if let Some(config) = self.server.analysis().project_config_source() {
             Arc::make_mut(&mut sources)
                 .files
-                .insert("config.json".to_owned(), config);
+                .insert("config.json".to_owned(), config.into());
         }
         let mut configs = salp_typescript::acquisition_configuration_paths(&sources);
         let mut previous = std::mem::take(&mut self.type_input_keys);
@@ -997,7 +996,7 @@ impl LspSessionState {
             .iter()
             .filter_map(|(path, text)| {
                 let key = match previous.remove(path) {
-                    Some((Some(old), key)) if Arc::ptr_eq(&old, text) || old == *text => key,
+                    Some((Some(old), key)) if old == *text => key,
                     _ => salp_typescript::acquisition_input(path, text),
                 };
                 // Imported data has no planning inputs.
@@ -1017,7 +1016,7 @@ impl LspSessionState {
     pub(crate) fn install_types(
         &mut self,
         generation: u64,
-        changes: Vec<(String, Option<String>)>,
+        changes: Vec<(String, Option<salp_source::Revision>)>,
         diagnostics: Vec<salp_typescript::AcquisitionDiagnostic>,
     ) {
         if self.closed || generation != self.type_inputs_generation {
@@ -1025,11 +1024,8 @@ impl LspSessionState {
         }
         for (path, source) in changes {
             self.server
-                .apply_workspace_file_change(&path, source.as_deref(), None);
-            self.journal_file_change(
-                path,
-                source.map(|source| salp_workspace::SourceContent::from(source.as_str())),
-            );
+                .apply_workspace_file_revision(&path, source.clone(), None);
+            self.journal_file_change(path, source.map(salp_workspace::SourceContent::Text));
         }
         self.outbox.extend(diagnostics.into_iter().map(|diagnostic| {
             serde_json::json!({"jsonrpc":"2.0", "method":"window/logMessage", "params":{
@@ -1290,11 +1286,12 @@ impl LspSessionState {
             self.server.apply_workspace_binary_change(path, bytes, None);
             return;
         }
-        self.server.apply_workspace_file_change(
+        self.server.apply_workspace_file_revision(
             path,
             source
                 .as_ref()
-                .and_then(salp_workspace::SourceContent::text),
+                .and_then(salp_workspace::SourceContent::revision)
+                .cloned(),
             None,
         );
     }
@@ -1351,7 +1348,7 @@ impl LspSessionState {
                 {
                     sources.set_saved(
                         file.path.into(),
-                        Some(salp_workspace::SourceContent::Text(file.source.into())),
+                        Some(salp_workspace::SourceContent::Text(file.source)),
                     );
                 }
             }

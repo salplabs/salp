@@ -95,7 +95,7 @@ fn measure() {
     let fixture_hash = fingerprint(
         &entries
             .iter()
-            .map(|entry| (&entry.path, &entry.source))
+            .map(|entry| (&entry.path, entry.source.as_ref()))
             .collect::<Vec<_>>(),
     );
     let mut server = Dispatcher::with_workspace(WorkspaceSnapshot {

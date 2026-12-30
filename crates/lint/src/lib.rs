@@ -629,7 +629,7 @@ async fn read_all(
             store(
                 key,
                 read.map(|(source, _)| match source {
-                    salp_fs::SharedSource::Text(text) => Some(text),
+                    salp_fs::SharedSource::Text(text) => Some(text.materialize_arc().clone()),
                     salp_fs::SharedSource::Binary(_) => None,
                 }),
             );
@@ -823,7 +823,7 @@ mod read_all_tests {
                         match self.0.read(path).await {
                             Ok(bytes) => {
                                 let source = match String::from_utf8(bytes) {
-                                    Ok(text) => SharedSource::Text(Arc::from(text)),
+                                    Ok(text) => SharedSource::Text(text.into()),
                                     Err(err) => SharedSource::Binary(Arc::from(err.into_bytes())),
                                 };
                                 out.push(Ok((source, FsMetadata::default())));

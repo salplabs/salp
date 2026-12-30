@@ -85,7 +85,8 @@ impl GameBuild {
 /// The game build named by the project's `config.json` `targetVersion`.
 pub(super) fn project_target(sources: &crate::Sources) -> Option<GameBuild> {
     let config = sources.files.get(crate::sources::PROJECT_CONFIG_PATH)?;
-    let config = salp_project_config::parse_project_config(config).ok()?;
+    let document = salp_json::JsonDocument::parse_strict(config.clone(), None).ok()?;
+    let config = salp_project_config::validate_project_config(document.root()?).ok()?;
     let version = config.target_version?;
     let version = version.trim();
     // `1.21` is `1.21.0`, as it is for commands.

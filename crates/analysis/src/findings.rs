@@ -2,7 +2,7 @@
 use salp_bedrock_catalog::{BedrockSchemaFix, UndeclaredName};
 pub use salp_text::Severity;
 use salp_text::SourceDiagnostic;
-use std::{ops::Range, sync::Arc};
+use std::ops::Range;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FindingEdit {
@@ -34,7 +34,7 @@ pub struct FindingContext {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FindingRelated {
     pub uri: String,
-    pub source: Arc<str>,
+    pub source: salp_source::Revision,
     pub range: Range<usize>,
     pub message: String,
 }
@@ -75,6 +75,6 @@ impl From<SourceDiagnostic> for Finding {
 pub struct FileFindings {
     pub path: String,
     /// Exact source revision the byte spans refer to.
-    pub source: Arc<str>,
+    pub source: salp_source::Revision,
     pub findings: Vec<Finding>,
 }

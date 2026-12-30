@@ -32,7 +32,7 @@ pub fn semantic_token_data(
     requires: Option<RequiresInput>,
     _catalog: Option<BedrockCatalogInput>,
 ) -> SemanticTokensView {
-    let content = file.content(db);
+    let content = file.revision(db);
     let kind = analysis_file_kind(db, file);
     let data = match kind {
         AnalysisFileKind::Molang => molang_tokens(db, file, content),

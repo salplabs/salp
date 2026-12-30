@@ -4,6 +4,7 @@ use std::{
 };
 
 use base64::{engine::general_purpose::STANDARD, Engine};
+use salp_json::Revision;
 use serde::{Deserialize, Serialize};
 
 use sha2::{Digest, Sha256, Sha384, Sha512};
@@ -30,9 +31,9 @@ pub(super) struct CachedArchive {
     pub archive: String,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug)]
 pub(super) struct Declarations {
-    pub files: BTreeMap<String, String>,
+    pub files: BTreeMap<String, Revision>,
 }
 
 pub(super) fn registry_url(url: &str) -> bool {
@@ -172,18 +173,18 @@ pub(super) fn decode(package: &PackageVersion, bytes: &[u8]) -> Result<Declarati
             if size > MAX_FILE as u64 {
                 return Err("npm declaration exceeds file byte limit".into());
             }
-            let mut source = String::new();
+            let mut source = String::with_capacity(size as usize);
             entry
                 .read_to_string(&mut source)
                 .map_err(|error| format!("Invalid npm declaration text: {error}"))?;
-            files.insert(path, source);
+            files.insert(path, Revision::from(source));
         }
     }
     let manifest = salp_json::JsonDocument::parse_strict(
         files
             .get("package.json")
             .ok_or("npm archive has no package.json")?
-            .as_str(),
+            .clone(),
         None,
     )
     .map_err(|error| format!("Invalid npm package.json: {error}"))?;

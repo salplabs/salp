@@ -18,7 +18,8 @@ pub struct MolangDiagnosticEntry {
 /// solely from this same source and is safe to retain across revisions.
 #[derive(Debug, Clone, salsa::SalsaValue)]
 pub struct MolangAnalysisView {
-    source: Arc<str>,
+    #[salsa_value(unsafe(prove_safe_to_retain_manually))]
+    source: salp_json::Revision,
     #[salsa_value(unsafe(prove_safe_to_retain_manually))]
     pub parsed: Arc<Parsed>,
 }
@@ -35,10 +36,10 @@ impl Hash for MolangAnalysisView {
 }
 #[salsa::tracked]
 pub fn molang_analysis(db: &dyn crate::queries::Db, file: SourceFile) -> MolangAnalysisView {
-    let content = file.content(db);
+    let content = file.revision(db);
     MolangAnalysisView {
-        source: Arc::clone(content),
-        parsed: Arc::new(parse_shared(Arc::clone(content))),
+        source: content.clone(),
+        parsed: Arc::new(parse_shared(content.clone())),
     }
 }
 

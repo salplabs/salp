@@ -291,7 +291,7 @@ impl ScriptCommands {
 #[derive(Debug)]
 struct ProjectionSnapshot {
     language: Arc<LanguageDefinition>,
-    source: Arc<str>,
+    source: salp_source::Revision,
     /// The previous revision's projection, for scalar-edit reuse.
     previous: Mutex<Option<Arc<ProjectedDocument>>>,
     parsed: OnceLock<Result<Arc<ProjectedDocument>, String>>,
@@ -300,7 +300,7 @@ struct ProjectionSnapshot {
 impl ProjectionSnapshot {
     fn new(
         language: Arc<LanguageDefinition>,
-        source: Arc<str>,
+        source: salp_source::Revision,
         previous: Option<Arc<ProjectedDocument>>,
     ) -> Self {
         Self {
@@ -335,7 +335,7 @@ impl ProjectionSnapshot {
         }
         let parsed = match ProjectedDocument::parse(
             &self.language.module,
-            Arc::clone(&self.source),
+            self.source.clone(),
             previous.as_deref(),
             cancelled,
         ) {
@@ -949,18 +949,16 @@ impl DocumentSnapshot {
             Language::Extension => DocumentPayload::Other,
             Language::Molang => DocumentPayload::Molang(ParsedState::Complete(match parsed {
                 Some(SharedAnalysis::Molang(parsed)) => parsed,
-                _ => Arc::new(salp_molang::parse_shared(source.materialize_arc().clone())),
+                _ => Arc::new(salp_molang::parse_shared(source.clone())),
             })),
             Language::Lang => DocumentPayload::Lang(ParsedState::Complete(match parsed {
                 Some(SharedAnalysis::Lang(parsed)) => parsed,
-                _ => Arc::new(salp_bedrock::LangDocument::parse(
-                    source.materialize_arc().clone(),
-                )),
+                _ => Arc::new(salp_bedrock::LangDocument::parse(source.clone())),
             })),
             Language::Mcfunction => {
                 DocumentPayload::Mcfunction(ParsedState::Complete(match parsed {
                     Some(SharedAnalysis::Mcfunction(parsed)) => parsed,
-                    _ => Arc::new(CommandDocument::parse(source.materialize_arc().clone())),
+                    _ => Arc::new(CommandDocument::parse(source.clone())),
                 }))
             }
             Language::Script => {
@@ -1042,14 +1040,14 @@ impl DocumentSnapshot {
     /// the revision before, for scalar-edit reuse.
     pub(crate) fn extension(
         version: i32,
-        source: Arc<str>,
+        source: salp_source::Revision,
         line_index: LineIndex,
         language: Arc<LanguageDefinition>,
         previous: Option<Arc<ProjectedDocument>>,
     ) -> Self {
         let payload = DocumentPayload::Projected(Arc::new(ProjectionSnapshot::new(
             language,
-            Arc::clone(&source),
+            source.clone(),
             previous,
         )));
         Self::with_payload(version, source, line_index, payload)
@@ -1322,11 +1320,9 @@ impl DocumentSnapshot {
     pub(crate) fn standalone_command(&self) -> &ParsedEmbeddedMcfunction {
         self.feature_cache.standalone_command.get_or_init(|| {
             ParsedEmbeddedMcfunction::standalone_with_index(
-                self.mcfunction_index().cloned().unwrap_or_else(|| {
-                    Arc::new(CommandDocument::parse(Arc::clone(
-                        self.source.materialize_arc(),
-                    )))
-                }),
+                self.mcfunction_index()
+                    .cloned()
+                    .unwrap_or_else(|| Arc::new(CommandDocument::parse(self.source.clone()))),
             )
         })
     }
@@ -1846,7 +1842,7 @@ fn embedded_command(
 /// second owned copy of the source. The caller holds the matching database view.
 pub(crate) fn project_diagnostic_snapshot(
     uri: &str,
-    source: &Arc<str>,
+    source: &salp_source::Revision,
     bedrock: &Option<BedrockCatalog>,
     db: &crate::queries::SalpDatabase,
     input: DocumentInput,
@@ -1862,7 +1858,7 @@ pub(crate) fn project_diagnostic_snapshot(
         0,
         "",
         uri,
-        &source.clone().into(),
+        source,
         LineIndex::new(source),
         bedrock,
         parsed,

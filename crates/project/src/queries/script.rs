@@ -40,7 +40,7 @@ pub fn script_module(db: &dyn Db, input: ScriptModule) -> Result<ModuleValue, St
         .options(db)
         .compile(
             Utf8Path::new(source.path(db)),
-            source.content(db),
+            source.revision(db),
             input.external(db),
         )
         .map(|compiled| ModuleValue(Arc::new(compiled)))
@@ -374,7 +374,14 @@ impl<'a> ScriptSession<'a> {
         let mut capture = self.capture.lock().unwrap();
         let file = if from_host {
             match capture.file(path.as_str()) {
-                Some(file) if Arc::ptr_eq(file.content(capture.db()), source) => file,
+                Some(file)
+                    if file
+                        .revision(capture.db())
+                        .contiguous()
+                        .is_some_and(|text| std::ptr::eq(text, source.as_ref())) =>
+                {
+                    file
+                }
                 _ => capture.retain_source(path.as_str(), source),
             }
         } else {

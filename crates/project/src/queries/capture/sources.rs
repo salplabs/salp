@@ -236,15 +236,13 @@ impl SourceCapture {
         let path = salp_fs::canonical_path_str(path.as_str());
         if let Some(lanes) = self.others.get(salp_fs::PathStr::new(&path)) {
             return lanes.effective().map(|content| match content {
-                SourceContent::Text(text) => {
-                    salp_fs::SharedSource::Text(text.materialize_arc().clone())
-                }
+                SourceContent::Text(text) => salp_fs::SharedSource::Text(text.clone()),
                 SourceContent::Binary(bytes) => salp_fs::SharedSource::Binary(Arc::clone(bytes)),
             });
         }
         self.inputs
             .effective(&path)
-            .map(|text| salp_fs::SharedSource::Text(text.materialize_arc().clone()))
+            .map(|text| salp_fs::SharedSource::Text(text.clone()))
     }
 
     /// All captured effective source paths under `root`.

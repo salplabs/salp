@@ -51,18 +51,8 @@ impl Analysis {
                     }),
                 )
             }
-            // Deferred JSON and plain buffers can lend a window into the
-            // editable allocation. Extension projections need exact text.
-            _ if defer
-                && text.len() >= 65536
-                && match Language::detect(&uri, &language_id) {
-                    Language::Json => true,
-                    Language::Other => self.languages.detect(&uri, &language_id).is_none(),
-                    _ => false,
-                } =>
-            {
-                (Revision::editable(text), None)
-            }
+            // All deferred parsers can borrow a window into the editor buffer.
+            _ if defer => (Revision::editable(text), None),
             _ => (text.into(), None),
         };
         self.install_document(uri, language_id, version, text, indexes, defer);

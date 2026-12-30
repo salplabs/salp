@@ -1,6 +1,6 @@
 //! Runtime globals and validation over declarations supplied by the host.
+use salp_json::Revision;
 use std::collections::BTreeMap;
-use std::sync::Arc;
 
 pub(crate) fn package_root<T>(
     files: &BTreeMap<String, T>,
@@ -41,12 +41,12 @@ pub(crate) fn manifest_version_matches(actual: &str, selected: &str) -> bool {
     actual == selected || (selected.contains('-') && actual.starts_with(&format!("{selected}.")))
 }
 
-pub(super) fn inject(files: &mut BTreeMap<String, Arc<str>>) -> Vec<crate::TypeCheckDiagnostic> {
+pub(super) fn inject(files: &mut BTreeMap<String, Revision>) -> Vec<crate::TypeCheckDiagnostic> {
     let mut diagnostics = Vec::new();
     for (path, source) in files.iter().filter(|(path, _)| {
         path.ends_with("/manifest.json") && !path.split('/').any(|part| part == "node_modules")
     }) {
-        let Ok(document) = salp_json::JsonDocument::parse_strict(source.as_ref(), None) else {
+        let Ok(document) = salp_json::JsonDocument::parse_strict(source.clone(), None) else {
             continue;
         };
         let Some(manifest) = document.root() else {
@@ -73,7 +73,7 @@ pub(super) fn inject(files: &mut BTreeMap<String, Arc<str>>) -> Vec<crate::TypeC
             };
             let actual = files
                 .get(&format!("{root}/package.json"))
-                .and_then(|text| salp_json::JsonDocument::parse_strict(text.as_ref(), None).ok())
+                .and_then(|text| salp_json::JsonDocument::parse_strict(text.clone(), None).ok())
                 .and_then(|document| {
                     document
                         .root()?

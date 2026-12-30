@@ -894,7 +894,7 @@ impl HeldTexts {
             len: text.len() as u64,
             ..FsMetadata::default()
         };
-        Some((SharedSource::Text(text), metadata))
+        Some((SharedSource::Text(text.into()), metadata))
     }
 }
 
@@ -916,7 +916,7 @@ impl ProjectFs for HeldTexts {
                 return Ok(Some(held));
             }
             let (bytes, metadata) = self.inner.read_with_metadata(path).await?;
-            Ok(Some((SourceContent::from(bytes).into(), metadata)))
+            Ok(Some((SourceContent::from(bytes), metadata)))
         })
     }
 
@@ -937,7 +937,7 @@ impl ProjectFs for HeldTexts {
                 .read_batch_with_metadata(&rest)
                 .await?
                 .into_iter()
-                .map(|read| read.map(|(bytes, meta)| (SourceContent::from(bytes).into(), meta)));
+                .map(|read| read.map(|(bytes, meta)| (SourceContent::from(bytes), meta)));
             Ok(Some(
                 held.into_iter()
                     .map(|held| match held {
