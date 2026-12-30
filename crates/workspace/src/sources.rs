@@ -210,7 +210,7 @@ impl WorkspaceSources {
 
     /// The current saved text at a path, when the workspace has observed it.
     pub fn saved_text(&self, path: &Utf8Path) -> Option<Arc<str>> {
-        Some(self.saved_revision(path)?.materialize_arc().clone())
+        Some(self.saved_revision(path)?.to_arc())
     }
 
     pub fn saved_revision(&self, path: &Utf8Path) -> Option<Revision> {
@@ -945,32 +945,26 @@ mod tests {
         let fs = sources.filesystem(Arc::clone(&inner));
         let path = Utf8Path::new("BP/a.json");
         let text = |source: Option<(SharedSource, _)>| match source {
-            Some((SharedSource::Text(text), _)) => text.materialize_arc().clone(),
+            Some((SharedSource::Text(text), _)) => text,
             _ => panic!("shared text"),
         };
         let first = text(fs.read_shared_source(path).await.unwrap());
         let second = text(fs.read_shared_source(path).await.unwrap());
-        assert!(Arc::ptr_eq(&first, &second));
+        assert!(first.same(&second));
         let held = sources.read_shared(inner.as_ref(), path).await.unwrap();
-        assert!(Arc::ptr_eq(&held.shared_text().unwrap(), &first));
+        assert!(held.revision().unwrap().same(&first));
 
-        let draft: Arc<str> = Arc::from("{\"draft\":1}");
+        let draft = Revision::from("{\"draft\":1}");
         sources.set_overlays(
             "editor",
-            BTreeMap::from([(path.into(), SourceContent::Text(draft.clone().into()))]),
+            BTreeMap::from([(path.into(), SourceContent::Text(draft.clone()))]),
         );
-        assert!(Arc::ptr_eq(
-            sources
-                .equal_text(path, "{\"draft\":1}")
-                .unwrap()
-                .materialize_arc(),
-            &draft
-        ));
+        assert!(sources
+            .equal_text(path, "{\"draft\":1}")
+            .unwrap()
+            .same(&draft));
         assert!(sources.equal_text(path, "{\"other\":1}").is_none());
-        assert!(Arc::ptr_eq(
-            sources.equal_text(path, "{}").unwrap().materialize_arc(),
-            &first
-        ));
+        assert!(sources.equal_text(path, "{}").unwrap().same(&first));
     }
 
     #[tokio::test]
@@ -1034,24 +1028,20 @@ mod tests {
             .read_shared(retained.as_ref(), path)
             .await
             .unwrap()
-            .shared_text()
+            .revision()
+            .cloned()
             .unwrap();
         let second = sources
             .read_shared(retained.as_ref(), path)
             .await
             .unwrap()
-            .shared_text()
+            .revision()
+            .cloned()
             .unwrap();
-        assert!(Arc::ptr_eq(&first, &second));
+        assert!(first.same(&second));
         assert_eq!(fs.snapshot_reads.load(Ordering::SeqCst), 1);
         assert_eq!(fs.reads.load(Ordering::SeqCst), 1);
-        assert_eq!(
-            sources
-                .saved_text_metadata(path, &first.clone().into())
-                .unwrap()
-                .len,
-            3
-        );
+        assert_eq!(sources.saved_text_metadata(path, &first).unwrap().len, 3);
         // Equal text in another allocation gets the same metadata.
         let copy = Revision::from("old");
         assert_eq!(sources.saved_text_metadata(path, &copy).unwrap().len, 3);
@@ -1231,15 +1221,17 @@ mod tests {
             .read_shared(&fs, Utf8Path::new("BP/a.json"))
             .await
             .unwrap()
-            .shared_text()
+            .revision()
+            .cloned()
             .unwrap();
         let b = sources
             .read_shared(&fs, Utf8Path::new("BP/a.json"))
             .await
             .unwrap()
-            .shared_text()
+            .revision()
+            .cloned()
             .unwrap();
-        assert!(Arc::ptr_eq(&a, &b));
+        assert!(a.same(&b));
         assert_eq!(fs.reads.load(Ordering::SeqCst), 1);
         sources.invalidate(Utf8Path::new("BP"));
         fs.inner
@@ -1274,7 +1266,8 @@ mod tests {
             .read_shared(fs.as_ref(), Utf8Path::new("BP/a.json"))
             .await
             .unwrap()
-            .shared_text()
+            .revision()
+            .cloned()
             .unwrap();
         let reads = fs.reads.load(Ordering::SeqCst);
         let paths = [
@@ -1290,7 +1283,7 @@ mod tests {
             .unwrap();
 
         let (a, _) = batch[0].as_ref().unwrap();
-        assert!(Arc::ptr_eq(&a.shared_text().unwrap(), &held));
+        assert!(a.revision().unwrap().same(&held));
         assert_eq!(batch[1].as_ref().unwrap().0.text(), Some("b"));
         assert!(matches!(batch[2], Err(FsError::NotFound { .. })));
         assert_eq!(batch[3].as_ref().unwrap().0.text(), Some("{}"));

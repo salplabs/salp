@@ -164,12 +164,6 @@ impl BuildHost {
         self.output_session_id = session_id.into();
     }
 
-    /// Share JSON parses with the language engine of this workspace root. The
-    /// store lives in the capture's database, which full rebuilds keep.
-    pub fn share_artifacts(&mut self, store: Arc<salp_source::ArtifactStore>) {
-        self.capture.share_artifacts(store);
-    }
-
     /// Follow the imports of scripts without writing their bundles, unless a
     /// hook of the project could read them. Full rebuilds keep this too.
     pub fn skip_script_output(&mut self, pipeline: &dyn BuildPipeline) {
@@ -290,7 +284,10 @@ impl BuildHost {
     /// The latest bytes of every output by logical path, when the session has
     /// built the whole project since it opened. `revision` is the session's input revision: files built from an older
     /// one miss later edits.
-    pub(crate) fn built_files(&self, revision: u64) -> Option<&BTreeMap<PathKey, Arc<[u8]>>> {
+    pub(crate) fn built_files(
+        &self,
+        revision: u64,
+    ) -> Option<&BTreeMap<PathKey, salp_fs::SharedSource>> {
         let current =
             self.built.complete && self.built.revision == revision && self.pending_output.is_none();
         // Every output the project builds, also ones no destination took.
@@ -857,7 +854,7 @@ impl BuildHost {
 /// Every output's latest bytes by logical path, as a build session keeps them.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct BuiltOutputs {
-    pub(crate) files: BTreeMap<PathKey, Arc<[u8]>>,
+    pub(crate) files: BTreeMap<PathKey, salp_fs::SharedSource>,
     /// Set by a full build; partial and reused builds leave gaps.
     pub(crate) complete: bool,
     /// The input revision the last committed build read.
@@ -1608,7 +1605,7 @@ mod pending_and_hydrate_tests {
                 .built
                 .files
                 .iter()
-                .map(|(path, bytes)| (path.to_string(), bytes.to_vec()))
+                .map(|(path, bytes)| (path.to_string(), bytes.bytes().to_vec()))
                 .collect();
             async move {
                 let fresh_out = Arc::new(MemFs::new());
@@ -1621,7 +1618,7 @@ mod pending_and_hydrate_tests {
                     .built
                     .files
                     .iter()
-                    .map(|(path, bytes)| (path.to_string(), bytes.to_vec()))
+                    .map(|(path, bytes)| (path.to_string(), bytes.bytes().to_vec()))
                     .collect();
                 assert_eq!(built_snapshot, fresh_built);
             }

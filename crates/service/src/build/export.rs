@@ -206,7 +206,7 @@ fn request_profile(request: &ExportRequest) -> String {
 }
 
 /// A session's built packs by logical path.
-pub(crate) type BuiltPacks = BTreeMap<String, Arc<[u8]>>;
+pub(crate) type BuiltPacks = BTreeMap<String, salp_fs::SharedSource>;
 
 /// An open session's view of the project: its configuration and unsaved edits.
 pub(crate) struct SessionSources {
@@ -466,7 +466,7 @@ fn archive_packs(
             };
             let kind = built
                 .get(&manifest)
-                .and_then(|bytes| std::str::from_utf8(bytes).ok())
+                .and_then(|bytes| std::str::from_utf8(bytes.bytes()).ok())
                 .map(PackKind::from_manifest)
                 .filter(|kind| *kind != PackKind::Unknown)
                 .unwrap_or_else(|| PackKind::from_pack_id(id));
@@ -522,7 +522,7 @@ fn check_pack_dependencies(
         };
         files
             .get(&path)
-            .and_then(|bytes| salp_export::parse_manifest_value(bytes).ok())
+            .and_then(|bytes| salp_export::parse_manifest_value(bytes.bytes()).ok())
     };
     let header = |manifest: &serde_json::Value| {
         manifest["header"]["uuid"]
@@ -695,7 +695,9 @@ impl Packager {
             ),
             None => None,
         };
-        let copy = |(path, bytes): (&String, &Arc<[u8]>)| (path.clone(), bytes.to_vec());
+        let copy = |(path, bytes): (&String, &salp_fs::SharedSource)| {
+            (path.clone(), bytes.bytes().to_vec())
+        };
         // Entries stay unzipped until they are published, so each archive is zipped once.
         let (mut files, options, world_name, world_packs, packs) =
             if let Some((world_name, world_files)) = world {
@@ -710,7 +712,7 @@ impl Packager {
                     .built
                     .iter()
                     .filter_map(|(path, bytes)| {
-                        Some((self.world_pack_path(path, &world_roots)?, bytes.as_ref()))
+                        Some((self.world_pack_path(path, &world_roots)?, bytes.bytes()))
                     })
                     .collect();
                 let archive = if plan.format == ExportFormat::Mcworld {
@@ -948,7 +950,7 @@ async fn build<H: Host + ?Sized>(
                 .filter(|(path, _)| {
                     path.as_str() == "manifest.json" || path.ends_with("/manifest.json")
                 })
-                .map(|(path, bytes)| (path.clone(), bytes.to_vec()))
+                .map(|(path, bytes)| (path.clone(), bytes.bytes().to_vec()))
                 .collect();
             let authored_version = salp_export::authored_version(&manifests).ok();
             let releases = if plans.iter().any(|plan| plan.channel.is_none()) {
@@ -1006,7 +1008,7 @@ fn pack_releases(
         };
         if let Some(index) = packs.iter().position(|pack| pack == owner) {
             let inner = path[owner.root.len()..].trim_start_matches('/');
-            files[index].push((inner, bytes));
+            files[index].push((inner, bytes.bytes()));
         }
     }
     packs
@@ -1294,7 +1296,7 @@ mod tests {
         .unwrap();
         let built: BuiltPacks = ["BP/a.json", "RP/b.json", "shared.json"]
             .into_iter()
-            .map(|path| (path.to_owned(), Arc::from(b"{}".as_slice())))
+            .map(|path| (path.to_owned(), "{}".into()))
             .collect();
         let mut packager = Packager {
             root: "/project".into(),
@@ -1317,10 +1319,9 @@ mod tests {
         assert_eq!(subset.into_keys().collect::<Vec<_>>(), ["RP/b.json"]);
 
         packager.plans[0].format = ExportFormat::Mcpack;
-        packager.built.insert(
-            "BP/shared.json".into(),
-            Arc::from(b"pack-specific".as_slice()),
-        );
+        packager
+            .built
+            .insert("BP/shared.json".into(), "pack-specific".into());
         for selection in [
             Some(vec!["resourcePack".into(), "behaviorPack".into()]),
             None,

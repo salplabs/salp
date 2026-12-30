@@ -4,14 +4,13 @@
 //! Dropping the future or terminating the host is not a crash-atomic transaction.
 
 use std::collections::{BTreeMap, BTreeSet, HashSet};
-use std::sync::Arc;
 
 use crate::{PathKey, PathMapExt};
 use camino::{Utf8Path, Utf8PathBuf};
 use futures_util::stream::{self, StreamExt, TryStreamExt};
 use thiserror::Error;
 
-use crate::{FsError, ProjectFs};
+use crate::{FsError, ProjectFs, SharedSource};
 
 /// Cap concurrent FS ops during prepare/commit/verify (matches project input reads).
 const MUTATION_PARALLELISM: usize = 16;
@@ -28,7 +27,7 @@ pub enum FileMutation<'a> {
     /// writes do not copy the payload before handing it to worker threads.
     WriteShared {
         path: Utf8PathBuf,
-        bytes: Arc<[u8]>,
+        bytes: SharedSource,
     },
     /// Write `bytes` by copying `from`, which holds them, so a filesystem with
     /// copy-on-write clones shares the blocks. Falls back to writing `bytes`
@@ -60,7 +59,7 @@ impl FileMutation<'_> {
     async fn write(&self, fs: &dyn ProjectFs) -> Option<Result<(), FsError>> {
         Some(match self {
             Self::Write { path, bytes } => fs.write(path, bytes).await,
-            Self::WriteShared { path, bytes } => fs.write(path, bytes).await,
+            Self::WriteShared { path, bytes } => fs.write(path, bytes.bytes()).await,
             Self::Clone {
                 path,
                 from,
@@ -263,7 +262,7 @@ impl<'a> FileMutationBatch<'a> {
         let mut write_indices = Vec::new();
         let mut write_items: Vec<(&Utf8Path, &[u8])> = Vec::new();
         let mut shared_indices = Vec::new();
-        let mut shared_items: Vec<(&Utf8Path, Arc<[u8]>)> = Vec::new();
+        let mut shared_items: Vec<(&Utf8Path, SharedSource)> = Vec::new();
         let mut remove_indices = Vec::new();
         // Clones copy from a source on the same volume, one by one.
         let mut clone_indices = Vec::new();
@@ -275,7 +274,7 @@ impl<'a> FileMutationBatch<'a> {
                 }
                 FileMutation::WriteShared { path, bytes } => {
                     shared_indices.push(index);
-                    shared_items.push((path.as_path(), Arc::clone(bytes)));
+                    shared_items.push((path.as_path(), bytes.clone()));
                 }
                 FileMutation::Clone { .. } => clone_indices.push(index),
                 FileMutation::Remove { .. } => remove_indices.push(index),
@@ -1617,12 +1616,12 @@ mod tests {
         let mut mutations: Vec<FileMutation<'_>> = (0..12)
             .map(|i| FileMutation::WriteShared {
                 path: format!("out/many/f{i:02}.json").into(),
-                bytes: Arc::from(format!("{{\"i\":{i}}}").into_bytes()),
+                bytes: format!("{{\"i\":{i}}}").into(),
             })
             .collect();
         mutations.push(FileMutation::WriteShared {
             path: "out/few/single.json".into(),
-            bytes: Arc::from(b"{\"single\":true}".as_slice()),
+            bytes: "{\"single\":true}".into(),
         });
         let batch = FileMutationBatch::prepare(&fs, mutations).await.unwrap();
         batch.commit_verified(&fs).await.unwrap();

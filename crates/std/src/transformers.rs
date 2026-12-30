@@ -109,21 +109,20 @@ mod tests {
     /// their own shared segments until the module is encoded.
     #[test]
     fn lang_import_appends_shared_segments_without_copying_text() {
-        use std::sync::Arc;
-        let file: Arc<str> = "demo.self=Self\n".into();
-        let base: Arc<str> = "demo.base=Base\n".into();
+        let file: salp_json::Revision = "demo.self=Self\n".into();
+        let base: salp_json::Revision = "demo.base=Base\n".into();
         let args = vec!["base.lang".to_string()];
         let mut session = TransformSession {
             dependencies: [(
                 "base.lang".to_string(),
-                ModuleContent::shared_lang(Arc::clone(&base)),
+                ModuleContent::shared_lang(base.clone()),
             )]
             .into(),
             ..Default::default()
         };
         let out = apply(
             "import",
-            ModuleContent::shared_lang(Arc::clone(&file)),
+            ModuleContent::shared_lang(file.clone()),
             "self.lang",
             &args,
             &BTreeMap::new(),
@@ -135,8 +134,8 @@ mod tests {
         };
         let segments = text.segments();
         assert_eq!(segments.len(), 2);
-        assert!(std::ptr::eq(segments[0].as_ref(), file.as_ref()));
-        assert!(std::ptr::eq(segments[1].as_ref(), base.as_ref()));
+        assert!(segments[0].same(&file));
+        assert!(segments[1].same(&base));
         assert_eq!(*text, *"demo.self=Self\ndemo.base=Base\n");
     }
 

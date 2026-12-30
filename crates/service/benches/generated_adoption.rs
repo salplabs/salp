@@ -138,7 +138,6 @@ fn main() {
             .unwrap();
         let store = salp_analysis::ArtifactStore::new();
         let config_source: Arc<str> = CONFIG.into();
-        build.share_artifacts(Arc::clone(&store));
         let mut analysis = salp_analysis::Analysis::try_new().unwrap();
         analysis.share_artifacts(Arc::clone(&store), Some("bench".into()));
         analysis
@@ -184,7 +183,7 @@ fn main() {
                 build.prepare_build(&pipeline).await.unwrap();
             });
             let prepared = Instant::now();
-            let (outputs, documents) = build.effective_outputs(false);
+            let outputs = build.effective_outputs(false);
             store.publish_outputs(
                 ticket,
                 salp_analysis::OutputProvenance::Development {
@@ -192,7 +191,6 @@ fn main() {
                     editor: Some("bench".into()),
                 },
                 outputs,
-                &documents,
             );
             build.discard_prepared_build();
             let published = Instant::now();

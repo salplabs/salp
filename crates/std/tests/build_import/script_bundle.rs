@@ -1171,7 +1171,7 @@ async fn skipping(files: &[(&str, &str)], config: &str) -> (BuiltinPipeline, Pro
 }
 
 fn output_paths(session: &ProjectSession) -> Vec<String> {
-    let (outputs, _) = session.effective_outputs(false);
+    let outputs = session.effective_outputs(false);
     outputs.into_iter().map(|output| output.path).collect()
 }
 
@@ -1252,7 +1252,7 @@ async fn skipped_script_output_lists_the_files_of_a_build() {
         .unwrap();
         full.prepare_build(&pipeline).await.unwrap();
         let outputs = |session: &ProjectSession| {
-            let (outputs, _) = session.effective_outputs(false);
+            let outputs = session.effective_outputs(false);
             let outputs = outputs.into_iter();
             outputs
                 .map(|output| (output.path, output.text.to_string()))
@@ -1284,7 +1284,7 @@ async fn transformers_that_read_scripts_keep_their_output() {
     )
     .await;
     session.prepare_build(&pipeline).await.unwrap();
-    let (outputs, _) = session.effective_outputs(false);
+    let outputs = session.effective_outputs(false);
     let pig = outputs
         .iter()
         .find(|output| output.path.ends_with("pig.json"));
@@ -1320,7 +1320,7 @@ async fn finalizers_that_can_read_scripts_keep_their_output() {
     )
     .await;
         session.prepare_build(&pipeline).await.unwrap();
-        let (outputs, _) = session.effective_outputs(false);
+        let outputs = session.effective_outputs(false);
         let size = outputs.iter().find(|output| output.path == "BP/size.json");
         assert_eq!(size.unwrap().text.as_ref(), r#"{"kept":true}"#);
     }

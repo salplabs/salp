@@ -6,7 +6,7 @@
 
 use std::sync::Arc;
 
-use super::modules::{LoaderOptions, Loads};
+use super::modules::LoaderOptions;
 use salp_source::{Database, SourceFile, SourceInputs};
 
 /// Long-lived source database plus the build's source store: the
@@ -15,8 +15,6 @@ use salp_source::{Database, SourceFile, SourceInputs};
 pub struct SourceCapture {
     pub(crate) scripts: crate::queries::script::ScriptInputs,
     db: Database,
-    /// The retained load of each source.
-    loads: Loads,
     /// Text lanes of every source: the only copy the build holds.
     inputs: SourceInputs,
     /// The text of files hooks generate. A keyspace of its own: a generated
@@ -52,11 +50,6 @@ impl SourceCapture {
         &self.db
     }
 
-    /// Share JSON parses with the other engines of this workspace root.
-    pub fn share_artifacts(&mut self, store: Arc<salp_source::ArtifactStore>) {
-        self.db.set_artifacts(store);
-    }
-
     /// Inventory members in path order.
     pub fn files(&self) -> impl Iterator<Item = (&str, SourceFile)> + '_ {
         self.inputs.members()
@@ -86,32 +79,15 @@ impl SourceCapture {
         options
     }
 
-    /// Load `file`, authored or generated, with a pure builtin; an unchanged
-    /// source shares its retained load.
-    pub(crate) fn load(
-        &mut self,
-        file: SourceFile,
-        loader: salp_project_config::builtins::BuiltinLoader,
-        mode: salp_project_config::BuildMode,
-        options: LoaderOptions,
-    ) -> Result<salp_pipeline::LoadOutput, super::BuildQueryError> {
-        self.loads.load(&self.db, file, loader, mode, options)
-    }
-
     /// The input holding the text a hook generated at `path`; setting the
     /// same text again keeps its identity and starts no revision.
     pub(crate) fn generated_source(&mut self, path: &str, text: &str) -> SourceFile {
         self.generated.source(&mut self.db, path, text)
     }
 
-    /// Free the generated inputs of paths `live` rejects for reuse, with
-    /// their loads.
+    /// Free the generated inputs of paths `live` rejects for reuse.
     pub(crate) fn release_generated(&mut self, live: impl Fn(&str) -> bool) {
-        let before = self.db.generation();
         self.generated.release(&mut self.db, live);
-        for released in self.db.changed_since(before) {
-            self.loads.forget(released);
-        }
     }
 }
 

@@ -136,7 +136,8 @@ pub struct ProjectBuildHost {
     pending_partial: Option<(crate::build::partial::PartialPlan, Option<u128>)>,
 }
 
-type OutputTexts = std::collections::HashMap<String, (Arc<salp_json::EditedValue>, Arc<str>)>;
+type OutputTexts =
+    std::collections::HashMap<String, (Arc<salp_json::EditedValue>, salp_source::Revision)>;
 
 impl ProjectBuildHost {
     /// Open a project for editing without running the initial full build.
@@ -441,11 +442,6 @@ impl ProjectBuildHost {
         self.reuse_unread = false;
     }
 
-    /// Share JSON parses with the language engine of this workspace root.
-    pub fn share_artifacts(&mut self, store: Arc<salp_source::ArtifactStore>) {
-        self.inner.share_artifacts(store);
-    }
-
     /// Leave the bundles of scripts empty, for a host that only reads
     /// [`Self::effective_outputs`] and never commits. Files that scripts import
     /// still count as bundled. Errors of joining modules, such as a missing
@@ -454,24 +450,15 @@ impl ProjectBuildHost {
         self.inner.skip_script_output(pipeline);
     }
 
-    /// The JSON outputs of the retained graph as the index reads them, and
-    /// the documents among them (published to the parse store so the index
-    /// does not parse them). Generated functions and translations keep their
+    /// The JSON outputs of the retained graph as the index reads them. Generated functions and translations keep their
     /// text. Other generated outputs, such as textures, are
     /// listed with empty text so the index knows they exist. Omitted modules
     /// and script-only dependencies are not outputs. An unwritten document keeps its own text; an edited
     /// or `serde_json` value is written once.
     /// `project_global` marks every output as reading the whole project.
-    pub fn effective_outputs(
-        &self,
-        project_global: bool,
-    ) -> (
-        Vec<salp_source::EffectiveOutput>,
-        Vec<Arc<salp_json::JsonDocument>>,
-    ) {
+    pub fn effective_outputs(&self, project_global: bool) -> Vec<salp_source::EffectiveOutput> {
         use salp_pipeline::ModuleContent;
         let mut outputs = Vec::new();
-        let mut documents = Vec::new();
         let graph = self.inner.graph();
         let mut published = self
             .published_texts
@@ -518,10 +505,8 @@ impl ProjectBuildHost {
                 })
                 .collect::<Vec<_>>();
             let text: salp_source::Revision = match &node.content {
-                ModuleContent::Document { document, .. } => {
-                    documents.push(Arc::clone(document));
-                    document.revision().clone()
-                }
+                ModuleContent::Source { text, .. } => text.clone(),
+                ModuleContent::Document { document, .. } => document.revision().clone(),
                 ModuleContent::Edited(value) => {
                     let key = node.output_path.to_string();
                     let text = match published.remove(&key) {
@@ -530,8 +515,8 @@ impl ProjectBuildHost {
                             .to_json_string(salp_json::JsonWriteOptions::default())
                             .into(),
                     };
-                    texts.insert(key, (Arc::clone(value), Arc::clone(&text)));
-                    text.into()
+                    texts.insert(key, (Arc::clone(value), text.clone()));
+                    text
                 }
                 ModuleContent::Lang(value)
                     if node.output_path.extension() == Some("lang")
@@ -551,12 +536,9 @@ impl ProjectBuildHost {
                 _ => continue,
             };
             // Only an output indexed at its source path has authored text there.
-            let authored = match (at_output, &node.source_content) {
-                (false, ModuleContent::Document { document, .. }) => {
-                    Some(document.revision().clone())
-                }
-                _ => None,
-            };
+            let authored = (!at_output)
+                .then(|| node.source_content.json_text().cloned())
+                .flatten();
             outputs.push(salp_source::EffectiveOutput {
                 path: if at_output {
                     node.output_path.to_string()
@@ -573,7 +555,7 @@ impl ProjectBuildHost {
         if let Ok(mut kept) = self.published_texts.lock() {
             *kept = texts;
         }
-        (outputs, documents)
+        outputs
     }
 
     pub fn output_session_id(&self) -> &str {
@@ -875,14 +857,14 @@ impl ProjectBuildHost {
     /// full build has run in this session, since partial and reused builds
     /// don't hold every output, and while edits or a prepared build haven't
     /// been committed yet.
-    pub fn built_files(&self) -> Option<BTreeMap<String, Arc<[u8]>>> {
+    pub fn built_files(&self) -> Option<BTreeMap<String, salp_fs::SharedSource>> {
         if !self.pending_changes.is_empty() {
             return None;
         }
         self.inner.built_files(self.revision()).map(|files| {
             files
                 .iter()
-                .map(|(path, bytes)| (path.as_str().to_owned(), Arc::clone(bytes)))
+                .map(|(path, bytes)| (path.as_str().to_owned(), bytes.clone()))
                 .collect()
         })
     }
@@ -1385,7 +1367,7 @@ mod startup_tests {
             .await
             .unwrap();
         session.prepare_build(&pipeline).await.unwrap();
-        let (outputs, _) = session.effective_outputs(false);
+        let outputs = session.effective_outputs(false);
         assert!(outputs.iter().any(|output| output.text.contains("2")));
     }
 

@@ -351,7 +351,8 @@ impl ReadInput {
         hash.update([u8::from(
             content.kind() == salp_pipeline::ContentKind::Bytes,
         )]);
-        hash.update(content.transformed_bytes());
+        // Source text stands for its parse, so an unread file is not parsed.
+        hash.update(content.raw_bytes());
         hash.finalize().into()
     }
 }

@@ -172,7 +172,6 @@ fn check_invalid_output(path: &str, source: String, name: &str) {
             inputs: vec![(path.into(), source.into())],
             global: false,
         }],
-        &[],
     );
     assert!(analysis.adopt_effective_outputs());
     assert_eq!(probe.identifiers(), BTreeSet::from([name.into()]));
@@ -1168,7 +1167,6 @@ fn a_file_without_an_output_gets_and_loses_a_transformer() {
             inputs: vec![(wand.into(), source.clone())],
             global: false,
         }],
-        &[],
     );
     let is_unused = |analysis: &Analysis| {
         let uri = format!("{root}/BP/entities/pig.json");
@@ -1403,7 +1401,6 @@ fn output_uses_live_spelling_after_a_case_only_rename() {
             inputs: vec![(PATH.into(), authored)],
             global: false,
         }],
-        &[],
     );
     assert!(analysis.adopt_effective_outputs());
     let mut names = BTreeSet::new();

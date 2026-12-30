@@ -121,6 +121,9 @@ impl State {
     }
 }
 
+#[cfg(debug_assertions)]
+pub(super) static PARSES: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
 /// How a well-formed step ended: done, at a token its caller's frame must
 /// take, or suspended with frames pushed for the state machine.
 enum Step {
@@ -209,8 +212,11 @@ impl<'s, 't> Parser<'s, 't> {
                     Trivia::default(),
                     vec![JsonIssue::new(JsonIssueKind::TooLarge, Span::empty(0))],
                 ),
-            };
+            }
+            .noted();
         }
+        #[cfg(debug_assertions)]
+        PARSES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let (arena, notes) = Self::parse_arena(&source, tokens);
         JsonDocument {
             projected: false,
@@ -219,6 +225,7 @@ impl<'s, 't> Parser<'s, 't> {
             arena: Arc::new(arena),
             notes: Notes::shared(notes.trivia, notes.issues),
         }
+        .noted()
     }
 
     /// The caller checks the source fits byte offsets. For a subtree

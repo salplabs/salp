@@ -415,7 +415,6 @@ mod tests {
                 inputs: Vec::new(),
                 global: false,
             }],
-            &[],
         );
         analysis.commit_project_now();
         assert!(analysis

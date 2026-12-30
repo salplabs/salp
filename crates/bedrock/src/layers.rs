@@ -224,7 +224,7 @@ pub struct VanillaLayer {
     /// The release's block library, resolved on first use.
     blocks: OnceLock<WorldBlockLibrary>,
     /// Indexed file text by canonical path, for ranges inside vanilla files.
-    sources: Arc<HashMap<String, Arc<str>>>,
+    sources: Arc<HashMap<String, salp_source::Revision>>,
 }
 
 impl PartialEq for VanillaLayer {
@@ -261,7 +261,7 @@ impl VanillaLayer {
 
     /// The text of an indexed release file at its answer path
     /// (`__vanilla__/…`) or canonical path.
-    pub fn source(&self, path: &str) -> Option<Arc<str>> {
+    pub fn source(&self, path: &str) -> Option<salp_source::Revision> {
         let canonical = path.strip_prefix(&self.prefix).unwrap_or(path);
         self.sources.get(canonical).cloned()
     }

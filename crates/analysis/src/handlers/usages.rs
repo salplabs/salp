@@ -696,7 +696,6 @@ say demo:cat
                 inputs: vec![],
                 global: false,
             }],
-            &[],
         );
         assert!(a.adopt_effective_outputs());
         let req = LensRequest {

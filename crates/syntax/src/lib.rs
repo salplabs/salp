@@ -10,7 +10,7 @@
 
 mod change;
 mod revision;
-pub use revision::Revision;
+pub use revision::{JsonSyntax, Revision};
 mod hash;
 mod ignore;
 mod index;

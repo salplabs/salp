@@ -1790,6 +1790,9 @@ fn content_to_script_value(content: &ModuleContent) -> ScriptValue {
             ScriptValue::Json(value.to_json_string(salp_json::JsonWriteOptions::default()))
         }
         // Read lazily from the arena; unwritten parts come back verbatim.
+        ModuleContent::Source { text, .. } => {
+            ScriptValue::Document(Arc::new(salp_json::JsonDocument::parse(text.clone())))
+        }
         ModuleContent::Document { document, .. } => ScriptValue::Document(document.clone()),
         ModuleContent::Lang(value) => ScriptValue::Text(value.to_text().into_owned()),
         ModuleContent::JavaScript(value) => ScriptValue::Text(

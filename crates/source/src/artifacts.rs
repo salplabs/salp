@@ -1,18 +1,9 @@
-//! Parses shared by every database of one workspace root.
+//! What the engines of one workspace root tell each other.
 //!
 //! The build and language engines of one root run on separate database
-//! instances, but read the same revisions (the workspace source owner
-//! hands both the same `Revision`). The store maps a source allocation to
-//! the live parse of it, so an engine reuses a document the other holds
-//! instead of parsing again. Entries are weak: the store keeps nothing
-//! alive; a parse lives as long as a database or a module holds it, and an
-//! index over closed files holds none. Keys are allocation addresses validated against the
-//! document's own source, so equal text in another allocation is a miss,
-//! never a wrong hit.
-//!
-//! The same in-process store carries development build outputs into analysis.
-//! Start tickets order competing producers. The editor checks the captured
-//! configuration and its overlay lane before adopting a result.
+//! instances. The in-process store carries development build outputs into
+//! analysis. Start tickets order competing producers. The editor checks the
+//! captured configuration and its overlay lane before adopting a result.
 //!
 //! Source changes take numbers from the same sequence. A build that took its
 //! ticket after a change has read it, so outputs miss the changes newer than
@@ -21,15 +12,10 @@
 
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex, Weak};
-
-use salp_json::JsonDocument;
+use std::sync::{Arc, Mutex};
 
 #[derive(Default)]
 pub struct ArtifactStore {
-    json: Mutex<BTreeMap<usize, Weak<JsonDocument>>>,
-    inserted: AtomicUsize,
-    hits: AtomicUsize,
     next_output_ticket: AtomicU64,
     expected: AtomicUsize,
     outputs: Mutex<OutputPublication>,
@@ -138,9 +124,7 @@ impl Drop for ExpectedOutputs {
 
 impl std::fmt::Debug for ArtifactStore {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("ArtifactStore")
-            .field("hits", &self.hits())
-            .finish_non_exhaustive()
+        f.debug_struct("ArtifactStore").finish_non_exhaustive()
     }
 }
 
@@ -155,27 +139,6 @@ impl Eq for ArtifactStore {}
 impl ArtifactStore {
     pub fn new() -> Arc<Self> {
         Arc::new(Self::default())
-    }
-
-    /// The live parse of exactly this revision, even if its pieces have since been joined.
-    pub fn json(&self, source: &crate::Revision) -> Option<Arc<JsonDocument>> {
-        let document = self.json.lock().ok()?.get(&source.identity())?.upgrade()?;
-        if !document.revision().same(source) {
-            return None;
-        }
-        self.hits.fetch_add(1, Ordering::Relaxed);
-        Some(document)
-    }
-
-    pub fn insert_json(&self, document: &Arc<JsonDocument>) {
-        let Ok(mut json) = self.json.lock() else {
-            return;
-        };
-        json.insert(document.revision().identity(), Arc::downgrade(document));
-        // Drop dead entries now and then, so the map tracks live parses.
-        if self.inserted.fetch_add(1, Ordering::Relaxed) % 256 == 255 {
-            json.retain(|_, document| document.strong_count() > 0);
-        }
     }
 
     /// Note changed sources, or with `everything` that any may have changed.
@@ -267,13 +230,7 @@ impl ArtifactStore {
         ticket: u64,
         provenance: OutputProvenance,
         outputs: Vec<EffectiveOutput>,
-        documents: &[Arc<JsonDocument>],
     ) {
-        // Parse entries are weak and keyed by their exact text allocation.
-        // Sharing them does not publish facts or take the output lock.
-        for document in documents {
-            self.insert_json(document);
-        }
         let Ok(mut current) = self.outputs.lock() else {
             return;
         };
@@ -345,36 +302,11 @@ impl ArtifactStore {
             .map(|outputs| Arc::clone(&outputs.latest))
             .unwrap_or_default()
     }
-
-    /// Parses served from another engine's work, for probes checking that a
-    /// root parses each text once.
-    #[doc(hidden)]
-    pub fn hits(&self) -> usize {
-        self.hits.load(Ordering::Relaxed)
-    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn recording_an_edit_does_not_join_the_buffer_for_a_weak_entry() {
-        let store = ArtifactStore::new();
-        let base = Arc::new(JsonDocument::parse(format!(r#"["{}"]"#, "a".repeat(8192))));
-        store.insert_json(&base);
-        let next = base.revision().replace(20..20, "x").unwrap();
-        let (doc, _, _) = base.reparse_revision(next.clone(), None).unwrap();
-        let edited = Arc::new(doc);
-        store.insert_json(&edited);
-        assert!(Arc::ptr_eq(&edited, &store.json(&next).unwrap()));
-        assert!(next.contiguous().is_none());
-        assert!(Arc::ptr_eq(&base, &store.json(base.revision()).unwrap()));
-        assert!(store.json(&crate::Revision::from(next.as_ref())).is_none());
-        assert!(Arc::ptr_eq(&edited, &store.json(&next).unwrap()));
-        drop(edited);
-        assert!(store.json(&next).is_none());
-    }
 
     #[test]
     fn a_newer_publication_or_retirement_rejects_older_preparations() {
@@ -385,8 +317,8 @@ mod tests {
             config: "first".into(),
             editor: None,
         };
-        store.publish_outputs(speculative, development(), Vec::new(), &[]);
-        store.publish_outputs(regular, development(), Vec::new(), &[]);
+        store.publish_outputs(speculative, development(), Vec::new());
+        store.publish_outputs(regular, development(), Vec::new());
         assert_eq!(store.outputs().generation, 1);
         let _failed_preparation = store.begin_outputs();
         assert_eq!(store.outputs().generation, 1);
@@ -397,9 +329,8 @@ mod tests {
             retire,
             OutputProvenance::RetiredConfig("first".into()),
             Vec::new(),
-            &[],
         );
-        store.publish_outputs(pending, development(), Vec::new(), &[]);
+        store.publish_outputs(pending, development(), Vec::new());
         assert_eq!(store.outputs().generation, 2);
         assert!(matches!(
             store.outputs().provenance,
@@ -425,7 +356,6 @@ mod tests {
                 editor: None,
             },
             Vec::new(),
-            &[],
         );
         assert_eq!(missed(), ["b"]);
 
@@ -454,7 +384,6 @@ mod tests {
                     editor: Some(editor.to_owned()),
                 },
                 Vec::new(),
-                &[],
             );
             Arc::downgrade(&store.outputs())
         };
@@ -481,7 +410,7 @@ mod tests {
                 config: "config".into(),
                 editor: editor.map(str::to_owned),
             };
-            store.publish_outputs(ticket, provenance, Vec::new(), &[]);
+            store.publish_outputs(ticket, provenance, Vec::new());
             ticket
         };
         let read = |editor| {
@@ -515,13 +444,11 @@ mod tests {
                 editor: None,
             },
             Vec::new(),
-            &[],
         );
         store.publish_outputs(
             store.begin_outputs(),
             OutputProvenance::RetiredConfig("old".into()),
             Vec::new(),
-            &[],
         );
         assert_eq!(store.outputs().generation, 1);
     }
@@ -537,7 +464,6 @@ mod tests {
                     editor: None,
                 },
                 Vec::new(),
-                &[],
             );
         };
         publish(store.begin_outputs(), "old");
@@ -547,7 +473,6 @@ mod tests {
             store.begin_outputs(),
             OutputProvenance::RetiredConfig("old".into()),
             Vec::new(),
-            &[],
         );
         let retirement = store.outputs();
         publish(replacement, "new");

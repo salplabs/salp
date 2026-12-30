@@ -295,7 +295,6 @@ pub(super) async fn prepare_captured(
         &snapshot,
         &files,
         allow_direct,
-        is_one_shot,
     )
     .await?;
 
@@ -395,7 +394,7 @@ pub(super) async fn prepare_captured(
 }
 
 /// A text file of a pure builtin loader, with the loader's name and options.
-type OneShotLoad<'a> = (
+type PureLoad<'a> = (
     salp_fs::FileId,
     &'a Utf8PathBuf,
     Option<&'a salp_project_config::LoaderConfig>,
@@ -418,7 +417,6 @@ async fn discover_and_load_modules(
     snapshot: &salp_workspace::SourceSnapshot,
     files: &[Utf8PathBuf],
     allow_direct: bool,
-    is_one_shot: bool,
 ) -> Result<
     (
         ModuleGraph,
@@ -433,11 +431,10 @@ async fn discover_and_load_modules(
     let mut virtual_queue = VecDeque::new();
     let mut virtual_backups = BTreeMap::new();
     let mut virtual_writers = BTreeMap::new();
-    let mut load_inputs = Vec::with_capacity(files.len());
-    let mut cached_loads = Vec::new();
+    let mut load_inputs = Vec::new();
     let registry = pipeline.registry();
     let reads = registry.prepare_reads(files);
-    let mut one_shot_pure: Vec<OneShotLoad<'_>> = Vec::new();
+    let mut pure: Vec<PureLoad<'_>> = Vec::with_capacity(files.len());
     for (path, &id) in files.iter().zip(&ids) {
         let (loader, overlap) = match_loader(path, loaders)?;
         if let Some(msg) = overlap {
@@ -447,19 +444,12 @@ async fn discover_and_load_modules(
             .as_ref()
             .map(|loader| loader.name.as_str())
             .unwrap_or("passthrough");
-        if is_one_shot {
-            if let (Some(builtin), Some(salp_workspace::SourceContent::Text(text))) = (
-                super::query_builtin(registry, loader),
-                snapshot.content(path),
-            ) {
-                let options = capture.loader_options(loader);
-                one_shot_pure.push((id, path, loader, loader_name, builtin, options, text));
-                continue;
-            }
-        } else if let Some(loaded) =
-            super::query_load(capture, registry, loader, path, options.mode, &reads)?
-        {
-            cached_loads.push((id, path.clone(), loader_name, loaded));
+        if let (Some(builtin), Some(salp_workspace::SourceContent::Text(text))) = (
+            super::query_builtin(registry, loader),
+            snapshot.content(path),
+        ) {
+            let options = capture.loader_options(loader);
+            pure.push((id, path, loader, loader_name, builtin, options, text));
             continue;
         }
 
@@ -478,35 +468,25 @@ async fn discover_and_load_modules(
             prepared: Default::default(),
         });
     }
-    // Nothing reads these loads again, so they are not retained and can run
-    // on all cores.
     let mode = options.mode;
-    let load_pure = |(_, path, _, _, builtin, options, text): &OneShotLoad<'_>| {
+    let load_pure = |(_, path, _, _, builtin, options, text): &PureLoad<'_>| {
         registry.check_cancelled()?;
-        let loaded = crate::queries::load_text(
-            path,
-            text,
-            || Arc::new(salp_json::JsonDocument::parse((*text).clone())),
-            *builtin,
-            mode,
-            options,
-        )?;
+        let loaded = crate::queries::load_text(path, text, *builtin, mode, options)?;
         Ok::<_, BuildError>(loaded)
     };
     #[cfg(feature = "native")]
-    let loaded_pure: Vec<_> = if one_shot_pure.len() >= crate::build::PARALLEL_MODULES {
+    let loaded_pure: Vec<_> = if pure.len() >= crate::build::PARALLEL_MODULES {
         use rayon::prelude::*;
-        one_shot_pure.par_iter().map(load_pure).collect()
+        pure.par_iter().map(load_pure).collect()
     } else {
-        one_shot_pure.iter().map(load_pure).collect()
+        pure.iter().map(load_pure).collect()
     };
     #[cfg(not(feature = "native"))]
-    let loaded_pure: Vec<_> = one_shot_pure.iter().map(load_pure).collect();
+    let loaded_pure: Vec<_> = pure.iter().map(load_pure).collect();
+    let mut cached_loads = Vec::with_capacity(loaded_pure.len());
     // Finishing may run an extension's `resolve`. It stays on this thread:
     // the shared pool would keep the script engine and its variables.
-    for ((id, path, loader, loader_name, _, _, text), loaded) in
-        one_shot_pure.into_iter().zip(loaded_pure)
-    {
+    for ((id, path, loader, loader_name, _, _, text), loaded) in pure.into_iter().zip(loaded_pure) {
         let mut loaded = loaded?;
         if let Some(loader) = loader {
             super::finish_load(

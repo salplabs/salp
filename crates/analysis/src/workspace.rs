@@ -303,7 +303,7 @@ pub async fn capture(
     for entry in &manifests.entries {
         match &entry.source {
             Ok(source) => {
-                files.insert(entry.path.to_string(), Arc::clone(source).into());
+                files.insert(entry.path.to_string(), source.clone());
             }
             Err(_) if best_effort => {}
             Err(error) => {
@@ -960,31 +960,25 @@ mod tests {
 
     #[test]
     fn native_snapshot_keeps_source_allocations() {
-        let text: Arc<str> = Arc::from("{\"minecraft:entity\":{}}");
+        let text = salp_source::Revision::from("{\"minecraft:entity\":{}}");
         let captured = salp_workspace::SourceSnapshot::from_sorted(
             1,
             [(
                 salp_fs::PathKey::from("BP/entities/example.json"),
-                SourceContent::Text(text.clone().into()),
+                SourceContent::Text(text.clone()),
             )]
             .into_iter(),
         );
         let seeded = WorkspaceSnapshot::from_source_snapshot("file:///project", "{}", &captured);
         assert_eq!(seeded.revision, captured.revision);
-        assert!(std::ptr::eq(seeded.files[0].source.as_ref(), text.as_ref()));
-        assert!(std::ptr::eq(
-            seeded.bedrock_files()[0].source.as_ref(),
-            text.as_ref()
-        ));
-        assert!(std::ptr::eq(
-            seeded.into_bedrock_files()[0].source.as_ref(),
-            text.as_ref()
-        ));
+        assert!(seeded.files[0].source.same(&text));
+        assert!(seeded.bedrock_files()[0].source.same(&text));
+        assert!(seeded.into_bedrock_files()[0].source.same(&text));
     }
 
     #[test]
     fn normalization_keeps_revision_and_shared_sources() {
-        let text: Arc<str> = Arc::from("{\r\n  \"é🦀\": true\r\n}");
+        let text = salp_source::Revision::from("{\r\n  \"é🦀\": true\r\n}");
         let snapshot = WorkspaceSnapshot {
             root_uri: "file:///workspace///".into(),
             config_source: "{\r\n  \"name\": \"é🦀\"\r\n}".into(),
@@ -992,12 +986,12 @@ mod tests {
                 WorkspaceFileEntry {
                     bytes: None,
                     path: "BP/z.json".into(),
-                    source: text.clone().into(),
+                    source: text.clone(),
                 },
                 WorkspaceFileEntry {
                     bytes: None,
                     path: "BP/a.json".into(),
-                    source: text.clone().into(),
+                    source: text.clone(),
                 },
             ],
             revision: 41,
@@ -1007,14 +1001,11 @@ mod tests {
         assert_eq!(normalized.config_source, snapshot.config_source);
         assert_eq!(normalized.revision, 41);
         assert_eq!(normalized.files[0].path, "BP/a.json");
-        assert!(normalized
-            .files
-            .iter()
-            .all(|file| std::ptr::eq(file.source.as_ref(), text.as_ref())));
+        assert!(normalized.files.iter().all(|file| file.source.same(&text)));
         assert!(normalized
             .into_bedrock_files()
             .iter()
-            .all(|file| std::ptr::eq(file.source.as_ref(), text.as_ref())));
+            .all(|file| file.source.same(&text)));
     }
 
     #[tokio::test]

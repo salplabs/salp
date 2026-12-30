@@ -1193,7 +1193,7 @@ pub struct ExtensionManifests {
 #[derive(Debug)]
 pub struct CapturedExtensionManifest {
     pub path: Utf8PathBuf,
-    pub source: Result<std::sync::Arc<str>, salp_fs::FsError>,
+    pub source: Result<salp_syntax::Revision, salp_fs::FsError>,
     pub manifest: Option<salp_project_config::extension::ExtensionManifest>,
 }
 
@@ -1286,9 +1286,9 @@ impl ExtensionManifests {
                     None => fs.read(&path).await.map(SourceContent::from),
                 }
                 .and_then(|source| match source {
-                    SourceContent::Text(text) => Ok(text.materialize_arc().clone()),
+                    SourceContent::Text(text) => Ok(text),
                     SourceContent::Binary(bytes) => std::str::from_utf8(&bytes)
-                        .map(std::sync::Arc::from)
+                        .map(salp_syntax::Revision::from)
                         .map_err(|source| salp_fs::FsError::InvalidUtf8 {
                             path: path.clone(),
                             source,

@@ -112,7 +112,6 @@ fn benches(c: &mut Criterion) {
         let (_, mut session) = start(source(), BuildMode::Debug);
         let store = salp_source::ArtifactStore::new();
         let config_source: Arc<str> = CONFIG.into();
-        session.share_artifacts(Arc::clone(&store));
         let mut previous: std::collections::HashMap<String, salp_source::Revision> =
             Default::default();
         let mut kept = (0usize, 0usize);
@@ -130,7 +129,7 @@ fn benches(c: &mut Criterion) {
                     .unwrap();
                 session.prepare_build(&pipeline).await.unwrap();
             });
-            let (outputs, documents) = session.effective_outputs(false);
+            let outputs = session.effective_outputs(false);
             // Outputs the index gets back as the same allocation, which it
             // adopts without comparing or parsing text.
             kept.0 += outputs
@@ -153,7 +152,6 @@ fn benches(c: &mut Criterion) {
                     editor: Some("bench".into()),
                 },
                 outputs,
-                &documents,
             );
             session.discard_prepared_build();
         });

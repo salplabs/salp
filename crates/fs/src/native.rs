@@ -249,7 +249,7 @@ impl NativeFs {
     async fn write_files<B: AsRef<[u8]> + Sync>(
         &self,
         files: &[(&Utf8Path, B)],
-        share: impl Fn(&B) -> std::sync::Arc<[u8]> + Send + Sync,
+        share: impl Fn(&B) -> crate::SharedSource + Send + Sync,
     ) -> Result<Vec<Result<(), FsError>>, FsError> {
         use std::collections::HashSet;
         use std::sync::{atomic::Ordering, Arc};
@@ -345,7 +345,7 @@ impl NativeFs {
                         let result = if full_disk.load(Ordering::Relaxed) {
                             Err(std::io::ErrorKind::StorageFull.into())
                         } else {
-                            write_file(&full, &bytes)
+                            write_file(&full, bytes.bytes())
                         };
                         if let Err(error) = &result {
                             if error.kind() == std::io::ErrorKind::StorageFull {
@@ -947,14 +947,16 @@ impl ProjectFs for NativeFs {
         &'a self,
         files: &'a [(&'a Utf8Path, &'a [u8])],
     ) -> FsFuture<'a, Vec<Result<(), FsError>>> {
-        Box::pin(self.write_files(files, |bytes| std::sync::Arc::from(*bytes)))
+        Box::pin(self.write_files(files, |bytes| {
+            crate::SharedSource::Binary(std::sync::Arc::from(*bytes))
+        }))
     }
 
     fn write_batch_shared<'a>(
         &'a self,
-        files: &'a [(&'a Utf8Path, std::sync::Arc<[u8]>)],
+        files: &'a [(&'a Utf8Path, crate::SharedSource)],
     ) -> FsFuture<'a, Vec<Result<(), FsError>>> {
-        Box::pin(self.write_files(files, std::sync::Arc::clone))
+        Box::pin(self.write_files(files, crate::SharedSource::clone))
     }
 
     fn native_root(&self) -> Option<&std::path::Path> {
@@ -2244,29 +2246,23 @@ mod tests {
         std::os::unix::fs::symlink(&outside, dir.join("out/BP/linked")).unwrap();
 
         let fs = NativeFs::new(&dir).for_outputs([PathBuf::from("out")]);
-        let mut owned: Vec<(Utf8PathBuf, std::sync::Arc<[u8]>)> = vec![
+        let mut owned: Vec<(Utf8PathBuf, crate::SharedSource)> = vec![
             (
                 Utf8PathBuf::from("out/BP/entities/a.json"),
-                std::sync::Arc::from(b"{\"a\":1}".as_slice()),
+                "{\"a\":1}".into(),
             ),
             (
                 Utf8PathBuf::from("out/BP/entities/b.json"),
-                std::sync::Arc::from(b"{\"b\":2}".as_slice()),
+                "{\"b\":2}".into(),
             ),
-            (
-                Utf8PathBuf::from("out/RP/textures/new/t.png"),
-                std::sync::Arc::from(b"png".as_slice()),
-            ),
+            (Utf8PathBuf::from("out/RP/textures/new/t.png"), "png".into()),
         ];
         #[cfg(unix)]
-        owned.push((
-            Utf8PathBuf::from("out/BP/linked/escape.json"),
-            std::sync::Arc::from(b"bad".as_slice()),
-        ));
+        owned.push((Utf8PathBuf::from("out/BP/linked/escape.json"), "bad".into()));
 
-        let refs: Vec<(&Utf8Path, std::sync::Arc<[u8]>)> = owned
+        let refs: Vec<(&Utf8Path, crate::SharedSource)> = owned
             .iter()
-            .map(|(p, b)| (p.as_path(), std::sync::Arc::clone(b)))
+            .map(|(p, b)| (p.as_path(), b.clone()))
             .collect();
         let outcomes = fs.write_batch_shared(&refs).await.unwrap();
         assert!(outcomes[0].is_ok());

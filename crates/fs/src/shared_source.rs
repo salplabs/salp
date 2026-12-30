@@ -23,10 +23,10 @@ impl SharedSource {
         }
     }
 
-    /// For callers requiring an exact allocation, including legacy host APIs.
+    /// A copy for callers that own an `Arc<str>`.
     pub fn shared_text(&self) -> Option<Arc<str>> {
         match self {
-            Self::Text(source) => Some(source.materialize_arc().clone()),
+            Self::Text(source) => Some(source.to_arc()),
             Self::Binary(_) => None,
         }
     }
@@ -38,12 +38,36 @@ impl SharedSource {
         }
     }
 
-    /// An exact shared byte allocation for binary consumers.
+    /// Whether both share one allocation.
+    pub fn same(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::Text(a), Self::Text(b)) => a.same(b),
+            (Self::Binary(a), Self::Binary(b)) => Arc::ptr_eq(a, b),
+            _ => false,
+        }
+    }
+
+    /// The bytes for a caller that owns an `Arc<[u8]>`: shared when binary,
+    /// a copy of text.
     pub fn shared_bytes(&self) -> Arc<[u8]> {
         match self {
-            Self::Text(source) => source.materialize_arc().clone().into(),
+            Self::Text(source) => Arc::from(source.as_bytes()),
             Self::Binary(bytes) => Arc::clone(bytes),
         }
+    }
+}
+
+impl std::ops::Deref for SharedSource {
+    type Target = [u8];
+
+    fn deref(&self) -> &[u8] {
+        self.bytes()
+    }
+}
+
+impl AsRef<[u8]> for SharedSource {
+    fn as_ref(&self) -> &[u8] {
+        self.bytes()
     }
 }
 

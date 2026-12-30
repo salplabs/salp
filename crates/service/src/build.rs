@@ -258,7 +258,7 @@ impl BuildSession {
         {
             return;
         }
-        let (outputs, documents) = self.session.effective_outputs(
+        let outputs = self.session.effective_outputs(
             salp_std::BuildPipeline::registry(&self.pipeline).has_project_global_hooks(),
         );
         let outputs = match &self.dash {
@@ -272,7 +272,6 @@ impl BuildSession {
                 editor: None,
             },
             outputs,
-            &documents,
         );
     }
 }
@@ -627,7 +626,6 @@ impl BuildSessions {
                     .await
                     .map_err(error::build)?;
                 session.set_output_session_id(id.to_string());
-                session.share_artifacts(Arc::clone(&artifacts));
                 // Editor sessions (saved-only) serve the dependency graph and
                 // effective outputs, which a build skipped by metadata leaves empty.
                 if saved_only {
@@ -795,7 +793,6 @@ impl BuildSessions {
                             .reopen_saved_sources(source_fs, output_fs, &config, options, overlays)
                             .await
                             .map_err(error::build)?;
-                        entry.session.share_artifacts(Arc::clone(&entry.artifacts));
                         entry.dash = dash;
                         if let Some(pipeline) = pipeline {
                             entry.pipeline = pipeline;

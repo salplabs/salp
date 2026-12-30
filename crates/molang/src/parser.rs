@@ -1072,12 +1072,9 @@ mod tests {
             "_local2.RETURN",
             "V.speed_2",
         ] {
-            let shared: std::sync::Arc<str> = source.into();
+            let shared = salp_syntax::Revision::from(source);
             let parsed = parse_shared(shared.clone());
-            assert!(std::sync::Arc::ptr_eq(
-                parsed.expression.revision().materialize_arc(),
-                &shared
-            ));
+            assert!(parsed.expression.revision().same(&shared));
             assert!(!parsed.tokens.spilled());
             assert_eq!(parsed.expression.to_string(), source.to_ascii_lowercase());
             let expected = lexer::lex_spanned(source, lexer::PARSER_MODE, &mut Vec::new());

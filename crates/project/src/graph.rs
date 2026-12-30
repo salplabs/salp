@@ -54,8 +54,10 @@ impl ModuleNode {
     /// shared contents, or equal bytes after a reload.
     pub(crate) fn same_source(&self, other: &Self) -> bool {
         Arc::ptr_eq(&self.contents, &other.contents)
-            || self.contents.source_content.transformed_bytes()
-                == other.contents.source_content.transformed_bytes()
+            || self
+                .contents
+                .source_content
+                .same_content(&other.contents.source_content)
     }
 }
 
@@ -91,6 +93,11 @@ impl ModuleNode {
 
     /// Reset transform output to the loader snapshot.
     pub(crate) fn reset_content_from_source(&mut self) {
+        // A fresh load may still hold the parse it made for the transform.
+        let held = &self.contents;
+        if held.content.shares_content_with(&held.source_content) {
+            return;
+        }
         let contents = Arc::make_mut(&mut self.contents);
         contents.content = contents.source_content.clone();
     }
@@ -115,12 +122,18 @@ impl ModuleNode {
         transformers: Vec<AppliedTransformer>,
         passthrough: bool,
     ) -> Self {
+        // A transform replaces `content` and drops the parse it read.
+        let source_content = if transformers.is_empty() {
+            content.clone()
+        } else {
+            content.closed()
+        };
         Self {
             source_path,
             output_path,
             loader,
             contents: Arc::new(ModuleContents {
-                source_content: content.clone(),
+                source_content,
                 content,
             }),
             transformers,
@@ -1283,9 +1296,15 @@ mod tests {
         assert!(snapshot.imports.is_empty());
         assert!(!snapshot.omitted);
 
+        // Nor does resetting content no transform replaced.
         node.reset_content_from_source();
+        assert!(ModuleNode::contents_ptr_eq(&node, &snapshot));
+
+        node.content = ModuleContent::json(serde_json::json!(1));
         assert!(!ModuleNode::contents_ptr_eq(&node, &snapshot));
         assert_eq!(snapshot.content.to_json(), Some(Value::Null));
+        node.reset_content_from_source();
+        assert_eq!(node.content.to_json(), Some(Value::Null));
     }
 
     #[test]

@@ -3,7 +3,7 @@
 use camino::{Utf8Path, Utf8PathBuf};
 use salp_fs::{FsError, FsFuture, MemFs, ProjectFs};
 use salp_project::output::{commit, commit_pending, CommitError, EncodedOutput, EncodedOutputSet};
-use std::{collections::BTreeSet, sync::Arc};
+use std::collections::BTreeSet;
 
 struct ReadDenied(MemFs);
 impl ProjectFs for ReadDenied {
@@ -36,10 +36,7 @@ async fn unreadable_snapshot_aborts_before_writes_or_removals() {
         ("a.json", b"old".as_slice()),
         ("obsolete.json", b"keep".as_slice()),
     ]));
-    let writes = vec![(
-        Utf8PathBuf::from("a.json"),
-        Arc::<[u8]>::from(b"new".as_slice()),
-    )];
+    let writes = vec![(Utf8PathBuf::from("a.json"), "new".into())];
     let removals = BTreeSet::from([salp_fs::PathKey::from("obsolete.json")]);
     assert!(matches!(
         commit_pending(&fs, writes, &removals).await,
@@ -56,15 +53,9 @@ async fn unreadable_snapshot_aborts_before_writes_or_removals() {
 async fn direct_commit_also_requires_a_readable_rollback_snapshot() {
     let fs = ReadDenied(MemFs::with_files([("a.json", b"old".as_slice())]));
     let mut previous = EncodedOutputSet::default();
-    previous.insert(EncodedOutput::new(
-        "a.json",
-        Arc::<[u8]>::from(b"old".as_slice()),
-    ));
+    previous.insert(EncodedOutput::new("a.json", b"old".to_vec()));
     let mut next = EncodedOutputSet::default();
-    next.insert(EncodedOutput::new(
-        "a.json",
-        Arc::<[u8]>::from(b"new".as_slice()),
-    ));
+    next.insert(EncodedOutput::new("a.json", b"new".to_vec()));
     assert!(matches!(
         commit(&fs, &previous, next).await,
         Err(CommitError::Fs(FsError::PermissionDenied { .. }))
@@ -80,10 +71,7 @@ async fn successful_write_with_missing_output_is_a_write_failure_and_rolls_back(
     ]));
     let result = commit_pending(
         &fs,
-        vec![(
-            "visible.json".into(),
-            Arc::<[u8]>::from(b"disappear".as_slice()),
-        )],
+        vec![("visible.json".into(), "disappear".into())],
         &BTreeSet::from(["obsolete.json".into()]),
     )
     .await;

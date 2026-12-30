@@ -1,7 +1,9 @@
 use super::*;
 use crate::build::encode;
 use salp_export::PackLabel;
-use salp_fs::{any_within_sorted, project_child, FileId, PathKey, PathStr, PathSubtreeExt};
+use salp_fs::{
+    any_within_sorted, project_child, FileId, PathKey, PathStr, PathSubtreeExt, SharedSource,
+};
 use salp_project_config::target::BrandedPack;
 
 pub(crate) struct OutputChanges<'a> {
@@ -211,7 +213,7 @@ impl BuildHost {
     fn apply_brand(
         &self,
         outputs: &mut [encode::PreparedOutput],
-        built: &BTreeMap<PathKey, Arc<[u8]>>,
+        built: &BTreeMap<PathKey, SharedSource>,
     ) {
         let Some(label) = self.targets.label() else {
             return;
@@ -224,7 +226,7 @@ impl BuildHost {
                 .get(&path)
                 .or_else(|| self.pending_output.as_ref()?.built.get(&path))
                 .or_else(|| self.built.files.get(&path))?;
-            Some(bytes.as_ref())
+            Some(bytes.bytes())
         };
         for pack in self.targets.branded_packs(&self.config) {
             let found = outputs
@@ -255,9 +257,9 @@ impl BuildHost {
                 let input = &outputs[index].input;
                 let Some((bytes, record)) = labeled.entry(input.source).or_insert_with(|| {
                     let inside = pack.inside(input.target_path.as_str())?;
-                    let bytes = names.file(inside, &outputs[index].bytes)?;
+                    let bytes = names.file(inside, outputs[index].bytes.bytes())?;
                     let record = crate::cache::CachedOutput::from_bytes(&bytes);
-                    Some((Arc::<[u8]>::from(bytes), record))
+                    Some((SharedSource::Binary(bytes.into()), record))
                 }) else {
                     continue;
                 };
@@ -271,7 +273,7 @@ impl BuildHost {
     fn replace_bytes(
         &self,
         output: &mut encode::PreparedOutput,
-        bytes: Arc<[u8]>,
+        bytes: SharedSource,
         record: crate::cache::CachedOutput,
     ) {
         let input = encode::EncodeInput {
@@ -336,7 +338,8 @@ impl BuildHost {
         )?;
         for (index, bytes) in rewritten {
             let record = crate::cache::CachedOutput::from_bytes(&bytes);
-            self.replace_bytes(&mut outputs[index], Arc::from(bytes), record);
+            let bytes = SharedSource::Binary(bytes.into());
+            self.replace_bytes(&mut outputs[index], bytes, record);
         }
         Ok(())
     }
@@ -386,7 +389,7 @@ impl BuildHost {
     fn prepared_output(
         &self,
         input: encode::EncodeInput,
-        bytes: Arc<[u8]>,
+        bytes: SharedSource,
         record: crate::cache::CachedOutput,
     ) -> encode::PreparedOutput {
         let memory_changed = self
@@ -426,7 +429,7 @@ impl BuildHost {
         let graph = &self.graph;
 
         enum Encoding {
-            Done(Arc<[u8]>, Option<crate::cache::CachedOutput>),
+            Done(SharedSource, Option<crate::cache::CachedOutput>),
             /// By the standard encoder, which runs on any thread.
             Builtin,
             /// By the loader's own encoder, one after the other.
@@ -444,15 +447,23 @@ impl BuildHost {
                 && node.passthrough
                 && match &node.content {
                     ModuleContent::Bytes(_) => registry.copies_passthrough(&node.loader),
-                    ModuleContent::Document { passthrough, .. } => *passthrough && builtin,
+                    ModuleContent::Source { passthrough, .. }
+                    | ModuleContent::Document { passthrough, .. } => *passthrough && builtin,
                     _ => false,
                 };
             let encoding = if self.options.evaluate_only && builtin {
                 // Outputs still take their place, to find two in one.
-                Encoding::Done(Arc::from([]), None)
+                Encoding::Done("".into(), None)
             } else if copied {
                 registry.check_cancelled()?;
-                let bytes = salp_pipeline::encode_content_shared(&node.content, mode);
+                let bytes = match node.content.json_text() {
+                    // The output is the source text itself.
+                    Some(text) => SharedSource::Text(text.clone()),
+                    None => SharedSource::Binary(salp_pipeline::encode_content_shared(
+                        &node.content,
+                        mode,
+                    )),
+                };
                 // What a builtin loader passes through is the source, which
                 // the capture hashed already, less a byte order mark.
                 let authored = node.generated_by.is_none()
@@ -462,7 +473,7 @@ impl BuildHost {
                 let record = authored
                     .then(|| self.capture.file_states().get(&node.source_path))
                     .flatten()
-                    .filter(|state| state.length == bytes.len() as u64)
+                    .filter(|state| state.length == bytes.bytes().len() as u64)
                     .map(|state| crate::cache::CachedOutput {
                         length: state.length,
                         fingerprint: state.fingerprint.clone(),
@@ -493,7 +504,7 @@ impl BuildHost {
                     mode,
                 );
                 let record = parallel.then(|| crate::cache::CachedOutput::from_bytes(&bytes));
-                *encoding = Encoding::Done(bytes, record);
+                *encoding = Encoding::Done(SharedSource::Binary(bytes), record);
             }
             Ok::<_, BuildError>(())
         };
@@ -534,10 +545,11 @@ impl BuildHost {
         }
         let fingerprint = |(input, bytes, record): (
             encode::EncodeInput,
-            Arc<[u8]>,
+            SharedSource,
             Option<crate::cache::CachedOutput>,
         )| {
-            let record = record.unwrap_or_else(|| crate::cache::CachedOutput::from_bytes(&bytes));
+            let record =
+                record.unwrap_or_else(|| crate::cache::CachedOutput::from_bytes(bytes.bytes()));
             (input, bytes, record)
         };
         #[cfg(feature = "native")]
@@ -545,7 +557,7 @@ impl BuildHost {
             encoded
                 .iter()
                 .filter(|(_, _, record)| record.is_none())
-                .map(|(_, bytes, _)| bytes.len()),
+                .map(|(_, bytes, _)| bytes.bytes().len()),
         ) {
             use rayon::prelude::*;
             encoded.into_par_iter().map(fingerprint).collect()
@@ -754,7 +766,7 @@ impl BuildHost {
                 .note_publishing(
                     self.source_fs.as_ref(),
                     self.output_fs.as_ref(),
-                    writes.map(|(path, bytes)| (path.as_path(), &bytes[..])),
+                    writes.map(|(path, bytes)| (path.as_path(), bytes.bytes())),
                 )
                 .await;
         }

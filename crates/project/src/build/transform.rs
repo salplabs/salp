@@ -1,6 +1,6 @@
 //! Transform-level application.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap};
 
 use salp_fs::{FileId, PathKey};
 use salp_pipeline::ModuleContent;
@@ -35,10 +35,12 @@ pub(crate) fn apply_transform_level(
             graph.set_transform_omissions(id, false, BTreeSet::new());
         }
     }
+    let inputs = open_inputs(graph, &active);
     let transformed = transform_each(&active, |id| {
         let node = graph.node_at(id).expect("active node exists");
-        transform_module(graph, id, node, pipeline)
+        transform_module(graph, id, node, &inputs, pipeline)
     })?;
+    drop(inputs);
     for (id, transformed) in active.into_iter().zip(transformed) {
         let node = graph.node_at_mut(id).expect("evaluated node exists");
         node.content = transformed.content;
@@ -46,6 +48,35 @@ pub(crate) fn apply_transform_level(
         graph.set_transform_omissions(id, transformed.omit_file, transformed.omitted_deps);
     }
     Ok(())
+}
+
+/// Source text the modules of a level read from others, parsed once for all of
+/// them and dropped with the level.
+fn open_inputs(graph: &ModuleGraph, active: &[FileId]) -> HashMap<FileId, ModuleContent> {
+    let mut sources: Vec<_> = active
+        .iter()
+        .flat_map(|&id| graph.references_of(id))
+        .copied()
+        .filter(|&id| {
+            graph
+                .node_at(id)
+                .is_some_and(|node| matches!(node.content, ModuleContent::Source { .. }))
+        })
+        .collect();
+    sources.sort_unstable();
+    sources.dedup();
+    let open = |id: FileId| {
+        (
+            id,
+            graph.node_at(id).expect("a filtered node").content.opened(),
+        )
+    };
+    #[cfg(feature = "native")]
+    if sources.len() >= super::PARALLEL_MODULES {
+        use rayon::prelude::*;
+        return sources.into_par_iter().map(open).collect();
+    }
+    sources.into_iter().map(open).collect()
 }
 
 /// Modules per thread below which starting it, and the script engine it may
@@ -119,9 +150,15 @@ fn transform_module(
     graph: &ModuleGraph,
     id: FileId,
     node: &ModuleNode,
+    inputs: &HashMap<FileId, ModuleContent>,
     pipeline: &dyn BuildPipeline,
 ) -> Result<Transformed, BuildError> {
-    let mut content = node.content.clone();
+    let input = |id: FileId| {
+        let read = || graph.node_at(id).map(|dep| &dep.content);
+        inputs.get(&id).or_else(read)
+    };
+    // Every stage reads the same parse.
+    let mut content = node.content.opened();
     let mut omit_file = false;
     let mut omitted_deps = BTreeSet::new();
     for (stage, transformer) in node.transformers.iter().enumerate() {
@@ -134,9 +171,7 @@ fn transform_module(
         });
         if let Some(operation) = pure {
             let deps = arg_ids.iter().filter_map(|&dep_id| {
-                graph
-                    .node_at(dep_id)
-                    .map(|dep| (graph.path_of(dep_id).as_str(), &dep.content))
+                input(dep_id).map(|content| (graph.path_of(dep_id).as_str(), content))
             });
             content = operation
                 .apply_direct(
@@ -156,12 +191,11 @@ fn transform_module(
                 .map(|&dep_id| graph.path_of(dep_id).to_string())
                 .collect();
             // Dependency map stores transformed content handles only.
-            let dependencies: std::collections::HashMap<_, _> = arg_ids
+            let dependencies: HashMap<_, _> = arg_ids
                 .iter()
                 .filter_map(|&dep_id| {
-                    graph
-                        .node_at(dep_id)
-                        .map(|dep| (graph.path_of(dep_id).to_string(), dep.content.clone()))
+                    input(dep_id)
+                        .map(|content| (graph.path_of(dep_id).to_string(), content.clone()))
                 })
                 .collect();
             // A file slot names a file that must exist; files found

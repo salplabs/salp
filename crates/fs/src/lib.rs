@@ -302,12 +302,12 @@ pub trait ProjectFs: Send + Sync {
     /// can pass buffers directly to blocking workers without copying.
     fn write_batch_shared<'a>(
         &'a self,
-        files: &'a [(&'a Utf8Path, std::sync::Arc<[u8]>)],
+        files: &'a [(&'a Utf8Path, SharedSource)],
     ) -> FsFuture<'a, Vec<Result<(), FsError>>> {
         Box::pin(async move {
             let borrowed: Vec<(&Utf8Path, &[u8])> = files
                 .iter()
-                .map(|(path, bytes)| (*path, bytes.as_ref()))
+                .map(|(path, bytes)| (*path, bytes.bytes()))
                 .collect();
             self.write_batch(&borrowed).await
         })

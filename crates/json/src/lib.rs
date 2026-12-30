@@ -48,4 +48,4 @@ pub use transformer::{
     TransformerStatement, TransformerSyntax,
 };
 
-pub use salp_syntax::Revision;
+pub use salp_syntax::{JsonSyntax, Revision};

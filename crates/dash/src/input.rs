@@ -19,7 +19,7 @@ pub(crate) struct Input {
 
 fn value(source: SharedSource) -> ProgramValue {
     match source {
-        SharedSource::Text(text) => ProgramValue::Text(text.materialize_arc().clone()),
+        SharedSource::Text(text) => ProgramValue::Text(text.to_arc()),
         SharedSource::Binary(bytes) => ProgramValue::Bytes(bytes),
     }
 }

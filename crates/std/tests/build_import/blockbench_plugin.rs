@@ -172,7 +172,7 @@ async fn bbmodel_outputs_are_indexed_where_they_land() {
     )
     .await
     .unwrap();
-    let (outputs, _) = session.effective_outputs(false);
+    let outputs = session.effective_outputs(false);
     let mut indexed = outputs
         .iter()
         .map(|output| {

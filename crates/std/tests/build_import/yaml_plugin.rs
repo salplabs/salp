@@ -131,7 +131,7 @@ async fn yaml_outputs_read_their_source_and_claim_no_authored_json() {
     )
     .await
     .unwrap();
-    let (outputs, _) = session.effective_outputs(false);
+    let outputs = session.effective_outputs(false);
     let output = outputs
         .iter()
         .find(|output| output.path == "BP/entities/a.yaml.json")

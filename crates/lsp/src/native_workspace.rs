@@ -438,13 +438,13 @@ async fn read_watched_source(
         return Ok(None);
     }
     Ok(match kind {
-        WorkspacePathKind::Text => match sources.read_shared(fs, path).await?.shared_text() {
-            Some(text) => Some(SourceContent::Text(text.into())),
+        WorkspacePathKind::Text => match sources.read_shared(fs, path).await? {
+            text @ SourceContent::Text(_) => Some(text),
             // A project loader may read types the built-in capture doesn't know.
-            None if salp_workspace::classify_workspace_path(path) == WorkspacePathKind::Skip => {
+            _ if salp_workspace::classify_workspace_path(path) == WorkspacePathKind::Skip => {
                 Some(SourceContent::from(""))
             }
-            None => None,
+            _ => None,
         },
         WorkspacePathKind::Asset if salp_analysis::indexes_binary_contents(path.as_str()) => {
             Some(sources.read_shared(fs, path).await?)
@@ -709,14 +709,12 @@ mod tests {
         );
         let overlay = host.sources.snapshot(Some("stdio"));
         let document = server.analysis().document_info(&uri).unwrap();
-        assert!(Arc::ptr_eq(
-            &overlay
-                .content(Utf8Path::new("BP/nested/example.molang"))
-                .unwrap()
-                .shared_text()
-                .unwrap(),
-            document.text.materialize_arc()
-        ));
+        assert!(overlay
+            .content(Utf8Path::new("BP/nested/example.molang"))
+            .unwrap()
+            .revision()
+            .unwrap()
+            .same(&document.text));
     }
 
     #[tokio::test]

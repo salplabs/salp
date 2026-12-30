@@ -149,7 +149,7 @@ where
     D: IntoIterator<Item = (&'a str, M)>,
     F: FnMut(&'a str),
 {
-    if content.read().is_none() {
+    if content.kind() != crate::ContentKind::Json {
         return Err(TransformError("expected JSON content".into()));
     }
     let replace_arrays = array_merge_from_options(options) == ArrayMerge::Replace;
@@ -169,17 +169,17 @@ where
     };
 
     for (arg, dep) in deps {
-        let Some(source) = dep.borrow().edit_source() else {
+        let Some(source) = dep.borrow().open_json() else {
             continue;
         };
-        result.merge(source, replace_arrays);
+        result.merge(source.edit_source(), replace_arrays);
         if omit_deps {
             on_omit_dep(arg);
         }
     }
 
-    if let Some(source) = file.as_ref().and_then(ModuleContent::edit_source) {
-        result.merge(source, replace_arrays);
+    if let Some(source) = file.as_ref().and_then(ModuleContent::open_json) {
+        result.merge(source.edit_source(), replace_arrays);
     }
 
     Ok(ModuleContent::edited(result))
@@ -230,8 +230,8 @@ where
             ModuleContent::Lang(text) => file_text.extend(text),
             other => file_text.push_str(
                 &other
-                    .read()
-                    .and_then(|json| serde_json::to_string(&json).ok())
+                    .open_json()
+                    .and_then(|json| serde_json::to_string(&json.view()).ok())
                     .unwrap_or_default(),
             ),
         }

@@ -3,24 +3,106 @@
 //! can reuse the allocation by moving the shorter side into spare space.
 use std::{
     ops::{Deref, Range},
-    sync::{Arc, Mutex, OnceLock},
+    sync::{
+        atomic::{AtomicU8, Ordering},
+        Arc, Mutex, OnceLock,
+    },
 };
+
+/// What a parse of a text as JSON found. It holds for the text itself, so
+/// everyone who shares the text learns it from whoever parsed first.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum JsonSyntax {
+    /// Nobody has parsed the text yet.
+    Unknown,
+    /// The text is strict JSON; comments are allowed.
+    Clean,
+    HasIssues,
+}
+
+/// The [`JsonSyntax`] of the text it is stored with.
+#[derive(Debug, Default)]
+struct Syntax(AtomicU8);
+
+impl Syntax {
+    // One byte that says something about text that never changes: whoever
+    // reads an old value only parses once more.
+    fn get(&self) -> JsonSyntax {
+        match self.0.load(Ordering::Relaxed) {
+            0 => JsonSyntax::Unknown,
+            1 => JsonSyntax::Clean,
+            _ => JsonSyntax::HasIssues,
+        }
+    }
+
+    fn set(&self, clean: bool) {
+        self.0.store(if clean { 1 } else { 2 }, Ordering::Relaxed);
+    }
+}
+
+/// A text and its syntax byte in one allocation.
+#[repr(C)]
+#[derive(Debug)]
+struct Text {
+    syntax: Syntax,
+    text: str,
+}
+
+impl Text {
+    fn join<'a>(len: usize, parts: impl Iterator<Item = &'a str>) -> Arc<Self> {
+        let mut buffer = Arc::<[u8]>::new_uninit_slice(1 + len);
+        let (syntax, mut tail) = Arc::get_mut(&mut buffer)
+            .and_then(|bytes| bytes.split_first_mut())
+            .expect("a new buffer of at least one byte");
+        syntax.write(0);
+        for part in parts {
+            let (head, rest) = tail.split_at_mut(part.len());
+            head.write_copy_of_slice(part.as_bytes());
+            tail = rest;
+        }
+        assert!(tail.is_empty());
+        // SAFETY: every byte was initialized: the syntax byte, then complete
+        // UTF-8 slices. `Text` is `repr(C)` with an alignment of one, so it
+        // has the layout of `1 + len` bytes, and like `str` it counts only
+        // the bytes of its text.
+        unsafe {
+            let bytes = Arc::into_raw(buffer.assume_init()).cast::<u8>();
+            Arc::from_raw(std::ptr::slice_from_raw_parts(bytes, len) as *const Self)
+        }
+    }
+
+    /// The text for writing, which makes what was known about it void.
+    fn get_mut(this: &mut Arc<Self>) -> Option<&mut str> {
+        let text = Arc::get_mut(this)?;
+        text.syntax = Syntax::default();
+        Some(&mut text.text)
+    }
+}
+
+impl Deref for Text {
+    type Target = str;
+    #[inline]
+    fn deref(&self) -> &str {
+        &self.text
+    }
+}
 
 #[derive(Debug, Clone)]
 pub struct Revision(Storage);
 #[derive(Debug, Clone)]
 enum Storage {
-    Flat(Arc<str>),
+    Flat(Arc<Text>),
     Split(Arc<Split>),
 }
 #[derive(Debug)]
 struct Split {
     len: usize,
     editable: bool,
+    syntax: Syntax,
     pieces: Mutex<Option<Arc<Vec<Piece>>>>,
     // The first escaping borrow decides which storage must remain valid.
     borrowed: OnceLock<Borrowed>,
-    exact: OnceLock<Arc<str>>,
+    exact: OnceLock<Arc<Text>>,
 }
 #[derive(Debug)]
 enum Borrowed {
@@ -33,7 +115,7 @@ enum Borrowed {
 #[derive(Clone, Debug)]
 struct Piece {
     start: usize,
-    data: Arc<str>,
+    data: Arc<Text>,
     bytes: Range<usize>,
 }
 impl Piece {
@@ -45,7 +127,7 @@ impl Piece {
         let padded = std::iter::once(PAD).chain(parts).chain([PAD]);
         Self {
             start: 0,
-            data: join(len + 2 * PAD.len(), padded),
+            data: Text::join(len + 2 * PAD.len(), padded),
             bytes: PAD.len()..PAD.len() + len,
         }
     }
@@ -57,27 +139,30 @@ impl Piece {
 
 impl Default for Revision {
     fn default() -> Self {
-        Self(Storage::Flat(Arc::default()))
+        static EMPTY: std::sync::LazyLock<Arc<Text>> =
+            std::sync::LazyLock::new(|| Text::join(0, std::iter::empty()));
+        Self(Storage::Flat(Arc::clone(&EMPTY)))
     }
 }
 
+/// Copies the text: a revision keeps its own allocation.
 impl From<Arc<str>> for Revision {
     fn from(s: Arc<str>) -> Self {
-        Self(Storage::Flat(s))
+        Self::from(&*s)
     }
 }
 impl From<&str> for Revision {
     fn from(s: &str) -> Self {
-        Self::from(Arc::<str>::from(s))
+        Self(Storage::Flat(Text::join(s.len(), std::iter::once(s))))
     }
 }
 impl From<String> for Revision {
     fn from(s: String) -> Self {
-        Self::from(Arc::<str>::from(s))
+        Self::from(s.as_str())
     }
 }
 fn extend(piece: &mut Piece, text: &str, bytes: Range<usize>, at: usize) -> Option<Piece> {
-    let dst = Arc::get_mut(&mut piece.data)?.get_mut(at..at + text.len())?;
+    let dst = Text::get_mut(&mut piece.data)?.get_mut(at..at + text.len())?;
     // SAFETY: dst covers complete characters and is replaced by valid
     // UTF-8 of exactly the same byte length.
     unsafe { dst.as_bytes_mut().copy_from_slice(text.as_bytes()) };
@@ -129,8 +214,11 @@ fn reuse(pieces: &mut [Piece], len: usize) -> Option<Piece> {
     }
     // Leave the directory readable on failure: a weak upgrade can race the
     // count checks. The right reference must be restored in that case.
-    right.data = Arc::default();
-    let Some(data) = Arc::get_mut(&mut left.data) else {
+    let Storage::Flat(empty) = Revision::default().0 else {
+        unreachable!("the empty text is flat");
+    };
+    right.data = empty;
+    let Some(data) = Text::get_mut(&mut left.data) else {
         right.data = Arc::clone(&left.data);
         return None;
     };
@@ -221,7 +309,7 @@ impl Split {
         }
         Piece {
             start: 0,
-            data: join(self.len, parts),
+            data: Text::join(self.len, parts),
             bytes: 0..self.len,
         }
     }
@@ -242,10 +330,10 @@ impl Split {
     }
 
     // A slice already pins the directory. If someone now needs the entire
-    // text, join directly into the exact buffer so Arc and str readers share it.
-    fn joined(&self, pieces: &[Piece]) -> &Arc<str> {
+    // text, join it once for all of its readers.
+    fn joined(&self, pieces: &[Piece]) -> &str {
         self.exact
-            .get_or_init(|| join(self.len, pieces.iter().map(Piece::text)))
+            .get_or_init(|| Text::join(self.len, pieces.iter().map(Piece::text)))
     }
 }
 
@@ -270,20 +358,6 @@ impl Deref for Revision {
     }
 }
 
-fn join<'a>(len: usize, parts: impl Iterator<Item = &'a str>) -> Arc<str> {
-    let mut buffer = Arc::<[u8]>::new_uninit_slice(len);
-    let mut tail = Arc::get_mut(&mut buffer).unwrap();
-    for part in parts {
-        let (head, rest) = tail.split_at_mut(part.len());
-        head.write_copy_of_slice(part.as_bytes());
-        tail = rest;
-    }
-    assert!(tail.is_empty());
-    // SAFETY: every byte was initialized from a complete UTF-8 slice.
-    // str and [u8] have the same layout and length metadata.
-    unsafe { Arc::from_raw(Arc::into_raw(buffer.assume_init()) as *const str) }
-}
-
 impl Revision {
     /// Reserve room at both ends of a large editor-owned buffer. A small
     /// insertion near either end can keep the longer side at its address.
@@ -296,6 +370,7 @@ impl Revision {
         Self(Storage::Split(Arc::new(Split {
             len,
             editable: true,
+            syntax: Syntax::default(),
             pieces: Mutex::new(None),
             borrowed: OnceLock::from(Borrowed::Whole(piece)),
             exact: OnceLock::new(),
@@ -309,21 +384,32 @@ impl Revision {
             Storage::Flat(text) => Some(text),
             Storage::Split(s) => match s.borrowed.get()? {
                 Borrowed::Whole(piece) => Some(piece.text()),
-                Borrowed::Pieces(_) => s.exact.get().map(AsRef::as_ref),
+                Borrowed::Pieces(_) => s.exact.get().map(|text| &***text),
             },
         }
     }
 
-    /// The few ownership boundaries that need exactly an Arc<str> cannot
-    /// represent a subrange. Prefer borrowing this revision for queries.
-    pub fn materialize_arc(&self) -> &Arc<str> {
+    /// A copy for the few interfaces that own an `Arc<str>`. Two copies are
+    /// two allocations: hold the revision and ask [`Self::same`] to tell
+    /// whether a text is still the one seen before.
+    pub fn to_arc(&self) -> Arc<str> {
+        Arc::from(self.as_ref())
+    }
+
+    /// What is known about this text as JSON, without parsing it.
+    pub fn json_syntax(&self) -> JsonSyntax {
+        self.syntax().get()
+    }
+
+    /// Record what a parse of this whole text as JSON found.
+    pub fn set_json_syntax(&self, clean: bool) {
+        self.syntax().set(clean);
+    }
+
+    fn syntax(&self) -> &Syntax {
         match &self.0 {
-            Storage::Flat(s) => s,
-            Storage::Split(s) => match s.borrow(None, false) {
-                Borrowed::Whole(piece) if piece.data.len() == s.len => &piece.data,
-                Borrowed::Whole(piece) => s.exact.get_or_init(|| Arc::from(piece.text())),
-                Borrowed::Pieces(pieces) => s.joined(pieces),
-            },
+            Storage::Flat(text) => &text.syntax,
+            Storage::Split(split) => &split.syntax,
         }
     }
 
@@ -554,13 +640,10 @@ impl Revision {
         }
         let len = (self.len() - range.len()).checked_add(text.len())?;
         if len <= 4096 && matches!(self.0, Storage::Flat(_)) {
-            return Some(
-                join(
-                    len,
-                    [self.get(..range.start)?, text, self.get(range.end..)?].into_iter(),
-                )
-                .into(),
-            );
+            return Some(Self(Storage::Flat(Text::join(
+                len,
+                [self.get(..range.start)?, text, self.get(range.end..)?].into_iter(),
+            ))));
         }
         self.with_pieces(|pieces| {
             let first = pieces.partition_point(|p| p.start <= range.start) - 1;
@@ -579,7 +662,7 @@ impl Revision {
                 Vec::<Piece>::with_capacity(pieces.len() - (last - first + 1) + fragments);
             next.extend_from_slice(&pieces[..first]);
             let mut start = left.start;
-            let mut push = |data: &Arc<str>, bytes: Range<usize>| {
+            let mut push = |data: &Arc<Text>, bytes: Range<usize>| {
                 if bytes.is_empty() {
                     return;
                 }
@@ -594,7 +677,7 @@ impl Revision {
                     // Undo can then rejoin the two original slices for free.
                     if p.data.len() <= 512 && data.len() <= 512 && p.bytes.len() + size <= 512 {
                         let n = p.bytes.len() + size;
-                        p.data = join(n, [p.text(), &data[bytes]].into_iter());
+                        p.data = Text::join(n, [p.text(), &data[bytes]].into_iter());
                         p.bytes = 0..n;
                         start += size;
                         return;
@@ -609,7 +692,10 @@ impl Revision {
             };
             push(&left.data, left.bytes.start..a);
             if !text.is_empty() {
-                push(&Arc::from(text), 0..text.len());
+                push(
+                    &Text::join(text.len(), std::iter::once(text)),
+                    0..text.len(),
+                );
             }
             push(&right.data, b..right.bytes.end);
             for p in &pieces[last + 1..] {
@@ -617,16 +703,20 @@ impl Revision {
             }
             if let [p] = next.as_slice() {
                 if p.bytes.len() == p.data.len() {
-                    return Some(p.data.clone().into());
+                    return Some(Self(Storage::Flat(p.data.clone())));
                 }
             }
             // Repeated deletes must not pin a large, nearly empty allocation.
             if len <= 4096 || next.iter().any(|piece| piece.data.len() / 2 > len) {
-                return Some(join(len, next.iter().map(Piece::text)).into());
+                return Some(Self(Storage::Flat(Text::join(
+                    len,
+                    next.iter().map(Piece::text),
+                ))));
             }
             Some(Self(Storage::Split(Arc::new(Split {
                 len,
                 editable: matches!(&self.0, Storage::Split(s) if s.editable),
+                syntax: Syntax::default(),
                 pieces: Mutex::new(Some(Arc::new(next))),
                 borrowed: OnceLock::new(),
                 exact: OnceLock::new(),
@@ -664,7 +754,7 @@ impl Revision {
 
     pub fn equals(&self, text: &str) -> bool {
         if let Storage::Flat(current) = &self.0 {
-            return std::ptr::eq(current.as_ref(), text) || current.as_ref() == text;
+            return std::ptr::eq(&current.text, text) || current.text == *text;
         }
         self.len() == text.len()
             && self.with_pieces(|pieces| {
@@ -723,6 +813,69 @@ impl PartialEq<Arc<str>> for Revision {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The allocation of a text nobody has edited.
+    fn allocation(revision: &Revision) -> std::sync::Weak<Text> {
+        match &revision.0 {
+            Storage::Flat(text) => Arc::downgrade(text),
+            Storage::Split(_) => panic!("a new text is flat"),
+        }
+    }
+
+    #[test]
+    fn a_text_and_its_syntax_share_one_allocation() {
+        for text in ["", "x", "雪", &"{\"a\": 1}".repeat(2000)] {
+            let revision = Revision::from(text);
+            assert_eq!(&*revision, text);
+            assert_eq!(revision.json_syntax(), JsonSyntax::Unknown);
+            let shared = revision.clone();
+            shared.set_json_syntax(true);
+            assert_eq!(revision.json_syntax(), JsonSyntax::Clean);
+            shared.set_json_syntax(false);
+            assert_eq!(revision.json_syntax(), JsonSyntax::HasIssues);
+            // Equal text elsewhere has its own byte.
+            assert_eq!(Revision::from(text).json_syntax(), JsonSyntax::Unknown);
+            assert_eq!(
+                std::mem::size_of_val(&*allocation(&revision).upgrade().unwrap()),
+                text.len() + 1
+            );
+        }
+        assert_eq!(std::mem::size_of::<Revision>(), 16);
+    }
+
+    /// An edit is another text, also when it reuses the bytes of the old one.
+    #[test]
+    fn an_edit_forgets_what_was_known_about_the_old_text() {
+        for (size, editable) in [(100, false), (9000, false), (90_000, true)] {
+            let text = format!("[{}]", " ".repeat(size));
+            let mut revision = if editable {
+                Revision::editable(text)
+            } else {
+                Revision::from(text)
+            };
+            for _ in 0..4 {
+                revision.set_json_syntax(true);
+                let at = revision.len() - 1;
+                revision = revision.replace(at..at, " ").unwrap();
+                assert_eq!(revision.json_syntax(), JsonSyntax::Unknown);
+                // Joins the pieces, in place where it can.
+                assert!(revision.ends_with(" ]"));
+                assert_eq!(revision.json_syntax(), JsonSyntax::Unknown);
+            }
+            // Deleting down to one piece must not find an old answer either.
+            revision.set_json_syntax(true);
+            let half = revision.len() / 2;
+            let short = revision.replace(half..revision.len(), "").unwrap();
+            assert_eq!(short.json_syntax(), JsonSyntax::Unknown);
+        }
+        // Undo that gives back the first text gives back what it knew.
+        let first = Revision::from("[1]".repeat(4000));
+        first.set_json_syntax(false);
+        let undone = first.replace(1..1, "2").unwrap().replace(1..2, "").unwrap();
+        assert!(undone.same(&first));
+        assert_eq!(undone.json_syntax(), JsonSyntax::HasIssues);
+    }
+
     #[test]
     fn compare_across_pieces_without_materializing() {
         let r = Revision::from("a".repeat(8192))
@@ -748,8 +901,7 @@ mod tests {
         let copy = split.clone();
         let reader = std::thread::spawn(move || {
             assert_eq!(copy.slice(1..10), "雪😀\r\n");
-            assert_eq!(copy.materialize_arc().as_ref(), copy.as_ref());
-            assert_eq!(copy.materialize_arc().as_ptr(), copy.as_ptr());
+            assert_eq!(copy.to_arc().as_ref(), copy.as_ref());
             assert_eq!(copy.contiguous().unwrap().as_ptr(), copy.as_ptr());
         });
         reader.join().unwrap();
@@ -826,9 +978,8 @@ mod tests {
 
     #[test]
     fn undo_rejoins_the_original_and_large_deletes_release_it() {
-        let original: Arc<str> = "abc".repeat(8192).into();
-        let weak = Arc::downgrade(&original);
-        let source = Revision::from(original);
+        let source = Revision::from("abc".repeat(8192));
+        let weak = allocation(&source);
         let undo = source
             .replace(1..1, "雪")
             .unwrap()
@@ -867,7 +1018,7 @@ mod tests {
         expected.replace_range(4..5, "λ");
         assert_eq!(revision.as_ref(), expected);
         assert_eq!(previous.as_ref(), "😀a雪".repeat(12_000));
-        assert_eq!(revision.materialize_arc().as_ref(), expected);
+        assert_eq!(revision.to_arc().as_ref(), expected);
     }
 
     #[test]
@@ -898,19 +1049,20 @@ mod tests {
         rev = rev.replace(rev.len()..rev.len(), "β").unwrap();
         assert_eq!(rev.as_ptr().wrapping_add(2), addr);
         assert_eq!(rev.as_ref(), format!("α{input}β"));
-        assert_eq!(rev.materialize_arc().as_ref(), rev.as_ref());
+        assert_eq!(rev.to_arc().as_ref(), rev.as_ref());
         let mut exact = Revision::from(input);
         let ptr = exact.as_ptr();
         exact = exact.replace(6..9, "abc").unwrap();
-        assert_eq!(exact.materialize_arc().as_ptr(), ptr);
+        assert_eq!(exact.as_ptr(), ptr);
         assert_eq!(&exact[6..9], "abc");
     }
 
     #[test]
     fn full_scans_preserve_pieces_and_allow_reentrant_reads() {
-        let input: Arc<str> = "😀\r\n".repeat(4096).into();
-        let weak = Arc::downgrade(&input);
-        let rev = Revision::from(input).replace(4..6, "雪").unwrap();
+        let input = Revision::from("😀\r\n".repeat(4096));
+        let weak = allocation(&input);
+        let rev = input.replace(4..6, "雪").unwrap();
+        drop(input);
         let expected = "😀雪".to_owned() + &"😀\r\n".repeat(4095);
         let mut output = String::new();
         rev.for_each_chunk(|chunk| output.push_str(chunk));
@@ -927,9 +1079,8 @@ mod tests {
 
     #[test]
     fn edits_are_independent_and_conversion_releases_old_storage() {
-        let text: Arc<str> = "😀a\r\n".repeat(4096).into();
-        let weak = Arc::downgrade(&text);
-        let mut rev = Revision::from(text);
+        let mut rev = Revision::from("😀a\r\n".repeat(4096));
+        let weak = allocation(&rev);
         let mut expected = rev.to_string();
         for i in 0..250 {
             let at = expected.floor_char_boundary((i * 401) % expected.len());

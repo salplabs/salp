@@ -4,9 +4,9 @@
 
 use salp_analysis::queries::json_diagnostics;
 use salp_bedrock::index_queries::{parsed_document, IndexDatabase};
-use salp_pipeline::{load_json_document, BuiltinLoadError, LoadOutput, ModuleContent};
+use salp_pipeline::{load_json_text, BuiltinLoadError, LoadOutput};
 use salp_project_config::BuildMode;
-use salp_source::{json_document, Database, SourceFile};
+use salp_source::{Database, SourceFile};
 use std::sync::Arc;
 
 fn entity(identifier: &str) -> Arc<str> {
@@ -18,9 +18,9 @@ fn entity(identifier: &str) -> Arc<str> {
 
 #[allow(clippy::result_large_err)] // the loader's own error type
 fn load(db: &Database, file: SourceFile) -> Result<LoadOutput, BuiltinLoadError> {
-    load_json_document(
+    load_json_text(
         file.path(db).as_str().into(),
-        json_document(db, file),
+        file.revision(db),
         BuildMode::Production,
         &Default::default(),
     )
@@ -28,11 +28,10 @@ fn load(db: &Database, file: SourceFile) -> Result<LoadOutput, BuiltinLoadError>
 
 fn read_all(db: &IndexDatabase, file: SourceFile) -> Arc<salp_json::JsonDocument> {
     let loaded = load(db, file).unwrap();
-    let ModuleContent::Document { document, .. } = loaded.content else {
-        panic!("an untransformed JSON load stays a document");
-    };
     assert!(json_diagnostics(db, file).is_empty());
-    assert!(Arc::ptr_eq(&document, &parsed_document(db, file).document));
+    let document = Arc::clone(&parsed_document(db, file).document);
+    let text = loaded.content.json_text().unwrap();
+    assert!(text.same(document.revision()));
     assert_eq!(document.source().as_ptr(), file.revision(db).as_ptr());
     document
 }
@@ -131,63 +130,6 @@ fn a_malformed_revision_is_parsed_once_and_rejected_only_by_strict_consumers() {
     read_all(&db, file);
 }
 
-/// The build and language engines of one root run on separate databases but
-/// share a parse store: a parse one engine holds serves the other. The index
-/// reads every file once and holds none, so an unopened project costs no
-/// syntax trees.
-#[test]
-fn build_and_language_engines_of_one_root_share_the_parses_they_hold() {
-    let store = salp_analysis::ArtifactStore::new();
-    let text = entity("demo:shared");
-    let index = || {
-        let mut analysis = salp_analysis::Analysis::try_new().unwrap();
-        analysis.share_artifacts(Arc::clone(&store), None);
-        analysis
-            .install_project(salp_analysis::WorkspaceSnapshot {
-                root_uri: "file:///workspace".into(),
-                config_source: OUTPUT_CONFIG.into(),
-                files: vec![salp_analysis::WorkspaceFileEntry {
-                    bytes: None,
-                    path: "BP/entities/demo.json".into(),
-                    source: Arc::clone(&text).into(),
-                }],
-                revision: 0,
-            })
-            .unwrap();
-        analysis.project_index().unwrap();
-        analysis
-    };
-    let _first = index();
-
-    let mut capture = salp_project::SourceCapture::new();
-    capture.share_artifacts(Arc::clone(&store));
-    let upsert = |text: Arc<str>| salp_workspace::ProjectChange::Upsert {
-        path: "BP/entities/demo.json".into(),
-        source: salp_workspace::SourceContent::Text(text.into()),
-    };
-    capture.apply_source_changes([upsert(Arc::clone(&text))]);
-    let file = capture.file("BP/entities/demo.json").unwrap();
-    let loaded = load(capture.db(), file).unwrap();
-    let ModuleContent::Document { document, .. } = loaded.content else {
-        panic!("an untransformed JSON load stays a document");
-    };
-    assert_eq!(store.hits(), 0, "the index kept a closed file's parse");
-    assert!(std::ptr::eq(document.source(), text.as_ref()));
-
-    // The build's module holds its document, so an index made now reads it.
-    let _second = index();
-    assert_eq!(store.hits(), 1, "the index reused the build's parse");
-
-    // Equal text in another allocation keeps the input's allocation, so
-    // nothing runs again and the store is not consulted.
-    let copy: Arc<str> = Arc::from(text.as_ref());
-    capture.apply_source_changes([upsert(copy)]);
-    let after = capture.file("BP/entities/demo.json").unwrap();
-    assert_eq!(file, after);
-    assert_eq!(after.revision(capture.db()).as_ptr(), text.as_ptr());
-    assert_eq!(store.hits(), 1);
-}
-
 const OUTPUT_CONFIG: &str = r#"{"name":"test","packs":{"behaviorPack":"BP"}}"#;
 
 /// The language engine indexes a build's effective outputs: a generated file
@@ -223,8 +165,6 @@ fn the_index_reads_fresh_build_outputs_instead_of_authored_files() {
     };
     assert_eq!(identifiers(&analysis), ["demo:authored".to_owned()].into());
 
-    let generated = salp_json::JsonDocument::parse(entity("demo:generated"));
-    let generated = std::sync::Arc::new(generated);
     store.publish_outputs(
         store.begin_outputs(),
         salp_analysis::OutputProvenance::Development {
@@ -241,21 +181,18 @@ fn the_index_reads_fresh_build_outputs_instead_of_authored_files() {
             },
             salp_analysis::EffectiveOutput {
                 path: "BP/entities/generated.json".into(),
-                text: generated.revision().clone(),
+                text: entity("demo:generated").into(),
                 authored: None,
                 inputs: Vec::new(),
                 global: false,
             },
         ],
-        std::slice::from_ref(&generated),
     );
     assert!(analysis.commit_project_now());
     assert_eq!(
         identifiers(&analysis),
         ["demo:built".to_owned(), "demo:generated".to_owned()].into()
     );
-    // The generated document was published by the build and not parsed again.
-    assert!(store.hits() >= 1);
 
     // Editing the authored file makes its output stale: authored facts return.
     assert!(analysis.apply_workspace_file_change(
@@ -324,7 +261,6 @@ fn unused_translation_keys_read_generated_content() {
                 inputs,
                 global: false,
             }],
-            &[],
         );
     };
     publish(generator, false);
@@ -417,7 +353,6 @@ fn outputs_are_up_to_date_for_the_editor_that_holds_them() {
                 ],
                 global: false,
             }],
-            &[],
         );
     };
     let built = |analysis: &mut salp_analysis::Analysis| {
@@ -527,7 +462,6 @@ fn files_a_build_changed_without_a_mark_wait_for_the_next_one() {
             inputs: Vec::new(),
             global: false,
         }],
-        &[],
     );
     analysis.commit_project_now();
     assert_eq!(event(&analysis), salp_bedrock::Lookup::Found);
@@ -585,7 +519,6 @@ fn unused_files_wait_for_the_build_of_what_may_name_them() {
                 copied(ITEM, &item),
                 copied("BP/loot_tables/orphan.json", &table),
             ],
-            &[],
         );
         analysis.commit_project_now();
         assert_eq!(analysis.unused_files().0.len(), 1);
@@ -602,7 +535,6 @@ fn unused_files_wait_for_the_build_of_what_may_name_them() {
             editor: None,
         },
         vec![reading, copied("BP/loot_tables/orphan.json", &table)],
-        &[],
     );
     analysis.commit_project_now();
     assert_eq!(analysis.unused_files().0.len(), 1);
@@ -651,7 +583,6 @@ fn an_output_spelled_in_other_case_replaces_its_authored_file() {
             inputs: Vec::new(),
             global: false,
         }],
-        &[],
     );
     assert!(analysis.commit_project_now());
     let mut identifiers = std::collections::BTreeSet::new();
@@ -706,7 +637,6 @@ fn a_stale_output_still_declares_its_properties() {
             inputs: Vec::new(),
             global: false,
         }],
-        &[],
     );
     assert!(analysis.commit_project_now());
     let unknown = |analysis: &mut salp_analysis::Analysis| {
@@ -773,7 +703,6 @@ fn an_output_is_stale_once_a_source_it_read_changes() {
             inputs: vec![("BP/other/base.json".into(), Arc::clone(&base).into())],
             global: false,
         }],
-        &[],
     );
     let has = |analysis: &salp_analysis::Analysis, identifier: &str| {
         let mut found = false;
@@ -852,7 +781,6 @@ fn generated_outputs_keep_last_good_facts_and_coarse_outputs_yield() {
                 global: true,
             },
         ],
-        &[],
     );
     let has = |analysis: &salp_analysis::Analysis, identifier: &str| {
         let mut found = false;
@@ -925,7 +853,6 @@ fn outputs_of_sources_the_project_never_holds_are_indexed() {
             output("deleted", "BP/entities/deleted.gen.ts"),
             output("deleted_language", "BP/entities/deleted.rock"),
         ],
-        &[],
     );
     analysis.commit_project_now();
     let declared = |analysis: &salp_analysis::Analysis| {
@@ -988,7 +915,6 @@ fn stale_outputs_still_use_translation_keys() {
             inputs: Vec::new(),
             global: false,
         }],
-        &[],
     );
     analysis.commit_project_now();
     assert!(used(&analysis));
@@ -1042,7 +968,6 @@ async fn files_of_custom_loaders_may_define_names_until_they_are_built() {
                 inputs: Vec::new(),
                 global: false,
             }],
-            &[],
         );
     };
     let publish = || publish_as(store.begin_outputs());
@@ -1130,7 +1055,6 @@ fn the_index_adopts_only_its_editor_lane_and_matching_configuration() {
                 inputs: Vec::new(),
                 global: false,
             }],
-            &[],
         );
     };
     let mut first = editor("first");

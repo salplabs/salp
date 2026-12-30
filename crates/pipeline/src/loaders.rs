@@ -7,8 +7,8 @@ use std::sync::Arc;
 use camino::{Utf8Path, Utf8PathBuf};
 use miette::Diagnostic;
 use salp_json::{
-    parse_line_top_level_comment, parse_revision_comment, JsonDocument, JsonParseError,
-    TransformerParseDiagnostic,
+    parse_line_top_level_comment, parse_revision_comment, JsonDocument, JsonParseError, JsonSyntax,
+    Revision, TransformerParseDiagnostic,
 };
 use salp_project_config::BuildMode;
 use thiserror::Error;
@@ -127,7 +127,7 @@ pub fn add_option_transformers(
 /// add the transformers its loader's `options.transformers` lists.
 ///
 /// Every mode rejects malformed JSON. Development builds without transformers
-/// keep the authored bytes and reuse the parsed value for any later JSON consumer.
+/// keep the authored bytes.
 pub fn load_json(
     path: &Utf8Path,
     bytes: &[u8],
@@ -135,22 +135,27 @@ pub fn load_json(
     options: &std::collections::BTreeMap<String, serde_json::Value>,
 ) -> Result<LoadOutput, BuiltinLoadError> {
     let source = std::str::from_utf8(bytes)?;
-    load_json_document(path, Arc::new(JsonDocument::parse(source)), mode, options)
+    load_json_text(path, &source.into(), mode, options)
 }
 
-/// [`load_json`] over a document another consumer already parsed: the
-/// recovered parse is accepted only when strict, never parsed again, and the
-/// module shares the document and its source allocation.
-pub fn load_json_document(
+/// [`load_json`] over text another owner holds, which the module shares. Text
+/// known to be clean is not parsed. A parse made here stays with a module that
+/// asks for transformers, which read it next.
+pub fn load_json_text(
     path: &Utf8Path,
-    document: Arc<JsonDocument>,
+    source: &Revision,
     mode: BuildMode,
     options: &std::collections::BTreeMap<String, serde_json::Value>,
 ) -> Result<LoadOutput, BuiltinLoadError> {
-    let stmts = parse_revision_comment(document.revision())
-        .map_err(|error| error.into_diagnostic(path.as_str(), document.source()))?;
+    let stmts = parse_revision_comment(source)
+        .map_err(|error| error.into_diagnostic(path.as_str(), source))?;
     let output_path = json_output_path(path);
-    if let Some(error) = salp_json::JsonParseError::from_document(&document, Some(path.as_str())) {
+    let document = (source.json_syntax() != JsonSyntax::Clean)
+        .then(|| Arc::new(JsonDocument::parse(source.clone())));
+    if let Some(error) = document
+        .as_ref()
+        .and_then(|document| JsonParseError::from_document(document, Some(path.as_str())))
+    {
         return Err(error.into());
     }
     let mut transformers: Vec<_> = stmts
@@ -161,15 +166,21 @@ pub fn load_json_document(
         .map_err(|error| BuiltinLoadError::Options(error.to_string()))?;
     // Without statements of its own, a development file keeps its authored
     // bytes unless a transformer its loader lists edits it.
-    if stmts.is_empty() && mode == BuildMode::Debug {
-        let content = ModuleContent::shared_document(document, true);
-        return Ok(LoadOutput::plain(content, transformers, output_path, true));
-    }
+    let passthrough = stmts.is_empty() && mode == BuildMode::Debug;
+    let content = match document {
+        Some(document) if !transformers.is_empty() => {
+            ModuleContent::shared_document(document, passthrough)
+        }
+        _ => ModuleContent::Source {
+            text: source.clone(),
+            passthrough,
+        },
+    };
     Ok(LoadOutput::plain(
-        ModuleContent::shared_document(document, false),
+        content,
         transformers,
         output_path,
-        false,
+        passthrough,
     ))
 }
 
@@ -265,7 +276,7 @@ mod tests {
         assert_eq!(dev.output_path, Utf8PathBuf::from("BP/entities/pig.json"));
         assert!(matches!(
             dev.content,
-            ModuleContent::Document {
+            ModuleContent::Source {
                 passthrough: true,
                 ..
             }
@@ -283,7 +294,7 @@ mod tests {
 
         let source = b"{ \"name\":   \"pig\" }";
         let loaded = load_json(path, source, BuildMode::Debug, &Default::default()).unwrap();
-        let ModuleContent::Document {
+        let ModuleContent::Source {
             passthrough: true, ..
         } = &loaded.content
         else {
@@ -294,13 +305,17 @@ mod tests {
     }
 
     #[test]
-    fn development_json_with_transformers_is_parsed() {
+    fn a_transformed_file_keeps_the_parse_its_load_made() {
         let path = Utf8Path::new("BP/entities/pig.json");
         let source = b"/** @omit */\n{ \"name\": \"pig\" }";
         let loaded = load_json(path, source, BuildMode::Debug, &Default::default()).unwrap();
         assert!(!loaded.passthrough);
         assert_eq!(loaded.transformers[0].name, "omit");
+        assert!(matches!(loaded.content, ModuleContent::Document { .. }));
         assert_eq!(loaded.content.to_json(), Some(json!({"name": "pig"})));
+        let known = loaded.content.json_text().unwrap();
+        let again = load_json_text(path, known, BuildMode::Debug, &Default::default()).unwrap();
+        assert!(matches!(&again.content, ModuleContent::Source { text, .. } if text.same(known)));
     }
 
     #[test]

@@ -30,6 +30,9 @@ pub fn encode_with_strings(
     strings: impl salp_json::StringWriter,
 ) -> Vec<u8> {
     match content {
+        ModuleContent::Source {
+            passthrough: false, ..
+        } => encode_with_strings(&content.opened(), mode, strings),
         // Unwritten documents encode from the arena: literals verbatim.
         ModuleContent::Document {
             document,

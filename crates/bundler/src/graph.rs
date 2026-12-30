@@ -19,7 +19,7 @@ use crate::{
     CompiledBatch, CompiledModule, ModuleInput, ModuleOptions, SourceMapMode,
 };
 use camino::{Utf8Path, Utf8PathBuf};
-use salp_fs::ProjectFs;
+use salp_fs::{ProjectFs, Revision};
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, OnceLock};
 
@@ -64,11 +64,10 @@ pub(crate) struct GraphTopology {
 #[derive(Debug, Clone)]
 struct NodePayload {
     path: Arc<str>,
-    /// Shared backing of the source text that produced `raw`.
-    /// When `from_host` is true, `Arc::ptr_eq` checks detect unchanged sources
-    /// in O(1); keeping the `Arc<str>` also lets native-ESM bundles lazily
+    /// The source text that produced `raw`. When `from_host` is true it is the
+    /// host's own text, so an unchanged source is found in O(1); keeping it also lets native-ESM bundles lazily
     /// materialize un-hoisted ESM from template-compiled nodes.
-    source_text: Arc<str>,
+    source_text: Revision,
     from_host: bool,
     /// Compiled module before glob expansion.
     raw: Arc<CompiledModule>,
@@ -120,35 +119,35 @@ pub(crate) struct GraphUpdate {
     pub dirty_nodes: Vec<usize>,
 }
 
-/// Read source text as `Arc<str>` with zero copy when already held by the host.
+/// Read source text, without a copy when the host already holds it.
 async fn read_source_shared(
     fs: &dyn ProjectFs,
     path: &Utf8Path,
     entry_bytes: Option<&[u8]>,
     ctx: &BundleContext<'_>,
-) -> Result<(Arc<str>, bool), BundleError> {
-    // Prefer host-owned Arc<str> (zero copy, zero UTF-8 validation, pointer-comparable).
+) -> Result<(Revision, bool), BundleError> {
+    // The host's own text needs no copy and no validation, and is known again.
     if let Some(text) = ctx.source_text(path) {
         return Ok((text, true));
     }
     if let Some(bytes) = entry_bytes {
         let s =
             std::str::from_utf8(bytes).map_err(|e| BundleError::other(format!("{path}: {e}")))?;
-        return Ok((Arc::<str>::from(s), false));
+        return Ok((Revision::from(s), false));
     }
     if let Some(bytes) = ctx.sources.and_then(|sources| sources.bytes(path)) {
         let s =
             std::str::from_utf8(bytes).map_err(|e| BundleError::other(format!("{path}: {e}")))?;
-        return Ok((Arc::<str>::from(s), false));
+        return Ok((Revision::from(s), false));
     }
     let raw = fs.read(path).await?;
     let text = String::from_utf8(raw).map_err(|e| BundleError::other(format!("{path}: {e}")))?;
-    Ok((Arc::<str>::from(text), false))
+    Ok((Revision::from(text), false))
 }
 
 fn compile_modules<'a>(
     compiler: Option<&dyn crate::Compiler>,
-    items: impl ExactSizeIterator<Item = (&'a Utf8Path, &'a Arc<str>)>,
+    items: impl ExactSizeIterator<Item = (&'a Utf8Path, &'a Revision)>,
     external: &BTreeSet<String>,
     options: ModuleOptions,
 ) -> CompiledBatch {
@@ -417,7 +416,7 @@ async fn refresh_node(
     fs: &dyn ProjectFs,
     old_payload: &NodePayload,
     old_edges: &NodeEdges,
-    (source_text, from_host): (Arc<str>, bool),
+    (source_text, from_host): (Revision, bool),
     raw: Arc<CompiledModule>,
     scope: RefreshScope,
     topo: &GraphTopology,
@@ -888,7 +887,7 @@ impl EntryGraph {
             || !dirty_glob_nodes.is_empty()
             || !dirty_dynamic_nodes.is_empty();
 
-        let mut to_compile: Vec<(usize, Arc<str>, bool)> =
+        let mut to_compile: Vec<(usize, Revision, bool)> =
             Vec::with_capacity(dirty_content_nodes.len());
         for &node_id in &dirty_content_nodes {
             let old = &prev.payloads[node_id];
@@ -905,12 +904,12 @@ impl EntryGraph {
                 };
             // Pointer-equal source text means zero work needed for this node.
             if from_host {
-                if old.from_host && Arc::ptr_eq(&old.source_text, &source) {
+                if old.from_host && old.source_text.same(&source) {
                     continue;
                 }
             } else if node_id == 0 {
                 // When entry came from raw bytes (not host Arc), skip if unchanged.
-                if old.source_text.as_ref() == source.as_ref() {
+                if old.source_text == source {
                     continue;
                 }
             }
@@ -927,7 +926,7 @@ impl EntryGraph {
             ModuleOptions::bundle(ctx.mapped),
         );
 
-        let mut recompiled: Vec<(usize, Arc<str>, bool, Arc<CompiledModule>)> =
+        let mut recompiled: Vec<(usize, Revision, bool, Arc<CompiledModule>)> =
             Vec::with_capacity(to_compile.len());
         for ((node_id, source, from_host), compiled) in to_compile.into_iter().zip(compiled_results)
         {
@@ -986,7 +985,7 @@ impl EntryGraph {
         // Step 4: TOPOLOGY-CHANGED PATH — reuse all clean compiled nodes and clean edges,
         // re-evaluating only dirty/newly-discovered modules and running a fast DFS.
         let mut reusable: BTreeMap<Arc<str>, BuiltNode> = BTreeMap::new();
-        let recompiled_map: BTreeMap<usize, (Arc<str>, bool, Arc<CompiledModule>)> = recompiled
+        let recompiled_map: BTreeMap<usize, (Revision, bool, Arc<CompiledModule>)> = recompiled
             .into_iter()
             .map(|(id, src, fh, raw)| (id, (src, fh, raw)))
             .collect();
@@ -1029,10 +1028,10 @@ impl EntryGraph {
             }
             let (source_text, from_host, raw) = match recompiled_map.get(&node_id) {
                 Some((text, from_host, compiled)) => {
-                    (Arc::clone(text), *from_host, Arc::clone(compiled))
+                    (text.clone(), *from_host, Arc::clone(compiled))
                 }
                 None => (
-                    Arc::clone(&old_payload.source_text),
+                    old_payload.source_text.clone(),
                     old_payload.from_host,
                     Arc::clone(&old_payload.raw),
                 ),
@@ -1157,7 +1156,7 @@ async fn precompile_wavefront(
     let mut wave: Vec<(Arc<str>, bool)> = vec![(entry_key, true)];
 
     while !wave.is_empty() {
-        let mut loaded: Vec<(Arc<str>, Arc<str>, bool)> = Vec::with_capacity(wave.len());
+        let mut loaded: Vec<(Arc<str>, Revision, bool)> = Vec::with_capacity(wave.len());
         for (path_key, is_entry) in std::mem::take(&mut wave) {
             let utf8 = Utf8Path::new(path_key.as_ref());
             let explicit = is_entry.then_some(entry_bytes);

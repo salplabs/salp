@@ -478,13 +478,14 @@ pub(crate) fn query_load_file(
         return Ok(None);
     };
     let options = capture.loader_options(loader);
-    let mut output = capture.load(file, builtin, mode, options)?;
+    let revision = file.revision(capture.db());
+    let mut output = crate::queries::load_text(path, revision, builtin, mode, &options)?;
     if let Some(loader) = loader {
         finish_load(
             registry,
             loader,
             path,
-            salp_pipeline::TransformerSource::Text(file.revision(capture.db())),
+            salp_pipeline::TransformerSource::Text(revision),
             files,
             &mut output,
         )?;
@@ -507,7 +508,9 @@ pub(crate) fn finish_load(
     // A document a transformer changes is written from its content, not
     // copied as authored.
     if !output.transformers.is_empty() {
-        if let salp_pipeline::ModuleContent::Document { passthrough, .. } = &mut output.content {
+        if let ModuleContent::Source { passthrough, .. }
+        | ModuleContent::Document { passthrough, .. } = &mut output.content
+        {
             *passthrough = false;
             output.passthrough = false;
         }
@@ -715,8 +718,8 @@ pub(crate) async fn process_virtual_inputs(
         }
 
         // Generated text loads like authored text: through a pure builtin,
-        // from an input that keeps its identity, so an unchanged file reuses
-        // its parse and loaded result.
+        // from an input that keeps its text, so an unchanged file is not
+        // parsed again.
         let text = std::str::from_utf8(&work.bytes)
             .ok()
             .filter(|_| query_builtin(pipeline.registry(), Some(loader)).is_some());
@@ -937,15 +940,7 @@ pub(crate) fn insert_virtual_node(
 
 /// Whether `loaded` is what `prior` was loaded from, by `root` and `loader`.
 fn emits_same(prior: &ModuleNode, root: &Utf8Path, loader: &str, loaded: &LoadOutput) -> bool {
-    let same_content = match (&prior.source_content, &loaded.content) {
-        // A retained load hands back the same document.
-        (
-            ModuleContent::Document { document: a, .. },
-            ModuleContent::Document { document: b, .. },
-        ) if Arc::ptr_eq(a, b) => true,
-        (a, b) => a.kind() == b.kind() && a.transformed_bytes() == b.transformed_bytes(),
-    };
-    same_content
+    prior.source_content.same_content(&loaded.content)
         && prior.generated_by.as_deref() == Some(root)
         && prior.loader == loader
         && prior.output_path == loaded.output_path

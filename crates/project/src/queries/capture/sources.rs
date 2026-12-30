@@ -47,6 +47,18 @@ fn state_of(source: &SourceContent) -> ProjectFileState {
     crate::build::fingerprint::source_state_from_source(source, None)
 }
 
+fn states_of(sources: &BTreeMap<PathKey, SourceContent>) -> BTreeMap<PathKey, ProjectFileState> {
+    let state = |(path, source): (&PathKey, &SourceContent)| (path.clone(), state_of(source));
+    #[cfg(feature = "native")]
+    if crate::cache::should_hash_in_parallel(sources.values().map(|source| source.bytes().len())) {
+        use rayon::prelude::*;
+        let sources: Vec<_> = sources.iter().collect();
+        let states: Vec<_> = sources.into_par_iter().map(state).collect();
+        return states.into_iter().collect();
+    }
+    sources.iter().map(state).collect()
+}
+
 fn text(source: Option<&SourceContent>) -> Option<salp_source::Revision> {
     match source? {
         SourceContent::Text(text) => Some(text.clone()),
@@ -142,11 +154,6 @@ impl SourceCapture {
     /// A text overlay over binary saved content still reaches the queries.
     fn put(&mut self, path: PathKey, lanes: Lanes) {
         let binary = |lane: &Option<SourceContent>| matches!(lane, Some(SourceContent::Binary(_)));
-        if !matches!(lanes.effective(), Some(SourceContent::Text(_))) {
-            if let Some(file) = self.inputs.file(path.as_str()) {
-                self.loads.forget(file);
-            }
-        }
         if binary(&lanes.disk) || binary(&lanes.overlay) {
             let overlay = match lanes.effective() {
                 Some(SourceContent::Text(text)) => Some(text.clone()),
@@ -377,11 +384,7 @@ impl SourceCapture {
                 return;
             }
             self.revision += 1;
-            self.replace_file_states(
-                next.iter()
-                    .map(|(path, source)| (path.clone(), state_of(source)))
-                    .collect(),
-            );
+            self.replace_file_states(states_of(&next));
             for (path, source) in next {
                 self.put(
                     path,

@@ -3233,7 +3233,6 @@ fn a_finished_build_is_reported_once() {
                 inputs: vec![("BP/mobs.gen.ts".into(), inputs.into())],
                 global: false,
             }],
-            &[],
         );
     };
     publish("mobs()");

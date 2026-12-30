@@ -50,7 +50,7 @@ async fn evaluate(files: &[(&str, &str)]) -> (Result<Vec<String>, BuildError>, V
         .prepare_build(&BuiltinPipeline::new())
         .await
         .map(|_| {
-            let (outputs, _) = session.effective_outputs(false);
+            let outputs = session.effective_outputs(false);
             outputs
                 .into_iter()
                 .map(|output| output.path.to_string())

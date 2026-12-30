@@ -206,15 +206,12 @@ fn freezing_a_release_keeps_text_without_the_editable_arena() {
         "resource_pack",
     );
     let (document, tokens) = project.parsed_json(path).unwrap();
-    let source = document.revision().materialize_arc().clone();
+    let source = document.revision().clone();
     let arena = std::sync::Arc::downgrade(&document);
     drop((document, tokens));
     let layer = VanillaLayer::new(vanilla().version().clone(), project);
     assert!(arena.upgrade().is_none());
-    assert!(std::sync::Arc::ptr_eq(
-        &source,
-        &layer.source(path).unwrap()
-    ));
+    assert!(source.same(&layer.source(path).unwrap()));
 }
 
 #[test]

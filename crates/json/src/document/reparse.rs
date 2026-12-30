@@ -95,12 +95,16 @@ impl JsonDocument {
         };
         if let Some((leaf, document)) = self.edit_plain_text(&source, change) {
             let bytes = (change.new_end - change.start) as usize;
-            return Some((document, resized(leaf, true)?, bytes));
+            return Some((document.noted(), resized(leaf, true)?, bytes));
         }
         let (scalar, container) = self.innermost(change);
         if let Some((leaf, depth)) = scalar {
             if let Some(result) = self.splice_node(None, &source, change, leaf, depth) {
-                return Some((result.document, resized(leaf, false)?, result.parsed_bytes));
+                return Some((
+                    result.document.noted(),
+                    resized(leaf, false)?,
+                    result.parsed_bytes,
+                ));
             }
         }
         let (target, depth) = container?;
@@ -109,7 +113,7 @@ impl JsonDocument {
             None => JsonSourceIndex::lazy(source.clone()),
             Some(tokens) => JsonSourceIndex::from_tokens(tokens),
         });
-        Some((result.document, updated, result.parsed_bytes))
+        Some((result.document.noted(), updated, result.parsed_bytes))
     }
 
     /// An edit of plain characters within one string or name, the leaf

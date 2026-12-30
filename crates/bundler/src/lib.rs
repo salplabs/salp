@@ -162,10 +162,10 @@ impl BundleContext<'_> {
             .is_some()
     }
 
-    pub(crate) fn source_text(&self, path: &Utf8Path) -> Option<Arc<str>> {
+    pub(crate) fn source_text(&self, path: &Utf8Path) -> Option<salp_fs::Revision> {
         self.compiler
             .and_then(|compiler| match compiler.source(path) {
-                Some(SharedSource::Text(text)) => Some(text.materialize_arc().clone()),
+                Some(SharedSource::Text(text)) => Some(text),
                 _ => None,
             })
     }
@@ -964,7 +964,7 @@ pub trait Compiler: Sync {
     /// on both the template and source map settings.
     fn compile_batch(
         &self,
-        items: &[(&Utf8Path, &Arc<str>)],
+        items: &[(&Utf8Path, &salp_fs::Revision)],
         external: &BTreeSet<String>,
         options: ModuleOptions,
     ) -> CompiledBatch;

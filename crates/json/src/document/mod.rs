@@ -375,6 +375,20 @@ impl JsonDocument {
         parse::Parser::parse(source.into(), None)
     }
 
+    /// Whole texts parsed by this process, for tests that a text is parsed
+    /// once. Counted in debug builds only.
+    #[cfg(debug_assertions)]
+    #[doc(hidden)]
+    pub fn parses() -> usize {
+        parse::PARSES.load(std::sync::atomic::Ordering::Relaxed)
+    }
+
+    /// Leave what the parse found in the text, for whoever holds it.
+    fn noted(self) -> Self {
+        self.source.set_json_syntax(self.is_strict());
+        self
+    }
+
     /// The kind of `text` when it is exactly one valid scalar literal
     /// (string, number, `true`, `false` or `null`), without surrounding
     /// whitespace. Lexes the token; builds nothing.

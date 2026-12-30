@@ -6,9 +6,7 @@
 //! consumers decide acceptance from the recorded issues instead of parsing
 //! again. The editor token stream is scanned on first use, and only in a
 //! database made [`Database::with_editor_tokens`], so a build-only database
-//! never pays for tokens. Such a database has one parse consumer (the build
-//! loader), so [`json_document`] parses inline there and the file keeps
-//! nothing.
+//! never pays for tokens.
 //!
 //! A file holds at most the parse of its current text, shared by every
 //! snapshot of that revision and dropped with the last of them.
@@ -122,28 +120,21 @@ pub fn json_parse(db: &Database, file: SourceFile) -> &JsonParse {
             .parse_base(db)
             .as_ref()
             .and_then(|base| splice(base, source, tokens));
-        if let Some(parse) = spliced {
-            if let Some(store) = db.artifacts() {
-                store.insert_json(&parse.document);
-            }
-            return parse;
-        }
-        JsonParse {
-            document: parse_shared(db, source),
+        spliced.unwrap_or_else(|| JsonParse {
+            document: Arc::new(JsonDocument::parse(source.clone())),
             tokens: tokens.then(OnceLock::new),
             reparsed_bytes: None,
-        }
+        })
     })
 }
 
-/// The document of `file` for a single consumer: the shared [`json_parse`]
-/// when other engines read it too, else an inline parse that keeps the
-/// input's allocation and leaves nothing in the database.
+/// The document of `file`: the shared [`json_parse`] when editors read it too,
+/// else a parse that leaves nothing in the database.
 pub fn json_document(db: &Database, file: SourceFile) -> Arc<JsonDocument> {
     if db.editor_tokens() {
         return Arc::clone(json_parse(db, file).document());
     }
-    parse_shared(db, file.revision(db))
+    Arc::new(JsonDocument::parse(file.revision(db).clone()))
 }
 
 /// The document of `file` for a reader that takes what it needs and moves on,
@@ -158,21 +149,7 @@ pub fn json_read(db: &Database, file: SourceFile) -> Arc<JsonDocument> {
     if *file.overlay(db) || file.parse_base(db).is_some() {
         return Arc::clone(json_parse(db, file).document());
     }
-    parse_shared(db, file.revision(db))
-}
-
-/// The parse another engine of this root already holds, else a new one it can
-/// find in turn.
-fn parse_shared(db: &Database, source: &crate::Revision) -> Arc<JsonDocument> {
-    let store = db.artifacts();
-    if let Some(document) = store.and_then(|store| store.json(source)) {
-        return document;
-    }
-    let document = Arc::new(JsonDocument::parse(source.clone()));
-    if let Some(store) = store {
-        store.insert_json(&document);
-    }
-    document
+    Arc::new(JsonDocument::parse(file.revision(db).clone()))
 }
 
 /// The new revision as a splice of the change into the base parse; `None`

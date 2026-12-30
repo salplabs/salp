@@ -270,7 +270,6 @@ impl Speculation {
                 )
                 .await
                 .map_err(crate::error::build)?;
-                session.share_artifacts(Arc::clone(&artifacts));
                 session.skip_script_output(&pipeline);
                 Ok((
                     SpeculativeBuild {
@@ -453,7 +452,6 @@ impl SpeculativeBuild {
                 self.artifacts.begin_outputs(),
                 salp_source::OutputProvenance::RetiredConfig(config),
                 Vec::new(),
-                &[],
             );
         }
         self.reopen().await
@@ -489,7 +487,6 @@ impl SpeculativeBuild {
         {
             return false;
         }
-        self.session.share_artifacts(Arc::clone(&self.artifacts));
         self.session.skip_script_output(&pipeline);
         self.pipeline = pipeline;
         // The reopened session holds no graph and no overlays.
@@ -770,7 +767,7 @@ impl SpeculativeBuild {
             }
             return;
         }
-        let (outputs, documents) = self.session.effective_outputs(
+        let outputs = self.session.effective_outputs(
             salp_std::BuildPipeline::registry(&self.pipeline).has_project_global_hooks(),
         );
         if misses_held(&outputs) {
@@ -783,7 +780,6 @@ impl SpeculativeBuild {
                 editor: Some(owner.to_owned()),
             },
             outputs,
-            &documents,
         );
         self.published = Some(owner.to_owned());
     }
@@ -845,7 +841,7 @@ impl<'a, H: Host> CheckBuild<'a, H> {
                     .prepare_build(&pipeline)
                     .await
                     .map_err(crate::error::build)?;
-                let (outputs, _) = session.effective_outputs(false);
+                let outputs = session.effective_outputs(false);
                 let outputs = match &dash {
                     Some(dash) => dash.effective_outputs(outputs, |path| held.text(path)),
                     None => outputs,
@@ -1440,7 +1436,6 @@ mod tests {
                 editor: None,
             },
             Vec::new(),
-            &[],
         );
         assert!(project.output().is_none());
         project.request().await;

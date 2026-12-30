@@ -194,7 +194,7 @@ fn imported_entity_parts_reach_completions_and_diagnostics() {
     let client = format!("{ROOT}/{CLIENT_PATH}");
     analysis.open_document(client.clone(), "json".into(), 1, CLIENT.into(), false);
 
-    let (outputs, documents) = build.effective_outputs(false);
+    let outputs = build.effective_outputs(false);
     store.publish_outputs(
         store.begin_outputs(),
         salp_analysis::OutputProvenance::Development {
@@ -202,7 +202,6 @@ fn imported_entity_parts_reach_completions_and_diagnostics() {
             editor: Some("editor".into()),
         },
         outputs,
-        &documents,
     );
     assert!(
         analysis.commit_project_now(),

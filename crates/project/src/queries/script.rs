@@ -16,7 +16,7 @@ use std::sync::{Arc, Mutex};
 struct Compiled {
     external: BTreeSet<String>,
     options: ModuleOptions,
-    source: Arc<str>,
+    source: salp_source::Revision,
     module: Arc<CompiledModule>,
 }
 
@@ -316,7 +316,7 @@ impl<'a> ScriptSession<'a> {
     fn compile_one(
         &self,
         path: &Utf8Path,
-        source: &Arc<str>,
+        source: &salp_source::Revision,
         external: &BTreeSet<String>,
         options: ModuleOptions,
     ) -> Result<Arc<CompiledModule>, BundleError> {
@@ -337,13 +337,13 @@ impl<'a> ScriptSession<'a> {
         let module = Arc::new(options.compile(path, source, external)?);
         match last {
             Some(last) => {
-                compiled[last].source = Arc::clone(source);
+                compiled[last].source = source.clone();
                 compiled[last].module = Arc::clone(&module);
             }
             None => compiled.push(Compiled {
                 external: external.clone(),
                 options,
-                source: Arc::clone(source),
+                source: source.clone(),
                 module: Arc::clone(&module),
             }),
         }
@@ -439,7 +439,7 @@ impl Compiler for ScriptSession<'_> {
     }
     fn compile_batch(
         &self,
-        items: &[(&Utf8Path, &Arc<str>)],
+        items: &[(&Utf8Path, &salp_source::Revision)],
         external: &BTreeSet<String>,
         options: ModuleOptions,
     ) -> CompiledBatch {
@@ -578,6 +578,7 @@ impl Compiler for ScriptSession<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use salp_json::Revision;
     #[test]
     fn single_and_parallel_compiles_only_generate_requested_maps() {
         let mut capture = SourceCapture::new();
@@ -585,11 +586,11 @@ mod tests {
         let items = [
             (
                 Utf8Path::new("a.ts"),
-                &Arc::from("export const x: number = 1;"),
+                &Revision::from("export const x: number = 1;"),
             ),
             (
                 Utf8Path::new("b.ts"),
-                &Arc::from("export const y: number = 2;"),
+                &Revision::from("export const y: number = 2;"),
             ),
         ];
         let external = BTreeSet::new();
@@ -692,7 +693,7 @@ mod tests {
     }
 
     fn compile(session: &ScriptSession<'_>, path: &str, source: &str) -> Arc<CompiledModule> {
-        let items = [(Utf8Path::new(path), &Arc::from(source))];
+        let items = [(Utf8Path::new(path), &Revision::from(source))];
         let mut results =
             session.compile_batch(&items, &BTreeSet::new(), ModuleOptions::standard(true));
         results.pop().unwrap().unwrap()
@@ -716,7 +717,7 @@ mod tests {
             &compile(&session, a, "export const a: number = 1;")
         ));
         // The same text in another form, or with other externals, is another module.
-        let source = Arc::from("export const b = 3;");
+        let source = Revision::from("export const b = 3;");
         let items = [(Utf8Path::new(b), &source)];
         let external = BTreeSet::from(["x".to_owned()]);
         for (external, options) in [
@@ -727,7 +728,7 @@ mod tests {
             assert!(!Arc::ptr_eq(&next_b, other[0].as_ref().unwrap()));
         }
         // A module that failed compiles once its source is fixed.
-        let broken = Arc::from("export const =");
+        let broken = Revision::from("export const =");
         let items = [(Utf8Path::new(a), &broken)];
         let failed = session.compile_batch(&items, &BTreeSet::new(), ModuleOptions::standard(true));
         assert!(failed[0].is_err());
