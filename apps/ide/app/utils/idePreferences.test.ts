@@ -33,6 +33,18 @@ describe('preference definitions', () => {
     restored.dispose()
   })
 
+  it('stores nothing for a preference that was reset', () => {
+    const storage = memoryStorage()
+    const store = createPreferenceStore(storage)
+    const { key, default: initial } = IDE_PREFERENCES.editorMinimap
+    store.update('editorMinimap', !initial)
+    expect(storage.values.has(key)).toBe(true)
+    store.reset('editorMinimap')
+    expect(store.values.editorMinimap()).toBe(initial)
+    expect(storage.values.has(key)).toBe(false)
+    store.dispose()
+  })
+
   it('persists the bounded editor panel cache capacity and accepts disabling it', async () => {
     const storage = memoryStorage()
     const store = createPreferenceStore(storage)
