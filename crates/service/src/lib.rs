@@ -37,6 +37,8 @@ mod lint;
 mod live_reload;
 #[cfg(all(feature = "debugger", not(target_arch = "wasm32")))]
 mod minecraft_link;
+#[cfg(not(target_arch = "wasm32"))]
+mod pack_identity;
 mod paths;
 mod project;
 mod runtime;

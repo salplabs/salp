@@ -1237,7 +1237,13 @@ pub struct DebuggerModule {
     rename_all_fields = "camelCase"
 )]
 pub enum ContentLogRequest {
-    Read { path: Option<String> },
+    Read {
+        path: Option<String>,
+    },
+    Identify {
+        project_path: String,
+        folders: Vec<String>,
+    },
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -1248,17 +1254,24 @@ pub enum ContentLogRequest {
     rename_all_fields = "camelCase"
 )]
 pub enum ContentLogResponse {
+    /// Source folder for each known project pack, null for a verified foreign
+    /// pack. Unreadable or unrecognized folders are omitted.
+    Packs {
+        sources: BTreeMap<String, Option<String>>,
+    },
     Snapshot {
         paths: Vec<String>,
         path: Option<String>,
         text: String,
         start_offset: String,
         end_offset: String,
+        modified_ms: Option<f64>,
         truncated: bool,
     },
 }
 
 routes!(ContentLogRequest => ContentLogResponse {
+    Identify => Packs,
     Read => Snapshot,
 });
 
