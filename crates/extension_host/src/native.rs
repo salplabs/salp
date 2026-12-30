@@ -5,6 +5,7 @@
 //! advances the engine's epoch, so a running call checks its cancellation
 //! flag and time budget every tick instead of hanging the language server.
 
+use std::ops::Range;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, LazyLock, Mutex, OnceLock};
 use std::time::{Duration, Instant};
@@ -14,7 +15,7 @@ use wasmtime::{
     Strategy, TypedFunc, UpdateDeadline,
 };
 
-use crate::{ExtensionError, InputReads, MEMORY_LIMIT};
+use crate::{ExtensionError, InputReads, MEMORY_LIMIT, RETAINED_GROWTH};
 
 const TICK: Duration = Duration::from_millis(10);
 /// How long one editor call (projection, completion, formatting) may run:
@@ -62,7 +63,10 @@ static ENGINE: LazyLock<Engine> = LazyLock::new(|| {
     let mut config = Config::new();
     config
         .strategy(Strategy::Cranelift)
-        .epoch_interruption(true);
+        .epoch_interruption(true)
+        // Only system unwinders read these tables: traps and backtraces walk
+        // frame pointers. Windows requires them as part of its ABI.
+        .native_unwind_info(cfg!(windows));
     Engine::new(&config).expect("wasmtime supports this host")
 });
 
@@ -109,9 +113,55 @@ pub(crate) fn deserialize(bytes: &[u8]) -> Option<Module> {
 
 pub(crate) struct Guest {
     module: Module,
-    /// Idle instances. A call takes one, so concurrent calls never share a
-    /// guest's memory; a failed or cancelled call drops its instance.
-    idle: Mutex<Vec<Running>>,
+    pool: Mutex<Pool>,
+}
+
+/// Instances between calls. A call takes one, so concurrent calls never share
+/// a guest's memory; a failed or cancelled call drops its instance.
+#[derive(Default)]
+struct Pool {
+    idle: Vec<Running>,
+    /// Calls that hold a [`Lease`].
+    active: usize,
+}
+
+/// One call's use of the pool. Dropping it keeps `returned` for later calls.
+/// Once no call runs, one instance is enough: the rest of a parallel build's
+/// instances would hold their memory until the project closes.
+struct Lease<'a> {
+    pool: &'a Mutex<Pool>,
+    returned: Option<Running>,
+}
+
+impl<'a> Lease<'a> {
+    fn start(pool: &'a Mutex<Pool>) -> (Self, Option<Running>) {
+        let mut state = pool.lock().expect("guest pool");
+        state.active += 1;
+        let idle = state.idle.pop();
+        drop(state);
+        let lease = Self {
+            pool,
+            returned: None,
+        };
+        (lease, idle)
+    }
+}
+
+impl Drop for Lease<'_> {
+    fn drop(&mut self) {
+        // Unmapping guest memory happens after the lock is released.
+        let _surplus = {
+            let mut pool = self.pool.lock().expect("guest pool");
+            pool.active -= 1;
+            pool.idle.extend(self.returned.take());
+            if pool.active == 0 && pool.idle.len() > 1 {
+                let last = pool.idle.pop();
+                std::mem::replace(&mut pool.idle, last.into_iter().collect())
+            } else {
+                Vec::new()
+            }
+        };
+    }
 }
 
 struct State {
@@ -119,11 +169,15 @@ struct State {
     cancelled: Option<Arc<AtomicBool>>,
     deadline: Instant,
     inputs: Option<InputReads>,
+    /// The exported memory, once the guest has started.
+    memory: Option<Memory>,
 }
 
 struct Running {
     store: Store<State>,
     memory: Memory,
+    /// Bytes of memory after starting, before any call.
+    initial_memory: usize,
     alloc: TypedFunc<u32, u32>,
     call: TypedFunc<(u32, u32, u32), u32>,
 }
@@ -137,11 +191,11 @@ impl Guest {
         }
         let guest = Self {
             module,
-            idle: Mutex::new(Vec::new()),
+            pool: Mutex::default(),
         };
         // Check the exports and ABI version once, with the first instance.
         let running = guest.instantiate()?;
-        guest.idle.lock().expect("guest pool").push(running);
+        guest.pool.lock().expect("guest pool").idle.push(running);
         Ok(guest)
     }
 
@@ -152,6 +206,7 @@ impl Guest {
             limits: StoreLimitsBuilder::new().memory_size(MEMORY_LIMIT).build(),
             cancelled: None,
             inputs: None,
+            memory: None,
             deadline: Instant::now() + TIME_BUDGET,
         };
         let mut store = Store::new(engine(), state);
@@ -202,10 +257,13 @@ impl Guest {
                 salp_extension::wire::ABI_VERSION
             )));
         }
+        let memory = instance
+            .get_memory(&mut store, "memory")
+            .ok_or_else(|| export("memory"))?;
+        store.data_mut().memory = Some(memory);
         Ok(Running {
-            memory: instance
-                .get_memory(&mut store, "memory")
-                .ok_or_else(|| export("memory"))?,
+            memory,
+            initial_memory: memory.data_size(&store),
             alloc: typed(&instance, &mut store, "salp_alloc")
                 .ok_or_else(|| export("salp_alloc"))?,
             call: typed(&instance, &mut store, "salp_call").ok_or_else(|| export("salp_call"))?,
@@ -213,23 +271,46 @@ impl Guest {
         })
     }
 
+    /// Calls a hook and lends its response to `receive`, straight from the
+    /// guest's memory.
     pub(crate) fn call(
         &self,
         hook: u32,
         request: &[u8],
         cancelled: Option<&Arc<AtomicBool>>,
         inputs: Option<InputReads>,
-    ) -> Result<Vec<u8>, ExtensionError> {
-        let idle = self.idle.lock().expect("guest pool").pop();
+        receive: &mut dyn FnMut(&[u8]),
+    ) -> Result<(), ExtensionError> {
+        // A request that never starts leaves the idle instance alone.
+        if cancelled.is_some_and(|flag| flag.load(Ordering::Acquire)) {
+            return Err(ExtensionError::Cancelled);
+        }
+        let (mut lease, idle) = Lease::start(&self.pool);
         let mut running = match idle {
             Some(running) => running,
             None => self.instantiate()?,
         };
         running.store.data_mut().inputs = inputs;
         let response = running.call(hook, request, cancelled)?;
-        running.store.data_mut().inputs = None;
-        self.idle.lock().expect("guest pool").push(running);
-        Ok(response)
+        // Release the host's inputs before decoding builds the result.
+        let state = running.store.data_mut();
+        state.inputs = None;
+        state.cancelled = None;
+        receive(&running.memory.data(&running.store)[response]);
+        // WebAssembly memory never shrinks. After an unusually large call,
+        // starting again is cheaper than keeping that memory.
+        if running.memory.data_size(&running.store) - running.initial_memory <= RETAINED_GROWTH {
+            lease.returned = Some(running);
+        }
+        Ok(())
+    }
+
+    /// Idle instances and the bytes of memory they hold.
+    #[cfg(test)]
+    fn retained(&self) -> (usize, usize) {
+        let pool = self.pool.lock().expect("guest pool");
+        let bytes = |running: &Running| running.memory.data_size(&running.store);
+        (pool.idle.len(), pool.idle.iter().map(bytes).sum())
     }
 }
 
@@ -242,15 +323,13 @@ fn typed<Params: wasmtime::WasmParams, Results: wasmtime::WasmResults>(
 }
 
 impl Running {
+    /// Runs a hook and returns where its response lies in the guest's memory.
     fn call(
         &mut self,
         hook: u32,
         request: &[u8],
         cancelled: Option<&Arc<AtomicBool>>,
-    ) -> Result<Vec<u8>, ExtensionError> {
-        if cancelled.is_some_and(|flag| flag.load(Ordering::Acquire)) {
-            return Err(ExtensionError::Cancelled);
-        }
+    ) -> Result<Range<usize>, ExtensionError> {
         let len = u32::try_from(request.len())
             .map_err(|_| ExtensionError::failed("the request is too large"))?;
         let state = self.store.data_mut();
@@ -291,21 +370,23 @@ impl Running {
         let location = location as usize;
         word(location)
             .zip(word(location + 4))
-            .and_then(|(start, len)| memory.get(start..start.checked_add(len)?))
-            .map(<[u8]>::to_vec)
+            .and_then(|(start, len)| {
+                let range = start..start.checked_add(len)?;
+                memory.get(range.clone()).map(|_| range)
+            })
             .ok_or_else(|| ExtensionError::failed("the extension returned an invalid response"))
     }
 }
 
 fn read_input(mut caller: Caller<'_, State>, index: u32, ptr: u32, capacity: u32) -> u32 {
-    let Some(memory) = caller
-        .get_export("memory")
-        .and_then(|export| export.into_memory())
-    else {
+    let Some(memory) = caller.data().memory else {
         return 0;
     };
     let (memory, state) = memory.data_and_store_mut(&mut caller);
-    let Some(bytes) = state.inputs.as_mut().and_then(|inputs| inputs.bytes(index)) else {
+    let Some(inputs) = state.inputs.as_mut() else {
+        return 0;
+    };
+    let Some(bytes) = inputs.bytes(index) else {
         return 0;
     };
     let Ok(len) = u32::try_from(bytes.len() + 1) else {
@@ -323,6 +404,117 @@ fn read_input(mut caller: Caller<'_, State>, index: u32, ptr: u32, capacity: u32
             return 0;
         };
         dst.copy_from_slice(bytes);
+        inputs.copied();
     }
     len
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const PAGE: usize = 64 * 1024;
+
+    /// A guest with one page of memory. Each call grows it by `hook` pages
+    /// and answers with the first four request bytes.
+    fn growing_guest() -> Guest {
+        let mut wasm = b"\0asm\x01\0\0\0".to_vec();
+        let mut section = |id: u8, body: &[u8]| {
+            wasm.extend([id, body.len() as u8]);
+            wasm.extend(body);
+        };
+        // () -> i32, (i32) -> i32 and (i32, i32, i32) -> i32.
+        section(
+            1,
+            &[
+                3, 0x60, 0, 1, 0x7f, 0x60, 1, 0x7f, 1, 0x7f, 0x60, 3, 0x7f, 0x7f, 0x7f, 1, 0x7f,
+            ],
+        );
+        section(3, &[3, 0, 1, 2]);
+        section(5, &[1, 0, 1]);
+        let mut exports = vec![4];
+        for (name, kind, index) in [
+            ("memory", 2, 0),
+            ("salp_abi_version", 0, 0),
+            ("salp_alloc", 0, 1),
+            ("salp_call", 0, 2),
+        ] {
+            exports.push(name.len() as u8);
+            exports.extend(name.as_bytes());
+            exports.extend([kind, index]);
+        }
+        section(7, &exports);
+        let version = u8::try_from(salp_extension::wire::ABI_VERSION).unwrap();
+        assert!(version < 64, "one signed LEB128 byte");
+        section(
+            10,
+            &[
+                3, // Each body: size, no locals, instructions, end.
+                4, 0, 0x41, version, 0x0b, // i32.const version
+                4, 0, 0x41, 16, 0x0b, // i32.const 16
+                // local.get 0, memory.grow, drop, i32.const 0
+                9, 0, 0x20, 0, 0x40, 0, 0x1a, 0x41, 0, 0x0b,
+            ],
+        );
+        // The response words at address 0: four bytes at address 16.
+        section(11, &[1, 0, 0x41, 0, 0x0b, 8, 16, 0, 0, 0, 4, 0, 0, 0]);
+        Guest::new(compile(&wasm).unwrap()).unwrap()
+    }
+
+    fn call(guest: &Guest, pages: usize) {
+        let mut received = Vec::new();
+        guest
+            .call(pages as u32, b"echo", None, None, &mut |response| {
+                received.extend_from_slice(response);
+            })
+            .unwrap();
+        assert_eq!(received, b"echo");
+    }
+
+    #[test]
+    fn an_instance_that_grew_far_is_not_retained() {
+        let guest = growing_guest();
+        assert_eq!(guest.retained(), (1, PAGE));
+        call(&guest, 2);
+        assert_eq!(guest.retained(), (1, 3 * PAGE), "small growth is reused");
+        call(&guest, RETAINED_GROWTH / PAGE);
+        assert_eq!(guest.retained(), (0, 0));
+        call(&guest, 0);
+        assert_eq!(guest.retained(), (1, PAGE), "the next call starts again");
+    }
+
+    #[test]
+    fn one_instance_stays_after_overlapping_calls() {
+        let guest = growing_guest();
+        guest
+            .call(0, b"echo", None, None, &mut |_| {
+                call(&guest, 0);
+                call(&guest, 0);
+                assert_eq!(guest.retained().0, 1, "reused while a call runs");
+                guest
+                    .call(0, b"echo", None, None, &mut |_| call(&guest, 0))
+                    .unwrap();
+                assert_eq!(guest.retained().0, 2);
+            })
+            .unwrap();
+        assert_eq!(guest.retained(), (1, PAGE));
+    }
+
+    #[test]
+    fn a_request_cancelled_before_it_starts_keeps_the_idle_instance() {
+        let guest = growing_guest();
+        let cancelled = Arc::new(AtomicBool::new(true));
+        let result = guest.call(0, b"echo", Some(&cancelled), None, &mut |_| {
+            panic!("no response")
+        });
+        assert_eq!(result, Err(ExtensionError::Cancelled));
+        assert_eq!(guest.retained(), (1, PAGE));
+        // A failed call still drops its instance and its use of the pool.
+        assert!(guest
+            .call(0, &vec![0; 2 * PAGE], None, None, &mut |_| ())
+            .is_err());
+        assert_eq!(guest.retained(), (0, 0));
+        call(&guest, 0);
+        assert_eq!(guest.retained(), (1, PAGE));
+    }
 }

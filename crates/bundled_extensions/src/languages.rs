@@ -9,16 +9,15 @@ const IMPLEMENTATIONS: &[(&str, &(dyn Language + Sync))] =
 pub fn languages() -> &'static [Arc<LanguageDefinition>] {
     static LANGUAGES: LazyLock<Vec<Arc<LanguageDefinition>>> = LazyLock::new(|| {
         super::language_contributions()
-            .iter()
             .filter(|(_, contribution)| contribution.path.is_some())
             .map(|(extension, contribution)| {
                 Arc::new(LanguageDefinition {
-                    extension: extension.clone(),
+                    extension: extension.to_owned(),
                     contribution: contribution.clone(),
                     module: ExtensionModule::linked(
                         IMPLEMENTATIONS
                             .iter()
-                            .find(|(id, _)| id == extension)
+                            .find(|(id, _)| *id == extension)
                             .expect("bundled language implementation")
                             .1,
                     ),
