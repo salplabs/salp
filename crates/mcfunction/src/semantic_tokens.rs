@@ -202,7 +202,7 @@ impl<'doc, 'catalog> TokenBatch<'doc, 'catalog> {
                 let arguments = &slots[index];
                 if arguments
                     .iter()
-                    .any(|arg| arg.argument_type == ArgumentType::JsonData)
+                    .any(|arg| arg.argument_type() == ArgumentType::JsonData)
                 {
                     json(base + token.start..base + token.end);
                 }
@@ -210,14 +210,14 @@ impl<'doc, 'catalog> TokenBatch<'doc, 'catalog> {
                 // Its continuation suggestions do not make a number a keyword.
                 let token_type = if arguments
                     .iter()
-                    .any(|arg| arg.argument_type == ArgumentType::Number)
+                    .any(|arg| arg.argument_type() == ArgumentType::Number)
                     && word.parse::<f64>().is_ok()
                 {
                     NUMBER
                 } else if index == 0
                     || arguments.iter().any(|arg| {
                         matches!(
-                            arg.argument_type,
+                            arg.argument_type(),
                             ArgumentType::Command | ArgumentType::Subcommand
                         )
                     })
@@ -238,7 +238,7 @@ impl<'doc, 'catalog> TokenBatch<'doc, 'catalog> {
                 } else if word.starts_with(['~', '^'])
                     || arguments.iter().any(|arg| {
                         matches!(
-                            arg.argument_type,
+                            arg.argument_type(),
                             ArgumentType::Coordinate
                                 | ArgumentType::IntegerRange
                                 | ArgumentType::Number

@@ -22,7 +22,6 @@ fn fixture(malformed_catalog: bool) -> Arc<[u8]> {
     // their inventory and text encoding, but never compile schemas or indexes.
     for path in [
         "fileDefinition/script.json",
-        "language/mcfunction/main.json",
         "schema/test.json",
         "lightningCache/test.json",
     ] {

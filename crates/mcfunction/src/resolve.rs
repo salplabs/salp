@@ -10,8 +10,8 @@ use crate::schema::SchemaValueProvider;
 
 #[derive(Debug, Clone, Copy)]
 pub struct ArgumentBinding<'a> {
-    pub command: &'a Command,
-    pub argument: &'a CommandArgument,
+    pub command: Command<'a>,
+    pub argument: CommandArgument<'a>,
 }
 
 #[derive(Debug, Clone)]
@@ -65,7 +65,7 @@ struct Branch<'a> {
     complete: bool,
     failure: Option<BindingFailure>,
     command_start: usize,
-    signature: Option<&'a Command>,
+    signature: Option<Command<'a>>,
 }
 
 /// A cheap checkpoint into borrowed token/AST views. Alternatives clone the
@@ -142,7 +142,7 @@ impl<'a, 's, const NODES: bool, const TRACE: bool> Binder<'a, 's, NODES, TRACE> 
     // winning span, adjusting its internal parent indices when it moves.
     fn choose<'w, I: Iterator<Item = &'w str> + Clone>(
         &mut self,
-        definitions: impl Iterator<Item = &'a Command>,
+        definitions: impl Iterator<Item = Command<'a>>,
         cursor: Cursor<I>,
         depth: usize,
         modifier: Option<(ArgumentBinding<'a>, Option<ArgumentBinding<'a>>)>,
@@ -200,7 +200,7 @@ impl<'a, 's, const NODES: bool, const TRACE: bool> Binder<'a, 's, NODES, TRACE> 
         // after the longer overloads' arguments just as at end of input.
         if TRACE {
             if let Some((binding, stop)) =
-                modifier.filter(|(binding, _)| binding.argument.allow_multiple)
+                modifier.filter(|(binding, _)| binding.argument.allow_multiple())
             {
                 for index in ends_start..self.trace.modifier_ends.len() {
                     let token = self.trace.modifier_ends[index];
@@ -242,11 +242,7 @@ impl<'a, 's, const NODES: bool, const TRACE: bool> Binder<'a, 's, NODES, TRACE> 
                 slot.clear();
                 *previous = depth;
             }
-            if depth == *previous
-                && !slot
-                    .iter()
-                    .any(|arg| completion_key(arg) == completion_key(binding.argument))
-            {
+            if depth == *previous && !slot.iter().any(|arg| arg.completes_like(binding.argument)) {
                 slot.push(binding.argument);
             }
         }
@@ -256,25 +252,25 @@ impl<'a, 's, const NODES: bool, const TRACE: bool> Binder<'a, 's, NODES, TRACE> 
             return false;
         }
         let argument = binding.argument;
-        if argument.argument_type == ArgumentType::String {
+        let kind = argument.argument_type();
+        if kind == ArgumentType::String {
+            if argument.is_plain() {
+                return true;
+            }
             // Partial matches cannot advance the cursor. Skip substring
             // searches when checking alternatives with fixed choices.
-            if !argument.additional.values.is_empty() {
+            if !argument.values().is_empty() {
                 let decoded = salp_json::decode_string_literal(word);
                 let value = decoded.as_deref().unwrap_or(word);
-                return argument.additional.values.iter().any(|item| item == value);
+                return argument.values().contains(value);
             }
             if let Some(schema) = self.schema {
                 return crate::match_type::argument_string_match(word, argument, schema)
                     == MatchResult::Full;
             }
         }
-        is_argument_type(
-            word,
-            argument,
-            Some(&binding.command.command_name),
-            self.catalog,
-        ) == MatchResult::Full
+        let command = (kind == ArgumentType::Subcommand).then(|| binding.command.name());
+        is_argument_type(word, argument, command, self.catalog) == MatchResult::Full
     }
     fn named<'w, I: Iterator<Item = &'w str> + Clone>(
         &mut self,
@@ -302,7 +298,7 @@ impl<'a, 's, const NODES: bool, const TRACE: bool> Binder<'a, 's, NODES, TRACE> 
     }
     fn definition<'w, I: Iterator<Item = &'w str> + Clone>(
         &mut self,
-        definition: &'a Command,
+        definition: Command<'a>,
         mut cursor: Cursor<I>,
         depth: usize,
         allow_extra: bool,
@@ -321,14 +317,15 @@ impl<'a, 's, const NODES: bool, const TRACE: bool> Binder<'a, 's, NODES, TRACE> 
             });
             return result;
         }
-        for (argument_index, argument) in definition.arguments.iter().enumerate() {
+        for (argument_index, argument) in definition.arguments().iter().enumerate() {
             let binding = ArgumentBinding {
                 command: definition,
                 argument,
             };
-            if argument.argument_type == ArgumentType::Subcommand {
+            let kind = argument.argument_type();
+            if kind == ArgumentType::Subcommand {
                 let stop = definition
-                    .arguments
+                    .arguments()
                     .get(argument_index + 1)
                     .map(|argument| ArgumentBinding {
                         command: definition,
@@ -344,10 +341,11 @@ impl<'a, 's, const NODES: bool, const TRACE: bool> Binder<'a, 's, NODES, TRACE> 
                             }
                         }
                         result.consumed = cursor.position;
-                        result.complete = definition.arguments
-                            [argument_index + usize::from(repeated)..]
+                        result.complete = definition
+                            .arguments()
                             .iter()
-                            .all(|argument| argument.is_optional);
+                            .skip(argument_index + usize::from(repeated))
+                            .all(|argument| argument.is_optional());
                         return result;
                     }
                     if repeated {
@@ -363,12 +361,8 @@ impl<'a, 's, const NODES: bool, const TRACE: bool> Binder<'a, 's, NODES, TRACE> 
                     }
                     self.propose(cursor.position, depth, binding);
                     let word = cursor.peek().unwrap();
-                    let mut candidates = self
-                        .catalog
-                        .subcommands_for(&definition.command_name)
-                        .iter()
-                        .filter(|sub| sub.command_name == word)
-                        .peekable();
+                    let mut candidates =
+                        self.catalog.subcommands_named(definition, word).peekable();
                     if candidates.peek().is_none() {
                         result.failure = Some(BindingFailure::Invalid {
                             at: cursor.position,
@@ -393,19 +387,21 @@ impl<'a, 's, const NODES: bool, const TRACE: bool> Binder<'a, 's, NODES, TRACE> 
                     }
                     if nested.failure.is_some() || !nested.expected.is_empty() {
                         result.complete = nested.complete
-                            && definition.arguments[argument_index + 1..]
+                            && definition
+                                .arguments()
                                 .iter()
-                                .all(|argument| argument.is_optional);
+                                .skip(argument_index + 1)
+                                .all(|argument| argument.is_optional());
                         result.failure = nested.failure;
                         result.expected = nested.expected;
-                        if nested.complete && argument.allow_multiple {
+                        if nested.complete && argument.allow_multiple() {
                             result.expected.push(binding);
                             result.expected.extend(stop);
                         }
                         return result;
                     }
                     cursor.advance_to(nested.consumed);
-                    if !argument.allow_multiple {
+                    if !argument.allow_multiple() {
                         break;
                     }
                     repeated = true;
@@ -415,14 +411,16 @@ impl<'a, 's, const NODES: bool, const TRACE: bool> Binder<'a, 's, NODES, TRACE> 
             if cursor.peek().is_none() {
                 result.consumed = cursor.position;
                 result.expected.push(binding);
-                result.complete = definition.arguments[argument_index..]
+                result.complete = definition
+                    .arguments()
                     .iter()
-                    .all(|argument| argument.is_optional);
+                    .skip(argument_index)
+                    .all(|argument| argument.is_optional());
                 return result;
             }
             self.propose(cursor.position, depth, binding);
             let node = self.node(cursor.position, binding, parent);
-            if argument.argument_type == ArgumentType::Command {
+            if kind == ArgumentType::Command {
                 let nested = self.named(cursor.clone(), depth + 1, node);
                 result.command_start = cursor.position.max(nested.command_start);
                 result.signature = nested.signature;
@@ -442,7 +440,7 @@ impl<'a, 's, const NODES: bool, const TRACE: bool> Binder<'a, 's, NODES, TRACE> 
             }
             cursor.advance_to(cursor.position + 1);
             result.consumed = cursor.position;
-            if argument.allow_multiple {
+            if argument.allow_multiple() {
                 // Repeat while words still match; the first other word is
                 // left for the following argument.
                 while let Some(word) = cursor.peek() {
@@ -508,7 +506,7 @@ pub(crate) fn active_command<'w, 'a>(
     words: impl Iterator<Item = &'w str> + Clone,
     catalog: &'a CommandCatalog,
     schema: &dyn SchemaValueProvider,
-) -> (usize, Option<&'a Command>) {
+) -> (usize, Option<Command<'a>>) {
     let branch =
         Binder::<false, false>::new(catalog, Some(schema)).named(Cursor::new(words), 0, None);
     (branch.command_start, branch.signature)
@@ -518,7 +516,7 @@ pub fn next_completion_arguments<'a>(
     path: &[&str],
     catalog: &'a CommandCatalog,
     schema: &dyn SchemaValueProvider,
-) -> Vec<&'a CommandArgument> {
+) -> Vec<CommandArgument<'a>> {
     next_completion_bindings(path, catalog, schema)
         .into_iter()
         .map(|binding| binding.argument)
@@ -572,7 +570,7 @@ pub fn hover_description_for_token(
 /// so short lines do not discard the argument buffers of longer ones.
 #[derive(Default)]
 pub(crate) struct ArgumentTrace<'a> {
-    slots: Vec<Vec<&'a CommandArgument>>,
+    slots: Vec<Vec<CommandArgument<'a>>>,
     depths: Vec<usize>,
     // Nested choices borrow the tail and release it before the next line.
     modifier_ends: Vec<usize>,
@@ -584,7 +582,7 @@ impl<'a> ArgumentTrace<'a> {
         tokens: &[crate::Token<'_>],
         catalog: &'a CommandCatalog,
         schema: &dyn SchemaValueProvider,
-    ) -> &[Vec<&'a CommandArgument>] {
+    ) -> &[Vec<CommandArgument<'a>>] {
         if self.slots.len() < tokens.len() {
             self.slots.resize_with(tokens.len(), Vec::new);
             self.depths.resize(tokens.len(), 0);
@@ -603,24 +601,24 @@ impl<'a> ArgumentTrace<'a> {
     }
 }
 
-fn completion_key(argument: &CommandArgument) -> (&str, &ArgumentType, &[String]) {
-    (
-        &argument.argument_name,
-        &argument.argument_type,
-        &argument.additional.values,
-    )
-}
-
 fn dedupe_bindings(bindings: &mut Vec<ArgumentBinding<'_>>) {
-    let mut seen = std::collections::BTreeSet::new();
-    bindings.retain(|binding| seen.insert(completion_key(binding.argument)));
+    let mut kept = 0;
+    for next in 0..bindings.len() {
+        let binding = bindings[next];
+        let like = |kept: &ArgumentBinding<'_>| kept.argument.completes_like(binding.argument);
+        if !bindings[..kept].iter().any(like) {
+            bindings[kept] = binding;
+            kept += 1;
+        }
+    }
+    bindings.truncate(kept);
 }
 
 fn command_description(name: &str, catalog: &CommandCatalog) -> Option<String> {
     catalog
-        .command_definitions(name)
-        .first()
-        .map(|command| command.description.clone())
+        .named(name)
+        .next()
+        .map(|command| command.description().to_owned())
         .filter(|description| !description.is_empty())
 }
 
@@ -631,46 +629,44 @@ fn subcommand_description(
 ) -> Option<String> {
     catalog
         .subcommands_for(base_command)
-        .iter()
-        .find(|sub| sub.command_name == name)
-        .map(|sub| sub.description.clone())
+        .find(|sub| sub.name() == name)
+        .map(|sub| sub.description().to_owned())
         .filter(|description| !description.is_empty())
 }
 
-fn argument_description(argument: &CommandArgument) -> Option<String> {
-    (!argument.description.is_empty()).then(|| argument.description.clone())
+fn argument_description(argument: CommandArgument<'_>) -> Option<String> {
+    (!argument.description().is_empty()).then(|| argument.description().to_owned())
 }
 
-fn string_argument_fallback(argument: &CommandArgument) -> Option<String> {
-    if !argument.argument_name.is_empty() {
+fn string_argument_fallback(argument: CommandArgument<'_>) -> Option<String> {
+    if !argument.name().is_empty() {
         return Some(format!(
             "Specifies the {} value.",
-            argument.argument_name.replace('_', " ")
+            argument.name().replace('_', " ")
         ));
     }
-    if argument.additional.schema_reference.is_some() || !argument.additional.references.is_empty()
-    {
+    if argument.schema_reference().is_some() || !argument.references().is_empty() {
         return Some("A schema-backed identifier.".into());
     }
     None
 }
 
 fn describe_token_at(
-    command: &Command,
-    argument: &CommandArgument,
+    command: Command<'_>,
+    argument: CommandArgument<'_>,
     word: &str,
     catalog: &CommandCatalog,
     schema: Option<&dyn SchemaValueProvider>,
 ) -> Option<String> {
-    match argument.argument_type {
-        ArgumentType::Subcommand => subcommand_description(&command.command_name, word, catalog),
+    match argument.argument_type() {
+        ArgumentType::Subcommand => subcommand_description(command.name(), word, catalog),
         ArgumentType::Command => {
             command_description(salp_language_analysis::command_name(word), catalog)
         }
         ArgumentType::Selector => argument_description(argument).or_else(|| {
             Some(if word.starts_with('@') {
                 "A target selector that selects one or more entities.".into()
-            } else if argument.additional.values.iter().any(|value| value == word) {
+            } else if argument.values().contains(word) {
                 format!("The `{word}` option.")
             } else {
                 "A player name used as a command target.".into()
@@ -679,28 +675,22 @@ fn describe_token_at(
         ArgumentType::Coordinate => argument_description(argument)
             .or_else(|| Some("A relative (~), local (^), or absolute coordinate.".into())),
         ArgumentType::String => {
-            if !argument.additional.values.is_empty()
-                && argument.additional.values.iter().any(|value| value == word)
-            {
+            if !argument.values().is_empty() && argument.values().contains(word) {
                 return argument_description(argument)
                     .or_else(|| Some(format!("The `{word}` option.")));
             }
             if let Some(schema) = schema {
-                if argument.additional.schema_reference.is_some()
-                    || !argument.additional.references.is_empty()
-                {
+                if argument.schema_reference().is_some() || !argument.references().is_empty() {
                     if let Some(hover) = schema.reference_hover(
-                        argument.additional.schema_reference.as_deref(),
-                        &argument.additional.references,
+                        argument.schema_reference(),
+                        argument.references(),
                         word,
                     ) {
                         return Some(hover);
                     }
                 }
             }
-            if let (Some(schema), Some(reference)) =
-                (schema, argument.additional.schema_reference.as_deref())
-            {
+            if let (Some(schema), Some(reference)) = (schema, argument.schema_reference()) {
                 if schema.schema_value_is_known(reference, word) {
                     return argument_description(argument);
                 }
@@ -774,7 +764,7 @@ mod tests {
         assert!(
             resolved
                 .iter()
-                .any(|arg| matches!(arg.argument_type, ArgumentType::Subcommand)),
+                .any(|arg| matches!(arg.argument_type(), ArgumentType::Subcommand)),
             "{resolved:?}"
         );
     }
@@ -790,8 +780,8 @@ mod tests {
         );
         assert!(
             resolved.iter().any(|arg| {
-                matches!(arg.argument_type, ArgumentType::String)
-                    && arg.additional.values.contains(&"block".to_string())
+                matches!(arg.argument_type(), ArgumentType::String)
+                    && arg.values().contains("block")
             }),
             "{resolved:?}"
         );
@@ -808,8 +798,8 @@ mod tests {
         );
         assert!(
             resolved.iter().any(|arg| {
-                matches!(arg.argument_type, ArgumentType::String)
-                    && arg.additional.values.contains(&"block".to_string())
+                matches!(arg.argument_type(), ArgumentType::String)
+                    && arg.values().contains("block")
             }),
             "{resolved:?}"
         );
@@ -906,17 +896,15 @@ mod tests {
                     token.word
                 );
                 for (actual, expected) in actual.iter().zip(&expected) {
-                    assert_eq!(actual.argument_name, expected.argument_name, "{source}");
-                    assert_eq!(actual.argument_type, expected.argument_type, "{source}");
+                    assert_eq!(actual.name(), expected.name(), "{source}");
+                    assert_eq!(actual.argument_type(), expected.argument_type(), "{source}");
                     assert_eq!(
-                        actual.additional.schema_reference, expected.additional.schema_reference,
+                        actual.schema_reference(),
+                        expected.schema_reference(),
                         "{source} {:?}",
                         token.word
                     );
-                    assert_eq!(
-                        actual.additional.values, expected.additional.values,
-                        "{source}"
-                    );
+                    assert!(actual.values().eq(expected.values()), "{source}");
                 }
             }
         }

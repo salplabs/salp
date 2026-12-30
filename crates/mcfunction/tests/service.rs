@@ -114,7 +114,7 @@ fn primitive_completion_candidates_come_from_catalog_metadata() {
     assert!(coordinate.iter().any(|item| item.label == "~"));
     assert!(coordinate.iter().any(|item| item.label == "^"));
     assert!(catalog
-        .completion_for_type(&salp_mcfunction::ArgumentType::Boolean)
+        .completion_for_type(salp_mcfunction::ArgumentType::Boolean)
         .is_some());
 }
 

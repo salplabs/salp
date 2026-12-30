@@ -20,7 +20,7 @@ pub(crate) struct ArgumentRegions<'a> {
 pub(crate) struct ArgumentRegion<'a> {
     pub range: Range<usize>,
     pub preceding_token: Option<&'a Token<'a>>,
-    pub arguments: Vec<&'a CommandArgument>,
+    pub arguments: Vec<CommandArgument<'a>>,
 }
 
 impl ArgumentRegion<'_> {
@@ -108,25 +108,24 @@ mod tests {
                 &EmptySchemaProvider,
             );
             for region in regions.iter() {
-                let Some(kind) = region
-                    .arguments
-                    .iter()
-                    .map(|arg| arg.argument_type.clone())
-                    .find(|kind| {
-                        matches!(
-                            kind,
-                            ArgumentType::Selector
-                                | ArgumentType::JsonData
-                                | ArgumentType::BlockState
-                        )
-                    })
-                else {
+                let kinds = [
+                    ArgumentType::Selector,
+                    ArgumentType::JsonData,
+                    ArgumentType::BlockState,
+                ];
+                let Some(kind) = kinds.into_iter().find(|kind| {
+                    let arguments = &region.arguments;
+                    arguments.iter().any(|arg| arg.argument_type() == *kind)
+                }) else {
                     continue;
                 };
                 let cursor = region.range.start + 1;
                 let active = regions.at_cursor(cursor).unwrap();
                 assert_eq!(active.range, region.range);
-                assert!(active.arguments.iter().any(|arg| arg.argument_type == kind));
+                assert!(active
+                    .arguments
+                    .iter()
+                    .any(|arg| arg.argument_type() == kind));
                 assert_eq!(
                     active.prefix(source, cursor),
                     source.get(region.range.start..cursor)
@@ -165,7 +164,10 @@ mod tests {
             let regions = ArgumentRegions::new(&lexical, 0, &catalog, &EmptySchemaProvider);
             let active = regions.at_cursor(source.len()).unwrap();
             assert!(
-                active.arguments.iter().any(|arg| arg.argument_type == kind),
+                active
+                    .arguments
+                    .iter()
+                    .any(|arg| arg.argument_type() == kind),
                 "{source}"
             );
             assert!(active

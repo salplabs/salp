@@ -54,6 +54,13 @@ pub const PASSES: &[Pass] = &[
         section: |_, _| None,
         check: salp_bedrock::compiled::check,
     },
+    Pass {
+        owner: "salp_mcfunction",
+        compile: salp_mcfunction::compiled::compile,
+        replaces: salp_mcfunction::compiled::REPLACED_SOURCES,
+        section: salp_mcfunction::compiled::section,
+        check: salp_mcfunction::compiled::check,
+    },
 ];
 
 /// A compiled bundle and the stamp of the checkout it came from.
@@ -91,7 +98,7 @@ fn minify(files: &mut BTreeMap<String, Vec<u8>>) -> io::Result<()> {
 /// section of its own, so the others never decompress it.
 fn source_section(path: &str) -> Option<String> {
     // The voxel models answer the language service's vanilla block model
-    // request; `language/` holds the mcfunction command data.
+    // request; the mcfunction command table joins `language/`.
     ["studio", "language"]
         .into_iter()
         .find(|prefix| path.starts_with(&format!("{prefix}/")))

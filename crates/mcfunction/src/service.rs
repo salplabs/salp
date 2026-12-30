@@ -25,14 +25,12 @@ pub struct EmbeddedJsonArgument {
 #[derive(Debug, Clone)]
 pub struct McfunctionSchema {
     pub context: RequiresContext,
-    pub extra_commands: Vec<crate::catalog::Command>,
 }
 
 impl Default for McfunctionSchema {
     fn default() -> Self {
         Self {
             context: RequiresContext::modern_default(),
-            extra_commands: Vec::new(),
         }
     }
 }
@@ -44,10 +42,7 @@ impl McfunctionSchema {
             std::iter::empty::<String>(),
             std::iter::empty::<String>(),
         );
-        Self {
-            context,
-            extra_commands: Vec::new(),
-        }
+        Self { context }
     }
 }
 
@@ -85,15 +80,12 @@ impl Default for McfunctionLanguageService {
 
 impl McfunctionLanguageService {
     pub fn new(schema: McfunctionSchema) -> Self {
-        let catalog = installed_catalog(&schema.context, &schema.extra_commands);
+        let catalog = installed_catalog(&schema);
         Self { catalog, schema }
     }
 
     pub fn with_context(context: RequiresContext) -> Self {
-        Self::new(McfunctionSchema {
-            context,
-            extra_commands: Vec::new(),
-        })
+        Self::new(McfunctionSchema { context })
     }
 
     pub fn with_target_version(mut self, target_version: Option<String>) -> Self {
@@ -114,14 +106,14 @@ impl McfunctionLanguageService {
         self
     }
 
-    pub fn with_extra_commands(mut self, commands: Vec<crate::catalog::Command>) -> Self {
-        self.schema.extra_commands = commands;
-        self.refresh_catalog();
+    /// Use `catalog` until the context changes.
+    pub fn with_catalog(mut self, catalog: CommandCatalog) -> Self {
+        self.catalog = Arc::new(catalog);
         self
     }
 
     fn refresh_catalog(&mut self) {
-        self.catalog = installed_catalog(&self.schema.context, &self.schema.extra_commands);
+        self.catalog = installed_catalog(&self.schema);
     }
 
     pub fn catalog(&self) -> &CommandCatalog {
@@ -192,7 +184,7 @@ impl McfunctionLanguageService {
             for (token, slot) in tokens.iter().zip(traced) {
                 let Some(argument) = slot
                     .iter()
-                    .find(|argument| argument.argument_type == crate::ArgumentType::JsonData)
+                    .find(|argument| argument.argument_type() == crate::ArgumentType::JsonData)
                 else {
                     continue;
                 };
@@ -201,10 +193,9 @@ impl McfunctionLanguageService {
                     arguments.push(EmbeddedJsonArgument {
                         range,
                         schema_reference: argument
-                            .additional
-                            .schema_reference
-                            .clone()
-                            .unwrap_or_else(|| "general/commandJson.json".to_owned()),
+                            .schema_reference()
+                            .unwrap_or("general/commandJson.json")
+                            .to_owned(),
                     });
                 }
             }
@@ -833,27 +824,11 @@ fn active_entry_at(
         .find(|entry| entry.embedded.contains_host_offset(offset) && entry.embedded.is_active())
 }
 
-fn installed_catalog(
-    context: &RequiresContext,
-    extra: &[crate::catalog::Command],
-) -> Arc<CommandCatalog> {
-    let catalog = CommandCatalog::for_context(context)
-        .unwrap_or_else(|_| CommandCatalog::bundled().expect("bundled command catalog"));
-    if extra.is_empty() {
-        catalog
-    } else {
-        Arc::new(merge_extra_commands(catalog.as_ref().clone(), extra))
-    }
-}
-
-fn merge_extra_commands(
-    mut catalog: CommandCatalog,
-    extra: &[crate::catalog::Command],
-) -> CommandCatalog {
-    for command in extra {
-        catalog.push_command(command.clone());
-    }
-    catalog
+fn installed_catalog(schema: &McfunctionSchema) -> Arc<CommandCatalog> {
+    let catalog = CommandCatalog::for_context(&schema.context);
+    Arc::new(
+        catalog.unwrap_or_else(|_| CommandCatalog::bundled().expect("bundled command catalog")),
+    )
 }
 
 fn findings_to_lsp(source: &str, findings: Vec<salp_text::SourceDiagnostic>) -> Vec<Diagnostic> {
@@ -885,31 +860,14 @@ mod tests {
     }
 
     #[test]
-    fn default_service_shares_the_bundled_catalog_until_commands_are_added() {
-        use crate::{AdditionalData, ArgumentType, Command, CommandArgument};
-
-        let bundled = CommandCatalog::bundled().expect("catalog");
+    fn a_replacement_catalog_serves_requests() {
+        let source = r#"{"vanilla":[{"commands":[{"commandName":"custom_probe","arguments":[{"type":"string"}]}]}]}"#;
         let service = McfunctionLanguageService::default();
-        assert!(std::ptr::eq(service.catalog(), bundled.as_ref()));
-
-        let versioned = service.clone().with_target_version(Some("1.19.0".into()));
-        assert!(!std::ptr::eq(versioned.catalog(), bundled.as_ref()));
-
-        let custom = McfunctionLanguageService::default().with_extra_commands(vec![Command {
-            command_name: "custom_probe".into(),
-            description: String::new(),
-            arguments: vec![CommandArgument {
-                argument_name: "payload".into(),
-                description: String::new(),
-                argument_type: ArgumentType::String,
-                is_optional: false,
-                allow_multiple: false,
-                additional: AdditionalData::default(),
-            }],
-        }]);
-        assert!(!std::ptr::eq(custom.catalog(), bundled.as_ref()));
-        assert!(custom.catalog().command_names.contains("custom_probe"));
-        assert!(custom.catalog().command_names.contains("say"));
+        assert!(!service.findings("custom_probe hello").is_empty());
+        let context = RequiresContext::modern_default();
+        let service = service.with_catalog(CommandCatalog::from_jsonc(source, &context).unwrap());
+        assert!(service.findings("custom_probe hello").is_empty());
+        assert!(!service.findings("say hello").is_empty());
     }
 
     #[test]

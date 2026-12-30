@@ -1,6 +1,6 @@
 //! Argument type matching (`none` / `partial` / `full`).
 
-use crate::catalog::{ArgumentType, CommandCatalog};
+use crate::catalog::{ArgumentType, Command, CommandCatalog};
 use salp_molang::parse_expression as parse_molang;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -21,40 +21,42 @@ pub fn str_match(a: &str, b: &str) -> MatchResult {
 }
 
 pub fn str_match_array(a: &str, values: &[String]) -> MatchResult {
-    if values.iter().any(|value| value == a) {
-        MatchResult::Full
-    } else if values.iter().any(|value| value.contains(a)) {
-        MatchResult::Partial
-    } else {
-        MatchResult::None
+    match_all(a, values.iter().map(String::as_str))
+}
+
+/// The best [`str_match`] of `a` among `values`.
+fn match_all<'v>(a: &str, values: impl Iterator<Item = &'v str>) -> MatchResult {
+    let mut best = MatchResult::None;
+    for value in values {
+        match str_match(a, value) {
+            MatchResult::Full => return MatchResult::Full,
+            MatchResult::Partial => best = MatchResult::Partial,
+            MatchResult::None => {}
+        }
     }
+    best
 }
 
 pub fn is_argument_type(
     test: &str,
-    argument: &crate::catalog::CommandArgument,
+    argument: crate::catalog::CommandArgument<'_>,
     command_name: Option<&str>,
     catalog: &CommandCatalog,
 ) -> MatchResult {
-    match argument.argument_type {
+    match argument.argument_type() {
         ArgumentType::String => {
-            if argument.additional.values.is_empty() {
+            if argument.values().is_empty() {
                 MatchResult::Full
             } else {
                 let decoded = salp_json::decode_string_literal(test);
-                str_match_array(
-                    decoded.as_deref().unwrap_or(test),
-                    &argument.additional.values,
-                )
+                match_all(decoded.as_deref().unwrap_or(test), argument.values())
             }
         }
         ArgumentType::Command => {
-            if catalog.command_names.contains(test) {
+            if catalog.has_command(test) {
                 MatchResult::Full
-            } else if catalog.all_command_names().any(|name| name.contains(test)) {
-                MatchResult::Partial
             } else {
-                MatchResult::None
+                match_all(test, catalog.all_command_names())
             }
         }
         ArgumentType::Number => {
@@ -62,8 +64,7 @@ pub fn is_argument_type(
                 return MatchResult::None;
             }
             let number = argument
-                .additional
-                .supports_relative
+                .supports_relative()
                 .then(|| test.strip_prefix('~'))
                 .flatten();
             if number.is_some_and(str::is_empty)
@@ -91,7 +92,7 @@ pub fn is_argument_type(
                 MatchResult::None
             } else if test.starts_with('@')
                 || is_player_name(test)
-                || argument.additional.values.iter().any(|value| value == test)
+                || argument.values().contains(test)
             {
                 MatchResult::Full
             } else {
@@ -138,20 +139,7 @@ pub fn is_argument_type(
             let Some(name) = command_name else {
                 return MatchResult::None;
             };
-            let subcommands = catalog.subcommands_for(name);
-            if subcommands
-                .iter()
-                .any(|command| command.command_name == test)
-            {
-                MatchResult::Full
-            } else if subcommands
-                .iter()
-                .any(|command| command.command_name.contains(test))
-            {
-                MatchResult::Partial
-            } else {
-                MatchResult::None
-            }
+            match_all(test, catalog.subcommands_for(name).map(Command::name))
         }
         ArgumentType::IntegerRange => {
             if is_integer_range(test) {
@@ -162,7 +150,7 @@ pub fn is_argument_type(
         }
         ArgumentType::ScoreData => {
             if (test.starts_with('{') && test.ends_with('}'))
-                || (argument.additional.allow_array && test.starts_with('[') && test.ends_with(']'))
+                || (argument.allow_array() && test.starts_with('[') && test.ends_with(']'))
             {
                 MatchResult::Full
             } else {
@@ -203,33 +191,36 @@ pub fn string_argument_match(
 /// does, so a prefix of a project name is a partial match.
 pub(crate) fn argument_string_match(
     test: &str,
-    argument: &crate::catalog::CommandArgument,
+    argument: crate::catalog::CommandArgument<'_>,
     schema: &dyn crate::schema::SchemaValueProvider,
 ) -> MatchResult {
-    let decoded = salp_json::decode_string_literal(test);
-    let test = decoded.as_deref().unwrap_or(test);
-    let additional = &argument.additional;
-    let schema_ref = additional.schema_reference.as_deref();
-    if additional.values.is_empty() && crate::schema::queries_name(&additional.references).is_some()
-    {
+    if argument.is_plain() {
         return MatchResult::Full;
     }
-    if !additional.values.is_empty() {
-        return str_match_array(test, &additional.values);
+    let decoded = salp_json::decode_string_literal(test);
+    let test = decoded.as_deref().unwrap_or(test);
+    let references = argument.references();
+    let values = argument.values();
+    if !values.is_empty() {
+        return match_all(test, values);
     }
+    if crate::schema::queries_name(references).is_some() {
+        return MatchResult::Full;
+    }
+    let schema_ref = argument.schema_reference_id();
     // Project names are open strings; see [`string_argument_match`].
     let named =
-        schema_ref.is_some_and(|reference| crate::schema::reference_name(reference).is_some());
-    let from_schema = schema_ref.filter(|_| !named).and_then(|reference| {
-        schema.schema_value_match_id(additional.schema_reference_id, reference, test)
-    });
-    if additional.references.is_empty() || named {
+        schema_ref.is_some_and(|(_, reference)| crate::schema::reference_name(reference).is_some());
+    let from_schema = schema_ref
+        .filter(|_| !named)
+        .and_then(|(id, reference)| schema.schema_value_match_id(Some(id), reference, test));
+    if references.is_empty() || named {
         return from_schema.unwrap_or(MatchResult::Full);
     }
     // The strongest match over both sources equals matching their union.
     match (
         from_schema,
-        schema.reference_value_match_id(additional.references_id, &additional.references, test),
+        schema.reference_value_match_id(argument.references_id(), references, test),
     ) {
         (None, None) => MatchResult::Full,
         (Some(MatchResult::Full), _) | (_, Some(MatchResult::Full)) => MatchResult::Full,
@@ -270,27 +261,24 @@ pub(crate) fn is_integer_range(token: &str) -> bool {
 mod tests {
     use super::*;
 
+    /// A catalog whose command `probe` takes one argument of type `kind`.
+    fn catalog(kind: &str, more: &str) -> CommandCatalog {
+        let context = salp_project_config::RequiresContext::modern_default();
+        let source = format!(
+            r#"{{"vanilla":[{{"commands":[{{"commandName":"probe","arguments":[{{"type":"{kind}"}}]}}]{more}}}]}}"#
+        );
+        CommandCatalog::from_jsonc(&source, &context).unwrap()
+    }
+
+    fn matched(input: &str, command: Option<&str>, catalog: &CommandCatalog) -> MatchResult {
+        let argument = catalog.command_definitions("probe")[0].arguments().get(0);
+        is_argument_type(input, argument.unwrap(), command, catalog)
+    }
+
     #[test]
     fn matches_boolean() {
-        let arg = crate::catalog::CommandArgument {
-            argument_name: String::new(),
-            description: String::new(),
-            argument_type: ArgumentType::Boolean,
-            is_optional: false,
-            allow_multiple: false,
-            additional: crate::catalog::AdditionalData {
-                values: Vec::new(),
-                schema_reference: None,
-                multiple_instances_allowed: None,
-                supports_negation: false,
-                completion: None,
-                ..Default::default()
-            },
-        };
-        assert_eq!(
-            is_argument_type("true", &arg, None, &CommandCatalog::bundled().unwrap(),),
-            MatchResult::Full
-        );
+        let catalog = catalog("boolean", "");
+        assert_eq!(matched("true", None, &catalog), MatchResult::Full);
     }
 
     #[test]
@@ -305,30 +293,18 @@ mod tests {
             assert!(!is_integer_range(invalid), "{invalid}");
         }
     }
-}
-
-#[cfg(test)]
-mod catalog_name_tests {
-    use super::*;
-    use crate::{AdditionalData, Command, CommandArgument};
-
-    fn argument(argument_type: ArgumentType) -> CommandArgument {
-        CommandArgument {
-            argument_name: "command".into(),
-            description: String::new(),
-            argument_type,
-            is_optional: false,
-            allow_multiple: false,
-            additional: AdditionalData::default(),
-        }
-    }
 
     #[test]
     fn borrowed_command_names_preserve_full_partial_and_empty_matches() {
-        let names = ["ahelp", "help", "minecraft:help", "😃run"].map(str::to_owned);
-        let mut catalog = CommandCatalog::default();
-        catalog.command_names = names.iter().cloned().collect();
-        let argument = argument(ArgumentType::Command);
+        let names = ["ahelp", "help", "minecraft:help", "probe", "😃run"].map(str::to_owned);
+        let commands = names.iter().filter(|name| *name != "probe");
+        let commands: Vec<String> = commands
+            .map(|name| format!(r#"{{"commandName":"{name}"}}"#))
+            .collect();
+        let catalog = catalog(
+            "command",
+            &format!(r#"}},{{"commands":[{}]"#, commands.join(",")),
+        );
         // Exact hits must take precedence over earlier substring hits. Partial
         // matching deliberately accepts interior substrings and Unicode.
         for (input, expected) in [
@@ -339,58 +315,34 @@ mod catalog_name_tests {
             ("", MatchResult::Partial),
             ("missing", MatchResult::None),
         ] {
-            assert_eq!(
-                is_argument_type(input, &argument, None, &catalog),
-                expected,
-                "{input:?}"
-            );
-            assert_eq!(
-                is_argument_type(input, &argument, None, &catalog),
-                str_match_array(input, &names)
-            );
+            assert_eq!(matched(input, None, &catalog), expected, "{input:?}");
+            assert_eq!(str_match_array(input, &names), expected, "{input:?}");
         }
-        assert_eq!(
-            is_argument_type("", &argument, None, &CommandCatalog::default()),
-            MatchResult::None
-        );
     }
 
     #[test]
     fn borrowed_subcommands_preserve_duplicates_and_parent_scope() {
         let names = ["positioned", "aas", "as", "positioned", "😃run"].map(str::to_owned);
-        let mut catalog = CommandCatalog::default();
-        catalog.subcommands = [(
-            "execute".into(),
-            names
-                .iter()
-                .map(|name| Command {
-                    command_name: name.clone(),
-                    description: String::new(),
-                    arguments: Vec::new(),
-                })
-                .collect(),
-        )]
-        .into_iter()
-        .collect();
-        let argument = argument(ArgumentType::Subcommand);
+        let commands: Vec<String> = names
+            .iter()
+            .map(|name| format!(r#"{{"commandName":"{name}"}}"#))
+            .collect();
+        let catalog = catalog(
+            "subcommand",
+            &format!(
+                r#","subcommands":[{{"commandName":"execute","commands":[{}]}}]"#,
+                commands.join(",")
+            ),
+        );
         for input in ["positioned", "as", "sition", "😃", "missing"] {
             assert_eq!(
-                is_argument_type(input, &argument, Some("execute"), &catalog),
+                matched(input, Some("execute"), &catalog),
                 str_match_array(input, &names),
                 "{input:?}"
             );
         }
-        assert_eq!(
-            is_argument_type("", &argument, Some("execute"), &catalog),
-            MatchResult::None
-        );
-        assert_eq!(
-            is_argument_type("as", &argument, None, &catalog),
-            MatchResult::None
-        );
-        assert_eq!(
-            is_argument_type("as", &argument, Some("other"), &catalog),
-            MatchResult::None
-        );
+        for (input, command) in [("", Some("execute")), ("as", None), ("as", Some("other"))] {
+            assert_eq!(matched(input, command, &catalog), MatchResult::None);
+        }
     }
 }

@@ -1,4 +1,4 @@
-//! Default catalog construction used to filter and deep-copy the bundled catalog.
+//! What a context costs: a view of the shared command table.
 use std::hint::black_box;
 
 use criterion::{criterion_group, criterion_main, Criterion};
@@ -15,7 +15,7 @@ fn benchmarks(c: &mut Criterion) {
     let modern = RequiresContext::modern_default();
     let legacy = RequiresContext::with_target_version("1.19.0");
     let mut group = c.benchmark_group("catalog_context");
-    group.bench_function("bundled_arc", |b| {
+    group.bench_function("bundled", |b| {
         b.iter(|| black_box(CommandCatalog::bundled().expect("catalog")));
     });
     group.bench_function("for_context_modern", |b| {
@@ -24,8 +24,8 @@ fn benchmarks(c: &mut Criterion) {
     group.bench_function("for_context_1_19", |b| {
         b.iter(|| black_box(CommandCatalog::for_context(black_box(&legacy)).expect("catalog")));
     });
-    group.bench_function("deep_clone", |b| {
-        b.iter(|| black_box(black_box(bundled.as_ref()).clone()));
+    group.bench_function("clone", |b| {
+        b.iter(|| black_box(black_box(&bundled).clone()));
     });
     group.bench_function("service_default", |b| {
         b.iter(|| black_box(McfunctionLanguageService::default()));

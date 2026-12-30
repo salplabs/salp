@@ -65,6 +65,7 @@ pub struct DataBytes {
 }
 impl Deref for DataBytes {
     type Target = [u8];
+    #[inline]
     fn deref(&self) -> &[u8] {
         &self.bytes[self.range.clone()]
     }
@@ -1020,7 +1021,6 @@ impl BedrockData {
     fn validate(&self) -> Result<(), BedrockDataError> {
         for name in [
             "fileDefinition/script.json",
-            "language/mcfunction/main.json",
             "packDefinitions.json",
             "experimentalGameplay.json",
             "formatVersions.json",

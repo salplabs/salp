@@ -12,6 +12,7 @@ salp_bedrock = { workspace = true, features = ["compile"] }
 salp_bedrock_catalog = { workspace = true, features = ["compile"] }
 salp_bedrock_data.workspace = true
 salp_json.workspace = true
+salp_mcfunction.workspace = true
 zstd.workspace = true
 
 [dev-dependencies]

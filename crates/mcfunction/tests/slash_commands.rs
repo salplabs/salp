@@ -7,7 +7,7 @@ use salp_mcfunction::{
     McfunctionLanguageService, McfunctionSource,
 };
 
-fn catalog() -> std::sync::Arc<CommandCatalog> {
+fn catalog() -> CommandCatalog {
     CommandCatalog::bundled().unwrap()
 }
 

@@ -6,6 +6,7 @@ pub use salp_language_analysis::{
 };
 
 mod catalog;
+pub mod compiled;
 mod complete;
 mod embedded;
 mod features;
@@ -17,12 +18,13 @@ mod schema;
 mod semantic_tokens;
 mod service;
 mod structured;
+mod table;
 mod tokenize;
 mod validate;
 
 pub use catalog::{
-    AdditionalData, ArgumentType, CatalogError, Command, CommandArgument, CommandCatalog,
-    CompletionSpec, SelectorArgument, SubcommandGroup,
+    ArgumentType, Arguments, CatalogError, Command, CommandArgument, CommandCatalog,
+    CompletionSpec, Fields,
 };
 pub use complete::{
     completions_at, completions_at_with_documentation, hover_at, hover_at_with_provider,
@@ -50,5 +52,6 @@ pub use schema::{CompletionCandidate, EmptySchemaProvider, SchemaValueProvider};
 pub use service::{
     EmbeddedJsonArgument, McfunctionLanguageService, McfunctionSchema, McfunctionSource,
 };
+pub use table::Values;
 pub use tokenize::{parse_selector_filter_args, strip_command_comment, Token};
 pub use validate::validate_line;

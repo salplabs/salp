@@ -1595,13 +1595,6 @@ fn defers_parsing_bundled_schemas_until_validation() {
 }
 
 #[test]
-fn mcfunction_command_data_is_available() {
-    let source = BedrockCatalog::mcfunction_command_data().expect("command data");
-    assert!(source.contains("\"vanilla\""));
-    assert!(source.contains("\"commandName\""));
-}
-
-#[test]
 fn specializes_versioned_root_schema_to_the_document_version() {
     let schema = SchemaArc::from_value(&json!({
         "allOf": [

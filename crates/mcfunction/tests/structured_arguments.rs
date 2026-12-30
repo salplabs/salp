@@ -252,26 +252,18 @@ fn replacement_catalog_controls_nested_fields_without_builtin_names() {
 
 #[test]
 fn custom_json_argument_discovery_obeys_its_schema_reference() {
-    use salp_mcfunction::{
-        AdditionalData, ArgumentType, Command, CommandArgument, CommandDocument,
-        McfunctionLanguageService,
-    };
-    let service = McfunctionLanguageService::default().with_extra_commands(vec![Command {
-        command_name: "custom".into(),
-        description: String::new(),
-        arguments: vec![CommandArgument {
-            argument_name: "payload".into(),
-            description: String::new(),
-            argument_type: ArgumentType::JsonData,
-            is_optional: false,
-            allow_multiple: false,
-            additional: AdditionalData {
-                schema_reference: Some("general/tellraw.json".into()),
-                ..Default::default()
-            },
-        }],
-    }]);
-    let source = r#"execute as @s run custom {"rawtext": []}"#;
+    use salp_mcfunction::{CommandDocument, McfunctionLanguageService};
+    let catalog = CommandCatalog::from_jsonc(
+        r#"{"vanilla":[{"commands":[
+            {"commandName":"run","arguments":[{"type":"command"}]},
+            {"commandName":"custom","arguments":[
+                {"argumentName":"payload","type":"jsonData","additionalData":{"schemaReference":"general/tellraw.json"}}
+            ]}]}]}"#,
+        &salp_project_config::RequiresContext::modern_default(),
+    )
+    .unwrap();
+    let service = McfunctionLanguageService::default().with_catalog(catalog);
+    let source = r#"run custom {"rawtext": []}"#;
     let arguments = service.embedded_json_arguments(source, &CommandDocument::new(source));
     assert_eq!(arguments.len(), 1);
     assert_eq!(arguments[0].schema_reference, "general/tellraw.json");

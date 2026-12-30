@@ -44,7 +44,7 @@ fn complete_short_overloads_remain_valid_while_longer_overloads_offer_completion
     assert!(
         next_completion_arguments(&["custom", "1", ""], &catalog, &EmptySchemaProvider)
             .iter()
-            .any(|argument| argument.argument_name == "second")
+            .any(|argument| argument.name() == "second")
     );
 }
 
@@ -61,17 +61,20 @@ fn semantic_tree_borrows_catalog_nodes_and_nests_command_arguments() {
         assert!(node
             .binding
             .command
-            .arguments
+            .arguments()
             .iter()
-            .any(|argument| std::ptr::eq(argument, node.binding.argument)));
+            .any(|argument| argument == node.binding.argument));
     }
     let json = bound
         .nodes
         .iter()
-        .find(|node| node.binding.argument.argument_type == ArgumentType::JsonData)
+        .find(|node| node.binding.argument.argument_type() == ArgumentType::JsonData)
         .unwrap();
     let parent = &bound.nodes[json.parent.unwrap()];
-    assert_eq!(parent.binding.argument.argument_type, ArgumentType::Command);
+    assert_eq!(
+        parent.binding.argument.argument_type(),
+        ArgumentType::Command
+    );
     assert_eq!(tokens[parent.token].word, "tellraw");
 }
 
@@ -123,7 +126,7 @@ fn winning_overload_keeps_only_its_nodes_and_rebases_nested_parents() {
     assert_eq!(bound.nodes.len(), 2);
     assert_eq!(bound.nodes[0].parent, None);
     assert_eq!(bound.nodes[1].parent, Some(0));
-    assert_eq!(bound.nodes[1].binding.argument.argument_name, "chosen");
+    assert_eq!(bound.nodes[1].binding.argument.name(), "chosen");
 }
 
 #[test]

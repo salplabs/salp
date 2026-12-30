@@ -1,6 +1,6 @@
 //! Cursor-aware completion for selector maps and block-state lists.
 
-use crate::complete::{completion_specs_to_items, selector_value_completions};
+use crate::complete::{completion_specs_to_items, selector_value_completions, type_completions};
 use crate::position::{byte_to_lsp_character, lsp_character_to_byte_offset};
 use crate::regions::ArgumentRegions;
 use crate::{ArgumentType, CommandArgument, CommandCatalog, SchemaValueProvider};
@@ -40,13 +40,13 @@ pub(crate) fn structured_completions(
         if tokens.len() > 1
             && !arguments
                 .iter()
-                .any(|arg| arg.argument_type == ArgumentType::Selector)
+                .any(|arg| arg.argument_type() == ArgumentType::Selector)
         {
             return None;
         }
         let Some(open) = raw.find('[') else {
             return Some(completion_specs_to_items(
-                &catalog.selector_completions,
+                catalog.selector_completions(),
                 Some(raw),
                 None,
                 include_documentation,
@@ -59,7 +59,7 @@ pub(crate) fn structured_completions(
         )?;
         let (items, start) = selector_fields(
             body,
-            &catalog.selector_arguments,
+            Some(catalog.selector_arguments()),
             None,
             None,
             catalog,
@@ -70,7 +70,7 @@ pub(crate) fn structured_completions(
     } else {
         if !arguments
             .iter()
-            .any(|arg| arg.argument_type == ArgumentType::BlockState)
+            .any(|arg| arg.argument_type() == ArgumentType::BlockState)
         {
             return None;
         }
@@ -263,9 +263,9 @@ impl<'a> OpenFields<'a> {
 #[allow(clippy::too_many_arguments)]
 fn selector_fields(
     body_view: OpenFields<'_>,
-    fields: &[crate::SelectorArgument],
+    fields: Option<crate::catalog::Fields<'_>>,
     key_reference: Option<&str>,
-    value_type: Option<ArgumentType>,
+    value_type: Option<ArgumentType<'_>>,
     catalog: &CommandCatalog,
     schema: &dyn SchemaValueProvider,
     include_documentation: bool,
@@ -277,16 +277,16 @@ fn selector_fields(
         let name = segment[..equals].trim().trim_matches('"');
         let value = segment[equals + 1..].trim_start();
         let mut start = segment_start + segment.len() - value.len();
-        let field = fields.iter().find(|field| field.argument_name == name);
-        let empty = crate::AdditionalData::default();
-        let additional = field.map(|field| &field.additional).unwrap_or(&empty);
+        let field = fields
+            .and_then(|fields| fields.find(name))
+            .map(|(_, field)| field);
         // hasitem supports a map or an array of maps. The field metadata is
         // independent of the wrapper, so the same completion logic serves both.
         if value.starts_with('{') || value.starts_with('[') {
             let value_node = active?.value()?;
             let object_node;
             let object = if value.starts_with('[') {
-                if !additional.allow_array {
+                if !field.is_some_and(CommandArgument::allow_array) {
                     return Some((Vec::new(), start));
                 }
                 let array_view = OpenFields::new(value_node, body_view.source, body_view.end)?;
@@ -307,9 +307,11 @@ fn selector_fields(
             let object_view = OpenFields::new(object_node?, body_view.source, body_view.end)?;
             let (items, inner_start) = selector_fields(
                 object_view,
-                &additional.fields,
-                additional.key_reference.as_deref(),
-                additional.value_type.clone(),
+                field.map(CommandArgument::fields),
+                field
+                    .and_then(CommandArgument::key_reference)
+                    .map(|(_, reference)| reference),
+                field.and_then(CommandArgument::value_type),
                 catalog,
                 schema,
                 include_documentation,
@@ -317,64 +319,55 @@ fn selector_fields(
             return Some((items, object_view.start() - body_view.start() + inner_start));
         }
         if value.starts_with('!') {
-            if field.is_some_and(|field| !field.additional.supports_negation) {
+            if field.is_some_and(|field| !field.supports_negation()) {
                 return Some((Vec::new(), start));
             }
             start += 1;
         }
-        let generated;
-        let argument = if let Some(field) = field {
-            field
-        } else {
-            generated = CommandArgument {
-                argument_name: name.to_owned(),
-                description: String::new(),
-                argument_type: value_type?,
-                is_optional: false,
-                allow_multiple: false,
-                additional: crate::AdditionalData::default(),
-            };
-            &generated
-        };
         let query = body[start..].trim_matches('"');
-        let items =
-            selector_value_completions(argument, query, catalog, schema, include_documentation);
+        let items = match field {
+            Some(field) => {
+                selector_value_completions(field, query, catalog, schema, include_documentation)
+            }
+            None => type_completions(value_type?, None, query, catalog, include_documentation),
+        };
         return Some((items, start));
     }
     let start = segment_start + segment.len() - segment.trim_start().len();
     let query = body[start..].trim_matches('"');
     let mut items: Vec<_> = fields
         .iter()
+        .flat_map(|fields| fields.iter())
         .filter(|field| {
-            if fuzzy_completion_score(&field.argument_name, query).is_none() {
+            if fuzzy_completion_score(field.name(), query).is_none() {
                 return false;
             }
             let used = body_view
                 .previous()
                 .filter_map(|segment| segment.split_once('='))
-                .any(|(name, _)| name.trim() == field.argument_name);
-            match field.additional.multiple_instances_allowed.as_deref() {
+                .any(|(name, _)| name.trim() == field.name());
+            match field.multiple_instances_allowed() {
                 Some("never") | None => !used,
                 Some("whenNegated") => true,
                 _ => true,
             }
         })
         .map(|field| CompletionItem {
-            label: field.argument_name.clone(),
+            label: field.name().to_owned(),
             kind: Some(CompletionItemKind::PROPERTY),
-            detail: (!field.description.is_empty()).then(|| field.description.clone()),
-            documentation: (include_documentation && !field.description.is_empty())
-                .then(|| lsp_types::Documentation::String(field.description.clone())),
+            detail: (!field.description().is_empty()).then(|| field.description().to_owned()),
+            documentation: (include_documentation && !field.description().is_empty())
+                .then(|| lsp_types::Documentation::String(field.description().to_owned())),
             insert_text: Some(format!(
                 "{}={}",
-                field.argument_name,
-                if field.additional.multiple_instances_allowed.as_deref() == Some("whenNegated")
+                field.name(),
+                if field.multiple_instances_allowed() == Some("whenNegated")
                     && body_view.previous().any(|segment| segment
                         .split('=')
                         .next()
                         .unwrap_or("")
                         .trim()
-                        == field.argument_name)
+                        == field.name())
                 {
                     "!"
                 } else {

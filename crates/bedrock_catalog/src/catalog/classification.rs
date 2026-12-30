@@ -547,20 +547,6 @@ impl BedrockCatalog {
         crate::compiled::embedded_languages()?.languages(definition_id)
     }
 
-    /// Return the pinned bridge-core mcfunction command schema source (JSONC).
-    pub fn mcfunction_command_data() -> Result<Arc<str>, BedrockSchemaError> {
-        static TEXT: OnceLock<Result<Arc<str>, BedrockSchemaError>> = OnceLock::new();
-        if let Some(text) = TEXT.get() {
-            return text.clone();
-        }
-        let data = salp_bedrock_data::BedrockDataHandle::current()?;
-        TEXT.get_or_init(|| {
-            data.text("language/mcfunction/main.json")
-                .map_err(Into::into)
-        })
-        .clone()
-    }
-
     /// Values from an authored schema using the existing project's index snapshot.
     pub fn values_for_schema_reference(
         &self,

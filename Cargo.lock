@@ -4964,6 +4964,7 @@ dependencies = [
  "salp_bedrock_catalog",
  "salp_bedrock_data",
  "salp_json",
+ "salp_mcfunction",
  "tempfile",
  "zstd",
 ]
