@@ -60,9 +60,9 @@ function mount(view: EditorView, map?: MapModule) {
   if (getComputedStyle(parent).position === 'static') parent.style.position = 'relative'
   parent.append(strip)
   let pixels = new Uint8Array(0)
-  let stamp = -1,
-    geometry = -1,
-    dirty = true
+  let geometry = -1,
+    known = 0,
+    dirty: unknown = true
   let git = gitChanges.get(view)
   let gitVersion: number | undefined
   let versions = new Map<MarkSet, number>()
@@ -87,20 +87,21 @@ function mount(view: EditorView, map?: MapModule) {
     return y
   }
   function paint() {
+    timer = undefined
     ctx!.clearRect(0, 0, 9, view.height)
     for (let i = 0; i < pixels.length; i++) {
       const c = pixels[i]!
       if (!c) continue
       ctx!.fillStyle = colors[PALETTE.indexOf(lanes[c]!)]!
-      ctx!.fillRect((i % 3) * 3, Math.floor(i / 3), 3, 3)
+      ctx!.fillRect((i % 3) * 3, (i / 3) | 0, 3, 3)
     }
   }
-  function* collect() {
+  function* collect(sets: MarkSet[]) {
     const { text, selection } = model
     let value = -1,
       color = 0,
       y = 0
-    for (const set of versions.keys()) {
+    for (const set of sets) {
       limit = 0
       for (let chunk = 0; chunk < set.chunkFrom(Infinity); chunk++) {
         const base = set.startOf(chunk)
@@ -156,7 +157,7 @@ function mount(view: EditorView, map?: MapModule) {
   const render = () => {
     const { height, lineHeight } = view
     if (!height) return
-    const reset = height !== pixels.length / 3 || colors.length !== PALETTE.length
+    const reset = pixels.length !== height * 3 || !colors.length
     if (reset) {
       const style = getComputedStyle(dom)
       PALETTE.forEach((name, i) => (colors[i] = style.getPropertyValue('--salp-code-' + name)))
@@ -174,42 +175,33 @@ function mount(view: EditorView, map?: MapModule) {
     let total = 0
     for (const set of sets) {
       total += set.length
-      if (versions.get(set) !== set.version) dirty = true
+      dirty ||= versions.get(set) !== set.version
     }
     if (
       reset ||
       dirty ||
       geometry !== layout.version ||
-      ((total || needle) && stamp !== model.document.version) ||
+      total !== known ||
       wanted !== needle ||
       sets.length !== versions.size
     ) {
       dirty = false
-      stamp = model.document.version
+      known = total
+      versions = new Map(sets.map(set => [set, set.version]))
       geometry = layout.version
       needle = wanted
       scale = height / layout.height
-      versions = new Map(sets.map(set => [set, set.version]))
       clearTimeout(timer)
-      if (!total && !needle && !git?.length) ctx.clearRect(0, 0, 9, height)
+      pixels.fill(0)
+      if (!total && !needle && !git?.length) paint()
       else {
-        pixels.fill(0)
-        const work = collect()
+        const work = collect(sets)
         const step = () => {
-          if (
-            stamp !== model.document.version ||
-            geometry !== layout.version ||
-            git !== gitChanges.get(view) ||
-            dirty
-          )
-            return
-          for (const [set, version] of versions) if (set.version !== version) return
+          // New marks and changes ask for a render, which starts again.
+          if (geometry !== layout.version || dirty) return
           const end = performance.now() + 1
           do {
-            if (work.next().done) {
-              paint()
-              return
-            }
+            if (work.next().done) return paint()
           } while (performance.now() < end)
           timer = setTimeout(step, 0)
         }
@@ -251,10 +243,20 @@ function mount(view: EditorView, map?: MapModule) {
   strip.onpointermove = e => {
     if (strip.hasPointerCapture(e.pointerId)) scroll((localY(e) - grab) * rate)
   }
+  const forget = model.document.subscribe(({ before, after, changes }) => {
+    // One edit that keeps the number of lines moves no mark to another pixel.
+    // Drawing that is under way starts again.
+    dirty ||=
+      timer ||
+      needle ||
+      changes.length !== 1 ||
+      before.lines !== after.lines ||
+      layout.rowsOf(before.lineAt(changes[0]!.from)) > 1
+  })
   const stop = view.onRendered(render)
   const theme = new MutationObserver(() => {
-    dirty = true
     colors.length = 0
+    dirty = true
     view.requestRender()
   })
   theme.observe(document.documentElement, {
@@ -266,6 +268,7 @@ function mount(view: EditorView, map?: MapModule) {
     clearTimeout(timer)
     cancelAnimationFrame(frame)
     draw?.stop()
+    forget()
     stop()
     theme.disconnect()
     strip.remove()

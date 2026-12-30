@@ -112,8 +112,7 @@ export class SurfacePainter implements Painter {
   }
 
   clear(row: Row): void {
-    if (row.isDomDrawn) this.#setPageDrawn(row, false)
-    row.painted.reset()
+    this.#setPageDrawn(row, false)
     row.prepared = 0
   }
 
@@ -121,7 +120,6 @@ export class SurfacePainter implements Painter {
     if (row.isDomDrawn) this.dom.clear(row)
     row.painted.reset()
     row.isDomDrawn = isDomDrawn
-    row.element.style.clipPath = ''
     if (!isDomDrawn) row.leavePage()
   }
 }

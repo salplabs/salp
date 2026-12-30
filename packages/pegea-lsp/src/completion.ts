@@ -236,13 +236,9 @@ export class Completion {
     if (at < 0) return this.close()
     this.from = at
     const keys = items.map(item => item.sortText ?? item.label)
-    const order = new Int32Array(items.length)
-    let sorted = true
-    for (let i = 0; i < items.length; i++) {
-      order[i] = i
-      if (sorted && i && keys[i - 1]! > keys[i]!) sorted = false
-    }
-    if (!sorted) order.sort((a, b) => (keys[a]! < keys[b]! ? -1 : keys[a]! > keys[b]! ? 1 : a - b))
+    const order = new Int32Array(items.length).map((_, i) => i)
+    if (keys.some((key, i) => keys[i - 1]! > key))
+      order.sort((a, b) => +(keys[a]! > keys[b]!) - +(keys[a]! < keys[b]!))
     this.list = {
       items,
       defaults,
