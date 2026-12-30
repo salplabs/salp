@@ -33,6 +33,7 @@ import {
   type Question,
   type RowValue
 } from '@salpland/editor-flow'
+import { OBJECT } from '@salpland/json-source/tape'
 import { EditorDocument, type Changes } from '@salpland/pegea/document'
 import type { ResourceTransaction } from '@salpland/ide-core/workspace'
 import { writeClipboardText } from '@salpland/ui'
@@ -118,6 +119,10 @@ const NOTICE_MS = 5000
 /** The size of a button in a header, and how far it is from the pin at the right, on the canvas. */
 const BUTTON = 20
 const BUTTON_INSET = 12
+/** Where a value in a header ends, how much of the header it can have, and its size. */
+const TEXT_INSET = 14
+const MOST_DETAIL = 0.55
+const FONT_SIZE = 12
 /** From further away, nobody could hit them. */
 const BUTTONS_SCALE = 0.5
 
@@ -181,6 +186,11 @@ export class FlowPane implements Host {
   private readonly buttonElements: { button: number; element: HTMLElement }[] = []
   /** Those of this frame, which are used again so that moving the camera makes no garbage. */
   private readonly shownButtons: number[] = []
+  /** Changes when cards could be called something else, for the names of their buttons. */
+  private readonly named = new Cell(0)
+  private font = ''
+  private readonly ruler = document.createElement('canvas').getContext('2d')
+  private readonly measured = { text: '', width: 0 }
   private overlayWidth = 0
   private overlayHeight = 0
   private readonly overlaySize: ResizeObserver | undefined
@@ -219,11 +229,13 @@ export class FlowPane implements Host {
     element.append(this.buttonLayer)
     // A click on a button must not move its card or select anything, and leaves the focus where it is.
     this.buttonLayer.addEventListener('pointerdown', event => {
-      if (!event.button) event.stopPropagation()
+      // The second finger of a pinch still belongs to the view.
+      if (!event.button && event.isPrimary) event.stopPropagation()
     })
     this.buttonLayer.addEventListener('mousedown', event => event.preventDefault())
     this.buttonLayer.addEventListener('dblclick', event => event.stopPropagation())
     const theme = flowTheme(document.body)
+    this.font = theme.font
     this.view.setTheme(theme)
     this.minimap = new Minimap(this.view, theme)
     this.view.isSnapping = this.state.now.isSnapping
@@ -241,6 +253,8 @@ export class FlowPane implements Host {
     this.stops.push(
       watchGraphTheme(() => {
         const next = flowTheme(document.body)
+        this.font = next.font
+        this.measured.text = ''
         this.view.setTheme(next)
         this.minimap.setTheme(next)
       }),
@@ -266,6 +280,8 @@ export class FlowPane implements Host {
   setReadonly(isReadonly: boolean): void {
     this.isReadonly.set(isReadonly)
     this.view.isReadonly = isReadonly || this.flow.isBroken
+    // The next frame shows or hides the buttons in the headers.
+    this.view.invalidate()
   }
 
   get canEdit(): boolean {
@@ -306,6 +322,7 @@ export class FlowPane implements Host {
     }
     const { count, wire } = this.selection.now
     if (count || wire !== NONE) this.selected()
+    this.named.set(this.named.now + 1)
     view.invalidate()
   }
 
@@ -763,7 +780,32 @@ export class FlowPane implements Host {
   /** The middle of the button of a card, on the canvas. */
   private buttonX(node: number): number {
     const { box } = this.flow.graph
-    return box[node * 4]! + box[node * 4 + 2]! - BUTTON_INSET - BUTTON / 2
+    const width = box[node * 4 + 2]!
+    const detail = this.detailWidth(node, (width - TEXT_INSET * 2) * MOST_DETAIL)
+    const inset = detail ? TEXT_INSET + detail + 4 : BUTTON_INSET
+    return box[node * 4]! + width - inset - BUTTON / 2
+  }
+
+  /** How wide the value in a header is, which its button stays left of. */
+  private detailWidth(node: number, most: number): number {
+    const { flow, ruler, measured } = this
+    const text = flow.detail(flow.graph.firstRow[node]!)
+    if (!text) return 0
+    if (text !== measured.text) {
+      if (ruler) ruler.font = `${FONT_SIZE}px ${this.font}`
+      measured.text = text
+      // Without a canvas, about as wide as most letters are.
+      measured.width = ruler?.measureText(text).width ?? text.length * FONT_SIZE * 0.6
+    }
+    return Math.min(measured.width, most)
+  }
+
+  /** What a button does and to which card, for those who can't see where it is. */
+  buttonLabel(button: number): string {
+    const { value: version } = this.named
+    const node = button >> 1
+    const name = version >= 0 && this.flow.graph.isLive(node) ? this.title(node) : ''
+    return button & 1 ? `Edit component ${name}` : `Add component to ${name}`
   }
 
   private buttonY(node: number): number {
@@ -823,6 +865,7 @@ export class FlowPane implements Host {
     this.rowMark = this.markRow(selected)
     this.overlayMark = this.markRow(open)
     this.selected()
+    this.named.set(this.named.now + 1)
     view.invalidate()
   }
 
@@ -1028,6 +1071,10 @@ export class FlowPane implements Host {
   addComponent(name: string, value: unknown, place: Point, owner = NONE): void {
     const { flow, actions } = this
     const frame = owner === NONE ? this.frameFor(place) : owner
+    if (frame !== NONE && flow.tape.kind(flow.entryOf(frame)) !== OBJECT) {
+      this.tell(`${this.title(frame)} is not an object in the file, so it can't have components.`)
+      return
+    }
     flow.nextPlace = place
     const changes =
       frame === NONE

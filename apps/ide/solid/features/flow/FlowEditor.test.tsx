@@ -111,9 +111,9 @@ describe('buttons in headers', () => {
       components: ['minecraft:ageable', 'minecraft:scale'].map(name => ({ name, value: {} }))
     } as typeof pane.catalogs.catalog.now)
     draw(pane)
-    expect(getAllByRole('button', { name: 'Add component' })).toHaveLength(2)
+    expect(getAllByRole('button', { name: /^Add component to/ })).toHaveLength(2)
     const at = pane.buttons.now.indexOf(buttonOf(card('demo:baby', GROUP), false))
-    fireEvent.click(getAllByRole('button', { name: 'Add component' })[at]!)
+    fireEvent.click(getAllByRole('button', { name: /^Add component to/ })[at]!)
     flush()
     const dialog = await findByRole('dialog')
     expect(dialog.textContent).not.toMatch(/ageable/i)
@@ -128,21 +128,45 @@ describe('buttons in headers', () => {
   it('open the form of the component that is selected, or below the pointer', async () => {
     const { pane, card, getByRole, queryByRole, findByRole } = await show()
     draw(pane)
-    expect(queryByRole('button', { name: 'Edit component' })).toBeNull()
+    expect(queryByRole('button', { name: /^Edit component/ })).toBeNull()
     pane.select([card('health')])
     draw(pane)
-    fireEvent.click(getByRole('button', { name: 'Edit component' }))
+    fireEvent.click(getByRole('button', { name: /^Edit component/ }))
     flush()
     expect((await findByRole('dialog')).ariaLabel ?? '').toContain('Health')
+  })
+
+  it('say which card they belong to, also after a rename', async () => {
+    const { pane, header, getByRole } = await show()
+    draw(pane)
+    getByRole('button', { name: 'Add component to demo:baby' })
+    pane.apply(pane.actions.setValue(header('demo:baby'), 'demo:child'))
+    draw(pane)
+    getByRole('button', { name: 'Add component to demo:child' })
+  })
+
+  it('leave room for the value of a component that is only a value', async () => {
+    const source = ENTITY.replace('{ "value": 10, "max": 20 }', '"a value"')
+    const { pane, card } = await show(source)
+    pane.select([card('health')])
+    draw(pane)
+    const { box } = pane.flow.graph
+    const node = card('health')
+    const { x, scale } = pane.view.scene
+    const style = pane.buttonLayer.querySelector<HTMLElement>('[aria-label^=Edit]')!.parentElement!
+    const left = Number(/translate\((.+?)px/.exec(style.style.transform)![1]) / scale + x
+    const textStart = box[node * 4]! + box[node * 4 + 2]! - 14 - 7 * 12 * 0.6
+    expect(left + 20).toBeLessThanOrEqual(textStart)
   })
 
   it('are not there when nothing can be added', async () => {
     const { pane, queryByRole, getAllByRole } = await show()
     draw(pane)
-    expect(getAllByRole('button', { name: 'Add component' })).toHaveLength(2)
+    expect(getAllByRole('button', { name: /^Add component to/ })).toHaveLength(2)
+    // The camera has come to rest, so nothing else asks for a frame.
+    await new Promise(resolve => setTimeout(resolve, 250))
     pane.setReadonly(true)
-    draw(pane)
-    expect(queryByRole('button', { name: 'Add component' })).toBeNull()
+    await vi.waitFor(() => expect(queryByRole('button', { name: /^Add component to/ })).toBeNull())
   })
 })
 

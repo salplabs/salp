@@ -846,4 +846,14 @@ describe('the menu of a group', () => {
     pick(pane, 'scale')
     expect(json().component_groups['demo:baby']).toHaveProperty('minecraft:scale')
   })
+  it('says why a group that is a list cannot have any', async () => {
+    const source = ENTITY.replace(
+      '{\n        "minecraft:ageable": { "duration": 1200 }\n      }',
+      '[]'
+    )
+    const { pane, card, entity } = await openFlowPane(source)
+    pane.addComponent('minecraft:scale', {}, here, card('demo:baby', GROUP))
+    expect(pane.notice.now).toContain('not an object')
+    expect(entity.document.text.toString()).toBe(source)
+  })
 })

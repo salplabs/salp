@@ -29,7 +29,8 @@ function CardButton(props: { pane: FlowPane; button: number }) {
       <ToolbarButton
         size="2xs"
         icon={isEdit ? 'pencil' : 'plus'}
-        label={isEdit ? 'Edit component' : 'Add component'}
+        label={pane.buttonLabel(button)}
+        tooltip={isEdit ? 'Edit component' : 'Add component'}
         // The canvas has keys for both, and a tab stop for each card would be too many.
         tabindex="-1"
         onClick={() => pane.pressButton(button)}
