@@ -8,6 +8,7 @@ import { create } from 'tar'
 import { ROOT, run } from './commands.mjs'
 import { main } from './performance.mjs'
 import { buildCli } from './cli-size.mjs'
+import { fetchCrates } from './fetch-crates.mjs'
 
 export const PLATFORMS = {
   'darwin-arm64': 'darwin-aarch64',
@@ -35,6 +36,7 @@ main(import.meta.url, async () => {
   const actual = PLATFORMS[`${process.platform}-${process.arch}`]
   if (actual !== values.platform)
     throw new Error(`native host is ${actual}; refusing to label it ${values.platform}`)
+  fetchCrates()
   buildCli()
   const metadata = JSON.parse(
     run('cargo', ['metadata', '--locked', '--no-deps', '--format-version', '1'], {

@@ -4,6 +4,7 @@ import { spawnSync } from 'node:child_process'
 import { cpSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { fetchCrates } from '../../../.github/scripts/fetch-crates.mjs'
 
 const ROOT = fileURLToPath(new URL('../../../', import.meta.url))
 const EXTENSION = join(ROOT, 'apps/vscode')
@@ -31,6 +32,7 @@ if (process.env.SALP_VSIX_TARGET && process.env.SALP_VSIX_TARGET !== target) {
   throw new Error(`Expected ${process.env.SALP_VSIX_TARGET}, got ${target}`)
 }
 const binary = process.platform === 'win32' ? 'salp.exe' : 'salp'
+fetchCrates()
 run('cargo', ['build', '-p', 'salp_cli', '--release', '--locked'])
 const metadata = JSON.parse(
   run('cargo', ['metadata', '--locked', '--no-deps', '--format-version', '1'], {

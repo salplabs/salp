@@ -1,10 +1,12 @@
 #!/usr/bin/env node
 /** Stage the resources required by both Tauri hooks and direct Cargo checks. */
 import { join } from 'node:path'
+import { fetchCrates } from '../../../.github/scripts/fetch-crates.mjs'
 import { ROOT, run, isMain } from './commands.mjs'
 
 /** Tauri bundles the data and its attribution using the resource patterns. */
 export function prepareResources() {
+  fetchCrates()
   run(process.execPath, ['packages/agent-host/scripts/package.mjs'])
   run('cargo', ['bedrock-data', '--out-dir', join(ROOT, 'target/bedrock-data')])
 }

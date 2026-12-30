@@ -10,6 +10,8 @@ cargo seed           # optional: reuse compiled crates from another worktree
 cargo bedrock-data   # compile the Bedrock data that Salp loads
 ```
 
+On Windows, run `node .github/scripts/fetch-crates.mjs` before your first `cargo` command. Otherwise Cargo stops with "path too long", because Oxc's repository has very long file names. `pnpm dev`, `pnpm dev:desktop` and the build commands do this on their own.
+
 If `pnpm` fails with `ERR_VM_DYNAMIC_IMPORT_CALLBACK_MISSING`, run `npm install -g corepack@latest` and `corepack enable`.
 
 ## Run it

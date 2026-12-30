@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 /** Build local WASM artifacts, verify them, or prepare a release tarball. */
 import { spawnSync } from 'cross-spawn'
+import { fetchCrates } from '../../../.github/scripts/fetch-crates.mjs'
 import { build as buildMolangCompiler } from '../../molang/scripts/build-compiler.mjs'
 import { createHash } from 'node:crypto'
 import {
@@ -141,6 +142,7 @@ export function buildFrameCodec() {
 }
 
 async function build(options, staging) {
+  fetchCrates({ offline: options.offline })
   buildMolangCompiler({
     offline: options.offline,
     release: cargoProfile(options) === 'wasm-release'
