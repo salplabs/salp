@@ -25,7 +25,7 @@ Catena keeps card data separate from the list of things to draw.
 ## Test and measure a change
 
 ```sh
-pnpm -C packages/catena test                       # tests, with a limit of 24.9 KiB for the engine
+pnpm -C packages/catena test                       # tests, with a limit of 25 KiB for the engine
 pnpm -C packages/catena bench:browser --rounds=3
 pnpm -C packages/catena bench:browser --rounds=3 --dom
 ```
