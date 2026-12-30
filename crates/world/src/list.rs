@@ -1,5 +1,6 @@
 //! Discovery of project and installed Minecraft worlds for the World Sync UI.
 
+use salp_syntax::Order as _;
 use std::collections::HashSet;
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
@@ -59,7 +60,7 @@ pub(crate) fn list_world_dirs(root: &Path) -> Vec<WorldEntry> {
         .flatten()
         .flatten()
         .collect();
-    worlds.sort_by(|a, b| a.name.cmp(&b.name));
+    worlds.order_by(|a, b| a.name.cmp(&b.name));
     worlds
 }
 
@@ -86,7 +87,7 @@ pub fn list_worlds_with_config(project_root: &Path, config: Option<&ProjectConfi
                     .filter(|root| root.canonicalize().is_ok_and(|path| seen.insert(path)))
                     .flat_map(|root| list_world_dirs(root))
                     .collect();
-                worlds.sort_by(|a, b| a.name.cmp(&b.name).then_with(|| a.path.cmp(&b.path)));
+                worlds.order_by(|a, b| a.name.cmp(&b.name).then_with(|| a.path.cmp(&b.path)));
                 worlds
             }
             Err(_) => Vec::new(),
@@ -137,7 +138,7 @@ pub(crate) fn project_worlds(
             }
         }
     }
-    worlds.sort_by(|a, b| a.name.cmp(&b.name).then_with(|| a.path.cmp(&b.path)));
+    worlds.order_by(|a, b| a.name.cmp(&b.name).then_with(|| a.path.cmp(&b.path)));
     worlds.dedup_by(|a, b| a.path == b.path);
     Ok(worlds)
 }
@@ -241,7 +242,7 @@ pub fn delete_installed_world(world_path: &Path) -> Result<()> {
 /// List installed Minecraft worlds without requiring an open Salp project.
 pub fn list_installed_worlds() -> WorldsList {
     let mut roots = detect_world_roots();
-    roots.sort_by(|a, b| a.path.cmp(&b.path));
+    roots.order_by(|a, b| a.path.cmp(&b.path));
     WorldsList {
         project_worlds: Vec::new(),
         minecraft_worlds: roots.iter().flat_map(installed_in).collect(),

@@ -5,6 +5,7 @@
 //! - Browser File System Access API wiring lives in `salp_wasm` and implements
 //!   this same [`ProjectFs`] trait against a directory handle
 
+use salp_syntax::Order as _;
 mod error;
 mod file_mutation;
 mod host_error;
@@ -632,7 +633,7 @@ async fn walk_files_filtered_rec(
             }
         }
     }
-    out.sort();
+    out.order();
     Ok(())
 }
 

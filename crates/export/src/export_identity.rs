@@ -2,6 +2,7 @@
 
 use miette::{miette, Result};
 use salp_protocol::ExportIdentity;
+use salp_syntax::CollectSorted as _;
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
@@ -46,7 +47,7 @@ pub fn rewrite_archive(bytes: &[u8], identity: &ExportIdentity) -> Result<Vec<u8
     let mut files: BTreeMap<String, Vec<u8>> = crate::extract_zip_entries(bytes)?
         .into_iter()
         .map(|(path, bytes)| (path.to_string(), bytes))
-        .collect();
+        .into_map();
     rewrite_files(&mut files, identity)?;
     crate::write_zip(&files, zip::write::SimpleFileOptions::default())
 }

@@ -1,5 +1,6 @@
 //! Where built packs go: `target` entries and their resolution on one machine.
 
+use salp_syntax::{CollectSorted as _, Order as _};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
@@ -686,7 +687,7 @@ impl OutputTargets {
                     },
                 )
             })
-            .collect();
+            .into_map();
         let mut push = |destination: Destination| {
             let only = match &destination.layout {
                 Layout::Project {
@@ -1005,7 +1006,7 @@ impl OutputTargets {
                 }
             }
         }
-        roots.sort();
+        roots.order();
         roots.dedup();
         roots
     }
@@ -1036,7 +1037,7 @@ impl OutputTargets {
                 ),
             }
         }
-        roots.sort();
+        roots.order();
         roots.dedup();
         roots
     }

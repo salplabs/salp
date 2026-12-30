@@ -2,6 +2,7 @@ use camino::Utf8Path;
 use miette::{IntoDiagnostic, Result};
 use salp_fs::layout::{CACHE_DIR, OWNERSHIP_CACHE};
 use salp_fs::ProjectFs;
+use salp_syntax::Order as _;
 
 use super::{project_root, ui};
 
@@ -18,7 +19,7 @@ pub async fn run(config: &str, cache: bool) -> Result<()> {
             return Ok(());
         }
         let mut entries = fs.read_dir(cache_dir).await.into_diagnostic()?;
-        entries.sort_by(|a, b| a.name.cmp(&b.name));
+        entries.order_by(|a, b| a.name.cmp(&b.name));
         for entry in entries {
             if entry.name == OWNERSHIP_CACHE {
                 println!(

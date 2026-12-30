@@ -3,6 +3,7 @@
 //! channel, never a reset counter under the previous channel's UUIDs.
 use miette::{miette, IntoDiagnostic, Result};
 use salp_protocol::{ExportAllocation, ExportIdentity};
+use salp_syntax::CollectSorted as _;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
@@ -45,7 +46,7 @@ pub(crate) fn channels(ledger: &str) -> Option<Vec<String>> {
         .records
         .values()
         .map(|record| &record.label)
-        .collect();
+        .into_set();
     Some(
         labels
             .into_iter()

@@ -178,7 +178,7 @@ pub fn foundation_allowed_domain_deps(krate: &str) -> Option<Names> {
         "salp_protocol" => set(&[&["salp_editor_types"]]),
         // The one JSON parse per source revision lives with the source input,
         // below Bedrock semantics; the parser has no Bedrock dependency.
-        "salp_source" => set(&[&["salp_json"]]),
+        "salp_source" => set(&[&["salp_json", "salp_syntax"]]),
         "salp_editor_types" | "salp_syntax" | "salp_zstd" | "salp_host" => Names::new(),
         "salp_bedrock_data" => set(&[&["salp_zstd"]]),
         "salp_bedrock_formats" => set(&[&["salp_protocol"]]),

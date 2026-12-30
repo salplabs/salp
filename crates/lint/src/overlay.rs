@@ -5,6 +5,7 @@
 //! indexed once; checking a set of changes applies only the files that differ
 //! from the set checked before, so any number of drafts share the index.
 
+use salp_syntax::CollectSorted as _;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::Arc;
 
@@ -133,7 +134,7 @@ impl OverlayLint {
             .files
             .iter()
             .map(|file| (file.path.clone(), file.source.clone()))
-            .collect::<BTreeMap<_, _>>();
+            .into_map();
         base.insert(crate::project::CONFIG_PATH.into(), config_source.into());
         let languages = salp_analysis::Languages::load(fs).await;
         let failed = |error: salp_analysis::AnalysisError| LintError::Language(error.to_string());
@@ -212,7 +213,7 @@ impl OverlayLint {
                 self.is_text(path) && (stamp.1.is_none() || self.stamps.get(*path) != Some(stamp))
             })
             .map(|(path, _)| (path.clone(), None))
-            .collect::<BTreeMap<_, _>>();
+            .into_map();
         read_all(fs, &Sources::new(&LintRunRequest::new("")), &mut stale).await;
         for (path, mut text) in stale {
             if text.is_none() && self.loaders.reads(Utf8Path::new(&path)) {

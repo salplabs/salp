@@ -2,6 +2,7 @@
 //! and their version is still the newest, the archives on disk are already what
 //! a new run would publish, so nothing is built or written.
 
+use salp_syntax::Order as _;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -100,7 +101,7 @@ pub(super) fn world_files(folder: &Path, started: std::time::SystemTime) -> Opti
             }
         }
     }
-    files.sort_by(|left, right| left.path.cmp(&right.path));
+    files.order_by(|left, right| left.path.cmp(&right.path));
     Some(files)
 }
 

@@ -1,6 +1,7 @@
 //! Source-map composition for transpilation, linking edits and final minification.
 use crate::BundleError;
 use oxc_sourcemap::{ConcatSourceMapBuilder, SourceMap, SourceMapBuilder};
+use salp_syntax::Order as _;
 use std::hash::{Hash, Hasher};
 use std::sync::{Arc, OnceLock};
 
@@ -569,7 +570,7 @@ pub(super) fn edit(
     mapped: bool,
 ) -> (String, Option<SourceMap<'static>>) {
     // Emit insertions at a replacement's opening boundary before it consumes the span.
-    edits.sort_by_key(|e| (e.start, e.start != e.end, std::cmp::Reverse(e.end)));
+    edits.order_by_key(|e| (e.start, e.start != e.end, std::cmp::Reverse(e.end)));
     if !mapped {
         let mut code = String::with_capacity(source.len());
         let mut cursor = 0;

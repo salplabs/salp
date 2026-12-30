@@ -1,3 +1,4 @@
+use salp_syntax::Order as _;
 use std::path::{Path, PathBuf};
 
 use camino::{Utf8Path, Utf8PathBuf};
@@ -468,7 +469,7 @@ impl NativeFs {
             }
             level = next;
         }
-        files.sort_by(|a, b| a.path.cmp(&b.path));
+        files.order_by(|a, b| a.path.cmp(&b.path));
         Ok(files)
     }
 
@@ -523,7 +524,7 @@ impl NativeFs {
                 Ok((entry.file_name(), entry))
             })
             .collect::<Result<Vec<_>, FsError>>()?;
-        entries.sort_by(|a, b| a.0.cmp(&b.0));
+        entries.order_by(|a, b| a.0.cmp(&b.0));
         for (name, entry) in entries {
             let name = name
                 .to_str()
@@ -1248,7 +1249,7 @@ impl ProjectFs for NativeFs {
                         is_dir,
                     });
                 }
-                entries.sort_by(|a, b| a.name.cmp(&b.name));
+                entries.order_by(|a, b| a.name.cmp(&b.name));
                 Ok(entries)
             })
             .await

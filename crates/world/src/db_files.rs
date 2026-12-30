@@ -10,6 +10,7 @@
 //! opens a database, which is also how it finishes its own writes after a crash.
 //! No file that is already there changes, so a save cannot damage a world.
 
+use salp_syntax::Order as _;
 use std::path::Path;
 
 use rusty_leveldb::env::Env;
@@ -330,7 +331,7 @@ pub(crate) fn inspect(
         .iter()
         .filter_map(|name| parse_name(name).map(|(kind, number)| (kind, number, name.as_str())))
         .collect();
-    files.sort_unstable_by_key(|&(_, number, _)| number);
+    files.order_by_key(|&(_, number, _)| number);
     let of_kind = |wanted| files.iter().filter(move |file| file.0 == wanted);
     let has_current = names.iter().any(|name| name == "CURRENT");
     if files.is_empty() && !has_current {

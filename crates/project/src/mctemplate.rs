@@ -8,6 +8,7 @@
 //! pack's header UUID and version. Pack folder names are kept to 10 characters
 //! so the archives still load on Xbox.
 
+use salp_syntax::Order as _;
 use std::collections::{BTreeMap, BTreeSet};
 #[cfg(not(target_arch = "wasm32"))]
 use std::path::{Component, Path};
@@ -109,7 +110,7 @@ impl PreparedWorldArchive<'_> {
                 .iter()
                 .map(|(path, bytes)| (path.as_str(), *bytes)),
         );
-        entries.sort_unstable_by_key(|(left, _)| *left);
+        entries.order_by_key(|(left, _)| *left);
         debug_assert!(
             entries.windows(2).all(|pair| pair[0].0 < pair[1].0),
             "world archive entries must be unique and sorted"
@@ -434,7 +435,7 @@ fn discover_packs(
     }
     // Sort by pack folder name (`"BP-x/manifest.json"` precedes `"BP/manifest.json"`
     // in key order because `'-' < '/'`, whereas `"BP" < "BP-x"`).
-    manifests.sort_unstable_by_key(|(left, _, _)| *left);
+    manifests.order_by_key(|(left, _, _)| *left);
 
     let mut packs = Vec::with_capacity(manifests.len());
     let mut seen_uuids = BTreeSet::new();

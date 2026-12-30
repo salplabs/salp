@@ -6,6 +6,7 @@
 //! `docs/architecture.md` remain enforced by the service / project layer
 //! before calling into this crate.
 
+use salp_syntax::Order as _;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
@@ -170,7 +171,7 @@ pub(crate) async fn publish_pending(
         .collect::<Vec<_>>();
     if !writes.windows(2).all(|pair| pair[0].0 < pair[1].0) {
         // A later write of the same path wins.
-        writes.sort_by(|left, right| left.0.cmp(&right.0));
+        writes.order_by(|left, right| left.0.cmp(&right.0));
         writes.reverse();
         writes.dedup_by(|later, earlier| later.0 == earlier.0);
         writes.reverse();

@@ -4921,6 +4921,7 @@ dependencies = [
  "salp_project",
  "salp_project_config",
  "salp_protocol",
+ "salp_syntax",
  "salp_world",
  "serde",
  "serde_json",
@@ -5042,6 +5043,7 @@ dependencies = [
  "salp_language_analysis",
  "salp_molang_syntax",
  "salp_script",
+ "salp_syntax",
  "serde_json",
  "sha2 0.11.3",
  "smallvec",
@@ -5056,6 +5058,7 @@ version = "0.1.0"
 dependencies = [
  "camino",
  "salp_fs",
+ "salp_syntax",
  "serde",
  "serde_json",
  "sha2 0.11.3",
@@ -5094,6 +5097,7 @@ dependencies = [
  "salp_protocol",
  "salp_service",
  "salp_std",
+ "salp_syntax",
  "salp_workspace",
  "salp_world",
  "semver",
@@ -5213,6 +5217,7 @@ dependencies = [
  "salp_host",
  "salp_json",
  "salp_protocol",
+ "salp_syntax",
  "serde",
  "serde_json",
  "sha2 0.11.3",
@@ -5305,6 +5310,7 @@ version = "0.1.0"
 dependencies = [
  "salp_json",
  "salp_protocol",
+ "salp_syntax",
  "serde_json",
 ]
 
@@ -5435,6 +5441,7 @@ dependencies = [
  "salp_fs",
  "salp_json",
  "salp_project_config",
+ "salp_syntax",
  "serde",
  "serde_json",
  "thiserror 2.0.24",
@@ -5465,6 +5472,7 @@ dependencies = [
  "salp_protocol",
  "salp_source",
  "salp_std",
+ "salp_syntax",
  "salp_workspace",
  "serde",
  "serde_json",
@@ -5486,6 +5494,7 @@ dependencies = [
  "salp_fs",
  "salp_json",
  "salp_protocol",
+ "salp_syntax",
  "serde",
  "serde_json",
  "thiserror 2.0.24",
@@ -5516,6 +5525,7 @@ dependencies = [
  "oxc_sourcemap",
  "rquickjs",
  "salp_json",
+ "salp_syntax",
  "serde_json",
  "sha2 0.11.3",
  "thiserror 2.0.24",
@@ -5583,6 +5593,7 @@ name = "salp_source"
 version = "0.1.0"
 dependencies = [
  "salp_json",
+ "salp_syntax",
 ]
 
 [[package]]
@@ -5609,6 +5620,7 @@ dependencies = [
  "salp_project",
  "salp_project_config",
  "salp_script",
+ "salp_syntax",
  "salp_workspace",
  "serde",
  "serde_json",
@@ -5747,6 +5759,7 @@ dependencies = [
  "salp_json",
  "salp_project_config",
  "salp_protocol",
+ "salp_syntax",
  "serde",
  "serde_json",
  "sha2 0.11.3",

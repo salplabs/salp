@@ -1,6 +1,7 @@
 //! `salp version`: show or raise the version in the manifests of the project's
 //! packs, which releases carry.
 
+use salp_syntax::CollectSorted as _;
 use std::collections::BTreeSet;
 
 use camino::{Utf8Path, Utf8PathBuf};
@@ -115,10 +116,7 @@ pub async fn run(change: Option<VersionChange>, config: &str, json: bool) -> Res
         None => current,
     };
     if change.is_some() {
-        let ids = packs
-            .iter()
-            .map(|(.., manifest)| manifest.id)
-            .collect::<BTreeSet<_>>();
+        let ids = packs.iter().map(|(.., manifest)| manifest.id).into_set();
         let originals = packs
             .iter()
             .map(|(_, path, manifest)| {

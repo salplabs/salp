@@ -4,6 +4,7 @@ use crate::{ChunkKey, ChunkKeyTag, Dimension};
 use salp_bedrock_formats::{
     read_nbt, read_nbt_sequence, write_nbt, NbtCompound, NbtTag, VoxelCellData,
 };
+use salp_syntax::CollectSorted as _;
 use std::collections::{BTreeMap, BTreeSet};
 
 type Records = Vec<(Vec<u8>, Vec<u8>)>;
@@ -68,7 +69,7 @@ impl ActorIdentities {
                     .is_some_and(|v| !v.entities.is_empty())
             })
             .map(|e| (e.x.div_euclid(16), e.z.div_euclid(16)))
-            .collect();
+            .into_set();
         for (cx, cz) in columns {
             let column = read_column(get, dimension, cx, cz)?;
             ids.occupied_unique.extend(
@@ -525,7 +526,7 @@ pub(crate) fn prepare_column(
     let changed: BTreeSet<_> = edits
         .into_keys()
         .filter(|cell| before.get(cell) != after.get(cell))
-        .collect();
+        .into_set();
     if changed.is_empty() {
         // The records hold the same attachments, at most in another order.
         records.clear();

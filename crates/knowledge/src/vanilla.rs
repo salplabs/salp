@@ -2,6 +2,7 @@
 
 use salp_json::{JsonDocument, JsonNode};
 use salp_protocol::{MinecraftEdition, VanillaFile, VanillaRelease};
+use salp_syntax::Order as _;
 
 use crate::github::raw_url;
 
@@ -81,7 +82,7 @@ pub fn matches(
             .filter(|path| stem(path).contains(name.as_str()))
             .collect();
     }
-    exact.sort_by(|a, b| {
+    exact.order_by(|a, b| {
         folder_rank(a)
             .cmp(&folder_rank(b))
             .then_with(|| a.len().cmp(&b.len()))

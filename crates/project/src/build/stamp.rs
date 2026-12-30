@@ -17,6 +17,7 @@ use camino::{Utf8Path, Utf8PathBuf};
 use salp_cache::CacheCatalog;
 use salp_fs::{canonical_path_str, is_within, ProjectFs};
 use salp_project_config::{OutputTargets, ProjectConfig};
+use salp_syntax::Order as _;
 use serde::{Deserialize, Serialize};
 
 use super::session::{validate_pack_ownership, BuildHost};
@@ -442,7 +443,7 @@ fn owned_outputs<'a>(
         .iter()
         .flat_map(|root| cache.entries_under(root).collect::<Vec<_>>())
         .collect::<Vec<_>>();
-    owned.sort_unstable_by_key(|(path, _)| *path);
+    owned.order_by_key(|(path, _)| *path);
     owned.dedup_by_key(|(path, _)| *path);
     owned
 }

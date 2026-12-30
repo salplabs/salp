@@ -2,6 +2,7 @@
 //! CORS-enabled Markdown repository, and read pages from that repository.
 
 use salp_protocol::{DocResult, DocSource};
+use salp_syntax::Order as _;
 
 use crate::query_tokens;
 use crate::url::encode_component;
@@ -90,7 +91,7 @@ pub fn candidates<'a>(tree: &'a [String], query: &str, limit: usize) -> Vec<&'a 
             (score > 0).then_some((score, key.starts_with("priorscriptapi/"), path))
         })
         .collect();
-    scored.sort_by(|a, b| {
+    scored.order_by(|a, b| {
         b.0.cmp(&a.0)
             .then_with(|| a.1.cmp(&b.1))
             .then_with(|| a.2.len().cmp(&b.2.len()))

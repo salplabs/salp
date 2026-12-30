@@ -1,5 +1,6 @@
 //! [`PluginRegistry`]: typed loader/transformer/encoder map with cancellation and profiling middleware.
 
+use salp_syntax::Order as _;
 use std::collections::{BTreeMap, HashMap};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
@@ -632,7 +633,7 @@ impl PluginRegistry {
                 total_us: *total_us,
             })
             .collect();
-        profile.sort_by(|a, b| {
+        profile.order_by(|a, b| {
             b.total_us
                 .cmp(&a.total_us)
                 .then_with(|| a.plugin.cmp(&b.plugin))

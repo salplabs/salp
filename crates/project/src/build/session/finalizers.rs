@@ -5,6 +5,7 @@ use super::{
     *,
 };
 use salp_fs::{FileId, PathKey};
+use salp_syntax::Order as _;
 
 /// The built-in finalizer writing Bedrock's pack inventories.
 pub(super) const PACK_CONTENTS: &str = "packContents";
@@ -138,7 +139,7 @@ impl BuildHost {
             // The pack inventory lists what other finalizers wrote, so it
             // runs after them.
             let mut configs = configs;
-            configs.sort_by_key(|(_, config)| config.name == PACK_CONTENTS);
+            configs.order_by_key(|(_, config)| config.name == PACK_CONTENTS);
             let mut finalized: Vec<String> = Vec::new();
 
             // Freeze the pre-finalizer view. Retained finalizer outputs do not
@@ -185,7 +186,7 @@ impl BuildHost {
                             .filter(|path| files.is_none_or(|globs| globs.matches(path)))
                             .cloned(),
                     );
-                    paths.sort();
+                    paths.order();
                     paths.dedup();
                 }
                 let options = config.options.as_ref().unwrap_or(&empty_options);

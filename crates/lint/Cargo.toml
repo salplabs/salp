@@ -19,7 +19,7 @@ wasm = ["salp_fs/wasm", "salp_workspace/wasm", "salp_analysis?/wasm", "salp_std?
 # Rule families. Browser artifacts link the language engine and the plugin
 # runtime separately, so each family is optional.
 language = ["dep:salp_analysis", "dep:salp_typescript"]
-plugins = ["dep:salp_std", "dep:salp_language_analysis", "dep:salp_syntax"]
+plugins = ["dep:salp_std", "dep:salp_language_analysis"]
 
 [dependencies]
 salp_protocol = { workspace = true }
@@ -30,7 +30,7 @@ salp_analysis = { workspace = true, default-features = false, optional = true }
 salp_typescript = { workspace = true, optional = true }
 salp_std = { workspace = true, default-features = false, optional = true }
 salp_language_analysis = { workspace = true, optional = true }
-salp_syntax = { workspace = true, optional = true }
+salp_syntax = { workspace = true }
 salp_cache = { workspace = true }
 salp_json = { workspace = true }
 salp_text = { workspace = true }

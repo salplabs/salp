@@ -11,6 +11,7 @@ use oxc_resolver::{
     FileMetadata, FileSystem, ResolveError, ResolveOptions, ResolverGeneric, TsconfigDiscovery,
 };
 use salp_fs::ProjectFs;
+use salp_syntax::Order as _;
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap},
     io,
@@ -689,7 +690,7 @@ impl Resolver {
         let (path, mut call_probes) = self
             .resolve_with_engine(&fresh, fs, importer, &virtual_importer, specifier, ctx)
             .await?;
-        call_probes.sort();
+        call_probes.order();
         call_probes.dedup();
         self.resolved_cache
             .lock()

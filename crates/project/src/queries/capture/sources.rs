@@ -7,6 +7,7 @@
 //! effective lane is a text overlay; its text lanes move back to the inputs
 //! once the binary lane clears.
 
+use salp_syntax::Order as _;
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
@@ -319,7 +320,7 @@ impl SourceCapture {
         let mut sources = Vec::with_capacity(self.inputs.len() + self.others.len());
         sources.extend(texts.chain(others));
         // The inputs are in text order, where `a-b` precedes `a/b`.
-        sources.sort_by(|left, right| left.0.cmp(&right.0));
+        sources.order_by(|left, right| left.0.cmp(&right.0));
         SourceSnapshot::from_sorted(self.revision, sources.into_iter())
     }
 
@@ -370,7 +371,7 @@ impl SourceCapture {
         if !changed.is_empty() {
             self.revision += 1;
         }
-        changed.sort();
+        changed.order();
         changed.dedup();
         changed
     }

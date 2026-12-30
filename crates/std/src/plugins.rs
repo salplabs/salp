@@ -1,6 +1,7 @@
 //! Load and invoke deterministic extension hooks.
 
 use salp_cache::digest_hex;
+use salp_syntax::Order as _;
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeSet, HashMap};
 #[cfg(any(feature = "native-quickjs", feature = "wasm"))]
@@ -798,7 +799,7 @@ impl PluginRegistry {
                     .map(|(n, s)| (n, s.source.as_str())),
             )
             .collect::<Vec<_>>();
-        hooks.sort_by(|a, b| a.0.cmp(b.0));
+        hooks.order_by(|a, b| a.0.cmp(b.0));
         for (name, source) in hooks {
             hasher.update(name.as_bytes());
             hasher.update(source.as_bytes());
@@ -807,7 +808,7 @@ impl PluginRegistry {
             hasher.update(source.as_bytes());
         }
         let mut metadata = self.cache_metadata.iter().collect::<Vec<_>>();
-        metadata.sort();
+        metadata.order();
         for value in metadata {
             hasher.update(value.as_bytes());
         }

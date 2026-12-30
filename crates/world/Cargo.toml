@@ -7,6 +7,7 @@ license.workspace = true
 description = "Minecraft Bedrock world discovery and push/pull sync for Salp projects"
 
 [dependencies]
+salp_syntax = { workspace = true }
 salp_bedrock_formats.workspace = true
 salp_json = { workspace = true }
 salp_fs = { workspace = true }

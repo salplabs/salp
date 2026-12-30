@@ -5,6 +5,7 @@
 use camino::Utf8Path;
 use salp_fs::{normalize_slashes, FileMutation, FileMutationBatch, FileMutationError, ProjectFs};
 use salp_protocol::{ErrorCode, HostError};
+use salp_syntax::CollectSorted as _;
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -60,12 +61,12 @@ pub async fn commit_world_files(
                 .map(|relative| normalize_slashes(relative.as_str()))
         })
         .filter(|name| !internal_world_file(name))
-        .collect();
+        .into_set();
     let expected: BTreeSet<String> = originals
         .keys()
         .filter(|name| !internal_world_file(name))
         .cloned()
-        .collect();
+        .into_set();
     if current != expected {
         return Err(HostError::new(
             ErrorCode::StaleRevision,

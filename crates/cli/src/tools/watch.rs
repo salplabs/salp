@@ -1,5 +1,6 @@
 //! Shared filesystem watch support for build-like CLI commands.
 
+use salp_syntax::Order as _;
 use std::path::Path;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
@@ -85,7 +86,7 @@ pub(super) fn exclusions_from_config(source: Option<&str>) -> Vec<Utf8PathBuf> {
             roots.extend(salp_project_config::output::project_output_roots(&config));
         }
     }
-    roots.sort();
+    roots.order();
     roots.dedup();
     roots
 }
@@ -190,7 +191,7 @@ pub(crate) async fn watch_builds(
                         path: path.clone(),
                         rescan: false,
                     }));
-                    changed.sort();
+                    changed.order();
                     changed.dedup();
                     drafted = now;
                 }
@@ -232,7 +233,7 @@ async fn reopen<'a>(
 ) -> Result<(BuildSession<'a>, BuildStats)> {
     let target = SessionTarget::resolve(project, flags).await?;
     ignored.extend(target.output_roots.iter().cloned());
-    ignored.sort();
+    ignored.order();
     ignored.dedup();
     let (session, stats, _) = build_new(service, project, flags, target).await?;
     Ok((session, stats))

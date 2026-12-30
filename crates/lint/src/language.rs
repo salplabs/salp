@@ -5,6 +5,7 @@ use salp_analysis::Severity;
 use salp_project_config::keep::KeepList;
 use salp_project_config::{RuleSet, RuleSeverity};
 use salp_protocol::{LintCategory, LintDiagnostic, LintFix, LintSeverity, LintTextEdit};
+use salp_syntax::{CollectSorted as _, Order as _};
 
 use salp_cache::hash_revision;
 use std::collections::{BTreeMap, BTreeSet};
@@ -384,7 +385,7 @@ impl LanguageRun<'_> {
                 .files
                 .iter()
                 .map(|file| file.path.clone())
-                .collect::<BTreeSet<_>>()
+                .into_set()
         });
         let mut analysis = salp_analysis::ProjectDiagnostics::new(snapshot)
             .map_err(|error| LintError::Language(error.to_string()))?;
@@ -485,7 +486,7 @@ fn build_hash(build: Option<Option<&[salp_analysis::EffectiveOutput]>>) -> Strin
         return "failed".into();
     };
     let mut outputs = outputs.iter().collect::<Vec<_>>();
-    outputs.sort_by(|a, b| a.path.cmp(&b.path));
+    outputs.order_by(|a, b| a.path.cmp(&b.path));
     let mut parts = salp_cache::Fingerprint::default();
     for output in outputs {
         parts.bytes(output.path.as_bytes());

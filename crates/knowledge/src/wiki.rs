@@ -3,6 +3,7 @@
 //! ranked by their content.
 
 use crate::text::query_tokens;
+use salp_syntax::Order as _;
 
 pub const REPO: &str = "Bedrock-OSS/bedrock-wiki";
 pub const BRANCH: &str = "wiki";
@@ -71,7 +72,7 @@ pub fn candidates<'a>(pages: &[&'a String], query: &str, limit: usize) -> Vec<&'
         })
         .filter(|(score, _)| *score > 0)
         .collect();
-    scored.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.len().cmp(&b.1.len())));
+    scored.order_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.len().cmp(&b.1.len())));
     scored
         .into_iter()
         .take(limit)

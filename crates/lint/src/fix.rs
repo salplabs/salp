@@ -1,5 +1,6 @@
 //! Applying lint fixes to project files.
 
+use salp_syntax::Order as _;
 use std::collections::{BTreeMap, BTreeSet};
 
 use camino::Utf8Path;
@@ -110,7 +111,7 @@ pub(crate) async fn apply(
     let mut files = Vec::new();
     for (path, mut edits) in accepted {
         let original = checked[path].0.as_deref().unwrap_or_default();
-        edits.sort_by_key(|edit| {
+        edits.order_by_key(|edit| {
             std::cmp::Reverse((edit.range.start.offset, edit.range.end.offset))
         });
         let mut updated = original.to_owned();

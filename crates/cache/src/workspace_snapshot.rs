@@ -4,6 +4,7 @@
 //! Stamps provide a cheap first check. Only a matching fingerprint of the
 //! files the index actually captured can suppress fresh diagnostics.
 
+use salp_syntax::Order as _;
 use std::collections::BTreeMap;
 
 use camino::Utf8Path;
@@ -62,8 +63,8 @@ impl WorkspaceStartupSnapshot {
         mut files: Vec<SnapshotFileStamp>,
         mut diagnostics: Vec<SnapshotFileDiagnostics>,
     ) -> Self {
-        files.sort_by(|a, b| a.path.cmp(&b.path));
-        diagnostics.sort_by(|a, b| a.path.cmp(&b.path));
+        files.order_by(|a, b| a.path.cmp(&b.path));
+        diagnostics.order_by(|a, b| a.path.cmp(&b.path));
         Self {
             version: WORKSPACE_SNAPSHOT_VERSION,
             key: key.into(),
@@ -77,7 +78,7 @@ impl WorkspaceStartupSnapshot {
     /// reopening files or relying on modification times.
     pub fn fingerprint_inputs<'a>(files: impl Iterator<Item = (&'a str, &'a [u8])>) -> String {
         let mut files: Vec<_> = files.collect();
-        files.sort_unstable_by_key(|(path, _)| *path);
+        files.order_by_key(|(path, _)| *path);
         crate::fingerprint(
             files
                 .into_iter()
@@ -107,9 +108,9 @@ impl WorkspaceStartupSnapshot {
         for path in by_path.into_keys() {
             diff.removed.push(path.to_owned());
         }
-        diff.unchanged.sort();
-        diff.dirty.sort();
-        diff.removed.sort();
+        diff.unchanged.order();
+        diff.dirty.order();
+        diff.removed.order();
         diff
     }
 

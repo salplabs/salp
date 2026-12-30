@@ -1,5 +1,6 @@
 //! Project `config.json` types and validation (parity with `project_config.ts`).
 
+use salp_syntax::{CollectSorted as _, Order as _};
 use std::collections::BTreeMap;
 
 use miette::{Diagnostic, NamedSource, SourceSpan};
@@ -420,7 +421,7 @@ impl ProjectConfig {
                 entry
             })
             .collect::<Vec<_>>();
-        loaders.sort_by_key(|loader| loader.yields);
+        loaders.order_by_key(|loader| loader.yields);
         loaders
     }
 
@@ -700,7 +701,7 @@ fn ide_project_config_from_root(root: Option<JsonNode<'_>>) -> IdeProjectConfigS
                         .as_bool()
                         .map(|enabled| (member.key.as_str().to_owned(), enabled))
                 })
-                .collect::<BTreeMap<_, _>>()
+                .into_map()
         })
         .filter(|map| !map.is_empty());
 

@@ -7,6 +7,7 @@ license.workspace = true
 description = "Shared Bedrock project-standard config discovery for Salp tooling"
 
 [dependencies]
+salp_syntax = { workspace = true }
 salp_fs = { workspace = true }
 salp_protocol = { workspace = true }
 miette = { workspace = true }

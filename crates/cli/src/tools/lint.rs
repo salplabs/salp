@@ -1,5 +1,6 @@
 //! `salp check`: renders the shared lint engine's report.
 
+use salp_syntax::CollectSorted as _;
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::{BufWriter, Write};
 use std::path::Path;
@@ -375,7 +376,7 @@ async fn load_diagnostic_sources(
         .iter()
         .filter(|diagnostic| diagnostic.range.is_some())
         .filter_map(|diagnostic| diagnostic.path.as_deref())
-        .collect();
+        .into_set();
     let mut sources = BTreeMap::new();
     let mut pending = paths.into_iter();
     let mut in_flight = tokio::task::JoinSet::new();

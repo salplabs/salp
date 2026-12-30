@@ -20,6 +20,7 @@ use crate::{
 };
 use camino::{Utf8Path, Utf8PathBuf};
 use salp_fs::{ProjectFs, Revision};
+use salp_syntax::Order as _;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, OnceLock};
 
@@ -1266,7 +1267,7 @@ fn finalize_graph(
     consulted: BTreeSet<Utf8PathBuf>,
     probed_meta: BTreeMap<Utf8PathBuf, ProbeKind>,
 ) -> EntryGraph {
-    by_path.sort_unstable_by(|a, b| a.0.cmp(&b.0));
+    by_path.order_by(|a, b| a.0.cmp(&b.0));
     let lookup = |path: &str| -> usize {
         let idx = by_path
             .binary_search_by(|(p, _)| p.as_ref().cmp(path))

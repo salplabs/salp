@@ -1,6 +1,7 @@
 //! Detection of project world roots (from `config.json`) and installed
 //! Minecraft `com.mojang/minecraftWorlds` directories.
 
+use salp_syntax::Order as _;
 use std::path::{Component, Path, PathBuf};
 
 use salp_project_config::ProjectConfig;
@@ -121,7 +122,7 @@ pub fn detect_com_mojang_paths() -> Vec<PathBuf> {
         .into_iter()
         .map(|root| root.path)
         .collect();
-    paths.sort();
+    paths.order();
     paths.dedup();
     paths
 }
