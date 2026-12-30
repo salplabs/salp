@@ -5,6 +5,7 @@
 //! does not scan every file on each probe during program construction. The standard
 //! library is mounted at `bundled:///libs`.
 use salp_json::Revision;
+use salp_syntax::Order as _;
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::{Arc, Mutex};
@@ -104,7 +105,7 @@ impl SnapshotFs {
             }
         }
         for children in child_files.values_mut().chain(child_dirs.values_mut()) {
-            children.sort_unstable();
+            children.order();
             children.dedup();
         }
         Self {

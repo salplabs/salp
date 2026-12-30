@@ -5664,6 +5664,7 @@ dependencies = [
  "salp_project_config",
  "salp_protocol",
  "salp_workspace",
+ "salp_syntax",
  "salp_zstd",
  "semver",
  "serde",
