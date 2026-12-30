@@ -117,25 +117,22 @@ export function replaceSelections(
   group?: string
 ): void {
   const { ranges, main } = model.selection
-  const changes: Change[] = new Array(ranges.length)
-  const carets: SelectionRange[] = new Array(ranges.length)
-  let count = 0
+  const changes: Change[] = []
   let shift = 0
   let end = 0
-  for (let index = 0; index < ranges.length; index++) {
-    const range = ranges[index]!
+  const carets = ranges.map((range, index) => {
     const { from = rangeFrom(range), to = rangeTo(range), insert, caret } = replace(range, index)
     // Two carets that delete towards each other must not delete the same text twice.
     const start = Math.max(from, end)
     end = Math.max(to, start)
+    // Each change needs a text of its own, because its tree keeps bracket sums for one place.
     if (start !== end || insert)
-      changes[count++] = { from: start, to: end, insert: model.text.create(insert) }
+      changes.push({ from: start, to: end, insert: model.text.create(insert) })
     const head = start + shift + (caret ?? insert.length)
-    carets[index] = { anchor: head, head }
-    shift += insert.length - (end - start)
-  }
-  changes.length = count
-  if (count) model.edit({ changes, selection: createSelection(carets, main), group })
+    shift += start + insert.length - end
+    return { anchor: head, head }
+  })
+  if (changes.length) model.edit({ changes, selection: createSelection(carets, main), group })
 }
 
 /** Find a matching closer, or search from the closing side for an opener. */

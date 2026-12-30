@@ -1,7 +1,7 @@
 import { plainText, type Language } from '../language/language'
 import type { MarkSet } from '../marks/markSet'
 import { Text } from '../text/text'
-import { addInverse, applyChanges, invertChanges, sortChanges, type Changes } from './changes'
+import { addInverse, invertChanges, sortChanges, type Changes } from './changes'
 import type { Selection } from './selection'
 
 /** Typing pauses longer than this start a new undo step. */
@@ -53,6 +53,11 @@ export class EditorDocument {
    * numbers, so lines do not shift while a file grows.
    */
   expectedLength = 0
+  /**
+   * What somebody has made of the text, for all others that have this document. Unused in here, so
+   * it is only a type and adds nothing to the editor.
+   */
+  declare structure: unknown
 
   constructor(
     text: string | Text = '',
@@ -114,7 +119,7 @@ export class EditorDocument {
   apply(changes: Changes): void {
     if (!changes.length) return
     const before = this.#currentText
-    this.#currentText = applyChanges(before, changes)
+    this.#currentText = before.edit(changes)
     this.version++
     this.#marks.forEach((_, marks) => marks.apply(changes))
     this.#notify({ before, after: this.#currentText, changes })

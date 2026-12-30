@@ -1,9 +1,11 @@
 import { describe, expect, it } from 'vite-plus/test'
 import { json } from '../language/json'
+import { Text } from '../text/text'
 import {
   characterAt,
   deleteBackward,
   deleteTo,
+  insertText,
   moveByCharacter,
   moveByWord,
   typeText,
@@ -236,4 +238,14 @@ it('rebases multiline paste at indentation without changing inline paste', () =>
     '  first\n    next\n  last|'
   )
   expect(after('x|', model => pasteText(model, 'a\nb'))).toBe('xa\nb|')
+})
+
+it('counts the brackets of a long text inserted both in code and in a comment', () => {
+  const model = parse('|x\n/*\n|\n|\n|\n')
+  insertText(model, '{ "a": [\n'.repeat(200))
+  const { text } = model
+  const fresh = Text.of(text.toString(), json)
+  expect(text.depthAt(text.length)).toBe(fresh.depthAt(text.length))
+  expect(text.openerBefore(text.length)).toBe(fresh.openerBefore(text.length))
+  expect(fresh.depthAt(text.length)).toBe(400)
 })

@@ -358,7 +358,8 @@ export class CodeEditor {
       closeBrackets: values.editorCloseBrackets,
       bracketColors: values.editorBracketPairColors,
       whitespace: values.editorWhitespace,
-      wraps: values.editorWordWrap,
+      // A field is as high as its text, which leaves no room for a scrollbar.
+      wraps: !!isField || values.editorWordWrap,
       // Leave room for a software keyboard on touch screens.
       scrollBeyondLastLine: !isField && matchMedia('(pointer: coarse)').matches,
       ...(isField

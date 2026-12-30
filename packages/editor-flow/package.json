@@ -12,6 +12,7 @@
   },
   "dependencies": {
     "@salpland/catena": "workspace:*",
+    "@salpland/columns": "workspace:*",
     "@salpland/editor-json-form": "workspace:*",
     "@salpland/json-source": "workspace:*",
     "@salpland/pegea": "workspace:*",

@@ -69,11 +69,11 @@ pub(crate) fn is_key_token(tokens: &[JsonSourceToken], index: usize) -> bool {
             .is_some_and(|token| token.kind == JsonSourceTokenKind::Colon)
 }
 
-/// Build string-value indices, key indices, parallel key owners, and stride
+/// Build string-value indices, key indices and stride
 /// path checkpoints in one pass over `tokens`.
 pub(crate) fn build_source_metadata(
     tokens: &[JsonSourceToken],
-) -> (Vec<usize>, Vec<usize>, Vec<u32>, Vec<PathCheckpoint>) {
+) -> (Vec<usize>, Vec<usize>, Vec<PathCheckpoint>) {
     const CHECKPOINT_STRIDE: usize = 128;
     let mut checkpoints = Vec::with_capacity(tokens.len() / CHECKPOINT_STRIDE + 2);
     checkpoints.push(PathCheckpoint {
@@ -85,76 +85,15 @@ pub(crate) fn build_source_metadata(
     let mut pending_key_token = NO_TOKEN;
     let mut string_value_tokens = Vec::new();
     let mut key_tokens = Vec::new();
-    let mut key_owners = Vec::new();
 
     for (index, token) in tokens.iter().enumerate() {
-        match token.kind {
-            JsonSourceTokenKind::Comment
-            | JsonSourceTokenKind::Comma
-            | JsonSourceTokenKind::Colon => {}
-            JsonSourceTokenKind::String => {
-                if is_key_token(tokens, index) {
-                    key_tokens.push(index);
-                    let owner = containers
-                        .last()
-                        .filter(|container: &&CompactContainer| container.kind == b'{')
-                        .map_or(NO_TOKEN, |container| container.open_token);
-                    key_owners.push(owner);
-                    pending_key_token = index as u32;
-                } else {
-                    string_value_tokens.push(index);
-                    consume_array_value(&mut containers);
-                    pending_key_token = NO_TOKEN;
-                }
+        advance_path_state(tokens, index, &mut containers, &mut pending_key_token);
+        if token.kind == JsonSourceTokenKind::String {
+            if pending_key_token == index as u32 {
+                key_tokens.push(index);
+            } else {
+                string_value_tokens.push(index);
             }
-            JsonSourceTokenKind::OpenObject | JsonSourceTokenKind::OpenArray => {
-                let via_key_token = pending_key_token;
-                let mut via_array_index = NO_TOKEN;
-                if via_key_token == NO_TOKEN {
-                    if let Some(container) = containers
-                        .last_mut()
-                        .filter(|container: &&mut CompactContainer| container.kind == b'[')
-                    {
-                        via_array_index = container.next_index;
-                        container.next_index = container.next_index.saturating_add(1);
-                    }
-                }
-                pending_key_token = NO_TOKEN;
-                containers.push(CompactContainer {
-                    kind: if token.kind == JsonSourceTokenKind::OpenObject {
-                        b'{'
-                    } else {
-                        b'['
-                    },
-                    open_token: index as u32,
-                    via_key_token,
-                    via_array_index,
-                    next_index: 0,
-                });
-            }
-            JsonSourceTokenKind::CloseObject
-                if containers
-                    .last()
-                    .is_some_and(|container: &CompactContainer| container.kind == b'{') =>
-            {
-                containers.pop();
-                pending_key_token = NO_TOKEN;
-            }
-            JsonSourceTokenKind::CloseArray
-                if containers
-                    .last()
-                    .is_some_and(|container: &CompactContainer| container.kind == b'[') =>
-            {
-                containers.pop();
-                pending_key_token = NO_TOKEN;
-            }
-            JsonSourceTokenKind::Number
-            | JsonSourceTokenKind::Keyword
-            | JsonSourceTokenKind::Invalid => {
-                consume_array_value(&mut containers);
-                pending_key_token = NO_TOKEN;
-            }
-            _ => {}
         }
         // Charge each copied frame to a token since the previous checkpoint.
         // Deep, unclosed input would otherwise retain quadratically many frames.
@@ -178,7 +117,7 @@ pub(crate) fn build_source_metadata(
             pending_key_token,
         });
     }
-    (string_value_tokens, key_tokens, key_owners, checkpoints)
+    (string_value_tokens, key_tokens, checkpoints)
 }
 
 pub(crate) fn advance_path_state(
@@ -186,7 +125,6 @@ pub(crate) fn advance_path_state(
     index: usize,
     containers: &mut Vec<CompactContainer>,
     pending_key_token: &mut u32,
-    mut key_owners: Option<&mut Vec<u32>>,
 ) {
     let Some(token) = tokens.get(index) else {
         return;
@@ -195,13 +133,6 @@ pub(crate) fn advance_path_state(
         JsonSourceTokenKind::Comment => {}
         JsonSourceTokenKind::String => {
             if is_key_token(tokens, index) {
-                if let Some(key_owners) = key_owners.as_mut() {
-                    let owner = containers
-                        .last()
-                        .filter(|container| container.kind == b'{')
-                        .map_or(NO_TOKEN, |container| container.open_token);
-                    key_owners.push(owner);
-                }
                 *pending_key_token = index as u32;
             } else {
                 consume_array_value(containers);
@@ -320,7 +251,6 @@ pub(crate) fn path_state_at_token(
             index,
             &mut state.containers,
             &mut state.pending_key_token,
-            None,
         );
     }
     state.token_index = end;
@@ -458,26 +388,25 @@ pub(super) fn object_keys_at_tokens(
     // properties merge like indexed lookups. Each object's path is built once.
     let mut containers = Vec::new();
     let mut pending_key_token = NO_TOKEN;
-    let mut matching = std::collections::HashMap::new();
+    let mut matching = Vec::new();
     let mut keys = std::collections::HashSet::new();
     for index in 0..end {
-        if tokens[index].kind == JsonSourceTokenKind::String && is_key_token(tokens, index) {
-            if let Some(container) = containers
-                .last()
-                .filter(|container: &&CompactContainer| container.kind == b'{')
-            {
-                let matches = *matching
-                    .entry(container.open_token)
-                    .or_insert_with(|| path_from_containers(source, tokens, &containers) == target);
-                if let Some(key) = matches
-                    .then(|| decode_key(source, tokens, index as u32))
-                    .flatten()
-                {
+        advance_path_state(tokens, index, &mut containers, &mut pending_key_token);
+        matching.truncate(containers.len());
+        if matching.len() < containers.len() {
+            matching.push(None);
+        }
+        if pending_key_token == index as u32 && containers.last().is_some_and(|c| c.kind == b'{') {
+            let matches = matching
+                .last_mut()
+                .unwrap()
+                .get_or_insert_with(|| path_from_containers(source, tokens, &containers) == target);
+            if *matches {
+                if let Some(key) = decode_key(source, tokens, index as u32) {
                     keys.insert(key);
                 }
             }
         }
-        advance_path_state(tokens, index, &mut containers, &mut pending_key_token, None);
     }
     keys
 }

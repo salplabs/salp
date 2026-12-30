@@ -1,6 +1,6 @@
 import { encodeTextureFile } from './textureEncode'
 import { StudioDelta } from './model/texturePixels'
-import { escapePointerSegment, replaceJsoncValue } from '@salpland/json-source'
+import { editJsonc, escapePointerSegment, replaceJsoncValue } from '@salpland/json-source'
 import {
   createMemo,
   createSignal,
@@ -705,10 +705,12 @@ export function acquireTextureSetResource(
       )
         return true
       const committed = await sourceHandle.resource.transform(source =>
-        replaceJsoncValue(
-          source,
-          '/minecraft:texture_set/' + escapePointerSegment(name),
-          normalizedValue
+        editJsonc(source, file =>
+          replaceJsoncValue(
+            file,
+            '/minecraft:texture_set/' + escapePointerSegment(name),
+            normalizedValue
+          )
         )
       )
       if (committed) await refreshDocument()

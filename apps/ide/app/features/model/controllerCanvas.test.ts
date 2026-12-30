@@ -39,6 +39,37 @@ it('leaves no wire behind when the rows of a state move', () => {
   canvas.dispose()
 })
 
+it('says what is in a state, also when only that changes', () => {
+  const canvas = new ControllerCanvas({} as ControllerCanvasHost)
+  const { graph } = canvas
+  const rows = () =>
+    Array.from({ length: graph.rowCount[0]! }, (_, index) => {
+      const row = graph.firstRow[0]! + index
+      return `${canvas.label(row)}|${canvas.detail(row)}`
+    })
+  const wires = ['q.is_on_ground|walk', 'q.is_in_water|walk']
+  canvas.show(controller([]), {})
+  expect(rows()).toEqual(['default|initial', 'No animations|', ...wires])
+  const changes = graph.watch()
+  changes.clear()
+  const next = controller(['a', 'b', 'c', 'd', 'e', 'f'])
+  Object.assign(next.states[0]!.animations[0]!, { weight: 'query.life_time' })
+  Object.assign(next.states[0]!, { onEntry: ['x'], onExit: ['y', 'z'] })
+  canvas.show(next, {})
+  const scripts = 'Scripts|1 in · 2 out'
+  const all = ['a|q.life_time', 'b|', 'c|', 'd|', 'e|']
+  expect(rows()).toEqual(['default|initial', ...all, 'f|', scripts, ...wires])
+  expect(changes.contents.count).toBeGreaterThan(0)
+  next.states[0]!.animations.push({ name: 'g' } as never)
+  canvas.show(next, {})
+  expect(rows()).toEqual(['default|initial', ...all, '2 more|', scripts, ...wires])
+  changes.clear()
+  canvas.setLive('default', [])
+  expect(rows()[0]).toBe('default|now')
+  expect(changes.contents.count).toBe(1)
+  canvas.dispose()
+})
+
 it('removes one transition with Delete, and nothing with the next one', () => {
   const edit = vi.fn()
   const canvas = new ControllerCanvas({ edit, select() {} } as unknown as ControllerCanvasHost)

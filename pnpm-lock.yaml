@@ -549,6 +549,9 @@ importers:
       '@salpland/catena':
         specifier: workspace:*
         version: link:../catena
+      '@salpland/columns':
+        specifier: workspace:*
+        version: link:../columns
       '@salpland/editor-json-form':
         specifier: workspace:*
         version: link:../editor-json-form

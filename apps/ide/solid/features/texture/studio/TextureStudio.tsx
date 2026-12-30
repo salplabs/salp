@@ -22,6 +22,7 @@ import {
   STUDIO_TOOL_KEYS
 } from '../../../../app/features/texture/studio/createTextureStudio'
 import type { TextureMaterialSnapshot, TexturePaneModel } from '../contracts'
+import type { MaterialOrbit } from '../../../../app/features/texture/model/textureSetRenderer'
 import { StudioCanvas, type CanvasControls } from './StudioCanvas'
 import { ColorPanel, FrameTimeline, FrameTransport, LayersPanel } from './StudioPanels'
 import { StudioDialogs, type StudioDialogsApi } from './StudioDialogs'
@@ -107,6 +108,18 @@ export function TextureStudio(props: { model: TexturePaneModel }) {
     }
   })
   onCleanup(() => studio.dispose())
+  // The material's camera outlives its preview: panels close and tabs move.
+  let orbit: MaterialOrbit | undefined
+  const materialOrbit = () =>
+    orbit ?? (model.commands.viewState()?.materialOrbit as MaterialOrbit | undefined)
+  function persistTransientState() {
+    const kept = orbit && { ...orbit }
+    if (kept)
+      model.commands.updateViewState(draft => {
+        draft.materialOrbit = kept
+      })
+  }
+  onCleanup(persistTransientState)
   const [spaceHeld, setSpaceHeld] = createSignal(false)
   let controls: CanvasControls | null = null
   let dialogs: StudioDialogsApi | null = null
@@ -200,6 +213,7 @@ export function TextureStudio(props: { model: TexturePaneModel }) {
     const handle: EditorPaneHandle = {
       focusEditor: () => root.focus({ preventScroll: true }),
       flush: () => studio.commands.flush(),
+      persistTransientState,
       undo: () => void studio.commands.undo(),
       redo: () => void studio.commands.redo(),
       canUndo: () => !!(untrack(set) ?? untrack(texture))?.history.canUndo,
@@ -354,6 +368,10 @@ export function TextureStudio(props: { model: TexturePaneModel }) {
           if (panel.id === 'material')
             return (
               <StudioMaterial
+                orbit={materialOrbit()}
+                orbitRef={next => {
+                  orbit = next
+                }}
                 set={set()}
                 material={material()}
                 fields={{

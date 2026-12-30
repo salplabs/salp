@@ -34,6 +34,7 @@ const viewers: Array<{
   loadAnimations: ReturnType<typeof vi.fn>
   onRender: () => void
   states: Record<string, string>
+  viewport: unknown
 }> = []
 vi.mock('../../../app/features/model/loadModelViewer', () => ({
   loadModelViewer: async () => ({
@@ -67,7 +68,16 @@ vi.mock('../../../app/features/model/loadModelViewer', () => ({
         }
       }
 
-      positionCamera() {}
+      viewport: unknown = null
+      positionCamera() {
+        this.viewport = 'framed'
+      }
+      getViewport() {
+        return this.viewport
+      }
+      setViewport(viewport: unknown) {
+        this.viewport = viewport
+      }
       requestRendering() {}
       setSize() {}
       setEditing() {}
@@ -1075,5 +1085,20 @@ it('discovers project tints when the model biome picker opens', async () => {
         .preview.visibleBiomeTints()
         .find(tint => tint.biomeId === 'demo')
     ).toMatchObject({ colorHex: '#123456' })
+  })
+})
+
+it('looks from the same place when its tab opens in another pane', async () => {
+  const f = await fixture()
+  expect(viewers.at(-1)!.viewport).toBe('framed')
+  viewers.at(-1)!.viewport = 'orbited'
+  f.result.unmount()
+  const opened = viewers.length
+  f.mount()
+  await vi.waitFor(async () => {
+    flush()
+    await settledTick()
+    expect(viewers.length).toBeGreaterThan(opened)
+    expect(viewers.at(-1)!.viewport).toBe('orbited')
   })
 })

@@ -1,6 +1,9 @@
+import { BUFFERS } from '@salpland/gpu'
+
 /**
  * Draws a view only when asked, and goes on by itself as long as `draw` says
- * that something still moves. A view at rest has no frame pending.
+ * that something still moves. A view at rest has no frame pending. WebKit may keep
+ * showing an older frame, so there the last one is drawn again before the rest.
  *
  * `seconds` is the time since the frame before, 0 after a rest: nothing moved
  * meanwhile. A frame drawn by `now` instead of the display is `immediate`.
@@ -12,8 +15,13 @@ export function frameLoop(
 ) {
   let id = 0,
     last = 0,
+    again = 0,
     disposed = false
   function request() {
+    again = BUFFERS
+    schedule()
+  }
+  function schedule() {
     if (!id && !disposed) id = requestAnimationFrame(frame)
   }
   function frame(now: number) {
@@ -26,6 +34,8 @@ export function frameLoop(
     const moving = draw(seconds, now, immediate)
     last = moving ? now : 0
     if (moving) request()
+    // During a view transition, WebKit can drop frames.
+    else if (again && (globalThis.document?.activeViewTransition || --again)) schedule()
   }
   function cancel() {
     cancelAnimationFrame(id)
@@ -42,6 +52,7 @@ export function frameLoop(
     /** Draws at once, as after resizing a canvas, which clears it. */
     now() {
       cancel()
+      again = BUFFERS
       run(performance.now(), true)
     },
     dispose() {

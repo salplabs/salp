@@ -1,5 +1,5 @@
 import { cloneJson } from '@salpland/json-source'
-import { applyChanges, type Changes } from '@salpland/pegea/document'
+import type { Changes } from '@salpland/pegea/document'
 import { replay, type FieldChange } from './runtime/geometryDraft'
 import { geometryEdits, animationEdits, curveEdits, modelTape } from './modelSourceEdits'
 import {
@@ -668,7 +668,7 @@ export function acquireModelResource(
         if (geometry && child && state.geometry) {
           const tape = modelTape(child.document)
           const changes = geometryEdits(tape, state.geometry, geometry)
-          preview = applyChanges(tape.text, changes).toString()
+          preview = tape.text.edit(changes).toString()
           if (state.geometrySourceSnapshot?.includes('\r\n'))
             preview = preview.replaceAll('\n', '\r\n')
         }

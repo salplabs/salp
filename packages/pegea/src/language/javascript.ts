@@ -1,4 +1,6 @@
 import type { Lexer } from '../text/lexer'
+import { BLOCK_SIZE } from '../text/reading'
+import { bytes, readBytes } from './bytes'
 import type { Language } from './language'
 import {
   COMMENT,
@@ -176,6 +178,11 @@ for (let index = 0; index < isStill.length; index++) isStill[index] = +(next[ind
 for (const mode of [OPERAND, VALUE])
   isStill[mode * 128 + OPEN_BRACE] = isStill[mode * 128 + CLOSE_BRACE] = 0
 
+/** The same, but brackets are never still. Reading them is what everything waits for. */
+const isQuiet = isStill.map(
+  (still, index) => +(still && !'()[]{}'.includes(String.fromCharCode(index & 127)))
+)
+
 const lexer: Lexer = {
   advance(text, from, to, state) {
     let base = (state & MODE_MASK) * 128
@@ -188,22 +195,24 @@ const lexer: Lexer = {
     return state
   },
   findBrackets(text, from, to, state, found, first = from) {
-    for (let at = from; at < to; at++) {
-      const char = text.charCodeAt(at)
-      const mode = state & MODE_MASK
-      const isBracket =
-        char === OPEN_BRACE || char === 40 || char === 91
-          ? 1
-          : char === CLOSE_BRACE || char === 41 || char === 93
-            ? 2
-            : 0
-      if (
-        isBracket &&
-        (mode <= VALUE || mode === DIVISION || (mode === DOLLAR && char === OPEN_BRACE))
-      )
-        found.add(at - from, isBracket - 1)
-      else if (isStill[mode * 128 + (char < 128 ? char : 97)]) continue
-      state = char === SLASH_CHAR ? slashAfter(state, text, first, at) : step(state, char)
+    const codes = bytes
+    let base = (state & MODE_MASK) * 128
+    for (let start = from; start < to; start += BLOCK_SIZE) {
+      const length = readBytes(text, start, Math.min(to, start + BLOCK_SIZE))
+      for (let at = 0; at < length; at++) {
+        const byte = codes[at]!
+        const char = byte < 128 ? byte : 97
+        if (isQuiet[base + char]) continue
+        const mode = state & MODE_MASK
+        const isOpener = char === OPEN_BRACE || char === 40 || char === 91
+        if (
+          (isOpener || char === CLOSE_BRACE || char === 41 || char === 93) &&
+          (mode <= VALUE || mode === DIVISION || (mode === DOLLAR && char === OPEN_BRACE))
+        )
+          found.add(start - from + at, +!isOpener)
+        state = char === SLASH_CHAR ? slashAfter(state, text, first, start + at) : step(state, char)
+        base = (state & MODE_MASK) * 128
+      }
     }
     return state
   }

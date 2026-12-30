@@ -8,10 +8,11 @@ import { GraphView } from './view'
 
 vi.mock('./gpu/gpuSurface', () => ({ createGpuSurface: vi.fn() }))
 
+const NO_TEXTS = { label: () => '', detail: () => '' }
 let view: GraphView
 beforeEach(() => {
   vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(null)
-  view = new GraphView(new Graph(), { legalTypes: () => 0, connect: () => {} })
+  view = new GraphView(new Graph(), NO_TEXTS, { legalTypes: () => 0, connect: () => {} })
 })
 afterEach(() => {
   view.dispose()
@@ -86,7 +87,7 @@ it('moves the canvas with a stationary camera change inside the same visible lis
   } as unknown as CanvasRenderingContext2D)
   const scene = new Scene(new Graph())
   scene.width = scene.height = 400
-  const surface = new DomSurface(scene.graph)
+  const surface = new DomSurface(scene.graph, NO_TEXTS)
   surface.resize(400, 400, 1)
   surface.setTheme({} as Theme)
   surface.draw(scene)

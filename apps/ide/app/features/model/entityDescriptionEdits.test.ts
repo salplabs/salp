@@ -1,11 +1,14 @@
+import { onTexts } from '@salpland/json-source/testing'
 import { describe, expect, it } from 'vitest'
-import {
+import * as descriptionEdits from './entityDescriptionEdits'
+
+const {
   appendDescriptionItem,
   descriptionPointer,
   descriptionValue,
   moveDescriptionItem,
   setDescriptionValue
-} from './entityDescriptionEdits'
+} = onTexts(descriptionEdits)
 
 const entity = `{
   "format_version": "1.10.0",

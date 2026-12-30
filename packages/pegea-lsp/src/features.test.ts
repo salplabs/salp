@@ -4,6 +4,7 @@ import {
   EditorModel,
   EditorView,
   mainRange,
+  mapPosition,
   MarkBuffer,
   type MarkSet,
   plainText,
@@ -569,6 +570,30 @@ it('changes only the white space that a formatter changed', async () => {
   expect(mainRange(model.selection).head).toBe(model.text.toString().indexOf('b"'))
   model.undo()
   expect(model.text.toString()).toBe('{"a":1,"b":[2]}')
+})
+
+it('keeps carets and marks apart when a formatter changes quotes and semicolons', async () => {
+  const before =
+    "import { a } from 'b'\nfunction f() {\n    a('é', .5)\n    return [a,\n    'x']\n}\n"
+  const after = 'import { a } from "b";\nfunction f() {\n\ta("é", 0.5);\n\treturn [a, "x"];\n}\n'
+  const { features, model, server, view } = await open(before, {
+    languageId: 'typescript',
+    caret: before.indexOf('turn')
+  })
+  const marks = ['function', '    a(', '    return'].map(text => before.indexOf(text))
+  let moved = marks
+  model.document.subscribe(({ changes }) => {
+    moved = marks.map(position => mapPosition(position, changes, 1))
+  })
+  const isDone = features.commands.format(view, false)
+  const range = { start: { line: 0, character: 0 }, end: { line: 6, character: 0 } }
+  server.answer('textDocument/formatting', [{ range, newText: after }])
+  expect(await isDone).toBe(true)
+  expect(model.text.toString()).toBe(after)
+  expect(mainRange(model.selection).head).toBe(after.indexOf('turn'))
+  expect(moved.map(position => model.text.lineAt(position))).toEqual([1, 2, 3])
+  model.undo()
+  expect(model.text.toString()).toBe(before)
 })
 
 it.each(['.', '"', "'", '/', '@'])('opens suggestions behind %s in scripts', async character => {

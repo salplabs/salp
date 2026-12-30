@@ -1,18 +1,17 @@
+import { Jsonc } from '@salpland/json-source'
+import { onTexts } from '@salpland/json-source/testing'
 import { describe, expect, it } from 'vite-plus/test'
 import {
   attachableSetupPlan,
   freePath,
-  blockGeometryId,
   blockGeometrySetupPlan,
   blockSetupPlan,
-  blockTextureEdit,
   entityIdentifierIssue,
   entitySetupPlan,
   geometrySetupPlan,
   geometryShortName,
   linkAnimationEdit,
   linkGeometryEdit,
-  linkRenderControllerEdit,
   linkTextureEdit,
   newPartPlan,
   resourcePackOf,
@@ -22,6 +21,9 @@ import {
   VANILLA_ITEM_RENDER_CONTROLLER,
   VANILLA_RENDER_CONTROLLER
 } from './modelSetup'
+import * as modelSetup from './modelSetup'
+
+const { blockGeometryId, blockTextureEdit, linkRenderControllerEdit } = onTexts(modelSetup)
 
 const entity = (description: Record<string, unknown>) =>
   `${JSON.stringify({ format_version: '1.10.0', 'minecraft:client_entity': { description } }, null, 2)}\n`
@@ -188,29 +190,31 @@ describe('model setup', () => {
       geometry: { default: 'geometry.a' },
       textures: {}
     })
-    const geometry = linkGeometryEdit(text, 'geometry.saddle')
+    const file = new Jsonc(text)
+    const geometry = linkGeometryEdit(file, 'geometry.saddle')
     if ('error' in geometry) throw new Error(geometry.error)
     expect(geometry.key).toBe('saddle')
-    expect(linkGeometryEdit(text, 'geometry.a')).toEqual({ text, key: 'default' })
-    const texture = linkTextureEdit(text, 'textures/entity/pig')
+    expect(linkGeometryEdit(file, 'geometry.a')).toEqual({ file, key: 'default' })
+    const texture = linkTextureEdit(file, 'textures/entity/pig')
     if ('error' in texture) throw new Error(texture.error)
     expect(texture.key).toBe('default')
-    expect(describeOf(texture.text).textures).toEqual({ default: 'textures/entity/pig' })
+    expect(describeOf(texture.file.source).textures).toEqual({ default: 'textures/entity/pig' })
   })
 
   it('links animations, controllers and render controllers once', () => {
     const text = entity({ identifier: 'demo:pig', animations: { walk: 'animation.other.walk' } })
-    const clip = linkAnimationEdit(text, 'animation.pig.walk', { animate: false })
+    const file = new Jsonc(text)
+    const clip = linkAnimationEdit(file, 'animation.pig.walk', { animate: false })
     if ('error' in clip) throw new Error(clip.error)
     expect(clip.name).toBe('walk_2')
-    expect(describeOf(clip.text).scripts).toBeUndefined()
-    const controller = linkAnimationEdit(text, 'controller.animation.pig.move', { animate: true })
+    expect(describeOf(clip.file.source).scripts).toBeUndefined()
+    const controller = linkAnimationEdit(file, 'controller.animation.pig.move', { animate: true })
     if ('error' in controller) throw new Error(controller.error)
-    expect(describeOf(controller.text).scripts).toEqual({ animate: ['move'] })
-    const again = linkAnimationEdit(controller.text, 'controller.animation.pig.move', {
+    expect(describeOf(controller.file.source).scripts).toEqual({ animate: ['move'] })
+    const again = linkAnimationEdit(controller.file, 'controller.animation.pig.move', {
       animate: true
     })
-    expect(again).toEqual({ text: controller.text, name: 'move' })
+    expect(again).toEqual({ file: controller.file, name: 'move' })
     const drawn = linkRenderControllerEdit(text, VANILLA_RENDER_CONTROLLER)!
     expect(describeOf(drawn).render_controllers).toEqual([VANILLA_RENDER_CONTROLLER])
     expect(linkRenderControllerEdit(drawn, VANILLA_RENDER_CONTROLLER)).toBe(drawn)

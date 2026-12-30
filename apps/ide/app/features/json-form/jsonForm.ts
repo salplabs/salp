@@ -50,6 +50,7 @@ export class JsonForm implements FormHost {
   readonly about = new Cell<FormAbout | null>(null)
   readonly menuItems = new Cell<readonly (readonly MenuItem[])[]>([])
   readonly commandForKey: FormHost['commandForKey']
+  goToDefinition?: () => void
   gesture: FormHost['gesture']
   readonly paintCode = paintCode
   onMoved: (() => void) | undefined
@@ -108,6 +109,15 @@ export class JsonForm implements FormHost {
 
   drawn(first: number, last: number): void {
     this.schemas.show(first, last)
+  }
+
+  commentError(text: string): void {
+    this.warn('Comment', text)
+  }
+
+  /** Says something at the bottom, until another row is active. */
+  warn(name: string, text: string): void {
+    this.about.set({ name, text, tone: 'warning' })
   }
 
   moved(): void {

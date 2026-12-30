@@ -172,6 +172,8 @@ export type DocumentResource<T> = Omit<
       readonly revision: number
       readonly source: string
       readonly text: EditorDocument['text']
+      /** The version of the document, which `base` is one of as well. */
+      readonly version: number
       readonly sourceEdit?: { base: number; from: number; to: number; added: number }
     }
     subscribeEdits?(listener: () => void): () => void

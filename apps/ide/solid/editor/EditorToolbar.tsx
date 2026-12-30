@@ -1,7 +1,5 @@
-import { createMemo, For, Match, Show, Switch } from 'solid-js'
-import { Divider, Icon, Input, Select, ToggleGroup, ToolbarRow, classes } from '@salpland/ui'
-import type { IdeAction, IdeActionSearch } from '~/utils/actions'
-import { resolveActionValue } from '~/utils/actions'
+import { createMemo, For, Show } from 'solid-js'
+import { Divider, Select, ToggleGroup, ToolbarRow, classes } from '@salpland/ui'
 import { resolveEditorActionEntries } from '~/workbench/editor/editorActions'
 import type { EditorGroup } from '../runtime/editor/group'
 import { EditorToolbarAction } from './EditorToolbarAction'
@@ -17,8 +15,7 @@ export function EditorToolbar(props: {
         ...group,
         entries: resolveEditorActionEntries(group).map((entry, index) => ({
           id: 'id' in entry ? entry.id : `${group.id}:${index}`,
-          action: 'type' in entry ? undefined : (entry satisfies IdeAction),
-          search: 'type' in entry && entry.type === 'search' ? entry : undefined
+          action: 'type' in entry ? undefined : entry
         }))
       }))
       .filter(({ entries }) => entries.length)
@@ -66,19 +63,17 @@ export function EditorToolbar(props: {
             >
               <For each={group().entries} keyed={entry => entry.id}>
                 {entry => (
-                  <Switch fallback={<Divider orientation="vertical" spacing="xs" class="h-4" />}>
-                    <Match when={entry().action}>
-                      <EditorToolbarAction
-                        // Every new entry is read again, although its action may be the same object.
-                        action={entry().action!}
-                        expanded={group().displayMode === 'expanded'}
-                        context={props.group.actionContext()}
-                      />
-                    </Match>
-                    <Match when={entry().search}>
-                      <ToolbarSearch search={entry().search!} />
-                    </Match>
-                  </Switch>
+                  <Show
+                    when={entry().action}
+                    fallback={<Divider orientation="vertical" spacing="xs" class="h-4" />}
+                  >
+                    <EditorToolbarAction
+                      // Every new entry is read again, although its action may be the same object.
+                      action={entry().action!}
+                      expanded={group().displayMode === 'expanded'}
+                      context={props.group.actionContext()}
+                    />
+                  </Show>
                 )}
               </For>
             </ToggleGroup>
@@ -86,20 +81,5 @@ export function EditorToolbar(props: {
         </For>
       </ToolbarRow>
     </Show>
-  )
-}
-
-function ToolbarSearch(props: { search: IdeActionSearch }) {
-  return (
-    <Input
-      ariaLabel={props.search.label}
-      placeholder={props.search.placeholder}
-      value={resolveActionValue(props.search.value, '')}
-      leading={<Icon name="search" />}
-      size="xs"
-      class="w-48 min-w-24"
-      onValueChange={value => props.search.onInput(value)}
-      inputProps={{ onKeyDown: event => props.search.onKeydown?.(event) }}
-    />
   )
 }

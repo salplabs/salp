@@ -28,7 +28,12 @@ export type TextureSetInput = {
   mers?: TextureLayer | null
 }
 
+/** Where the camera orbits: the point it looks at, its angles and its distance. */
+export type MaterialOrbit = ReturnType<typeof orbit>['state']
+
 type TextureSetRendererOptions = {
+  /** Look from here instead of fitting the material. */
+  orbit?: MaterialOrbit
   onError?: (error: unknown) => void
   maxSegments?: number
   maxPixelRatio?: number
@@ -40,6 +45,7 @@ type TextureSetRendererOptions = {
 }
 
 export type TextureSetRenderer = {
+  readonly orbit: MaterialOrbit
   update(input: TextureSetInput): void
   setFrame(index: number): void
   setLighting(intensity: number): void
@@ -167,7 +173,8 @@ export function createTextureSetRenderer(
       h = slot >= 0 ? w : (image?.height ?? 1)
     params[16] = w / h
     if (!fitted) {
-      controls.fit(w / h)
+      if (options.orbit) controls.follow({ state: options.orbit })
+      else controls.fit(w / h)
       fitted = true
     }
     // Flat surfaces need only a single quad even for a 4K albedo.
@@ -280,5 +287,5 @@ export function createTextureSetRenderer(
     pass = next
     invalidate()
   }, fail)
-  return { update, setFrame, setLighting, render, resize, dispose }
+  return { orbit: controls.state, update, setFrame, setLighting, render, resize, dispose }
 }

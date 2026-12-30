@@ -1215,37 +1215,42 @@ impl ExtensionManifests {
         use crate::SourceContent;
         use salp_project_config::extension::{project_manifests, ExtensionManifest};
 
-        let mut entries = Vec::new();
+        use futures_util::{stream, StreamExt};
         let manifests = project_manifests(fs).await;
         let listed = manifests.is_ok();
-        for (id, path) in manifests.unwrap_or_default() {
-            let source = match sources {
-                Some(sources) => sources.read_shared(fs, &path).await,
-                None => fs.read(&path).await.map(SourceContent::from),
-            }
-            .and_then(|source| match source {
-                SourceContent::Text(text) => Ok(text),
-                SourceContent::Binary(bytes) => std::str::from_utf8(&bytes)
-                    .map(std::sync::Arc::from)
-                    .map_err(|source| salp_fs::FsError::InvalidUtf8 {
-                        path: path.clone(),
-                        source,
-                    }),
-            });
-            // Deleted since it was listed.
-            if matches!(source, Err(salp_fs::FsError::NotFound { .. })) {
-                continue;
-            }
-            let manifest = source
-                .as_deref()
-                .ok()
-                .and_then(|source| ExtensionManifest::parse(source, &id).ok());
-            entries.push(CapturedExtensionManifest {
-                path,
-                source,
-                manifest,
-            });
-        }
+        let entries: Vec<_> = stream::iter(manifests.unwrap_or_default())
+            .map(|(id, path)| async move {
+                let source = match sources {
+                    Some(sources) => sources.read_shared(fs, &path).await,
+                    None => fs.read(&path).await.map(SourceContent::from),
+                }
+                .and_then(|source| match source {
+                    SourceContent::Text(text) => Ok(text),
+                    SourceContent::Binary(bytes) => std::str::from_utf8(&bytes)
+                        .map(std::sync::Arc::from)
+                        .map_err(|source| salp_fs::FsError::InvalidUtf8 {
+                            path: path.clone(),
+                            source,
+                        }),
+                });
+                // Deleted since it was listed.
+                if matches!(source, Err(salp_fs::FsError::NotFound { .. })) {
+                    return None;
+                }
+                let manifest = source
+                    .as_deref()
+                    .ok()
+                    .and_then(|source| ExtensionManifest::parse(source, &id).ok());
+                Some(CapturedExtensionManifest {
+                    path,
+                    source,
+                    manifest,
+                })
+            })
+            .buffered(8)
+            .filter_map(std::future::ready)
+            .collect()
+            .await;
         Self {
             files: ExtensionFiles::of(entries.iter().filter_map(|entry| entry.manifest.as_ref())),
             entries,

@@ -45,7 +45,7 @@ function drawCode() {
   const PUNCTUATION = '#8fb3bd'
   const names = ['health', 'scale', 'rideable', 'movement', 'collision_box', 'breathable', 'loot']
   const values = [
-    '"salp:lull"',
+    '"tide_pool"',
     '"overbite"',
     '"query.anim_time"',
     '"reef_glow"',

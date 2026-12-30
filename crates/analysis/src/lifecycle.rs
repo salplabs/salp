@@ -2,6 +2,7 @@
 use crate::analysis::IncrementalSnapshotState;
 use crate::{Analysis, Language, LineIndex};
 use lsp_types::Position;
+use std::borrow::Cow;
 use std::sync::Arc;
 
 /// UTF-16 line/character position shared by editor hosts.
@@ -24,9 +25,28 @@ pub struct DocumentChange {
     version: i32,
     previous_version: i32,
     previous_source: Arc<str>,
-    text: String,
+    text: Arc<str>,
     incremental: IncrementalSnapshotState,
 }
+
+/// Concatenate valid UTF-8 directly in its final shared allocation.
+fn join_revision(prefix: &str, inserted: &str, suffix: &str) -> Arc<str> {
+    let len = prefix
+        .len()
+        .checked_add(inserted.len())
+        .and_then(|n| n.checked_add(suffix.len()))
+        .expect("document length overflow");
+    let mut bytes = Arc::<[u8]>::new_uninit_slice(len);
+    let (left, rest) = Arc::get_mut(&mut bytes).unwrap().split_at_mut(prefix.len());
+    let (middle, right) = rest.split_at_mut(inserted.len());
+    left.write_copy_of_slice(prefix.as_bytes());
+    middle.write_copy_of_slice(inserted.as_bytes());
+    right.write_copy_of_slice(suffix.as_bytes());
+    // SAFETY: the three disjoint slices cover the allocation, each filled
+    // from a str. str and [u8] have identical layout and length metadata.
+    unsafe { Arc::from_raw(Arc::into_raw(bytes.assume_init()) as *const str) }
+}
+
 impl Analysis {
     pub fn open_document(
         &mut self,
@@ -36,7 +56,21 @@ impl Analysis {
         text: String,
         defer: bool,
     ) {
-        self.install_document(uri, language_id, version, text, None, defer);
+        // A second view can reopen the same bytes. Share only immutable
+        // indexes. A fresh source identity invalidates pending changes even
+        // when the client reuses the version.
+        let indexes = self
+            .documents
+            .get(&uri)
+            .filter(|old| old.text.as_ref() == text)
+            .map(|old| {
+                let snapshot = &old.snapshot;
+                IncrementalSnapshotState {
+                    line_index: snapshot.line_index.clone(),
+                    json_index: snapshot.json_index().cloned(),
+                }
+            });
+        self.install_document(uri, language_id, version, text.into(), indexes, defer);
     }
     /// Apply ordered edits. Stale versions and invalid byte boundaries leave the document intact.
     pub fn prepare_document_change(
@@ -49,11 +83,12 @@ impl Analysis {
         if version <= document.version {
             return None;
         }
-        // Hosts send ranged changes in order. Reuse the existing line index
-        // for the first edit and prefer single-line incremental updates so
-        // a didChange batch clones the document at most once.
+        // A single splice writes directly into the next immutable revision.
+        // For ordered batches keep one mutable buffer across intermediate edits.
         let editor = document.effective_snapshot();
-        let mut text = String::from(document.text.as_ref());
+        let mut text = Cow::Borrowed(document.text.as_ref());
+        let single = changes.len() == 1;
+        let mut spliced = None;
         let mut line_index = editor.line_index.clone();
         let mut json_index = editor.json_index().cloned();
         for change in changes {
@@ -65,15 +100,23 @@ impl Analysis {
                     return None;
                 }
                 let replacement = change.text;
+                if text[start..end] == replacement {
+                    continue;
+                }
                 let inserted_len = replacement.len();
-                line_index.apply_replace(&text, start, end, &replacement);
-                text.replace_range(start..end, &replacement);
+                let updated: &str = if single {
+                    spliced.insert(join_revision(&text[..start], &replacement, &text[end..]))
+                } else {
+                    text.to_mut().replace_range(start..end, &replacement);
+                    text.as_ref()
+                };
+                line_index.update_after_replace(updated, start, end, inserted_len);
                 json_index = json_index
-                    .and_then(|index| index.try_apply_replace(&text, start..end, inserted_len));
+                    .and_then(|index| index.try_apply_replace(updated, start..end, inserted_len));
             } else if change.text != text {
                 // Hosts may resend an unchanged full document to advance the
                 // version; keep both indexes in that case.
-                text = change.text;
+                text = Cow::Owned(change.text);
                 line_index = LineIndex::new(&text);
                 json_index = None;
             }
@@ -89,15 +132,18 @@ impl Analysis {
             version,
             previous_version: document.version,
             previous_source: Arc::clone(&document.text),
-            text,
+            text: spliced.unwrap_or_else(|| match text {
+                Cow::Borrowed(_) => Arc::clone(&document.text),
+                Cow::Owned(text) => Arc::from(text),
+            }),
             incremental,
         })
     }
     /// Apply only while the original document remains installed, even across version reuse.
     pub fn apply_document_change(&mut self, change: DocumentChange, defer: bool) -> bool {
         if self.documents.get(&change.uri).is_none_or(|document| {
-            // Each installed document owns a fresh source allocation. Version
-            // equality alone cannot distinguish a close/reopen or replacement.
+            // A new open always owns a fresh allocation. A no-op change
+            // can reuse its source because its version strictly advances.
             document.version != change.previous_version
                 || !Arc::ptr_eq(&document.text, &change.previous_source)
         }) {
@@ -118,13 +164,14 @@ impl Analysis {
         uri: String,
         language_id: String,
         version: i32,
-        text: String,
+        text: Arc<str>,
         incremental: Option<IncrementalSnapshotState>,
         defer: bool,
     ) {
         // The previous version's parse (completed analysis or shared deferred
         // JSON parse) is the base the new revision's parse splices into.
-        let base = self.documents.get(&uri).and_then(|previous| {
+        let previous = self.documents.get(&uri);
+        let base = previous.and_then(|previous| {
             let snapshot = previous.effective_snapshot();
             if let Some(document) = snapshot.cached_json_document() {
                 return Some(salp_source::ParseBase::json(
@@ -142,9 +189,13 @@ impl Analysis {
         // One input per resource: inside the project this is the overlay of
         // the project's input, so the index and this view share its parse.
         // The document and the input share this version's one allocation.
-        let text: Arc<str> = Arc::from(text);
-        let input =
-            self.write_document_input(&uri, Arc::clone(&text), base, Self::overlay_due(defer));
+        let input = self.write_document_input(
+            &uri,
+            Arc::clone(&text),
+            base,
+            Self::overlay_due(defer),
+            previous.is_none(),
+        );
         // A JSON view whose tokens could not be updated in place takes them
         // from the revision's shared parse (a splice after most edits)
         // instead of lexing the text a second time.
@@ -200,6 +251,33 @@ mod tests {
     }
 
     #[test]
+    fn identical_open_shares_tokens_but_rejects_pending_changes() {
+        let mut analysis = Analysis::try_new().unwrap();
+        let uri = "file:///document.json";
+        let open = |analysis: &mut Analysis, source: &str| {
+            analysis.open_document(uri.into(), "json".into(), 1, source.into(), true);
+        };
+        let source = r#"{"note":"😀"}"#;
+        open(&mut analysis, source);
+        let before = analysis.document(uri).unwrap().snapshot.clone();
+        let stale = analysis
+            .prepare_document_change(uri, 2, replacement("null"))
+            .unwrap();
+        open(&mut analysis, source);
+        let reopened = &analysis.document(uri).unwrap().snapshot;
+        assert!(std::ptr::eq(
+            before.json_tokens().unwrap(),
+            reopened.json_tokens().unwrap()
+        ));
+        assert!(!analysis.apply_document_change(stale, true));
+        open(&mut analysis, "[1,2]");
+        assert_ne!(
+            before.json_tokens(),
+            analysis.document(uri).unwrap().snapshot.json_tokens()
+        );
+    }
+
+    #[test]
     fn prepared_changes_reject_reopened_documents_at_the_same_version() {
         let mut analysis = Analysis::try_new().unwrap();
         let uri = "file:///document.molang";
@@ -241,6 +319,37 @@ mod tests {
 
         assert!(!other.apply_document_change(change, true));
         assert_eq!(other.document_info(uri).unwrap().text.as_ref(), "1");
+    }
+
+    #[test]
+    fn unchanged_edits_advance_the_version_without_copying_the_source() {
+        let mut analysis = Analysis::try_new().unwrap();
+        let uri = "file:///noop.json";
+        let source = r#"["😀"]"#;
+        analysis.open_document(uri.into(), "json".into(), 1, source.into(), true);
+        let original = analysis.document_info(uri).unwrap().text;
+        let stale = analysis
+            .prepare_document_change(uri, 4, replacement("[]"))
+            .unwrap();
+        for (version, changes) in [
+            (2, replacement(source)),
+            (
+                3,
+                vec![DocumentContentChange {
+                    range: Some(((0, 2), (0, 4))),
+                    text: "😀".into(),
+                }],
+            ),
+        ] {
+            let change = analysis
+                .prepare_document_change(uri, version, changes)
+                .unwrap();
+            assert!(analysis.apply_document_change(change, true));
+            let current = analysis.document_info(uri).unwrap();
+            assert_eq!(current.version, version);
+            assert!(Arc::ptr_eq(&original, &current.text));
+        }
+        assert!(!analysis.apply_document_change(stale, true));
     }
 
     #[test]

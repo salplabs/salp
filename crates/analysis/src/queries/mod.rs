@@ -45,6 +45,7 @@ pub use salp_bedrock::index_queries::{
     embedded_commands, lang_analysis, mcfunction_analysis, parsed_document, ParsedDocument,
 };
 pub use salp_source::SourceFile;
+pub(crate) use semantic_tokens::lang_tokens;
 pub use semantic_tokens::{semantic_token_data, SemanticTokensView};
 pub use validation::{
     built_document, validation_context, validation_context_unscoped, ValidationContextView,

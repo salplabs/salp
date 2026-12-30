@@ -5,6 +5,7 @@ import { FormDocument, type FormOptions } from './formDocument'
 import { emptyFormSchema, type FormSchema } from './formSchema'
 import type { FormIssue } from './formValidation'
 import { ABSENT, PROBLEM } from './rows'
+import { StringMatches } from './textSearch'
 
 const SOURCE = `{
   // The file format
@@ -201,7 +202,7 @@ describe('schemas', () => {
 
   it('keeps small lists of numbers in one row', () => {
     const { form: view } = form({ size: [1, 2, 3] })
-    const three = { minItems: 3, maxItems: 3 }
+    const three = { min_items: 3, max_items: 3 }
     setModel(view, '', schema({ size: { types: ['array'], constraints: three } }))
     expect(lines(view)).toEqual(['Size'])
   })
@@ -210,7 +211,7 @@ describe('schemas', () => {
 describe('following an edit', () => {
   it('turns a list into numbers of one row, and back', () => {
     const { form: view, document } = form('{"size": [1, 2]}', { open: ['', '/size'] })
-    const pair = { minItems: 2, maxItems: 2 }
+    const pair = { min_items: 2, max_items: 2 }
     setModel(view, '', schema({ size: { types: ['array'], constraints: pair } }))
     expect(view.rows.count).toBe(1)
     const write = (from: number, to: number, insert: string) =>
@@ -512,7 +513,7 @@ function columns({ rows, tape }: FormDocument) {
     rows.depth[row],
     rows.parent[row],
     rows.detail[row],
-    rows.schema[row]
+    rows.shape[row]?.schema ?? null
   ])
 }
 
@@ -531,7 +532,7 @@ const PART = {
 }
 
 describe('any order of edits', () => {
-  const pair = { types: ['array' as const], constraints: { minItems: 2, maxItems: 2 } }
+  const pair = { types: ['array' as const], constraints: { min_items: 2, max_items: 2 } }
   const inner = schema({ value: pair, max: { required: true }, a: pair, key_1: { required: true } })
   const outer = schema({ family: pair, key_2: { required: true }, key_3: {} })
   const kinds = [inner, outer, null]
@@ -609,7 +610,7 @@ describe('any order of edits', () => {
       }
       const { active } = view
       const changed = columns(view)
-      view.refresh()
+      view.relist()
       expect(changed).toEqual(columns(view))
       expect(view.active).toBe(active)
       if (!hasSchemas) {
@@ -628,7 +629,7 @@ describe('any order of edits', () => {
       if (view.active !== NONE) expect(view.active).toBeLessThan(view.rows.count)
       let selected = 0
       for (let at = 0; at < view.tape.count; at++) {
-        const id = view.tape.node(at)
+        const id = view['tags'].of(at)
         if (id === NONE) continue
         expect(view['entries'][id]).toBe(at)
         if (view.isMarked(at)) selected++
@@ -719,4 +720,173 @@ describe('a second look', () => {
     expect(it.paste('Cow')).toBe(true)
     expect(read(document)).toEqual({ name: 'Cow' })
   })
+})
+
+describe('replacing literal text in authored strings', () => {
+  const all = (matches: StringMatches) =>
+    Array.from({ length: matches.count }, (_, index) => matches.at(index)!)
+
+  it('finds hidden values and edits only their tokens in one undo step', () => {
+    const source = String.raw`{
+  // Bee
+  "Bee": 12, "a/b": { "~": ["B\u0065e\nBee", /* Bee */ "Bee", true, null] },
+  "other": "\u0061", "Bees": "bee"
+}`
+    const { form: view, document } = form(source)
+    view.setOpen(view.tape.find('/a~1b'), false)
+    view.setQuery('other')
+    const matches = new StringMatches(view, 'Bee')
+    expect(matches.occurrences).toBe(3)
+    expect(all(matches)).toEqual([
+      { pointer: '/a~1b/~0/0', value: 'Bee\nBee' },
+      { pointer: '/a~1b/~0/1', value: 'Bee' }
+    ])
+    expect(document.text.toString()).toBe(source)
+    expect(matches.replace('$&"')).toBe(true)
+    const edited = source
+      .replace(String.raw`"B\u0065e\nBee"`, () => String.raw`"$&\"\n$&\""`)
+      .replace(`"Bee", true`, () => String.raw`"$&\"", true`)
+    expect(document.text.toString()).toBe(edited)
+    undo(document)
+    expect(document.text.toString()).toBe(source)
+    redo(document)
+    expect(document.text.toString()).toBe(edited)
+  })
+
+  it('can change just one repeated value and refuses once the file has changed', () => {
+    const { form: view, document } = form(['a\nb', 'a\nb'])
+    const matches = new StringMatches(view, 'a\n')
+    expect(matches.replace('', 1)).toBe(true)
+    expect(JSON.parse(document.text.toString())).toEqual(['a\nb', 'b'])
+    expect(matches.isStale).toBe(true)
+    expect(matches.at(0)).toBeUndefined()
+    expect(matches.replace('')).toBe(false)
+  })
+
+  it('does nothing for empty, absent or unchanged matches, broken files and readonly forms', () => {
+    const { form: view } = form({ Bee: 2, name: 'bee' })
+    for (const find of ['', 'Bee', '2', '": "', '"', '{']) {
+      const matches = new StringMatches(view, find)
+      expect(matches.count).toBe(0)
+      expect(matches.replace('Fox')).toBe(false)
+    }
+    const matches = new StringMatches(view, 'bee')
+    expect(matches.replace('bee')).toBe(false)
+    view.isReadonly = true
+    expect(matches.replace('Fox')).toBe(false)
+    expect(new StringMatches(view, 'bee').count).toBe(0)
+    expect(new StringMatches(form('["bee",').form, 'bee').replace('Fox')).toBe(false)
+  })
+
+  it('finds what reading every string finds, across the pieces of an edited text', () => {
+    const words = ['ab', 'a"b', 'a\\b', 'aab', '\n', 'é', '😀', 'b', '']
+    let seed = 7
+    const next = (count: number) => (seed = (seed * 16_807) % 2_147_483_647) % count
+    const word = () => Array.from({ length: next(5) }, () => words[next(words.length)]).join('')
+    const { form: view, document } = form(Array.from({ length: 300 }, word))
+    for (let edit = 0; edit < 200; edit++) {
+      const at = view.tape.start(1 + next(300)) + 1
+      document.edit({ changes: [{ from: at, to: at, insert: document.text.create('ab') }] })
+    }
+    for (const find of [...words.slice(0, -1), 'aba', 'bab', 'b"a', 'ab'.repeat(20)]) {
+      const strings = view.tape.value(0) as string[]
+      const found = strings.flatMap((value, index) =>
+        value.includes(find) ? [{ pointer: `/${index}`, value }] : []
+      )
+      const matches = new StringMatches(view, find)
+      expect(all(matches)).toEqual(found)
+      expect(matches.occurrences).toBe(
+        found.reduce((sum, { value }) => sum + value.split(find).length - 1, 0)
+      )
+      const before = document.text.toString()
+      for (const replacement of ['', 'x"\\\n', find + find]) {
+        expect(new StringMatches(view, find).replace(replacement)).toBe(found.length > 0)
+        if (!found.length) continue
+        const expected = strings.map(value => value.replaceAll(find, () => replacement))
+        expect(JSON.parse(document.text.toString())).toEqual(expected)
+        expect(view.tape.value(0)).toEqual(expected)
+        undo(document)
+        expect(document.text.toString()).toBe(before)
+      }
+    }
+  })
+
+  it('makes one change for a value where the text and escapes cross the pieces of a file', () => {
+    // A new text comes in pieces of this size.
+    const size = 32_768
+    for (const inner of ['abababa', String.raw`ab\u0061bab`, String.raw`abab\n`, 'éab😀ab'])
+      for (let shift = 0; shift <= inner.length; shift++) {
+        const source = `["${'-'.repeat(size - shift - 2)}${inner}", /* ab */ "ab", {"ab": "ba"}]`
+        const { form: view, document } = form(source)
+        const values = view.tape.value(0) as [string, string, object]
+        const matches = new StringMatches(view, 'ab')
+        expect(matches.count).toBe(2)
+        expect(matches.occurrences).toBe(values[0].split('ab').length)
+        let count = 0
+        document.subscribe(({ changes }) => (count = changes.length))
+        expect(matches.replace('é"')).toBe(true)
+        expect(count).toBe(2)
+        expect(view.tape.value(0)).toEqual([values[0].replaceAll('ab', 'é"'), 'é"', { ab: 'ba' }])
+        expect(document.text.toString()).toContain('/* ab */')
+        undo(document)
+        expect(document.text.toString()).toBe(source)
+      }
+  })
+})
+
+it('finds literal punctuation across split text pieces after an edit', () => {
+  const { document, form: view } = form({
+    first: 'a'.repeat(50000) + 'b'.repeat(50000),
+    other: 'axb'
+  })
+  const at = view.tape.start(1) + 50001
+  document.edit({ changes: [{ from: at, to: at, insert: document.text.create('.') }] })
+  view.setQuery('A.B')
+  expect(lines(view)).toEqual(['First'])
+  undo(document)
+  expect(lines(view)).toEqual([])
+})
+
+it('updates issue text in place and keeps missing and escaped paths attached to their owner', () => {
+  const { form: view } = form({ 'a/b': { '~': 1 }, c: { d: 1 } })
+  const update = (message: string) =>
+    view.setIssues(
+      new Map([
+        ['/a~1b/~0/missing', [{ message, severity: 'error' as const }]],
+        ['/c/d', [{ message: 'second', severity: 'error' as const }]]
+      ])
+    )
+  update('first')
+  update('changed')
+  expect(view.problemEntry(0)).toBe(view.tape.find('/a~1b/~0'))
+  expect(
+    lines(view)
+      .map(line => line.trim())
+      .filter(line => line.startsWith('!'))
+  ).toEqual(['! changed', '! second'])
+  view.setOpen(view.tape.find('/a~1b'), false)
+  expect(
+    lines(view)
+      .map(line => line.trim())
+      .filter(line => line.startsWith('!'))
+  ).toEqual(['! second'])
+})
+
+it('lists numbers in one row again although something is wrong with them', () => {
+  const { document, form: view } = form('{"a":[1,2,true],"b":0}', { open: ['', '/a'] })
+  setModel(view, '', schema({ a: { constraints: { min_items: 3, max_items: 3 } } }))
+  view.setIssues(new Map([['/a', [{ message: 'odd', severity: 'error' as const }]]]))
+  const write = (from: string, to: string) => {
+    const at = document.text.toString().indexOf(from)
+    document.edit({
+      changes: [{ from: at, to: at + from.length, insert: document.text.create(to) }]
+    })
+    const shown = lines(view)
+    view.relist()
+    expect(shown).toEqual(lines(view))
+    return shown.length
+  }
+  expect(lines(view)).toHaveLength(6)
+  expect(write('true', '3')).toBe(3)
+  expect(write('3', 'true')).toBe(6)
 })

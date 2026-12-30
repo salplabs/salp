@@ -1,3 +1,4 @@
+import { Jsonc } from '@salpland/json-source'
 import {
   JIGSAW_FORMAT_VERSION,
   poolPathFor,
@@ -187,9 +188,9 @@ export function matchRarity(spacing: number, separation: number): RarityPreset |
 function define(source: string, root: string, fields: Record<string, unknown>): string {
   if (!source.trim() || /^\s*\{\s*\}\s*$/.test(source))
     return `${JSON.stringify({ format_version: JIGSAW_FORMAT_VERSION, [root]: fields }, null, 2)}\n`
-  let next = setJsoncPath(source, ['format_version'], JIGSAW_FORMAT_VERSION)
+  let next = setJsoncPath(new Jsonc(source), ['format_version'], JIGSAW_FORMAT_VERSION)
   for (const [key, value] of Object.entries(fields)) next = setJsoncPath(next, [root, key], value)
-  return next
+  return next.source
 }
 
 export function defineStructure(

@@ -11,7 +11,7 @@ describe('format-on-save preferences', () => {
     vi.unstubAllGlobals()
   })
 
-  it('defaults both file types on and persists them independently', async () => {
+  it('defaults every file type on and persists them independently', async () => {
     const values = new Map<string, string>()
     vi.stubGlobal('localStorage', {
       getItem: (key: string) => values.get(key) ?? null,
@@ -25,6 +25,7 @@ describe('format-on-save preferences', () => {
     expect(prefs.formatOnSaveJson()).toBe(true)
     expect(prefs.formatOnSaveJsonc()).toBe(true)
     expect(prefs.formatOnSaveMcfunction()).toBe(true)
+    expect(prefs.formatOnSaveScript()).toBe(true)
 
     updatePreference('formatOnSaveJson', false)
     await whenSettled()

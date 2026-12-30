@@ -30,6 +30,28 @@ it('draws once per request, however often it is asked, and rests', () => {
   expect(draw).toHaveBeenCalledExactlyOnceWith(0, 1000, false)
   expect(pending.size).toBe(0)
 })
+it('draws the last frame into all buffers of WebKit, after a view transition if there is one', async () => {
+  vi.resetModules()
+  vi.doMock('@salpland/gpu', () => ({ BUFFERS: 3 }))
+  const { frameLoop } = await import('./orbit')
+  const page = { activeViewTransition: {} as object | null }
+  vi.stubGlobal('document', page)
+  const moving = [true, false]
+  const draw = vi.fn((_seconds: number) => moving.shift() ?? false)
+  const loop = frameLoop(draw)
+  loop.request()
+  for (let now = 1000; now < 1100; now += 10) show(now)
+  expect(draw).toHaveBeenCalledTimes(10)
+  page.activeViewTransition = null
+  for (let now = 1100; now < 1200; now += 10) show(now)
+  expect(draw).toHaveBeenCalledTimes(13)
+  // The time stands still in the frames that are drawn again.
+  expect(draw.mock.calls.slice(2).every(([seconds]) => seconds === 0)).toBe(true)
+  loop.now()
+  loop.rest()
+  expect(pending.size).toBe(0)
+  vi.doUnmock('@salpland/gpu')
+})
 it('goes on while something moves and does not count a rest as time', () => {
   const moving = [true, true, false, false]
   const seconds: number[] = []

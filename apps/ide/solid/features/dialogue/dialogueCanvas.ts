@@ -18,7 +18,7 @@ export class DialogueCanvas {
     private readonly choose: (index: number) => void
   ) {
     const map = (this.map = new DialogueGraph(file))
-    const view = (this.view = new GraphView(map.graph, {
+    const view = (this.view = new GraphView(map.graph, map, {
       legalTypes: () => 0,
       connect() {},
       selected: () => {
@@ -64,7 +64,7 @@ export class DialogueCanvas {
       graph.setFlag(node, SELECTED, true)
       this.view.element.setAttribute(
         'aria-label',
-        'Scene map, ' + graph.strings.text(graph.label[graph.firstRow[node]!]!)
+        'Scene map, ' + this.map.label(graph.firstRow[node]!)
       )
     }
     this.view.invalidate()

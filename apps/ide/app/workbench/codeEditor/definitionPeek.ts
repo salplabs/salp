@@ -94,7 +94,7 @@ export async function showDefinition(
   }
   if (source) track(source)
   const acquire = async (): Promise<PeekLease | null> => {
-    if (readonly || signal.aborted) return null
+    if (signal.aborted) return null
     let lease: PeekLease | null | undefined
     try {
       // An inactive preview owns no document. Only re-read a closed file when
@@ -140,16 +140,21 @@ export async function showDefinition(
       return null
     }
   }
-  const preview = peek(view, text, language, first, target, count, acquire, () => {
-    untrack?.()
-    block.remove()
-    panel.remove()
-    commands.closeDefinition()
-  })
-  if (readonly) {
-    preview.element.setAttribute('aria-label', 'Read-only definition')
-    preview.element.onclick = null
-  }
+  const preview = peek(
+    view,
+    text,
+    language,
+    first,
+    target,
+    count,
+    readonly ? null : acquire,
+    () => {
+      untrack?.()
+      block.remove()
+      panel.remove()
+      commands.closeDefinition()
+    }
+  )
   panel.append(header, preview.element)
   panel.onkeydown = event => {
     event.stopPropagation()

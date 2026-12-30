@@ -1,4 +1,10 @@
-import { childPointer, hasJsoncValue, jsoncNodeValue, removeJsoncNode } from '@salpland/json-source'
+import {
+  type Jsonc,
+  childPointer,
+  hasJsoncValue,
+  jsoncNodeValue,
+  removeJsoncNode
+} from '@salpland/json-source'
 import { particleComponentPointer } from './recipe'
 import { setJsoncPath } from './jsonc'
 
@@ -32,8 +38,8 @@ export function readParticleUvMode(source: unknown): ParticleUvMode {
   return 'flipbook' in billboard.uv ? 'animated' : 'static'
 }
 
-function removeChildren(source: string, pointer: string, names: readonly string[]) {
-  let result: string | null = source
+function removeChildren(source: Jsonc, pointer: string, names: readonly string[]) {
+  let result: Jsonc | null = source
   for (const name of names) {
     const child = childPointer(pointer, name)
     if (!result || !hasJsoncValue(result, child)) continue
@@ -43,7 +49,7 @@ function removeChildren(source: string, pointer: string, names: readonly string[
 }
 
 /** Switch UV sampling; values shared between modes stay as authored. */
-export function applyParticleUvMode(source: string, mode: ParticleUvMode): string | null {
+export function applyParticleUvMode(source: Jsonc, mode: ParticleUvMode): Jsonc | null {
   if (mode === 'full')
     return removeChildren(source, particleComponentPointer('particle_appearance_billboard'), ['uv'])
   let result = hasJsoncValue(source, UV) ? source : setJsoncPath(source, UV, {})
@@ -69,11 +75,11 @@ export function applyParticleUvMode(source: string, mode: ParticleUvMode): strin
  * Size, tint, material and expressions stay as authored.
  */
 export function applyParticleSprite(
-  source: string,
+  source: Jsonc,
   texture: string,
   mode: Exclude<ParticleUvMode, 'full'>,
   layout: ParticleSpriteLayout
-): string | null {
+): Jsonc | null {
   const frames = mode === 'animated' ? layout.frameCount : 1
   let result = applyParticleUvMode(source, mode)
   const set = (pointer: string, value: unknown) => {
@@ -106,7 +112,7 @@ const LIFETIME_EVENTS = ['emitter_lifetime_events', 'particle_lifetime_events'] 
  * were, and collision events when the template also collides.
  */
 function keepEventTriggers(
-  source: string,
+  source: Jsonc,
   components: Record<string, unknown>
 ): Record<string, unknown> {
   for (const name of LIFETIME_EVENTS) {
@@ -134,13 +140,13 @@ function keepEventTriggers(
  * unrelated description data stay, so the effect remains the same file in game.
  */
 export function applyParticleTemplate(
-  source: string,
+  source: Jsonc,
   template: ParticleTemplateRecipe,
   texture: string,
   mode: Exclude<ParticleUvMode, 'full'>,
   layout: ParticleSpriteLayout
-): string | null {
-  let result: string | null = hasJsoncValue(source, '/format_version')
+): Jsonc | null {
+  let result: Jsonc | null = hasJsoncValue(source, '/format_version')
     ? source
     : setJsoncPath(source, '/format_version', '1.10.0')
   if (result)

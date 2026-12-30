@@ -88,7 +88,7 @@ export class GpuSurface implements Surface, Canvas {
   // Each row owns only its glyphs. The GPU packs them in slot order, in
   // pages sharing one y coordinate. A wide line cannot widen its neighbors.
   readonly #glyphs: Int32Array<ArrayBuffer>[] = []
-  readonly #tops: number[] = []
+  readonly #tops = new Float64Array(MAX_ROWS)
   readonly #starts: number[] = []
   readonly #counts: number[] = []
   readonly #coveredFrom: number[] = []
@@ -106,8 +106,8 @@ export class GpuSurface implements Surface, Canvas {
   #digitsRight = NaN
   #host: HTMLElement | undefined
   /** Colors that are not in the palette, by their CSS. */
-  readonly #colors = new Map<string, number>()
-  #nextColor = MOST_COLORS
+  readonly #colors: string[] = []
+  #nextColor = 0
 
   open() {
     this.#layouts.length = 0
@@ -154,7 +154,7 @@ export class GpuSurface implements Surface, Canvas {
     settings[2] = this.atlas.height
     settings[3] = Math.max(1, Math.round(scale))
     this.#host = host
-    this.#colors.clear()
+    this.#colors.length = 0
     this.device.queue.writeBuffer(this.#settings, 0, settings)
   }
 
@@ -189,18 +189,34 @@ export class GpuSurface implements Surface, Canvas {
     canvas.style.height = `${canvas.height / scale}px`
   }
 
+  #next = 0
+
   draw(view: EditorView): void {
+    this.screen.outdate()
+    this.#draw(view)
+  }
+
+  /** WebKit may show an older frame until something else is drawn, so none may stay outdated. */
+  #draw(view: EditorView): void {
     const { screen } = this
     const wasFilled = screen.isFilled
     drawFrame(this, view)
-    if (wasFilled) return
-    if (!screen.isFilled) return view.requestRender()
-    void this.device.queue.onSubmittedWorkDone().then(() => {
-      screen.show()
-      if (screen !== this.screen) return
-      this.#lastScreen?.dispose()
-      this.#lastScreen = undefined
-    })
+    if (!wasFilled && screen.isFilled)
+      void this.device.queue.onSubmittedWorkDone().then(() => {
+        screen.show()
+        if (screen !== this.screen) return
+        this.#lastScreen?.dispose()
+        this.#lastScreen = undefined
+      })
+    cancelAnimationFrame(this.#next)
+    this.#next = screen.isCurrent
+      ? 0
+      : requestAnimationFrame(() => {
+          this.#next = 0
+          // What changed meanwhile is drawn here and not once more in the same frame.
+          view.flush()
+          if (!this.#next) this.#draw(view)
+        })
   }
 
   begin(left: number, visibleLeft: number): void {
@@ -212,7 +228,7 @@ export class GpuSurface implements Surface, Canvas {
     }
     this.#left = left * this.scale
     this.#visibleLeft = Math.min(Math.round(visibleLeft * this.scale), this.screen.canvas.width)
-    this.#tops.fill(NaN)
+    this.#tops.fill(Infinity)
     this.boxes = this.#boxesBelowText = this.#boxesBelowGutter = this.slots = 0
   }
 
@@ -286,16 +302,18 @@ export class GpuSurface implements Surface, Canvas {
   }
 
   color(css: string): number {
-    const known = this.#colors.get(css)
-    if (known !== undefined) return known
-    // With too many, the first ones are replaced. A screen does not show that many.
-    const color = this.#nextColor
-    this.#nextColor = color + 1 < COLORS ? color + 1 : MOST_COLORS
-    for (const [old, index] of this.#colors) if (index === color) this.#colors.delete(old)
-    this.#colors.set(css, color)
-    const values = readColors(this.#host!, [css])
-    this.device.queue.writeBuffer(this.#settings, 16 + color * 16, values)
-    return color
+    let at = this.#colors.indexOf(css)
+    if (at < 0) {
+      // With too many, the first ones are replaced. A screen does not show that many.
+      at = this.#nextColor++ % (COLORS - MOST_COLORS)
+      this.#colors[at] = css
+      this.device.queue.writeBuffer(
+        this.#settings,
+        16 + (MOST_COLORS + at) * 16,
+        readColors(this.#host!, [css])
+      )
+    }
+    return MOST_COLORS + at
   }
 
   end(): void {
@@ -307,20 +325,19 @@ export class GpuSurface implements Surface, Canvas {
     this.atlas.flush()
     frame[MAX_ROWS] = Math.round(this.#left)
     // A tall viewport can use larger pages without needing a larger uniform.
-    let stride = 16,
-      pages = 0
-    for (;;) {
+    let stride = 8,
+      pages
+    do {
+      stride *= 2
       pages = 0
       for (let i = 0; i < slots; i++)
-        if (Number.isFinite(this.#tops[i])) pages += Math.ceil(this.#counts[i]! / stride)
-      if (pages <= MAX_ROWS) break
-      stride *= 2
-    }
+        if (this.#tops[i]! < Infinity) pages += Math.ceil(this.#counts[i]! / stride)
+    } while (pages > MAX_ROWS)
     if (frame[MAX_ROWS + 1] !== stride) this.#starts.length = 0
     frame[MAX_ROWS + 1] = stride
     const size = pages * stride * GLYPH_FIELDS * 4
-    if (!this.#glyphBuffer || this.#glyphBuffer.size < size) {
-      const old = this.#glyphBuffer
+    const old = this.#glyphBuffer
+    if (!old || old.size < size) {
       old?.destroy()
       this.#glyphBuffer = this.#createBuffer(Math.max(size, old ? old.size * 2 : 4096))
       this.#starts.length = 0
@@ -328,7 +345,7 @@ export class GpuSurface implements Surface, Canvas {
     let page = 0
     for (let i = 0; i < slots; i++) {
       const top = this.#tops[i]!
-      if (!Number.isFinite(top)) {
+      if (top === Infinity) {
         this.#starts[i] = -1
         continue
       }
@@ -341,7 +358,7 @@ export class GpuSurface implements Surface, Canvas {
         let data = this.#glyphs[i]!
         if (data.length < length) this.#glyphs[i] = data = grow(data, length)
         data.fill(0, count * GLYPH_FIELDS, length)
-        queue.writeBuffer(this.#glyphBuffer, start * GLYPH_FIELDS * 4, data, 0, length)
+        queue.writeBuffer(this.#glyphBuffer!, start * GLYPH_FIELDS * 4, data, 0, length)
       }
       this.#starts[i] = start
     }
@@ -374,7 +391,7 @@ export class GpuSurface implements Surface, Canvas {
       pass.draw(4, boxesBelowText)
     }
     pass.setPipeline(this.programs.glyphPipeline)
-    pass.setVertexBuffer(0, this.#glyphBuffer)
+    pass.setVertexBuffer(0, this.#glyphBuffer!)
     if (pages) pass.draw(4, pages * stride)
     pass.setPipeline(this.programs.boxPipeline)
     pass.setVertexBuffer(0, this.#frameBuffer, FRAME_SIZE)
@@ -408,6 +425,7 @@ export class GpuSurface implements Surface, Canvas {
   }
 
   dispose(): void {
+    cancelAnimationFrame(this.#next)
     this.element.remove()
     this.#lastScreen?.dispose()
     if (this.screen) returnScreen(this.programs.gpu, this.screen)

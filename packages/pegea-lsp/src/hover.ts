@@ -229,9 +229,10 @@ export class ServerHover implements HoverSource {
           position: positionOf(text, position)
         })
       : null)
-    const [answer, sections = []] = await Promise.all([
+    const [answer, sections = [], details] = await Promise.all([
       call?.orUndefined(),
-      this.host.sections?.(position)
+      this.host.sections?.(position),
+      problems.length ? import('./details') : undefined
     ])
     if (call !== this.call) return null
     this.call = null
@@ -240,10 +241,8 @@ export class ServerHover implements HoverSource {
     )
     // What the application adds on top is about this moment. Problems come before the rest.
     const parts = own.elements
-    if (problems.length) {
-      const { renderProblem } = await import('./details')
-      for (const problem of problems) parts.push(renderProblem(this.host, this.hide, problem))
-    }
+    for (const problem of problems)
+      parts.push(details!.renderProblem(this.host, this.hide, problem))
     if (own.explanation) parts.push(own.explanation)
     const range = answer?.range
     const from = range ? offsetOf(text, range.start) : Infinity

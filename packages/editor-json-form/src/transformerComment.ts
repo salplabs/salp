@@ -92,10 +92,12 @@ export function transformerCommentMatches(
   comment: TransformerCommentSource | null
 ): boolean {
   if (!comment) return !source.trimStart().startsWith('/*')
-  if (!source.slice(comment.start).startsWith('/*') || !source.slice(0, comment.end).endsWith('*/'))
-    return false
-  return comment.statements.every(statement =>
-    source.slice(statement.start, statement.end).startsWith(`@${statement.name}`)
+  return (
+    source.startsWith('/*', comment.start) &&
+    source.endsWith('*/', comment.end) &&
+    comment.statements.every(({ name, start, end }) =>
+      source.slice(start, end).startsWith(`@${name}`)
+    )
   )
 }
 
@@ -132,10 +134,8 @@ export function applyTransformerEdit(
     if (body.includes('\n')) {
       // Block comments: a new ` * @name` line above the closing `*/`.
       const closeLine = lineStart(source, close)
-      if (source.slice(closeLine, close).trim() === '') {
-        const indent = source.slice(closeLine, close)
-        return splice(closeLine, closeLine, `${indent}* ${text}\n`)
-      }
+      const indent = source.slice(closeLine, close)
+      if (!indent.trim()) return splice(closeLine, closeLine, `${indent}* ${text}\n`)
     }
     const before = source.slice(0, close)
     // The text after a `salp-ignore` is its reason, so a statement needs its own line.
@@ -154,10 +154,8 @@ export function applyTransformerEdit(
   }
 
   // Remove an empty directive-only comment, preserving any documentation.
-  const remainder = comment
-    ? source.slice(comment.start + 2, statement.start) +
-      source.slice(statement.end, comment.end - 2)
-    : ''
+  const remainder =
+    source.slice(comment.start + 2, statement.start) + source.slice(statement.end, comment.end - 2)
   if (comment.statements.length === 1 && /^[\s*]*$/.test(remainder)) {
     const after = source.slice(comment.end).match(/^[ \t]*\r?\n/)?.[0].length ?? 0
     return splice(comment.start, comment.end + after, '')
@@ -186,50 +184,25 @@ export function applyStructuredTransformerEdit(
   const next = applyTransformerEdit(source, comment, edit)
   if (next === null) return null
   const delta = next.length - source.length
+  let statements = comment?.statements ?? []
+  const start = comment?.start ?? 0
+  const end = comment ? comment.end + delta : delta - 1
   if (edit.kind === 'add') {
     const text = formatTransformerStatement(edit.statement)
-    const end = comment ? comment.end + delta : text.length + 6
-    const start = next.lastIndexOf(text, end - 2)
-    return {
-      source: next,
-      comment: {
-        start: comment?.start ?? 0,
-        end,
-        statements: [
-          ...(comment?.statements ?? []),
-          {
-            ...edit.statement,
-            ...statementLiterals(edit.statement),
-            start,
-            end: start + text.length
-          }
-        ]
-      }
-    }
+    const at = next.lastIndexOf(text, end - 2)
+    const added = { ...edit.statement, ...statementLiterals(edit.statement) }
+    statements = [...statements, { ...added, start: at, end: at + text.length }]
+  } else {
+    if (end < start + 4 || !next.startsWith('/*', start)) return { source: next, comment: null }
+    statements = statements.map((statement, index) => ({
+      ...statement,
+      ...(edit.kind === 'set' && index === edit.index
+        ? { ...edit.statement, ...statementLiterals(edit.statement, statement) }
+        : {}),
+      start: statement.start + (index > edit.index ? delta : 0),
+      end: statement.end + (index >= edit.index ? delta : 0)
+    }))
+    if (edit.kind === 'remove') statements.splice(edit.index, 1)
   }
-  if (!comment) return null
-  const end = comment.end + delta
-  if (end < comment.start + 4 || next.slice(comment.start, comment.start + 2) !== '/*')
-    return { source: next, comment: null }
-  const statements = comment.statements.flatMap((statement, index) => {
-    if (index === edit.index) {
-      if (edit.kind === 'remove') return []
-      return [
-        {
-          ...edit.statement,
-          ...statementLiterals(edit.statement, statement),
-          start: statement.start,
-          end: statement.end + delta
-        }
-      ]
-    }
-    return [
-      {
-        ...statement,
-        start: statement.start + (index > edit.index ? delta : 0),
-        end: statement.end + (index > edit.index ? delta : 0)
-      }
-    ]
-  })
-  return { source: next, comment: { start: comment.start, end, statements } }
+  return { source: next, comment: { start, end, statements } }
 }

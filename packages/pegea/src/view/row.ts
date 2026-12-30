@@ -60,6 +60,8 @@ export class Row {
   /** Free space above it and on its left in the DOM. */
   gap = 0
   left = 0
+  /** How much of it the gutter covers, if the DOM draws it above a surface. */
+  clip = 0
   /** Labels and their offsets in the text, in order. */
   labels: readonly Label[] = NO_LABELS
   labelOffsets: readonly number[] = NO_OFFSETS
