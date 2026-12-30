@@ -1,7 +1,7 @@
 import { fireEvent, render } from '@solidjs/testing-library'
 import { flush } from 'solid-js'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { NONE } from '@salpland/catena/graph'
+import { COLLAPSED, NONE } from '@salpland/catena/graph'
 import { GROUP } from '@salpland/editor-flow'
 import { singleSelection } from '@salpland/pegea/document'
 import { buttonOf, type FlowPane } from '../../../app/features/flow/flowPane'
@@ -125,13 +125,11 @@ describe('buttons in headers', () => {
     expect(json().components).not.toHaveProperty('minecraft:scale')
   })
 
-  it('open the form of the component that is selected, or below the pointer', async () => {
-    const { pane, card, getByRole, queryByRole, findByRole } = await show()
+  it('open the form of a component', async () => {
+    const { pane, getByRole, findByRole } = await show()
     draw(pane)
-    expect(queryByRole('button', { name: /^Edit component/ })).toBeNull()
-    pane.select([card('health')])
-    draw(pane)
-    fireEvent.click(getByRole('button', { name: /^Edit component/ }))
+    getByRole('button', { name: 'Edit component Ageable' })
+    fireEvent.click(getByRole('button', { name: 'Edit component Health' }))
     flush()
     expect((await findByRole('dialog')).ariaLabel ?? '').toContain('Health')
   })
@@ -145,18 +143,28 @@ describe('buttons in headers', () => {
     getByRole('button', { name: 'Add component to demo:child' })
   })
 
-  it('leave room for the value of a component that is only a value', async () => {
-    const source = ENTITY.replace('{ "value": 10, "max": 20 }', '"a value"')
-    const { pane, card } = await show(source)
-    pane.select([card('health')])
-    draw(pane)
-    const { box } = pane.flow.graph
-    const node = card('health')
-    const { x, scale } = pane.view.scene
-    const style = pane.buttonLayer.querySelector<HTMLElement>('[aria-label^=Edit]')!.parentElement!
-    const left = Number(/translate\((.+?)px/.exec(style.style.transform)![1]) / scale + x
-    const textStart = box[node * 4]! + box[node * 4 + 2]! - 14 - 7 * 12 * 0.6
-    expect(left + 20).toBeLessThanOrEqual(textStart)
+  it('are at the right, where the value of a component leaves them room', async () => {
+    const detailOf = async (value: string) => {
+      const { pane, card, unmount } = await show(
+        ENTITY.replace('{ "value": 10, "max": 20 }', JSON.stringify(value))
+      )
+      // The view reads its texts through the pane.
+      const { detail } = pane as unknown as { detail(row: number): string }
+      const text = detail.call(pane, pane.flow.graph.firstRow[card('health')]!)
+      unmount()
+      return text
+    }
+    expect(await detailOf('a value')).toMatch(/^a value\u00a0+$/)
+    expect(await detailOf('x'.repeat(100))).toMatch(/^x+…\u00a0+$/)
+  })
+
+  it('open a collapsed group to show what they have added', async () => {
+    const { pane, card } = await show()
+    const frame = card('demo:baby', GROUP)
+    pane.toggleCollapsed([frame])
+    pane.addComponent('minecraft:scale', {}, { x: 0, y: 0 }, frame)
+    expect(pane.flow.graph.hasFlag(frame, COLLAPSED)).toBe(false)
+    expect(pane.selection.now.node).toBe(card('scale'))
   })
 
   it('are not there when nothing can be added', async () => {

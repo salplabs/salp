@@ -10,6 +10,7 @@ import {
   SELECTED
 } from '@salpland/catena/graph'
 import { GraphView, Minimap, neighbour, nodeAt, type Host } from '@salpland/catena'
+import { FONT_SIZE, MOST_DETAIL, TEXT_INSET } from '@salpland/catena/scene'
 import {
   align,
   COMPONENT,
@@ -119,10 +120,9 @@ const NOTICE_MS = 5000
 /** The size of a button in a header, and how far it is from the pin at the right, on the canvas. */
 const BUTTON = 20
 const BUTTON_INSET = 12
-/** Where a value in a header ends, how much of the header it can have, and its size. */
-const TEXT_INSET = 14
-const MOST_DETAIL = 0.55
-const FONT_SIZE = 12
+/** Between a button and the texts next to it. */
+const BUTTON_GAP = 4
+const BLANK = '\u00a0'
 /** From further away, nobody could hit them. */
 const BUTTONS_SCALE = 0.5
 
@@ -188,9 +188,14 @@ export class FlowPane implements Host {
   private readonly shownButtons: number[] = []
   /** Changes when cards could be called something else, for the names of their buttons. */
   private readonly named = new Cell(0)
+  /** The button that a finger went down on. */
+  private touched = NONE
   private font = ''
   private readonly ruler = document.createElement('canvas').getContext('2d')
-  private readonly measured = { text: '', width: 0 }
+  /** Of frames, by their node. */
+  private readonly nameWidths: (number | undefined)[] = []
+  /** As wide as a button, in the font of the cards. */
+  private blanks = ''
   private overlayWidth = 0
   private overlayHeight = 0
   private readonly overlaySize: ResizeObserver | undefined
@@ -206,7 +211,11 @@ export class FlowPane implements Host {
     this.naming = flowNames([], this.state.now.showsKeys)
     this.flow = new FlowDocument(source.document, saved ?? undefined, this.naming)
     this.actions = new FlowActions(this.flow)
-    this.view = new GraphView(this.flow.graph, this.flow, this)
+    this.view = new GraphView(
+      this.flow.graph,
+      { label: row => this.flow.label(row), detail: row => this.detail(row) },
+      this
+    )
     this.catalogs = new FlowCatalogs(filePath, source.document, () => {
       const { tape } = this.flow
       const version = tape.count ? tape.named(0, 'format_version') : NONE
@@ -219,6 +228,7 @@ export class FlowPane implements Host {
     element.addEventListener(
       'pointerdown',
       () => {
+        this.touched = NONE
         // What has been typed counts, as with every other way out.
         if (this.overlay.now?.kind === 'value') element.focus({ preventScroll: true })
         this.close(false)
@@ -231,8 +241,20 @@ export class FlowPane implements Host {
     element.append(this.buttonLayer)
     // A click on a button must not move its card or select anything, and leaves the focus where it is.
     this.buttonLayer.addEventListener('pointerdown', event => {
-      // The second finger of a pinch still belongs to the view.
-      if (!event.button && event.isPrimary) event.stopPropagation()
+      if (event.pointerType !== 'touch') {
+        if (!event.button) event.stopPropagation()
+        return
+      }
+      // A finger can be one of two, so the view hears of it. It then gets the click as well.
+      const { target } = event
+      const touched = this.buttonElements.find(other => other.element.contains(target as Node))
+      this.touched = touched && event.isPrimary ? touched.button : NONE
+    })
+    element.addEventListener('click', event => {
+      const { touched } = this
+      this.touched = NONE
+      if (touched !== NONE && !this.buttonLayer.contains(event.target as Node))
+        this.pressButton(touched)
     })
     this.buttonLayer.addEventListener('mousedown', event => event.preventDefault())
     this.buttonLayer.addEventListener('dblclick', event => event.stopPropagation())
@@ -252,11 +274,13 @@ export class FlowPane implements Host {
         this.overlayHeight = offsetHeight
         this.placeOverlay()
       })
+    document.fonts?.addEventListener('loadingdone', this.onFont)
     this.stops.push(
+      () => document.fonts?.removeEventListener('loadingdone', this.onFont),
       watchGraphTheme(() => {
         const next = flowTheme(document.body)
         this.font = next.font
-        this.measured.text = ''
+        this.onFont()
         this.view.setTheme(next)
         this.minimap.setTheme(next)
       }),
@@ -325,6 +349,7 @@ export class FlowPane implements Host {
     const { count, wire } = this.selection.now
     if (count || wire !== NONE) this.selected()
     this.named.set(this.named.now + 1)
+    this.nameWidths.length = 0
     view.invalidate()
   }
 
@@ -748,58 +773,77 @@ export class FlowPane implements Host {
     const { scene } = view
     const { data, count } = scene.visible
     shown.length = 0
-    if (scene.scale >= BUTTONS_SCALE && !flow.isBroken) {
-      // Frames are first in the list.
-      if (!view.isReadonly)
-        for (let at = 0; at < count && graph.hasFlag(data[at]!, FRAME); at++)
-          if (!this.isButtonCovered(data[at]!)) shown.push(buttonOf(data[at]!, false))
-      const node = this.editableNode()
-      if (node !== NONE) shown.push(buttonOf(node, true))
-    }
+    if (scene.scale >= BUTTONS_SCALE && !flow.isBroken)
+      for (let at = 0; at < count; at++) {
+        const node = data[at]!
+        const isFrame = graph.hasFlag(node, FRAME)
+        if (isFrame ? view.isReadonly : !this.isComponent(node)) continue
+        if (this.canShowButton(node)) shown.push(buttonOf(node, !isFrame))
+      }
     const { now } = buttons
     if (shown.length !== now.length || shown.some((button, at) => button !== now[at]))
       buttons.set(shown.slice())
     for (const { button, element } of this.buttonElements) this.placeButton(button, element)
   }
 
-  /** The component below the pointer, or else the only one that is selected, as for a finger. */
-  private editableNode(): number {
-    const { view, flow, selection } = this
-    const { graph } = flow
-    const { hoveredNode, wirePin } = view.scene
-    if (wirePin !== NONE) return NONE
-    for (const node of [hoveredNode, selection.now.node])
-      if (
-        graph.isLive(node) &&
-        graph.visibleNode(node) === node &&
-        kindOf(graph.look[node * 2]!) === COMPONENT &&
-        !this.isButtonCovered(node)
-      )
-        return node
-    return NONE
+  private isComponent(node: number): boolean {
+    return kindOf(this.flow.graph.look[node * 2]!) === COMPONENT
   }
 
   /** The middle of the button of a card, on the canvas. */
   private buttonX(node: number): number {
     const { box } = this.flow.graph
-    const width = box[node * 4 + 2]!
-    const detail = this.detailWidth(node, (width - TEXT_INSET * 2) * MOST_DETAIL)
-    const inset = detail ? TEXT_INSET + detail + 4 : BUTTON_INSET
-    return box[node * 4]! + width - inset - BUTTON / 2
+    return box[node * 4]! + box[node * 4 + 2]! - BUTTON_INSET - BUTTON / 2
   }
 
-  /** How wide the value in a header is, which its button stays left of. */
-  private detailWidth(node: number, most: number): number {
-    const { flow, ruler, measured } = this
-    const text = flow.detail(flow.graph.firstRow[node]!)
-    if (!text) return 0
-    if (text !== measured.text) {
-      if (ruler) ruler.font = `${FONT_SIZE}px ${this.font}`
-      measured.text = text
-      // Without a canvas, about as wide as most letters are.
-      measured.width = ruler?.measureText(text).width ?? text.length * FONT_SIZE * 0.6
-    }
-    return Math.min(measured.width, most)
+  /**
+   * Whether the button of a frame is next to its name. Names are cut off before it, but they grow
+   * when they are far away.
+   */
+  private hasButtonRoom(frame: number): boolean {
+    const { flow, view } = this
+    const { graph } = flow
+    const end = graph.box[frame * 4 + 2]! - BUTTON_INSET - BUTTON
+    const known = this.nameWidths[frame]
+    const name = known ?? this.measure(flow.label(graph.firstRow[frame]!), 600)
+    this.nameWidths[frame] = name
+    const shown = Math.min(name, end - TEXT_INSET - BUTTON_GAP)
+    return TEXT_INSET + shown * Math.max(1, 0.75 / view.scene.scale) <= end
+  }
+
+  private measure(text: string, weight: number): number {
+    const { ruler, font } = this
+    if (ruler) ruler.font = `${weight} ${FONT_SIZE}px ${font}`
+    // Without a canvas, about as wide as most letters are.
+    return ruler?.measureText(text).width ?? text.length * FONT_SIZE * 0.6
+  }
+
+  /** What a header says at its right. A button there has blanks below it, which move the text. */
+  private detail(row: number): string {
+    const { flow } = this
+    const { graph } = flow
+    const text = flow.detail(row)
+    const node = graph.nodeOfRow(row)
+    if (graph.indexOfRow(row) || !(this.isComponent(node) || graph.hasFlag(node, FRAME)))
+      return text
+    const room = BUTTON_INSET + BUTTON + BUTTON_GAP - TEXT_INSET
+    this.blanks ||= BLANK.repeat(Math.ceil(room / this.measure(BLANK, 400)))
+    if (!text) return this.blanks
+    // A text that is cut off by the view would lose the blanks first.
+    const most = (graph.box[node * 4 + 2]! - TEXT_INSET * 2) * MOST_DETAIL
+    const width = this.measure(text, 400)
+    const rest = most - this.measure(this.blanks, 400)
+    if (width <= rest) return text + this.blanks
+    const kept = Math.floor((text.length * rest) / width) - 2
+    return `${text.slice(0, Math.max(0, kept))}…${this.blanks}`
+  }
+
+  private readonly onFont = (): void => {
+    this.nameWidths.length = 0
+    this.blanks = ''
+    const { graph } = this.flow
+    for (let at = 0; at < graph.nodeCount; at++) graph.rewrite(graph.order[at]!)
+    this.view.invalidate()
   }
 
   /** What a button does and to which card, for those who can't see where it is. */
@@ -816,10 +860,10 @@ export class FlowPane implements Host {
   }
 
   /** Buttons are above all cards, so those of a card behind another one must go. */
-  private isButtonCovered(node: number): boolean {
+  private canShowButton(node: number): boolean {
     const { graph } = this.flow
     const top = nodeAt(graph, this.buttonX(node), this.buttonY(node), this.view.scene.visible)
-    return top !== node
+    return top === node && (!graph.hasFlag(node, FRAME) || this.hasButtonRoom(node))
   }
 
   private placeButton(button: number, element: HTMLElement): void {
@@ -868,6 +912,7 @@ export class FlowPane implements Host {
     this.overlayMark = this.markRow(open)
     this.selected()
     this.named.set(this.named.now + 1)
+    this.nameWidths.length = 0
     view.invalidate()
   }
 
@@ -1104,7 +1149,10 @@ export class FlowPane implements Host {
     const frame = owner === NONE ? this.defaultFrame() : owner
     for (let at = 0; at < graph.nodeCount; at++) {
       const node = graph.order[at]!
-      if (graph.parent[node] === frame && this.keyOf(node) === name) this.show(node, false)
+      if (graph.parent[node] !== frame || this.keyOf(node) !== name) continue
+      if (graph.visibleNode(node) !== node) this.toggleCollapsed([frame])
+      this.show(node, false)
+      return
     }
   }
 

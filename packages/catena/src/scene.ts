@@ -85,6 +85,8 @@ export interface Theme {
 
 export const FONT_SIZE = 12
 export const TEXT_INSET = 14
+/** How much of a row what is at its right can have. */
+export const MOST_DETAIL = 0.55
 /** Below these scales, rows and then all texts but those of frames are too small to read. */
 export const ROWS_SCALE = 0.42
 export const HEADERS_SCALE = 0.22

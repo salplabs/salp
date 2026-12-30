@@ -24,7 +24,7 @@ function CardButton(props: { pane: FlowPane; button: number }) {
         element = next
         pane.bindButton(button, next)
       }}
-      class="absolute top-0 left-0 flex size-5 origin-top-left cursor-default items-center justify-center rounded bg-[var(--salp-surface)]"
+      class="absolute top-0 left-0 flex size-5 origin-top-left cursor-default items-center justify-center"
     >
       <ToolbarButton
         size="2xs"

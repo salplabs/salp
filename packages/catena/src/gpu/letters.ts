@@ -1,5 +1,5 @@
 import { FRAME, FRAME_HEADER, type Graph, HEADER, ROW, SLOT_BITS, type Texts } from '../graph'
-import { FONT_SIZE, TEXT_INSET } from '../scene'
+import { FONT_SIZE, MOST_DETAIL, TEXT_INSET } from '../scene'
 import { grown } from '@salpland/columns'
 import { Ranges, type SlotSet } from '../slots'
 import { BOLD, type Glyphs } from '../text'
@@ -79,7 +79,7 @@ export class Letters {
       // Both get what they need, but the detail at most half of the row.
       let used = 0
       if (detail) {
-        const most = (width - TEXT_INSET * 2) * (label ? 0.55 : 1)
+        const most = (width - TEXT_INSET * 2) * (label ? MOST_DETAIL : 1)
         const count = glyphs.layout(detail, 0, most, this.#line)
         used = glyphs.width
         this.#write(node, count, width - TEXT_INSET - used, top, MUTED | small, glyphs.advances)
