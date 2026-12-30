@@ -1,3 +1,4 @@
+import { deviceLiterals } from '../../packages/pyrosome/deviceLiterals.mjs'
 import { bundledNotices } from './build/bundledNotices.mjs'
 import { defineConfig } from 'vite-plus'
 import { defaultClientConditions, type Plugin } from 'vite'
@@ -8,6 +9,7 @@ import { existsSync, readFileSync, readdirSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { agentServer } from './build/agentServer.ts'
+import { checkPegeaRegistrations, startupPreloads } from './build/pegeaChunks.ts'
 import { solidIcons } from './build/solidIcons.mjs'
 import { inlineStartupScripts } from './build/inlineStartupAssets.mjs'
 
@@ -33,6 +35,7 @@ function bootChunkPreloads(): Plugin {
       base = config.base
     },
     buildEnd() {
+      if (desktopBuild) return
       const boot = [...this.getModuleIds()].find(id => id.endsWith('/solid/loadWorkbench.ts'))
       const imports = boot ? (this.getModuleInfo(boot)?.dynamicallyImportedIds ?? []) : []
       bootImports = new Set(imports.filter(id => !id.includes('/node_modules/')))
@@ -41,24 +44,13 @@ function bootChunkPreloads(): Plugin {
       order: 'post',
       handler(html, ctx) {
         // The device page boots none of the workbench.
-        if (!ctx.bundle || !bootImports.size || ctx.path.startsWith('/sidecar/')) return html
-        const hrefs = new Set<string>()
-        const visited = new Set<string>()
-        // Modulepreload does not guarantee recursive fetching. Include only
-        // static dependencies of the known boot roots, never lazy features.
-        const visit = (file: string) => {
-          if (visited.has(file)) return
-          visited.add(file)
-          const chunk = ctx.bundle?.[file]
-          if (chunk?.type !== 'chunk') return
-          const href = `${base}${file}`
-          if (!html.includes(href)) hrefs.add(href)
-          chunk.imports.forEach(visit)
-        }
-        for (const chunk of Object.values(ctx.bundle)) {
-          if (chunk.type !== 'chunk' || !chunk.moduleIds.some(id => bootImports.has(id))) continue
-          visit(chunk.fileName)
-        }
+        if (!ctx.bundle || ctx.path.startsWith('/sidecar/')) return html
+        const hrefs = startupPreloads(
+          ctx.bundle,
+          html,
+          base,
+          desktopBuild ? undefined : bootImports
+        )
         if (!hrefs.size) return html
         const tags = [...hrefs]
           .map(href => `    <link rel="modulepreload" crossorigin href="${href}">`)
@@ -79,6 +71,7 @@ const desktopBuild = process.env.SALP_DESKTOP_BUILD === '1'
 
 export default defineConfig(({ mode, command }) => ({
   plugins: [
+    deviceLiterals,
     // Icon literals must be owned before the Solid compiler lowers their JSX props.
     solidIcons({ root }),
     bundledNotices({ root: join(root, '../..') }),
@@ -94,6 +87,7 @@ export default defineConfig(({ mode, command }) => ({
       name: 'salp-check-production-chunks',
       apply: 'build',
       generateBundle(_, bundle) {
+        checkPegeaRegistrations(bundle)
         const shared = new Set<string>()
         for (const chunk of Object.values(bundle)) {
           if (chunk.type !== 'chunk') continue
@@ -118,7 +112,7 @@ export default defineConfig(({ mode, command }) => ({
     },
     agentServer(),
     inlineStartupScripts({ root }),
-    !desktopBuild && bootChunkPreloads(),
+    bootChunkPreloads(),
     {
       name: 'salp-app-entry',
       apply: 'build',
@@ -126,7 +120,14 @@ export default defineConfig(({ mode, command }) => ({
         if (error) return
         const target = desktopBuild ? 'desktop' : 'web'
         for (const id of this.getModuleIds()) {
-          if (/pegea\/src\/extensions\/(peek|suggestions)\.ts/.test(id))
+          if (id.endsWith('/pegea/src/extensions/peek.ts')) {
+            for (const importer of this.getModuleInfo(id)?.importers ?? []) {
+              const entry = this.getModuleInfo(importer)
+              if (!entry?.dynamicImporters.length || entry.importers.length)
+                this.error('Definition peek must load on demand: ' + importer)
+            }
+          }
+          if (/pegea\/src\/extensions\/suggestions\.ts/.test(id))
             this.error('Demo-only code in the IDE: ' + id)
           const host = id
             .replaceAll('\\', '/')
@@ -192,6 +193,13 @@ export default defineConfig(({ mode, command }) => ({
                     test: /\/sidecar\/main\.tsx$/,
                     entriesAware: true,
                     priority: 10
+                  },
+                  {
+                    // style reads TOKEN_CSS from painter, which calls palette at module load.
+                    // Keep all three together so the language client can load first.
+                    name: 'pegeaPaint',
+                    test: /\/packages\/pegea\/src\/(view\/(element|labels|painter|palette|style)|marks\/markSet)\.ts$/,
+                    includeDependenciesRecursively: false
                   },
                   {
                     name: 'workbench',

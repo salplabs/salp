@@ -169,6 +169,17 @@ export function WorldsPanel(props: { worlds: Worlds }) {
                   actions={sectionActions[section.id]}
                 >
                   <Show
+                    when={
+                      section.id === 'minecraft' &&
+                      props.worlds.canFilter() &&
+                      !props.worlds.filter()
+                    }
+                  >
+                    <Button size="xs" variant="soft" onClick={() => props.worlds.toggleAll()}>
+                      {props.worlds.showAll() ? 'Show project worlds' : 'Show all worlds'}
+                    </Button>
+                  </Show>
+                  <Show
                     when={props.worlds.rows()[section.id].length}
                     fallback={<NoWorlds section={section} worlds={props.worlds} />}
                   >

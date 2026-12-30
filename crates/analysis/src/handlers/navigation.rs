@@ -9,6 +9,8 @@ use lsp_types::{
     TextDocumentPositionParams, TextEdit, Uri, WorkspaceEdit,
 };
 
+use salp_json::source::encoded_length;
+
 use crate::analysis::Analysis;
 use crate::documents::{byte_range_with_index, word_at, word_ranges_with_index, Document};
 use crate::features::{features, Symbol};
@@ -687,7 +689,7 @@ impl Analysis {
         symbol: &salp_bedrock::TypedSymbol,
         include_declarations: bool,
     ) -> Vec<Location> {
-        self.typed_locations(scope_uri, symbol, false, include_declarations, true)
+        self.typed_locations(scope_uri, symbol, false, include_declarations)
             .unwrap_or_default()
     }
 
@@ -700,16 +702,15 @@ impl Analysis {
         scope_uri: &str,
         symbol: &salp_bedrock::TypedSymbol,
     ) -> Option<Vec<Location>> {
-        self.typed_locations(scope_uri, symbol, true, true, true)
+        self.typed_locations(scope_uri, symbol, true, true)
     }
 
-    pub(super) fn typed_locations(
+    fn typed_locations(
         &self,
         scope_uri: &str,
         symbol: &salp_bedrock::TypedSymbol,
         exact: bool,
         include_declarations: bool,
-        include_text_matches: bool,
     ) -> Option<Vec<Location>> {
         let mut locations = Vec::new();
         if let Some(index) = self.project_index_handle(scope_uri) {
@@ -752,9 +753,6 @@ impl Analysis {
                     locations.push(location);
                 }
             }
-        }
-        if !include_text_matches {
-            return Some(locations);
         }
         for location in self.find_word_locations(scope_uri, &symbol.value) {
             let language = crate::documents::Language::detect(location.uri.as_str(), "");
@@ -827,30 +825,6 @@ pub(crate) fn typed_value_range(
     let content = content.start + start..content.end;
     let end = encoded_length(source.get(content.clone())?, value)?;
     Some(content.start..content.start + end)
-}
-
-/// The byte length of `prefix` as `raw`, a string literal's content, encodes
-/// it: escapes and surrogate pairs keep it from being the decoded length.
-pub(crate) fn encoded_length(raw: &str, prefix: &str) -> Option<usize> {
-    let mut end = 0;
-    let mut units = 0;
-    let wanted = prefix.encode_utf16().count();
-    while units < wanted {
-        if raw.as_bytes().get(end) == Some(&b'\\') {
-            end += if raw.as_bytes().get(end + 1) == Some(&b'u') {
-                6
-            } else {
-                2
-            };
-            units += 1;
-        } else {
-            let ch = raw.get(end..)?.chars().next()?;
-            end += ch.len_utf8();
-            units += ch.len_utf16();
-        }
-    }
-    let encoded = raw.get(..end)?;
-    (salp_json::decode_string_literal(&format!("\"{encoded}\""))?.as_ref() == prefix).then_some(end)
 }
 
 fn text_edits(locations: Vec<Location>, new_text: &str) -> WorkspaceEdit {

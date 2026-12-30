@@ -453,7 +453,9 @@ pub trait ProjectFs: Send + Sync {
     }
 
     /// Recursively collect files while pruning directories whose entry names
-    /// are known to be irrelevant. The default implementation keeps custom
+    /// are known to be irrelevant. A leading slash anchors a name to the
+    /// project root, even when starting the walk in a subtree.
+    /// The default implementation keeps custom
     /// filesystem implementations source-compatible; native/browser backends
     /// can override it when they have a cheaper directory walker.
     fn walk_files_filtered<'a>(
@@ -539,6 +541,37 @@ pub fn listed_index(entries: &[DirEntry], name: &str) -> Option<usize> {
 /// Directory listings the portable walker keeps in flight.
 const WALK_PARALLELISM: usize = 16;
 
+/// A slash-prefixed name matches only a child of the project root.
+fn prunes_entry(name: &str, at_root: bool, rules: &[&str]) -> bool {
+    rules
+        .iter()
+        .any(|rule| *rule == name || (at_root && rule.strip_prefix('/') == Some(name)))
+}
+
+/// Test directories below a walk start. Explicit dependency walks can start
+/// inside node_modules while still pruning nested installations.
+pub fn is_pruned_below(root: &Utf8Path, path: &Utf8Path, rules: &[&str]) -> bool {
+    let mut at_root = root.as_str().is_empty() || root == ".";
+    let below = if at_root {
+        path
+    } else {
+        path.strip_prefix(root).unwrap_or(path)
+    };
+    below
+        .components()
+        .filter(|part| part.as_str() != ".")
+        .any(|part| {
+            let skip = prunes_entry(part.as_str(), at_root, rules);
+            at_root = false;
+            skip
+        })
+}
+
+/// Whether any directory along this project-relative path is pruned.
+pub fn is_pruned_directory(path: &Utf8Path, rules: &[&str]) -> bool {
+    is_pruned_below(Utf8Path::new(""), path, rules)
+}
+
 async fn walk_files_filtered_rec(
     fs: &(impl ProjectFs + ?Sized),
     root: &Utf8Path,
@@ -576,10 +609,14 @@ async fn walk_files_filtered_rec(
         };
         for entry in entries {
             if entry.is_dir {
-                if ignored_directory_names
-                    .iter()
-                    .any(|name| entry.name == *name)
-                {
+                if prunes_entry(
+                    &entry.name,
+                    entry
+                        .path
+                        .parent()
+                        .is_some_and(|p| p.as_str().is_empty() || p == "."),
+                    ignored_directory_names,
+                ) {
                     continue;
                 }
                 pending.push(entry.path);
@@ -736,6 +773,30 @@ mod walk_tests {
                 self.inner.read_dir(path).await
             })
         }
+    }
+
+    #[tokio::test]
+    async fn anchored_rules_use_the_project_root_for_every_walk() {
+        let fs = MemFs::with_files([
+            ("out/a", ""),
+            ("pack/out/b", ""),
+            ("pack/ignored/c", ""),
+            ("ignored/library/d", ""),
+            ("ignored/library/ignored/e", ""),
+        ]);
+        let rules = ["/out", "ignored"];
+        for root in ["", ".", "pack", "pack/out"] {
+            let walked = fs
+                .walk_files_filtered(Utf8Path::new(root), &rules)
+                .await
+                .unwrap();
+            assert_eq!(walked, ["pack/out/b"], "{root}");
+        }
+        let installed = Utf8Path::new("ignored/library");
+        assert_eq!(
+            fs.walk_files_filtered(installed, &rules).await.unwrap(),
+            ["ignored/library/d"]
+        );
     }
 
     #[tokio::test]

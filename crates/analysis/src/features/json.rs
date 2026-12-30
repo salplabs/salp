@@ -79,7 +79,7 @@ fn typed_symbol_at(analysis: &Analysis, document: &Document, offset: usize) -> O
 pub(crate) fn shared_json_completions(
     analysis: &Analysis,
     request: &CompletionRequest<'_>,
-) -> (Arc<[CompletionItem]>, bool) {
+) -> (Arc<Vec<CompletionItem>>, bool) {
     let snapshot = request.document.effective_snapshot();
     let context = request.context;
     let key = JsonCompletionCacheKey {

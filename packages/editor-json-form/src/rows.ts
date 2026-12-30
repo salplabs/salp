@@ -1,3 +1,4 @@
+import { grown } from '@salpland/columns'
 import { NONE } from '@salpland/json-source/tape'
 import type { FormSchema } from './formSchema'
 
@@ -7,6 +8,9 @@ export const FIELD = 0
 export const ABSENT = 1
 /** Something that is wrong with the row above. */
 export const PROBLEM = 2
+
+/** An authored comment. Negative detail on a field is the complement of an inline comment index. */
+export const COMMENT = 3
 
 const COLUMNS = ['kind', 'entry', 'depth', 'parent', 'detail'] as const
 
@@ -47,13 +51,12 @@ export class Rows {
     return row
   }
 
-  private reserve(count: number): void {
+  reserve(count: number): void {
     if (count <= this.kind.length) return
-    const length = Math.max(count, this.kind.length * 2)
-    this.kind = grownTo(this.kind, new Uint8Array(length))
-    this.depth = grownTo(this.depth, new Uint16Array(length))
-    for (const name of ['entry', 'parent', 'detail'] as const)
-      this[name] = grownTo(this[name], new Int32Array(length))
+    count += count >> 3
+    this.kind = grown(this.kind, count)
+    this.depth = grown(this.depth, count)
+    for (const name of ['entry', 'parent', 'detail'] as const) this[name] = grown(this[name], count)
   }
 
   /** Puts all rows of `from` in the place of those from `first` to `end`. */
@@ -100,9 +103,4 @@ export class Rows {
     }
     return NONE
   }
-}
-
-function grownTo<T extends Uint8Array | Uint16Array | Int32Array>(column: T, grown: T): T {
-  grown.set(column)
-  return grown
 }

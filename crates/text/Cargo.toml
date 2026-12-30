@@ -8,3 +8,4 @@ description = "Shared source diagnostics, line index and LSP text/position helpe
 
 [dependencies]
 lsp-types = { workspace = true }
+memchr.workspace = true

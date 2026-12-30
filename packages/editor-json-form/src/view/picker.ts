@@ -1,4 +1,4 @@
-import { addStyle } from './style'
+import { addStyle, make, mark } from './style'
 
 export interface PickerItem {
   readonly label: string
@@ -58,18 +58,16 @@ export class Picker {
   constructor(parent: HTMLElement) {
     const owner = parent.ownerDocument
     addStyle(owner)
-    this.element = owner.createElement('div')
-    this.element.className = 'form-picker'
+    this.element = make(owner, 'div', 'form-picker')
     this.element.popover = 'manual'
-    this.input = owner.createElement('input')
+    this.input = make(owner, 'input')
     this.input.autocomplete = 'off'
     this.input.spellcheck = false
     this.input.setAttribute('role', 'combobox')
-    this.list = owner.createElement('div')
-    this.list.className = 'form-picker-list'
+    this.list = make(owner, 'div', 'form-picker-list')
     this.list.setAttribute('role', 'listbox')
-    this.sizer = owner.createElement('div')
-    this.note = owner.createElement('p')
+    this.sizer = make(owner, 'div')
+    this.note = make(owner, 'p')
     this.list.append(this.sizer)
     this.element.append(this.input, this.list, this.note)
     parent.append(this.element)
@@ -274,11 +272,10 @@ export class Picker {
     const { list, matches, rowHeight, pool, items } = this
     const first = Math.max(0, Math.floor(list.scrollTop / rowHeight) - OVERSCAN)
     const count = Math.ceil((list.clientHeight || 252) / rowHeight) + 2 * OVERSCAN
-    const id = `form-option-${this.index}`
     while (pool.length < Math.min(count, matches.length)) {
-      const row = list.ownerDocument.createElement('div')
+      const row = make(list.ownerDocument, 'div')
       row.setAttribute('role', 'option')
-      row.append(list.ownerDocument.createElement('span'), list.ownerDocument.createElement('span'))
+      row.append(make(list.ownerDocument, 'span'), make(list.ownerDocument, 'span'))
       this.sizer.append(row)
       pool.push(row)
     }
@@ -299,8 +296,7 @@ export class Picker {
       detail!.textContent = item.detail ?? ''
     }
     const field = this.question?.field ?? this.input
-    if (this.index < 0) field.removeAttribute('aria-activedescendant')
-    else field.setAttribute('aria-activedescendant', id)
+    mark(field, 'aria-activedescendant', this.index < 0 ? null : `form-option-${this.index}`)
   }
 
   private readonly place = (): void => {

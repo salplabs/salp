@@ -1,4 +1,5 @@
-import type { EntityDraw } from './entity'
+import { wg } from './shader'
+import type { EntityDraw, EntityMesh } from './entity'
 
 /** One queue write per pass. Single draws borrow the source directly.
  * Binding ranges exclude the padding between aligned records. */
@@ -52,12 +53,49 @@ export function entityFragment(gpu: boolean, solid = false) {
  return vec4(rgb*alpha,alpha)*fade;
 `
   return gpu
-    ? body
-        .replace(/\b(float|bool|vec[234]) (\w+)=/g, 'var $2:$1=')
-        .replace(/\bfloat\b/g, 'f32')
-        .replace(/\b(vec[234])\b/g, '$1f')
+    ? wg(body)
         .replace(/\b(options|light|tint|dye|overlay)\b/g, 'u.$1')
         .replace('dimensions', 'textureDimensions(base)')
         .replace(/sampleAt\((\w+),/g, 'textureSample($1,pixels,')
     : body
+}
+
+export const corners = Uint32Array.from(
+  { length: 36 },
+  (_, i) => ((i / 6) | 0) * 4 + [0, 2, 1, 2, 3, 1][i % 6]!
+)
+// Each bit selects the high endpoint of the corresponding axis for
+// that vertex in FACE_CORNER_INDICES (west, east, down, up, north, south).
+export const masks = '10857200,3403827,15778650'
+export function refresh(
+  m: EntityMesh,
+  versions: number[] | undefined,
+  write: (
+    k: number,
+    offset: number,
+    data: Float32Array<ArrayBuffer> | Uint32Array<ArrayBuffer>,
+    start: number,
+    count: number
+  ) => void
+) {
+  if (!m.edits || !versions) return
+  for (let k = 0; k < m.edits.length; k++) {
+    if (m.boxes && k !== 2) continue
+    const stream = m.edits[k]!
+    if (versions[k] === stream.version) continue
+    const data = (k === 0 ? m.positions : k === 1 ? m.normals : k === 2 ? m.uvs : m.indices) as
+      | Float32Array<ArrayBuffer>
+      | Uint32Array<ArrayBuffer>
+    if (!stream.updateRanges.length || versions[k]! < (stream.rangeBase ?? stream.version - 1)) {
+      const all = m.boxes ?? data
+      write(k, 0, all, 0, all.length)
+    } else
+      for (const { start, count } of stream.updateRanges) {
+        if (m.boxes) {
+          const first = (start / 48) * 32
+          write(k, first * 4, m.boxes, first, (count / 48) * 32)
+        } else write(k, start * 4, data, start, count)
+      }
+    versions[k] = stream.version
+  }
 }

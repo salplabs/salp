@@ -78,7 +78,11 @@ export interface EditorMenuAction {
   defaultKeybind?: ActionKeybind
   run(): void
 }
-export type EditorMenuGroup = { id: string; actions: EditorMenuAction[] }
+export type EditorMenuGroup = {
+  id: string
+  actions: EditorMenuAction[]
+  submenu?: { title: string; icon: string }
+}
 
 /** Explains a position in addition to the server. */
 export type HoverContribution = (

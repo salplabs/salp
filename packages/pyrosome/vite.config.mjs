@@ -1,3 +1,4 @@
+import { deviceLiterals } from './deviceLiterals.mjs'
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { defineConfig } from 'vite-plus'
@@ -7,6 +8,7 @@ export const entries = Object.fromEntries(
   Object.entries(manifest.exports).map(([name, value]) => [name.slice(2), value])
 )
 export default defineConfig({
+  plugins: [deviceLiterals],
   root: fileURLToPath(new URL('.', import.meta.url)),
   build: {
     minify: true,

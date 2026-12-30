@@ -1,36 +1,22 @@
 import { codeLens } from '@salpland/pegea/extensions/codeLens'
 import { offsetOf } from '@salpland/pegea-lsp'
+import { fileRow } from './fileRow'
 import type { CodeEditor } from './codeEditor'
 
-async function wait<T>(
-  signal: AbortSignal,
-  call: { cancel(): void; orUndefined(): Promise<T | undefined> }
-) {
-  const cancel = () => call.cancel()
-  signal.addEventListener('abort', cancel)
-  try {
-    return await call.orUndefined()
-  } finally {
-    signal.removeEventListener('abort', cancel)
-  }
-}
-
 export function attachLens(editor: CodeEditor) {
-  const { view, model, commands } = editor
+  const { view, model, panels } = editor
   const client = editor.client!
   const { connection, project } = client
   const file = editor.features!.file
   const { uri } = file
-  const path = project.toProjectPath(uri)
-  const flow = path && /(?:^|\/)entities\/[^/]+\.jsonc?$/i.test(path) && project.flowFor?.(path)
+  const root = project.rootUri.endsWith('/') ? project.rootUri : project.rootUri + '/'
   const de = document.documentElement.lang.startsWith('de')
-  const calls = uri.endsWith('.mcfunction')
+  let pending: AbortController | undefined
   const lens = codeLens(view, {
     places: async signal => {
-      const result = await wait(
-        signal,
-        connection.request('textDocument/codeLens', { textDocument: { uri } })
-      )
+      const result = await connection
+        .request('textDocument/codeLens', { textDocument: { uri } })
+        .orUndefined(signal)
       if (!result || signal.aborted) return
       const lines = new Int32Array(result.length),
         positions = new Int32Array(result.length),
@@ -44,46 +30,51 @@ export function attachLens(editor: CodeEditor) {
       return { lines, positions, ids }
     },
     counts: (rows, signal) =>
-      wait(signal, connection.request('salp/codeLensCounts', { uri, rows })),
+      connection.request('salp/codeLensCounts', { uri, rows }).orUndefined(signal),
     label: n =>
-      !n
-        ? de
-          ? calls
-            ? 'Keine bekannten Aufrufe'
-            : 'Keine bekannten JSON-Verwendungen'
-          : calls
-            ? 'No known usages'
-            : 'No known JSON usages'
-        : calls
-          ? de
-            ? n + ' Aufruf' + (n === 1 ? '' : 'e')
-            : 'Called from ' + n + (n === 1 ? ' place' : ' places')
-          : n +
-            (de
-              ? n === 1
-                ? ' JSON-Verwendung'
-                : ' JSON-Verwendungen'
-              : n === 1
-                ? ' JSON usage'
-                : ' JSON usages'),
-    flow: flow
-      ? { title: de ? 'In Flow Studio öffnen' : 'Open in Flow Studio', open: flow }
-      : undefined,
+      n +
+      (de
+        ? n === 1
+          ? ' verknüpfte Datei'
+          : ' verknüpfte Dateien'
+        : n === 1
+          ? ' connected file'
+          : ' connected files'),
     open: async (_, id) => {
+      pending?.abort()
+      const { signal } = (pending = new AbortController())
       const text = model.text
       const result = await connection
         .request('salp/lensReferences', { uri, rows: [id] })
-        .orUndefined()
-      if (result && editor.file === file && model.text === text)
-        await commands.showReferences(result)
+        .orUndefined(signal)
+      if (!result || signal.aborted || editor.file !== file || model.text !== text) return
+      if (!result.length) return lens.refresh()
+      // The server returns one navigable position per other project file.
+      // The picker needs only names and folders, never the contents of every file.
+      const index = await panels.choose(
+        {
+          title: de ? 'Verknüpfte Dateien' : 'Connected files',
+          icon: 'file',
+          emptyMessage: '',
+          items: result.map(({ uri, range }) => fileRow(uri, root, range.start))
+        },
+        signal
+      )
+      const target = index === null ? undefined : result[index]
+      if (target && !signal.aborted && editor.file === file)
+        client.openFile(target.uri, target.range.start)
     }
   })
   const stop = client.diagnostics.subscribe(other => {
     if (other !== uri) lens.refresh()
   })
   return {
+    get title() {
+      return lens.title
+    },
     show: lens.show,
     dispose() {
+      pending?.abort()
       stop()
       lens.dispose()
     }

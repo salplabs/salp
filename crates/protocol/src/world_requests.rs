@@ -41,6 +41,10 @@ pub struct WorldSyncPlanRequest {
     #[serde(default)]
     #[cfg_attr(feature = "typescript", ts(optional = nullable))]
     pub world_name: Option<String>,
+    /// Exact installed source selected in the desktop app for a pull.
+    #[serde(default)]
+    #[cfg_attr(feature = "typescript", ts(optional))]
+    pub installed_path: Option<String>,
     pub backup: bool,
 }
 

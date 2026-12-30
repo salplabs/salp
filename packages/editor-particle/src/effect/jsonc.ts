@@ -1,4 +1,5 @@
 import {
+  type Jsonc,
   appendJsoncObjectProperty,
   childPointer,
   hasJsoncValue,
@@ -11,7 +12,7 @@ import {
 import { isMolangExpressionObject, preserveMolangVersions } from '@salpland/molang/json'
 
 /** Create missing parent objects along `pointer`. */
-function ensureObjectPath(source: string, pointer: string): string | null {
+function ensureObjectPath(source: Jsonc, pointer: string): Jsonc | null {
   let current = ''
   let result = source
   for (const segment of pointerSegments(pointer)) {
@@ -25,7 +26,7 @@ function ensureObjectPath(source: string, pointer: string): string | null {
 }
 
 /** Set a value, creating parents and keeping `{ expression, version }` wrappers. */
-export function setJsoncPath(source: string, pointer: string, value: unknown): string | null {
+export function setJsoncPath(source: Jsonc, pointer: string, value: unknown): Jsonc | null {
   const previous = jsoncNodeValue(source, pointer)
   if (
     isMolangExpressionObject(previous) &&

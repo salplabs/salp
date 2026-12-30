@@ -10,11 +10,6 @@ import {
 } from './jsonPointer'
 import { ARRAY, NONE, OBJECT, STRING, Tape } from './tape'
 
-/**
- * Edits of files that are not open in an editor, from one string to the next. They write the same
- * as {@link Edits} does for an editor. Null means that the text is broken or has no such place.
- */
-
 /** A string with the lines of an editor's text. A line is told by where it starts. */
 class Plain implements Lines {
   constructor(readonly source: string) {}
@@ -41,105 +36,122 @@ class Plain implements Lines {
   }
 }
 
+/** The structure that a file and what became of it share, and the one it fits right now. */
 interface Reading {
-  readonly source: string
   readonly tape: Tape<Plain>
-  /** The text after the last edit, which is read only if somebody goes on with it. */
-  next?: { readonly source: string; readonly changes: ReturnType<Edits['sorted']> }
+  /** Whether its lines end with `\r\n`, which no edit changes. */
+  readonly hasReturns: boolean
+  file: Jsonc
 }
 
 /**
- * The last text. Most edits and questions follow each other, each with the text of the one before,
- * so that only the first has to read all of it. Nothing stays once whoever asked is done.
+ * A file that is not open in an editor. Every edit gives another one and leaves this one as it was,
+ * and they write the same as {@link Edits} does for an editor. Null means that the text is broken
+ * or has no such place. The structure goes along from one to the next, so only the first has to
+ * read the whole text.
  */
-let last: Reading | undefined
-let isLeaving = false
+export class Jsonc {
+  private reading: Reading | undefined
+  private before: Jsonc | undefined
+  private changes: ReturnType<Edits['sorted']> | undefined
 
-function open(source: string): Tape<Plain> | null {
-  const next = last?.next
-  if (last && next?.source === source) {
-    last.tape.update(new Plain(source), next.changes)
-    last = { source, tape: last.tape }
-  } else if (last?.source !== source)
-    last = { source, tape: new Tape(new Plain(source), new Strings()) }
-  if (!isLeaving) {
-    isLeaving = true
-    queueMicrotask(() => {
-      isLeaving = false
-      last = undefined
-    })
+  constructor(readonly source: string) {}
+
+  /** The structure of the text, or null if that is broken. */
+  open(): Tape<Plain> | null {
+    let { reading } = this
+    if (reading?.file !== this) {
+      const text = new Plain(this.source)
+      const { before } = this
+      reading = before?.reading
+      if (reading && reading.file === before) reading.tape.update(text, this.changes!)
+      else
+        reading = {
+          tape: new Tape(text, new Strings()),
+          hasReturns: this.source.includes('\r\n'),
+          file: this
+        }
+      reading.file = this
+      this.reading = reading
+      this.before = this.changes = undefined
+    }
+    const { tape } = reading
+    return tape.isBroken || !tape.count ? null : tape
   }
-  const { tape } = last!
-  return tape.isBroken || !tape.count ? null : tape
+
+  /** The text with some changes. Null if there is nothing that could be changed. */
+  change(collect: (tape: Tape<Plain>, edits: Edits<Plain>) => boolean): Jsonc | null {
+    const tape = this.open()
+    if (!tape) return null
+    const edits = new Edits(tape)
+    if (!collect(tape, edits)) return null
+    const changes = edits.sorted()
+    if (!changes.length) return this
+    const { source } = this
+    const { hasReturns } = this.reading!
+    let result = ''
+    let at = 0
+    for (const edit of changes) {
+      if (hasReturns) edit.insert = edit.insert.replace(/\r?\n/g, '\r\n')
+      result += source.slice(at, edit.from) + edit.insert
+      at = edit.to
+    }
+    const next = new Jsonc(result + source.slice(at))
+    next.before = this
+    next.changes = changes
+    return next
+  }
 }
 
-/** The text with some changes. Null if there is nothing that could be changed. */
-function change(
-  source: string,
-  collect: (tape: Tape<Plain>, edits: Edits<Plain>) => boolean
-): string | null {
-  const tape = open(source)
-  if (!tape) return null
-  const edits = new Edits(tape)
-  if (!collect(tape, edits)) return null
-  const changes = edits.sorted()
-  const hasReturns = source.includes('\r\n')
-  let result = ''
-  let at = 0
-  for (const edit of changes) {
-    if (hasReturns) edit.insert = edit.insert.replace(/\r?\n/g, '\r\n')
-    result += source.slice(at, edit.from) + edit.insert
-    at = edit.to
-  }
-  result += source.slice(at)
-  last!.next = { source: result, changes }
-  return result
+/** Edits a file for somebody who has it as text and wants it back like that. */
+export function editJsonc(source: string, edit: (file: Jsonc) => Jsonc | null): string | null {
+  return edit(new Jsonc(source))?.source ?? null
 }
 
-const apply = (source: string, edit: JsonEdit) =>
-  change(source, (tape, edits) => write(tape, edits, edit))
+const apply = (file: Jsonc, edit: JsonEdit) =>
+  file.change((tape, edits) => write(tape, edits, edit))
 
-function entryOf(source: string, pointer: string, kind?: number): number {
-  const tape = open(source)
+function entryOf(file: Jsonc, pointer: string, kind?: number): number {
+  const tape = file.open()
   const entry = tape ? tape.find(pointer) : NONE
   return entry !== NONE && kind !== undefined && tape!.kind(entry) !== kind ? NONE : entry
 }
 
 // Reading
 
-export function hasJsoncValue(source: string, pointer: string): boolean {
-  return entryOf(source, pointer) !== NONE
+export function hasJsoncValue(file: Jsonc, pointer: string): boolean {
+  return entryOf(file, pointer) !== NONE
 }
 
 /** The value at a pointer, with everything in it. */
-export function jsoncNodeValue(source: string, pointer: string): unknown {
-  const entry = entryOf(source, pointer)
-  return entry === NONE ? undefined : open(source)!.value(entry)
+export function jsoncNodeValue(file: Jsonc, pointer: string): unknown {
+  const entry = entryOf(file, pointer)
+  return entry === NONE ? undefined : file.open()!.value(entry)
 }
 
 export function jsoncValueKind(
-  source: string,
+  file: Jsonc,
   pointer: string
 ): 'object' | 'array' | 'string' | 'atom' | null {
-  const entry = entryOf(source, pointer)
+  const entry = entryOf(file, pointer)
   if (entry === NONE) return null
-  const kind = open(source)!.kind(entry)
+  const kind = file.open()!.kind(entry)
   return kind === OBJECT ? 'object' : kind === ARRAY ? 'array' : kind === STRING ? 'string' : 'atom'
 }
 
 /** The names in an object, each once. */
-export function jsoncObjectKeys(source: string, pointer: string): string[] {
-  const entry = entryOf(source, pointer, OBJECT)
+export function jsoncObjectKeys(file: Jsonc, pointer: string): string[] {
+  const entry = entryOf(file, pointer, OBJECT)
   if (entry === NONE) return []
-  const tape = open(source)!
+  const tape = file.open()!
   const keys = new Set<string>()
   for (let at = entry + 1; at < tape.after(entry); at = tape.after(at)) keys.add(tape.keyText(at))
   return [...keys]
 }
 
-export function jsoncArrayLength(source: string, pointer: string): number {
-  const entry = entryOf(source, pointer, ARRAY)
-  return entry === NONE ? 0 : open(source)!.childCount(entry)
+export function jsoncArrayLength(file: Jsonc, pointer: string): number {
+  const entry = entryOf(file, pointer, ARRAY)
+  return entry === NONE ? 0 : file.open()!.childCount(entry)
 }
 
 /** Where a value is in the text. A member starts with its name, an item with its value. */
@@ -156,15 +168,15 @@ function locationOf(tape: Tape<Plain>, entry: number): JsoncNodeLocation {
   return tape.key(entry) < 0 ? location : { ...location, keyEnd: start + keyLength(tape, entry) }
 }
 
-export function jsoncNodeLocation(source: string, pointer: string): JsoncNodeLocation | undefined {
-  const entry = entryOf(source, pointer)
-  return entry === NONE ? undefined : locationOf(open(source)!, entry)
+export function jsoncNodeLocation(file: Jsonc, pointer: string): JsoncNodeLocation | undefined {
+  const entry = entryOf(file, pointer)
+  return entry === NONE ? undefined : locationOf(file.open()!, entry)
 }
 
 /** Every value of a file by its pointer. Empty if the text is broken. */
-export function jsoncNodeLocations(source: string): Map<string, JsoncNodeLocation> {
+export function jsoncNodeLocations(file: Jsonc): Map<string, JsoncNodeLocation> {
   const locations = new Map<string, JsoncNodeLocation>()
-  const tape = open(source)
+  const tape = file.open()
   if (!tape) return locations
   const visit = (entry: number, pointer: string) => {
     locations.set(pointer, locationOf(tape, entry))
@@ -180,18 +192,18 @@ export function jsoncNodeLocations(source: string): Map<string, JsoncNodeLocatio
 // Writing
 
 /** Another value for one that is there. */
-export function replaceJsoncValue(source: string, pointer: string, value: unknown): string | null {
-  return hasJsoncValue(source, pointer) ? apply(source, { kind: 'set', pointer, value }) : null
+export function replaceJsoncValue(file: Jsonc, pointer: string, value: unknown): Jsonc | null {
+  return hasJsoncValue(file, pointer) ? apply(file, { kind: 'set', pointer, value }) : null
 }
 
 /** Adds a member at the end of an object. */
 export function appendJsoncObjectProperty(
-  source: string,
+  file: Jsonc,
   pointer: string,
   key: string,
   value: unknown
-): string | null {
-  return change(source, (tape, edits) => {
+): Jsonc | null {
+  return file.change((tape, edits) => {
     const entry = tape.find(pointer)
     if (entry === NONE || tape.kind(entry) !== OBJECT) return false
     edits.append(entry, key, value)
@@ -199,30 +211,26 @@ export function appendJsoncObjectProperty(
   })
 }
 
-export function appendJsoncArrayItem(
-  source: string,
-  pointer: string,
-  value: unknown
-): string | null {
-  return entryOf(source, pointer, ARRAY) === NONE
+export function appendJsoncArrayItem(file: Jsonc, pointer: string, value: unknown): Jsonc | null {
+  return entryOf(file, pointer, ARRAY) === NONE
     ? null
-    : apply(source, { kind: 'append', pointer, value })
+    : apply(file, { kind: 'append', pointer, value })
 }
 
-export function removeJsoncNode(source: string, pointer: string): string | null {
-  return apply(source, { kind: 'remove', pointer })
+export function removeJsoncNode(file: Jsonc, pointer: string): Jsonc | null {
+  return apply(file, { kind: 'remove', pointer })
 }
 
-export function renameJsoncProperty(source: string, pointer: string, key: string): string | null {
+export function renameJsoncProperty(file: Jsonc, pointer: string, key: string): Jsonc | null {
   // Its own name is not one that is taken.
   if (key.trim() === lastPointerSegmentOf(pointer))
-    return hasJsoncValue(source, pointer) ? source : null
-  return apply(source, { kind: 'rename', pointer, key })
+    return hasJsoncValue(file, pointer) ? file : null
+  return apply(file, { kind: 'rename', pointer, key })
 }
 
 /** Adds a copy of a member or an item, with its comments, behind all others. */
-export function duplicateJsoncNode(source: string, pointer: string): string | null {
-  return change(source, (tape, edits) => {
+export function duplicateJsoncNode(file: Jsonc, pointer: string): Jsonc | null {
+  return file.change((tape, edits) => {
     const entry = tape.find(pointer)
     if (entry <= 0) return false
     const parent = tape.parent(entry)
@@ -236,13 +244,13 @@ export function duplicateJsoncNode(source: string, pointer: string): string | nu
 
 /** Moves an item to the place of another one, and those between them by one. */
 export function moveJsoncItem(
-  source: string,
+  file: Jsonc,
   pointer: string,
   from: number,
   to: number
-): string | null {
-  if (from === to) return jsoncArrayLength(source, pointer) > from ? source : null
-  return change(source, (tape, edits) => {
+): Jsonc | null {
+  if (from === to) return jsoncArrayLength(file, pointer) > from ? file : null
+  return file.change((tape, edits) => {
     const list = tape.find(pointer)
     if (list === NONE || tape.kind(list) !== ARRAY) return false
     if (edits.move(list, from, to)) return true
@@ -269,28 +277,28 @@ export function pathPointer(path: readonly (string | number)[]): string {
  * is added: a list for a number, and an object for a name.
  */
 export function setJsoncPath(
-  source: string,
+  file: Jsonc,
   path: readonly (string | number)[],
   value: unknown
-): string {
+): Jsonc {
   const target = pathPointer(path)
-  if (value === undefined) return removeJsoncNode(source, target) ?? source
-  let next: string | null = null
-  if (hasJsoncValue(source, target)) next = replaceJsoncValue(source, target, value)
+  if (value === undefined) return removeJsoncNode(file, target) ?? file
+  let next: Jsonc | null = null
+  if (hasJsoncValue(file, target)) next = replaceJsoncValue(file, target, value)
   else {
     let depth = path.length - 1
-    while (depth > 0 && !hasJsoncValue(source, pathPointer(path.slice(0, depth)))) {
+    while (depth > 0 && !hasJsoncValue(file, pathPointer(path.slice(0, depth)))) {
       const name = path[depth--]!
       value = typeof name === 'number' ? [value] : { [name]: value }
     }
     const parent = parentPointerOf(pathPointer(path.slice(0, depth + 1)))
     const name = path[depth]!
     next =
-      jsoncValueKind(source, parent) === 'array'
+      jsoncValueKind(file, parent) === 'array'
         ? typeof name === 'number'
-          ? appendJsoncArrayItem(source, parent, value)
+          ? appendJsoncArrayItem(file, parent, value)
           : null
-        : appendJsoncObjectProperty(source, parent, String(name), value)
+        : appendJsoncObjectProperty(file, parent, String(name), value)
   }
   if (next === null) throw new Error(`Could not write ${target}.`)
   return next

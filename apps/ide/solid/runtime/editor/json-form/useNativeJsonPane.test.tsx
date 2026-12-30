@@ -224,6 +224,41 @@ describe('reference fields', () => {
     await whenSettled()
     expect(project.openLocation).not.toHaveBeenCalled()
   })
+
+  it.each(['edit', 'project', 'pause', 'Escape'])('closes the choice with %s', async change => {
+    const { f, pane, form, server, project, go } = await reference()
+    go()
+    server.answer(method, [remote, local])
+    const picker = () => document.querySelector('input[placeholder="Filter definitions"]')
+    await waitFor(() => expect(picker()).toBeTruthy())
+    const [choice] = pane.definitions.now
+    if (change === 'edit') f.resource.document.edit({ changes: [{ from: 0, to: 0, insert: form.document.text.create(' ') }] })
+    if (change === 'project') pane.connect({})
+    if (change === 'pause') pane.pause()
+    if (change === 'Escape') fireEvent.keyDown(picker()!, { key: 'Escape' })
+    await waitFor(() => expect(picker()).toBeNull())
+    expect(pane.definitions.now).toHaveLength(0)
+    choice!.open()
+    expect(project.openLocation).not.toHaveBeenCalled()
+    expect(f.openSource).not.toHaveBeenCalled()
+  })
+
+  it('tells the server that nobody waits for an answer any more', async () => {
+    const { form, server, go } = await reference()
+    go()
+    form.commit(form.active, 'Fox')
+    expect(server.methods()).toContain('$/cancelRequest')
+  })
+
+  it('leaves F12 to others where there is no reference', async () => {
+    const { form, pane } = await reference()
+    const press = () => fireEvent.keyDown(pane.json.view.element, { key: 'F12' })
+    form.reveal(form.tape.find('/enabled'))
+    // Nobody has used it, so the event keeps its default.
+    expect(press()).toBe(true)
+    form.reveal(form.tape.find('/name'))
+    expect(press()).toBe(false)
+  })
 })
 
 describe('the Visual Editor of a file', () => {
@@ -397,4 +432,29 @@ describe('the Visual Editor of a file', () => {
       capture.stop()
     }
   })
+})
+
+it('toggles a property through the shared document history', async () => {
+  const f = await open()
+  f.show()
+  const { form, view } = f.model().getSnapshot().json
+  view.go(form.rows.of(form.tape.find('/name')))
+  fireEvent.keyDown(view.element, { key: '/', code: 'Slash', ctrlKey: true })
+  const disabled = SOURCE.replace('"name":"Bee",', '/*"name":"Bee",*/')
+  expect(f.resource.document.text.toString()).toBe(disabled)
+  await f.resource.undo()
+  expect(f.resource.document.text.toString()).toBe(SOURCE)
+  await f.resource.redo()
+  expect(f.resource.document.text.toString()).toBe(disabled)
+})
+
+it('opens the text at the comment that is active', async () => {
+  const f = await open(await resourceOf('{\n  "name": "Bee",\n  /* a */\n  "enabled": false\n}'))
+  f.show()
+  const pane = f.model().getSnapshot()
+  const openSource = vi.fn()
+  pane['options'] = { ...pane['options'], openSource }
+  pane.json.view.go(1)
+  pane.openSource()
+  expect(openSource).toHaveBeenCalledWith({ line: 2, character: 2 })
 })

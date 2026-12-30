@@ -11,6 +11,7 @@ export function workspaceDefaults() {
     formatOnSaveJson: false,
     formatOnSaveJsonc: false,
     formatOnSaveMcfunction: false,
+    formatOnSaveScript: false,
     resolveFileIcon: null,
     editorContexts: {},
     saveText: vi.fn(),

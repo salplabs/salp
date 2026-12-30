@@ -1,4 +1,5 @@
 //! Discover the project's deployed scripts and translate source-map coordinates.
+use crate::pack_identity::{channels, identities};
 use crate::{
     error::{fs as fs_error, invalid},
     host::Host,
@@ -8,7 +9,6 @@ use base64::Engine;
 use camino::{Utf8Path, Utf8PathBuf};
 use oxc_sourcemap::{SourceMap, Token};
 use salp_fs::{project_child, project_path, ProjectFs, ProjectFsExt};
-use salp_project_config::TargetName;
 use salp_protocol::{BuildMode, DebuggerModule, HostError};
 use serde_json::Value;
 use std::collections::BTreeMap;
@@ -66,7 +66,7 @@ pub(super) async fn project<H: Host>(
             .get(path)
             .map(|(_, _, manifest)| manifest.as_bytes())
     });
-    let channels = channels(host, root);
+    let channels = channels(host.export_ledger_path().ok(), &*targets.resolver);
     let mut modules = Vec::new();
     for (pack_path, pack, manifest) in manifests.values() {
         let (name, uuids) = script_modules(manifest)?;
@@ -95,27 +95,6 @@ pub(super) async fn project<H: Host>(
         output,
         source,
     })
-}
-/// The channels whose packs carry their own UUIDs: this computer's exports,
-/// and builds for the project's Dedicated Server.
-fn channels<H: Host>(host: &H, root: &str) -> Vec<String> {
-    let server = host
-        .target_resolver(root)
-        .identity(TargetName::Server)
-        .map(|identity| identity.ledger.into_std_path_buf());
-    host.export_ledger_path()
-        .ok()
-        .into_iter()
-        .chain(server)
-        .flat_map(|history| salp_export::channels(&history))
-        .collect()
-}
-/// The UUIDs of the module authored as `uuid`, on its own and in `channels`.
-fn identities(uuid: &str, channels: &[String]) -> Vec<String> {
-    let exported = channels
-        .iter()
-        .filter_map(|channel| salp_export::export_identity::channel_uuid(uuid, channel).ok());
-    std::iter::once(uuid.to_owned()).chain(exported).collect()
 }
 /// What Minecraft shows for the `name` in the manifest of `pack`, which is
 /// often a key of its language files. `project` stands in for a missing one.

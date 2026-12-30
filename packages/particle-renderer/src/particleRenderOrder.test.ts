@@ -83,3 +83,18 @@ it('orders large changing columns exactly through quantization collisions and eq
     )
   }
 })
+
+it('does not narrow an active index when a batch grows past 65536', () => {
+  const n = 65537
+  const active = Array.from({ length: n }, (_, i) => ({
+    slot: i,
+    activeIndex: i
+  })) as ParticleArena['activeParticles']
+  const positions = new Float64Array(n * 3)
+  positions[(n - 1) * 3] = 999
+  const order = new ParticleRenderOrder()
+  order.sort(active.slice(0, n - 1), n - 1, camera, positions)
+  const result = order.sort(active, n, camera, positions)
+  expect(result[0]).toBe(active[n - 1])
+  expect(result.slice(1).every((p, i) => p === active[i])).toBe(true)
+})

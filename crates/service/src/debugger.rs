@@ -71,22 +71,29 @@ impl DebuggerSessions {
                 session_id,
                 collectors,
                 known_connection,
+                rejoin,
                 remote,
             } => {
-                // While someone watches, worlds can connect as for a debugger.
-                if collectors.is_some() {
+                // A selected debugger already owns its connection. Never
+                // take a different game while that session is still joining.
+                let watching = collectors.is_some() && session_id.is_none();
+                if watching {
                     self.link.watch(Some(remote));
                 } else {
                     self.link.unwatch();
                 }
-                let game = session_id
-                    .as_deref()
-                    .and_then(|id| self.get(id).ok())
-                    .map(|op| op.session.clone())
-                    .or_else(|| self.link.watched_game(remote));
+                let game = match session_id {
+                    Some(id) => self.get(&id).ok().map(|op| op.session.clone()),
+                    None => self.link.watched_game(remote),
+                };
                 match game.filter(|game| game.connected() && game.configured()) {
                     Some(game) => game.diagnostics(collectors, known_connection).await,
                     None => Ok(DebuggerResponse::Diagnostics {
+                        handover: if watching {
+                            self.link.performance(remote, rejoin.as_deref())
+                        } else {
+                            None
+                        },
                         connection: None,
                         schema: None,
                         frames: vec![],
@@ -164,12 +171,12 @@ impl DebuggerSessions {
                     Join::Waiting {
                         link,
                         loaded_packs,
-                        needs_rejoin,
+                        rejoin_offer,
                     } => DebuggerResponse::Waiting {
                         session_id: id,
                         link,
                         loaded_packs,
-                        needs_rejoin,
+                        rejoin_offer,
                     },
                 })
             }

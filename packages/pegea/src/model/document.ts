@@ -53,6 +53,11 @@ export class EditorDocument {
    * numbers, so lines do not shift while a file grows.
    */
   expectedLength = 0
+  /**
+   * What somebody has made of the text, for all others that have this document. Unused in here, so
+   * it is only a type and adds nothing to the editor.
+   */
+  declare structure: unknown
 
   constructor(
     text: string | Text = '',
@@ -141,7 +146,7 @@ export class UndoHistory implements History {
   constructor(private readonly now: () => number = () => performance.now()) {}
 
   record({ text }: EditorDocument, { changes, selection, group }: DocumentEdit): void {
-    this.#redoSteps.length = 0
+    if (this.#redoSteps.length) this.#redoSteps.length = 0
     const time = this.now()
     const inverse = invertChanges(text, changes)
     const last = this.#undoSteps.at(-1)

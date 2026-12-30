@@ -1,7 +1,6 @@
 import { ARRAY, NONE, STRING } from '@salpland/json-source/tape'
 import { CODE, COLOR, GROUP, LIST, TOGGLE } from '../control'
-import { starterValue } from '../formValues'
-import { ABSENT, FIELD, PROBLEM } from '../rows'
+import { ABSENT, COMMENT, FIELD, PROBLEM } from '../rows'
 import type { FormView } from './formView'
 
 export type FormCommand =
@@ -19,6 +18,7 @@ export type FormCommand =
   | 'moveDown'
   | 'moveUp'
   | 'duplicate'
+  | 'toggleComment'
   | 'delete'
   | 'deleteBackward'
 
@@ -37,6 +37,7 @@ const KEYS: Readonly<Record<string, FormCommand>> = {
   'Alt+ArrowDown': 'moveDown',
   'Alt+ArrowUp': 'moveUp',
   'Mod+Enter': 'add',
+  'Mod+/': 'toggleComment',
   'Mod+d': 'duplicate',
   'Mod+l': 'selectAlike'
 }
@@ -50,7 +51,6 @@ export function commandForKey(event: KeyboardEvent): FormCommand | undefined {
 
 export function canRun({ form, host }: FormView, command: FormCommand): boolean {
   const { active, rows } = form
-  const isField = active !== NONE && rows.kind[active] === FIELD
   switch (command) {
     case 'nextRow':
     case 'previousRow':
@@ -64,17 +64,20 @@ export function canRun({ form, host }: FormView, command: FormCommand): boolean 
     case 'goToDefinition':
       return (
         !!host.goToDefinition &&
-        isField &&
+        active !== NONE &&
+        rows.kind[active] === FIELD &&
         !form.isBroken &&
         form.tape.kind(rows.entry[active]!) === STRING &&
         !!form.schemaOf(active)?.reference
       )
     case 'add':
-      return form.canAdd(addOwner(form.active, form))
+      return form.canAdd(addOwner(active, form))
+    case 'toggleComment':
+      return form.canToggleComment
     case 'rename':
-      return isField && !form.isItem(active) && form.isRemovable(rows.entry[active]!)
+      return form.hasName(active) && form.isRemovable(rows.entry[active]!)
     case 'selectAlike':
-      return isField && !form.isItem(active)
+      return form.hasName(active)
     default:
       return form.targets().some(entry => form.isRemovable(entry))
   }
@@ -145,6 +148,12 @@ export function run(view: FormView, command: FormCommand): boolean {
     case 'duplicate':
       form.duplicate()
       break
+    case 'toggleComment': {
+      const result = form.toggleComment()
+      if (typeof result === 'string') view.host.commentError?.(result)
+      else if (result !== NONE) view.go(result)
+      break
+    }
     case 'delete':
     case 'deleteBackward':
       form.remove()
@@ -157,6 +166,7 @@ export function run(view: FormView, command: FormCommand): boolean {
 export function use(view: FormView, row: number, part = 0, isSwatch = false): void {
   const { form } = view
   const { rows } = form
+  if (rows.kind[row] === COMMENT) return view.field.comment(row)
   if (rows.kind[row] === PROBLEM) {
     const [fix] = form.fixesOf(row)
     if (fix) form.fix(row, fix)
@@ -164,7 +174,7 @@ export function use(view: FormView, row: number, part = 0, isSwatch = false): vo
   }
   const control = form.control(row)
   if (control === GROUP || control === LIST) {
-    if (rows.kind[row] === ABSENT) form.commit(row, starterValue(form.schemaOf(row)))
+    if (rows.kind[row] === ABSENT) form.commitStarter(row)
     else if (form.isPaged) view.enter(rows.entry[row]!)
     else form.setOpen(rows.entry[row]!, !form.showsMembers(row))
     return
@@ -207,81 +217,93 @@ export function menuOf(view: FormView): FormMenuItem[][] {
   const { form } = view
   const { active, rows, tape } = form
   if (active === NONE) return []
+  const item = (id: string, label: string, icon: string, run: () => void): FormMenuItem => ({
+    id,
+    label,
+    icon,
+    run
+  })
   const command = (id: FormCommand, label: string, icon: string, isDanger?: boolean) =>
     canRun(view, id)
-      ? [{ id, label, icon, command: id, isDanger, run: () => void run(view, id) }]
+      ? [{ ...item(id, label, icon, () => void run(view, id)), command: id, isDanger }]
       : []
   // The menu can stay open while somebody else edits the file.
   const place = form.placeAt(active)
   const here = () => form.entryOf(place.handle)
-  if (rows.kind[active] === PROBLEM) {
-    const fixes = form.fixesOf(active).map(({ title }, index) => ({
-      id: `fix-${index}`,
-      label: title.replaceAll('`', ''),
-      icon: 'wand-sparkles',
-      run: () => {
-        const row = form.rowAt(place)
-        const fix = form.fixesOf(row).find(fix => fix.title === title)
-        if (fix) form.fix(row, fix)
-      }
-    }))
-    return fixes.length ? [fixes] : []
-  }
-  const entry = rows.entry[active]!
-  const isField = rows.kind[active] === FIELD
-  const isGroup = isField && tape.kind(entry) <= ARRAY
-  const types = form.otherTypes(active)
-  return [
-    [
-      ...command('goToDefinition', 'Go to definition', 'arrow-up-right'),
-      ...command('add', form.hasMembers(active) ? 'Add inside' : 'Add next to it', 'plus'),
-      ...command('rename', 'Rename', 'pencil'),
-      ...command('duplicate', 'Duplicate', 'copy-plus')
-    ],
-    types.map(type => ({
-      id: `type-${type}`,
-      label: `Change to ${TYPE_NAMES[type]}`,
-      icon: 'replace',
-      run: () => void form.commit(form.active, starterValue(form.schemaOf(form.active), type))
-    })),
-    [
-      ...(isField
-        ? [
-            { id: 'copy', label: 'Copy', icon: 'copy', run: () => view.host.copy?.(form.copy()!) },
-            ...(tape.key(entry) >= 0
-              ? [
-                  {
-                    id: 'copyName',
-                    label: 'Copy key',
-                    icon: 'key-round',
-                    run: () => view.host.copy?.(form.nameOf(form.active))
-                  }
-                ]
-              : [])
-          ]
-        : []),
-      ...command('selectAlike', 'Select all alike', 'list-checks')
-    ],
-    isGroup && !form.isPaged
-      ? [
-          {
-            id: 'openAll',
-            label: 'Open everything inside',
-            icon: 'unfold-vertical',
-            run: () => form.setOpen(here(), true, true)
-          },
-          {
-            id: 'closeAll',
-            label: 'Close everything inside',
-            icon: 'fold-vertical',
-            run: () => form.setOpen(here(), false, true)
-          }
+  const comment = form.commentIndex(active)
+  const editComment =
+    comment === NONE || !form.isEditable(active)
+      ? []
+      : [
+          item('editComment', 'Edit comment', 'pencil', () => {
+            if (form.active === active && form.commentIndex(active) === comment)
+              view.field.comment(active)
+          })
         ]
-      : [],
-    [
-      ...command('moveUp', 'Move up', 'arrow-up'),
-      ...command('moveDown', 'Move down', 'arrow-down'),
-      ...command('delete', 'Remove', 'trash-2', true)
-    ]
-  ].filter(group => group.length)
+  const kind = rows.kind[active]
+  const isField = kind === FIELD
+  const entry = rows.entry[active]!
+  const groups: FormMenuItem[][] =
+    kind === COMMENT
+      ? [
+          editComment.length
+            ? [...editComment, ...command('toggleComment', 'Uncomment', 'message-square')]
+            : []
+        ]
+      : kind === PROBLEM
+        ? [
+            form.fixesOf(active).map(({ title }, index) =>
+              item(`fix-${index}`, title.replaceAll('`', ''), 'wand-sparkles', () => {
+                const row = form.rowAt(place)
+                const fix = form.fixesOf(row).find(fix => fix.title === title)
+                if (fix) form.fix(row, fix)
+              })
+            )
+          ]
+        : [
+            [
+              ...command('goToDefinition', 'Go to definition', 'arrow-up-right'),
+              ...command('add', form.hasMembers(active) ? 'Add inside' : 'Add next to it', 'plus'),
+              ...editComment,
+              ...command('toggleComment', 'Comment out', 'message-square'),
+              ...command('rename', 'Rename', 'pencil'),
+              ...command('duplicate', 'Duplicate', 'copy-plus')
+            ],
+            form
+              .otherTypes(active)
+              .map(type =>
+                item(`type-${type}`, `Change to ${TYPE_NAMES[type]}`, 'replace', () =>
+                  form.commitStarter(form.active, type)
+                )
+              ),
+            [
+              ...(isField
+                ? [item('copy', 'Copy', 'copy', () => view.host.copy?.(form.copy()!))]
+                : []),
+              ...(isField && tape.key(entry) >= 0
+                ? [
+                    item('copyName', 'Copy key', 'key-round', () =>
+                      view.host.copy?.(form.nameOf(form.active))
+                    )
+                  ]
+                : []),
+              ...command('selectAlike', 'Select all alike', 'list-checks')
+            ],
+            isField && tape.kind(entry) <= ARRAY && !form.isPaged
+              ? [
+                  item('openAll', 'Open everything inside', 'unfold-vertical', () =>
+                    form.setOpen(here(), true, true)
+                  ),
+                  item('closeAll', 'Close everything inside', 'fold-vertical', () =>
+                    form.setOpen(here(), false, true)
+                  )
+                ]
+              : [],
+            [
+              ...command('moveUp', 'Move up', 'arrow-up'),
+              ...command('moveDown', 'Move down', 'arrow-down'),
+              ...command('delete', 'Remove', 'trash-2', true)
+            ]
+          ]
+  return groups.filter(group => group.length)
 }

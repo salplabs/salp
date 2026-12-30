@@ -29,7 +29,7 @@ pub(crate) fn file_definitions(
 }
 
 /// Bumped whenever an artifact's shape changes.
-const VERSION: u32 = 2;
+const VERSION: u32 = 3;
 
 /// Facts about the bundled schema documents that only their text decides.
 #[derive(Debug, Serialize, Deserialize)]

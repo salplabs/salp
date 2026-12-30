@@ -17,6 +17,7 @@ const commands = [
   ['selectAlike', 'Select all settings alike', { key: 'l', primary: true }],
   ['moveDown', 'Move setting down', { key: 'ArrowDown', alt: true }],
   ['moveUp', 'Move setting up', { key: 'ArrowUp', alt: true }],
+  ['toggleComment', 'Toggle property comment', { key: '/', primary: true }],
   ['duplicate', 'Duplicate setting', { key: 'd', primary: true }],
   ['delete', 'Remove selected setting', { key: 'Delete' }],
   ['deleteBackward', 'Remove selected setting with Backspace', { key: 'Backspace' }]

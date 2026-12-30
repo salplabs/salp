@@ -685,14 +685,10 @@ export function useIdeFileOpeners(options: IdeFileOpenersOptions) {
     scope: workspace.currentProject,
     current: () => currentLocation(true),
     open: (location, current) =>
-      openFileLocation(
-        location.path,
-        location.line,
-        location.column,
-        current,
-        false,
-        location.tabId
-      )
+      openFileLocation(location.path, location.line, location.column, current, {
+        record: false,
+        tabId: location.tabId
+      })
   })
 
   function selectTab(select: () => void) {
@@ -712,8 +708,11 @@ export function useIdeFileOpeners(options: IdeFileOpenersOptions) {
     line?: number,
     column?: number,
     current: () => boolean = () => true,
-    record = true,
-    tabId?: string
+    {
+      record = true,
+      tabId,
+      inTab = false
+    }: { record?: boolean; tabId?: string; inTab?: boolean } = {}
   ): Promise<boolean> {
     const activation = captureOpenActivation(path)
     const origin = currentLocation()
@@ -729,6 +728,22 @@ export function useIdeFileOpeners(options: IdeFileOpenersOptions) {
       ++activationRequest
       documents.setActiveTab(group.id, tab.id)
       pending = Promise.resolve(tab.id)
+    } else if (inTab) {
+      // A group has one text view per path. Give a same-file definition its own view.
+      const source = documents.groupStore.getActiveTab()
+      const same = source && sameDocumentPath(source.path, path)
+      const groupId = documents.groupStore.getFocusedGroupId()
+      const beside = same && documents.canCreateGroupBeside()
+      pending = openExplorerFileResult(path, {
+        isCurrent,
+        preview: false,
+        forceText: true,
+        beside: beside ? { groupId, side: 'after' } : undefined,
+        targetGroupId:
+          same && !beside
+            ? documents.groupStore.listGroups().find(group => group.id !== groupId)?.id
+            : undefined
+      })
     } else pending = openExplorerFileResult(path, { isCurrent })
     const request = activationRequest
     try {

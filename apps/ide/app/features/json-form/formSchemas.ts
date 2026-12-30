@@ -49,11 +49,7 @@ export class FormSchemas {
   isWaiting = false
   onWaiting: ((isWaiting: boolean) => void) | undefined
 
-  get currentServer(): FormServer {
-    return this.server
-  }
-
-  private server: FormServer = {}
+  server: FormServer = {}
   private requests = new AbortController()
   private stops: (() => void)[] = []
   private timer: ReturnType<typeof setTimeout> | undefined
@@ -270,10 +266,14 @@ export class FormSchemas {
       const entry = form.entryOf(ids[index]!)
       return entry >= 0 && form.tape.kind(entry) === ARRAY ? listOf(schema) : schema
     })
-    form.setModels(ids, models, version)
     // Without a client, nobody publishes problems, so they come with the root.
-    const root = answers.find(answer => answer?.pointer === '')
-    if (!this.server.client && root) form.setIssues(formIssuesByPointer(root.diagnostics ?? []))
+    const root = !this.server.client && answers.find(answer => answer?.pointer === '')
+    form.setModels(
+      ids,
+      models,
+      version,
+      root ? formIssuesByPointer(root.diagnostics ?? []) : undefined
+    )
   }
 
   /** The server has one budget for a question, so what is too much together may work in halves. */

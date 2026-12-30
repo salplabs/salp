@@ -55,10 +55,13 @@ import {
   cloneValue,
   cloneVariables,
   compileExpression,
-  isSpawnConstantExpression
+  isSpawnConstantExpression,
+  skippedDraws,
+  staticValue
 } from './particleEvaluation'
 import { type ResolvedColor, resolveParticleColor, writeParticleColor } from './particleColors'
-import { type RendererBundle, commitBatch, growBatch, createRenderer } from './particleRendering'
+import { type RendererBundle, commitBatch, createRenderer } from './particleRendering'
+import { ParticleReplay } from './emitter/replay'
 import { profileNow, spawnParticles } from './emitter/spawn'
 import { ParticleRenderOrder } from './particleRenderOrder'
 import {
@@ -150,7 +153,7 @@ export class ParticleEffectInstance {
   /** Host visibility survives reloads, independently of sprite readiness. */
   hidden = false
   get visible() {
-    return !this.hidden && this.renderer !== null
+    return !this.hidden && this.#renderer !== null
   }
   readonly diagnostics: ParticleDiagnostic[] = []
   readonly path?: string
@@ -158,81 +161,68 @@ export class ParticleEffectInstance {
   readonly clockStart?: number
   config: ParticleConfig
   readonly options: ParticleRuntimeOptions
-  private readonly assets: ParticleAssetResolver
-  private readonly molang: Molang
-  private readonly environment: MolangEnvironment
-  private readonly baseVariables: Record<string, MolangValue>
+  readonly #assets: ParticleAssetResolver
+  readonly #molang: Molang
+  readonly #environment: MolangEnvironment
+  readonly #baseVariables: Record<string, MolangValue>
   emitterVariables: Record<string, MolangValue>
   readonly random: SeededRandom
-  private readonly uvRandom = new SeededRandom()
-  private expressionRandom: SeededRandom
-  private readonly seed: number
+  readonly #uvRandom = new SeededRandom()
+  #expressionRandom: SeededRandom
+  readonly #seed: number
   readonly attachment?: ParticleAttachment
-  private readonly eventStack: {
+  readonly #eventStack: {
     definition: unknown
     name: string
     index: number
     randomized: boolean
   }[] = []
-  private eventDepth = 0
-  private readonly eventHandler?: (event: ParticleEffectEvent) => void
-  private readonly soundHandler?: ParticleRuntimeOptions['onSoundEvent']
-  private readonly preEffectExpression?: string
-  private readonly playback: ParticleAttachmentOptions['playback']
-  private readonly previewSpawner?: ParticlePreviewSpawner
-  private readonly emitOne: ParticleAttachmentOptions['emitOne']
-  private readonly beforeStep?: (elapsedSeconds: number) => void
+  #eventDepth = 0
+  readonly #eventHandler?: (event: ParticleEffectEvent) => void
+  readonly #soundHandler?: ParticleRuntimeOptions['onSoundEvent']
+  readonly #preEffectExpression?: string
+  readonly #playback: ParticleAttachmentOptions['playback']
+  readonly #previewSpawner?: ParticlePreviewSpawner
+  readonly #emitOne: ParticleAttachmentOptions['emitOne']
+  readonly #beforeStep?: (elapsedSeconds: number) => void
   /** Birth order of the next particle; restarts with the effect. */
   particleSerial = 0
-  private nextPreviewSpawn = 0
+  #nextPreviewSpawn = 0
   readonly arena: ParticleArena
   readonly eventPosition?: Vector3
-  private hasEmitterTravelEvents = false
+  #hasEmitterTravelEvents = false
   hasParticleTravelEvents = false
   hasParticleWorldInteractions = false
   parametricMotionEnabled = false
-  private needsParticleAge = false
-  private needsParticleLifetime = false
-  private needsParticleRandom = false
+  #needsParticleAge = false
+  #needsParticleLifetime = false
+  #needsParticleRandom = false
   needsParticlePosition = false
   needsParticleDirection = false
   needsEmitterSnapshot = false
   needsParticleVariableReset = false
-  private staticAmount?: number
-  private staticMaximum?: number
-  private staticRate?: number
-  private staticActiveTime?: number
-  private staticSleepTime?: number
+  #staticAmount?: number
+  #staticMaximum?: number
+  #staticRate?: number
+  #staticActiveTime?: number
+  #staticSleepTime?: number
   staticShapeRadius?: number
   staticSpeed?: number
   staticInitialRotation?: number
   staticRotationRate?: number
   staticRotationDrag?: number
   staticLifetime?: number
-  private staticDrag?: number
-  private staticRotationAcceleration?: number
+  #staticDrag?: number
+  #staticRotationAcceleration?: number
   staticDirectionMinSpeed?: number
-  private loopActiveTime = 0
-  private loopSleepTime = 0
-  private loopAmount = 0
+  #loopActiveTime = 0
+  #loopSleepTime = 0
+  #loopAmount = 0
   loopMaximum = 0
-  private staticSizeX?: number
-  private staticSizeY?: number
-  private staticParticleExpiration?: number
-  private staticTextureWidth?: number
-  private staticTextureHeight?: number
-  private staticTextureUvX?: number
-  private staticTextureUvY?: number
-  private staticTextureUvWidth?: number
-  private staticTextureUvHeight?: number
-  private staticFlipbookBaseX?: number
-  private staticFlipbookBaseY?: number
-  private staticFlipbookWidth?: number
-  private staticFlipbookHeight?: number
-  private staticFlipbookStepX?: number
-  private staticFlipbookStepY?: number
-  private staticFlipbookMaxFrame?: number
-  private requiresTransparencySort = false
+  #staticSizeX?: number
+  #staticSizeY?: number
+  #staticParticleExpiration?: number
+  #requiresTransparencySort = false
   facingMode = 'rotate_xyz'
   compiledDirectionMinSpeed!: CachedExpression
   compiledLifetime!: CachedExpression
@@ -240,20 +230,20 @@ export class ParticleEffectInstance {
   compiledInitialRotation!: CachedExpression
   compiledRotationRate!: CachedExpression
   compiledRotationDrag!: CachedExpression
-  private compiledDrag!: CachedExpression
-  private compiledRotationAcceleration!: CachedExpression
+  #compiledDrag!: CachedExpression
+  #compiledRotationAcceleration!: CachedExpression
   compiledShapeRadius!: CachedExpression
-  private compiledSizeX!: CachedExpression
-  private compiledSizeY!: CachedExpression
-  private resolvedColor!: ResolvedColor
+  #compiledSizeX!: CachedExpression
+  #compiledSizeY!: CachedExpression
+  #resolvedColor!: ResolvedColor
   // Per-particle expressions and component data resolved once per
   // configuration, so the particle loop does no string-keyed cache lookups.
-  private compiledParticleExpiration!: CachedExpression
+  #compiledParticleExpiration!: CachedExpression
   compiledParametricRotation?: CachedExpression
   compiledParticleCreationExpressions: CachedExpression[] = []
-  private compiledParticleUpdateExpressions: CachedExpression[] = []
-  private compiledParticleRenderExpressions: CachedExpression[] = []
-  private compiledAcceleration!: ResolvedVector
+  #compiledParticleUpdateExpressions: CachedExpression[] = []
+  #compiledParticleRenderExpressions: CachedExpression[] = []
+  #compiledAcceleration!: ResolvedVector
   compiledParametricPosition!: ResolvedVector
   compiledParametricDirection?: ResolvedVector
   compiledShapeOffset!: ResolvedVector
@@ -264,73 +254,84 @@ export class ParticleEffectInstance {
   compiledSpeedVector?: ResolvedVector
   compiledCollision?: ResolvedCollision
   // Emitter expressions evaluated every step or loop.
-  private compiledActivation!: CachedExpression
-  private compiledExpiration!: CachedExpression
-  private compiledRate!: CachedExpression
-  private compiledAmount!: CachedExpression
+  #compiledActivation!: CachedExpression
+  #compiledExpiration!: CachedExpression
+  #compiledRate!: CachedExpression
+  #compiledAmount!: CachedExpression
   compiledMaximum!: CachedExpression
-  private compiledActiveTime!: CachedExpression
-  private compiledSleepTime!: CachedExpression
-  private compiledEmitterCreationExpressions: CachedExpression[] = []
-  private compiledEmitterUpdateExpressions: CachedExpression[] = []
-  private compiledLoopingTravelDistances: CachedExpression[] = []
-  private compiledTextureSize!: [CachedExpression, CachedExpression]
-  private compiledTextureUv!: [CachedExpression, CachedExpression]
-  private compiledTextureUvSize!: [CachedExpression, CachedExpression]
-  private compiledFlipbookBaseUv!: [CachedExpression, CachedExpression]
-  private compiledFlipbookSizeUv!: [CachedExpression, CachedExpression]
-  private compiledFlipbookStepUv!: [CachedExpression, CachedExpression]
-  private compiledFlipbookMaxFrame!: CachedExpression
+  #compiledActiveTime!: CachedExpression
+  #compiledSleepTime!: CachedExpression
+  #compiledEmitterCreationExpressions: CachedExpression[] = []
+  #compiledEmitterUpdateExpressions: CachedExpression[] = []
+  #compiledLoopingTravelDistances: CachedExpression[] = []
+  #uvExpressions!: CachedExpression[]
+  #fixedFlipbook = false
   compiledKillPlane?: [CachedExpression, CachedExpression, CachedExpression, CachedExpression]
   resolvedCurves: ResolvedCurve[] = []
   particleTravelDistanceEvents: TravelDistanceEventEntry[] = []
-  private emitterTravelDistanceEvents: TravelDistanceEventEntry[] = []
+  #emitterTravelDistanceEvents: TravelDistanceEventEntry[] = []
   expireInBlockSet: ReadonlySet<string> | null = null
   expireNotInBlockSet: ReadonlySet<string> | null = null
   particleTimelineEntries: TimelineEntry[] = []
-  private emitterTimelineEntries: TimelineEntry[] = []
+  #emitterTimelineEntries: TimelineEntry[] = []
   /** UV rectangle shared by every particle when no UV input is dynamic. */
-  private constantUv = false
+  #constantUv = false
   /** Non-animated UV expressions that depend only on spawn-constant particle properties. */
-  private uvConstantPerParticle = false
-  private uvHasAssignments = false
-  private lastUvTextureWidth = 0
-  private lastUvTextureHeight = 0
+  #uvConstantPerParticle = false
+  #uvHasAssignments = false
+  #countsParticles = false
+  readonly #hasHostRandom: boolean
+  // What a replay can leave out of the steps that nobody sees. Each is the count
+  // of random numbers to take instead, or null when the work has to be done.
+  /** The look of a particle that lives on. */
+  #skippedLook: number | null = null
+  /** Curves that only the look reads. */
+  #skipsCurves = false
+  /** The birth and each step of a particle that is gone by the time anyone looks. */
+  #skippedBirth: number | null = null
+  #skippedStep: number | null = null
+  #skippedRender = 0
+  /** Whether a replay runs a step that nobody sees. */
+  #unseen = false
+  /** Set in those steps when only the particles that outlive them have to be simulated. */
+  #replay: ParticleReplay | null = null
+  #lastUvTextureWidth = 0
+  #lastUvTextureHeight = 0
   /** Flat typed-array slots bound to `environment[MOLANG_SLOTS]` during particle evaluation. */
-  private readonly slotValues = new Float64Array(PARTICLE_SLOT_COUNT)
-  private readonly tempRenderQuaternion = new Quaternion()
+  readonly #slotValues = new Float64Array(PARTICLE_SLOT_COUNT)
+  readonly #tempRenderQuaternion = new Quaternion()
   readonly tempOrientation = new Quaternion()
-  private renderer: RendererBundle | null = null
+  #renderer: RendererBundle | null = null
   /** Borrowed until the next texture commit or disposal. */
   get billboardBatch() {
-    return this.renderer
+    return this.#renderer
   }
-  private time = 0
-  private elapsedTime = 0
-  private spawnAccumulator = 0
-  private enabled = false
-  private emitting = false
-  private completed = false
-  private instantEmitted = false
+  #time = 0
+  #elapsedTime = 0
+  #spawnAccumulator = 0
+  #enabled = false
+  #emitting = false
+  #completed = false
+  #instantEmitted = false
   manualVelocity?: Vec3
-  private emitterTravelledDistance = 0
-  private loopingEmitterTravelledDistance: number[] = []
-  private readonly lastEmitterPosition = new Vector3()
-  private emitterExpirationTriggered = false
-  private disposed = false
-  private playGeneration = 0
-  private stepping = false
-  private pendingUvUpload = false
-  private textureGeneration = 0
+  #emitterTravelledDistance = 0
+  #loopingEmitterTravelledDistance: number[] = []
+  readonly #lastEmitterPosition = new Vector3()
+  #emitterExpirationTriggered = false
+  #disposed = false
+  #playGeneration = 0
+  #stepping = false
+  #pendingUvUpload = false
+  #textureGeneration = 0
   camera: Camera | null = null
-  private textureStatusValue: ParticleTextureStatus = { state: 'loading' }
+  #textureStatusValue: ParticleTextureStatus = { state: 'loading' }
   readonly maxParticleCapacity: number
-  private readonly pendingTextureReleases = new Set<() => void>()
+  readonly #pendingTextureReleases = new Set<() => void>()
   /** The Molang environment is shared by compiled expressions. Keep it bound
    * to one particle for a whole simulation/render operation so we do not
    * clone the particle variable tree for every scalar expression. */
-  private activeParticle: ParticleState | null = null
-  private variableEpoch = 0
+  #activeParticle: ParticleState | null = null
+  #variableEpoch = 0
   readonly cameraQuaternion = new Quaternion()
   /** World position of `camera`, read once per step rather than per particle. */
   readonly cameraPosition = new Vector3()
@@ -338,7 +339,7 @@ export class ParticleEffectInstance {
   facingPlane: Quaternion | null = null
   /** Attachment rotation combined with `facingPlane`, refreshed with the attachment matrix. */
   readonly emitterPlaneRotation = new Quaternion()
-  private readonly tempPosition = new Vector3()
+  readonly #tempPosition = new Vector3()
   readonly tempQuaternion = new Quaternion()
   readonly tempFacingDirection = new Vector3()
   readonly tempSide = new Vector3()
@@ -363,34 +364,29 @@ export class ParticleEffectInstance {
   readonly tempCollisionFrom: Vec3 = [0, 0, 0]
   readonly tempParticleBedrockPosition: Vec3 = [0, 0, 0]
   readonly tempKillPlaneCoefficients: Vec4 = [0, 0, 0, 0]
-  private readonly cachedAttachmentMatrix = new Affine()
-  private readonly attachmentRotation = new Quaternion()
-  private attachmentMatrixReady = false
+  readonly #cachedAttachmentMatrix = new Affine()
+  readonly #attachmentRotation = new Quaternion()
+  #attachmentMatrixReady = false
   profileSpawnMs = 0
   profileRenderPreparationMs = 0
   profileMolangMs = 0
   profileSpawnParticles = 0
-  private profileMolangEvaluations = 0
-  private profileStaticMolangEvaluations = 0
-  private profileDynamicMolangEvaluations = 0
-  private profileVariableScopeCopies = 0
+  #profileMolangEvaluations = 0
+  #profileStaticMolangEvaluations = 0
+  #profileDynamicMolangEvaluations = 0
+  #profileVariableScopeCopies = 0
   readonly tempUp = new Vector3(0, 1, 0)
   readonly tempRight = new Vector3()
   readonly tempNormal = new Vector3()
   readonly tempBasis = new Affine()
 
-  private staticNumber(expression: string | number): number | undefined {
-    const cached = compileExpression(this.molang, expression)
-    return cached.literal ?? cached.staticValue
-  }
-
   /** Compile event expressions up front so the first event does not stall a frame. */
-  private precompileEventExpressions() {
+  #precompileEventExpressions() {
     const expressions: string[] = []
     const compileValue = (value: unknown) => {
       if (typeof value === 'string') expressions.push(value)
       if (typeof value === 'string' || typeof value === 'number')
-        compileExpression(this.molang, value)
+        compileExpression(this.#molang, value)
     }
     visitEventRecords(this.config.events, event => {
       compileValue(event.pre_effect_expression)
@@ -405,41 +401,41 @@ export class ParticleEffectInstance {
     return expressions.join(' ')
   }
 
-  private noteExpression(cached: CachedExpression) {
+  #noteExpression(cached: CachedExpression) {
     if (!this.options.onProfile) return
-    this.profileMolangEvaluations++
+    this.#profileMolangEvaluations++
     if (cached.literal !== undefined || cached.staticValue !== undefined)
-      this.profileStaticMolangEvaluations++
-    else this.profileDynamicMolangEvaluations++
+      this.#profileStaticMolangEvaluations++
+    else this.#profileDynamicMolangEvaluations++
   }
 
-  private profileCounters() {
+  #profileCounters() {
     const arena = this.arena.stats
     return {
       spawnedParticles: this.profileSpawnParticles,
       arenaCapacity: arena.capacity,
       arenaGrowths: arena.growths,
       arenaPoolMisses: arena.poolMisses,
-      molangEvaluations: this.profileMolangEvaluations,
-      staticMolangEvaluations: this.profileStaticMolangEvaluations,
-      dynamicMolangEvaluations: this.profileDynamicMolangEvaluations,
-      variableScopeCopies: this.profileVariableScopeCopies
+      molangEvaluations: this.#profileMolangEvaluations,
+      staticMolangEvaluations: this.#profileStaticMolangEvaluations,
+      dynamicMolangEvaluations: this.#profileDynamicMolangEvaluations,
+      variableScopeCopies: this.#profileVariableScopeCopies
     }
   }
 
-  private resetProfileCounters() {
+  #resetProfileCounters() {
     this.profileSpawnParticles = 0
-    this.profileMolangEvaluations = 0
-    this.profileStaticMolangEvaluations = 0
-    this.profileDynamicMolangEvaluations = 0
-    this.profileVariableScopeCopies = 0
+    this.#profileMolangEvaluations = 0
+    this.#profileStaticMolangEvaluations = 0
+    this.#profileDynamicMolangEvaluations = 0
+    this.#profileVariableScopeCopies = 0
     this.arena.resetStats()
   }
 
   /** Rebuild every value derived from the parsed document. This is also used
    * by hot replacement; keeping it centralized prevents old static values or
    * dependency flags from surviving a particle-source reload. */
-  private rebuildConfigState() {
+  #rebuildConfigState() {
     this.parametricMotionEnabled =
       this.config.motion === 'parametric' &&
       this.config.rateMode !== 'manual' &&
@@ -464,7 +460,7 @@ export class ParticleEffectInstance {
           'emitter_local_space.rotation requires position=true; Bedrock marks this combination invalid.'
       })
     }
-    this.emitterTravelDistanceEvents = resolveTravelDistanceEvents(
+    this.#emitterTravelDistanceEvents = resolveTravelDistanceEvents(
       this.config.emitterTravelDistanceEvents
     )
     this.particleTravelDistanceEvents = resolveTravelDistanceEvents(
@@ -478,8 +474,8 @@ export class ParticleEffectInstance {
       this.config.expireNotInBlocks.length > 0
         ? new Set(this.config.expireNotInBlocks.map(normalizeBlockName))
         : null
-    this.hasEmitterTravelEvents =
-      this.emitterTravelDistanceEvents.length > 0 ||
+    this.#hasEmitterTravelEvents =
+      this.#emitterTravelDistanceEvents.length > 0 ||
       this.config.loopingEmitterTravelDistanceEvents.length > 0
     this.hasParticleTravelEvents = this.particleTravelDistanceEvents.length > 0
     this.hasParticleWorldInteractions =
@@ -489,20 +485,21 @@ export class ParticleEffectInstance {
       this.expireNotInBlockSet !== null ||
       Boolean(this.config.collision?.enabled)
 
-    const eventSource = this.precompileEventExpressions()
+    const eventSource = this.#precompileEventExpressions()
     const expressionSource = (
       JSON.stringify({ ...this.config, events: undefined }) + eventSource
     ).toLowerCase()
-    this.needsParticleAge =
+    this.#needsParticleAge =
       Object.keys(this.config.curves).length > 0 ||
       expressionSource.includes('particle_age') ||
       expressionSource.includes('particleage')
-    this.needsParticleLifetime =
+    this.#needsParticleLifetime =
       Object.keys(this.config.curves).length > 0 ||
       expressionSource.includes('particle_lifetime') ||
       expressionSource.includes('particlelifetime')
-    this.needsParticleRandom =
+    this.#needsParticleRandom =
       expressionSource.includes('particle_random_') || expressionSource.includes('particlerandom')
+    this.#countsParticles = expressionSource.includes('effect_particle_count')
     this.needsParticlePosition =
       expressionSource.includes('particle_position') ||
       expressionSource.includes('particleposition')
@@ -510,8 +507,8 @@ export class ParticleEffectInstance {
       expressionSource.includes('particle_direction') ||
       expressionSource.includes('particledirection')
     this.needsEmitterSnapshot =
-      !!this.preEffectExpression ||
-      Object.keys(this.baseVariables).length > 0 ||
+      !!this.#preEffectExpression ||
+      Object.keys(this.#baseVariables).length > 0 ||
       this.config.emitterCreationExpressions.length > 0 ||
       this.config.emitterUpdateExpressions.length > 0 ||
       this.config.emitterCreationEvents.length > 0
@@ -528,71 +525,61 @@ export class ParticleEffectInstance {
       // particle from leaking into the next acquired slot.
       /(^|[^=])=([^=]|$)/.test(expressionSource)
 
-    const compiled = (expression: string | number) => compileExpression(this.molang, expression)
-    const staticValue = (expression: CachedExpression) =>
-      expression.literal ?? expression.staticValue
-    this.compiledAmount = compiled(this.config.amount)
+    const compiled = (expression: string | number) => compileExpression(this.#molang, expression)
+    this.#compiledAmount = compiled(this.config.amount)
     this.compiledMaximum = compiled(this.config.maximum)
-    this.compiledRate = compiled(this.config.rate)
-    this.compiledActiveTime = compiled(this.config.activeTime)
-    this.compiledSleepTime = compiled(this.config.sleepTime)
+    this.#compiledRate = compiled(this.config.rate)
+    this.#compiledActiveTime = compiled(this.config.activeTime)
+    this.#compiledSleepTime = compiled(this.config.sleepTime)
     this.compiledShapeRadius = compiled(this.config.shapeRadius)
     this.compiledSpeed = compiled(this.config.speed)
     this.compiledInitialRotation = compiled(this.config.initialRotation)
     this.compiledRotationRate = compiled(this.config.rotationRate)
     this.compiledRotationDrag = compiled(this.config.rotationDrag)
     this.compiledLifetime = compiled(this.config.lifetime)
-    this.compiledDrag = compiled(this.config.drag)
-    this.compiledRotationAcceleration = compiled(this.config.rotationAcceleration)
+    this.#compiledDrag = compiled(this.config.drag)
+    this.#compiledRotationAcceleration = compiled(this.config.rotationAcceleration)
     this.compiledDirectionMinSpeed = compiled(this.config.directionMinSpeed)
-    this.compiledSizeX = compiled(this.config.size[0])
-    this.compiledSizeY = compiled(this.config.size[1])
-    this.resolvedColor = resolveParticleColor(this.config.color, compiled)
-    this.staticAmount = staticValue(this.compiledAmount)
-    this.staticMaximum = staticValue(this.compiledMaximum)
-    this.staticRate = staticValue(this.compiledRate)
-    this.staticActiveTime = staticValue(this.compiledActiveTime)
-    this.staticSleepTime = staticValue(this.compiledSleepTime)
+    this.#compiledSizeX = compiled(this.config.size[0])
+    this.#compiledSizeY = compiled(this.config.size[1])
+    const colorExpressions: CachedExpression[] = []
+    this.#resolvedColor = resolveParticleColor(this.config.color, expression => {
+      const result = compiled(expression)
+      colorExpressions.push(result)
+      return result
+    })
+    this.#staticAmount = staticValue(this.#compiledAmount)
+    this.#staticMaximum = staticValue(this.compiledMaximum)
+    this.#staticRate = staticValue(this.#compiledRate)
+    this.#staticActiveTime = staticValue(this.#compiledActiveTime)
+    this.#staticSleepTime = staticValue(this.#compiledSleepTime)
     this.staticShapeRadius = staticValue(this.compiledShapeRadius)
     this.staticSpeed = staticValue(this.compiledSpeed)
     this.staticInitialRotation = staticValue(this.compiledInitialRotation)
     this.staticRotationRate = staticValue(this.compiledRotationRate)
     this.staticRotationDrag = staticValue(this.compiledRotationDrag)
     this.staticLifetime = staticValue(this.compiledLifetime)
-    this.staticDrag = staticValue(this.compiledDrag)
-    this.staticRotationAcceleration = staticValue(this.compiledRotationAcceleration)
+    this.#staticDrag = staticValue(this.#compiledDrag)
+    this.#staticRotationAcceleration = staticValue(this.#compiledRotationAcceleration)
     this.staticDirectionMinSpeed = staticValue(this.compiledDirectionMinSpeed)
-    this.staticSizeX = staticValue(this.compiledSizeX)
-    this.staticSizeY = staticValue(this.compiledSizeY)
-    this.staticTextureWidth = this.staticNumber(this.config.textureSize[0])
-    this.staticTextureHeight = this.staticNumber(this.config.textureSize[1])
-    this.staticTextureUvX = this.staticNumber(this.config.textureUv[0])
-    this.staticTextureUvY = this.staticNumber(this.config.textureUv[1])
-    this.staticTextureUvWidth = this.staticNumber(this.config.textureUvSize[0])
-    this.staticTextureUvHeight = this.staticNumber(this.config.textureUvSize[1])
-    this.staticFlipbookBaseX = this.staticNumber(this.config.flipbookBaseUv[0])
-    this.staticFlipbookBaseY = this.staticNumber(this.config.flipbookBaseUv[1])
-    this.staticFlipbookWidth = this.staticNumber(this.config.flipbookSizeUv[0])
-    this.staticFlipbookHeight = this.staticNumber(this.config.flipbookSizeUv[1])
-    this.staticFlipbookStepX = this.staticNumber(this.config.flipbookStepUv[0])
-    this.staticFlipbookStepY = this.staticNumber(this.config.flipbookStepUv[1])
-    this.staticFlipbookMaxFrame = this.staticNumber(this.config.flipbookMaxFrame)
-    this.requiresTransparencySort = this.config.material.toLowerCase().includes('blend')
+    this.#staticSizeX = staticValue(this.#compiledSizeX)
+    this.#staticSizeY = staticValue(this.#compiledSizeY)
+    this.#requiresTransparencySort = this.config.material.toLowerCase().includes('blend')
     this.facingMode = this.config.facing.toLowerCase()
     this.facingPlane = resolveFacingPlane(this.facingMode)
-    this.compiledShapeOffset = this.resolveVector(this.config.shapeOffset)
-    this.compiledShapeHalfDimensions = this.resolveVector(this.config.shapeHalfDimensions)
-    this.compiledShapePlaneNormal = this.resolveVector(this.config.shapePlaneNormal)
-    this.compiledDirectionVector = this.resolveVector(this.config.directionVector)
-    this.compiledDirectionCustom = this.resolveVector(this.config.directionCustom)
+    this.compiledShapeOffset = this.#resolveVector(this.config.shapeOffset)
+    this.compiledShapeHalfDimensions = this.#resolveVector(this.config.shapeHalfDimensions)
+    this.compiledShapePlaneNormal = this.#resolveVector(this.config.shapePlaneNormal)
+    this.compiledDirectionVector = this.#resolveVector(this.config.directionVector)
+    this.compiledDirectionCustom = this.#resolveVector(this.config.directionCustom)
     this.compiledSpeedVector = this.config.speedVector
-      ? this.resolveVector(this.config.speedVector)
+      ? this.#resolveVector(this.config.speedVector)
       : undefined
-    this.compiledActivation = compiled(this.config.activation)
-    this.compiledExpiration = compiled(this.config.expiration)
-    this.compiledEmitterCreationExpressions = this.config.emitterCreationExpressions.map(compiled)
-    this.compiledEmitterUpdateExpressions = this.config.emitterUpdateExpressions.map(compiled)
-    this.compiledLoopingTravelDistances = this.config.loopingEmitterTravelDistanceEvents.map(
+    this.#compiledActivation = compiled(this.config.activation)
+    this.#compiledExpiration = compiled(this.config.expiration)
+    this.#compiledEmitterCreationExpressions = this.config.emitterCreationExpressions.map(compiled)
+    this.#compiledEmitterUpdateExpressions = this.config.emitterUpdateExpressions.map(compiled)
+    this.#compiledLoopingTravelDistances = this.config.loopingEmitterTravelDistanceEvents.map(
       entry => compiled(entry.distance)
     )
     const collision = this.config.collision
@@ -610,39 +597,36 @@ export class ParticleEffectInstance {
           : collision.events.map(event => ({ names: [event], minSpeed: compiled('2') }))
     }
 
-    this.compiledParticleExpiration = compiled(this.config.particleExpiration)
-    this.staticParticleExpiration = staticValue(this.compiledParticleExpiration)
+    this.#compiledParticleExpiration = compiled(this.config.particleExpiration)
+    this.#staticParticleExpiration = staticValue(this.#compiledParticleExpiration)
     this.compiledParametricRotation = this.config.parametricRotation
       ? compiled(this.config.parametricRotation)
       : undefined
     this.compiledParticleCreationExpressions = this.config.particleCreationExpressions.map(compiled)
-    this.compiledParticleUpdateExpressions = this.config.particleUpdateExpressions.map(compiled)
-    this.compiledParticleRenderExpressions = this.config.particleRenderExpressions.map(compiled)
-    this.compiledAcceleration = this.resolveVector(this.config.acceleration)
-    this.compiledParametricPosition = this.resolveVector(this.config.parametricPosition)
+    this.#compiledParticleUpdateExpressions = this.config.particleUpdateExpressions.map(compiled)
+    this.#compiledParticleRenderExpressions = this.config.particleRenderExpressions.map(compiled)
+    this.#compiledAcceleration = this.#resolveVector(this.config.acceleration)
+    this.compiledParametricPosition = this.#resolveVector(this.config.parametricPosition)
     this.compiledParametricDirection = this.config.parametricDirection
-      ? this.resolveVector(this.config.parametricDirection)
+      ? this.#resolveVector(this.config.parametricDirection)
       : undefined
-    const pair = (values: readonly (string | number)[]): [CachedExpression, CachedExpression] => [
-      compiled(values[0]!),
-      compiled(values[1]!)
-    ]
-    this.compiledTextureSize = pair(this.config.textureSize)
-    this.compiledTextureUv = pair(this.config.textureUv)
-    this.compiledTextureUvSize = pair(this.config.textureUvSize)
-    this.compiledFlipbookBaseUv = pair(this.config.flipbookBaseUv)
-    this.compiledFlipbookSizeUv = pair(this.config.flipbookSizeUv)
-    this.compiledFlipbookStepUv = pair(this.config.flipbookStepUv)
-    this.compiledFlipbookMaxFrame = compiled(this.config.flipbookMaxFrame)
-    this.uvHasAssignments = [
-      ...this.compiledTextureSize,
-      ...this.compiledTextureUv,
-      ...this.compiledTextureUvSize,
-      ...this.compiledFlipbookBaseUv,
-      ...this.compiledFlipbookSizeUv,
-      ...this.compiledFlipbookStepUv,
-      this.compiledFlipbookMaxFrame
-    ].some(expression => expression.hasAssignments)
+    // Each lane stores its literal, folded value or program exactly once.
+    // Preserve expression evaluation order, including assignments in UVs.
+    const uv = (this.#uvExpressions = [
+      ...this.config.textureSize,
+      ...this.config.textureUv,
+      ...this.config.textureUvSize,
+      ...this.config.flipbookBaseUv,
+      ...this.config.flipbookSizeUv,
+      ...this.config.flipbookStepUv,
+      this.config.flipbookMaxFrame
+    ].map(compiled))
+    this.#uvHasAssignments = uv.some(expression => expression.hasAssignments)
+    const dimensions =
+      (this.config.textureSizeFromImage[0] || staticValue(uv[0]!) !== undefined) &&
+      (this.config.textureSizeFromImage[1] || staticValue(uv[1]!) !== undefined)
+    this.#fixedFlipbook =
+      dimensions && uv.slice(6, 12).every(value => staticValue(value) !== undefined)
     const plane = this.config.killPlane
     this.compiledKillPlane = plane
       ? [
@@ -652,23 +636,23 @@ export class ParticleEffectInstance {
           compiled(plane[3] ?? 0)
         ]
       : undefined
-    this.resolvedCurves = resolveCurves(this.config.curves, compiled)
+    const curveExpressions: CachedExpression[] = []
+    this.resolvedCurves = resolveCurves(this.config.curves, expression => {
+      const result = compiled(expression)
+      curveExpressions.push(result)
+      return result
+    })
     this.particleTimelineEntries = resolveTimeline(this.config.particleTimeline)
-    this.emitterTimelineEntries = resolveTimeline(this.config.emitterTimeline)
+    this.#emitterTimelineEntries = resolveTimeline(this.config.emitterTimeline)
     const fullTexture =
       this.config.textureMode === 'full' ||
       (!this.config.textureUvEnabled && this.config.textureMode !== 'animated')
-    this.constantUv =
+    this.#constantUv =
       this.config.textureMode !== 'animated' &&
-      (fullTexture ||
-        ((this.config.textureSizeFromImage[0] || this.staticTextureWidth !== undefined) &&
-          (this.config.textureSizeFromImage[1] || this.staticTextureHeight !== undefined))) &&
-      this.staticTextureUvX !== undefined &&
-      this.staticTextureUvY !== undefined &&
-      this.staticTextureUvWidth !== undefined &&
-      this.staticTextureUvHeight !== undefined
-    this.uvConstantPerParticle =
-      !this.constantUv &&
+      (fullTexture || dimensions) &&
+      uv.slice(2, 6).every(value => staticValue(value) !== undefined)
+    this.#uvConstantPerParticle =
+      !this.#constantUv &&
       this.config.textureMode !== 'animated' &&
       this.config.textureUvEnabled &&
       !('particle_random_1' in this.config.curves) &&
@@ -682,14 +666,155 @@ export class ParticleEffectInstance {
       isSpawnConstantExpression(this.config.textureUv[1]) &&
       isSpawnConstantExpression(this.config.textureUvSize[0]) &&
       isSpawnConstantExpression(this.config.textureUvSize[1])
-    this.lastUvTextureWidth = 0
-    this.lastUvTextureHeight = 0
+    this.#lastUvTextureWidth = 0
+    this.#lastUvTextureHeight = 0
+    this.#planReplay(colorExpressions, curveExpressions)
   }
 
-  private resolveVector(values: readonly (string | number)[]): ResolvedVector {
-    const x = compileExpression(this.molang, values[0] ?? 0)
-    const y = compileExpression(this.molang, values[1] ?? 0)
-    const z = compileExpression(this.molang, values[2] ?? 0)
+  /** Work out what a replay can leave out. */
+  #planReplay(color: readonly CachedExpression[], curves: readonly CachedExpression[]) {
+    // A host's own `math.random` keeps a state that skipped calls would change.
+    const drawsAreOurs = !this.#hasHostRandom
+    const sum = (expressions: readonly CachedExpression[], keepsWrites = false) => {
+      let total = 0
+      for (const expression of expressions) {
+        const draws = skippedDraws(expression, keepsWrites)
+        if (draws === null || (draws > 0 && !drawsAreOurs)) return null
+        total += draws
+      }
+      return total
+    }
+    const none = (expressions: readonly CachedExpression[], keepsWrites = false) =>
+      sum(expressions, keepsWrites) === 0
+    const vector = ({ x, y, z, static: fixed }: ResolvedVector) => (fixed ? [] : [x, y, z])
+    const { config } = this
+    // Curves and gradients evaluate only the nodes around their input.
+    const size = [this.#compiledSizeX, this.#compiledSizeY]
+    const facing =
+      this.facingMode === 'rotate_xyz'
+        ? []
+        : config.directionMode === 'custom_direction'
+          ? vector(this.compiledDirectionCustom)
+          : config.directionMode === 'derive_from_velocity'
+            ? [this.compiledDirectionMinSpeed]
+            : []
+    // Events can pause the replay, or read a particle.
+    const hasEvents = Object.keys(config.events).length > 0
+    this.#skippedLook = none(color, true) ? sum([...size, ...facing], true) : null
+    // A pause shows the look of its step, which needs the numbers drawn for it.
+    if (hasEvents && this.#skippedLook !== 0) this.#skippedLook = null
+
+    const rotation = this.compiledParametricRotation ? [this.compiledParametricRotation] : []
+    const path = this.parametricMotionEnabled
+      ? [
+          ...vector(this.compiledParametricPosition),
+          ...(this.compiledParametricDirection ? vector(this.compiledParametricDirection) : [])
+        ]
+      : []
+    const motion =
+      config.motion === 'dynamic'
+        ? [
+            ...vector(this.#compiledAcceleration),
+            this.#compiledDrag,
+            this.#compiledRotationAcceleration,
+            ...rotation
+          ]
+        : this.parametricMotionEnabled
+          ? [...path, ...rotation]
+          : []
+
+    const curveNames = this.resolvedCurves.map(curve => curve.key.toLowerCase())
+    const readsCurve = ({ program }: CachedExpression) => {
+      const source = program?.source.toLowerCase()
+      return source !== undefined && curveNames.some(name => source.includes(name))
+    }
+    this.#skipsCurves =
+      this.resolvedCurves.length > 0 &&
+      this.#skippedLook !== null &&
+      !hasEvents &&
+      // These run in every step, and may read a curve.
+      !this.#uvHasAssignments &&
+      !this.hasParticleWorldInteractions &&
+      none(curves, true) &&
+      this.resolvedCurves.every(curve => curve.slot < 0) &&
+      ![
+        ...curves,
+        ...motion,
+        ...this.#compiledParticleUpdateExpressions,
+        ...this.#compiledParticleRenderExpressions,
+        this.#compiledParticleExpiration
+      ].some(readsCurve)
+
+    this.#skippedBirth = this.#skippedStep = null
+    this.#skippedRender = 0
+    if (
+      !none(color) ||
+      !none(curves) ||
+      this.#uvHasAssignments ||
+      this.hasParticleWorldInteractions ||
+      this.particleTimelineEntries.length > 0 ||
+      hasEvents ||
+      // Particles can count each other in the middle of a step.
+      this.#countsParticles ||
+      this.#staticParticleExpiration !== 0 ||
+      !none(this.#compiledParticleUpdateExpressions)
+    )
+      return
+    const render = sum([...this.#compiledParticleRenderExpressions, ...size, ...facing])
+    const step = sum(motion)
+    if (render === null || step === null) return
+    this.#skippedRender = render
+    this.#skippedStep = step + render
+
+    // An entity box without an entity reports that when a particle is born.
+    if (config.shape === 'entity_aabb') return
+    const shape =
+      config.shape === 'box'
+        ? vector(this.compiledShapeHalfDimensions)
+        : config.shape === 'sphere'
+          ? [this.compiledShapeRadius]
+          : config.shape === 'disc'
+            ? [this.compiledShapeRadius, ...vector(this.compiledShapePlaneNormal)]
+            : []
+    const speed = this.compiledSpeedVector
+      ? vector(this.compiledSpeedVector)
+      : [
+          ...(config.direction === 'inwards' || config.direction === 'outwards'
+            ? []
+            : vector(this.compiledDirectionVector)),
+          this.compiledSpeed
+        ]
+    this.#skippedBirth = sum([
+      ...this.compiledParticleCreationExpressions,
+      ...vector(this.compiledShapeOffset),
+      ...shape,
+      ...speed,
+      this.compiledInitialRotation,
+      this.compiledRotationRate,
+      this.compiledRotationDrag,
+      ...path,
+      ...(this.parametricMotionEnabled || config.motion === 'dynamic' ? rotation : [])
+    ])
+  }
+
+  #skipDraws(count: number) {
+    for (let index = 0; index < count; index++) this.random.next()
+  }
+
+  /** Leave out the rest of a birth when nobody will see the particle. */
+  skipBirth(particle: ParticleState) {
+    const replay = this.#replay
+    if (!replay) return false
+    replay.add(particle, 0, this.arena.columns.lifetime[particle.slot]!)
+    if (this.#skippedBirth === null || !replay.isGone(particle.slot)) return false
+    this.#skipDraws(this.#skippedBirth)
+    return true
+  }
+
+  #resolveVector(values: readonly (string | number)[]): ResolvedVector {
+    const x = compileExpression(this.#molang, values[0] ?? 0)
+    const y = compileExpression(this.#molang, values[1] ?? 0)
+    const z = compileExpression(this.#molang, values[2] ?? 0)
     const staticX = x.literal ?? x.staticValue
     const staticY = y.literal ?? y.staticValue
     const staticZ = z.literal ?? z.staticValue
@@ -712,10 +837,10 @@ export class ParticleEffectInstance {
         ? undefined
         : Math.max(0, options.clockStart)
     this.options = runtimeOptions
-    this.playback = options.playback
-    this.previewSpawner = options.previewSpawner
-    this.emitOne = options.emitOne
-    this.beforeStep = options.beforeStep
+    this.#playback = options.playback
+    this.#previewSpawner = options.previewSpawner
+    this.#emitOne = options.emitOne
+    this.#beforeStep = options.beforeStep
     this.eventPosition = options.eventPosition
       ? new Vector3(
           options.eventPosition[0] * BEDROCK_MODEL_UNITS_PER_BLOCK,
@@ -723,7 +848,7 @@ export class ParticleEffectInstance {
           options.eventPosition[2] * BEDROCK_MODEL_UNITS_PER_BLOCK
         )
       : undefined
-    this.assets = runtimeOptions.assets ?? {}
+    this.#assets = runtimeOptions.assets ?? {}
     this.config = parseParticleDocument(document)
     this.diagnostics.push(...this.config.diagnostics)
     if (this.config.lighting && !runtimeOptions.world?.getLight) {
@@ -737,8 +862,8 @@ export class ParticleEffectInstance {
     // Each effect gets its own root environment. Query and math functions are
     // safe to share, but `variable` must be swappable without making sibling
     // effects race through the same Molang context.
-    this.environment = { ...(runtimeOptions.molang ?? {}) }
-    const query = { ...objectValue(this.environment.query) }
+    this.#environment = { ...(runtimeOptions.molang ?? {}) }
+    const query = { ...objectValue(this.#environment.query) }
     const defaultQueries: Record<string, MolangValue> = {
       // These defaults make standalone previews useful while still allowing
       // model/entity hosts to override every query through `molang`.
@@ -753,37 +878,39 @@ export class ParticleEffectInstance {
     for (const [key, value] of Object.entries(defaultQueries)) {
       if (!(key in query)) query[key] = value
     }
-    this.environment.query = query
-    this.baseVariables = cloneVariables(objectValue(this.environment.variable))
-    this.emitterVariables = cloneVariables(this.baseVariables)
-    this.environment.variable = this.emitterVariables
+    this.#environment.query = query
+    this.#baseVariables = cloneVariables(objectValue(this.#environment.variable))
+    this.emitterVariables = cloneVariables(this.#baseVariables)
+    this.#environment.variable = this.emitterVariables
     // `math.random` draws from the emitter's seeded source, so replaying from
     // zero (scrubbing, stepping, restarting) reproduces the same particles.
     // A host's own `math` overrides still win.
-    this.seed = options.seed ?? runtimeOptions.seed ?? 0
-    this.random = new SeededRandom(this.seed)
-    this.expressionRandom = this.random
-    this.environment.math = {
-      ...molangRandomBuiltins(() => this.expressionRandom.next()),
-      ...objectValue(this.environment.math)
+    this.#seed = options.seed ?? runtimeOptions.seed ?? 0
+    this.random = new SeededRandom(this.#seed)
+    this.#expressionRandom = this.random
+    const hostMath = objectValue(this.#environment.math)
+    this.#hasHostRandom = 'random' in hostMath || 'random_integer' in hostMath
+    this.#environment.math = {
+      ...molangRandomBuiltins(() => this.#expressionRandom.next()),
+      ...hostMath
     }
-    this.molang = new Molang(this.environment, {
+    this.#molang = new Molang(this.#environment, {
       useCache: true,
       dynamicPaths: true,
       flatPaths: false,
       slots: PARTICLE_MOLANG_SLOTS
     })
-    this.preEffectExpression = options.preEffectExpression
-    this.rebuildConfigState()
+    this.#preEffectExpression = options.preEffectExpression
+    this.#rebuildConfigState()
     // An attached instance may be rendered before its caller gets a chance to
     // start it. Keep the anchor hidden until a completed texture handoff makes
     // the render batch visible.
     this.attachment = options.attachment
-    this.eventHandler = runtimeOptions.onEffectEvent
-    this.soundHandler = runtimeOptions.onSoundEvent
+    this.#eventHandler = runtimeOptions.onEffectEvent
+    this.#soundHandler = runtimeOptions.onSoundEvent
     this.maxParticleCapacity = Math.max(1, Math.floor(runtimeOptions.maxParticles ?? 1000))
-    const staticBurst = this.config.rateMode === 'instant' ? (this.staticAmount ?? 0) : 0
-    const staticSteadyMaximum = this.config.rateMode === 'steady' ? (this.staticMaximum ?? 0) : 0
+    const staticBurst = this.config.rateMode === 'instant' ? (this.#staticAmount ?? 0) : 0
+    const staticSteadyMaximum = this.config.rateMode === 'steady' ? (this.#staticMaximum ?? 0) : 0
     const initialCapacity = Math.min(
       this.maxParticleCapacity,
       Math.max(1, Math.floor(staticBurst) || Math.floor(staticSteadyMaximum) || 32)
@@ -821,7 +948,7 @@ export class ParticleEffectInstance {
   }
 
   get timeSeconds() {
-    return this.time
+    return this.#time
   }
 
   get definition() {
@@ -830,63 +957,63 @@ export class ParticleEffectInstance {
 
   /** Absolute simulation time, including completed emitter loops. */
   get elapsedTimeSeconds() {
-    return this.elapsedTime
+    return this.#elapsedTime
   }
 
   get active() {
-    return this.enabled
+    return this.#enabled
   }
 
   get finished() {
-    return this.completed
+    return this.#completed
   }
 
   get textureStatus(): ParticleTextureStatus {
-    return { ...this.textureStatusValue }
+    return { ...this.#textureStatusValue }
   }
 
   play(reloadTexture = true) {
-    return this.start(reloadTexture)
+    return this.#start(reloadTexture)
   }
 
-  private async start(
+  async #start(
     reloadTexture: boolean,
     replayTime = 0,
     resume = true,
     replayChildren?: (time: number) => void
   ) {
-    if (this.disposed) return
-    const hasRenderer = this.renderer !== null
+    if (this.#disposed) return
+    const hasRenderer = this.#renderer !== null
     const reuseRenderer =
-      !reloadTexture && hasRenderer && this.textureStatusValue.state !== 'loading'
+      !reloadTexture && hasRenderer && this.#textureStatusValue.state !== 'loading'
     // A real texture reload keeps the old batch alive while the replacement is
     // decoded. A simulation-only restart can clear the old instance range.
     this.stop(true, !reuseRenderer && hasRenderer)
-    const generation = ++this.playGeneration
-    const textureGeneration = ++this.textureGeneration
-    this.random.reset(this.seed)
-    this.enabled = true
-    this.emitting = true
-    this.completed = false
-    this.time = 0
-    this.elapsedTime = 0
+    const generation = ++this.#playGeneration
+    const textureGeneration = ++this.#textureGeneration
+    this.random.reset(this.#seed)
+    this.#enabled = true
+    this.#emitting = true
+    this.#completed = false
+    this.#time = 0
+    this.#elapsedTime = 0
     this.particleSerial = 0
-    this.nextPreviewSpawn = 0
-    this.stepping = true
+    this.#nextPreviewSpawn = 0
+    this.#stepping = true
     try {
-      this.beforeStep?.(0)
-      this.spawnAccumulator = 0
-      this.instantEmitted = false
+      this.#beforeStep?.(0)
+      this.#spawnAccumulator = 0
+      this.#instantEmitted = false
       this.manualVelocity = undefined
-      this.emitterTravelledDistance = 0
-      this.loopingEmitterTravelledDistance = this.config.loopingEmitterTravelDistanceEvents.map(
+      this.#emitterTravelledDistance = 0
+      this.#loopingEmitterTravelledDistance = this.config.loopingEmitterTravelDistanceEvents.map(
         () => 0
       )
-      this.refreshFrameTransforms()
-      this.lastEmitterPosition.setFromMatrixPosition(this.currentAttachmentMatrix())
-      this.emitterExpirationTriggered = false
+      this.#refreshFrameTransforms()
+      this.#lastEmitterPosition.setFromMatrixPosition(this.currentAttachmentMatrix())
+      this.#emitterExpirationTriggered = false
       if (!reuseRenderer) {
-        this.textureStatusValue = {
+        this.#textureStatusValue = {
           state: 'loading',
           reference: this.config.texture,
           sourcePath: this.path
@@ -895,54 +1022,54 @@ export class ParticleEffectInstance {
       if (!hasRenderer) {
         // Keep the simulation alive while the source is being resolved, but do
         // not create a fallback render batch that could leak into a frame.
-        this.disposeRenderer()
+        this.#disposeRenderer()
       } else {
         // A current texture is a safe visual handoff while a replacement source
         // is loading. The new texture is committed atomically below.
-        if (reuseRenderer) commitBatch(this.renderer!, 0)
+        if (reuseRenderer) commitBatch(this.#renderer!, 0)
       }
-      this.emitterVariables = cloneVariables(this.baseVariables)
-      this.environment.variable = this.emitterVariables
-      this.randomizeEmitterVariables()
-      this.updateEmitterVariables()
-      for (const expression of this.compiledEmitterCreationExpressions)
+      this.emitterVariables = cloneVariables(this.#baseVariables)
+      this.#environment.variable = this.emitterVariables
+      this.#randomizeEmitterVariables()
+      this.#updateEmitterVariables()
+      for (const expression of this.#compiledEmitterCreationExpressions)
         this.evaluateCompiledEmitter(expression)
-      this.updateEmitterVariables()
-      if (this.preEffectExpression) this.evaluateEmitter(this.preEffectExpression)
-      this.initializeEmitterLoopState()
+      this.#updateEmitterVariables()
+      if (this.#preEffectExpression) this.evaluateEmitter(this.#preEffectExpression)
+      this.#initializeEmitterLoopState()
       this.triggerEvents(this.config.emitterCreationEvents)
-      this.triggerTimelineEntries(this.emitterTimelineEntries, -Number.EPSILON, 0)
+      this.triggerTimelineEntries(this.#emitterTimelineEntries, -Number.EPSILON, 0)
 
-      const initiallyActive = this.evaluateCompiledEmitter(this.compiledActivation) !== 0
-      const initiallyExpired = this.evaluateCompiledEmitter(this.compiledExpiration) !== 0
+      const initiallyActive = this.evaluateCompiledEmitter(this.#compiledActivation) !== 0
+      const initiallyExpired = this.evaluateCompiledEmitter(this.#compiledExpiration) !== 0
       if (this.config.rateMode === 'instant' && initiallyActive && !initiallyExpired) {
-        spawnParticles(this, this.loopAmount, false)
-        this.instantEmitted = true
+        spawnParticles(this, this.#loopAmount, false)
+        this.#instantEmitted = true
       }
-      if (initiallyActive && !initiallyExpired) this.runPreviewSpawner()
+      if (initiallyActive && !initiallyExpired) this.#runPreviewSpawner()
 
-      if (this.emitOne && this.config.rateMode === 'manual') {
-        this.manualVelocity = this.emitOne.velocity
-        this.spawnManually(1)
+      if (this.#emitOne && this.config.rateMode === 'manual') {
+        this.manualVelocity = this.#emitOne.velocity
+        this.#spawnManually(1)
         this.manualVelocity = undefined
       }
 
       // Creation has already run. Replay the edited effect before yielding to the
       // texture loader so later ticks and playback commands keep their ordering.
-      if (replayTime > 0 || (this.emitOne && this.uvHasAssignments && !reuseRenderer)) {
-        this.pendingUvUpload = !this.constantUv && !reuseRenderer
-        if (this.uvHasAssignments || this.pendingUvUpload) this.writeRenderBatch(null, false)
-        this.simulateFor(replayTime, false, replayChildren)
-        this.elapsedTime = replayTime
+      if (replayTime > 0 || (this.#emitOne && this.#uvHasAssignments && !reuseRenderer)) {
+        this.#pendingUvUpload = !this.#constantUv && !reuseRenderer
+        if (this.#uvHasAssignments || this.#pendingUvUpload) this.#writeRenderBatch(null, false)
+        this.#simulateFor(replayTime, false, replayChildren)
+        this.#elapsedTime = replayTime
       }
       if (!resume) this.pause()
     } finally {
-      if (this.activeParticle) this.leaveParticleContext(this.activeParticle, null)
-      this.stepping = false
+      if (this.#activeParticle) this.leaveParticleContext(this.#activeParticle, null)
+      this.#stepping = false
     }
     if (reuseRenderer) {
       if (replayTime > 0) this.flushRenderBatch()
-      else this.updateRenderBatch()
+      else this.#updateRenderBatch()
       if (this.options.onProfile) {
         this.options.onProfile({
           effectPath: this.path,
@@ -953,26 +1080,26 @@ export class ParticleEffectInstance {
           textureMs: 0,
           activeParticles: this.arena.activeCount,
           renderPreparationMs: this.profileRenderPreparationMs,
-          ...this.profileCounters()
+          ...this.#profileCounters()
         })
         this.profileSpawnMs = 0
         this.profileRenderPreparationMs = 0
         this.profileMolangMs = 0
-        this.resetProfileCounters()
+        this.#resetProfileCounters()
       }
       return
     }
 
     const textureStart = this.options.onProfile ? profileNow() : 0
-    const loaded = await this.loadTextureSource()
+    const loaded = await this.#loadTextureSource()
     if (
-      this.disposed ||
-      generation !== this.playGeneration ||
-      textureGeneration !== this.textureGeneration
+      this.#disposed ||
+      generation !== this.#playGeneration ||
+      textureGeneration !== this.#textureGeneration
     ) {
       return
     }
-    this.commitLoadedTexture(loaded)
+    this.#commitLoadedTexture(loaded)
     const onProfile = this.options.onProfile
     if (onProfile) {
       onProfile({
@@ -984,79 +1111,79 @@ export class ParticleEffectInstance {
         textureMs: profileNow() - textureStart,
         activeParticles: this.arena.activeCount,
         renderPreparationMs: this.profileRenderPreparationMs,
-        ...this.profileCounters()
+        ...this.#profileCounters()
       })
     }
     this.profileSpawnMs = 0
     this.profileRenderPreparationMs = 0
     this.profileMolangMs = 0
-    if (this.options.onProfile) this.resetProfileCounters()
+    if (this.options.onProfile) this.#resetProfileCounters()
   }
 
   stop(clearParticles = true, preserveRenderBatch = false) {
-    if (!this.disposed && (this.stepping || this.eventDepth))
+    if (!this.#disposed && (this.#stepping || this.#eventDepth))
       throw new Error(
         'Cannot stop, play or replace during a particle step. Wait for the step to finish.'
       )
-    this.playGeneration++
-    this.pendingUvUpload = false
-    this.textureGeneration++
-    this.enabled = false
-    this.emitting = false
-    this.completed = false
+    this.#playGeneration++
+    this.#pendingUvUpload = false
+    this.#textureGeneration++
+    this.#enabled = false
+    this.#emitting = false
+    this.#completed = false
     if (clearParticles) {
       this.arena.clear()
-      if (this.renderer && !preserveRenderBatch) {
-        commitBatch(this.renderer, 0)
+      if (this.#renderer && !preserveRenderBatch) {
+        commitBatch(this.#renderer, 0)
       }
     }
   }
 
   pause() {
-    this.enabled = false
-    this.emitting = false
+    this.#enabled = false
+    this.#emitting = false
   }
 
   async reset() {
-    if (this.disposed) return
+    if (this.#disposed) return
     await this.play(false)
   }
 
   emit(count = 1, velocity?: Vec3) {
-    if (this.disposed || !this.enabled || this.config.rateMode !== 'manual') return
-    const previous = this.stepping
-    const context = this.activeParticle
-    this.stepping = true
+    if (this.#disposed || !this.#enabled || this.config.rateMode !== 'manual') return
+    const previous = this.#stepping
+    const context = this.#activeParticle
+    this.#stepping = true
     this.manualVelocity = velocity
     try {
-      this.refreshFrameTransforms()
-      this.spawnManually(Math.max(0, Math.floor(count)))
-      if (this.pendingUvUpload) this.writeRenderBatch(null, false)
-      else this.updateRenderBatch()
+      this.#refreshFrameTransforms()
+      this.#spawnManually(Math.max(0, Math.floor(count)))
+      if (this.#pendingUvUpload) this.#writeRenderBatch(null, false)
+      else this.#updateRenderBatch()
     } finally {
       this.manualVelocity = undefined
-      if (this.activeParticle && this.activeParticle !== context)
-        this.leaveParticleContext(this.activeParticle, context)
-      this.stepping = previous
+      if (this.#activeParticle && this.#activeParticle !== context)
+        this.leaveParticleContext(this.#activeParticle, context)
+      this.#stepping = previous
     }
   }
 
   /** Spawn for a manual emitter when its preview spawner is due. */
-  private runPreviewSpawner() {
-    const spawner = this.previewSpawner
+  #runPreviewSpawner() {
+    const spawner = this.#previewSpawner
     if (!spawner || this.config.rateMode !== 'manual') return
     if (spawner.interval === undefined) {
       if (this.arena.activeCount > 0) return
     } else {
-      if (this.elapsedTime + 1e-9 < this.nextPreviewSpawn) return
-      this.nextPreviewSpawn = this.elapsedTime + Math.max(1 / 60, spawner.interval)
+      if (this.#elapsedTime + 1e-9 < this.#nextPreviewSpawn) return
+      this.#nextPreviewSpawn = this.#elapsedTime + Math.max(1 / 60, spawner.interval)
     }
     const maximum = Number(this.loopMaximum)
     const fallback = Number.isFinite(maximum) ? Math.min(400, Math.max(1, Math.floor(maximum))) : 20
-    this.spawnManually(Math.max(0, Math.floor(spawner.count ?? fallback)))
+    this.#spawnManually(Math.max(0, Math.floor(spawner.count ?? fallback)))
   }
 
-  private spawnManually(amount: number) {
+  #spawnManually(amount: number) {
     for (let index = 0; index < amount; index++) {
       const before = this.arena.activeCount
       spawnParticles(this, 1, true)
@@ -1072,21 +1199,21 @@ export class ParticleEffectInstance {
     preserveTime = true,
     replayChildren?: (time: number) => void
   ) {
-    if (this.disposed) return
-    const oldTime = this.replayTime()
-    const wasEnabled = this.enabled
+    if (this.#disposed) return
+    const oldTime = this.#replayTime()
+    const wasEnabled = this.#enabled
     const oldTextureReference = this.config.texture
     const oldMaterial = this.config.material
-    const hadRenderer = this.renderer !== null
+    const hadRenderer = this.#renderer !== null
     this.stop(true, hadRenderer)
     this.config = parseParticleDocument(document)
     this.diagnostics.length = 0
     this.diagnostics.push(...this.config.diagnostics)
-    this.rebuildConfigState()
+    this.#rebuildConfigState()
     if (!this.needsEmitterSnapshot && !this.needsParticleVariableReset) this.arena.resetVariables()
     const reloadTexture =
       oldTextureReference !== this.config.texture || oldMaterial !== this.config.material
-    await this.start(reloadTexture, preserveTime ? oldTime : 0, wasEnabled, replayChildren)
+    await this.#start(reloadTexture, preserveTime ? oldTime : 0, wasEnabled, replayChildren)
   }
 
   /**
@@ -1094,30 +1221,30 @@ export class ParticleEffectInstance {
    * the particles of earlier loops, so only the edited thing changes; past the
    * limit, whole loops are dropped to keep edits immediate.
    */
-  private replayTime(): number {
-    if (this.elapsedTime <= REPLAY_LIMIT_SECONDS) return this.elapsedTime
-    const period = this.loopActiveTime + this.loopSleepTime
-    if (!(period > 0) || this.time > REPLAY_LIMIT_SECONDS) return this.time
-    return this.time + Math.floor((REPLAY_LIMIT_SECONDS - this.time) / period) * period
+  #replayTime(): number {
+    if (this.#elapsedTime <= REPLAY_LIMIT_SECONDS) return this.#elapsedTime
+    const period = this.#loopActiveTime + this.#loopSleepTime
+    if (!(period > 0) || this.#time > REPLAY_LIMIT_SECONDS) return this.#time
+    return this.#time + Math.floor((REPLAY_LIMIT_SECONDS - this.#time) / period) * period
   }
 
   async updateTexture(source?: TextureSource) {
-    if (this.disposed) return
-    const generation = ++this.textureGeneration
-    const hasRenderer = this.renderer !== null
-    this.textureStatusValue = {
+    if (this.#disposed) return
+    const generation = ++this.#textureGeneration
+    const hasRenderer = this.#renderer !== null
+    this.#textureStatusValue = {
       state: 'loading',
       reference: this.config.texture,
       sourcePath: this.path
     }
     if (!hasRenderer) {
-      this.disposeRenderer()
+      this.#disposeRenderer()
     }
-    const loaded = await this.loadTextureSource(source)
-    if (this.disposed || generation !== this.textureGeneration) {
+    const loaded = await this.#loadTextureSource(source)
+    if (this.#disposed || generation !== this.#textureGeneration) {
       return
     }
-    this.commitLoadedTexture(loaded)
+    this.#commitLoadedTexture(loaded)
   }
 
   /**
@@ -1125,106 +1252,110 @@ export class ParticleEffectInstance {
    * rebuilt once when the seek ends instead of after every replayed step.
    */
   advance(step: number, jump = false) {
-    if (this.disposed || !this.enabled) return
-    const previous = this.stepping
-    const context = this.activeParticle
-    this.stepping = true
+    if (this.#disposed || !this.#enabled) return
+    const previous = this.#stepping
+    const context = this.#activeParticle
+    this.#stepping = true
     try {
-      this.advanceStep(step, jump)
+      this.#advanceStep(step, jump)
     } finally {
-      if (this.activeParticle && this.activeParticle !== context)
-        this.leaveParticleContext(this.activeParticle, context)
-      this.stepping = previous
+      if (this.#activeParticle && this.#activeParticle !== context)
+        this.leaveParticleContext(this.#activeParticle, context)
+      this.#stepping = previous
     }
   }
 
-  private advanceStep(step: number, jump: boolean) {
+  #advanceStep(step: number, jump: boolean) {
     const delta = Math.max(0, step)
-    this.beforeStep?.(this.elapsedTime + delta)
-    this.refreshFrameTransforms()
-    this.variableEpoch++
+    this.#beforeStep?.(this.#elapsedTime + delta)
+    this.#refreshFrameTransforms()
+    this.#variableEpoch++
     const simulationStart = this.options.onProfile ? profileNow() : 0
     // This is deliberately one coarse phase timer. Timing every compiled
     // expression would distort the hot path and defeat the benchmark.
     const molangPhaseStart = this.options.onProfile ? profileNow() : 0
-    const previousTime = this.time
+    const previousTime = this.#time
     const oneShot =
-      this.playback === 'once' || (!this.playback && this.config.lifetimeMode === 'once')
+      this.#playback === 'once' || (!this.#playback && this.config.lifetimeMode === 'once')
     const looping =
-      this.playback === 'looping' || (!this.playback && this.config.lifetimeMode === 'looping')
-    this.updateEmitterVariables(this.time)
-    for (const expression of this.compiledEmitterUpdateExpressions)
+      this.#playback === 'looping' || (!this.#playback && this.config.lifetimeMode === 'looping')
+    this.#updateEmitterVariables(this.#time)
+    for (const expression of this.#compiledEmitterUpdateExpressions)
       this.evaluateCompiledEmitter(expression)
-    this.updateEmitterVariables(this.time + delta)
-    const active = this.evaluateCompiledEmitter(this.compiledActivation) !== 0
-    const expired = this.evaluateCompiledEmitter(this.compiledExpiration) !== 0
-    const activeTime = this.loopActiveTime
-    const withinActiveWindow = (!oneShot && !looping) || this.time < activeTime
-    this.emitting = active && !expired && withinActiveWindow
+    this.#updateEmitterVariables(this.#time + delta)
+    const active = this.evaluateCompiledEmitter(this.#compiledActivation) !== 0
+    const expired = this.evaluateCompiledEmitter(this.#compiledExpiration) !== 0
+    const activeTime = this.#loopActiveTime
+    const withinActiveWindow = (!oneShot && !looping) || this.#time < activeTime
+    this.#emitting = active && !expired && withinActiveWindow
 
-    if (this.config.rateMode === 'instant' && this.emitting && !this.instantEmitted) {
-      spawnParticles(this, this.loopAmount, false)
-      this.instantEmitted = true
+    if (this.config.rateMode === 'instant' && this.#emitting && !this.#instantEmitted) {
+      spawnParticles(this, this.#loopAmount, false)
+      this.#instantEmitted = true
     }
 
-    if (this.emitting) this.runPreviewSpawner()
+    if (this.#emitting) this.#runPreviewSpawner()
 
-    if (this.emitting && this.config.rateMode === 'steady') {
+    if (this.#emitting && this.config.rateMode === 'steady') {
       const emissionDelta =
-        oneShot || looping ? Math.min(delta, Math.max(0, activeTime - this.time)) : delta
+        oneShot || looping ? Math.min(delta, Math.max(0, activeTime - this.#time)) : delta
       const maximum = Math.max(0, Math.min(this.maxParticleCapacity, Math.floor(this.loopMaximum)))
       if (this.arena.activeCount >= maximum) {
         // Bedrock's maximum is a cap on active particles, not a reservation
         // for future catch-up. Discard elapsed schedule time while full so
         // expired particles resume at the steady rate instead of producing a
         // burst for the entire period spent at capacity.
-        this.spawnAccumulator = 0
+        this.#spawnAccumulator = 0
       } else {
-        this.spawnAccumulator += emissionDelta
+        this.#spawnAccumulator += emissionDelta
         let emitted = 0
-        while (this.spawnAccumulator > 0 && this.arena.activeCount < maximum) {
+        while (this.#spawnAccumulator > 0 && this.arena.activeCount < maximum) {
           const rate = Math.max(
             0,
-            this.staticRate ?? this.evaluateCompiledEmitter(this.compiledRate)
+            this.#staticRate ?? this.evaluateCompiledEmitter(this.#compiledRate)
           )
           if (rate <= 0) {
-            this.spawnAccumulator = 0
+            this.#spawnAccumulator = 0
             break
           }
           const interval = 1 / rate
-          if (this.spawnAccumulator < interval) break
-          this.spawnAccumulator -= interval
+          if (this.#spawnAccumulator < interval) break
+          this.#spawnAccumulator -= interval
           spawnParticles(this, 1)
           emitted++
           // A malformed or extreme rate must not turn one host frame into an
           // unbounded loop. The arena maximum remains the authoritative cap.
           if (emitted >= this.maxParticleCapacity) break
         }
-        if (this.arena.activeCount >= maximum) this.spawnAccumulator = 0
+        if (this.arena.activeCount >= maximum) this.#spawnAccumulator = 0
       }
     }
 
     // Particle timeline and expiration events use the age at the end of the step.
-    this.elapsedTime += delta
+    this.#elapsedTime += delta
     // Particle data is read from the arena's typed-array columns. The column
     // object is stable; its arrays are re-read on every access because an
     // event handler may grow the arena while this loop runs.
     const columns = this.arena.columns
     const motion = this.config.motion
     const localPosition = this.config.emitterLocalSpace.position
-    const updateExpressions = this.compiledParticleUpdateExpressions
+    const updateExpressions = this.#compiledParticleUpdateExpressions
     const timeline = this.particleTimelineEntries
-    const staticExpiration = this.staticParticleExpiration
-    const staticAcceleration = this.compiledAcceleration.static
+    const staticExpiration = this.#staticParticleExpiration
+    const staticAcceleration = this.#compiledAcceleration.static
     const locatorBasis = this.attachment?.mode === 'locator'
     const hasWorldInteractions = this.hasParticleWorldInteractions
-    const staticDrag = this.staticDrag !== undefined ? Math.max(0, this.staticDrag) : undefined
+    const staticDrag = this.#staticDrag !== undefined ? Math.max(0, this.#staticDrag) : undefined
     const staticRotationAccelRad =
-      this.staticRotationAcceleration !== undefined
-        ? (this.staticRotationAcceleration * Math.PI) / 180
+      this.#staticRotationAcceleration !== undefined
+        ? (this.#staticRotationAcceleration * Math.PI) / 180
         : undefined
-    for (let particleIndex = 0; particleIndex < this.arena.activeCount;) {
-      const particle = this.arena.activeParticles[particleIndex]!
+    const replay = this.#replay
+    const skippedStep = this.#skippedStep ?? 0
+    // Random numbers have to be drawn in the order of all particles.
+    const particles = replay && skippedStep === 0 ? replay.staying : this.arena.activeParticles
+    for (let particleIndex = 0; particleIndex < particles.length;) {
+      const particle = particles[particleIndex]!
       const slot = particle.slot
       const offset = slot * 3
       // Only a sweep or travel trigger needs the previous point, and only
@@ -1234,6 +1365,14 @@ export class ParticleEffectInstance {
       const prevZ = hasWorldInteractions ? columns.worldPosition[offset + 2]! : 0
       const age = columns.age[slot]! + delta
       columns.age[slot] = age
+      if (replay?.isGone(slot)) {
+        if (age >= columns.lifetime[slot]!) this.#removeParticle(particle)
+        else {
+          this.#skipDraws(skippedStep)
+          particleIndex++
+        }
+        continue
+      }
       const previousParticle = this.enterParticleContext(particle)
       let removed = false
       for (let index = 0; index < updateExpressions.length; index++)
@@ -1249,10 +1388,10 @@ export class ParticleEffectInstance {
         columns.age[slot]! >= columns.lifetime[slot]! ||
         (staticExpiration !== undefined
           ? staticExpiration !== 0
-          : this.evaluateCompiledParticle(particle, this.compiledParticleExpiration) !== 0)
+          : this.evaluateCompiledParticle(particle, this.#compiledParticleExpiration) !== 0)
       ) {
         this.triggerEvents(this.config.particleExpirationEvents, particle)
-        this.removeParticle(particle)
+        this.#removeParticle(particle)
         removed = true
       } else {
         let parametricRotation = false
@@ -1281,7 +1420,7 @@ export class ParticleEffectInstance {
           } else {
             const acceleration = this.evaluateResolvedParticleVector(
               particle,
-              this.compiledAcceleration
+              this.#compiledAcceleration
             )
             if (localPosition) this.applyLocatorParticleBasis(acceleration)
             else acceleration.applyQuaternion(particle.spawnRotation)
@@ -1290,7 +1429,7 @@ export class ParticleEffectInstance {
             az = acceleration.z
           }
           const drag =
-            staticDrag ?? Math.max(0, this.evaluateCompiledParticle(particle, this.compiledDrag))
+            staticDrag ?? Math.max(0, this.evaluateCompiledParticle(particle, this.#compiledDrag))
           const velocities = localPosition ? columns.localVelocity : columns.worldVelocity
           const positions = localPosition ? columns.localPosition : columns.worldPosition
           const inherited = columns.inheritedLocalVelocity
@@ -1322,7 +1461,8 @@ export class ParticleEffectInstance {
 
           const rotationAcceleration =
             staticRotationAccelRad ??
-            (this.evaluateCompiledParticle(particle, this.compiledRotationAcceleration) * Math.PI) /
+            (this.evaluateCompiledParticle(particle, this.#compiledRotationAcceleration) *
+              Math.PI) /
               180
           const rotationRate = columns.rotationRate[slot]!
           columns.rotationRate[slot] =
@@ -1375,7 +1515,7 @@ export class ParticleEffectInstance {
           simulateWorldInteractions(this, particle, delta, prevX, prevY, prevZ)
         ) {
           this.triggerEvents(this.config.particleExpirationEvents, particle)
-          this.removeParticle(particle)
+          this.#removeParticle(particle)
           removed = true
         } else {
           this.updateParticleRenderData(particle)
@@ -1387,51 +1527,53 @@ export class ParticleEffectInstance {
       if (!removed) particleIndex++
     }
 
-    this.simulateEmitterTravel()
+    replay?.finishStep(skippedStep === 0 ? this.arena : null)
+
+    this.#simulateEmitterTravel()
 
     if (this.options.onProfile) this.profileMolangMs += profileNow() - molangPhaseStart
 
-    this.time += delta
-    this.updateEmitterVariables()
-    this.triggerTimelineEntries(this.emitterTimelineEntries, previousTime, this.time)
-    if (oneShot && this.time >= activeTime) {
-      this.emitting = false
-      this.triggerEmitterExpirationEvents()
+    this.#time += delta
+    this.#updateEmitterVariables()
+    this.triggerTimelineEntries(this.#emitterTimelineEntries, previousTime, this.#time)
+    if (oneShot && this.#time >= activeTime) {
+      this.#emitting = false
+      this.#triggerEmitterExpirationEvents()
     }
-    const loopEnd = activeTime + this.loopSleepTime
-    if (looping && loopEnd > 0 && this.time >= loopEnd) {
-      this.time = 0
-      this.spawnAccumulator = 0
-      this.emitting = false
-      this.instantEmitted = false
-      this.emitterTravelledDistance = 0
-      this.loopingEmitterTravelledDistance.fill(0)
-      this.emitterExpirationTriggered = false
-      this.randomizeEmitterVariables()
-      this.updateEmitterVariables()
-      for (const expression of this.compiledEmitterCreationExpressions)
+    const loopEnd = activeTime + this.#loopSleepTime
+    if (looping && loopEnd > 0 && this.#time >= loopEnd) {
+      this.#time = 0
+      this.#spawnAccumulator = 0
+      this.#emitting = false
+      this.#instantEmitted = false
+      this.#emitterTravelledDistance = 0
+      this.#loopingEmitterTravelledDistance.fill(0)
+      this.#emitterExpirationTriggered = false
+      this.#randomizeEmitterVariables()
+      this.#updateEmitterVariables()
+      for (const expression of this.#compiledEmitterCreationExpressions)
         this.evaluateCompiledEmitter(expression)
-      this.updateEmitterVariables()
-      this.initializeEmitterLoopState()
+      this.#updateEmitterVariables()
+      this.#initializeEmitterLoopState()
       this.triggerEvents(this.config.emitterCreationEvents)
-      this.triggerTimelineEntries(this.emitterTimelineEntries, -Number.EPSILON, 0)
+      this.triggerTimelineEntries(this.#emitterTimelineEntries, -Number.EPSILON, 0)
       const loopActive =
-        this.evaluateCompiledEmitter(this.compiledActivation) !== 0 &&
-        this.evaluateCompiledEmitter(this.compiledExpiration) === 0
-      this.emitting = loopActive
+        this.evaluateCompiledEmitter(this.#compiledActivation) !== 0 &&
+        this.evaluateCompiledEmitter(this.#compiledExpiration) === 0
+      this.#emitting = loopActive
       if (this.config.rateMode === 'instant' && loopActive) {
-        spawnParticles(this, this.loopAmount, false)
-        this.instantEmitted = true
+        spawnParticles(this, this.#loopAmount, false)
+        this.#instantEmitted = true
       }
     }
     if (expired) {
-      this.emitting = false
-      this.triggerEmitterExpirationEvents()
+      this.#emitting = false
+      this.#triggerEmitterExpirationEvents()
     }
     const simulationMs = this.options.onProfile ? profileNow() - simulationStart : 0
     const batchStart = this.options.onProfile ? profileNow() : 0
-    if (!jump && !this.pendingUvUpload) this.updateRenderBatch()
-    else if (this.uvHasAssignments || this.pendingUvUpload) this.writeRenderBatch(null, false)
+    if (!jump && !this.#pendingUvUpload) this.#updateRenderBatch()
+    else if (this.#uvHasAssignments || this.#pendingUvUpload) this.#writeRenderBatch(null, false)
     const batchMs = this.options.onProfile ? profileNow() - batchStart : 0
     const onProfile = this.options.onProfile
     if (onProfile) {
@@ -1443,32 +1585,32 @@ export class ParticleEffectInstance {
         batchMs,
         activeParticles: this.arena.activeCount,
         renderPreparationMs: this.profileRenderPreparationMs + batchMs,
-        ...this.profileCounters()
+        ...this.#profileCounters()
       })
     }
     this.profileSpawnMs = 0
     this.profileRenderPreparationMs = 0
     this.profileMolangMs = 0
-    if (this.options.onProfile) this.resetProfileCounters()
-    if (!this.emitting && this.arena.activeCount === 0 && (oneShot || expired)) {
-      this.enabled = false
-      this.completed = true
+    if (this.options.onProfile) this.#resetProfileCounters()
+    if (!this.#emitting && this.arena.activeCount === 0 && (oneShot || expired)) {
+      this.#enabled = false
+      this.#completed = true
     }
   }
 
   async seek(time: number, isCurrent: () => boolean = () => true) {
-    if (this.disposed || !isCurrent()) return
+    if (this.#disposed || !isCurrent()) return
     const target = Math.max(0, time)
     // A restart that needs a texture must restore time before the load yields
     // to later seeks, ticks or a pause.
-    if (this.textureStatusValue.state === 'loading') return this.start(false, target)
+    if (this.#textureStatusValue.state === 'loading') return this.#start(false, target)
     this.stop(true)
     const restart = this.play(false)
-    const generation = this.playGeneration
+    const generation = this.#playGeneration
     await restart
-    if (this.disposed || !isCurrent() || generation !== this.playGeneration) return
-    this.simulateFor(target)
-    this.elapsedTime = target
+    if (this.#disposed || !isCurrent() || generation !== this.#playGeneration) return
+    this.#simulateFor(target)
+    this.#elapsedTime = target
   }
 
   /**
@@ -1478,39 +1620,76 @@ export class ParticleEffectInstance {
    * when `time` is behind the absolute simulation time, where a replay is required.
    */
   seekForward(time: number, replay = false): boolean {
-    if (this.disposed) return true
-    const delta = time - this.elapsedTime
+    if (this.#disposed) return true
+    const delta = time - this.#elapsedTime
     if (!(delta >= -1e-9)) return false
     // Paused emitters are disabled; a finished one-shot stays finished.
-    const paused = replay && !this.enabled && !this.completed
-    if (!this.completed) this.enabled = true
+    const paused = replay && !this.#enabled && !this.#completed
+    if (!this.#completed) this.#enabled = true
     // Subtracting successive replay times can shorten a full step by an
     // ulp, enough to miss an emission at a whole-particle threshold.
     const step = this.options.fixedStep ?? 1 / 60
-    this.simulateFor(replay && Math.abs(delta - step) < 1e-9 ? step : Math.max(0, delta), !replay)
-    this.elapsedTime = time
+    this.#simulateFor(replay && Math.abs(delta - step) < 1e-9 ? step : Math.max(0, delta), !replay)
+    this.#elapsedTime = time
     if (paused) this.pause()
     return true
   }
 
-  private simulateFor(duration: number, publish = true, replayChildren?: (time: number) => void) {
-    let current = 0
+  #simulateFor(duration: number, publish = true, replayChildren?: (time: number) => void) {
     const step = Math.max(1e-6, this.options.fixedStep ?? 1 / 60)
-    while (current + step <= duration) {
-      this.advance(step, true)
-      current += step
-      replayChildren?.(current)
+    let wholeSteps = 0
+    let current = 0
+    for (; current + step <= duration; current += step) wholeSteps++
+    const hasRest = duration > current + 1e-9
+    // Only the last step is seen.
+    const unseenSteps = hasRest ? wholeSteps : wholeSteps - 1
+    if (
+      unseenSteps > 1 &&
+      this.#skippedStep !== null &&
+      !this.#pendingUvUpload &&
+      !this.onParticleRemoved
+    ) {
+      const { activeParticles, columns } = this.arena
+      this.#replay = new ParticleReplay(unseenSteps, step, this.maxParticleCapacity)
+      for (const particle of activeParticles)
+        this.#replay.add(particle, columns.age[particle.slot]!, columns.lifetime[particle.slot]!)
     }
-    if (duration > current + 1e-9) {
-      this.advance(duration - current, true)
-      replayChildren?.(duration)
+    try {
+      current = 0
+      for (let index = 0; index < wholeSteps; index++) {
+        this.#unseen = index < unseenSteps
+        if (!this.#unseen) this.#replay = null
+        this.advance(step, true)
+        // A host can pause from an event, and then sees the particles as they are now.
+        if (this.#unseen && !this.#enabled && this.#skippedLook !== null) this.#updateLooks()
+        current += step
+        replayChildren?.(current)
+      }
+      if (hasRest) {
+        this.#unseen = false
+        this.#replay = null
+        this.advance(duration - current, true)
+        replayChildren?.(duration)
+      }
+    } finally {
+      this.#unseen = false
+      this.#replay = null
     }
     if (publish) this.flushRenderBatch()
   }
 
+  #updateLooks() {
+    for (let index = 0; index < this.arena.activeCount; index++) {
+      const particle = this.arena.activeParticles[index]!
+      const previous = this.enterParticleContext(particle)
+      this.#updateLook(particle)
+      this.leaveParticleContext(particle, previous)
+    }
+  }
+
   /** Publish simulation changes after a sequence of batched advance steps. */
   flushRenderBatch() {
-    this.updateRenderBatch(this.renderer, this.uvHasAssignments)
+    this.#updateRenderBatch(this.#renderer, this.#uvHasAssignments)
   }
 
   /** A simulation step updates each particle itself. Only capture camera state here. */
@@ -1520,9 +1699,9 @@ export class ParticleEffectInstance {
   }
 
   updateFacingRotation(camera: Camera, updateBatch = true) {
-    if (this.disposed) return
+    if (this.#disposed) return
     this.prepareCamera(camera)
-    this.refreshFrameTransforms()
+    this.#refreshFrameTransforms()
     const rotateWithCamera = this.facingMode === 'rotate_xyz'
     const columns = this.arena.columns
     for (let index = 0; index < this.arena.activeCount; index++) {
@@ -1530,7 +1709,7 @@ export class ParticleEffectInstance {
       this.updateWorldPosition(particle)
       if (rotateWithCamera) {
         this.spinQuaternion.setFromAxisAngle(this.spinAxis, columns.rotation[particle.slot]!)
-        this.tempRenderQuaternion
+        this.#tempRenderQuaternion
           .copy(this.cameraQuaternion)
           .multiply(this.spinQuaternion)
           .toArray(columns.worldQuaternion, particle.slot * 4)
@@ -1540,32 +1719,32 @@ export class ParticleEffectInstance {
         this.leaveParticleContext(particle, previousParticle)
       }
     }
-    if (updateBatch) this.updateRenderBatch()
+    if (updateBatch) this.#updateRenderBatch()
   }
 
   dispose() {
-    if (this.disposed) return
-    this.disposed = true
+    if (this.#disposed) return
+    this.#disposed = true
     this.stop(true)
-    for (const release of this.pendingTextureReleases) release()
-    this.pendingTextureReleases.clear()
-    this.disposeRenderer()
+    for (const release of this.#pendingTextureReleases) release()
+    this.#pendingTextureReleases.clear()
+    this.#disposeRenderer()
   }
 
   /** Commit a completed texture only after the replacement batch is prepared. */
-  private commitLoadedTexture(loaded: TextureLoadResult) {
+  #commitLoadedTexture(loaded: TextureLoadResult) {
     const next = createRenderer(loaded.texture, this.arena.capacity, this.config.material)
 
     // Populate the new stream before swapping it into the draw list.
-    this.prepareTextureRenderData(next)
-    this.renderer = next
-    this.textureStatusValue = loaded.status
-    this.recordTextureStatus(loaded.status)
+    this.#prepareTextureRenderData(next)
+    this.#renderer = next
+    this.#textureStatusValue = loaded.status
+    this.#recordTextureStatus(loaded.status)
   }
 
-  private prepareTextureRenderData(bundle: RendererBundle) {
-    if (this.pendingUvUpload) {
-      this.pendingUvUpload = false
+  #prepareTextureRenderData(bundle: RendererBundle) {
+    if (this.#pendingUvUpload) {
+      this.#pendingUvUpload = false
       const [rawX, rawY] = this.config.textureSizeFromImage
       if (
         (rawX || rawY) &&
@@ -1574,7 +1753,7 @@ export class ParticleEffectInstance {
         const image = bundle.texture
         const width = Math.max(1, number(image?.width, 1))
         const height = Math.max(1, number(image?.height, 1))
-        const rect = this.uvRect
+        const rect = this.#uvRect
         for (let index = 0; index < this.arena.activeCount; index++) {
           const particle = this.arena.activeParticles[index]!
           writeUvRect(
@@ -1596,16 +1775,16 @@ export class ParticleEffectInstance {
           }
         }
       }
-      this.updateRenderBatch(bundle, true)
+      this.#updateRenderBatch(bundle, true)
       return
     }
     for (let index = 0; index < this.arena.activeCount; index++) {
       this.arena.activeParticles[index]!.uvReady = false
     }
-    this.updateRenderBatch(bundle)
+    this.#updateRenderBatch(bundle)
   }
 
-  private trackTextureSource(source: TextureSource | null | undefined): (() => void) | undefined {
+  #trackTextureSource(source: TextureSource | null | undefined): (() => void) | undefined {
     if (
       !source ||
       typeof source === 'string' ||
@@ -1619,25 +1798,25 @@ export class ParticleEffectInstance {
     const release = () => {
       if (released) return
       released = true
-      this.pendingTextureReleases.delete(release)
+      this.#pendingTextureReleases.delete(release)
       source.release?.()
     }
-    this.pendingTextureReleases.add(release)
+    this.#pendingTextureReleases.add(release)
     return release
   }
 
-  private async loadTextureSource(source?: TextureSource): Promise<TextureLoadResult> {
+  async #loadTextureSource(source?: TextureSource): Promise<TextureLoadResult> {
     // The resolver Promise is the pending state. A resolver that is waiting for
     // an asset replacement must remain unresolved; null is a confirmed miss.
     let resolvedSource: TextureSource | null | undefined = source
-    if (resolvedSource === undefined && this.assets.resolveTexture && this.config.texture) {
+    if (resolvedSource === undefined && this.#assets.resolveTexture && this.config.texture) {
       try {
-        resolvedSource = await this.assets.resolveTexture(this.config.texture, this.path)
+        resolvedSource = await this.#assets.resolveTexture(this.config.texture, this.path)
       } catch {
         resolvedSource = null
       }
     }
-    const releaseSource = this.trackTextureSource(resolvedSource)
+    const releaseSource = this.#trackTextureSource(resolvedSource)
     try {
       return await loadTexture(resolvedSource, this.config.texture, this.path)
     } finally {
@@ -1645,8 +1824,8 @@ export class ParticleEffectInstance {
     }
   }
 
-  private disposeRenderer() {
-    this.renderer = null
+  #disposeRenderer() {
+    this.#renderer = null
   }
 
   updateWorldPosition(particle: ParticleState) {
@@ -1657,7 +1836,7 @@ export class ParticleEffectInstance {
       const matrix = this.config.emitterLocalSpace.position
         ? this.currentAttachmentMatrix()
         : particle.spawnMatrix
-      const position = this.tempPosition.fromArray(columns.localPosition, offset)
+      const position = this.#tempPosition.fromArray(columns.localPosition, offset)
       if (this.parametricMotionEnabled)
         position.addScaledVector(
           this.tempAxis.fromArray(columns.inheritedLocalVelocity, offset),
@@ -1671,10 +1850,10 @@ export class ParticleEffectInstance {
       position.toArray(columns.worldPosition, offset)
       const rotation = this.config.emitterLocalSpace.rotation
         ? this.config.emitterLocalSpace.position
-          ? this.attachmentRotation
+          ? this.#attachmentRotation
           : this.tempEmitterQuaternion.setFromRotationMatrix(matrix)
         : particle.spawnRotation
-      this.tempPosition
+      this.#tempPosition
         .fromArray(columns.localVelocity, offset)
         .applyQuaternion(rotation)
         .add(this.tempAxis.fromArray(columns.inheritedVelocity, offset))
@@ -1686,26 +1865,28 @@ export class ParticleEffectInstance {
    * Re-read the attachment and camera transforms. Neither moves while one step
    * runs, so particle loops use these copies.
    */
-  private refreshFrameTransforms() {
-    this.attachmentMatrixReady = false
+  #refreshFrameTransforms() {
+    this.#attachmentMatrixReady = false
     this.currentAttachmentMatrix()
-    if (this.camera) this.cameraPosition.setFromMatrixPosition(worldMatrix(this.camera))
+    // Only the look of a particle depends on the camera.
+    if (this.camera && !(this.#unseen && this.#skippedLook !== null))
+      this.cameraPosition.setFromMatrixPosition(worldMatrix(this.camera))
   }
 
   currentAttachmentMatrix(): Affine {
-    if (this.attachmentMatrixReady) return this.cachedAttachmentMatrix
+    if (this.#attachmentMatrixReady) return this.#cachedAttachmentMatrix
     const transform = this.attachment?.transform
-    if (!transform) this.cachedAttachmentMatrix.identity()
+    if (!transform) this.#cachedAttachmentMatrix.identity()
     else {
-      this.cachedAttachmentMatrix.copy(worldMatrix(transform))
+      this.#cachedAttachmentMatrix.copy(worldMatrix(transform))
     }
-    this.attachmentRotation.setFromRotationMatrix(this.cachedAttachmentMatrix)
+    this.#attachmentRotation.setFromRotationMatrix(this.#cachedAttachmentMatrix)
     if (transform && this.facingPlane)
       this.emitterPlaneRotation
-        .setFromRotationMatrix(this.cachedAttachmentMatrix, true)
+        .setFromRotationMatrix(this.#cachedAttachmentMatrix, true)
         .multiply(this.facingPlane)
-    this.attachmentMatrixReady = true
-    return this.cachedAttachmentMatrix
+    this.#attachmentMatrixReady = true
+    return this.#cachedAttachmentMatrix
   }
 
   /** Apply Bedrock's locator-local particle basis without changing texture UVs. */
@@ -1717,56 +1898,56 @@ export class ParticleEffectInstance {
   }
 
   evaluateEmitter(expression: string | number): number {
-    return this.evaluateCompiledEmitter(compileExpression(this.molang, expression))
+    return this.evaluateCompiledEmitter(compileExpression(this.#molang, expression))
   }
 
   evaluateCompiledEmitter(cached: CachedExpression): number {
-    this.noteExpression(cached)
+    this.#noteExpression(cached)
     if (cached.literal !== undefined) return cached.literal
     if (cached.staticValue !== undefined) return cached.staticValue
-    const previousVariable = this.environment.variable
-    this.environment.variable = this.emitterVariables
-    const result = cached.program?.run(this.environment)
-    if (cached.hasAssignments) this.syncEmitterSlots()
-    this.environment.variable = previousVariable
+    const previousVariable = this.#environment.variable
+    this.#environment.variable = this.emitterVariables
+    const result = cached.program?.run(this.#environment)
+    if (cached.hasAssignments) this.#syncEmitterSlots()
+    this.#environment.variable = previousVariable
     return number(result)
   }
 
   evaluateParticle(particle: ParticleState, expression: string | number): number {
-    return this.evaluateCompiledParticle(particle, compileExpression(this.molang, expression))
+    return this.evaluateCompiledParticle(particle, compileExpression(this.#molang, expression))
   }
 
   evaluateCompiledParticle(particle: ParticleState, cached: CachedExpression): number {
-    this.noteExpression(cached)
+    this.#noteExpression(cached)
     if (cached.literal !== undefined) return cached.literal
     if (cached.staticValue !== undefined) return cached.staticValue
-    const previous = this.activeParticle
+    const previous = this.#activeParticle
     if (previous !== particle) {
-      this.activeParticle = particle
+      this.#activeParticle = particle
       this.setParticleVariables(particle)
     }
     if (cached.hasAssignments && particle.variablesShared) {
       particle.variables = cloneVariables(particle.variables)
-      this.environment.variable = particle.variables
+      this.#environment.variable = particle.variables
       particle.variablesShared = false
-      if (this.options.onProfile) this.profileVariableScopeCopies++
+      if (this.options.onProfile) this.#profileVariableScopeCopies++
     }
-    const result = cached.program?.run(this.environment, this.slotValues)
+    const result = cached.program?.run(this.#environment, this.#slotValues)
     if (previous !== particle) {
-      this.activeParticle = previous
+      this.#activeParticle = previous
       if (previous) {
         this.setParticleVariables(previous)
       } else {
-        this.environment.variable = this.emitterVariables
+        this.#environment.variable = this.emitterVariables
       }
     }
     return number(result)
   }
 
   enterParticleContext(particle: ParticleState): ParticleState | null {
-    const previous = this.activeParticle
+    const previous = this.#activeParticle
     if (previous !== particle) {
-      this.activeParticle = particle
+      this.#activeParticle = particle
       this.setParticleVariables(particle)
     }
     return previous
@@ -1774,11 +1955,11 @@ export class ParticleEffectInstance {
 
   leaveParticleContext(particle: ParticleState, previous: ParticleState | null) {
     if (previous !== particle) {
-      this.activeParticle = previous
+      this.#activeParticle = previous
       if (previous) {
         this.setParticleVariables(previous)
       } else {
-        this.environment.variable = this.emitterVariables
+        this.#environment.variable = this.emitterVariables
       }
     }
   }
@@ -1796,10 +1977,10 @@ export class ParticleEffectInstance {
     return target
   }
 
-  private syncEmitterSlots() {
-    const slots = this.slotValues
+  #syncEmitterSlots() {
+    const slots = this.#slotValues
     const emitter = this.emitterVariables
-    slots[SLOT_EMITTER_AGE] = number(emitter.emitter_age, this.time)
+    slots[SLOT_EMITTER_AGE] = number(emitter.emitter_age, this.#time)
     slots[SLOT_EMITTER_LIFETIME] = number(emitter.emitter_lifetime, 0)
     slots[SLOT_EMITTER_RANDOM_1] = number(emitter.emitter_random_1, 0)
     slots[SLOT_EMITTER_RANDOM_2] = number(emitter.emitter_random_2, 0)
@@ -1807,43 +1988,43 @@ export class ParticleEffectInstance {
     slots[SLOT_EMITTER_RANDOM_4] = number(emitter.emitter_random_4, 0)
   }
 
-  private updateEmitterVariables(age = this.time) {
+  #updateEmitterVariables(age = this.#time) {
     this.emitterVariables.emitter_age = age
     this.emitterVariables.emitterage = age
     if (!('emitter_lifetime' in this.emitterVariables)) this.emitterVariables.emitter_lifetime = 0
     if (!('emitterlifetime' in this.emitterVariables))
       this.emitterVariables.emitterlifetime = this.emitterVariables.emitter_lifetime
-    this.slotValues[SLOT_EMITTER_AGE] = age
-    this.slotValues[SLOT_EMITTER_LIFETIME] = number(this.emitterVariables.emitter_lifetime, 0)
+    this.#slotValues[SLOT_EMITTER_AGE] = age
+    this.#slotValues[SLOT_EMITTER_LIFETIME] = number(this.emitterVariables.emitter_lifetime, 0)
   }
 
   /** Snapshot the emitter-loop components at the point Bedrock evaluates them.
    * In particular, active/sleep time, instant amount, and max_particles are
    * not re-evaluated on every render frame. */
-  private initializeEmitterLoopState() {
-    this.loopActiveTime = Math.max(
+  #initializeEmitterLoopState() {
+    this.#loopActiveTime = Math.max(
       0,
-      this.staticActiveTime ?? this.evaluateCompiledEmitter(this.compiledActiveTime)
+      this.#staticActiveTime ?? this.evaluateCompiledEmitter(this.#compiledActiveTime)
     )
-    this.loopSleepTime = Math.max(
+    this.#loopSleepTime = Math.max(
       0,
-      this.staticSleepTime ?? this.evaluateCompiledEmitter(this.compiledSleepTime)
+      this.#staticSleepTime ?? this.evaluateCompiledEmitter(this.#compiledSleepTime)
     )
-    this.loopAmount = Math.max(
+    this.#loopAmount = Math.max(
       0,
-      this.staticAmount ?? this.evaluateCompiledEmitter(this.compiledAmount)
+      this.#staticAmount ?? this.evaluateCompiledEmitter(this.#compiledAmount)
     )
     this.loopMaximum = Math.max(
       0,
-      this.staticMaximum ?? this.evaluateCompiledEmitter(this.compiledMaximum)
+      this.#staticMaximum ?? this.evaluateCompiledEmitter(this.compiledMaximum)
     )
-    this.emitterVariables.emitter_lifetime = this.loopActiveTime
-    this.emitterVariables.emitterlifetime = this.loopActiveTime
-    this.slotValues[SLOT_EMITTER_LIFETIME] = this.loopActiveTime
+    this.emitterVariables.emitter_lifetime = this.#loopActiveTime
+    this.emitterVariables.emitterlifetime = this.#loopActiveTime
+    this.#slotValues[SLOT_EMITTER_LIFETIME] = this.#loopActiveTime
   }
 
-  private randomizeEmitterVariables() {
-    const slots = this.slotValues
+  #randomizeEmitterVariables() {
+    const slots = this.#slotValues
     for (let index = 0; index < 4; index++) {
       const value = this.random.next()
       this.emitterVariables[`emitter_random_${index + 1}`] = value
@@ -1852,9 +2033,9 @@ export class ParticleEffectInstance {
     }
   }
 
-  private triggerEmitterExpirationEvents() {
-    if (this.emitterExpirationTriggered) return
-    this.emitterExpirationTriggered = true
+  #triggerEmitterExpirationEvents() {
+    if (this.#emitterExpirationTriggered) return
+    this.#emitterExpirationTriggered = true
     this.triggerEvents(this.config.emitterExpirationEvents)
   }
 
@@ -1866,7 +2047,7 @@ export class ParticleEffectInstance {
     if (names.length === 0) return emptyQueuedEffects
     const effects: QueuedParticleEffect[] = []
     for (const name of names) {
-      this.runEventDefinition(name, particle, deferEffects, effects)
+      this.#runEventDefinition(name, particle, deferEffects, effects)
     }
     if (particle) {
       // Event expressions run on the emitter, but the firing particle must
@@ -1881,8 +2062,8 @@ export class ParticleEffectInstance {
   }
 
   // Reuse frames across triggers. Named events can form chains deeper than the JS stack.
-  private pushEvent(definition: unknown, name: string) {
-    const frame = (this.eventStack[this.eventDepth] ??= {
+  #pushEvent(definition: unknown, name: string) {
+    const frame = (this.#eventStack[this.#eventDepth] ??= {
       definition,
       name,
       index: 0,
@@ -1892,16 +2073,16 @@ export class ParticleEffectInstance {
     frame.name = name
     frame.index = 0
     frame.randomized = false
-    this.eventDepth++
+    this.#eventDepth++
   }
 
-  private popEvent() {
-    const frame = this.eventStack[--this.eventDepth]!
+  #popEvent() {
+    const frame = this.#eventStack[--this.#eventDepth]!
     frame.definition = undefined
     frame.name = ''
   }
 
-  private reportEventLimit(name: string, reason: string) {
+  #reportEventLimit(name: string, reason: string) {
     this.addDiagnosticOnce({
       severity: 'warning',
       code: 'particle-event-limit',
@@ -1911,21 +2092,21 @@ export class ParticleEffectInstance {
     })
   }
 
-  private runEventDefinition(
+  #runEventDefinition(
     name: string,
     particle: ParticleState | undefined,
     deferEffects: boolean,
     effects: QueuedParticleEffect[]
   ) {
     // A reentrant trigger from a host callback starts an independent path.
-    const start = this.eventDepth
+    const start = this.#eventDepth
     let visits = 0
-    this.pushEvent(this.config.events[name], name)
+    this.#pushEvent(this.config.events[name], name)
     try {
-      while (this.eventDepth > start) {
-        const frame = this.eventStack[this.eventDepth - 1]!
+      while (this.#eventDepth > start) {
+        const frame = this.#eventStack[this.#eventDepth - 1]!
         if (frame.index === 0 && ++visits > maxEventVisits) {
-          this.reportEventLimit(name, `after ${maxEventVisits} visits`)
+          this.#reportEventLimit(name, `after ${maxEventVisits} visits`)
           return
         }
         const definition = frame.definition
@@ -1933,11 +2114,11 @@ export class ParticleEffectInstance {
           const target = this.config.events[definition]
           // A sequence would repeat every spawn before the back-edge. A weighted
           // choice can terminate on a later visit, so only the budget applies across it.
-          for (let i = this.eventDepth - 2; i >= start; i--) {
-            const parent = this.eventStack[i]!
+          for (let i = this.#eventDepth - 2; i >= start; i--) {
+            const parent = this.#eventStack[i]!
             if (parent.randomized) break
             if (parent.definition === target) {
-              this.reportEventLimit(name, 'because it references itself')
+              this.#reportEventLimit(name, 'because it references itself')
               return
             }
           }
@@ -1945,7 +2126,7 @@ export class ParticleEffectInstance {
           continue
         } else if (Array.isArray(definition)) {
           if (frame.index < definition.length) {
-            this.pushEvent(definition[frame.index++], frame.name)
+            this.#pushEvent(definition[frame.index++], frame.name)
             continue
           }
         } else if (definition && typeof definition === 'object') {
@@ -1955,28 +2136,28 @@ export class ParticleEffectInstance {
           const sequence = Array.isArray(event.sequence) ? event.sequence : undefined
           if (sequence && frame.index < sequence.length) {
             const index = frame.index++
-            this.pushEvent(sequence[index], `${frame.name}.${index}`)
+            this.#pushEvent(sequence[index], `${frame.name}.${index}`)
             continue
           }
           if (frame.index === (sequence?.length ?? 0) && Array.isArray(event.randomize)) {
-            const choice = this.chooseEvent(event.randomize, particle)
+            const choice = this.#chooseEvent(event.randomize, particle)
             if (choice !== undefined) {
               frame.index++
               frame.randomized = true
-              this.pushEvent(choice, frame.name)
+              this.#pushEvent(choice, frame.name)
               continue
             }
           }
-          this.finishEvent(event, frame.name, particle, deferEffects, effects)
+          this.#finishEvent(event, frame.name, particle, deferEffects, effects)
         }
-        this.popEvent()
+        this.#popEvent()
       }
     } finally {
-      while (this.eventDepth > start) this.popEvent()
+      while (this.#eventDepth > start) this.#popEvent()
     }
   }
 
-  private chooseEvent(entries: unknown[], particle: ParticleState | undefined) {
+  #chooseEvent(entries: unknown[], particle: ParticleState | undefined) {
     if (entries.length > 0) {
       const choices = entries.map(entry => {
         const object =
@@ -2001,7 +2182,7 @@ export class ParticleEffectInstance {
     }
   }
 
-  private finishEvent(
+  #finishEvent(
     event: Record<string, unknown>,
     eventName: string,
     particle: ParticleState | undefined,
@@ -2060,7 +2241,7 @@ export class ParticleEffectInstance {
               ? this.evaluateParticle(particle, value)
               : this.evaluateEmitter(value)
             : fallback
-        this.soundHandler?.({
+        this.#soundHandler?.({
           name: eventName,
           sound: soundName,
           position: particle
@@ -2069,7 +2250,7 @@ export class ParticleEffectInstance {
                 particle.worldPosition.y / BEDROCK_MODEL_UNITS_PER_BLOCK,
                 particle.worldPosition.z / BEDROCK_MODEL_UNITS_PER_BLOCK
               ]
-            : this.emitterPosition(),
+            : this.#emitterPosition(),
           volume: evaluate(soundRecord.volume),
           pitch: evaluate(soundRecord.pitch),
           sourcePath: this.path,
@@ -2093,7 +2274,7 @@ export class ParticleEffectInstance {
             particle.worldPosition.y / BEDROCK_MODEL_UNITS_PER_BLOCK,
             particle.worldPosition.z / BEDROCK_MODEL_UNITS_PER_BLOCK
           ] as Vec3)
-        : this.emitterPosition())
+        : this.#emitterPosition())
     const eventVelocity =
       velocity ??
       (particle
@@ -2103,7 +2284,7 @@ export class ParticleEffectInstance {
             particle.worldVelocity.z / BEDROCK_MODEL_UNITS_PER_BLOCK
           ] as Vec3)
         : undefined)
-    this.eventHandler?.({
+    this.#eventHandler?.({
       name: effect.name,
       effect: effect.effect,
       type: effect.type,
@@ -2113,15 +2294,15 @@ export class ParticleEffectInstance {
       preEffectExpression: effect.preEffectExpression,
       sourcePath: this.path,
       clock: this.clock,
-      clockTime: this.clockStart == null ? undefined : this.clockStart + this.elapsedTime,
-      sourceTime: this.elapsedTime,
+      clockTime: this.clockStart == null ? undefined : this.clockStart + this.#elapsedTime,
+      sourceTime: this.#elapsedTime,
       sourceInstance: this,
       // Each child draws its own seed, so chained copies differ but replay the same.
       seed: Math.floor(this.random.next() * 0x100000000)
     })
   }
 
-  private emitterPosition(): Vec3 {
+  #emitterPosition(): Vec3 {
     const position = this.tempEmitterPosition.setFromMatrixPosition(this.currentAttachmentMatrix())
     if (this.eventPosition) position.add(this.eventPosition)
     return [
@@ -2131,34 +2312,34 @@ export class ParticleEffectInstance {
     ]
   }
 
-  private simulateEmitterTravel() {
-    if (!this.hasEmitterTravelEvents) return
+  #simulateEmitterTravel() {
+    if (!this.#hasEmitterTravelEvents) return
     const current = this.tempEmitterPosition.setFromMatrixPosition(this.currentAttachmentMatrix())
-    const distance = this.lastEmitterPosition.distanceTo(current) / BEDROCK_MODEL_UNITS_PER_BLOCK
-    this.lastEmitterPosition.copy(current)
+    const distance = this.#lastEmitterPosition.distanceTo(current) / BEDROCK_MODEL_UNITS_PER_BLOCK
+    this.#lastEmitterPosition.copy(current)
     if (distance <= 0) return
-    const previous = this.emitterTravelledDistance
-    this.emitterTravelledDistance += distance
-    const emitterEvents = this.emitterTravelDistanceEvents
+    const previous = this.#emitterTravelledDistance
+    this.#emitterTravelledDistance += distance
+    const emitterEvents = this.#emitterTravelDistanceEvents
     for (let index = 0; index < emitterEvents.length; index++) {
       const entry = emitterEvents[index]!
       if (entry.distance <= previous) continue
-      if (entry.distance > this.emitterTravelledDistance) break
+      if (entry.distance > this.#emitterTravelledDistance) break
       this.triggerEvents(entry.names)
     }
     for (let index = 0; index < this.config.loopingEmitterTravelDistanceEvents.length; index++) {
       const entry = this.config.loopingEmitterTravelDistanceEvents[index]!
-      const travelled = (this.loopingEmitterTravelledDistance[index] ?? 0) + distance
+      const travelled = (this.#loopingEmitterTravelledDistance[index] ?? 0) + distance
       const threshold = Math.max(
         0.000001,
-        this.evaluateCompiledEmitter(this.compiledLoopingTravelDistances[index]!)
+        this.evaluateCompiledEmitter(this.#compiledLoopingTravelDistances[index]!)
       )
       if (travelled >= threshold) {
         const crossings = Math.floor(travelled / threshold)
         for (let crossing = 0; crossing < crossings; crossing++) this.triggerEvents(entry.events)
-        this.loopingEmitterTravelledDistance[index] = travelled - crossings * threshold
+        this.#loopingEmitterTravelledDistance[index] = travelled - crossings * threshold
       } else {
-        this.loopingEmitterTravelledDistance[index] = travelled
+        this.#loopingEmitterTravelledDistance[index] = travelled
       }
     }
   }
@@ -2200,15 +2381,15 @@ export class ParticleEffectInstance {
   setParticleVariables(particle: ParticleState) {
     const columns = this.arena.columns
     const slot = particle.slot
-    const slots = this.slotValues
-    this.environment.variable = particle.variables
-    if (this.needsParticleAge) {
+    const slots = this.#slotValues
+    this.#environment.variable = particle.variables
+    if (this.#needsParticleAge) {
       slots[SLOT_PARTICLE_AGE] = columns.age[slot]!
     }
-    if (this.needsParticleLifetime) {
+    if (this.#needsParticleLifetime) {
       slots[SLOT_PARTICLE_LIFETIME] = columns.lifetime[slot]!
     }
-    if (this.needsParticleRandom) {
+    if (this.#needsParticleRandom) {
       const random = columns.randomValues
       const offset = slot * 4
       slots[SLOT_PARTICLE_RANDOM_1] = random[offset]!
@@ -2219,18 +2400,18 @@ export class ParticleEffectInstance {
     if (this.needsParticlePosition || this.needsParticleDirection) {
       this.refreshParticleMotionVariables(particle)
     }
-    particle.variablesEpoch = this.variableEpoch
+    particle.variablesEpoch = this.#variableEpoch
   }
 
   /** Fast path for pre-resolved curves with a known Molang slot index (or -1). */
   setParticleVariableBySlot(particle: ParticleState, key: string, slot: number, value: number) {
     particle.variables[key] = value
-    if (slot >= 0 && this.activeParticle === particle) this.slotValues[slot] = value
+    if (slot >= 0 && this.#activeParticle === particle) this.#slotValues[slot] = value
   }
 
   updateParticleLifetimeSlot(particle: ParticleState) {
-    if (this.needsParticleLifetime) {
-      this.slotValues[SLOT_PARTICLE_LIFETIME] = this.arena.columns.lifetime[particle.slot]!
+    if (this.#needsParticleLifetime) {
+      this.#slotValues[SLOT_PARTICLE_LIFETIME] = this.arena.columns.lifetime[particle.slot]!
     }
   }
 
@@ -2266,22 +2447,29 @@ export class ParticleEffectInstance {
   }
 
   updateParticleRenderData(particle: ParticleState) {
+    if (this.#replay?.isGone(particle.slot)) return this.#skipDraws(this.#skippedRender)
     // Only refresh motion-dependent variables when already bound in the current
     // epoch; re-sync full slots only if an event invalidated the epoch or the
     // caller did not enter particle context first.
-    if (this.activeParticle !== particle || particle.variablesEpoch !== this.variableEpoch) {
+    if (this.#activeParticle !== particle || particle.variablesEpoch !== this.#variableEpoch) {
       this.setParticleVariables(particle)
     } else {
       this.refreshParticleMotionVariables(particle)
     }
-    if (this.resolvedCurves.length > 0) updateCurves(this, particle)
-    this.runCompiledParticleExpressions(particle, this.compiledParticleRenderExpressions)
+    if (this.resolvedCurves.length > 0 && !(this.#unseen && this.#skipsCurves))
+      updateCurves(this, particle)
+    this.runCompiledParticleExpressions(particle, this.#compiledParticleRenderExpressions)
+    if (this.#unseen && this.#skippedLook !== null) this.#skipDraws(this.#skippedLook)
+    else this.#updateLook(particle)
+  }
+
+  #updateLook(particle: ParticleState) {
     const columns = this.arena.columns
     const slot = particle.slot
     const sizeX = Math.max(
       0.0001,
       Math.abs(
-        (this.staticSizeX ?? this.evaluateCompiledParticle(particle, this.compiledSizeX)) *
+        (this.#staticSizeX ?? this.evaluateCompiledParticle(particle, this.#compiledSizeX)) *
           BEDROCK_MODEL_UNITS_PER_BLOCK
       )
     )
@@ -2289,13 +2477,13 @@ export class ParticleEffectInstance {
     const sizeY = Math.max(
       0.0001,
       Math.abs(
-        (this.staticSizeY ?? this.evaluateCompiledParticle(particle, this.compiledSizeY)) *
+        (this.#staticSizeY ?? this.evaluateCompiledParticle(particle, this.#compiledSizeY)) *
           BEDROCK_MODEL_UNITS_PER_BLOCK
       )
     )
     columns.size[slot * 2 + 1] = sizeY
     const colorOffset = slot * 4
-    writeParticleColor(this, particle, this.resolvedColor, columns.color, colorOffset)
+    writeParticleColor(this, particle, this.#resolvedColor, columns.color, colorOffset)
     if (this.config.lighting && this.options.world?.getLight) {
       const position = this.tempParticleBedrockPosition
       const positions = columns.worldPosition
@@ -2311,22 +2499,22 @@ export class ParticleEffectInstance {
     updateParticleOrientation(this, particle)
   }
 
-  private updateRenderBatch(bundle = this.renderer, reuseUv = false) {
-    if (this.pendingUvUpload) return
-    if (this.stepping) return this.writeRenderBatch(bundle, reuseUv)
+  #updateRenderBatch(bundle = this.#renderer, reuseUv = false) {
+    if (this.#pendingUvUpload) return
+    if (this.#stepping) return this.#writeRenderBatch(bundle, reuseUv)
     // A texture upload or a camera redraw may run Molang outside advance().
-    this.stepping = true
+    this.#stepping = true
     try {
-      this.writeRenderBatch(bundle, reuseUv)
+      this.#writeRenderBatch(bundle, reuseUv)
     } finally {
-      if (this.activeParticle) this.leaveParticleContext(this.activeParticle, null)
-      this.stepping = false
+      if (this.#activeParticle) this.leaveParticleContext(this.#activeParticle, null)
+      this.#stepping = false
     }
   }
 
-  private writeRenderBatch(bundle: RendererBundle | null, reuseUv: boolean) {
-    const image = bundle?.texture ?? this.renderer?.texture
-    if (!image && !this.pendingUvUpload) return
+  #writeRenderBatch(bundle: RendererBundle | null, reuseUv: boolean) {
+    const image = bundle?.texture ?? this.#renderer?.texture
+    if (!image && !this.#pendingUvUpload) return
     const imageWidth = Math.max(1, number(image?.width, 1))
     const imageHeight = Math.max(1, number(image?.height, 1))
     const fullTexture =
@@ -2335,7 +2523,7 @@ export class ParticleEffectInstance {
     if (!bundle) {
       // UV assignments can feed the next motion step even when a seek skips the upload.
       for (let index = 0; index < this.arena.activeCount; index++)
-        this.sampleParticleUv(
+        this.#sampleParticleUv(
           this.arena.activeParticles[index]!,
           imageWidth,
           imageHeight,
@@ -2345,7 +2533,7 @@ export class ParticleEffectInstance {
     }
     // The shader consumes world coordinates directly, including locator poses.
     let renderParticles: readonly ParticleState[] = this.arena.activeParticles
-    if (this.requiresTransparencySort) {
+    if (this.#requiresTransparencySort) {
       const cameraPosition =
         this.camera && this.tempCameraPosition.setFromMatrixPosition(worldMatrix(this.camera))
       if (cameraPosition) {
@@ -2357,9 +2545,6 @@ export class ParticleEffectInstance {
         )
       }
     }
-    if (renderParticles.length * BILLBOARD_STRIDE > bundle.data.length)
-      growBatch(bundle, this.arena.capacity)
-    const stream = bundle.data
     const columns = this.arena.columns
     const worldPositions = columns.worldPosition
     const worldQuaternions = columns.worldQuaternion
@@ -2370,19 +2555,58 @@ export class ParticleEffectInstance {
     const uvWidths = columns.uvWidth
     const uvHeights = columns.uvHeight
     const uvReady = columns.uvReady
-    const constantUv = this.constantUv
-    if (constantUv) this.updateConstantUv(imageWidth, imageHeight, fullTexture)
+    const constantUv = this.#constantUv
+    if (constantUv) this.#updateConstantUv(imageWidth, imageHeight, fullTexture)
     else if (
-      this.uvConstantPerParticle &&
-      (imageWidth !== this.lastUvTextureWidth || imageHeight !== this.lastUvTextureHeight)
+      this.#uvConstantPerParticle &&
+      (imageWidth !== this.#lastUvTextureWidth || imageHeight !== this.#lastUvTextureHeight)
     ) {
       uvReady.fill(0)
-      this.lastUvTextureWidth = imageWidth
-      this.lastUvTextureHeight = imageHeight
+      this.#lastUvTextureWidth = imageWidth
+      this.#lastUvTextureHeight = imageHeight
     }
-    const uv = this.constantUvRect
-    const uvConstantPerParticle = this.uvConstantPerParticle || reuseUv
+    const uv = this.#constantUvRect
+    const uvConstantPerParticle = this.#uvConstantPerParticle || reuseUv
     const count = renderParticles.length
+    if (!count) return commitBatch(bundle, 0)
+    // A constant UV cannot execute per-particle expressions. Prove the other
+    // columns match before gathering just XYZ in depth order. Check in arena
+    // order so the comparison reads successive slots in the common case.
+    if (constantUv && count >= 32 && !bundle.exposed) {
+      const active = this.arena.activeParticles
+      const first = active[0]!.slot
+      let i = 1
+      for (; i < count; i++) {
+        const slot = active[i]!.slot
+        if (
+          !sameLane(sizes[slot * 2]!, sizes[first * 2]!) ||
+          !sameLane(sizes[slot * 2 + 1]!, sizes[first * 2 + 1]!) ||
+          !same4(colors, slot, first) ||
+          !same4(worldQuaternions, slot, first)
+        )
+          break
+      }
+      if (i === count) {
+        const out = bundle.writeCenters(renderParticles, worldPositions, this.arena.capacity)
+        for (let j = 0; j < 4; j++) {
+          out[j] = worldQuaternions[first * 4 + j]!
+          out[6 + j] = colors[first * 4 + j]!
+          out[10 + j] = uv[j]!
+        }
+        out[4] = sizes[first * 2]!
+        out[5] = sizes[first * 2 + 1]!
+        for (let j = 0; j < count; j++) {
+          const slot = active[j]!.slot
+          uvXs[slot] = uv[0]!
+          uvYs[slot] = uv[1]!
+          uvWidths[slot] = uv[2]!
+          uvHeights[slot] = uv[3]!
+          uvReady[slot] = 1
+        }
+        return
+      }
+    }
+    const stream = bundle.begin(count, this.arena.capacity)
     for (let index = 0; index < count; index++) {
       const particle = renderParticles[index]!
       const slot = particle.slot
@@ -2410,46 +2634,46 @@ export class ParticleEffectInstance {
         uvHeights[slot] = uv[3]!
         uvReady[slot] = 1
       } else if (!uvConstantPerParticle || uvReady[slot] === 0) {
-        this.sampleParticleUv(particle, imageWidth, imageHeight, fullTexture)
+        this.#sampleParticleUv(particle, imageWidth, imageHeight, fullTexture)
       }
       stream[offset + 13] = uvXs[slot]!
       stream[offset + 14] = uvYs[slot]!
       stream[offset + 15] = uvWidths[slot]!
       stream[offset + 16] = uvHeights[slot]!
     }
-    commitBatch(bundle, count)
   }
 
+  // The full-frame sorting probe substitutes the reference comparator here.
   private readonly renderOrder = new ParticleRenderOrder()
   readonly curveScratchValues: number[] = []
 
   /** UV rectangle (x, y, width, height) shared by all particles when `constantUv`. */
-  private readonly constantUvRect = new Float64Array(4)
-  private readonly uvRect = new Float64Array(4)
+  readonly #constantUvRect = new Float64Array(4)
+  readonly #uvRect = new Float64Array(4)
 
-  private updateConstantUv(imageWidth: number, imageHeight: number, fullTexture: boolean) {
+  #updateConstantUv(imageWidth: number, imageHeight: number, fullTexture: boolean) {
     const width =
       fullTexture || this.config.textureSizeFromImage[0]
         ? imageWidth
-        : Math.max(1, this.staticTextureWidth!)
+        : Math.max(1, staticValue(this.#uvExpressions[0]!)!)
     const height =
       fullTexture || this.config.textureSizeFromImage[1]
         ? imageHeight
-        : Math.max(1, this.staticTextureHeight!)
-    if (fullTexture) writeUvRect(this.constantUvRect, width, height, 0, 0, width, height)
+        : Math.max(1, staticValue(this.#uvExpressions[1]!)!)
+    if (fullTexture) writeUvRect(this.#constantUvRect, width, height, 0, 0, width, height)
     else
       writeUvRect(
-        this.constantUvRect,
+        this.#constantUvRect,
         width,
         height,
-        this.staticTextureUvX!,
-        this.staticTextureUvY!,
-        this.staticTextureUvWidth!,
-        this.staticTextureUvHeight!
+        staticValue(this.#uvExpressions[2]!)!,
+        staticValue(this.#uvExpressions[3]!)!,
+        staticValue(this.#uvExpressions[4]!)!,
+        staticValue(this.#uvExpressions[5]!)!
       )
   }
 
-  private sampleParticleUv(
+  #sampleParticleUv(
     particle: ParticleState,
     imageWidth: number,
     imageHeight: number,
@@ -2458,15 +2682,20 @@ export class ParticleEffectInstance {
     // Camera moves and texture loads can redraw a frame, and seeks can skip it.
     // Sample UV randomness by particle and age, independent of simulation draws.
     const seed = Math.floor(this.arena.columns.randomValues[particle.slot * 4]! * 0x100000000)
-    this.expressionRandom = this.uvRandom.reset(seed ^ Math.round(particle.age * 1e6))
+    this.#expressionRandom = this.#uvRandom.reset(seed ^ Math.round(particle.age * 1e6))
     try {
-      this.updateParticleUv(particle, imageWidth, imageHeight, fullTexture)
+      this.#updateParticleUv(particle, imageWidth, imageHeight, fullTexture)
     } finally {
-      this.expressionRandom = this.random
+      this.#expressionRandom = this.random
     }
   }
 
-  private updateParticleUv(
+  #uvValue(particle: ParticleState, index: number) {
+    const expression = this.#uvExpressions[index]!
+    return staticValue(expression) ?? this.evaluateCompiledParticle(particle, expression)
+  }
+
+  #updateParticleUv(
     particle: ParticleState,
     imageWidth: number,
     imageHeight: number,
@@ -2479,38 +2708,18 @@ export class ParticleEffectInstance {
       ? imageWidth
       : this.config.textureSizeFromImage[0]
         ? imageWidth
-        : Math.max(
-            1,
-            this.staticTextureWidth ??
-              this.evaluateCompiledParticle(particle, this.compiledTextureSize[0])
-          )
+        : Math.max(1, this.#uvValue(particle, 0))
     const height = fullTexture
       ? imageHeight
       : this.config.textureSizeFromImage[1]
         ? imageHeight
-        : Math.max(
-            1,
-            this.staticTextureHeight ??
-              this.evaluateCompiledParticle(particle, this.compiledTextureSize[1])
-          )
-    let uvX =
-      this.staticTextureUvX ?? this.evaluateCompiledParticle(particle, this.compiledTextureUv[0])
-    let uvY =
-      this.staticTextureUvY ?? this.evaluateCompiledParticle(particle, this.compiledTextureUv[1])
-    let sizeWidth =
-      this.staticTextureUvWidth ??
-      this.evaluateCompiledParticle(particle, this.compiledTextureUvSize[0])
-    let sizeHeight =
-      this.staticTextureUvHeight ??
-      this.evaluateCompiledParticle(particle, this.compiledTextureUvSize[1])
+        : Math.max(1, this.#uvValue(particle, 1))
+    let uvX = this.#uvValue(particle, 2)
+    let uvY = this.#uvValue(particle, 3)
+    let sizeWidth = this.#uvValue(particle, 4)
+    let sizeHeight = this.#uvValue(particle, 5)
     if (this.config.textureMode === 'animated') {
-      const maxFrame = Math.max(
-        1,
-        Math.floor(
-          this.staticFlipbookMaxFrame ??
-            this.evaluateCompiledParticle(particle, this.compiledFlipbookMaxFrame)
-        )
-      )
+      const maxFrame = Math.max(1, Math.floor(this.#uvValue(particle, 12)))
       const age = columns.age[slot]!
       const lifetime = columns.lifetime[slot]!
       const frameClock = this.config.flipbookStretchToLifetime
@@ -2521,41 +2730,16 @@ export class ParticleEffectInstance {
         : Math.floor(frameClock * Math.max(0, this.config.flipbookFps)) + 1
       if (this.config.flipbookLoop) frame = ((((frame - 1) % maxFrame) + maxFrame) % maxFrame) + 1
       else frame = Math.min(frame, maxFrame)
-      const staticFlipbookGeometry =
-        (this.config.textureSizeFromImage[0] || this.staticTextureWidth !== undefined) &&
-        (this.config.textureSizeFromImage[1] || this.staticTextureHeight !== undefined) &&
-        this.staticFlipbookBaseX !== undefined &&
-        this.staticFlipbookBaseY !== undefined &&
-        this.staticFlipbookWidth !== undefined &&
-        this.staticFlipbookHeight !== undefined &&
-        this.staticFlipbookStepX !== undefined &&
-        this.staticFlipbookStepY !== undefined
-      if (
-        columns.uvReady[slot] === 1 &&
-        columns.uvFrame[slot] === frame &&
-        staticFlipbookGeometry
-      ) {
+      if (columns.uvReady[slot] === 1 && columns.uvFrame[slot] === frame && this.#fixedFlipbook) {
         this.leaveParticleContext(particle, previousParticle)
         return
       }
-      const baseX =
-        this.staticFlipbookBaseX ??
-        this.evaluateCompiledParticle(particle, this.compiledFlipbookBaseUv[0])
-      const baseY =
-        this.staticFlipbookBaseY ??
-        this.evaluateCompiledParticle(particle, this.compiledFlipbookBaseUv[1])
-      const frameWidth =
-        this.staticFlipbookWidth ??
-        this.evaluateCompiledParticle(particle, this.compiledFlipbookSizeUv[0])
-      const frameHeight =
-        this.staticFlipbookHeight ??
-        this.evaluateCompiledParticle(particle, this.compiledFlipbookSizeUv[1])
-      const stepX =
-        this.staticFlipbookStepX ??
-        this.evaluateCompiledParticle(particle, this.compiledFlipbookStepUv[0])
-      const stepY =
-        this.staticFlipbookStepY ??
-        this.evaluateCompiledParticle(particle, this.compiledFlipbookStepUv[1])
+      const baseX = this.#uvValue(particle, 6)
+      const baseY = this.#uvValue(particle, 7)
+      const frameWidth = this.#uvValue(particle, 8)
+      const frameHeight = this.#uvValue(particle, 9)
+      const stepX = this.#uvValue(particle, 10)
+      const stepY = this.#uvValue(particle, 11)
       if (frameWidth > 0 && frameHeight > 0) {
         columns.uvFrame[slot] = frame
         uvX = baseX + stepX * (frame - 1)
@@ -2571,12 +2755,12 @@ export class ParticleEffectInstance {
       sizeWidth = width
       sizeHeight = height
     }
-    const rect = this.uvRect
+    const rect = this.#uvRect
     writeUvRect(rect, width, height, uvX, uvY, sizeWidth, sizeHeight)
     // Evaluate writes on the effect's own clock. Keep image-relative axes in
     // pixels until the new atlas arrives so the old dimensions cannot clip them.
-    const rawX = this.pendingUvUpload && !fullTexture && this.config.textureSizeFromImage[0]
-    const rawY = this.pendingUvUpload && !fullTexture && this.config.textureSizeFromImage[1]
+    const rawX = this.#pendingUvUpload && !fullTexture && this.config.textureSizeFromImage[0]
+    const rawY = this.#pendingUvUpload && !fullTexture && this.config.textureSizeFromImage[1]
     columns.uvX[slot] = rawX ? uvX : rect[0]!
     columns.uvY[slot] = rawY ? uvY : rect[1]!
     columns.uvWidth[slot] = rawX ? sizeWidth : rect[2]!
@@ -2584,7 +2768,7 @@ export class ParticleEffectInstance {
     columns.uvReady[slot] = 1
   }
 
-  private recordTextureStatus(status: ParticleTextureStatus) {
+  #recordTextureStatus(status: ParticleTextureStatus) {
     if (status.state === 'ready') {
       for (let index = this.diagnostics.length - 1; index >= 0; index--) {
         const code = this.diagnostics[index]!.code
@@ -2621,8 +2805,24 @@ export class ParticleEffectInstance {
   /** A trace can observe even a particle born and released between two samples. */
   onParticleRemoved?: (particle: ParticleInspection) => void
 
-  private removeParticle(particle: ParticleState) {
+  #removeParticle(particle: ParticleState) {
     this.onParticleRemoved?.(particle)
     this.arena.release(particle)
   }
+}
+
+// Keep distinct zero signs and leave NaN payloads in the individual records.
+function sameLane(a: number, b: number) {
+  return a === b && Object.is(a, b)
+}
+
+function same4(column: ArrayLike<number>, a: number, b: number) {
+  a *= 4
+  b *= 4
+  return (
+    sameLane(column[a]!, column[b]!) &&
+    sameLane(column[a + 1]!, column[b + 1]!) &&
+    sameLane(column[a + 2]!, column[b + 2]!) &&
+    sameLane(column[a + 3]!, column[b + 3]!)
+  )
 }

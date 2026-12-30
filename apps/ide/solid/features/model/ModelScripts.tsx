@@ -1,3 +1,4 @@
+import { type Jsonc } from '@salpland/json-source'
 import { createSignal, For, Show } from 'solid-js'
 import {
   Icon,
@@ -55,7 +56,7 @@ function ScriptLines(props: {
   filePath?: string
   editable: boolean
   set: (path: DescriptionPath, value: unknown) => void
-  edit: (change: (text: string) => string | null) => void
+  edit: (change: (text: Jsonc) => Jsonc | null) => void
 }) {
   return (
     <InspectorSection
@@ -147,7 +148,7 @@ export function ModelScripts(props: {
     isObject(description().scripts) ? (description().scripts as Json) : {}
   const editable = () => exposed().canWriteProject()
   const filePath = () => exposed().entityOwnerPath() ?? undefined
-  const edit = (change: (text: string) => string | null) =>
+  const edit = (change: (text: Jsonc) => Jsonc | null) =>
     void exposed().editEntity(change).then(props.selection.setNotice)
   const set = (path: DescriptionPath, value: unknown) =>
     edit(text => setDescriptionValue(text, path, value))
@@ -298,7 +299,7 @@ export function ModelScripts(props: {
               // Back to one scale: the axes' own factors go.
               if (!on && AXES.some(key => scripts()[key] !== undefined))
                 edit(text =>
-                  AXES.reduce<string | null>(
+                  AXES.reduce<Jsonc | null>(
                     (next, key) => next && setDescriptionValue(next, ['scripts', key], undefined),
                     text
                   )

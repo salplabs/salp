@@ -125,7 +125,7 @@ function createOwnedDocumentResource<T>(
   // Commands own this plain draft. Only immutable publications enter Solid's graph.
   // Positions shared by every change since the last preview frame. Prefix
   // and suffix lengths stay valid across arbitrarily many edits and undo.
-  let previewRevision = 0,
+  let previewVersion = 0,
     previewLength = document.text.length
   let prefix = Infinity,
     suffix = Infinity
@@ -940,17 +940,19 @@ function createOwnedDocumentResource<T>(
         prefix === Infinity
           ? undefined
           : {
-              base: previewRevision,
+              base: previewVersion,
               from: prefix,
               to: previewLength - suffix,
               added: text.length - prefix - suffix
             }
-      previewRevision = revision
+      const { version } = document
+      previewVersion = version
       previewLength = text.length
       prefix = suffix = Infinity
       return {
         revision,
         text,
+        version,
         sourceEdit,
         get source() {
           return source.toString()

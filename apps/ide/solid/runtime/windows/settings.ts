@@ -1,5 +1,5 @@
 import { createMemo, createEffect, createSignal } from '@solidjs/signals'
-import { setJsoncPath } from '@salpland/json-source'
+import { editJsonc, setJsoncPath } from '@salpland/json-source'
 import { CHORD_SEPARATOR } from '@salpland/ui'
 import { editorPanelLayoutCache } from '~/workbench/panels/editorPanelLayoutCache'
 
@@ -352,7 +352,7 @@ export function createSettings(
       const indent = value === 'tab' ? undefined : Number(value)
       void configEdit(() =>
         shell.editProjectConfig(source =>
-          setJsoncPath(source, ['salp', 'format', 'indent'], indent)
+          editJsonc(source, file => setJsoncPath(file, ['salp', 'format', 'indent'], indent))!
         )
       ).then(error => setIndentError(error))
       return

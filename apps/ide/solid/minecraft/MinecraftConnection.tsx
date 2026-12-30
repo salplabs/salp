@@ -183,7 +183,7 @@ export function MinecraftConnection(props: {
   )
 }
 
-function PasscodeForm(props: { onSubmit(passcode: string): void }) {
+export function PasscodeForm(props: { onSubmit(passcode: string): void }) {
   const [passcode, setPasscode] = createSignal('')
   return (
     <form

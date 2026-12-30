@@ -32,6 +32,9 @@ export type PanelHost = {
     /** Stage the lint fix titled `title` for `diagnostic` as an unsaved edit. */
     applyLintFix(diagnostic: LintDiagnostic, title: string): void
     readonly contentLog: {
+      readonly otherPacks: ReadonlyMap<string, readonly ProblemDiagnostic[]>
+      readonly showOther: boolean
+      toggleOther(): void
       readonly rawText: string
       readonly paths: readonly string[]
       readonly path: string | null

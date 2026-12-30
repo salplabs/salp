@@ -208,12 +208,12 @@ capitalization, redirects and ambiguous expressions stay independent.
 Snippet choices use a list or Alt+Up/Down. Filename variables come from the
 document URI.
 
-CodeLens is off by default. Enable it in Editor settings to see function call
-counts and indexed JSON usages above definitions. Select a count or use
-**Show CodeLens for This Line** in the editor menu to open the results.
-Supported behavior entities also offer **Open in Flow Studio**. Counts cover
-the current project. They can miss names assembled at runtime, plain text
-references, other packs and Molang. A zero count cannot prove a file is unused.
+CodeLens is off by default. Enable it in Editor settings to see how many other
+files in the project connect to each definition. Select the count above the line
+or in its context menu to choose a file. An entity's connections include matching
+spawn rules and client entities. Each file appears once. If no connections are
+known, the editor leaves the line alone. Use **Find References** for individual
+occurrences. Names assembled at runtime can be missed.
 
 ### Comparing versions
 
@@ -229,7 +229,7 @@ the comparison or the source tab. Patch selection uses the Git patch on disk,
 so save before selecting new edits. Staged snapshots, conflicts and agent
 reviews retain their review workflows.
 
-### Demo extensions
+### Suggestions and definition peek
 
 The demo's **Suggest** button supplies a sample string. Tab accepts the rest,
 Alt+Right accepts a word, Escape dismisses it. Touch clients can call the same
@@ -237,7 +237,10 @@ actions. The host can announce the current suggestion through its accessible
 status area and must report completion or snippet activity through `blocked`.
 No provider runs in the IDE.
 
-**Peek at line** opens a bounded, colored preview. Click or press Enter to edit,
+The IDE loads **Peek** on demand for Go to Definition (F12 or a modifier click).
+Choose a target when there are several. **Open in tab** opens a persistent text
+view, beside the source for same-file results. Read-only targets remain previews.
+The demo uses the same bounded, colored preview for **Peek at line**. Click or press Enter to edit,
 Escape to return. Editing follows the parent renderer, with separate drawing
 targets and a shared GPU device and glyph atlas. A host must provide an
 abortable acquisition function that returns null for read-only previews or a

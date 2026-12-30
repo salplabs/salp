@@ -1,3 +1,5 @@
+import { suggestions } from '../../src/extensions/suggestions'
+import { codeLens } from '../../src/extensions/codeLens'
 import { checkTransfer } from './transfer'
 import { DiffView } from '../../src/extensions/diff'
 import { peek } from '../../src/extensions/peek'
@@ -31,6 +33,7 @@ async function check(gpu: boolean) {
     document.body.append(preview.element)
     try {
       const stop = gpu ? drawWithGpu(outer) : undefined
+      outer.flush()
       await preview.edit()
       const inner = preview.view!
       if (!!inner.renderer !== gpu || (gpu && inner.renderer === outer.renderer))
@@ -197,6 +200,64 @@ async function check(gpu: boolean) {
     styledModel.dispose()
   }
   const host = document.getElementById('editor')!
+  {
+    const model = new EditorModel(
+      new EditorDocument('    "identifier": "demo:cat",\n'.repeat(100), json)
+    )
+    const view = new EditorView(host, model)
+    const stop = gpu ? drawWithGpu(view) : undefined
+    const position = model.text.lineStart(6) + 4
+    const lens = codeLens(view, {
+      places: async () => ({
+        lines: Int32Array.of(6),
+        positions: Int32Array.of(position),
+        ids: Int32Array.of(7)
+      }),
+      counts: async () => [2],
+      label: n => n + ' connected files',
+      open() {}
+    })
+    const removeMap = view.use(overview(map))
+    try {
+      view.flush()
+      await new Promise(resolve => setTimeout(resolve, 350))
+      for (const y of [0, 7, 37, 91, 123, 32, 0]) {
+        view.dom.scrollTop = y
+        await new Promise(requestAnimationFrame)
+        view.flush()
+        const count = view.blockLayer.querySelector('button')
+        const text = view.boxOf(position)
+        if (!text || count?.textContent !== '2 connected files') {
+          errors.push('lens missing at ' + y)
+          continue
+        }
+        const rect = count.getBoundingClientRect()
+        if (Math.abs(text.left - rect.left) > 1 || Math.abs(text.top - rect.bottom) > 2)
+          errors.push('lens geometry ' + JSON.stringify({ y, rect, text }))
+      }
+      const [mini, ruler] = host.querySelectorAll<HTMLCanvasElement>(
+        ':scope > [aria-hidden=true] > canvas'
+      )
+      if (
+        !mini ||
+        !ruler ||
+        mini.getBoundingClientRect().right !== ruler.getBoundingClientRect().left ||
+        getComputedStyle(mini).maskImage === 'none'
+      )
+        errors.push('minimap layout')
+      if (view.dom.scrollHeight !== view.layout.height) errors.push('extra scroll height')
+      stop?.()
+      view.flush()
+      const first = view.blockLayer.querySelector('button')!
+      if (Math.abs(first.getBoundingClientRect().bottom - view.boxOf(position)!.top) > 2)
+        errors.push('lens fallback')
+    } finally {
+      removeMap()
+      lens.dispose()
+      view.dispose()
+      model.dispose()
+    }
+  }
   const long = new EditorModel(new EditorDocument('true false 123\n'.repeat(12000), json))
   const editor = new EditorView(host, long)
   const search = new Search(editor)
@@ -252,7 +313,130 @@ async function check(gpu: boolean) {
   }
   return errors
 }
-Object.assign(window, { check })
+/** Touch keeps the focused row in the page even when it is far outside the viewport. */
+async function checkSuggestion(gpu?: boolean) {
+  const errors: string[] = []
+  const line = 'text '.repeat(24) + '\n'
+  const model = new EditorModel(new EditorDocument(line.repeat(2000)))
+  const view = new EditorView(document.getElementById('editor')!, model)
+  const ghost = suggestions(
+    view,
+    async () => 'first\n' + 'second '.repeat(30),
+    () => false
+  )
+  try {
+    if (view.nativeSelection === (gpu !== undefined)) throw new Error('Unexpected pointer')
+    if (gpu) drawWithGpu(view)
+    view.flush()
+    if (!!view.renderer !== !!gpu) errors.push('suggestion renderer')
+    const at = line.length * 10
+    model.select(singleSelection(at))
+    view.focus()
+    await new Promise(resolve => setTimeout(resolve, 350))
+    for (const [left, top] of [
+      [0, 0],
+      [112, 90],
+      [40, 9120],
+      [144, 16450],
+      [0, 39]
+    ] as const) {
+      view.dom.scrollTo(left, top)
+      await new Promise(requestAnimationFrame)
+      view.flush()
+      const first = view.rows.all[view.plan.firstVisible]!
+      // A surface draws the numbers itself.
+      if (!gpu) {
+        const numbers = view.canvas.querySelector(
+          '.salp-code-line-numbers > :not(.salp-code-line-number-active)'
+        )!
+        const gap = numbers.getBoundingClientRect().top - first.element.getBoundingClientRect().top
+        if (parseInt(numbers.textContent!) !== first.line + 1 || Math.abs(gap) > 1)
+          errors.push('gutter at ' + top)
+      }
+      const block = view.blockLayer.querySelector('.salp-code-block')
+      if (top > 1000) {
+        if (block) errors.push('offscreen suggestion at ' + top)
+        continue
+      }
+      const anchor = view.boxOf(at)
+      if (!block || !anchor) {
+        errors.push('missing suggestion at ' + top)
+        continue
+      }
+      const rect = block.getBoundingClientRect()
+      if (Math.abs(rect.x - anchor.left) > 1 || Math.abs(rect.y - anchor.bottom) > 1)
+        errors.push('detached suggestion at ' + top)
+      if (left && document.elementFromPoint(16, rect.y + 5)?.closest('.salp-code-block'))
+        errors.push('suggestion covers gutter')
+      if (!document.elementFromPoint(370, rect.y + 10)?.closest('.salp-code-block'))
+        errors.push('suggestion is cut off')
+    }
+  } finally {
+    ghost.dispose()
+    view.dispose()
+    model.dispose()
+  }
+  return errors
+}
+let peeked: { outer: EditorView; block: HTMLElement; preview: ReturnType<typeof peek> }
+
+/** Opens a preview between two lines, for the browser to scroll with a real wheel. */
+async function startPeek(gpu: boolean) {
+  const model = new EditorModel(new EditorDocument('[1, 2]\n'.repeat(1000), json))
+  const outer = new EditorView(document.getElementById('editor')!, model)
+  if (gpu) drawWithGpu(outer)
+  const preview = peek(outer, model.text, json, 500, 502, 7, async () => ({
+    document: model.document,
+    release() {},
+    retainUnsaved() {}
+  }))
+  const block = document.createElement('div')
+  block.append(preview.element)
+  outer.addBlocks([{ line: 3, isAbove: false, height: 140, render: () => block }])
+  outer.flush()
+  preview.element.focus()
+  await new Promise(requestAnimationFrame)
+  await new Promise(requestAnimationFrame)
+  peeked = { outer, block, preview }
+  const { x, y } = preview.element.getBoundingClientRect()
+  return { x: x + 100, y: y + 70 }
+}
+const peekedLine = (y: number) => {
+  const { outer, preview } = peeked
+  const { left } = preview.element.getBoundingClientRect()
+  const text = document.elementFromPoint(left + 100, y)?.closest('[data-peek]')
+  return {
+    outer: outer.scrollTop,
+    inside: !!text,
+    top: preview.element.querySelector('.salp-code')!.scrollTop
+  }
+}
+async function endPeek() {
+  const { outer, preview } = peeked
+  const errors: string[] = []
+  const scroller = preview.element.querySelector('.salp-code')!
+  const top = scroller.scrollTop
+  // It leaves the page while it is far away, and comes back as it was.
+  outer.scrollToLine(900)
+  outer.focus()
+  outer.flush()
+  if (preview.element.isConnected) errors.push('peek stays')
+  await new Promise(requestAnimationFrame)
+  await new Promise(requestAnimationFrame)
+  outer.scrollToLine(0)
+  outer.flush()
+  await new Promise(requestAnimationFrame)
+  await new Promise(requestAnimationFrame)
+  if (scroller.scrollTop !== top) errors.push('peek lost its place ' + scroller.scrollTop)
+  await preview.edit()
+  const inner = preview.view!
+  if (scroller.scrollTop !== top || inner.options.readOnly) errors.push('peek moved to edit')
+  preview.close()
+  outer.dispose()
+  outer.model.dispose()
+  return errors
+}
+Object.assign(window, { check, checkSuggestion, startPeek, peekedLine, endPeek })
 
 function startDrag(gpu: boolean) {
   const model = new EditorModel(new EditorDocument('one two'))

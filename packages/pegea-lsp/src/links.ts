@@ -9,142 +9,140 @@ import {
   type EditorView
 } from '@salpland/pegea'
 import type * as lsp from 'vscode-languageserver-protocol'
-import type { Call, LspConnection } from './connection'
+import type { Call } from './connection'
+import type { AttachOptions, LanguageClient } from './client'
 import type { OpenDocument } from './documents'
 import { LONGEST_EXAMINED } from './labels'
 import { offsetOf } from './positions'
 
-const LINK = defineMark({ paint: paintOf(defineColor('link')), place: 'under' })
+export const LINK = defineMark({ paint: paintOf(defineColor('link')), place: 'under' })
 const isMac = /Mac|iP(hone|ad|od)/.test(globalThis.navigator?.platform)
-const isHeld = (event: MouseEvent | KeyboardEvent) => (isMac ? event.metaKey : event.ctrlKey)
-
-export interface LinkHost {
-  openLink(target: string): void
-  /** Shows a place in a file, or lets the user choose if there are several. */
-  openLocations(locations: readonly lsp.Location[]): void
-  findDefinition(position: number): Promise<readonly lsp.Location[]>
-}
+export const isHeld = (event: MouseEvent | KeyboardEvent) => (isMac ? event.metaKey : event.ctrlKey)
 
 /** Opens links and definitions with a click while the command key is held. */
-export class Links {
-  private readonly marks = new MarkSet()
-  private readonly found = new MarkBuffer()
-  private links: readonly lsp.DocumentLink[] = []
-  /** The version of the text whose links are known, or being asked for. */
-  private askedVersion = -1
-  private asked = Promise.resolve()
-  private call: Call<'textDocument/documentLink'> | undefined
-  /** Whether the last request got no answer, so that the next press of the key asks again. */
-  private hasFailed = false
-  private readonly untrack: () => void
-  private readonly abort = new AbortController()
-  private hide: (() => void) | undefined
+export function attachLinks(
+  view: EditorView,
+  file: OpenDocument,
+  client: LanguageClient,
+  host: AttachOptions
+) {
+  const { connection } = client
+  const { document } = file
+  const marks = new MarkSet()
+  const found = new MarkBuffer()
+  const untrack = document.track(marks)
+  const abort = new AbortController()
+  const { signal } = abort
+  let links: readonly lsp.DocumentLink[] = []
+  let askedVersion = -1
+  let asked: Promise<void> | undefined
+  let call: Call<'textDocument/documentLink'> | undefined
+  let hasFailed = false
+  let gesture = 0
+  let hide: (() => void) | undefined
 
-  constructor(
-    private readonly view: EditorView,
-    private readonly file: OpenDocument,
-    private readonly connection: LspConnection,
-    private readonly host: LinkHost
-  ) {
-    this.untrack = file.document.track(this.marks)
-    const options = { signal: this.abort.signal }
-    const { canvas, content } = view
-    const show = (event: KeyboardEvent | MouseEvent) => this.show(isHeld(event))
-    content.addEventListener('keydown', show, options)
-    content.addEventListener('keyup', show, options)
-    content.addEventListener('focusout', () => this.show(false), options)
-    canvas.addEventListener('pointermove', show, options)
-    canvas.addEventListener('pointerleave', () => this.show(false), options)
-    canvas.addEventListener('mousedown', this.clicked, { ...options, capture: true })
-  }
+  const { canvas, content } = view
+  const options = { signal }
+  content.addEventListener('keydown', show, options)
+  content.addEventListener('keyup', show, options)
+  content.addEventListener('focusout', clear, options)
+  canvas.addEventListener('pointermove', show, options)
+  canvas.addEventListener('pointerleave', clear, options)
+  canvas.addEventListener('mousedown', clicked, { signal, capture: true })
 
-  dispose(): void {
-    this.abort.abort()
-    this.call?.cancel()
-    this.show(false)
-    this.untrack()
-  }
-
-  /** Asks for the links again, for example because the server has started. */
-  refresh(): void {
-    this.askedVersion = -1
-  }
-
-  /** Goes to where the name at a position comes from. Returns whether that is known. */
-  async openDefinition(position: number): Promise<boolean> {
-    const locations = await this.host.findDefinition(position)
-    if (locations.length) this.host.openLocations(locations)
-    return locations.length > 0
-  }
-
-  private show(isShown: boolean): void {
-    if (isShown) {
-      this.askOnce()
-      this.hide ??= this.view.showMarks(this.marks)
-    } else {
-      this.hide?.()
-      this.hide = undefined
-      if (this.hasFailed) this.askedVersion = -1
+  return {
+    openDefinition,
+    marks,
+    /** Settles once the marks are there, if they were asked for. */
+    get ready() {
+      return asked
+    },
+    cancelFollow() {
+      gesture++
+    },
+    refresh() {
+      askedVersion = -1
+    },
+    dispose() {
+      abort.abort()
+      clear()
+      untrack()
     }
   }
 
-  /** Few texts are ever clicked in, so the server only reads them for links once that is likely. */
-  private askOnce(): void {
-    const { version } = this.file.document
-    if (version === this.askedVersion) return
-    this.askedVersion = version
-    this.asked = this.ask(version)
+  /** Goes to where the name at a position comes from. Returns whether the host handled it or a target was found. */
+  async function openDefinition(position: number): Promise<boolean> {
+    if (host.goToDefinition) {
+      await host.goToDefinition(position)
+      return true
+    }
+    const locations = await client.findDefinition(file, position)
+    if (locations.length) host.openLocations(locations)
+    return locations.length > 0
   }
 
-  private readonly clicked = (event: MouseEvent): void => {
+  function show(event: KeyboardEvent | MouseEvent) {
+    if (!isHeld(event)) return clear()
+    askOnce()
+    hide ??= view.showMarks(marks)
+  }
+
+  function clear() {
+    hide?.()
+    hide = undefined
+    if (hasFailed) askedVersion = -1
+  }
+
+  /** Few texts are ever clicked in, so the server only reads them for links once that is likely. */
+  function askOnce(): void {
+    const { version } = document
+    if (version === askedVersion) return
+    askedVersion = version
+    asked = ask(version)
+  }
+
+  async function clicked(event: MouseEvent) {
     if (!isHeld(event) || event.button !== 0 || event.altKey) return
-    if (this.view.gutterPartAt(event.clientX)) return
+    if (view.blockLayer.contains(event.target as Node) || view.gutterPartAt(event.clientX)) return
     event.preventDefault()
     event.stopImmediatePropagation()
     // The key may have been pressed while something else had the focus.
-    this.askOnce()
-    void this.follow(this.view.positionAt(event.clientX, event.clientY))
-  }
-
-  private async follow(position: number): Promise<void> {
-    const { document } = this.file
+    askOnce()
+    const position = view.positionAt(event.clientX, event.clientY)
     const { version } = document
-    await this.asked
-    if (document.version !== version || this.abort.signal.aborted) return
-    this.found.clear()
-    this.marks.collect(position, position, this.found)
-    const target = this.found.length
-      ? this.links[markData(this.found.value[0]!)]?.target
-      : undefined
-    if (target) this.host.openLink(target)
-    else await this.openDefinition(position)
+    const current = ++gesture
+    await asked
+    if (current !== gesture || document.version !== version || signal.aborted) return
+    found.clear()
+    marks.collect(position, position, found)
+    const target = found.length ? links[markData(found.value[0]!)]?.target : undefined
+    if (target) client.host.openLink(target)
+    else await openDefinition(position)
   }
 
-  private async ask(version: number): Promise<void> {
-    const { connection, file, marks, abort } = this
-    const { text } = file.document
-    this.call?.cancel()
-    this.hasFailed = false
+  async function ask(version: number): Promise<void> {
+    const { text } = document
+    call?.cancel()
+    hasFailed = false
     if (!connection.capabilities?.documentLinkProvider || text.length > LONGEST_EXAMINED) return
-    const call = connection.request('textDocument/documentLink', {
+    const request = connection.request('textDocument/documentLink', {
       textDocument: { uri: file.uri }
     })
-    this.call = call
-    const links = await call.orUndefined()
-    if (this.call !== call) return
-    this.call = undefined
-    this.hasFailed = links === undefined
-    if (abort.signal.aborted || file.document.version !== version) return
-    if (links === undefined || (!links?.length && !marks.length)) return
-    const sorted = (links ?? []).toSorted(
+    call = request
+    const result = await request.orUndefined(signal)
+    if (call !== request) return
+    call = undefined
+    hasFailed = result === undefined
+    if (signal.aborted || document.version !== version) return
+    if (result === undefined || (!result?.length && !marks.length)) return
+    links = (result ?? []).toSorted(
       ({ range: { start: a } }, { range: { start: b } }) =>
         a.line - b.line || a.character - b.character
     )
-    this.links = sorted
     marks.set(
-      sorted.map(({ range }) => offsetOf(text, range.start)),
-      sorted.map(({ range }) => offsetOf(text, range.end)),
-      sorted.map((_, index) => markValue(LINK, index))
+      links.map(({ range }) => offsetOf(text, range.start)),
+      links.map(({ range }) => offsetOf(text, range.end)),
+      links.map((_, index) => markValue(LINK, index))
     )
   }
 }

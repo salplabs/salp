@@ -1,6 +1,6 @@
-import { createSignal, Show, untrack } from 'solid-js'
-import { CommandPalette, Button, classes, Empty, IconButton } from '@salpland/ui'
-import type { JsonPane } from '../../../app/features/json-form/jsonPane'
+import { createMemo, createSignal, Show, untrack } from 'solid-js'
+import { Button, classes, CommandPalette, Empty, IconButton } from '@salpland/ui'
+import type { DefinitionChoice, JsonPane } from '../../../app/features/json-form/jsonPane'
 import type { NativeFeatureModel } from '../../editor/nativePane'
 import { JsonFormSurface } from './JsonFormSurface'
 import { JsonTransformers } from './JsonTransformers'
@@ -14,11 +14,6 @@ export function JsonVisualEditor(props: { model: NativeFeatureModel<JsonPane, un
       class="flex h-full min-h-0 min-w-0 flex-col bg-[var(--salp-surface)] text-[var(--salp-text)]"
       data-json-visual-editor
     >
-      <Show when={pane.definitionMessage.value}>
-        <p role="status" class="px-3 py-1 text-sm">
-          {pane.definitionMessage.value}
-        </p>
-      </Show>
       <Show when={pane.definitions.value.length}>
         <DefinitionPicker pane={pane} />
       </Show>
@@ -211,10 +206,24 @@ function PhoneBar(props: { pane: JsonPane; showsBuild: boolean; onToggleBuild():
   )
 }
 
+/** Several places where a value is defined. It goes away with the question that it answers. */
 function DefinitionPicker(props: { pane: JsonPane }) {
   const [query, setQuery] = createSignal('')
   const [open, setOpen] = createSignal(true)
-  let pending: (() => void) | undefined
+  const items = createMemo(() => {
+    const needle = query().trim().toLowerCase()
+    return props.pane.definitions.value
+      .map(({ label, description }, index) => ({
+        id: String(index),
+        label,
+        description,
+        icon: 'file'
+      }))
+      .filter(({ label, description = '' }) =>
+        `${label} ${description}`.toLowerCase().includes(needle)
+      )
+  })
+  let chosen: DefinitionChoice | undefined
   return (
     <CommandPalette
       open={open()}
@@ -223,22 +232,13 @@ function DefinitionPicker(props: { pane: JsonPane }) {
       placeholder="Filter definitions"
       query={query()}
       onQueryChange={setQuery}
-      items={props.pane.definitions.value
-        .map(({ label, description }, index) => ({
-          id: String(index),
-          label,
-          description,
-          icon: 'file'
-        }))
-        .filter(item =>
-          [item.label, item.description].join(' ').toLowerCase().includes(query().toLowerCase())
-        )}
+      items={items()}
       onSelect={id => {
-        pending = props.pane.definitions.now[Number(id)]?.open
+        chosen = props.pane.definitions.now[Number(id)]
       }}
       onAfterClose={() => {
-        props.pane.definitions.set([])
-        pending?.()
+        if (chosen) chosen.open()
+        else props.pane.closeDefinitions()
       }}
     />
   )

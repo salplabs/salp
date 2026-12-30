@@ -1142,6 +1142,21 @@
     ]
   },
   {
+    "id": "uiTexture",
+    "icon": "mdi-file-image-outline",
+    "packType": "resourcePack",
+    "matchers": [
+      "textures/ui/**/*",
+      "!*.texture_set.json"
+    ],
+    "scopes": [
+      "textures/ui/"
+    ],
+    "extensions": [
+      ".json"
+    ]
+  },
+  {
     "id": "volume",
     "icon": "mdi-shape-rectangle-plus",
     "packType": [

@@ -745,12 +745,24 @@ impl LspSessionState {
     fn update_saved_file(&mut self, change: WorkspaceFileChangeDto) {
         self.invalidate_startup_snapshot();
         let path = salp_fs::normalize_slashes(change.path.trim_start_matches('/'));
+        let installed = path.split('/').any(|part| part == "node_modules");
+        if change.source.is_some()
+            && !salp_analysis::accepts_workspace_change(&path, || {
+                // Direct editor saves already carry the new declaration text.
+                // TypeScript selects the imported packages from these candidates.
+                (installed
+                    && (salp_typescript::is_declaration(&path) || path.ends_with("/package.json")))
+                    || self.server.analysis().saved_project_source(&path).is_some()
+            })
+        {
+            return;
+        }
         self.server
             .apply_workspace_file_change(&path, change.source.as_deref(), change.revision);
         // Installs and removals on disk change what is already present. A
         // project without scripts has nothing to acquire for; its first
         // script re-plans through `compare_type_input`.
-        if path.split('/').any(|part| part == "node_modules") {
+        if installed {
             if !self.type_sources_absent {
                 self.invalidate_type_inputs();
             }
@@ -786,6 +798,11 @@ impl LspSessionState {
         for (path, bytes, revision) in changes {
             self.invalidate_startup_snapshot();
             let path = salp_fs::normalize_slashes(path.trim_start_matches('/'));
+            if bytes.is_some()
+                && !salp_workspace::is_search_source_path(camino::Utf8Path::new(&path))
+            {
+                continue;
+            }
             self.server
                 .apply_workspace_binary_change(&path, bytes.clone(), revision);
             let content = bytes.map(salp_workspace::SourceContent::Binary);

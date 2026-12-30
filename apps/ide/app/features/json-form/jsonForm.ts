@@ -111,6 +111,15 @@ export class JsonForm implements FormHost {
     this.schemas.show(first, last)
   }
 
+  commentError(text: string): void {
+    this.warn('Comment', text)
+  }
+
+  /** Says something at the bottom, until another row is active. */
+  warn(name: string, text: string): void {
+    this.about.set({ name, text, tone: 'warning' })
+  }
+
   moved(): void {
     this.describe()
     this.onMoved?.()

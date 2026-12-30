@@ -480,6 +480,8 @@ mod preview_wasm;
 use preview_wasm as preview;
 mod structures;
 mod sync;
+#[cfg(not(target_arch = "wasm32"))]
+pub use sync::list_project_worlds;
 
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod tests;

@@ -9,7 +9,7 @@ import { documentResourceFor } from '../../../app/workbench/editor/editorBinding
 import type { ScriptDebugger } from '../../../app/workbench/debugger/scriptDebugger'
 import type { GitChangesSource } from '../../../app/workbench/codeEditor/gitChangesKey'
 import { usePreferenceValues } from '../../../app/utils/idePreferences'
-import { menuSectionsFromActions } from '../../../app/utils/contextMenu'
+import { editorMenuSections } from './editorMenuSections'
 import type { NativePane } from '../../editor/nativePane'
 import { menuGroups } from '../../shell/menuItems'
 import type { EditorCode } from './group'
@@ -155,7 +155,7 @@ export function useNativeTextPane(
         const surroundings: Omit<EditorCode, 'panels' | 'error'> = {
           menu: () =>
             menuGroups(
-              menuSectionsFromActions(editor.contextMenuActions(), {
+              editorMenuSections(editor.contextMenuActions(), {
                 hasProject: true,
                 dirtyCount: resource?.snapshot().dirty ? 1 : 0,
                 editorFocused: true

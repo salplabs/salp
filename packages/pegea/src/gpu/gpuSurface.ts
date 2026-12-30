@@ -106,8 +106,8 @@ export class GpuSurface implements Surface, Canvas {
   #digitsRight = NaN
   #host: HTMLElement | undefined
   /** Colors that are not in the palette, by their CSS. */
-  readonly #colors = new Map<string, number>()
-  #nextColor = MOST_COLORS
+  readonly #colors: string[] = []
+  #nextColor = 0
 
   open() {
     this.#layouts.length = 0
@@ -154,7 +154,7 @@ export class GpuSurface implements Surface, Canvas {
     settings[2] = this.atlas.height
     settings[3] = Math.max(1, Math.round(scale))
     this.#host = host
-    this.#colors.clear()
+    this.#colors.length = 0
     this.device.queue.writeBuffer(this.#settings, 0, settings)
   }
 
@@ -286,16 +286,18 @@ export class GpuSurface implements Surface, Canvas {
   }
 
   color(css: string): number {
-    const known = this.#colors.get(css)
-    if (known !== undefined) return known
-    // With too many, the first ones are replaced. A screen does not show that many.
-    const color = this.#nextColor
-    this.#nextColor = color + 1 < COLORS ? color + 1 : MOST_COLORS
-    for (const [old, index] of this.#colors) if (index === color) this.#colors.delete(old)
-    this.#colors.set(css, color)
-    const values = readColors(this.#host!, [css])
-    this.device.queue.writeBuffer(this.#settings, 16 + color * 16, values)
-    return color
+    let at = this.#colors.indexOf(css)
+    if (at < 0) {
+      // With too many, the first ones are replaced. A screen does not show that many.
+      at = this.#nextColor++ % (COLORS - MOST_COLORS)
+      this.#colors[at] = css
+      this.device.queue.writeBuffer(
+        this.#settings,
+        16 + (MOST_COLORS + at) * 16,
+        readColors(this.#host!, [css])
+      )
+    }
+    return MOST_COLORS + at
   }
 
   end(): void {
