@@ -115,6 +115,14 @@ impl Entry {
     }
 }
 
+/// The inputs of one file in a complete snapshot.
+#[derive(Default)]
+pub struct SourceLanes {
+    pub disk: Option<Arc<str>>,
+    pub overlay: Option<Arc<str>>,
+    pub bytes: Option<Arc<[u8]>>,
+}
+
 /// One [`SourceFile`] per path, with its disk and overlay lanes.
 ///
 /// A path is a member while either lane has text; its input then holds the
@@ -189,6 +197,20 @@ impl SourceInputs {
             .iter()
             .filter(|(_, entry)| entry.member)
             .map(|(path, entry)| (path.as_str(), entry.file))
+    }
+
+    /// Seek directly to a directory's descendants, including nested files.
+    pub fn members_under(&self, directory: &str) -> Vec<String> {
+        let prefix = format!("{directory}/");
+        self.entries
+            .range::<str, _>((
+                std::ops::Bound::Included(prefix.as_str()),
+                std::ops::Bound::Unbounded,
+            ))
+            .take_while(|(path, _)| path.starts_with(&prefix))
+            .filter(|(_, entry)| entry.member)
+            .map(|(path, _)| path.clone())
+            .collect()
     }
 
     /// Member inputs in path order, for a membership input.
@@ -326,10 +348,27 @@ impl SourceInputs {
         let rows = rows
             .into_iter()
             .map(|(path, text, overlay)| (path, (text, overlay)));
-        let update = self.merge(db, rows, |disk, row| match row {
-            Some((text, true)) => (disk.cloned(), Some(text)),
-            Some((text, false)) => (Some(text), None),
-            None => (None, None),
+        let mut rows = rows.into_iter().collect::<Vec<_>>();
+        // The sort is stable; dedup keeps the last row of a repeated path.
+        rows.sort_by(|left, right| left.0.cmp(&right.0));
+        rows.dedup_by(|later, kept| {
+            let same = later.0 == kept.0;
+            if same {
+                std::mem::swap(later, kept);
+            }
+            same
+        });
+        let update = self.merge(db, rows, false, |disk, row| {
+            let (disk, overlay) = match row {
+                Some((text, true)) => (disk.cloned(), Some(text)),
+                Some((text, false)) => (Some(text), None),
+                None => (None, None),
+            };
+            SourceLanes {
+                disk,
+                overlay,
+                bytes: None,
+            }
         });
         let free = &mut self.free;
         self.entries.retain(|_, entry| {
@@ -348,41 +387,29 @@ impl SourceInputs {
         update
     }
 
-    /// Make the members exactly these `(path, disk, overlay)` lanes, in one
-    /// ordered walk. Absent paths lose both lanes and stay retained.
+    /// Install unique, path-ordered snapshot rows. Absent paths lose both
+    /// lanes but retain their identity. Binary data follows the same merge.
     pub fn sync_lanes<Db>(
         &mut self,
         db: &mut Db,
-        rows: impl IntoIterator<Item = (String, Option<Arc<str>>, Option<Arc<str>>)>,
+        rows: impl IntoIterator<Item = (String, SourceLanes)>,
     ) -> SourceUpdate
     where
         Db: ?Sized + salsa::Database,
     {
-        let rows = rows
-            .into_iter()
-            .map(|(path, disk, overlay)| (path, (disk, overlay)));
-        self.merge(db, rows, |_, row| row.unwrap_or((None, None)))
+        self.merge(db, rows, true, |_, row| row.unwrap_or_default())
     }
 
     fn merge<Db, R>(
         &mut self,
         db: &mut Db,
         rows: impl IntoIterator<Item = (String, R)>,
-        resolve: impl Fn(Option<&Arc<str>>, Option<R>) -> (Option<Arc<str>>, Option<Arc<str>>),
+        sync_bytes: bool,
+        resolve: impl Fn(Option<&Arc<str>>, Option<R>) -> SourceLanes,
     ) -> SourceUpdate
     where
         Db: ?Sized + salsa::Database,
     {
-        let mut rows = rows.into_iter().collect::<Vec<_>>();
-        // The sort is stable; dedup keeps the last row of a repeated path.
-        rows.sort_by(|left, right| left.0.cmp(&right.0));
-        rows.dedup_by(|later, kept| {
-            let same = later.0 == kept.0;
-            if same {
-                std::mem::swap(later, kept);
-            }
-            same
-        });
         let mut update = SourceUpdate::default();
         let mut rows = rows.into_iter().peekable();
         let mut added = Vec::new();
@@ -391,16 +418,35 @@ impl SourceInputs {
                 added.push(row);
             }
             let row = rows.next_if(|row| row.0 == *path).map(|(_, row)| row);
-            let (disk, overlay) = resolve(entry.disk.as_ref(), row);
-            update.merge(apply(db, &mut self.members, entry, disk, overlay));
+            let lanes = resolve(entry.disk.as_ref(), row);
+            update.merge(apply(
+                db,
+                &mut self.members,
+                entry,
+                lanes.disk,
+                lanes.overlay,
+            ));
+            if sync_bytes && entry.member {
+                update.content |= write_bytes(db, entry.file, lanes.bytes);
+            }
         }
-        added.extend(rows);
-        for (path, row) in added {
-            let (disk, overlay) = resolve(None, Some(row));
-            update.merge(self.update(db, &path, |lane_disk, lane_overlay| {
-                *lane_disk = disk;
-                *lane_overlay = overlay;
-            }));
+        // Cold installation can bulk-load the ordered map, consuming each
+        // path once without looking it up in a tree that starts empty.
+        let new = added.into_iter().chain(rows).filter_map(|(path, row)| {
+            let lanes = resolve(None, Some(row));
+            let entry = Self::new_entry(db, &mut self.free, &path, lanes)?;
+            Some((path, entry))
+        });
+        if self.entries.is_empty() {
+            self.entries = new.collect();
+            self.members = self.entries.len();
+            update.membership = self.members != 0;
+        } else {
+            for (path, entry) in new {
+                self.entries.insert(path, entry);
+                self.members += 1;
+                update.membership = true;
+            }
         }
         update
     }
@@ -451,39 +497,62 @@ impl SourceInputs {
         }
         let (mut disk, mut overlay) = (None, None);
         change(&mut disk, &mut overlay);
-        let Some(text) = overlay.as_ref().or(disk.as_ref()) else {
+        let Some(entry) = Self::new_entry(
+            db,
+            &mut self.free,
+            path,
+            SourceLanes {
+                disk,
+                overlay,
+                bytes: None,
+            },
+        ) else {
             return SourceUpdate::default();
         };
+        self.entries.insert(path.to_owned(), entry);
+        self.members += 1;
+        SourceUpdate {
+            membership: true,
+            ..SourceUpdate::default()
+        }
+    }
+
+    fn new_entry<Db: ?Sized + salsa::Database>(
+        db: &mut Db,
+        free: &mut Vec<SourceFile>,
+        path: &str,
+        lanes: SourceLanes,
+    ) -> Option<Entry> {
+        let SourceLanes {
+            disk,
+            overlay,
+            bytes,
+        } = lanes;
+        let text = overlay.as_ref().or(disk.as_ref())?;
         let durability = lane_durability(&overlay);
-        let file = match self.free.pop() {
+        let file = match free.pop() {
             Some(file) => {
                 reuse(db, file, path, Arc::clone(text), durability);
                 let unsaved = unsaved(&disk, &overlay);
                 if *file.overlay(db) != unsaved {
                     file.set_overlay(db).with_durability(durability).to(unsaved);
                 }
+                write_bytes(db, file, bytes);
                 file
             }
             None => {
                 SourceFile::builder(path.to_owned(), Arc::clone(text), unsaved(&disk, &overlay))
+                    .bytes(bytes)
                     .durability(durability)
                     .new(db)
             }
         };
-        self.entries.insert(
-            path.to_owned(),
-            Entry {
-                file,
-                disk,
-                overlay,
-                member: true,
-            },
-        );
-        self.members += 1;
-        SourceUpdate {
-            membership: true,
-            ..SourceUpdate::default()
-        }
+        Some(Entry {
+            file,
+            disk,
+            overlay,
+            member: true,
+        })
     }
 }
 
@@ -692,6 +761,34 @@ mod tests {
 
     fn text(value: &str) -> Option<Arc<str>> {
         Some(Arc::from(value))
+    }
+
+    #[test]
+    fn snapshot_reseed_updates_bytes_without_crossing_directory_boundaries() {
+        let mut db = Db::default();
+        let mut inputs = SourceInputs::new();
+        let rows = |bytes: Option<Arc<[u8]>>| {
+            ["BP/a", "BP/a/b", "BP/a/b/c", "BP/aa/d"].map(|p| {
+                (
+                    p.to_string(),
+                    SourceLanes {
+                        disk: text(""),
+                        overlay: None,
+                        bytes: bytes.clone(),
+                    },
+                )
+            })
+        };
+        inputs.sync_lanes(&mut db, rows(Some(Arc::from([1u8]))));
+        assert_eq!(inputs.members_under("BP/a"), ["BP/a/b", "BP/a/b/c"]);
+        let file = inputs.file("BP/a/b").unwrap();
+        assert_eq!(file.bytes(&db).as_deref(), Some(&[1u8][..]));
+        assert!(!inputs
+            .sync_lanes(&mut db, rows(Some(Arc::from([1u8]))))
+            .changed());
+        assert!(inputs.sync_lanes(&mut db, rows(None)).content);
+        assert!(file.bytes(&db).is_none());
+        assert_eq!(inputs.file("BP/a/b"), Some(file));
     }
 
     #[test]

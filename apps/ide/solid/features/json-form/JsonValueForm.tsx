@@ -1,5 +1,5 @@
 import { createEffect, onCleanup, untrack } from 'solid-js'
-import { jsonEqual } from '@salpland/editor-json-form'
+import { jsonEquals } from '@salpland/json-source/jsonEquals'
 import { JsonForm } from '../../../app/features/json-form/jsonForm'
 import { LocalText } from '../../../app/features/json-form/localText'
 import type { CodeEditorInput } from '../../../app/workbench/codeEditor/types'
@@ -40,7 +40,7 @@ export function JsonValueForm(props: {
   createEffect(
     () => props.value,
     value => {
-      if (jsonEqual(value, last)) return
+      if (jsonEquals(value, last)) return
       last = value
       text.sync(print(value))
     }

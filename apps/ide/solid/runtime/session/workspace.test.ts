@@ -81,7 +81,8 @@ async function setup() {
         idePrefs: {
           formatOnSaveJson: createSignal(false)[0],
           formatOnSaveJsonc: createSignal(false)[0],
-          formatOnSaveMcfunction: createSignal(false)[0]
+          formatOnSaveMcfunction: createSignal(false)[0],
+          formatOnSaveScript: createSignal(false)[0]
         },
         language: {
           client: createSignal(null),

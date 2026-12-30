@@ -8,9 +8,10 @@ import {
   NONE,
   pinRow,
   PIN_TYPES,
-  SELECTED
+  SELECTED,
+  type Texts
 } from './graph'
-import { boundsOf, nodeAt, nodesIn, pinAt, rowAt, wireAt } from './geometry'
+import { boundsOf, clamp, nodeAt, nodesIn, pinAt, rowAt, Visible, wireAt } from './geometry'
 import { DomSurface } from './dom/domSurface'
 import { createGpuSurface, type GpuSurface } from './gpu/gpuSurface'
 import { Scene, type Surface, type Theme } from './scene'
@@ -137,15 +138,16 @@ export class GraphView {
   #moving = new Int32Array(64)
   #origins = new Float32Array(128)
   #movingCount = 0
-  #found = new Int32Array(64)
+  readonly #found = new Visible()
   readonly #resizes: ResizeObserver | undefined
 
   constructor(
     readonly graph: Graph,
+    private readonly texts: Texts,
     private readonly host: Host
   ) {
     this.scene = new Scene(graph)
-    this.#surface = new DomSurface(graph)
+    this.#surface = new DomSurface(graph, texts)
     const { element } = this
     element.style.cssText =
       'position:relative;width:100%;height:100%;overflow:hidden;touch-action:none;user-select:none;outline:none'
@@ -188,12 +190,12 @@ export class GraphView {
     this.#wantsGpu = isWanted
     if (isWanted === this.isGpu) return isWanted
     if (!isWanted) {
-      this.#setSurface(new DomSurface(this.graph))
+      this.#setSurface()
       return false
     }
     let surface: GpuSurface | null = null
     try {
-      surface = await createGpuSurface(this.graph)
+      surface = await createGpuSurface(this.graph, this.texts)
       if (!surface) return false
       if (this.#isDisposed || !this.#wantsGpu || this.isGpu) {
         surface.dispose()
@@ -202,18 +204,18 @@ export class GraphView {
       this.#setSurface(surface)
     } catch (error) {
       console.warn('Catena is using the DOM.', error)
-      if (surface && this.#surface === surface) this.#setSurface(new DomSurface(this.graph))
+      if (surface && this.#surface === surface) this.#setSurface()
       return false
     }
     const startedAt = performance.now()
     surface.onLost = () => {
-      this.#setSurface(new DomSurface(this.graph))
+      this.#setSurface()
       if (performance.now() - startedAt > SHORTEST_LIFE_MS) void this.useGpu()
     }
     return true
   }
 
-  #setSurface(surface: Surface): void {
+  #setSurface(surface: Surface = new DomSurface(this.graph, this.texts)): void {
     this.#surface.dispose()
     this.#surface = surface
     this.element.append(surface.element)
@@ -229,7 +231,8 @@ export class GraphView {
   setTheme(theme: Theme): void {
     this.#theme = theme
     this.#surface.setTheme(theme)
-    this.invalidate()
+    // In the next frame, a view transition would already fade to the old colors.
+    this.#drawNow()
   }
 
   /** Reads the size of the element. Has to be called when the density of the screen changes. */
@@ -243,24 +246,36 @@ export class GraphView {
     scene.height = height
     this.#density = density
     this.#surface.resize(scene.width, scene.height, this.#density)
+    // Resizing a canvas empties it, so waiting for the next frame would flicker.
+    this.#drawNow()
+  }
+
+  /** Draws in place of the frame that may be pending. */
+  #drawNow(): void {
     cancelAnimationFrame(this.#frame)
     this.#frame = 0
-    // Resizing a canvas empties it, so waiting for the next frame would flicker.
     this.draw()
   }
 
   /** Draws in the next frame. Has to be called after changes to the graph. */
   readonly invalidate = (): void => {
+    this.#isRepeat = false
+    this.#request()
+  }
+
+  /** Whether nothing changed since the last frame, which only has to be drawn again. */
+  #isRepeat = false
+  #request(): void {
     if (!this.#frame && !this.#isDisposed) this.#frame = requestAnimationFrame(this.#onFrame)
   }
 
   readonly #onFrame = (): void => {
     this.#frame = 0
-    this.draw()
+    this.draw(this.#isRepeat)
   }
 
   /** Does everything a frame does, now. */
-  draw(): void {
+  draw(isRepeat = false): void {
     if (!this.scene.width || !this.scene.height) return
     if (this.shouldFit && this.graph.nodeCount) {
       this.shouldFit = false
@@ -278,7 +293,10 @@ export class GraphView {
         ? 'crosshair'
         : ''
     if (cursor !== this.#cursor) this.element.style.cursor = this.#cursor = cursor
-    if (this.#surface.draw(scene)) this.invalidate()
+    if (this.#surface.draw(scene, isRepeat) && !this.#frame) {
+      this.#isRepeat = true
+      this.#request()
+    }
     this.host.drawn?.()
   }
 
@@ -342,7 +360,7 @@ export class GraphView {
     origin.scale = scene.scale
     target.x = x
     target.y = y
-    target.scale = Math.min(Math.max(scale, SMALLEST_SCALE), LARGEST_SCALE)
+    target.scale = clamp(scale, SMALLEST_SCALE, LARGEST_SCALE)
     this.#glideStart = performance.now()
     this.#move()
   }
@@ -371,7 +389,7 @@ export class GraphView {
   lookAt(x: number, y: number, scale = this.scene.scale): void {
     const { scene } = this
     this.#glideStart = 0
-    scene.scale = Math.min(Math.max(scale, SMALLEST_SCALE), LARGEST_SCALE)
+    scene.scale = clamp(scale, SMALLEST_SCALE, LARGEST_SCALE)
     scene.x = x
     scene.y = y
     this.#move()
@@ -385,7 +403,7 @@ export class GraphView {
   /** Keeps the point at `x` and `y`, in CSS pixels of the view, where it is. */
   zoom(factor: number, x: number, y: number): void {
     const { scene } = this
-    const scale = Math.min(Math.max(scene.scale * factor, SMALLEST_SCALE), LARGEST_SCALE)
+    const scale = clamp(scene.scale * factor, SMALLEST_SCALE, LARGEST_SCALE)
     this.lookAt(
       scene.x + (x / scene.scale - x / scale),
       scene.y + (y / scene.scale - y / scale),
@@ -415,7 +433,6 @@ export class GraphView {
       if (!way && cornerWidth) {
         const endX = x + scene.width / scale
         const endY = y + scene.height / scale
-        if (this.#found.length < graph.nodeCount) this.#found = new Int32Array(graph.order.length)
         const startX = endX - cornerWidth / scale
         const startY = endY - cornerHeight / scale
         if (nodesIn(graph, startX, startY, endX, endY, this.#found)) continue
@@ -666,7 +683,7 @@ export class GraphView {
     event.preventDefault()
     const unit = event.deltaMode ? 16 : 1
     if (event.ctrlKey || event.metaKey) {
-      const step = Math.min(Math.max(event.deltaY * unit, -60), 60)
+      const step = clamp(event.deltaY * unit, -60, 60)
       this.#zoomAt(event, Math.exp(-step * 0.01))
     } else if (event.shiftKey && !event.deltaX) this.pan(event.deltaY * unit, 0)
     else this.pan(event.deltaX * unit, event.deltaY * unit)
@@ -764,8 +781,8 @@ export class GraphView {
     const y = this.#pointerY
     const beyond = (at: number, size: number) =>
       at < EDGE ? at - EDGE : at > size - EDGE ? at - size + EDGE : 0
-    const dx = Math.min(Math.max(beyond(x, scene.width), -EDGE * 2), EDGE * 2)
-    const dy = Math.min(Math.max(beyond(y, scene.height), -EDGE * 2), EDGE * 2)
+    const dx = clamp(beyond(x, scene.width), -EDGE * 2, EDGE * 2)
+    const dy = clamp(beyond(y, scene.height), -EDGE * 2, EDGE * 2)
     if (!dx && !dy) return
     // The same speed on every screen, and no jump after a while without a frame.
     const now = performance.now()
@@ -853,25 +870,25 @@ export class GraphView {
   #aim(x: number, y: number): void {
     const { scene, graph } = this
     scene.wireTarget = NONE
-    const near = pinAt(graph, x, y, (PIN_REACH * 1.5) / Math.max(scene.scale, 0.5), scene.visible)
-    if (near !== NONE && this.#isLegal(near)) {
-      scene.wireTarget = near
+    if (
+      this.#take(pinAt(graph, x, y, (PIN_REACH * 1.5) / Math.max(scene.scale, 0.5), scene.visible))
+    )
       return
-    }
     const node = nodeAt(graph, x, y, scene.visible)
     if (node === NONE) return
     const side = isRight(scene.wirePin) ? 0 : 1
     const atPointer = rowAt(graph, node, y)
-    if (atPointer !== NONE && this.#isLegal(leftPin(atPointer) + side)) {
-      scene.wireTarget = leftPin(atPointer) + side
-      return
-    }
+    if (atPointer !== NONE && this.#take(leftPin(atPointer) + side)) return
     const first = graph.firstRow[node]!
     for (let row = first; row < first + graph.rowCount[node]!; row++)
-      if (this.#isLegal(leftPin(row) + side)) {
-        scene.wireTarget = leftPin(row) + side
-        return
-      }
+      if (this.#take(leftPin(row) + side)) return
+  }
+
+  /** Has the wire end at a pin, if it may. */
+  #take(pin: number): boolean {
+    const isTaken = pin !== NONE && this.#isLegal(pin)
+    if (isTaken) this.scene.wireTarget = pin
+    return isTaken
   }
 
   #isLegal(pin: number): boolean {
@@ -900,12 +917,11 @@ export class GraphView {
     scene.right = Math.max(startX, x)
     scene.top = Math.min(startY, y)
     scene.bottom = Math.max(startY, y)
-    if (this.#found.length < graph.nodeCount) this.#found = new Int32Array(graph.order.length)
     const found = this.#found
     const count = nodesIn(graph, scene.left, scene.top, scene.right, scene.bottom, found)
     this.#selectAgain()
     for (let at = 0; at < count; at++) {
-      const node = found[at]!
+      const node = found.data[at]!
       const place = node * 4
       // A frame has to be inside as a whole, because its nodes are selected one by one.
       if (

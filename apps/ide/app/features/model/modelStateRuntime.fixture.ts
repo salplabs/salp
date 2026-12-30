@@ -5,11 +5,13 @@ import { useBiomeTintPreviewState } from '~/features/biome'
 import type { ModelRuntime } from './runtime/runtime'
 
 /** Canonical services borrowed by the native model controller. */
-export function modelStateRuntime(): ModelRuntime {
+export function modelStateRuntime(viewState?: Record<string, unknown>): ModelRuntime {
   return {
     resource: () => undefined,
-    viewState: () => null,
-    updateViewState: () => {},
+    viewState: () => viewState ?? null,
+    updateViewState: edit => {
+      if (viewState) edit(viewState)
+    },
     panels: (descriptors, saved, options) =>
       createEditorPanelLayout(() => descriptors, saved, options, saved),
     footerHints: useFooterHintBinding,

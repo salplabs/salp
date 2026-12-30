@@ -313,14 +313,7 @@ export class LineLayout {
 
   /** The visible line at a vertical position. */
   lineAt(y: number): number {
-    let low = 0
-    let high = this.count
-    while (low < high) {
-      const middle = (low + high) >> 1
-      if (this.#get(middle, TOP) <= y) low = middle + 1
-      else high = middle
-    }
-    const index = low - 1
+    const index = this.#lastUpTo(TOP, y)
     let line = Math.floor(y / this.lineHeight)
     if (index >= 0) {
       const bottom = this.#bottomOf(index)
@@ -440,21 +433,26 @@ export class LineLayout {
     )
   }
 
-  /** Index of the first entry at or after a line. */
-  #indexOf(line: number): number {
+  /** The last entry whose line or top is at most `value`, or -1. */
+  #lastUpTo(field: number, value: number): number {
     let low = 0
     let high = this.count
     while (low < high) {
       const middle = (low + high) >> 1
-      if (this.#get(middle, LINE) < line) low = middle + 1
+      if (this.#get(middle, field) <= value) low = middle + 1
       else high = middle
     }
-    return low
+    return low - 1
+  }
+
+  /** Index of the first entry at or after a line. */
+  #indexOf(line: number): number {
+    return this.#lastUpTo(LINE, line - 1) + 1
   }
 
   /** The last entry at or before a line, or -1. */
   #entryBefore(line: number): number {
-    return this.count ? this.#indexOf(line + 1) - 1 : -1
+    return this.#lastUpTo(LINE, line)
   }
 
   #reserve(added: number): void {

@@ -42,8 +42,61 @@ export async function requestJsonEditorModels(
   uri: string,
   pointers: readonly string[],
   signal?: AbortSignal,
-  options?: { recursive?: boolean; skipValidation?: boolean; beforeIndexed?: boolean }
+  options?: ModelOptions
 ): Promise<Array<JsonEditorModel | null>> {
+  const shapes = await requestShapes(connection, uri, pointers, signal, options)
+  return shapes.map((shape, index) => {
+    if (!shape) return null
+    const pointer = pointers[index]!
+    return shape.model.pointer === pointer ? shape.model : { ...shape.model, pointer }
+  })
+}
+
+/**
+ * The same models the way `read` sees them. What it makes of a shape stays with the shape: it
+ * is the same for all places and files that look like that, and goes when the shape is forgotten.
+ * There should be one `read` for all requests, because a shape keeps what the last one has made.
+ */
+export async function requestJsonEditorViews<T>(
+  connection: LanguageQueryConnection,
+  uri: string,
+  pointers: readonly string[],
+  read: (model: JsonEditorModel) => T,
+  signal?: AbortSignal,
+  options?: ModelOptions
+): Promise<Array<JsonEditorView<T> | null>> {
+  const shapes = await requestShapes(connection, uri, pointers, signal, options)
+  return shapes.map(shape => {
+    if (!shape) return null
+    if (shape.read !== read) {
+      shape.view = read(shape.model)
+      shape.read = read
+    }
+    return { view: shape.view as T, diagnostics: shape.model.diagnostics }
+  })
+}
+
+export interface JsonEditorView<T> {
+  readonly view: T
+  readonly diagnostics: JsonEditorModel['diagnostics']
+}
+
+type ModelOptions = { recursive?: boolean; skipValidation?: boolean; beforeIndexed?: boolean }
+
+/** What models have in common that only differ in where they are. */
+interface ModelShape {
+  readonly model: JsonEditorModel
+  read?: (model: JsonEditorModel) => unknown
+  view?: unknown
+}
+
+async function requestShapes(
+  connection: LanguageQueryConnection,
+  uri: string,
+  pointers: readonly string[],
+  signal?: AbortSignal,
+  options?: ModelOptions
+): Promise<Array<ModelShape | null>> {
   if (!pointers.length) return []
   let shapes = shapesOf.get(connection)
   if (!shapes) shapesOf.set(connection, (shapes = new Map()))
@@ -63,26 +116,24 @@ export async function requestJsonEditorModels(
     { beforeIndexed: options?.beforeIndexed }
   )
   return answer.models.map((model, index) => {
-    const shape = answer.shapes?.[index]
-    if (!shape) return model
-    const known = kept.get(shape) ?? model
-    if (!known) return null
-    kept.set(shape, known)
+    const name = answer.shapes?.[index]
+    // Another request can have brought the same one in the meantime.
+    const known = (name && (shapes.get(name) ?? kept.get(name))) || (model && { model })
+    if (!name || !known) return known
+    kept.set(name, known)
     // Those that were used last go last, and the first ones are forgotten.
-    shapes.delete(shape)
-    shapes.set(shape, known)
+    shapes.delete(name)
+    shapes.set(name, known)
     if (shapes.size > MOST_SHAPES) shapes.delete(shapes.keys().next().value!)
-    const pointer = pointers[index]!
-    return known.pointer === pointer ? known : { ...known, pointer }
+    return known
   })
 }
 
 /**
  * What models looked like, by the name that the server gave it. Hundreds of groups in a file have
- * the same one, which takes 200 KB to describe, so it is only sent once. Whoever derives something
- * from `properties` can keep it by that list, because all of them share it.
+ * the same one, which takes 200 KB to describe, so it is only sent once.
  */
-const shapesOf = new WeakMap<LanguageQueryConnection, Map<string, JsonEditorModel>>()
+const shapesOf = new WeakMap<LanguageQueryConnection, Map<string, ModelShape>>()
 const MOST_SHAPES = 128
 
 /** Every place below a pointer whose schema refers to a kind of name, for example `entity` `event`. */

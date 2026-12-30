@@ -39,7 +39,7 @@ it('updates links, missing targets and duplicate cards without replacing untouch
     expect(file.items[1]).toBe(other)
     expect(map.nodes.get(other.row.id)).toBe(node)
     expect(changes.contents.count).toBe(1)
-    expect(changes.wires.count).toBe(0)
+    expect(changes.firstWire).toBe(Infinity)
     replace('absent', 'b')
     expect(g.nodeCount).toBe(3)
     expect(g.wireCount).toBe(3)

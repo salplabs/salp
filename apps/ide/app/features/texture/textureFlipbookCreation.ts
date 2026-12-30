@@ -1,4 +1,4 @@
-import { appendJsoncArrayItem } from '@salpland/json-source'
+import { Jsonc, appendJsoncArrayItem } from '@salpland/json-source'
 import {
   appendFlipbookFileEntry,
   normalizeTexturePath,
@@ -48,9 +48,9 @@ export async function appendFlipbookTextureSource(
     throw new Error(`Flipbook atlas tile already exists: ${entry.atlas_tile}`)
   }
   return (
-    appendJsoncArrayItem(source, '', entry) ??
+    appendJsoncArrayItem(new Jsonc(source), '', entry) ??
     (() => {
       throw new Error('Could not add the flipbook entry.')
     })()
-  )
+  ).source
 }

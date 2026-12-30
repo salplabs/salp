@@ -73,7 +73,6 @@ fn benchmarks(c: &mut Criterion) {
                         .borrow_mut()
                         .prepare_semantic_tokens(
                             CONTROLLER,
-                            name.into(),
                             range,
                             Arc::new(AtomicBool::new(false)),
                         )

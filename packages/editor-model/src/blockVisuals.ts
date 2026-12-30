@@ -7,6 +7,7 @@
  * return null when the file no longer has the shape the edit expects.
  */
 import {
+  type Jsonc,
   appendJsoncObjectProperty,
   childPointer,
   jsoncNodeValue,
@@ -236,7 +237,7 @@ export function blockVisualEdits(visual: BlockVisual) {
   const materials = childPointer(visual.base, visual.materialsKey)
   const instance = (key: string) => childPointer(materials, key)
   /** The geometry as an object, so options such as `bone_visibility` can join it. */
-  const geometryObject = (source: string) => {
+  const geometryObject = (source: Jsonc) => {
     const value = jsoncNodeValue(source, geometry)
     if (isObject(value)) return source
     return typeof value === 'string'
@@ -249,7 +250,7 @@ export function blockVisualEdits(visual: BlockVisual) {
   })
   return {
     /** Draw another geometry, keeping the geometry's options. */
-    setGeometry(source: string, identifier: string): string | null {
+    setGeometry(source: Jsonc, identifier: string): Jsonc | null {
       if (!identifier.trim()) return null
       const value = jsoncNodeValue(source, geometry)
       return isObject(value)
@@ -259,11 +260,11 @@ export function blockVisualEdits(visual: BlockVisual) {
     boneVisibility,
 
     /** A new instance for a face or a named instance; null when the key is taken. */
-    addMaterial(source: string, key: string, value: Record<string, unknown>): string | null {
+    addMaterial(source: Jsonc, key: string, value: Record<string, unknown>): Jsonc | null {
       if (!key.trim() || jsoncNodeValue(source, instance(key)) !== undefined) return null
       return putJsoncValue(source, visual.base, [visual.materialsKey, key], value)
     },
-    renameMaterial(source: string, from: string, to: string): string | null {
+    renameMaterial(source: Jsonc, from: string, to: string): Jsonc | null {
       const name = to.trim()
       let next = renameJsoncProperty(source, instance(from), name)
       if (!next) return null
@@ -276,16 +277,16 @@ export function blockVisualEdits(visual: BlockVisual) {
       }
       return next
     },
-    removeMaterial(source: string, key: string): string | null {
+    removeMaterial(source: Jsonc, key: string): Jsonc | null {
       return removeJsoncNode(source, instance(key))
     },
     /** Set one field of an instance; `undefined` removes it. An alias cannot take fields. */
     setMaterialField(
-      source: string,
+      source: Jsonc,
       key: string,
       field: BlockMaterialField,
       value: string | number | boolean | undefined
-    ): string | null {
+    ): Jsonc | null {
       if (!isObject(jsoncNodeValue(source, instance(key)))) return null
       return putJsoncValue(source, instance(key), [field], value)
     },
@@ -293,7 +294,7 @@ export function blockVisualEdits(visual: BlockVisual) {
      * Make an instance reuse another's (`"north": "*"`), or, with null, give
      * it its own: a copy of what it reused.
      */
-    setMaterialAlias(source: string, key: string, target: string | null): string | null {
+    setMaterialAlias(source: Jsonc, key: string, target: string | null): Jsonc | null {
       if (target !== null)
         return target === key ? null : replaceJsoncValue(source, instance(key), target)
       const instances = jsoncNodeValue(source, materials)
@@ -303,7 +304,7 @@ export function blockVisualEdits(visual: BlockVisual) {
     },
 
     /** A permutation's condition. */
-    setCondition(source: string, condition: string): string | null {
+    setCondition(source: Jsonc, condition: string): Jsonc | null {
       if (visual.permutation === null || !condition.trim()) return null
       return putJsoncValue(source, permutationPointer(visual.permutation), ['condition'], condition)
     },
@@ -312,7 +313,7 @@ export function blockVisualEdits(visual: BlockVisual) {
      * Give an item or embedded visual its own look: the block's placed
      * geometry and material instances, copied.
      */
-    adoptPlaced(source: string): string | null {
+    adoptPlaced(source: Jsonc): Jsonc | null {
       if (visual.kind === 'placed' || visual.permutation !== null) return null
       const geometryValue = jsoncNodeValue(source, childPointer(COMPONENTS, 'minecraft:geometry'))
       const materialValue = jsoncNodeValue(
@@ -338,13 +339,13 @@ export function isFlowerPottable(document: unknown): boolean {
 }
 
 /** Let the block sit in a flower pot. */
-export function addFlowerPottable(source: string): string | null {
+export function addFlowerPottable(source: Jsonc): Jsonc | null {
   if (jsoncNodeValue(source, childPointer(COMPONENTS, 'minecraft:flower_pottable')) !== undefined)
     return source
   return putJsoncValue(source, COMPONENTS, ['minecraft:flower_pottable'], {})
 }
 
 /** Move a permutation: a later one wins the components they share. */
-export function moveBlockPermutation(source: string, from: number, to: number): string | null {
+export function moveBlockPermutation(source: Jsonc, from: number, to: number): Jsonc | null {
   return moveJsoncItem(source, PERMUTATIONS, from, to)
 }

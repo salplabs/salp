@@ -9,9 +9,16 @@ import type { Box3, OrthographicCamera, PerspectiveCamera, Group } from '@salpla
 import type { ViewportOrbit } from '@salpland/model-viewer/orbit'
 import type { PreviewCameraView } from '~/shared/preview/previewContracts'
 import type { StudioCell, StudioReadCell } from '../../studio/runtime/types'
-import { createParticleGuides, disposeParticleGuides } from '../particleStageGuides'
+import {
+  createParticleGuides,
+  disposeParticleGuides,
+  highlightParticleHandle
+} from '../particleStageGuides'
+import { resolvePreviewColorMode } from '~/shared/preview/previewColorMode'
 import type { ParticlePreviewSettings } from '../types'
 import type { CameraSnapshot, ParticlePreviewPanelInput } from './particlePreviewContracts'
+
+const HALF_FOV_TANGENT = Math.tan((70 * Math.PI) / 360)
 
 type Context = {
   camera: PerspectiveCamera | OrthographicCamera | null
@@ -29,6 +36,7 @@ type Context = {
   runtime: Accessor<ParticleRuntime | null>
   setLocalSettings: StoreSetter<ParticlePreviewSettings>
   emitterGizmo: Group | null
+  hoveredHandle: () => string | null
   previewSettings: StudioReadCell<ParticlePreviewSettings>
   attachmentGroup: Group | null
   requestFrame: () => void
@@ -38,6 +46,8 @@ type Context = {
 export function createParticlePreviewCamera(bindings: Context) {
   function captureCameraSnapshot() {
     if (!bindings.camera || !bindings.controls) return
+    const orthographic = 'top' in bindings.camera ? bindings.camera : null
+    const distance = Math.max(1, bindings.camera.position.distanceTo(bindings.controls.target))
     bindings.cameraSnapshot = {
       path: bindings.props.path,
       position: [
@@ -48,7 +58,10 @@ export function createParticlePreviewCamera(bindings: Context) {
       target: [bindings.controls.target.x, bindings.controls.target.y, bindings.controls.target.z],
       view: bindings.cameraView[0](),
       up: bindings.camera.up.toArray() as [number, number, number],
-      zoom: bindings.camera.zoom
+      projection: orthographic ? 'orthographic' : 'perspective',
+      zoom: orthographic
+        ? (orthographic.zoom * distance * HALF_FOV_TANGENT) / orthographic.top
+        : bindings.camera.zoom
     }
   }
 
@@ -96,7 +109,7 @@ export function createParticlePreviewCamera(bindings: Context) {
     const { width, height } = bindings.canvasSize()
     const previous = bindings.camera
     const distance = Math.max(1, previous.position.distanceTo(bindings.controls.target))
-    const halfHeight = distance * Math.tan((70 * Math.PI) / 360)
+    const halfHeight = distance * HALF_FOV_TANGENT
     bindings.camera =
       value === 'perspective'
         ? new bindings.threeModule.PerspectiveCamera(70, width / height, 0.01, 2000)
@@ -112,8 +125,7 @@ export function createParticlePreviewCamera(bindings: Context) {
     bindings.camera.up.copy(previous.up)
     bindings.camera.quaternion.copy(previous.quaternion)
     if ('top' in previous && value === 'perspective') {
-      const distance =
-        (previous.top - previous.bottom) / (2 * previous.zoom * Math.tan((70 * Math.PI) / 360))
+      const distance = (previous.top - previous.bottom) / (2 * previous.zoom * HALF_FOV_TANGENT)
       bindings.camera.position
         .copy(bindings.controls.target)
         .add(
@@ -221,8 +233,17 @@ export function createParticlePreviewCamera(bindings: Context) {
       !bindings.previewSettings().showEmitterShape
     )
       return
-    bindings.emitterGizmo = createParticleGuides(bindings.threeModule, guides)
+    bindings.emitterGizmo = createParticleGuides(
+      bindings.threeModule,
+      guides,
+      resolvePreviewColorMode(),
+      window.matchMedia?.('(pointer: coarse)').matches ? 'finger' : 'mouse'
+    )
+    // Dragging a handle changes the guides with every move.
+    highlightParticleHandle(bindings.emitterGizmo, bindings.hoveredHandle())
     bindings.attachmentGroup.add(bindings.emitterGizmo)
+    // The pointer may look for a handle before the next frame places them.
+    bindings.emitterGizmo.updateWorldMatrix(true, true)
   }
 
   return {

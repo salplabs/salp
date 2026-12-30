@@ -14,6 +14,9 @@ import { solidIcons } from './solidIcons.mjs'
 
 const root = fileURLToPath(new URL('..', import.meta.url))
 
+/** Nothing here runs an engine, so the test also works before they are built. */
+const engines = /^@salpland\/salp-wasm\//
+
 test('the production Solid pipeline renders shell and floating agent glyphs without missing placeholders', async () => {
   const { build } = await import('vite')
   const { default: solid } = await import('@solidjs/vite-plugin')
@@ -66,6 +69,7 @@ test('the production Solid pipeline renders shell and floating agent glyphs with
         dedupe: ['solid-js', '@solidjs/web', '@solidjs/signals'],
         alias: { '~': join(root, 'app') }
       },
+      worker: { rolldownOptions: { external: [engines] } },
       build: {
         write: false,
         minify: true,
@@ -73,8 +77,8 @@ test('the production Solid pipeline renders shell and floating agent glyphs with
           input: fixture,
           // The web adapter loads lazily and the render never reaches it; bundled, Rolldown keeps
           // it in a chunk of its own, which IIFE output can't have.
-          external: [/\/ide-runtime\/src\/webAdapter\.ts$/],
-          output: { format: 'iife' }
+          external: [/\/ide-runtime\/src\/webAdapter\.ts$/, engines],
+          output: { format: 'iife', globals: () => '{}' }
         }
       }
     })

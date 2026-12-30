@@ -113,6 +113,10 @@ export function useNativeTexturePane(input: NativePaneAdapterInput) {
       commands: {
         panelCache: editorPanelCacheForSession(session),
         resource,
+        viewState: () => session.viewState,
+        updateViewState: edit => {
+          if (lifetime.active) session.updateViewState?.(edit)
+        },
         isCurrent: current,
         emit(event, ...args) {
           if (!current()) return
@@ -136,7 +140,11 @@ export function useNativeTexturePane(input: NativePaneAdapterInput) {
       model
     })
     close = () => {
-      lifetime.dispose()
+      try {
+        void lifetime.persistTransientState()
+      } finally {
+        lifetime.dispose()
+      }
     }
     return () => {
       close?.()

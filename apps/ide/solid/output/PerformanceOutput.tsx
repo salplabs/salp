@@ -324,11 +324,12 @@ export function PerformanceOutput() {
                     <Show when={step() === 'rejoin'}>
                       <p>
                         The world on this computer is connected to another Salp window or{' '}
-                        <code>salp dev</code>. To move the connection here, everyone in that world
-                        will leave and rejoin.
-                        {remote()
-                          ? ' Then connect from the other device.'
-                          : ' Chart history starts when the world reconnects.'}
+                        <code>salp dev</code>
+                        {`. To move the connection here, everyone in that world will leave and rejoin. ${
+                          remote()
+                            ? 'Then connect from the other device.'
+                            : 'Chart history starts when the world reconnects.'
+                        }`}
                       </p>
                       <RejoinWorld onRejoin={accept} />
                     </Show>

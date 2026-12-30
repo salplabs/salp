@@ -1,9 +1,9 @@
-import { expect, it } from 'vite-plus/test'
+import { expect, it, vi } from 'vite-plus/test'
 import { javascript } from '../language/javascript'
 import { json } from '../language/json'
 import { MarkBuffer, MarkSet } from '../marks/markSet'
 import { CHUNK_SIZE, Text } from '../text/text'
-import { applyChanges, invertChanges, type Change } from './changes'
+import { invertChanges, type Change } from './changes'
 import { deleteBackward, deleteTo, insertText, replaceSelections, typeText } from './commands'
 import { EditorDocument, type Update } from './document'
 import { EditorModel } from './editorModel'
@@ -45,16 +45,16 @@ it('keeps the order of touching deletions and insertions at the same offset', ()
     { from: 2, to: 2, insert: Text.of('!') },
     { from: 2, to: 3, insert }
   ]
-  const after = applyChanges(text, changes)
+  const after = text.edit(changes)
   expect(after.toString()).toBe('🙂!d')
-  expect(applyChanges(after, invertChanges(text, changes)).toString()).toBe('abcd')
+  expect(after.edit(invertChanges(text, changes)).toString()).toBe('abcd')
 })
 
 it('preserves the document lexer across dense edits, a large paste and a distant edit', () => {
   const gap = ' '.repeat(200_000)
   const paste = '🙂'.repeat(20_000)
   const text = Text.of('abc' + gap + 'd', json)
-  const after = applyChanges(text, [
+  const after = text.edit([
     { from: 0, to: 1, insert: Text.of('"') },
     { from: 1, to: 2, insert: Text.of('é') },
     { from: 2, to: 3, insert: Text.of(paste) },
@@ -78,7 +78,7 @@ it('rejects invalid endpoints even inside a dense run', () => {
     [{ from: -1, to: 0, insert }, last],
     [first, { from: 4, to: 6, insert }]
   ])
-    expect(() => applyChanges(text, edits)).toThrow(RangeError)
+    expect(() => text.edit(edits)).toThrow(RangeError)
 })
 
 it('keeps individual changes and shared selections through 10,000 replacements and history', () => {
@@ -276,4 +276,35 @@ it('restores a single caret inside a JSON brace pair after deleting and undoing'
   expect(model.text.toString()).toBe('🙂 {}')
   expect(model.selection).toEqual(singleSelection(5))
   model.dispose()
+})
+
+it('keeps a word that is replaced everywhere only once for undoing', () => {
+  const text = Text.of('fox bee fox cat fox')
+  const insert = Text.of('mouse')
+  const changes = [0, 4, 8, 12, 16].map(from => ({ from, to: from + 3, insert }))
+  const inverse = invertChanges(text, changes)
+  expect(inverse.map(change => change.insert.toString())).toEqual([
+    'fox',
+    'bee',
+    'fox',
+    'cat',
+    'fox'
+  ])
+  const same = invertChanges(text, [changes[0]!, changes[2]!, changes[4]!])
+  expect(new Set(same.map(change => change.insert)).size).toBe(1)
+  expect(text.edit(changes).edit(inverse).toString()).toBe(text.toString())
+})
+
+it('reads no large text that is taken out', () => {
+  const size = 100_000
+  const text = Text.of('x'.repeat(2 * size))
+  const slice = vi.spyOn(text, 'slice')
+  const insert = Text.of('y')
+  const changes = [
+    { from: 0, to: size, insert },
+    { from: size, to: 2 * size, insert }
+  ]
+  const inverse = invertChanges(text, changes)
+  expect(slice).not.toHaveBeenCalled()
+  expect(text.edit(changes).edit(inverse).toString()).toBe(text.toString())
 })

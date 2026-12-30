@@ -1,3 +1,4 @@
+import { editJsonc, type Jsonc } from '@salpland/json-source'
 import { fireEvent, render } from '@solidjs/testing-library'
 import { screen, waitFor, within } from '@testing-library/dom'
 import { createSignal, flush } from 'solid-js'
@@ -44,8 +45,8 @@ function setup() {
     }),
     entityOwnerPath: () => 'RP/entity/pig.json',
     canWriteProject: () => true,
-    editEntity: async (change: (text: string) => string | null) => {
-      const next = change(text())
+    editEntity: async (change: (file: Jsonc) => Jsonc | null) => {
+      const next = editJsonc(text(), change)
       if (next === null) return 'does not fit'
       setText(next)
       return null

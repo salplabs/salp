@@ -4,7 +4,7 @@ import type * as lsp from 'vscode-languageserver-protocol'
 import { closeEditors, connectProject, openEditor, uriOf } from '../../../test/codeEditor'
 import { EditorDocument } from '@salpland/pegea'
 import { retainReadonlyResourcePath } from '../resources/resourceAccess'
-import { fileParts } from './languageCommands'
+import { fileParts } from './fileRow'
 
 const speak = vi.hoisted(() => vi.fn())
 vi.mock('@salpland/ui', async original => ({
@@ -129,7 +129,7 @@ describe('definitions and references', () => {
     expect(shown.press('F12')).toBe(true)
     await answer('textDocument/definition', { uri: uriOf('main.json'), range: range(1, 1, 2) })
     await vi.waitFor(() => expect(preview()).toBeTruthy())
-    expect(document.activeElement).toBe(preview())
+    expect(document.activeElement).toBe(preview()!.querySelector('textarea'))
     expect(shown.selection()).toEqual([0])
     expect(preview()!.parentElement!.textContent).toContain('main.json:2:2')
     preview()!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
@@ -149,7 +149,7 @@ describe('definitions and references', () => {
     const result = commands.goToDefinition()
     await answer('textDocument/definition', { uri: uriOf('b.json'), range: range(1, 1, 2) })
     await result
-    expect(preview()!.textContent).toContain('unsaved')
+    await vi.waitFor(() => expect(preview()!.textContent).toContain('unsaved'))
     expect(project.loadFile).not.toHaveBeenCalled()
     preview()!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' }))
     await settle()
@@ -276,11 +276,11 @@ describe('definitions and references', () => {
     await latest
     slow.resolve({ path: 'slow.json', content: 'old' })
     await loading
-    expect(preview()?.textContent).toBe('abc')
+    await vi.waitFor(() => expect(preview()?.textContent).toBe('abc'))
     expect(document.querySelectorAll('[data-peek]')).toHaveLength(1)
   })
 
-  it('peeks on modifier click and leaves read-only definitions static', async () => {
+  it('peeks on modifier click and never edits read-only definitions', async () => {
     const { answer, shown, project } = await openCode({ definitionProvider: true }, 'abc', {
       'b.json': 'readonly'
     })
@@ -294,7 +294,7 @@ describe('definitions and references', () => {
       await vi.waitFor(() => expect(preview()?.textContent).toContain('readonly'))
       preview()!.click()
       await settle()
-      expect(preview()!.querySelector('textarea')).toBeNull()
+      expect(preview()!.querySelector('textarea')!.readOnly).toBe(true)
       expect(project.openDocument).not.toHaveBeenCalled()
     } finally {
       release()
@@ -321,7 +321,7 @@ describe('definitions and references', () => {
     await shown.editor.panels.runItem(list.items[1]!)
     await result
     expect(project.openLocation).not.toHaveBeenCalled()
-    expect(preview()!.textContent).toContain('xyz')
+    await vi.waitFor(() => expect(preview()!.textContent).toContain('xyz'))
     openTab()
     expect(project.openLocation).toHaveBeenCalledWith('b.json', { line: 2, character: 3 }, true)
   })

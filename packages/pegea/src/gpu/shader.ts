@@ -50,14 +50,17 @@ struct Corner {
 const WAVE = 1u;
 const OUTLINE = 2u;
 const MASK = 8u;
+const COLORED = 9u;
 
 fn place(index: u32, origin: vec2f, size: vec2f, glyph: u32, color: u32, shape: u32) -> Corner {
   let offset = size * vec2f(f32(index & 1), f32(index >> 1));
   let place = (origin + offset) / settings.size;
-  var result = Corner(
-    vec4f(place.x * 2 - 1, 1 - place.y * 2, 0, 1),
-    offset, settings.palette[color], shape, size
-  );
+  var result: Corner;
+  result.position = vec4f(place.x * 2 - 1, 1 - place.y * 2, 0, 1);
+  result.texel = offset;
+  result.color = settings.palette[color];
+  result.kind = shape;
+  result.size = size;
   if (glyph != 0) {
     result.texel += vec2f(f32(glyph >> 17), f32((glyph >> 10) & 127) * settings.rowHeight);
     result.kind = MASK + (glyph & 1);
@@ -89,11 +92,9 @@ fn place(index: u32, origin: vec2f, size: vec2f, glyph: u32, color: u32, shape: 
 
 @fragment fn shade(corner: Corner) -> @location(0) vec4f {
   if (corner.kind == 0) { return corner.color; }
-  if (corner.kind >= MASK) {
-    let texel = textureLoad(atlas, vec2i(corner.texel), 0);
-    if (corner.kind == MASK) { return corner.color * texel.a; }
-    return vec4f(texel.rgb * texel.a, texel.a);
-  }
+  let texel = textureLoad(atlas, vec2i(corner.texel), 0);
+  if (corner.kind == MASK) { return corner.color * texel.a; }
+  if (corner.kind == COLORED) { return vec4f(texel.rgb * texel.a, texel.a); }
   let at = corner.texel;
   if (corner.kind == WAVE) {
     let height = corner.size.y - settings.scale;
@@ -104,8 +105,8 @@ fn place(index: u32, origin: vec2f, size: vec2f, glyph: u32, color: u32, shape: 
     return corner.color * clamp(settings.scale / 2 + 0.5 - distance, 0, 1);
   }
   if (corner.kind == OUTLINE) {
-    let edge = min(at, corner.size - at);
-    return select(vec4f(), corner.color, min(edge.x, edge.y) < settings.scale);
+    let edge = min(min(at.x, at.y), min(corner.size.x - at.x, corner.size.y - at.y));
+    return select(vec4f(), corner.color, edge < settings.scale);
   }
   return corner.color;
 }`

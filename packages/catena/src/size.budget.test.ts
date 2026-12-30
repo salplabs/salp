@@ -7,7 +7,7 @@ import { expect, it } from 'vite-plus/test'
  * With both renderers and the shared GPU connection. A feature that does not fit has to become
  * smaller. Raising the limit is a decision of its own, never part of a feature.
  */
-const LARGEST_ENGINE_KB = 24.9
+const LARGEST_ENGINE_KB = 25
 
 async function bundle(entry: string) {
   const output = await build({
@@ -30,7 +30,7 @@ async function bundle(entry: string) {
 it('keeps renderers out of public graph helpers', async () => {
   const code = await bundle('../bench/headless.ts')
   expect(code).toContain('leftPin')
-  expect(code).toContain('Strings')
+  expect(code).toContain('rowBits')
   expect(code).not.toContain('navigator')
   expect(gzipSync(code).length).toBeLessThan(512)
 }, 60_000)

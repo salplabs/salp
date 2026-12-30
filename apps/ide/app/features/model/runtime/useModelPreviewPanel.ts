@@ -30,7 +30,8 @@ import type {
   ModelViewerHit,
   ModelViewerProjection,
   ModelViewerSelection,
-  ModelViewerTransformSpace
+  ModelViewerTransformSpace,
+  ModelViewerViewport
 } from '@salpland/model-viewer/editor'
 import {
   assetPathsMatch,
@@ -65,7 +66,13 @@ import {
 } from '~/features/voxel-studio/engine/blockModels'
 import { loadWorldBlockLibrary } from '~/features/shared/worldBlocks'
 import type { WorldBlockLibrary } from '@salpland/ide-runtime/protocol'
-import { childPointer, jsoncNodeLocation, jsoncNodeValue } from '@salpland/json-source'
+import {
+  editJsonc,
+  Jsonc,
+  childPointer,
+  jsoncNodeLocation,
+  jsoncNodeValue
+} from '@salpland/json-source'
 import { cloneImageData } from '@salpland/asset-source/imageData'
 import { sameImageDataContent } from '~/features/texture/textureResourceValues'
 import type { LinkedFiles } from '~/workbench/editor/linkedFiles'
@@ -155,17 +162,15 @@ import type { BiomeTintMethod } from '~/features/biome/model/biomeTintResolver'
 import { createBiomeTintPreview } from '~/features/biome/biomeTintPreview'
 import { textureCreateTargetForPath } from '~/shared/assets/textureCreation'
 import { isTgaPath } from '~/shared/image/imageCodec'
+import {
+  resolvePreviewColorMode,
+  watchPreviewColorMode,
+  type PreviewColorMode
+} from '~/shared/preview/previewColorMode'
 import { createModelPaint, type PixelRect, type Rgba } from '../modelPaint'
 
 const FALLBACK_TEXTURE =
   'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=='
-
-type PreviewColorMode = 'dark' | 'light'
-
-function resolvePreviewColorMode(): PreviewColorMode {
-  if (typeof document === 'undefined') return 'light'
-  return document.documentElement.classList.contains('dark') ? 'dark' : 'light'
-}
 
 /** The schema location of a material an entity names. */
 const MATERIAL_REFERENCE = 'general/reference/material.json'
@@ -246,10 +251,20 @@ type ModelPreviewPanelEmits = {
   /** Fired after geometry meshes are ready (initial mount or setModel). */
   'model-ready': []
 }
+type SavedCamera = {
+  path: string
+  seed: string | null
+  /** Framed while the model was still unknown, and only overlays were drawn. */
+  overlayOnly: boolean
+  viewport: ModelViewerViewport
+}
+
 export type ViewerHandle = {
   loadedModel: Promise<void>
   dispose: () => void
   positionCamera: (scale?: number, rotate?: boolean) => void
+  getViewport?: () => ModelViewerViewport
+  setViewport?: (viewport: ModelViewerViewport) => void
   requestRendering: (immediate?: boolean) => void
   pick: (
     clientX: number,
@@ -637,7 +652,7 @@ export function useModelPreviewPanel(
   let pendingSceneUpdate: 'texture' | 'material' | null = null
   let resizeObserver: ResizeObserver | null = null
   let resizeDebouncer: ReturnType<typeof createTrailingDebouncer> | null = null
-  let colorModeObserver: MutationObserver | null = null
+  let stopColorMode: (() => void) | undefined
   const previewColorMode = ref<PreviewColorMode>(resolvePreviewColorMode())
   const biomePreview = createBiomeTintPreview({
     preferences: runtime.biomeTint(
@@ -1036,6 +1051,38 @@ export function useModelPreviewPanel(
     return next
   }
 
+  /** What the next viewer of this model needs to look from here. */
+  function cameraToKeep(): SavedCamera | undefined {
+    const viewport = viewerSnapshot()?.getViewport?.()
+    if (!viewport || !mountedPath) return
+    const overlayOnly = drawnGeometry === EMPTY_GEOMETRY
+    // What stands in for a model that loads again must not replace the camera of the model.
+    if (overlayOnly && savedCamera()?.overlayOnly === false) return
+    return { path: mountedPath, seed: mountedSeedIdentifier, overlayOnly, viewport }
+  }
+
+  function savedCamera() {
+    const saved = untrack(sessionViewState)?.modelCamera as SavedCamera | undefined
+    return saved?.path === mountedPath && saved.seed === mountedSeedIdentifier ? saved : undefined
+  }
+
+  /** Runs before the pane goes, while its tab still accepts what it leaves behind. */
+  function persistSession() {
+    const camera = cameraToKeep()
+    const session = props.path &&
+      !props.geometryOverride && {
+        path: props.path,
+        selectedGeometry: selectedGeometry[0](),
+        selectedTexture: selectedTexture[0]()
+      }
+    if ((!camera && !session) || !untrack(sessionViewState)) return
+    // Every update copies the state of the tab, so this is a single one.
+    runtime.updateViewState(draft => {
+      if (camera) draft.modelCamera = camera
+      if (session) draft.modelPreviewSession = session
+    })
+  }
+
   function disposeViewerOnly(options?: { replaceCanvas?: boolean }) {
     resizeDebouncer?.cancel()
     releaseEntityEffects()
@@ -1189,6 +1236,9 @@ export function useModelPreviewPanel(
     })
     if (!runtimeSession.attach(instance, generation)) return null
     configureEditorControls()
+    // After the settings, whose projection can be the one of an item that was shown.
+    const saved = savedCamera()
+    if (saved?.overlayOnly === (geo === EMPTY_GEOMETRY)) instance.setViewport?.(saved.viewport)
     instance.addCameraListener?.(state => emit('camera-change', state))
     emit('model-ready')
     return instance
@@ -1471,6 +1521,11 @@ export function useModelPreviewPanel(
     textureDocumentUnsubscribe?.()
     textureDocumentUnsubscribe = null
     if (!keepViewer) {
+      const camera = cameraToKeep()
+      if (camera)
+        runtime.updateViewState(draft => {
+          draft.modelCamera = camera
+        })
       disposeViewerOnly({ replaceCanvas: true })
     }
     if (!sameSource) forgetBlock()
@@ -1817,14 +1872,8 @@ export function useModelPreviewPanel(
         resizeObserver = new ResizeObserver(() => onResize())
         resizeObserver.observe(host)
       }
-      if (typeof MutationObserver !== 'undefined' && typeof document !== 'undefined') {
-        colorModeObserver = new MutationObserver(() => syncPreviewColorMode())
-        colorModeObserver.observe(document.documentElement, {
-          attributes: true,
-          attributeFilter: ['class']
-        })
-        syncPreviewColorMode()
-      }
+      stopColorMode = watchPreviewColorMode(syncPreviewColorMode)
+      syncPreviewColorMode()
     })
   )
 
@@ -1886,21 +1935,10 @@ export function useModelPreviewPanel(
   let indexReloadTimer: ReturnType<typeof setTimeout> | null = null
   onBeforeUnmount(() => {
     if (indexReloadTimer) clearTimeout(indexReloadTimer)
-    const sessionViewStateValue10 = sessionViewState()
-    if (props.path && !props.geometryOverride) {
-      if (sessionViewStateValue10)
-        runtime.updateViewState(draft => {
-          draft.modelPreviewSession = {
-            path: props.path,
-            selectedGeometry: selectedGeometry[0](),
-            selectedTexture: selectedTexture[0]()
-          }
-        })
-    }
+    persistSession()
     resizeObserver?.disconnect()
     resizeDebouncer?.cancel()
-    colorModeObserver?.disconnect()
-    colorModeObserver = null
+    stopColorMode?.()
     disposeAll()
   })
 
@@ -2564,7 +2602,7 @@ export function useModelPreviewPanel(
         if (!path) continue
         const file = files.get(path) ?? { path, text: await context.readText(path) }
         const root = jsoncNodeValue(
-          file.text,
+          new Jsonc(file.text),
           controller ? '/animation_controllers' : '/animations'
         )
         const definition = (root as Record<string, unknown> | undefined)?.[id]
@@ -2604,6 +2642,7 @@ export function useModelPreviewPanel(
     to: string
   ) {
     const text = await context.readText(owner)
+    const file = new Jsonc(text)
     const declared = {
       animation: 'animations',
       texture: 'textures',
@@ -2613,7 +2652,7 @@ export function useModelPreviewPanel(
     const key = ['minecraft:client_entity', 'minecraft:attachable']
       .map(root =>
         jsoncNodeLocation(
-          text,
+          file,
           childPointer(
             childPointer(childPointer(childPointer('', root), 'description'), declared),
             from
@@ -2680,7 +2719,7 @@ export function useModelPreviewPanel(
    */
   async function editProjectFile(
     path: string,
-    change: (text: string) => string | null,
+    change: (file: Jsonc) => Jsonc | null,
     what: string,
     reload: () => Promise<void>
   ): Promise<string | null> {
@@ -2688,7 +2727,7 @@ export function useModelPreviewPanel(
     if (!context?.writeText) return 'This preview cannot change files.'
     try {
       const text = await context.readText(path)
-      const next = change(text)
+      const next = editJsonc(text, change)
       if (next === null) return `That change does not fit ${what} as it is now.`
       if (next === text) return null
       await fileHistory.write(path, next)
@@ -2849,7 +2888,7 @@ export function useModelPreviewPanel(
      * Change the block's file: one undo step; the block is read and drawn
      * again. Returns why it could not, or null.
      */
-    editBlock: async (change: (text: string) => string | null): Promise<string | null> => {
+    editBlock: async (change: (file: Jsonc) => Jsonc | null): Promise<string | null> => {
       const file = exposed.blockFile()
       if (!file) return 'This block cannot change here.'
       return editProjectFile(file, change, 'the block file', reloadBlock)
@@ -3000,7 +3039,7 @@ export function useModelPreviewPanel(
      * returns the new text, or null when the change does not fit. One undo
      * step; the entity reloads. Returns why it could not, or null.
      */
-    editEntity: async (change: (text: string) => string | null): Promise<string | null> => {
+    editEntity: async (change: (file: Jsonc) => Jsonc | null): Promise<string | null> => {
       const owner = entityOwnerPath[0]()
       if (!owner) return 'No entity file to change.'
       return editProjectFile(owner, change, 'the entity file', exposed.reloadEntity)
@@ -3101,7 +3140,7 @@ export function useModelPreviewPanel(
      */
     editRenderController: async (
       id: string,
-      change: (text: string) => string | null
+      change: (file: Jsonc) => Jsonc | null
     ): Promise<string | null> => {
       const target = await exposed.renderControllerToEdit(id).catch((cause: unknown) => ({
         error: cause instanceof Error ? cause.message : String(cause)
@@ -3155,7 +3194,7 @@ export function useModelPreviewPanel(
           original,
           target: { path: targetPath, text: targetText }
         })
-        const entityAfter = switchRenderControllerEdit(entityText, id, to)
+        const entityAfter = editJsonc(entityText, file => switchRenderControllerEdit(file, id, to))
         if (!placed || !entityAfter) return { error: `${id} cannot be copied for this entity.` }
         await fileHistory.writeAll([
           { path: owner, before: entityText, after: entityAfter },
@@ -3440,6 +3479,7 @@ export function useModelPreviewPanel(
     onViewportClick,
     onViewportPointerDown,
     setBiomeTintCategoryOverride,
+    persistSession,
     exposed
   }
 }
