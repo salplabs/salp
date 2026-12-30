@@ -184,7 +184,7 @@ function sourceOf(e: ScrollSample): ScrollSource {
   const wheelDelta = Math.abs((e.wheelDeltaY || e.wheelDeltaX) ?? NaN)
   // A pinch: Chromium counts each of its small steps as a notch, and WebKit triples it. The half
   // makes up for `wheelDelta` being cut to a whole number. A real notch scrolls about 100.
-  if (e.ctrlKey) return delta <= wheelDelta / 2 + 0.5 ? 'touch' : 'wheel'
+  if (e.ctrlKey) return delta < 50 && delta <= wheelDelta / 2 + 0.5 ? 'touch' : 'wheel'
   if (wheelDelta && wheelDelta % 120 === 0) return 'wheel'
   // WebKit on a Mac accelerates notches to fractions, and sends whole pixels for a trackpad.
   if ('GestureEvent' in globalThis && !Number.isInteger(delta)) return 'wheel'

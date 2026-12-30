@@ -132,6 +132,7 @@ it.each([
   ['a touchpad on Windows', 'touch', { deltaY: 7.5, wheelDeltaY: -7 }],
   ['a notch', 'wheel', { deltaY: 100, wheelDeltaY: -120 }],
   ['a notch with Ctrl', 'wheel', { deltaY: 100, wheelDeltaY: -120, ctrlKey: true }],
+  ['a fast notch with Ctrl', 'wheel', { deltaY: -120, wheelDeltaY: 360, ctrlKey: true }],
   ['a notch on a page at 110%', 'wheel', { deltaY: 90.9, wheelDeltaY: -109 }],
   ['a notch on a Mac at 110%', 'wheel', { deltaY: 3.64, wheelDeltaY: -109 }],
   ['a quarter of a notch', 'wheel', { deltaY: 25, wheelDeltaY: -30 }]
