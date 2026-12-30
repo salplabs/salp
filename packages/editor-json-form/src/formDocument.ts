@@ -53,8 +53,6 @@ const MOST_GROUPS = 8
 export interface FormOptions {
   /** Standalone JSONC editors show comments. Embedded property forms can omit them. */
   readonly comments?: boolean
-  /** Let the view finish listing large trees after the first screen. */
-  readonly progressive?: boolean
   /** The part of the file that the form shows. */
   readonly root?: string
   /**
@@ -179,7 +177,7 @@ export class FormDocument {
     if (options.open) for (const pointer of options.open) this.openAt(pointer)
     else this.openFirst()
     if (this.hasRootRow) this.openAt(this.base)
-    this.list(options.progressive)
+    this.list()
     this.stop = document.subscribe(update => this.follow(update))
   }
 
@@ -226,8 +224,6 @@ export class FormDocument {
 
   private follow({ after, changes }: Pick<Update, 'after' | 'changes'>): void {
     if (!changes.length) return
-    const interrupted = this.isOpening
-    this.pending.length = 0
     const { tape, moved } = this
     const { count } = tape
     const oldComments = tape.comments?.count ?? 0
@@ -244,7 +240,6 @@ export class FormDocument {
     if (moved || hasMoved) tape.retag(this.entries, moved ? moved.first : first)
     if (
       isSameShape &&
-      !interrupted &&
       !tape.commentsChanged &&
       !moved &&
       !this.query &&
@@ -258,8 +253,7 @@ export class FormDocument {
     if (this.isFresh) this.openFirst()
     const hasSameProblems = this.followProblems()
     if (this.needle) this.search()
-    const isPart =
-      !interrupted && hasSameProblems && !wasBroken && container !== NONE && this.canListPart
+    const isPart = hasSameProblems && !wasBroken && container !== NONE && this.canListPart
     if (isPart)
       this.listGroup(container, tape.count - count, (tape.comments?.count ?? 0) - oldComments)
     else this.list()
@@ -365,7 +359,7 @@ export class FormDocument {
     }
   }
 
-  setOpen(entry: number, isOpen: boolean, isDeep = false, progressive = false): void {
+  setOpen(entry: number, isOpen: boolean, isDeep = false): void {
     if (entry === NONE || this.tape.kind(entry) > ARRAY) return
     const { tape } = this
     const end = isDeep ? tape.after(entry) : entry + 1
@@ -376,10 +370,7 @@ export class FormDocument {
       if (isOpen) this.setFlag(at, OPEN)
       else if (tape.node(at) !== NONE) this.flags[tape.node(at)]! &= ~OPEN
     }
-    if (progressive && isDeep && isOpen && !this.query && !this.isPaged && this.active < 64) {
-      this.list(true)
-      this.changed(false)
-    } else this.relistGroup(entry)
+    this.relistGroup(entry)
   }
 
   openPointers(): readonly string[] {
@@ -848,14 +839,7 @@ export class FormDocument {
 
   /** Rows of a tree can be listed group by group. */
   private get canListPart(): boolean {
-    return (
-      !this.isOpening &&
-      !this.isPaged &&
-      !this.matches &&
-      !this.base &&
-      this.root === 0 &&
-      this.canEdit
-    )
+    return !this.isPaged && !this.matches && !this.base && this.root === 0 && this.canEdit
   }
 
   private relistGroup(group: number): void {
@@ -919,42 +903,7 @@ export class FormDocument {
     this.active = this.findPlace()
   }
 
-  // Only interrupted groups need a continuation. A synchronous relist invalidates the stack.
-  private readonly pending: (() => void)[] = []
-  private limit = Infinity
-
-  get isOpening(): boolean {
-    return !!this.pending.length
-  }
-
-  /** End and Shift+End must reach the real last row, even during startup. */
-  get lastRow(): number {
-    if (this.isOpening) this.continueOpening(Infinity)
-    return this.rows.count - 1
-  }
-
-  continueOpening(budget = 3): void {
-    if (!this.isOpening) return
-    // Sample the clock between batches, outside the per-member loop.
-    const until = performance.now() + budget
-    do {
-      this.limit = this.rows.count + 4096
-      while (this.pending.length && this.rows.count < this.limit) this.pending.pop()!()
-    } while (this.isOpening && performance.now() < until)
-    this.limit = Infinity
-    if (!this.isOpening) {
-      this.commentsBefore(Infinity, 0, 0, NONE)
-      // A trailing annotation for an earlier group is known only after its children.
-      this.changed(true)
-    }
-  }
-
-  private list(progressive = false): void {
-    this.pending.length = 0
-    this.limit =
-      progressive && !this.isPaged && !this.base && !this.hasRootRow && this.tape.count > 4096
-        ? 96
-        : Infinity
+  private list(): void {
     const { tape, rows } = this
     rows.clear()
     const { isPaged, query } = this
@@ -977,8 +926,7 @@ export class FormDocument {
       if (isPaged && isSearch) this.listMatches(this.root, schema)
       else this.listMembers(this.root, this.shapeOf(this.root, schema), 0, NONE, false)
     }
-    this.limit = Infinity
-    if (!this.isOpening && !query && !this.root) this.commentsBefore(Infinity, 0, 0, NONE)
+    if (!query && !this.root) this.commentsBefore(Infinity, 0, 0, NONE)
     this.active = this.findPlace()
   }
 
@@ -1054,48 +1002,35 @@ export class FormDocument {
     shape: FormSchema | null,
     depth: number,
     parent: number,
-    isWhole: boolean,
-    start = owner + 1,
-    index = 0,
-    resumedRow = NONE
+    isWhole: boolean
   ): void {
     const { tape, matches, isPaged } = this
     const known = shape?.properties.length ? this.shapes.of(shape) : null
     const end = tape.after(owner)
     const comments = !matches && tape.comments?.count ? tape.comments : null
-    for (let at = start; at < end; at = tape.after(at), index++) {
-      if (this.target.count >= this.limit) {
-        this.suspend(owner, depth, parent, at, index, resumedRow, shape)
-        return
+    let index = 0
+    for (let at = owner + 1; at < end; at = tape.after(at), index++) {
+      const isFound = !matches || matches[tape.after(at)]! > matches[at]!
+      if (!isFound && !isWhole) continue
+      if (
+        comments &&
+        this.comment < comments.count &&
+        comments.start(this.comment) < tape.start(at)
+      )
+        this.commentsBefore(tape.start(at), owner, depth, parent)
+      const schema = known
+        ? known.member(tape.key(at))
+        : ((tape.key(at) < 0 ? shape?.items : shape?.dynamic?.schema) ?? null)
+      const row = this.add(at, depth, parent, index, schema)
+      if (
+        tape.kind(at) <= ARRAY &&
+        !isPaged &&
+        !isVector(tape, at, schema) &&
+        ((matches && this.hasInnerMatch(at)) || this.isOpen(at))
+      ) {
+        const isAll = isWhole || (!!matches && !!this.ownMatch[at])
+        this.listMembers(at, this.shapeOf(at, schema), depth + 1, row, isAll)
       }
-      let row = resumedRow
-      if (row === NONE) {
-        const isFound = !matches || matches[tape.after(at)]! > matches[at]!
-        if (!isFound && !isWhole) continue
-        if (
-          comments &&
-          this.comment < comments.count &&
-          comments.start(this.comment) < tape.start(at)
-        )
-          this.commentsBefore(tape.start(at), owner, depth, parent)
-        const schema = known
-          ? known.member(tape.key(at))
-          : ((tape.key(at) < 0 ? shape?.items : shape?.dynamic?.schema) ?? null)
-        row = this.add(at, depth, parent, index, schema)
-        if (
-          tape.kind(at) <= ARRAY &&
-          !isPaged &&
-          !isVector(tape, at, schema) &&
-          ((matches && this.hasInnerMatch(at)) || this.isOpen(at))
-        ) {
-          const isAll = isWhole || (!!matches && !!this.ownMatch[at])
-          this.listMembers(at, this.shapeOf(at, schema), depth + 1, row, isAll)
-          if (this.pending.length > depth + 1) {
-            this.suspend(owner, depth, parent, at, index, row, shape)
-            return
-          }
-        }
-      } else resumedRow = NONE
       if (!comments || this.comment >= comments.count) continue
       const stop = tape.end(at)
       if (comments.start(this.comment) < stop) this.comment = comments.lowerBound(stop)
@@ -1114,18 +1049,6 @@ export class FormDocument {
     if (comments && this.comment < comments.count && comments.start(this.comment) < tape.end(owner))
       this.commentsBefore(tape.end(owner), owner, depth, parent)
     if (tape.kind(owner) === OBJECT) this.listAbsent(owner, shape, depth, parent)
-  }
-
-  private suspend(
-    owner: number,
-    depth: number,
-    parent: number,
-    at: number,
-    index: number,
-    row: number,
-    shape: FormSchema | null
-  ): void {
-    this.pending[depth] = () => this.listMembers(owner, shape, depth, parent, false, at, index, row)
   }
 
   private hasInnerMatch(entry: number): boolean {

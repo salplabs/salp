@@ -97,13 +97,13 @@ export function run(view: FormView, command: FormCommand): boolean {
     case 'previousRow':
       // The root is the first row, and what is around it comes before it.
       if (active === 0 && form.canWiden) view.go(view.widen() - 1)
-      else view.go(active === NONE ? form.lastRow : active - 1)
+      else view.go(active === NONE ? form.rows.count - 1 : active - 1)
       break
     case 'firstRow':
       view.go(0)
       break
     case 'lastRow':
-      view.go(form.lastRow)
+      view.go(form.rows.count - 1)
       break
     case 'expand':
       if (!form.hasMembers(active)) return false
@@ -292,7 +292,7 @@ export function menuOf(view: FormView): FormMenuItem[][] {
             id: 'openAll',
             label: 'Open everything inside',
             icon: 'unfold-vertical',
-            run: () => form.setOpen(here(), true, true, true)
+            run: () => form.setOpen(here(), true, true)
           },
           {
             id: 'closeAll',

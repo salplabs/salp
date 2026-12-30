@@ -196,8 +196,7 @@ Object.assign(globalThis, {
         }
       })
       document.getElementById('form')!.append(view.element)
-      if (isOpen) form.setOpen(0, true, true, true)
-      while (form.isOpening) await nextFrame()
+      if (isOpen) form.setOpen(0, true, true)
       answer(0, form.rows.count, count)
       await nextFrame()
       complete = performance.now() - start

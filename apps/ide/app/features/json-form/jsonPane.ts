@@ -66,7 +66,6 @@ export class JsonPane {
     const state = jsonFormViewState(options.viewState)
     this.json = new JsonForm(source.document, {
       comments: true,
-      progressive: !state.scroll && state.active === null && !state.query,
       filePath,
       identity,
       codeOptions: () => this.options.codeOptions?.() ?? {},

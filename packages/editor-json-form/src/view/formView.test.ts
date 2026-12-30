@@ -823,14 +823,8 @@ it('restores a trailing line property without mistaking commas in comments for s
   expect(form.active).toBe(row('x'))
 })
 
-it('finishes a large opening on subsequent frames and scrolls both ways', async () => {
-  const { form } = open(
-    Array.from({ length: 5000 }, (_, i) => i),
-    { progressive: true }
-  )
-  expect(form.isOpening).toBe(true)
-  for (let n = 0; n < 3 && form.isOpening; n++) await new Promise(requestAnimationFrame)
-  expect(form.rows.count).toBe(5000)
+it('recycles rows when scrolling in both directions', () => {
+  open(Array.from({ length: 5000 }, (_, i) => i))
   for (const at of [100, 101, 102, 101, 100, 4998, 0]) {
     view.element.scrollTop = at * 28
     view.element.dispatchEvent(new Event('scroll'))
@@ -855,14 +849,4 @@ it('uses the row schema for hover and only describes the settled row', () => {
   } finally {
     vi.useRealTimers()
   }
-})
-
-it('reaches the true end before the background listing completes', () => {
-  const { form } = open(
-    Array.from({ length: 5000 }, (_, i) => i),
-    { progressive: true }
-  )
-  press('End')
-  expect(form.active).toBe(4999)
-  expect(form.isOpening).toBe(false)
 })

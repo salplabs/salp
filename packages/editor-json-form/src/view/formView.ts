@@ -71,7 +71,6 @@ export class FormView {
   private readonly size: ResizeObserver | undefined
   private readonly scrolls = new Map<string, number>()
   private frame = 0
-  private opening = 0
   private hint = 0
   /** Everything has to be drawn again, or else only these rows. */
   private isStale = true
@@ -182,7 +181,6 @@ export class FormView {
     this.stop()
     this.size?.disconnect()
     cancelAnimationFrame(this.frame)
-    cancelAnimationFrame(this.opening)
     clearTimeout(this.hint)
     this.frame = -1
     this.gestures.dispose()
@@ -272,13 +270,6 @@ export class FormView {
       this.host.drawn?.(first, last)
     }
     stale.length = 0
-    if (form.isOpening && !this.opening)
-      this.opening = requestAnimationFrame(() => {
-        this.opening = 0
-        if (!form.isOpening) return
-        form.continueOpening()
-        this.flush()
-      })
   }
 
   /** Makes room for all rows. What is above the visible ones cannot be more than there is. */
@@ -667,7 +658,7 @@ export class FormView {
                 : key === 'Home'
                   ? 0
                   : key === 'End'
-                    ? form.lastRow
+                    ? rows.count - 1
                     : null
       if (to !== null) {
         this.extend(to)
