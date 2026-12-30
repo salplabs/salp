@@ -773,7 +773,7 @@ mod tests {
                 "export const a = 42;",
                 vec![a.to_owned()],
                 true,
-                vec![Utf8Path::new("b.js")],
+                vec![b],
             ),
             (
                 flat,
@@ -798,10 +798,16 @@ mod tests {
             session.finish(entry);
             drop(session);
             let mut marked = Vec::new();
-            for (path, chunk) in &mut actual.chunks {
+            for chunk in actual.chunks.values_mut() {
                 if let Some(code) = chunk.code.strip_suffix(mark) {
                     chunk.code = code.to_owned();
-                    marked.push(path.as_path());
+                    // Chunk names are hashes; the map names the module.
+                    let map = chunk.map.as_deref().unwrap();
+                    marked.extend(
+                        [entry, a, b]
+                            .into_iter()
+                            .filter(|p| map.contains(p.as_str())),
+                    );
                 }
             }
             assert_eq!(marked, kept);

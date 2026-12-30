@@ -6,7 +6,9 @@
 //! report identical language findings with identical rule ids.
 
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
+#[cfg(not(target_arch = "wasm32"))]
+use std::sync::Mutex;
 
 use crate::queries::SourceFile;
 
@@ -344,12 +346,8 @@ fn run_files(
             let cancelled = Arc::clone(&cancelled);
             scope.spawn(move || {
                 if let Some(scripts) = worker_scripts {
-                    match finish_scripts(
-                        jobs,
-                        project_index,
-                        scripts,
-                        Some(Arc::clone(&cancelled)),
-                    ) {
+                    match finish_scripts(jobs, project_index, scripts, Some(Arc::clone(&cancelled)))
+                    {
                         Some(batch) => results_ref.lock().expect("lint results").extend(batch),
                         None => {
                             cancelled.store(true, Ordering::Release);

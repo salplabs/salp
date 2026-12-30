@@ -688,7 +688,10 @@ pub struct SourceExclusions {
 }
 
 fn output_roots(config: Option<&ProjectConfig>) -> Vec<Utf8PathBuf> {
-    let mut roots = vec!["target".into(), salp_fs::layout::INTERNAL_DIR.into()];
+    let mut roots: Vec<_> = SourceExclusions::DEFAULT_ROOTS
+        .into_iter()
+        .map(Utf8PathBuf::from)
+        .collect();
     if let Some(config) = config {
         roots.extend(project_output_roots(config));
     }
@@ -720,6 +723,8 @@ fn normalized_outputs(roots: Vec<Utf8PathBuf>) -> Vec<Utf8PathBuf> {
 }
 
 impl SourceExclusions {
+    const DEFAULT_ROOTS: [&'static str; 2] = ["target", salp_fs::layout::INTERNAL_DIR];
+
     pub fn from_config(config: Option<&ProjectConfig>) -> Self {
         let ignore = ProjectIgnore::from_config(config);
         let lexical = match config {
@@ -1361,7 +1366,7 @@ mod tests {
         let config = parse_project_config(r#"{"name":"t","packs":{"behaviorPack":"BP"}}"#).unwrap();
         let fs = MemFs::with_files([("BP/current.json", "{}")]);
         let ignore = ProjectIgnore::from_config(Some(&config));
-        let key = walk_key(&config, &ignore, &ignore.prune(IGNORED_ROOT_NAMES), &[]);
+        let key = walk_key(&config, &ignore, &ignore.prune_rules(), &[]);
         for files in [
             vec!["BP/z.json".into(), "BP/a.json".into()],
             vec!["BP/a.json".into(), "BP/a.json".into()],

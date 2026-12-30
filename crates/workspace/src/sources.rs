@@ -1189,7 +1189,8 @@ mod tests {
         // A batch that validates the selected config still applies it.
         let parse = |text: &str| salp_project_config::parse_project_config(text).unwrap();
         sources.set_config_from_source(config_path, config, parse(config));
-        sources.set_config(parse(r#"{"name":"other"}"#));
+        let other = r#"{"name":"other","packs":{"behaviorPack":"BP"}}"#;
+        sources.set_config(parse(other));
         sources.read_shared_batch(&fs, &paths).await.unwrap();
         assert_eq!(fs.reads.load(Ordering::SeqCst), reads);
         assert_eq!(sources.config(), Some(parse(config)));
