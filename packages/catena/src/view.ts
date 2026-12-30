@@ -231,7 +231,8 @@ export class GraphView {
   setTheme(theme: Theme): void {
     this.#theme = theme
     this.#surface.setTheme(theme)
-    this.invalidate()
+    // In the next frame, a view transition would already fade to the old colors.
+    this.#drawNow()
   }
 
   /** Reads the size of the element. Has to be called when the density of the screen changes. */
@@ -245,9 +246,14 @@ export class GraphView {
     scene.height = height
     this.#density = density
     this.#surface.resize(scene.width, scene.height, this.#density)
+    // Resizing a canvas empties it, so waiting for the next frame would flicker.
+    this.#drawNow()
+  }
+
+  /** Draws in place of the frame that may be pending. */
+  #drawNow(): void {
     cancelAnimationFrame(this.#frame)
     this.#frame = 0
-    // Resizing a canvas empties it, so waiting for the next frame would flicker.
     this.draw()
   }
 

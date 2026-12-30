@@ -144,6 +144,7 @@ export class GpuSurface implements Surface, Canvas {
     this.atlas = useAtlas(this.programs, getComputedStyle(host), metrics.lineHeight, scale)
     if (old) releaseAtlas(this.programs, old)
     this.#fitScreen()
+    this.screen.outdate()
     const { canvas } = this.screen
     // Widths and glyphs depend on the font.
     this.open()
@@ -193,6 +194,8 @@ export class GpuSurface implements Surface, Canvas {
     const { screen } = this
     const wasFilled = screen.isFilled
     drawFrame(this, view)
+    // WebKit may show an older frame until something else is drawn, so none may keep the old colors.
+    if (!screen.isCurrent) view.requestRender()
     if (wasFilled) return
     if (!screen.isFilled) return view.requestRender()
     void this.device.queue.onSubmittedWorkDone().then(() => {

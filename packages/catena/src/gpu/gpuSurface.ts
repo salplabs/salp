@@ -291,6 +291,7 @@ export class GpuSurface implements Surface {
       0
     )
     this.#device.queue.writeBuffer(this.#uniform, SETTINGS * 4, this.#floats, SETTINGS)
+    this.#screen?.outdate()
     if (this.#glyphs?.family === theme.font) return
     this.readFont(theme.font)
   }
@@ -399,7 +400,7 @@ export class GpuSurface implements Surface {
       this.#lastScreen = undefined
       screen.show()
     }
-    return !screen.isFilled || !this.#atlas!.isComplete || !(isSharp || scene.isMoving)
+    return !screen.isCurrent || !this.#atlas!.isComplete || !(isSharp || scene.isMoving)
   }
 
   dispose(): void {

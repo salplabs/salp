@@ -1,14 +1,8 @@
 import type { Gpu } from './connection'
-import { isWebKit } from './webKit'
+import { BUFFERS } from './webKit'
 
 /** Sizes are multiples of this, so that hardly any step of resizing a window needs another canvas. */
 const STEP = 256
-/**
- * A canvas takes turns with three buffers. When the GPU is late, WebKit shows one all the same, and
- * until they all were drawn to, that can be an empty one.
- */
-const BUFFERS = isWebKit() ? 3 : 0
-
 const stepAbove = (size: number) => Math.ceil(size / STEP) * STEP
 const fits = (size: number, needed: number) => size >= needed && size < needed + 2 * STEP
 
@@ -17,7 +11,9 @@ export class Screen {
   readonly canvas = document.createElement('canvas')
   private readonly context: GPUCanvasContext
   private texture: GPUTexture | undefined
-  private emptyBuffers = BUFFERS
+  private outdatedBuffers = BUFFERS
+  /** Whether it had something to show in all buffers. */
+  isFilled = !BUFFERS
 
   /** The size is in device pixels. */
   constructor({ device, format }: Gpu, width: number, height: number) {
@@ -37,17 +33,27 @@ export class Screen {
     return fits(canvas.width, width) && fits(canvas.height, height)
   }
 
-  /** Whether it had something to show in all buffers. */
-  get isFilled(): boolean {
-    return !this.emptyBuffers
+  /** Whether no buffer is empty or has a frame from before {@link outdate}. */
+  get isCurrent(): boolean {
+    return !this.outdatedBuffers
+  }
+
+  /** Says that older frames look wrong now, for example in the colors of another theme. */
+  outdate(): void {
+    this.outdatedBuffers = BUFFERS
   }
 
   /** What the next frame is drawn to. */
   nextTexture(): GPUTexture {
     const texture = this.context.getCurrentTexture()
-    // Two frames in the same task go to the same buffer.
-    if (this.emptyBuffers && texture !== this.texture) {
-      this.emptyBuffers--
+    // Two frames in the same task go to the same buffer. During a view transition, WebKit can drop
+    // frames, so those that replace older ones only count after it.
+    if (
+      this.outdatedBuffers &&
+      texture !== this.texture &&
+      !(this.isFilled && document.activeViewTransition)
+    ) {
+      if (!--this.outdatedBuffers) this.isFilled = true
       this.texture = texture
     }
     return texture

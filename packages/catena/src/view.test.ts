@@ -345,6 +345,14 @@ it('says where it is after the canvas was dragged, and undoes a rectangle with i
   expect(selected).toHaveBeenCalled()
 })
 
+it('has the colors of a new theme at once, so that a view transition fades to them', () => {
+  const drawn = vi.fn()
+  const { view } = open({ drawn })
+  drawn.mockClear()
+  view.setTheme({ kinds: [], wires: [], pins: [], dashed: [] } as unknown as Theme)
+  expect(drawn).toHaveBeenCalledOnce()
+})
+
 it('builds only visible DOM rows and restores changed labels after zooming in', () => {
   const { view, card, graph, texts } = open()
   const node = card(0, 0)
