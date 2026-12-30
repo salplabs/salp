@@ -204,6 +204,11 @@ export class StickyLines {
       while (ended < found) add(headers[ended++]!, limit < lines ? lines : last + 1)
     } else {
       const from = text.lineStart(line)
+      if (!view.knowsBrackets(from)) {
+        // Looks again in the next frame.
+        this.text = undefined
+        return 0
+      }
       const openers: number[] = []
       const closers: number[] = []
       text.openerBefore(from, openers)

@@ -294,6 +294,7 @@ export class EditorView {
     this.plan.firstVisible = 0
     this.plan.lastVisible = -1
     clearTimeout(this.#idle)
+    this.#idle = 0
     this.#digits = this.nativeSelection ? DIGITS_ON_TOUCH : DIGITS
     this.#lineCount = this.#columns = this.#anchorLine = this.#anchorTop = 0
     this.#hoveredLine = this.#revealed = -1
@@ -1266,18 +1267,24 @@ export class EditorView {
     }
     const last = plan.length - 1
     const to = model.text.lineStart(plan.lines[last]!) + plan.starts[last]!
-    const isKnown = model.text.readBrackets(this.#isFar ? PIECES_AFTER_JUMP : PIECES_PER_FRAME, to)
+    const isKnown = this.knowsBrackets(to, this.#isFar ? PIECES_AFTER_JUMP : PIECES_PER_FRAME)
     if (isKnown !== this.#isDepthKnown) this.rows.isOutdated = true
     this.#isDepthKnown = isKnown
-    if (isKnown) return
-    const readMore = () => {
-      const { text } = this.model
-      this.#idle = 0
-      if (text.readBrackets(PIECES_WHEN_IDLE, Math.min(to, text.length))) this.requestRender()
-      else this.#idle = window.setTimeout(readMore)
-    }
-    clearTimeout(this.#idle)
-    this.#idle = window.setTimeout(readMore)
+  }
+
+  /**
+   * @internal Whether searching the brackets before a position does not hold up a frame. If not, they
+   * are read bit by bit, and there is another frame once they are known.
+   */
+  knowsBrackets(to: number, pieces = PIECES_PER_FRAME): boolean {
+    const isKnown = this.model.text.readBrackets(pieces, to)
+    if (!isKnown)
+      this.#idle ||= window.setTimeout(() => {
+        this.#idle = 0
+        // The text may have become shorter, and then all of it is read.
+        if (this.knowsBrackets(to, PIECES_WHEN_IDLE)) this.requestRender()
+      })
+    return isKnown
   }
 
   #checkMarks(): void {
@@ -1623,12 +1630,15 @@ export class EditorView {
     const range = mainRange(selection)
     if (!this.model.language.findBrackets || !isCaret(range) || !this.input.focused) return
     const { pair } = this
+    const seen = Math.max(range.head, this.endOfView)
     // The other one may have come into view.
-    const isUnknown = pair && pair.to < 0 && this.endOfView > this.#pairSoughtTo
-    if (range.head !== this.#pairedAt || text !== this.#pairedText || isUnknown) {
+    const isUnknown = pair && pair.to < 0 && seen > this.#pairSoughtTo
+    const hasMoved = range.head !== this.#pairedAt || text !== this.#pairedText
+    if (hasMoved) this.pair = undefined
+    if ((hasMoved || isUnknown) && this.knowsBrackets(seen)) {
       this.#pairedAt = range.head
       this.#pairedText = text
-      this.#pairSoughtTo = Math.min(text.length, this.endOfView + SOUGHT_AHEAD)
+      this.#pairSoughtTo = Math.min(text.length, seen + SOUGHT_AHEAD)
       this.pair = bracketPair(text, range.head, this.#pairSoughtTo)
     }
     if (!this.pair) return

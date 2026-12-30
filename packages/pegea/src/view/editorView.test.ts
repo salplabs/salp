@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { beforeAll, describe, expect, it, vi } from 'vite-plus/test'
+import { StickyLines } from '../extensions/stickyLines'
 import { pasteFromClipboard } from '../features/clipboard'
 import { json } from '../language/json'
 import { MarkSet } from '../marks/markSet'
@@ -344,6 +345,31 @@ it('shows white space, and the guide of the block around the caret', () => {
   expect(active.style.top).toBe('40px')
   expect(active.style.height).toBe('40px')
   expect(active.style.left).toBe('16px')
+})
+
+it.each([true, false])('reads far brackets bit by bit, with colors: %s', async bracketColors => {
+  // Equal texts share what is known about them, so each case has its own.
+  const row = `  "x": { "y": ${bracketColors} },\n`
+  const { model, view } = create(`{\n${row.repeat(200_000)}  "z": 1\n}`, { bracketColors })
+  const sticky = new StickyLines(view)
+  const shows = (part: string) =>
+    [...view.dom.querySelectorAll<HTMLElement>('.salp-code-box')].some(box =>
+      box.style.cssText.includes(part)
+    )
+  view.focus()
+  model.select(singleSelection(model.text.length - 2))
+  view.reveal()
+  view.flush()
+  // Asking for no more than what is known already shows that nothing went through the whole text.
+  expect(model.text.readBrackets(0)).toBe(false)
+  expect(shows('guide-active')).toBe(false)
+  await vi.waitFor(() => {
+    view.flush()
+    expect(shows('guide-active')).toBe(true)
+  })
+  expect(model.text.readBrackets(0)).toBe(true)
+  sticky.dispose()
+  view.dispose()
 })
 
 it('is as high as its text without a gutter', () => {

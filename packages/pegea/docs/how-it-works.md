@@ -20,7 +20,7 @@ The one rule behind all of it: **work per keystroke and per frame never grows wi
 ## Good to know
 
 - While the DOM renderer scrolls, rows are added twenty at a time, and nothing is written in between.
-- The colors of brackets depend on everything above them. After a jump in a file of more than 2 MB, they can follow a moment later.
+- The colors of brackets, the lines that stick to the top and the guide of the current block depend on everything above them. After a jump in a file of more than 2 MB, they can follow a moment later. Whatever searches brackets while drawing asks `view.knowsBrackets` first.
 - After a jump, only the rows on the screen are drawn. Those around them follow once nothing moves.
 - A row in the DOM is a single text, and a gradient that only shows through its letters has the colors. Rows with tabs, labels or characters of other widths use spans, and so do all rows on touch devices. Custom highlights are no alternative: with those, browsers go through all highlighted ranges again when one changes, and Chromium works out highlight styles for every element.
 - Questions about brackets and lexer states inside a chunk use `src/text/reading.ts`, which remembers what each block of 512 characters adds up to. Leaves cut from a chunk share it.
