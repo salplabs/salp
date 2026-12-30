@@ -542,7 +542,13 @@ export class EditorView {
   /** Takes over a new size. The font and its colors stay, so no character has to be drawn again. */
   #resize(): void {
     // Hidden from the start, it knows nothing about the font yet.
-    if (!this.height) return this.measure()
+    if (!this.height) {
+      this.measure()
+      // The browser has not painted this frame yet, so nobody sees it empty.
+      return this.flush()
+    }
+    // The browser forgets the place of an element that leaves the page.
+    if (!this.dom.clientHeight) this.#startsAt ??= { ...this.scrollPosition, left: this.scrollLeft }
     this.#readSize()
     this.#surface?.resize()
     this.#showSize()
@@ -610,7 +616,8 @@ export class EditorView {
 
   /** Without `left`, the text stays where it is horizontally. */
   scrollToLine(line: number, offset = 0, left?: number): void {
-    if (this.#startsAt) this.#startsAt = { line, offset, left: left ?? this.#startsAt.left }
+    if (this.#startsAt || !this.height)
+      this.#startsAt = { line, offset, left: left ?? this.scrollLeft }
     else this.#startAt(line, offset, left)
     this.requestRender()
   }
