@@ -29,6 +29,7 @@ import type { EditorTabCommand } from '~/workbench/editor/tabCommands'
 import type { HistoryController } from '~/workbench/editor/history'
 import type { FooterHint } from '~/workbench/panels/footerHints'
 import { controlsDialog } from '~/workbench/panels/controlsDialog'
+import { projectAttentionLabel, selectRecentProjects } from '~/utils/libraryCatalog'
 import { playableWorlds } from '~/utils/playableWorlds'
 import { HISTORY_KEYBINDS } from '~/utils/historyKeybinds'
 import { useIdeActions } from './useIdeActions'
@@ -547,18 +548,16 @@ export function useIdeAppActions(options: IdeAppActionsOptions) {
     editorRef()?.selectAll?.()
   }
 
-  function recentProjectActions(): IdeAction[] {
-    const entries = [...workspace.catalogProjects()]
-      .sort((a, b) => b.lastOpenedAt - a.lastOpenedAt)
-      .slice(0, 5)
-    return entries.map(project => ({
+  function projectActions(favorites: boolean): IdeAction[] {
+    const entries = workspace.catalogProjects().filter(project => !!project.favorite === favorites)
+    return selectRecentProjects(entries, favorites ? Infinity : 5).map(project => ({
+      // Keep the command stable when a project moves between the menus.
       id: `file.openRecent:${project.id}`,
       title: project.name,
       category: 'File',
-      keywords: ['recent', 'project', project.locationKey],
-      run: () => {
-        openRecentProject(project.id)
-      }
+      description: projectAttentionLabel(project) ?? undefined,
+      keywords: [favorites ? 'favorite' : 'recent', 'project', project.locationKey],
+      run: () => openRecentProject(project.id)
     }))
   }
 
@@ -1021,6 +1020,15 @@ export function useIdeAppActions(options: IdeAppActionsOptions) {
         run: () => openProjectCreation()
       },
       {
+        id: 'file.openFavorites',
+        title: 'Favorites',
+        category: 'File',
+        menuGroup: 'File',
+        menuSection: 'Open',
+        icon: 'i-lucide-star',
+        submenu: () => [{ id: 'file.favoriteProjects', actions: projectActions(true) }]
+      },
+      {
         id: 'file.openRecent',
         title: 'Open Recent',
         category: 'File',
@@ -1028,11 +1036,10 @@ export function useIdeAppActions(options: IdeAppActionsOptions) {
         menuSection: 'Open',
         icon: 'i-lucide-history',
         submenu: () => [
+          { id: 'file.recentProjects', actions: projectActions(false) },
           {
-            id: 'file.recentProjects',
-            entries: [
-              ...recentProjectActions(),
-              ...(workspace.catalogProjects().length > 0 ? [{ type: 'divider' as const }] : []),
+            id: 'file.library',
+            actions: [
               {
                 id: 'file.manageProjects',
                 title: 'Project Library',
@@ -1040,8 +1047,7 @@ export function useIdeAppActions(options: IdeAppActionsOptions) {
                 icon: 'i-lucide-library',
                 run: showLibrary
               }
-            ],
-            actions: []
+            ]
           }
         ]
       },
