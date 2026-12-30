@@ -9,11 +9,13 @@ import { afterEach, describe, expect, it, vi } from 'vite-plus/test'
 import { openDocumentationUrl } from '@salpland/ide-runtime/browser/shell'
 import { DOCUMENTATION_LINKS } from '~/utils/documentationLinks'
 import {
+  keybindsConflict,
   resolveAction,
   type ActionContext,
   type IdeAction,
   type IdeActionGroup
 } from '~/utils/actions'
+import { configurableEditorCommandMetadata } from '~/workbench/codeEditor/editorKeymapMetadata'
 import { createLifetime } from '~/runtime/owner'
 import { menuSectionsFromEntries } from '~/utils/contextMenu'
 import { launchMinecraft, openMinecraftWorld } from '@salpland/ide-runtime/browser/shell'
@@ -351,6 +353,23 @@ describe('tab menu application action', () => {
       primary: true,
       alt: true
     })
+  })
+})
+
+describe('shortcuts shared with the code editor', () => {
+  it('has no editor default on the keys of an application command', () => {
+    const conflicts = setup()
+      .ideActions.registry.list()
+      .flatMap(({ id, defaultKeybind }) =>
+        configurableEditorCommandMetadata
+          .filter(command =>
+            [command.defaultKeybind, ...(command.aliases ?? [])].some(
+              bind => defaultKeybind && keybindsConflict(bind, defaultKeybind)
+            )
+          )
+          .map(command => `${command.id} takes the keys of ${id}`)
+      )
+    expect(conflicts).toEqual([])
   })
 })
 

@@ -63,8 +63,8 @@ export const IDE_SIDEBAR_PANES: Record<SidebarPaneId, IdeSidebarPaneDef> = {
     label: 'Agent',
     mobile: false,
     icon: 'i-lucide-bot',
-    defaultRegion: 'right',
-    keybind: { key: 'l', primary: true, shift: true }
+    // No default keybinding: ⌘I opens the agent's panel, and ⇧⌘L belongs to the code editor.
+    defaultRegion: 'right'
   },
   worlds: {
     id: 'worlds',
