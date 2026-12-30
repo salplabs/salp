@@ -125,7 +125,6 @@ export class JsonPane {
   pause(): void {
     if (this.isPaused) return
     this.save()
-    this.closeDefinitions()
     this.isPaused = true
     const { form, view, schemas } = this.json
     view.field.finish(true)
@@ -133,6 +132,7 @@ export class JsonPane {
     this.transformers.pause()
     form.pause()
     view.element.remove()
+    this.closeDefinitions()
   }
 
   /** Its tab is visible again, maybe in another group. Returns whether this is still its file. */

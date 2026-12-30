@@ -232,7 +232,10 @@ describe('reference fields', () => {
     const picker = () => document.querySelector('input[placeholder="Filter definitions"]')
     await waitFor(() => expect(picker()).toBeTruthy())
     const [choice] = pane.definitions.now
-    if (change === 'edit') f.resource.document.edit({ changes: [{ from: 0, to: 0, insert: form.document.text.create(' ') }] })
+    if (change === 'edit')
+      f.resource.document.edit({
+        changes: [{ from: 0, to: 0, insert: form.document.text.create(' ') }]
+      })
     if (change === 'project') pane.connect({})
     if (change === 'pause') pane.pause()
     if (change === 'Escape') fireEvent.keyDown(picker()!, { key: 'Escape' })
