@@ -245,9 +245,11 @@ function areaCommands(mode, area, offline) {
         ],
         ['cargo', 'test', '--workspace', '--exclude', 'salp_desktop', ...flags]
       )
-      if (mode === 'release')
+      if (mode === 'release') {
+        result.push([node, '.github/scripts/cli-size.mjs', ...(offline ? ['--offline'] : [])])
         for (const crate of ['salp_json', 'salp_bedrock'])
           result.push(['cargo', 'bench', '-p', crate, ...flags])
+      }
       return result
     }
     case 'ide':

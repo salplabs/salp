@@ -232,6 +232,27 @@ async function build(options, staging) {
   }
 }
 
+// Limit both startup and the whole download so moving code to a deferred
+// module cannot hide a larger engine. Use raw bytes after bindgen and splitting.
+export function checkEngineSizes(generated) {
+  const size = path => statSync(join(generated, path)).size
+  const startup = size('workspace/salp_wasm_workspace_bg.wasm')
+  const deferred = readdirSync(join(generated, 'workspace')).filter(
+    name => name.startsWith('salp_wasm_workspace_deferred-') && name.endsWith('.wasm')
+  )
+  if (deferred.length !== 1) throw new Error('Expected one deferred workspace engine')
+  const lazy = size(join('workspace', deferred[0]))
+  const world = size('world/salp_wasm_world_bg.wasm')
+  for (const [name, bytes, limit] of [
+    ['workspace startup', startup, 19_200_000],
+    ['deferred workspace', lazy, 16_800_000],
+    ['complete workspace', startup + lazy, 35_600_000],
+    ['world', world, 6_500_000]
+  ]) {
+    if (!bytes || bytes > limit) throw new Error(`${name} WASM: ${bytes} bytes, limit ${limit}`)
+  }
+}
+
 // Smoke tests exercise the compiled artifacts; the npm declaration test is opt-in.
 function verify() {
   run('pnpm', ['exec', 'vp', 'test', '--project', 'smoke'], { cwd: PACKAGE })
@@ -242,6 +263,7 @@ async function main(argv = process.argv.slice(2)) {
   const staging = mkdtempSync(join(tmpdir(), 'salp-wasm-'))
   try {
     if (!options.skipBuild) await build(options, staging)
+    if (options.release) checkEngineSizes(join(PACKAGE, 'generated'))
     if (options.mode !== 'build') verify()
     if (options.mode === 'package') {
       // npm owns the package file list; include URL helpers and the normal package/ prefix.
