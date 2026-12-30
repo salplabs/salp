@@ -20,7 +20,7 @@ The form edits the text of that document, so it shares undo and redo with every 
 
 ## How it works
 
-- **The file is numbers in arrays.** The `Tape` of `@salpland/json-source` has one entry per value: its kind, where it starts, how long it is and how many entries are inside. An edit reads only the entries it touches again, and several edits at once are followed together.
+- **The file is numbers in arrays.** The `Tape` of `@salpland/json-source` has one entry per value: its kind, where it starts, how long it is and how many entries are inside. An edit reads only the entries it touches again, and several edits at once are followed together. The document has one tape for all forms, graphs and previews that show it. What a form knows about an entry is in a column of its own (`Tags`).
 - **Rows are numbers too.** `Rows` says which entry each row shows and how deep it is. Values are cut out of the text when a row is drawn, and only then.
 - **A change lists one group again,** not the file. Opening, sorting or adding to one moves the rows after it as they are.
 - **What only depends on the schema is found out once** per kind of group, however many groups of that kind a file has.
@@ -34,7 +34,6 @@ The form edits the text of that document, so it shares undo and redo with every 
 | `formDocument.ts` | The rows of a file, and everything that can change them    |
 | `rows.ts`         | Which entry each row shows, and how deep it is             |
 | `shapes.ts`       | What all groups with the same schema have in common        |
-| `issuePlaces.ts`  | The rows that problems belong to                           |
 | `formSchema.ts`   | What the language server says about a group, as a schema   |
 | `control.ts`      | Which control a value gets                                 |
 | `view/`           | Rows, the input, lists to pick from, gestures and commands |
@@ -43,17 +42,17 @@ The form edits the text of that document, so it shares undo and redo with every 
 
 Pass `{ comments: true }` to a standalone form. The parser records sorted, disjoint comment ranges during its normal scan. Each range uses two 32-bit columns with trailing and multiline flags in the length. A shared suffix offset moves later comments during local typing. Moving the edit point materializes only the intervening offsets. Structural edits splice the affected ranges and can move the suffix. This avoids a third column, per-comment objects and a lookup table between rows and ranges.
 
-The row builder merges ranges in source order and skips closed subtrees. Each block line uses a fixed-height row. Desktop trailing line comments reuse a named field's detail slot. The view reads at most 512 characters per visible line and opens the complete body in the shared editor on click. Setting filters omit comments. Embedded forms do not request the index.
+The row builder merges ranges in source order and skips closed subtrees. Each block line uses a fixed-height row. Desktop trailing line comments reuse a named field's detail slot. The view reads at most 512 characters per visible line and opens the complete body in the shared editor on click. Setting filters omit comments. Embedded forms leave them out.
 
 Use **Comment out** or Ctrl/Cmd+/ on one authored object property. **Restore** validates a single property on demand. A quoted line comment also gets its own row after another member. The command wraps the original key, value and following comma, leaving a legal JSONC trailing comma when disabling the last member. Embedded block terminators split the wrapper into adjacent comments. Restore joins these fragments and checks the current neighbours and schema before committing one edit. Use Source for ambiguous groups of properties.
 
-The browser benchmark waits for the full listing, schema answers and diagnostics. Opening rows report the busiest frame, the time to populate the first DOM rows and elapsed time to complete the opening draw. These measurements include fixture generation. The first DOM update precedes browser paint.
+The browser benchmark opens the file with everything in it unfolded. "Open" is one frame, from the text to the first painted rows. "Schemas" is the frame in which the first answer about the visible groups arrives. Creating the file, the list of open groups and the first use of a font in the page are not part of either.
 
 ## Cache audit
 
 - **Removed** — the lowercased document, lowercase labels, filtered suggestion arrays, sorted open pointers, the last shape, per-shape member and position caches, the global property conversion cache and the validation regex map. Each lazy property owns its normalized schema.
 - **Search** — the current query scans Pegea pieces with an escaped literal pattern. Only possible cross-piece matches need a short joined slice. Queries longer than 1,024 code units use a contiguous scan to bound overlap work. Open pointers are emitted in tape order on save.
-- **Schema identity** — `propertyLists`, `modelSchemas`, `itemSchemas` and the IDE list wrappers share immutable schema objects. Keeping their identity lets the form skip unchanged responses. `propertyNames` is the shared name-to-position index. `Shapes` keeps required and suggested positions and a scratch column for presence checks. Display labels are shared by interned key.
+- **Schema identity** — `propertyLists`, `modelSchemas`, `itemSchemas` and the IDE list wrappers share immutable schema objects. Keeping their identity lets the form skip unchanged responses. `Shapes` keeps required and suggested positions and the names of the members as the tape's numbers, sorted for a binary search. The tape has one scratch column by name, which says which members the group at hand has. Display labels are shared by interned key.
 - **Diagnostics** — schema and diagnostic results delivered together trigger one row pass. Diagnostics at unchanged positions update their contents without rebuilding the list. A forward cursor merges sorted problems into rows.
 - **Shared text** — Pegea’s weak reference to the most recent large text helps reopen similar files. It can hide full tree construction on cold loads.
 - **View state** — pooled rows retain the last drawn values to skip DOM writes. Scroll offsets, selection, schema versions and the comment ranges are live document or view state. No comment text is cached outside the visible row pool.

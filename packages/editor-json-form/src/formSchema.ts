@@ -1,4 +1,5 @@
 import type {
+  JsonEditorConstraints,
   JsonEditorDynamicProperty,
   JsonEditorEmbeddedLanguage,
   JsonEditorModel,
@@ -24,24 +25,6 @@ export type FormOption = {
   /** Display text; the value is shown when omitted. */
   label?: string
   description?: string | null
-}
-
-/** JSON Schema validation keywords, camelCased as in the specification. */
-export type FormConstraints = {
-  minimum?: number
-  maximum?: number
-  exclusiveMinimum?: number
-  exclusiveMaximum?: number
-  multipleOf?: number
-  minLength?: number
-  maxLength?: number
-  pattern?: string
-  format?: string
-  minItems?: number
-  maxItems?: number
-  uniqueItems?: boolean
-  minProperties?: number
-  maxProperties?: number
 }
 
 export type FormProperty = {
@@ -99,28 +82,9 @@ function propertiesOf(list: readonly JsonEditorProperty[]): FormProperty[] {
   return properties
 }
 
-const propertyNames = new WeakMap<readonly FormProperty[], Map<string, number>>()
-
 /** The member of a schema with a name. */
 export function propertyOf(schema: FormSchema | null, name: string): FormProperty | undefined {
-  if (!schema) return undefined
-  return schema.properties[propertyIndex(schema.properties, name)]
-}
-
-export function propertyIndex(properties: readonly FormProperty[], name: string): number {
-  return properties.length ? (propertyPositions(properties).get(name) ?? -1) : -1
-}
-
-export function propertyPositions(
-  properties: readonly FormProperty[]
-): ReadonlyMap<string, number> {
-  let names = propertyNames.get(properties)
-  if (!names) {
-    names = new Map()
-    for (let i = 0; i < properties.length; i++) names.set(properties[i]!.name, i)
-    propertyNames.set(properties, names)
-  }
-  return names
+  return schema?.properties.find(property => property.name === name)
 }
 
 /** Keys an object accepts beyond its listed properties (`additionalProperties`, `patternProperties`). */
@@ -152,7 +116,8 @@ export type FormSchema = {
   default?: unknown
   snippets: unknown[]
   examples: unknown[]
-  constraints: FormConstraints
+  /** As the language server names them. */
+  constraints: JsonEditorConstraints
   readOnly: boolean
   deprecated: boolean
   /** Hidden from "add property" suggestions (`doNotSuggest`). */
@@ -201,8 +166,7 @@ export function formSchemaFromEditorProperty(property: JsonEditorProperty): Form
         value,
         description: property.value_descriptions[value] ?? null
       }))
-  const constraints = property.constraints ?? {}
-  const schema = emptyFormSchema({
+  return emptyFormSchema({
     title: property.title ?? null,
     description: property.description || property.markdown_description || null,
     types,
@@ -210,22 +174,7 @@ export function formSchemaFromEditorProperty(property: JsonEditorProperty): Form
     default: property.default,
     snippets: property.default_snippets,
     examples: property.examples ?? [],
-    constraints: {
-      minimum: constraints.minimum,
-      maximum: constraints.maximum,
-      exclusiveMinimum: constraints.exclusive_minimum,
-      exclusiveMaximum: constraints.exclusive_maximum,
-      multipleOf: constraints.multiple_of,
-      minLength: constraints.min_length,
-      maxLength: constraints.max_length,
-      pattern: constraints.pattern,
-      format: constraints.format,
-      minItems: constraints.min_items,
-      maxItems: constraints.max_items,
-      uniqueItems: constraints.unique_items,
-      minProperties: constraints.min_properties,
-      maxProperties: constraints.max_properties
-    },
+    constraints: property.constraints ?? {},
     readOnly: property.read_only,
     deprecated: property.deprecated,
     hidden: property.do_not_suggest,
@@ -235,8 +184,6 @@ export function formSchemaFromEditorProperty(property: JsonEditorProperty): Form
     embeddedLanguages: property.embedded_languages ?? [],
     reference: property.reference ?? null
   })
-  stripUndefined(schema.constraints)
-  return schema
 }
 
 function formDynamicFromEditor(dynamic: JsonEditorDynamicProperty): FormDynamicProperties {
@@ -298,9 +245,4 @@ export function withItemMembers(list: FormSchema, members: FormSchema): FormSche
     known.set(members, (schema = { ...list, items: { ...items, properties, dynamic } }))
   }
   return schema
-}
-
-function stripUndefined(value: Record<string, unknown>) {
-  for (const key of Object.keys(value))
-    if (value[key] === undefined) Reflect.deleteProperty(value, key)
 }

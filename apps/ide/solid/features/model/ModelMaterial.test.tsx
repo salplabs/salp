@@ -1,3 +1,4 @@
+import { editJsonc, type Jsonc } from '@salpland/json-source'
 import { fireEvent, render } from '@solidjs/testing-library'
 import { screen, waitFor } from '@testing-library/dom'
 import { createSignal, flush } from 'solid-js'
@@ -18,8 +19,8 @@ it('edits the material a short name stands for and says how it draws', async () 
     canWriteProject: () => true,
     materialTraits: async (name: string) => NAMED_MATERIALS.traits(name),
     materialNames: async () => ['entity_alphablend', 'entity_alphatest', 'ghost'],
-    editEntity: async (change: (text: string) => string | null) => {
-      setText(change(text())!)
+    editEntity: async (change: (file: Jsonc) => Jsonc | null) => {
+      setText(editJsonc(text(), change)!)
       return null
     }
   }

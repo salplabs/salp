@@ -1,20 +1,35 @@
 import { Strings } from '@salpland/columns'
 import { EditorDocument } from '@salpland/pegea/document'
 import { expect, it } from 'vite-plus/test'
+import { Snapshot } from './snapshot'
 import { ARRAY, NONE, STRING, Tape } from './tape'
 
 function open(source: string) {
   const document = new EditorDocument(source)
   const tape = new Tape(document.text, new Strings())
-  document.subscribe(({ after, changes }) => tape.update(after, changes))
+  const tags = tape.addTags()
+  const snapshot = new Snapshot(tape)
+  if (!tape.isBroken) snapshot.read()
+  document.subscribe(({ after, changes }) => {
+    if (tape.update(after, changes)) snapshot.outdate()
+  })
   const edit = (from: number, to: number, insert: string) =>
     document.edit({ changes: [{ from, to, insert: document.text.create(insert) }] })
-  return { document, tape, edit }
+  return { document, tape, tags, snapshot, edit }
 }
 
 /** Everything a tape knows, so that two of them can be compared. */
 function dump(tape: Tape): unknown[] {
-  const entries = []
+  const entries: unknown[] = []
+  const { comments } = tape
+  if (comments)
+    for (let i = 0; i < comments.count; i++)
+      entries.push([
+        comments.start(i),
+        comments.end(i),
+        comments.trailing(i),
+        comments.multiline(i)
+      ])
   for (let at = 0; at < tape.count; at++)
     entries.push([
       tape.kind(at),
@@ -66,13 +81,13 @@ it('reads comments, trailing commas and escapes', () => {
 })
 
 it('keeps the owners of entries when they are renamed, moved by others or deleted', () => {
-  const { tape, edit, document } = open(SOURCE)
+  const { tape, tags, edit, document } = open(SOURCE)
   const a = tape.find('/minecraft:entity/events/demo:a')
   const b = tape.find('/minecraft:entity/events/demo:b')
-  tape.setNode(a, 1)
-  tape.setNode(b, 2)
-  tape.setNode(tape.find('/minecraft:entity/events/demo:b/sequence/1'), 3)
-  const nodeAt = (pointer: string) => tape.node(tape.find(pointer))
+  tags.set(a, 1)
+  tags.set(b, 2)
+  tags.set(tape.find('/minecraft:entity/events/demo:b/sequence/1'), 3)
+  const nodeAt = (pointer: string) => tags.of(tape.find(pointer))
   const at = document.text.toString().indexOf('demo:a"')
   edit(at + 5, at + 6, 'renamed')
   expect(nodeAt('/minecraft:entity/events/demo:renamed')).toBe(1)
@@ -83,7 +98,7 @@ it('keeps the owners of entries when they are renamed, moved by others or delete
   const start = tape.memberStart(tape.find('/minecraft:entity/events/demo:renamed'))
   const end = tape.memberStart(tape.find('/minecraft:entity/events/demo:b'))
   edit(start, end, '')
-  expect([...tape.lost.subarray(0, tape.lostCount)]).toEqual([1])
+  expect([...tags.lost.subarray(0, tags.lostCount)]).toEqual([1])
   expect(nodeAt('/minecraft:entity/events/demo:b')).toBe(2)
 })
 
@@ -129,8 +144,7 @@ it('is the same as reading the text again after thousands of random edits', () =
     '-',
     '.5'
   ]
-  let { document, tape, edit } = open(SOURCE)
-  let snapshot = tape.snapshot()
+  let { document, tape, edit, snapshot } = open(SOURCE)
   let broken = 0
   let wasRead = 0
   for (let step = 0; step < 12_000; step++) {
@@ -149,14 +163,13 @@ it('is the same as reading the text again after thousands of random edits', () =
           document.edit({
             changes: [{ from: 0, to: document.text.length, insert: document.text.create(SOURCE) }]
           })
-        else ({ document, tape, edit } = open(SOURCE))
-        snapshot = tape.snapshot()
+        else ({ document, tape, edit, snapshot } = open(SOURCE))
       }
       continue
     }
     wasRead++
-    snapshot = tape.snapshot(snapshot)
-    expect(snapshot, message).toEqual(tape.value(0))
+    // Whoever reads it can skip some edits.
+    if (random(2)) expect(snapshot.read(), message).toEqual(tape.value(0))
     expect(dump(tape), message).toEqual(dump(new Tape(document.text, new Strings())))
     for (let entry = 0; entry < tape.count; entry++) {
       let parent = entry - 1
@@ -184,15 +197,14 @@ it('follows several changes at once, and reads only the values if nothing else c
     '1, 2',
     '"'
   ]
-  let { document, tape } = open(SOURCE)
-  let snapshot = tape.snapshot()
+  let { document, tape, tags, snapshot } = open(SOURCE)
   let inPlace = 0
   for (let step = 0; step < 3000; step++) {
     const isSafe = random(4) > 0
     const changes = []
     for (let at = 1 + random(4); at < tape.count; at += 1 + random(9)) {
       if (tape.kind(at) <= ARRAY) continue
-      tape.setNode(at, at)
+      tags.set(at, at)
       // Two changes can also be in the same value.
       const from = tape.start(at)
       const to = tape.end(at)
@@ -210,21 +222,18 @@ it('follows several changes at once, and reads only the values if nothing else c
     const source = document.text.toString()
     expect(tape.isBroken, source).toBe(!isJson(source))
     if (tape.isBroken) {
-      ;({ document, tape } = open(SOURCE))
-      snapshot = tape.snapshot()
+      ;({ document, tape, tags, snapshot } = open(SOURCE))
       continue
     }
-    snapshot = tape.snapshot(snapshot)
-    expect(snapshot, source).toEqual(tape.value(0))
+    if (random(2)) expect(snapshot.read(), source).toEqual(tape.value(0))
     expect(dump(tape), source).toEqual(dump(new Tape(document.text, new Strings())))
     if (isSafe && changes.length) {
       inPlace++
-      expect(tape.damage).toMatchObject({ isSameShape: true, hasMoved: false })
+      expect(tape.damage).toMatchObject({ isSameShape: true, grown: 0 })
       expect(tape.count).toBe(count)
-      for (let at = 0; at < count; at++) if (tape.node(at) !== NONE) expect(tape.node(at)).toBe(at)
+      for (let at = 0; at < count; at++) if (tags.of(at) !== NONE) expect(tags.of(at)).toBe(at)
     } else {
-      ;({ document, tape } = open(SOURCE))
-      snapshot = tape.snapshot()
+      ;({ document, tape, tags, snapshot } = open(SOURCE))
     }
   }
   expect(inPlace).toBeGreaterThan(1000)
@@ -261,8 +270,8 @@ it('keeps the owners of many members in another order, and of the one with anoth
   const names = Array.from({ length: 20_000 }, (_, at) => `name_${at}`)
   const write = (names: readonly string[]) =>
     JSON.stringify(Object.fromEntries(names.map(name => [name, 1])))
-  const { tape, edit, document } = open(write(names))
-  for (let at = 0; at < tape.count; at++) tape.setNode(at, at)
+  const { tape, tags, edit, document } = open(write(names))
+  for (let at = 0; at < tape.count; at++) tags.set(at, at)
   const started = performance.now()
   edit(
     0,
@@ -270,15 +279,15 @@ it('keeps the owners of many members in another order, and of the one with anoth
     write([...names.toReversed(), 'other']).replace('"name_7"', '"new"')
   )
   expect(performance.now() - started).toBeLessThan(150)
-  expect(tape.node(tape.find('/name_9'))).toBe(10)
-  expect(tape.node(tape.find('/new'))).toBe(NONE)
+  expect(tags.of(tape.find('/name_9'))).toBe(10)
+  expect(tags.of(tape.find('/new'))).toBe(NONE)
   edit(0, document.text.length, document.text.toString().replace('"name_9"', '"renamed"'))
-  expect(tape.node(tape.find('/renamed'))).toBe(10)
+  expect(tags.of(tape.find('/renamed'))).toBe(10)
 })
 
 it('indexes only real comments and follows scalar growth, structural edits and recovery', () => {
   const document = new EditorDocument('// top\n{"a":"//", /* b */ "b":[2, /*inner*/3], "c":4}//end')
-  const tape = new Tape(document.text, new Strings(), true)
+  const tape = new Tape(document.text, new Strings())
   const ranges = (t: Tape) => {
     const comments = t.comments!
     return Array.from({ length: comments.count }, (_, i) => [
@@ -290,7 +299,7 @@ it('indexes only real comments and follows scalar growth, structural edits and r
   expect(ranges(tape).map(r => r[2])).toEqual(['// top', '/* b */', '/*inner*/', '//end'])
   document.subscribe(({ after, changes }) => {
     tape.update(after, changes)
-    const fresh = new Tape(after, new Strings(), true)
+    const fresh = new Tape(after, new Strings())
     expect(tape.isBroken).toBe(fresh.isBroken)
     if (!fresh.isBroken) expect(ranges(tape)).toEqual(ranges(fresh))
   })
@@ -312,5 +321,95 @@ it('indexes only real comments and follows scalar growth, structural edits and r
   replace('// top', '/*doc*/')
   replace('//end', '')
   replace('/*nested*/', '// one\n// two\n')
-  expect(new Tape(document.text, new Strings()).comments).toBeUndefined()
+})
+
+it('finds many pointers at once like one after the other, in any order', () => {
+  const { tape, edit } = open(
+    '{"a":{"b":[1,{"c":2},3],"d/e":4,"f~g":5},"ab":6,"twice":7,"twice":[8],"":{"":9}}'
+  )
+  const pointers = [
+    '',
+    '/a',
+    '/a/b',
+    '/a/b/0',
+    '/a/b/1/c',
+    '/a/b/2',
+    '/a/b/1',
+    '/a/d~1e',
+    '/a/f~0g',
+    '/ab',
+    '/twice/0',
+    '/',
+    '/a/b/0',
+    '//'
+  ]
+  const read = (order: readonly string[]) => {
+    const values: Record<string, unknown> = {}
+    tape.findAll(order, (entry, isThere, pointer) => {
+      expect(isThere, pointer).toBe(true)
+      values[pointer] = tape.value(entry)
+    })
+    return values
+  }
+  const all = read(pointers)
+  expect(all).toMatchObject({ '/a/b/1/c': 2, '/a/b/2': 3, '/a/d~1e': 4, '/a/f~0g': 5 })
+  expect(all).toMatchObject({ '/ab': 6, '/twice/0': 8, '//': 9 })
+  expect(read(pointers.toReversed())).toEqual(all)
+  for (const pointer of pointers) expect(tape.value(tape.find(pointer))).toEqual(all[pointer])
+
+  edit(6, 6, '"new":[0],')
+  const inside = pointers.slice(2)
+  expect(read(inside)).toEqual(Object.fromEntries(inside.map(pointer => [pointer, all[pointer]])))
+})
+
+it('says how far a pointer leads that leads to nothing', () => {
+  const { tape } = open('{"a":{"b":[1,2]},"c":3}')
+  const ends: [string, string][] = []
+  const pointers = ['/a/x/y', '/a/b/2', '/a/b/-1', '/a/b/1/z', '/c/d', '/nothing', 'a', '/a/b/1']
+  tape.findAll(pointers, (entry, isThere, pointer) => {
+    expect(isThere).toBe(pointer === '/a/b/1')
+    ends.push([pointer, tape.pointer(entry)])
+  })
+  expect(ends).toEqual([
+    ['/a/x/y', '/a'],
+    ['/a/b/2', '/a/b'],
+    ['/a/b/-1', '/a/b'],
+    ['/a/b/1/z', '/a/b/1'],
+    ['/c/d', '/c'],
+    ['/nothing', ''],
+    ['a', ''],
+    ['/a/b/1', '/a/b/1']
+  ])
+  expect(tape.find('/a/b/2')).toBe(NONE)
+})
+
+it('knows the members of the object that was visited last, also after an edit', () => {
+  const { tape, edit } = open('{"a":{"x":1,"y":2},"b":{"y":3}}')
+  const key = (name: string) => tape.strings.find(name)
+  const a = tape.find('/a')
+  tape.visit(a)
+  expect([tape.has(key('x')), tape.has(key('y')), tape.has(key('b'))]).toEqual([true, true, false])
+  tape.visit(tape.find('/b'))
+  expect([tape.has(key('x')), tape.has(key('y'))]).toEqual([false, true])
+  edit(6, 12, '')
+  tape.visit(a)
+  expect([tape.has(key('x')), tape.has(key('y'))]).toEqual([false, true])
+  expect(tape.lastOf(a)).toBe(tape.find('/a/y'))
+  expect(tape.lastOf(tape.find('/a/y'))).toBe(NONE)
+  expect(tape.lastOf(0, tape.find('/b'))).toBe(tape.find('/a'))
+})
+
+it('stops reading at the next member after editing a short block comment', () => {
+  const source = '[/*x*/1,"' + 'a'.repeat(10000) + '"]'
+  const { tape, document } = open(source)
+  const next = document.text.create(source.replace('x', 'y'))
+  let furthest = 0
+  const slice = next.slice.bind(next)
+  next.slice = (from, to) => {
+    furthest = Math.max(furthest, to ?? next.length)
+    return slice(from, to)
+  }
+  expect(tape.update(next, [{ from: 3, to: 4, insert: { length: 1 } }])).toBe(true)
+  expect(furthest).toBeLessThan(1024)
+  expect(tape.comments.multiline(0)).toBe(false)
 })

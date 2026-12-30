@@ -89,6 +89,21 @@ const pointer = (element: Element, kind: string, x: number, y: number, extra = {
 }
 const isTyping = () => document.activeElement?.className === 'form-field'
 
+it('has an input for colors once somebody picks one, and uses it again', () => {
+  open({ first: '#112233', second: '#80aabbcc' })
+  const inputs = () => view.element.querySelectorAll<HTMLInputElement>('input[type=color]')
+  expect(inputs()).toHaveLength(0)
+  view.field.pickColor(row('first'))
+  view.field.pickColor(row('second'))
+  expect(inputs()).toHaveLength(1)
+  const [input] = inputs()
+  expect(input!.value).toBe('#aabbcc')
+  input!.value = '#010203'
+  input!.dispatchEvent(new Event('input'))
+  // The opacity stays as it was.
+  expect(value()).toEqual({ first: '#112233', second: '#80010203' })
+})
+
 describe('what is around a part', () => {
   const key = (key: string, options = {}) =>
     view.element.dispatchEvent(

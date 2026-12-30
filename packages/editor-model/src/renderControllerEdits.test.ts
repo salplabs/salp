@@ -1,11 +1,15 @@
+import { onTexts } from '@salpland/json-source/testing'
 import { describe, expect, it } from 'vite-plus/test'
 import {
   arrayName,
-  duplicateRenderController,
   renderControllerEdits,
-  renderControllerFile
+  renderControllerFile,
+  type RenderControllerRuleKey
 } from './renderControllerEdits'
+import * as renderControllers from './renderControllerEdits'
 import { fieldLiteral } from './jsoncEdits'
+
+const { duplicateRenderController } = onTexts(renderControllers)
 
 const ID = 'controller.render.llama'
 const source = `{
@@ -24,7 +28,14 @@ const source = `{
     }
   }
 }`
-const edits = renderControllerEdits(ID)
+const editsOf = (id: string) => {
+  const edits = renderControllerEdits(id)
+  return {
+    ...onTexts(edits),
+    rules: (key: RenderControllerRuleKey) => onTexts(edits.rules(key))
+  }
+}
+const edits = editsOf(ID)
 const controller = (text: string) =>
   JSON.parse(text.replace(/\/\/.*$/gm, '')).render_controllers[ID]
 
@@ -243,9 +254,7 @@ describe('render controller edits', () => {
   })
 
   it('refuses edits to a controller the file does not have', () => {
-    expect(
-      renderControllerEdits('controller.render.none').addTexture(source, 'Texture.x')
-    ).toBeNull()
+    expect(editsOf('controller.render.none').addTexture(source, 'Texture.x')).toBeNull()
   })
 
   it('duplicates a controller under a new identifier and writes new files', () => {

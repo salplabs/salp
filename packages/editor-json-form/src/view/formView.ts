@@ -9,7 +9,7 @@ import { Field, type CodeField } from './field'
 import { Gestures } from './gestures'
 import { Picker } from './picker'
 import { RowElement } from './rowElement'
-import { addStyle } from './style'
+import { addStyle, make, mark } from './style'
 
 /** What a form needs from the app around it. It works without any of it. */
 export interface FormHost {
@@ -95,23 +95,18 @@ export class FormView {
     owner: Document = document
   ) {
     addStyle(owner)
-    const make = (className: string) => {
-      const element = owner.createElement('div')
-      element.className = className
-      return element
-    }
-    this.element = make('form')
+    this.element = make(owner, 'div', 'form')
     this.element.tabIndex = 0
     this.element.setAttribute('role', 'tree')
     this.element.setAttribute('aria-multiselectable', 'true')
-    this.pinsElement = make('form-pins')
+    this.pinsElement = make(owner, 'div', 'form-pins')
     this.pinsElement.setAttribute('aria-hidden', 'true')
-    this.rowsElement = make('form-rows')
+    this.rowsElement = make(owner, 'div', 'form-rows')
     this.rowsElement.setAttribute('role', 'presentation')
-    this.tools = make('form-tools')
+    this.tools = make(owner, 'div', 'form-tools')
     this.tools.hidden = true
     this.addButton = this.tool('+', 'Add', () => this.add(this.form.rows.entry[this.toolsRow]!))
-    this.tool('⋯', 'More', button => {
+    this.tool('', 'More', button => {
       const { left, bottom } = button.getBoundingClientRect()
       this.openMenu(this.toolsRow, left, bottom)
     })
@@ -162,7 +157,7 @@ export class FormView {
   }
 
   private tool(text: string, label: string, act: (button: HTMLElement) => void): HTMLButtonElement {
-    const button = this.element.ownerDocument.createElement('button')
+    const button = make(this.element.ownerDocument, 'button')
     button.type = 'button'
     button.tabIndex = -1
     button.textContent = text
@@ -261,8 +256,7 @@ export class FormView {
     const described = active >= first && active <= last ? active % pool.length : NONE
     if (described !== this.described) {
       this.described = described
-      if (described === NONE) element.removeAttribute('aria-activedescendant')
-      else element.setAttribute('aria-activedescendant', `${id}-${described}`)
+      mark(element, 'aria-activedescendant', described === NONE ? null : `${id}-${described}`)
     }
     if (isFresh || first !== this.first || last !== this.last) {
       this.first = first
@@ -516,7 +510,7 @@ export class FormView {
   /** What can be edited or is shown has changed as a whole. */
   refresh(): void {
     this.field.finish(true)
-    this.form.refresh()
+    this.form.relist()
   }
 
   setShowsKeys(showsKeys: boolean): void {

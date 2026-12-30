@@ -1,3 +1,4 @@
+import { editJsonc, type Jsonc } from '@salpland/json-source'
 import { fireEvent, render } from '@solidjs/testing-library'
 import { screen, waitFor, within } from '@testing-library/dom'
 import { createSignal, flush } from 'solid-js'
@@ -82,8 +83,8 @@ function setup(
     nameClip: vi.fn(async () => null),
     unnameClip: vi.fn(async () => 'controller.animation.pig.move still plays walk.'),
     applyTemplate: vi.fn(async () => null),
-    editEntity: vi.fn(async (change: (text: string) => string | null) => {
-      edited.push(change(entityText))
+    editEntity: vi.fn(async (change: (file: Jsonc) => Jsonc | null) => {
+      edited.push(editJsonc(entityText, change))
       return null
     }),
     ...overrides
@@ -295,8 +296,8 @@ it("lists a block's looks in the order they apply, draws the one picked and move
     blockDocument: () => JSON.parse(block),
     blockFile: () => 'BP/blocks/lantern.json',
     setBlockVisual,
-    editBlock: vi.fn(async (change: (text: string) => string | null) => {
-      edited.push(change(block))
+    editBlock: vi.fn(async (change: (file: Jsonc) => Jsonc | null) => {
+      edited.push(editJsonc(block, change))
       return null
     })
   })

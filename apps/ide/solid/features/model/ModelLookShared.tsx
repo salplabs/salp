@@ -1,3 +1,4 @@
+import { type Jsonc } from '@salpland/json-source'
 import { createEffect, createMemo, createSignal } from 'solid-js'
 import { MediaThumb } from '@salpland/ui'
 import type { RenderControllerEdits, RenderControllerModel } from '@salpland/editor-model'
@@ -53,7 +54,7 @@ export type LookCard = {
   /** Its file, so Molang fields complete in its scope. */
   filePath: () => string | undefined
   /** Change its file (`change` gets the text now, null when it does not fit); one undo step. */
-  change: (change: (text: string) => string | null) => void
+  change: (change: (text: Jsonc) => Jsonc | null) => void
   /** A condition's value now: true, false, or null when it does not evaluate. */
   truth: (expression: string | boolean | null | undefined) => boolean | null
 }
@@ -65,7 +66,7 @@ export type LookController = LookCard & {
   /** The controller's JSON as the entity reads it. */
   controller: () => Json
   /** Change the controller through its edits; one undo step. */
-  edit: (change: (edits: RenderControllerEdits, text: string) => string | null) => void
+  edit: (change: (edits: RenderControllerEdits, text: Jsonc) => Jsonc | null) => void
   /** The entity's short names (`default`) for each resource kind, to what they name. */
   textures: () => Json
   geometries: () => Json

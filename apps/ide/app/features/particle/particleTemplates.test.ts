@@ -1,13 +1,12 @@
+import { onTexts } from '@salpland/json-source/testing'
 import Ajv2020 from 'ajv/dist/2020'
 import { describe, expect, it } from 'vitest'
 import { ParticleRuntime } from '@salpland/particle-renderer'
-import { jsoncNodeValue } from '@salpland/json-source'
+import * as jsonSource from '@salpland/json-source'
 import templates from '../../../../../crates/bedrock/bedrock_data/studio/particle/templates.json'
 import templatesSchema from '../../../../../crates/bedrock/bedrock_data/studio/particle/schemas/templates.schema.json'
-import {
-  DEFAULT_PARTICLE_PREVIEW_SETTINGS,
-  applyParticleEffectEdit
-} from '@salpland/editor-particle'
+import { DEFAULT_PARTICLE_PREVIEW_SETTINGS } from '@salpland/editor-particle'
+import * as particleEditor from '@salpland/editor-particle'
 import { parseParticleDocument } from '@salpland/particle-renderer/core'
 import { Group } from '@salpland/scene'
 import { createParticleStageRun } from './runtime/particleStageScene'
@@ -17,6 +16,9 @@ import {
   PARTICLE_TEMPLATES,
   type ParticleStudioTemplate
 } from './particleStudioData'
+
+const { jsoncNodeValue } = onTexts(jsonSource)
+const { applyParticleEffectEdit } = onTexts(particleEditor)
 
 const applyParticleTemplate = (source: string, template: ParticleStudioTemplate, texture: string) =>
   applyParticleEffectEdit(source, {

@@ -1,3 +1,4 @@
+import { grown } from '@salpland/columns'
 import { NONE } from '@salpland/json-source/tape'
 import type { FormSchema } from './formSchema'
 
@@ -52,11 +53,10 @@ export class Rows {
 
   reserve(count: number): void {
     if (count <= this.kind.length) return
-    const length = Math.max(count + (count >> 3), this.kind.length * 2)
-    this.kind = grownTo(this.kind, new Uint8Array(length))
-    this.depth = grownTo(this.depth, new Uint16Array(length))
-    for (const name of ['entry', 'parent', 'detail'] as const)
-      this[name] = grownTo(this[name], new Int32Array(length))
+    count += count >> 3
+    this.kind = grown(this.kind, count)
+    this.depth = grown(this.depth, count)
+    for (const name of ['entry', 'parent', 'detail'] as const) this[name] = grown(this[name], count)
   }
 
   /** Puts all rows of `from` in the place of those from `first` to `end`. */
@@ -103,9 +103,4 @@ export class Rows {
     }
     return NONE
   }
-}
-
-function grownTo<T extends Uint8Array | Uint16Array | Int32Array>(column: T, grown: T): T {
-  grown.set(column)
-  return grown
 }

@@ -103,8 +103,9 @@ function problems(count: number, text = 'is not a name') {
   return issues
 }
 
-let firstScreen = 0,
-  complete = 0
+let source = ''
+let folds: string[] = []
+let shown: readonly [number, number] = [0, 0]
 let groups = 0
 let edits = 0
 const pointer = (type: string, target: Element, clientX: number, clientY: number) =>
@@ -172,34 +173,55 @@ const actions: Record<string, (frame: number) => void> = {
   }
 }
 
+// The app has shown text long before it opens a form, so the first fonts are not a part of that.
+const text = document.createElement('p')
+text.innerHTML = 'Text <b style="font-weight:500">Text</b> <i>Text</i>'
+document.body.append(text)
+text.getBoundingClientRect()
+text.remove()
+
 Object.assign(globalThis, {
   bench: {
     isReady: true,
-    opening: () => [firstScreen, complete],
     nextFrame,
-    async open(count: number, isOpen: boolean, comments = false): Promise<void> {
-      const start = performance.now()
-      firstScreen = 0
-      const source = entity(count)
-      document_ = new EditorDocument(
-        comments
-          ? source
-              .replaceAll('"priority":', '// Behavior order\n          "priority":')
-              .replaceAll('"speed_multiplier": 1.25,', '"speed_multiplier": 1.25, // Speed')
-          : source
-      )
+    /** The file and its folds, which the app has before it opens a form. */
+    prepare(count: number, comments = false): void {
+      source = entity(count)
+      if (comments)
+        source = source
+          .replaceAll('"priority":', '// Behavior order\n          "priority":')
+          .replaceAll('"speed_multiplier": 1.25,', '"speed_multiplier": 1.25, // Speed')
       groups = count
-      form = new FormDocument(document_, { comments: true })
-      view = new FormView(form, {
-        drawn: () => {
-          firstScreen ||= performance.now() - start
-        }
-      })
+      folds = ['', '/groups']
+      for (let index = 0; index < count; index++) {
+        const group = `/groups/salp:group_${index}`
+        folds.push(group)
+        for (let at = 0; at < 6; at++)
+          folds.push(
+            `${group}/minecraft:behavior.example_${at}`,
+            `${group}/minecraft:behavior.example_${at}/filters`
+          )
+      }
+      // As they come from where the app keeps them.
+      folds = JSON.parse(JSON.stringify(folds)) as string[]
+    },
+    /** From the text to the first rows on the screen. */
+    async open(): Promise<void> {
+      document_ = new EditorDocument(source)
+      form = new FormDocument(document_, { comments: true, open: folds })
+      view = new FormView(form, { drawn: (first, last) => (shown = [first, last]) })
       document.getElementById('form')!.append(view.element)
-      if (isOpen) form.setOpen(0, true, true)
-      answer(0, form.rows.count, count)
       await nextFrame()
-      complete = performance.now() - start
+    },
+    /** The first answer of the language server, which only knows what is on the screen. */
+    async schemas(): Promise<void> {
+      answer(...shown, groups)
+      await nextFrame()
+    },
+    /** Everything else that somebody sees in the course of time. */
+    async learn(): Promise<void> {
+      answer(0, form.rows.count, groups)
+      await nextFrame()
     },
     look(top: number): void {
       view.element.scrollTop = top

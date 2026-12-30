@@ -1,3 +1,4 @@
+import { editJsonc, type Jsonc } from '@salpland/json-source'
 import { fireEvent, render } from '@solidjs/testing-library'
 import { screen, waitFor } from '@testing-library/dom'
 import { createSignal, flush } from 'solid-js'
@@ -40,8 +41,8 @@ function lantern(options: { writable?: boolean } = {}) {
     blockDocument: document,
     blockFile: () => (options.writable === false ? null : FILE),
     canWriteProject: () => true,
-    editBlock: vi.fn(async (change: (text: string) => string | null) => {
-      const next = change(text)
+    editBlock: vi.fn(async (change: (file: Jsonc) => Jsonc | null) => {
+      const next = editJsonc(text, change)
       if (next === null) return 'does not fit'
       text = next
       setDocument(JSON.parse(text))

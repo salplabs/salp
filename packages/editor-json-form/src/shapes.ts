@@ -1,13 +1,5 @@
-import type { Names, Tape } from '@salpland/json-source/tape'
-import {
-  isSuggested,
-  propertyPositions,
-  titleOf,
-  type FormProperty,
-  type FormSchema
-} from './formSchema'
-
-const NO_PROPERTY = -1
+import type { Strings } from '@salpland/columns'
+import { isSuggested, titleOf, type FormProperty, type FormSchema } from './formSchema'
 
 /**
  * What a form keeps asking about one kind of group. A file has thousands of groups, but only a few
@@ -19,59 +11,51 @@ export class Shape {
   readonly suggested: number[] = []
   /** Both of them, for those who want to see everything. */
   readonly shown: number[] = []
-  private readonly positions: ReadonlyMap<string, number>
-  private readonly properties: readonly FormProperty[]
-  /** The last group that was looked at in which a member was there. */
-  private readonly seen: Int32Array
-  private look = 0
+  /** The names of the members, as the numbers that the tape has for them. */
+  readonly keys: Int32Array
+  /** The same numbers in their order, to find one in a few steps, and the places of these. */
+  private readonly sorted: Int32Array
+  private readonly places: Uint16Array
 
   constructor(
     readonly schema: FormSchema,
-    private readonly names: Names
+    names: Strings
   ) {
     const { properties } = schema
-    this.properties = properties
-    this.positions = propertyPositions(properties)
-    this.seen = new Int32Array(properties.length)
+    this.keys = new Int32Array(properties.length)
     for (let index = 0; index < properties.length; index++) {
       const property = properties[index]!
+      this.keys[index] = names.id(property.name)
       const isOffered = isSuggested(property)
       if (isOffered) this.suggested.push(index)
       if (property.required) this.required.push(index)
       if (isOffered || property.required) this.shown.push(index)
     }
+    const { keys } = this
+    this.places = Uint16Array.from(keys.keys()).sort((a, b) => keys[a]! - keys[b]!)
+    this.sorted = keys.toSorted()
   }
 
-  private placeOf(key: number): number {
-    return this.positions.get(this.names.text(key)) ?? NO_PROPERTY
+  /** The listed member with a name. */
+  property(key: number): FormProperty | undefined {
+    const { sorted } = this
+    let at = 0
+    for (let rest = sorted.length; rest > 1;) {
+      const half = rest >> 1
+      if (sorted[at + half]! <= key) at += half
+      rest -= half
+    }
+    return sorted[at] === key ? this.schema.properties[this.places[at]!] : undefined
   }
 
   /** What a member has to look like, or an item for -1. */
   member(key: number): FormSchema | null {
     if (key < 0) return this.schema.items
-    const place = this.placeOf(key)
-    return place === NO_PROPERTY
-      ? (this.schema.dynamic?.schema ?? null)
-      : this.properties[place]!.schema
-  }
-
-  /** Remembers which members a group has, for {@link has}. */
-  visit(tape: Tape, group: number): void {
-    this.look++
-    const end = tape.after(group)
-    for (let at = group + 1; at < end; at = tape.after(at)) {
-      const place = this.placeOf(tape.key(at))
-      if (place !== NO_PROPERTY) this.seen[place] = this.look
-    }
-  }
-
-  /** Whether the group that was visited last has a member. */
-  has(place: number): boolean {
-    return this.seen[place] === this.look
+    return this.property(key)?.schema ?? this.schema.dynamic?.schema ?? null
   }
 
   matches(index: number, name: RegExp, title: RegExp): boolean {
-    const property = this.properties[index]!
+    const property = this.schema.properties[index]!
     if (name.test(property.name)) return true
     const label = titleOf(property)
     return !!label && title.test(label)
@@ -82,7 +66,7 @@ export class Shape {
 export class Shapes {
   private readonly shapes = new WeakMap<FormSchema, Shape>()
 
-  constructor(private readonly names: Names) {}
+  constructor(private readonly names: Strings) {}
 
   of(schema: FormSchema): Shape {
     let shape = this.shapes.get(schema)
