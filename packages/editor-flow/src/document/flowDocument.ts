@@ -1363,6 +1363,37 @@ export class FlowDocument {
     fill([...steps.values()].flat(), COLUMN_GAP)
   }
 
+  /** Moves cards down that cover others, for places from when cards were smaller. */
+  separate(): void {
+    const { graph } = this
+    const { box } = graph
+    const cards = Array.from(graph.order.subarray(0, graph.nodeCount)).filter(
+      node => graph.parent[node] === NONE
+    )
+    cards.sort((a, b) => box[a * 4 + 1]! - box[b * 4 + 1]! || box[a * 4]! - box[b * 4]!)
+    const placed: number[] = []
+    for (const node of cards) {
+      const x = box[node * 4]!
+      let y = box[node * 4 + 1]!
+      for (let isFree = false; !isFree;) {
+        isFree = true
+        for (const other of placed) {
+          const at = other * 4
+          const isApart =
+            x >= box[at]! + box[at + 2]! ||
+            x + box[node * 4 + 2]! <= box[at]! ||
+            y >= box[at + 1]! + box[at + 3]! ||
+            y + box[node * 4 + 3]! <= box[at + 1]!
+          if (isApart) continue
+          y = box[at + 1]! + box[at + 3]! + CARD_GAP
+          isFree = false
+        }
+      }
+      this.move(node, x, y)
+      placed.push(node)
+    }
+  }
+
   /** The cards that are selected. */
   selected(): number[] {
     const { graph } = this

@@ -28,6 +28,7 @@ import {
   type EventSlot,
   type FlowAlignment,
   type FlowClip,
+  type FlowDraft,
   type Point,
   type Question,
   type RowValue
@@ -143,6 +144,7 @@ export class FlowPane implements Host {
 
   private readonly layoutFile: FlowLayoutFile
   private readonly key: string
+  private drafts: readonly FlowDraft[] = []
   /** The user has put something somewhere, so the places are worth a file. */
   private hasPlaces = false
   /** What the layout file said about this entity the last time. */
@@ -298,8 +300,10 @@ export class FlowPane implements Host {
     const { flow, layoutFile, key } = this
     this.layoutError.set(layoutFile.error)
     const saved = layoutFile.read(key)
+    this.drafts = saved?.drafts ?? []
     if (saved) {
       flow.restore(saved)
+      if (saved.isOld) flow.separate()
       // The file can arrive after the entity, when everything was arranged already.
       if (!this.hasPlaces && !this.state.now.viewport) this.view.shouldFit = true
     } else if (this.hasPlaces) flow.arrange()
@@ -316,7 +320,7 @@ export class FlowPane implements Host {
     this.nudged = ''
     const changes =
       (moved && layoutFile.move(key, flow.placesOf(moved))) ??
-      layoutFile.write(key, flow.positions())
+      layoutFile.write(key, { ...flow.positions(), drafts: this.drafts })
     if (!changes.length) return
     this.isSavingLayout = true
     try {
@@ -334,11 +338,12 @@ export class FlowPane implements Host {
     const { flow, layoutFile, key, options } = this
     const { layout } = options
     if (this.isReadonly.now || this.isClosing || !this.hasPlaces || flow.isBroken) return
-    let places = flow.positions()
+    const read = () => ({ ...flow.positions(), drafts: this.drafts })
+    let places = read()
     let error: string | null = null
     // Other panes write their entries too, so this one looks at the file when it is its turn.
     const write = (before: string): string => {
-      if (!this.isDisposed) places = flow.positions()
+      if (!this.isDisposed) places = read()
       const { text } = layout.document
       const file = new FlowLayoutFile(new EditorDocument(text))
       ;({ error } = file)
@@ -964,6 +969,19 @@ export class FlowPane implements Host {
         if (name !== 'sequence' && name !== 'randomize') this.edit(at)
         return
       }
+  }
+
+  get unplaced(): readonly FlowDraft[] {
+    return this.drafts
+  }
+
+  placeDraft(row: number, draft: FlowDraft): void {
+    if (!this.apply(this.actions.addResponse(row, draft.name, draft.value))) {
+      this.tell('This event does that already.')
+      return
+    }
+    this.drafts = this.drafts.filter(({ id }) => id !== draft.id)
+    this.saveLayout()
   }
 
   addStep(node: number): void {

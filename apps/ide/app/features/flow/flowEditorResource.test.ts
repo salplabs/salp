@@ -12,7 +12,7 @@ describe('flowEditorResource', () => {
     const store = new EditorResourceRegistry()
     const sources = new Map<string, string>([
       ['BP/entities/Cow.json', '{"minecraft:entity":{}}'],
-      [FLOW_LAYOUT_FILE, '{"version":3,"layouts":{}}']
+      [FLOW_LAYOUT_FILE, '{"version":1,"layouts":{}}']
     ])
     const acquireDocument = (
       path: string,
@@ -53,7 +53,7 @@ describe('flowEditorResource', () => {
 
     await source.commitSource('{"minecraft:entity":{"edited":true}}')
     expect(flow.dirty.value).toBe(true)
-    await layout.commitSource('{"version":3,"layouts":{"bp/entities/cow.json":{"cards":{}}}}')
+    await layout.commitSource('{"version":1,"layouts":{"bp/entities/cow.json":{"nodes":[]}}}')
     expect(flow.dirty.value).toBe(true)
 
     await expect(flow.save()).resolves.toBe(true)
@@ -105,7 +105,7 @@ describe('flowEditorResource', () => {
           identity: `document:json:${normalizeDocumentPath(path)}`,
           path: () => path,
           parse: async source => source,
-          initialSource: path === FLOW_LAYOUT_FILE ? '{"version":3,"layouts":{}}\n' : '{}',
+          initialSource: path === FLOW_LAYOUT_FILE ? '{"version":1,"layouts":{}}\n' : '{}',
           services: {}
         })
       )

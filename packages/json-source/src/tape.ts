@@ -1002,7 +1002,12 @@ export class Tape<T extends Source = Text> {
       } else if (code === 42) {
         const end = reader.find('*/', position + 2)
         if (end === this.text.length) return ~end
-        if (reader.find('\n', position) < end) tag = MULTILINE
+        // Searching for a newline past the delimiter can read the entire unchanged suffix.
+        for (let at = position + 2; at < end; at++)
+          if (reader.at(at) === 10) {
+            tag = MULTILINE
+            break
+          }
         position = end + 2
       } else return ~position
       this.pending.push(start, position, tag)

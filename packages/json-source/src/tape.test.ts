@@ -398,3 +398,18 @@ it('knows the members of the object that was visited last, also after an edit', 
   expect(tape.lastOf(tape.find('/a/y'))).toBe(NONE)
   expect(tape.lastOf(0, tape.find('/b'))).toBe(tape.find('/a'))
 })
+
+it('stops reading at the next member after editing a short block comment', () => {
+  const source = '[/*x*/1,"' + 'a'.repeat(10000) + '"]'
+  const { tape, document } = open(source)
+  const next = document.text.create(source.replace('x', 'y'))
+  let furthest = 0
+  const slice = next.slice.bind(next)
+  next.slice = (from, to) => {
+    furthest = Math.max(furthest, to ?? next.length)
+    return slice(from, to)
+  }
+  expect(tape.update(next, [{ from: 3, to: 4, insert: { length: 1 } }])).toBe(true)
+  expect(furthest).toBeLessThan(1024)
+  expect(tape.comments.multiline(0)).toBe(false)
+})

@@ -329,3 +329,14 @@ it('forgets old names once nobody has numbers for them', () => {
   expect(SharedTape.of(document).strings).not.toBe(strings)
   expect(SharedTape.of(document).strings.size).toBeLessThan(1100)
 })
+
+it('still notifies views when an earlier preview listener applies the edit first', () => {
+  const { document, replace } = open()
+  document.subscribe(() => valueOf(document, document))
+  const view = read(document)
+  replace('{"n":2},', '')
+  expect(updates).toHaveBeenCalledTimes(1)
+  expect(view.heard).toEqual([false])
+  expect(view.lost).toHaveLength(2)
+  view.check()
+})

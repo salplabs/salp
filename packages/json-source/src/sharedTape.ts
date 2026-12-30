@@ -106,12 +106,11 @@ export class SharedTape {
   }
 
   private readonly follow = ({ before, after, changes }: Update): void => {
-    const { update } = this
     // A listener before this one can have edited the text again, which arrives here first.
     if (before === this.tape.text && after === this.document.text)
       this.apply(after, changes, this.document.version)
     else this.catchUp()
-    if (update === this.update) return
+    // A preview may already have applied this edit. Each reader tracks its own last update.
     const { readers } = this
     for (let at = 0; at < readers.length; at++) readers[at]!.hear()
   }

@@ -3,9 +3,10 @@ import { describe, expect, it, vi } from 'vite-plus/test'
 import { FlowLayoutFile } from './layoutFile'
 
 type Places = [string, [number, number]][]
-const layout = (places: Places, collapsed: string[] = []) => ({
+const layout = (places: Places, collapsed: string[] = [], drafts: never[] = []) => ({
   places: new Map(places),
-  collapsed: new Set(collapsed)
+  collapsed: new Set(collapsed),
+  drafts
 })
 
 function open(source: string) {
@@ -36,7 +37,10 @@ describe('the layout file', () => {
   }
 }
 `)
-    expect(file.read('a.json')).toEqual(layout([['/events/a', [20, -40]]], ['/events/a']))
+    expect(file.read('a.json')).toEqual({
+      ...layout([['/events/a', [20, -40]]], ['/events/a']),
+      isOld: false
+    })
   })
 
   it('reads and moves a card without slicing the whole edited file', () => {
@@ -101,12 +105,42 @@ describe('the layout file', () => {
     })
   })
 
+  it('reads version 2 and writes it as version 3 with the entries and drafts of others', () => {
+    const draft = { id: 'd', name: 'trigger', label: 'Trigger', value: { event: 'x' } }
+    const { file, write, text } = open(
+      JSON.stringify({
+        version: 2,
+        layouts: {
+          a: {
+            viewport: { x: 1, y: 2, scale: 1 },
+            nodes: { 'event:/events/a:b': { x: 1.4, y: 2 } },
+            groups: { 'group:/component_groups/a:c': { x: 3, y: 4, collapsed: true } }
+          },
+          b: { nodes: {}, groups: {}, draftNodes: [draft] }
+        }
+      })
+    )
+    expect(file.read('a')).toEqual({
+      places: new Map([
+        ['/events/a:b', [1, 2]],
+        ['/component_groups/a:c', [3, 4]]
+      ]),
+      collapsed: new Set(['/component_groups/a:c']),
+      drafts: [],
+      isOld: true
+    })
+    write('c', layout([['/x', [0, 0]]]))
+    const { version, layouts } = JSON.parse(text())
+    expect(version).toBe(3)
+    expect(Object.keys(layouts)).toEqual(['a', 'b', 'c'])
+    expect(layouts.b.drafts).toEqual([draft])
+  })
+
   it.each([
     '// comment',
     '/* comment */',
     '{"version": 3, "layouts": {',
     '[]',
-    '{"version": 2, "layouts": {}}',
     '{"version": 4, "layouts": {}}'
   ])('never writes to a file it cannot read: %s', source => {
     const { file, write, text } = open(source)
