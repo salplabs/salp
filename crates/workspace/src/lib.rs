@@ -1,6 +1,7 @@
 //! Project source state and nonexecuting indexes shared by build and editor tooling.
 
 mod draft;
+mod line_diff;
 mod merge;
 pub use draft::{
     draft_root, split_draft_root, valid_draft_id, DraftChange, DraftConflict, DraftFs, DraftInfo,
