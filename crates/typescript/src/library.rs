@@ -1,8 +1,8 @@
-//! TypeScript's standard library at `bundled:///libs`, assembled from text that
-//! `build.rs` stores once.
+//! TypeScript's standard library at `bundled:///libs`, decoded from the frames
+//! `build.rs` stores.
 //!
 //! Projects parse inside a tsrs region, which holds its own copy of every file's
-//! text, embedded or not, and frees it with the project. The assembled `String`
+//! text, embedded or not, and frees it with the project. The decoded `String`
 //! only lives for one parse, so this retains nothing.
 use tsrs_vfs::{Entries, FileInfo, FileMode};
 
@@ -14,12 +14,13 @@ pub(crate) const PATH: &str = "bundled:///libs";
 struct File {
     name: &'static str,
     len: u32,
-    /// Range in `SEGMENTS`.
-    segments: (u16, u16),
+    /// Range in `FRAMES`.
+    frame: (u32, u32),
+    /// The file whose text the frame refers to, if not `LICENSE`.
+    prefix: Option<&'static str>,
 }
 
-/// The text of all files without its repeats. `SEGMENTS` has starts and lengths in it.
-static TEXT: &str = include_str!(concat!(env!("OUT_DIR"), "/library.txt"));
+static FRAMES: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/library.zst"));
 include!(concat!(env!("OUT_DIR"), "/library.rs"));
 
 /// A path inside the virtual library, whether or not it exists.
@@ -30,11 +31,24 @@ pub(crate) fn entry(path: &str) -> Option<Entry<'_>> {
     path.strip_prefix(SCHEME).map(Entry)
 }
 
+fn file(name: &str) -> Option<&'static File> {
+    let index = FILES.binary_search_by(|file| file.name.cmp(name)).ok()?;
+    Some(&FILES[index])
+}
+
+impl File {
+    fn read(&self) -> String {
+        let prefix = self.prefix.and_then(file).map(Self::read);
+        let prefix = prefix.as_deref().unwrap_or(LICENSE);
+        let frame = &FRAMES[self.frame.0 as usize..self.frame.1 as usize];
+        let text = salp_zstd::decode(frame, self.len as usize, prefix.as_bytes());
+        String::from_utf8(text.expect("embedded frames decode")).expect("embedded text is UTF-8")
+    }
+}
+
 impl Entry<'_> {
     fn file(self) -> Option<&'static File> {
-        let name = self.0.strip_prefix(DIRECTORY)?.strip_prefix('/')?;
-        let index = FILES.binary_search_by(|file| file.name.cmp(name)).ok()?;
-        Some(&FILES[index])
+        file(self.0.strip_prefix(DIRECTORY)?.strip_prefix('/')?)
     }
 
     pub(crate) fn is_file(self) -> bool {
@@ -46,13 +60,7 @@ impl Entry<'_> {
     }
 
     pub(crate) fn read(self) -> Option<String> {
-        let file = self.file()?;
-        let mut text = String::with_capacity(file.len as usize);
-        let (first, end) = file.segments;
-        for &(start, len) in &SEGMENTS[first as usize..end as usize] {
-            text.push_str(&TEXT[start as usize..(start + len) as usize]);
-        }
-        Some(text)
+        self.file().map(File::read)
     }
 
     pub(crate) fn children(self) -> Entries {
@@ -88,7 +96,7 @@ mod tests {
     use tsrs_vfs::FS;
 
     #[test]
-    fn every_file_reads_back_exactly_and_repeated_text_is_stored_once() {
+    fn every_file_reads_back_exactly_from_an_eighth_of_its_size() {
         assert!(FILES
             .iter()
             .map(|file| file.name)
@@ -102,8 +110,8 @@ mod tests {
             assert_eq!(file.stat().unwrap().size, expected.len() as i64, "{name}");
             total += expected.len();
         }
-        let stored = TEXT.len() + size_of_val(SEGMENTS) + size_of_val(FILES);
-        assert!(stored * 5 < total * 4, "{stored} of {total} bytes");
+        let stored = FRAMES.len() + size_of_val(FILES);
+        assert!(stored * 8 < total, "{stored} of {total} bytes");
     }
 
     /// The compiler reads libraries through `FS`, and must not keep more than for embedded text.
