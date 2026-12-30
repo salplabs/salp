@@ -14,6 +14,7 @@ await servePage(fileURLToPath(new URL('./geometry', import.meta.url)), async url
     if ((await page.evaluate('innerWidth')) !== 390) throw new Error('Expected a 390 px viewport')
     for (const gpu of [false, true]) {
       const errors = await page.evaluate(`check(${gpu})`)
+      errors.push(...(await page.evaluate(`checkSuggestion(${gpu})`)))
       for (const pointerType of ['mouse', 'pen']) {
         const { x, y, to } = await page.evaluate('startDrag(' + gpu + ')')
         const mouse = (type, x) =>
@@ -37,7 +38,7 @@ await servePage(fileURLToPath(new URL('./geometry', import.meta.url)), async url
       if (errors.length) process.exitCode = 1
     }
     await page.send('Emulation.setTouchEmulationEnabled', { enabled: true })
-    const errors = await page.evaluate('checkTouch()')
+    const errors = await page.evaluate('checkSuggestion()')
     console.log('Touch', errors)
     if (errors.length) process.exitCode = 1
   } finally {

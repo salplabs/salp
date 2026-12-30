@@ -313,19 +313,23 @@ async function check(gpu: boolean) {
   return errors
 }
 /** Touch keeps the focused row in the page even when it is far outside the viewport. */
-async function checkTouch() {
+async function checkSuggestion(gpu?: boolean) {
   const errors: string[] = []
   const line = 'text '.repeat(24) + '\n'
   const model = new EditorModel(new EditorDocument(line.repeat(2000)))
   const view = new EditorView(document.getElementById('editor')!, model)
   const ghost = suggestions(
     view,
-    async () => 'first\nsecond',
+    async () => 'first\n' + 'second '.repeat(30),
     () => false
   )
   try {
-    if (!view.nativeSelection) throw new Error('Expected native selection')
-    model.select(singleSelection(line.length * 10))
+    if (view.nativeSelection === (gpu !== undefined)) throw new Error('Unexpected pointer')
+    if (gpu) drawWithGpu(view)
+    view.flush()
+    if (!!view.renderer !== !!gpu) errors.push('suggestion renderer')
+    const at = line.length * 10
+    model.select(singleSelection(at))
     view.focus()
     await new Promise(resolve => setTimeout(resolve, 350))
     for (const [left, top] of [
@@ -338,32 +342,33 @@ async function checkTouch() {
       view.dom.scrollTo(left, top)
       await new Promise(requestAnimationFrame)
       view.flush()
-      const numbers = view.canvas.querySelector(
-        '.salp-code-line-numbers > :not(.salp-code-line-number-active)'
-      )!
       const first = view.rows.all[view.plan.firstVisible]!
-      if (
-        parseInt(numbers.textContent!) !== first.line + 1 ||
-        Math.abs(numbers.getBoundingClientRect().top - first.element.getBoundingClientRect().top) >
-          1
-      )
-        errors.push('touch gutter at ' + top)
+      // A surface draws the numbers itself.
+      if (!gpu) {
+        const numbers = view.canvas.querySelector(
+          '.salp-code-line-numbers > :not(.salp-code-line-number-active)'
+        )!
+        const gap = numbers.getBoundingClientRect().top - first.element.getBoundingClientRect().top
+        if (parseInt(numbers.textContent!) !== first.line + 1 || Math.abs(gap) > 1)
+          errors.push('gutter at ' + top)
+      }
       const block = view.blockLayer.querySelector('.salp-code-block')
       if (top > 1000) {
         if (block) errors.push('offscreen suggestion at ' + top)
         continue
       }
-      const row = view.content.querySelector('[data-label]')?.closest('.salp-code-row')
-      if (!block || !row) {
+      const anchor = view.boxOf(at)
+      if (!block || !anchor) {
         errors.push('missing suggestion at ' + top)
         continue
       }
       const rect = block.getBoundingClientRect()
-      const anchor = row.getBoundingClientRect()
-      if (Math.abs(rect.x - anchor.x) > 1 || Math.abs(rect.y - anchor.bottom) > 1)
+      if (Math.abs(rect.x - anchor.left) > 1 || Math.abs(rect.y - anchor.bottom) > 1)
         errors.push('detached suggestion at ' + top)
-      if (left && !document.elementFromPoint(16, rect.y + 5)?.closest('.salp-code-gutter'))
+      if (left && document.elementFromPoint(16, rect.y + 5)?.closest('.salp-code-block'))
         errors.push('suggestion covers gutter')
+      if (!document.elementFromPoint(370, rect.y + 10)?.closest('.salp-code-block'))
+        errors.push('suggestion is cut off')
     }
   } finally {
     ghost.dispose()
@@ -372,7 +377,7 @@ async function checkTouch() {
   }
   return errors
 }
-Object.assign(window, { check, checkTouch })
+Object.assign(window, { check, checkSuggestion })
 
 function startDrag(gpu: boolean) {
   const model = new EditorModel(new EditorDocument('one two'))

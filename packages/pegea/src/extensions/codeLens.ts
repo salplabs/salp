@@ -198,7 +198,8 @@ export function codeLens(view: EditorView, source: LensSource) {
     if (!dirty) return pool.find(s => s.position >= 0 && text.lineAt(s.position) === line)?.action
   }
   return {
-    refresh,
+    /** After a failed request, the places are not known yet. */
+    refresh: () => (dirty ? load(500) : refresh()),
     get title() {
       return current()?.textContent
     },

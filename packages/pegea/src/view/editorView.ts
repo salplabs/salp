@@ -1228,8 +1228,9 @@ export class EditorView {
       Math.min(this.preparedFrom, this.vertical.offset - this.height / 2),
       Math.max(this.preparedTo, this.vertical.offset + this.height * 1.5),
       this.vertical.base,
-      this.horizontal.offset - this.horizontal.base,
-      this.width - this.gutterWidth
+      this.width - this.gutterWidth,
+      this.horizontal,
+      !!this.#surface
     )
     if (this.#caretMoved || !this.input.focused) this.#blink()
     this.#drawSurface()

@@ -1,5 +1,6 @@
 import { part } from './element'
 import type { Block, LineLayout } from '../layout/lineLayout'
+import type { ScrollAxis } from './scrollAxis'
 
 /** Something between two lines. It is as wide as the editor, and can have any height. */
 export interface BlockContent {
@@ -29,6 +30,7 @@ class MountedBlock implements Block, BlockHandle {
   #top = NaN
   #left = NaN
   #width = NaN
+  #hidden = 0
 
   constructor(
     readonly content: BlockContent,
@@ -47,14 +49,20 @@ class MountedBlock implements Block, BlockHandle {
     const element = part('block')
     element.append(this.content.render())
     this.#top = this.#left = this.#width = NaN
+    this.#hidden = 0
     return (this.element = element)
   }
 
-  place(top: number, left: number, width: number): void {
+  place(top: number, left: number, width: number, hidden: number): void {
     const { style } = this.element!
     if (top !== this.#top) style.top = `${(this.#top = top)}px`
     if (left !== this.#left) style.left = `${(this.#left = left)}px`
     if (width !== this.#width) style.width = `${(this.#width = width)}px`
+    if (hidden !== this.#hidden) {
+      this.#hidden = hidden
+      // The text may be wider than the block, and scrolls into view on the right.
+      style.clipPath = hidden ? `inset(0 ${-hidden}px 0 ${hidden}px)` : ''
+    }
   }
 }
 
@@ -92,8 +100,18 @@ export class Blocks {
     this.changed(false)
   }
 
-  /** Shows the blocks between two places in the document. */
-  place(from: number, to: number, base: number, left: number, width: number): void {
+  /**
+   * Shows the blocks between two places in the document. Inline ones scroll sideways with the
+   * text. A surface draws the gutter below them, so what is scrolled out there is cut off.
+   */
+  place(
+    from: number,
+    to: number,
+    base: number,
+    width: number,
+    across: ScrollAxis,
+    isDrawn: boolean
+  ): void {
     const layout = this.layout,
       mounted = this.#mounted
     if (!layout.blocks.length && !mounted.length) return
@@ -103,7 +121,7 @@ export class Blocks {
       const block = layout.blocks[layout.blockFrom(line)]
       if (!block || block.line > last) break
       line = layout.visibleLine(block.line)
-      if (line === block.line) this.#placeLine(line, base, left, width)
+      if (line === block.line) this.#placeLine(line, base, width, across, isDrawn)
       line = layout.moveBy(line, 1)
     }
     let kept = 0
@@ -112,7 +130,8 @@ export class Blocks {
       if (block.frame !== this.#frame) {
         // Whoever types in a block can scroll it away without losing anything.
         const isUsed = element.contains(document.activeElement) && layout.blocks.includes(block)
-        if (isUsed && !layout.isHidden(block.line)) this.#placeLine(block.line, base, left, width)
+        if (isUsed && !layout.isHidden(block.line))
+          this.#placeLine(block.line, base, width, across, isDrawn)
         else {
           this.#observer.unobserve(element)
           element.remove()
@@ -129,7 +148,13 @@ export class Blocks {
     this.#observer.disconnect()
   }
 
-  #placeLine(line: number, base: number, left: number, width: number): void {
+  #placeLine(
+    line: number,
+    base: number,
+    width: number,
+    across: ScrollAxis,
+    isDrawn: boolean
+  ): void {
     const { layout } = this
     const blocks = layout.blocks as readonly MountedBlock[]
     let above = layout.outerTopOf(line) - base
@@ -142,7 +167,13 @@ export class Blocks {
         this.#observer.observe(block.element!)
         this.#mounted.push(block)
       }
-      block.place(block.isAbove ? above : below, block.content.inline ? 0 : left, width)
+      const { inline } = block.content
+      block.place(
+        block.isAbove ? above : below,
+        (inline ? 0 : across.offset) - across.base,
+        width,
+        inline && isDrawn ? across.offset : 0
+      )
       if (block.isAbove) above += block.height
       else below += block.height
     }

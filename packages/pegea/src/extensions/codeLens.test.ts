@@ -160,9 +160,11 @@ it('keeps visible and collapsed lenses stable until the new counts arrive', asyn
   const { model, view } = createEditor('first\nsecond\nthird')
   const lines = Int32Array.of(0, 1)
   let generation = 0
+  let fails = false
   const open = vi.fn()
   const lens = codeLens(view, {
     places: async () => {
+      if (fails) return
       generation += 2
       return {
         lines,
@@ -204,6 +206,18 @@ it('keeps visible and collapsed lenses stable until the new counts arrive', asyn
     view.flush()
     expect(view.layout.height).toBe(before + view.lineHeight)
     expect(first.textContent).toBe('6 files')
+    // After a failed request, the next change in the project asks again.
+    fails = true
+    model.edit({ changes: [{ from: 0, to: 0, insert: model.text.create('x') }] })
+    await vi.advanceTimersByTimeAsync(1000)
+    fails = false
+    lens.refresh()
+    await vi.advanceTimersByTimeAsync(500)
+    view.flush()
+    await vi.advanceTimersByTimeAsync(100)
+    expect(first.textContent).toBe('8 files')
+    first.click()
+    expect(open).toHaveBeenCalledTimes(2)
   } finally {
     lens.dispose()
     view.dispose()
