@@ -162,7 +162,48 @@ export function orbit(canvas: HTMLCanvasElement, request: () => void, fov = 32) 
   }
 }
 
-/** Deltas are expressed in viewport heights or radians, independent of DPR. */
+/** The part of a wheel event that tells what sent it. `wheelDelta` is missing in the DOM types. */
+export type ScrollSample = Pick<
+  WheelEvent,
+  'deltaX' | 'deltaY' | 'deltaMode' | 'timeStamp' | 'ctrlKey'
+> & {
+  wheelDeltaX?: number
+  wheelDeltaY?: number
+}
+export type ScrollSource = 'wheel' | 'touch'
+
+/** Without a scroll event for this many milliseconds, the next one starts a new gesture. */
+const SCROLL_GAP = 180
+
+function sourceOf(e: ScrollSample): ScrollSource {
+  if (e.deltaMode) return 'wheel'
+  if (e.deltaX && e.deltaY) return 'touch'
+  // A notch counts as 120, whatever distance it scrolls.
+  const notch = e.wheelDeltaY || e.wheelDeltaX
+  if (notch === undefined || (notch && notch % 120 === 0)) return 'wheel'
+  // WebKit on a Mac accelerates notches to fractions, and sends whole pixels for a trackpad.
+  return 'GestureEvent' in globalThis && !Number.isInteger(e.deltaY || e.deltaX) ? 'wheel' : 'touch'
+}
+
+/** Tells a notched wheel from a trackpad or Magic Mouse, and where a gesture starts. The source
+ * holds until the scroll has coasted to a stop: a fast swipe can look like a notch halfway through.
+ * A pinch, which browsers send with Ctrl, and a scroll right after it are two gestures. */
+export function scrollGestures() {
+  let source: ScrollSource = 'wheel',
+    end = -Infinity,
+    ctrl = false
+  return (e: ScrollSample) => {
+    const rested = e.timeStamp > end
+    if (rested) source = sourceOf(e)
+    const started = rested || e.ctrlKey !== ctrl
+    end = e.timeStamp + SCROLL_GAP
+    ctrl = e.ctrlKey
+    return { source, started }
+  }
+}
+
+/** Deltas are expressed in viewport heights or radians, independent of DPR.
+ * A wheel zooms. Two fingers on a trackpad orbit, pan with Shift, and zoom with a pinch. */
 export function bindOrbit(
   canvas: HTMLCanvasElement,
   actions: {
@@ -182,6 +223,8 @@ export function bindOrbit(
     pan = false,
     dolly = false
   const touch = canvas.style.touchAction
+  const gestureOf = scrollGestures()
+  let scroll: 'rotate' | 'pan' | 'zoom' = 'zoom'
   canvas.style.touchAction = 'none'
   function down(e: PointerEvent) {
     if (!actions.enabled) return
@@ -239,7 +282,23 @@ export function bindOrbit(
     if (!actions.enabled) return
     e.preventDefault()
     actions.start?.()
-    actions.zoom(Math.exp(e.deltaY * (e.deltaMode === 1 ? 0.02 : e.deltaMode === 2 ? 0.5 : 0.001)))
+    const { source, started } = gestureOf(e)
+    const isTouch = source === 'touch'
+    // Keys let go while the scroll coasts do not change what it does.
+    if (started)
+      scroll = !isTouch || e.ctrlKey || e.metaKey ? 'zoom' : e.shiftKey ? 'pan' : 'rotate'
+    if (scroll !== 'zoom') {
+      // The view follows the fingers, as it follows a drag.
+      const h = Math.max(1, canvas.clientHeight)
+      const dx = -e.deltaX / h,
+        dy = -e.deltaY / h
+      if (scroll === 'pan') actions.pan(dx, dy)
+      else actions.rotate(-dx * 2 * Math.PI, dy * 2 * Math.PI)
+      return
+    }
+    // Browsers send a pinch as a wheel with Ctrl, where 100 stands for a factor of e.
+    const pixel = isTouch && e.ctrlKey ? 0.01 : 0.001
+    actions.zoom(Math.exp(e.deltaY * (e.deltaMode === 1 ? 0.02 : e.deltaMode === 2 ? 0.5 : pixel)))
   }
   function context(e: Event) {
     e.preventDefault()

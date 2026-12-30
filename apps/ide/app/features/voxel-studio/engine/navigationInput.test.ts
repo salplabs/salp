@@ -32,6 +32,17 @@ describe('wheel classification', () => {
     expect(classifier.touchDetected).toBe(true)
   })
 
+  it('tells the devices apart for every gesture, also when it starts straight down', () => {
+    const { classify } = createWheelClassifier(prefs())
+    const scroll = (deltaY: number, wheelDeltaY: number, timeStamp: number) =>
+      classify(sample({ deltaY, wheelDeltaY, timeStamp }))
+    expect(scroll(1, -3, 0).intent).toBe('orbit')
+    // A fast swipe passes through the distance of a notch.
+    expect(scroll(40, -120, 16)).toMatchObject({ intent: 'orbit', device: 'touch' })
+    // The mouse on the same computer still zooms.
+    expect(scroll(100, -120, 1000)).toMatchObject({ intent: 'zoom', device: 'wheel' })
+  })
+
   it('keeps one intent for a whole gesture', () => {
     const classifier = createWheelClassifier(prefs({ device: 'touch' }))
     expect(classifier.classify(sample({ timeStamp: 0 })).intent).toBe('orbit')
@@ -45,6 +56,12 @@ describe('wheel classification', () => {
     expect(classifier.classify(sample({ timeStamp: 0 })).intent).toBe('orbit')
     expect(classifier.classify(sample({ ctrlKey: true, timeStamp: 10 })).intent).toBe('zoom')
     expect(classifier.classify(sample({ metaKey: true, timeStamp: 500 })).intent).toBe('zoom')
+  })
+
+  it('goes from a pinch straight into a scroll', () => {
+    const { classify } = createWheelClassifier(prefs({ device: 'touch' }))
+    expect(classify(sample({ ctrlKey: true, timeStamp: 0 })).intent).toBe('zoom')
+    expect(classify(sample({ timeStamp: 50 }))).toMatchObject({ intent: 'orbit', started: true })
   })
 
   it('honours the configured two-finger scroll action', () => {
