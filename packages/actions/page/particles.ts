@@ -71,7 +71,9 @@ export class ParticleView implements View {
     this.canvas.width = w
     this.canvas.height = h
     this.dirty = true
-    if (this.draw(0, 0)) this.request()
+    // Resizing clears the canvas. WebKit may need more than this one frame to show the new picture.
+    this.draw(0, 0)
+    this.request()
   }
 
   follow(other: this) {

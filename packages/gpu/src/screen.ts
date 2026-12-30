@@ -11,9 +11,8 @@ export class Screen {
   readonly canvas = document.createElement('canvas')
   readonly #context: GPUCanvasContext
   #texture: GPUTexture | undefined
+  #emptyBuffers = BUFFERS
   #outdatedBuffers = BUFFERS
-  /** Whether it had something to show in all buffers. */
-  isFilled = !BUFFERS
 
   /** The size is in device pixels. */
   constructor({ device, format }: Gpu, width: number, height: number) {
@@ -33,6 +32,11 @@ export class Screen {
     return fits(canvas.width, width) && fits(canvas.height, height)
   }
 
+  /** Whether all buffers have something to show, even if it is outdated. */
+  get isFilled(): boolean {
+    return !this.#emptyBuffers
+  }
+
   /** Whether no buffer is empty or has a frame from before {@link outdate}. */
   get isCurrent(): boolean {
     return !this.#outdatedBuffers
@@ -46,15 +50,13 @@ export class Screen {
   /** What the next frame is drawn to. */
   nextTexture(): GPUTexture {
     const texture = this.#context.getCurrentTexture()
-    // Two frames in the same task go to the same buffer. During a view transition, WebKit can drop
-    // frames, so those that replace older ones only count after it.
-    if (
-      this.#outdatedBuffers &&
-      texture !== this.#texture &&
-      !(this.isFilled && document.activeViewTransition)
-    ) {
-      if (!--this.#outdatedBuffers) this.isFilled = true
+    // Two frames in the same task go to the same buffer.
+    if (texture !== this.#texture) {
       this.#texture = texture
+      if (this.#emptyBuffers) this.#emptyBuffers--
+      // During a view transition, WebKit can drop frames, so those that replace older ones only
+      // count after it.
+      if (this.#outdatedBuffers && !document.activeViewTransition) this.#outdatedBuffers--
     }
     return texture
   }

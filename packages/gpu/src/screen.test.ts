@@ -48,10 +48,20 @@ it('counts new frames only after a view transition, which can drop them', async 
   for (let index = 0; index < 5; index++) draw()
   expect(screen.isCurrent).toBe(false)
   transition.mockReturnValue(null)
-  // The first one goes to the buffer that was counted last, before the transition.
-  for (let index = 0; index < 4; index++) draw()
+  for (let index = 0; index < 3; index++) draw()
   expect(screen.isCurrent).toBe(true)
   Reflect.deleteProperty(document, 'activeViewTransition')
+})
+
+it('is filled after a frame in every buffer, even if each frame changes something', async () => {
+  const { screen, draw } = await createScreen(true)
+  for (let index = 0; index < 3; index++) {
+    expect(screen.isFilled).toBe(false)
+    screen.outdate()
+    draw()
+  }
+  expect(screen.isFilled).toBe(true)
+  expect(screen.isCurrent).toBe(false)
 })
 
 it('needs no more frames in other browsers', async () => {

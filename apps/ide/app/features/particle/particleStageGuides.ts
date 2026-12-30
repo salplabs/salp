@@ -244,6 +244,7 @@ export function createParticleGuides(
       .sub(new three.Vector3().fromArray(outline.offset))
       .multiplyScalar(unit)
     const halo = ball(radius * 1.65, 0.2)
+    halo.userData.particleHandle = handle
     halo.renderOrder = 11.5
     halo.position.copy(mesh.position)
     group.add(halo, mesh)
