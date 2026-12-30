@@ -130,7 +130,7 @@ pub(crate) struct Table {
     records: Box<[Row]>,
     /// The place of each record's name among all names here and in the common
     /// chunk, for this chunk's records and for the common one's.
-    ranks: [Box<[u32]>; 2],
+    ranks: [Box<[u16]>; 2],
     /// Markdown description and sort text of the records with [`RARE`].
     rare: Box<[(u32, [Word; 2])]>,
     /// Record, node and document of the records with [`LIVE`].
@@ -588,14 +588,14 @@ impl Table {
             text_ends: text_ends.into(),
             texts: packed.at,
         };
-        table.ranks = table.rank_names(chunk);
+        table.ranks = table.rank_names(chunk)?;
         table.sort(&mut entries);
         table.entries = entries.into();
         Ok(table)
     }
 
     /// Sorts all names once, so that they compare as numbers after.
-    fn rank_names(&self, chunk: &Chunk) -> [Box<[u32]>; 2] {
+    fn rank_names(&self, chunk: &Chunk) -> Result<[Box<[u16]>; 2], String> {
         let common = chunk.links().first().and_then(|common| common.menus());
         let own = self
             .records
@@ -615,17 +615,21 @@ impl Table {
             .collect();
         order.sort_unstable();
         let mut ranks = [
-            vec![0u32; self.records.len()],
+            vec![0u16; self.records.len()],
             vec![0; order.len() - self.records.len()],
         ];
-        let mut rank = 0;
+        let mut rank = 0u16;
         let mut last = "";
         for (name, record) in order {
-            rank += u32::from(name != last);
-            last = name;
+            if name != last {
+                rank = rank
+                    .checked_add(1)
+                    .ok_or("a menu table has too many names")?;
+                last = name;
+            }
             ranks[usize::from(record & COMMON != 0)][(record & RECORD) as usize] = rank;
         }
-        ranks.map(Vec::into_boxed_slice)
+        Ok(ranks.map(Vec::into_boxed_slice))
     }
 
     /// Puts each list of `entries` in the order of its names.
@@ -754,7 +758,7 @@ impl<'a> Menus<'a> {
     /// The place of a record's name among those of this chunk and the common
     /// one; `record` has [`COMMON`] if it is of the latter.
     #[inline]
-    pub(crate) fn rank(self, record: u32) -> u32 {
+    pub(crate) fn rank(self, record: u32) -> u16 {
         // The common chunk has no other one.
         let is_linked = record & COMMON != 0 && !self.chunk.links().is_empty();
         self.table.ranks[usize::from(is_linked)][(record & RECORD) as usize]

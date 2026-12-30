@@ -250,6 +250,11 @@ impl PropertyMatches {
         // A definition's chunk links to the common one, which links to none.
         match chunk.links().first() {
             Some(common) => {
+                let is_same = |table: &Chunk| std::ptr::eq(table, chunk);
+                debug_assert!(
+                    self.tables[0].is_none_or(is_same),
+                    "a place has menus of two definitions"
+                );
                 self.tables[0] = Some(chunk);
                 // The bundle keeps the common chunk as long as this one.
                 let common: &'static Arc<Chunk> = common;
@@ -306,6 +311,20 @@ struct Opened<'s> {
     lists_names: bool,
 }
 
+impl Opened<'_> {
+    /// Whether matches can name records of `chunk` beside those of the menus
+    /// so far: of one definition and the common chunk. Schemas no definition
+    /// uses can lead to several, and all but the first are walked.
+    fn has_tables_of(&self, chunk: &Chunk) -> bool {
+        self.menus.iter().all(|menu| match menu {
+            OpenedMenu::Compiled { chunk: other, .. } => {
+                std::ptr::eq(*other, chunk) || other.links().is_empty() || chunk.links().is_empty()
+            }
+            OpenedMenu::Walked(_) => true,
+        })
+    }
+}
+
 enum OpenedMenu<'s> {
     Compiled {
         chunk: &'static Chunk,
@@ -313,6 +332,7 @@ enum OpenedMenu<'s> {
         slots: Slots,
     },
     /// Schemas no bundle has: what the project adds, and overrides in tests.
+    /// Also those of a second definition.
     Walked(Vec<Declared<'s>>),
 }
 
@@ -470,7 +490,8 @@ impl BedrockCatalog {
         object: Option<I>,
         opened: &mut Opened<'s>,
     ) -> Result<(), BedrockSchemaError> {
-        if let Some((menus, menu)) = self.compiled_menu(schema) {
+        let compiled = self.compiled_menu(schema);
+        if let Some((menus, menu)) = compiled.filter(|it| opened.has_tables_of(it.0.chunk)) {
             opened.lists_names |= menus.flags(menu) & table::LISTS_NAMES != 0;
             opened.menus.push(OpenedMenu::Compiled {
                 slots: self.menu_slots(menus, menu, object)?,

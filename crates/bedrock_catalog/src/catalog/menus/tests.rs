@@ -370,3 +370,140 @@ fn compiled_menus_offer_what_the_walk_finds() {
     // Editors get 512 at once, and ask again for each letter of a longer list.
     assert!(longest.into_inner() <= 512);
 }
+
+/// Matches name records of one definition's chunk and the common one. The
+/// menu of another definition at the same place is walked instead.
+#[test]
+fn menus_of_two_definitions_merge_like_the_walk() {
+    let catalog = BedrockCatalog::bundled().unwrap();
+    let (places, _) = catalog.menu_places();
+    let mut largest: HashMap<u32, (usize, Schema<'static>, &str)> = HashMap::new();
+    for (node, path) in places {
+        let Some((menus, _)) = catalog.compiled_menu(node) else {
+            continue;
+        };
+        let chunk = menus.chunk.bundle_place().unwrap();
+        let count = walked(&catalog, node, path, None).found.len();
+        let most = largest.entry(chunk).or_insert((0, node, path));
+        if count > most.0 {
+            *most = (count, node, path);
+        }
+    }
+    let mut largest: Vec<_> = largest.into_iter().collect();
+    largest.sort_by_key(|(chunk, _)| *chunk);
+    // The common chunk is the first, and goes with any other.
+    assert_eq!(largest[0].0, 0);
+    let mut memo = HashMap::new();
+    for trio in largest[1..].windows(2) {
+        let nodes = [trio[0].1, largest[0].1, trio[1].1];
+        let mut opened = Opened::default();
+        let mut walk = Walk::default();
+        for (_, node, path) in nodes {
+            let schema = catalog.in_context(node, path).unwrap();
+            catalog
+                .open_menu(schema, path, None::<&Value>, &mut opened)
+                .unwrap();
+            walk.found
+                .extend(walked(&catalog, schema, path, None).found);
+        }
+        assert!(matches!(
+            opened.menus[..],
+            [
+                OpenedMenu::Compiled { .. },
+                OpenedMenu::Compiled { .. },
+                OpenedMenu::Walked(_)
+            ]
+        ));
+        walk.found.sort_by_key(|declared| declared.name);
+        let mut found = catalog.menu_matches(&opened, &Typed::new("")).unwrap();
+        found.drop_hidden();
+        catalog.fill_in_project_values(&mut found).unwrap();
+        assert_eq!(rows(&found), walked_rows(&catalog, &walk, &mut memo));
+    }
+}
+
+/// Hands what applies at `path` to `sink`; what is left of the budget.
+fn collect_at<'s>(
+    schema: &'s BedrockResolvedSchema<'_>,
+    path: &[JsonPathSegment],
+    sink: &mut dyn RootPropertySink<'s>,
+) -> usize {
+    let mut budget = MAX_SCHEMA_PROPERTY_TRAVERSAL_NODES;
+    schema.catalog.collect_properties_at_location(
+        schema.root_schema(false).unwrap(),
+        &schema.key,
+        path,
+        None::<&Value>,
+        &mut HashSet::default(),
+        sink,
+        &mut budget,
+        false,
+        0,
+    );
+    budget
+}
+
+/// Where several schemas apply to one object, their menus together offer what
+/// one walk over all of them finds.
+#[test]
+fn menus_of_one_place_merge_like_the_walk() {
+    let bundled = BedrockCatalog::bundled().unwrap();
+    let contexts = contexts();
+    let contexts = [&contexts[0], &contexts[2]];
+    let next = AtomicUsize::new(0);
+    let merged = AtomicUsize::new(0);
+    let keys: Vec<&str> = bundled.schemas.bundle.keys().collect();
+    let check = |catalog: &BedrockCatalog, key: &str, seen: &mut HashSet<Vec<_>>| {
+        let schema = catalog.resolve_schema(key, None).unwrap();
+        let mut memo = HashMap::new();
+        let mut paths = vec![Vec::new()];
+        while let Some(path) = paths.pop() {
+            let mut places = Places::default();
+            collect_at(&schema, &path, &mut places);
+            let places: Vec<_> = places.found.iter().map(|it| it.0.id()).collect();
+            if places.is_empty() || !seen.insert(places) {
+                continue;
+            }
+            let mut walk = Walk::default();
+            assert_ne!(collect_at(&schema, &path, &mut walk), 0, "{key} {path:?}");
+            walk.found.sort_by_key(|declared| declared.name);
+            let opened = schema.open_menus(&path, None::<&Value>).unwrap();
+            let is_compiled = |menu: &&OpenedMenu<'_>| matches!(menu, OpenedMenu::Compiled { .. });
+            if opened.menus.iter().filter(is_compiled).count() > 1 {
+                merged.fetch_add(1, Ordering::Relaxed);
+                let mut found = catalog.menu_matches(&opened, &Typed::new("")).unwrap();
+                found.drop_hidden();
+                catalog.fill_in_project_values(&mut found).unwrap();
+                let expected = walked_rows(catalog, &walk, &mut memo);
+                assert_eq!(rows(&found), expected, "{key} {path:?}");
+            }
+            let names = walk.found.iter().map(|declared| declared.name);
+            let mut names: Vec<_> = names.chain(["demo:part"]).collect();
+            names.dedup();
+            let names = names
+                .into_iter()
+                .map(|it| JsonPathSegment::Property(it.into()));
+            for segment in names.chain([JsonPathSegment::ArrayIndex(0)]) {
+                paths.push(path.iter().cloned().chain([segment]).collect());
+            }
+        }
+    };
+    std::thread::scope(|scope| {
+        for _ in 0..4 {
+            scope.spawn(|| {
+                let mut seen = [HashSet::new(), HashSet::new()];
+                while let Some(key) = keys.get(next.fetch_add(1, Ordering::Relaxed)) {
+                    for (context, seen) in contexts.iter().zip(&mut seen) {
+                        let mut catalog = bundled.clone();
+                        catalog.schemas =
+                            (catalog.schemas).with_context(Arc::new((*context).clone()));
+                        check(&catalog, key, seen);
+                    }
+                }
+            });
+        }
+    });
+    let merged = merged.into_inner();
+    println!("{merged} places with several menus");
+    assert_ne!(merged, 0);
+}
