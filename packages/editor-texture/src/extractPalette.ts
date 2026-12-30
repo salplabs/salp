@@ -1,3 +1,4 @@
+import type { TiledImage } from './sprite/tiledImage'
 import { rgbToHsl } from './color'
 
 const HEX_BYTE = Array.from({ length: 256 }, (_, i) => i.toString(16).padStart(2, '0'))
@@ -294,13 +295,26 @@ function finishPalette(counter: PackedColorCounter, maxColors?: number): string[
  * default.
  */
 export function extractPalette(
-  imageData: ImageData,
+  imageData: ImageData | TiledImage,
   maxColors?: number,
   maxSamples?: number
 ): string[] {
-  const { data, width, height } = imageData
+  const { width, height } = imageData
   const counter = new PackedColorCounter(maxColors != null)
   const stride = sampleStride(width, height, maxSamples)
+  if ('get' in imageData) {
+    for (let y = 0; y < height; y += stride.y)
+      for (let x = 0; x < width; x += stride.x) {
+        const color = imageData.get(x, y)
+        const alpha = color >>> 24
+        if (alpha)
+          counter.add(
+            ((color << 24) | ((color & 0xff00) << 8) | ((color >>> 8) & 0xff00) | alpha) >>> 0
+          )
+      }
+    return finishPalette(counter, maxColors)
+  }
+  const { data } = imageData
   for (let y = 0; y < height; y += stride.y) {
     const rowBase = y * width
     for (let x = 0; x < width; x += stride.x) {

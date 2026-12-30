@@ -212,7 +212,16 @@ function createOwnedBinaryResource<T>(
   let encodedRevision = -1
   let reloadIntent = 0
 
+  let pendingOverlay:
+    | { deadline: number; done: Promise<void>; flush(): void; cancel(): void }
+    | undefined
   const lifecycle = createResourceLifecycle({
+    pending: () => pendingOverlay?.done ?? null,
+    flushPending: async () => {
+      const pending = pendingOverlay
+      pending?.flush()
+      await pending?.done
+    },
     readonly: options.readonly,
     revision: () => draft.revision,
     setError: message => {
@@ -221,6 +230,7 @@ function createOwnedBinaryResource<T>(
     },
     onStateChange: () => publish(),
     dispose() {
+      pendingOverlay?.cancel()
       cancelLoad()
       draft.loading = false
       const unsubscribe = unsubscribeExternal,
@@ -382,11 +392,11 @@ function createOwnedBinaryResource<T>(
     return true
   }
 
-  function writeValue(next: T): void {
+  function writeOwnedValue(next: T): void {
     cancelLoad()
     draft.loading = false
     const previous = draft.value
-    draft.value = options.clone(next)
+    draft.value = next
     draft.revision++
     if (previous !== null && previous !== draft.value) disposeValue(previous)
     releaseOrphans()
@@ -405,7 +415,7 @@ function createOwnedBinaryResource<T>(
       transaction.members.add(resource)
       transactionOwner.changed()
     }
-    writeValue(next)
+    writeOwnedValue(options.clone(next))
     return true
   }
 
@@ -450,10 +460,42 @@ function createOwnedBinaryResource<T>(
     )
   }
 
+  // The timer owns no pixels. When it fires, serialize publication with
+  // mutations and recheck the revision. Save, flush and close drain it early.
+  function deferOverlay(delay: number): Promise<void> {
+    // Bound the lag for a continuous sequence of short gestures.
+    const now = performance.now()
+    const deadline = pendingOverlay?.deadline ?? now + delay * 4
+    pendingOverlay?.cancel()
+    const revision = draft.revision
+    const { promise, resolve, reject } = Promise.withResolvers<void>()
+    const timer = setTimeout(flush, Math.min(delay, deadline - now))
+    function cancel() {
+      clearTimeout(timer)
+      pendingOverlay = undefined
+      resolve()
+    }
+    function flush() {
+      clearTimeout(timer)
+      pendingOverlay = undefined
+      void enqueue(
+        async () => {
+          if (draft.value !== null && draft.revision === revision)
+            await publishValue(draft.value, revision)
+        },
+        undefined,
+        false,
+        true
+      ).then(resolve, reject)
+    }
+    pendingOverlay = { deadline, done: promise, flush, cancel }
+    return promise
+  }
+
   async function commitNow(
     next: T,
-    commitOptions: { addHistory?: boolean } = {}
-  ): Promise<boolean> {
+    commitOptions: { addHistory?: boolean }
+  ): Promise<boolean | { publication: Promise<void> }> {
     if (lifecycle.isDisposed() || options.readonly?.()) return false
     const previous = draft.value
     const nextValue = options.clone(next)
@@ -464,8 +506,14 @@ function createOwnedBinaryResource<T>(
         transaction.members.add(resource)
       transactionOwner.changed()
     }
-    writeValue(nextValue)
-    if (!contentUnchanged) await publishValue(draft.value as T, draft.revision)
+    // The commit already owns this clone. History snapshots its own transition.
+    writeOwnedValue(nextValue)
+    const delay = options.overlayDelay?.(nextValue)
+    if (delay && !contentUnchanged) return { publication: deferOverlay(delay) }
+    else if (!contentUnchanged || pendingOverlay) {
+      pendingOverlay?.cancel()
+      await publishValue(draft.value as T, draft.revision)
+    }
     return !lifecycle.isDisposed()
   }
 
@@ -489,7 +537,7 @@ function createOwnedBinaryResource<T>(
       throw new Error('Resource transaction staging invariant failed.')
     reloadIntent++
     const item = direction === 'undo' ? history.undo() : history.redo()
-    writeValue(direction === 'undo' ? item!.before : item!.after)
+    writeOwnedValue(options.clone(direction === 'undo' ? item!.before : item!.after))
   }
 
   async function saveNow(): Promise<boolean> {
@@ -503,10 +551,9 @@ function createOwnedBinaryResource<T>(
     )
       return false
     const saveRevision = draft.revision
-    const savedValue = options.clone(draft.value as T)
-    const snapshotBytes = new Uint8Array(draft.bytes)
     const needsEncoding = options.encodeOnCommit === false || encodedRevision !== saveRevision
-    let encoded: Uint8Array | null = null
+    const savedValue = needsEncoding ? options.clone(draft.value as T) : undefined
+    let encoded: Uint8Array | null = needsEncoding ? null : new Uint8Array(draft.bytes)
     return lifecycle.save(
       async isCurrent => {
         if (options.readExternal) {
@@ -534,7 +581,7 @@ function createOwnedBinaryResource<T>(
           }
         }
         if (!isCurrent()) return
-        encoded = needsEncoding ? new Uint8Array(await options.encode(savedValue)) : snapshotBytes
+        if (!encoded) encoded = new Uint8Array(await options.encode(savedValue as T))
         if (!isCurrent()) return
         savingBytes = encoded
         try {
@@ -600,7 +647,13 @@ function createOwnedBinaryResource<T>(
 
   function commit(next: T, commitOptions: { addHistory?: boolean } = {}): Promise<boolean> {
     if (lifecycle.canAdmit()) reloadIntent++
-    return enqueue(() => commitNow(next, commitOptions), false, true)
+    const accepted = enqueue(() => commitNow(next, commitOptions), false, true)
+    // Wait outside the mutation queue so the next stroke can replace this overlay.
+    return accepted.then(async result => {
+      if (typeof result === 'boolean') return result
+      await result.publication
+      return !lifecycle.isDisposed()
+    })
   }
 
   function move(direction: 'undo' | 'redo'): Promise<boolean> {

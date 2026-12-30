@@ -297,7 +297,8 @@ export function applyPixelPatch(patch: PixelPatch, direction: 'undo' | 'redo'): 
  */
 export class PixelEdit {
   /** Flat array indexed by tile index: `undefined` = untouched, `null` = originally empty, `Tile` = original tile. */
-  private readonly originals: (Tile | null | undefined)[]
+  private originals?: (Tile | null | undefined)[]
+  private first: Tile | null = null
   /** Dense list of tile indices modified by this edit. */
   private readonly touched: number[] = []
   private minX = Infinity
@@ -307,7 +308,6 @@ export class PixelEdit {
   private done = false
 
   constructor(readonly image: TiledImage) {
-    this.originals = new Array<Tile | null | undefined>(image.tiles.length)
     image.beginEdit()
   }
 
@@ -338,7 +338,7 @@ export class PixelEdit {
   original(x: number, y: number): PackedColor {
     if (x < 0 || y < 0 || x >= this.image.width || y >= this.image.height) return TRANSPARENT
     const index = (y >> TILE_SHIFT) * this.image.columns + (x >> TILE_SHIFT)
-    const saved = this.originals[index]
+    const saved = this.saved(index)
     const tile = saved !== undefined ? saved : this.image.tiles[index]
     return tile ? tile[((y & TILE_MASK) << TILE_SHIFT) | (x & TILE_MASK)]! : TRANSPARENT
   }
@@ -416,7 +416,7 @@ export class PixelEdit {
     let bytes = 0
     for (let i = 0; i < this.touched.length; i++) {
       const index = this.touched[i]!
-      const original = this.originals[index] ?? null
+      const original = this.saved(index) ?? null
       let tile = this.image.tiles[index] ?? null
       if (tile && !hasInk(tile)) tile = null
       if (sameTile(tile, original)) {
@@ -439,17 +439,27 @@ export class PixelEdit {
     this.done = true
     for (let i = 0; i < this.touched.length; i++) {
       const index = this.touched[i]!
-      this.image.tiles[index] = this.originals[index] ?? null
+      this.image.tiles[index] = this.saved(index) ?? null
     }
     this.image.endEdit()
   }
 
+  // Most gestures touch only one tile. Allocate the random-access table
+  // only when the stroke crosses its first tile boundary.
+  private saved(index: number) {
+    return this.touched[0] === index ? this.first : this.originals?.[index]
+  }
+
   private writable(index: number): Tile {
     this.assertOpen()
-    if (this.originals[index] !== undefined) return this.image.tiles[index]!
+    if (this.saved(index) !== undefined) return this.image.tiles[index]!
     const original = this.image.tiles[index] ?? null
     const copy = original ? original.slice() : new Uint32Array(TILE_PIXELS)
-    this.originals[index] = original
+    if (!this.touched.length) this.first = original
+    else {
+      this.originals ??= new Array(this.image.tiles.length)
+      this.originals[index] = original
+    }
     this.touched.push(index)
     this.image.tiles[index] = copy
     return copy

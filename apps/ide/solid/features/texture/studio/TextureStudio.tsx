@@ -87,7 +87,7 @@ export function TextureStudio(props: { model: TexturePaneModel }) {
       activeLayer: value.activeLayer.value,
       layers: [...value.layerNames.value],
       images: Object.fromEntries(
-        value.layerNames.value.map(name => [name, value.imageDataForLayer(name)])
+        value.layerNames.value.map(name => [name, value.materialForLayer(name)])
       ),
       animation:
         resolved && (mapName() === 'color' || mapName() === 'color_unlit')
@@ -146,7 +146,7 @@ export function TextureStudio(props: { model: TexturePaneModel }) {
   )
   createEffect(panelOptions, () => layout.refreshDescriptors(), { defer: true })
   // Which tints apply comes from the project index; the panel searches palettes when opened.
-  createEffect(path, () => void studio.biome.refresh())
+  createEffect(path, file => void studio.biome.refresh(false, file))
   // Which models draw it comes from the index too; a saved definition can change that.
   createEffect(
     () => [path(), snapshot().context, snapshot().context?.indexReady?.()] as const,

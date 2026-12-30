@@ -1,3 +1,4 @@
+import type { Pixels } from './material'
 import type { EntityImage, PixelRect } from './entity'
 import { connectGpu } from '@salpland/gpu'
 
@@ -49,7 +50,13 @@ export function onLoss(device: GPUDevice, lost: () => void) {
   listeners.add(lost)
   return () => listeners.delete(lost)
 }
-export function paintTexture(device: GPUDevice, img: EntityImage, t: GPUTexture, rect?: PixelRect) {
+export function paintTexture(
+  device: GPUDevice,
+  img: EntityImage | Pixels,
+  t: GPUTexture,
+  rect?: PixelRect,
+  frame = -1
+) {
   if (!('data' in img)) {
     device.queue.copyExternalImageToTexture({ source: img }, { texture: t }, [
       img.width,
@@ -62,8 +69,11 @@ export function paintTexture(device: GPUDevice, img: EntityImage, t: GPUTexture,
   device.queue.writeTexture(
     { texture: t, origin: { x, y } },
     img.data as Uint8Array<ArrayBuffer>,
-    { offset: (y * img.width + x) * 4, bytesPerRow: img.width * 4 },
-    [(rect?.right ?? img.width) - x, (rect?.bottom ?? img.height) - y]
+    {
+      offset: ((y + (frame < 0 ? 0 : frame * img.width)) * img.width + x) * 4,
+      bytesPerRow: img.width * 4
+    },
+    [(rect?.right ?? img.width) - x, (rect?.bottom ?? (frame < 0 ? img.height : img.width)) - y]
   )
 }
 

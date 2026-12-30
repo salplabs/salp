@@ -18,7 +18,7 @@ export type TextureMaterialSnapshot = {
   sourceError: string | null
   activeLayer: string | null
   layers: readonly string[]
-  images: Readonly<Record<string, ImageData | null>>
+  images: Readonly<Record<string, ReturnType<TextureSetResource['materialForLayer']>>>
   animation: TextureSetAnimationState | null
   revision: number
   sourceRevision: number

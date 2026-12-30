@@ -74,7 +74,6 @@ export function glEntity(
   shared = false
 ): EntityPass {
   const gl = glSurface(canvas, antialias)
-  if (!gl) throw new Error('No WebGL2 model surface available.')
   const sprites = withSprites
     ? createGlSurface(canvas.width, canvas.height, lost, undefined, canvas, true)
     : null

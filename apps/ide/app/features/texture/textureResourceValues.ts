@@ -1,6 +1,14 @@
 import { cloneImageData } from '@salpland/asset-source/imageData'
+import { StudioDelta, StudioSnapshot } from './model/texturePixels'
 import type { TexturePadding } from '@salpland/editor-texture'
 import type { TextureResourceState } from './textureEditorResource'
+
+export function receiveTexture(value: TextureResourceState): TextureResourceState {
+  if (value instanceof StudioDelta && value.take()) return value
+  return value instanceof StudioSnapshot
+    ? { imageData: value.imageData, contentRevision: value.contentRevision }
+    : cloneTextureResourceState(value)
+}
 
 export function cloneTextureResourceState(value: TextureResourceState): TextureResourceState {
   return {
@@ -13,12 +21,12 @@ export function sameTextureContent(
   left: TextureResourceState,
   right: TextureResourceState
 ): boolean {
-  const leftImage = left.imageData
-  const rightImage = right.imageData
   // A revision marks a deliberate edit, so a step from an unversioned (loaded)
   // state to a versioned one counts even when the flattened pixels match: the
   // studio's first layer or frame change must still be one undo step.
   if (left.contentRevision !== right.contentRevision) return false
+  const leftImage = left.imageData
+  const rightImage = right.imageData
   // Panes can reuse a revision number, so it only vouches for a shared buffer.
   if (leftImage === rightImage && left.contentRevision !== undefined) return true
   return sameImageDataContent(leftImage, rightImage)
