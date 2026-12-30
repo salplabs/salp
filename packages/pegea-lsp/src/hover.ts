@@ -94,10 +94,7 @@ export class Hover {
   }
 
   hide(): void {
-    this.#question++
-    clearTimeout(this.#timer)
-    clearTimeout(this.#leaving)
-    this.#timer = this.#leaving = this.#pointer = undefined
+    this.#entered()
     this.source.cancel?.()
     this.#popup.hide()
   }
@@ -140,7 +137,10 @@ export class Hover {
     this.#popup.hide()
   }
 
-  /** Whoever has reached the popup is done with the text that lies on the way to it. */
+  /**
+   * Forgets the pointer and what it waits for. Whoever has reached the popup is done with the text
+   * that lies on the way to it.
+   */
   readonly #entered = (): void => {
     this.#question++
     clearTimeout(this.#timer)

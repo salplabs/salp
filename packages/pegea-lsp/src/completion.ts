@@ -64,7 +64,7 @@ export class Completion {
   #detailsTimer: ReturnType<typeof setTimeout> | undefined
   #detailsCall: Call<'completionItem/resolve'> | null = null
   #isAccepting = false
-  readonly #cleanups: (() => void)[]
+  readonly #unsubscribe: () => void
 
   constructor(
     private readonly view: EditorView,
@@ -78,12 +78,8 @@ export class Completion {
     this.#details.placement = this.#placeDetails
     this.#rows = new VirtualList(this.#renderRow, this.#selected, index => this.#accept(index))
     this.#popup.element.append(this.#rows.element)
-    const close = () => this.close()
-    view.content.addEventListener('focusout', close)
-    this.#cleanups = [
-      view.model.subscribe(this.#updated),
-      () => view.content.removeEventListener('focusout', close)
-    ]
+    view.content.addEventListener('focusout', this.close)
+    this.#unsubscribe = view.model.subscribe(this.#updated)
   }
 
   get isShown(): boolean {
@@ -94,16 +90,17 @@ export class Completion {
     this.close()
     this.#popup.dispose()
     this.#details.dispose()
-    for (const cleanup of this.#cleanups) cleanup()
+    this.#unsubscribe()
+    this.view.content.removeEventListener('focusout', this.close)
   }
 
   /** Suggests something at the caret, also if nothing was typed. */
   open(): void {
     this.close()
-    this.#ask({ triggerKind: INVOKED })
+    this.#ask()
   }
 
-  close(): void {
+  readonly close = (): void => {
     this.#call?.cancel()
     this.#call = this.#list = null
     this.#hide()
@@ -136,8 +133,7 @@ export class Completion {
     // nothing in it matches any more, the server may still know something: many match a single
     // letter with less than a whole word.
     if (kind !== 'word') this.#nothingAt = -1
-    else if (!this.isShown && !this.#call && this.#nothingAt !== head)
-      this.#ask({ triggerKind: INVOKED })
+    else if (!this.isShown && !this.#call && this.#nothingAt !== head) this.#ask()
   }
 
   /** Handles a key while the menu is open. */
@@ -197,16 +193,16 @@ export class Completion {
     // Deleting beyond the start of the word ends it.
     if (from < this.#from && to >= this.#from) return this.close()
     // Other carets type the same, but any other edit can add or remove what the list leaves out.
-    const [start, end] = [this.#from, this.#askedAt]
     const isElsewhere =
-      selection.ranges.length === 1 && changes.some(({ from, to }) => to < start || from > end)
+      selection.ranges.length < 2 &&
+      changes.some(it => it.to < this.#from || it.from > this.#askedAt)
     this.#from = mapPosition(this.#from, changes, -1)
     this.#askedAt = head
+    if (isElsewhere) this.#ask()
     this.#filter()
-    if (isElsewhere && (this.#list || this.#call)) this.#ask({ triggerKind: INVOKED })
   }
 
-  #ask(context: lsp.CompletionContext): void {
+  #ask(context: lsp.CompletionContext = { triggerKind: INVOKED }): void {
     const { selection, text } = this.view.model
     const main = mainRange(selection)
     if (selection.ranges.length > 1 && !selection.ranges.every(isCaret)) return
@@ -246,7 +242,7 @@ export class Completion {
       answer !== undefined &&
       onlyNarrows(this.file.languageId) &&
       wordStart(about.text, position) < position
-    if (isOld && this.#isInWord() && !isNothing) return this.#ask({ triggerKind: INVOKED })
+    if (isOld && this.#isInWord() && !isNothing) return this.#ask()
     if (isNothing) this.#nothingAt = this.#askedAt
     // A list without matches stays, because deleting a character can bring it back.
     if (!this.#list || this.isShown) this.close()
@@ -377,13 +373,15 @@ export class Completion {
   /** Beside the menu if there is room, and else above or below it. */
   readonly #placeDetails = (width: number, height: number): void => {
     const menu = this.#popup.element.getBoundingClientRect()
-    const { element } = this.#details
-    const isRight = menu.right + width + 4 <= innerWidth
-    if (!isRight && menu.left - width - 4 < 0) {
-      const top = menu.bottom + height + 4 <= innerHeight ? menu.bottom + 4 : menu.top - height - 4
-      element.style.transform = `translate(${menu.left}px,${Math.max(0, top)}px)`
-    } else
-      element.style.transform = `translate(${isRight ? menu.right + 4 : menu.left - width - 4}px,${Math.max(0, Math.min(menu.top, innerHeight - height))}px)`
+    let x = menu.right + 4
+    let y = Math.min(menu.top, innerHeight - height)
+    if (x + width > innerWidth) x = menu.left - width - 4
+    if (x < 0) {
+      x = menu.left
+      y = menu.bottom + 4
+      if (y + height > innerHeight) y = menu.top - height - 4
+    }
+    this.#details.element.style.transform = `translate(${x}px,${Math.max(0, y)}px)`
   }
 
   #accept(row: number): void {
@@ -401,21 +399,21 @@ export class Completion {
     // The other carets complete the same word, or get the text where they are.
     const typed = model.text.slice(from, to)
     const places = [{ from, to }]
+    const isApart = (from: number, to: number) =>
+      places.every(place => to <= place.from || from >= place.to)
     for (const { head: caret } of model.selection.ranges) {
       const start = caret - (head - from)
       const end = caret + (to - head)
       const isSame =
         start >= 0 && end <= model.text.length && model.text.slice(start, end) === typed
       const place = isSame ? { from: start, to: end } : { from: caret, to: caret }
-      if (caret !== head && places.every(({ from, to }) => place.to <= from || place.from >= to))
-        places.push(place)
+      if (caret !== head && isApart(place.from, place.to)) places.push(place)
     }
     const others: Change[] = []
     for (const edit of item.additionalTextEdits ?? []) {
       const otherFrom = file.offsetAt(about, edit.range.start, 1)
       const otherTo = file.offsetAt(about, edit.range.end, -1)
-      const isApart = places.every(({ from, to }) => otherTo <= from || otherFrom >= to)
-      if (otherFrom >= 0 && otherTo >= otherFrom && isApart)
+      if (otherFrom >= 0 && otherTo >= otherFrom && isApart(otherFrom, otherTo))
         others.push({ from: otherFrom, to: otherTo, insert: model.text.create(edit.newText) })
     }
     const text = item.textEdit?.newText ?? item.textEditText ?? item.insertText ?? item.label
@@ -427,7 +425,7 @@ export class Completion {
     const template = format === SNIPPET ? text : text.replace(/[$}\\]/g, '\\$&')
     this.snippets.insert(places, template, { others, keepsIndent })
     this.#isAccepting = false
-    if (item.command?.command === SUGGEST_AGAIN) this.#ask({ triggerKind: INVOKED })
+    if (item.command?.command === SUGGEST_AGAIN) this.#ask()
     else if (item.command)
       void this.connection.request('workspace/executeCommand', item.command).orUndefined()
   }
@@ -497,8 +495,7 @@ function namesOf(
 /** The next word of a name behind what was typed: `size` for `(await p).size` and `p.`. */
 function textAfter(name: string, typed: string): string | null {
   let end = 0
-  for (const character of typed) {
-    if (/\s/.test(character)) continue
+  for (const character of typed.replace(/\s/g, '')) {
     const at = name.indexOf(character, end)
     if (at < 0) return null
     end = at + character.length
