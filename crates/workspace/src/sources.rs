@@ -701,6 +701,14 @@ impl ProjectFs for SourceFs {
             Ok(())
         })
     }
+    fn append<'a>(&'a self, path: &'a Utf8Path, bytes: &'a [u8]) -> FsFuture<'a, ()> {
+        Box::pin(async move {
+            self.sources.invalidate(path);
+            self.inner.append(path, bytes).await?;
+            self.sources.forget(path);
+            Ok(())
+        })
+    }
     fn write_extended<'a>(
         &'a self,
         path: &'a Utf8Path,

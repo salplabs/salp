@@ -449,11 +449,12 @@ fn owned_outputs<'a>(
 
 fn outputs_digest(owned: &[(&str, &CachedOutput)]) -> String {
     // The content hash already determines the length.
-    salp_cache::fingerprint(
-        owned
-            .iter()
-            .flat_map(|(path, output)| [path.as_bytes(), output.fingerprint.as_bytes()]),
-    )
+    let mut digest = salp_cache::Fingerprint::default();
+    for (path, output) in owned {
+        digest.bytes(path.as_bytes());
+        digest.bytes(&output.fingerprint.to_be_bytes());
+    }
+    digest.finish()
 }
 
 /// When every output is intact, return the times to confirm after reading.
@@ -516,7 +517,7 @@ async fn outputs_intact(
             let expected = outputs[idx_chunk[offset]].1;
             reads[offset].as_ref().is_ok_and(|(bytes, _)| {
                 bytes.len() as u64 == expected.length
-                    && salp_cache::hash(bytes) == expected.fingerprint
+                    && salp_cache::hash128(bytes) == expected.fingerprint
             })
         };
         #[cfg(feature = "native")]

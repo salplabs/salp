@@ -264,7 +264,7 @@ impl BuildHost {
                 }) else {
                     continue;
                 };
-                self.replace_bytes(&mut outputs[index], bytes.clone(), record.clone());
+                self.replace_bytes(&mut outputs[index], bytes.clone(), *record);
             }
         }
     }
@@ -379,7 +379,8 @@ impl BuildHost {
             .modified_ns
             .is_some_and(|modified| modified.saturating_add(encode::CLONE_SETTLED_NS) < now);
         // A destination's own label or identity makes its bytes differ.
-        let same = state.length == record.length && state.fingerprint == record.fingerprint;
+        let same = state.length == record.length
+            && salp_cache::parse_hash(&state.fingerprint) == Some(record.fingerprint);
         (settled && same).then(|| encode::CloneSource {
             from: node.source_path.clone(),
             length: state.length,
@@ -470,9 +471,11 @@ impl BuildHost {
                     .then(|| self.capture.file_states().get(&node.source_path))
                     .flatten()
                     .filter(|state| state.length == bytes.bytes().len() as u64)
-                    .map(|state| crate::cache::CachedOutput {
-                        length: state.length,
-                        fingerprint: state.fingerprint.clone(),
+                    .and_then(|state| {
+                        Some(crate::cache::CachedOutput {
+                            length: state.length,
+                            fingerprint: salp_cache::parse_hash(&state.fingerprint)?,
+                        })
                     });
                 Encoding::Done(bytes, record)
             } else if let Some(early) = early.remove(&input.source).filter(|early| {
@@ -580,7 +583,7 @@ impl BuildHost {
                     target_path: target_path.clone(),
                     also: Box::default(),
                 };
-                outputs.push(self.prepared_output(input, bytes.clone(), record.clone()));
+                outputs.push(self.prepared_output(input, bytes.clone(), record));
             }
             outputs.push(self.prepared_output(input, bytes, record));
         }
@@ -801,7 +804,7 @@ impl BuildHost {
                 );
                 if let Some(state) = &self.options.memory_outputs {
                     for (path, record) in &pending.records {
-                        state.record_encoded(path, record.clone());
+                        state.record_encoded(path, *record);
                     }
                     for path in &pending.removals {
                         state.remove(path);

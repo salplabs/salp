@@ -5,7 +5,8 @@ use std::borrow::Cow;
 use std::collections::{btree_map::Entry, BTreeMap, BTreeSet};
 
 use camino::{Utf8Path, Utf8PathBuf};
-use salp_cache::{hash, CacheCatalog};
+use salp_cache::ownership::{self, Owned};
+use salp_cache::{hash, hash128, CacheCatalog};
 use salp_fs::{PathKey, ProjectFs};
 use salp_project_config::BuildMode;
 use serde::{Deserialize, Serialize};
@@ -34,8 +35,9 @@ pub(crate) fn should_hash_in_parallel(lengths: impl Iterator<Item = usize>) -> b
 /// seconds on FAT) without its time changing, so it is read again next time.
 const SETTLED_NS: u128 = 2_000_000_000;
 
-#[derive(Debug, Default, Serialize, Deserialize)]
-struct CacheFile {
+/// The file earlier versions of Salp kept, read once to convert it.
+#[derive(Deserialize)]
+struct JsonFile {
     version: u8,
     #[serde(default)]
     entries: BTreeMap<String, CachedOutput>,
@@ -43,16 +45,25 @@ struct CacheFile {
     observed: BTreeMap<String, u64>,
 }
 
-/// [`CacheFile`] serialized from borrowed entries.
-#[derive(Serialize)]
-struct CacheFileRef<'a> {
-    version: u8,
-    entries: &'a BTreeMap<String, CachedOutput>,
-    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
-    observed: &'a BTreeMap<String, u64>,
+/// What a mode's file holds.
+#[derive(Default)]
+struct SavedFile {
+    entries: BTreeMap<String, CachedOutput>,
+    observed: BTreeMap<String, u64>,
+    /// Its size, when all of it could be read and later saves can add to it.
+    saved: Option<Saved>,
+    json: bool,
 }
 
-/// The manifests of a publication that isn't saved yet. Like [`CacheFile`] it
+/// The size of a mode's file.
+#[derive(Debug, Clone, Copy)]
+struct Saved {
+    length: u64,
+    /// The part before its log.
+    base: u64,
+}
+
+/// The manifests of a publication that isn't saved yet. Like a mode's file it
 /// says what Salp owns, which can't be computed again, so it holds for every
 /// Salp version that reads its format.
 #[derive(Serialize, Deserialize)]
@@ -71,17 +82,33 @@ fn entry_key(output: &Utf8Path) -> Cow<'_, str> {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct CachedOutput {
     pub(crate) length: u64,
-    pub(crate) fingerprint: String,
+    #[serde(with = "hex")]
+    pub(crate) fingerprint: u128,
+}
+
+/// A fingerprint in JSON.
+mod hex {
+    use serde::{Deserialize, Deserializer, Serializer};
+
+    pub(super) fn serialize<S: Serializer>(value: &u128, to: S) -> Result<S::Ok, S::Error> {
+        to.collect_str(&format_args!("{value:032x}"))
+    }
+
+    pub(super) fn deserialize<'de, D: Deserializer<'de>>(from: D) -> Result<u128, D::Error> {
+        let text = std::borrow::Cow::<str>::deserialize(from)?;
+        salp_cache::parse_hash(&text)
+            .ok_or_else(|| serde::de::Error::custom("not an output fingerprint"))
+    }
 }
 
 impl CachedOutput {
     pub(crate) fn from_bytes(bytes: &[u8]) -> Self {
         Self {
             length: bytes.len() as u64,
-            fingerprint: hash(bytes),
+            fingerprint: hash128(bytes),
         }
     }
 }
@@ -98,6 +125,13 @@ pub struct BuildCache {
     /// Entries recorded or removed since the cache was last saved. They hold
     /// even where the saved file says otherwise.
     unsaved: BTreeSet<String>,
+    /// Other entries the saved file lacks: ones the other mode's file had, and
+    /// ones with another observed time. The saved file wins over these.
+    touched: BTreeSet<String>,
+    /// Outputs taken over from the other mode's file, which this mode's lacks.
+    inherited: BTreeSet<String>,
+    /// The file as this cache last read or wrote it.
+    saved: Option<Saved>,
     /// What else each pack manifest may hold: what a publication that isn't
     /// saved yet writes, also one an earlier process never finished, and what
     /// the other mode or another process published.
@@ -112,8 +146,15 @@ pub(crate) fn is_manifest(output: &Utf8Path) -> bool {
 }
 
 fn filename(mode: BuildMode) -> String {
+    format!("{}.outputs", mode.as_str())
+}
+
+fn json_filename(mode: BuildMode) -> String {
     format!("{}.json", mode.as_str())
 }
+
+/// Held while a process adds to a mode's file or replaces it.
+const LOCK: &str = "outputs.lock";
 
 fn publishing_filename(mode: BuildMode) -> String {
     format!("{}_publishing.json", mode.as_str())
@@ -132,12 +173,68 @@ async fn load_publishing(
         .map(|file| file.manifests.into_owned())
 }
 
-async fn load_file(fs: &dyn ProjectFs, mode: BuildMode) -> Option<CacheFile> {
-    CacheCatalog::project()
-        .build()
-        .load::<CacheFile>(fs, &filename(mode))
-        .await
-        .filter(|cache| cache.version == CACHE_VERSION)
+async fn load_file(fs: &dyn ProjectFs, mode: BuildMode) -> SavedFile {
+    let store = CacheCatalog::project().build();
+    match fs.read(&store.path(&filename(mode))).await {
+        // A damaged file says nothing, and neither does an older one then.
+        Ok(bytes) => read_file(&bytes).unwrap_or_default(),
+        Err(_) => store
+            .load::<JsonFile>(fs, &json_filename(mode))
+            .await
+            .filter(|file| file.version == CACHE_VERSION)
+            .map(|file| SavedFile {
+                entries: file.entries,
+                observed: file.observed,
+                saved: None,
+                json: true,
+            })
+            .unwrap_or_default(),
+    }
+}
+
+fn read_file(bytes: &[u8]) -> Option<SavedFile> {
+    let read = ownership::decode(bytes)?;
+    let mut observed = Vec::new();
+    let mut entries = Vec::with_capacity(read.entries.len());
+    for (path, owned) in read.entries {
+        observed.extend(owned.time.map(|time| (path.clone(), time)));
+        entries.push((
+            path,
+            CachedOutput {
+                length: owned.length,
+                fingerprint: owned.hash,
+            },
+        ));
+    }
+    Some(SavedFile {
+        entries: entries.into_iter().collect(),
+        observed: observed.into_iter().collect(),
+        saved: (read.valid == bytes.len()).then_some(Saved {
+            length: bytes.len() as u64,
+            base: read.base as u64,
+        }),
+        json: false,
+    })
+}
+
+/// Wait for other processes that save the ownership of this project. Their
+/// saves take milliseconds; one that hangs does not stop this one.
+async fn lock(fs: &dyn ProjectFs, path: &Utf8Path) -> Option<salp_fs::WriteLock> {
+    for _ in 0..200 {
+        match fs.lock_file(path).await {
+            Ok(lock) => return Some(lock),
+            #[cfg(feature = "native")]
+            Err(salp_fs::FsError::Io {
+                kind: std::io::ErrorKind::WouldBlock,
+                ..
+            }) => {
+                let pause = || std::thread::sleep(std::time::Duration::from_millis(5));
+                let _ = tokio::task::spawn_blocking(pause).await;
+            }
+            Err(_) => return None,
+        }
+    }
+    None
 }
 
 impl BuildCache {
@@ -147,6 +244,9 @@ impl BuildCache {
             entries: BTreeMap::new(),
             observed: BTreeMap::new(),
             unsaved: BTreeSet::new(),
+            touched: BTreeSet::new(),
+            inherited: BTreeSet::new(),
+            saved: None,
             publishing: BTreeMap::new(),
             noted: false,
             dirty: false,
@@ -176,11 +276,11 @@ impl BuildCache {
                 is_manifest(Utf8Path::new(key)) && previous.entries.get(key) != Some(saved)
             }) {
                 let outputs = self.publishing.entry(key.clone()).or_default();
-                outputs.push(saved.clone());
+                outputs.push(*saved);
             }
             match previous.entries.get(key) {
                 Some(entry) => {
-                    self.record_encoded(Utf8Path::new(key), entry.clone());
+                    self.record_encoded(Utf8Path::new(key), *entry);
                     // Unsaved however the saved entry came to equal it.
                     self.unsaved.insert(key.clone());
                     if let Some(&modified) = previous.observed.get(key) {
@@ -211,35 +311,37 @@ impl BuildCache {
             load_publishing(fs, other),
         )
         .await;
-        let file = file.unwrap_or_default();
         let mut cache = Self {
             mode,
             entries: file.entries,
             observed: file.observed,
             unsaved: BTreeSet::new(),
+            touched: BTreeSet::new(),
+            inherited: BTreeSet::new(),
+            saved: file.saved,
             noted: publishing.is_some(),
             publishing: publishing.unwrap_or_default(),
-            dirty: false,
+            // Converting the old file is a change by itself.
+            dirty: file.json,
         };
         for (path, outputs) in other_publishing.into_iter().flatten() {
             cache.publishing.entry(path).or_default().extend(outputs);
         }
-        if let Some(inherited) = inherited {
-            for (path, output) in inherited.entries {
-                match cache.entries.entry(path) {
-                    Entry::Vacant(entry) => {
-                        entry.insert(output);
-                        cache.dirty = true;
-                    }
-                    // The other mode may have published last.
-                    Entry::Occupied(entry)
-                        if is_manifest(Utf8Path::new(entry.key())) && *entry.get() != output =>
-                    {
-                        let outputs = cache.publishing.entry(entry.key().clone()).or_default();
-                        outputs.push(output);
-                    }
-                    Entry::Occupied(_) => {}
+        for (path, output) in inherited.entries {
+            match cache.entries.entry(path) {
+                Entry::Vacant(entry) => {
+                    cache.inherited.insert(entry.key().clone());
+                    entry.insert(output);
+                    cache.dirty = true;
                 }
+                // The other mode may have published last.
+                Entry::Occupied(entry)
+                    if is_manifest(Utf8Path::new(entry.key())) && *entry.get() != output =>
+                {
+                    let outputs = cache.publishing.entry(entry.key().clone()).or_default();
+                    outputs.push(output);
+                }
+                Entry::Occupied(_) => {}
             }
         }
         cache
@@ -255,7 +357,7 @@ impl BuildCache {
     pub fn validation_hash(&self, output: &Utf8Path, bytes: &[u8]) -> Option<String> {
         let record = CachedOutput::from_bytes(bytes);
         self.matches_record(output, &record)
-            .then_some(record.fingerprint)
+            .then(|| format!("{:032x}", record.fingerprint))
     }
 
     pub(crate) fn was_published(&self, output: &Utf8Path) -> bool {
@@ -344,7 +446,9 @@ impl BuildCache {
     /// Rewriting an output invalidates the old time even on a repair that
     /// leaves the cache entry (the expected bytes) unchanged.
     pub(crate) fn forget_time(&mut self, output: &Utf8Path) {
-        if self.observed.remove(&*entry_key(output)).is_some() {
+        let key = entry_key(output);
+        if self.observed.remove(&*key).is_some() {
+            self.touched.insert(key.into_owned());
             self.dirty = true;
         }
     }
@@ -384,7 +488,7 @@ impl BuildCache {
     ) {
         for (path, record, time) in times {
             if self.entries.get(path.as_str()) == Some(&record) {
-                self.dirty |= self.observed.insert(path.into_string(), time) != Some(time);
+                self.observe(&path, time);
             }
         }
     }
@@ -396,6 +500,7 @@ impl BuildCache {
             return;
         }
         if self.observed.get(&*key) != Some(&modified_ns) {
+            self.touched.insert(key.to_string());
             self.observed.insert(key.into_owned(), modified_ns);
             self.dirty = true;
         }
@@ -436,7 +541,7 @@ impl BuildCache {
         // full build publishes most of the cache; merge it in one pass.
         if records.len() * 8 < self.entries.len() {
             for (path, record) in records {
-                self.record_encoded(path, record.clone());
+                self.record_encoded(path, *record);
             }
         } else {
             self.merge_records(records);
@@ -470,12 +575,12 @@ impl BuildCache {
                         self.unsaved.insert(path.clone());
                         self.dirty = true;
                     }
-                    merged.push((path, record.clone()));
+                    merged.push((path, *record));
                 }
                 None => {
                     self.dirty = true;
                     self.unsaved.insert(key.to_string());
-                    merged.push((key.into_owned(), record.clone()));
+                    merged.push((key.into_owned(), *record));
                 }
             }
         }
@@ -525,26 +630,123 @@ impl BuildCache {
     pub async fn save(&mut self, fs: &dyn ProjectFs) {
         let store = CacheCatalog::project().build();
         if self.dirty {
-            let payload = CacheFileRef {
-                version: CACHE_VERSION,
-                entries: &self.entries,
-                observed: &self.observed,
-            };
-            if store
-                .save(fs, &filename(self.mode), &payload)
-                .await
-                .is_err()
-            {
+            if self.write(fs, &store).await.is_err() {
+                // Look at the file again before the next save.
+                self.saved = None;
                 return;
             }
             self.dirty = false;
             self.unsaved.clear();
+            self.touched.clear();
+            self.inherited.clear();
         }
         if self.noted {
             let note = store.path(&publishing_filename(self.mode));
             self.noted = fs.remove_file(&note).await.is_err();
         }
         self.publishing.clear();
+    }
+
+    /// Add what changed to this mode's file, or replace the file once its log
+    /// has grown to a quarter of the rest.
+    async fn write(
+        &mut self,
+        fs: &dyn ProjectFs,
+        store: &salp_cache::CacheStore,
+    ) -> Result<(), salp_cache::CacheError> {
+        let path = store.path(&filename(self.mode));
+        let _lock = lock(fs, &store.path(LOCK)).await;
+        let length = fs.metadata(&path).await.ok().map(|found| found.len);
+        if length.is_none() || length != self.saved.map(|saved| saved.length) {
+            // Another process saved since, or this file is new or damaged.
+            match fs.read(&path).await.ok().and_then(|it| read_file(&it)) {
+                Some(file) => self.adopt_file(file),
+                None => self.saved = None,
+            }
+        }
+        if let Some(saved) = &mut self.saved {
+            let mut records = Vec::new();
+            let changed = self.unsaved.iter().chain(&self.touched);
+            let changed = changed.chain(&self.inherited).collect::<BTreeSet<_>>();
+            for key in changed {
+                let owned = self.entries.get(key).map(|entry| Owned {
+                    length: entry.length,
+                    hash: entry.fingerprint,
+                    time: self.observed.get(key).copied(),
+                });
+                ownership::append(&mut records, key, owned);
+            }
+            let length = saved.length + records.len() as u64;
+            if length - saved.base <= saved.base / 4 {
+                fs.append(&path, &records).await?;
+                saved.length = length;
+                return Ok(());
+            }
+        }
+        let mut observed = self.observed.iter().peekable();
+        let entries = self
+            .entries
+            .iter()
+            .map(|(path, entry)| {
+                while observed.next_if(|(key, _)| *key < path).is_some() {}
+                let time = observed.next_if(|(key, _)| *key == path);
+                let owned = Owned {
+                    length: entry.length,
+                    hash: entry.fingerprint,
+                    time: time.map(|(_, time)| *time),
+                };
+                (path.as_str(), owned)
+            })
+            .collect::<Vec<_>>();
+        let bytes = ownership::encode(entries.iter().copied());
+        store.save_binary(fs, &filename(self.mode), &bytes).await?;
+        self.saved = Some(Saved {
+            length: bytes.len() as u64,
+            base: bytes.len() as u64,
+        });
+        let _ = fs.remove_file(&store.path(&json_filename(self.mode))).await;
+        Ok(())
+    }
+
+    /// Take over what other processes saved, except where this one knows better.
+    fn adopt_file(&mut self, mut file: SavedFile) {
+        for key in &self.unsaved {
+            file.observed.remove(key);
+            match self.entries.remove(key) {
+                Some(entry) => {
+                    if let Some(time) = self.observed.remove(key) {
+                        file.observed.insert(key.clone(), time);
+                    }
+                    file.entries.insert(key.clone(), entry);
+                }
+                None => {
+                    file.entries.remove(key);
+                }
+            }
+        }
+        for key in &self.inherited {
+            if let (Some(entry), Entry::Vacant(vacant)) =
+                (self.entries.get(key), file.entries.entry(key.clone()))
+            {
+                vacant.insert(*entry);
+            }
+        }
+        // A time belongs to the bytes it was seen with. An output another
+        // process removed stays removed.
+        self.touched.retain(|key| {
+            let same = self.entries.get(key);
+            let same = same.is_some_and(|entry| file.entries.get(key) == Some(entry));
+            if same {
+                match self.observed.remove(key) {
+                    Some(time) => file.observed.insert(key.clone(), time),
+                    None => file.observed.remove(key),
+                };
+            }
+            same || self.unsaved.contains(key)
+        });
+        self.entries = file.entries;
+        self.observed = file.observed;
+        self.saved = file.saved;
     }
 }
 
@@ -600,7 +802,7 @@ impl OutputTimes {
             candidates: self
                 .candidates
                 .into_iter()
-                .map(|(index, len, time)| (outputs[index].1.clone(), len, time))
+                .map(|(index, len, time)| (*outputs[index].1, len, time))
                 .collect(),
         }
     }
@@ -667,7 +869,7 @@ mod tests {
         let mut cache = BuildCache::empty(BuildMode::Production);
         let record = CachedOutput::from_bytes(b"x");
         for (path, time) in [("a", 1), ("c", 2), ("d", 3), ("f", 4), ("h", 5)] {
-            cache.record_encoded(Utf8Path::new(path), record.clone());
+            cache.record_encoded(Utf8Path::new(path), record);
             cache.observe(Utf8Path::new(path), time);
         }
         let outputs = ["b", "c", "e", "f", "g"].map(|path| (path, &record));
@@ -705,7 +907,7 @@ mod tests {
         let entries = cache
             .entries
             .iter()
-            .map(|(path, output)| (path.as_str(), output.clone()))
+            .map(|(path, output)| (path.as_str(), *output))
             .collect::<Vec<_>>();
         assert_eq!(
             entries,
@@ -775,6 +977,7 @@ mod tests {
         let manifest = serde_json::to_vec(&serde_json::json!({
             "version": CACHE_VERSION,
             "entries": {"out/a.json": {"length": 3, "fingerprint": hash(b"one")}},
+            "observed": {"out/a.json": 5},
             "transforms": {"BP/a.json": "obsolete-transform-record"}
         }))
         .unwrap();
@@ -786,23 +989,12 @@ mod tests {
             .is_some());
         cache.record(Utf8Path::new("out/b.json"), b"two");
         cache.save(&source).await;
-        let saved: serde_json::Value = serde_json::from_slice(
-            &source
-                .read(Utf8Path::new("salp/.local/cache/build/debug.json"))
-                .await
-                .unwrap(),
-        )
-        .unwrap();
-        assert_eq!(
-            saved,
-            serde_json::json!({
-                "version": CACHE_VERSION,
-                "entries": {
-                    "out/a.json": {"length": 3, "fingerprint": hash(b"one")},
-                    "out/b.json": {"length": 3, "fingerprint": hash(b"two")},
-                },
-            })
-        );
+        // The old file is read once: the new one replaces it.
+        assert_eq!(names(&source).await, ["debug.outputs"]);
+        let read = BuildCache::load(&source, BuildMode::Debug).await;
+        assert_eq!(read.entries, cache.entries);
+        assert_eq!(read.entries.len(), 2);
+        assert_eq!(read.observed(Utf8Path::new("out/a.json")), Some(5));
     }
 
     #[tokio::test]
@@ -840,21 +1032,20 @@ mod tests {
             );
             // Inherited ownership must persist even without new outputs.
             cache.save(&source).await;
-            let saved: serde_json::Value = serde_json::from_slice(
-                &source
-                    .read(&Utf8PathBuf::from(format!(
-                        "salp/.local/cache/build/{}.json",
-                        mode.as_str()
-                    )))
-                    .await
-                    .unwrap(),
-            )
-            .unwrap();
-            assert_eq!(saved["version"], CACHE_VERSION);
-            assert_eq!(saved["entries"].as_object().unwrap().len(), 3);
+            let other = match mode {
+                BuildMode::Debug => "production.json",
+                BuildMode::Production => "debug.json",
+            };
+            source
+                .remove_file(&Utf8Path::new(FOLDER).join(other))
+                .await
+                .unwrap();
+            let read = BuildCache::load(&source, mode).await;
+            assert_eq!(read.entries, cache.entries);
+            assert_eq!(read.entries.len(), 3);
             assert_eq!(
-                saved["entries"]["out/shared.json"]["fingerprint"],
-                hash(active)
+                read.validation_hash(Utf8Path::new("out/shared.json"), active),
+                Some(hash(active))
             );
         }
     }
@@ -879,5 +1070,183 @@ mod tests {
                 .outputs_under(Utf8Path::new("out"))
                 .is_empty());
         }
+    }
+
+    const FOLDER: &str = "salp/.local/cache/build";
+    const FILE: &str = "salp/.local/cache/build/debug.outputs";
+
+    async fn names(fs: &dyn ProjectFs) -> Vec<String> {
+        let entries = fs.read_dir(Utf8Path::new(FOLDER)).await.unwrap();
+        let mut names: Vec<_> = entries.into_iter().map(|entry| entry.name).collect();
+        names.sort();
+        names
+    }
+
+    /// A saved cache of `count` outputs.
+    async fn saved(fs: &dyn ProjectFs, count: usize) -> BuildCache {
+        let mut cache = BuildCache::load(fs, BuildMode::Debug).await;
+        for index in 0..count {
+            cache.record(&Utf8PathBuf::from(format!("out/{index}.json")), b"x");
+        }
+        cache.save(fs).await;
+        cache
+    }
+
+    #[tokio::test]
+    async fn a_save_adds_only_what_changed_until_the_log_is_a_quarter() {
+        let fs = MemFs::new();
+        let mut cache = saved(&fs, 100).await;
+        let base = fs.read(Utf8Path::new(FILE)).await.unwrap();
+        let mut previous = base.clone();
+        let mut folds = 0;
+        for round in 0..40_u8 {
+            let path = Utf8PathBuf::from(format!("out/{}.json", round % 3));
+            if round % 5 == 4 {
+                cache.remove(&path);
+            } else {
+                cache.record(&path, &[round]);
+                cache.observe(&path, u64::from(round) + 1);
+            }
+            cache.save(&fs).await;
+            let file = fs.read(Utf8Path::new(FILE)).await.unwrap();
+            if file.starts_with(&previous) {
+                assert!(file.len() - previous.len() < 80);
+            } else {
+                folds += 1;
+            }
+            previous = file;
+            let read = BuildCache::load(&fs, BuildMode::Debug).await;
+            assert_eq!(read.entries, cache.entries, "round {round}");
+            assert_eq!(read.observed, cache.observed, "round {round}");
+            assert!(previous.len() <= base.len() + base.len() / 4);
+        }
+        assert_eq!(folds, 1);
+    }
+
+    #[tokio::test]
+    async fn a_file_cut_at_any_byte_owns_only_what_was_saved() {
+        let fs = MemFs::new();
+        let mut cache = saved(&fs, 40).await;
+        let mut states = vec![(
+            fs.read(Utf8Path::new(FILE)).await.unwrap().len(),
+            cache.entries.clone(),
+        )];
+        cache.record(Utf8Path::new("out/new.json"), b"new");
+        cache.save(&fs).await;
+        for change in [Some(b"changed".as_slice()), None] {
+            let whole = fs.read(Utf8Path::new(FILE)).await.unwrap();
+            states.push((whole.len(), cache.entries.clone()));
+            match change {
+                Some(bytes) => cache.record(Utf8Path::new("out/3.json"), bytes),
+                None => cache.remove(Utf8Path::new("out/new.json")),
+            }
+            cache.save(&fs).await;
+        }
+        let whole = fs.read(Utf8Path::new(FILE)).await.unwrap();
+        states.push((whole.len(), cache.entries.clone()));
+        for length in 0..=whole.len() {
+            let fs = MemFs::with_files([(FILE, &whole[..length])]);
+            let mut read = BuildCache::load(&fs, BuildMode::Debug).await;
+            let expected = states.iter().rev().find(|(end, _)| *end <= length);
+            let expected = expected.map(|(_, entries)| entries.clone());
+            assert_eq!(
+                read.entries,
+                expected.unwrap_or_default(),
+                "cut at {length}"
+            );
+            // What is saved next is read again, whatever was left of the file.
+            read.record(Utf8Path::new("out/later.json"), b"later");
+            read.save(&fs).await;
+            let again = BuildCache::load(&fs, BuildMode::Debug).await;
+            assert_eq!(again.entries, read.entries, "cut at {length}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_damaged_file_does_not_bring_an_older_one_back() {
+        let old = serde_json::to_vec(&serde_json::json!({
+            "version": CACHE_VERSION,
+            "entries": {"out/a.json": {"length": 3, "fingerprint": hash(b"one")}},
+        }))
+        .unwrap();
+        let fs = MemFs::with_files([
+            (FILE, b"damaged".as_slice()),
+            ("salp/.local/cache/build/debug.json", &old),
+        ]);
+        let cache = BuildCache::load(&fs, BuildMode::Debug).await;
+        assert!(cache.entries.is_empty());
+    }
+
+    #[tokio::test]
+    async fn sessions_that_save_in_turn_keep_each_others_outputs() {
+        let fs = MemFs::new();
+        let mut first = saved(&fs, 30).await;
+        let mut second = BuildCache::load(&fs, BuildMode::Debug).await;
+        first.record(Utf8Path::new("out/first.json"), b"1");
+        first.record(Utf8Path::new("out/both.json"), b"1");
+        first.remove(Utf8Path::new("out/0.json"));
+        first.save(&fs).await;
+        second.record(Utf8Path::new("out/second.json"), b"2");
+        second.record(Utf8Path::new("out/both.json"), b"2");
+        // A time says nothing about an output that is gone.
+        second.observe(Utf8Path::new("out/0.json"), 9);
+        second.save(&fs).await;
+        let read = BuildCache::load(&fs, BuildMode::Debug).await;
+        assert_eq!(read.entries, second.entries);
+        assert_eq!(read.entries.len(), 32);
+        assert!(!read.was_published(Utf8Path::new("out/0.json")));
+        assert!(read.observed.is_empty());
+        assert!(read
+            .validation_hash(Utf8Path::new("out/both.json"), b"2")
+            .is_some());
+        // The first one replaces the file without losing the other's output.
+        for index in 0..30 {
+            first.record(&Utf8PathBuf::from(format!("out/{index}.json")), b"y");
+        }
+        first.save(&fs).await;
+        let read = BuildCache::load(&fs, BuildMode::Debug).await;
+        assert_eq!(read.entries.len(), 33);
+        assert!(read.was_published(Utf8Path::new("out/second.json")));
+    }
+
+    /// Two processes add to one file at once and replace it now and then.
+    #[cfg(feature = "native")]
+    #[tokio::test]
+    async fn processes_that_save_at_once_keep_every_record() {
+        const ROOT: &str = "SALP_TEST_OWNERSHIP_ROOT";
+        const SAVES: usize = 60;
+        let load = |fs: salp_fs::NativeFs| async move {
+            let cache = BuildCache::load(&fs, BuildMode::Debug).await;
+            (fs, cache)
+        };
+        if let Ok(root) = std::env::var(ROOT) {
+            let (fs, mut cache) = load(salp_fs::NativeFs::new(root)).await;
+            let id = std::process::id();
+            for index in 0..SAVES {
+                cache.record(&Utf8PathBuf::from(format!("out/{id}/{index}")), b"x");
+                cache.save(&fs).await;
+                assert!(!cache.dirty);
+            }
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        saved(&salp_fs::NativeFs::new(dir.path()), 20).await;
+        let test = "cache::tests::processes_that_save_at_once_keep_every_record";
+        let writers: Vec<_> = (0..2)
+            .map(|_| {
+                std::process::Command::new(std::env::current_exe().unwrap())
+                    .args(["--exact", test])
+                    .env(ROOT, dir.path())
+                    .stdout(std::process::Stdio::null())
+                    .spawn()
+                    .unwrap()
+            })
+            .collect();
+        for mut writer in writers {
+            assert!(writer.wait().unwrap().success());
+        }
+        let (_, cache) = load(salp_fs::NativeFs::new(dir.path())).await;
+        assert!(cache.saved.is_some(), "a record was cut off");
+        assert_eq!(cache.entries.len(), 20 + 2 * SAVES);
     }
 }

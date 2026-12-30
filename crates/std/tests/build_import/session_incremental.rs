@@ -123,7 +123,7 @@ async fn incremental_rebuild_defers_cache_persistence() {
         ProjectSession::start(source.clone(), output.clone(), &config, options, &pipeline)
             .await
             .unwrap();
-    let cache_path = Utf8Path::new("salp/.local/cache/build/debug.json");
+    let cache_path = Utf8Path::new("salp/.local/cache/build/debug.outputs");
     let before = source.read(cache_path).await.unwrap();
 
     source

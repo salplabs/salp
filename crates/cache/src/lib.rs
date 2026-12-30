@@ -14,6 +14,7 @@ use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use thiserror::Error;
 
 mod keys;
+pub mod ownership;
 pub mod workspace_snapshot;
 pub use keys::{hash_inputs, PersistKey, DB_CACHE_FORMAT_VERSION, DB_CACHE_ROOT, LINT_MEMO_NAME};
 pub use workspace_snapshot::{
@@ -311,6 +312,20 @@ pub fn hash(bytes: &[u8]) -> String {
     fingerprint([bytes])
 }
 
+/// [`hash`] as a number.
+pub fn hash128(bytes: &[u8]) -> u128 {
+    let mut fingerprint = Fingerprint::default();
+    fingerprint.bytes(bytes);
+    fingerprint.0.digest128()
+}
+
+/// The number a [`hash`] writes.
+pub fn parse_hash(hash: &str) -> Option<u128> {
+    (hash.len() == 32)
+        .then(|| u128::from_str_radix(hash, 16).ok())
+        .flatten()
+}
+
 /// Format digest bytes as lowercase hexadecimal without changing their hash identity.
 pub fn digest_hex(digest: impl AsRef<[u8]>) -> String {
     let bytes = digest.as_ref();
@@ -419,6 +434,14 @@ mod tests {
             .is::<serde_json::Error>());
         assert!(matches!(error, CacheError::Serialize(_)));
         assert!(!fs.exists(store.root()).await.unwrap());
+    }
+
+    #[test]
+    fn a_hash_is_the_same_as_text_and_as_a_number() {
+        for bytes in [b"".as_slice(), b"text"] {
+            assert_eq!(parse_hash(&hash(bytes)), Some(hash128(bytes)));
+        }
+        assert_eq!(parse_hash("12"), None);
     }
 
     #[test]

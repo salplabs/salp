@@ -298,6 +298,17 @@ pub trait ProjectFs: Send + Sync {
         })
     }
 
+    /// Add `bytes` to the end of a file that exists, in one write. Two
+    /// processes that append at once both keep what they add. The default
+    /// writes the whole file again.
+    fn append<'a>(&'a self, path: &'a Utf8Path, bytes: &'a [u8]) -> FsFuture<'a, ()> {
+        Box::pin(async move {
+            let mut whole = self.read(path).await?;
+            whole.extend_from_slice(bytes);
+            self.write(path, &whole).await
+        })
+    }
+
     /// [`Self::write_batch`] taking shared byte allocations so native backends
     /// can pass buffers directly to blocking workers without copying.
     fn write_batch_shared<'a>(

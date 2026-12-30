@@ -895,6 +895,21 @@ impl ProjectFs for NativeFs {
         })
     }
 
+    fn append<'a>(&'a self, path: &'a Utf8Path, bytes: &'a [u8]) -> FsFuture<'a, ()> {
+        Box::pin(async move {
+            let full = self.resolve_mut(path)?;
+            let bytes = bytes.to_vec();
+            tokio::task::spawn_blocking(move || {
+                use std::io::Write;
+                let mut file = std::fs::OpenOptions::new().append(true).open(full)?;
+                file.write_all(&bytes)
+            })
+            .await
+            .map_err(|error| FsError::Other(format!("filesystem task failed: {error}")))?
+            .map_err(|e| FsError::from_io(path.to_owned(), "append", e))
+        })
+    }
+
     fn write_extended<'a>(
         &'a self,
         path: &'a Utf8Path,
