@@ -196,9 +196,15 @@ fn reinstalled_projects_leave_nothing_of_the_last_one() {
     }
     // The open document moved out of the project it was opened in.
     assert!(analysis.db.len() <= 41, "{} inputs", analysis.db.len());
-    let live = indexes.iter().filter(|index| index.strong_count() > 0);
+    let live = || indexes.iter().filter(|index| index.strong_count() > 0);
+    // Threads that warmed an earlier project stop after the file they are on,
+    // and hold that project until then.
+    let patience = std::time::Instant::now() + Duration::from_secs(10);
+    while live().count() > 1 && std::time::Instant::now() < patience {
+        std::thread::sleep(Duration::from_millis(1));
+    }
     assert_eq!(
-        live.count(),
+        live().count(),
         1,
         "only the installed project's index is held"
     );
