@@ -1,6 +1,6 @@
 import { expect, it, vi } from 'vite-plus/test'
 import { paintTexture as gpu } from './device'
-import { paintTexture as gl } from './program'
+import { glSurface, tryGlSurface, paintTexture as gl } from './program'
 
 const image = { width: 7, height: 21, data: new Uint8ClampedArray(7 * 21 * 4) }
 const region = { left: 2, top: 1, right: 5, bottom: 3 }
@@ -48,4 +48,10 @@ it('restores WebGL row length after a partial upload, even on failure', () => {
   })
   expect(() => gl(context, image, region)).toThrow('interrupted')
   expect(pixelStorei).toHaveBeenLastCalledWith(1, 0)
+})
+
+it('keeps the optional GL probe nullable while required surfaces report failure', () => {
+  const canvas = { getContext: () => null } as unknown as HTMLCanvasElement
+  expect(tryGlSurface(canvas)).toBeNull()
+  expect(() => glSurface(canvas)).toThrow('WebGL2 unavailable')
 })

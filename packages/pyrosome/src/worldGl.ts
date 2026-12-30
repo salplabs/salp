@@ -140,8 +140,7 @@ export function glWorld(
   uv: string,
   lost?: (event: Event) => void
 ): WorldPass {
-  const gl = glSurface(canvas, true, 'high-performance')!
-  if (!gl) throw Error('WebGL2 unavailable')
+  const gl = glSurface(canvas, true, 'high-performance')
   const multiDraw = gl.getExtension('WEBGL_multi_draw') as {
     multiDrawElementsWEBGL(
       mode: number,
