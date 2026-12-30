@@ -751,6 +751,32 @@ function menuLabels(f: ReturnType<typeof setup>, label: string) {
     : []
 }
 
+it('leads Open World with project worlds and keeps other commands reachable', async () => {
+  const f = setup(
+    { buildProfiles: () => [BUILT_IN_PROFILES[0]!] },
+    {
+      discoveredWorlds: () => [
+        { name: 'A', path: '/A', edition: 'stable', belongsToProject: false },
+        { name: 'Z', path: '/Z', edition: 'stable', belongsToProject: true }
+      ]
+    }
+  )
+  const entry = f.ideActions.registry
+    .menuGroups(f.actionContext())
+    .find(group => group.label === 'Run')
+    ?.entries.find(entry => entry.type === 'submenu' && entry.label === 'Open World')
+  expect(entry?.type === 'submenu' && entry.entries.slice(-2)).toMatchObject([
+    { type: 'action', action: { id: 'work.launchWorld:/Z' } },
+    {
+      type: 'submenu',
+      label: 'Show all worlds',
+      entries: [{ type: 'action', action: { id: 'work.launchWorld:/A' } }]
+    }
+  ])
+  expect(await f.ideActions.run('work.launchWorld:/A')).toBe(true)
+  expect(openMinecraftWorld).toHaveBeenLastCalledWith('A', 'stable')
+})
+
 it('opens the Minecraft and the worlds that the profile builds for', async () => {
   const targets = createSignal<string[]>(['minecraftPreview'])
   const world = (name: string, displayName: string, edition: 'stable' | 'preview') => ({

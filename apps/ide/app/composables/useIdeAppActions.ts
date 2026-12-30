@@ -785,6 +785,37 @@ export function useIdeAppActions(options: IdeAppActionsOptions) {
         submenu: () => {
           const editions = playedEditions()
           const worlds = playableWorlds(discoveredWorlds(), editions)
+          const actions: IdeAction[] = worlds.map(({ world, title }) => ({
+            id: `work.launchWorld:${world.path}`,
+            title,
+            category: 'Run',
+            icon: 'i-lucide-globe',
+            keywords: ['Minecraft', 'world', world.name],
+            run: () => {
+              void openMinecraftWorld(world.name, world.edition).catch(err => {
+                toast.add({
+                  title: `Could not launch ${title}`,
+                  description: err instanceof Error ? err.message : String(err),
+                  color: 'error'
+                })
+              })
+            }
+          }))
+          const firstOther = worlds.findIndex(({ world }) => !world.belongsToProject)
+          const visibleWorlds =
+            firstOther > 0
+              ? [
+                  ...actions.slice(0, firstOther),
+                  {
+                    id: 'work.otherWorlds',
+                    title: 'Show all worlds',
+                    category: 'Run',
+                    submenu: [
+                      { id: 'work.otherWorlds.entries', actions: actions.slice(firstOther) }
+                    ]
+                  }
+                ]
+              : actions
           return [
             {
               id: 'work.launch.targets',
@@ -810,27 +841,7 @@ export function useIdeAppActions(options: IdeAppActionsOptions) {
                     })
                   }
                 })),
-                ...(worlds.length > 0
-                  ? [
-                      { type: 'divider' as const },
-                      ...worlds.map(({ world, title }) => ({
-                        id: `work.launchWorld:${world.path}`,
-                        title,
-                        category: 'Run',
-                        icon: 'i-lucide-globe',
-                        keywords: ['Minecraft', 'world', world.name],
-                        run: () => {
-                          void openMinecraftWorld(world.name, world.edition).catch(err => {
-                            toast.add({
-                              title: `Could not launch ${title}`,
-                              description: err instanceof Error ? err.message : String(err),
-                              color: 'error'
-                            })
-                          })
-                        }
-                      }))
-                    ]
-                  : [])
+                ...(worlds.length > 0 ? [{ type: 'divider' as const }, ...visibleWorlds] : [])
               ],
               actions: []
             }

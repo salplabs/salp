@@ -4,7 +4,7 @@ use std::path::Path;
 use miette::{IntoDiagnostic, Result};
 use salp_fs::{ProjectFs, ProjectFsExt};
 use salp_project_config::ProjectConfig;
-use salp_world::{plan_sync, replace_world_directory, SyncDirection};
+use salp_world::{copy_planned_world, plan_sync, SyncDirection};
 
 use super::{project_root, ui, ProjectRoot};
 use crate::cli::WorldAction;
@@ -70,7 +70,7 @@ async fn list(config: &str, json: bool) -> Result<()> {
     } else {
         None
     };
-    let worlds = salp_world::list_worlds_with_config(project.path.as_std_path(), config.as_ref());
+    let worlds = salp_service::list_project_worlds(project.path.as_str(), config.as_ref());
     if json {
         return super::report::success(
             "world",
@@ -104,6 +104,15 @@ async fn list(config: &str, json: bool) -> Result<()> {
         }
     }
 
+    println!("  {}", ui::label("Minecraft worlds"));
+    for world in &worlds.minecraft_worlds {
+        let marker = if world.belongs_to_project == Some(true) {
+            " (project)"
+        } else {
+            ""
+        };
+        println!("    {}{marker}", world.path.display());
+    }
     println!("  {}", ui::label("Minecraft paths"));
     if worlds.minecraft_roots.is_empty() {
         println!("    (none found — Minecraft may not be installed)");
@@ -174,13 +183,8 @@ async fn push_or_pull(
 
     // Consent belongs to the displayed destination, even if the configuration
     // or the set of available worlds changed while the prompt was open.
-    replace_world_directory(
-        &plan.source,
-        &plan.destination,
-        confirmed_force,
-        plan.backup,
-    )
-    .map_err(miette::Report::new)?;
+    copy_planned_world(project.path.as_std_path(), &plan, confirmed_force)
+        .map_err(miette::Report::new)?;
     if json {
         return super::report::success(
             "world",
