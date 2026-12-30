@@ -695,24 +695,52 @@ impl<'d> JsonObject<'d> {
     #[inline]
     pub fn get(self, key: &str) -> Option<JsonNode<'d>> {
         let doc = self.0.doc;
-        let source = doc.revision().contiguous().map(str::as_bytes);
+        if let Some(source) = doc.revision().contiguous() {
+            return self.find_key(key, |range| &source.as_bytes()[range] == key.as_bytes());
+        }
+        self.find_split_key(key)
+    }
+
+    // Keys occur in source order. Take the directory once and advance only
+    // when the next key is outside the current chunk.
+    fn find_split_key(self, key: &str) -> Option<JsonNode<'d>> {
+        let revision = self.0.doc.revision();
+        revision.with_chunks(|chunks| {
+            let mut chunk = "";
+            let mut start = 0;
+            self.find_key(key, |range| {
+                while range.start >= start + chunk.len() {
+                    start += chunk.len();
+                    let Some(next) = chunks.next() else {
+                        return key.is_empty();
+                    };
+                    chunk = next;
+                }
+                if range.end <= start + chunk.len() {
+                    &chunk.as_bytes()[range.start - start..range.end - start] == key.as_bytes()
+                } else {
+                    revision.read(range, |text| text == key) == Some(true)
+                }
+            })
+        })
+    }
+
+    fn find_key(
+        self,
+        key: &str,
+        mut compare: impl FnMut(std::ops::Range<usize>) -> bool,
+    ) -> Option<JsonNode<'d>> {
+        let doc = self.0.doc;
         let mut next = self.0.id.0 + 1;
         let object = doc.raw(self.0.id);
         let end = object.data;
-        let matches = |name: super::Node| {
+        let mut matches = |name: super::Node| {
             let name = name.shifted_key(doc.shift);
-            if name.has(ESCAPED | INCOMPLETE) {
+            if name.has(ESCAPED) {
                 return doc.text_of(name) == key;
             }
-            if (name.end - name.start) as usize != key.len() + 2 {
-                return false;
-            }
-            match source {
-                Some(bytes) => {
-                    &bytes[name.start as usize + 1..name.end as usize - 1] == key.as_bytes()
-                }
-                None => doc.text_of(name) == key,
-            }
+            let range = super::string_range(name);
+            range.len() == key.len() && compare(range)
         };
         // Two nodes per visible member proves there are no hidden names,
         // missing values or descendants. Scan at a fixed stride.

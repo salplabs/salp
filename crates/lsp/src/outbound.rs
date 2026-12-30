@@ -117,22 +117,13 @@ impl Encoding {
     /// `message` must serialize, as every protocol type and `Value` does.
     /// Handler results use [`Self::try_encode`] instead.
     pub(crate) fn encode(self, message: &impl Serialize) -> Outbound {
-        self.try_encode(message, 0).expect("outbound message")
+        self.try_encode(message).expect("outbound message")
     }
 
-    pub(crate) fn try_encode(
-        self,
-        message: &impl Serialize,
-        capacity: usize,
-    ) -> serde_json::Result<Outbound> {
+    pub(crate) fn try_encode(self, message: &impl Serialize) -> serde_json::Result<Outbound> {
         Ok(Outbound(match self {
             Self::Value => Message::Value(serde_json::to_value(message)?),
-            Self::Json if capacity == 0 => Message::Json(serde_json::to_string(message)?),
-            Self::Json => {
-                let mut bytes = Vec::with_capacity(capacity);
-                serde_json::to_writer(&mut bytes, message)?;
-                Message::Json(String::from_utf8(bytes).expect("JSON is UTF-8"))
-            }
+            Self::Json => Message::Json(serde_json::to_string(message)?),
         }))
     }
 }

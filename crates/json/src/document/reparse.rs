@@ -827,6 +827,42 @@ mod tests {
     /// A key edit reparses only the key, even in the root object, unless the
     /// object has duplicate keys or the new name is a sibling's.
     #[test]
+    fn comparing_keys_allows_a_later_read_to_reuse_the_editor_buffer() {
+        let source = crate::Revision::editable(format!(r#"{{"key":"{}"}}"#, "x".repeat(90_000)));
+        let end = source.as_bytes().as_ptr_range().end;
+        let next = source.replace(30_000..30_000, "é").unwrap();
+        let base = JsonDocument::parse(source);
+        let (doc, _, _) = base.reparse_revision(next, None).unwrap();
+        drop(base);
+        let object = doc.root().unwrap().as_object().unwrap();
+        assert!(object.contains_key("key"));
+        assert!(!object.contains_key("bad"));
+        assert!(doc.revision().contiguous().is_none());
+        assert_eq!(doc.source().as_bytes().as_ptr_range().end, end);
+    }
+
+    #[test]
+    fn split_key_search_crosses_chunks_and_respects_duplicate_names() {
+        let text = format!(
+            r#"{{"first":1,"abc":2,"another":{{"last":3,"last":4}},"pad":"{}"}}"#,
+            "x".repeat(8192)
+        );
+        let base = JsonDocument::parse(text.as_str());
+        let at = text.find("abc").unwrap() + 1;
+        let next = base.revision().replace(at..at, "雪").unwrap();
+        let (doc, _, _) = base.reparse_revision(next, None).unwrap();
+        let object = doc.root().unwrap().as_object().unwrap();
+        for (key, value) in [("first", "1"), ("a雪bc", "2")] {
+            assert_eq!(object.get(key).unwrap().number_text(), Some(value));
+        }
+        let nested = object.get("another").unwrap().as_object().unwrap();
+        assert_eq!(nested.get("last").unwrap().number_text(), Some("4"));
+        assert!(!object.contains_key("abc"));
+        assert!(!object.contains_key("a雨bc"));
+        assert!(doc.revision().contiguous().is_none());
+    }
+
+    #[test]
     fn retained_key_and_value_edits_keep_the_new_revision_split() {
         let text = format!(r#"{{"alpha":"snow","other":"{}"}}"#, "x".repeat(8192));
         let base = JsonDocument::parse(text.as_str());

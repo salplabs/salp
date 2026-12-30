@@ -27,16 +27,7 @@ enum Borrowed {
     Whole(Piece),
     // A caller can keep a slice into a piece while another asks for the
     // whole string. The directory then has to live as long as the revision.
-    Pieces(Arc<Vec<Piece>>, OnceLock<Piece>),
-}
-
-impl Borrowed {
-    fn contiguous(&self) -> Option<&Piece> {
-        match self {
-            Self::Whole(piece) => Some(piece),
-            Self::Pieces(_, whole) => whole.get(),
-        }
-    }
+    Pieces(Arc<Vec<Piece>>),
 }
 
 #[derive(Clone, Debug)]
@@ -239,7 +230,7 @@ impl Split {
         self.borrowed.get_or_init(|| {
             let mut pieces = self.pieces.lock().unwrap().take().unwrap();
             if range.is_some_and(|range| containing(&pieces, range).is_some()) {
-                return Borrowed::Pieces(pieces, OnceLock::new());
+                return Borrowed::Pieces(pieces);
             }
             if padded || (pieces.len() == 3 && pieces[0].data.len() == self.len) {
                 if let Some(piece) = Arc::get_mut(&mut pieces).and_then(|v| reuse(v, self.len)) {
@@ -250,12 +241,11 @@ impl Split {
         })
     }
 
-    #[inline]
-    fn flat(&self, padded: bool) -> &Piece {
-        match self.borrow(None, padded) {
-            Borrowed::Whole(piece) => piece,
-            Borrowed::Pieces(pieces, whole) => whole.get_or_init(|| self.join(pieces, padded)),
-        }
+    // A slice already pins the directory. If someone now needs the entire
+    // text, join directly into the exact buffer so Arc and str readers share it.
+    fn joined(&self, pieces: &[Piece]) -> &Arc<str> {
+        self.exact
+            .get_or_init(|| join(self.len, pieces.iter().map(Piece::text)))
     }
 }
 
@@ -264,7 +254,10 @@ impl AsRef<str> for Revision {
     fn as_ref(&self) -> &str {
         match &self.0 {
             Storage::Flat(text) => text,
-            Storage::Split(s) => s.flat(true).text(),
+            Storage::Split(s) => match s.borrow(None, true) {
+                Borrowed::Whole(piece) => piece.text(),
+                Borrowed::Pieces(pieces) => s.joined(pieces),
+            },
         }
     }
 }
@@ -314,11 +307,10 @@ impl Revision {
     pub fn contiguous(&self) -> Option<&str> {
         match &self.0 {
             Storage::Flat(text) => Some(text),
-            Storage::Split(s) => s
-                .borrowed
-                .get()
-                .and_then(Borrowed::contiguous)
-                .map(Piece::text),
+            Storage::Split(s) => match s.borrowed.get()? {
+                Borrowed::Whole(piece) => Some(piece.text()),
+                Borrowed::Pieces(_) => s.exact.get().map(AsRef::as_ref),
+            },
         }
     }
 
@@ -327,14 +319,11 @@ impl Revision {
     pub fn materialize_arc(&self) -> &Arc<str> {
         match &self.0 {
             Storage::Flat(s) => s,
-            Storage::Split(s) => {
-                let piece = s.flat(false);
-                if piece.data.len() == s.len {
-                    &piece.data
-                } else {
-                    s.exact.get_or_init(|| Arc::from(piece.text()))
-                }
-            }
+            Storage::Split(s) => match s.borrow(None, false) {
+                Borrowed::Whole(piece) if piece.data.len() == s.len => &piece.data,
+                Borrowed::Whole(piece) => s.exact.get_or_init(|| Arc::from(piece.text())),
+                Borrowed::Pieces(pieces) => s.joined(pieces),
+            },
         }
     }
 
@@ -388,9 +377,7 @@ impl Revision {
         let borrowed = split.borrowed.wait();
         match borrowed {
             Borrowed::Whole(piece) => f(std::slice::from_ref(piece)),
-            Borrowed::Pieces(pieces, whole) => {
-                f(whole.get().map_or(pieces.as_slice(), std::slice::from_ref))
-            }
+            Borrowed::Pieces(pieces) => f(pieces),
         }
     }
 
@@ -402,11 +389,11 @@ impl Revision {
             Storage::Flat(text) => &text[range],
             Storage::Split(s) => match s.borrow(Some(range.clone()), true) {
                 Borrowed::Whole(piece) => &piece.text()[range],
-                Borrowed::Pieces(pieces, whole) => {
-                    if let Some(whole) = whole.get() {
-                        return &whole.text()[range];
+                Borrowed::Pieces(pieces) => {
+                    if let Some(whole) = s.exact.get() {
+                        return &whole[range];
                     }
-                    containing(pieces, range.clone()).unwrap_or_else(|| &s.flat(true).text()[range])
+                    containing(pieces, range.clone()).unwrap_or_else(|| &s.joined(pieces)[range])
                 }
             },
         }
@@ -438,18 +425,17 @@ impl Revision {
         })
     }
 
-    /// Visit the complete UTF-8 document in order without allocating a flat
-    /// string. The visitor runs without the directory lock, so it may reenter
-    /// this revision, even if another reader requests contiguous text.
-    pub fn for_each_chunk(&self, mut visit: impl FnMut(&str)) {
+    /// Scan a stable sequence of chunks without pinning the directory after
+    /// the scan. The callback may reenter this revision or stop early.
+    pub fn with_chunks<T>(&self, read: impl FnOnce(&mut dyn Iterator<Item = &str>) -> T) -> T {
         if let Some(text) = self.contiguous() {
-            return visit(text);
+            return read(&mut std::iter::once(text));
         }
-        self.with_pieces(|pieces| {
-            for piece in pieces {
-                visit(piece.text());
-            }
-        })
+        self.with_pieces(|pieces| read(&mut pieces.iter().map(Piece::text)))
+    }
+
+    pub fn for_each_chunk(&self, visit: impl FnMut(&str)) {
+        self.with_chunks(|chunks| chunks.for_each(visit))
     }
 
     /// Try a parser on a growing window from `start`. The first piece is
@@ -586,7 +572,11 @@ impl Revision {
             if !left.data.is_char_boundary(a) || !right.data.is_char_boundary(b) {
                 return None;
             }
-            let mut next = Vec::<Piece>::with_capacity(pieces.len() + 2 - (last - first));
+            let fragments = usize::from(a > left.bytes.start)
+                + usize::from(!text.is_empty())
+                + usize::from(b < right.bytes.end);
+            let mut next =
+                Vec::<Piece>::with_capacity(pieces.len() - (last - first + 1) + fragments);
             next.extend_from_slice(&pieces[..first]);
             let mut start = left.start;
             let mut push = |data: &Arc<str>, bytes: Range<usize>| {
@@ -719,6 +709,8 @@ mod tests {
         let reader = std::thread::spawn(move || {
             assert_eq!(copy.slice(1..10), "雪😀\r\n");
             assert_eq!(copy.materialize_arc().as_ref(), copy.as_ref());
+            assert_eq!(copy.materialize_arc().as_ptr(), copy.as_ptr());
+            assert_eq!(copy.contiguous().unwrap().as_ptr(), copy.as_ptr());
         });
         reader.join().unwrap();
         assert_eq!(borrowed, "雪");

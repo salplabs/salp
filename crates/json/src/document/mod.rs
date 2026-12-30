@@ -554,6 +554,16 @@ impl JsonDocument {
         }
     }
 
+    // A comparison must not pin the directory and prevent an in-place join.
+    fn with_text<T>(&self, node: Node, f: impl FnOnce(&str) -> T) -> T {
+        if node.has(ESCAPED) || self.source.contiguous().is_some() {
+            return f(self.text_of(node));
+        }
+        self.source
+            .read(string_range(node), f)
+            .expect("parsed string range")
+    }
+
     /// Decoded text of a string or key node.
     #[inline]
     pub(crate) fn text_of(&self, node: Node) -> &str {
@@ -576,7 +586,7 @@ pub(crate) fn same_text(left: &JsonDocument, a: Node, right: &JsonDocument, b: N
         || left.source.contiguous().is_none()
         || right.source.contiguous().is_none()
     {
-        return left.text_of(a) == right.text_of(b);
+        return left.with_text(a, |text| right.with_text(b, |other| text == other));
     }
     let len = a.end - a.start;
     len == b.end - b.start

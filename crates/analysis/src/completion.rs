@@ -15,6 +15,7 @@ use serde_json::{json, Value};
 use crate::documents::{byte_range_with_index, json_string_values, DocumentSnapshot, JsonInstance};
 
 use salp_text::LineIndex;
+use std::borrow::Cow;
 use std::sync::Arc;
 
 #[derive(Debug, Clone)]
@@ -467,14 +468,14 @@ pub(crate) fn schema_value_completions(
             return None;
         }
     }
+    let edit = ValueEdit::new(source, replace, in_string, line_index);
     Some(JsonCompletionResult {
         is_incomplete: completion.has_more,
         items: CompletionItems::Items(
             deduped
                 .into_iter()
                 .map(|option| {
-                    let (edit_range, edit_text, snippet) =
-                        json_value_edit(source, replace.clone(), &option.value, in_string);
+                    let (text_edit, snippet) = edit.text_edit(&option.value);
                     let label = match option.value {
                         Value::String(label) => label,
                         other => display_json_value(&other),
@@ -485,10 +486,7 @@ pub(crate) fn schema_value_completions(
                         detail: option
                             .description
                             .or_else(|| completion.property_description.clone()),
-                        text_edit: Some(lsp_types::CompletionTextEdit::Edit(TextEdit::new(
-                            byte_range_with_index(source, edit_range, line_index),
-                            edit_text,
-                        ))),
+                        text_edit: Some(lsp_types::CompletionTextEdit::Edit(text_edit)),
                         insert_text_format: snippet.then_some(lsp_types::InsertTextFormat::SNIPPET),
                         ..Default::default()
                     }
@@ -515,52 +513,50 @@ fn json_value_insert_text(value: &Value) -> (String, bool) {
     }
 }
 
-/// Replacement range, text, and whether the text is a snippet.
-pub(crate) fn json_value_edit(
-    source: &str,
-    replace: std::ops::Range<usize>,
-    value: &Value,
-    in_string: bool,
-) -> (std::ops::Range<usize>, String, bool) {
-    if in_string {
-        if let Some(value) = value.as_str() {
-            let (range, text) = quoted_value_edit(source, replace, value);
-            return (range, text, false);
-        }
-        let start = replace
-            .start
-            .checked_sub(1)
-            .filter(|start| source.as_bytes().get(*start) == Some(&b'"'))
-            .unwrap_or(replace.start);
-        let has_closing_quote = source.as_bytes().get(replace.end) == Some(&b'"');
-        let end = replace.end + usize::from(has_closing_quote);
-        let (text, snippet) = json_value_insert_text(value);
-        return (
-            start..end,
-            format!("{text}{}", completion_separator(source, end)),
-            snippet,
-        );
-    }
-    let (text, snippet) = json_value_insert_text(value);
-    (
-        replace.clone(),
-        format!("{text}{}", completion_separator(source, replace.end)),
-        snippet,
-    )
+/// How a value menu edits the document. Only the kind of a value decides
+/// what it replaces, so its options share these ranges.
+struct ValueEdit {
+    /// Replaces the contents and closing quote of the string being typed.
+    in_string: Option<Range>,
+    /// Replaces the whole value, with its quotes.
+    whole: Range,
+    separator: &'static str,
 }
 
-pub(crate) fn quoted_value_edit(
-    source: &str,
-    replace: std::ops::Range<usize>,
-    value: &str,
-) -> (std::ops::Range<usize>, String) {
-    let has_closing_quote = source.as_bytes().get(replace.end) == Some(&b'"');
-    let end = replace.end + usize::from(has_closing_quote);
-    // The opening quote is already in the file. Keep the closing quote in
-    // the serialized buffer, including for escaped characters.
-    let mut quoted = serde_json::to_string(value).expect("a string is valid JSON");
-    quoted.remove(0);
-    (replace.start..end, quoted)
+impl ValueEdit {
+    fn new(
+        source: &str,
+        replace: std::ops::Range<usize>,
+        in_string: bool,
+        lines: &LineIndex,
+    ) -> Self {
+        let mut whole = replace.clone();
+        if in_string {
+            let quote = |at: usize| source.as_bytes().get(at) == Some(&b'"');
+            whole.start -= usize::from(replace.start.checked_sub(1).is_some_and(quote));
+            whole.end += usize::from(quote(replace.end));
+        }
+        Self {
+            in_string: in_string
+                .then(|| byte_range_with_index(source, replace.start..whole.end, lines)),
+            separator: completion_separator(source, whole.end),
+            whole: byte_range_with_index(source, whole, lines),
+        }
+    }
+
+    /// The edit that inserts `value`, and whether its text is a snippet.
+    fn text_edit(&self, value: &Value) -> (TextEdit, bool) {
+        if let (Some(range), Value::String(value)) = (self.in_string, value) {
+            // The opening quote is already in the file. Keep the closing
+            // quote of the literal, including for escaped characters.
+            let mut quoted = serde_json::to_string(value).expect("a string is valid JSON");
+            quoted.remove(0);
+            return (TextEdit::new(range, quoted), false);
+        }
+        let (mut text, snippet) = json_value_insert_text(value);
+        text.push_str(self.separator);
+        (TextEdit::new(self.whole, text), snippet)
+    }
 }
 
 /// Limit a string token to the current line. The tolerant JSON scanner may
@@ -803,9 +799,29 @@ impl PropertyMenu {
         self.properties.iter().map(Arc::as_ref)
     }
 
-    /// Reuse a single scratch string across every item of a reply.
-    pub fn write_edit(&self, property: &BedrockSchemaProperty, text: &mut String) {
-        self.edit.write(property, text);
+    /// What the menu shows beside a name.
+    pub fn detail(property: &BedrockSchemaProperty) -> Option<&str> {
+        property
+            .title
+            .as_deref()
+            .or(property.description.as_deref())
+    }
+
+    /// The name as inserted, without its quotes. Borrowed names need no
+    /// escaping, neither here nor inside another JSON string.
+    pub fn key<'a>(&self, property: &'a BedrockSchemaProperty) -> Cow<'a, str> {
+        self.edit.key(&property.name)
+    }
+
+    /// The value inserted with a name; empty if only the name is replaced.
+    /// Hundreds of properties share a few of these.
+    pub fn value(&self, property: &BedrockSchemaProperty) -> Cow<'static, str> {
+        self.edit.value(property)
+    }
+
+    /// Everything inserted after the quoted name for a [`Self::value`].
+    pub fn tail(&self, value: &str) -> String {
+        self.edit.tail(value)
     }
 
     pub(crate) fn selected(&self, index: usize, item: &CompletionItem) -> Option<CompletionItem> {
@@ -848,16 +864,15 @@ impl PropertyEdit {
     }
 
     fn item(self, property: &BedrockSchemaProperty, include_documentation: bool) -> CompletionItem {
-        let mut text = String::new();
-        self.write(property, &mut text);
+        let text = format!(
+            "\"{}\"{}",
+            self.key(&property.name),
+            self.tail(&self.value(property))
+        );
         CompletionItem {
             label: property.name.clone(),
             kind: Some(CompletionItemKind::PROPERTY),
-            detail: property
-                .title
-                .as_ref()
-                .or(property.description.as_ref())
-                .cloned(),
+            detail: PropertyMenu::detail(property).map(str::to_owned),
             documentation: include_documentation
                 .then_some(property)
                 .and_then(|p| p.markdown_description.as_ref().or(p.description.as_ref()))
@@ -877,31 +892,40 @@ impl PropertyEdit {
         }
     }
 
-    fn write(self, property: &BedrockSchemaProperty, text: &mut String) {
-        let name = &property.name;
-        let snippet = self.format == InsertTextFormat::SNIPPET;
-        text.clear();
-        text.reserve(name.len() + 16);
-        if name
-            .bytes()
-            .all(|byte| byte >= 0x20 && !matches!(byte, b'"' | b'\\' | b'$' | b'}'))
-        {
-            text.push('"');
-            text.push_str(name);
-            text.push('"');
-        } else {
-            let quoted = serde_json::to_string(name).unwrap();
-            if snippet {
-                text.push_str(&crate::features::json::escape_snippet(&quoted));
-            } else {
-                text.push_str(&quoted);
-            }
+    fn is_snippet(self) -> bool {
+        self.format == InsertTextFormat::SNIPPET
+    }
+
+    fn key(self, name: &str) -> Cow<'_, str> {
+        // Without an early exit, this compiles to vector instructions.
+        let escapes = name.bytes().fold(false, |found, byte| {
+            found | (byte < 0x20) | matches!(byte, b'"' | b'\\' | b'$' | b'}')
+        });
+        if !escapes {
+            return Cow::Borrowed(name);
         }
-        if snippet {
-            text.push_str(": ");
-            text.push_str(&schema_value_snippet(property));
-            text.push_str(self.separator);
-            text.push_str("${0}");
+        let quoted = serde_json::to_string(name).expect("a string is valid JSON");
+        let key = &quoted[1..quoted.len() - 1];
+        Cow::Owned(if self.is_snippet() {
+            crate::features::json::escape_snippet(key)
+        } else {
+            key.to_owned()
+        })
+    }
+
+    fn value(self, property: &BedrockSchemaProperty) -> Cow<'static, str> {
+        if self.is_snippet() {
+            schema_value_snippet(property)
+        } else {
+            Cow::Borrowed("")
+        }
+    }
+
+    fn tail(self, value: &str) -> String {
+        if self.is_snippet() {
+            format!(": {value}{}${{0}}", self.separator)
+        } else {
+            String::new()
         }
     }
 }
@@ -1451,7 +1475,7 @@ mod property_completion_tests {
     use super::*;
 
     #[test]
-    fn scratch_reuse_escapes_keys_and_resolve_checks_the_label() {
+    fn escapes_keys_and_resolve_checks_the_label() {
         let property = Arc::new(BedrockSchemaProperty {
             name: "雪\"\\\n$1}".into(),
             types: vec!["string".into()],
@@ -1467,11 +1491,10 @@ mod property_completion_tests {
                 separator: ",",
             },
         };
-        let mut scratch = "previous value".to_owned();
-        menu.write_edit(&property, &mut scratch);
         let quoted = serde_json::to_string(&property.name).unwrap();
         let escaped = crate::features::json::escape_snippet(&quoted);
-        assert_eq!(scratch, format!("{escaped}: \"${{1}}\",${{0}}"));
+        assert_eq!(format!("\"{}\"", menu.key(&property)), escaped);
+        assert_eq!(menu.tail(&menu.value(&property)), ": \"${1}\",${0}");
         let mut item = CompletionItem {
             kind: Some(CompletionItemKind::PROPERTY),
             label: property.name.clone(),
@@ -1480,10 +1503,14 @@ mod property_completion_tests {
         let selected = menu.selected(usize::MAX, &item).unwrap();
         assert_eq!(selected.deprecated, Some(true));
         assert_eq!(selected.sort_text.as_deref(), Some("rank"));
+        let Some(lsp_types::CompletionTextEdit::Edit(edit)) = selected.text_edit else {
+            unreachable!()
+        };
+        assert_eq!(edit.new_text, format!("{escaped}: \"${{1}}\",${{0}}"));
         item.label.clear();
         assert!(menu.selected(0, &item).is_none());
         menu.edit.format = InsertTextFormat::PLAIN_TEXT;
-        menu.write_edit(&property, &mut scratch);
-        assert_eq!(scratch, quoted);
+        assert_eq!(format!("\"{}\"", menu.key(&property)), quoted);
+        assert_eq!(menu.tail(&menu.value(&property)), "");
     }
 }
