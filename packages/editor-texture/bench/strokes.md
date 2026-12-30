@@ -86,7 +86,7 @@ In two such isolated pairs the settled ArrayBuffer delta was 5,112,576 → 394,7
 
 The first worker version took 30.8 ms to encode the 2048² PNG against a 13.5 ms control. On a separate profiling run that version took 15.7 ms against 11.2 ms. The host spent 1.6 ms preparing the input, under 0.1 ms transferring it, and 1.1 ms waiting for worker startup after transfer. Codec loading and encoding accounted for another 13.4 ms. Starting over for every file dominated the regression.
 
-The encoder now reuses one worker during a burst. It initializes the PNG WebAssembly codec only when the image needs it. An overlapping save gets its own worker, with only one allowed to remain idle. The host clears job handlers after completion and terminates the worker after two idle seconds or when its owner aborts. The codec cannot detach live history. The host copies in 512 KiB chunks, yielding after roughly 2 ms and rechecking the revision on each read. The worker transfers the copy back as the immutable revision when needed. The tab waits for the PNG overlay. Files below 65,536 pixels and hosts blocking workers use the original codec. JPEG keeps the browser canvas encoder.
+The encoder now reuses one worker during a burst. It loads only the codec of the format it saves. An overlapping save gets its own worker, with only one allowed to remain idle. The host clears job handlers after completion and terminates the worker after two idle seconds or when its owner aborts. The codec cannot detach live history. The host copies in 512 KiB chunks, yielding after roughly 2 ms and rechecking the revision on each read. The worker transfers the copy back as the immutable revision when needed. The tab waits for the PNG overlay. Files below 65,536 pixels and hosts blocking workers use the original codec. JPEG keeps the browser canvas encoder.
 
 ### Reproduce
 
@@ -110,41 +110,39 @@ rm -r "$out"
 
 Headless desktop Chrome, 420 × 860 window, device scale factor 3, roughly 60 Hz. Warm runs start with a 256² warmup in each arm. Cold runs load a fresh page for each arm without warmup. They include initialization but may benefit from the browser’s HTTP and compiled-code caches. The original fixture assigns increasing values to clamped channels. Most pixels saturate, leaving long flat runs. The tiled fixture uses 64 × 8 blocks with changing colors and opacity. Noise uses deterministic pseudorandom RGBA. All images are 2048² with two linked edits. The table shows elapsed median / nearest-rank p95 / max and the median / p95 of the longest callback gap per save, in milliseconds. Gaps include refresh scheduling and vary with the phase of the first callback.
 
-| Sample         | Pairs | Elapsed control → worker                         | Gap control → worker            |
-| -------------- | ----: | ------------------------------------------------ | ------------------------------- |
-| PNG warm       |    20 | 11.70 / 13.40 / 13.60 → 3.75 / 5.70 / 9.20       | 16.70 / 17.20 → 5.30 / 17.20    |
-| TGA warm       |    20 | 36.90 / 45.80 / 46.00 → 2.85 / 4.50 / 4.90       | 36.90 / 45.90 → 16.60 / 17.40   |
-| PNG cold       |    10 | 18.60 / 28.50 / 28.50 → 13.15 / 18.40 / 18.40    | 17.80 / 25.50 → 16.10 / 17.20   |
-| TGA cold       |    10 | 45.45 / 48.90 / 48.90 → 9.05 / 12.20 / 12.20     | 45.55 / 49.00 → 15.50 / 17.40   |
-| PNG tiled warm |     8 | 14.40 / 19.90 / 19.90 → 12.00 / 24.70 / 24.70    | 15.65 / 20.00 → 16.60 / 17.40   |
-| TGA tiled warm |     8 | 46.95 / 52.80 / 52.80 → 5.40 / 8.50 / 8.50       | 46.95 / 53.60 → 16.70 / 17.80   |
-| PNG noise warm |     6 | 57.75 / 68.20 / 68.20 → 63.15 / 106.90 / 106.90  | 57.85 / 68.40 → 17.45 / 17.50   |
-| TGA noise warm |     6 | 62.95 / 85.10 / 85.10 → 13.70 / 18.00 / 18.00    | 63.00 / 85.20 → 16.60 / 17.60   |
-| PNG noise cold |     5 | 53.50 / 87.50 / 87.50 → 62.00 / 64.50 / 64.50    | 53.60 / 83.00 → 16.70 / 17.50   |
-| TGA noise cold |     5 | 59.70 / 68.50 / 68.50 → 17.40 / 19.60 / 19.60    | 59.10 / 68.60 → 16.60 / 16.70   |
-| PNG 6× warm    |     6 | 78.05 / 90.50 / 90.50 → 20.65 / 34.20 / 34.20    | 78.15 / 91.70 → 15.65 / 31.10   |
-| TGA 6× warm    |     6 | 256.45 / 282.20 / 282.20 → 18.50 / 30.50 / 30.50 | 257.50 / 272.30 → 16.85 / 17.20 |
+| Sample         | Pairs | Elapsed control → worker                           | Gap control → worker            |
+| -------------- | ----: | -------------------------------------------------- | ------------------------------- |
+| PNG warm       |    20 | 21.60 / 24.20 / 24.30 → 21.90 / 24.30 / 24.80      | 21.65 / 24.40 → 16.70 / 17.40   |
+| TGA warm       |    20 | 69.65 / 83.20 / 99.80 → 65.90 / 80.00 / 85.30      | 69.75 / 83.80 → 17.10 / 17.50   |
+| PNG cold       |    10 | 25.70 / 42.10 / 42.10 → 27.25 / 28.50 / 28.50      | 23.75 / 42.30 → 16.70 / 17.60   |
+| TGA cold       |    10 | 63.10 / 65.40 / 65.40 → 65.50 / 66.60 / 66.60      | 63.20 / 63.60 → 16.80 / 17.60   |
+| PNG tiled warm |     8 | 21.80 / 24.80 / 24.80 → 22.60 / 25.50 / 25.50      | 21.90 / 25.00 → 16.65 / 17.50   |
+| TGA tiled warm |     8 | 77.40 / 92.60 / 92.60 → 77.90 / 91.90 / 91.90      | 77.45 / 92.60 → 17.15 / 17.40   |
+| PNG noise warm |     6 | 80.85 / 94.20 / 94.20 → 82.55 / 89.50 / 89.50      | 80.90 / 94.30 → 16.80 / 16.90   |
+| TGA noise warm |     6 | 91.90 / 117.60 / 117.60 → 90.50 / 121.20 / 121.20  | 92.00 / 117.70 → 16.95 / 17.30  |
+| PNG noise cold |     5 | 77.40 / 118.20 / 118.20 → 81.20 / 83.10 / 83.10    | 77.50 / 115.70 → 17.10 / 17.70  |
+| TGA noise cold |     5 | 81.20 / 81.60 / 81.60 → 83.70 / 84.10 / 84.10      | 81.10 / 81.40 → 16.80 / 17.10   |
+| PNG 6× warm    |     6 | 130.40 / 140.30 / 140.30 → 35.90 / 56.30 / 56.30   | 130.70 / 141.40 → 17.75 / 36.00 |
+| TGA 6× warm    |     6 | 441.40 / 513.40 / 513.40 → 92.20 / 114.60 / 114.60 | 429.65 / 513.50 → 17.95 / 18.50 |
 
-The PNG path skips equal RGBA words and emits the same Sub-filtered zero runs, canonical DEFLATE codes and checksums as the installed codec. Odd widths, busy samples and streams exceeding the scratch limit go through the general codec. The fast path keeps a 525,312-byte output buffer, small code tables and a trimmed result. It produced 91,839 bytes on the original image and 325,498 on tiles. Neither run initialized WebAssembly. Tiled PNG improved at the median but had a worse tail. Noisy PNG took longer overall, including a 106.9 ms outlier. It used the existing codec, which reached 85,458,944 bytes of linear memory for a 16,780,612-byte file. A reused worker can retain that memory for two idle seconds.
-
-The TGA path proves that the default format must be true color before combining packet detection, bottom-up traversal and channel conversion. Otherwise the general codec retains palette, gray and packed choices. The original, tiled and noisy outputs were 165,513, 327,716 and 16,810,002 bytes. For busy input the encoder can use the final output array directly. Compressible images start at 64 KiB, grow as needed and copy the used range. The worker entry grew from 4,379 to 8,091 bytes, or 1,968 to 3,705 gzip. Figures exclude the lazy TGA module, existing PNG WebAssembly asset, browser overhead and the 16 MiB transferable input.
+The files are byte for byte what the main thread wrote before. A save takes about as long as it did, but the longest gap between frames stays near 17 ms however busy the image is. At 6× throttling the PNG gap reaches 36 ms at p95. The noisy PNG grows the codec to 85,458,944 bytes of linear memory for a 16,780,612-byte file. A reused worker can retain that for two idle seconds.
 
 ### PNG stages
 
-Median / p95 in milliseconds. Copy includes host preparation. Queue includes any worker startup remaining after the host posts the pixels. Codec includes the run probe. Cross-context rounding is about 0.1 ms. Chromium throttling affects the main thread and workers differently from physical hardware.
+Median / p95 in milliseconds. Copy includes host preparation. Queue includes any worker startup remaining after the host posts the pixels. Cross-context rounding is about 0.1 ms. Chromium throttling affects the main thread and workers differently from physical hardware.
 
-| Stage    | Warm        | Cold         | 6× warm       | Noise cold    |
-| -------- | ----------- | ------------ | ------------- | ------------- |
-| spawn    | 0.00 / 0.00 | 0.10 / 0.20  | 0.00 / 0.00   | 0.10 / 0.20   |
-| copy     | 1.10 / 1.40 | 1.35 / 2.30  | 10.85 / 30.30 | 1.30 / 1.60   |
-| yieldMs  | 0.00 / 0.00 | 0.00 / 0.60  | 0.45 / 0.70   | 0.00 / 0.00   |
-| transfer | 0.00 / 0.10 | 0.00 / 0.10  | 0.10 / 1.10   | 0.00 / 0.10   |
-| queue    | 0.10 / 0.20 | 6.15 / 11.30 | 0.10 / 0.10   | 2.60 / 4.00   |
-| init     | 0.00 / 0.00 | 0.00 / 0.00  | 0.00 / 0.00   | 1.60 / 3.00   |
-| codec    | 2.20 / 4.00 | 5.55 / 6.30  | 3.55 / 7.70   | 54.40 / 58.00 |
-| back     | 0.10 / 2.00 | 0.05 / 0.20  | 1.65 / 7.40   | 0.20 / 0.40   |
-| finish   | 0.00 / 0.00 | 0.00 / 0.10  | 0.05 / 0.30   | 0.00 / 0.10   |
-| dispatch | 1.10 / 1.40 | 1.35 / 2.50  | 3.55 / 18.90  | 1.40 / 1.70   |
+| Stage    | Warm          | Cold          | 6× warm       | Noise cold    |
+| -------- | ------------- | ------------- | ------------- | ------------- |
+| spawn    | 0.00 / 0.00   | 0.10 / 0.30   | 0.00 / 0.00   | 0.10 / 0.20   |
+| copy     | 1.75 / 4.50   | 1.70 / 2.00   | 14.10 / 35.80 | 1.90 / 1.90   |
+| yieldMs  | 0.00 / 0.10   | 0.00 / 0.00   | 0.20 / 0.70   | 0.00 / 0.00   |
+| transfer | 0.00 / 0.10   | 0.00 / 0.10   | 0.10 / 0.10   | 0.10 / 0.10   |
+| queue    | 0.20 / 0.20   | 2.10 / 2.40   | 0.15 / 0.20   | 2.30 / 5.30   |
+| init     | 0.00 / 0.10   | 1.60 / 2.50   | 0.00 / 0.10   | 1.70 / 1.80   |
+| codec    | 19.60 / 20.50 | 21.20 / 22.10 | 20.00 / 20.90 | 74.00 / 75.10 |
+| back     | 0.00 / 0.10   | 0.20 / 0.20   | 0.35 / 0.50   | 0.10 / 0.30   |
+| finish   | 0.10 / 0.10   | 0.10 / 0.20   | 0.00 / 0.10   | 0.10 / 0.20   |
+| dispatch | 1.75 / 4.20   | 1.80 / 2.30   | 2.30 / 20.60  | 2.00 / 2.10   |
 
 ## Check a physical display
 
@@ -154,7 +152,7 @@ node apps/ide/bench/texture/portable.mjs /tmp/texture-device-check.html
 
 Open the resulting single HTML file in a browser on the device. If a file viewer blocks scripts, serve the same file from a trusted static site. Enable high refresh rate, keep the page foregrounded and run the five-second sweep. Then drag continuously for five seconds. Record device, OS, browser, refresh setting and both reports. Confirm that the worker count matches the PNG count. The page measures real sprite edits, IDE history, canvas draw submission and periodic PNG encoding. It reports callback frequency, p50 / p95 / max intervals, gaps over 12.5 ms and the age of the latest pointer sample when drawing finishes. Compare with 8.33 ms per frame at 120 Hz. Callback cadence alone cannot establish input-to-photon latency.
 
-The portable file ran directly from disk on desktop Chrome at DPR 3. It recorded 301 edits and 12 worker PNGs in five seconds, with 16.7 / 17.3 / 17.7 ms callback gaps. The emulated touch run had 224 edits, 12 worker PNGs, 16.7 / 17.3 / 17.8 ms gaps and 0.1 / 0.2 / 1.2 ms from edit to draw submission. The latest touch sample was 19.1 / 32.4 / 33.6 ms old at submission. All attached displays were 60 Hz and no physical phone was available.
+The same page on desktop Chrome at DPR 3 recorded 301 edits and 12 worker PNGs in five seconds, with 16.7 / 17.5 / 18.7 ms callback gaps. The emulated touch run had 234 edits, 12 worker PNGs, 16.7 / 17.4 / 18.5 ms gaps and 0.3 / 0.8 / 2.1 ms from edit to draw submission. The latest touch sample was 19.1 / 33.8 / 34.9 ms old at submission. All attached displays were 60 Hz and no physical phone was available.
 
 ## What still scales with image size
 
