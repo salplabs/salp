@@ -31,8 +31,13 @@ export class Edits<T extends Lines = Text> {
 
   /** What an {@link EditorDocument} takes. */
   finish(this: Edits<Text>): Changes {
-    const { text } = this.tape
-    return this.sorted().map(({ from, to, insert }) => ({ from, to, insert: text.create(insert) }))
+    let text = this.tape.text.create('')
+    let last = ''
+    // The same value often goes to many places, and these can share it.
+    return this.sorted().map(({ from, to, insert }) => {
+      if (insert !== last) text = text.create((last = insert))
+      return { from, to, insert: text }
+    })
   }
 
   private write(from: number, to: number, insert: string): void {

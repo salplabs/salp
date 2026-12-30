@@ -433,3 +433,22 @@ it('reads an item again that has lost its start while the text was broken', () =
   expect(tape.isBroken).toBe(false)
   expect(dump(tape)).toEqual(dump(new Tape(document.text, new Strings())))
 })
+
+it('takes the numbers and words that JSON has, and no others', () => {
+  const parts = ['0', '1', '10', '01', '-0', '-', '.5', '1.', '1.5', '1.50.', '0.0', '1.5e3', '1e']
+  parts.push('1E-2', '1.e1', '0x1', '1a', 'true', 'truer', 'null', 'nul', '-true', '1-1', '+1')
+  for (const part of parts) {
+    let value: unknown
+    let isBroken = false
+    try {
+      value = JSON.parse(part)
+    } catch {
+      isBroken = true
+    }
+    for (const source of [part, `[${part}]`, `{"a": ${part} , "b":0}`]) {
+      const tape = new Tape<string>(source, new Strings())
+      expect(tape.isBroken, source).toBe(isBroken)
+      if (!isBroken && source === part) expect(tape.value(0)).toBe(value)
+    }
+  }
+})

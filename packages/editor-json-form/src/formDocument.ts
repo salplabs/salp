@@ -25,7 +25,7 @@ import { lineOf, typeOf, type ValueType } from './formText'
 import { humanizeKey, jsonValueType, schemaValueTypes, starterValue } from './formValues'
 import { validateDynamicKey, type FormFix, type FormIssue } from './formValidation'
 import { ABSENT, COMMENT, FIELD, PROBLEM, Rows } from './rows'
-import { Shapes } from './shapes'
+import { Shapes, type Shape } from './shapes'
 import { entryBehind, literalPattern, scanText } from './textSearch'
 
 /** What a form remembers about a value, wherever the value goes. */
@@ -137,7 +137,7 @@ export class FormDocument {
   private entries = new Int32Array(64)
   /** How many values had the number before. */
   private uses = new Int32Array(64)
-  private readonly models: (FormSchema | null | undefined)[] = []
+  private readonly models: (Shape | null | undefined)[] = []
   /** The version of the text that the model is an answer for. */
   private modelVersions = new Int32Array(64)
   private readonly spare: number[] = []
@@ -485,16 +485,15 @@ export class FormDocument {
   // Schemas
 
   /** What the members of a group have to look like. */
-  shapeOf(entry: number, declared: FormSchema | null): FormSchema | null {
+  shapeOf(entry: number, declared: FormSchema | null): Shape | null {
     const id = this.tags.of(entry)
     const model = id === NONE ? null : this.models[id]
-    if (model?.items) return declared ? withItemMembers(declared, model) : model
-    return model && (model.properties.length || model.dynamic) ? model : declared
-  }
-
-  memberSchema(shape: FormSchema | null, entry: number): FormSchema | null {
-    if (!shape) return null
-    return this.shapes.of(shape).member(this.tape.key(entry))
+    if (model) {
+      const { items, properties, dynamic } = model.schema
+      if (items) return declared ? this.shapes.of(withItemMembers(declared, model.schema)) : model
+      if (properties.length || dynamic) return model
+    }
+    return declared && this.shapes.of(declared)
   }
 
   /** What a value has to look like, from its row or by going there from the outside. */
@@ -504,7 +503,7 @@ export class FormDocument {
     for (let at = entry; at !== NONE; at = tape.parent(at)) path.push(at)
     let schema: FormSchema | null = null
     for (let index = path.length - 2; index >= 0; index--)
-      schema = this.memberSchema(this.shapeOf(path[index + 1]!, schema), path[index]!)
+      schema = this.shapeOf(path[index + 1]!, schema)?.member(tape.key(path[index]!)) ?? null
     return schema
   }
 
@@ -552,7 +551,8 @@ export class FormDocument {
       const entry = this.entryOf(handle)
       if (entry === NONE) return
       const id = this.tags.of(entry)
-      const model = models[index]!
+      // Answers repeat the same few kinds, which are looked up here and not with every listing.
+      const model = models[index] ? this.shapes.of(models[index]) : null
       if (groups.length <= MOST_GROUPS && (this.models[id] ?? null) !== model) groups.push(entry)
       this.models[id] = model
       this.modelVersions[id] = version
@@ -718,15 +718,32 @@ export class FormDocument {
     else this.ownMatch.fill(0)
     const own = this.ownMatch
     const literal = literalPattern(needle)
-    let entry = 0
-    scanText(text, new RegExp(literal, 'gi'), needle, last => {
-      const at = last - needle.length + 1
-      entry = entryBehind(tape, entry, at)
-      if (entry === count) return text.length
-      if (tape.memberStart(entry) > at) return at + 1
-      own[entry] = 1
-      return tape.kind(entry) <= ARRAY ? tape.start(entry) + 1 : tape.end(entry)
-    })
+    const pattern = new RegExp(literal, 'gi')
+    const look = (letter?: string) => {
+      let entry = 0
+      let next = 0
+      scanText(text, needle, (piece, offset, before) => {
+        for (;;) {
+          let at = Math.max(0, next - offset)
+          if (letter) at = piece.indexOf(letter, at)
+          else {
+            pattern.lastIndex = at
+            at = pattern.test(piece) ? pattern.lastIndex - needle.length : NONE
+          }
+          if (at < 0 || (at += offset) >= before) return
+          entry = entryBehind(tape, entry, at)
+          if (entry === count) next = text.length
+          else if (tape.memberStart(entry) > at) next = at + 1
+          else {
+            own[entry] = 1
+            next = tape.kind(entry) <= ARRAY ? tape.start(entry) + 1 : tape.end(entry)
+          }
+        }
+      })
+    }
+    // A single letter is almost everywhere, and a pattern takes longer to find the next one.
+    if (needle.length > 1 || needle > '~') look()
+    else for (const letter of new Set([needle, needle.toUpperCase()])) look(letter)
     this.namePattern = new RegExp(literal.replaceAll(' ', '_'), 'i')
     this.titlePattern = new RegExp(literal, 'i')
     const held = this.entryOf(this.held)
@@ -794,16 +811,15 @@ export class FormDocument {
     const { tape } = this
     const model = this.models[this.tags.of(owner)]
     if (!model || tape.kind(owner) !== OBJECT) return 0
-    const shape = this.shapes.of(model)
-    const places = shape.suggested
+    const places = model.suggested
     if (!places.length) return 0
     tape.visit(owner)
     let count = 0
     for (let i = 0; i < places.length; i++) {
       const place = places[i]!
       if (
-        !tape.has(shape.keys[place]!) &&
-        shape.matches(place, this.namePattern, this.titlePattern)
+        !tape.has(model.keys[place]!) &&
+        model.matches(place, this.namePattern, this.titlePattern)
       )
         count++
     }
@@ -980,13 +996,12 @@ export class FormDocument {
 
   private listMembers(
     owner: number,
-    shape: FormSchema | null,
+    shape: Shape | null,
     depth: number,
     parent: number,
     isWhole: boolean
   ): void {
     const { tape, matches, isPaged } = this
-    const known = shape?.properties.length ? this.shapes.of(shape) : null
     const end = tape.after(owner)
     const comments = !matches && this.comments?.count ? this.comments : null
     let index = 0
@@ -999,9 +1014,7 @@ export class FormDocument {
         comments.start(this.comment) < tape.start(at)
       )
         this.commentsBefore(tape.start(at), owner, depth, parent)
-      const schema = known
-        ? known.member(tape.key(at))
-        : ((tape.key(at) < 0 ? shape?.items : shape?.dynamic?.schema) ?? null)
+      const schema = shape && shape.member(tape.key(at))
       const row = this.add(at, depth, parent, index, schema)
       if (
         tape.kind(at) <= ARRAY &&
@@ -1038,21 +1051,20 @@ export class FormDocument {
   }
 
   /** Settings that have to be there, and those that somebody is looking for. */
-  private listAbsent(owner: number, shape: FormSchema | null, depth: number, parent: number): void {
-    if (!shape?.properties.length || !this.canEdit || shape.readOnly) return
-    const known = this.shapes.of(shape)
+  private listAbsent(owner: number, shape: Shape | null, depth: number, parent: number): void {
+    if (!shape?.keys.length || !this.canEdit || shape.schema.readOnly) return
     const isSearch = !!this.matches
     if (isSearch && !this.hasFlag(owner, OFFERS)) return
-    const places = isSearch ? known.suggested : this.showsAll ? known.shown : known.required
+    const places = isSearch ? shape.suggested : this.showsAll ? shape.shown : shape.required
     if (!places.length) return
     this.tape.visit(owner)
     for (let i = 0; i < places.length; i++) {
       const place = places[i]!
       if (
-        !this.tape.has(known.keys[place]!) &&
-        (!isSearch || known.matches(place, this.namePattern, this.titlePattern))
+        !this.tape.has(shape.keys[place]!) &&
+        (!isSearch || shape.matches(place, this.namePattern, this.titlePattern))
       )
-        this.target.add(ABSENT, owner, depth, parent, place, shape)
+        this.target.add(ABSENT, owner, depth, parent, place, shape.schema)
     }
   }
 
@@ -1064,7 +1076,7 @@ export class FormDocument {
     let index = 0
     for (let at = owner + 1; at < end; at = tape.after(at), index++) {
       if (matches![tape.after(at)] === matches![at]) continue
-      const schema = this.memberSchema(shape, at)
+      const schema = shape && shape.member(tape.key(at))
       if (ownMatch[at]) this.add(at, 0, NONE, index, schema)
       if (tape.kind(at) <= ARRAY) this.listMatches(at, schema)
     }
@@ -1434,14 +1446,14 @@ export class FormDocument {
     const shape = this.shapeOf(owner, this.schemaAt(owner))
     if (!shape || tape.kind(owner) !== OBJECT) return []
     const found: Candidate[] = []
-    const known = this.shapes.of(shape)
+    const { schema, suggested, keys } = shape
     tape.visit(owner)
-    for (const place of known.suggested)
-      if (!tape.has(known.keys[place]!)) found.push(shape.properties[place]!)
-    const { dynamic } = shape
+    for (const place of suggested)
+      if (!tape.has(keys[place]!)) found.push(schema.properties[place]!)
+    const { dynamic } = schema
     if (dynamic)
       for (const name of dynamic.keySuggestions)
-        if (tape.named(owner, name) === NONE && !propertyOf(shape, name))
+        if (tape.named(owner, name) === NONE && !propertyOf(schema, name))
           found.push({ name, schema: dynamic.schema })
     return found
   }
@@ -1544,8 +1556,8 @@ export class FormDocument {
     const part = new Tape('{' + body + '}', new Strings())
     if (part.isBroken || part.count < 2 || part.after(1) !== part.count) return ambiguous
     const name = part.strings.text(part.key(1))
-    const shape = this.shapeOf(owner, this.schemaAt(owner))
-    if ((propertyOf(shape, name)?.schema ?? shape?.dynamic?.schema)?.readOnly)
+    const schema = this.shapeOf(owner, this.schemaAt(owner))?.schema ?? null
+    if ((propertyOf(schema, name)?.schema ?? schema?.dynamic?.schema)?.readOnly)
       return 'This setting is read-only.'
     let previous = NONE
     let next = NONE
@@ -1648,7 +1660,7 @@ export class FormDocument {
   /** What a new item of a list starts with. */
   itemStarter(list: number): unknown {
     const { tape } = this
-    const items = this.shapeOf(list, this.schemaAt(list))?.items ?? null
+    const items = this.shapeOf(list, this.schemaAt(list))?.schema.items ?? null
     if (items) return starterValue(items)
     // Without a schema, it is of the same kind as the last one.
     const last = tape.lastOf(list)
