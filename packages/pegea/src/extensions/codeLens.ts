@@ -109,11 +109,18 @@ export function codeLens(view: EditorView, source: LensSource) {
     lastBase = vertical.base
     lastLayout = layout.version
     const h = height()
-    // Rotate only the slot crossing the viewport edge.
-    if (n && matches(0, 1)) pool.push(pool.shift()!)
-    else if (n > 1 && matches(1, 0)) pool.unshift(n > pool.length ? create() : pool.pop()!)
+    while (pool.length < n) pool.push(create())
+    // Lenses that stay on the screen keep their slot, however many others left or came above.
+    let left = 0,
+      came = 0
+    while (left < used && !matches(0, left)) left++
+    if (left < used) pool.push(...pool.splice(0, left))
+    else {
+      while (came < n && !matches(came, 0)) came++
+      pool.unshift(...pool.splice(n - came, came))
+    }
     for (let i = 0; i < n; i++) {
-      const action = (pool[i] ??= create())
+      const action = pool[i]!
       const reuse = matches(i, i)
       if (!reuse) {
         changed = true

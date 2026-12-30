@@ -302,3 +302,59 @@ it('retains unresolved heights and the overlapping labels while scrolling throug
     vi.useRealTimers()
   }
 })
+
+it.each([true, false])('keeps the labels in view when scrolling far, edited: %s', async edited => {
+  stubPage()
+  vi.useFakeTimers()
+  vi.stubGlobal(
+    'IntersectionObserver',
+    class {
+      observe() {}
+      disconnect() {}
+    }
+  )
+  const { model, view } = createEditor('abc\n'.repeat(100))
+  const lines = Int32Array.from({ length: 60 }, (_, i) => i)
+  const lens = codeLens(view, {
+    places: async () => ({
+      ids: lines,
+      lines,
+      positions: lines.map(line => model.text.lineStart(line))
+    }),
+    counts: async rows => rows.map(id => id + 1),
+    label: n => n + ' files',
+    open: vi.fn()
+  })
+  const buttons = () =>
+    new Map(
+      [...view.blockLayer.querySelectorAll('button')]
+        .filter(button => button.textContent)
+        .map(button => [button.textContent, button])
+    )
+  const scrollTo = async (line: number) => {
+    view.scrollToLine(line)
+    view.flush()
+    await vi.advanceTimersByTimeAsync(120)
+    view.flush()
+  }
+  try {
+    await vi.advanceTimersByTimeAsync(700)
+    for (const by of [3, -3, 2, -1]) {
+      await scrollTo(20)
+      const before = [...buttons()]
+      expect(before.length).toBeGreaterThan(4)
+      if (edited) model.edit({ changes: [{ from: 0, to: 0, insert: model.text.create('!') }] })
+      view.scrollToLine(20 + by)
+      view.flush()
+      const after = buttons()
+      const kept = by > 0 ? before.slice(by) : before.slice(0, by)
+      for (const [label, button] of kept) expect(after.get(label)).toBe(button)
+      await vi.advanceTimersByTimeAsync(700)
+    }
+  } finally {
+    lens.dispose()
+    view.dispose()
+    model.dispose()
+    vi.useRealTimers()
+  }
+})
