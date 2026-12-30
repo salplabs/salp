@@ -35,7 +35,6 @@ fn written_images_read_back() {
                 .flat_map(|i| pixel(i).to_le_bytes())
                 .collect();
             let bytes = encode(width, &rgba);
-            assert_eq!(bytes[16], if kind == 1 { 24 } else { 32 });
             assert!(bytes.len() <= 18 + rgba.len() + (height * width.div_ceil(128)) as usize);
             let image = Image {
                 width,
@@ -45,6 +44,35 @@ fn written_images_read_back() {
             assert!(decode(&bytes).unwrap() == image, "{width}×{height}, {kind}");
         }
     }
+}
+
+#[test]
+fn the_smallest_format_is_written() {
+    let check = |pixel: &dyn Fn(u32) -> [u8; 4], format: [u8; 3], length: usize| {
+        let rgba: Vec<u8> = (0..64 * 64).flat_map(pixel).collect();
+        let bytes = encode(64, &rgba);
+        assert_eq!([bytes[1], bytes[2], bytes[16]], format);
+        assert_eq!(bytes.len(), length);
+        assert!(decode(&bytes).unwrap().rgba == rgba);
+    };
+    let packets = 64;
+    let mix = |i: u32, count: u32| (i * 7 % count) as u8;
+    // Exactly 256 colors have a map, and one more does not.
+    let colors = |count| move |i| [mix(i, count), 9, (i * 7 % count / 256) as u8, 255];
+    check(&colors(256), [1, 9, 8], 18 + 256 * 3 + packets + 4096);
+    check(&colors(257), [0, 10, 24], 18 + packets + 4096 * 3);
+    let clear = |i| [mix(i, 3), 1, 2, mix(i, 5)];
+    check(&clear, [1, 9, 8], 18 + 15 * 4 + packets + 4096);
+    // White is the highest color there is.
+    let white = |i| [[255; 4], [1, 2, 3, 4]][i as usize % 2];
+    check(&white, [1, 9, 8], 18 + 2 * 4 + packets + 4096);
+    let gray = |i| [mix(i, 251), mix(i, 251), mix(i, 251), 255];
+    check(&gray, [0, 11, 8], 18 + packets + 4096);
+    let mask = |i| [mix(i, 251), mix(i, 251), mix(i, 251), (i / 64) as u8];
+    check(&mask, [0, 11, 16], 18 + packets + 4096 * 2);
+    // One run for each row does not pay for a map.
+    let rows = |i| [(i / 64) as u8, 1, 2, 255];
+    check(&rows, [0, 10, 24], 18 + 64 * 4);
 }
 
 #[test]

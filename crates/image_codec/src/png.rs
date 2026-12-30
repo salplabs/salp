@@ -691,34 +691,29 @@ impl Expand {
 
 /// Undo the filter of `row`, which starts with its type, into `current`.
 fn unfilter(row: &[u8], current: &mut [u8], above: &[u8], bpp: usize) -> Result<(), Error> {
-    match bpp {
-        1 => unfilter_pixels::<1>(row, current, above),
-        2 => unfilter_pixels::<2>(row, current, above),
-        3 => unfilter_pixels::<3>(row, current, above),
-        4 => unfilter_pixels::<4>(row, current, above),
-        6 => unfilter_pixels::<6>(row, current, above),
-        _ => unfilter_pixels::<8>(row, current, above),
+    let (&filter, row) = row.split_first().ok_or(Error::Damaged)?;
+    let (current, above) = (&mut current[bpp..], &above[bpp..]);
+    match (filter, bpp) {
+        // These two are the same for every pixel size.
+        (0, _) => current.copy_from_slice(row),
+        (2, _) => {
+            for ((out, &byte), &up) in current.iter_mut().zip(row).zip(above) {
+                *out = byte.wrapping_add(up);
+            }
+        }
+        (5.., _) => return Err(Error::Damaged),
+        (_, 1) => unfilter_pixels::<1>(filter, row, current, above),
+        (_, 2) => unfilter_pixels::<2>(filter, row, current, above),
+        (_, 3) => unfilter_pixels::<3>(filter, row, current, above),
+        (_, 4) => unfilter_pixels::<4>(filter, row, current, above),
+        (_, 6) => unfilter_pixels::<6>(filter, row, current, above),
+        _ => unfilter_pixels::<8>(filter, row, current, above),
     }
+    Ok(())
 }
 
 #[inline]
-fn unfilter_pixels<const B: usize>(
-    row: &[u8],
-    current: &mut [u8],
-    above: &[u8],
-) -> Result<(), Error> {
-    let (&filter, row) = row.split_first().ok_or(Error::Damaged)?;
-    let current = &mut current[B..];
-    if filter == 0 {
-        current.copy_from_slice(row);
-        return Ok(());
-    }
-    if filter == 2 {
-        for ((out, &byte), &up) in current.iter_mut().zip(row).zip(&above[B..]) {
-            *out = byte.wrapping_add(up);
-        }
-        return Ok(());
-    }
+fn unfilter_pixels<const B: usize>(filter: u8, row: &[u8], current: &mut [u8], above: &[u8]) {
     // Rows of whole pixels: a pixel of less than a byte counts as one.
     let pixels = current.as_chunks_mut::<B>().0.iter_mut();
     let pixels = pixels.zip(row.as_chunks::<B>().0);
@@ -733,7 +728,7 @@ fn unfilter_pixels<const B: usize>(
             }
         }
         3 => {
-            for ((out, bytes), up) in pixels.zip(above[B..].as_chunks::<B>().0) {
+            for ((out, bytes), up) in pixels.zip(above.as_chunks::<B>().0) {
                 for i in 0..B {
                     let average = (u16::from(left[i]) + u16::from(up[i])) / 2;
                     left[i] = bytes[i].wrapping_add(average as u8);
@@ -741,9 +736,9 @@ fn unfilter_pixels<const B: usize>(
                 *out = left;
             }
         }
-        4 => {
+        _ => {
             let mut corner = [0; B];
-            for ((out, bytes), up) in pixels.zip(above[B..].as_chunks::<B>().0) {
+            for ((out, bytes), up) in pixels.zip(above.as_chunks::<B>().0) {
                 for i in 0..B {
                     left[i] = bytes[i].wrapping_add(paeth(left[i], up[i], corner[i]));
                 }
@@ -751,9 +746,7 @@ fn unfilter_pixels<const B: usize>(
                 *out = left;
             }
         }
-        _ => return Err(Error::Damaged),
     }
-    Ok(())
 }
 
 #[inline(always)]

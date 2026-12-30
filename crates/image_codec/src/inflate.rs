@@ -18,6 +18,8 @@ struct Code {
     /// stands for in the next, and then those literals or another symbol.
     fast: [u32; 1 << FAST],
     counts: [u16; 16],
+    /// The first code of more than `FAST` bits, and its index in `symbols`.
+    long: (i32, i32),
     symbols: [u16; 288],
 }
 
@@ -26,6 +28,7 @@ impl Code {
         Self {
             fast: [0; 1 << FAST],
             counts: [0; 16],
+            long: (0, 0),
             symbols: [0; 288],
         }
     }
@@ -48,6 +51,7 @@ impl Code {
             code <<= 1;
             offsets[size + 1] = offsets[size] + self.counts[size];
         }
+        self.long = (next[FAST + 1] as i32, i32::from(offsets[FAST + 1]));
         self.fast.fill(0);
         for (symbol, &length) in lengths.iter().enumerate() {
             let size = usize::from(length & 15);
@@ -94,8 +98,11 @@ impl Code {
     /// The entry of a longer code, without a count of literals.
     #[cold]
     fn walk(&self, mut bits: u64) -> Result<u32, Error> {
-        let (mut code, mut first, mut index) = (0, 0, 0);
-        for size in 1..16 {
+        // None of the shorter codes match.
+        let mut code = ((bits as u32).reverse_bits() >> (32 - FAST)) as i32 * 2;
+        let (mut first, mut index) = self.long;
+        bits >>= FAST;
+        for size in FAST + 1..16 {
             code |= (bits & 1) as i32;
             bits >>= 1;
             let count = i32::from(self.counts[size]);

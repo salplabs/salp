@@ -84,7 +84,7 @@ In two such isolated pairs the settled ArrayBuffer delta was 5,112,576 → 394,7
 
 ## File encoding in Chromium
 
-A PNG or TGA of 512² pixels or more is encoded in a worker that lives for one save. `salp_image_codec` compiles in about 2 ms, so there is no idle worker or loaded codec to keep. The host copies the pixels in 512 KiB chunks, yielding after roughly 2 ms and rechecking the revision on each read, so the codec cannot detach live history. The worker transfers the copy back as the immutable revision when needed. A smaller file, or a host that blocks workers, encodes on the main thread. JPEG keeps the browser canvas encoder.
+A PNG or TGA of 512² pixels or more is encoded in a worker that lives for one save. `salp_image_codec` compiles in about 2 ms while the host still copies the pixels, so there is no idle worker or loaded codec to keep. The host copies the pixels in 512 KiB chunks, yielding after roughly 2 ms and rechecking the revision on each read, so the codec cannot detach live history. The worker transfers the copy back as the immutable revision when needed. A smaller file, or a host that blocks workers, encodes on the main thread. JPEG keeps the browser canvas encoder.
 
 ### Reproduce
 
@@ -108,22 +108,22 @@ rm -r "$out"
 
 Headless desktop Chrome, 420 × 860 window, device scale factor 3, roughly 60 Hz. Warm runs start with a 512² warmup in each arm. Cold runs load a fresh page for each arm without warmup. They include initialization but may benefit from the browser’s HTTP and compiled-code caches. The original fixture assigns increasing values to clamped channels. Most pixels saturate, leaving long flat runs. The tiled fixture uses 64 × 8 blocks with changing colors and opacity. Noise uses deterministic pseudorandom RGBA. All images are 2048² with two linked edits. The table shows elapsed median / nearest-rank p95 / max and the median / p95 of the longest callback gap per save, in milliseconds. Gaps include refresh scheduling and vary with the phase of the first callback.
 
-| Sample         | Pairs | Elapsed control → worker                       | Gap control → worker          |
-| -------------- | ----: | ---------------------------------------------- | ----------------------------- |
-| PNG warm       |    20 | 4.90 / 7.30 / 7.50 → 9.40 / 13.30 / 13.50      | 6.55 / 16.00 → 16.50 / 17.40  |
-| TGA warm       |    20 | 4.65 / 5.20 / 5.50 → 9.90 / 11.80 / 12.10      | 7.95 / 17.10 → 13.40 / 16.80  |
-| PNG cold       |    10 | 7.50 / 12.60 / 12.60 → 10.15 / 14.40 / 14.40   | 12.60 / 16.60 → 13.20 / 17.30 |
-| TGA cold       |    10 | 7.50 / 9.30 / 9.30 → 9.80 / 10.40 / 10.40      | 16.45 / 16.80 → 16.15 / 16.90 |
-| PNG tiled warm |     8 | 5.65 / 6.00 / 6.00 → 10.80 / 13.30 / 13.30     | 6.75 / 16.30 → 16.25 / 17.20  |
-| TGA tiled warm |     8 | 5.00 / 5.40 / 5.40 → 10.05 / 11.70 / 11.70     | 8.70 / 11.40 → 16.70 / 17.50  |
-| PNG noise warm |     6 | 55.75 / 58.70 / 58.70 → 60.70 / 65.00 / 65.00  | 55.55 / 58.80 → 17.05 / 17.50 |
-| TGA noise warm |     6 | 11.95 / 12.10 / 12.10 → 16.85 / 18.30 / 18.30  | 11.95 / 16.20 → 16.80 / 18.20 |
-| PNG noise cold |     5 | 59.50 / 96.40 / 96.40 → 62.20 / 65.30 / 65.30  | 59.60 / 96.50 → 17.40 / 17.70 |
-| TGA noise cold |     5 | 15.60 / 16.60 / 16.60 → 18.30 / 18.70 / 18.70  | 16.60 / 17.00 → 16.70 / 17.50 |
-| PNG 6× warm    |     6 | 34.00 / 37.20 / 37.20 → 47.15 / 53.70 / 53.70  | 23.15 / 32.40 → 26.20 / 44.20 |
-| TGA 6× warm    |     6 | 36.00 / 42.40 / 42.40 → 27.60 / 51.40 / 51.40  | 24.95 / 36.00 → 18.10 / 39.60 |
+| Sample         | Pairs | Elapsed control → worker                      | Gap control → worker          |
+| -------------- | ----: | --------------------------------------------- | ----------------------------- |
+| PNG warm       |    20 | 4.90 / 5.10 / 5.10 → 9.95 / 11.90 / 12.50     | 12.10 / 17.40 → 16.70 / 17.20 |
+| TGA warm       |    20 | 6.20 / 8.80 / 8.90 → 11.65 / 13.70 / 13.70    | 6.60 / 10.60 → 16.70 / 17.40  |
+| PNG cold       |    10 | 7.60 / 14.50 / 14.50 → 10.15 / 14.60 / 14.60  | 13.70 / 16.60 → 13.20 / 16.70 |
+| TGA cold       |    10 | 8.75 / 9.30 / 9.30 → 10.95 / 12.60 / 12.60    | 16.20 / 16.70 → 16.65 / 16.80 |
+| PNG tiled warm |     8 | 5.70 / 6.60 / 6.60 → 10.45 / 12.90 / 12.90    | 8.35 / 16.60 → 16.35 / 17.20  |
+| TGA tiled warm |     8 | 5.20 / 8.40 / 8.40 → 10.10 / 11.40 / 11.40    | 6.55 / 17.20 → 13.50 / 17.40  |
+| PNG noise warm |     6 | 56.50 / 57.90 / 57.90 → 60.50 / 61.50 / 61.50 | 56.60 / 57.90 → 16.70 / 16.90 |
+| TGA noise warm |     6 | 10.85 / 11.50 / 11.50 → 16.45 / 16.60 / 16.60 | 10.90 / 16.60 → 16.70 / 16.80 |
+| PNG noise cold |     5 | 58.50 / 93.60 / 93.60 → 61.40 / 63.40 / 63.40 | 57.10 / 91.50 → 17.00 / 17.20 |
+| TGA noise cold |     5 | 13.70 / 14.00 / 14.00 → 15.90 / 16.30 / 16.30 | 16.50 / 16.70 → 16.30 / 17.30 |
+| PNG 6× warm    |    20 | 33.70 / 38.10 / 50.30 → 25.00 / 41.70 / 45.40 | 28.65 / 38.00 → 16.45 / 31.40 |
+| TGA 6× warm    |    20 | 47.10 / 59.60 / 61.20 → 32.70 / 47.80 / 76.80 | 39.85 / 58.50 → 17.00 / 30.70 |
 
-The worker costs a save about 5 ms and pays off on images that don't compress, where it keeps a 55 ms encode off the main thread. With `@jsquash/png` and `@lunapaint/tga-codec` in a reused worker, the warm medians were 21.90 ms for PNG, 65.90 ms for TGA and 82.55 ms for a noisy PNG.
+The worker costs a save about 5 ms and pays off on images that don't compress, where it keeps a 55 ms encode off the main thread. With `@jsquash/png` and `@lunapaint/tga-codec` in a reused worker, the warm medians were 21.90 ms for PNG, 65.90 ms for TGA and 82.55 ms for a noisy PNG. At 6× throttling they were 38.10 ms for PNG and 92.60 ms for TGA. Throttled runs vary a lot: use at least 20 pairs.
 
 ### PNG stages
 
@@ -131,16 +131,16 @@ Median / p95 in milliseconds. Copy includes host preparation. Queue includes any
 
 | Stage    | Warm        | Cold        | 6× warm       | Noise cold    |
 | -------- | ----------- | ----------- | ------------- | ------------- |
-| spawn    | 0.10 / 3.10 | 0.10 / 0.30 | 0.50 / 25.70  | 0.20 / 0.30   |
-| copy     | 1.90 / 2.70 | 1.80 / 3.20 | 13.55 / 19.90 | 2.00 / 2.90   |
-| yieldMs  | 0.00 / 0.10 | 0.00 / 0.20 | 1.10 / 1.80   | 0.00 / 0.20   |
-| transfer | 0.00 / 0.10 | 0.00 / 0.10 | 0.10 / 0.60   | 0.10 / 0.10   |
-| queue    | 1.70 / 2.10 | 1.85 / 4.00 | 4.25 / 9.30   | 1.90 / 2.30   |
-| init     | 2.15 / 2.40 | 2.25 / 3.00 | 2.65 / 3.20   | 2.60 / 3.40   |
-| codec    | 3.10 / 3.50 | 3.55 / 5.90 | 3.30 / 4.90   | 55.20 / 55.90 |
-| back     | 0.15 / 0.50 | 0.20 / 0.40 | 1.05 / 19.20  | 0.20 / 0.50   |
-| finish   | 0.00 / 0.10 | 0.00 / 0.10 | 0.10 / 0.60   | 0.00 / 0.20   |
-| dispatch | 2.00 / 5.20 | 2.00 / 2.50 | 4.25 / 28.40  | 2.20 / 2.60   |
+| spawn    | 0.10 / 0.20 | 0.15 / 0.30 | 0.20 / 12.20  | 0.20 / 0.30   |
+| copy     | 1.95 / 2.40 | 2.05 / 2.40 | 13.40 / 16.40 | 2.30 / 2.40   |
+| yieldMs  | 0.00 / 0.10 | 0.00 / 0.20 | 0.65 / 1.60   | 0.10 / 0.20   |
+| transfer | 0.00 / 0.10 | 0.10 / 0.20 | 0.10 / 0.80   | 0.10 / 0.10   |
+| queue    | 1.80 / 2.40 | 1.90 / 6.40 | 4.35 / 8.50   | 2.00 / 2.30   |
+| init     | 2.20 / 2.60 | 2.15 / 3.10 | 1.65 / 2.30   | 2.00 / 2.90   |
+| codec    | 3.40 / 3.80 | 3.45 / 3.90 | 3.45 / 4.10   | 54.90 / 55.90 |
+| back     | 0.10 / 0.30 | 0.30 / 0.40 | 0.85 / 5.80   | 0.20 / 0.40   |
+| finish   | 0.00 / 0.10 | 0.10 / 0.10 | 0.10 / 0.70   | 0.10 / 0.10   |
+| dispatch | 2.05 / 2.30 | 2.20 / 2.50 | 3.25 / 15.10  | 2.30 / 2.60   |
 
 ## Check a physical display
 

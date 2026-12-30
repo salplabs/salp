@@ -1,10 +1,59 @@
-//! Every TGA format in, run-length encoded true color out.
+//! Every TGA format in, the smallest of a few run-length encoded ones out.
 
 use alloc::vec::Vec;
 
 use crate::{blank, run, Error, Image};
 
-/// Encode `width`-wide rows of RGBA, with alpha only if a pixel needs it.
+/// Up to 256 colors in the order they came up.
+struct Palette {
+    colors: [[u8; 4]; 256],
+    count: usize,
+    /// The same as numbers from low to high, then the highest one.
+    sorted: [u32; 256],
+    /// Where each of `sorted` is in `colors`.
+    places: [u8; 256],
+}
+
+impl Palette {
+    /// The place of `color`, unless it would be the 257th.
+    #[inline(always)]
+    fn place(&mut self, color: [u8; 4]) -> Option<u8> {
+        let key = u32::from_le_bytes(color);
+        let (mut at, mut step) = (0, self.count.next_power_of_two() / 2);
+        while step > 0 {
+            at += if self.sorted[(at + step - 1) & 255] < key {
+                step
+            } else {
+                0
+            };
+            step /= 2;
+        }
+        if at < self.count && self.sorted[at & 255] == key {
+            return Some(self.places[at & 255]);
+        }
+        self.add(at, color)
+    }
+
+    #[cold]
+    fn add(&mut self, mut at: usize, color: [u8; 4]) -> Option<u8> {
+        let key = u32::from_le_bytes(color);
+        let count = self.count;
+        if count == 256 {
+            return None;
+        }
+        // The search does not look at the last one.
+        at += usize::from(at < count && self.sorted[at] < key);
+        self.sorted.copy_within(at..count, at + 1);
+        self.places.copy_within(at..count, at + 1);
+        self.sorted[at] = key;
+        self.places[at] = count as u8;
+        self.colors[count] = color;
+        self.count += 1;
+        Some(count as u8)
+    }
+}
+
+/// Encode `width`-wide rows of RGBA.
 ///
 /// # Panics
 /// Unless `rgba` has whole rows and at least one, of at most 65535 pixels.
@@ -15,55 +64,132 @@ pub fn encode(width: u32, rgba: &[u8]) -> Vec<u8> {
     assert!(pixels.len().is_multiple_of(columns));
     let rows = pixels.len() / columns;
     assert!(columns <= 65535 && rows <= 65535);
-    let opaque = pixels
-        .chunks(1024)
-        .all(|part| part.iter().fold(255, |all, pixel| all & pixel[3]) == 255);
+    let (mut alpha, mut tint) = (255, 0);
+    for part in pixels.chunks(1024) {
+        for &[r, g, b, a] in part {
+            alpha &= a;
+            tint |= (r ^ g) | (g ^ b);
+        }
+        if alpha < 255 && tint > 0 {
+            break;
+        }
+    }
+    let (opaque, gray) = (alpha == 255, tint == 0);
 
     let mut out = Vec::with_capacity(1024 + rgba.len() / 8);
-    out.extend_from_slice(&[0, 0, 10, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+    out.resize(12, 0);
     out.extend_from_slice(&(columns as u16).to_le_bytes());
     out.extend_from_slice(&(rows as u16).to_le_bytes());
-    out.extend_from_slice(if opaque { &[24, 0] } else { &[32, 8] });
-    if opaque {
-        packets::<3>(pixels, columns, &mut out);
+    out.extend_from_slice(&[0; 2]);
+    let (kind, depth) = if gray && opaque {
+        packets(pixels, columns, &mut out, |[level, ..]| Some([level]));
+        (11, 8)
+    } else if mapped(pixels, columns, opaque, &mut out) {
+        (9, 8)
+    } else if gray {
+        packets(pixels, columns, &mut out, |[level, _, _, a]| {
+            Some([level, a])
+        });
+        (11, 16)
+    } else if opaque {
+        packets(pixels, columns, &mut out, |[r, g, b, _]| Some([b, g, r]));
+        (10, 24)
     } else {
-        packets::<4>(pixels, columns, &mut out);
-    }
+        packets(pixels, columns, &mut out, |[r, g, b, a]| Some([b, g, r, a]));
+        (10, 32)
+    };
+    out[2] = kind;
+    out[16] = depth;
+    // How many of the bits are alpha. A color map has its own.
+    out[17] = match depth {
+        16 | 32 => 8,
+        _ => 0,
+    };
     out
 }
 
-fn packets<const B: usize>(pixels: &[[u8; 4]], columns: usize, out: &mut Vec<u8>) {
-    let color = |&[r, g, b, a]: &[u8; 4]| {
-        let bgra = [b, g, r, a];
-        core::array::from_fn::<u8, B, _>(|i| bgra[i])
+/// Write a color map and an index for each pixel, if that is smaller than the
+/// colors themselves.
+fn mapped(pixels: &[[u8; 4]], columns: usize, opaque: bool, out: &mut Vec<u8>) -> bool {
+    let size = if opaque { 3 } else { 4 };
+    let mut palette = Palette {
+        colors: [[0; 4]; 256],
+        count: 0,
+        sorted: [u32::MAX; 256],
+        places: [0; 256],
     };
+    // Leave room for the largest map. The actual one is known at the end.
+    let start = out.len();
+    out.resize(start + 256 * size, 0);
+    let uses = packets(pixels, columns, out, |pixel| Some([palette.place(pixel)?]));
+    let count = palette.count;
+    if uses.is_none_or(|uses| count * size >= uses * (size - 1)) {
+        out.truncate(start);
+        return false;
+    }
+    out[1] = 1;
+    out[5..7].copy_from_slice(&(count as u16).to_le_bytes());
+    out[7] = size as u8 * 8;
+    for (entry, [r, g, b, a]) in out[start..]
+        .chunks_exact_mut(size)
+        .zip(&palette.colors[..count])
+    {
+        entry.copy_from_slice(&[*b, *g, *r, *a][..size]);
+    }
+    let end = out.len();
+    out.copy_within(start + 256 * size..end, start + count * size);
+    out.truncate(end - (256 - count) * size);
+    true
+}
+
+/// Write what `color` makes of each pixel, until it has no answer. How many
+/// that were, unless it had none.
+#[inline]
+fn packets<const B: usize>(
+    pixels: &[[u8; 4]],
+    columns: usize,
+    out: &mut Vec<u8>,
+    mut color: impl FnMut([u8; 4]) -> Option<[u8; B]>,
+) -> Option<usize> {
+    let mut uses = 0;
+    // Two single bytes are smaller than ending a packet for a run.
+    let shortest = if B == 1 { 3 } else { 2 };
     // Rows go from the bottom up, and packets end with their row.
     for mut row in pixels.chunks_exact(columns).rev() {
         while let Some(&pixel) = row.first() {
             let mut count = run(row, pixel);
-            if count > 1 {
+            if count >= shortest {
                 row = &row[count..];
+                let color = color(pixel)?;
                 while count > 0 {
                     let part = count.min(128);
                     out.push(127 + part as u8);
-                    out.extend_from_slice(&color(&pixel));
+                    out.extend_from_slice(&color);
+                    uses += 1;
                     count -= part;
                 }
                 continue;
             }
-            // Single pixels up to the next pair.
+            // Single pixels up to the next run.
             let part = &row[..row.len().min(128)];
-            let pair = part.array_windows().position(|[a, b]| a == b);
-            let (single, rest) = row.split_at(pair.unwrap_or(part.len()));
+            let next = if B == 1 {
+                part.array_windows().position(|[a, b, c]| a == b && b == c)
+            } else {
+                part.array_windows().position(|[a, b]| a == b)
+            };
+            let (single, rest) = row.split_at(next.unwrap_or(part.len()));
             out.push(single.len() as u8 - 1);
+            uses += single.len();
             let start = out.len();
             out.resize(start + single.len() * B, 0);
-            for (bytes, pixel) in out[start..].as_chunks_mut::<B>().0.iter_mut().zip(single) {
-                *bytes = color(pixel);
+            for (bytes, &pixel) in out[start..].as_chunks_mut::<B>().0.iter_mut().zip(single) {
+                let color = color(pixel)?;
+                *bytes = color;
             }
             row = rest;
         }
     }
+    Some(uses)
 }
 
 const fn wide(value: u16) -> u8 {
