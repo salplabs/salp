@@ -565,7 +565,6 @@ enum Published {
 /// A closed project file's diagnostic state.
 #[derive(Debug, Default)]
 struct ClosedFile {
-    queued: bool,
     in_flight: Option<Arc<AtomicBool>>,
     published: Published,
     cached_wire: Option<(String, Vec<u8>)>,
@@ -573,8 +572,7 @@ struct ClosedFile {
 
 impl Slot for ClosedFile {
     fn is_idle(&self) -> bool {
-        !self.queued
-            && self.in_flight.is_none()
+        self.in_flight.is_none()
             && self.published == Published::Nothing
             && self.cached_wire.is_none()
     }
@@ -599,9 +597,8 @@ impl Slot for ClosedFile {
 pub(crate) struct WorkspaceDiagnosticScheduler {
     pub(crate) wake: BackgroundWake,
     worker: Option<WorkerPool<DiagnosticJob, DiagnosticResult>>,
+    /// Closed files by path; the queued ones are left to analyze.
     files: Slots<ClosedFile>,
-    /// Files left to analyze, in descending path order: the next is last.
-    queue: Vec<SlotId>,
     /// Files whose job the workers hold; at most the pool's queue capacity.
     in_flight: Vec<SlotId>,
     /// The last dispatch found the pool's queues full. Queued files then
@@ -673,7 +670,7 @@ impl WorkspaceDiagnosticScheduler {
 
     pub(crate) fn has_work(&self) -> bool {
         self.enabled()
-            && (self.sweep.is_some() || !self.queue.is_empty() || !self.in_flight.is_empty())
+            && (self.sweep.is_some() || self.files.has_queued() || !self.in_flight.is_empty())
     }
 
     /// When a poll can next make progress, given when closed-file work may
@@ -683,10 +680,10 @@ impl WorkspaceDiagnosticScheduler {
         if !self.enabled() {
             return None;
         }
-        let queued = (!self.queue.is_empty() && !self.saturated).then_some(resume);
+        let queued = (self.files.has_queued() && !self.saturated).then_some(resume);
         let sweep = self
             .sweep
-            .filter(|_| self.queue.is_empty() && self.in_flight.is_empty())
+            .filter(|_| !self.files.has_queued() && self.in_flight.is_empty())
             .map(|(due, _)| {
                 let due = due.max(resume);
                 // A sweep waiting for the index worker plans anyway once the
@@ -703,7 +700,6 @@ impl WorkspaceDiagnosticScheduler {
         for id in self.in_flight.drain(..) {
             cancel(&mut self.files.get_mut(id).in_flight);
         }
-        self.queue.clear();
         self.saturated = false;
         let files = std::mem::take(&mut self.files);
         for id in files.ids() {
@@ -784,34 +780,17 @@ impl WorkspaceDiagnosticScheduler {
 
     #[cfg(test)]
     pub(crate) fn queued_and_in_flight(&self) -> (usize, usize) {
-        (self.queue.len(), self.in_flight.len())
+        (self.files.queued("").0, self.in_flight.len())
     }
 
-    /// Queue `id` in path order, once.
-    fn enqueue(&mut self, id: SlotId) {
+    /// An edit can supersede an uncollected result. Retire its job before
+    /// dispatch can replace the flag used to match that result.
+    fn supersede(&mut self, id: SlotId) {
         let file = self.files.get_mut(id);
-        // An edit can supersede an uncollected result. Retire its slot
-        // before dispatch can replace the flag used to match that result.
         if file.in_flight.is_some() {
             cancel(&mut file.in_flight);
             self.in_flight.retain(|&running| running != id);
         }
-        if std::mem::replace(&mut file.queued, true) {
-            return;
-        }
-        let files = &self.files;
-        let path = files.key(id);
-        let position = self
-            .queue
-            .binary_search_by(|&queued| path.cmp(files.key(queued)))
-            .unwrap_or_else(|position| position);
-        self.queue.insert(position, id);
-    }
-
-    fn dequeue(&mut self) -> Option<SlotId> {
-        let id = self.queue.pop()?;
-        self.files.get_mut(id).queued = false;
-        Some(id)
     }
 
     /// An edit is about to write the database. Queued and running jobs each
@@ -820,7 +799,7 @@ impl WorkspaceDiagnosticScheduler {
     pub(crate) fn yield_to_edit(&mut self) {
         for id in std::mem::take(&mut self.in_flight) {
             cancel(&mut self.files.get_mut(id).in_flight);
-            self.enqueue(id);
+            self.files.requeue(id);
         }
         if let Some(worker) = &mut self.worker {
             worker.drop_waiting(DiagnosticJob::is_cancelled);
@@ -833,19 +812,19 @@ impl WorkspaceDiagnosticScheduler {
     /// A project file's text changed on disk (or it was created or deleted).
     pub(crate) fn file_changed(&mut self, relative_path: &str) {
         if self.enabled() {
-            let id = self.files.intern(relative_path);
-            self.enqueue(id);
+            if let Some(id) = self.files.queue(relative_path) {
+                self.supersede(id);
+            }
         }
     }
 
     /// An editor opened the file; its own diagnostics replace ours.
     pub(crate) fn document_opened(&mut self, relative_path: &str) {
+        self.files.settle();
         let Some(id) = self.files.find(relative_path) else {
             return;
         };
-        if std::mem::take(&mut self.files.get_mut(id).queued) {
-            self.queue.retain(|&queued| queued != id);
-        }
+        self.files.unqueue(id);
         self.in_flight.retain(|&running| running != id);
         let file = self.files.get_mut(id);
         cancel(&mut file.in_flight);
@@ -858,7 +837,8 @@ impl WorkspaceDiagnosticScheduler {
     pub(crate) fn document_closed(&mut self, relative_path: &str) {
         if self.enabled() {
             let id = self.files.intern(relative_path);
-            self.enqueue(id);
+            self.supersede(id);
+            self.files.requeue(id);
             // The client still shows the editor's diagnostics.
             self.files.get_mut(id).published = Published::Editor;
         }
@@ -891,7 +871,7 @@ impl WorkspaceDiagnosticScheduler {
     pub(crate) fn finish_unchanged_edit(&mut self, analysis: &Analysis, deadline: Option<Instant>) {
         if !self.check_after_edit
             || self.sweep.is_none()
-            || !self.queue.is_empty()
+            || self.files.has_queued()
             || !self.in_flight.is_empty()
             || !can_dispatch(deadline)
         {
@@ -927,7 +907,7 @@ impl WorkspaceDiagnosticScheduler {
         let sweep_due = self.sweep.is_some_and(|(due, _)| force || due <= now);
         if dispatch
             && sweep_due
-            && self.queue.is_empty()
+            && !self.files.has_queued()
             && self.in_flight.is_empty()
             && self.index_ready(analysis, now)
         {
@@ -1029,15 +1009,10 @@ impl WorkspaceDiagnosticScheduler {
         // Script diagnostics depend on imported JSON and compiler/package
         // inputs too. Preserve those updates without re-running unrelated
         // Bedrock validation when declarations and settings stayed equal.
-        let queued = self.files.intern_sorted(closed.into_iter().filter(|path| {
+        self.files.queue_sorted(closed.into_iter().filter(|path| {
             !scripts_only
                 || salp_analysis::Language::detect(path, "") == salp_analysis::Language::Script
         }));
-        for &id in &queued {
-            self.files.get_mut(id).queued = true;
-        }
-        self.queue = queued;
-        self.queue.reverse();
     }
 
     fn dispatch(
@@ -1060,7 +1035,7 @@ impl WorkspaceDiagnosticScheduler {
                 self.saturated = true;
                 break;
             }
-            let Some(id) = self.dequeue() else {
+            let Some(id) = self.files.dequeue() else {
                 break;
             };
             let cancelled = Arc::new(AtomicBool::new(false));
@@ -1085,7 +1060,7 @@ impl WorkspaceDiagnosticScheduler {
                     self.in_flight.push(id);
                 }
                 Err(SubmitError::Full(_)) => {
-                    self.enqueue(id);
+                    self.files.requeue(id);
                     self.saturated = true;
                     break;
                 }
@@ -1176,7 +1151,7 @@ impl WorkspaceDiagnosticScheduler {
         if skip_sweep {
             self.sweep = None;
             self.sweep_started = true;
-            self.queue.clear();
+            self.files.clear_queue();
         }
         responses
     }
@@ -1203,9 +1178,7 @@ impl WorkspaceDiagnosticScheduler {
 
     #[cfg(test)]
     pub(crate) fn is_queued(&self, relative_path: &str) -> bool {
-        self.files
-            .find(relative_path)
-            .is_some_and(|id| self.files.get(id).queued)
+        self.files.queued(relative_path).1
     }
 }
 
