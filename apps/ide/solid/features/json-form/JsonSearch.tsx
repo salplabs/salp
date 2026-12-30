@@ -30,7 +30,9 @@ export function JsonSearch(props: { pane: JsonPane }) {
     const stop = props.pane.json.form.subscribe(() => {
       clearTimeout(timer)
       timer = setTimeout(() => {
-        if (matches()?.isStale) refresh()
+        if (!matches()?.isStale) return
+        refresh()
+        setMessage('')
       }, REST)
     })
     return () => {

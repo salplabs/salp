@@ -291,6 +291,24 @@ async function measure(browser, url, cpu) {
     },
     30
   )
+  await click(await centerOf('button[aria-label="Show replace"]'))
+  await pause(300)
+  for (const [name, field, word] of [
+    ['find strings', 'search', 'bench:gr'],
+    ['type a replacement', 'replace', 'somebody']
+  ]) {
+    await evaluate(`document.querySelector('[data-json-visual-editor] [name=${field}]').focus()`)
+    await run(
+      name,
+      16,
+      async index => {
+        const letter = word[index % word.length]
+        if (index % word.length === 0) await evaluate('document.activeElement.select()')
+        await send('Input.insertText', { text: letter })
+      },
+      30
+    )
+  }
   await press('Escape', 27)
   await pause(500)
   const at = await tabs()

@@ -401,6 +401,7 @@ describe('replacing strings', () => {
     expect(view.textContent).toContain('No results')
     await f.resource.undo()
     await waitFor(() => expect(view.textContent).toContain('1 of 2'))
+    expect(view.textContent).not.toContain('Replaced all')
     press(view, 'Replace all')
     expect(f.resource.document.text.toString()).toBe('["Fox","Fox"]')
   })
