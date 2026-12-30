@@ -66,7 +66,6 @@ pub struct Analysis {
     /// they would answer is out of date, so they stop.
     superseded: Arc<AtomicBool>,
     functions: Mutex<FunctionIndex>,
-    searches: Mutex<crate::navigation::Searches>,
     pub(crate) documents: BTreeMap<String, Document>,
     pub(crate) scripts: crate::typescript::ScriptCache,
     /// Index warmup left for idle polls on threadless hosts.
@@ -131,7 +130,6 @@ impl Analysis {
             rules: Arc::default(),
             superseded: Arc::default(),
             functions: Mutex::default(),
-            searches: Mutex::default(),
             documents: BTreeMap::new(),
             scripts: Default::default(),
             index_warmup: None,
@@ -267,10 +265,6 @@ impl Analysis {
             ProjectConfig::parse(&snapshot.config_source, &extensions)?
         };
         let previous = self.project.take();
-        *self
-            .searches
-            .get_mut()
-            .unwrap_or_else(PoisonError::into_inner) = Default::default();
         let root_uri = snapshot.root_uri.clone();
         // Editors of one file bind in turn: the one that wrote it goes last.
         let mut uris = self.documents.keys().cloned().collect::<Vec<_>>();
@@ -836,8 +830,7 @@ impl Analysis {
         word: &str,
     ) -> Option<Vec<lsp_types::Location>> {
         let input = self.project_input(uri)?;
-        let mut searches = self.searches.lock().unwrap_or_else(PoisonError::into_inner);
-        Some(searches.word_locations(&self.db, input, word))
+        Some(crate::navigation::word_locations(&self.db, input, word))
     }
 
     /// `.lang` keys and JSON string values equal to `key` across the project.
@@ -847,10 +840,7 @@ impl Analysis {
         key: &str,
     ) -> Vec<lsp_types::Location> {
         self.project_input(uri)
-            .map(|input| {
-                let mut searches = self.searches.lock().unwrap_or_else(PoisonError::into_inner);
-                searches.translation_locations(&self.db, input, key)
-            })
+            .map(|input| crate::navigation::translation_locations(&self.db, input, key))
             .unwrap_or_default()
     }
 

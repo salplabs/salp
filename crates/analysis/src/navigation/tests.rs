@@ -3,7 +3,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use lsp_types::{Location, Uri};
 use salp_text::LineIndex;
 
-use super::Searches;
+use super::{translation_locations, word_locations};
 use crate::documents::{
     byte_range_with_index, is_word_byte, json_string_values, word_starts_at, Language,
 };
@@ -117,7 +117,6 @@ fn concat<'a>(
 /// Every word, `.lang` key and JSON string value in `files`, plus `extra`
 /// needles, resolves exactly as the eager index did.
 fn assert_parity(
-    searches: &mut Searches,
     db: &SalpDatabase,
     input: ProjectWorkspaceInput,
     files: &[(String, String)],
@@ -155,7 +154,7 @@ fn assert_parity(
     let mut checked = 0;
     for word in words.iter().step_by(sample) {
         assert_eq!(
-            searches.word_locations(db, input, word),
+            word_locations(db, input, word),
             concat(&indices, |index| index.words.get(*word)),
             "word {word:?}"
         );
@@ -163,7 +162,7 @@ fn assert_parity(
     }
     for key in keys.iter().step_by(sample) {
         assert_eq!(
-            searches.translation_locations(db, input, key),
+            translation_locations(db, input, key),
             concat(&indices, |index| index.translation_references.get(*key)),
             "key {key:?}"
         );
@@ -194,30 +193,25 @@ fn corpus() -> Vec<(String, String)> {
 #[test]
 fn search_first_lookups_match_the_eager_index() {
     let mut db = SalpDatabase::default();
-    let mut searches = Searches::default();
     let files = corpus();
     let input = workspace(&mut db, &files);
-    assert!(assert_parity(&mut searches, &db, input, &files, 1) > 50);
+    assert!(assert_parity(&db, input, &files, 1) > 50);
     // Spot checks that the corpus exercises the interesting paths.
-    assert_eq!(
-        searches.translation_locations(&db, input, "shared").len(),
-        7
-    );
-    assert_eq!(searches.word_locations(&db, input, "demo:zombie").len(), 7);
-    assert!(searches.word_locations(&db, input, "demo").is_empty());
+    assert_eq!(translation_locations(&db, input, "shared").len(), 7);
+    assert_eq!(word_locations(&db, input, "demo:zombie").len(), 7);
+    assert!(word_locations(&db, input, "demo").is_empty());
     // A Unicode escape is part of the decoded translation, not a raw word.
-    assert!(searches.word_locations(&db, input, "u0073hared").is_empty());
+    assert!(word_locations(&db, input, "u0073hared").is_empty());
     let literal = workspace(
         &mut db,
         &[("BP/literal.json".into(), r#"{"key":"\\u0073hared"}"#.into())],
     );
-    assert_eq!(searches.word_locations(&db, literal, "u0073hared").len(), 1);
+    assert_eq!(word_locations(&db, literal, "u0073hared").len(), 1);
 }
 
 #[test]
 fn search_first_lookups_follow_file_changes() {
     let mut db = SalpDatabase::default();
-    let mut searches = Searches::default();
     let mut files = corpus();
     files.extend((0..150).map(|index| {
         (
@@ -226,30 +220,18 @@ fn search_first_lookups_follow_file_changes() {
         )
     }));
     let input = workspace(&mut db, &files);
-    assert_eq!(
-        searches.word_locations(&db, input, "demo:zombie").len(),
-        157
-    );
-    assert_eq!(
-        searches.translation_locations(&db, input, "renamed"),
-        Vec::new()
-    );
+    assert_eq!(word_locations(&db, input, "demo:zombie").len(), 157);
+    assert_eq!(translation_locations(&db, input, "renamed"), Vec::new());
     let file = input.files(&db)[0];
     files[0].1 = "renamed=First\nshared=Again\n".into();
     file.set_revision(&mut db, files[0].1.as_str().into());
-    assert_eq!(
-        searches.translation_locations(&db, input, "renamed").len(),
-        1
-    );
-    assert_parity(&mut searches, &db, input, &files, 1);
+    assert_eq!(translation_locations(&db, input, "renamed").len(), 1);
+    assert_parity(&db, input, &files, 1);
     let last = *input.files(&db).last().unwrap();
     files.last_mut().unwrap().1 = "say demo:zombie demo:zombie\n".into();
     last.set_revision(&mut db, files.last().unwrap().1.as_str().into());
-    assert_eq!(
-        searches.word_locations(&db, input, "demo:zombie").len(),
-        157
-    );
-    assert_parity(&mut searches, &db, input, &files, 1);
+    assert_eq!(word_locations(&db, input, "demo:zombie").len(), 157);
+    assert_parity(&db, input, &files, 1);
 
     // A file that joins ahead of the others, one that leaves, and one that
     // comes back changed while it was away.
@@ -262,56 +244,138 @@ fn search_first_lookups_follow_file_changes() {
     );
     files.insert(0, joined);
     input.set_files(&mut db, handles.clone());
-    assert_parity(&mut searches, &db, input, &files, 1);
+    assert_parity(&db, input, &files, 1);
     gone.0
         .set_revision(&mut db, "{\"k\":\"shared demo:zombie\"}".into());
-    assert_parity(&mut searches, &db, input, &files, 1);
+    assert_parity(&db, input, &files, 1);
     handles.insert(2, gone.0);
     files.insert(2, (gone.1 .0, "{\"k\":\"shared demo:zombie\"}".into()));
     input.set_files(&mut db, handles.clone());
-    assert_parity(&mut searches, &db, input, &files, 1);
+    assert_parity(&db, input, &files, 1);
 
     // The input stays in the list under another path.
     handles[0].set_path(&mut db, "BP/a.txt".into());
     files[0].0 = "BP/a.txt".into();
-    assert_parity(&mut searches, &db, input, &files, 1);
+    assert_parity(&db, input, &files, 1);
 
     handles.truncate(1);
     files.truncate(1);
     input.set_files(&mut db, handles);
-    assert_parity(&mut searches, &db, input, &files, 1);
+    assert_parity(&db, input, &files, 1);
 }
 
+/// Strings that spell their characters in every way JSON has, in enough
+/// files for a parallel search.
 #[test]
-fn a_repeated_search_reads_only_changed_files_and_the_kept_ones_are_bounded() {
-    let mut db = SalpDatabase::default();
-    let mut searches = Searches::default();
-    let files = (0..300)
-        .map(|index| {
-            (
-                format!("BP/functions/f{index}.mcfunction"),
-                "say name\n".into(),
-            )
-        })
-        .collect::<Vec<_>>();
-    let input = workspace(&mut db, &files);
-    assert_eq!(searches.word_locations(&db, input, "name").len(), 300);
-    let ranges = |searches: &Searches| {
-        let matches = searches.kept[0].matches.iter();
-        matches.map(|file| file.ranges.as_ptr()).collect::<Vec<_>>()
+fn escaped_keys_are_found_in_file_order_and_leave_no_parse() {
+    let mut seed = 11_u64;
+    let mut next = |limit: u64| {
+        seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
+        (seed >> 33) % limit
     };
-    let before = ranges(&searches);
-    let edited = input.files(&db)[150];
-    edited.set_revision(&mut db, "say other name\n".into());
-    assert_eq!(searches.word_locations(&db, input, "name").len(), 300);
-    let after = ranges(&searches);
-    for (at, (before, after)) in before.iter().zip(&after).enumerate() {
-        assert_eq!(before == after, at != 150, "{at}");
+    let keys = [
+        "tile.a/b.name",
+        "say \"hi\"",
+        "back\\slash",
+        "two\nlines\ttab",
+        "\u{8}\u{c}\r",
+        "é.name",
+        "😀.name",
+        "plain.key",
+        "bad\u{FFFD}",
+        "n",
+        "u0061",
+        "",
+    ];
+    let mut files = corpus();
+    files.extend((0..4_300).map(|index| {
+        let mut text = String::from("{ // a \\ comment \\\"\n /* \\*/");
+        for item in 0..3 {
+            text += &format!("\"k{item}\": \"");
+            for c in keys[next(keys.len() as u64) as usize].chars() {
+                let short = match c {
+                    '"' => Some('"'),
+                    '\\' => Some('\\'),
+                    '/' => Some('/'),
+                    '\u{8}' => Some('b'),
+                    '\u{c}' => Some('f'),
+                    '\n' => Some('n'),
+                    '\r' => Some('r'),
+                    '\t' => Some('t'),
+                    _ => None,
+                };
+                match (next(4), short) {
+                    (0, _) => {
+                        for unit in c.encode_utf16(&mut [0; 2]) {
+                            text += &format!("\\u{unit:04x}");
+                        }
+                    }
+                    (1, _) if c == char::REPLACEMENT_CHARACTER => text += "\\u+061",
+                    (2, _) if c == char::REPLACEMENT_CHARACTER => text += "\\q",
+                    (1, None) | (2, None) | (3, None) => text.push(c),
+                    (1, Some('/')) => text.push('/'),
+                    (_, Some(short)) => text.extend(['\\', short]),
+                    _ => unreachable!(),
+                }
+            }
+            text += if item == 2 { "\"" } else { "\", " };
+        }
+        text += if index % 9 == 0 { "" } else { "}" };
+        (format!("BP/items/{index:04}.json"), text)
+    }));
+    let mut db = SalpDatabase::default();
+    let input = workspace(&mut db, &files);
+    let indices = eager(&files);
+    for key in keys {
+        // Every file's parse, without a check of its text first.
+        let expected = files
+            .iter()
+            .zip(&indices)
+            .flat_map(|((path, source), index)| {
+                let uri = join_workspace_uri(ROOT, path);
+                if Language::detect(&uri, "") != Language::Json {
+                    return index
+                        .translation_references
+                        .get(key)
+                        .cloned()
+                        .unwrap_or_default();
+                }
+                let matcher = super::TranslationMatcher {
+                    key,
+                    finder: memchr::memmem::Finder::new(key),
+                    escapes: 0,
+                };
+                let ranges =
+                    matcher.json_ranges(source, &salp_json::JsonDocument::parse(source.as_str()));
+                let uri = uri.parse::<Uri>().unwrap();
+                ranges
+                    .into_iter()
+                    .map(|range| Location::new(uri.clone(), range))
+                    .collect()
+            });
+        let expected = expected.collect::<Vec<_>>();
+        assert!(
+            expected.len() > 200 || key == "u0061",
+            "{key:?}: {}",
+            expected.len()
+        );
+        assert_eq!(translation_locations(&db, input, key), expected, "{key:?}");
     }
-    for index in 0..200 {
-        searches.word_locations(&db, input, &format!("w{index}"));
+    for word in ["plain.key", "demo:zombie", "k1"] {
+        let expected = concat(&indices, |index| index.words.get(word));
+        assert_eq!(word_locations(&db, input, word), expected, "{word:?}");
     }
-    assert_eq!(searches.kept.len(), super::KEPT_SEARCHES);
+    assert_eq!(parses_held(&db, input), 0);
+}
+
+/// How many files the database keeps a parse of.
+fn parses_held(db: &SalpDatabase, input: ProjectWorkspaceInput) -> usize {
+    let files = input.files(db).iter();
+    let held = files.filter(|file| {
+        let read = || salp_source::json_read(db, **file);
+        std::sync::Arc::ptr_eq(&read(), &read())
+    });
+    held.count()
 }
 
 /// `SALP_NAVIGATION_PARITY_DIR=<project> cargo test -p salp_analysis
@@ -340,12 +404,74 @@ fn navigation_parity_on_project() {
     }
     files.sort();
     let mut db = SalpDatabase::default();
-    let mut searches = Searches::default();
     let input = workspace(&mut db, &files);
     let sample = std::env::var("SALP_NAVIGATION_PARITY_SAMPLE")
         .ok()
         .and_then(|value| value.parse().ok())
         .unwrap_or(1009);
-    let checked = assert_parity(&mut searches, &db, input, &files, sample);
+    let checked = assert_parity(&db, input, &files, sample);
     eprintln!("{} files, {checked} needles match", files.len());
+}
+
+/// `cargo test-crate salp_analysis --lib project_search_cost -- --ignored --nocapture`
+#[test]
+#[ignore = "prints timings"]
+fn project_search_cost() {
+    for count in [3_000usize, 16_384] {
+        // About 2 KB each: one in five has escapes that no key contains, one
+        // in fifty a colour code, and one in a hundred names the entity.
+        let files = (0..count)
+            .map(|index| {
+                let text = match index {
+                    _ if index % 50 == 0 => r"\u00a7lBold\u00a7r",
+                    _ if index % 5 == 0 => r#"say \"hi\"\nnext"#,
+                    _ => "plain",
+                };
+                let name = if index % 100 == 0 { "demo:needle" } else { "demo:other" };
+                let rows = (0..24)
+                    .map(|row| format!("    \"component_{row}\": {{ \"value\": {row}, \"text\": \"{text}\" }},\n"))
+                    .collect::<String>();
+                (
+                    format!("BP/entities/{:03}/e{index}.json", index / 100),
+                    format!("{{\n{rows}    \"id\": \"{name}\",\n    \"label\": \"entity.{index}.name\"\n}}\n"),
+                )
+            })
+            .collect::<Vec<_>>();
+        let mut db = SalpDatabase::default();
+        let input = workspace(&mut db, &files);
+        let bytes = files.iter().map(|(_, text)| text.len()).sum::<usize>();
+        let best = |search: &mut dyn FnMut(usize)| {
+            let mut times = (0..15)
+                .map(|round| {
+                    let start = std::time::Instant::now();
+                    search(round);
+                    start.elapsed().as_secs_f64() * 1e3
+                })
+                .collect::<Vec<_>>();
+            let first = times[0];
+            times.sort_by(f64::total_cmp);
+            (first, times[0])
+        };
+        let word = best(&mut |round| {
+            word_locations(&db, input, &format!("demo:absent{round}"));
+        });
+        let found = best(&mut |_| {
+            assert_eq!(
+                word_locations(&db, input, "demo:needle").len(),
+                count.div_ceil(100)
+            );
+        });
+        let repeat = best(&mut |_| {
+            word_locations(&db, input, "demo:needle");
+        });
+        let key = best(&mut |round| {
+            let key = format!("entity.{}.name", round * 100 + 1);
+            assert_eq!(translation_locations(&db, input, &key).len(), 1);
+        });
+        let held = parses_held(&db, input);
+        eprintln!(
+            "{count} files, {bytes} bytes; ms (first, best): absent word {word:.3?}, \
+             word {found:.3?}, same word again {repeat:.3?}, key {key:.3?}; {held} parses held"
+        );
+    }
 }
