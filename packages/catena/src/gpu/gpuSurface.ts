@@ -7,7 +7,15 @@ import {
   type Screen
 } from '@salpland/gpu'
 import { type Changes, FRAME, type Graph, NONE, PIN_MASK, type Texts } from '../graph'
-import { colorsOf, FONT_SIZE, gridStep, HEADERS_SCALE, type Scene, type Surface, type Theme } from '../scene'
+import {
+  colorsOf,
+  FONT_SIZE,
+  gridStep,
+  HEADERS_SCALE,
+  type Scene,
+  type Surface,
+  type Theme
+} from '../scene'
 import { BOLD, type Glyphs, glyphsOf } from '../text'
 import { type Atlas, atlasOf, readback, sizeAt } from './atlas'
 import { Letters } from './letters'
@@ -212,10 +220,7 @@ export class GpuSurface implements Surface {
 
   setTheme(theme: Theme): void {
     this.#floats.set(readColors(colorsOf(theme)), SETTINGS)
-    this.#ints[7] = theme.dashed.reduce(
-      (bits, isDashed, style) => bits | (+isDashed << style),
-      0
-    )
+    this.#ints[7] = theme.dashed.reduce((bits, isDashed, style) => bits | (+isDashed << style), 0)
     this.#device.queue.writeBuffer(this.#uniform.buffer, SETTINGS * 4, this.#floats, SETTINGS)
     if (this.#glyphs?.family !== theme.font) this.#useFont(glyphsOf(theme.font))
   }
@@ -321,7 +326,8 @@ export class GpuSurface implements Surface {
     if (this.#screen) returnScreen(this.#programs.gpu, this.#screen)
     this.#lastScreen?.dispose()
     this.#depth?.destroy()
-    for (const mirror of [this.#uniform, this.#visible, this.#letters, ...this.#tables]) mirror.buffer?.destroy()
+    for (const mirror of [this.#uniform, this.#visible, this.#letters, ...this.#tables])
+      mirror.buffer?.destroy()
     this.#useAtlas()
     this.element.remove()
   }

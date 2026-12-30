@@ -30,7 +30,6 @@ import {
   WIRES
 } from '../scene'
 
-
 /** 32-bit numbers in front of the colors. */
 export const SETTINGS = 24
 export const SCENE_SIZE = (SETTINGS + COLORS * 4) * 4

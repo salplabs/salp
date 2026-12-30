@@ -107,13 +107,7 @@ const write = (element: Node, text: string): void => {
 
 /** The color of the line around a card or frame. */
 const lineOf = (look: number, isHovered: boolean): number =>
-  look & SELECTED
-    ? ACCENT
-    : look & WARNING
-      ? ALARM
-      : isHovered
-        ? kindOf(look)
-        : BORDER
+  look & SELECTED ? ACCENT : look & WARNING ? ALARM : isHovered ? kindOf(look) : BORDER
 
 /**
  * Draws without a GPU. Cards that are large enough to read have elements, which are used again for
@@ -546,7 +540,6 @@ export class DomSurface implements Surface {
   }
 
   #drawPins(scene: Scene): void {
-    const { graph } = this
     const context = this.#over.getContext('2d')
     if (!context) return
     const over = this.#over

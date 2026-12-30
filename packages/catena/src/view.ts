@@ -10,16 +10,7 @@ import {
   SELECTED,
   type Texts
 } from './graph'
-import {
-  boundsOf,
-  clamp,
-  nodeAt,
-  nodesIn,
-  rowAt,
-  Visible,
-  wireAt,
-  wireReach
-} from './geometry'
+import { boundsOf, clamp, nodeAt, nodesIn, rowAt, Visible, wireAt, wireReach } from './geometry'
 import { DomSurface } from './dom/domSurface'
 import { createGpuSurface, type GpuSurface } from './gpu/gpuSurface'
 import { Scene, type Surface, type Theme } from './scene'
@@ -823,8 +814,7 @@ export class GraphView {
     const x = this.#placeX
     const y = this.#placeY
     const pin = nodeAt(graph, x, y, scene.visible, PIN_REACH / Math.max(scene.scale, 0.5))
-    const node =
-      pin === NONE ? nodeAt(graph, x, y, scene.visible) : graph.nodeOfRow(pinRow(pin))
+    const node = pin === NONE ? nodeAt(graph, x, y, scene.visible) : graph.nodeOfRow(pinRow(pin))
     const isOnCanvas = pin === NONE && (node === NONE || !this.#isHandle(node))
     scene.hoveredPin = pin
     scene.hoveredNode = node

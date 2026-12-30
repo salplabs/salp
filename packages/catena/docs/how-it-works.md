@@ -22,7 +22,7 @@ Catena keeps card data separate from the list of things to draw.
 | `geometry.ts`  | What is at a point or in a rectangle                                       |
 | `view.ts`      | Pointers, wheel, camera and selection                                      |
 | `scene.ts`     | Everything on the screen besides the graph, and what a surface has to draw |
-| `shapes.ts`    | Rectangles and curves for a canvas, sorted by how they are painted          |
+| `shapes.ts`    | Rectangles and curves for a canvas, sorted by how they are painted         |
 | `gpu/`, `dom/` | The two surfaces                                                           |
 | `minimap.ts`   | The small map in the corner                                                |
 
@@ -102,8 +102,10 @@ brackets.
 
 No frame of the new version was late, out of about 7,000 per renderer. That
 leaves little room in a cold open, whose worst frame took 8.06 ms with the DOM
-and 8.04 ms with WebGPU, and entering the DOM overview takes about 1 ms longer
-than before. WebGPU enters it faster because `prepareGraph` now also draws the
+and 8.04 ms with WebGPU, and entering the DOM overview took about 1 ms longer than before. Neither came back in two
+more alternating runs per renderer at a load around 50: cold opens took 6.95 and 5.72 ms at worst
+with the DOM (8.57 and 6.63 before) and 6.12 and 4.53 with WebGPU (4.84 and 5.01 before), and
+entering the DOM overview 5.79 and 4.87 (5.62 and 5.81 before). WebGPU enters it faster because `prepareGraph` now also draws the
 letters in the size of the overview. Safari wasn't measured.
 
 The arrays and kept elements cost 0.05 to 0.06 MB per graph (1.47 MB with WebGPU,
