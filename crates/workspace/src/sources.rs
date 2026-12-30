@@ -875,19 +875,6 @@ mod tests {
         }
     }
 
-    #[test]
-    fn retained_metadata_round_trips_every_timestamp_bit() {
-        for modified_ns in [None, Some(0), Some(u128::MAX)] {
-            let metadata = FsMetadata {
-                is_dir: true,
-                len: u64::MAX,
-                modified_ns,
-            };
-            assert_eq!(FsMetadata::from(&SavedMetadata::from(&metadata)), metadata);
-        }
-        assert!(size_of::<SavedMetadata>() <= size_of::<FsMetadata>());
-    }
-
     #[tokio::test]
     async fn cancellation_retires_only_the_dropped_reads() {
         let sources = WorkspaceSources::default();

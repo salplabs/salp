@@ -278,6 +278,7 @@ pub(crate) async fn capture_build_snapshot(
         file_state.modified_ns = *modified_ns;
         states.push((path.clone(), file_state));
     }
+    drop(effective);
     // Overlay entries outside the build keep their state; other stale
     // entries drop out.
     for path in overlays.keys() {

@@ -325,6 +325,34 @@ mod tests {
     use std::collections::BTreeMap;
 
     #[test]
+    fn retained_metadata_round_trips_every_timestamp_bit() {
+        for modified_ns in [None, Some(0), Some(u128::MAX)] {
+            let metadata = FsMetadata {
+                is_dir: true,
+                len: u64::MAX,
+                modified_ns,
+            };
+            assert_eq!(FsMetadata::from(&SavedMetadata::from(&metadata)), metadata);
+        }
+        assert!(size_of::<SavedMetadata>() <= size_of::<FsMetadata>());
+    }
+
+    #[test]
+    fn exact_removal_leaves_children_and_forgetting_detaches_only_boundary_pages() {
+        let mut saved = SavedSources::default();
+        for path in ["a", "a/b", "a-b"] {
+            saved.set(path.into(), &mut "saved".into(), None);
+        }
+        let prior = saved.map.clone();
+        assert!(saved.remove(Utf8Path::new("a")));
+        assert!(saved.map.get_path(Utf8Path::new("a/b")).is_some());
+        assert!(saved.clear_scope(&PathKey::from("a"), true));
+        assert_eq!(saved.map.keys().next().unwrap().as_str(), "a-b");
+        assert_eq!(saved.map.len(), 1);
+        assert_eq!(prior.len(), 3);
+    }
+
+    #[test]
     fn retained_readers_copy_only_the_edited_page() {
         let mut saved = SavedSources::default();
         for i in 0..(PAGE * 12) {
