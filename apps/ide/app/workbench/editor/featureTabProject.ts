@@ -18,7 +18,8 @@ import {
   buildFeatureGroups,
   featuresAt,
   indexFeatures,
-  type FeatureGroupView
+  type FeatureGroupView,
+  type FeaturesByPath
 } from '~/shared/featureGroups'
 import type { FeatureTabEditorChoice } from './featureTabMenuTypes'
 import type { IdeTab } from './ideTabs'
@@ -184,8 +185,13 @@ export function useFeatureTabProject(options: FeatureTabProjectOptions) {
       latest(reply)
       return successful && matches(owner, successful.capture) ? successful.groups : []
     })
-    /** Shared by all editor groups. Nobody asks for it before a tab shows something of a feature. */
-    const featuresByPath = createMemo(() => indexFeatures(readGroups()), { lazy: true })
+    // Built when someone asks, and once for each list: a lazy memo would forget it with each menu.
+    let index: { groups: readonly FeatureGroupView[]; byPath: FeaturesByPath } | undefined
+    const featuresByPath = () => {
+      const groups = readGroups()
+      if (index?.groups !== groups) index = { groups, byPath: indexFeatures(groups) }
+      return index.byPath
+    }
     const readLoading = createMemo(() => {
       const owner = latest(context),
         input = latest(requested)
