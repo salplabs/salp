@@ -14,6 +14,9 @@ export class Shape {
   readonly shown: number[] = []
   /** The names of the members, as the numbers that the tape has for them. */
   private readonly keys: Int32Array
+  /** The same numbers in their order, to find one in a few steps, and the places of these. */
+  private readonly sorted: Int32Array
+  private readonly places: Uint16Array
 
   constructor(
     readonly schema: FormSchema,
@@ -29,14 +32,21 @@ export class Shape {
       if (property.required) this.required.push(index)
       if (isOffered || property.required) this.shown.push(index)
     }
+    const { keys } = this
+    this.places = Uint16Array.from(keys.keys()).sort((a, b) => keys[a]! - keys[b]!)
+    this.sorted = keys.toSorted()
   }
 
   /** The listed member with a name. */
   property(key: number): FormProperty | undefined {
-    const { keys } = this
-    for (let place = 0; place < keys.length; place++)
-      if (keys[place] === key) return this.schema.properties[place]
-    return undefined
+    const { sorted } = this
+    let at = 0
+    for (let rest = sorted.length; rest > 1;) {
+      const half = rest >> 1
+      if (sorted[at + half]! <= key) at += half
+      rest -= half
+    }
+    return sorted[at] === key ? this.schema.properties[this.places[at]!] : undefined
   }
 
   /** What a member has to look like, or an item for -1. */
