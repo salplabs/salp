@@ -9,7 +9,7 @@ import {
 } from '@solidjs/signals'
 
 import { resolveFileIcon } from '~/utils/packAppearance'
-import type { FeatureGroupView } from '~/shared/featureGroups'
+import { memberGroupCounts, type FeatureGroupView } from '~/shared/featureGroups'
 import { baseName } from '~/utils/fileTree'
 import {
   representedViewPaths,
@@ -115,21 +115,10 @@ export function useFeatureTabNavigation(options: {
   const canBrowse = (item: IdeTab) => available(item) || !!state?.().groupForTab(item.id)
   const workspaceTabs = () => project?.tabs?.() ?? options.tabs()
   const features = createMemo(() => project?.groups[0]() ?? [])
-  const featuresByPath = createMemo(() => {
-    const byPath = new Map<string, Set<FeatureGroupView>>()
-    for (const feature of features())
-      for (const path of feature.paths) {
-        const key = normalizeDocumentPath(path)
-        const list = byPath.get(key)
-        if (list) list.add(feature)
-        else byPath.set(key, new Set([feature]))
-      }
-    return byPath
-  })
   const featuresOf = (item: IdeTab): readonly FeatureGroupView[] => {
     const found = new Set<FeatureGroupView>()
     for (const path of pathsOf(item))
-      for (const feature of featuresByPath().get(path) ?? []) found.add(feature)
+      for (const feature of project?.featuresAt(path) ?? []) found.add(feature)
     return found.size > 1 ? features().filter(feature => found.has(feature)) : [...found]
   }
   const candidates = createMemo(() =>
@@ -162,7 +151,7 @@ export function useFeatureTabNavigation(options: {
     const named = (feature: FeatureGroupView | undefined) =>
       feature?.members.find(entry => sameDocumentPath(entry.path, memberPath))
     let member = named(anchored(item))
-    for (const feature of featuresByPath().get(normalizeDocumentPath(memberPath)) ?? [])
+    for (const feature of project?.featuresAt(normalizeDocumentPath(memberPath)) ?? [])
       member ??= named(feature)
     if (!member) return undefined
     const resolved = icon(memberPath, member.kind)
@@ -283,13 +272,15 @@ export function useFeatureTabNavigation(options: {
       ]
     }
     const result = new Map<string, FeatureTabMenuSection>()
+    const { memberViews } = feature
+    const counts = memberGroupCounts(memberViews)
     for (const member of feature.members) {
       // Distinct open views of one source remain explicit canonical choices under Open Tabs.
       const views = openedAt(member.path)
       if (views.length > 1) continue
-      const view = feature.memberViews.get(member.path)!
+      const view = memberViews.get(member.path)!
       const fileIcon = icon(member.path, member.kind)
-      const repeated = (feature.memberGroupCounts.get(view.group) ?? 0) > 1
+      const repeated = (counts.get(view.group) ?? 0) > 1
       const retained = views[0]
       const existing = allViews.get(normalizeDocumentPath(member.path))?.[0]
       const section = result.get(view.group) ?? {

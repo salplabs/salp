@@ -65,21 +65,28 @@ export function createCommandBar(
     return projectSearch
   }
   const allVanillaFiles = createMemo(() => createFileSearch(vanillaFiles()), { lazy: true })
-  // Feature categories and classifier icons both come from file-definition JSON.
-  const featureTypes = createMemo(() => [
-    ...new Map(
-      page.command.featureGroups.map(feature => [
-        feature.kind,
-        {
-          kind: feature.kind,
-          label: feature.category,
-          icon: resolveFileIcon(feature.seedPath ?? '', null, feature.kind).icon
-        }
-      ])
-    ).values()
-  ])
-  const selectedTypes = createMemo(() =>
-    chosenTypes().filter(kind => featureTypes().some(type => type.kind === kind))
+  // Feature categories and classifier icons both come from file-definition JSON. Only the feature
+  // search asks for them, so a list of thousands costs the other searches nothing.
+  const featureTypes = createMemo(
+    () => {
+      // The last feature of a kind stands for it.
+      const kinds = new Map(page.command.featureGroups.map(feature => [feature.kind, feature]))
+      return Array.from(kinds, ([kind, feature]) => ({
+        kind,
+        label: feature.category,
+        icon: resolveFileIcon(feature.seedPath ?? '', null, kind).icon
+      }))
+    },
+    { lazy: true }
+  )
+  const selectedTypes = createMemo(
+    () => {
+      const chosen = chosenTypes()
+      return chosen.length
+        ? chosen.filter(kind => featureTypes().some(type => type.kind === kind))
+        : chosen
+    },
+    { lazy: true }
   )
   // The rows leave out how files look: an icon that arrives must not reset the highlight.
   const results = createMemo((): CommandBarResults => {
@@ -114,9 +121,11 @@ export function createCommandBar(
         registry: page.shell.ideActions.registry,
         hasProject: page.shell.hasProject,
         dirtyCount: page.shell.dirtyCount,
-        features: page.command.featureGroups.filter(
-          feature => !selectedTypes().length || selectedTypes().includes(feature.kind)
-        ),
+        get features() {
+          const kinds = selectedTypes()
+          const features = page.command.featureGroups
+          return kinds.length ? features.filter(({ kind }) => kinds.includes(kind)) : features
+        },
         symbols: page.command.commandSymbols,
         workspaceSymbols: page.command.workspaceSymbols
       }),

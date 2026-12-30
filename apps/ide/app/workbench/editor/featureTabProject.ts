@@ -14,7 +14,12 @@ import {
 
 import type { FeatureViewResolver } from '@salpland/ide-runtime/browser/shell'
 import type { FeatureGroup } from '@salpland/ide-runtime/protocol'
-import { buildFeatureGroups, type FeatureGroupView } from '~/shared/featureGroups'
+import {
+  buildFeatureGroups,
+  featuresAt,
+  indexFeatures,
+  type FeatureGroupView
+} from '~/shared/featureGroups'
 import type { FeatureTabEditorChoice } from './featureTabMenuTypes'
 import type { IdeTab } from './ideTabs'
 
@@ -179,6 +184,8 @@ export function useFeatureTabProject(options: FeatureTabProjectOptions) {
       latest(reply)
       return successful && matches(owner, successful.capture) ? successful.groups : []
     })
+    /** Shared by all editor groups. Nobody asks for it before a tab shows something of a feature. */
+    const featuresByPath = createMemo(() => indexFeatures(readGroups()), { lazy: true })
     const readLoading = createMemo(() => {
       const owner = latest(context),
         input = latest(requested)
@@ -249,6 +256,8 @@ export function useFeatureTabProject(options: FeatureTabProjectOptions) {
     return {
       ...options,
       groups: [() => (disposed ? [] : readGroups())] as const,
+      /** The features that a file belongs to, by its normalized path. */
+      featuresAt: (path: string) => (disposed ? [] : featuresAt(featuresByPath(), path)),
       loading: [() => !disposed && readLoading()] as const,
       error: () => (disposed ? null : readError()),
       snapshot: () => ({
