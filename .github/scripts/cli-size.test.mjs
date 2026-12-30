@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'vite-plus/test'
-import { checkSizes, codeSizes } from './cli-size.mjs'
+import { checkSizes, codeSizes, releaseEnvironment } from './cli-size.mjs'
 import { commands } from './verify.mjs'
 
 test('only linked instructions count toward the owning crate', () => {
@@ -34,4 +34,13 @@ test('release verification measures the CLI, including offline', () => {
     [process.execPath, '.github/scripts/cli-size.mjs', '--offline']
   ])
   assert.deepEqual(checks('quick'), [])
+})
+
+test('release settings keep the flags a caller already uses', () => {
+  const env = releaseEnvironment('/rust', { RUSTFLAGS: '-Ctarget-cpu=apple-m1', HOME: '/home' })
+  assert.equal(env.HOME, '/home')
+  assert.equal(env.RUSTC_BOOTSTRAP, '1')
+  assert.match(env.RUSTFLAGS, /^-Ctarget-cpu=apple-m1 -Zuse-sync-unwind=yes /)
+  assert.match(env.RUSTFLAGS, /--ld-path=\/rust\/lib\/rustlib\/.*\/ld64\.lld /)
+  assert.doesNotMatch(releaseEnvironment('/rust', {}).RUSTFLAGS, /undefined/)
 })

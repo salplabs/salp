@@ -7,21 +7,21 @@ import { isMain, run } from './commands.mjs'
 // Apple Silicon, pinned Rust release profile. Thin LTO attributes inlined code
 // to the caller. The file and section caps cover code moved between crates.
 export const limits = {
-  executable: 51_500_000,
-  text: 37_150_000,
-  salp_cli: 2_220_000,
-  salp_service: 1_100_000,
-  salp_bedrock: 1_450_000,
-  salp_bedrock_catalog: 1_345_000,
-  salp_analysis: 2_075_000,
-  salp_project: 1_010_000,
-  salp_workspace: 915_000,
-  salp_lsp: 760_000,
-  salp_json: 375_000,
+  executable: 44_900_000,
+  text: 35_600_000,
+  salp_cli: 2_200_000,
+  salp_service: 1_050_000,
+  salp_bedrock: 1_380_000,
+  salp_bedrock_catalog: 1_285_000,
+  salp_analysis: 2_020_000,
+  salp_project: 940_000,
+  salp_workspace: 870_000,
+  salp_lsp: 735_000,
+  salp_json: 335_000,
   salp_source: 60_000,
   salp_syntax: 50_000,
-  salp_typescript: 495_000,
-  salp_bundler: 630_000
+  salp_typescript: 460_000,
+  salp_bundler: 600_000
 }
 
 export function codeSizes(map, executable) {
@@ -64,6 +64,31 @@ export function checkSizes(sizes, budgets = limits) {
   if (failures.length) throw new Error(failures.join('\n'))
 }
 
+/** Settings only the shipped Apple Silicon executable is built with. They leave
+ * its instructions alone and remove 6 MB around them. */
+export function releaseEnvironment(sysroot, env = process.env) {
+  const linker = join(sysroot, 'lib/rustlib/aarch64-apple-darwin/bin/gcc-ld/ld64.lld')
+  const flags = [
+    // Apple's compact unwind format describes a function's body, not the inside
+    // of its epilogue. rustc's asynchronous tables cover both, which forces a
+    // DWARF record per function. A panic only ever starts at a call.
+    '-Zuse-sync-unwind=yes',
+    // LLVM also keeps DWARF for personality routines it does not know.
+    '-Cllvm-args=-emit-compact-unwind-non-canonical=true',
+    // Fold functions with the same code: copies of one generic for types that
+    // are laid out alike. Rust promises no distinct function addresses.
+    `-Clink-arg=--ld-path=${linker}`,
+    '-Clink-arg=-Wl,--icf=all'
+  ]
+  return {
+    ...env,
+    // `-Z` needs it on the pinned stable compiler. Recheck the first flag, and
+    // the size below, with every toolchain update.
+    RUSTC_BOOTSTRAP: '1',
+    RUSTFLAGS: [env.RUSTFLAGS, ...flags].filter(Boolean).join(' ')
+  }
+}
+
 export function buildCli(flags = []) {
   const args = ['-p', 'salp_cli', '--bin', 'salp', '--release', '--locked', ...flags]
   if (process.platform !== 'darwin' || process.arch !== 'arm64') {
@@ -73,7 +98,9 @@ export function buildCli(flags = []) {
   const dir = mkdtempSync(join(tmpdir(), 'salp-size-'))
   try {
     const map = join(dir, 'salp.map')
-    run('cargo', ['rustc', ...args, '--', '-C', `link-arg=-Wl,-map,${map}`])
+    const sysroot = run('rustc', ['--print', 'sysroot'], { stdio: 'pipe', encoding: 'utf8' })
+    const env = releaseEnvironment(sysroot.stdout.trim())
+    run('cargo', ['rustc', ...args, '--', '-C', `link-arg=-Wl,-map,${map}`], { env })
     const { target_directory: target } = JSON.parse(
       run('cargo', ['metadata', '--locked', '--format-version', '1', '--no-deps', ...flags], {
         stdio: 'pipe',
