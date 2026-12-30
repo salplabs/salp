@@ -9,6 +9,17 @@ use miette::{miette, Result};
 use zip::write::SimpleFileOptions;
 use zip::{CompressionMethod, ZipArchive, ZipWriter};
 
+/// Any archive input, so the ZIP reader is compiled once.
+pub trait ArchiveInput: std::io::Read + std::io::Seek + Send {}
+impl<T: std::io::Read + std::io::Seek + Send> ArchiveInput for T {}
+pub type ArchiveReader<'a> = ZipArchive<Box<dyn ArchiveInput + 'a>>;
+
+pub fn open_archive<'a>(
+    input: impl ArchiveInput + 'a,
+) -> zip::result::ZipResult<ArchiveReader<'a>> {
+    ZipArchive::new(Box::new(input))
+}
+
 fn normalize_slashes(path: &str) -> String {
     if path.contains('\\') {
         path.replace('\\', "/")
@@ -57,7 +68,7 @@ pub fn write_zip_entries(files: &[(&str, &[u8])], options: SimpleFileOptions) ->
     let size = written.iter().map(Vec::len).sum();
     let mut writer = ZipWriter::new(Cursor::new(Vec::with_capacity(size)));
     for part in written {
-        let part = ZipArchive::new(Cursor::new(part)).map_err(|error| miette!("{error}"))?;
+        let part = open_archive(Cursor::new(part)).map_err(|error| miette!("{error}"))?;
         writer
             .merge_archive(part)
             .map_err(|error| miette!("{error}"))?;
@@ -182,7 +193,7 @@ pub fn extract_zip_entries_limited(
     bytes: &[u8],
     limits: &mut UnpackLimits,
 ) -> Result<Vec<(Utf8PathBuf, Vec<u8>)>> {
-    let mut archive = ZipArchive::new(Cursor::new(bytes)).map_err(|error| miette!("{error}"))?;
+    let mut archive = open_archive(Cursor::new(bytes)).map_err(|error| miette!("{error}"))?;
     let mut entries = Vec::new();
     for index in 0..archive.len() {
         let entry = archive

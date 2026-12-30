@@ -381,11 +381,11 @@ fn extract(archive: &Path, directory: &Path, platform: ServerPlatform) -> Result
     installed
 }
 
-type ServerArchive = zip::ZipArchive<BufReader<File>>;
+type ServerArchive = salp_export::ArchiveReader<'static>;
 
 fn open_archive(path: &Path) -> Result<ServerArchive> {
     let file = File::open(path).map_err(BdsError::io("Could not open the server archive"))?;
-    zip::ZipArchive::new(BufReader::new(file)).map_err(archive_error)
+    salp_export::open_archive(BufReader::new(file)).map_err(archive_error)
 }
 
 fn archive_error(error: impl std::fmt::Display) -> BdsError {
