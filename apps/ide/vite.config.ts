@@ -195,9 +195,10 @@ export default defineConfig(({ mode, command }) => ({
                     priority: 10
                   },
                   {
-                    // Share small rendering helpers without pulling in the editor view.
+                    // style reads TOKEN_CSS from painter, which calls palette at module load.
+                    // Keep all three together so the language client can load first.
                     name: 'pegeaPaint',
-                    test: /\/packages\/pegea\/src\/(view\/(element|labels|palette|style)|marks\/markSet)\.ts$/,
+                    test: /\/packages\/pegea\/src\/(view\/(element|labels|painter|palette|style)|marks\/markSet)\.ts$/,
                     includeDependenciesRecursively: false
                   },
                   {
