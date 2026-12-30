@@ -19,6 +19,7 @@ import {
   type OpenedProject
 } from '@salpland/ide-runtime/browser'
 import { assertPhase, createGenerationGate, phaseAllows } from '@salpland/task-queue'
+import { ProblemTable } from '~/utils/problemTable'
 import { STARTUP_MARKS, markStartup } from '~/utils/startupMarks'
 import { isProjectTypesPath } from '@salpland/ide-runtime/protocol'
 import { parseVanillaResourcePath } from '@salpland/ide-runtime/vanilla-resource'
@@ -193,11 +194,9 @@ export function useLanguageService(options: UseLanguageServiceOptions) {
   }
   /** The server's initial project scan, or null when it is not running. */
   const indexing = createSignal<LanguageServiceIndexing | null>(null)
-  /**
-   * Latest diagnostics per project path, for open and closed files. Paths
-   * without diagnostics are absent.
-   */
-  const problems = createSignal<ReadonlyMap<string, readonly LspDiagnostic[]>>(new Map())
+  /** The problems of the project. The language server's go in here, and others add theirs. */
+  const problemTable = new ProblemTable()
+  const problemRevision = createSignal(0)
   const pendingProblems = new Map<string, readonly LspDiagnostic[]>()
   let problemsTimer: ReturnType<typeof setTimeout> | null = null
   /** Lifecycle events and server log messages for the current IDE session. */
@@ -218,7 +217,6 @@ export function useLanguageService(options: UseLanguageServiceOptions) {
   }
   let currentReady: ReadyConnection | null = null
   let pendingReady: ReturnType<typeof Promise.withResolvers<ReadyConnection>> | null = null
-  let problemSnapshot: ReadonlyMap<string, readonly LspDiagnostic[]> = new Map()
   let logSnapshot: readonly LanguageServiceLogEntry[] = []
   let indexingSnapshot: LanguageServiceIndexing | null = null
   const releases = new Set<Promise<void>>()
@@ -246,14 +244,10 @@ export function useLanguageService(options: UseLanguageServiceOptions) {
   function flushProblems() {
     problemsTimer = null
     if (!pendingProblems.size) return
-    const next = new Map(problemSnapshot)
-    for (const [path, diagnostics] of pendingProblems) {
-      if (diagnostics.length) next.set(path, diagnostics)
-      else next.delete(path)
-    }
+    for (const [path, diagnostics] of pendingProblems)
+      problemTable.set('language', path, diagnostics)
     pendingProblems.clear()
-    problemSnapshot = next
-    problems[1](next)
+    problemRevision[1](problemTable.revision)
   }
 
   function recordProblems(path: string, diagnostics: readonly LspDiagnostic[]) {
@@ -265,8 +259,8 @@ export function useLanguageService(options: UseLanguageServiceOptions) {
     if (problemsTimer !== null) clearTimeout(problemsTimer)
     problemsTimer = null
     pendingProblems.clear()
-    problemSnapshot = new Map()
-    problems[1](problemSnapshot)
+    problemTable.clear('language')
+    problemRevision[1](problemTable.revision)
     indexingSnapshot = null
     indexing[1](() => null)
     diagnosticsSettled[1](() => false)
@@ -833,7 +827,8 @@ export function useLanguageService(options: UseLanguageServiceOptions) {
     diagnosticsSettled,
     indexError,
     indexing,
-    problems,
+    problemTable,
+    problemRevision: problemRevision[0],
     log,
     clearLog,
     restart,

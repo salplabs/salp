@@ -150,7 +150,6 @@ import { useIdeExtensions } from '../composables/useIdeExtensions'
 import { useBottomPanel } from '../composables/useBottomPanel'
 import { useTerminalSessions } from '../composables/useTerminalSessions'
 import type { BottomPanelDescriptor } from '../utils/bottomPanels'
-import { summarizeProblemPaths } from '../utils/problems'
 import { formatBundledNotices, loadBundledNotices } from '../utils/bundledNotices'
 import { retainReadonlyResourcePath } from '~/workbench/resources/resourceAccess'
 import { isContentEditableTarget, isUiInputTarget } from '../utils/keyboard'
@@ -1320,13 +1319,14 @@ export function useIdeIndexPage() {
     }
   )
   const projectDiagnostics = useProjectDiagnostics({
-    language: languageService.problems[0],
+    table: languageService.problemTable,
+    language: languageService.problemRevision,
     build: build.state[0],
     minecraft: contentLog.problems,
     lint: projectLint.problems,
     projectRoot: createMemo(() => workspace.project()?.locationKey ?? '')
   })
-  const problemSummaryByPath = createMemo(() => summarizeProblemPaths(projectDiagnostics.tallied()))
+  const problemSummaryByPath = projectDiagnostics.summary
   const webProjectRoot = (): Promise<FileSystemDirectoryHandle | null> => {
     const opened = workspace.project()
     if (!opened || opened.origin === 'native') return Promise.resolve(null)

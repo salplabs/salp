@@ -57,7 +57,7 @@ type ProblemGroup = {
 }
 
 /** Worst severity per path (1 = error … 4 = hint) and how many problems it has. */
-type PathProblemSummary = { severity: number; count: number }
+export type PathProblemSummary = { severity: number; count: number }
 
 function messageText(diagnostic: ProblemDiagnostic) {
   const message = diagnostic.message as unknown
@@ -165,106 +165,9 @@ export function problemRows(
   return rows
 }
 
-type ProblemTally = { errors: number; warnings: number; infos: number }
-
-const tallies = new WeakMap<readonly ProblemDiagnostic[], ProblemTally>()
-
-/** Count current diagnostics by severity once per array identity; unchanged files are reused across flushes. */
-export function tallyProblems(diagnostics: readonly ProblemDiagnostic[]): ProblemTally {
-  let tally = tallies.get(diagnostics)
-  if (!tally) {
-    tally = { errors: 0, warnings: 0, infos: 0 }
-    for (const diagnostic of diagnostics) {
-      if (diagnostic.stale) continue
-      const severity = diagnostic.severity ?? 1
-      if (severity === 1) tally.errors++
-      else if (severity === 2) tally.warnings++
-      else tally.infos++
-    }
-    tallies.set(diagnostics, tally)
-  }
-  return tally
-}
-
-/**
- * Whether the same files have as many problems of each severity. Problems move with nearly every
- * key, but whatever only counts them stays as it is.
- */
-export function sameTallies(
-  before: ReadonlyMap<string, readonly ProblemDiagnostic[]>,
-  after: ReadonlyMap<string, readonly ProblemDiagnostic[]>
-): boolean {
-  if (before.size !== after.size) return false
-  for (const [path, diagnostics] of after) {
-    const previous = before.get(path)
-    if (previous === diagnostics) continue
-    if (!previous) return false
-    const left = tallyProblems(previous)
-    const right = tallyProblems(diagnostics)
-    if (
-      left.errors !== right.errors ||
-      left.warnings !== right.warnings ||
-      left.infos !== right.infos
-    )
-      return false
-  }
-  return true
-}
-
-/** Explorer badge lookup: files read their cached tally on demand, folders sum their descendants. */
+/** Explorer badges: files have their own problems, folders those of everything inside. */
 export type ProblemPathSummary = {
   get(path: string): PathProblemSummary | undefined
-}
-
-function badge(errors: number, warnings: number): PathProblemSummary | undefined {
-  return errors || warnings ? { severity: errors ? 1 : 2, count: errors + warnings } : undefined
-}
-
-export function summarizeProblemPaths(
-  problems: ReadonlyMap<string, readonly ProblemDiagnostic[]>
-): ProblemPathSummary {
-  // Files vastly outnumber folders: bucket each file into its direct parent, then
-  // fold the few parent totals into their ancestors. File badges are never materialized.
-  const parents = new Map<string, { errors: number; warnings: number }>()
-  for (const [path, diagnostics] of problems) {
-    if (!path) continue
-    // Only current errors and warnings decorate the explorer.
-    const { errors, warnings } = tallyProblems(diagnostics)
-    if (!errors && !warnings) continue
-    const slash = path.lastIndexOf('/')
-    if (slash <= 0) continue
-    const parent = path.slice(0, slash)
-    const total = parents.get(parent)
-    if (total) {
-      total.errors += errors
-      total.warnings += warnings
-    } else parents.set(parent, { errors, warnings })
-  }
-  const folders = new Map<string, { errors: number; warnings: number }>()
-  for (const [parent, { errors, warnings }] of parents) {
-    let folder: string | undefined = parent
-    while (folder) {
-      const total = folders.get(folder)
-      if (total) {
-        total.errors += errors
-        total.warnings += warnings
-      } else folders.set(folder, { errors, warnings })
-      const slash = folder.lastIndexOf('/')
-      folder = slash > 0 ? folder.slice(0, slash) : undefined
-    }
-  }
-  return {
-    get(path) {
-      if (!path) return undefined
-      const diagnostics = problems.get(path)
-      if (diagnostics) {
-        const { errors, warnings } = tallyProblems(diagnostics)
-        return badge(errors, warnings)
-      }
-      const folder = folders.get(path)
-      return folder && badge(folder.errors, folder.warnings)
-    }
-  }
 }
 
 export function problemSeverityIcon(severity: number): { icon: string; class: string } {

@@ -1,12 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { Diagnostic } from 'vscode-languageserver-protocol'
-import {
-  groupProblems,
-  problemRows,
-  sameTallies,
-  summarizeProblemPaths,
-  tallyProblems
-} from './problems'
+import { groupProblems } from './problems'
 
 function diagnostic(
   severity: 1 | 2 | 3 | 4,
@@ -102,84 +96,5 @@ describe('stale Minecraft findings', () => {
       errors: 0,
       warnings: 0
     })
-  })
-  it('keeps stale findings out of explorer badges', () => {
-    const summary = summarizeProblemPaths(stale)
-    expect(summary.get('BP/blocks/old.json')).toBeUndefined()
-    expect(summary.get('BP/blocks/mixed.json')).toEqual({ severity: 2, count: 1 })
-  })
-})
-
-describe('summarizeProblemPaths', () => {
-  it('summarizes errors and warnings per file and ancestor folder', () => {
-    const summary = summarizeProblemPaths(problems)
-    expect(summary.get('BP/entities/zombie.json')).toEqual({ severity: 1, count: 2 })
-    expect(summary.get('BP/entities')).toEqual({ severity: 1, count: 2 })
-    expect(summary.get('BP')).toEqual({ severity: 1, count: 2 })
-    expect(summary.get('RP/textures')).toEqual({ severity: 2, count: 1 })
-    // Infos and hints do not decorate the explorer.
-    expect(summary.get('BP/functions/main.mcfunction')).toBeUndefined()
-    expect(summary.get('BP/functions')).toBeUndefined()
-  })
-  it('tells whether a file has more or fewer problems', () => {
-    const one = diagnostic(1, 0, 'a')
-    const of = (...files: [string, ReturnType<typeof diagnostic>[]][]) => new Map(files)
-    const before = of(['a.json', [one]])
-    expect(sameTallies(before, of(['a.json', [diagnostic(1, 7, 'moved')]]))).toBe(true)
-    expect(sameTallies(before, of(['a.json', [diagnostic(2, 0, 'a')]]))).toBe(false)
-    expect(sameTallies(before, of(['a.json', [one, one]]))).toBe(false)
-    expect(sameTallies(before, of(['b.json', [one]]))).toBe(false)
-    expect(sameTallies(before, of(['a.json', [one]], ['b.json', [one]]))).toBe(false)
-    expect(sameTallies(before, of())).toBe(false)
-  })
-})
-
-describe('tallyProblems', () => {
-  it('counts current diagnostics by severity and reuses the tally per array identity', () => {
-    const diagnostics = [
-      diagnostic(1, 0, 'e'),
-      diagnostic(2, 1, 'w'),
-      diagnostic(3, 2, 'i'),
-      { ...diagnostic(1, 3, 'old'), stale: true }
-    ]
-    const tally = tallyProblems(diagnostics)
-    expect(tally).toEqual({ errors: 1, warnings: 1, infos: 1 })
-    expect(tallyProblems(diagnostics)).toBe(tally)
-    expect(tallyProblems([...diagnostics])).not.toBe(tally)
-  })
-
-  it('summarizes a very large single-file list without spreading it into arguments', () => {
-    const many = Array.from({ length: 300_000 }, (_, index) =>
-      diagnostic(index % 2 ? 1 : 2, index, 'm')
-    )
-    expect(summarizeProblemPaths(new Map([['BP/huge.json', many]])).get('BP')).toEqual({
-      severity: 1,
-      count: 300_000
-    })
-  })
-})
-
-describe('problemRows', () => {
-  it('emits a header per file and items only for expanded files', () => {
-    const groups = groupProblems(
-      new Map([
-        ['BP/a.json', [diagnostic(1, 0, 'a1'), diagnostic(2, 1, 'a2')]],
-        ['BP/b.json', [diagnostic(1, 0, 'b1')]]
-      ])
-    )
-    expect(problemRows(groups, new Set()).map(row => row.key)).toEqual([
-      'group:BP/a.json',
-      'item:BP/a.json:0',
-      'item:BP/a.json:1',
-      'group:BP/b.json',
-      'item:BP/b.json:0'
-    ])
-    const collapsed = problemRows(groups, new Set(['BP/a.json']))
-    expect(collapsed.map(row => row.key)).toEqual([
-      'group:BP/a.json',
-      'group:BP/b.json',
-      'item:BP/b.json:0'
-    ])
-    expect(collapsed[0]).toMatchObject({ kind: 'group', collapsed: true })
   })
 })

@@ -1,5 +1,4 @@
 import type { ProfileSummary } from '~/shared/buildProfiles'
-import type { Diagnostic as LspDiagnostic } from 'vscode-languageserver-protocol'
 import type { ProblemDiagnostic } from '~/utils/problems'
 import type {
   MinecraftEdition,
@@ -113,7 +112,6 @@ export type PanelHost = {
     readonly status: LanguageServiceStatus
     readonly error: string | null
     readonly log: readonly LanguageServiceLogEntry[]
-    readonly problems: ReadonlyMap<string, readonly LspDiagnostic[]>
     readonly indexing: LanguageServiceIndexing | null
     restart(): void | Promise<void>
     copyReport(): void | Promise<void>

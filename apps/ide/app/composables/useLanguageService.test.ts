@@ -1,3 +1,4 @@
+import { problemsOf } from '~/utils/problemTable'
 import { whenSettled } from '~/runtime/settled'
 import { createTestProjectWorkspace } from '../../test/projectWorkspace'
 import { trackLifetimes } from '../../test/lifetimes'
@@ -499,24 +500,23 @@ describe('useLanguageService problems and indexing', () => {
 
     options.onDiagnostics('file:///workspace/BP/a.json', [diagnostic(1), diagnostic(2)])
     options.onDiagnostics('file:///workspace/BP/b.json', [diagnostic(3)])
-    expect(lsp.problems[0]().size).toBe(0)
+    expect(lsp.problemTable.size).toBe(0)
     await vi.advanceTimersByTimeAsync(50)
-    expect([...lsp.problems[0]().keys()]).toEqual(['BP/a.json', 'BP/b.json'])
-    expect([...lsp.problems[0]().values()].map(batch => batch.map(item => item.severity))).toEqual([
-      [1, 2],
-      [3]
-    ])
+    expect([...problemsOf(lsp.problemTable).keys()]).toEqual(['BP/a.json', 'BP/b.json'])
+    expect(
+      [...problemsOf(lsp.problemTable).values()].map(batch => batch.map(item => item.severity))
+    ).toEqual([[1, 2], [3]])
 
     options.onDiagnostics('file:///workspace/BP/a.json', [])
     await vi.advanceTimersByTimeAsync(50)
-    expect([...lsp.problems[0]().keys()]).toEqual(['BP/b.json'])
+    expect([...problemsOf(lsp.problemTable).keys()]).toEqual(['BP/b.json'])
 
     // Results from a replaced connection are ignored and the store is reset.
     await lsp.restart()
-    expect(lsp.problems[0]().size).toBe(0)
+    expect(lsp.problemTable.size).toBe(0)
     options.onDiagnostics('file:///workspace/BP/c.json', [diagnostic(1)])
     await vi.advanceTimersByTimeAsync(50)
-    expect(lsp.problems[0]().size).toBe(0)
+    expect(lsp.problemTable.size).toBe(0)
     await lsp.disconnect()
   })
 
