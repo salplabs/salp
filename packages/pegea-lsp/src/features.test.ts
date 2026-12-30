@@ -434,6 +434,69 @@ it('underlines links while the command key is held, and not without the focus', 
   expect(shown()).toBe(0)
 })
 
+it('underlines a name with a definition under the pointer while the command key is held', async () => {
+  const { server, view, model } = await open('see minecraft:a/b or here', {
+    capabilities: { definitionProvider: true }
+  })
+  await vi.advanceTimersByTimeAsync(1000)
+  let position = 16
+  vi.spyOn(view, 'positionAt').mockImplementation(() => position)
+  vi.spyOn(view, 'gutterPartAt').mockReturnValue(undefined)
+  const method = 'textDocument/definition'
+  const count = () => server.methods().filter(name => name === method).length
+  const held = { ctrlKey: true, metaKey: true, bubbles: true }
+  const move = async (to: number, options = held) => {
+    position = to
+    view.content.dispatchEvent(new MouseEvent('pointermove', options as MouseEventInit))
+    await vi.advanceTimersByTimeAsync(50)
+  }
+  const shown = () => {
+    view.flush()
+    const boxes = view.canvas.querySelectorAll('.salp-code-box[style*="link"]').length
+    return [boxes, view.content.style.cursor]
+  }
+  const at = (from: number, to: number) => ({
+    start: { line: 0, character: from },
+    end: { line: 0, character: to }
+  })
+  await move(16, { ...held, ctrlKey: false, metaKey: false })
+  expect(count()).toBe(0)
+  // The key is pressed while the pointer rests.
+  view.content.dispatchEvent(new KeyboardEvent('keydown', held))
+  await vi.advanceTimersByTimeAsync(50)
+  server.answer(method, [{ uri: 'file:///b.json', range: at(0, 1) }])
+  await vi.advanceTimersByTimeAsync(0)
+  expect(shown()).toEqual([1, 'pointer'])
+  // All of the identifier is one name.
+  await move(5)
+  expect(count()).toBe(1)
+  expect(shown()).toEqual([1, 'pointer'])
+  view.content.dispatchEvent(new KeyboardEvent('keyup'))
+  expect(shown()).toEqual([0, ''])
+
+  // The definition itself, and a name without any.
+  await move(23)
+  server.answer(method, [{ uri: URI, range: at(21, 25) }])
+  await move(24)
+  expect(count()).toBe(2)
+  expect(shown()).toEqual([0, ''])
+
+  // The server knows better how long a name is.
+  await move(5)
+  const link = { targetUri: URI, targetRange: at(21, 25), targetSelectionRange: at(21, 25) }
+  server.answer(method, [{ ...link, originSelectionRange: at(4, 13) }])
+  await move(6)
+  expect(shown()).toEqual([1, 'pointer'])
+  await move(16)
+  expect(count()).toBe(4)
+  expect(shown()).toEqual([0, ''])
+  server.answer(method, [link])
+  await vi.advanceTimersByTimeAsync(0)
+  expect(shown()).toEqual([1, 'pointer'])
+  model.edit({ changes: [{ from: 0, to: 0, insert: model.text.create('x') }] })
+  expect(shown()).toEqual([0, ''])
+})
+
 it('knows the links for a click whose key was pressed elsewhere, and asks again after a failure', async () => {
   const { host, server, view } = await open('one', { capabilities: { documentLinkProvider: {} } })
   const method = 'textDocument/documentLink'
