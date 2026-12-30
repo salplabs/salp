@@ -2,7 +2,54 @@
 
 Typing in one tab updates that file in the workspace. Opening or closing a tab, changing several files or losing the active path still updates the full set of unsaved files. If two tabs point at the same file, the workspace uses the revision selected by the project.
 
-## Sharing text across the server
+## What changed since `6884da97`
+
+A build can hold a previous version of a file while you type in the current one. The old JSON parser joined every piece of the new file to find out what changed. It now compares the shared ranges from both ends, skips ranges that point to the same bytes and reads the changed value. The translation and command parsers can read a single edited line. They still update positions in subsequent lines.
+
+The filesystem, workspace, TypeScript inputs, extension projections, Molang, language services and build loaders now pass the same revision between them. The TypeScript checker replaces unread JSON inputs in its existing file table. It no longer needs a second map for edits. Reading declarations from the acquisition memo shares the package instead of cloning its file table.
+
+With the original parse still live, inserting one character halfway through a 4 MB JSON string and reparsing it went from **4,000,400 bytes allocated to 376 bytes**. The median of 12 run averages dropped from 172.45 to 0.22 µs. This measures a plain string edit. It excludes the first consumer that needs the resulting file as one continuous string.
+
+### What changed in autocomplete
+
+A profile of valid JSON completion showed time in the schema walk and the check for transformer directives. Many keys start with `minecraft:`. The index now compares lengths before reading a key's bytes. The transformer check scans for `$` first, then verifies the quote and name only at those positions. Neither change needs a cache. These measurements show the effect on the request as a whole. They don't isolate the cause of the earlier 2 µs difference.
+
+The burst comparison used 3,000 background files and an entity with 400 components. An initial 12 pairs showed an inconsistent p95 for incomplete properties (159.46 → 192.79 µs pooled, 145.29 → 140.77 µs for the median run p95). I repeated both burst cases for 40 additional pairs. The table shows pooled times for that repeat, with 2,400 edits per case. Paced typing used 4 pairs of 60 edits with diagnostics active and an 80 ms interval. Across all three tests and the initial run, all 6,480 completion and resolve pairs matched byte for byte.
+
+| Input | Completion median | Completion p95 | Edit through resolve median | Median peak RSS |
+| --- | ---: | ---: | ---: | ---: |
+| Valid JSON, burst | 110.29 → 99.50 µs | 135.17 → 123.38 µs | 125.13 → 114.21 µs | 39.26 → 39.08 MB |
+| Incomplete property, burst | 117.62 → 116.83 µs | 149.54 → 147.62 µs | 137.67 → 136.92 µs | 41.61 → 41.58 MB |
+| Incomplete property, paced | 929 → 1,076 µs | 1,354 → 1,330 µs | 1,203 → 1,319 µs | 46.74 → 47.54 MB |
+
+Paced completion was slower at the median in three of four pairs. The updated process retired fewer instructions in all four, including setup and background work. That doesn't explain the latency difference. In a separate 52-pair test on a 5.7 MB text document, median peak RSS rose from 66.80 to 67.03 MB. The median edit stayed at 1.29 µs and 3,777 bytes. A full contiguous read after a near-start insertion with the previous version released still requested 9 bytes.
+
+### CLI startup and memory
+
+The macOS executable shrank from 62,397,408 to **60,952,720 bytes**. Only `salp_cli` uses `opt-level = "z"`. The server and parsers keep their release settings. I discarded a separate size setting for the two command-line dependencies because the executable grew.
+
+An intermediate build used 32.77 MB peak RSS over 400 stdio edits, up from 31.44 MB. In one heap comparison, live allocations grew by just 16 KiB. Most of the difference was unused space in the macOS allocator. The CLI now parses arguments before it starts Tokio and pins the command on the stack. In 30 alternating pairs of the final builds the median peak was **31.47 → 31.55 MB**. One heap sample after 400 edits showed 7,672 → 7,624 KiB in live allocations.
+
+The table measures the actual `salp lsp` process. Startup ends at the initialize response. Edit time includes sending the change and waiting for completion. All 48,000 measured replies matched.
+
+| Sessions per version | Startup median | Edit median | Pooled p95 | Median session p95 |
+| --- | ---: | ---: | ---: | ---: |
+| 200 × 40 edits | 6.71 → 6.98 ms | 128.08 → 128.21 µs | 365.38 → 357.21 µs | 176.23 → 184.42 µs |
+| 100 × 400 edits | 8.58 → 8.77 ms | 124.04 → 124.00 µs | 177.67 → 165.83 µs | 137.46 → 137.60 µs |
+
+The CLI starts slightly slower in these runs. Pooled tails varied. In an earlier 20-pair run of 400 edits the pooled p95 increased from 137.46 to 144.25 µs. The longer comparison above showed no consistent latency advantage for the CLI as a whole.
+
+### Where a copy remains
+
+Reading a contiguous slice while a build holds the original allocation can still copy the file. Full parses, first-time tokenization, extension calls and line mapping can require that slice. The TypeScript compiler's `read_file` API returns an owned string. Its adapter copies the pieces directly into that result. Some lint, configuration, bundling and Bedrock APIs still own exact strings. A padded slice can require a second allocation there. Serialization and generated or transformed text also allocate.
+
+### How to repeat this comparison
+
+Use the release settings in each revision and the same Bedrock data. Alternate which version runs first. For the retained reader, use this revision's `crates/json/examples/arena_cost.rs` on both revisions and run `cargo run --locked --release -p salp_json --example arena_cost`. The `retained_string_edit` row measures a one-byte insertion halfway through a 4 MB JSON string and the incremental reparse together. It keeps the original document alive and never requests a flat string for the result. Each run times 100 edits and counts allocations in a separate edit.
+
+For the server use `revision_cost` and `typing_latency 1500 400` with the flags under “How to repeat the follow-up”. For CLI timings use the stdio sequence under “Repeating the measurements”. The first request includes opening the file. The numbers describe backend request latency on Apple Silicon. They don't measure display refresh or the time that browser rendering takes.
+
+## Earlier measurements at `6884da97`
 
 Taking a build snapshot used to copy the entire saved-file map whenever one tab had unsaved changes. It also joined the pieces of each edited file into a single string. Now the editor, saved files, build inputs, JSON parser, token index and diagnostics pass the same `Revision` handle. A snapshot holds references to two maps. A lookup checks the editor's map first. Iteration merges the maps in path order, with the editor's entry winning ties.
 
@@ -37,7 +84,7 @@ The contiguous read improved in all 12 pairs. In a separate stress test I insert
 
 When a reader kept the previous revision alive through every read, both implementations requested about 855 MB. Overwriting the old bytes would change the reader's document. Several unrelated edits can also require a join. Use `for_each_chunk` for scans that can process pieces independently.
 
-Some consumers still require an owned `Arc<str>`, including the filesystem interface, TypeScript inputs, extension projections, Molang, command parsing and some build loaders. `Revision::materialize_arc` makes this requirement explicit. A string that fills the allocation can share it. A slice of a padded buffer needs an exact copy, which can live alongside the borrowed view until that revision drops.
+At this revision, filesystem, TypeScript, projection and parser inputs could also request a second allocation to represent a padded window as an exact `Arc<str>`. The later migration above removes that requirement from their shared inputs.
 
 ### Memory and autocomplete
 
@@ -125,7 +172,7 @@ For `typing_latency 1500 400`, enable `TRACE=1 RESOLVE=1 OBS=1` on all runs. Set
 
 ## What gets copied
 
-- Small sources up to 4 KiB keep the flat representation. A larger revision copies a directory of byte ranges and shares immutable UTF-8 allocations. Adjacent small inserts coalesce up to 512 bytes. Undo can rejoin adjacent slices of the original allocation. A deletion that would leave a backing more than twice the size of the document compacts the remaining pieces. A revision never links to its parent.
+- Small sources up to 4 KiB keep the flat representation. A larger revision copies a directory of byte ranges and shares immutable UTF-8 allocations. Adjacent small inserts coalesce up to 512 bytes. Undo can rejoin adjacent slices of the original allocation. A deletion that would leave a backing more than twice the size of the document compacts the remaining pieces. A revision never links to its parent. Comparing two revisions skips byte ranges that occupy the same memory. A changed range can span pieces or contain multibyte characters.
 - Typing inside an ASCII row records one byte displacement at the next line boundary. Forward and reverse lookups account for it directly. Undo can cancel it. A resize on a different row or a structural edit applies the displacement to the packed line ends and the directory. With a live older snapshot this copies the directory and the affected page. Other splices rescan touched rows, joining those rows if necessary. Cost still grows with page count (512 lines per full page), fragmentation and the length of a touched Unicode line.
 - Saves and build snapshots share revisions. A contiguous read consumes the directory of pieces. It can reuse a uniquely owned buffer, otherwise it joins the pieces once. A borrowed slice can point into a larger allocation. Callers that need a separate exact string can trigger an additional copy.
 - Warm JSON scalar edits share the token vector. Each distinct resized token adds a boundary with a cumulative displacement. The start of that token uses the previous displacement, the end uses the new one. Undo removes redundant boundaries. Updating the sorted directory costs O(changed tokens), locating an offset costs O(log boundaries) per token. This favors typing runs over scattered edits. Formatting, symbols and structural reparses can request a complete absolute array. Syntax arena reuse still uses #147's checked shift and fresh parsing fallback. A cold token stream stays cold.
@@ -141,6 +188,9 @@ A binary color reply has `ff`, the smallest lossless integer width (1, 2 or 4), 
 
 ## Ownership and cache audit
 
+This pass adds no caches. The most expensive work hidden by existing caches is rebuilding the project for TypeScript, walking schemas to compute a menu and flattening a document to satisfy a string API. The tests above change the input between requests to exercise invalidation.
+
+
 | Existing state | Key, lifetime and costs |
 | --- | --- |
 | Source inputs, saved text, overlays | Per project path and session owner. Authoritative saved and unsaved bytes may differ. A single edit replaces one B-tree entry. A build keeps handles to the saved pages and the active editor map. The next write copies shared handles and the affected page or editor map. Close restores disk or empties the editor-only input. Watcher removal retains the prior identity and content for existing readers. |
@@ -149,7 +199,11 @@ A binary color reply has `ff`, the smallest lossless integer width (1, 2 or 4), 
 | Salsa parse and prior parse input | The file input invalidates dependent queries. An editor change may carry one previous parse as the splice base. Dormant Salsa memos can outlive a close, so clearing input bytes does not guarantee immediate RSS reclamation. |
 | JSON paths, keys, validation and projections | Lazy per syntax or editor snapshot. Scalar resizes share compatible token IDs, keys and paths. New structure requires rebuilding them. These hide traversal and schema work on repeated queries. |
 | Completion lists, origins and semantic history | Snapshot-local menus avoid schema work. On clean input, completion can use existing JSON path checkpoints. A short backwards scan checks nearby delimiters, with the original full traversal for ambiguous cases. Origins support later resolution. External full-token delta history retains up to four revisions per URI. Range answers add no history. |
-| Diagnostics, startup snapshots and TypeScript | Existing fingerprints, persisted results, script journals and compiler state can hide project-wide work. Edits still invalidate the affected inputs. Acquisition checks skip untracked paths that cannot affect a script or configuration. |
+| Shared JSON parses | The workspace holds weak references keyed by the address and length of contiguous text. They avoid duplicate parsing across the build and language server. Registering a split revision would require a join, so the store skips it. A later build may need to parse it again. |
+| Translation key order, command symbols, references and folding | Lazy indexes hide sorting and whole-document walks. A translation value edit keeps the key order. Editing a command invalidates its projections. Parser scratch buffers reuse capacity across calls. |
+| Diagnostics and startup snapshots | Fingerprints and persisted results can hide a project-wide scan or a cold analysis. Script and JSON handles in the diagnostic snapshot now share the project version. Computing a persistent fingerprint still reads their contents. |
+| TypeScript program, file reads and line maps | The program and script journal hide expensive compiler and input-selection work. The compiler records which JSON files it used. It can replace an unread input without a second overlay map. Replacing a file drops its line map. |
+| Declaration acquisition | Disk metadata and packages avoid network requests. The existing in-memory memo avoids decoding the same declarations again. A hit now shares the declaration map. |
 | Worker queues and wake state | Per session. Only dispatched jobs own analysis snapshots. Waiting requests retain identifiers, ranges and replies. The number of client requests and bytes in a single reply are separate from worker capacity. A completion wakes the existing subscriber instead of arming a retry timer. |
 
 See also the [LSP inventory](lsp-performance.md) and [analysis measurements](analysis-performance.md).
