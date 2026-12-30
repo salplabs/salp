@@ -224,11 +224,13 @@ pub(crate) async fn probe_kind(
 /// Relative imports for synchronous hooks skip package metadata, TS aliases,
 /// index probing and extension remapping. Bare package imports use
 /// [`Resolver`] instead. Candidate precedence for extensionless relatives is
-/// part of the hook contract.
+/// part of the hook contract. Every candidate that lost to the result goes to
+/// `absent`: it wins once it is a file.
 pub(super) async fn resolve_script(
     fs: &dyn ProjectFs,
     from: &Utf8Path,
     specifier: &str,
+    absent: &mut BTreeSet<Utf8PathBuf>,
 ) -> Result<Utf8PathBuf, BundleError> {
     if !(specifier.starts_with("./") || specifier.starts_with("../")) {
         return Err(BundleError::other(format!(
@@ -248,6 +250,7 @@ pub(super) async fn resolve_script(
         if fs.exists(&candidate).await? && !fs.is_dir(&candidate).await? {
             return Ok(candidate);
         }
+        absent.insert(candidate);
     }
     Err(BundleError::other(format!(
         "JavaScript import `{specifier}` from `{from}` was not found"

@@ -12,8 +12,7 @@ use super::fingerprint::source_state_from_bytes;
 use super::session::BuildHost;
 use super::transaction::RebuildTransaction;
 use super::types::{
-    BuildError, BuildOptions, BuildPipeline, BuildStats, FingerprintLookup, LoadOutput,
-    PrepareContext,
+    BuildError, BuildOptions, BuildPipeline, BuildStats, LoadOutput, PrepareContext,
 };
 use crate::graph::{resolve_relative, ModuleContent, ModuleGraph, ModuleNode};
 use salp_project_config::builtins::BuiltinLoader;
@@ -636,7 +635,6 @@ pub(crate) async fn process_virtual_inputs(
     loaders: &[PreparedLoader],
     pipeline: &dyn BuildPipeline,
     mode: BuildMode,
-    fingerprints: &dyn FingerprintLookup,
     files: &salp_pipeline::TransformerReads<'_>,
     graph: &mut ModuleGraph,
     virtual_backups: &mut BTreeMap<PathKey, ModuleNode>,
@@ -755,7 +753,7 @@ pub(crate) async fn process_virtual_inputs(
                 &loader.name,
                 &path,
                 &work.bytes,
-                &PrepareContext::new(fingerprints).with_load(mode, loader.options.as_ref(), None),
+                &PrepareContext::new().with_load(mode, loader.options.as_ref(), None),
             )
             .await?;
         bundled_sources.extend(prepared.bundled_sources.iter().map(PathKey::from));
@@ -796,6 +794,7 @@ pub(crate) async fn process_virtual_inputs(
                 graph,
                 id,
                 &prepared.imports,
+                &prepared.absent,
                 source_fs,
                 capture,
                 txn.as_deref_mut(),
@@ -834,15 +833,19 @@ pub(crate) async fn process_virtual_inputs(
 /// enters the store, so a change to it reruns the importer. The one step for
 /// authored and generated scripts, in a build (`txn` unset) and a rebuild,
 /// where the transaction can roll the observation back.
+#[allow(clippy::too_many_arguments)]
 pub(crate) async fn record_script_imports(
     graph: &mut ModuleGraph,
     id: FileId,
     imports: &BTreeSet<Utf8PathBuf>,
+    absent: &BTreeSet<Utf8PathBuf>,
     source_fs: &dyn ProjectFs,
     capture: &mut SourceCapture,
     mut txn: Option<&mut RebuildTransaction>,
 ) -> Result<(), BuildError> {
-    graph.set_imports_at(id, imports.iter().map(PathKey::from).collect());
+    // An edge to a file that isn't there runs the script again once it is.
+    let edges = imports.iter().chain(absent);
+    graph.set_imports_at(id, edges.map(PathKey::from).collect());
     for dependency in imports {
         if graph.get(dependency).is_some() || !source_fs.exists(dependency).await? {
             continue;

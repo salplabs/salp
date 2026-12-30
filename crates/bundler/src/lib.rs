@@ -835,6 +835,7 @@ struct Graph {
     pending: BTreeSet<usize>,
     order: Vec<usize>,
     imports: BTreeSet<Utf8PathBuf>,
+    absent: BTreeSet<Utf8PathBuf>,
     external: BTreeSet<String>,
 }
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -920,7 +921,7 @@ impl Graph {
                         }
                         resolved
                     } else {
-                        resolve::resolve_script(fs, &path, specifier).await?
+                        resolve::resolve_script(fs, &path, specifier, &mut self.absent).await?
                     };
                     self.imports.insert(resolved.clone());
                     Some(self.visit(fs, resolved, None, ctx).await?)

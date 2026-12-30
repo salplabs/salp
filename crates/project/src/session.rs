@@ -1120,7 +1120,13 @@ impl ProjectBuildHost {
                 } else {
                     node.source_path.to_string()
                 },
-                imports: node.imports.iter().map(ToString::to_string).collect(),
+                // Without the files a script looked for and didn't find.
+                imports: node
+                    .imports
+                    .iter()
+                    .filter(|path| self.inner.graph().contains(path))
+                    .map(ToString::to_string)
+                    .collect(),
                 generated_by: node.generated_by.as_ref().map(ToString::to_string),
                 finalized_by: node.finalized_by.as_ref().map(ToString::to_string),
             })

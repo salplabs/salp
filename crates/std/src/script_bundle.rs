@@ -318,19 +318,17 @@ fn payload(
 mod tests {
     use super::*;
     use salp_fs::MemFs;
-    use std::collections::BTreeMap;
     #[tokio::test]
     async fn minecraft_imports_remain_external() {
         let fs = MemFs::with_files([
         ("BP/manifest.json", br#"{"modules":[{"type":"script","entry":"scripts/main.js"}],"dependencies":[{"module_name":"@minecraft/server","version":"2.0.0"}]}"#.as_slice()),
         ("BP/scripts/main.ts", b"import {system} from '@minecraft/server'; system.run(() => {});".as_slice()),
     ]);
-        let fingerprints = BTreeMap::<Utf8PathBuf, String>::new();
         let prepared = prepare(
             &fs,
             Utf8Path::new("BP/scripts/main.ts"),
             &fs.read(Utf8Path::new("BP/scripts/main.ts")).await.unwrap(),
-            &PrepareContext::new(&fingerprints),
+            &PrepareContext::new(),
         )
         .await
         .unwrap();

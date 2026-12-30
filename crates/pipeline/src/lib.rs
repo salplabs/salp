@@ -37,8 +37,8 @@ pub use registry::{
     TransformerChecks, TransformerReads, TransformerSource,
 };
 pub use spi::{
-    BuildPipeline, EncodeCx, Encoder, FingerprintLookup, GeneratorProfile, LoadCx, LoadOutput,
-    Loader, LoaderId, PluginHookProfile, PrepareContext, PreparedLoad, Source, SourceLookup,
-    TransformCx, TransformSession, Transformer, TransformerId, VirtualFileInput,
+    BuildPipeline, EncodeCx, Encoder, GeneratorProfile, LoadCx, LoadOutput, Loader, LoaderId,
+    PluginHookProfile, PrepareContext, PreparedLoad, Source, SourceLookup, TransformCx,
+    TransformSession, Transformer, TransformerId, VirtualFileInput,
 };
 pub use stringify::{stringify_json, stringify_json_raw, stringify_json_text_raw};

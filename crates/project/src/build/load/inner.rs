@@ -388,9 +388,6 @@ pub(super) async fn prepare_captured(
         }
         if let Some(profile) = &mut stats.profile {
             profile.plugin_hooks = pipeline.registry().hook_profile();
-            let (hits, misses) = pipeline.script_cache_profile();
-            profile.script_cache_hits = hits;
-            profile.script_cache_misses = misses;
         }
         pending.stats = stats.clone();
         host.pending_output = Some(pending);
@@ -568,14 +565,6 @@ async fn discover_and_load_modules(
     }
     let initial_load = load_started.elapsed();
     let script_prepare_started = Instant::now();
-    // Only effecting loaders read fingerprints and sources, and only their
-    // outputs queue virtual files; builds of cached loads need neither copy.
-    let effecting = !load_inputs.is_empty();
-    let prepare_fingerprints = if effecting {
-        capture.shared_file_states()
-    } else {
-        Default::default()
-    };
     let mut bundled_sources = BTreeSet::new();
     let mut left_out = BTreeMap::<_, Vec<_>>::new();
     let restricted_program = salp_bundler::RestrictedScriptProgram::default();
@@ -591,7 +580,7 @@ async fn discover_and_load_modules(
                 &loader.name,
                 &input.path,
                 input.bytes,
-                &PrepareContext::new(&*prepare_fingerprints)
+                &PrepareContext::new()
                     .with_load(options.mode, loader.options.as_ref(), Some(snapshot))
                     .with_compiler(&script_session),
             )
@@ -669,6 +658,7 @@ async fn discover_and_load_modules(
                     &mut graph,
                     input.id,
                     &input.prepared.imports,
+                    &input.prepared.absent,
                     source_fs.as_ref(),
                     capture,
                     None,
@@ -700,7 +690,6 @@ async fn discover_and_load_modules(
         loaders,
         pipeline,
         options.mode,
-        &*prepare_fingerprints,
         &reads,
         &mut graph,
         &mut virtual_backups,

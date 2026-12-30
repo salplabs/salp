@@ -405,8 +405,6 @@ pub struct BuildProfile {
     pub cache_save_ms: u128,
     pub script_prepare_ms: u128,
     pub peak_parallelism: usize,
-    pub script_cache_hits: usize,
-    pub script_cache_misses: usize,
     pub load_calls: usize,
     pub transform_calls: usize,
     pub encode_calls: usize,
@@ -431,8 +429,7 @@ pub struct BuildProfile {
 }
 
 pub use salp_pipeline::{
-    BuildPipeline, FingerprintLookup, GeneratorProfile, LoadOutput, PluginHookProfile,
-    PrepareContext,
+    BuildPipeline, GeneratorProfile, LoadOutput, PluginHookProfile, PrepareContext,
 };
 
 /// The first paths of `paths`, relative to `root`, for a publish report.

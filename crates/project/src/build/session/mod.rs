@@ -25,8 +25,8 @@ use super::load::{
 };
 use super::transform::apply_transform_level;
 use super::types::{
-    BuildError, BuildOptions, BuildPipeline, BuildProfile, BuildStats, FingerprintLookup,
-    PrepareContext, RebuildGraphDelta, RebuildResult,
+    BuildError, BuildOptions, BuildPipeline, BuildProfile, BuildStats, PrepareContext,
+    RebuildGraphDelta, RebuildResult,
 };
 
 /// Whether this API call prepares a transaction or also publishes it.
@@ -34,23 +34,6 @@ use super::types::{
 pub(super) enum Publication {
     Prepare,
     Commit,
-}
-
-/// Inventory lookup that treats selected paths as unknown so prepare falls back
-/// to reading them from the filesystem (used for the incremental changed set).
-pub(crate) struct ExcludingFingerprints<'a, T: ?Sized> {
-    pub(crate) inner: &'a T,
-    pub(crate) exclude: &'a BTreeSet<PathKey>,
-}
-
-impl<T: FingerprintLookup + ?Sized> FingerprintLookup for ExcludingFingerprints<'_, T> {
-    fn fingerprint(&self, path: &Utf8Path) -> Option<&str> {
-        if self.exclude.contains_path(path) {
-            None
-        } else {
-            self.inner.fingerprint(path)
-        }
-    }
 }
 
 /// Incremental build graph, caches, and output ownership.

@@ -176,6 +176,7 @@ impl LintRuleEntry {
 pub(crate) struct PreparedScript {
     pub source: String,
     pub dependencies: BTreeSet<Utf8PathBuf>,
+    pub absent: BTreeSet<Utf8PathBuf>,
 }
 
 #[derive(Debug, Clone)]
@@ -1728,6 +1729,7 @@ pub(crate) async fn prepare_generator_source(
     Ok(PreparedScript {
         source: prepared.source,
         dependencies: prepared.dependencies,
+        absent: prepared.absent,
     })
 }
 

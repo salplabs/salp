@@ -28,6 +28,8 @@ pub struct RestrictedScriptPolicy;
 pub struct ScriptBundle {
     pub source: String,
     pub dependencies: BTreeSet<Utf8PathBuf>,
+    /// Files that weren't there and would change what an import finds.
+    pub absent: BTreeSet<Utf8PathBuf>,
     pub exports: BTreeSet<String>,
 }
 
@@ -72,6 +74,7 @@ pub async fn bundle_script_with_program(
         pending: BTreeSet::new(),
         order: Vec::new(),
         imports: BTreeSet::new(),
+        absent: BTreeSet::new(),
         external: SALP_MODULES.iter().map(|name| (*name).to_owned()).collect(),
     };
     let context = BundleContext {
@@ -525,12 +528,20 @@ fn emit(
     source.push('\n');
     let exports = plan.surfaces[entry].exports.keys().cloned().collect();
     let entry_path = Utf8PathBuf::from(graph.modules[entry].path.as_ref());
+    let mut absent = graph.absent;
+    let probed = graph.resolver.probed().into_iter();
+    absent.extend(
+        probed.filter_map(|(path, kind)| {
+            (kind == super::resolve::ProbeKind::Missing).then_some(path)
+        }),
+    );
     let mut dependencies = graph.imports;
     dependencies.extend(graph.resolver.consulted());
     dependencies.remove(&entry_path);
     Ok(ScriptBundle {
         source,
         dependencies,
+        absent,
         exports,
     })
 }

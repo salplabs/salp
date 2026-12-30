@@ -65,6 +65,8 @@ impl BuildHost {
                     .graph
                     .get(path)
                     .is_some_and(|node| node.dependency_only)
+                // A generator looked for it.
+                || self.graph.imported_by(path).next().is_some()
             {
                 script_changed.push(path.clone());
                 let key = PathKey::from(path.clone());
@@ -387,11 +389,11 @@ impl BuildHost {
                 self.options.mode,
                 &reads,
             )?;
-            let (loaded, imports, script_topology_changed) = if let Some(loaded) = queried {
+            let (loaded, (imports, absent), script_topology_changed) = if let Some(loaded) = queried
+            {
                 (loaded, Default::default(), true)
             } else {
                 let bytes = source.bytes();
-                let file_states = self.capture.shared_file_states();
                 let script_session = crate::queries::ScriptSession::with_incremental(
                     &mut self.capture,
                     &restricted_program,
@@ -403,12 +405,9 @@ impl BuildHost {
                         &loader.name,
                         path,
                         bytes,
-                        &PrepareContext::new(&ExcludingFingerprints {
-                            inner: &*file_states,
-                            exclude: &changed,
-                        })
-                        .with_load(self.options.mode, loader.options.as_ref(), Some(&snapshot))
-                        .with_compiler(&script_session),
+                        &PrepareContext::new()
+                            .with_load(self.options.mode, loader.options.as_ref(), Some(&snapshot))
+                            .with_compiler(&script_session),
                     )
                     .await;
                 let topology_changed = if prepared.is_ok() {
@@ -440,7 +439,11 @@ impl BuildHost {
                     &reads,
                     &mut loaded,
                 )?;
-                (loaded, prepared.imports, topology_changed)
+                (
+                    loaded,
+                    (prepared.imports, prepared.absent),
+                    topology_changed,
+                )
             };
             self.remove_generated_children(path, txn);
             let virtual_files = loaded.virtual_files.clone();
@@ -458,6 +461,7 @@ impl BuildHost {
                         &mut self.graph,
                         module,
                         &imports,
+                        &absent,
                         self.source_fs.as_ref(),
                         &mut self.capture,
                         Some(txn),
@@ -483,7 +487,6 @@ impl BuildHost {
         }
 
         drop(restricted_program);
-        let file_states = self.capture.shared_file_states();
         process_virtual_inputs(
             &mut virtual_queue,
             &mut self.capture,
@@ -492,10 +495,6 @@ impl BuildHost {
             &self.loaders,
             pipeline,
             self.options.mode,
-            &ExcludingFingerprints {
-                inner: &*file_states,
-                exclude: &changed,
-            },
             &reads,
             &mut self.graph,
             &mut self.virtual_backups,
@@ -702,9 +701,6 @@ impl BuildHost {
             profile.transform_ms = evaluation.transform_ms;
             profile.finalize_ms = evaluation.finalize_ms;
             profile.plugin_hooks = pipeline.registry().hook_profile();
-            let (hits, misses) = pipeline.script_cache_profile();
-            profile.script_cache_hits = hits;
-            profile.script_cache_misses = misses;
             stats.profile = Some(profile);
         }
         Ok(RebuildResult {
