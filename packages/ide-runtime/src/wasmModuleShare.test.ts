@@ -1,13 +1,8 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vite-plus/test'
 
 const MAIN = 'https://example.test/assets/salp_wasm_workspace_bg.wasm'
-const DEFERRED = 'https://example.test/assets/salp_wasm_workspace_deferred.wasm'
-const urls = vi.hoisted(() => ({ deferred: null as string | null }))
 vi.mock('@salpland/salp-wasm/wasm-urls', () => ({
-  workspaceWasmUrl: 'https://example.test/assets/salp_wasm_workspace_bg.wasm',
-  get deferredWasmUrl() {
-    return urls.deferred
-  }
+  workspaceWasmUrl: 'https://example.test/assets/salp_wasm_workspace_bg.wasm'
 }))
 const EMPTY_WASM = new Uint8Array([0, 97, 115, 109, 1, 0, 0, 0])
 const wasmResponse = () =>
@@ -15,8 +10,6 @@ const wasmResponse = () =>
 
 beforeEach(() => vi.resetModules())
 afterEach(() => {
-  urls.deferred = null
-  vi.useRealTimers()
   vi.unstubAllGlobals()
 })
 
@@ -41,9 +34,9 @@ it('compiles once, only when asked, for workers that start at different times', 
   const page = await import('./wasmModuleShare')
   const first = await spawn(page)
   expect(fetchMock).not.toHaveBeenCalled()
-  expect((await first.requestWorkspaceModule())?.module).toBeInstanceOf(WebAssembly.Module)
+  expect(await first.requestWorkspaceModule()).toBeInstanceOf(WebAssembly.Module)
   const second = await spawn(page)
-  expect((await second.requestWorkspaceModule())?.module).toBeInstanceOf(WebAssembly.Module)
+  expect(await second.requestWorkspaceModule()).toBeInstanceOf(WebAssembly.Module)
   expect(fetchMock).toHaveBeenCalledOnce()
 })
 
@@ -59,7 +52,7 @@ it('lets a worker load the engine itself after a failure, then compiles for the 
     vi.fn(async () => wasmResponse())
   )
   const next = await spawn(page)
-  expect((await next.requestWorkspaceModule())?.module).toBeInstanceOf(WebAssembly.Module)
+  expect(await next.requestWorkspaceModule()).toBeInstanceOf(WebAssembly.Module)
 })
 
 it('answers at once in a worker the page did not equip', async () => {
@@ -67,34 +60,29 @@ it('answers at once in a worker the page did not equip', async () => {
   expect(await worker.requestWorkspaceModule()).toBeNull()
 })
 
-it('hands every worker the deferred functions after the engine, downloaded once', async () => {
-  urls.deferred = DEFERRED
+it('shares one complete module between concurrent workers with no follow-up fetch', async () => {
   const slow = Promise.withResolvers<Response>()
-  const fetchMock = vi.fn((url: string) =>
-    url === DEFERRED ? slow.promise : Promise.resolve(wasmResponse())
-  )
+  const fetchMock = vi.fn(() => slow.promise)
   vi.stubGlobal('fetch', fetchMock)
   const page = await import('./wasmModuleShare')
-  // The engine arrives while its deferred functions are still loading.
-  const first = await (await spawn(page)).requestWorkspaceModule()
-  const second = await (await spawn(page)).requestWorkspaceModule()
+  const first = await spawn(page)
+  const second = await spawn(page)
+  const both = Promise.all([first.requestWorkspaceModule(), second.requestWorkspaceModule()])
+  await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledOnce())
   slow.resolve(wasmResponse())
-  expect(await first!.deferred).toBeInstanceOf(WebAssembly.Module)
-  expect(await second!.deferred).toBeInstanceOf(WebAssembly.Module)
-  expect(fetchMock.mock.calls.map(([url]) => url)).toEqual([MAIN, DEFERRED])
+  for (const module of await both) expect(module).toBeInstanceOf(WebAssembly.Module)
+  expect(fetchMock).toHaveBeenCalledExactlyOnceWith(MAIN)
 })
 
-it('tries the deferred functions again after a failed download', async () => {
-  vi.useFakeTimers()
-  urls.deferred = DEFERRED
+it('allows a new worker to retry after an invalid module', async () => {
   const fetchMock = vi
     .fn(async () => wasmResponse())
-    .mockRejectedValueOnce(new TypeError('offline'))
+    .mockResolvedValueOnce(
+      new Response('broken', { headers: { 'Content-Type': 'application/wasm' } })
+    )
   vi.stubGlobal('fetch', fetchMock)
-  const { loadDeferredModule } = await import('./wasmModuleShare')
-  const loading = loadDeferredModule()
-  await vi.waitFor(() => expect(vi.getTimerCount()).toBe(1))
-  await vi.advanceTimersByTimeAsync(2_000)
-  expect(await loading).toBeInstanceOf(WebAssembly.Module)
+  const page = await import('./wasmModuleShare')
+  expect(await (await spawn(page)).requestWorkspaceModule()).toBeNull()
+  expect(await (await spawn(page)).requestWorkspaceModule()).toBeInstanceOf(WebAssembly.Module)
   expect(fetchMock).toHaveBeenCalledTimes(2)
 })

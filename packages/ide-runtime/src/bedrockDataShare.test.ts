@@ -106,7 +106,20 @@ describe('bedrockDataShare', () => {
     expect(fetchMock).toHaveBeenCalledTimes(1)
   })
 
-  it('delivers a transferable copy to a newly spawned worker', async () => {
+  it('leaves coordinated storage reads to the worker and releases the JS copy after load', async () => {
+    const { fetchMock } = mockBedrockFetch()
+    const worker = { postMessage: vi.fn() }
+    deliverBedrockDataToWorker(worker as unknown as Worker)
+    const first = await loadSharedBedrockBytes()
+    const next = await loadSharedBedrockBytes()
+    expect(next).not.toBe(first)
+    expect(next).toEqual(first)
+    expect(worker.postMessage).not.toHaveBeenCalled()
+    expect(fetchMock).toHaveBeenCalledOnce()
+  })
+
+  it('delivers a transferable copy to a newly spawned worker without Web Locks', async () => {
+    vi.stubGlobal('navigator', {})
     mockBedrockFetch()
     const posts: Array<{ message: unknown; transfer?: Transferable[] }> = []
     const worker = {

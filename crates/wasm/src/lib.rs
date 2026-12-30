@@ -5,6 +5,9 @@ use wasm_bindgen::prelude::*;
 #[cfg(target_arch = "wasm32")]
 mod fsa;
 
+#[cfg(any(target_arch = "wasm32", test))]
+mod handles;
+
 #[cfg(target_arch = "wasm32")]
 pub use fsa::FsaFs;
 

@@ -1,20 +1,12 @@
 import assert from 'node:assert/strict'
-import {
-  mkdtempSync,
-  mkdirSync,
-  readFileSync,
-  rmSync,
-  statSync,
-  truncateSync,
-  writeFileSync
-} from 'node:fs'
+import { mkdtempSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { onTestFinished, test } from 'vite-plus/test'
 import {
   bindgenFlags,
   cargoProfile,
-  checkEngineSizes,
+  checkReleaseSize,
   fileHashes,
   isFresh,
   parseArgs,
@@ -88,24 +80,14 @@ test('development artifacts build incrementally while verified and shipped artif
   assert.equal(cargoProfile(parseArgs(['package'])), 'wasm-release')
 })
 
-test('release limits cover both halves of a split workspace and the world engine', () => {
-  const root = mkdtempSync(join(tmpdir(), 'salp-size-'))
+test('release limits count every request, even a second highly compressible file', () => {
+  const root = mkdtempSync(join(tmpdir(), 'salp-wasm-size-'))
   onTestFinished(() => rmSync(root, { recursive: true, force: true }))
-  for (const name of ['workspace', 'world']) mkdirSync(join(root, name))
-  const startup = join(root, 'workspace/salp_wasm_workspace_bg.wasm')
-  const deferred = join(root, 'workspace/salp_wasm_workspace_deferred-12345678.wasm')
-  const world = join(root, 'world/salp_wasm_world_bg.wasm')
-  for (const path of [startup, world]) writeFileSync(path, 'x')
-  assert.throws(() => checkEngineSizes(root), /one deferred/)
-  writeFileSync(deferred, 'x')
-  checkEngineSizes(root)
-  truncateSync(startup, 19_200_001)
-  assert.throws(() => checkEngineSizes(root), /workspace startup/)
-  truncateSync(startup, 19_200_000)
-  truncateSync(deferred, 16_400_001)
-  assert.throws(() => checkEngineSizes(root), /complete workspace/)
-  truncateSync(deferred, 16_400_000)
-  checkEngineSizes(root)
-  truncateSync(world, 6_500_001)
-  assert.throws(() => checkEngineSizes(root), /world WASM/)
+  assert.throws(() => checkReleaseSize(root, 'world'), /Expected world WASM/)
+  writeFileSync(join(root, 'world.wasm'), Buffer.alloc(4_000_000))
+  writeFileSync(join(root, 'unrelated.js'), 'glue')
+  checkReleaseSize(root, 'world')
+  writeFileSync(join(root, 'extra.wasm'), Buffer.alloc(4_000_000))
+  assert.throws(() => checkReleaseSize(root, 'world'), /Expected world WASM/)
+  checkReleaseSize(root, 'workspace')
 })

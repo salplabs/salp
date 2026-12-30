@@ -18,7 +18,8 @@ import { stripTypeScriptTypes } from 'node:module'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
-import { declareWhole, splitEngine, splitInputs } from './split.mjs'
+import { BINARYEN, ensureWasmOpt, OPTIMIZE } from './binaryen.mjs'
+import { gzipSync } from 'node:zlib'
 
 const PACKAGE = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const ROOT = resolve(PACKAGE, '../..')
@@ -149,7 +150,6 @@ async function build(options, staging) {
   const fingerprints = join(generated, '.fingerprints')
   mkdirSync(fingerprints, { recursive: true })
   buildFrameCodec()
-  // Recording a session for the split needs the Bedrock data.
   run('cargo', [
     'run',
     '--locked',
@@ -200,21 +200,21 @@ async function build(options, staging) {
     const binary = join(target, 'wasm32-unknown-unknown', profile, 'salp_wasm.wasm')
     const licenses =
       artifact === 'workspace' ? fileHashes(join(ROOT, 'crates/typescript/licenses')) : {}
-    // `world` starts only for world files, so it stays whole.
-    const split = artifact === 'workspace' && profile === 'wasm-release'
+    const optimize = profile === 'wasm-release'
     const input = sha256(
       JSON.stringify({
         binary: sha256(readFileSync(binary)),
         bindgen,
         bindings,
         licenses,
-        split: split ? splitInputs(fileHashes(join(generated, 'data'))) : null,
-        format: 2
+        optimize: optimize ? [BINARYEN, OPTIMIZE] : null,
+        format: 3
       })
     )
     const destination = join(generated, artifact)
     const stateFile = join(fingerprints, `${artifact}.json`)
     if (isFresh(destination, stateFile, input)) {
+      if (options.release) checkReleaseSize(destination, artifact)
       console.log(`Fresh ${artifact} bindings`)
       continue
     }
@@ -222,9 +222,17 @@ async function build(options, staging) {
     mkdirSync(output)
     const name = `salp_wasm_${artifact}`
     run('wasm-bindgen', [binary, ...bindings, '--out-dir', output, '--out-name', name])
-    if (split)
-      await splitEngine(output, name, { offline: options.offline, keepNames: !options.release })
-    else if (artifact === 'workspace') declareWhole(output, name)
+    if (optimize) {
+      const file = join(output, `${name}_bg.wasm`)
+      run(await ensureWasmOpt(options.offline), [
+        ...OPTIMIZE,
+        ...(options.release ? [] : ['-g']),
+        file,
+        '-o',
+        file
+      ])
+    }
+    if (options.release) checkReleaseSize(output, artifact)
     for (const license of Object.keys(licenses))
       copyFileSync(join(ROOT, 'crates/typescript/licenses', license), join(output, license))
     syncDirectory(output, destination)
@@ -232,30 +240,29 @@ async function build(options, staging) {
   }
 }
 
-// Limit both startup and the whole download so moving code to a deferred
-// module cannot hide a larger engine. Use raw bytes after bindgen and splitting.
-export function checkEngineSizes(generated) {
-  const size = path => statSync(join(generated, path)).size
-  const startup = size('workspace/salp_wasm_workspace_bg.wasm')
-  const deferred = readdirSync(join(generated, 'workspace')).filter(
-    name => name.startsWith('salp_wasm_workspace_deferred-') && name.endsWith('.wasm')
-  )
-  if (deferred.length !== 1) throw new Error('Expected one deferred workspace engine')
-  const lazy = size(join('workspace', deferred[0]))
-  const world = size('world/salp_wasm_world_bg.wasm')
-  for (const [name, bytes, limit] of [
-    ['workspace startup', startup, 19_200_000],
-    ['deferred workspace', lazy, 16_800_000],
-    ['complete workspace', startup + lazy, 35_600_000],
-    ['world', world, 6_500_000]
-  ]) {
-    if (!bytes || bytes > limit) throw new Error(`${name} WASM: ${bytes} bytes, limit ${limit}`)
+// Limit the complete engine, including any extra WASM requests a future
+// build might introduce. Compress files separately as a web server does.
+export function checkReleaseSize(directory, artifact) {
+  const [maxRaw, maxGzip] =
+    artifact === 'workspace' ? [33_000_000, 10_680_000] : [6_300_000, 2_155_000]
+  let raw = 0
+  let gzip = 0
+  for (const name of readdirSync(directory)) {
+    if (!name.endsWith('.wasm')) continue
+    const bytes = readFileSync(join(directory, name))
+    raw += bytes.length
+    gzip += gzipSync(bytes).length
   }
+  console.log(`${artifact}: ${raw} bytes, ${gzip} gzip`)
+  if (!raw || raw > maxRaw || gzip > maxGzip)
+    throw new Error(`Expected ${artifact} WASM within ${maxRaw} bytes and ${maxGzip} gzip`)
 }
 
 // Smoke tests exercise the compiled artifacts; the npm declaration test is opt-in.
 function verify() {
   run('pnpm', ['exec', 'vp', 'test', '--project', 'smoke'], { cwd: PACKAGE })
+  for (const copies of [0, 60])
+    run(process.execPath, [join(PACKAGE, 'smoke/session.mjs'), String(copies)])
 }
 
 async function main(argv = process.argv.slice(2)) {
@@ -263,7 +270,10 @@ async function main(argv = process.argv.slice(2)) {
   const staging = mkdtempSync(join(tmpdir(), 'salp-wasm-'))
   try {
     if (!options.skipBuild) await build(options, staging)
-    if (options.release) checkEngineSizes(join(PACKAGE, 'generated'))
+    else if (options.release) {
+      for (const artifact of Object.keys(ARTIFACTS))
+        checkReleaseSize(join(PACKAGE, 'generated', artifact), artifact)
+    }
     if (options.mode !== 'build') verify()
     if (options.mode === 'package') {
       // npm owns the package file list; include URL helpers and the normal package/ prefix.
