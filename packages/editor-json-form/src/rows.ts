@@ -1,6 +1,6 @@
 import { grown } from '@salpland/columns'
 import { NONE } from '@salpland/json-source/tape'
-import type { FormSchema } from './formSchema'
+import type { Shape } from './shapes'
 
 /** A value of the file. */
 export const FIELD = 0
@@ -26,7 +26,7 @@ export class Rows {
   /** Its place among its siblings, the place of an absent setting in the schema, or the number of the problem. */
   detail = new Int32Array(64)
   /** What the value itself has to look like, if anybody knows. May be longer than there are rows. */
-  readonly schema: (FormSchema | null)[] = []
+  readonly shape: (Shape | null)[] = []
 
   clear(): void {
     this.count = 0
@@ -38,7 +38,7 @@ export class Rows {
     depth: number,
     parent: number,
     detail: number,
-    schema: FormSchema | null
+    shape: Shape | null
   ): number {
     const row = this.count++
     if (row === this.kind.length) this.reserve(row + 1)
@@ -47,7 +47,7 @@ export class Rows {
     this.depth[row] = depth
     this.parent[row] = parent
     this.detail[row] = detail
-    this.schema[row] = schema
+    this.shape[row] = shape
     return row
   }
 
@@ -61,20 +61,20 @@ export class Rows {
 
   /** Puts all rows of `from` in the place of those from `first` to `end`. */
   splice(first: number, end: number, from: Rows): void {
-    const { count, schema } = this
+    const { count, shape } = this
     const next = first + from.count
     const grown = next - end
     this.reserve(count + grown)
     if (grown) {
       for (const name of COLUMNS) this[name].copyWithin(next, end, count)
-      if (grown > 0) for (let row = count - 1; row >= end; row--) schema[row + grown] = schema[row]!
-      else for (let row = end; row < count; row++) schema[row + grown] = schema[row]!
+      if (grown > 0) for (let row = count - 1; row >= end; row--) shape[row + grown] = shape[row]!
+      else for (let row = end; row < count; row++) shape[row + grown] = shape[row]!
       const { parent } = this
       for (let row = next; row < count + grown; row++)
         if (parent[row]! >= end) parent[row]! += grown
     }
     for (const name of COLUMNS) this[name].set(from[name].subarray(0, from.count), first)
-    for (let row = 0; row < from.count; row++) schema[first + row] = from.schema[row]!
+    for (let row = 0; row < from.count; row++) shape[first + row] = from.shape[row]!
     this.count = count + grown
   }
 

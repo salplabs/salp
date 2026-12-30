@@ -14,18 +14,12 @@ import {
 import { grown, Strings } from '@salpland/columns'
 import { singleSelection, type Changes, type EditorDocument } from '@salpland/pegea/document'
 import { controlFor, GROUP, isVector, LIST, TEXT } from './control'
-import {
-  propertyOf,
-  withItemMembers,
-  type FormJsonType,
-  type FormProperty,
-  type FormSchema
-} from './formSchema'
+import { propertyOf, type FormJsonType, type FormProperty, type FormSchema } from './formSchema'
 import { lineOf, typeOf, type ValueType } from './formText'
 import { humanizeKey, jsonValueType, schemaValueTypes, starterValue } from './formValues'
 import { validateDynamicKey, type FormFix, type FormIssue } from './formValidation'
 import { ABSENT, COMMENT, FIELD, PROBLEM, Rows } from './rows'
-import { Shapes, type Shape } from './shapes'
+import { Kinds, type Kind, type Shape } from './shapes'
 import { entryBehind, literalPattern, scanText } from './textSearch'
 
 /** What a form remembers about a value, wherever the value goes. */
@@ -116,7 +110,7 @@ export class FormDocument {
   /** The numbers that values got. */
   private readonly tags: Tags
   private readonly strings: Strings
-  readonly shapes: Shapes
+  private readonly kinds: Kinds
   private readonly labels: string[] = []
   /** Where rows go while a single group is listed, and the row that the first one will have. */
   private readonly part = new Rows()
@@ -137,7 +131,8 @@ export class FormDocument {
   private entries = new Int32Array(64)
   /** How many values had the number before. */
   private uses = new Int32Array(64)
-  private readonly models: (Shape | null | undefined)[] = []
+  /** What the language server said about it, if that was anything. */
+  private readonly models: (Kind | undefined)[] = []
   /** The version of the text that the model is an answer for. */
   private modelVersions = new Int32Array(64)
   private readonly spare: number[] = []
@@ -181,7 +176,7 @@ export class FormDocument {
     this.tags = tags
     this.tape = shared.tape
     this.strings = shared.strings
-    this.shapes = new Shapes(shared.strings)
+    this.kinds = new Kinds(shared.strings)
     this.comments = options.comments ? shared.tape.comments : undefined
     this.wasBroken = this.isBroken
     this.isFresh = !options.open
@@ -274,14 +269,14 @@ export class FormDocument {
       if (tape.kind(at) !== ARRAY || tape.after(at) - at > 5) continue
       const row = rows.of(at)
       if (row === NONE || !this.isOpen(at) || tape.after(at) === at + 1) continue
-      if (!this.isPaged && this.listsMembers(row) === this.isVector(at, rows.schema[row]!))
+      if (!this.isPaged && this.listsMembers(row) === this.isVector(at, rows.shape[row]!))
         return true
     }
     return false
   }
 
-  private isVector(entry: number, schema: FormSchema | null): boolean {
-    return isVector(this.tape, entry, schema, this.comments)
+  private isVector(entry: number, shape: Shape | null): boolean {
+    return isVector(this.tape, entry, shape && shape.schema, this.comments)
   }
 
   // Numbers for values that the form has something to say about
@@ -306,7 +301,7 @@ export class FormDocument {
   private release(id: number): void {
     if (this.flags[id]! & SELECTED) this.selectedCount--
     this.flags[id] = 0
-    this.models[id] = undefined
+    this.setKind(id, undefined)
     this.entries[id] = NONE
     this.uses[id]!++
     this.spare.push(id)
@@ -484,27 +479,44 @@ export class FormDocument {
 
   // Schemas
 
-  /** What the members of a group have to look like. */
-  shapeOf(entry: number, declared: FormSchema | null): Shape | null {
-    const id = this.tags.of(entry)
-    const model = id === NONE ? null : this.models[id]
-    if (model) {
-      const { items, properties, dynamic } = model.schema
-      if (items) return declared ? this.shapes.of(withItemMembers(declared, model.schema)) : model
-      if (properties.length || dynamic) return model
-    }
-    return declared && this.shapes.of(declared)
+  private setKind(id: number, kind: Kind | undefined): void {
+    const old = this.models[id]
+    this.models[id] = kind
+    if (old) this.kinds.release(old)
   }
 
-  /** What a value has to look like, from its row or by going there from the outside. */
+  /** What the members of a group have to look like, which the group around it may have declared. */
+  private shapeOf(entry: number, declared: Shape | null): Shape | null {
+    const id = this.tags.of(entry)
+    let kind = id === NONE ? undefined : this.models[id]
+    if (!kind || kind.isList !== (this.tape.kind(entry) === ARRAY)) return declared
+    if (kind.isList) {
+      const around = declared?.schema.items ? declared : null
+      if (kind.declared !== around)
+        this.setKind(id, (kind = this.kinds.take(kind.source, true, around)))
+    }
+    return kind.shape
+  }
+
+  /** What the group around a value says about it, by going there from the outside. */
+  private declaredAt(entry: number): Shape | null {
+    const parent = entry === NONE ? NONE : this.tape.parent(entry)
+    return parent === NONE ? null : (this.shapeAt(parent)?.member(this.tape.key(entry)) ?? null)
+  }
+
+  /** What the members of a group have to look like. */
+  shapeAt(entry: number): Shape | null {
+    return this.shapeOf(entry, this.declaredAt(entry))
+  }
+
+  /** The same for the group in a row. */
+  shapeOfRow(row: number): Shape | null {
+    return this.shapeOf(this.rows.entry[row]!, this.rows.shape[row]!)
+  }
+
+  /** What a value has to look like. */
   schemaAt(entry: number): FormSchema | null {
-    const { tape } = this
-    const path: number[] = []
-    for (let at = entry; at !== NONE; at = tape.parent(at)) path.push(at)
-    let schema: FormSchema | null = null
-    for (let index = path.length - 2; index >= 0; index--)
-      schema = this.shapeOf(path[index + 1]!, schema)?.member(tape.key(path[index]!)) ?? null
-    return schema
+    return this.declaredAt(entry)?.schema ?? null
   }
 
   /**
@@ -539,7 +551,10 @@ export class FormDocument {
     return handles
   }
 
-  /** What the language server said about some groups. They may be gone by now. */
+  /**
+   * What the language server said about some groups, or about the items of those that are lists. They
+   * may be gone by now.
+   */
   setModels(
     handles: readonly number[],
     models: readonly (FormSchema | null)[],
@@ -551,11 +566,15 @@ export class FormDocument {
       const entry = this.entryOf(handle)
       if (entry === NONE) return
       const id = this.tags.of(entry)
-      // Answers repeat the same few kinds, which are looked up here and not with every listing.
-      const model = models[index] ? this.shapes.of(models[index]) : null
-      if (groups.length <= MOST_GROUPS && (this.models[id] ?? null) !== model) groups.push(entry)
-      this.models[id] = model
       this.modelVersions[id] = version
+      const model = models[index]
+      const source = model && (model.properties.length || model.dynamic) ? model : undefined
+      const isList = this.tape.kind(entry) === ARRAY
+      const old = this.models[id]
+      // Most answers say the same again.
+      if (old?.source === source && (!old || old.isList === isList)) return
+      this.setKind(id, source && this.kinds.take(source, isList, null))
+      if (groups.length <= MOST_GROUPS) groups.push(entry)
     })
     if (!groups.length) {
       if (issues) this.setIssues(issues)
@@ -809,17 +828,18 @@ export class FormDocument {
 
   private offersOf(owner: number): number {
     const { tape } = this
-    const model = this.models[this.tags.of(owner)]
-    if (!model || tape.kind(owner) !== OBJECT) return 0
-    const places = model.suggested
+    const kind = this.models[this.tags.of(owner)]
+    if (!kind || kind.isList || tape.kind(owner) !== OBJECT) return 0
+    const { members } = kind
+    const places = members.suggested
     if (!places.length) return 0
     tape.visit(owner)
     let count = 0
     for (let i = 0; i < places.length; i++) {
       const place = places[i]!
       if (
-        !tape.has(model.keys[place]!) &&
-        model.matches(place, this.namePattern, this.titlePattern)
+        !tape.has(members.keys[place]!) &&
+        members.matches(place, this.namePattern, this.titlePattern)
       )
         count++
     }
@@ -865,15 +885,15 @@ export class FormDocument {
       let first = row + 1
       while (first < rows.count && rows.kind[first] === PROBLEM) first++
       end = rows.after(row)
-      const schema = rows.schema[row]!
       part.clear()
-      if (tape.kind(group) <= ARRAY && this.isOpen(group) && !this.isVector(group, schema)) {
+      const isListed = tape.kind(group) <= ARRAY && this.isOpen(group)
+      if (isListed && !this.isVector(group, rows.shape[row]!)) {
         this.comment = this.comments?.lowerBound(tape.start(group)) ?? 0
         this.problemCursor = this.firstProblem(group + 1)
         this.target = part
         this.offset = first
         const depth = rows.depth[row]! + 1
-        this.listMembers(group, this.shapeOf(group, schema), depth, row, false)
+        this.listMembers(group, this.shapeOfRow(row), depth, row, false)
         this.target = rows
         this.offset = 0
       }
@@ -913,26 +933,26 @@ export class FormDocument {
     const isSearch = !!this.matches
     if (isPaged && !isSearch) this.root = this.findPage()
     const isGroup = tape.kind(this.root) <= ARRAY
-    const schema = this.root === 0 ? null : this.schemaAt(this.root)
+    const declared = this.declaredAt(this.root)
     this.comment = this.root ? (this.comments?.lowerBound(tape.start(this.root)) ?? 0) : 0
     if (!query && !this.root) this.commentsBefore(tape.start(0), 0, 0, NONE)
-    if (this.hasRootRow) this.listRoot(schema)
-    else if (!isGroup) this.add(this.root, 0, NONE, 0, schema)
+    if (this.hasRootRow) this.listRoot(declared)
+    else if (!isGroup) this.add(this.root, 0, NONE, 0, declared)
     else {
       if (!query) this.addProblems(this.root, 0, NONE)
-      if (isPaged && isSearch) this.listMatches(this.root, schema)
-      else this.listMembers(this.root, this.shapeOf(this.root, schema), 0, NONE, false)
+      if (isPaged && isSearch) this.listMatches(this.root, declared)
+      else this.listMembers(this.root, this.shapeOf(this.root, declared), 0, NONE, false)
     }
     if (!query && !this.root) this.commentsBefore(Infinity, 0, 0, NONE)
     this.active = this.findPlace()
   }
 
-  private listRoot(schema: FormSchema | null): void {
+  private listRoot(declared: Shape | null): void {
     const { tape, root } = this
-    const row = this.add(root, 0, NONE, root ? tape.indexOf(root) : 0, schema)
-    if (tape.kind(root) > ARRAY || this.isVector(root, schema)) return
+    const row = this.add(root, 0, NONE, root ? tape.indexOf(root) : 0, declared)
+    if (tape.kind(root) > ARRAY || this.isVector(root, declared)) return
     if (this.matches || this.isOpen(root))
-      this.listMembers(root, this.shapeOf(root, schema), 1, row, false)
+      this.listMembers(root, this.shapeOf(root, declared), 1, row, false)
   }
 
   private findPage(): number {
@@ -1014,16 +1034,16 @@ export class FormDocument {
         comments.start(this.comment) < tape.start(at)
       )
         this.commentsBefore(tape.start(at), owner, depth, parent)
-      const schema = shape && shape.member(tape.key(at))
-      const row = this.add(at, depth, parent, index, schema)
+      const member = shape && shape.member(tape.key(at))
+      const row = this.add(at, depth, parent, index, member)
       if (
         tape.kind(at) <= ARRAY &&
         !isPaged &&
-        !this.isVector(at, schema) &&
+        !this.isVector(at, member) &&
         ((matches && this.hasInnerMatch(at)) || this.isOpen(at))
       ) {
         const isAll = isWhole || (!!matches && !!this.ownMatch[at])
-        this.listMembers(at, this.shapeOf(at, schema), depth + 1, row, isAll)
+        this.listMembers(at, this.shapeOf(at, member), depth + 1, row, isAll)
       }
       if (!comments || this.comment >= comments.count) continue
       const stop = tape.end(at)
@@ -1052,33 +1072,34 @@ export class FormDocument {
 
   /** Settings that have to be there, and those that somebody is looking for. */
   private listAbsent(owner: number, shape: Shape | null, depth: number, parent: number): void {
-    if (!shape?.keys.length || !this.canEdit || shape.schema.readOnly) return
+    if (!shape?.schema.properties.length || !this.canEdit || shape.schema.readOnly) return
     const isSearch = !!this.matches
     if (isSearch && !this.hasFlag(owner, OFFERS)) return
-    const places = isSearch ? shape.suggested : this.showsAll ? shape.shown : shape.required
+    const { members } = shape
+    const places = isSearch ? members.suggested : this.showsAll ? members.shown : members.required
     if (!places.length) return
     this.tape.visit(owner)
     for (let i = 0; i < places.length; i++) {
       const place = places[i]!
       if (
-        !this.tape.has(shape.keys[place]!) &&
-        (!isSearch || shape.matches(place, this.namePattern, this.titlePattern))
+        !this.tape.has(members.keys[place]!) &&
+        (!isSearch || members.matches(place, this.namePattern, this.titlePattern))
       )
-        this.target.add(ABSENT, owner, depth, parent, place, shape.schema)
+        this.target.add(ABSENT, owner, depth, parent, place, shape)
     }
   }
 
   /** All matches one below the other, wherever they are. */
-  private listMatches(owner: number, declared: FormSchema | null): void {
+  private listMatches(owner: number, declared: Shape | null): void {
     const { tape, matches, ownMatch } = this
     const shape = this.shapeOf(owner, declared)
     const end = tape.after(owner)
     let index = 0
     for (let at = owner + 1; at < end; at = tape.after(at), index++) {
       if (matches![tape.after(at)] === matches![at]) continue
-      const schema = shape && shape.member(tape.key(at))
-      if (ownMatch[at]) this.add(at, 0, NONE, index, schema)
-      if (tape.kind(at) <= ARRAY) this.listMatches(at, schema)
+      const member = shape && shape.member(tape.key(at))
+      if (ownMatch[at]) this.add(at, 0, NONE, index, member)
+      if (tape.kind(at) <= ARRAY) this.listMatches(at, member)
     }
     if (tape.kind(owner) === OBJECT) this.listAbsent(owner, shape, 0, NONE)
   }
@@ -1088,9 +1109,9 @@ export class FormDocument {
     depth: number,
     parent: number,
     index: number,
-    schema: FormSchema | null
+    shape: Shape | null
   ): number {
-    const row = this.offset + this.target.add(FIELD, entry, depth, parent, index, schema)
+    const row = this.offset + this.target.add(FIELD, entry, depth, parent, index, shape)
     if (this.problemEntries.length && !this.query) this.addProblems(entry, depth, parent)
     return row
   }
@@ -1336,7 +1357,7 @@ export class FormDocument {
     return (
       rows.kind[row] === FIELD &&
       tape.kind(entry) <= ARRAY &&
-      !this.isVector(entry, rows.schema[row]!)
+      !this.isVector(entry, rows.shape[row]!)
     )
   }
 
@@ -1348,12 +1369,14 @@ export class FormDocument {
   }
 
   absentProperty(row: number): FormProperty {
-    return this.rows.schema[row]!.properties[this.rows.detail[row]!]!
+    return this.rows.shape[row]!.schema.properties[this.rows.detail[row]!]!
   }
 
   /** What the value of a row has to look like. */
   schemaOf(row: number): FormSchema | null {
-    return this.rows.kind[row] === ABSENT ? this.absentProperty(row).schema : this.rows.schema[row]!
+    return this.rows.kind[row] === ABSENT
+      ? this.absentProperty(row).schema
+      : (this.rows.shape[row]?.schema ?? null)
   }
 
   /** The name as it is in the file, or the place of an item. */
@@ -1420,7 +1443,7 @@ export class FormDocument {
     if (rows.kind[row] === ABSENT) return controlFor(type, schema, '')
     const entry = rows.entry[row]!
     const text = type === 'string' ? lineOf(tape, entry, 12) : ''
-    return controlFor(type, schema, text, this.isVector(entry, schema))
+    return controlFor(type, schema, text, this.isVector(entry, rows.shape[row]!))
   }
 
   value(row: number): unknown {
@@ -1443,10 +1466,11 @@ export class FormDocument {
   /** Settings that a group could have as well, those that it needs first. */
   candidates(owner: number): Candidate[] {
     const { tape } = this
-    const shape = this.shapeOf(owner, this.schemaAt(owner))
+    const shape = this.shapeAt(owner)
     if (!shape || tape.kind(owner) !== OBJECT) return []
     const found: Candidate[] = []
-    const { schema, suggested, keys } = shape
+    const { schema } = shape
+    const { suggested, keys } = shape.members
     tape.visit(owner)
     for (const place of suggested)
       if (!tape.has(keys[place]!)) found.push(schema.properties[place]!)
@@ -1556,7 +1580,7 @@ export class FormDocument {
     const part = new Tape('{' + body + '}', new Strings())
     if (part.isBroken || part.count < 2 || part.after(1) !== part.count) return ambiguous
     const name = part.strings.text(part.key(1))
-    const schema = this.shapeOf(owner, this.schemaAt(owner))?.schema ?? null
+    const schema = this.shapeAt(owner)?.schema ?? null
     if ((propertyOf(schema, name)?.schema ?? schema?.dynamic?.schema)?.readOnly)
       return 'This setting is read-only.'
     let previous = NONE
@@ -1660,7 +1684,7 @@ export class FormDocument {
   /** What a new item of a list starts with. */
   itemStarter(list: number): unknown {
     const { tape } = this
-    const items = this.shapeOf(list, this.schemaAt(list))?.schema.items ?? null
+    const items = this.shapeAt(list)?.schema.items ?? null
     if (items) return starterValue(items)
     // Without a schema, it is of the same kind as the last one.
     const last = tape.lastOf(list)

@@ -542,7 +542,7 @@ export class FormView {
       return
     }
     const candidates = form.candidates(owner)
-    const shape = form.shapeOf(owner, form.schemaAt(owner))?.schema ?? null
+    const shape = form.shapeAt(owner)?.schema ?? null
     const row = form.rows.of(owner)
     const pointer = tape.pointer(owner)
     const isFree = !shape || !!shape.dynamic || !shape.properties.length

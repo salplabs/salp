@@ -43,7 +43,7 @@ export function previewOf(tape: Tape, entry: number, shape: Shape | null): strin
   let text = ''
   for (let at = entry + 1; at < end && text.length < LONGEST_PREVIEW; at = tape.after(at)) {
     const key = tape.keyText(at)
-    const property = shape?.property(tape.key(at))
+    const property = shape?.members.property(tape.key(at))
     const name = (property && titleOf(property)) || humanizeKey(key)
     text += text ? ' · ' : ''
     if (tape.kind(at) === STRING && NAMES.has(key)) text += lineOf(tape, at, LONGEST_PART)
