@@ -57,3 +57,49 @@ it('terminates an interrupted encode without detaching the history cursor', asyn
   history.undo()
   expect(delta.readPixels().data[4]).toBe(42)
 })
+
+it('reuses one encoder between edits, isolates concurrent saves and releases it on idle or abort', async () => {
+  vi.useFakeTimers()
+  const workers: Encoder[] = []
+  class Encoder {
+    terminate = vi.fn()
+    onmessage?: (event: { data: { bytes: Uint8Array } }) => void
+    constructor() {
+      workers.push(this)
+    }
+    postMessage({ image }: { image: ImageData }) {
+      this.onmessage?.({ data: { bytes: Uint8Array.of(image.data[0]!) } })
+    }
+  }
+  vi.stubGlobal('Worker', Encoder)
+  const first = new AbortController(),
+    second = new AbortController()
+  const run = (n: number, controller: AbortController) => {
+    const imageData = makeImageData(256, 256)
+    imageData.data[0] = n
+    return encodeTextureFile('sample.png', { imageData }, controller.signal)
+  }
+  try {
+    expect((await run(1, first))[0]).toBe(1)
+    expect((await run(2, second))[0]).toBe(2)
+    expect(workers).toHaveLength(1)
+    first.abort()
+    expect(workers[0]!.terminate).not.toHaveBeenCalled()
+    const result = await Promise.all([run(3, second), run(4, second)])
+    expect(result.map(bytes => bytes[0])).toEqual([3, 4])
+    expect(workers).toHaveLength(2)
+    expect(workers[1]!.terminate).toHaveBeenCalledOnce()
+    expect(workers[0]!.onmessage).toBeNull()
+    await vi.advanceTimersByTimeAsync(2000)
+    expect(workers[0]!.terminate).toHaveBeenCalledOnce()
+    expect((await run(5, second))[0]).toBe(5)
+    expect(workers).toHaveLength(3)
+    second.abort()
+    expect(workers[2]!.terminate).toHaveBeenCalledOnce()
+    expect(vi.getTimerCount()).toBe(0)
+  } finally {
+    first.abort()
+    second.abort()
+    vi.useRealTimers()
+  }
+})

@@ -1030,6 +1030,7 @@ export function acquireTextureResource(
           await flushLayerSyncs()
           await close?.()
         } finally {
+          encoding.abort()
           layerSyncs.clear()
           flipbook.dispose()
           layers.dispose()

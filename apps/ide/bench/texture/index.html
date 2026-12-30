@@ -1,3 +1,54 @@
 <!doctype html>
-<title>Texture Studio encoder test</title>
-<script type="module" src="./encode.mjs"></script>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Texture Studio device check</title>
+    <style>
+      body {
+        font: 16px/1.45 system-ui;
+        margin: 1.5rem auto;
+        max-width: 32rem;
+        padding: 0 1rem;
+        color: #eee;
+        background: #161823;
+      }
+      h1 {
+        font-size: 1.35rem;
+      }
+      canvas {
+        display: block;
+        width: 100%;
+        aspect-ratio: 1;
+        touch-action: none;
+        background: #252936;
+      }
+      button {
+        padding: 0.6em 1em;
+        font: inherit;
+      }
+      pre {
+        white-space: pre-wrap;
+        font-size: 14px;
+      }
+    </style>
+  </head>
+  <body>
+    <h1>Texture Studio device check</h1>
+    <p>
+      Run a five-second brush sweep or drag continuously on the canvas for five seconds. Keep this
+      page visible. Each run paints a 1024 × 1024 texture while encoding PNGs.
+    </p>
+    <button type="button">Run brush sweep</button>
+    <pre role="status" aria-live="polite">Ready</pre>
+    <canvas aria-label="Drag here for a five-second touch test"></canvas>
+    <p>
+      Results measure browser callbacks and CPU draw submission. They exclude the IDE shell and
+      physical display latency. Enable the device’s high refresh rate before testing.
+    </p>
+    <script type="module">
+      if (new URLSearchParams(location.search).has('bench')) await import('./encode.mjs')
+      else await import('./device.mjs')
+    </script>
+  </body>
+</html>

@@ -5,16 +5,49 @@ import type { TextureResourceState } from './textureEditorResource'
 
 type Encoded = { bytes: Uint8Array; pixels?: Uint8ClampedArray }
 
+// A burst reuses one codec instance. A concurrent save owns a separate
+// worker so cancellation and responses never cross resources.
+let idle: { worker: Worker; release: () => void } | undefined
+
+function acquire(format: string) {
+  const available = idle
+  if (available) {
+    available.release()
+    return available.worker
+  }
+  return new Worker(new URL('./textureEncode.worker.ts', import.meta.url), {
+    type: 'module',
+    name: format
+  })
+}
+
+function rest(worker: Worker, signal: AbortSignal) {
+  worker.onmessage = worker.onerror = worker.onmessageerror = null
+  if (idle || signal.aborted) return worker.terminate()
+  function release() {
+    clearTimeout(timer)
+    signal.removeEventListener('abort', stop)
+    idle = undefined
+  }
+  function stop() {
+    release()
+    worker.terminate()
+  }
+  const timer = setTimeout(stop, 2000)
+  signal.addEventListener('abort', stop, { once: true })
+  idle = { worker, release }
+}
+
 // Copy in short tasks. Structured-cloning a full 2048² buffer in postMessage
 // alone can block a throttled renderer for more than a frame.
 async function copyForTransfer(state: TextureResourceState, signal: AbortSignal) {
   const read = () => (state instanceof StudioDelta ? state.readPixels() : state.imageData)
   const { width, height } = read()
   const data = new Uint8ClampedArray(width * height * 4)
-  const chunk = 256 * 1024
+  const chunk = 512 * 1024
   let start = performance.now()
   for (let offset = 0; offset < data.length; offset += chunk) {
-    if (offset && performance.now() - start >= 1) {
+    if (offset && performance.now() - start >= 2) {
       const tasks = (globalThis as { scheduler?: { yield?(): Promise<void> } }).scheduler
       await (tasks?.yield?.() ?? new Promise<void>(resolve => setTimeout(resolve, 0)))
       signal.throwIfAborted()
@@ -47,7 +80,7 @@ export async function encodeTextureFile(
     const stop = () => resolve(null)
     signal.throwIfAborted()
     try {
-      worker = new Worker(new URL('./textureEncode.worker.ts', import.meta.url), { type: 'module' })
+      worker = acquire(extension)
       worker.onmessage = event => resolve(event.data)
       worker.onmessageerror = stop
       worker.onerror = event => {
@@ -57,9 +90,13 @@ export async function encodeTextureFile(
       signal.addEventListener('abort', stop, { once: true })
       const image = await copyForTransfer(state, signal)
       const { width, height } = image
-      worker.postMessage({ path, image, returnPixels: !!delta?.previous }, [image.data.buffer])
+      worker.postMessage({ format: extension, image, returnPixels: !!delta?.previous }, [
+        image.data.buffer
+      ])
       const result = await promise
       if (result) {
+        rest(worker, signal)
+        worker = undefined
         if (result.pixels) delta?.settle(makeImageData(width, height, result.pixels))
         return result.bytes
       }

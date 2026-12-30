@@ -84,26 +84,60 @@ In two such isolated pairs the settled ArrayBuffer delta was 5,112,576 → 394,7
 
 ## File encoding in Chromium
 
-Run from the root with a fresh temporary output directory. The page uses the real IDE history, PNG and TGA codecs and the production worker. It verifies every decoded sample, including nonzero RGB under zero alpha, and fails if a worker run silently takes the fallback.
+The first worker version took 30.8 ms to encode the 2048² PNG against a 13.5 ms control. On a separate profiling run that version took 15.7 ms against 11.2 ms. The host spent 1.6 ms preparing the input, under 0.1 ms transferring it, and 1.1 ms waiting for worker startup after transfer. Codec loading and encoding accounted for another 13.4 ms. Starting over for every file dominated the regression.
+
+The encoder now reuses one worker during a burst. It starts PNG initialization while the host copies pixels. An overlapping save gets its own worker, with only one allowed to remain idle. The host clears job handlers after completion and terminates the worker after two idle seconds or when its owner aborts. The codec cannot detach live history. The host copies in 512 KiB chunks, yielding after roughly 2 ms and rechecking the revision on each read. The worker transfers the copy back as the immutable revision when needed. The tab waits for the PNG overlay. Files below 65,536 pixels and hosts blocking workers use the original codec. JPEG keeps the browser canvas encoder.
+
+### Reproduce
+
+Run from the root with a fresh output directory. Each invocation alternates the main-thread control and production encoder. Both measure from just before calling the encoder (including obtaining the flat control image) to receipt of the final byte array. The timer includes startup, copying, scheduling and transfer. After timing, the harness checks byte-for-byte equality with the control and checks the decoded samples including transparent RGB. The worker arm fails on silent fallback.
 
 ```sh
 out=$(mktemp -d)
 bench=apps/ide/bench/texture/bench.mjs
 node "$bench" build "$out"
-for rate in 1 6; do RATE=$rate SIZE=2048 PAIRS=5 node "$bench" run "$out"; done
+export SIZE=2048
+FORMATS=png PAIRS=20 node "$bench" run "$out"
+FORMATS=png COLD=1 PAIRS=10 node "$bench" run "$out"
+FORMATS=tga PAIRS=8 node "$bench" run "$out"
+FORMATS=tga COLD=1 PAIRS=6 node "$bench" run "$out"
+FORMATS=png NOISE=1 PAIRS=6 node "$bench" run "$out"
+FORMATS=png NOISE=1 COLD=1 PAIRS=5 node "$bench" run "$out"
+RATE=6 PAIRS=6 node "$bench" run "$out"
+node "$bench" sweep "$out"
+node "$bench" touch "$out"
 rm -r "$out"
 ```
 
-Headless desktop Chrome, 420 × 860 window, device scale factor 3, roughly 60 Hz. Five alternating pairs per format after a 256² warmup. Each cell gives median / maximum in milliseconds. With five samples the nearest-rank p95 equals the maximum. The gap is the longest time between animation callbacks during each encode. Dispatch ends when the initiating call first returns a promise. It excludes later copy tasks. The elapsed column includes worker startup and transfer. Decoding and verification happen after timing.
+Headless desktop Chrome, 420 × 860 window, device scale factor 3, roughly 60 Hz. Warm runs start with a 256² warmup in each arm. Cold runs load a fresh page for each arm without warmup. They include initialization but may benefit from the browser’s HTTP and compiled-code caches. Noise uses deterministic pseudorandom RGBA. Each pair of numbers is median / nearest-rank p95 in milliseconds. Below 20 samples p95 equals the maximum. Gap means the longest interval between animation callbacks per encode.
 
-| CPU and format | Dispatch, previous → worker | Gap, previous → worker      | Elapsed, previous → worker  |
-| -------------- | --------------------------- | --------------------------- | --------------------------- |
-| 1× PNG         | 1.3 / 1.5 → 1.2 / 1.9       | 16.7 / 17.8 → 16.9 / 17.6   | 13.5 / 17.6 → 30.8 / 37.8   |
-| 1× TGA         | 1.0 / 1.1 → 1.1 / 1.2       | 49.3 / 75.5 → 17.2 / 17.5   | 49.3 / 75.4 → 59.2 / 67.2   |
-| 6× PNG         | 23.1 / 30.2 → 1.8 / 2.1     | 91.6 / 96.6 → 19.2 / 22.3   | 91.3 / 96.6 → 42.8 / 59.1   |
-| 6× TGA         | 7.1 / 18.8 → 1.6 / 2.9      | 268.3 / 344.9 → 18.8 / 20.3 | 270.0 / 344.8 → 67.1 / 72.1 |
+| CPU and format     | Pairs | Elapsed control → worker        | Gap control → worker            |
+| ------------------ | ----: | ------------------------------- | ------------------------------- |
+| 1× PNG warm        |    20 | 12.90 / 14.10 → 12.95 / 13.60   | 16.75 / 17.50 → 16.45 / 17.50   |
+| 1× PNG warm repeat |    20 | 11.10 / 12.50 → 11.45 / 12.70   | 16.50 / 16.90 → 16.70 / 17.60   |
+| 1× PNG cold        |    10 | 16.85 / 35.30 → 17.55 / 22.60   | 16.85 / 21.10 → 16.65 / 17.20   |
+| 1× noisy PNG warm  |     6 | 48.10 / 55.40 → 48.25 / 53.40   | 48.15 / 55.40 → 17.35 / 17.40   |
+| 1× noisy PNG cold  |     5 | 45.40 / 76.50 → 46.40 / 58.60   | 45.50 / 73.00 → 16.90 / 17.50   |
+| 1× TGA warm        |     8 | 33.10 / 40.30 → 39.95 / 48.10   | 33.15 / 40.40 → 17.00 / 17.50   |
+| 1× TGA cold        |     6 | 40.85 / 43.10 → 41.40 / 43.80   | 40.90 / 43.20 → 16.70 / 17.50   |
+| 6× PNG warm        |     6 | 69.40 / 75.10 → 19.95 / 23.80   | 69.40 / 75.10 → 15.65 / 20.40   |
+| 6× TGA warm        |     6 | 227.25 / 256.50 → 49.85 / 71.80 | 227.30 / 256.50 → 17.20 / 17.60 |
 
-For PNG and TGA at 65,536 pixels and above, the host copies the current revision in 256 KiB chunks, yielding after roughly 1 ms of work. It transfers the owned buffer to a short-lived worker and can adopt the returned pixels as the immutable revision. The encoder never detaches live history. The tab waits for the PNG overlay and uses the same worker path when a separate PNG is needed. A blocked worker or smaller file uses the original codec. JPEG keeps the browser canvas encoder. In the benchmark build the worker entry was 1,978 bytes, 1,054 gzip, plus lazy codec chunks. Desktop completion took longer. Chromium CPU throttling does not slow all worker activity in the same way as a physical phone.
+Warm PNG beat the original 13.5 ms median in both repeats. The matched main-thread controls were still 0.05 and 0.35 ms faster. The worker matters most when encoding would otherwise monopolize a frame. Desktop TGA still takes longer overall. Chromium throttling affects the main thread and workers differently from physical hardware.
+
+The first warm PNG run spent a median 1.2 ms copying, 0 ms yielding, 0.1 ms in the worker queue and 11.65 ms encoding. Both transfers were at or below 0.1 ms. The cold PNG run spent 1.15 ms copying, 2.25 ms waiting for worker startup after posting, 0.9 ms awaiting codec initialization and 13.35 ms encoding. At 6× the PNG call first returned in 2.65 / 5.7 ms, with 7.95 ms median total copy work across tasks. Stage timestamps in different contexts have about 0.1 ms rounding uncertainty.
+
+Identical output sizes were 91,839 bytes for PNG, 16,780,612 for noisy PNG and 165,513 for TGA. The worker’s WebAssembly linear memory reached 18,284,544 bytes on the warm gradient and 85,327,872 on noise. This excludes browser and JavaScript overhead. Reuse retains that capacity until shutdown. The production worker entry including PNG glue is 4,379 bytes, 1,968 gzip, plus lazy TGA code and the existing PNG WebAssembly asset. Stage timing code is removed in production.
+
+## Check a physical display
+
+```sh
+node apps/ide/bench/texture/portable.mjs /tmp/texture-device-check.html
+```
+
+Open the resulting single HTML file in a browser on the device. If a file viewer blocks scripts, serve the same file from a trusted static site. Enable high refresh rate, keep the page foregrounded and run the five-second sweep. Then drag continuously for five seconds. Record device, OS, browser, refresh setting and both reports. Confirm that the worker count matches the PNG count. The page measures real sprite edits, IDE history, canvas draw submission and periodic PNG encoding. It reports callback frequency, p50 / p95 / max intervals, gaps over 12.5 ms and the age of the latest pointer sample when drawing finishes. Compare with 8.33 ms per frame at 120 Hz. Callback cadence alone cannot establish input-to-photon latency.
+
+The portable file ran directly from disk on desktop Chrome at DPR 3. It recorded 300 edits and 12 worker PNGs in five seconds, with 16.7 / 17.3 / 17.7 ms callback gaps. The emulated touch run had 286 edits, 12 PNGs, 16.7 / 17.4 / 17.7 ms gaps and 0.2 / 0.3 / 1.2 ms from edit to draw submission. All attached displays were 60 Hz and no physical phone was available.
 
 ## What still scales with image size
 
