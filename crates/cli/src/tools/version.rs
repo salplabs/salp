@@ -2,7 +2,6 @@
 //! packs, which releases carry.
 
 use salp_syntax::CollectSorted as _;
-use std::collections::BTreeSet;
 
 use camino::{Utf8Path, Utf8PathBuf};
 use miette::{IntoDiagnostic, Result};

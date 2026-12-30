@@ -26,7 +26,7 @@ mod plugins;
 mod project;
 mod text;
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use camino::Utf8Path;
