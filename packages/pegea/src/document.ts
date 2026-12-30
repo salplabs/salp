@@ -4,7 +4,6 @@ export { forEachPiece } from './text/pieces'
 export { plainText, type Language } from './language/language'
 export {
   addInverse,
-  applyChanges,
   changesTo,
   invertChanges,
   mapPosition,

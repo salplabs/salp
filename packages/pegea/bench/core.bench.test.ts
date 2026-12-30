@@ -175,6 +175,28 @@ it.runIf(isEnabled)('overlapping delimiters and replacement snapshots', () => {
   )
 })
 
+it.runIf(isEnabled)('many edits of a text', () => {
+  const entry = '  "minecraft:thing": { "value": 1, "name": "entry", "on": true },\n'
+  for (const [name, line] of [
+    ['1 MB', entry],
+    ['1 MB with comments', entry.replace('\n', ' // note\n')]
+  ] as const) {
+    const text = Text.of(line.repeat(1e6 / line.length), json)
+    const place = (step: number, length: number, insert: string) =>
+      Array.from({ length: Math.floor(text.length / step) }, (_, index) => {
+        const from = index * step + line.indexOf('entry')
+        return { from, to: from + length, insert: text.create(insert) }
+      })
+    const edits = {
+      'replace a word everywhere': place(line.length * 5, 5, 'item'),
+      'replace it with one as long': place(line.length * 5, 5, 'thing'),
+      'edit every 5,000 characters': place(5000, 0, 'x')
+    }
+    for (const [what, changes] of Object.entries(edits))
+      measure(`${name}: ${what}`, () => text.edit(changes), 1)
+  }
+})
+
 it.runIf(isEnabled)(
   'edits at many places',
   () => {

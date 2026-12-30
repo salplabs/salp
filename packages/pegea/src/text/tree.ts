@@ -8,7 +8,7 @@ export const CHUNK_SIZE = 32_768
 export const MERGE_SIZE = 1024
 
 /** Immutable characters shared by every leaf cut from them. */
-interface Chunk {
+export interface Chunk {
   readonly text: string
   /** Offsets of the newlines in `text`. */
   readonly breaks: Uint16Array
@@ -54,36 +54,34 @@ export type MaybeTree = Tree | null
 
 export const isLeaf = (tree: Tree): tree is Leaf => tree.height === 0
 
-const none = new Uint16Array(0)
-// Small edits always fit. A weak reference lets neighbouring chunks and repeated opens
-// share the large scratch within a job without keeping it alive across collections.
-const small = new Uint16Array(MERGE_SIZE)
-let large: WeakRef<Uint16Array> | undefined
+export const none: Uint16Array = new Uint16Array(0)
+// Holds the newlines of any chunk. A weak reference lets neighbouring chunks and repeated opens
+// share it within a job without keeping it alive across collections.
+let shared: WeakRef<Uint16Array> | undefined
 
 function createChunk(text: string, previous: Uint16Array = none): Chunk {
   return { text, breaks: newlineOffsets(text, previous), index: undefined }
 }
 
+export function lineScratch(): Uint16Array {
+  let scratch = shared?.deref()
+  if (!scratch) shared = new WeakRef((scratch = new Uint16Array(CHUNK_SIZE)))
+  return scratch
+}
+
 function newlineOffsets(text: string, previous: Uint16Array): Uint16Array {
   let at = text.indexOf('\n')
   if (at < 0) return none
-  // Check neighbouring line-aligned chunks as we scan. With fixed-width
-  // records the entire break table often matches, even when the text differs.
+  const found = lineScratch()
   let count = 0
-  while (at === previous[count]) {
-    count++
-    at = text.indexOf('\n', at + 1)
+  // Neighbouring line-aligned chunks with records of a fixed width often have the same table, even
+  // when the text differs.
+  let same = true
+  for (; at >= 0; at = text.indexOf('\n', at + 1)) {
+    same &&= at === previous[count]
+    found[count++] = at
   }
-  if (at < 0) return count === previous.length ? previous : previous.slice(0, count)
-  // Even if every remaining character is a newline, a short tail fits in the small buffer.
-  let found = count + text.length - at <= MERGE_SIZE ? small : large?.deref()
-  if (!found) {
-    found = new Uint16Array(CHUNK_SIZE)
-    large = new WeakRef(found)
-  }
-  if (count) found.set(previous.subarray(0, count))
-  for (; at !== -1; at = text.indexOf('\n', at + 1)) found[count++] = at
-  return found.slice(0, count)
+  return same && count === previous.length ? previous : found.slice(0, count)
 }
 
 /** Number of newlines in `chunk` before `offset`. */
@@ -100,13 +98,9 @@ export function breaksBefore(chunk: Chunk, offset: number): number {
   return low
 }
 
-function cutLeaf(
-  chunk: Chunk,
-  from: number,
-  length: number,
-  lexer: Lexer,
-  flow = lexer.scan ? lexer.scan(chunk.text.slice(from, from + length)) : UNCHANGED
-): Leaf {
+/** Reads the text for its flow unless that is known already, and not negative. */
+export function cutLeaf(chunk: Chunk, from: number, length: number, lexer: Lexer, flow = -1): Leaf {
+  if (flow < 0) flow = lexer.scan?.(chunk.text.slice(from, from + length)) ?? UNCHANGED
   return {
     height: 0,
     length,
@@ -156,7 +150,7 @@ function balance(left: Tree, right: Tree): Tree {
 }
 
 /** Concatenates two trees in time proportional to their height difference. */
-function join(left: MaybeTree, right: MaybeTree): MaybeTree {
+export function join(left: MaybeTree, right: MaybeTree): MaybeTree {
   if (!left) return right
   if (!right) return left
   return joinTrees(left, right)
@@ -174,43 +168,6 @@ function joinTrees(left: Tree, right: Tree): Tree {
   return branch(left, right)
 }
 
-export function split(tree: MaybeTree, at: number, lexer: Lexer): [MaybeTree, MaybeTree] {
-  if (!tree || at <= 0) return [null, tree]
-  if (at >= tree.length) return [tree, null]
-  if (isLeaf(tree))
-    return [
-      cutLeaf(tree.chunk, tree.from, at, lexer),
-      cutLeaf(tree.chunk, tree.from + at, tree.length - at, lexer)
-    ]
-  if (at === tree.left.length) return [tree.left, tree.right]
-  if (at < tree.left.length) {
-    const [before, after] = split(tree.left, at, lexer)
-    return [before, join(after, tree.right)]
-  }
-  const [before, after] = split(tree.right, at - tree.left.length, lexer)
-  return [join(tree.left, before), after]
-}
-
-function edgeLeaf(tree: Tree, side: 'left' | 'right'): Leaf {
-  while (!isLeaf(tree)) tree = tree[side]
-  return tree
-}
-
-export const leafText = (leaf: Leaf) => leaf.chunk.text.slice(leaf.from, leaf.from + leaf.length)
-
-/** Joins trees and merges the two leaves that meet when both are small. */
-export function joinMerging(left: MaybeTree, right: MaybeTree, lexer: Lexer): MaybeTree {
-  if (!left || !right) return left ?? right
-  const last = edgeLeaf(left, 'right')
-  const first = edgeLeaf(right, 'left')
-  if (last.length + first.length > MERGE_SIZE) return joinTrees(left, right)
-  const text = leafText(last) + leafText(first)
-  const merged = cutLeaf(createChunk(text), 0, text.length, lexer)
-  const [before] = split(left, left.length - last.length, lexer)
-  const [, after] = split(right, first.length, lexer)
-  return join(join(before, merged), after)
-}
-
 /** Reads characters without intermediate objects. Most reads stay inside one leaf. */
 export function sliceTree(tree: Tree, from: number, to: number): string {
   while (!isLeaf(tree)) {
@@ -225,56 +182,12 @@ export function sliceTree(tree: Tree, from: number, to: number): string {
   return tree.chunk.text.slice(tree.from + from, tree.from + to)
 }
 
-/**
- * Edits inside one small leaf by copying only the path to it. This is what typing does after its
- * first character. Returns null when the edit needs the tree to change shape.
- */
-export function editLeaf(
-  tree: Tree,
-  from: number,
-  to: number,
-  insert: MaybeTree,
-  lexer: Lexer
-): Tree | null {
-  if (isLeaf(tree)) {
-    const length = tree.length - (to - from) + (insert?.length ?? 0)
-    if (tree.length > MERGE_SIZE || length > MERGE_SIZE || length === 0) return null
-    const { text } = tree.chunk
-    const edited =
-      text.slice(tree.from, tree.from + from) +
-      (insert ? sliceTree(insert, 0, insert.length) : '') +
-      text.slice(tree.from + to, tree.from + tree.length)
-    // Typing extends the small leaf just before the caret. Both flows are
-    // already known, and a pair of single-line fragments needs no break scan.
-    const chunk =
-      tree.breaks || insert?.breaks
-        ? createChunk(edited)
-        : { text: edited, breaks: none, index: undefined }
-    return cutLeaf(
-      chunk,
-      0,
-      length,
-      lexer,
-      from === tree.length && insert ? composeFlow(tree.flow, insert.flow) : undefined
-    )
-  }
-  const { left, right } = tree
-  if (to <= left.length) {
-    const edited = editLeaf(left, from, to, insert, lexer)
-    if (edited) return branch(edited, right)
-    // At a boundary, the leaf on the other side can take the text as well.
-    if (from < left.length) return null
-  }
-  if (from < left.length) return null
-  const edited = editLeaf(right, from - left.length, to - left.length, insert, lexer)
-  return edited && branch(left, edited)
-}
-
-function buildTree(leaves: readonly Tree[], from: number, to: number): MaybeTree {
+/** Joins neighbours. They can be of any height, but those of equal height need no balancing. */
+export function buildTree(parts: readonly Tree[], from: number, to: number): MaybeTree {
   if (from === to) return null
-  if (to - from === 1) return leaves[from]!
+  if (to - from === 1) return parts[from]!
   const middle = (from + to) >> 1
-  return branch(buildTree(leaves, from, middle)!, buildTree(leaves, middle, to)!)
+  return joinTrees(buildTree(parts, from, middle)!, buildTree(parts, middle, to)!)
 }
 
 export function treeOf(text: string, lexer: Lexer): MaybeTree {

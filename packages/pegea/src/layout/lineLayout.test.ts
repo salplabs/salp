@@ -1,5 +1,4 @@
 import { expect, it } from 'vite-plus/test'
-import { applyChanges } from '../model/changes'
 import { Text } from '../text/text'
 import { LineLayout, type Block } from './lineLayout'
 import { wrapLine } from './wrap'
@@ -60,7 +59,7 @@ it('moves with the lines of the text', () => {
         const changes = [{ from, to, insert: text.create('x\n'.repeat(random(4))) }]
         const first = text.lineAt(from)
         const last = text.lineAt(to)
-        const after = applyChanges(text, changes)
+        const after = text.edit(changes)
         layout.apply({ before: text, after, changes })
         rows = [
           ...rows.slice(0, first + 1),

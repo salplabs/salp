@@ -1,19 +1,17 @@
 import { depthAt, findBracket, readBrackets } from './brackets'
+import { editTree, type TextEdit } from './edits'
 import { noLexer, type Lexer } from './lexer'
 import { stateInLeaf } from './reading'
 import {
   breaksBefore,
   CHUNK_SIZE,
-  editLeaf,
   isLeaf,
-  joinMerging,
   leafOfLine,
   leafStart,
   linesBefore,
   MERGE_SIZE,
   rescanTree,
   sliceTree,
-  split,
   stateBehind,
   treeOf,
   type Leaf,
@@ -88,19 +86,18 @@ export class Text {
   }
 
   replace(from: number, to: number, insert: Text): Text {
-    this.#checkRange(from, to)
-    insert = insert.rescan(this.lexer)
-    if (this.root && insert.length < MERGE_SIZE) {
-      const edited = editLeaf(this.root, from, to, insert.root, this.lexer)
-      if (edited) return new Text(edited, this.lexer, this.#empty)
+    return this.edit([{ from, to, insert }])
+  }
+
+  /** Edits many places at once. All positions are those before, sorted and without overlaps. */
+  edit(edits: readonly TextEdit[]): Text {
+    let end = 0
+    for (const { from, to } of edits) {
+      this.#checkRange(end, from)
+      this.#checkRange(from, to)
+      end = to
     }
-    const [before, rest] = split(this.root, from, this.lexer)
-    const [, after] = split(rest, to - from, this.lexer)
-    return new Text(
-      joinMerging(joinMerging(before, insert.root, this.lexer), after, this.lexer),
-      this.lexer,
-      this.#empty
-    )
+    return new Text(editTree(this.root, edits, this.lexer), this.lexer, this.#empty)
   }
 
   append(insert: Text): Text {
@@ -112,8 +109,11 @@ export class Text {
     this.#checkRange(from, to)
     // Copying a few characters is cheaper than cutting the tree.
     if (to - from <= MERGE_SIZE) return this.create(this.slice(from, to))
-    const [, rest] = split(this.root, from, this.lexer)
-    return new Text(split(rest, to - from, this.lexer)[0], this.lexer, this.#empty)
+    const insert = this.#empty
+    return this.edit([
+      { from: 0, to: from, insert },
+      { from: to, to: this.length, insert }
+    ])
   }
 
   slice(from: number, to: number): string {
