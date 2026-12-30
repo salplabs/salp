@@ -169,3 +169,16 @@ There are 20 steps per encoding and row count after excluding the first pair. Ev
 | 4000 | binary | 444 | 80212 | 1.33 / 2.58 / 2.75 | 10.06 / 15.96 / 17.79 | 523.67 / 730.92 / 742.54 | 587.40 / 804.71 / 835.58 |
 
 The first replay consumed 0.45 s user and 0.02 s system CPU with 253,755,392 bytes peak RSS for Node including setup and assertions. This is a local engine replay. It does not measure phone hardware, operating system IPC, a live Minecraft session, an installed desktop package, worker wake latency, the browser's frame rate or peak WASM heap separately. No end-to-end frame rate follows from these numbers.
+
+### Repeat with the integrated server
+
+A second release build paired `6d325939` with the same #150 patch (`85c0426b`). Both size checks passed. Workspace measured 33,347,276 bytes raw and 10,632,105 gzip. World measured 6,199,879 and 2,144,239. The same replay used 0.70 s user and 0.05 s system CPU with 253,902,848 bytes peak RSS. The host ran this replay more slowly. Compare encodings within a run because the build and host conditions changed between runs.
+
+| Rows | Format | Sent | Received | Queue | Transport | Engine | Total |
+| ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 | JSON | 785 | 297 | 1.77 / 8.58 / 8.62 | 14.56 / 22.33 / 38.96 | 123.56 / 181.12 / 238.17 | 141.96 / 229.83 / 259.21 |
+| 1 | binary | 444 | 232 | 1.96 / 6.67 / 12.00 | 14.94 / 29.83 / 30.29 | 103.88 / 118.29 / 121.29 | 122.96 / 155.54 / 163.63 |
+| 100 | JSON | 785 | 4257 | 2.15 / 10.29 / 18.54 | 31.19 / 58.71 / 74.46 | 205.58 / 320.42 / 346.29 | 241.35 / 389.17 / 426.67 |
+| 100 | binary | 444 | 2212 | 2.08 / 3.88 / 16.83 | 16.17 / 29.37 / 34.08 | 151.38 / 164.67 / 173.63 | 173.83 / 201.79 / 221.71 |
+| 4000 | JSON | 785 | 160257 | 2.19 / 3.58 / 5.29 | 385.00 / 571.12 / 851.54 | 1,446.33 / 2,218.33 / 3,535.54 | 1,884.85 / 2,830.96 / 4,447.00 |
+| 4000 | binary | 444 | 80212 | 2.65 / 5.75 / 5.92 | 19.15 / 33.42 / 43.21 | 693.92 / 899.75 / 969.71 | 784.02 / 1,035.96 / 1,094.92 |
