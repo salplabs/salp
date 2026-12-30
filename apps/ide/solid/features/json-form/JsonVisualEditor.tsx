@@ -1,9 +1,14 @@
-import { createMemo, createSignal, Show, untrack } from 'solid-js'
-import { Button, classes, CommandPalette, Empty, IconButton } from '@salpland/ui'
-import type { DefinitionChoice, JsonPane } from '../../../app/features/json-form/jsonPane'
+import { createSignal, lazy, Loading, Show, untrack } from 'solid-js'
+import { Button, classes, Empty, IconButton } from '@salpland/ui'
+import type { JsonPane } from '../../../app/features/json-form/jsonPane'
 import type { NativeFeatureModel } from '../../editor/nativePane'
 import { JsonFormSurface } from './JsonFormSurface'
 import { JsonTransformers } from './JsonTransformers'
+
+// Few values have several definitions, so opening a form does not wait for the dialog.
+const DefinitionPicker = lazy(() =>
+  import('./DefinitionPicker').then(m => ({ default: m.DefinitionPicker }))
+)
 
 /** The form draws itself. Solid only owns the bars around it, so scrolling and typing run none of it. */
 export function JsonVisualEditor(props: { model: NativeFeatureModel<JsonPane, unknown> }) {
@@ -15,7 +20,9 @@ export function JsonVisualEditor(props: { model: NativeFeatureModel<JsonPane, un
       data-json-visual-editor
     >
       <Show when={pane.definitions.value.length}>
-        <DefinitionPicker pane={pane} />
+        <Loading>
+          <DefinitionPicker pane={pane} />
+        </Loading>
       </Show>
       <Show when={pane.isPhone.value && !pane.isBroken.value}>
         <PhoneHeader pane={pane} />
@@ -203,43 +210,5 @@ function PhoneBar(props: { pane: JsonPane; showsBuild: boolean; onToggleBuild():
         </Show>
       </div>
     </div>
-  )
-}
-
-/** Several places where a value is defined. It goes away with the question that it answers. */
-function DefinitionPicker(props: { pane: JsonPane }) {
-  const [query, setQuery] = createSignal('')
-  const [open, setOpen] = createSignal(true)
-  const items = createMemo(() => {
-    const needle = query().trim().toLowerCase()
-    return props.pane.definitions.value
-      .map(({ label, description }, index) => ({
-        id: String(index),
-        label,
-        description,
-        icon: 'file'
-      }))
-      .filter(({ label, description = '' }) =>
-        `${label} ${description}`.toLowerCase().includes(needle)
-      )
-  })
-  let chosen: DefinitionChoice | undefined
-  return (
-    <CommandPalette
-      open={open()}
-      onOpenChange={setOpen}
-      title="Go to definition"
-      placeholder="Filter definitions"
-      query={query()}
-      onQueryChange={setQuery}
-      items={items()}
-      onSelect={id => {
-        chosen = props.pane.definitions.now[Number(id)]
-      }}
-      onAfterClose={() => {
-        if (chosen) chosen.open()
-        else props.pane.closeDefinitions()
-      }}
-    />
   )
 }
