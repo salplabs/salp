@@ -28,8 +28,7 @@ pub(crate) fn encode_module(
 ) -> Result<Option<SharedSource>, BuildError> {
     pipeline.registry().check_cancelled()?;
     if pipeline.registry().uses_builtin_encoder(loader) {
-        let bytes = pipeline.encode_builtin(packs, output, content, mode);
-        Ok(Some(SharedSource::Binary(bytes)))
+        Ok(Some(pipeline.encode_builtin(packs, output, content, mode)))
     } else {
         pipeline
             .registry()
@@ -208,6 +207,17 @@ pub(crate) struct EncodeInput {
     /// The same output in later destinations; encoded once, written to each.
     pub(crate) also: Box<[PathKey]>,
 }
+
+/// The output of a module that nothing else in the project changes, encoded and
+/// hashed by the task that parsed it.
+pub(crate) struct EarlyOutput {
+    /// What was encoded. The output is stale if the module holds something else.
+    pub(crate) content: salp_pipeline::ModuleContent,
+    pub(crate) bytes: SharedSource,
+    pub(crate) record: CachedOutput,
+}
+
+pub(crate) type EarlyOutputs = std::collections::HashMap<salp_fs::FileId, EarlyOutput>;
 
 pub(crate) struct PreparedOutput {
     pub(crate) input: EncodeInput,

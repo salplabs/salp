@@ -342,7 +342,7 @@ impl BuildHost {
                     path.to_path_buf(),
                     path.to_path_buf(),
                     "passthrough".into(),
-                    crate::graph::ModuleContent::Bytes(source.shared_bytes()),
+                    crate::graph::ModuleContent::Bytes(source.clone()),
                     vec![],
                     true,
                 )));

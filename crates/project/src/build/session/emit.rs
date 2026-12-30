@@ -69,6 +69,7 @@ impl BuildHost {
             .prepare_output_batch(
                 inputs,
                 output_removals,
+                Default::default(),
                 input_revision,
                 pipeline,
                 &mut stats,
@@ -416,6 +417,7 @@ impl BuildHost {
         &mut self,
         inputs: Vec<encode::EncodeInput>,
         #[cfg_attr(target_arch = "wasm32", allow(unused_mut))] mut prunable: BTreeSet<PathKey>,
+        mut early: encode::EarlyOutputs,
         input_revision: u64,
         pipeline: &dyn BuildPipeline,
         stats: &mut BuildStats,
@@ -456,14 +458,8 @@ impl BuildHost {
                 Encoding::Done("".into(), None)
             } else if copied {
                 registry.check_cancelled()?;
-                let bytes = match node.content.json_text() {
-                    // The output is the source text itself.
-                    Some(text) => SharedSource::Text(text.clone()),
-                    None => SharedSource::Binary(salp_pipeline::encode_content_shared(
-                        &node.content,
-                        mode,
-                    )),
-                };
+                // The output is the source itself.
+                let bytes = salp_pipeline::encode_content_shared(&node.content, mode);
                 // What a builtin loader passes through is the source, which
                 // the capture hashed already, less a byte order mark.
                 let authored = node.generated_by.is_none()
@@ -479,6 +475,12 @@ impl BuildHost {
                         fingerprint: state.fingerprint.clone(),
                     });
                 Encoding::Done(bytes, record)
+            } else if let Some(early) = early.remove(&input.source).filter(|early| {
+                node.finalized_by.is_none()
+                    && node.transformers.is_empty()
+                    && early.content.shares_content_with(&node.content)
+            }) {
+                Encoding::Done(early.bytes, Some(early.record))
             } else if node.finalized_by.is_some() || builtin {
                 // No loader owns a finalizer's file: the standard encoder
                 // formats its JSON for the compile mode.
@@ -504,7 +506,7 @@ impl BuildHost {
                     mode,
                 );
                 let record = parallel.then(|| crate::cache::CachedOutput::from_bytes(&bytes));
-                *encoding = Encoding::Done(SharedSource::Binary(bytes), record);
+                *encoding = Encoding::Done(bytes, record);
             }
             Ok::<_, BuildError>(())
         };
@@ -518,6 +520,7 @@ impl BuildHost {
         #[cfg(not(feature = "native"))]
         plans.iter_mut().try_for_each(encode_builtin)?;
 
+        drop(early);
         let mut encoded = Vec::with_capacity(plans.len());
         for (input, encoding) in plans {
             let (bytes, record) = match encoding {
@@ -543,6 +546,8 @@ impl BuildHost {
             };
             encoded.push((input, bytes, record));
         }
+        self.graph
+            .close_documents(encoded.iter().map(|(input, ..)| input.source));
         let fingerprint = |(input, bytes, record): (
             encode::EncodeInput,
             SharedSource,

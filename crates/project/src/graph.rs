@@ -122,12 +122,9 @@ impl ModuleNode {
         transformers: Vec<AppliedTransformer>,
         passthrough: bool,
     ) -> Self {
-        // A transform replaces `content` and drops the parse it read.
-        let source_content = if transformers.is_empty() {
-            content.clone()
-        } else {
-            content.closed()
-        };
+        // Whoever reads `content` next, a transform or the encoder, replaces it
+        // and drops the parse.
+        let source_content = content.closed();
         Self {
             source_path,
             output_path,
@@ -329,6 +326,19 @@ impl ModuleGraph {
     pub(crate) fn node_at_mut(&mut self, id: FileId) -> Option<&mut ModuleNode> {
         self.record_at(id);
         self.nodes.get_mut(id.index())?.as_mut()
+    }
+
+    /// Drop the parses of modules that were written: their text stays. The
+    /// content is the same, so a rollback has nothing to restore.
+    pub(crate) fn close_documents(&mut self, ids: impl IntoIterator<Item = FileId>) {
+        for id in ids {
+            let node = self.nodes.get_mut(id.index()).and_then(Option::as_mut);
+            if let Some(node) =
+                node.filter(|node| matches!(node.content, ModuleContent::Document { .. }))
+            {
+                node.content = node.content.closed();
+            }
+        }
     }
 
     pub(crate) fn live_ids(&self) -> impl Iterator<Item = FileId> + '_ {

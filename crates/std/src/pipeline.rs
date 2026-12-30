@@ -118,9 +118,9 @@ impl BuildPipeline for BuiltinPipeline {
         path: &Utf8Path,
         content: &salp_pipeline::ModuleContent,
         mode: salp_project_config::BuildMode,
-    ) -> Arc<[u8]> {
+    ) -> salp_fs::SharedSource {
         crate::embedded::encode(packs, path.as_str(), content, mode)
-            .map(Arc::from)
+            .map(|bytes| salp_fs::SharedSource::Binary(bytes.into()))
             .unwrap_or_else(|| salp_pipeline::encode_content_shared(content, mode))
     }
 

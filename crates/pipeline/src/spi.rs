@@ -228,7 +228,7 @@ pub trait BuildPipeline: Send + Sync {
         _path: &Utf8Path,
         content: &ModuleContent,
         mode: BuildMode,
-    ) -> Arc<[u8]> {
+    ) -> salp_fs::SharedSource {
         crate::encode_content_shared(content, mode)
     }
 

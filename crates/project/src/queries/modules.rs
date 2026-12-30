@@ -51,7 +51,7 @@ pub(crate) fn load_text(
         // The module shares the input's text allocation.
         BuiltinLoader::Lang => salp_pipeline::load_lang_shared(path, source.clone()),
         BuiltinLoader::Bytes | BuiltinLoader::Passthrough => Ok(LoadOutput::plain(
-            ModuleContent::bytes(source.as_bytes()),
+            ModuleContent::Bytes(salp_fs::SharedSource::Text(source.clone())),
             Vec::new(),
             path.to_path_buf(),
             true,

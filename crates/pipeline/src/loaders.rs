@@ -139,8 +139,8 @@ pub fn load_json(
 }
 
 /// [`load_json`] over text another owner holds, which the module shares. Text
-/// known to be clean is not parsed. A parse made here stays with a module that
-/// asks for transformers, which read it next.
+/// known to be clean is not parsed. A parse made here stays with the module when
+/// its transformers or the encoder read it next.
 pub fn load_json_text(
     path: &Utf8Path,
     source: &Revision,
@@ -168,7 +168,7 @@ pub fn load_json_text(
     // bytes unless a transformer its loader lists edits it.
     let passthrough = stmts.is_empty() && mode == BuildMode::Debug;
     let content = match document {
-        Some(document) if !transformers.is_empty() => {
+        Some(document) if !transformers.is_empty() || !passthrough => {
             ModuleContent::shared_document(document, passthrough)
         }
         _ => ModuleContent::Source {

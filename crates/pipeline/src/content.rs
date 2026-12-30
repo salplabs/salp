@@ -5,6 +5,7 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use crate::LangText;
+use salp_fs::SharedSource;
 use salp_json::{EditedValue, JsonDocument, JsonRead, JsonView, Revision, TransformerStatement};
 use serde_json::Value;
 
@@ -21,7 +22,8 @@ pub enum ModuleContent {
     /// Lang text as shared segments: the source and any imports, by reference.
     Lang(Arc<LangText>),
     JavaScript(Arc<[u8]>),
-    Bytes(Arc<[u8]>),
+    /// Bytes no loader looks into, shared with the source they were read as.
+    Bytes(SharedSource),
     /// Loaded JSON as its text, whose syntax the loader accepted. A reader
     /// parses it with [`Self::open_json`] and drops the parse when it is done.
     Source {
@@ -160,7 +162,7 @@ impl ModuleContent {
                 Cow::Owned(text) => Cow::Owned(text.into_bytes()),
             },
             Self::JavaScript(value) => Cow::Borrowed(value.as_ref()),
-            Self::Bytes(bytes) => Cow::Borrowed(bytes.as_ref()),
+            Self::Bytes(bytes) => Cow::Borrowed(bytes.bytes()),
             Self::Source { text, .. } => Cow::Borrowed(text.as_bytes()),
             Self::Document { document, .. } => Cow::Borrowed(document.source().as_bytes()),
             Self::Edited(value) => Cow::Owned(
@@ -178,7 +180,7 @@ impl ModuleContent {
         }
         match (self, other) {
             (Self::Edited(a), Self::Edited(b)) => Arc::ptr_eq(a, b),
-            (Self::Bytes(a), Self::Bytes(b)) => Arc::ptr_eq(a, b),
+            (Self::Bytes(a), Self::Bytes(b)) => a.same(b),
             (Self::JavaScript(a), Self::JavaScript(b)) => Arc::ptr_eq(a, b),
             (Self::Lang(a), Self::Lang(b)) => Arc::ptr_eq(a, b),
             _ => false,
@@ -230,7 +232,7 @@ impl ModuleContent {
     }
 
     pub fn bytes(value: impl Into<Vec<u8>>) -> Self {
-        Self::Bytes(Arc::from(value.into()))
+        Self::Bytes(SharedSource::Binary(Arc::from(value.into())))
     }
 
     /// Borrow JavaScript content as UTF-8 text (`None` for other variants).

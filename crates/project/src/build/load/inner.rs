@@ -12,6 +12,7 @@ use web_time::Instant;
 use crate::queries::SourceCapture;
 use salp_fs::PathSetExt;
 
+use super::super::encode::{EarlyOutput, EarlyOutputs};
 use super::super::partial::ColdScope;
 
 use crate::cache::BuildCache;
@@ -283,7 +284,7 @@ pub(super) async fn prepare_captured(
         ..Default::default()
     });
 
-    let (graph, virtual_backups, virtual_writers, direct) = discover_and_load_modules(
+    let (graph, virtual_backups, virtual_writers, direct, early) = discover_and_load_modules(
         source_fs.clone(),
         config,
         capture,
@@ -370,7 +371,14 @@ pub(super) async fn prepare_captured(
                 .collect(),
         };
         let mut pending = host
-            .prepare_output_batch(inputs, prunable, input_revision, pipeline, &mut stats)
+            .prepare_output_batch(
+                inputs,
+                prunable,
+                early,
+                input_revision,
+                pipeline,
+                &mut stats,
+            )
             .await?;
         // Only an unscoped build evaluated every module.
         pending.complete = scope.is_none();
@@ -423,6 +431,7 @@ async fn discover_and_load_modules(
         BTreeMap<PathKey, ModuleNode>,
         BTreeMap<PathKey, BTreeSet<PathKey>>,
         bool,
+        EarlyOutputs,
     ),
     BuildError,
 > {
@@ -469,10 +478,27 @@ async fn discover_and_load_modules(
         });
     }
     let mode = options.mode;
-    let load_pure = |(_, path, _, _, builtin, options, text): &PureLoad<'_>| {
+    let evaluate_only = options.evaluate_only;
+    // A file no other one changes is parsed, encoded, hashed and dropped here.
+    let load_pure = |(_, path, _, name, builtin, options, text): &PureLoad<'_>| {
         registry.check_cancelled()?;
-        let loaded = crate::queries::load_text(path, text, *builtin, mode, options)?;
-        Ok::<_, BuildError>(loaded)
+        let mut loaded = crate::queries::load_text(path, text, *builtin, mode, options)?;
+        let early = (!evaluate_only
+            && !loaded.passthrough
+            && !loaded.omit
+            && loaded.transformers.is_empty()
+            && registry.uses_builtin_encoder(name))
+        .then(|| {
+            let output = &loaded.output_path;
+            let bytes = pipeline.encode_builtin(&config.packs, output, &loaded.content, mode);
+            loaded.content = loaded.content.closed();
+            EarlyOutput {
+                content: loaded.content.clone(),
+                record: crate::cache::CachedOutput::from_bytes(bytes.bytes()),
+                bytes,
+            }
+        });
+        Ok::<_, BuildError>((loaded, early))
     };
     #[cfg(feature = "native")]
     let loaded_pure: Vec<_> = if pure.len() >= crate::build::PARALLEL_MODULES {
@@ -483,11 +509,13 @@ async fn discover_and_load_modules(
     };
     #[cfg(not(feature = "native"))]
     let loaded_pure: Vec<_> = pure.iter().map(load_pure).collect();
+    let mut early = EarlyOutputs::default();
     let mut cached_loads = Vec::with_capacity(loaded_pure.len());
     // Finishing may run an extension's `resolve`. It stays on this thread:
     // the shared pool would keep the script engine and its variables.
     for ((id, path, loader, loader_name, _, _, text), loaded) in pure.into_iter().zip(loaded_pure) {
-        let mut loaded = loaded?;
+        let (mut loaded, output) = loaded?;
+        early.extend(output.map(|output| (id, output)));
         if let Some(loader) = loader {
             super::finish_load(
                 registry,
@@ -521,10 +549,8 @@ async fn discover_and_load_modules(
     if direct {
         for input in load_inputs {
             let content = match snapshot.content(&input.path) {
-                Some(salp_workspace::SourceContent::Binary(bytes)) => {
-                    ModuleContent::Bytes(Arc::clone(bytes))
-                }
-                _ => ModuleContent::bytes(input.bytes),
+                Some(content) => ModuleContent::Bytes(content.clone()),
+                None => ModuleContent::bytes(input.bytes),
             };
             graph.insert_at(
                 input.id,
@@ -538,7 +564,7 @@ async fn discover_and_load_modules(
                 ),
             );
         }
-        return Ok((graph, virtual_backups, virtual_writers, true));
+        return Ok((graph, virtual_backups, virtual_writers, true, early));
     }
     let initial_load = load_started.elapsed();
     let script_prepare_started = Instant::now();
@@ -656,7 +682,10 @@ async fn discover_and_load_modules(
                     input.path.clone(),
                     input.path.clone(),
                     "passthrough".into(),
-                    ModuleContent::bytes(input.bytes),
+                    snapshot.content(&input.path).map_or_else(
+                        || ModuleContent::bytes(input.bytes),
+                        |content| ModuleContent::Bytes(content.clone()),
+                    ),
                     vec![],
                     true,
                 ),
@@ -688,5 +717,5 @@ async fn discover_and_load_modules(
         profile.peak_parallelism = input_parallelism();
         profile.load_calls = load_call_count;
     }
-    Ok((graph, virtual_backups, virtual_writers, false))
+    Ok((graph, virtual_backups, virtual_writers, false, early))
 }
