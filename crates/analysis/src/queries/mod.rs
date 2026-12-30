@@ -20,10 +20,10 @@ pub use json::{
 };
 #[cfg(test)]
 pub(crate) use json_editor::pointer_path;
-pub use json_editor::{validation_context_for_parsed, JsonEditorDiagnostic, JsonEditorModel};
 pub(crate) use json_editor::{
     json_editor_model, schema_reference_places, JsonEditorModelOptions, NoModel,
 };
+pub use json_editor::{validation_context_for_parsed, JsonEditorDiagnostic, JsonEditorModel};
 pub(crate) use molang::EmbeddedParses;
 pub use salp_bedrock::index_queries::{
     embedded_commands, index_snapshot as project_index, lang_analysis, mcfunction_analysis,
@@ -53,32 +53,38 @@ pub(crate) fn file_definition(
     salp_bedrock::index_queries::file_definition(db, file, roots)
 }
 
-/// A project with packs in `BP` and `RP` for tests of single queries.
 #[cfg(test)]
-pub(crate) fn test_workspace(
-    db: &mut SalpDatabase,
-    files: Vec<SourceFile>,
-) -> ProjectWorkspaceInput {
-    ProjectWorkspaceInput::new(
-        db,
-        ProjectWorkspaceInputs {
-            root_uri: "file:///workspace".into(),
-            namespace: Some("demo".into()),
-            target_version: Some("1.21.0".into()),
-            behavior_pack: Some("BP".into()),
-            resource_pack: Some("RP".into()),
-            files,
-            ..Default::default()
-        },
-    )
-}
+pub(crate) use tests::test_workspace;
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use std::sync::Arc;
 
-    fn file(db: &mut SalpDatabase, path: &str, text: impl Into<salp_source::Revision>) -> SourceFile {
+    /// A project with packs in `BP` and `RP` for tests of single queries.
+    pub(crate) fn test_workspace(
+        db: &mut SalpDatabase,
+        files: Vec<SourceFile>,
+    ) -> ProjectWorkspaceInput {
+        ProjectWorkspaceInput::new(
+            db,
+            ProjectWorkspaceInputs {
+                root_uri: "file:///workspace".into(),
+                namespace: Some("demo".into()),
+                target_version: Some("1.21.0".into()),
+                behavior_pack: Some("BP".into()),
+                resource_pack: Some("RP".into()),
+                files,
+                ..Default::default()
+            },
+        )
+    }
+
+    fn file(
+        db: &mut SalpDatabase,
+        path: &str,
+        text: impl Into<salp_source::Revision>,
+    ) -> SourceFile {
         SourceFile::new(db, path.into(), text.into(), false)
     }
 
