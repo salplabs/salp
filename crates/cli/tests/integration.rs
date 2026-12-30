@@ -2365,6 +2365,77 @@ fn world_project() -> tempfile::TempDir {
 }
 
 #[test]
+fn world_list_marks_only_project_and_copied_worlds_and_preserves_every_entry() {
+    let dir = world_project();
+    let cwd = dir.path();
+    let write = |path, text| support::write(cwd, path, text);
+    write(
+        "custom.json",
+        r#"{"name":"test","packs":{"behaviorPack":"BP","resourcePack":"RP"},"worlds":["two/*"]}"#,
+    );
+    write(
+        "BP/manifest.json",
+        r#"{"header":{"uuid":"aaaaaaaa-0000-0000-0000-000000000001"},"dependencies":[{"uuid":"cccccccc-0000-0000-0000-000000000001"}]}"#,
+    );
+    write(
+        "RP/manifest.json",
+        r#"{"header":{"uuid":"bbbbbbbb-0000-0000-0000-000000000001"}}"#,
+    );
+    write(
+        "minecraftWorlds/b/world_behavior_packs.json",
+        r#"[{"pack_id":"AAAAAAAA-0000-0000-0000-000000000001"}]"#,
+    );
+    write(
+        "minecraftWorlds/c/world_resource_packs.json",
+        r#"[{"pack_id":"bbbbbbbb-0000-0000-0000-000000000001"}]"#,
+    );
+    write(
+        "minecraftWorlds/a/world_behavior_packs.json",
+        r#"[{"pack_id":"cccccccc-0000-0000-0000-000000000001"}]"#,
+    );
+    write("minecraftWorlds/a/world_resource_packs.json", "{");
+    let run = |args: &[&str]| {
+        let output = isolated(Command::new(binary_path()))
+            .current_dir(cwd)
+            .env("SALP_DATA_HOME", cwd.join("state"))
+            .env("SALP_COM_MOJANG_PATH", cwd.join("minecraftWorlds"))
+            .arg("world")
+            .args(args)
+            .args(["--config", "custom.json", "--json"])
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        serde_json::from_slice::<serde_json::Value>(&output.stdout).unwrap()
+    };
+    let list = || {
+        run(&["list"])["result"]["worlds"]["minecraftWorlds"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|world| {
+                (
+                    world["name"].as_str().unwrap().to_string(),
+                    world["belongsToProject"].as_bool().unwrap(),
+                )
+            })
+            .collect::<Vec<_>>()
+    };
+    run(&["pull", "--world", "lobby", "--dry-run"]);
+    assert_eq!(
+        list(),
+        [
+            ("b".into(), true),
+            ("c".into(), true),
+            ("a".into(), false),
+            ("lobby".into(), false)
+        ]
+    );
+    run(&["pull", "--world", "lobby", "--force"]);
+    write("minecraftWorlds/lobby/levelname.txt", "Renamed");
+    assert_eq!(list()[2], ("lobby".into(), true));
+}
+
+#[test]
 fn world_sync_uses_the_selected_configuration() {
     let dir = world_project();
     let cwd = dir.path().canonicalize().unwrap();

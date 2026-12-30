@@ -1598,6 +1598,7 @@ mod world_transport_tests {
             name: "world".into(),
             path,
             display_name: None,
+            belongs_to_project: None,
             edition: None,
         })
         .is_err());

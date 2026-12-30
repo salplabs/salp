@@ -140,6 +140,7 @@ export type PlanWorldSyncOptions = {
   direction: WorldSyncDirection
   /** Omit when there is exactly one world at the source. */
   worldName?: string
+  installedPath?: string
   backup?: boolean
 }
 
@@ -153,6 +154,7 @@ export async function planNativeWorldSync(
     projectPath,
     direction: options.direction,
     worldName: options.worldName,
+    installedPath: options.installedPath,
     backup: options.backup ?? false
   })
   return servicePayload(result)

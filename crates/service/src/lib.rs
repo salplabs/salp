@@ -78,6 +78,8 @@ mod speculation;
 mod blocking_session;
 #[cfg(feature = "world")]
 mod world;
+#[cfg(all(feature = "world", not(target_arch = "wasm32")))]
+pub use world::list_project_worlds;
 #[cfg(any(feature = "language", feature = "vanilla"))]
 mod world_blocks;
 

@@ -2374,6 +2374,10 @@ name: string, path: string,
  */
 displayName?: string,
 /**
+ * Set for installed worlds when a project is open.
+ */
+belongsToProject?: boolean,
+/**
  * The Minecraft it is installed in.
  */
 edition?: MinecraftEdition, };
@@ -2438,7 +2442,11 @@ export type WorldSyncExecuteRequest = { projectPath: string,
  */
 plan: SyncPlan, };
 
-export type WorldSyncPlanRequest = { projectPath: string, direction: SyncDirection, worldName?: string | null, backup: boolean, };
+export type WorldSyncPlanRequest = { projectPath: string, direction: SyncDirection, worldName?: string | null,
+/**
+ * Exact installed source selected in the desktop app for a pull.
+ */
+installedPath?: string, backup: boolean, };
 
 export type WorldsList = {
 /**

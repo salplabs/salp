@@ -44,6 +44,7 @@ pub(crate) fn world_dirs<'a>(
                 name,
                 path,
                 display_name: None,
+                belongs_to_project: None,
                 edition: None,
             })),
             Ok(_) => None,
