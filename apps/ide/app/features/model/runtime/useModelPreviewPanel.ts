@@ -251,7 +251,13 @@ type ModelPreviewPanelEmits = {
   /** Fired after geometry meshes are ready (initial mount or setModel). */
   'model-ready': []
 }
-type SavedCamera = { path: string; seed: string | null; viewport: ModelViewerViewport }
+type SavedCamera = {
+  path: string
+  seed: string | null
+  /** Framed while the model was still unknown, and only overlays were drawn. */
+  overlayOnly: boolean
+  viewport: ModelViewerViewport
+}
 
 export type ViewerHandle = {
   loadedModel: Promise<void>
@@ -1049,16 +1055,23 @@ export function useModelPreviewPanel(
   function saveCamera() {
     const viewport = viewerSnapshot()?.getViewport?.()
     if (!viewport || !mountedPath) return
-    const camera: SavedCamera = { path: mountedPath, seed: mountedSeedIdentifier, viewport }
+    const overlayOnly = drawnGeometry === EMPTY_GEOMETRY
+    // What stands in for a model that loads again must not replace the camera of the model.
+    if (overlayOnly && savedCamera()?.overlayOnly === false) return
+    const camera: SavedCamera = {
+      path: mountedPath,
+      seed: mountedSeedIdentifier,
+      overlayOnly,
+      viewport
+    }
     runtime.updateViewState(draft => {
       draft.modelCamera = camera
     })
   }
 
-  function restoreCamera(viewer: ViewerHandle) {
+  function savedCamera() {
     const saved = untrack(sessionViewState)?.modelCamera as SavedCamera | undefined
-    if (saved?.path === mountedPath && saved.seed === mountedSeedIdentifier)
-      viewer.setViewport?.(saved.viewport)
+    return saved?.path === mountedPath && saved.seed === mountedSeedIdentifier ? saved : undefined
   }
 
   /** Runs before the pane goes, while its tab still accepts what it leaves behind. */
@@ -1218,7 +1231,6 @@ export function useModelPreviewPanel(
     applyViewerBiomeTint(instance)
     instance.setCoordinateOverlays?.(props.coordinateOverlays ?? [])
     instance.positionCamera()
-    restoreCamera(instance)
     // Layout may not be final on first paint — resize once the host has dimensions.
     requestAnimationFrame(() => {
       if (!runtimeSession.isCurrent(generation) || viewerSnapshot() !== instance) {
@@ -1230,6 +1242,9 @@ export function useModelPreviewPanel(
     })
     if (!runtimeSession.attach(instance, generation)) return null
     configureEditorControls()
+    // After the settings, whose projection can be the one of an item that was shown.
+    const saved = savedCamera()
+    if (saved?.overlayOnly === (geo === EMPTY_GEOMETRY)) instance.setViewport?.(saved.viewport)
     instance.addCameraListener?.(state => emit('camera-change', state))
     emit('model-ready')
     return instance

@@ -721,4 +721,19 @@ it('keeps the camera when its tab comes back', async () => {
 
   const second = await open()
   camera(second.orbit).forEach((value, index) => expect(value).toBeCloseTo(left[index]!, 5))
+  second.view.unmount()
+
+  // The entity it was framed with is gone meanwhile.
+  const viewState = f.session[0]()!.viewState as {
+    framed: { shown: string | null; entity: string | null }
+    previewSettings: { entity: unknown }
+  }
+  const entity = { path: 'RP/entity/gone.json', identifier: 'demo:gone', locator: null }
+  viewState.framed = { ...viewState.framed, shown: entity.path, entity: entity.path }
+  viewState.previewSettings = { ...viewState.previewSettings, entity }
+  const third = await open()
+  camera(third.orbit).forEach((value, index) => expect(value).toBeCloseTo(left[index]!, 5))
+  // It no longer waits for that entity, so the next one is framed.
+  third.view.unmount()
+  expect(viewState.framed).toMatchObject({ shown: null, entity: entity.path })
 })

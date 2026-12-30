@@ -81,7 +81,13 @@ type ViewState = {
 }
 
 /** What was on the stage when the camera was last framed. */
-type FramedStage = { movement: string; shown: string | null; linkedBounds: boolean }
+type FramedStage = {
+  movement: string
+  shown: string | null
+  linkedBounds: boolean
+  /** The chosen entity when the tab was left, even if it was not shown. */
+  entity?: string | null
+}
 
 type ParticleProblem = {
   id: string
@@ -485,7 +491,7 @@ export function createParticleStudio(
         time: transport.time[0](),
         previewSettings: settingsSnapshot(),
         previewSettingsVersion: PARTICLE_PREVIEW_SETTINGS_VERSION,
-        ...(framed && framedPath === props.path && { framed })
+        ...(framed && framedPath === props.path && { framed: { ...framed, entity: entityPath() } })
       })
     )
   }
@@ -634,6 +640,7 @@ export function createParticleStudio(
     return saved?.camera?.path === props.path ? saved : null
   }
   const hasCamera = () => (framed && framedPath === props.path) || savedView() !== null
+  const entityPath = () => previewSettings.entity?.path ?? null
   createEffect(
     () =>
       [
@@ -641,9 +648,11 @@ export function createParticleStudio(
         rootTraces.effect(),
         previewSettings.movement,
         entity.shown(),
-        !!parts.bounds()
+        !!parts.bounds(),
+        entityPath(),
+        !loading[0]() && !entity.loading() && parts.settled()
       ] as const,
-    ([ready, traced, movement, shown, linkedBounds]) =>
+    ([ready, traced, movement, shown, linkedBounds, wanted, isSettled]) =>
       untrack(() => {
         if (!ready || !traced || traced.movement !== movement) return
         if (framedPath !== props.path) {
@@ -652,13 +661,18 @@ export function createParticleStudio(
           returning = framed !== null
         }
         const stage = { movement: JSON.stringify(movement), shown, linkedBounds }
-        const moved = framed?.movement !== stage.movement
-        if (!moved && framed?.shown === shown && framed.linkedBounds === linkedBounds) {
-          returning = false
+        const isSame =
+          framed?.movement === stage.movement &&
+          framed.shown === shown &&
+          framed.linkedBounds === linkedBounds
+        if (returning && framed?.movement === stage.movement && framed.entity === wanted) {
+          // What cannot come back, such as a deleted entity, leaves the camera alone too.
+          if (!isSame && isSettled) framed = stage
+          returning = !isSame && !isSettled
           return
         }
-        if (returning && !moved) return
         returning = false
+        if (isSame) return
         framed = stage
         frame()
       })

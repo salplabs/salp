@@ -80,6 +80,8 @@ export function createParticleParts(options: {
   const covered = createSignal<ParticleBounds | null>(null)
   /** When the last linked effect is over; looping ones do not count. */
   const lastEnd = createSignal(0)
+  /** Whether the bounds cover all linked effects that could be found. */
+  const settled = createSignal(false)
   const revision = createQuietRevision(options.context)
   let generation = 0
   let timer: ReturnType<typeof setTimeout> | null = null
@@ -255,7 +257,9 @@ export function createParticleParts(options: {
       runs[1](timed?.runs ?? {})
       covered[1](timed?.bounds ?? null)
       lastEnd[1](timed?.end ?? 0)
+      settled[1](!!source && (found.length === 1 || !!trace))
     } catch {
+      if (current()) settled[1](true)
       // The stage reports what is wrong with the effect; keep the last list.
     }
   }
@@ -294,6 +298,7 @@ export function createParticleParts(options: {
     linked: () => parts[0]().length > 1,
     run: (id: string): ParticlePartRun | null => runs[0]()[id] ?? null,
     bounds: covered[0],
+    settled: settled[0],
     lastEnd: lastEnd[0]
   }
 }

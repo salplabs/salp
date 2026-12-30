@@ -44,7 +44,10 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
-function mountStudio(viewState: Record<string, unknown> = {}) {
+function mountStudio(
+  viewState: Record<string, unknown> = {},
+  loading: () => string | null = () => null
+) {
   // Surface sampling misses this buried cell; the authoritative read does not.
   let epoch = 0
   const [historyGeneration, setHistoryGeneration] = createSignal(0)
@@ -55,7 +58,7 @@ function mountStudio(viewState: Record<string, unknown> = {}) {
   const source = {
     kind: 'world',
     editable: () => true,
-    loading: () => null,
+    loading,
     error: () => null,
     revision: () => 0,
     historyGeneration,
@@ -126,6 +129,21 @@ describe('world studio commits', () => {
     app!.unmount()
     const second = await open({ studio: left })
     expect(second.persistTransientState().camera).toEqual(left.camera)
+  })
+
+  it('still frames the content when its tab was left while it loaded', async () => {
+    vi.stubGlobal(
+      'ResizeObserver',
+      class {
+        observe() {}
+        disconnect() {}
+      }
+    )
+    const { studio } = mountStudio({}, () => 'Loading')
+    studio.canvas[1](document.createElement('canvas'))
+    studio.viewport[1](document.createElement('div'))
+    await vi.waitFor(() => expect(studio.ready[0]()).toBe(true))
+    expect(studio.persistTransientState().camera ?? null).toBeNull()
   })
 
   it('ignores other pointers and stops extending a canceled selection drag', async () => {
