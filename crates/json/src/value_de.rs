@@ -74,7 +74,7 @@ impl<'de> de::Deserializer<'de> for Input {
             value: None,
         };
         let read = visitor.visit_map(&mut members)?;
-        complete(members.members.len(), len).map(|()| read)
+        complete(members.members.len(), len, &"fewer elements in map").map(|()| read)
     }
 
     fn deserialize_seq<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value, Error> {
@@ -84,7 +84,7 @@ impl<'de> de::Deserializer<'de> for Input {
         let len = items.len();
         let mut items = Elements(items.into_iter());
         let read = visitor.visit_seq(&mut items)?;
-        complete(items.0.len(), len).map(|()| read)
+        complete(items.0.len(), len, &"fewer elements in array").map(|()| read)
     }
 
     fn deserialize_string<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value, Error> {
@@ -151,11 +151,11 @@ impl<'de> de::Deserializer<'de> for Input {
 }
 
 #[inline(never)]
-fn complete(left: usize, len: usize) -> Result<(), Error> {
+fn complete(left: usize, len: usize, expected: &dyn serde::de::Expected) -> Result<(), Error> {
     if left == 0 {
         return Ok(());
     }
-    Err(Error::invalid_length(len, &"fewer elements"))
+    Err(Error::invalid_length(len, expected))
 }
 
 struct Elements(std::vec::IntoIter<Value>);
