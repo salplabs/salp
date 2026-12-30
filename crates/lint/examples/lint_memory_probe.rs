@@ -4,7 +4,8 @@
 //! prints one JSON line: wall time, peak live heap, the live heap left when
 //! lint returns, the diagnostic count and a hash of the report diagnostics.
 //! A sampler thread also prints `t_ms live_mb` lines to stderr so the peak can
-//! be lined up with the lint profile phases.
+//! be lined up with the lint profile phases. Pass `--timing` after the project
+//! to disable sampling and shared allocator counters for wall-time comparisons.
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::hash::{Hash, Hasher};
 use std::path::PathBuf;
@@ -16,12 +17,17 @@ use salp_lint::{run, LintEnvironment};
 use salp_protocol::LintRunRequest;
 
 struct MeasuredAllocator;
+static MEASURE: AtomicBool = AtomicBool::new(true);
+static CALLS: AtomicUsize = AtomicUsize::new(0);
+static REQUESTED: AtomicUsize = AtomicUsize::new(0);
 static LIVE: AtomicUsize = AtomicUsize::new(0);
 static PEAK: AtomicUsize = AtomicUsize::new(0);
 #[global_allocator]
 static ALLOCATOR: MeasuredAllocator = MeasuredAllocator;
 
 fn grow(size: usize) {
+    CALLS.fetch_add(1, Ordering::Relaxed);
+    REQUESTED.fetch_add(size, Ordering::Relaxed);
     let live = LIVE.fetch_add(size, Ordering::Relaxed) + size;
     PEAK.fetch_max(live, Ordering::Relaxed);
 }
@@ -30,7 +36,7 @@ fn grow(size: usize) {
 unsafe impl GlobalAlloc for MeasuredAllocator {
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
         let pointer = unsafe { System.alloc(layout) };
-        if !pointer.is_null() {
+        if MEASURE.load(Ordering::Relaxed) && !pointer.is_null() {
             grow(layout.size());
         }
         pointer
@@ -38,7 +44,7 @@ unsafe impl GlobalAlloc for MeasuredAllocator {
 
     unsafe fn alloc_zeroed(&self, layout: Layout) -> *mut u8 {
         let pointer = unsafe { System.alloc_zeroed(layout) };
-        if !pointer.is_null() {
+        if MEASURE.load(Ordering::Relaxed) && !pointer.is_null() {
             grow(layout.size());
         }
         pointer
@@ -46,12 +52,14 @@ unsafe impl GlobalAlloc for MeasuredAllocator {
 
     unsafe fn dealloc(&self, pointer: *mut u8, layout: Layout) {
         unsafe { System.dealloc(pointer, layout) };
-        LIVE.fetch_sub(layout.size(), Ordering::Relaxed);
+        if MEASURE.load(Ordering::Relaxed) {
+            LIVE.fetch_sub(layout.size(), Ordering::Relaxed);
+        }
     }
 
     unsafe fn realloc(&self, pointer: *mut u8, layout: Layout, size: usize) -> *mut u8 {
         let next = unsafe { System.realloc(pointer, layout, size) };
-        if !next.is_null() {
+        if MEASURE.load(Ordering::Relaxed) && !next.is_null() {
             LIVE.fetch_sub(layout.size(), Ordering::Relaxed);
             grow(size);
         }
@@ -72,9 +80,15 @@ async fn main() {
     let mut request = LintRunRequest::new(root.to_string_lossy());
     request.no_cache = true;
 
+    let measure = match std::env::args().nth(2).as_deref() {
+        None => true,
+        Some("--timing") => false,
+        _ => panic!("usage: <project> [--timing]"),
+    };
+    MEASURE.store(measure, Ordering::Relaxed);
     let start = Instant::now();
     let done = AtomicBool::new(false);
-    let report = std::thread::scope(|scope| {
+    let (report, wall, calls, requested, peak, live) = std::thread::scope(|scope| {
         // Signal before scope joins the sampler, including during unwinding.
         struct StopSampler<'a>(&'a AtomicBool);
         impl Drop for StopSampler<'_> {
@@ -82,26 +96,37 @@ async fn main() {
                 self.0.store(true, Ordering::Relaxed);
             }
         }
-        scope.spawn(|| {
-            while !done.load(Ordering::Relaxed) {
-                eprintln!(
-                    "{} {:.0}",
-                    start.elapsed().as_millis(),
-                    LIVE.load(Ordering::Relaxed) as f64 / MB
-                );
-                std::thread::sleep(Duration::from_millis(100));
-            }
-        });
-        let stop = StopSampler(&done);
+        if measure {
+            scope.spawn(|| {
+                while !done.load(Ordering::Relaxed) {
+                    eprintln!(
+                        "{} {:.0}",
+                        start.elapsed().as_millis(),
+                        LIVE.load(Ordering::Relaxed) as f64 / MB
+                    );
+                    std::thread::sleep(Duration::from_millis(100));
+                }
+            });
+        }
+        let _stop = StopSampler(&done);
+        let calls = CALLS.load(Ordering::Relaxed);
+        let requested = REQUESTED.load(Ordering::Relaxed);
+        let lint_start = Instant::now();
         let report = tokio::task::block_in_place(|| {
             tokio::runtime::Handle::current()
                 .block_on(run(&fs, &request, &environment, None, None))
                 .expect("lint")
         });
-        drop(stop);
-        report
+        // Exclude the sampler's final sleep and report serialization.
+        (
+            report,
+            lint_start.elapsed(),
+            CALLS.load(Ordering::Relaxed) - calls,
+            REQUESTED.load(Ordering::Relaxed) - requested,
+            PEAK.load(Ordering::Relaxed),
+            LIVE.load(Ordering::Relaxed),
+        )
     });
-    let wall = start.elapsed();
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
     serde_json::to_string(&report.diagnostics)
         .expect("diagnostics")
@@ -110,8 +135,10 @@ async fn main() {
         "{}",
         serde_json::json!({
             "wall_ms": wall.as_millis() as u64,
-            "peak_live_mb": (PEAK.load(Ordering::Relaxed) as f64 / MB).round(),
-            "live_after_mb": (LIVE.load(Ordering::Relaxed) as f64 / MB).round(),
+            "allocations": measure.then_some(calls),
+            "requested_bytes": measure.then_some(requested),
+            "peak_live_mb": measure.then_some(peak as f64 / MB),
+            "live_after_mb": measure.then_some(live as f64 / MB),
             "files_checked": report.files_checked,
             "diagnostics": report.diagnostics.len(),
             "diagnostics_hash": format!("{:016x}", hasher.finish()),

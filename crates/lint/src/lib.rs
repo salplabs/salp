@@ -345,28 +345,29 @@ async fn run_once(
         .await;
         #[cfg(not(feature = "plugins"))]
         let manifests = manifests.await;
-        #[cfg(feature = "plugins")]
-        let plugin_key = match &registry {
-            Some(Ok(registry)) => registry.lint_cache_key(),
-            _ => String::new(),
-        };
-        #[cfg(not(feature = "plugins"))]
-        let plugin_key = String::new();
-        // Both families judge ignores by the installed extensions, also those
-        // without lint rules.
-        let memo_key = memo::key(&rules, &(plugin_key + &manifests.fingerprint()));
-        let memo = if request.no_cache {
-            memo::LintMemo::default()
+        let cache = if request.no_cache {
+            None
         } else {
-            memo::load(fs, &memo_key).await.unwrap_or_default()
+            #[cfg(feature = "plugins")]
+            let plugin_key = match &registry {
+                Some(Ok(registry)) => registry.lint_cache_key(),
+                _ => String::new(),
+            };
+            #[cfg(not(feature = "plugins"))]
+            let plugin_key = String::new();
+            // Both families judge ignores by the installed extensions, also those
+            // without lint rules.
+            let key = memo::key(&rules, &(plugin_key + &manifests.fingerprint()));
+            let loaded = memo::load(fs, &key).await.unwrap_or_default();
+            Some((key, loaded))
         };
         #[cfg(feature = "plugins")]
         {
-            (manifests, registry, memo_key, memo, elapsed_ms(phase))
+            (manifests, registry, cache, elapsed_ms(phase))
         }
         #[cfg(not(feature = "plugins"))]
         {
-            (manifests, memo_key, memo, elapsed_ms(phase))
+            (manifests, cache, elapsed_ms(phase))
         }
     };
     let discover_future = async {
@@ -377,10 +378,9 @@ async fn run_once(
     let (setup_result, (discovered_result, discover_ms)) =
         futures_util::future::join(setup_future, discover_future).await;
     #[cfg(feature = "plugins")]
-    let (manifests, registry, memo_key, mut memo, setup_ms) = setup_result;
+    let (manifests, registry, cache, setup_ms) = setup_result;
     #[cfg(not(feature = "plugins"))]
-    #[cfg_attr(not(feature = "language"), allow(unused_mut))]
-    let (manifests, memo_key, mut memo, setup_ms) = setup_result;
+    let (manifests, cache, setup_ms) = setup_result;
     profile.setup_ms = setup_ms;
     // Files no plugin rule checks are not read or run for plugin rules; a
     // registry that failed to load reports its error once instead.
@@ -394,7 +394,8 @@ async fn run_once(
     };
     #[cfg(not(feature = "plugins"))]
     let plugin_checks = |_: &str| false;
-    let memo_loaded = memo.clone();
+    #[cfg_attr(not(any(feature = "language", feature = "plugins")), allow(unused_mut))]
+    let mut memo = cache.as_ref().map(|(_, loaded)| loaded.clone());
 
     // Project files: every discovered path, with text read on demand.
     let read_phase = Instant::now();
@@ -443,7 +444,7 @@ async fn run_once(
     if run_language {
         let phase = Instant::now();
         let mut language = language::LanguageRun {
-            memo: &mut memo,
+            memo: memo.as_mut(),
             filter: &filter,
             rules: &rules,
             profile: &mut profile,
@@ -484,27 +485,26 @@ async fn run_once(
                 let build = build.as_ref().map(Option::as_deref);
                 let (snapshot, acquisition, configurations) = snapshot_result?;
                 diagnostics.extend(acquisition);
-                let authored = texts
-                    .keys()
-                    .cloned()
-                    .chain(
-                        snapshot
-                            .files
-                            .iter()
-                            .filter(|file| {
-                                // Compiler configs outside pack roots own the
-                                // project diagnostics formerly copied to scripts.
-                                (salp_typescript::is_script(&file.path)
-                                    || configurations.authored.contains(&file.path))
-                                    && !file.path.split('/').any(|part| part == "node_modules")
-                            })
-                            .map(|file| file.path.clone()),
-                    )
-                    .collect::<BTreeSet<_>>();
-                checked_paths.extend(authored.iter().cloned());
+                // Pack texts are already in checked_paths. Only the config and
+                // compiler inputs outside the packs can add authored paths.
+                let compiler_input = |path: &str| {
+                    (salp_typescript::is_script(path) || configurations.authored.contains(path))
+                        && !path.split('/').any(|part| part == "node_modules")
+                };
+                checked_paths.insert(project::CONFIG_PATH.to_owned());
+                checked_paths.extend(
+                    snapshot
+                        .files
+                        .iter()
+                        .filter(|file| {
+                            compiler_input(&file.path) && !texts.contains_key(&file.path)
+                        })
+                        .map(|file| file.path.clone()),
+                );
+                let authored = |path: &str| texts.contains_key(path) || compiler_input(path);
                 if request.fix == LintFixMode::All {
                     for file in &snapshot.files {
-                        if authored.contains(&file.path) && filter.matches(&file.path) {
+                        if authored(&file.path) && filter.matches(&file.path) {
                             originals.insert(
                                 (LintCategory::Language, file.path.clone()),
                                 Some(content_hash(&file.source)),
@@ -512,8 +512,7 @@ async fn run_once(
                         }
                     }
                 }
-                let authored_paths = authored.iter().map(String::as_str).collect();
-                language.standalone(snapshot, languages, build, &config_source, &authored_paths)
+                language.standalone(snapshot, languages, build, &config_source, authored)
             }
         }?;
         diagnostics.extend(found);
@@ -537,7 +536,7 @@ async fn run_once(
                     &rules,
                     manifests.installed().as_deref(),
                     files,
-                    &mut memo,
+                    memo.as_mut(),
                     &mut profile,
                 );
                 for diagnostic in &found {
@@ -572,12 +571,14 @@ async fn run_once(
         diagnostics.extend(language::build_failure(&error, &rules, &diagnostics));
     }
 
-    // A whole-project run knows every live file: forget deleted or renamed ones.
-    if filter.0.is_empty() {
-        memo.retain_paths(&checked_paths);
-    }
-    if !request.no_cache && memo != memo_loaded {
-        memo::save(fs, &memo_key, &memo).await;
+    if let (Some((key, loaded)), Some(mut memo)) = (cache, memo) {
+        // A whole-project run knows every live file: forget deleted or renamed ones.
+        if filter.0.is_empty() {
+            memo.retain_paths(&checked_paths);
+        }
+        if memo != loaded {
+            memo::save(fs, &key, &memo).await;
+        }
     }
     let files_checked = checked_paths
         .iter()

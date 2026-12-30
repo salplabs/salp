@@ -47,6 +47,9 @@ fn unused_diagnostics(files: Vec<salp_analysis::UnusedFile>, scripts: bool) -> V
 }
 
 pub(crate) fn convert(file: &FileFindings, rules: &RuleSet) -> Vec<LintDiagnostic> {
+    if file.findings.is_empty() {
+        return Vec::new();
+    }
     let map = TextMap::new(&file.source);
     file.findings
         .iter()
@@ -110,9 +113,21 @@ pub(crate) async fn snapshot(
     let (rules, filter) = policy;
     // Configurations and installed declarations usually live outside pack
     // roots. They affect both analysis and persisted diagnostic fingerprints.
-    let mut captured = salp_typescript::load_sources(fs, None)
-        .await
-        .map_err(|error| LintError::Language(error.to_string()))?;
+    // Discovery still applies host exclusions and follows imports. Feed it
+    // only successful disk reads. Overlays must not change the on-disk
+    // compiler configuration captured below, and failed reads must surface.
+    let mut captured = if sources.is_overlay(crate::project::CONFIG_PATH) {
+        salp_typescript::load_sources(fs, None).await
+    } else {
+        let scripts = texts
+            .iter()
+            .filter(|(path, _)| salp_typescript::is_script(path) && !sources.is_overlay(path))
+            .filter_map(|(path, text)| Some((path.clone(), Arc::clone(text.as_ref()?))))
+            .collect();
+        salp_typescript::load_sources_with_captured(fs, None, Some(config_source), false, &scripts)
+            .await
+    }
+    .map_err(|error| LintError::Language(error.to_string()))?;
     // Keep on-disk configs and potential extends targets distinct from
     // configs the acquisition step adds only to the analysis snapshot.
     let mut paths = salp_typescript::acquisition_configuration_paths(&captured);
@@ -216,7 +231,7 @@ pub(crate) async fn snapshot(
 }
 
 pub(crate) struct LanguageRun<'a> {
-    pub(crate) memo: &'a mut LintMemo,
+    pub(crate) memo: Option<&'a mut LintMemo>,
     pub(crate) filter: &'a PathFilter,
     pub(crate) rules: &'a RuleSet,
     pub(crate) profile: &'a mut LintProfile,
@@ -235,7 +250,12 @@ impl LanguageRun<'_> {
             if !self.filter.matches(path) {
                 continue;
             }
-            match fingerprint.and_then(|fingerprint| self.memo.language(path, hash, fingerprint)) {
+            match self
+                .memo
+                .as_deref()
+                .zip(fingerprint)
+                .and_then(|(memo, fingerprint)| memo.language(path, hash, fingerprint))
+            {
                 Some(cached) => {
                     self.profile.cache_hits += 1;
                     found.extend(cached.iter().cloned());
@@ -258,8 +278,8 @@ impl LanguageRun<'_> {
         let mut found = Vec::new();
         for file in analyzed {
             let diagnostics = convert(file, self.rules);
-            if let Some(fingerprint) = fingerprint {
-                self.memo.set_language(
+            if let Some((memo, fingerprint)) = self.memo.as_deref_mut().zip(fingerprint) {
+                memo.set_language(
                     &file.path,
                     key(&file.path, &file.source),
                     fingerprint,
@@ -309,19 +329,21 @@ impl LanguageRun<'_> {
         languages: salp_analysis::Languages,
         build: Option<Option<&[salp_analysis::EffectiveOutput]>>,
         config_source: &str,
-        authored_paths: &std::collections::BTreeSet<&str>,
+        authored: impl Fn(&str) -> bool,
     ) -> Result<Vec<LintDiagnostic>, LintError> {
         // The sweep fingerprint is a function of every file's content and the
         // config, so an unchanged project reuses the stored fingerprint and a
         // fully cached run never installs an analysis.
         // A changed language guest changes every finding of its files.
-        let project_hash = format!(
-            "{}:{:016x}:{}",
-            project_hash(config_source, &snapshot),
-            languages.fingerprint(),
-            build_hash(build)
-        );
-        let digests = output_digests(build);
+        let project_hash = self.memo.as_ref().map(|_| {
+            format!(
+                "{}:{:016x}:{}",
+                project_hash(config_source, &snapshot),
+                languages.fingerprint(),
+                build_hash(build)
+            )
+        });
+        let digests = output_digests(build.filter(|_| self.memo.is_some()));
         let key = |path: &str, source: &str| {
             let hash = content_hash(source);
             match digests.get(path) {
@@ -329,37 +351,55 @@ impl LanguageRun<'_> {
                 None => hash,
             }
         };
-        let files = snapshot
+        let eligible = snapshot
             .files
             .iter()
-            .filter(|file| authored_paths.contains(file.path.as_str()))
+            .filter(|file| authored(&file.path))
             .filter(|file| !file.path.split('/').any(|part| part == "node_modules"))
-            .filter(|file| languages.supports(&file.path))
-            .map(|file| (file.path.clone(), key(&file.path, &file.source)))
-            .collect::<Vec<_>>();
-        let held = snapshot
-            .files
-            .iter()
-            .map(|file| file.path.clone())
-            .collect::<std::collections::BTreeSet<_>>();
-        let known = self.memo.fingerprint_for(&project_hash);
-        let (mut found, misses) = self.split(&files, known);
-        if misses.is_empty() && known.is_some() {
-            if let Some(unused) = self.memo.unused(&project_hash) {
-                let unused = unused.to_vec();
-                found.extend(self.configure_unused(unused));
-                return Ok(found);
+            .filter(|file| languages.supports(&file.path));
+        let mut files = Vec::new();
+        let mut known = None;
+        let (found, misses) = if let Some(hash) = &project_hash {
+            files.extend(eligible.map(|file| (file.path.clone(), key(&file.path, &file.source))));
+            known = self
+                .memo
+                .as_ref()
+                .and_then(|memo| memo.fingerprint_for(hash));
+            let (mut found, misses) = self.split(&files, known);
+            if misses.is_empty() && known.is_some() {
+                if let Some(unused) = self.memo.as_ref().and_then(|memo| memo.unused(hash)) {
+                    found.extend(self.configure_unused(unused.to_vec()));
+                    return Ok(found);
+                }
             }
-        }
+            (found, misses)
+        } else {
+            // No memo to query or populate. Collect only paths, once.
+            let misses = eligible
+                .filter(|file| self.filter.matches(&file.path))
+                .map(|file| file.path.clone())
+                .collect::<Vec<_>>();
+            self.profile.cache_misses += misses.len();
+            (Vec::new(), misses)
+        };
+        let held = build.map(|_| {
+            snapshot
+                .files
+                .iter()
+                .map(|file| file.path.clone())
+                .collect::<BTreeSet<_>>()
+        });
         let mut analysis = salp_analysis::ProjectDiagnostics::new(snapshot)
             .map_err(|error| LintError::Language(error.to_string()))?;
         analysis.set_languages(languages);
         if let Some(build) = build {
             analysis.set_build(build);
         }
-        let fingerprint = analysis.fingerprint();
-        if let Some(fingerprint) = fingerprint {
-            self.memo.set_fingerprint(project_hash.clone(), fingerprint);
+        let fingerprint = self.memo.as_ref().and_then(|_| analysis.fingerprint());
+        if let (Some(memo), Some(hash), Some(fingerprint)) =
+            (self.memo.as_deref_mut(), &project_hash, fingerprint)
+        {
+            memo.set_fingerprint(hash.clone(), fingerprint);
         }
         // A new fingerprint invalidates the hits counted above.
         let (found, misses) = if fingerprint == known {
@@ -374,9 +414,13 @@ impl LanguageRun<'_> {
         found.extend(self.record(&analyzed, fingerprint, key));
         let (mut unused, scripts) = analysis.unused_files();
         // What a build generates is not a file someone could delete.
-        unused.retain(|file| held.contains(&file.path));
+        if let Some(held) = held {
+            unused.retain(|file| held.contains(&file.path));
+        }
         let unused = unused_diagnostics(unused, scripts);
-        self.memo.set_unused(project_hash, unused.clone());
+        if let Some((memo, hash)) = self.memo.as_deref_mut().zip(project_hash) {
+            memo.set_unused(hash, unused.clone());
+        }
         found.extend(self.configure_unused(unused));
         Ok(found)
     }
