@@ -21,6 +21,8 @@ export type FileOpenRequest = FileOpenTarget &
     reuseAcrossGroups?: boolean
     preview?: boolean
     split?: boolean
+    /** The file in storage, which the host has started to read for this open. */
+    readText?: () => Promise<string>
     beside?: { groupId: string; side: 'before' | 'after' }
   }
 

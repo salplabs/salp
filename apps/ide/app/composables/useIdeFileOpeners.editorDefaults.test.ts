@@ -10,6 +10,7 @@ import { resetPreference, updatePreference } from '~/utils/idePreferences'
 vi.mock('~/composables/useToast', () => ({ useToast: () => ({ add: vi.fn() }) }))
 vi.mock('~/utils/bedrockFileTypes', () => ({
   bedrockFileType: () => 'particle',
+  knownBedrockFileType: () => 'particle',
   resolveBedrockFileType: async () => 'particle'
 }))
 

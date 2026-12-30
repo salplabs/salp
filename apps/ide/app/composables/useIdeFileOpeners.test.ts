@@ -22,9 +22,14 @@ import {
 const toastAdd = vi.hoisted(() => vi.fn())
 vi.mock('~/composables/useToast', () => ({ useToast: () => ({ add: toastAdd }) }))
 
+const fileTypes = vi.hoisted(() => ({
+  known: (_path: string): string | null | undefined => 'probe',
+  resolve: async (_path: string, _source?: string): Promise<string | null> => 'probe'
+}))
 vi.mock('~/utils/bedrockFileTypes', () => ({
   bedrockFileType: () => 'probe',
-  resolveBedrockFileType: async () => 'probe'
+  knownBedrockFileType: (path: string) => fileTypes.known(path),
+  resolveBedrockFileType: (path: string, source?: string) => fileTypes.resolve(path, source)
 }))
 
 function openerFeature(
@@ -429,8 +434,12 @@ it('activates a group created while a source read was pending without replacing 
   try {
     const originalPane = f.documents.focusedGroupId()
     f.documents.open({ path: 'unrelated.txt', content: 'unrelated', preview: false })
+    const asked = vi.spyOn(f.documents, 'readResourceSource')
     const pending = f.openers.openExplorerFile('connected.txt', { preview: false })
-    await vi.waitFor(() => expect(f.readText).toHaveBeenCalledWith('connected.txt'))
+    // The read starts at once. The open waits for it when it has found no newer source.
+    await vi.waitFor(() => expect(asked).toHaveBeenCalledWith('connected.txt'))
+    expect(f.readText).toHaveBeenCalledWith('connected.txt')
+    await asked.mock.results[0]!.value
     const owner = f.documents.createGroupBeside(originalPane, 'after')!
     f.documents.focusGroup(owner)
     const connected = f.documents.open({
@@ -1278,3 +1287,72 @@ it.each(['a.txt', 'b.txt'])(
     }
   }
 )
+
+it.each([
+  ['text', undefined],
+  ['a contributed editor', 'form-test']
+] as const)(
+  'reads an unrecognised file once for its type and for %s',
+  async (_name, editorType) => {
+    const { known, resolve } = fileTypes
+    const gate = Promise.withResolvers<void>()
+    const asked: (string | undefined)[] = []
+    fileTypes.known = () => undefined
+    fileTypes.resolve = async (_path, source) => {
+      asked.push(source)
+      if (source === undefined) await gate.promise
+      return source === undefined ? null : 'probe'
+    }
+    const opened = vi.fn(async (request: FileOpenRequest) => void (await request.readText!()))
+    const previous = ideContributions().listFeatures()
+    installFeatures([openerFeature('form-test', { label: 'Test', readsText: true, open: opened })])
+    const f = routingFixture()
+    f.readText.mockResolvedValue('{"a":1}')
+    try {
+      const opening = editorType
+        ? f.openers.openWith(editorType, 'BP/unknown.json')
+        : f.openers.openExplorerFile('BP/unknown.json')
+      // Both have started before either has an answer.
+      await vi.waitFor(() => expect(asked).toEqual([undefined]))
+      expect(f.readText).toHaveBeenCalledTimes(1)
+      gate.resolve()
+      await opening
+      expect(asked).toEqual([undefined, '{"a":1}'])
+      expect(f.readText).toHaveBeenCalledTimes(1)
+      if (editorType) expect(opened).toHaveBeenCalledOnce()
+      else expect(f.documents.getResource('BP/unknown.json')?.source.value).toBe('{"a":1}')
+    } finally {
+      Object.assign(fileTypes, { known, resolve })
+      installFeatures(previous)
+      await f.documents.dispose()
+    }
+  }
+)
+
+it('leaves the text to an editor that loads the file by itself', async () => {
+  const open = vi.fn()
+  const previous = ideContributions().listFeatures()
+  installFeatures([openerFeature('own-test', { label: 'Test', opensByDefault: () => true, open })])
+  const f = routingFixture()
+  try {
+    await f.openers.openExplorerFile('BP/known.js')
+    expect(open).toHaveBeenCalledOnce()
+    expect(f.readText).not.toHaveBeenCalled()
+  } finally {
+    installFeatures(previous)
+    await f.documents.dispose()
+  }
+})
+
+it('reports a file that cannot be read once', async () => {
+  toastAdd.mockClear()
+  const f = routingFixture()
+  f.readText.mockRejectedValue(new Error('gone'))
+  try {
+    await f.openers.openExplorerFile('BP/gone.txt')
+    expect(toastAdd).toHaveBeenCalledOnce()
+    expect(f.documents.files()).toEqual([])
+  } finally {
+    await f.documents.dispose()
+  }
+})

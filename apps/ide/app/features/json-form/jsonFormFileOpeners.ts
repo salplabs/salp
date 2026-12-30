@@ -16,6 +16,7 @@ export const jsonFormFileOpeners: readonly FileOpenerDefinition[] = [
       keywords: ['json', 'jsonc', 'visual', 'form', 'editor', 'settings']
     },
     supports: ({ path }) => /\.jsonc?$/i.test(path),
+    readsText: true,
     open: (request, host) =>
       openSourceDocument(
         host,

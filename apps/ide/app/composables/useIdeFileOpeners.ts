@@ -12,7 +12,11 @@ import {
 } from '~/extensions/uiFileContributions'
 import type { EditorPlacement, FileOpenerHost, FileOpenRequest } from '~/shared/fileOpeners'
 import type { ImageEditContext, ModelPreviewContext } from '~/shared/preview/previewContext'
-import { bedrockFileType, resolveBedrockFileType } from '~/utils/bedrockFileTypes'
+import {
+  bedrockFileType,
+  knownBedrockFileType,
+  resolveBedrockFileType
+} from '~/utils/bedrockFileTypes'
 import { defaultEditorFor, TEXT_EDITOR } from '~/utils/editorDefaults'
 import { preferenceSnapshot } from '~/utils/idePreferences'
 import type { useIdeDocuments } from './useIdeDocuments'
@@ -24,7 +28,7 @@ import type { FeatureTabEditorChoice } from '~/workbench/editor/featureTabMenuTy
 import type { OpenedFileStore } from '~/utils/openedFiles'
 import { parseVanillaResourcePath } from '@salpland/ide-runtime/vanilla-resource'
 import { vanillaPackFor } from '~/shared/vanillaPackPaths'
-import { requestInstalledVanillaCatalog } from '@salpland/ide-runtime/browser'
+import { isTextFilePath, requestInstalledVanillaCatalog } from '@salpland/ide-runtime/browser'
 
 type EditorFocusHandle = {
   focusEditor?: () => void
@@ -54,6 +58,8 @@ type ExplorerOpenOptions = {
   /** Bind an asynchronous open to this existing group. */
   targetGroupId?: string
   relatedPaths?: readonly string[]
+  /** A read of the same file that an outer open has started. */
+  readText?: () => Promise<string>
   /** Additional ownership boundary for a retained feature-tab selection. */
   isCurrent?: () => boolean
 }
@@ -149,9 +155,27 @@ export function useIdeFileOpeners(options: IdeFileOpenersOptions) {
       documents.controller.sources === sources
   }
 
+  /** One read of a file in storage, for everything that an open needs its text for. */
+  function storedText(opened: NonNullable<ReturnType<typeof fileOwner>>, path: string) {
+    let reading: Promise<string> | undefined
+    return () => (reading ??= opened.fs.readText(path))
+  }
+
+  /** Whether an open is going to show the text of a file, as far as anyone can tell so early. */
+  function showsStoredText(path: string, editorType?: string): boolean {
+    if (!isTextFilePath(path) || documents.getResource(path)) return false
+    const fileType = knownBedrockFileType(path)
+    const opener = editorType
+      ? ideContributions().findFileOpener(editorType)
+      : fileType === undefined || TEXTURE_SET.test(path)
+        ? undefined
+        : preferredFileOpener({ path, fileType })
+    return !opener || !!opener.readsText
+  }
+
   async function resolveOpeningFileType(
     path: string,
-    opened: NonNullable<ReturnType<typeof fileOwner>>,
+    readText: () => Promise<string>,
     isCurrent: () => boolean
   ): Promise<string | null> {
     if (!/\.jsonc?$/i.test(path)) return resolveBedrockFileType(path)
@@ -164,7 +188,7 @@ export function useIdeFileOpeners(options: IdeFileOpenersOptions) {
       const known = await resolveBedrockFileType(path)
       if (!isCurrent() || known) return known
     }
-    const source = await opened.fs.readText(path)
+    const source = await readText()
     if (!isCurrent()) return null
     const live = await documents.readResourceSource(path)
     return isCurrent() ? resolveBedrockFileType(path, live ?? source) : null
@@ -195,24 +219,36 @@ export function useIdeFileOpeners(options: IdeFileOpenersOptions) {
     const opened = fileOwner(path)
     if (!opened || !isCurrent()) return
     const vanilla = parseVanillaResourcePath(path)
-    if (vanilla && options.openedFiles) {
+    if (vanilla && options.openedFiles && !options.openedFiles.hasVanillaCatalog(vanilla.version)) {
       const catalog = await requestInstalledVanillaCatalog(vanilla.version)
       if (!isCurrent()) return
       options.openedFiles.registerVanillaCatalog(catalog)
     }
-    const fileType = await resolveOpeningFileType(path, fileOwner(path) ?? opened, isCurrent)
+    const readText = storedText(fileOwner(path) ?? opened, path)
+    // Whoever asks for the text hears of a failure.
+    if (showsStoredText(path, openerId)) readText().catch(() => undefined)
+    const fileType = await resolveOpeningFileType(path, readText, isCurrent)
     if (!isCurrent()) return
     const requestHost: FileOpenerHost = {
       ...host,
       openText: async (sourcePath, textOptions) => {
         await openExplorerFileResult(
           sourcePath,
-          { ...textOptions, forceText: true, reuseExisting: false, isCurrent },
+          {
+            ...textOptions,
+            forceText: true,
+            reuseExisting: false,
+            readText: sourcePath === path ? readText : undefined,
+            isCurrent
+          },
           requestId
         )
       }
     }
-    await opener.open({ path, fileType, intent: 'explicit', ...request, isCurrent }, requestHost)
+    await opener.open(
+      { path, fileType, intent: 'explicit', ...request, readText, isCurrent },
+      requestHost
+    )
   }
 
   function placeRequestedEditor(
@@ -354,7 +390,11 @@ export function useIdeFileOpeners(options: IdeFileOpenersOptions) {
     }
   }
 
-  async function openText(path: string, openOptions: ExplorerOpenOptions & { preview: boolean }) {
+  async function openText(
+    path: string,
+    openOptions: ExplorerOpenOptions & { preview: boolean },
+    readText: () => Promise<string>
+  ) {
     const opened = fileOwner(path)
     const isCurrent = currentOpenRequest(path, openOptions)
     if (!opened || !isCurrent()) return
@@ -365,7 +405,7 @@ export function useIdeFileOpeners(options: IdeFileOpenersOptions) {
         content = await documents.readResourceSource(path)
         if (!isCurrent()) return
         if (content === undefined) {
-          content = await opened.fs.readText(path)
+          content = await readText()
           if (!isCurrent()) return
           content = (await documents.readResourceSource(path)) ?? content
           if (!isCurrent()) return
@@ -435,7 +475,7 @@ export function useIdeFileOpeners(options: IdeFileOpenersOptions) {
     const isCurrent = () =>
       ownerCurrent() && (openOptions.activate === false || request === activationRequest)
     const vanilla = parseVanillaResourcePath(path)
-    if (vanilla && options.openedFiles) {
+    if (vanilla && options.openedFiles && !options.openedFiles.hasVanillaCatalog(vanilla.version)) {
       const catalog = await requestInstalledVanillaCatalog(vanilla.version)
       if (!isCurrent()) return null
       options.openedFiles.registerVanillaCatalog(catalog)
@@ -468,13 +508,15 @@ export function useIdeFileOpeners(options: IdeFileOpenersOptions) {
     }
     const existing = activateExisting(path, openOptions)
     if (existing) return focusExisting(existing, isCurrent, openOptions)
+    const readText = openOptions.readText ?? storedText(opened, path)
     if (!openOptions.forceText) {
+      if (showsStoredText(path, openOptions.editorType)) readText().catch(() => undefined)
       const mediaKind = mediaKindForPath(path)
       // Texture-set JSON stays a source document; the texture editor discovers it from the adjacent image.
       const fileType =
         mediaKind || /\.mcstructure$/i.test(path) || TEXTURE_SET.test(path)
           ? bedrockFileType(path)
-          : await resolveOpeningFileType(path, opened, isCurrent)
+          : await resolveOpeningFileType(path, readText, isCurrent)
       if (!isCurrent()) return null
       const existing = activateExisting(path, openOptions)
       if (existing) return focusExisting(existing, isCurrent, openOptions)
@@ -547,6 +589,7 @@ export function useIdeFileOpeners(options: IdeFileOpenersOptions) {
                 reuseExisting: openOptions.reuseExisting,
                 activate: openOptions.activate,
                 preserveFocus: openOptions.preserveFocus,
+                readText: sourcePath === path ? readText : undefined,
                 isCurrent
               },
               request
@@ -566,6 +609,7 @@ export function useIdeFileOpeners(options: IdeFileOpenersOptions) {
               openOptions.reuseExisting !== false &&
               !openOptions.beside &&
               !openOptions.targetGroupId,
+            readText,
             isCurrent
           },
           requestHost
@@ -594,7 +638,7 @@ export function useIdeFileOpeners(options: IdeFileOpenersOptions) {
         return isCurrent() ? openedTabId(path, openOptions) : null
       }
     }
-    await openText(path, { ...openOptions, preview, isCurrent })
+    await openText(path, { ...openOptions, preview, isCurrent }, readText)
     return isCurrent() ? openedTabId(path, openOptions) : null
   }
 

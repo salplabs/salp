@@ -16,7 +16,10 @@ export async function openSourceDocument(
     documents: FileOpenerHost['documents']
   ) => void,
   request: Partial<
-    Pick<FileOpenRequest, 'beside' | 'split' | 'isCurrent' | 'intent' | 'reuseAcrossGroups'>
+    Pick<
+      FileOpenRequest,
+      'beside' | 'split' | 'isCurrent' | 'intent' | 'reuseAcrossGroups' | 'readText'
+    >
   > = {}
 ): Promise<void> {
   const opened = host.project(path)
@@ -36,7 +39,7 @@ export async function openSourceDocument(
     let content = await documents.readResourceSource(path)
     if (!isCurrent()) return
     if (content === undefined) {
-      content = await opened.fs.readText(path)
+      content = await (request.readText?.() ?? opened.fs.readText(path))
       if (!isCurrent()) return
       // Prefer a canonical edit that arrived while storage was being read.
       content = (await documents.readResourceSource(path)) ?? content
