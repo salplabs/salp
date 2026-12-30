@@ -158,7 +158,8 @@ pub fn forbidden_domain_deps(krate: &str) -> Names {
 /// `cargo bedrock-data` only, so no crate may depend on it on any edge.
 pub const BUNDLE_COMPILER: &str = "salp_bedrock_bundle";
 /// `(crate, feature)` pairs that compile bundle artifacts. Only the bundle
-/// compiler enables them; runtime builds decode the artifacts instead.
+/// compiler enables them, and tests that check what it compiles; runtime builds
+/// decode the artifacts instead.
 pub const BUNDLE_COMPILE_FEATURES: &[(&str, &str)] = &[
     ("salp_bedrock", "compile"),
     ("salp_bedrock_catalog", "compile"),

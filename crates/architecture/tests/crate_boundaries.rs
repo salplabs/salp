@@ -63,7 +63,9 @@ fn only_the_bundle_compiler_compiles_bundle_artifacts() {
                 let enables = dependency["features"]
                     .as_array()
                     .is_some_and(|features| features.iter().any(|item| item == feature));
-                if name == *owner && enables && krate != BUNDLE_COMPILER {
+                // Only a crate's own tests see its dev-dependencies' features.
+                let shipped = dependency["kind"] != "dev";
+                if name == *owner && enables && shipped && krate != BUNDLE_COMPILER {
                     findings.push(format!("{krate} must not enable {owner}/{feature}"));
                 }
             }
