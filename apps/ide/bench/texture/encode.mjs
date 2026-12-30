@@ -114,17 +114,16 @@ window.measure = async function (size, extension, threaded, noise = false, tiled
     if (decoded.data[i] !== expected[i]) throw Error('Changed sample ' + i)
   if (expected[4] !== 34 || expected[expected.length - size * 4 + 4] !== 34 || expected[7] !== 0)
     throw Error('Lost linked pixels')
-  const { spawn, send, sent, receive, arrival, ready, encoded, wasm } = stages
+  const { spawn, send, sent, receive, arrival, ready, encoded } = stages
   const profile = threaded
     ? {
-        spawn: spawn ? spawn - start : 0,
-        copy: send - (spawn ?? start) - stages.yieldMs,
+        spawn: spawn - start,
+        copy: send - spawn - stages.yieldMs,
         yieldMs: stages.yieldMs,
         transfer: sent - send,
         queue: Math.max(0, arrival - performance.timeOrigin - sent),
         init: ready - arrival,
         codec: encoded - ready,
-        wasm,
         back: Math.max(0, receive + performance.timeOrigin - encoded),
         finish: start + elapsed - receive
       }

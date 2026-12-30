@@ -6,7 +6,8 @@
   "main": "./src/index.ts",
   "exports": {
     ".": "./src/index.ts",
-    "./imageData": "./src/imageData.ts"
+    "./imageData": "./src/imageData.ts",
+    "./wasm": "./src/wasm.ts"
   },
   "scripts": {
     "test": "vp test --config ../../vite.config.ts --fsModuleCachePath=node_modules/.cache/vitest",
