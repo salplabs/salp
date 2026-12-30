@@ -1423,10 +1423,12 @@ export class EditorView {
       const left = Math.round((row.firstColumn * this.charWidth - this.horizontal.base) * 64) / 64
       if (gap !== row.gap) row.element.style.marginTop = `${(row.gap = gap)}px`
       if (left !== row.left) row.element.style.marginLeft = `${(row.left = left)}px`
-      if (row.isDomDrawn) {
-        // It is above the surface, but must not cover the gutter there.
-        const hidden = Math.max(0, this.horizontal.offset - this.horizontal.base - left)
-        row.element.style.clipPath = hidden ? `inset(0 0 0 ${hidden}px)` : ''
+      // Above a surface, it must not cover the gutter there.
+      const covered = this.horizontal.offset - this.horizontal.base - left
+      const clip = row.isDomDrawn && covered > 0 ? covered : 0
+      if (clip !== row.clip) {
+        row.element.style.clipPath = clip ? `inset(0 0 0 ${clip}px)` : ''
+        row.clip = clip
       }
     }
     if (this.#surface || options.lineNumbers === false || options.gutter === false) return
