@@ -22,8 +22,8 @@ pub use document::{
     decode_string_literal, from_node, from_str, write_quoted, DocRef, DocumentBuilder, EditSource,
     EditedValue, JsRewrites, JsonArray, JsonDeError, JsonDocument, JsonElements, JsonEntries,
     JsonIndex, JsonIssue, JsonIssueKind, JsonKey, JsonKind, JsonMember, JsonMembers, JsonNode,
-    JsonObject, JsonReadError, JsonWriteOptions, NodeId, ProjectionError, Reparsed, StringWriter,
-    TextChange, MAX_NESTING,
+    JsonObject, JsonPath, JsonPathPart, JsonReadError, JsonWriteOptions, NodeId, ProjectionError,
+    StringWriter, TextChange, MAX_NESTING,
 };
 pub use fuzzy::{ascii_letters, fuzzy_completion_score, FuzzyQuery};
 pub use salp_syntax::{Comment, CommentKind, Severity, Span, Trivia};

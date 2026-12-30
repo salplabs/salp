@@ -1285,6 +1285,41 @@ fn file_list<T>(lists: &FileLists<T>, key: &str, make: impl FnOnce() -> T) -> Ar
 /// The project files that define each name of a query, in path order.
 type ValuePaths = BTreeMap<String, Vec<String>>;
 
+/// Where the names of a reference set are from, as menus show it. Shares the
+/// index's paths; empty for sets without provenance.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct ReferenceDescriptions {
+    paths: Arc<ValuePaths>,
+    label: String,
+    key_label: String,
+    unit: String,
+}
+
+impl ReferenceDescriptions {
+    pub(crate) fn get(&self, value: &str) -> Option<String> {
+        self.describe(self.paths.get(value)?)
+    }
+
+    /// Every described name, in order.
+    pub(crate) fn iter(&self) -> impl Iterator<Item = (&str, String)> + '_ {
+        self.paths
+            .iter()
+            .filter_map(|(value, defining)| Some((value.as_str(), self.describe(defining)?)))
+    }
+
+    fn describe(&self, defining: &[String]) -> Option<String> {
+        match defining {
+            [] => None,
+            [path] => Some(format_reference_source(&self.label, path)),
+            _ => Some(crate::reference_presentation::format_membership_detail(
+                &self.key_label,
+                defining.len(),
+                &self.unit,
+            )),
+        }
+    }
+}
+
 impl BedrockSchemaContext {
     /// Retain the semantic inputs for one indexed project snapshot. Even an
     /// empty snapshot is indexed: strict reference checks reject missing values.
@@ -1858,7 +1893,8 @@ impl BedrockSchemaContext {
         values
     }
 
-    /// Display descriptions for members of a reference set.
+    /// Display descriptions for members of a reference set, each written when
+    /// it is asked for: a menu shows a page of a set that can name every file.
     /// Unique values use `Label · path`; shared memberships use
     /// `Family · N behaviors`. Keys match [`Self::recorded_reference_set`].
     pub(crate) fn reference_set_descriptions(
@@ -1866,36 +1902,22 @@ impl BedrockSchemaContext {
         query: &IndexQuery,
         label_for: &dyn Fn(&str) -> String,
         unit_for: &dyn Fn(&str) -> String,
-    ) -> Arc<BTreeMap<String, String>> {
+    ) -> ReferenceDescriptions {
         if query.provider.is_some()
             || (query.path.is_none() && (query.kind.is_empty() || query.key.is_empty()))
         {
-            return Arc::new(BTreeMap::new());
+            return ReferenceDescriptions::default();
         }
-        let label = if query.kind.is_empty() {
-            "File".to_owned()
-        } else {
-            label_for(&query.kind)
-        };
-        let key_label = crate::reference_presentation::humanize_cache_key(&query.key);
-        let unit = unit_for(&query.kind);
-        let descriptions = self
-            .recorded_value_paths(query)
-            .iter()
-            .filter_map(|(value, defining)| {
-                let description = match defining.as_slice() {
-                    [] => return None,
-                    [path] => format_reference_source(&label, path),
-                    _ => crate::reference_presentation::format_membership_detail(
-                        &key_label,
-                        defining.len(),
-                        &unit,
-                    ),
-                };
-                Some((value.clone(), description))
-            })
-            .collect();
-        Arc::new(descriptions)
+        ReferenceDescriptions {
+            paths: self.recorded_value_paths(query),
+            label: if query.kind.is_empty() {
+                "File".to_owned()
+            } else {
+                label_for(&query.kind)
+            },
+            key_label: crate::reference_presentation::humanize_cache_key(&query.key),
+            unit: unit_for(&query.kind),
+        }
     }
 
     /// The files that define each name of `query`, as a recorded read: a file
@@ -4963,7 +4985,7 @@ mod composition_tests {
             &units,
         );
         assert_eq!(
-            item.get("demo:sword").map(String::as_str),
+            item.get("demo:sword").as_deref(),
             Some("Item · BP/items/new.json")
         );
         let family = context.reference_set_descriptions(
@@ -4975,9 +4997,11 @@ mod composition_tests {
             &labels,
             &units,
         );
+        assert_eq!(family.get("mob").as_deref(), Some("Family · 2 behaviors"));
+        assert_eq!(item.get("demo:missing"), None);
         assert_eq!(
-            family.get("mob").map(String::as_str),
-            Some("Family · 2 behaviors")
+            item.iter().collect::<Vec<_>>(),
+            [("demo:sword", "Item · BP/items/new.json".to_owned())]
         );
     }
 

@@ -701,7 +701,7 @@ pub(crate) fn extract_compiled_lightning_data_with_provenance(
         known_files,
         &mut entry,
     );
-    let entry = entry.finish(String::new(), BTreeMap::new());
+    let entry = entry.finish("", BTreeMap::new());
     (
         entry.data_map(),
         entry.rows().map(|row| row.to_index_value()).collect(),
@@ -2133,7 +2133,7 @@ mod tests {
             known_files,
             &mut entry,
         );
-        let entry = entry.finish(String::new(), BTreeMap::new());
+        let entry = entry.finish("", BTreeMap::new());
         (
             entry.data_map(),
             entry.rows().map(|row| row.to_index_value()).collect(),
@@ -2798,7 +2798,7 @@ mod tests {
             &BTreeSet::new(),
             &mut entry,
         );
-        let entry = entry.finish(String::new(), BTreeMap::new());
+        let entry = entry.finish("", BTreeMap::new());
         let rows: Vec<_> = entry.rows().map(|row| row.to_index_value()).collect();
         let (_, fresh, _) = extract_lightning_data_at(
             &instructions,
@@ -3177,7 +3177,7 @@ mod tests {
             &BTreeSet::new(),
             &mut entry,
         );
-        let entry = entry.finish(String::new(), BTreeMap::new());
+        let entry = entry.finish("", BTreeMap::new());
         assert_eq!(
             entry.data("functionPath").unwrap().to_vec(),
             ["BP/functions/demo/kept.mcfunction"]

@@ -192,7 +192,7 @@ impl BedrockCatalog {
             local_dynamic |= self.collect_property_name_constraints(
                 property_names,
                 schema_path,
-                &mut HashSet::new(),
+                &mut HashSet::default(),
                 metadata,
             );
         }
@@ -291,14 +291,14 @@ impl BedrockCatalog {
                 branch,
                 schema_path,
                 "patternProperties",
-                &mut HashSet::new(),
+                &mut HashSet::default(),
             )
         });
         let all_of_is_closed = all_of.iter().any(|&branch| {
             self.schema_contains_false_additional_properties(
                 branch,
                 schema_path,
-                &mut HashSet::new(),
+                &mut HashSet::default(),
             )
         });
         if all_of_has_patterns && all_of_is_closed {
@@ -361,14 +361,14 @@ impl BedrockCatalog {
                 branch,
                 schema_path,
                 "patternProperties",
-                &mut HashSet::new(),
+                &mut HashSet::default(),
             )
         });
         let all_of_is_closed = all_of.iter().any(|&branch| {
             self.schema_contains_false_additional_properties(
                 branch,
                 schema_path,
-                &mut HashSet::new(),
+                &mut HashSet::default(),
             )
         });
         if all_of_has_patterns && all_of_is_closed {
@@ -450,7 +450,7 @@ impl BedrockCatalog {
                     schema_path,
                     instance,
                     hole,
-                    &mut HashSet::new(),
+                    &mut HashSet::default(),
                     2,
                     &mut budget,
                 )
@@ -504,7 +504,7 @@ impl BedrockCatalog {
                     schema_path,
                     instance,
                     &[],
-                    &mut HashSet::new(),
+                    &mut HashSet::default(),
                     0,
                     &mut budget,
                 )
@@ -875,7 +875,7 @@ impl BedrockCatalog {
         metadata: &mut BedrockDynamicProperty,
     ) {
         let mut property = SchemaMetadata::default();
-        self.collect_schema_metadata(schema, schema_path, &mut HashSet::new(), &mut property);
+        self.collect_schema_metadata(schema, schema_path, &mut HashSet::default(), &mut property);
         metadata.value_types.extend(property.types);
         metadata.values.extend(
             property

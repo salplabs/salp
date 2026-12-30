@@ -16,6 +16,7 @@ fn entity(identifier: &str) -> Arc<str> {
     .into()
 }
 
+#[allow(clippy::result_large_err)] // the loader's own error type
 fn load(db: &Database, file: SourceFile) -> Result<LoadOutput, BuiltinLoadError> {
     load_json_document(
         file.path(db).as_str().into(),
@@ -131,32 +132,35 @@ fn a_malformed_revision_is_parsed_once_and_rejected_only_by_strict_consumers() {
 }
 
 /// The build and language engines of one root run on separate databases but
-/// share a parse store: the engine that parses a revision first serves the
-/// other, so a file both read is parsed once per process.
+/// share a parse store: a parse one engine holds serves the other. The index
+/// reads every file once and holds none, so an unopened project costs no
+/// syntax trees.
 #[test]
-fn build_and_language_engines_of_one_root_parse_a_revision_once() {
+fn build_and_language_engines_of_one_root_share_the_parses_they_hold() {
     let store = salp_analysis::ArtifactStore::new();
     let text = entity("demo:shared");
-
-    let mut analysis = salp_analysis::Analysis::try_new().unwrap();
-    analysis.share_artifacts(std::sync::Arc::clone(&store), None);
-    analysis
-        .install_project(salp_analysis::WorkspaceSnapshot {
-            root_uri: "file:///workspace".into(),
-            config_source: OUTPUT_CONFIG.into(),
-            files: vec![salp_analysis::WorkspaceFileEntry {
-                bytes: None,
-                path: "BP/entities/demo.json".into(),
-                source: Arc::clone(&text).into(),
-            }],
-            revision: 0,
-        })
-        .unwrap();
-    // The language engine indexes (and so parses) the file first.
-    analysis.project_index().unwrap();
+    let index = || {
+        let mut analysis = salp_analysis::Analysis::try_new().unwrap();
+        analysis.share_artifacts(Arc::clone(&store), None);
+        analysis
+            .install_project(salp_analysis::WorkspaceSnapshot {
+                root_uri: "file:///workspace".into(),
+                config_source: OUTPUT_CONFIG.into(),
+                files: vec![salp_analysis::WorkspaceFileEntry {
+                    bytes: None,
+                    path: "BP/entities/demo.json".into(),
+                    source: Arc::clone(&text).into(),
+                }],
+                revision: 0,
+            })
+            .unwrap();
+        analysis.project_index().unwrap();
+        analysis
+    };
+    let _first = index();
 
     let mut capture = salp_project::SourceCapture::new();
-    capture.share_artifacts(std::sync::Arc::clone(&store));
+    capture.share_artifacts(Arc::clone(&store));
     let upsert = |text: Arc<str>| salp_workspace::ProjectChange::Upsert {
         path: "BP/entities/demo.json".into(),
         source: salp_workspace::SourceContent::Text(text.into()),
@@ -167,12 +171,12 @@ fn build_and_language_engines_of_one_root_parse_a_revision_once() {
     let ModuleContent::Document { document, .. } = loaded.content else {
         panic!("an untransformed JSON load stays a document");
     };
-    assert_eq!(
-        store.hits(),
-        1,
-        "the build reused the language engine's parse"
-    );
+    assert_eq!(store.hits(), 0, "the index kept a closed file's parse");
     assert!(std::ptr::eq(document.source(), text.as_ref()));
+
+    // The build's module holds its document, so an index made now reads it.
+    let _second = index();
+    assert_eq!(store.hits(), 1, "the index reused the build's parse");
 
     // Equal text in another allocation keeps the input's allocation, so
     // nothing runs again and the store is not consulted.

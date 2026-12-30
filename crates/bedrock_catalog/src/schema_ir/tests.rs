@@ -121,6 +121,12 @@ fn large_string_arrays_are_searched_in_place() {
     assert!(array.is_sorted_strings());
     assert!(options.iter().all(|option| array.contains_str(option)));
     assert!(!array.contains_str("v100") && !array.contains_str(""));
+    // Authored backwards, so the index leads from text order to the items.
+    assert_eq!(array.sorted_index(0), Some(99));
+    assert_eq!(array.sorted_index(100), None);
+    for (text, start) in [("", 0), ("v042", 42), ("v0420", 43), ("v100", 100)] {
+        assert_eq!(array.sorted_start(text), start, "{text:?}");
+    }
     let small = chunk(&json!(["b", "a"]));
     assert!(!small.get().as_array().unwrap().is_sorted_strings());
     assert!(small.get().as_array().unwrap().contains_str("a"));

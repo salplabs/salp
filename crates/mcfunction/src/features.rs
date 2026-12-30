@@ -88,15 +88,15 @@ pub struct FunctionWorkspaceIndex {
 impl FunctionWorkspaceIndex {
     /// Index a run of workspace files directly from their shared parses.
     pub fn from_documents<'a>(
-        documents: impl IntoIterator<Item = (&'a str, &'a str, &'a CommandDocument)>,
+        documents: impl IntoIterator<Item = (&'a str, Arc<CommandDocument>)>,
     ) -> Self {
         let mut index = Self::default();
-        for (path, source, document) in documents {
+        for (path, document) in documents {
             if is_function_path(path) {
                 if path.contains('\\') {
-                    index.add_document(&normalize_slashes(path), source, document);
+                    index.add_document(&normalize_slashes(path), &document);
                 } else {
-                    index.add_document(path, source, document);
+                    index.add_document(path, &document);
                 }
             }
         }
@@ -132,10 +132,11 @@ impl FunctionWorkspaceIndex {
             return;
         }
         let document = CommandDocument::new(source);
-        self.add_document(&path, source, &document);
+        self.add_document(&path, &document);
     }
 
-    fn add_document(&mut self, path: &str, source: &str, document: &CommandDocument) {
+    fn add_document(&mut self, path: &str, document: &CommandDocument) {
+        let source = document.source();
         let path: Arc<str> = Arc::from(path);
         let positions = LineIndex::new(source);
 

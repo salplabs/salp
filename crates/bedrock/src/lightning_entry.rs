@@ -3,10 +3,11 @@
 //! Every string an entry holds (cache keys, JSON pointers, values) lives once
 //! in `text`, or, when a value is exactly the file's text at its row's
 //! range, in the file's shared source; rows and each key's sorted, distinct
-//! values are spans into those. An entry is a handful of allocations however
-//! many rows it has, and lends out borrowed views instead of owned strings.
+//! values are spans into those. An entry is three allocations however many
+//! rows it has, and lends out borrowed views instead of owned strings.
 
 use salp_syntax::Revision;
+use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::ops::Range;
 
@@ -17,34 +18,49 @@ use serde_json::Value;
 /// A span's start with this bit set is into the entry's `source`.
 const IN_SOURCE: u32 = 1 << 31;
 
+/// The range of a row without one. Sources end before it.
+const NO_RANGE: Span = Span::new(u32::MAX, u32::MAX);
+
+/// JSON Schema constraints for indexed names, by cache key then name. Stored
+/// as schema objects (not JSON text) so projection does not re-parse.
+pub(crate) type ValueSchemas = BTreeMap<String, BTreeMap<String, Value>>;
+
 #[derive(Debug, Clone, Default)]
 pub struct LightningFileEntry {
-    pub file_type: String,
+    /// A definition's name, borrowed from the catalog for indexed files.
+    pub file_type: Cow<'static, str>,
     text: Box<str>,
     /// The file's source, shared with it, when a value's span is into it.
     source: Option<Revision>,
-    /// Emitted rows in extraction order, stored as parallel arrays (SoA) so
-    /// key-filtered scans touch only the dense `row_keys` array.
-    row_keys: Box<[u32]>,
-    row_paths: Box<[Span]>,
-    row_values: Box<[Span]>,
-    row_ranges: Box<[Option<Span>]>,
-    /// Cache keys, sorted, each with its run of `data`.
-    keys: Box<[KeyGroup]>,
-    /// Each key's distinct values, sorted.
-    data: Box<[Span]>,
-    /// JSON Schema constraints for indexed names, keyed by cache key then name.
-    /// Stored as schema objects (not JSON text) so projection does not re-parse.
-    pub schemas: BTreeMap<String, BTreeMap<String, Value>>,
-    /// Concrete texture assets derived from this entry's raw texture keys.
-    /// Kept separate from the cache data so a refresh can safely replace
-    /// derived state.
-    pub resolved_texture_paths: Vec<String>,
-    /// Derived texture paths that belong in a feature graph. Aggregate catalog
-    /// entries can retain their cache values without leaking every asset.
-    pub feature_group_texture_paths: Vec<String>,
+    /// Columns end to end, so a file pays for one allocation: each row's
+    /// path, each row's value, the sorted cache keys' names, every key's
+    /// sorted distinct values, then each row's range unless none has one.
+    spans: Box<[Span]>,
+    /// Each row's key, which key-filtered scans read alone, then the end of
+    /// each key's run of distinct values.
+    numbers: Box<[u32]>,
+    rows: u32,
+    keys: u32,
+    /// Few files have any of these.
+    extra: Option<Box<Extra>>,
     /// Each key's rows by value and by path, for lookups that would scan.
     row_index: RowIndex,
+}
+
+// Every indexed file holds one.
+const _: () = assert!(std::mem::size_of::<LightningFileEntry>() <= 128);
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+struct Extra {
+    schemas: ValueSchemas,
+    resolved_texture_paths: Vec<String>,
+    feature_group_texture_paths: Vec<String>,
+}
+
+impl Extra {
+    fn boxed(self) -> Option<Box<Self>> {
+        (self != Self::default()).then(|| Box::new(self))
+    }
 }
 
 /// Each cache key's rows, sorted by value and by path, built the first time
@@ -52,7 +68,7 @@ pub struct LightningFileEntry {
 /// index is shared by every query that reads the entry and takes no part in
 /// equality.
 #[derive(Debug, Default, Clone)]
-struct RowIndex(std::sync::OnceLock<RowOrders>);
+struct RowIndex(std::sync::OnceLock<Box<RowOrders>>);
 
 #[derive(Debug, Clone)]
 struct RowOrders {
@@ -62,12 +78,6 @@ struct RowOrders {
     by_value: Box<[u32]>,
     /// Within a key, rows by path, then in row order.
     by_path: Box<[u32]>,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct KeyGroup {
-    name: Span,
-    data: (u32, u32),
 }
 
 /// One emitted cache value and the JSON pointer that emitted it.
@@ -194,35 +204,17 @@ fn resolve<'a>(text: &'a str, source: Option<&'a str>, span: Span) -> &'a str {
 /// source a value points into changed.
 impl PartialEq for LightningFileEntry {
     fn eq(&self, other: &Self) -> bool {
+        let texts = |entry: &Self| entry.spans.len() - entry.row_ranges().len();
         self.file_type == other.file_type
-            && self.row_keys.len() == other.row_keys.len()
-            && self.keys.len() == other.keys.len()
-            && self.data.len() == other.data.len()
-            && self.row_keys == other.row_keys
-            && self.row_ranges == other.row_ranges
-            && self
-                .keys
+            && self.rows == other.rows
+            && self.keys == other.keys
+            && self.numbers == other.numbers
+            && self.row_ranges() == other.row_ranges()
+            && self.extra == other.extra
+            && self.spans[..texts(self)]
                 .iter()
-                .zip(other.keys.iter())
-                .all(|(a, b)| a.data == b.data && self.text(a.name) == other.text(b.name))
-            && self
-                .data
-                .iter()
-                .zip(other.data.iter())
+                .zip(&other.spans[..texts(other)])
                 .all(|(a, b)| self.text(*a) == other.text(*b))
-            && self
-                .row_paths
-                .iter()
-                .zip(other.row_paths.iter())
-                .all(|(a, b)| self.text(*a) == other.text(*b))
-            && self
-                .row_values
-                .iter()
-                .zip(other.row_values.iter())
-                .all(|(a, b)| self.text(*a) == other.text(*b))
-            && self.schemas == other.schemas
-            && self.resolved_texture_paths == other.resolved_texture_paths
-            && self.feature_group_texture_paths == other.feature_group_texture_paths
     }
 }
 impl Eq for LightningFileEntry {}
@@ -230,19 +222,19 @@ impl Eq for LightningFileEntry {}
 impl LightningFileEntry {
     /// An entry of `file_type` holding `rows`, in order.
     pub fn from_rows(
-        file_type: impl Into<String>,
+        file_type: impl Into<Cow<'static, str>>,
         rows: impl IntoIterator<Item = SchemaIndexValue>,
     ) -> Self {
         let mut builder = EntryBuilder::default();
         for row in rows {
             builder.push(&row.cache_key, &row.path, &row.value, row.range);
         }
-        builder.finish(file_type.into(), BTreeMap::new())
+        builder.finish(file_type, BTreeMap::new())
     }
 
     /// An entry of `file_type` whose cache data is `data`, without rows.
     pub fn from_data<K: AsRef<str>, V: AsRef<str>>(
-        file_type: impl Into<String>,
+        file_type: impl Into<Cow<'static, str>>,
         data: impl IntoIterator<Item = (K, impl IntoIterator<Item = V>)>,
     ) -> Self {
         let mut builder = EntryBuilder::default();
@@ -253,13 +245,13 @@ impl LightningFileEntry {
                 builder.data.push((key, value));
             }
         }
-        builder.finish(file_type.into(), BTreeMap::new())
+        builder.finish(file_type, BTreeMap::new())
     }
 
     /// An entry with both `data` and `rows`; its cache data is their union.
     #[cfg(test)]
     pub(crate) fn from_parts<K: AsRef<str>, V: AsRef<str>>(
-        file_type: impl Into<String>,
+        file_type: impl Into<Cow<'static, str>>,
         data: impl IntoIterator<Item = (K, impl IntoIterator<Item = V>)>,
         rows: impl IntoIterator<Item = SchemaIndexValue>,
     ) -> Self {
@@ -274,11 +266,78 @@ impl LightningFileEntry {
         for row in rows {
             builder.push(&row.cache_key, &row.path, &row.value, row.range);
         }
-        builder.finish(file_type.into(), BTreeMap::new())
+        builder.finish(file_type, BTreeMap::new())
     }
 
     fn text(&self, span: Span) -> &str {
         resolve(&self.text, self.source.as_deref(), span)
+    }
+
+    fn row_keys(&self) -> &[u32] {
+        &self.numbers[..self.rows as usize]
+    }
+
+    fn row_paths(&self) -> &[Span] {
+        &self.spans[..self.rows as usize]
+    }
+
+    fn row_values(&self) -> &[Span] {
+        let rows = self.rows as usize;
+        &self.spans[rows..2 * rows]
+    }
+
+    fn key_names(&self) -> &[Span] {
+        let start = 2 * self.rows as usize;
+        &self.spans[start..start + self.keys as usize]
+    }
+
+    /// Where each key's distinct values end, among all keys' values.
+    fn data_ends(&self) -> &[u32] {
+        &self.numbers[self.rows as usize..]
+    }
+
+    /// Where the keys' distinct values start in `spans`.
+    fn data_start(&self) -> usize {
+        2 * self.rows as usize + self.keys as usize
+    }
+
+    /// Empty when no row has a range.
+    fn row_ranges(&self) -> &[Span] {
+        let data = self.data_ends().last().map_or(0, |end| *end as usize);
+        &self.spans[self.data_start() + data..]
+    }
+
+    /// See [`ValueSchemas`].
+    pub(crate) fn schemas(&self) -> Option<&ValueSchemas> {
+        self.extra.as_ref().map(|extra| &extra.schemas)
+    }
+
+    /// Concrete texture assets derived from this entry's raw texture keys.
+    /// Kept separate from the cache data so a refresh can safely replace
+    /// derived state.
+    pub fn resolved_texture_paths(&self) -> &[String] {
+        self.extra
+            .as_ref()
+            .map_or(&[], |extra| &extra.resolved_texture_paths)
+    }
+
+    /// Derived texture paths that belong in a feature graph. Aggregate catalog
+    /// entries can retain their cache values without leaking every asset.
+    pub fn feature_group_texture_paths(&self) -> &[String] {
+        self.extra
+            .as_ref()
+            .map_or(&[], |extra| &extra.feature_group_texture_paths)
+    }
+
+    /// Replace both derived texture lists.
+    pub(crate) fn set_texture_paths(&mut self, resolved: Vec<String>, feature_group: Vec<String>) {
+        let mut extra = self
+            .extra
+            .take()
+            .map_or_else(Extra::default, |extra| *extra);
+        extra.resolved_texture_paths = resolved;
+        extra.feature_group_texture_paths = feature_group;
+        self.extra = extra.boxed();
     }
 
     /// Bytes this entry's own text holds, beside the source it shares.
@@ -288,22 +347,21 @@ impl LightningFileEntry {
     }
 
     fn key_index(&self, key: &str) -> Option<u32> {
-        self.keys
-            .binary_search_by(|group| self.text(group.name).cmp(key))
+        self.key_names()
+            .binary_search_by(|name| self.text(*name).cmp(key))
             .ok()
             .map(|position| position as u32)
     }
 
     fn row_at(&self, index: usize) -> Row<'_> {
         Row {
-            cache_key: self.text(self.keys[self.row_keys[index] as usize].name),
-            path: self.text(self.row_paths[index]),
-            value: self.text(self.row_values[index]),
+            cache_key: self.text(self.key_names()[self.row_keys()[index] as usize]),
+            path: self.text(self.row_paths()[index]),
+            value: self.text(self.row_values()[index]),
             range: self
-                .row_ranges
+                .row_ranges()
                 .get(index)
-                .copied()
-                .flatten()
+                .filter(|range| **range != NO_RANGE)
                 .map(|range| range.start as usize..range.end as usize),
         }
     }
@@ -311,29 +369,32 @@ impl LightningFileEntry {
     /// `key`'s distinct values, sorted; `None` when no row has the key.
     pub fn data(&self, key: &str) -> Option<Values<'_>> {
         let position = self.key_index(key)? as usize;
-        Some(self.group_values(&self.keys[position]))
+        Some(self.key_values(position))
     }
 
-    fn group_values(&self, group: &KeyGroup) -> Values<'_> {
+    fn key_values(&self, key: usize) -> Values<'_> {
+        let ends = self.data_ends();
+        let start = key.checked_sub(1).map_or(0, |before| ends[before]);
+        let data = self.data_start();
         Values {
             entry: self,
-            spans: &self.data[group.data.0 as usize..group.data.1 as usize],
+            spans: &self.spans[data + start as usize..data + ends[key] as usize],
         }
     }
 
     /// Every cache key, sorted, with its values.
     pub fn data_groups(&self) -> impl Iterator<Item = (&str, Values<'_>)> + '_ {
-        self.keys
+        self.key_names()
             .iter()
-            .map(|group| (self.text(group.name), self.group_values(group)))
+            .enumerate()
+            .map(|(key, name)| (self.text(*name), self.key_values(key)))
     }
 
     /// Whether `other` has the same file type and cache data; rows and
     /// derived texture paths are not compared.
     pub fn same_data(&self, other: &Self) -> bool {
         self.file_type == other.file_type
-            && self.keys.len() == other.keys.len()
-            && self.data.len() == other.data.len()
+            && self.keys == other.keys
             && self.data_groups().zip(other.data_groups()).all(
                 |((key, values), (other_key, other_values))| {
                     key == other_key
@@ -351,7 +412,7 @@ impl LightningFileEntry {
     }
 
     pub fn rows(&self) -> impl ExactSizeIterator<Item = Row<'_>> + DoubleEndedIterator + '_ {
-        (0..self.row_keys.len()).map(|index| self.row_at(index))
+        (0..self.rows as usize).map(|index| self.row_at(index))
     }
 
     /// Rows whose cache key is `key`, in extraction order.
@@ -365,7 +426,7 @@ impl LightningFileEntry {
     pub(crate) fn row_indices_for_key(&self, key: &str) -> impl Iterator<Item = usize> + '_ {
         let target = self.key_index(key);
         let keys = if target.is_some() {
-            &self.row_keys[..]
+            self.row_keys()
         } else {
             &[]
         };
@@ -376,23 +437,23 @@ impl LightningFileEntry {
 
     fn row_orders(&self) -> &RowOrders {
         self.row_index.0.get_or_init(|| {
-            let mut starts = vec![0u32; self.keys.len() + 1];
-            for &key in self.row_keys.iter() {
+            let mut starts = vec![0u32; self.keys as usize + 1];
+            for &key in self.row_keys().iter() {
                 starts[key as usize + 1] += 1;
             }
-            for key in 0..self.keys.len() {
+            for key in 0..self.keys as usize {
                 starts[key + 1] += starts[key];
             }
             let mut next = starts.clone();
-            let mut grouped = vec![0u32; self.row_keys.len()];
-            for (index, &key) in self.row_keys.iter().enumerate() {
+            let mut grouped = vec![0u32; self.rows as usize];
+            for (index, &key) in self.row_keys().iter().enumerate() {
                 let slot = &mut next[key as usize];
                 grouped[*slot as usize] = index as u32;
                 *slot += 1;
             }
             let mut by_value = grouped.clone();
             let mut by_path = grouped;
-            for key in 0..self.keys.len() {
+            for key in 0..self.keys as usize {
                 let range = starts[key] as usize..starts[key + 1] as usize;
                 let field = |order: &mut [u32], spans: &[Span]| {
                     order.sort_unstable_by(|&a, &b| {
@@ -401,14 +462,14 @@ impl LightningFileEntry {
                             .then(a.cmp(&b))
                     });
                 };
-                field(&mut by_value[range.clone()], &self.row_values);
-                field(&mut by_path[range], &self.row_paths);
+                field(&mut by_value[range.clone()], self.row_values());
+                field(&mut by_path[range], self.row_paths());
             }
-            RowOrders {
+            Box::new(RowOrders {
                 starts: starts.into(),
                 by_value: by_value.into(),
                 by_path: by_path.into(),
-            }
+            })
         })
     }
 
@@ -425,10 +486,10 @@ impl LightningFileEntry {
     pub(crate) fn rows_with_value(&self, key: &str, value: &str) -> &[u32] {
         let orders = self.row_orders();
         let rows = self.key_rows(orders, &orders.by_value, key);
-        let start = rows.partition_point(|&row| self.text(self.row_values[row as usize]) < value);
+        let start = rows.partition_point(|&row| self.text(self.row_values()[row as usize]) < value);
         let end = start
             + rows[start..]
-                .partition_point(|&row| self.text(self.row_values[row as usize]) == value);
+                .partition_point(|&row| self.text(self.row_values()[row as usize]) == value);
         &rows[start..end]
     }
 
@@ -437,7 +498,7 @@ impl LightningFileEntry {
     pub(crate) fn rows_under(&self, key: &str, scope: &str) -> [&[u32]; 2] {
         let orders = self.row_orders();
         let rows = self.key_rows(orders, &orders.by_path, key);
-        let path = |row: u32| self.text(self.row_paths[row as usize]);
+        let path = |row: u32| self.text(self.row_paths()[row as usize]);
         let exact_start = rows.partition_point(|&row| path(row) < scope);
         let exact_end =
             exact_start + rows[exact_start..].partition_point(|&row| path(row) == scope);
@@ -455,11 +516,11 @@ impl LightningFileEntry {
     }
 
     pub fn row(&self, index: usize) -> Option<Row<'_>> {
-        (index < self.row_keys.len()).then(|| self.row_at(index))
+        (index < self.row_count()).then(|| self.row_at(index))
     }
 
     pub fn row_count(&self) -> usize {
-        self.row_keys.len()
+        self.rows as usize
     }
 }
 
@@ -620,8 +681,8 @@ impl EntryBuilder {
 
     pub(crate) fn finish(
         mut self,
-        file_type: String,
-        schemas: BTreeMap<String, BTreeMap<String, Value>>,
+        file_type: impl Into<Cow<'static, str>>,
+        schemas: ValueSchemas,
     ) -> LightningFileEntry {
         let (text, source) = (&self.text, self.source.as_deref());
         let keys = &self.keys;
@@ -648,44 +709,42 @@ impl EntryBuilder {
         );
         pairs.sort_unstable_by(|a, b| a.0.cmp(&b.0).then_with(|| slice(a.1).cmp(slice(b.1))));
         pairs.dedup_by(|b, a| a.0 == b.0 && slice(a.1) == slice(b.1));
-        let mut groups: Vec<KeyGroup> = order
-            .iter()
-            .map(|&key| KeyGroup {
-                name: keys[key as usize],
-                data: (0, 0),
-            })
-            .collect();
-        let mut start = 0;
-        for (position, group) in groups.iter_mut().enumerate() {
-            let end = start
-                + pairs[start..]
-                    .iter()
-                    .take_while(|(key, _)| *key == position as u32)
-                    .count();
-            group.data = (start as u32, end as u32);
-            start = end;
+        let rows = self.row_keys.len();
+        let ranged = self.row_ranges.iter().any(Option::is_some);
+        let mut numbers = Vec::with_capacity(rows + order.len());
+        numbers.extend_from_slice(&self.row_keys);
+        let mut end = 0;
+        for key in 0..order.len() as u32 {
+            end += pairs[end..].iter().take_while(|pair| pair.0 == key).count();
+            numbers.push(end as u32);
+        }
+        let ranges = if ranged { rows } else { 0 };
+        let mut spans = Vec::with_capacity(2 * rows + order.len() + pairs.len() + ranges);
+        spans.extend_from_slice(&self.row_paths);
+        spans.extend_from_slice(&self.row_values);
+        spans.extend(order.iter().map(|&key| keys[key as usize]));
+        spans.extend(pairs.iter().map(|&(_, value)| value));
+        if ranged {
+            let range = |range: &Option<Span>| range.unwrap_or(NO_RANGE);
+            spans.extend(self.row_ranges.iter().map(range));
         }
         let entry = LightningFileEntry {
-            file_type,
-            data: pairs.iter().map(|&(_, value)| value).collect(),
-            keys: groups.into(),
-            row_keys: self.row_keys.as_slice().into(),
-            row_paths: self.row_paths.as_slice().into(),
-            row_values: self.row_values.as_slice().into(),
-            row_ranges: if self.row_ranges.iter().any(Option::is_some) {
-                self.row_ranges.as_slice().into()
-            } else {
-                Box::default()
-            },
+            file_type: file_type.into(),
             text: self.text.as_str().into(),
             source: if self.uses_source {
                 self.source.take()
             } else {
                 None
             },
-            schemas,
-            resolved_texture_paths: Vec::new(),
-            feature_group_texture_paths: Vec::new(),
+            spans: spans.into(),
+            numbers: numbers.into(),
+            rows: rows as u32,
+            keys: order.len() as u32,
+            extra: Extra {
+                schemas,
+                ..Extra::default()
+            }
+            .boxed(),
             row_index: RowIndex::default(),
         };
         self.source = None;
@@ -754,7 +813,7 @@ mod tests {
             builder.push("key", "", "greeting", Some(0..8));
             // Transformed, so not the text at its range: written.
             builder.push("key", "", "GREETING", Some(0..8));
-            builder.finish("lang".into(), BTreeMap::new())
+            builder.finish("lang", BTreeMap::new())
         };
         let first = entry("greeting=Hello");
         assert_eq!(first.owned_text_len(), "keyGREETING".len());
@@ -776,7 +835,45 @@ mod tests {
         let mut builder = EntryBuilder::default();
         builder.push("key", "", "greeting", Some(0..8));
         builder.push("key", "", "GREETING", Some(0..8));
-        assert_eq!(builder.finish("lang".into(), BTreeMap::new()), first);
+        assert_eq!(builder.finish("lang", BTreeMap::new()), first);
+    }
+
+    #[test]
+    fn packed_columns_keep_missing_ranges_and_optional_parts_apart() {
+        let build = |second: Option<Range<usize>>| {
+            let mut builder = EntryBuilder::default();
+            builder.push("b", "/1", "x", Some(3..4));
+            builder.push("a", "/2", "y", second);
+            builder.mark("c");
+            builder.finish("entity", BTreeMap::new())
+        };
+        let entry = build(None);
+        let ranges: Vec<_> = entry.rows().map(|row| row.range).collect();
+        assert_eq!(ranges, [Some(3..4), None]);
+        let groups: Vec<_> = entry
+            .data_groups()
+            .map(|(key, values)| (key, values.to_vec()))
+            .collect();
+        assert_eq!(
+            groups,
+            [
+                ("a", vec!["y".to_owned()]),
+                ("b", vec!["x".to_owned()]),
+                ("c", vec!["true".to_owned()])
+            ]
+        );
+        assert_eq!(entry, build(None));
+        assert_ne!(entry, build(Some(5..6)));
+
+        // Clearing derived textures leaves nothing behind.
+        let mut textured = entry.clone();
+        textured.set_texture_paths(vec!["a.png".into()], vec!["b.png".into()]);
+        assert_ne!(textured, entry);
+        assert_eq!(textured.resolved_texture_paths(), ["a.png"]);
+        assert_eq!(textured.feature_group_texture_paths(), ["b.png"]);
+        textured.set_texture_paths(Vec::new(), Vec::new());
+        assert!(textured.extra.is_none());
+        assert_eq!(textured, entry);
     }
 
     fn row(key: &str, path: &str, value: &str) -> SchemaIndexValue {
@@ -844,7 +941,7 @@ mod tests {
         builder.push("identifier", "/id", "demo:a", None);
         builder.push_distinct(&row("identifier", "/id", "demo:a"));
         builder.push_distinct(&row("identifier", "/other", "demo:a"));
-        let entry = builder.finish("entity".into(), BTreeMap::new());
+        let entry = builder.finish("entity", BTreeMap::new());
         assert_eq!(entry.row_count(), 2);
         assert_eq!(entry.data("identifier").unwrap().to_vec(), ["demo:a"]);
     }

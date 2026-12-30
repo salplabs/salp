@@ -1,84 +1,8 @@
 //! Completion properties, values, and documentation.
 
+use super::value_menu::{ValueMenu, ValuePage};
 use super::*;
 use crate::schema_keywords::DefinitionUsers;
-
-struct RankedCompletionValue<'a> {
-    score: i32,
-    display: &'a str,
-    value: RankedValue<'a>,
-    description: Option<&'a str>,
-    // Preserve the previous stable sort's tie order after partial selection.
-    order: usize,
-}
-
-/// A ranked value borrowed from cached metadata: schema text or a value, or
-/// a member of a shared reference set, copied only if selected.
-#[derive(Debug, Clone, Copy)]
-enum RankedValue<'a> {
-    Json(&'a Value),
-    Text(&'a str),
-}
-
-impl RankedValue<'_> {
-    fn to_value(self) -> Value {
-        match self {
-            Self::Json(value) => value.clone(),
-            Self::Text(text) => Value::String(text.to_owned()),
-        }
-    }
-}
-
-/// Deduplicates ranked values: strings by borrowed text, other JSON by key.
-#[derive(Debug, PartialEq, Eq, Hash)]
-enum RankKey<'a> {
-    Text(&'a str),
-    Other(String),
-}
-
-impl<'a> RankKey<'a> {
-    fn of(value: RankedValue<'a>) -> Self {
-        match value {
-            RankedValue::Json(Value::String(text)) => Self::Text(text),
-            RankedValue::Text(text) => Self::Text(text),
-            RankedValue::Json(value) => Self::Other(json_value_key(value)),
-        }
-    }
-}
-
-/// Dedupe map for ranked completions. Keys are borrowed schema text, so the
-/// cheap multiply-rotate hash replaces SipHash, which dominated large menus.
-type RankMap<'a> = HashMap<
-    RankKey<'a>,
-    RankedCompletionValue<'a>,
-    std::hash::BuildHasherDefault<salp_syntax::FastHasher>,
->;
-
-/// Cap on up-front map capacity; larger menus grow normally.
-const MAX_RANK_PREALLOCATION: usize = 8192;
-
-fn limit_ranked_values<'a>(
-    mut ranked: Vec<RankedCompletionValue<'a>>,
-    limit: usize,
-) -> (Vec<RankedCompletionValue<'a>>, bool) {
-    for (order, option) in ranked.iter_mut().enumerate() {
-        option.order = order;
-    }
-    let compare = |left: &RankedCompletionValue<'_>, right: &RankedCompletionValue<'_>| {
-        right
-            .score
-            .cmp(&left.score)
-            .then_with(|| left.display.cmp(right.display))
-            .then_with(|| left.order.cmp(&right.order))
-    };
-    let has_more = ranked.len() > limit;
-    if has_more {
-        ranked.select_nth_unstable_by(limit, compare);
-        ranked.truncate(limit);
-    }
-    ranked.sort_unstable_by(compare);
-    (ranked, has_more)
-}
 
 impl BedrockCatalog {
     /// Root object properties advertised by a file definition's schema.
@@ -99,7 +23,7 @@ impl BedrockCatalog {
         self.collect_root_properties(
             schema,
             &definition.schema,
-            &mut HashSet::new(),
+            &mut HashSet::default(),
             &mut properties,
             &mut budget,
         );
@@ -144,7 +68,7 @@ impl BedrockCatalog {
             &definition.schema,
             path,
             instance,
-            &mut HashSet::new(),
+            &mut HashSet::default(),
             &mut properties,
             &mut budget,
             0,
@@ -179,7 +103,7 @@ impl BedrockCatalog {
             &definition.schema,
             path,
             None::<&Value>,
-            &mut HashSet::new(),
+            &mut HashSet::default(),
             &mut property,
             &mut budget,
             0,
@@ -193,158 +117,31 @@ impl BedrockCatalog {
         prefix: &str,
         limit: usize,
     ) -> Result<BedrockValueCompletion, BedrockSchemaError> {
-        let context_hash = self.schemas.context_hash();
-        let mut metadata_sets = Vec::with_capacity(schemas.len());
-        let mut property_description = None;
-        let mut types = BTreeSet::new();
         let known_schema = !schemas.is_empty();
         let references = self.place_references(&schemas);
-        for (schema_path, schema) in schemas {
-            let key = CompletionValueCacheKey {
-                context_hash,
-                schema_path: schema_path.clone(),
-                schema_hash: {
-                    let mut hasher = std::collections::hash_map::DefaultHasher::new();
-                    schema.content_hash(&mut hasher);
-                    hasher.finish()
-                },
-            };
-            let volatile =
-                self.schema_has_volatile_metadata(schema, &schema_path, &mut HashSet::new());
-            let cached = self
+        let mut menu = ValueMenu::default();
+        // A reference and the schemas it leads to are listed side by side, so
+        // the walks share what they have seen.
+        let mut visited = Visited::default();
+        for (schema_path, schema) in &schemas {
+            // References name a document by its stored key.
+            let schema_path = self
                 .schemas
-                .completion_values
-                .lock()
-                .expect("completion schema cache lock poisoned")
-                .get(&key)
-                .cloned();
-            let metadata = if let Some(metadata) = cached.filter(|_| !volatile) {
-                metadata
-            } else {
-                let mut metadata = CompletionValueMetadataBuilder::new(&self.schemas);
-                self.collect_schema_metadata(
-                    schema,
-                    &schema_path,
-                    &mut HashSet::new(),
-                    &mut metadata,
-                );
-                let metadata = Arc::new(metadata.finish());
-                let mut cache = self
-                    .schemas
-                    .completion_values
-                    .lock()
-                    .expect("completion schema cache lock poisoned");
-                if !cache.contains_key(&key) && cache.len() >= MAX_COMPLETION_VALUE_CACHE_ENTRIES {
-                    if let Some(oldest) = cache.keys().next().cloned() {
-                        cache.remove(&oldest);
-                    }
-                }
-                if !volatile {
-                    cache.insert(key, Arc::clone(&metadata));
-                }
-                metadata
-            };
-            property_description = property_description.or(metadata.property_description.clone());
-            types.extend(metadata.types.iter().cloned());
-            metadata_sets.push(metadata);
+                .document_key(schema_path)
+                .unwrap_or(schema_path);
+            self.collect_schema_metadata(*schema, schema_path, &mut visited, &mut menu);
+            menu.end_schema();
         }
-
-        // Rank borrowed metadata. A response needs owned JSON values and
-        // descriptions only for the selected page, not every matching enum.
-        let candidates: usize = metadata_sets
-            .iter()
-            .map(|metadata| {
-                metadata.options.len()
-                    + metadata
-                        .sets
-                        .iter()
-                        .map(|set| set.values.len())
-                        .sum::<usize>()
-            })
-            .sum();
-        let mut ranked: RankMap<'_> = HashMap::with_capacity_and_hasher(
-            candidates.min(MAX_RANK_PREALLOCATION),
-            Default::default(),
-        );
-        let mut seen_option_tables: Vec<&Arc<CompletionValueOptions>> = Vec::new();
-        let mut seen_sets: Vec<&Arc<Vec<String>>> = Vec::new();
-        let query = salp_json::FuzzyQuery::new(prefix);
-        for metadata in &metadata_sets {
-            let options = (!seen_option_tables
-                .iter()
-                .any(|seen| Arc::ptr_eq(seen, &metadata.options)))
-            .then(|| {
-                seen_option_tables.push(&metadata.options);
-                &metadata.options
-            })
-            .into_iter()
-            .flat_map(|options| {
-                options.entries().map(|(display, value, description)| {
-                    let value = match value {
-                        CandidateValueRef::Text(text) => RankedValue::Text(text),
-                        CandidateValueRef::Json(value) => RankedValue::Json(value),
-                    };
-                    (display, value, description)
-                })
-            });
-            let mut sets = Vec::new();
-            for set in &metadata.sets {
-                if !seen_sets.iter().any(|seen| Arc::ptr_eq(seen, &set.values)) {
-                    seen_sets.push(&set.values);
-                    sets.push(set);
-                }
-            }
-            let members = sets.into_iter().flat_map(|set| {
-                // Most reference sets carry no per-value descriptions.
-                let described = !set.descriptions.is_empty();
-                set.values.iter().map(move |text| {
-                    (
-                        text.as_str(),
-                        RankedValue::Text(text),
-                        described
-                            .then(|| set.descriptions.get(text).map(String::as_str))
-                            .flatten(),
-                    )
-                })
-            });
-            for (display, value, description) in options.chain(members) {
-                let Some(score) = query.score(display) else {
-                    continue;
-                };
-                match ranked.entry(RankKey::of(value)) {
-                    std::collections::hash_map::Entry::Occupied(mut stored) => {
-                        let stored = stored.get_mut();
-                        stored.score = stored.score.max(score);
-                        if stored.description.is_none() {
-                            stored.description = description;
-                        }
-                    }
-                    std::collections::hash_map::Entry::Vacant(slot) => {
-                        slot.insert(RankedCompletionValue {
-                            score,
-                            display,
-                            value,
-                            description,
-                            order: 0,
-                        });
-                    }
-                }
-            }
-        }
-        let (ranked, has_more) = limit_ranked_values(ranked.into_values().collect(), limit);
-        let mut options = ranked
-            .into_iter()
-            .map(|option| BedrockSchemaValue {
-                value: option.value.to_value(),
-                description: option.description.map(str::to_owned),
-            })
-            .collect::<Vec<_>>();
+        let ValuePage {
+            mut options,
+            has_more,
+        } = menu.page(prefix, limit);
         self.describe_lacking_users(&references, &mut options);
 
         Ok(BedrockValueCompletion {
             options,
-            property_description,
-            types: types.into_iter().collect(),
+            property_description: menu.description().map(str::to_owned),
+            types: menu.types(),
             known_schema,
             has_more,
         })
@@ -492,7 +289,7 @@ impl BedrockResolvedSchema<'_> {
             &self.key,
             path,
             instance,
-            &mut HashSet::new(),
+            &mut HashSet::default(),
             &mut properties,
             &mut budget,
             recursive,
@@ -522,7 +319,7 @@ impl BedrockResolvedSchema<'_> {
             &self.key,
             path,
             instance,
-            &mut HashSet::new(),
+            &mut HashSet::default(),
             &mut properties,
             &mut budget,
             false,
@@ -575,7 +372,7 @@ impl BedrockResolvedSchema<'_> {
             .collect())
     }
 
-    /// Prefix-filtered, bounded values from the catalog's normalized cache.
+    /// Values that fit `prefix`, best first, at most `limit` of them.
     pub fn value_completions<'v, I: JsonRead<'v>>(
         &self,
         path: &[JsonPathSegment],
@@ -608,7 +405,7 @@ impl BedrockResolvedSchema<'_> {
             &self.key,
             path,
             instance,
-            &mut HashSet::new(),
+            &mut HashSet::default(),
             &mut schemas,
         );
         Ok(schemas)
@@ -634,7 +431,7 @@ impl BedrockResolvedSchema<'_> {
                     &self.key,
                     path,
                     instance,
-                    &mut HashSet::new(),
+                    &mut HashSet::default(),
                     &mut sink,
                     &mut budget,
                     false,
@@ -645,7 +442,7 @@ impl BedrockResolvedSchema<'_> {
                     self.catalog.collect_schema_metadata(
                         schema,
                         &schema_path,
-                        &mut HashSet::new(),
+                        &mut HashSet::default(),
                         &mut metadata,
                     );
                     if metadata.is_complete() {
@@ -668,7 +465,7 @@ impl BedrockResolvedSchema<'_> {
                     self.catalog.collect_schema_metadata(
                         schema,
                         &schema_path,
-                        &mut HashSet::new(),
+                        &mut HashSet::default(),
                         &mut metadata,
                     );
                     if metadata.is_complete() {
@@ -725,7 +522,7 @@ impl BedrockResolvedSchema<'_> {
             &self.key,
             path,
             instance,
-            &mut HashSet::new(),
+            &mut HashSet::default(),
             &mut metadata,
             &mut found,
         );
@@ -776,39 +573,6 @@ impl BedrockResolvedSchema<'_> {
                 _ => None,
             })
             .collect())
-    }
-}
-
-impl BedrockCatalog {
-    fn schema_has_volatile_metadata(
-        &self,
-        schema: Schema<'_>,
-        path: &str,
-        visited: &mut Visited,
-    ) -> bool {
-        if schema_ir::project::has_volatile_completion_projected(schema) {
-            return true;
-        }
-        if let Some(reference) = schema.get("$ref").and_then(Schema::as_str) {
-            if let Some((path, id, schema)) = self.resolve_schema_ref(path, reference) {
-                if visited.len() < MAX_SCHEMA_PROPERTY_TRAVERSAL_DEPTH
-                    && visited.insert((id, WHOLE))
-                    && self.schema_has_volatile_metadata(schema, path, visited)
-                {
-                    return true;
-                }
-            }
-        }
-        ["allOf", "anyOf", "oneOf"].iter().any(|keyword| {
-            schema
-                .get(keyword)
-                .and_then(Schema::as_array)
-                .is_some_and(|branches| {
-                    branches
-                        .iter()
-                        .any(|branch| self.schema_has_volatile_metadata(branch, path, visited))
-                })
-        })
     }
 }
 
@@ -910,143 +674,5 @@ mod tests {
             }
         }
         assert!(lists > 0);
-    }
-
-    #[test]
-    fn cached_enum_candidates_read_their_strings_in_place() {
-        let catalog = BedrockCatalog::bundled().unwrap();
-        let property = |names: &[&str]| {
-            names
-                .iter()
-                .map(|name| JsonPathSegment::Property((*name).into()))
-                .collect::<Vec<_>>()
-        };
-        // A bundled enum, and one read through a projection's overlay chunk,
-        // whose strings link to the bundle's.
-        let cases = [
-            (
-                "terrainTexture",
-                property(&["texture_data", "demo:texture", "textures"]),
-                serde_json::json!({"texture_data":{"demo:texture":{"textures":""}}}),
-            ),
-            (
-                "item",
-                property(&[
-                    "minecraft:item",
-                    "components",
-                    "minecraft:block_placer",
-                    "block",
-                ]),
-                serde_json::json!({
-                    "format_version": "1.26.10",
-                    "minecraft:item": {
-                        "description": {"identifier": "demo:item"},
-                        "components": {"minecraft:block_placer": {"block": ""}}
-                    }
-                }),
-            ),
-        ];
-        for (definition, path, instance) in cases {
-            let completion = catalog
-                .resolve_schema(definition, None)
-                .unwrap()
-                .value_completions(&path, Some(&instance), "", 8)
-                .unwrap();
-            assert!(completion.has_more, "{definition}: expected a large enum");
-            let cache = catalog.schemas.completion_values.lock().unwrap();
-            let options = cache
-                .values()
-                .map(|metadata| &metadata.options)
-                .max_by_key(|options| options.len())
-                .unwrap();
-            assert!(options.len() > 1_000, "{definition}: {}", options.len());
-            assert!(
-                options.items.iter().all(|option| matches!(
-                    (&option.value, &option.description),
-                    (
-                        metadata_values::CandidateValue::Text(_),
-                        None | Some(metadata_values::CandidateText::Text(_))
-                    )
-                )),
-                "{definition}: an enum string was copied"
-            );
-            // Only the bundle's chunks, which live for the process, are kept.
-            assert!(
-                options.chunks.iter().all(|chunk| chunk.is_bundled()),
-                "{definition}: a cached table keeps a projection alive"
-            );
-            drop(cache);
-            catalog.schemas.completion_values.lock().unwrap().clear();
-        }
-    }
-
-    #[test]
-    fn cached_tables_copy_strings_of_chunks_outside_the_bundle() {
-        let mut catalog = BedrockCatalog::bundled().unwrap();
-        let options: Vec<String> = (0..64).map(|index| format!("demo:{index}")).collect();
-        catalog.schemas = catalog.schemas.with_overrides(BTreeMap::from([(
-            "demo/main.json".into(),
-            serde_json::json!({"properties": {"value": {"enum": options}}}),
-        )]));
-        let completion = catalog
-            .resolve_schema(
-                "/data/packages/minecraftBedrock/schema/demo/main.json",
-                None,
-            )
-            .unwrap()
-            .value_completions(
-                &[JsonPathSegment::Property("value".into())],
-                Some(&serde_json::json!({"value": ""})),
-                "",
-                8,
-            )
-            .unwrap();
-        assert!(completion.has_more);
-        let cache = catalog.schemas.completion_values.lock().unwrap();
-        let table = &cache.values().next().unwrap().options;
-        assert_eq!(table.len(), 64);
-        assert!(table.chunks.is_empty(), "the override's chunk is kept");
-    }
-
-    #[test]
-    fn bounded_ranking_matches_the_full_stable_sort_including_ties() {
-        let candidates = (0..513)
-            .map(|index| (serde_json::json!(index), format!("label-{:02}", index % 17)))
-            .collect::<Vec<_>>();
-        let rank = || {
-            candidates
-                .iter()
-                .enumerate()
-                .rev()
-                .map(|(index, (value, display))| RankedCompletionValue {
-                    score: (index % 7) as i32,
-                    display,
-                    value: RankedValue::Json(value),
-                    description: None,
-                    order: 0,
-                })
-                .collect::<Vec<_>>()
-        };
-        let mut full = rank();
-        full.sort_by(|left, right| {
-            right
-                .score
-                .cmp(&left.score)
-                .then_with(|| left.display.cmp(right.display))
-        });
-        for limit in [0, 1, 7, 128, 512, 513, 514, usize::MAX] {
-            let (page, has_more) = limit_ranked_values(rank(), limit);
-            assert_eq!(has_more, candidates.len() > limit);
-            assert_eq!(
-                page.iter()
-                    .map(|option| option.value.to_value())
-                    .collect::<Vec<_>>(),
-                full.iter()
-                    .take(limit)
-                    .map(|option| option.value.to_value())
-                    .collect::<Vec<_>>(),
-                "page limit {limit}",
-            );
-        }
     }
 }

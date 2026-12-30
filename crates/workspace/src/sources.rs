@@ -236,7 +236,7 @@ impl WorkspaceSources {
         let lane = self.lock().overlays.get(owner).cloned();
         lane.map(|lane| {
             lane.iter()
-                .map(|(key, value)| (key.clone(), value.clone()))
+                .map(|(key, value)| (PathKey::new(key.as_str()), value.clone()))
                 .collect()
         })
         .unwrap_or_default()
@@ -1526,6 +1526,12 @@ mod tests {
         assert_eq!(held.source(alias), Some("active"));
     }
 
+    fn rows<'a>(
+        entries: impl Iterator<Item = (&'a PathStr, &'a SourceContent)>,
+    ) -> impl Iterator<Item = (&'a str, &'a SourceContent)> {
+        entries.map(|(path, source)| (path.as_str(), source))
+    }
+
     #[test]
     fn sparse_multi_page_lanes_merge_like_an_ordered_map() {
         let sources = WorkspaceSources::default();
@@ -1551,14 +1557,15 @@ mod tests {
         expected.extend(edits);
         let before = sources.snapshot(Some("e"));
         assert_eq!(before.len(), expected.len());
-        assert!(before.entries().eq(expected.iter()));
+        assert!(rows(before.entries()).eq(rows(expected.iter().map(|(p, s)| (p.as_path_str(), s)))));
         for i in (0..4096).step_by(95) {
             let path = PathKey::new(format!("BP/{i:05}"));
             assert!(sources.replace_overlay("e", &path, "changed".into()));
             assert_eq!(before.source(&path), expected[&path].text());
             expected.insert(path, "changed".into());
         }
-        assert!(sources.snapshot(Some("e")).entries().eq(expected.iter()));
+        assert!(rows(sources.snapshot(Some("e")).entries())
+            .eq(rows(expected.iter().map(|(p, s)| (p.as_path_str(), s)))));
         sources.set_overlays("e", Default::default());
         assert!(sources
             .snapshot(Some("e"))

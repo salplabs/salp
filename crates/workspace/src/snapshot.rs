@@ -90,14 +90,14 @@ impl SourceSnapshot {
         self.saved.len()
             + self.overlays.as_ref().map_or(0, |lane| {
                 lane.iter()
-                    .filter(|(key, _)| self.saved.get(key.as_path_str()).is_none())
+                    .filter(|(key, _)| self.saved.get(key).is_none())
                     .count()
             })
     }
 
     /// Merge the sorted lanes while walking them. An overlay wins on equal
     /// paths. Point lookups never walk or copy either map.
-    pub fn entries(&self) -> impl Iterator<Item = (&PathKey, &SourceContent)> {
+    pub fn entries(&self) -> impl Iterator<Item = (&PathStr, &SourceContent)> {
         let mut saved = self.saved.iter().peekable();
         let mut edits = self.overlays.iter().flat_map(|lane| lane.iter()).peekable();
         std::iter::from_fn(move || match (saved.peek(), edits.peek()) {
@@ -114,7 +114,7 @@ impl SourceSnapshot {
 
 impl salp_fs::SourceLookup for SourceSnapshot {
     fn paths(&self) -> Vec<Utf8PathBuf> {
-        self.entries().map(|(key, _)| key.to_path_buf()).collect()
+        self.entries().map(|(key, _)| key.as_str().into()).collect()
     }
 
     fn bytes(&self, path: &Utf8Path) -> Option<&[u8]> {

@@ -342,11 +342,10 @@ fn sum_numbers(node: salp_json::JsonNode<'_>) -> f64 {
     }
 }
 
-/// M3b: a value edit spliced into the previous parse vs a full parse with
-/// tokens, at two document sizes.
+/// Edits applied to the previous parse vs a full parse with tokens, at two
+/// document sizes. The open name is one still being typed.
 fn reparse_benches(c: &mut Criterion) {
-    use salp_json::{JsonDocument, TextChange};
-    use std::sync::Arc;
+    use salp_json::{JsonDocument, JsonSourceIndex, Revision};
     let mut group = c.benchmark_group("reparse");
     for (name, members) in [("10KB", 100), ("1MB", 10_000)] {
         let source = format!(
@@ -363,36 +362,47 @@ fn reparse_benches(c: &mut Criterion) {
             + r#""name": "val"#.len();
         let mut next = source.clone();
         next.insert(at, 'x');
-        let next: Arc<str> = next.into();
-        let change = TextChange::between(&source, &next).unwrap();
+        let next = Revision::from(next);
         let (document, tokens) = JsonDocument::parse_with_tokens(source.as_str());
+        let index = JsonSourceIndex::from_tokens(tokens);
         group.bench_function(format!("full+tokens/{name}"), |b| {
-            b.iter(|| black_box(JsonDocument::parse_with_tokens(Arc::clone(&next)).1.len()))
+            b.iter(|| black_box(JsonDocument::parse_with_tokens(next.clone()).1.len()))
         });
         let key_at = source.find(&format!(r#""c{middle}""#)).unwrap() + 2;
         let mut key_next = source.clone();
         key_next.insert(key_at, 'x');
-        let key_next: Arc<str> = key_next.into();
-        let key_change = TextChange::between(&source, &key_next).unwrap();
-        group.bench_function(format!("key_splice+tokens/{name}"), |b| {
-            b.iter(|| {
-                black_box(
-                    document
-                        .reparse(Some(&tokens), Arc::clone(&key_next), key_change)
-                        .unwrap()
-                        .reparsed_nodes,
-                )
-            })
-        });
-        group.bench_function(format!("splice+tokens/{name}"), |b| {
-            b.iter(|| {
-                black_box(
-                    document
-                        .reparse(Some(&tokens), Arc::clone(&next), change)
-                        .unwrap()
-                        .reparsed_nodes,
-                )
-            })
+        let mut number_next = source.clone();
+        let number_at = source.find(&format!(r#""value": {middle},"#)).unwrap() + 9;
+        number_next.insert(number_at, '1');
+        let open = source.replacen(
+            &format!(r#""c{middle}": "#),
+            &format!("\"c\n\"c{middle}\": "),
+            1,
+        );
+        let open_at = open.find("\"c\n").unwrap() + 2;
+        let mut open_next = open.clone();
+        open_next.insert(open_at, 'x');
+        let (open_document, open_tokens) = JsonDocument::parse_with_tokens(open);
+        let open_index = JsonSourceIndex::from_tokens(open_tokens);
+        for (edit, document, index, next) in [
+            ("string", &document, &index, next),
+            ("key", &document, &index, key_next.into()),
+            ("number", &document, &index, number_next.into()),
+            ("open_key", &open_document, &open_index, open_next.into()),
+        ] {
+            group.bench_function(format!("{edit}+tokens/{name}"), |b| {
+                b.iter(|| {
+                    black_box(
+                        document
+                            .reparse_revision(next.clone(), Some(index))
+                            .unwrap(),
+                    )
+                })
+            });
+        }
+        let offset = source.len() - 4;
+        group.bench_function(format!("locate_object/{name}"), |b| {
+            b.iter(|| black_box(document.locate_object(black_box(offset)).is_some()))
         });
     }
     group.finish();

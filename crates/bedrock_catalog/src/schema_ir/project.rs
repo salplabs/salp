@@ -148,30 +148,3 @@ impl Projector<'_> {
         }
     }
 }
-
-/// Whether completion over projected `schema` offers generated values
-/// (UUIDs), so its results must never be reused. Every schema position is
-/// read.
-pub(crate) fn has_volatile_completion_projected(schema: Schema<'_>) -> bool {
-    if schema
-        .get("x-salp-completion")
-        .and_then(|completion| completion.get("source"))
-        .and_then(Schema::as_str)
-        == Some("uuid")
-    {
-        return true;
-    }
-    if let Some(array) = schema.as_array() {
-        return array.iter().any(has_volatile_completion_projected);
-    }
-    SCHEMA_MAPS.iter().any(|keyword| {
-        schema
-            .get(keyword)
-            .and_then(Schema::as_object)
-            .is_some_and(|children| children.values().any(has_volatile_completion_projected))
-    }) || SCHEMA_KEYWORDS.iter().any(|keyword| {
-        schema
-            .get(keyword)
-            .is_some_and(has_volatile_completion_projected)
-    })
-}

@@ -69,7 +69,7 @@ impl BedrockResolvedSchema<'_> {
             &self.key,
             path,
             instance,
-            &mut HashSet::new(),
+            &mut HashSet::default(),
             &mut roots,
             &mut traversal,
             false,

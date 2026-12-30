@@ -20,6 +20,7 @@ use std::collections::BTreeMap;
 use std::hash::{Hash, Hasher};
 use std::sync::{Arc, LazyLock};
 
+pub(crate) use salp_source::json_read;
 pub use salp_source::{json_parse, JsonParse, SourceFile};
 pub use workspace::{IndexWorkspace, IndexWorkspaceInputs};
 
@@ -193,6 +194,45 @@ pub fn mcfunction_analysis(
         });
         Arc::new(spliced.unwrap_or_else(|| salp_language_analysis::CommandDocument::parse(source)))
     })
+}
+
+/// Whether an editor writes `file`, so its views read each text's results too.
+fn is_edited(db: &IndexDatabase, file: SourceFile) -> bool {
+    *file.overlay(db) || file.parse_base(db).is_some()
+}
+
+/// [`mcfunction_analysis`] for a reader that visits every function once: only
+/// a file an editor writes keeps the parse made here.
+pub fn mcfunction_read(
+    db: &IndexDatabase,
+    file: SourceFile,
+) -> Arc<salp_language_analysis::CommandDocument> {
+    if is_edited(db, file) {
+        return Arc::clone(mcfunction_analysis(db, file));
+    }
+    let held = db
+        .files
+        .held(&db.source, file)
+        .and_then(Node::held_commands);
+    held.cloned().unwrap_or_else(|| {
+        Arc::new(salp_language_analysis::CommandDocument::parse(
+            file.revision(db).clone(),
+        ))
+    })
+}
+
+/// [`embedded_commands`] when another reader has or will want them; `None`
+/// when they would be kept for indexing alone.
+pub(crate) fn shared_embedded_commands(
+    db: &IndexDatabase,
+    file: SourceFile,
+    definition: &'static str,
+) -> Option<Arc<EmbeddedCommands>> {
+    let held = || {
+        let node = db.files.held(&db.source, file);
+        node.is_some_and(|node| node.embedded.get().is_some() || node.previous_embedded.is_some())
+    };
+    (is_edited(db, file) || held()).then(|| embedded_commands(db, file, definition))
 }
 
 /// Commands in document order. The parse owns the text used to match

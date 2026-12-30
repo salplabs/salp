@@ -15,6 +15,7 @@ pub mod buffer;
 mod edited;
 mod js;
 mod parse;
+mod path;
 mod projection;
 mod reparse;
 mod serde_impl;
@@ -25,13 +26,14 @@ mod view;
 mod write;
 
 pub use edited::{write_quoted, DocRef, EditSource, EditedValue, Member, Members, PatchedObject};
+pub use path::{JsonPath, JsonPathPart};
 pub use projection::{DocumentBuilder, ProjectionError};
-pub use reparse::{Reparsed, TextChange};
+pub use salp_syntax::TextChange;
 
 #[cfg(test)]
 mod tests;
 
-use std::sync::Arc;
+use std::sync::{Arc, LazyLock};
 
 use salp_syntax::{Idx, Issue, IssueKind, Severity, Span, Trivia};
 
@@ -288,16 +290,19 @@ pub struct JsonDocument {
     /// while scalar spellings live in the decoded-text pool.
     projected: bool,
     arena: Arc<Arena>,
+    /// Comments and issues have public absolute spans, so an edit that moves
+    /// them replaces this small part and still shares the arena. `None` when
+    /// the document has neither.
+    notes: Option<Arc<Notes>>,
     shift: salp_syntax::SuffixShift,
 }
 
 impl Node {
+    /// [`Self::shifted`] without a branch, for loops over many names.
     #[inline]
     fn shifted_key(mut self, shift: salp_syntax::SuffixShift) -> Self {
-        // Only a string value can contain the pivot, so a key keeps its width.
-        let width = self.end - self.start;
         self.start = shift.offset(self.start);
-        self.end = self.start + width;
+        self.end = shift.offset(self.end);
         self
     }
 
@@ -313,21 +318,21 @@ impl Node {
 
 impl PartialEq for JsonDocument {
     fn eq(&self, other: &Self) -> bool {
-        if self.projected != other.projected || self.source != other.source {
+        if self.projected != other.projected
+            || self.source != other.source
+            || self.notes != other.notes
+        {
             return false;
         }
         if self.shift == other.shift {
             return self.arena == other.arena;
         }
-        self.records().eq(other.records())
-            && self.escaped_strings() == other.escaped_strings()
-            && self.trivia() == other.trivia()
-            && self.issues() == other.issues()
+        self.records().eq(other.records()) && self.escaped_strings() == other.escaped_strings()
     }
 }
 
 /// Syntax is independent of the source allocation. A run of typing in
-/// a plain string can keep all five buffers together. Read spans through
+/// a plain string or name shares all three buffers. Read spans through
 /// `raw` or `records` so they include the document's current suffix shift.
 #[derive(Clone, Default, PartialEq, Eq)]
 struct Arena {
@@ -335,8 +340,21 @@ struct Arena {
     /// Decoded text of escaped strings, addressed by `escapes`.
     strings: String,
     escapes: Vec<Span>,
+}
+
+/// What a parse found beside the values, with spans in the current source.
+#[derive(Default, PartialEq, Eq)]
+struct Notes {
     trivia: Trivia,
     issues: Vec<JsonIssue>,
+}
+
+impl Notes {
+    /// Clean documents without comments, the usual case, allocate nothing.
+    fn shared(trivia: Trivia, issues: Vec<JsonIssue>) -> Option<Arc<Self>> {
+        (!trivia.comments().is_empty() || !issues.is_empty())
+            .then(|| Arc::new(Self { trivia, issues }))
+    }
 }
 
 impl std::fmt::Debug for JsonDocument {
@@ -344,7 +362,7 @@ impl std::fmt::Debug for JsonDocument {
         f.debug_struct("JsonDocument")
             .field("len", &self.source.len())
             .field("nodes", &self.arena.nodes.len())
-            .field("issues", &self.arena.issues)
+            .field("issues", &self.issues())
             .finish_non_exhaustive()
     }
 }
@@ -436,18 +454,24 @@ impl JsonDocument {
 
     #[inline]
     pub fn trivia(&self) -> &Trivia {
-        &self.arena.trivia
+        static NONE: LazyLock<Trivia> = LazyLock::new(Trivia::default);
+        match &self.notes {
+            Some(notes) => &notes.trivia,
+            None => &NONE,
+        }
     }
 
     #[inline]
     pub fn issues(&self) -> &[JsonIssue] {
-        &self.arena.issues
+        match &self.notes {
+            Some(notes) => &notes.issues,
+            None => &[],
+        }
     }
 
     /// Bedrock-strict JSON: no recovered syntax problem at all.
     pub fn is_strict(&self) -> bool {
-        self.arena
-            .issues
+        self.issues()
             .iter()
             .all(|issue| issue.kind == JsonIssueKind::DuplicateKey)
     }
@@ -455,7 +479,7 @@ impl JsonDocument {
     /// Tolerant JSONC: strict except for trailing commas. Project
     /// indexing accepts these, while validation reports them.
     pub fn is_tolerant(&self) -> bool {
-        self.arena.issues.iter().all(|issue| {
+        self.issues().iter().all(|issue| {
             matches!(
                 issue.kind,
                 JsonIssueKind::DuplicateKey | JsonIssueKind::TrailingComma
@@ -465,8 +489,7 @@ impl JsonDocument {
 
     /// The first issue that makes the document non-strict.
     pub fn first_error(&self) -> Option<&JsonIssue> {
-        self.arena
-            .issues
+        self.issues()
             .iter()
             .find(|issue| issue.kind != JsonIssueKind::DuplicateKey)
     }
@@ -541,6 +564,16 @@ impl JsonDocument {
             .nodes
             .iter()
             .map(|&node| node.shifted(self.shift))
+    }
+
+    /// Whether every child of container `id` takes a fixed number of nodes:
+    /// one in an array, two in an object. Then none has descendants and, in
+    /// an object, none lacks a value.
+    #[inline]
+    pub(crate) fn is_flat(&self, id: u32) -> bool {
+        let node = self.arena.nodes[id as usize];
+        let width = 1 + u32::from(node.kind() == JsonKind::Object);
+        node.is_container() && node.data - id - 1 == node.count() * width
     }
 
     /// Index just past `id`'s subtree.

@@ -78,7 +78,7 @@ impl BedrockCatalog {
             &definition.schema,
             path,
             Some(instance),
-            &mut HashSet::new(),
+            &mut HashSet::default(),
             &mut schemas,
         );
         reference_queries_from(schemas)
@@ -298,7 +298,7 @@ impl BedrockCatalog {
             &definition.schema,
             &path[..path.len() - 1],
             Some(instance),
-            &mut HashSet::new(),
+            &mut HashSet::default(),
             &mut parents,
         );
         let mut schemas = Vec::new();
@@ -309,7 +309,7 @@ impl BedrockCatalog {
                     schema_path,
                     &[],
                     None::<&Value>,
-                    &mut HashSet::new(),
+                    &mut HashSet::default(),
                     &mut schemas,
                 );
             }

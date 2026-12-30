@@ -94,7 +94,8 @@ impl WorkspaceSnapshot {
     ) -> Self {
         let mut files = Vec::with_capacity(snapshot.len());
         for (path, content) in snapshot.entries() {
-            match classify_workspace_path(path) {
+            let path = path.as_str();
+            match classify_workspace_path(path.into()) {
                 WorkspacePathKind::Text => files.push(WorkspaceFileEntry {
                     bytes: None,
                     path: path.to_string(),
@@ -104,7 +105,7 @@ impl WorkspaceSnapshot {
                     },
                 }),
                 WorkspacePathKind::Asset => files.push(WorkspaceFileEntry {
-                    bytes: salp_bedrock::indexes_binary_contents(path.as_str())
+                    bytes: salp_bedrock::indexes_binary_contents(path)
                         .then(|| content.shared_bytes()),
                     path: path.to_string(),
                     source: "".into(),

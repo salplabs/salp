@@ -261,7 +261,11 @@ impl SourceCapture {
     }
 
     pub fn has_overlay(&self, path: &Utf8Path) -> bool {
-        self.overlay_source(path).is_some()
+        let path = key(path);
+        match self.others.get(&path) {
+            Some(lanes) => lanes.overlay.is_some(),
+            None => self.inputs.overlay(path.as_str()).is_some(),
+        }
     }
 
     pub(crate) fn disk_source(&self, path: &Utf8Path) -> Option<SourceContent> {
@@ -292,11 +296,24 @@ impl SourceCapture {
     /// Effective sources at the current revision. Later changes replace
     /// shared entries and cannot reach the snapshot.
     pub fn snapshot(&self) -> SourceSnapshot {
-        let sources = self
-            .all_lanes()
-            .into_iter()
-            .filter_map(|(path, lanes)| Some((path, lanes.overlay.or(lanes.disk)?)));
-        SourceSnapshot::from_sorted(self.revision, sources)
+        let texts = self
+            .inputs
+            .lanes()
+            .filter_map(|(path, disk, overlay)| {
+                let text = overlay.or(disk)?.clone();
+                Some((PathKey::new(path), SourceContent::Text(text)))
+            })
+            // A text overlay over binary content is in both.
+            .filter(|(path, _)| !self.others.contains_key(path));
+        let others = self
+            .others
+            .iter()
+            .filter_map(|(path, lanes)| Some((path.clone(), lanes.effective()?.clone())));
+        let mut sources = Vec::with_capacity(self.inputs.len() + self.others.len());
+        sources.extend(texts.chain(others));
+        // The inputs are in text order, where `a-b` precedes `a/b`.
+        sources.sort_by(|left, right| left.0.cmp(&right.0));
+        SourceSnapshot::from_sorted(self.revision, sources.into_iter())
     }
 
     /// [`Self::snapshot`] of only `paths`.
@@ -649,6 +666,30 @@ mod tests {
         assert_eq!(partial.revision, sources.revision());
         assert_eq!(partial.len(), 1);
         assert_eq!(partial.source(Utf8Path::new("BP/a.json")), Some("overlay"));
+    }
+
+    #[test]
+    fn a_snapshot_merges_text_and_binary_lanes_in_path_order() {
+        let mut sources = SourceCapture::new();
+        sources.apply_source_changes([
+            upsert("a-b.json", "sibling"),
+            upsert("a/b.json", "nested"),
+            upsert("a/c.png", vec![0, 255]),
+            upsert("a/d.json", vec![1, 255]),
+            overlay("a/d.json", "text"),
+        ]);
+        let snapshot = sources.snapshot();
+        let entries = snapshot
+            .entries()
+            .map(|(path, source)| (path.as_str(), source.bytes()));
+        assert!(entries.eq([
+            ("a/b.json", b"nested".as_slice()),
+            ("a/c.png", &[0, 255]),
+            ("a/d.json", b"text"),
+            ("a-b.json", b"sibling"),
+        ]));
+        assert!(sources.has_overlay("a/d.json".into()));
+        assert!(!sources.has_overlay("a/b.json".into()));
     }
 
     #[test]

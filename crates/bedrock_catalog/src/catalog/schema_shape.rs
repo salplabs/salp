@@ -48,7 +48,7 @@ pub(super) fn grow<'s>(
             property,
             parent: 0,
             is_item: false,
-            parts: HashSet::new(),
+            parts: HashSet::default(),
         }],
         names: HashMap::new(),
         queue: VecDeque::from([Part {
@@ -189,7 +189,7 @@ impl<'s> Shape<'s> {
                     property,
                     parent,
                     is_item: name.is_none(),
-                    parts: HashSet::new(),
+                    parts: HashSet::default(),
                 });
                 *place.insert(self.nodes.len() - 1)
             }

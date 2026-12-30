@@ -134,8 +134,7 @@ fn read_page(db: &SalpDatabase, files: &[(SourceFile, u64)]) -> Arc<FunctionWork
         |&(file, _)| {
             (
                 file.path(db).as_str(),
-                file.revision(db).as_ref(),
-                super::mcfunction_analysis(db, file).as_ref(),
+                salp_bedrock::index_queries::mcfunction_read(db, file),
             )
         },
     )))

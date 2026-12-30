@@ -36,7 +36,7 @@ impl Legacy<'_> {
             definition_id,
             instance,
             "",
-            &mut HashSet::new(),
+            &mut HashSet::default(),
             &mut budget,
             &mut output,
         );

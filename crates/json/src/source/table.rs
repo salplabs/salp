@@ -40,6 +40,29 @@ impl JsonTokens {
         }
     }
 
+    /// The tokens after the text at `replaced`, which starts and ends with a
+    /// token, became one holding `inner` (positioned from its start) and
+    /// `delta` bytes longer. One pass, also when displacements are pending.
+    pub(crate) fn spliced(
+        &self,
+        replaced: std::ops::Range<usize>,
+        inner: &[JsonSourceToken],
+        delta: isize,
+    ) -> Vec<JsonSourceToken> {
+        let first = self.partition_point(|token| token.range.start < replaced.start);
+        let last = self.partition_point(|token| token.range.start < replaced.end);
+        let moved = |mut token: JsonSourceToken, by: usize| {
+            token.range.start = token.range.start.wrapping_add(by);
+            token.range.end = token.range.end.wrapping_add(by);
+            token
+        };
+        let mut tokens = Vec::with_capacity(first + inner.len() + self.len() - last);
+        tokens.extend((0..first).map(|i| self.at(i)));
+        tokens.extend(inner.iter().map(|t| moved(t.clone(), replaced.start)));
+        tokens.extend((last..self.len()).map(|i| moved(self.at(i), delta as usize)));
+        tokens
+    }
+
     /// Width edits preserve token kinds and ordinals. Structural walks never
     /// need to apply displacements or reconstruct the absolute ranges.
     pub(super) fn structure(&self) -> &[JsonSourceToken] {

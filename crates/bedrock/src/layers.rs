@@ -452,7 +452,7 @@ impl<'a> Layers<'a> {
     /// The indexed file type of an answer path.
     pub fn file_type(&self, path: &str) -> Option<String> {
         self.entry(path)
-            .map(|(_, _, entry)| entry.file_type.clone())
+            .map(|(_, _, entry)| entry.file_type.to_string())
     }
 
     /// A file's values for one cache key; path values resolve layered.

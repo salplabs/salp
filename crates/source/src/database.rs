@@ -5,6 +5,11 @@
 //! list and the page it edits only while a snapshot still shares them, so it
 //! never waits for a reader and a reader never sees a later edit.
 //!
+//! A slot points at one [`Text`]: a revision and its parse. Every snapshot of
+//! that revision points at the same one, so whoever parses it first parses it
+//! for all, and copying a page copies 16 bytes per file. What few files have
+//! (bytes, a parse to splice from) is stored only for those.
+//!
 //! A handle is valid in the database that created it and in snapshots taken
 //! afterwards. A clone may be edited too: it becomes a branch of its own.
 //! Generations come from one process-wide counter, so branches never stamp two
@@ -12,8 +17,10 @@
 
 use std::num::NonZeroU32;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, OnceLock, Weak};
+use std::sync::{Arc, OnceLock};
 
+use crate::path::SourcePath;
+use crate::sparse::Sparse;
 use crate::{ArtifactStore, JsonParse, ParseBase, Revision};
 
 /// Files per page. An edit under a live snapshot copies one page and one
@@ -30,11 +37,6 @@ fn next_generation() -> u64 {
     GENERATION.fetch_add(1, Ordering::Relaxed) + 1
 }
 
-/// Where page copies holding one source revision find its parse: the first to
-/// need it parses, the others wait for that and take it. Weak, so the parse
-/// lives exactly as long as a slot that read it.
-type Shared = OnceLock<Weak<JsonParse>>;
-
 #[derive(Clone, Default)]
 pub struct Database {
     state: Arc<State>,
@@ -46,6 +48,8 @@ struct State {
     generation: u64,
     path_generation: u64,
     artifacts: Option<Arc<ArtifactStore>>,
+    /// Only edited files have one, so a page copy does not carry them.
+    parse_bases: Sparse<SourceFile, ParseBase>,
     editor_tokens: bool,
 }
 
@@ -57,85 +61,54 @@ struct PageEntry {
     page: Arc<Page>,
 }
 
-/// Paths rarely change, so an edit shares them instead of copying strings.
-#[derive(Default)]
+/// Paths and bytes rarely change, so an edit shares them.
+#[derive(Clone, Default)]
 struct Page {
-    paths: Arc<Vec<String>>,
+    paths: Arc<Vec<SourcePath>>,
     slots: Vec<Slot>,
-    /// [`Shared`] parses of the slots without their own, for this page and the
-    /// copies made of it. One allocation, made by the first copy or parse.
-    shared: OnceLock<Arc<[Shared; PAGE]>>,
+    /// One bit per slot whose text is unsaved.
+    overlays: u64,
+    /// The slots with bytes; `None` for a page of text files.
+    bytes: Option<Arc<Sparse<u8, Arc<[u8]>>>>,
 }
+
+const _: () = assert!(PAGE <= u64::BITS as usize);
 
 #[derive(Clone)]
 struct Slot {
-    revision: Revision,
+    text: Arc<Text>,
     generation: u64,
-    parse: OnceLock<Arc<JsonParse>>,
-    /// Set when the page's table may answer for another branch's text.
-    shared: Option<Arc<Shared>>,
-    parse_base: Option<ParseBase>,
-    bytes: Option<Arc<[u8]>>,
-    overlay: bool,
 }
 
-impl Clone for Page {
-    /// Both copies hold the same revisions, so they must share a parse even
-    /// when neither has asked for it yet or one is still making it.
-    fn clone(&self) -> Self {
-        let unparsed = |slot: &Slot| slot.shared.is_none() && slot.parse.get().is_none();
-        if self.slots.iter().any(unparsed) {
-            self.shared();
-        }
+/// One revision of a file and its parse, shared by every page copy that holds
+/// the revision. The first reader parses, the others wait for it. A writer
+/// installs another one and waits for nobody.
+struct Text {
+    revision: Revision,
+    parse: OnceLock<Box<JsonParse>>,
+}
+
+impl Text {
+    fn new(revision: Revision) -> Self {
         Self {
-            paths: Arc::clone(&self.paths),
-            slots: self.slots.clone(),
-            shared: self.shared.clone(),
+            revision,
+            parse: OnceLock::new(),
         }
     }
 }
 
-impl Page {
-    fn shared(&self) -> &[Shared; PAGE] {
-        self.shared
-            .get_or_init(|| Arc::new(std::array::from_fn(|_| Shared::new())))
-    }
-
-    fn parse(&self, index: usize, parse: impl Fn() -> JsonParse) -> &JsonParse {
-        let slot = &self.slots[index];
-        slot.parse.get_or_init(|| {
-            let shared = match &slot.shared {
-                Some(own) => own,
-                None => &self.shared()[index],
-            };
-            let mut made = None;
-            let found = shared.get_or_init(|| {
-                let parse = Arc::new(parse());
-                let found = Arc::downgrade(&parse);
-                made = Some(parse);
-                found
-            });
-            // Every holder may have released it since.
-            made.or_else(|| found.upgrade())
-                .unwrap_or_else(|| Arc::new(parse()))
-        })
-    }
-
-    /// Drop the slot's parse and stop sharing with copies of this page.
-    fn forget_parse(&mut self, index: usize) {
-        let slot = &mut self.slots[index];
-        slot.parse = OnceLock::new();
-        let shared = match &mut slot.shared {
-            Some(own) => Arc::get_mut(own),
-            None => match self.shared.get_mut() {
-                Some(table) => Arc::get_mut(table).map(|table| &mut table[index]),
-                None => return,
-            },
-        };
-        match shared {
-            Some(shared) => *shared = Shared::new(),
-            None => slot.shared = Some(Arc::default()),
+impl Slot {
+    /// Install `revision`, unparsed. Snapshots keep the text they share.
+    fn set_text(&mut self, revision: Revision) {
+        let text = Text::new(revision);
+        match Arc::get_mut(&mut self.text) {
+            Some(own) => *own = text,
+            None => self.text = Arc::new(text),
         }
+    }
+
+    fn forget_parse(&mut self) {
+        self.set_text(self.text.revision.clone());
     }
 }
 
@@ -161,11 +134,8 @@ impl Database {
             state.editor_tokens = true;
             // Parses made without tokens do not answer for this database.
             for entry in &mut state.pages {
-                let page = Arc::make_mut(&mut entry.page);
-                page.shared = OnceLock::new();
-                for slot in &mut page.slots {
-                    slot.parse = OnceLock::new();
-                    slot.shared = None;
+                for slot in &mut Arc::make_mut(&mut entry.page).slots {
+                    slot.forget_parse();
                 }
             }
         }
@@ -271,6 +241,16 @@ pub struct SourceFile(NonZeroU32);
 
 impl SourceFile {
     pub fn new(db: &mut Database, path: String, revision: Revision, overlay: bool) -> Self {
+        Self::with_path(db, path.into(), revision, overlay)
+    }
+
+    /// [`Self::new`] with a path its owner keeps too.
+    pub(crate) fn with_path(
+        db: &mut Database,
+        path: SourcePath,
+        revision: Revision,
+        overlay: bool,
+    ) -> Self {
         let file = Self::at(db.len());
         let state = Arc::make_mut(&mut db.state);
         state.generation = next_generation();
@@ -281,16 +261,10 @@ impl SourceFile {
         entry.generation = state.generation;
         let page = Arc::make_mut(&mut entry.page);
         Arc::make_mut(&mut page.paths).push(path);
-        // Another branch may have added a different file at this index.
-        let shared = page.shared.get().map(|_| Arc::default());
+        page.overlays |= u64::from(overlay) << page.slots.len();
         page.slots.push(Slot {
-            revision,
+            text: Arc::new(Text::new(revision)),
             generation: state.generation,
-            parse: OnceLock::new(),
-            shared,
-            parse_base: None,
-            bytes: None,
-            overlay,
         });
         file
     }
@@ -298,6 +272,11 @@ impl SourceFile {
     fn at(index: usize) -> Self {
         let id = u32::try_from(index + 1).ok().and_then(NonZeroU32::new);
         Self(id.expect("source file handles fit in 32 bits"))
+    }
+
+    /// The key of this file in its page's sparse columns.
+    fn in_page(self) -> u8 {
+        (self.index() % PAGE) as u8
     }
 
     /// Position in creation order, for tables kept beside the database.
@@ -311,29 +290,38 @@ impl SourceFile {
     }
 
     pub fn path(self, db: &Database) -> &String {
-        &db.page(self).paths[self.index() % PAGE]
+        db.page(self).paths[self.index() % PAGE].as_string()
     }
 
     pub fn revision(self, db: &Database) -> &Revision {
-        &db.slot(self).revision
+        &db.slot(self).text.revision
     }
 
     /// The text is unsaved: an overlay that differs from the saved text.
     pub fn overlay(self, db: &Database) -> &bool {
-        &db.slot(self).overlay
+        if db.page(self).overlays >> (self.index() % PAGE) & 1 == 1 {
+            &true
+        } else {
+            &false
+        }
     }
 
     /// The previous revision's parse, set by an editor writing a change, so
     /// [`crate::json_parse`] can splice the change instead of parsing in full.
     pub fn parse_base(self, db: &Database) -> &Option<ParseBase> {
-        &db.slot(self).parse_base
+        static NONE: Option<ParseBase> = None;
+        db.state.parse_bases.get(self).unwrap_or(&NONE)
     }
 
     /// Saved bytes of a binary file whose contents are indexed (a
     /// `.mcstructure`); `None` for text and for path-only assets. Binary
     /// files have no overlay: editors write them to disk.
     pub fn bytes(self, db: &Database) -> &Option<Arc<[u8]>> {
-        &db.slot(self).bytes
+        static NONE: Option<Arc<[u8]>> = None;
+        let bytes = db.page(self).bytes.as_ref();
+        bytes
+            .and_then(|bytes| bytes.get(self.in_page()))
+            .unwrap_or(&NONE)
     }
 
     /// Replace the text. Its parse and parse base belong to the old text and
@@ -342,17 +330,18 @@ impl SourceFile {
         if self.revision(db).same(&revision) {
             return;
         }
-        let page = db.change(self);
-        let slot = &mut page.slots[self.index() % PAGE];
-        slot.revision = revision;
-        slot.parse_base = None;
-        page.forget_parse(self.index() % PAGE);
+        db.change(self).slots[self.index() % PAGE].set_text(revision);
+        set_parse_base(db, self, None);
     }
 
     pub fn set_path(self, db: &mut Database, path: String) {
-        if *self.path(db) == path {
-            return;
+        if *self.path(db) != path {
+            self.replace_path(db, path.into());
         }
+    }
+
+    /// Set a path that differs from the current one.
+    pub(crate) fn replace_path(self, db: &mut Database, path: SourcePath) {
         Arc::make_mut(&mut db.change(self).paths)[self.index() % PAGE] = path;
         let state = Arc::get_mut(&mut db.state).expect("change detached the writer");
         state.path_generation = state.generation;
@@ -360,7 +349,7 @@ impl SourceFile {
 
     pub fn set_overlay(self, db: &mut Database, overlay: bool) {
         if *self.overlay(db) != overlay {
-            db.change(self).slots[self.index() % PAGE].overlay = overlay;
+            db.change(self).overlays ^= 1 << (self.index() % PAGE);
         }
     }
 
@@ -371,7 +360,12 @@ impl SourceFile {
             _ => false,
         };
         if !same {
-            db.change(self).slots[self.index() % PAGE].bytes = bytes;
+            let held = &mut db.change(self).bytes;
+            let rows = Arc::make_mut(held.get_or_insert_default());
+            rows.set(self.in_page(), bytes);
+            if rows.is_empty() {
+                *held = None;
+            }
         }
     }
 
@@ -379,15 +373,21 @@ impl SourceFile {
     /// everything needed was read from it. Snapshots keep theirs; reading it
     /// here again parses again.
     pub fn release_parse(self, db: &mut Database) {
-        if db.slot(self).parse.get().is_some() {
-            db.page_mut(self).forget_parse(self.index() % PAGE);
+        if self.held_parse(db).is_some() {
+            db.page_mut(self).slots[self.index() % PAGE].forget_parse();
         }
+    }
+
+    /// The parse of the current text, when this database or a snapshot of the
+    /// same text has made it.
+    pub(crate) fn held_parse(self, db: &Database) -> Option<&JsonParse> {
+        db.slot(self).text.parse.get().map(|parse| &**parse)
     }
 
     /// The parse of the current text, made by `parse` unless this database or
     /// a snapshot of the same text has it.
-    pub(crate) fn parse(self, db: &Database, parse: impl Fn() -> JsonParse) -> &JsonParse {
-        db.page(self).parse(self.index() % PAGE, parse)
+    pub(crate) fn parse(self, db: &Database, parse: impl FnOnce() -> JsonParse) -> &JsonParse {
+        db.slot(self).text.parse.get_or_init(|| Box::new(parse()))
     }
 }
 
@@ -395,7 +395,7 @@ impl SourceFile {
 /// parse cheaper, so it starts no generation.
 pub fn set_parse_base(db: &mut Database, file: SourceFile, base: Option<ParseBase>) {
     if file.parse_base(db).is_some() || base.is_some() {
-        db.page_mut(file).slots[file.index() % PAGE].parse_base = base;
+        Arc::make_mut(&mut db.state).parse_bases.set(file, base);
     }
 }
 
@@ -419,6 +419,88 @@ mod tests {
         check::<JsonParse>();
         assert_eq!(size_of::<Database>(), size_of::<usize>());
         assert_eq!(size_of::<Option<SourceFile>>(), 4);
+    }
+
+    /// Every closed file of a project pays for a slot and a text, and every
+    /// edit under a snapshot copies a page.
+    #[test]
+    #[cfg(target_pointer_width = "64")]
+    fn a_closed_file_stays_small() {
+        assert_eq!(size_of::<Slot>(), 16);
+        assert!(size_of::<Text>() <= 32);
+        assert_eq!(size_of::<Page>(), 48);
+        assert_eq!(size_of::<SourcePath>(), 8);
+        let (db, _) = filled(2 * PAGE);
+        assert!(db
+            .state
+            .pages
+            .iter()
+            .all(|entry| entry.page.bytes.is_none()));
+        assert!(db.state.parse_bases.is_empty());
+    }
+
+    #[test]
+    fn rare_fields_follow_their_file_and_leave_snapshots_alone() {
+        let (mut db, files) = filled(PAGE + 1);
+        let (first, last) = (files[0], files[PAGE - 1]);
+        let bytes = |n: u8| Some(Arc::<[u8]>::from([n]));
+        let base = || Some(ParseBase::document(Arc::new(1u8)));
+        for (n, file) in [last, first, files[PAGE]].into_iter().enumerate() {
+            file.set_bytes(&mut db, bytes(n as u8));
+            file.set_overlay(&mut db, true);
+        }
+        set_parse_base(&mut db, last, base());
+        let before = db.clone();
+        first.set_bytes(&mut db, None);
+        last.set_bytes(&mut db, bytes(9));
+        last.set_overlay(&mut db, false);
+        // A parse to splice from belongs to the text it was set for.
+        last.set_revision(&mut db, "[2]".into());
+        set_parse_base(&mut db, first, base());
+
+        let read = |db: &Database, file: SourceFile| {
+            let byte = file.bytes(db).as_deref().map(|bytes| bytes[0]);
+            (byte, *file.overlay(db), file.parse_base(db).is_some())
+        };
+        assert_eq!(read(&before, first), (Some(1), true, false));
+        assert_eq!(read(&before, last), (Some(0), true, true));
+        assert_eq!(read(&db, first), (None, true, true));
+        assert_eq!(read(&db, last), (Some(9), false, false));
+        for db in [&db, &before] {
+            assert_eq!(read(db, files[1]), (None, false, false));
+            assert_eq!(read(db, files[PAGE]), (Some(2), true, false));
+        }
+        last.set_bytes(&mut db, None);
+        assert!(db.state.pages[0].page.bytes.is_none());
+        assert!(before.state.pages[0].page.bytes.is_some());
+    }
+
+    #[test]
+    fn a_snapshots_parse_answers_the_writer_after_a_page_copy() {
+        let (mut db, files) = filled(2);
+        let snapshot = db.clone();
+        files[0].set_revision(&mut db, "[2]".into());
+        let parse = Arc::clone(json_parse(&snapshot, files[1]).document());
+        drop(snapshot);
+        assert!(Arc::ptr_eq(
+            &parse,
+            files[1].held_parse(&db).unwrap().document()
+        ));
+        // Releasing it here leaves it to a snapshot that still reads it.
+        let snapshot = db.clone();
+        files[1].release_parse(&mut db);
+        assert!(files[1].held_parse(&db).is_none());
+        let held = files[1].held_parse(&snapshot).unwrap();
+        assert!(Arc::ptr_eq(&parse, held.document()));
+    }
+
+    #[test]
+    fn a_clone_that_records_tokens_does_not_take_parses_without_them() {
+        let mut plain = Database::new();
+        let file = SourceFile::new(&mut plain, "a.json".into(), "[1]".into(), false);
+        let tokens = plain.clone().with_editor_tokens();
+        assert!(json_parse(&plain, file).tokens().is_none());
+        assert!(json_parse(&tokens, file).tokens().is_some());
     }
 
     #[test]

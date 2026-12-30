@@ -744,7 +744,7 @@ impl<'d> JsonObject<'d> {
         };
         // Two nodes per visible member proves there are no hidden names,
         // missing values or descendants. Scan at a fixed stride.
-        if object.count() * 2 == end - next {
+        if doc.is_flat(self.0.id.0) {
             let pairs = &doc.arena.nodes[next as usize..end as usize];
             let slot = pairs
                 .as_chunks::<2>()

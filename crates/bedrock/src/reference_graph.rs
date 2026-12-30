@@ -199,7 +199,7 @@ fn report(
             sites_for_entries(current, &other, peer)
         };
         ReferenceLink {
-            kind: peer.map_or_else(|| classify(&other), |entry| entry.file_type.clone()),
+            kind: peer.map_or_else(|| classify(&other), |entry| entry.file_type.to_string()),
             indexed: peer.is_some(),
             path: other,
             sites,
@@ -207,7 +207,7 @@ fn report(
     };
     FileReferences {
         path: path.to_owned(),
-        kind: current.map_or_else(|| classify(path), |entry| entry.file_type.clone()),
+        kind: current.map_or_else(|| classify(path), |entry| entry.file_type.to_string()),
         incoming: incoming
             .into_iter()
             .map(|other| link(other, true))

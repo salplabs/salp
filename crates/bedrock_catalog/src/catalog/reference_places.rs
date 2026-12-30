@@ -291,7 +291,7 @@ impl BedrockResolvedSchema<'_> {
             &self.key,
             path,
             instance,
-            &mut HashSet::new(),
+            &mut HashSet::default(),
             &mut roots,
             &mut MAX_SCHEMA_PROPERTY_TRAVERSAL_NODES.clone(),
             false,

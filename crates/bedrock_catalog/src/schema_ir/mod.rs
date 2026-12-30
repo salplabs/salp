@@ -299,16 +299,6 @@ impl Chunk {
         unsafe { std::str::from_utf8_unchecked(bytes) }
     }
 
-    /// Every string of the chunk, concatenated; [`Schema::string_span`]
-    /// says where one lies.
-    #[inline]
-    pub(crate) fn strings(&self) -> &str {
-        let start = self.sections.string_bytes as usize;
-        let bytes = &self.bytes[start..start + self.sections.string_bytes_len as usize];
-        // SAFETY: `load` checked the string section is UTF-8.
-        unsafe { std::str::from_utf8_unchecked(bytes) }
-    }
-
     #[inline]
     fn number(&self, at: usize) -> Number {
         let bits = read_u64(&self.bytes, self.sections.numbers as usize + at * 8);
@@ -774,16 +764,6 @@ impl<'a> Schema<'a> {
         }
     }
 
-    /// Where a string node's text lies in [`Chunk::strings`] of the chunk
-    /// that holds it, returned with it.
-    pub(crate) fn string_span(self) -> Option<(&'a Chunk, std::ops::Range<u32>)> {
-        if self.tag() != Tag::String {
-            return None;
-        }
-        let (chunk, at) = self.resolve();
-        Some((chunk, chunk.offsets[at]..chunk.offsets[at + 1]))
-    }
-
     pub(crate) fn as_number(self) -> Option<Number> {
         match self.tag() {
             Tag::Int => Some(Number::from((self.word >> TAG_BITS) as u64)),
@@ -1118,19 +1098,35 @@ impl<'a> Array<'a> {
     }
 
     fn sorted_position(self, text: &str) -> Option<usize> {
-        let base = self.at + 1 + self.len;
+        let item = self.sorted_index(self.sorted_start(text))?;
+        (self.get(item)?.as_str() == Some(text)).then_some(item)
+    }
+
+    /// The item at `position` in text order, of an array with a sorted index.
+    /// Equal strings keep their authored order.
+    #[inline]
+    pub(crate) fn sorted_index(self, position: usize) -> Option<usize> {
+        debug_assert!(self.sorted);
+        (position < self.len)
+            .then(|| self.chunk.aggregate(self.at + 1 + self.len + position) as usize)
+    }
+
+    /// The first position in text order whose string is not below `text`, of
+    /// an array with a sorted index.
+    pub(crate) fn sorted_start(self, text: &str) -> usize {
         let (mut low, mut high) = (0, self.len);
         while low < high {
             let middle = (low + high) / 2;
-            let item = self.chunk.aggregate(base + middle) as usize;
-            let found = self.get(item)?.as_str()?;
-            match found.cmp(text) {
-                std::cmp::Ordering::Less => low = middle + 1,
-                std::cmp::Ordering::Greater => high = middle,
-                std::cmp::Ordering::Equal => return Some(item),
+            let found = self
+                .sorted_index(middle)
+                .and_then(|item| self.get(item)?.as_str());
+            if found.is_some_and(|found| found < text) {
+                low = middle + 1;
+            } else {
+                high = middle;
             }
         }
-        None
+        low
     }
 
     pub(crate) fn to_vec(self) -> Vec<Value> {

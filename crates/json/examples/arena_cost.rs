@@ -1,8 +1,6 @@
 //! Run with cargo run --release -p salp_json --example arena_cost.
 //! Times fresh outputs with inputs already resident, separately from allocation accounting.
-use salp_json::{
-    EditSource, EditedValue, JsonDocument, JsonParseError, JsonSourceIndex, TextChange,
-};
+use salp_json::{EditSource, EditedValue, JsonDocument, JsonParseError, JsonSourceIndex};
 use std::{
     alloc::{GlobalAlloc, Layout, System},
     cell::Cell,
@@ -119,10 +117,9 @@ fn main() {
         let start = wide.rfind("moth").unwrap();
         let mut next = wide.to_string();
         next.replace_range(start..start + 1, replacement);
-        let next: Arc<str> = next.into();
-        let change = TextChange::between(&wide, &next).unwrap();
+        let next = salp_json::Revision::from(next);
         measure(label, 50, || {
-            doc.reparse(None, next.clone(), change).unwrap()
+            doc.reparse_revision(next.clone(), None).unwrap()
         });
     }
     let patch = Arc::new(JsonDocument::parse(format!(

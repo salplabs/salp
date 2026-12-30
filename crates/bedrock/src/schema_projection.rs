@@ -8,9 +8,9 @@ use std::sync::Arc;
 impl LightningFileEntry {
     pub(crate) fn schema_references(&self) -> SchemaDocumentReferences {
         SchemaDocumentReferences {
-            kind: self.file_type.clone(),
+            kind: self.file_type.to_string(),
             values: self.data_map(),
-            schemas: self.schemas.clone(),
+            schemas: self.schemas().cloned().unwrap_or_default(),
         }
     }
 }

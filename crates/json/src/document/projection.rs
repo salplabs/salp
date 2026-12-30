@@ -34,6 +34,7 @@ struct Frame {
 pub struct DocumentBuilder {
     source: crate::Revision,
     arena: super::Arena,
+    issues: Vec<JsonIssue>,
     frames: Vec<Frame>,
 }
 
@@ -44,6 +45,7 @@ impl DocumentBuilder {
         Ok(Self {
             source,
             arena: super::Arena::default(),
+            issues: Vec::new(),
             frames: Vec::new(),
         })
     }
@@ -169,8 +171,7 @@ impl DocumentBuilder {
         let id = self.push(JsonKind::Key, span, Some(name))?;
         let frame = self.frames.last_mut().expect("key requires an object");
         let slot = if let Some(slot) = frame.keys.get_index_of(name) {
-            self.arena
-                .issues
+            self.issues
                 .push(JsonIssue::new(JsonIssueKind::DuplicateKey, span));
             slot
         } else {
@@ -231,6 +232,7 @@ impl DocumentBuilder {
             projected: true,
             shift: Default::default(),
             arena: Arc::new(self.arena),
+            notes: super::Notes::shared(Default::default(), self.issues),
         })
     }
 }
@@ -248,8 +250,8 @@ impl JsonDocument {
     ) -> Option<Self> {
         if !self.projected
             || !replacement.projected
-            || !self.arena.issues.is_empty()
-            || !replacement.arena.issues.is_empty()
+            || !self.issues().is_empty()
+            || !replacement.issues().is_empty()
             || replacement.arena.nodes.len() != 1
             || source.len() > u32::MAX as usize
         {
@@ -343,6 +345,7 @@ impl JsonDocument {
             projected: true,
             shift: Default::default(),
             arena: Arc::new(arena),
+            notes: None,
         })
     }
 }

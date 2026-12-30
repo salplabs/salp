@@ -799,9 +799,7 @@ impl BedrockProjectIndex {
 
     /// The file type the index classified `path` as.
     pub fn file_type(&self, path: &str) -> Option<&str> {
-        self.lightning
-            .get(path)
-            .map(|entry| entry.file_type.as_str())
+        self.lightning.get(path).map(|entry| &*entry.file_type)
     }
 
     /// Full controller IDs used by this controller's states. A file can
@@ -1014,13 +1012,13 @@ impl BedrockProjectIndex {
             None => None,
         };
         let entry = root.and_then(|root| {
-            let catalog = BedrockCatalog::bundled().ok()?;
+            let catalog = crate::index_facts::indexing_catalog()?;
             let file_type =
                 catalog.classify_with_pack_roots(&active.path, &active.source, &self.pack_roots)?;
             lightning_entry_for_file(
                 &active.path,
                 &active.source,
-                &catalog,
+                catalog,
                 file_type,
                 &self.pack_roots,
                 &self.known_files,
@@ -1161,7 +1159,7 @@ pub(crate) fn lightning_entry_for_file(
     path: &str,
     source: &salp_syntax::Revision,
     catalog: &BedrockCatalog,
-    file_type: &str,
+    file_type: &'static str,
     pack_roots: &PackRoots,
     known_files: &BTreeSet<String>,
     parsed: Option<salp_json::JsonNode<'_>>,
@@ -1231,7 +1229,7 @@ pub(crate) fn lightning_entry_for_file(
             entry.mark(salp_bedrock_catalog::TRANSFORMED_KEY);
         }
     }
-    Some(entry.finish(file_type.to_owned(), schemas))
+    Some(entry.finish(file_type, schemas))
 }
 
 /// Distinct indexed reference sites, ordered by file and JSON pointer.

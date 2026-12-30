@@ -159,6 +159,30 @@ impl JsonSourceIndex {
         }
     }
 
+    /// [`Self::resized`] for new text inside token `at`, which may be a name.
+    /// `plain` promises a name has no escape before or after the edit. Names
+    /// are read from the source, so the grouped names stay valid unless this
+    /// one leads to a container or needs decoding.
+    pub(crate) fn retext(&self, at: usize, delta: usize, plain: bool) -> Self {
+        let mut next = self.resized(at, delta);
+        if self.is_object_key(at) && !(plain && self.names_scalar(at)) {
+            next.object_keys = Arc::default();
+        }
+        next
+    }
+
+    /// Whether key token `at` is followed by its colon and a scalar.
+    fn names_scalar(&self, at: usize) -> bool {
+        use JsonSourceTokenKind::{Comment, Invalid, Keyword, Number, String};
+        let mut code = self.tokens().structure()[at + 1..]
+            .iter()
+            .filter(|token| token.kind != Comment);
+        // `is_object_key` has seen the colon.
+        code.next();
+        code.next()
+            .is_some_and(|token| matches!(token.kind, String | Number | Keyword | Invalid))
+    }
+
     /// Keep a cold stream cold. A clean string interior can be checked
     /// locally; escapes and token boundaries take the tolerant lexer path.
     pub fn edit_revision(
@@ -186,7 +210,6 @@ impl JsonSourceIndex {
             let plain = |s: &str| !s.bytes().any(|b| b == b'"' || b == b'\\' || b < 32);
             if t.kind == JsonSourceTokenKind::String
                 && range.end < t.range.end
-                && !is_key_token(tokens, at)
                 && plain(inserted)
                 // Replacing ordinary characters cannot change where this
                 // token ends unless it changes an escape at the left edge.
@@ -194,7 +217,10 @@ impl JsonSourceIndex {
                 && old.read(range.start - 1..range.start, |s| s == "\\") != Some(true)
                 && old.read(range.clone(), plain) == Some(true)
             {
-                return Some(self.resized(at, inserted.len().wrapping_sub(range.len())));
+                let plain_name = is_key_token(tokens, at)
+                    && old.read(t.range.clone(), |name| !name.contains('\\')) == Some(true);
+                let delta = inserted.len().wrapping_sub(range.len());
+                return Some(self.retext(at, delta, plain_name));
             }
         }
         self.rescan(range, inserted.len(), |start, limit| {

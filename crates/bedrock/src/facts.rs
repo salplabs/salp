@@ -11,7 +11,7 @@ use crate::index_facts::{
     EVENT_USE_KEYS,
 };
 use crate::index_queries::{
-    embedded_commands, json_parse, lang_analysis, mcfunction_analysis, ActiveContext,
+    json_parse, json_read, lang_analysis, mcfunction_read, shared_embedded_commands, ActiveContext,
     EmbeddedCommands, IndexDatabase, IndexWorkspaceInputs, SourceFile,
 };
 use crate::lightning_cache::{path_has_file_extension, IMAGE_SUFFIXES, TEXTURE_SET_SUFFIX};
@@ -109,6 +109,15 @@ impl<'a> Input<'a> {
         }
     }
 
+    /// [`Self::json`] for one read. Extraction visits every file once, so
+    /// the parses of those nothing else reads go with it.
+    fn read_json(self) -> Arc<JsonDocument> {
+        match self {
+            Self::Session(source) => Arc::clone(source.json()),
+            Self::Database(db, file) => json_read(db, file),
+        }
+    }
+
     fn bytes(self) -> Option<&'a [u8]> {
         match self {
             Self::Session(_) => None,
@@ -117,10 +126,7 @@ impl<'a> Input<'a> {
     }
 
     pub fn kind(self, path: &str, roots: &PackRoots) -> Option<&'static str> {
-        let catalog = indexing_catalog()?;
-        catalog.classify_with_content(catalog.classify_pack_path(path, roots), || {
-            Some(self.json().as_ref())
-        })
+        kind_with(path, roots, || self.json())
     }
 
     /// The rows of this file, without textures its catalogs name.
@@ -135,23 +141,26 @@ impl<'a> Input<'a> {
         if text.is_empty() && self.bytes().is_none() {
             return None;
         }
-        let kind = self.kind(path, roots)?;
+        let document = OnceCell::new();
+        let json = || document.get_or_init(|| self.read_json());
+        let kind = kind_with(path, roots, json)?;
         let parsed = indexes_json(path, text)
-            .then(|| self.json())
+            .then(json)
             .filter(|doc| doc.is_tolerant());
         // Only files whose rules read commands look them up.
-        let embedded = OnceCell::<Arc<EmbeddedCommands>>::new();
+        let embedded = OnceCell::<Option<Arc<EmbeddedCommands>>>::new();
         let commands = |node: Option<salp_json::NodeId>, source: &str| match (self, node) {
             (Self::Session(_), None) => {
                 Arc::new(salp_language_analysis::CommandDocument::parse(text.clone()))
             }
-            (Self::Database(db, file), None) => Arc::clone(mcfunction_analysis(db, file)),
+            (Self::Database(db, file), None) => mcfunction_read(db, file),
             (input, Some(node)) => {
                 let shared = match input {
                     Self::Session(_) => None,
                     Self::Database(db, file) => embedded
-                        .get_or_init(|| embedded_commands(db, file, kind))
-                        .at_node(node)
+                        .get_or_init(|| shared_embedded_commands(db, file, kind))
+                        .as_ref()
+                        .and_then(|commands| commands.at_node(node))
                         .cloned(),
                 };
                 shared.unwrap_or_else(|| {
@@ -195,6 +204,19 @@ impl<'a> Input<'a> {
             }
         }
     }
+}
+
+/// The definition of the file at `path`, whose content is read only when its
+/// path leaves a choice.
+fn kind_with<'d>(
+    path: &str,
+    roots: &PackRoots,
+    json: impl FnOnce() -> &'d Arc<JsonDocument>,
+) -> Option<&'static str> {
+    let catalog = indexing_catalog()?;
+    catalog.classify_with_content(catalog.classify_pack_path(path, roots), || {
+        Some(json().as_ref())
+    })
 }
 
 /// A file that was added, removed or edited.
@@ -366,7 +388,7 @@ fn identifiers_differ(old: Option<&LightningFileEntry>, next: Option<&LightningF
     let content = |entry: &&LightningFileEntry| {
         [ContentKind::Entity, ContentKind::Item, ContentKind::Block]
             .iter()
-            .any(|kind| kind.file_types().contains(&entry.file_type.as_str()))
+            .any(|kind| kind.file_types().contains(&&*entry.file_type))
     };
     let [old, next] = [old, next].map(|entry| entry.filter(content));
     let names = |entry: Option<&LightningFileEntry>| {
@@ -460,7 +482,7 @@ impl Facts {
                 add_components(&mut components, entry);
             }
             if entry.data(TRANSFORMED_KEY).is_some() {
-                marked.push((path.to_owned(), entry.file_type.clone()));
+                marked.push((path.to_owned(), entry.file_type.to_string()));
             }
         }
         self.marked = marked.into();
@@ -594,7 +616,7 @@ impl Facts {
             let affected = || old.into_iter().chain(next.as_deref());
             if affected().any(|entry| {
                 matches!(
-                    entry.file_type.as_str(),
+                    &*entry.file_type,
                     "clientBlock" | "block" | "terrainTexture" | "geometry"
                 )
             }) {
@@ -626,7 +648,7 @@ impl Facts {
         }
         if effect.membership {
             // Only kinds whose rules consult this inventory can gain or
-            // lose rows. Reuse the existing parses even for those files.
+            // lose rows.
             let mut updates = Vec::new();
             let edited: BTreeSet<&str> = changes.iter().map(|c| c.path.as_str()).collect();
             for kind in self.store.kinds().filter(|kind| {
@@ -716,7 +738,7 @@ impl Facts {
         .flat_map(|(db, build)| {
             build.built_outputs.iter().map(move |output| {
                 let path = output.path(db).as_str();
-                let kind = self.store.get(path).map(|entry| entry.file_type.as_str());
+                let kind = self.store.get(path).map(|entry| &*entry.file_type);
                 (path, kind)
             })
         });

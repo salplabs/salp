@@ -1431,8 +1431,8 @@ fn active_schema_context_survives_edits_that_change_none_of_its_inputs() {
         .data("property")
         .is_some_and(|names| names.iter().any(|name| name == "demo:size")));
     let schema = entry
-        .schemas
-        .get("property")
+        .schemas()
+        .and_then(|schemas| schemas.get("property"))
         .and_then(|schemas| schemas.get("demo:size"));
     assert_eq!(
         schema,
@@ -1984,6 +1984,50 @@ fn replaced_results_go_with_the_first_read_or_clone_after_any_number_of_writes()
     drop(snapshots);
     assert!(third[1..].iter().all(|held| held.upgrade().is_none()));
     assert!(third[0].upgrade().is_some());
+}
+
+#[test]
+fn indexing_keeps_no_parse_of_files_only_it_reads() {
+    let mut db = IndexDatabase::default();
+    let events = r#"{"minecraft:entity":{"description":{"identifier":"demo:one"},"events":{"go":{"queue_command":{"command":"/function demo:start"}}}}}"#;
+    let function = SourceFile::new(&mut db, COMMANDS.into(), "tag @s add a".into(), false);
+    let path = "BP/entities/one.json";
+    let entity = SourceFile::new(&mut db, path.into(), events.into(), false);
+    let workspace = workspace(&mut db, vec![function, entity]);
+    let kept = |db: &IndexDatabase, file| db.files.held(&db.source, file).is_some();
+    let tags = |db: &IndexDatabase| {
+        cache_data(db, workspace, "function", None, Some("entityTag")).values["entityTag"].clone()
+    };
+    let calls = |db: &IndexDatabase| {
+        cache_data(db, workspace, "entity", None, Some("functionPath")).values["functionPath"]
+            .clone()
+    };
+    assert_eq!(tags(&db), ["a"]);
+    assert_eq!(calls(&db), ["BP/functions/demo/start.mcfunction"]);
+    assert!(!kept(&db, function) && !kept(&db, entity));
+
+    // The same holds for later texts, and a branch keeps its own answers.
+    let snapshot = db.clone();
+    function.set_revision(&mut db, "tag @s add b".into());
+    entity.set_revision(&mut db, events.replace("start", "next").into());
+    assert_eq!(tags(&db), ["b"]);
+    assert_eq!(calls(&db), ["BP/functions/demo/next.mcfunction"]);
+    assert_eq!(tags(&snapshot), ["a"]);
+    assert_eq!(calls(&snapshot), ["BP/functions/demo/start.mcfunction"]);
+    assert!(!kept(&db, function) && !kept(&snapshot, function));
+    assert_matches_fresh(&db, workspace);
+
+    // What a reader kept is taken, and an editor's text is parsed for all.
+    let held = Arc::clone(mcfunction_analysis(&db, function));
+    assert!(Arc::ptr_eq(&held, &mcfunction_read(&db, function)));
+    function.set_revision(&mut db, "tag @s add c".into());
+    function.set_overlay(&mut db, true);
+    assert_eq!(tags(&db), ["c"]);
+    assert!(kept(&db, function));
+    assert!(Arc::ptr_eq(
+        &mcfunction_read(&db, function),
+        mcfunction_analysis(&db, function)
+    ));
 }
 
 #[test]

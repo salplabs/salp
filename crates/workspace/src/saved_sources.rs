@@ -2,17 +2,112 @@
 //! directory handle. Replacing text copies at most the directory and the
 //! affected page's values, even when a build still sees the previous text.
 //! Neighboring pages that lost most of their files are joined.
+//!
+//! A page keeps its paths in one text, so a file costs its path's bytes and an
+//! offset instead of an allocation, and copying them copies no strings.
 use crate::SourceContent;
 use camino::Utf8Path;
 use salp_fs::{canonical_path_str, is_within, FsMetadata, PathKey, PathStr};
 use std::cmp::Ordering;
 use std::sync::Arc;
 
-const PAGE_SIZE: usize = 256;
+/// An edit under a snapshot copies one page's values and one pointer per page.
+/// For 3,000 to 30,000 files this is where the two together are smallest.
+const PAGE_SIZE: usize = 128;
+
+/// Canonical paths in order, end to end in `text`.
+#[derive(Clone, Debug, Default)]
+struct Paths {
+    text: String,
+    ends: Vec<u32>,
+}
+
+impl Paths {
+    fn len(&self) -> usize {
+        self.ends.len()
+    }
+
+    fn start(&self, at: usize) -> usize {
+        at.checked_sub(1).map_or(0, |last| self.ends[last] as usize)
+    }
+
+    fn get(&self, at: usize) -> &PathStr {
+        PathStr::new(&self.text[self.start(at)..self.ends[at] as usize])
+    }
+
+    fn iter(&self) -> impl Iterator<Item = &PathStr> {
+        (0..self.len()).map(|at| self.get(at))
+    }
+
+    /// The end of the text, once it is known to fit the offsets.
+    fn end(&self) -> u32 {
+        u32::try_from(self.text.len()).expect("a page's paths are below 4 GiB")
+    }
+
+    fn push(&mut self, path: &str) {
+        self.text.push_str(path);
+        self.ends.push(self.end());
+    }
+
+    fn insert(&mut self, at: usize, path: &str) {
+        let start = self.start(at);
+        self.text.insert_str(start, path);
+        self.end();
+        for end in &mut self.ends[at..] {
+            *end += path.len() as u32;
+        }
+        insert_row(&mut self.ends, at, (start + path.len()) as u32);
+        if self.len() == PAGE_SIZE {
+            self.text.shrink_to_fit();
+        }
+    }
+
+    fn remove(&mut self, at: usize) {
+        let range = self.start(at)..self.ends.remove(at) as usize;
+        for end in &mut self.ends[at..] {
+            *end -= range.len() as u32;
+        }
+        self.text.replace_range(range, "");
+    }
+
+    fn split_off(&mut self, at: usize) -> Self {
+        let start = self.start(at);
+        let text = self.text.split_off(start);
+        let mut ends = self.ends.split_off(at);
+        for end in &mut ends {
+            *end -= start as u32;
+        }
+        Self { text, ends }
+    }
+
+    fn append(&mut self, next: &Self) {
+        let start = self.end();
+        self.text.push_str(&next.text);
+        self.end();
+        self.ends.extend(next.ends.iter().map(|end| end + start));
+    }
+
+    /// The paths whose bit is set.
+    fn select(&self, mask: &[bool]) -> Self {
+        let mut kept = Self::default();
+        for (path, _) in self.iter().zip(mask).filter(|(_, &keep)| keep) {
+            kept.push(path.as_str());
+        }
+        kept.shrink_to(0);
+        kept
+    }
+
+    /// Room for `rows` paths of the present average length.
+    fn shrink_to(&mut self, rows: usize) {
+        let text = self.text.len() * rows / self.len().max(1);
+        self.text.shrink_to(text);
+        self.ends.shrink_to(rows);
+    }
+}
 
 #[derive(Clone, Debug, Default)]
 struct Page {
-    keys: Arc<Vec<PathKey>>,
+    keys: Arc<Paths>,
     values: Vec<SourceContent>,
 }
 
@@ -38,19 +133,20 @@ impl SourcePages {
                 .unwrap_or(PAGE_SIZE)
                 .min(PAGE_SIZE - 1)
                 + 1;
-            let mut keys = Vec::with_capacity(count);
+            let mut keys = Paths::default();
+            keys.ends.reserve_exact(count);
             let mut values = Vec::with_capacity(count);
             if len > 0 {
                 starts.push(Arc::from(first.0.as_str()));
             }
-            keys.push(first.0);
+            keys.push(first.0.as_str());
             values.push(first.1);
             for (key, value) in entries.by_ref().take(PAGE_SIZE - 1) {
-                keys.push(key);
+                keys.push(key.as_str());
                 values.push(value);
             }
             // A filtered iterator can promise more than it yields.
-            keys.shrink_to_fit();
+            keys.shrink_to(0);
             values.shrink_to_fit();
             len += keys.len();
             pages.push(Arc::new(Page {
@@ -73,7 +169,7 @@ impl SourcePages {
         self.len == 0
     }
 
-    pub fn iter(&self) -> impl Iterator<Item = (&PathKey, &SourceContent)> {
+    pub fn iter(&self) -> impl Iterator<Item = (&PathStr, &SourceContent)> {
         self.pages
             .iter()
             .flat_map(|page| page.keys.iter().zip(&page.values))
@@ -82,10 +178,11 @@ impl SourcePages {
     /// The page that holds `key` or would receive it, and its place there.
     fn search(&self, key: &PathStr) -> (usize, Result<usize, usize>) {
         let i = self.starts.as_ref().map_or(0, |starts| {
-            search_keys(starts, key, |start| PathStr::new(start)).map_or_else(|i| i, |i| i + 1)
+            search_keys(starts.len(), key, |i| PathStr::new(&starts[i]))
+                .map_or_else(|i| i, |i| i + 1)
         });
         let place = self.pages.get(i).map_or(Err(0), |page| {
-            search_keys(&page.keys, key, PathKey::as_path_str)
+            search_keys(page.keys.len(), key, |j| page.keys.get(j))
         });
         (i, place)
     }
@@ -97,7 +194,7 @@ impl SourcePages {
 
     fn insert_page(&mut self, i: usize, page: Page) {
         if i > 0 {
-            let start = Arc::from(page.keys[0].as_str());
+            let start = Arc::from(page.keys.get(0).as_str());
             Arc::make_mut(self.starts.get_or_insert_default()).insert(i - 1, start);
         }
         self.pages.insert(i, Arc::new(page));
@@ -212,8 +309,10 @@ impl SavedSources {
         if full && i + 1 >= view.pages.len() && (view.pages.is_empty() || j == PAGE_SIZE) {
             // Appending in path order leaves full pages behind.
             let i = view.pages.len();
+            let mut keys = Paths::default();
+            keys.push(key.as_str());
             let page = Page {
-                keys: Arc::new(vec![key]),
+                keys: Arc::new(keys),
                 values: vec![value],
             };
             view.insert_page(i, page);
@@ -245,7 +344,7 @@ impl SavedSources {
             }
             insert_row(stamps, j, stamp);
         }
-        insert_row(Arc::make_mut(&mut page.keys), j, key);
+        Arc::make_mut(&mut page.keys).insert(j, key.as_str());
         insert_row(&mut page.values, j, value);
         true
     }
@@ -299,7 +398,7 @@ impl SavedSources {
                 stamps.append(&mut right);
             }
             let next = Arc::unwrap_or_clone(next);
-            keys.append(&mut Arc::unwrap_or_clone(next.keys));
+            keys.append(&next.keys);
             page.values.extend(next.values);
         }
         let room = keys.len() * 2;
@@ -328,12 +427,12 @@ impl SavedSources {
         let pages = &self.view.pages[start..];
         if pages
             .first()
-            .is_none_or(|page| !is_within(page.keys[j].as_str(), root.as_str()))
+            .is_none_or(|page| !is_within(page.keys.get(j).as_str(), root.as_str()))
         {
             return start..start;
         }
         let count =
-            pages[1..].partition_point(|page| is_within(page.keys[0].as_str(), root.as_str()));
+            pages[1..].partition_point(|page| is_within(page.keys.get(0).as_str(), root.as_str()));
         start..start + 1 + count
     }
 
@@ -348,7 +447,7 @@ impl SavedSources {
         for i in self.scope(root) {
             let keys = &self.view.pages[i].keys;
             for (key, stamp) in keys.iter().zip(&mut self.stamps[i]) {
-                if matches(key) {
+                if matches(key.as_str().into()) {
                     *stamp = None;
                 }
             }
@@ -367,14 +466,14 @@ impl SavedSources {
         self.retain_pages(self.scope(root), |key| !matches(key))
     }
 
-    pub fn retain(&mut self, keep: impl Fn(&PathKey) -> bool) -> bool {
+    pub fn retain(&mut self, keep: impl Fn(&Utf8Path) -> bool) -> bool {
         self.retain_pages(0..self.view.pages.len(), keep)
     }
 
     fn retain_pages(
         &mut self,
         range: std::ops::Range<usize>,
-        keep: impl Fn(&PathKey) -> bool,
+        keep: impl Fn(&Utf8Path) -> bool,
     ) -> bool {
         let before = self.view.len;
         for i in range.rev() {
@@ -382,7 +481,7 @@ impl SavedSources {
             let mut mask = [false; PAGE_SIZE];
             let mut kept = 0;
             for (bit, key) in mask.iter_mut().zip(keys.iter()) {
-                *bit = keep(key);
+                *bit = keep(key.as_str().into());
                 kept += usize::from(*bit);
             }
             if kept == keys.len() {
@@ -401,7 +500,7 @@ impl SavedSources {
                 let mut bits = mask.iter();
                 column.retain(|_| *bits.next().unwrap());
             }
-            apply(Arc::make_mut(&mut page.keys), &mask);
+            page.keys = Arc::new(page.keys.select(&mask));
             apply(&mut page.values, &mask);
             apply(&mut self.stamps[i], &mask);
             self.compact(i);
@@ -413,15 +512,15 @@ impl SavedSources {
 /// Unlike the standard search this branches on every comparison. Comparing
 /// paths is slow, and the processor can start on the next one before the last
 /// has finished.
-fn search_keys<K>(
-    keys: &[K],
+fn search_keys<'a>(
+    len: usize,
     key: &PathStr,
-    text: impl Fn(&K) -> &PathStr,
+    text: impl Fn(usize) -> &'a PathStr,
 ) -> Result<usize, usize> {
-    let (mut low, mut high) = (0, keys.len());
+    let (mut low, mut high) = (0, len);
     while low < high {
         let mid = low + (high - low) / 2;
-        match text(&keys[mid]).cmp(key) {
+        match text(mid).cmp(key) {
             Ordering::Less => low = mid + 1,
             Ordering::Greater => high = mid,
             Ordering::Equal => return Ok(mid),
@@ -443,7 +542,7 @@ pub(crate) fn host_prefix(path: &PathKey) -> bool {
     path.as_str().starts_with('/') || path.as_str().as_bytes().get(1) == Some(&b':')
 }
 
-fn subtree(root: &PathKey) -> impl Fn(&PathKey) -> bool + '_ {
+fn subtree(root: &PathKey) -> impl Fn(&Utf8Path) -> bool + '_ {
     let host = host_prefix(root);
     move |key| {
         if host {
@@ -458,6 +557,72 @@ fn subtree(root: &PathKey) -> impl Fn(&PathKey) -> bool + '_ {
 mod tests {
     use super::*;
     use std::collections::BTreeMap;
+
+    fn rows(view: &SourcePages) -> impl Iterator<Item = (&str, &SourceContent)> {
+        view.iter().map(|(key, value)| (key.as_str(), value))
+    }
+
+    fn is_items(path: &PathStr) -> bool {
+        is_within(path.as_str(), "BP/items")
+    }
+
+    #[test]
+    fn page_paths_match_a_list_of_strings() {
+        let mut paths = Paths::default();
+        let mut plain = Vec::<String>::new();
+        let check = |paths: &Paths, plain: &[String]| {
+            assert!(paths.iter().map(PathStr::as_str).eq(plain));
+            assert_eq!(paths.end() as usize, paths.text.len());
+        };
+        for i in 0..PAGE_SIZE {
+            let (at, path) = (i * 7 % (i + 1), format!("雪/x{}", "a".repeat(i % 5)));
+            paths.insert(at, &path);
+            plain.insert(at, path);
+            check(&paths, &plain);
+        }
+        assert_eq!(paths.ends.capacity(), PAGE_SIZE);
+        assert_eq!(paths.text.capacity(), paths.text.len());
+        let mut right = paths.split_off(50);
+        let mut plain_right = plain.split_off(50);
+        check(&paths, &plain);
+        for at in [0, 20, right.len() - 3] {
+            right.remove(at);
+            plain_right.remove(at);
+            check(&right, &plain_right);
+        }
+        paths.append(&right);
+        plain.append(&mut plain_right);
+        check(&paths, &plain);
+        let mask = (0..plain.len()).map(|i| i % 3 == 1).collect::<Vec<_>>();
+        let mut bits = mask.iter();
+        plain.retain(|_| *bits.next().unwrap());
+        check(&paths.select(&mask), &plain);
+        check(&paths.split_off(paths.len()), &[]);
+    }
+
+    #[test]
+    #[cfg(target_pointer_width = "64")]
+    fn a_saved_file_costs_its_path_an_offset_and_its_source() {
+        assert_eq!(size_of::<SourceContent>(), 24);
+        let key = |i: usize| PathKey::new(format!("BP/entities/{i:05}.json"));
+        let mut one_by_one = SavedSources::default();
+        for i in 0..1000 {
+            one_by_one.insert(key(i), "{}".into(), None);
+        }
+        let bulk = SourcePages::from_sorted((0..1000).map(|i| (key(i), "{}".into())));
+        for view in [&bulk, &*one_by_one.view] {
+            assert!(rows(view).eq(rows(&bulk)));
+            for page in view
+                .pages
+                .iter()
+                .filter(|page| page.values.len() == PAGE_SIZE)
+            {
+                assert_eq!(page.keys.text.capacity(), PAGE_SIZE * 22);
+                assert_eq!(page.keys.ends.capacity(), PAGE_SIZE);
+                assert_eq!(page.values.capacity(), PAGE_SIZE);
+            }
+        }
+    }
 
     #[test]
     fn stamps_keep_every_bit_without_padding() {
@@ -493,8 +658,8 @@ mod tests {
         files.invalidate(&root);
         assert!(Arc::ptr_eq(&old, &files.view));
         for (path, _) in old.iter() {
-            let stamp = files.get(path.as_path_str()).unwrap().1;
-            assert_eq!(stamp.is_none(), path.starts_with("BP/items"));
+            let stamp = files.get(path).unwrap().1;
+            assert_eq!(stamp.is_none(), is_items(path));
         }
         assert!(files.forget(&root));
         assert_eq!(files.view.len(), 2400);
@@ -502,10 +667,10 @@ mod tests {
         assert!(files
             .view
             .iter()
-            .eq(old.iter().filter(|(p, _)| !p.starts_with("BP/items"))));
+            .eq(old.iter().filter(|(path, _)| !is_items(path))));
         for (path, _) in files.view.iter() {
-            let stamp = files.get(path.as_path_str()).unwrap().1.unwrap();
-            assert_eq!(path.file_name().unwrap(), format!("{:04}", stamp.len));
+            let stamp = files.get(path).unwrap().1.unwrap();
+            assert!(path.as_str().ends_with(&format!("/{:04}", stamp.len)));
         }
     }
 
@@ -519,12 +684,12 @@ mod tests {
             assert!((1..=PAGE_SIZE).contains(&page.keys.len()));
             assert_eq!(page.keys.len(), page.values.len());
             assert!(stamps.is_empty() || stamps.len() == page.keys.len());
-            assert!(page.keys.capacity().max(page.values.capacity()) <= PAGE_SIZE);
+            assert!(page.keys.ends.capacity().max(page.values.capacity()) <= PAGE_SIZE);
         }
         for (start, pages) in starts.iter().zip(view.pages.windows(2)) {
             let start = PathStr::new(start);
-            assert!(pages[0].keys.last().unwrap().as_path_str() < start);
-            assert!(start <= pages[1].keys[0].as_path_str());
+            assert!(pages[0].keys.get(pages[0].keys.len() - 1) < start);
+            assert!(start <= pages[1].keys.get(0));
         }
     }
 
@@ -589,10 +754,9 @@ mod tests {
             }
             if step % 250 == 0 {
                 check_pages(&files);
-                assert!(files
-                    .view
+                assert!(rows(&files.view).eq(expected
                     .iter()
-                    .eq(expected.iter().map(|(key, (value, _))| (key, value))));
+                    .map(|(key, (value, _))| (key.as_str(), value))));
                 for (path, (source, stamp)) in &expected {
                     let found = files.get(path.as_path_str());
                     assert_eq!(found, Some((source, stamp.clone())));
@@ -600,9 +764,9 @@ mod tests {
                 held.push_back((files.view.clone(), expected.clone()));
                 if held.len() > 3 {
                     let (view, then) = held.pop_front().unwrap();
-                    assert!(view
-                        .iter()
-                        .eq(then.iter().map(|(key, (value, _))| (key, value))));
+                    assert!(
+                        rows(&view).eq(then.iter().map(|(key, (value, _))| (key.as_str(), value)))
+                    );
                 }
             }
         }
@@ -626,9 +790,11 @@ mod tests {
             }
             check_pages(&files);
             assert_eq!(files.view.len(), 200);
-            assert!(files.view.pages.len() <= 4);
-            let room = |page: &Arc<Page>| page.keys.capacity() + page.values.capacity();
+            assert!(files.view.pages.len() <= 8);
+            let room = |page: &Arc<Page>| page.keys.ends.capacity() + page.values.capacity();
             assert!(files.view.pages.iter().map(room).sum::<usize>() <= 4 * 400);
+            let text = |page: &Arc<Page>| page.keys.text.capacity();
+            assert!(files.view.pages.iter().map(text).sum::<usize>() <= 4 * 200 * 13);
             for n in (0..20_000).step_by(100) {
                 assert!(files.get(key(n).as_path_str()).unwrap().1.is_some());
             }
@@ -665,14 +831,11 @@ mod tests {
                     );
                 }
             }
-            assert!(before
-                .iter()
-                .eq(held.iter().map(|(key, (value, _))| (key, value))));
+            assert!(rows(&before).eq(held.iter().map(|(key, (value, _))| (key.as_str(), value))));
             assert_eq!(files.view.len(), expected.len());
-            assert!(files
-                .view
+            assert!(rows(&files.view).eq(expected
                 .iter()
-                .eq(expected.iter().map(|(key, (value, _))| (key, value))));
+                .map(|(key, (value, _))| (key.as_str(), value))));
             for (path, (source, stamp)) in &expected {
                 assert_eq!(files.get(path.as_path_str()), Some((source, stamp.clone())));
             }
@@ -695,7 +858,7 @@ mod tests {
             );
             expected.insert(path, "old".into());
         }
-        assert!(files.view.iter().eq(expected.iter()));
+        assert!(rows(&files.view).eq(expected.iter().map(|(key, value)| (key.as_str(), value))));
         let before = files.view.clone();
         files.insert("BP/1000.json".into(), "new".into(), None);
         assert_eq!(
@@ -729,7 +892,7 @@ mod tests {
         }
         files.retain(|p| p.starts_with("BP") && p.as_str().ends_with("3.json"));
         expected.retain(|p, _| p.as_str().ends_with("3.json"));
-        assert!(files.view.iter().eq(expected.iter()));
+        assert!(rows(&files.view).eq(expected.iter().map(|(key, value)| (key.as_str(), value))));
         assert_eq!(files.view.len(), expected.len());
         for path in expected.keys() {
             let i = files.get(path.as_path_str()).unwrap().1.unwrap().len;

@@ -1,7 +1,7 @@
 use super::{
     collect_enum_values, dedup_json_values, specialize_format_version_schema, BedrockCatalog,
-    BedrockCompletionTarget, BedrockDynamicProperty, CompletionValueMetadataBuilder,
-    EmbeddedLanguageActivation, EmbeddedMcfunctionLeadingSlash, SchemaMetadata, TestValidator,
+    BedrockCompletionTarget, BedrockDynamicProperty, EmbeddedLanguageActivation,
+    EmbeddedMcfunctionLeadingSlash, SchemaMetadata, TestValidator,
     MAX_SCHEMA_PROPERTY_TRAVERSAL_NODES,
 };
 use salp_json::{JsonPathSegment, Severity};
@@ -115,7 +115,7 @@ fn manifest_translation_schema_matches_literal_text() {
             schema,
             "general/reference/translationKey.json",
             &json!("Hello there"),
-            &mut HashSet::new(),
+            &mut HashSet::default(),
         ),
         Some(true)
     );
@@ -124,7 +124,7 @@ fn manifest_translation_schema_matches_literal_text() {
             schema,
             "general/reference/translationKey.json",
             &json!("pack.name"),
-            &mut HashSet::new(),
+            &mut HashSet::default(),
         ),
         Some(true)
     );
@@ -1548,10 +1548,6 @@ fn bundled_catalogs_share_raw_schemas_and_isolate_context_caches() {
         &second.schemas.projected,
     ));
     assert!(!std::sync::Arc::ptr_eq(
-        &first.schemas.completion_values,
-        &second.schemas.completion_values,
-    ));
-    assert!(!std::sync::Arc::ptr_eq(
         &first.validators,
         &second.validators,
     ));
@@ -2698,7 +2694,7 @@ fn dynamic_metadata_preserves_literals_and_selects_matching_schema_branches() {
     catalog.collect_schema_metadata(
         ir(&json!({ "enum": [true, 1, "ready"], "const": false })).get(),
         "animation/main.json",
-        &mut HashSet::new(),
+        &mut HashSet::default(),
         &mut metadata,
     );
     let mut literals = metadata
@@ -2738,7 +2734,7 @@ fn dynamic_metadata_preserves_literals_and_selects_matching_schema_branches() {
         schema.get(),
         "animation/main.json",
         Some(&json!({})),
-        &mut HashSet::new(),
+        &mut HashSet::default(),
         &mut metadata,
         &mut found,
     );
@@ -2999,7 +2995,7 @@ fn repeated_properties_keep_first_metadata_and_merge_required_in_both_sinks() {
             "animation/main.json",
             &[],
             None::<&serde_json::Value>,
-            &mut HashSet::new(),
+            &mut HashSet::default(),
             &mut properties,
             &mut budget,
             recursive,
@@ -3064,7 +3060,7 @@ fn properties_at_location_only_advertise_the_matching_union_branch() {
         "animation/main.json",
         &[],
         Some(&json!({"kind": "demo"})),
-        &mut HashSet::new(),
+        &mut HashSet::default(),
         &mut properties,
         &mut budget,
         false,
@@ -3229,7 +3225,7 @@ fn completion_collects_all_bundled_schema_keyword_shapes() {
         "animation/main.json",
         &[],
         Some(&instance),
-        &mut HashSet::new(),
+        &mut HashSet::default(),
         &mut properties,
         &mut budget,
         false,
@@ -3279,7 +3275,7 @@ fn completion_collects_all_bundled_schema_keyword_shapes() {
             "animation/main.json",
             &path,
             Some(&instance),
-            &mut HashSet::new(),
+            &mut HashSet::default(),
             &mut nested,
             &mut budget,
             false,
@@ -3295,7 +3291,7 @@ fn completion_collects_all_bundled_schema_keyword_shapes() {
         "manifest/main.json",
         &[],
         Some(&json!({})),
-        &mut HashSet::new(),
+        &mut HashSet::default(),
         &mut referenced,
         &mut budget,
         false,
@@ -3346,31 +3342,27 @@ fn completion_collects_all_bundled_schema_keyword_shapes() {
     assert!(metadata.deprecated && metadata.do_not_suggest && metadata.read_only);
     assert_eq!(metadata.sort_text.as_deref(), Some("001"));
 
-    let mut completion_values = CompletionValueMetadataBuilder::new(&catalog.schemas);
+    let values = ir(&json!({
+        "type":"string",
+        "default":"default",
+        "defaultSnippets":[{"body":"snippet"}],
+        "examples":["example"],
+        "enum":["enum"]
+    }));
+    let mut menu = super::value_menu::ValueMenu::default();
     catalog.collect_schema_metadata(
-        ir(&json!({
-            "type":"string",
-            "default":"default",
-            "defaultSnippets":[{"body":"snippet"}],
-            "examples":["example"],
-            "enum":["enum"]
-        }))
-        .get(),
+        values.get(),
         "animation/main.json",
-        &mut HashSet::new(),
-        &mut completion_values,
+        &mut HashSet::default(),
+        &mut menu,
     );
-    let completion_values = completion_values.finish();
-    for expected in ["default", "enum", "example", "snippet"] {
-        assert!(
-            completion_values
-                .options
-                .items
-                .iter()
-                .any(|option| completion_values.options.display(option) == expected),
-            "missing value completion {expected}"
-        );
-    }
+    let offered: Vec<_> = menu
+        .page("", 8)
+        .options
+        .into_iter()
+        .map(|option| option.value)
+        .collect();
+    assert_eq!(offered, ["default", "enum", "example", "snippet"]);
 
     let dynamic = catalog.schema_property(
         "dynamic",
@@ -4025,7 +4017,7 @@ fn editor_metadata_exposes_validation_keywords_and_examples() {
         }))
         .get(),
         "animation/main.json",
-        &mut HashSet::new(),
+        &mut HashSet::default(),
         &mut metadata,
     );
     let property = metadata.into_property("speed");
@@ -4046,7 +4038,7 @@ fn editor_metadata_exposes_validation_keywords_and_examples() {
     catalog.collect_schema_metadata(
         ir(&json!({ "type": "integer", "maximum": 4, "exclusiveMaximum": true })).get(),
         "animation/main.json",
-        &mut HashSet::new(),
+        &mut HashSet::default(),
         &mut legacy,
     );
     let legacy = legacy.into_property("count").constraints;

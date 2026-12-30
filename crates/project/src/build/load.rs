@@ -272,7 +272,10 @@ pub(crate) async fn capture_build_snapshot(
     }
     let inventory = sources.shared_file_states();
     let inventory = inventory.as_map();
-    let mut previous = inventory.iter().peekable();
+    let mut previous = inventory
+        .iter()
+        .map(|(path, state)| (path.as_path_str(), state))
+        .peekable();
     let mut effective = snapshot.entries().peekable();
     let mut states = Vec::with_capacity(kept.len());
     for (path, modified_ns) in &kept {
@@ -309,9 +312,10 @@ pub(crate) async fn capture_build_snapshot(
 
 /// Value of `key` in a sorted map iterator advanced in key order.
 fn advance_to<'a, V>(
-    entries: &mut std::iter::Peekable<impl Iterator<Item = (&'a PathKey, &'a V)>>,
+    entries: &mut std::iter::Peekable<impl Iterator<Item = (&'a salp_fs::PathStr, &'a V)>>,
     key: &PathKey,
 ) -> Option<&'a V> {
+    let key = key.as_path_str();
     while entries.next_if(|(entry, _)| *entry < key).is_some() {}
     entries
         .next_if(|(entry, _)| *entry == key)

@@ -67,6 +67,17 @@ impl Node {
         template: Template(JigsawTemplateView);
     }
 
+    /// The commands of this text, if some reader kept them.
+    pub fn held_commands(&self) -> Option<&Arc<CommandDocument>> {
+        let mut node = self;
+        loop {
+            match node.text.get()? {
+                TextAnalysis::Commands(commands) => return Some(commands),
+                _ => node = node.other.get()?,
+            }
+        }
+    }
+
     /// The slot of a later text: empty unless something may carry over.
     fn succeed(&self) -> OnceLock<Arc<Self>> {
         let embedded = self.embedded.get().or(self.previous_embedded.as_ref());
@@ -143,6 +154,12 @@ impl FileTable {
             current: OnceLock::from(Arc::clone(self.pages(db))),
             parked: Mutex::default(),
         }
+    }
+
+    /// What was kept for the text `file` has in `db`; makes no slot.
+    pub fn held(&self, db: &Database, file: SourceFile) -> Option<&Node> {
+        let page = self.pages(db)[file.index() / PAGE].get()?;
+        page.0[file.index() % PAGE].get().map(Arc::as_ref)
     }
 
     /// The results for the text `file` has in `db`.

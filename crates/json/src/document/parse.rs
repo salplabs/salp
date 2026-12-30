@@ -13,8 +13,8 @@ use std::sync::Arc;
 use salp_syntax::{Comment, CommentKind, Span, Trivia};
 
 use super::{
-    node_text, Arena, JsonDocument, JsonIssue, JsonIssueKind, JsonKind, Node, DUPLICATES, ESCAPED,
-    FLOAT, INCOMPLETE, INLINE, MAX_NESTING, SHADOWED,
+    node_text, Arena, JsonDocument, JsonIssue, JsonIssueKind, JsonKind, Node, Notes, DUPLICATES,
+    ESCAPED, FLOAT, INCOMPLETE, INLINE, MAX_NESTING, SHADOWED,
 };
 use crate::source::{JsonSourceToken, JsonSourceTokenKind};
 use salp_syntax::decode_escaped;
@@ -204,24 +204,29 @@ impl<'s, 't> Parser<'s, 't> {
                 projected: false,
                 shift: Default::default(),
                 source,
-                arena: Arc::new(super::Arena {
-                    issues: vec![JsonIssue::new(JsonIssueKind::TooLarge, Span::empty(0))],
-                    ..Default::default()
-                }),
+                arena: Arc::default(),
+                notes: Notes::shared(
+                    Trivia::default(),
+                    vec![JsonIssue::new(JsonIssueKind::TooLarge, Span::empty(0))],
+                ),
             };
         }
-        let arena = Self::parse_arena(&source, tokens);
+        let (arena, notes) = Self::parse_arena(&source, tokens);
         JsonDocument {
             projected: false,
             shift: Default::default(),
             source,
             arena: Arc::new(arena),
+            notes: Notes::shared(notes.trivia, notes.issues),
         }
     }
 
     /// The caller checks the source fits byte offsets. For a subtree
     /// splice this borrows directly from the new revision.
-    pub(super) fn parse_arena(source: &str, tokens: Option<&mut Vec<JsonSourceToken>>) -> Arena {
+    pub(super) fn parse_arena(
+        source: &str,
+        tokens: Option<&mut Vec<JsonSourceToken>>,
+    ) -> (Arena, Notes) {
         // Typical Bedrock files average one node per ~12 source bytes.
         // Cap the estimate so one huge string cannot over-reserve.
         let mut parser = Parser::new(source, tokens);
@@ -254,12 +259,8 @@ impl<'s, 't> Parser<'s, 't> {
 
     /// Parse just the edited token, without wrapping it in a temporary
     /// array or object. Use the same scalar decoder as a complete parse.
-    pub(super) fn parse_scalar(
-        source: &str,
-        kind: JsonKind,
-        tokens: Option<&mut Vec<JsonSourceToken>>,
-    ) -> Option<Arena> {
-        let mut parser = Parser::new(source, tokens);
+    pub(super) fn parse_scalar(source: &str, kind: JsonKind) -> Option<Arena> {
+        let mut parser = Parser::new(source, None);
         let token = parser.next();
         if token.start != 0
             || token.end as usize != source.len()
@@ -275,17 +276,21 @@ impl<'s, 't> Parser<'s, 't> {
         } else if node.kind() != kind {
             return None;
         }
-        Some(parser.finish())
+        Some(parser.finish().0)
     }
 
-    fn finish(self) -> Arena {
-        Arena {
-            nodes: self.nodes,
-            strings: self.strings,
-            escapes: self.escapes,
-            trivia: Trivia::from_comments(self.comments),
-            issues: self.issues,
-        }
+    fn finish(self) -> (Arena, Notes) {
+        (
+            Arena {
+                nodes: self.nodes,
+                strings: self.strings,
+                escapes: self.escapes,
+            },
+            Notes {
+                trivia: Trivia::from_comments(self.comments),
+                issues: self.issues,
+            },
+        )
     }
 
     /// The tokens of `source` that start before `limit`, as a parse with

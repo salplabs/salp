@@ -1254,7 +1254,6 @@ fn string_edit_cannot_reuse_syntax_across_delimiters_or_errors() {
         (r#"["abc"]"#, r#"["a"c"]"#),
         (r#"["abc"]"#, r#"["a\c"]"#),
         (r#"["abc"]"#, "[\"a\nc\"]"),
-        (r#"["abc"#, r#"["abd"#),
         (r#"{"a":1,"b":2}"#, r#"{"a":1,"a":2}"#),
         (r#"{"a":"\u0061"}"#, r#"{"a":"\u0062"}"#),
     ] {
@@ -1324,18 +1323,14 @@ fn scalar_splices_use_full_lexer_rules_without_a_wrapper() {
     ] {
         let old = r#"{"key":"a\tb","n":1234,"next":"\n"}"#;
         let new = old.replace(from, to);
-        let (doc, tokens) = JsonDocument::parse_with_tokens(old);
-        let result = doc
-            .reparse(
-                Some(&tokens),
-                new.as_str().into(),
-                TextChange::between(old, &new).unwrap(),
-            )
+        let index = crate::JsonSourceIndex::scan(old);
+        let (updated, tokens, bytes) = doc(old)
+            .reparse_revision(new.as_str().into(), Some(&index))
             .unwrap();
         let (parsed, expected) = JsonDocument::parse_with_tokens(new.as_str());
-        assert_eq!(result.document, parsed);
-        assert_eq!(result.tokens.unwrap(), expected);
-        assert_eq!(result.reparsed_nodes, 1);
+        assert_eq!(updated, parsed);
+        assert_eq!(tokens.unwrap().tokens(), expected);
+        assert!(bytes <= to.len());
     }
 }
 

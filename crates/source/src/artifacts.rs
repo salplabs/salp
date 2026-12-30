@@ -3,10 +3,10 @@
 //! The build and language engines of one root run on separate database
 //! instances, but read the same revisions (the workspace source owner
 //! hands both the same `Revision`). The store maps a source allocation to
-//! the live parse of it, so whichever engine parses a revision first, the
-//! other reuses that document instead of parsing again. Entries are weak:
-//! the store keeps nothing alive; a parse lives as long as a database or a
-//! module holds it. Keys are allocation addresses validated against the
+//! the live parse of it, so an engine reuses a document the other holds
+//! instead of parsing again. Entries are weak: the store keeps nothing
+//! alive; a parse lives as long as a database or a module holds it, and an
+//! index over closed files holds none. Keys are allocation addresses validated against the
 //! document's own source, so equal text in another allocation is a miss,
 //! never a wrong hit.
 //!

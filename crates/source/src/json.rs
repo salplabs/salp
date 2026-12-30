@@ -146,6 +146,21 @@ pub fn json_document(db: &Database, file: SourceFile) -> Arc<JsonDocument> {
     parse_shared(db, file.revision(db))
 }
 
+/// The document of `file` for a reader that takes what it needs and moves on,
+/// such as an index over every file. A parse someone holds is reused. An
+/// edited file is parsed or spliced once and kept, as [`json_parse`] does.
+/// Any other parse belongs to the caller alone, so reading a closed file
+/// leaves nothing behind. This does not wait for a parse still being made.
+pub fn json_read(db: &Database, file: SourceFile) -> Arc<JsonDocument> {
+    if let Some(parse) = file.held_parse(db) {
+        return Arc::clone(parse.document());
+    }
+    if *file.overlay(db) || file.parse_base(db).is_some() {
+        return Arc::clone(json_parse(db, file).document());
+    }
+    parse_shared(db, file.revision(db))
+}
+
 /// The parse another engine of this root already holds, else a new one it can
 /// find in turn.
 fn parse_shared(db: &Database, source: &crate::Revision) -> Arc<JsonDocument> {
@@ -201,6 +216,34 @@ mod tests {
         assert!(parsed.document().revision().same(&rev));
         assert_eq!(parsed.tokens().unwrap().tokens().len(), 3);
         assert_eq!(parsed.document().source().as_ptr(), rev.as_ptr());
+    }
+
+    #[test]
+    fn reading_a_closed_file_keeps_no_parse() {
+        let mut db = crate::Database::new().with_editor_tokens();
+        let file = SourceFile::new(&mut db, "a.json".into(), "[42]".into(), false);
+        let read = json_read(&db, file);
+        assert!(file.held_parse(&db).is_none());
+        let gone = Arc::downgrade(&read);
+        drop(read);
+        assert!(gone.upgrade().is_none());
+
+        // A parse someone holds is reused.
+        let held = Arc::clone(json_parse(&db, file).document());
+        assert!(Arc::ptr_eq(&held, &json_read(&db, file)));
+
+        // An edited file keeps its parse, so it is spliced once.
+        let base = ParseBase::json(held, json_parse(&db, file).tokens().cloned());
+        file.set_revision(&mut db, "[43]".into());
+        crate::set_parse_base(&mut db, file, Some(base));
+        let spliced = json_read(&db, file);
+        let parse = file.held_parse(&db).unwrap();
+        assert!(Arc::ptr_eq(&spliced, parse.document()));
+
+        file.set_revision(&mut db, "[44]".into());
+        file.set_overlay(&mut db, true);
+        json_read(&db, file);
+        assert!(file.held_parse(&db).is_some());
     }
 
     #[test]

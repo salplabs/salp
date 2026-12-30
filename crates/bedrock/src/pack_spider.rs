@@ -428,8 +428,11 @@ impl KindTable {
                 if let Some(values) = entry.value().data("texturePath") {
                     raw.extend(values.iter().map(str::to_owned));
                 }
-                if !entry.resolved_texture_paths.is_empty() {
-                    append_unique(&mut resolved, entry.resolved_texture_paths.iter().cloned());
+                if !entry.resolved_texture_paths().is_empty() {
+                    append_unique(
+                        &mut resolved,
+                        entry.resolved_texture_paths().iter().cloned(),
+                    );
                 }
             }
             resolved.extend(raw);
@@ -686,7 +689,7 @@ impl LightningStore {
 
     pub(crate) fn insert_shared(&mut self, path: String, entry: SharedLightningEntry) {
         self.flat = OnceLock::new();
-        let target_kind = entry.file_type.clone();
+        let target_kind = entry.file_type.to_string();
         // If `path` already existed under a different kind, remove it there first.
         let mut empty_kind = None;
         for (kind, table) in &mut self.by_kind {
@@ -905,7 +908,7 @@ impl LightningStore {
             }
             append_unique(
                 &mut resolved_texture_paths,
-                entry.resolved_texture_paths.iter().cloned(),
+                entry.resolved_texture_paths().iter().cloned(),
             );
         }
         let mut result: BTreeMap<String, Vec<String>> = merged
@@ -939,14 +942,14 @@ pub(crate) fn entry_values_for_key(entry: &LightningFileEntry, key: &str) -> Vec
             .map(LightningValues::to_vec)
             .unwrap_or_default();
     }
-    if entry.resolved_texture_paths.is_empty() {
+    if entry.resolved_texture_paths().is_empty() {
         return entry
             .data("texturePath")
             .map(LightningValues::to_vec)
             .unwrap_or_default();
     }
     let mut stable = UniqueList::new();
-    append_unique(&mut stable, entry.resolved_texture_paths.iter().cloned());
+    append_unique(&mut stable, entry.resolved_texture_paths().iter().cloned());
     if let Some(raw) = entry.data("texturePath") {
         append_unique(&mut stable, raw.iter().map(str::to_owned));
     }
@@ -1046,14 +1049,13 @@ fn resolve_entry_textures(
     feature_group_paths.extend(sidecars);
     let paths = paths.into_vec();
     let feature_group_paths = feature_group_paths.into_vec();
-    if entry.resolved_texture_paths == paths
-        && entry.feature_group_texture_paths == feature_group_paths
+    if entry.resolved_texture_paths() == paths
+        && entry.feature_group_texture_paths() == feature_group_paths
     {
         return entry.clone();
     }
     let mut value = entry.value().clone();
-    value.resolved_texture_paths = paths;
-    value.feature_group_texture_paths = feature_group_paths;
+    value.set_texture_paths(paths, feature_group_paths);
     SharedLightningEntry::new(value)
 }
 
@@ -1208,10 +1210,10 @@ impl TextureCatalogs {
         };
         let mut catalogs = Self::default();
         for (path, entry) in entries {
-            if keys.contains_key(&entry.file_type) {
+            if keys.contains_key(&*entry.file_type) {
                 catalogs
                     .entries
-                    .entry(entry.file_type.clone())
+                    .entry(entry.file_type.to_string())
                     .or_default()
                     .push((path.to_owned(), entry.clone()));
             }
@@ -2054,7 +2056,7 @@ pub(crate) fn incoming_files<'a>(store: &'a LightningStore, path: &str) -> BTree
     let target = store.get(path);
     let kind = target.map_or_else(
         || Cow::Owned(store.classify(path)),
-        |entry| Cow::Borrowed(entry.file_type.as_str()),
+        |entry| Cow::Borrowed(&*entry.file_type),
     );
     let mut incoming = BTreeSet::new();
     for (source_kind, table) in &store.by_kind {
@@ -2116,7 +2118,7 @@ pub(crate) fn incoming_files<'a>(store: &'a LightningStore, path: &str) -> BTree
         if resolves_textures(source_kind) {
             for (source, entry) in table.entries_iter() {
                 if entry
-                    .feature_group_texture_paths
+                    .feature_group_texture_paths()
                     .iter()
                     .any(|texture| texture == path)
                 {
@@ -2193,7 +2195,7 @@ fn entry_neighbors<S: GroupSource + ?Sized>(
 
     connected.extend(
         entry
-            .feature_group_texture_paths
+            .feature_group_texture_paths()
             .iter()
             .map(|texture| source.resolve_path(path, texture)),
     );
@@ -2225,7 +2227,7 @@ pub(crate) fn feature_group_for_path_with_classification<S: GroupSource + ?Sized
     while let Some(path) = queue.pop_front() {
         let entry = store.entry(&path);
         let kind = entry
-            .map(|e| e.file_type.clone())
+            .map(|e| e.file_type.to_string())
             .unwrap_or_else(|| classify(&path));
         let identifiers = entry
             .and_then(|e| e.data("identifier"))
@@ -2252,7 +2254,7 @@ pub(crate) fn feature_group_for_path_with_classification<S: GroupSource + ?Sized
         });
 
         if let Some(entry) = entry {
-            for texture_path in &entry.feature_group_texture_paths {
+            for texture_path in entry.feature_group_texture_paths() {
                 let priority = texture_priority.len();
                 texture_priority
                     .entry(store.resolve_path(&path, texture_path))
@@ -2834,7 +2836,7 @@ pub(crate) fn feature_groups_with_graph_and_classification(
                     Some(flat.entry(id.index()))
                 };
                 let kind = entry
-                    .map(|item| item.file_type.clone())
+                    .map(|item| item.file_type.to_string())
                     .unwrap_or_else(|| classify(&path));
                 let identifiers = entry
                     .and_then(|item| item.data("identifier"))
@@ -2858,7 +2860,7 @@ pub(crate) fn feature_groups_with_graph_and_classification(
                     owned: None,
                 });
                 if let Some(entry) = entry {
-                    for texture_path in &entry.feature_group_texture_paths {
+                    for texture_path in entry.feature_group_texture_paths() {
                         let priority = texture_priority.len();
                         texture_priority
                             .entry(texture_path.clone())
@@ -2912,7 +2914,7 @@ pub(crate) fn feature_groups_with_graph_and_classification(
 fn member_kind<S: GroupSource + ?Sized>(source: &S, path: &str) -> String {
     source
         .entry(path)
-        .map(|entry| entry.file_type.clone())
+        .map(|entry| entry.file_type.to_string())
         .unwrap_or_else(|| source.classify(path))
 }
 
@@ -2964,7 +2966,7 @@ mod tests {
     }
 
     fn entry(file_type: &str, data: BTreeMap<&str, Vec<&str>>) -> LightningFileEntry {
-        LightningFileEntry::from_data(file_type, data)
+        LightningFileEntry::from_data(file_type.to_owned(), data)
     }
 
     fn authored(
@@ -2993,7 +2995,7 @@ mod tests {
         );
         store.insert(
             path.into(),
-            LightningFileEntry::from_parts(file_type, data, values),
+            LightningFileEntry::from_parts(file_type.to_owned(), data, values),
         );
     }
 
@@ -4186,10 +4188,13 @@ mod tests {
     fn feature_group_textures_keep_native_resolution_order() {
         let mut store = LightningStore::default();
         let mut block = entry("block", BTreeMap::from([("identifier", vec!["demo:ore"])]));
-        block.feature_group_texture_paths = vec![
-            "RP/textures/blocks/z_primary.png".into(),
-            "RP/textures/blocks/a_secondary.png".into(),
-        ];
+        block.set_texture_paths(
+            Vec::new(),
+            vec![
+                "RP/textures/blocks/z_primary.png".into(),
+                "RP/textures/blocks/a_secondary.png".into(),
+            ],
+        );
         store.insert("BP/blocks/ore.json".into(), block);
 
         let textures: Vec<_> = feature_group_for_path(&store, "BP/blocks/ore.json")

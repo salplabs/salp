@@ -13,16 +13,21 @@ mod artifacts;
 pub use salp_json::Revision;
 mod database;
 mod json;
+mod path;
+mod sparse;
 
 pub use artifacts::{
     ArtifactStore, EffectiveOutput, EffectiveOutputs, ExpectedOutputs, OutputProvenance,
     OutputState, SourceChanges,
 };
 pub use database::{set_parse_base, Database, SourceFile};
-pub use json::{json_document, json_parse, JsonParse, ParseBase};
+pub use json::{json_document, json_parse, json_read, JsonParse, ParseBase};
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
+
+use path::SourcePath;
+use sparse::Sparse;
 
 /// How one update changed the inputs of a [`SourceInputs`] owner.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -48,22 +53,67 @@ impl SourceUpdate {
     }
 }
 
+/// Which lanes of a path have text.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Held {
+    Neither,
+    Disk,
+    Overlay,
+    Both,
+}
+
+/// A path has one text unless an editor covers its saved one, so that is all
+/// an entry holds. The covered text is in [`SourceInputs::covered`].
 #[derive(Debug)]
 struct Entry {
     file: SourceFile,
-    disk: Option<Revision>,
-    overlay: Option<Revision>,
-    /// The effective text is published into `file` (overlay, else disk).
-    member: bool,
+    held: Held,
+    /// The effective text, published into `file`: the overlay, else the disk
+    /// text. Empty when neither lane has any.
+    text: Revision,
 }
 
+/// The saved text of the files whose overlay hides it.
+type Covered = Sparse<SourceFile, Revision>;
+
 impl Entry {
-    fn effective(&self) -> Option<&Revision> {
-        self.overlay.as_ref().or(self.disk.as_ref())
+    fn member(&self) -> bool {
+        self.held != Held::Neither
     }
 
-    fn unsaved(&self) -> bool {
-        unsaved(&self.disk, &self.overlay)
+    fn effective(&self) -> Option<&Revision> {
+        self.member().then_some(&self.text)
+    }
+
+    fn disk<'a>(&'a self, covered: &'a Covered) -> Option<&'a Revision> {
+        match self.held {
+            Held::Disk => Some(&self.text),
+            Held::Both => covered.get(self.file)?.as_ref(),
+            Held::Neither | Held::Overlay => None,
+        }
+    }
+
+    fn overlay(&self) -> Option<&Revision> {
+        matches!(self.held, Held::Overlay | Held::Both).then_some(&self.text)
+    }
+
+    /// Hold these lanes and return the effective text.
+    fn set(
+        &mut self,
+        covered: &mut Covered,
+        disk: Option<Revision>,
+        overlay: Option<Revision>,
+    ) -> Option<&Revision> {
+        let (held, text, hidden) = match (disk, overlay) {
+            (None, None) => (Held::Neither, Revision::default(), None),
+            (Some(disk), None) => (Held::Disk, disk, None),
+            (None, Some(overlay)) => (Held::Overlay, overlay, None),
+            (disk, Some(overlay)) => (Held::Both, overlay, disk),
+        };
+        self.held = held;
+        self.text = text;
+        covered.set(self.file, hidden);
+        self.effective()
     }
 }
 
@@ -86,7 +136,8 @@ pub struct SourceLanes {
 /// actual change, so equal updates never start a generation.
 #[derive(Debug, Default)]
 pub struct SourceInputs {
-    entries: BTreeMap<String, Entry>,
+    entries: BTreeMap<SourcePath, Entry>,
+    covered: Covered,
     members: usize,
     /// Inputs [`Self::sync_effective`] released, emptied, for new paths.
     free: Vec<SourceFile>,
@@ -101,7 +152,7 @@ impl SourceInputs {
     pub fn file(&self, path: &str) -> Option<SourceFile> {
         self.entries
             .get(path)
-            .filter(|entry| entry.member)
+            .filter(|entry| entry.member())
             .map(|entry| entry.file)
     }
 
@@ -114,8 +165,8 @@ impl SourceInputs {
     pub fn spelled_ignoring_case(&self, path: &str) -> Option<&str> {
         self.entries
             .keys()
+            .map(SourcePath::as_str)
             .find(|held| held.eq_ignore_ascii_case(path))
-            .map(String::as_str)
     }
 
     pub fn contains(&self, path: &str) -> bool {
@@ -128,11 +179,11 @@ impl SourceInputs {
     }
 
     pub fn disk(&self, path: &str) -> Option<&Revision> {
-        self.entries.get(path)?.disk.as_ref()
+        self.entries.get(path)?.disk(&self.covered)
     }
 
     pub fn overlay(&self, path: &str) -> Option<&Revision> {
-        self.entries.get(path)?.overlay.as_ref()
+        self.entries.get(path)?.overlay()
     }
 
     pub fn len(&self) -> usize {
@@ -147,7 +198,7 @@ impl SourceInputs {
     pub fn members(&self) -> impl Iterator<Item = (&str, SourceFile)> + '_ {
         self.entries
             .iter()
-            .filter(|(_, entry)| entry.member)
+            .filter(|(_, entry)| entry.member())
             .map(|(path, entry)| (path.as_str(), entry.file))
     }
 
@@ -159,9 +210,9 @@ impl SourceInputs {
                 std::ops::Bound::Included(prefix.as_str()),
                 std::ops::Bound::Unbounded,
             ))
-            .take_while(|(path, _)| path.starts_with(&prefix))
-            .filter(|(_, entry)| entry.member)
-            .map(|(path, _)| path.clone())
+            .take_while(|(path, _)| path.as_str().starts_with(&prefix))
+            .filter(|(_, entry)| entry.member())
+            .map(|(path, _)| path.as_str().to_owned())
             .collect()
     }
 
@@ -217,8 +268,8 @@ impl SourceInputs {
     pub fn lanes(&self) -> impl Iterator<Item = (&str, Option<&Revision>, Option<&Revision>)> + '_ {
         self.entries
             .iter()
-            .filter(|(_, entry)| entry.member)
-            .map(|(path, entry)| (path.as_str(), entry.disk.as_ref(), entry.overlay.as_ref()))
+            .filter(|(_, entry)| entry.member())
+            .map(|(path, entry)| (path.as_str(), entry.disk(&self.covered), entry.overlay()))
     }
 
     /// Set or clear the editor overlay of `path`.
@@ -312,7 +363,7 @@ impl SourceInputs {
         });
         let free = &mut self.free;
         self.entries.retain(|_, entry| {
-            if entry.member {
+            if entry.member() {
                 return true;
             }
             entry.file.set_revision(db, Revision::default());
@@ -343,19 +394,20 @@ impl SourceInputs {
         let mut rows = rows.into_iter().peekable();
         let mut added = Vec::new();
         for (path, entry) in &mut self.entries {
-            while let Some(row) = rows.next_if(|row| row.0 < *path) {
+            while let Some(row) = rows.next_if(|row| row.0.as_str() < path.as_str()) {
                 added.push(row);
             }
-            let row = rows.next_if(|row| row.0 == *path).map(|(_, row)| row);
-            let lanes = resolve(entry.disk.as_ref(), row);
+            let row = rows.next_if(|row| row.0 == path.as_str());
+            let lanes = resolve(entry.disk(&self.covered), row.map(|(_, row)| row));
             update.merge(apply(
                 db,
                 &mut self.members,
+                &mut self.covered,
                 entry,
                 lanes.disk,
                 lanes.overlay,
             ));
-            if sync_bytes && entry.member {
+            if sync_bytes && entry.member() {
                 update.content |= write_bytes(db, entry.file, lanes.bytes);
             }
         }
@@ -363,7 +415,8 @@ impl SourceInputs {
         // path once without looking it up in a tree that starts empty.
         let new = added.into_iter().chain(rows).filter_map(|(path, row)| {
             let lanes = resolve(None, Some(row));
-            let entry = Self::new_entry(db, &mut self.free, &path, lanes)?;
+            let path = SourcePath::from(path);
+            let entry = Self::new_entry(db, &mut self.free, &mut self.covered, &path, lanes)?;
             Some((path, entry))
         });
         if self.entries.is_empty() {
@@ -387,16 +440,20 @@ impl SourceInputs {
         change: impl FnOnce(&mut Option<Revision>, &mut Option<Revision>),
     ) -> SourceUpdate {
         if let Some(entry) = self.entries.get_mut(path) {
-            let (mut disk, mut overlay) = (entry.disk.take(), entry.overlay.take());
+            let mut disk = entry.disk(&self.covered).cloned();
+            let mut overlay = entry.overlay().cloned();
             change(&mut disk, &mut overlay);
-            return apply(db, &mut self.members, entry, disk, overlay);
+            let (members, covered) = (&mut self.members, &mut self.covered);
+            return apply(db, members, covered, entry, disk, overlay);
         }
         let (mut disk, mut overlay) = (None, None);
         change(&mut disk, &mut overlay);
+        let path = SourcePath::from(path.to_owned());
         let Some(entry) = Self::new_entry(
             db,
             &mut self.free,
-            path,
+            &mut self.covered,
+            &path,
             SourceLanes {
                 disk,
                 overlay,
@@ -405,7 +462,7 @@ impl SourceInputs {
         ) else {
             return SourceUpdate::default();
         };
-        self.entries.insert(path.to_owned(), entry);
+        self.entries.insert(path, entry);
         self.members += 1;
         SourceUpdate {
             membership: true,
@@ -416,7 +473,8 @@ impl SourceInputs {
     fn new_entry(
         db: &mut Database,
         free: &mut Vec<SourceFile>,
-        path: &str,
+        covered: &mut Covered,
+        path: &SourcePath,
         lanes: SourceLanes,
     ) -> Option<Entry> {
         let SourceLanes {
@@ -434,17 +492,18 @@ impl SourceInputs {
             }
             None => {
                 let unsaved = unsaved(&disk, &overlay);
-                let file = SourceFile::new(db, path.to_owned(), text.clone(), unsaved);
+                let file = SourceFile::with_path(db, path.clone(), text.clone(), unsaved);
                 file.set_bytes(db, bytes);
                 file
             }
         };
-        Some(Entry {
+        let mut entry = Entry {
             file,
-            disk,
-            overlay,
-            member: true,
-        })
+            held: Held::Neither,
+            text: Revision::default(),
+        };
+        entry.set(covered, disk, overlay);
+        Some(entry)
     }
 }
 
@@ -456,7 +515,7 @@ impl SourceInputs {
 /// renames every file each pass holds about twice its size.
 #[derive(Default)]
 pub struct GeneratedInputs {
-    live: std::collections::HashMap<String, SourceFile>,
+    live: std::collections::HashMap<SourcePath, SourceFile>,
     free: Vec<SourceFile>,
 }
 
@@ -470,14 +529,15 @@ impl GeneratedInputs {
             }
             return file;
         }
+        let path = SourcePath::from(path.to_owned());
         let file = match self.free.pop() {
             Some(file) => {
-                reuse(db, file, path, text.into());
+                reuse(db, file, &path, text.into());
                 file
             }
-            None => SourceFile::new(db, path.to_owned(), text.into(), false),
+            None => SourceFile::with_path(db, path.clone(), text.into(), false),
         };
-        self.live.insert(path.to_owned(), file);
+        self.live.insert(path, file);
         file
     }
 
@@ -485,7 +545,7 @@ impl GeneratedInputs {
     pub fn release(&mut self, db: &mut Database, live: impl Fn(&str) -> bool) {
         let free = &mut self.free;
         self.live.retain(|path, file| {
-            if live(path) {
+            if live(path.as_str()) {
                 return true;
             }
             // Drop the text; the next path sets its own.
@@ -497,9 +557,9 @@ impl GeneratedInputs {
 }
 
 /// Give a released input `path` and `text`, setting only what changed.
-fn reuse(db: &mut Database, file: SourceFile, path: &str, text: Revision) {
-    if file.path(db) != path {
-        file.set_path(db, path.to_owned());
+fn reuse(db: &mut Database, file: SourceFile, path: &SourcePath, text: Revision) {
+    if file.path(db) != path.as_string() {
+        file.replace_path(db, path.clone());
     }
     if *file.revision(db) != text {
         file.set_revision(db, text);
@@ -534,50 +594,42 @@ fn unsaved(disk: &Option<Revision>, overlay: &Option<Revision>) -> bool {
 fn apply(
     db: &mut Database,
     members: &mut usize,
+    covered: &mut Covered,
     entry: &mut Entry,
     mut disk: Option<Revision>,
     mut overlay: Option<Revision>,
 ) -> SourceUpdate {
-    let current = entry.file.revision(db);
-    if disk
-        .as_ref()
-        .is_some_and(|text| !text.same(current) && text == current)
-    {
-        disk = Some(current.clone());
-    }
-    if overlay
-        .as_ref()
-        .is_some_and(|text| !text.same(current) && text == current)
-    {
-        overlay = Some(current.clone());
-    }
-    entry.disk = disk;
-    entry.overlay = overlay;
-    let mut update = SourceUpdate::default();
-    let member = entry.overlay.is_some() || entry.disk.is_some();
-    if member != entry.member {
-        entry.member = member;
-        if member {
-            *members += 1;
-        } else {
-            *members -= 1;
+    let file = entry.file;
+    let current = file.revision(db);
+    for text in [&mut disk, &mut overlay].into_iter().flatten() {
+        if !text.same(current) && text == current {
+            *text = current.clone();
         }
-        update.membership = true;
     }
-    let Some(text) = entry.effective() else {
+    let unsaved = unsaved(&disk, &overlay);
+    let was_member = entry.member();
+    let mut update = SourceUpdate::default();
+    let Some(text) = entry.set(covered, disk, overlay) else {
+        if was_member {
+            *members -= 1;
+            update.membership = true;
+        }
         // A removed file's bytes must not reappear when its path returns, and
         // nothing reads its parse meanwhile.
-        write_bytes(db, entry.file, None);
-        entry.file.release_parse(db);
+        write_bytes(db, file, None);
+        file.release_parse(db);
         return update;
     };
+    if !was_member {
+        *members += 1;
+        update.membership = true;
+    }
     if !text.same(current) {
-        entry.file.set_revision(db, text.clone());
+        file.set_revision(db, text.clone());
         update.content = true;
     }
-    let overlay = entry.unsaved();
-    if *entry.file.overlay(db) != overlay {
-        entry.file.set_overlay(db, overlay);
+    if *file.overlay(db) != unsaved {
+        file.set_overlay(db, unsaved);
         update.unsaved = true;
     }
     update
@@ -589,6 +641,111 @@ mod tests {
 
     fn text(value: &str) -> Option<Revision> {
         Some(value.into())
+    }
+
+    /// Every closed file of a project pays for one of each.
+    #[test]
+    #[cfg(target_pointer_width = "64")]
+    fn a_closed_file_holds_one_text_and_shares_its_path() {
+        assert_eq!(size_of::<Entry>(), 24);
+        assert_eq!(size_of::<(SourcePath, Entry)>(), 32);
+        let mut db = Database::new();
+        let mut inputs = SourceInputs::new();
+        inputs.set_disk(&mut db, "a", text("{}"));
+        let rows = ["b", "c"].map(|path| (path.to_owned(), Revision::from("{}"), false));
+        inputs.sync_effective(&mut db, rows);
+        // `d` takes the input `a` released.
+        inputs.sync_effective(&mut db, [("d".to_owned(), "[]".into(), false)]);
+        let mut generated = GeneratedInputs::default();
+        let file = generated.source(&mut db, "g", "{}");
+        assert_eq!(generated.live["g"], file);
+        let generated = generated.live.keys().map(SourcePath::as_str);
+        for path in inputs.members().map(|(path, _)| path).chain(generated) {
+            let file = inputs.file(path).unwrap_or(file);
+            assert_eq!(file.path(&db).as_ptr(), path.as_ptr());
+        }
+        assert!(inputs.covered.is_empty());
+    }
+
+    /// The compact entries against plain lanes, with snapshots held.
+    #[test]
+    fn random_lane_changes_match_plain_lanes_and_keep_snapshots() {
+        type Plain = BTreeMap<String, (Option<Revision>, Option<Revision>)>;
+        let mut db = Database::new();
+        let mut inputs = SourceInputs::new();
+        let mut plain = Plain::new();
+        let mut files = BTreeMap::new();
+        let mut held = std::collections::VecDeque::new();
+        let mut seed = 0x9e37_79b9_7f4a_7c15_u64;
+        let mut next = |end: u64| {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            seed % end
+        };
+        for step in 0..6000 {
+            let path = format!("BP/{}", next(150));
+            let value = (next(4) != 0).then(|| Revision::from(format!("{}", next(3))));
+            let lanes = plain.entry(path.clone()).or_default();
+            let before = lanes.clone();
+            let update = match next(5) {
+                0 | 1 => {
+                    lanes.0 = value.clone();
+                    inputs.set_disk(&mut db, &path, value)
+                }
+                2 | 3 => {
+                    lanes.1 = value.clone();
+                    inputs.set_overlay(&mut db, &path, value)
+                }
+                _ => {
+                    let disk = (next(2) == 0).then(|| Revision::from("0"));
+                    *lanes = (disk.clone(), value.clone());
+                    inputs.set_lanes(&mut db, &path, disk, value)
+                }
+            };
+            let member = |lanes: &(Option<Revision>, Option<Revision>)| {
+                lanes.0.is_some() || lanes.1.is_some()
+            };
+            assert_eq!(update.membership, member(&before) != member(lanes));
+            if member(lanes) {
+                let file = inputs.file(&path).unwrap();
+                // A path keeps its input through removal and return.
+                assert_eq!(*files.entry(path.clone()).or_insert(file), file);
+            }
+            if step % 100 != 0 {
+                continue;
+            }
+            let live = plain
+                .iter()
+                .filter(|(_, lanes)| member(lanes))
+                .map(|(path, (disk, overlay))| (path.as_str(), disk.as_ref(), overlay.as_ref()));
+            assert!(inputs.lanes().eq(live));
+            assert_eq!(inputs.len(), inputs.members().count());
+            for (path, (disk, overlay)) in &plain {
+                assert_eq!(inputs.disk(path), disk.as_ref());
+                assert_eq!(inputs.overlay(path), overlay.as_ref());
+                let effective = overlay.as_ref().or(disk.as_ref());
+                assert_eq!(inputs.effective(path), effective);
+                assert_eq!(inputs.contains(path), effective.is_some());
+                if let Some(file) = inputs.file(path) {
+                    assert_eq!(Some(file.revision(&db)), effective);
+                    assert_eq!(*file.overlay(&db), unsaved(disk, overlay));
+                    assert_eq!(file.path(&db), path);
+                }
+            }
+            let texts = inputs
+                .members()
+                .map(|(_, file)| (file, file.revision(&db).clone(), *file.overlay(&db)))
+                .collect::<Vec<_>>();
+            held.push_back((db.clone(), texts));
+            if held.len() > 3 {
+                let (db, texts) = held.pop_front().unwrap();
+                for (file, text, overlay) in texts {
+                    assert!(file.revision(&db).same(&text));
+                    assert_eq!(*file.overlay(&db), overlay);
+                }
+            }
+        }
     }
 
     #[test]
