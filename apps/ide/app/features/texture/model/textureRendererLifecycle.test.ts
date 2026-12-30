@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { StudioSnapshot } from './texturePixels'
+import { StudioDelta, StudioSnapshot } from './texturePixels'
 import { beforeEach, afterEach, it, expect, vi } from 'vitest'
 import { createTextureSetRenderer } from './textureSetRenderer'
 import { openMaterial } from '@salpland/pyrosome/material'
@@ -178,4 +178,57 @@ it('only patches a matching material frame, falling back after skipped edits or 
   renderer.render()
   expect(upload).toHaveBeenLastCalledWith(0, skipped, 0)
   renderer.dispose()
+})
+
+it('borrows only the live history cursor and clips distant linked edits to the selected slot', async () => {
+  const { renderer } = await setup()
+  const cursor = image(4, 400) as ImageData
+  let active: StudioDelta
+  const owner = { pixelsFor: (delta: StudioDelta) => (delta === active ? cursor : undefined) }
+  const start = { imageData: image(4, 400) as ImageData }
+  const region = (y: number, color: number) => ({
+    rect: { x: 1, y, width: 1, height: 1 },
+    pixels: Uint32Array.of(color)
+  })
+  const first = new StudioDelta(start, [region(1, 11), region(397, 22)], 1)
+  const second = new StudioDelta(first, [region(397, 33)], 2)
+  try {
+    renderer.update({ frame: 99, color: { imageData: start.imageData } })
+    renderer.render()
+    active = first
+    first.bindCursor(owner)
+    cursor.data[(397 * 4 + 1) * 4] = 22
+    renderer.update({ frame: 99, color: { imageData: first } })
+    renderer.render()
+    const offset = (397 * 4 + 1) * 4
+    expect(upload).toHaveBeenCalledTimes(2)
+    expect(upload.mock.calls[1]![3]).toEqual({ left: 1, top: 1, right: 2, bottom: 2 })
+    expect(upload.mock.calls[1]![1].data[offset]).toBe(22)
+    expect(first.previous).toBe(start)
+    active = second
+    second.bindCursor(owner)
+    cursor.data[offset] = 33
+    renderer.update({ frame: 99, color: { imageData: second } })
+    renderer.render()
+    expect(upload.mock.calls[2]![1].data[offset]).toBe(33)
+    expect(second.previous).toBe(first)
+    const third = new StudioDelta(second, [region(398, 44)], 3)
+    const fourth = new StudioDelta(third, [region(399, 55)], 4)
+    active = fourth
+    fourth.bindCursor(owner)
+    cursor.data[offset + 16] = 44
+    cursor.data[offset + 32] = 55
+    renderer.update({ frame: 99, color: { imageData: fourth } })
+    renderer.render()
+    expect(upload.mock.calls.slice(3).map(call => call[3]?.top)).toEqual([3, 2])
+    expect(third.previous).toBe(second)
+    expect(first.previous).toBe(start)
+    renderer.update({ frame: 99, color: { imageData: first } })
+    renderer.render()
+    expect(upload.mock.calls.at(-1)![1].data[offset]).toBe(22)
+    expect(start.imageData.data[offset]).toBe(0)
+    expect(second.imageData.data[offset]).toBe(33)
+  } finally {
+    renderer.dispose()
+  }
 })

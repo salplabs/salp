@@ -1,3 +1,4 @@
+import { encodeTextureFile } from './textureEncode'
 import { StudioDelta } from './model/texturePixels'
 import { escapePointerSegment, replaceJsoncValue } from '@salpland/json-source'
 import {
@@ -36,7 +37,7 @@ import {
 } from '@salpland/editor-texture'
 
 import { layerFilePathFor } from '@salpland/editor-texture/sprite'
-import { decodeImageBytes, encodeImageBytes } from '~/shared/image/imageCodec'
+import { decodeImageBytes } from '~/shared/image/imageCodec'
 import { documentPathSuffix, normalizeDocumentPath } from '~/workbench/editor/documentIdentity'
 import { resolvePreviewTexturePath, type PreviewAssetStore } from '~/shared/preview/assetStore'
 import { receiveTexture, sameTextureContent, textureSetMapPadding } from './textureResourceValues'
@@ -151,6 +152,7 @@ export type TextureSetResource = Omit<
   readonly selectLayer: (name: string) => Promise<boolean>
   readonly updateTextureSetLayer: (name: string, value: unknown) => Promise<boolean>
   readonly errorForLayer: (name: string) => string | null
+  readonly materialForLayer: (name: string) => ImageData | StudioDelta | null
   readonly imageDataForLayer: (name: string) => ImageData | null
   /**
    * Resize every map together. `replace` supplies one map's resized pixels and
@@ -731,6 +733,10 @@ export function acquireTextureSetResource(
     const layerNamesRead = createMemo(() =>
       references(read().textureSetDocument).map(layer => layer.name)
     )
+    function layerState(name: string) {
+      const mapPath = draft.mapPaths.get(name) ?? (name === 'color' ? primaryTexturePath : null)
+      return mapPath ? textures.get(mapPath)?.resource.snapshot().value : null
+    }
     const resource = {
       ...collection,
       get sourcePaths() {
@@ -864,11 +870,10 @@ export function acquireTextureSetResource(
         const layer = draft.textureSetDocument?.layers[name]
         return layer?.kind === 'reference' ? `Could not find texture map ${layer.value}.` : null
       },
-      imageDataForLayer: (name: string) => {
-        const mapPath = draft.mapPaths.get(name) ?? (name === 'color' ? primaryTexturePath : null)
-        return mapPath
-          ? (textures.get(mapPath)?.resource.snapshot().value?.imageData ?? null)
-          : null
+      imageDataForLayer: (name: string) => layerState(name)?.imageData ?? null,
+      materialForLayer: (name: string) => {
+        const state = layerState(name)
+        return state instanceof StudioDelta ? state : (state?.imageData ?? null)
       },
       resizeAllLayers
     } satisfies TextureSetResource
@@ -901,6 +906,7 @@ export function acquireTextureResource(
     const flushLayerSyncs = async () => {
       await Promise.all([...layerSyncs].map(sync => sync.flush()))
     }
+    const encoding = new AbortController()
     const history = createPixelPatchHistory()
     const baseResource: BinaryResource<TextureResourceState> =
       createProjectBinaryResource<TextureResourceState>({
@@ -918,7 +924,7 @@ export function acquireTextureResource(
           imageData: await decodeImageBytes(baseResource.sourcePaths![0]!, bytes)
         }),
         encode: async state => {
-          return encodeImageBytes(baseResource.sourcePaths![0]!, state.imageData)
+          return encodeTextureFile(baseResource.sourcePaths![0]!, state, encoding.signal)
         },
         services,
         afterSave: async () => {
@@ -1030,6 +1036,7 @@ export function acquireTextureResource(
         }
       },
       dispose: () => {
+        encoding.abort()
         layerSyncs.clear()
         flipbook.dispose()
         layers.dispose()

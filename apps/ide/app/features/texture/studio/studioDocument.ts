@@ -1,11 +1,6 @@
 import { createEffect, createSignal, untrack } from '@solidjs/signals'
 import { makeImageData } from '@salpland/asset-source/imageData'
-import {
-  unionPixelRect,
-  type PixelRect,
-  resolveFlipbookForTexture,
-  type ResolvedFlipbook
-} from '@salpland/editor-texture'
+import { resolveFlipbookForTexture, type ResolvedFlipbook } from '@salpland/editor-texture'
 import {
   appendFlipbookFileEntry,
   flipbookJsonPathFor,
@@ -20,7 +15,6 @@ import {
   matchesFlatTexture,
   packRgba,
   spriteStripRegions,
-  writeStripRegion,
   resizeOffset,
   spriteFromTexture,
   spriteNeedsLayerFile,
@@ -35,9 +29,9 @@ import {
   decodeImageBytes,
   extensionOf,
   imageBytesToPreviewUrl,
-  imageDataToPngBytes,
-  imageDataToPreviewUrl
+  imageDataToPngBytes
 } from '~/shared/image/imageCodec'
+import { encodeTextureFile } from '../textureEncode'
 import { StudioDelta, StudioSnapshot } from '../model/texturePixels'
 import { isOpenedFilePath } from '~/utils/openedFiles'
 import type { ImageEditContext } from '~/shared/preview/previewContext'
@@ -106,6 +100,7 @@ export function createStudioDocument(options: StudioDocumentOptions) {
   /** Undo back to the loaded document writes the file's own text, whatever its format version. */
   let loadedLayers: LoadedLayers | null = null
   let previewUrl: string | null = null
+  let previewJob: AbortController | undefined
   let previewTimer: ReturnType<typeof setTimeout> | undefined
   let disposed = false
   /** A texture-set resize is being written; nothing else may change the document. */
@@ -624,29 +619,15 @@ export function createStudioDocument(options: StudioDocumentOptions) {
       change && !change.structure && previous && (previous.contentRevision ?? 0) === token
         ? spriteStripRegions(current.sprite, change)
         : null
-    let dirty: PixelRect | undefined
-    const fromRevision = token
     recordStep(resource, current)
-    if (previous && regions && regions.length <= 1) {
-      lastStrip = new StudioDelta(previous, regions[0], token)
-    } else if (previous && regions) {
-      const { width, height, data } = previous.imageData
-      const rgba = data.slice()
-      const dst = new Uint32Array(rgba.buffer)
-      for (const { rect, pixels } of regions) {
-        writeStripRegion(dst, width, rect, pixels)
-        dirty = dirty ? unionPixelRect(dirty, rect) : rect
-      }
-      lastStrip = new StudioSnapshot(makeImageData(width, height, rgba), token, data, dirty)
+    if (previous && regions) {
+      lastStrip = new StudioDelta(previous, regions, token)
     } else {
       const strip = spriteToStrip(current.sprite)
       lastStrip = new StudioSnapshot(makeImageData(strip.width, strip.height, strip.rgba), token)
     }
     publishing = true
-    const published = resource.commit(
-      lastStrip,
-      dirty ? { dirty: { fromRevision, rect: dirty } } : undefined
-    )
+    const published = resource.commit(lastStrip)
     writeLayers()
     syncFlipbook()
     schedulePreview(published)
@@ -715,28 +696,25 @@ export function createStudioDocument(options: StudioDocumentOptions) {
 
   function schedulePreview(published?: Promise<boolean>) {
     clearTimeout(previewTimer)
+    previewJob?.abort()
     const resource = bound
     const revision = token
-    let ready = false
-    void published?.then(
-      ok => {
-        ready = ok
-      },
-      () => {
-        ready = false
-      }
-    )
+    const publication = published?.catch(() => false)
     const timer = setTimeout(async () => {
-      // Only a completed commit proves that the binary overlay contains this
-      // revision. History and external changes can still be encoding.
+      // A slow encoder must not trigger a second synchronous PNG for the tab.
+      const ready = await publication
       if (!resource || disposed || timer !== previewTimer || bound !== resource) return
       const { value, bytes } = resource.snapshot()
       if (!value) return
       const path = options.path()
-      const url =
+      const job = new AbortController()
+      previewJob = job
+      const png =
         ready && bytes && value.contentRevision === revision && extensionOf(path) === 'png'
-          ? await imageBytesToPreviewUrl(path, bytes)
-          : await imageDataToPreviewUrl(value.imageData)
+          ? bytes
+          : await encodeTextureFile('preview.png', value, job.signal).catch(() => null)
+      if (!png || job.signal.aborted) return
+      const url = await imageBytesToPreviewUrl('preview.png', png)
       if (disposed || timer !== previewTimer || bound !== resource) return URL.revokeObjectURL(url)
       if (previewUrl) URL.revokeObjectURL(previewUrl)
       previewUrl = url
@@ -876,6 +854,7 @@ export function createStudioDocument(options: StudioDocumentOptions) {
       disposed = true
       lastStrip = null
       clearTimeout(previewTimer)
+      previewJob?.abort()
       const outgoingRelease = releaseLayerSync
       releaseLayerSync = null
       const flushed = flushPendingLayers()

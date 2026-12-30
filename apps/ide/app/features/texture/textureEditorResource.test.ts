@@ -318,8 +318,8 @@ describe('Texture Studio resource', () => {
       overlays.length = 0
       const start = resource.snapshot().value!
       const rect = { x: 0, y: 0, width: 1, height: 1 }
-      const first = new StudioDelta(start, { rect, pixels: Uint32Array.of(0xff00000b) }, 1)
-      const second = new StudioDelta(first, { rect, pixels: Uint32Array.of(0xff000016) }, 2)
+      const first = new StudioDelta(start, [{ rect, pixels: Uint32Array.of(0xff00000b) }], 1)
+      const second = new StudioDelta(first, [{ rect, pixels: Uint32Array.of(0xff000016) }], 2)
       const commits = [resource.commit(first), resource.commit(second)]
       await resource.save()
       expect(await Promise.all(commits)).toEqual([true, true])

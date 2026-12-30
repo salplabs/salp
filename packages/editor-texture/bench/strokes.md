@@ -6,7 +6,7 @@ Each mounted canvas collects its own pending rectangle. A full invalidation wins
 
 For up to 64 samples, the compositor uses the existing scalar blend operation directly. A single fully opaque layer preserves RGB even under zero alpha. Bigger regions still use the tile kernels. Both ghosts compare the changed rectangle against the same unfiltered composite before the TGA or biome filter runs. This also fixes stale ghost pixels beyond the old 512² cutoff.
 
-The material pass already shares the GPU device. A weak reference identifies the exact previous byte array behind a strip edit. When it matches the uploaded source and slot, the view intersects the changed rows with the visible frame. It uploads those pixels directly from the original stride. A missed revision, slot switch or new allocation gets a full upload. The browser check changes one column in slot 1 and deliberately corrupts the other column in the source to detect accidental full uploads.
+The material pass already shares the GPU device. The current material view borrows the IDE history cursor for the duration of a synchronous upload. It checks revision identity at every read. When several gestures arrive between draws, the renderer walks back to the exact uploaded source and clips each edit to the visible frame. It reads all of them from the final cursor with its original row stride. A lost ancestor, slot switch or new allocation gets a full upload. A delayed view can reconstruct its immutable snapshot instead of reading another revision's pixels. The browser check changes one column in slot 1 and deliberately corrupts the other column in the source to detect accidental full uploads.
 
 ## Reproduce
 
@@ -42,7 +42,7 @@ The 512² onion update submitted 2,097,156 bytes before and 12 after. A matching
 
 ## From a gesture to IDE history
 
-The strip rows above measure the flat API, which still produces a complete immutable image on request. Studio now submits the changed rectangle and its packed pixels for a single-frame gesture. The history cursor already holds the previous pixels, so it only has to read that rectangle. This shortcut requires the exact preceding resource object. A different pane or a missed revision takes the ordinary comparison path.
+The strip rows above measure the flat API, which still produces a complete immutable image on request. Studio submits each changed frame rectangle and its packed pixels. The history cursor already holds the previous pixels, so it only has to read that rectangle. This shortcut requires the exact preceding resource object. A different pane or a missed revision takes the ordinary comparison path.
 
 A consumer asking for RGBA walks outstanding changes back to the last flat image, copies it once, applies the rectangles in order and releases the chain. Retained revisions remain readable independently. The workspace overlay waits for a 100 ms pause, with a 400 ms deadline during continuous input. Save, flush and close drain the pending work immediately. Disposal cancels it. These delays affect encoded workspace bytes. The canvas, undo steps and resource value update with the edit.
 
@@ -66,8 +66,47 @@ Eight warmups, then 96 edits in 12 bursts of eight. Each row gives p50 / p95 / m
 
 The second 2048² pair gave edit p95 of 1.95629 → .04654 ms and burst medians of 7.61792 → 1.73596 ms. V8 allocation per edit in the two pairs was 59,495 → 27,142 and 69,078 → 35,153 bytes. All four 2048² runs retained the same 393,600 additional ArrayBuffer bytes after GC. The small sprite lost .027 ms per median burst in the first pair and gained .012 ms in the second.
 
+## Linked animation frames and material reads
+
+Append `--linked` to both burst commands. This creates four square slots, linking the first and fourth. A dab changes two pixels. IDE history packs the two before and after samples into 16 bytes, retaining their coordinates separately. A history fold combines overlapping row bands without allocating the space between frames. The material check asks for the current pixels on every edit and fails if this flattens the revision. The end of each burst still explicitly requests a contiguous image, including a 64 MiB strip for the largest case.
+
+Two alternating runs of 96 edits each gave the following p50 / p95 / max in ms for the first pair. The case measures the CPU work up to obtaining the source for an upload. The renderer test separately checks visible-frame clipping, multiple gestures between draws and a view returning to a previous revision.
+
+| Frame and layers | Flat                           | Sparse                      |
+| ---------------- | ------------------------------ | --------------------------- |
+| 16² × 1          | .01825 / .24521 / .42037       | .01200 / .02913 / .33667    |
+| 512² × 4         | .60412 / 12.18575 / 29.66400   | .00788 / .02021 / .08496    |
+| 2048² × 8        | 9.75967 / 69.03983 / 124.77446 | .01479 / 3.28475 / 37.41537 |
+
+The second 2048² pair gave edit p95 of 48.99 → 2.31 ms. Both runs had outliers above the frame budget. The median for eight edits including the forced 64 MiB read was 150.74 → 18.55 ms and 133.38 → 9.33 ms. V8 allocation per edit was 2,191,423 → 49,399 and 2,242,215 → 44,541 bytes. Immediate post-GC ArrayBuffer deltas for that workload increased from 72,221,440 to 134,612,608 bytes. These readings include reclamation of previous cases. To isolate the large case, run each arm in a fresh process with `SIZE=2048` and `--linked`. The updated harness yields and collects again before reporting settled buffers.
+
+In two such isolated pairs the settled ArrayBuffer delta was 5,112,576 → 394,752 bytes both times. The 394,752 bytes are exactly 96 replacement tiles at 4,096 bytes plus 96 pairs of before and after samples at 16 bytes. Isolated edit p50 / p95 / max was 2.07550 / 2.23896 / 2.55125 → .01021 / .27175 / .37254 ms and 2.07896 / 2.22054 / 2.29571 → .00996 / .25021 / .33558 ms. These isolated runs had substantially less contention. They do not predict the worst case in a busy IDE.
+
+## File encoding in Chromium
+
+Run from the root with a fresh temporary output directory. The page uses the real IDE history, PNG and TGA codecs and the production worker. It verifies every decoded sample, including nonzero RGB under zero alpha, and fails if a worker run silently takes the fallback.
+
+```sh
+out=$(mktemp -d)
+bench=apps/ide/bench/texture/bench.mjs
+node "$bench" build "$out"
+for rate in 1 6; do RATE=$rate SIZE=2048 PAIRS=5 node "$bench" run "$out"; done
+rm -r "$out"
+```
+
+Headless desktop Chrome, 420 × 860 window, device scale factor 3, roughly 60 Hz. Five alternating pairs per format after a 256² warmup. Each cell gives median / maximum in milliseconds. With five samples the nearest-rank p95 equals the maximum. The gap is the longest time between animation callbacks during each encode. Dispatch ends when the initiating call first returns a promise. It excludes later copy tasks. The elapsed column includes worker startup and transfer. Decoding and verification happen after timing.
+
+| CPU and format | Dispatch, previous → worker | Gap, previous → worker      | Elapsed, previous → worker  |
+| -------------- | --------------------------- | --------------------------- | --------------------------- |
+| 1× PNG         | 1.3 / 1.5 → 1.2 / 1.9       | 16.7 / 17.8 → 16.9 / 17.6   | 13.5 / 17.6 → 30.8 / 37.8   |
+| 1× TGA         | 1.0 / 1.1 → 1.1 / 1.2       | 49.3 / 75.5 → 17.2 / 17.5   | 49.3 / 75.4 → 59.2 / 67.2   |
+| 6× PNG         | 23.1 / 30.2 → 1.8 / 2.1     | 91.6 / 96.6 → 19.2 / 22.3   | 91.3 / 96.6 → 42.8 / 59.1   |
+| 6× TGA         | 7.1 / 18.8 → 1.6 / 2.9      | 268.3 / 344.9 → 18.8 / 20.3 | 270.0 / 344.8 → 67.1 / 72.1 |
+
+For PNG and TGA at 65,536 pixels and above, the host copies the current revision in 256 KiB chunks, yielding after roughly 1 ms of work. It transfers the owned buffer to a short-lived worker and can adopt the returned pixels as the immutable revision. The encoder never detaches live history. The tab waits for the PNG overlay and uses the same worker path when a separate PNG is needed. A blocked worker or smaller file uses the original codec. JPEG keeps the browser canvas encoder. In the benchmark build the worker entry was 1,978 bytes, 1,054 gzip, plus lazy codec chunks. Desktop completion took longer. Chromium CPU throttling does not slow all worker activity in the same way as a physical phone.
+
 ## What still scales with image size
 
-Each actual flat read on a new revision still copies 16 MiB at 2048². A material view or another pane can request that image before the overlay timer fires. Linked edits across multiple frames still use a flat strip and one bounding rectangle. The first IDE history entry takes a full baseline. The workspace still needs a complete encoded file and a settled PNG can reuse it for the tab preview. The sidecar encoding table avoids rewriting untouched cels but an edited cel still encodes in full. Thumbnails retain full-resolution backing stores to preserve the browser’s sampling. The checker pattern and selection outline avoid rebuilding fixed geometry. No new pixel cache is involved.
+Each actual flat read on a new revision still copies 16 MiB at 2048². The first IDE history entry takes a full baseline. The workspace still needs a complete encoded file. The sidecar encoding table avoids rewriting untouched cels but an edited cel still encodes in full. Thumbnails retain full-resolution backing stores to preserve the browser’s sampling. The checker pattern and selection outline avoid rebuilding fixed geometry. No new pixel cache is involved.
 
-Even the final flat read can exceed a full 8.33 ms frame if multiplied by six. These measurements do not establish end-to-end 120 Hz. Chromium pixel checks exercise actual WebGL2 and WebGPU. Mobile hardware, WebKit, throttled input-to-paint, GPU timing, physical transfer traffic and full IDE startup memory were not measured.
+These measurements do not establish end-to-end 120 Hz. Chromium pixel checks exercise actual WebGL2 and WebGPU. Mobile hardware, WebKit, full IDE input-to-paint, GPU timing, physical transfer traffic and full IDE startup memory were not measured.

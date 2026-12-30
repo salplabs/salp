@@ -86,7 +86,7 @@ export function TextureStudio(props: { model: TexturePaneModel }) {
       activeLayer: value.activeLayer.value,
       layers: [...value.layerNames.value],
       images: Object.fromEntries(
-        value.layerNames.value.map(name => [name, value.imageDataForLayer(name)])
+        value.layerNames.value.map(name => [name, value.materialForLayer(name)])
       ),
       animation:
         resolved && (mapName() === 'color' || mapName() === 'color_unlit')

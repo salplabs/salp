@@ -42,10 +42,35 @@ export class StudioDelta {
 
   constructor(
     previous: { imageData: ImageData },
-    public region: StripRegion | undefined,
+    public regions: readonly StripRegion[],
     readonly contentRevision: number
   ) {
     this.parent = previous
+    const source = previous instanceof StudioDelta ? previous : previous.imageData
+    this.width = source.width
+    this.height = source.height
+  }
+
+  readonly width: number
+  readonly height: number
+
+  // Only synchronous uploads and individual copy chunks may borrow the mutable cursor.
+  // Once history advances, even a delayed view must read its own revision.
+  private cursor?: WeakRef<{ pixelsFor(delta: StudioDelta): ImageData | undefined }>
+  bindCursor(owner: { pixelsFor(delta: StudioDelta): ImageData | undefined }) {
+    this.cursor = new WeakRef(owner)
+  }
+  readPixels(): ImageData {
+    return this.image ?? this.cursor?.deref()?.pixelsFor(this) ?? this.imageData
+  }
+
+  /** Accept the worker's immutable copy only if nobody has read this revision yet. */
+  settle(image: ImageData) {
+    this.image ??= image
+    this.parent = undefined
+    this.regions = []
+    this.cursor = undefined
+    return this.image
   }
 
   get imageData(): EditedImage {
@@ -60,14 +85,9 @@ export class StudioDelta {
     const rgba = source.data.slice()
     const dst = new Uint32Array(rgba.buffer)
     for (let i = chain.length - 1; i >= 0; i--) {
-      const region = chain[i]!.region
-      if (region) writeStripRegion(dst, source.width, region.rect, region.pixels)
+      for (const { rect, pixels } of chain[i]!.regions)
+        writeStripRegion(dst, source.width, rect, pixels)
     }
-    const image: EditedImage = makeImageData(source.width, source.height, rgba)
-    if (chain.length === 1)
-      image[textureEdit] = { base: new WeakRef(source.data), rect: this.region?.rect ?? null }
-    this.parent = undefined
-    this.region = undefined
-    return (this.image = image)
+    return this.settle(makeImageData(source.width, source.height, rgba))
   }
 }

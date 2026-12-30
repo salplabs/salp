@@ -15,6 +15,8 @@ import { cloneTextureResourceState, sameTextureContent } from './textureResource
 type TextureStateMeta = Pick<TextureResourceState, 'contentRevision'>
 
 type PixelPatch = {
+  /** Packed consecutively in the pixel arrays when linked frames are disjoint. */
+  parts?: readonly PixelPatch[]
   x: number
   y: number
   width: number
@@ -99,17 +101,62 @@ export function changedPixelRect(
   return { x: minX, y: minY, width: maxX - minX + 1, height: maxY - minY + 1 }
 }
 
+/** Preserve the gaps between animation slots when trimming a long session. */
+function foldedPatch(entries: StoredEntry[]): PixelPatch | null {
+  const parts: PixelPatch[] = []
+  for (const { patch } of entries) {
+    if (patch?.parts) for (const part of patch.parts) parts.push(part)
+    else if (patch) parts.push(patch)
+  }
+  if (!parts.length) return null
+  parts.sort((left, right) => left.y - right.y)
+  let last = 0
+  for (let i = 1; i < parts.length; i++) {
+    const next = parts[i]!,
+      prev = parts[last]!
+    if (next.y <= prev.y + prev.height) parts[last] = unionRect(prev, next)
+    else parts[++last] = next
+  }
+  parts.length = last + 1
+  return last ? { ...parts.reduce(unionRect), parts } : parts[0]!
+}
+
 function extractPixels(image: ImageData, patch: PixelPatch): Uint8ClampedArray {
+  if (patch.parts) {
+    const result = new Uint8ClampedArray(
+      patch.parts.reduce((n, part) => n + part.width * part.height * 4, 0)
+    )
+    forParts(patch, result, (part, bytes) => copyPixels(image, part, bytes))
+    return result
+  }
   const result = new Uint8ClampedArray(patch.width * patch.height * 4)
+  copyPixels(image, patch, result)
+  return result
+}
+
+function copyPixels(image: ImageData, patch: PixelPatch, result: Uint8ClampedArray) {
   const source = image.data
   for (let row = 0; row < patch.height; row++) {
     const sourceStart = ((patch.y + row) * image.width + patch.x) * 4
     result.set(source.subarray(sourceStart, sourceStart + patch.width * 4), row * patch.width * 4)
   }
-  return result
+}
+
+function forParts(
+  patch: PixelPatch,
+  pixels: Uint8ClampedArray,
+  visit: (part: PixelPatch, bytes: Uint8ClampedArray) => void
+) {
+  let offset = 0
+  for (const part of patch.parts!) {
+    const end = offset + part.width * part.height * 4
+    visit(part, pixels.subarray(offset, end))
+    offset = end
+  }
 }
 
 function applyPixels(target: ImageData, patch: PixelPatch, pixels: Uint8ClampedArray): void {
+  if (patch.parts) return forParts(patch, pixels, (part, bytes) => applyPixels(target, part, bytes))
   const destination = target.data
   for (let row = 0; row < patch.height; row++) {
     const targetStart = ((patch.y + row) * target.width + patch.x) * 4
@@ -177,6 +224,27 @@ function overlayPixels(
   patch: PixelPatch,
   pixels: Uint8ClampedArray
 ): void {
+  if (rect.parts) {
+    // Both lists are sorted and disjoint vertically. Advance only past rows
+    // that cannot intersect any subsequent destination.
+    const sources = patch.parts ?? [patch]
+    let index = 0,
+      offset = 0
+    return forParts(rect, buffer, (part, bytes) => {
+      while (index < sources.length) {
+        const src = sources[index]!
+        if (src.y >= part.y + part.height) break
+        const end = offset + src.width * src.height * 4
+        if (src.y + src.height > part.y)
+          overlayPixels(bytes, part, src, pixels.subarray(offset, end))
+        if (src.y + src.height > part.y + part.height) break
+        index++
+        offset = end
+      }
+    })
+  }
+  if (patch.parts)
+    return forParts(patch, pixels, (part, bytes) => overlayPixels(buffer, rect, part, bytes))
   const left = Math.max(rect.x, patch.x)
   const top = Math.max(rect.y, patch.y)
   const right = Math.min(rect.x + rect.width, patch.x + patch.width)
@@ -221,6 +289,10 @@ export class PixelPatchHistory
   private current: TextureResourceState | null = null
   /** Bumped whenever `current` moves, so lazy items can detect staleness. */
   private generation = 0
+  private borrowed?: StudioDelta
+  pixelsFor(delta: StudioDelta) {
+    return this.borrowed === delta ? this.current?.imageData : undefined
+  }
   /** Queued dirty-rect hints keyed by target `contentRevision`, consumed on `push`. */
   private readonly patchHints = new Map<number, { fromRevision: number; rect: PixelPatch | null }>()
 
@@ -275,7 +347,7 @@ export class PixelPatchHistory
   /**
    * One entry from the state before `entries[start]` to the state after
    * `entries[start + count - 1]`. Pixels outside every folded rect are the
-   * same at both ends, so the fold keeps only their union rect.
+   * same at both ends. Keep disjoint row bands separate across frame gaps.
    */
   protected override foldEntries(start: number, count: number): StoredEntry | null {
     const current = this.current
@@ -286,13 +358,11 @@ export class PixelPatchHistory
     // own step: folding it would undo the other folded edits along with it.
     if (folded.some(entry => (entry.transaction?.members.size ?? 0) > 1)) return null
     if (this.entries.slice(start, this.cursor).every(entry => !entry.beforeImage)) {
-      // Every walked step keeps the current size: walk back only the union rect
+      // Every walked step keeps the current size. Walk back only changed bands
       // instead of cloning the full image, since trims fold on each push.
       const first = folded[0]!
       const last = folded.at(-1)!
-      let rect: PixelPatch | null = null
-      for (const entry of folded)
-        if (entry.patch) rect = rect ? unionRect(rect, entry.patch) : entry.patch
+      const rect = foldedPatch(folded)
       const draft: Omit<StoredEntry, 'bytes'> = {
         label: last.label,
         beforeMeta: first.beforeMeta,
@@ -324,12 +394,7 @@ export class PixelPatchHistory
     after ??= cloneImageData(image)
     const first = folded[0]!
     const last = folded.at(-1)!
-    let rect: PixelPatch | null | undefined
-    if (folded.every(entry => !entry.beforeImage)) {
-      rect = null
-      for (const entry of folded)
-        if (entry.patch) rect = rect ? unionRect(rect, entry.patch) : entry.patch
-    }
+    const rect = folded.every(entry => !entry.beforeImage) ? foldedPatch(folded) : undefined
     return this.buildEntry(
       stateFrom(image, first.beforeMeta),
       stateFrom(after, last.afterMeta),
@@ -427,26 +492,52 @@ export class PixelPatchHistory
   push(transition: HistoryTransition<TextureResourceState>): boolean {
     const { before, after } = transition
     if (this.current === null) this.current = cloneTextureResourceState(before)
-    const delta = after instanceof StudioDelta && after.previous === before
-    const hint = delta ? undefined : this.takePatchHint(before, after)
     if (sameTextureContent(before, after)) return false
     if (this.cursor > 0 && sameTextureContent(this.current, after)) return false
+    const delta = after instanceof StudioDelta && after.previous === before
+    const hint = delta ? undefined : this.takePatchHint(before, after)
     let entry: StoredEntry
     if (delta) {
       // The cursor already owns the exact previous pixels. Reading either
       // published image here would force a full strip for every gesture.
-      const region = after.region
-      const length = region?.pixels.byteLength ?? 0
+      const regions = after.regions
+      const first = regions[0]
+      let patch: PixelPatch | undefined = first?.rect
+      let beforePixels: Uint8ClampedArray | undefined
+      let afterPixels: Uint8ClampedArray | undefined
+      if (first && regions.length === 1) {
+        beforePixels = extractPixels(this.current.imageData, first.rect)
+        const pixels = first.pixels
+        afterPixels = new Uint8ClampedArray(pixels.buffer, pixels.byteOffset, pixels.byteLength)
+      } else if (first) {
+        const parts = regions.map(region => region.rect)
+        patch = { ...parts.reduce(unionRect), parts }
+        const length = regions.reduce((total, region) => total + region.pixels.byteLength, 0)
+        beforePixels = new Uint8ClampedArray(length)
+        afterPixels = new Uint8ClampedArray(length)
+        let offset = 0
+        for (const { rect, pixels } of regions) {
+          copyPixels(
+            this.current.imageData,
+            rect,
+            beforePixels.subarray(offset, offset + pixels.byteLength)
+          )
+          afterPixels.set(
+            new Uint8ClampedArray(pixels.buffer, pixels.byteOffset, pixels.byteLength),
+            offset
+          )
+          offset += pixels.byteLength
+        }
+      }
       entry = {
         label: transition.label,
         transaction: transition.transaction,
         beforeMeta: metaOf(before),
         afterMeta: metaOf(after),
-        patch: region?.rect,
-        beforePixels: region && extractPixels(this.current.imageData, region.rect),
-        afterPixels:
-          region && new Uint8ClampedArray(region.pixels.buffer, region.pixels.byteOffset, length),
-        bytes: length * 2
+        patch,
+        beforePixels,
+        afterPixels,
+        bytes: (beforePixels?.byteLength ?? 0) * 2
       }
     } else {
       const patch = hint === null ? null : changedPixelRect(before.imageData, after.imageData, hint)
@@ -455,6 +546,10 @@ export class PixelPatchHistory
     // Entries past the cursor are discarded by `record`; `current` already is
     // the state at the cursor, so the new entry applies directly to it.
     this.current = this.applyAfter(this.current, entry)
+    if (delta) {
+      this.borrowed = after
+      after.bindCursor(this)
+    }
     this.recordEntry(entry)
     if (this.pendingFloor) this.discardBefore(this.pendingFloor)
     return true
@@ -488,7 +583,7 @@ export class PixelPatchHistory
       current.imageData.width === transition.after.imageData.width &&
       current.imageData.height === transition.after.imageData.height
     let merged: StoredEntry
-    if (previous.beforeImage || !sameSize) {
+    if (previous.beforeImage || previous.patch?.parts || !sameSize) {
       // Whole-image entries have no rect to extend; rebuild from the group start.
       const groupBefore = this.stateAt(index)
       merged = this.buildEntry(groupBefore, transition.after, transition.label, transaction)
@@ -522,6 +617,7 @@ export class PixelPatchHistory
   }
 
   override reset(): void {
+    this.borrowed = undefined
     this.generation++
     this.current = null
     this.patchHints.clear()
@@ -531,6 +627,7 @@ export class PixelPatchHistory
 
   /** Apply an entry's after side to the owned state in place. */
   private applyAfter(state: TextureResourceState, entry: StoredEntry): TextureResourceState {
+    this.borrowed = undefined
     this.generation++
     const image = applyEntryPixels(
       state.imageData,
@@ -543,6 +640,7 @@ export class PixelPatchHistory
 
   /** Apply an entry's before side to the owned state in place. */
   private applyBefore(state: TextureResourceState, entry: StoredEntry): TextureResourceState {
+    this.borrowed = undefined
     this.generation++
     const image = applyEntryPixels(
       state.imageData,

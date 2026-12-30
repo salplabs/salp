@@ -1,4 +1,5 @@
-import { textureEdit, type EditedImage } from './texturePixels'
+import type { PixelRect } from '@salpland/editor-texture'
+import { StudioDelta, textureEdit, type EditedImage } from './texturePixels'
 import { openMaterial, type MaterialPass, type Pixels } from '@salpland/pyrosome/material'
 import { frameLoop, orbit } from '@salpland/pyrosome/orbit'
 import { parseBedrockHexColorOrDefault } from '@salpland/particle-renderer/core'
@@ -9,7 +10,7 @@ export type TextureUniform =
   | string
 
 type TextureLayer = {
-  imageData?: Pixels | null
+  imageData?: Pixels | StudioDelta | null
   uniform?: TextureUniform | null
 }
 
@@ -120,7 +121,7 @@ export function createTextureSetRenderer(
 ): TextureSetRenderer {
   const params = new Float32Array(52)
   const layers: (TextureLayer | null | undefined)[] = Array(7)
-  const uploaded: (Pixels | null)[] = Array(7).fill(null)
+  const uploaded: (Pixels | StudioDelta | null)[] = Array(7).fill(null)
   const maxSegments = options.maxSegments ?? 128
   const maxRatio = options.maxPixelRatio ?? 2
   params[15] = options.lightIntensity ?? 1.35
@@ -197,46 +198,51 @@ export function createTextureSetRenderer(
   function render() {
     if (pass && fitted) frames.now()
   }
+  function patch(index: number, image: Pixels, rect: PixelRect) {
+    // Damage is in strip coordinates, but the GPU holds one square slot.
+    const start = slot < 0 ? 0 : slot * image.width
+    const top = Math.max(0, rect.y - start)
+    const bottom = Math.min(slot < 0 ? image.height : image.width, rect.y + rect.height - start)
+    if (bottom > top)
+      pass!.upload(index, image, slot, { left: rect.x, top, right: rect.x + rect.width, bottom })
+  }
   function draw(seconds: number) {
     if (!pass) return false
     for (let i = 0; i < 7; i++) {
       const image = layers[i]?.imageData ?? null,
         old = uploaded[i]
-      if (
-        (image === null && old === null) ||
-        (slot === uploadedSlot &&
-          (image === old ||
-            (old &&
-              image &&
-              old.data === image.data &&
-              old.width === image.width &&
-              old.height === image.height)))
-      )
-        continue
-      const edit = (image as EditedImage | null)?.[textureEdit]
-      if (
-        edit &&
-        old &&
-        image &&
-        slot === uploadedSlot &&
-        old.width === image.width &&
-        old.height === image.height &&
-        edit.base.deref() === old.data
-      ) {
-        const rect = edit.rect
-        if (rect) {
-          // Damage is in strip coordinates, but the GPU holds one square slot.
-          const start = slot < 0 ? 0 : slot * image.width
-          const top = Math.max(0, rect.y - start)
-          const bottom = Math.min(
-            slot < 0 ? image.height : image.width,
-            rect.y + rect.height - start
-          )
-          if (bottom > top)
-            pass.upload(i, image, slot, { left: rect.x, top, right: rect.x + rect.width, bottom })
+      const sameSlot = slot === uploadedSlot
+      if (image === old && (!image || sameSlot)) continue
+      const pixels = image instanceof StudioDelta ? image.readPixels() : image
+      if (sameSlot && old && image && old.width === image.width && old.height === image.height) {
+        if (image instanceof StudioDelta) {
+          // A frame can consume several queued gestures. Prove the ancestry
+          // before uploading, then read all rectangles from the final cursor.
+          let base: Pixels | StudioDelta = image
+          while (base instanceof StudioDelta && base !== old && base.previous) {
+            base = base.previous instanceof StudioDelta ? base.previous : base.previous.imageData
+          }
+          if (base === old) {
+            let step: StudioDelta | undefined = image
+            while (step && step !== old) {
+              for (const { rect } of step.regions) patch(i, pixels!, rect)
+              step = step.previous instanceof StudioDelta ? step.previous : undefined
+            }
+            uploaded[i] = image
+            continue
+          }
+        } else if (!(old instanceof StudioDelta)) {
+          if (old.data === image.data) continue
+          const edit = (image as EditedImage)[textureEdit]
+          if (edit?.base.deref() === old.data) {
+            if (edit.rect) patch(i, image, edit.rect)
+            uploaded[i] = image
+            continue
+          }
         }
-      } else if (slot < 0) pass.upload(i, image)
-      else pass.upload(i, image, slot)
+      }
+      if (slot < 0) pass.upload(i, pixels)
+      else pass.upload(i, pixels, slot)
       uploaded[i] = image
     }
     uploadedSlot = slot
