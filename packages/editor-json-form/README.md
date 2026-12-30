@@ -20,7 +20,7 @@ The form edits the text of that document, so it shares undo and redo with every 
 
 ## How it works
 
-- **The file is numbers in arrays.** The `Tape` of `@salpland/json-source` has one entry per value: its kind, where it starts, how long it is and how many entries are inside. An edit reads only the entries it touches again, and several edits at once are followed together.
+- **The file is numbers in arrays.** The `Tape` of `@salpland/json-source` has one entry per value: its kind, where it starts, how long it is and how many entries are inside. An edit reads only the entries it touches again, and several edits at once are followed together. The document has one tape for all forms, graphs and previews that show it. What a form knows about an entry is in a column of its own (`Tags`).
 - **Rows are numbers too.** `Rows` says which entry each row shows and how deep it is. Values are cut out of the text when a row is drawn, and only then.
 - **A change lists one group again,** not the file. Opening, sorting or adding to one moves the rows after it as they are.
 - **What only depends on the schema is found out once** per kind of group, however many groups of that kind a file has.

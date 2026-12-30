@@ -628,7 +628,7 @@ describe('any order of edits', () => {
       if (view.active !== NONE) expect(view.active).toBeLessThan(view.rows.count)
       let selected = 0
       for (let at = 0; at < view.tape.count; at++) {
-        const id = view.tape.node(at)
+        const id = view['tags'].of(at)
         if (id === NONE) continue
         expect(view['entries'][id]).toBe(at)
         if (view.isMarked(at)) selected++

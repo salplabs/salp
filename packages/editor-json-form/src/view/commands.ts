@@ -64,7 +64,7 @@ export function canRun({ form }: FormView, command: FormCommand): boolean {
       return form.canAdd(addOwner(form.active, form))
     case 'toggleComment':
       return (
-        !!form.tape.comments &&
+        !!form.comments &&
         active !== NONE &&
         form.selectedCount <= 1 &&
         form.isEditable(active) &&

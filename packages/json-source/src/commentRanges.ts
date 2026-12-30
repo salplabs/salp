@@ -79,6 +79,18 @@ export class CommentRanges {
     this.shift += delta
   }
 
+  /** Follow an edit that broke the text. Whatever repairs it reads everything in between again,
+   * so of comments in there only what is in front of it has to stay. */
+  shiftAround(from: number, to: number, delta: number): void {
+    const end = this.lowerBound(to)
+    this.move(end)
+    this.shift += delta
+    for (let i = end - 1; i >= 0 && this.end(i) > from; i--) {
+      this.starts[i] = Math.min(this.starts[i]!, from)
+      this.lengths[i] = from - this.starts[i]!
+    }
+  }
+
   /** Commit a successful reparse. Failed attempts only ever wrote into the scratch buffer. */
   splice(from: number, to: number, delta: number, fresh: CommentRanges): boolean {
     const first = this.lowerBound(from)

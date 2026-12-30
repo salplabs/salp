@@ -65,6 +65,6 @@ export function typeOf(tape: Tape, entry: number): ValueType {
   if (kind === ARRAY) return 'array'
   if (kind === STRING) return 'string'
   const start = tape.start(entry)
-  const first = tape.text.slice(start, start + 1)
+  const first = tape.text.slice(start, Math.min(start + 1, tape.end(entry)))
   return first === 't' || first === 'f' ? 'boolean' : first === 'n' ? 'null' : 'number'
 }

@@ -105,7 +105,7 @@ export class Field {
     const { form } = this.view
     const index = form.commentIndex(row)
     if (index === NONE || !form.isEditable(row)) return
-    const ranges = form.tape.comments!
+    const ranges = form.comments!
     const { text, version } = form.document
     const start = ranges.start(index)
     const block = text.slice(start, start + 2) === '/*'

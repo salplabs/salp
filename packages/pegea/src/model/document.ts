@@ -53,6 +53,8 @@ export class EditorDocument {
    * numbers, so lines do not shift while a file grows.
    */
   expectedLength = 0
+  /** What somebody has made of the text, for all others that have this document. Unused in here. */
+  structure: unknown
 
   constructor(
     text: string | Text = '',

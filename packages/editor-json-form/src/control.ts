@@ -18,13 +18,17 @@ export const NOTHING = 9
 const HEX = /^#(?:[0-9a-f]{3,4}|[0-9a-f]{6}|[0-9a-f]{8})$/i
 
 /** Two to four numbers that belong together, such as a size. They are edited in one row. */
-export function isVector(tape: Tape, entry: number, schema: FormSchema | null): boolean {
+export function isVector(
+  tape: Tape,
+  entry: number,
+  schema: FormSchema | null,
+  comments: Tape['comments']
+): boolean {
   if (!schema || tape.kind(entry) !== ARRAY) return false
   const { minItems, maxItems } = schema.constraints
   if (minItems === undefined || minItems !== maxItems || minItems < 2 || minItems > 4) return false
   const end = tape.after(entry)
   if (end - entry - 1 !== minItems) return false
-  const comments = tape.comments
   if (comments?.count) {
     const i = comments.lowerBound(tape.start(entry))
     if (i < comments.count && comments.start(i) < tape.end(entry)) return false

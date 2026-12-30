@@ -58,11 +58,6 @@ class Columns {
   /** From the start of the key to the start of the value, or 0 without a key. */
   keyBack = new Int32Array(64)
   key = new Int32Array(64)
-  /**
-   * What the owner of the tape made of the entry. Stays with it when the file changes. Empty as long
-   * as nothing owns one.
-   */
-  node = new Int32Array(0)
   count = 0
 
   reserve(count: number): void {
@@ -71,11 +66,6 @@ class Columns {
     this.kind = grown(this.kind, length)
     for (const name of ['start', 'length', 'size', 'parent', 'keyBack', 'key'] as const)
       this[name] = grown(this[name], length)
-    if (this.node.length) this.node = grown(this.node, length)
-  }
-
-  addOwners(): void {
-    this.node = new Int32Array(this.kind.length).fill(NONE)
   }
 
   push(kind: number, start: number, keyBack: number, key: number, parent: number): number {
@@ -86,7 +76,6 @@ class Columns {
     this.parent[at] = parent
     this.keyBack[at] = keyBack
     this.key[at] = key
-    if (this.node.length) this.node[at] = NONE
     return at
   }
 
@@ -95,18 +84,8 @@ class Columns {
     const { count } = this
     const next = first + from.count
     this.reserve(count + next - end)
-    for (const name of [
-      'kind',
-      'start',
-      'length',
-      'size',
-      'parent',
-      'keyBack',
-      'key',
-      'node'
-    ] as const) {
+    for (const name of ['kind', 'start', 'length', 'size', 'parent', 'keyBack', 'key'] as const) {
       const column = this[name]
-      if (!column.length) continue
       if (next !== end) column.copyWithin(next, end, count)
       const source = from[name]
       // Faster than a view of the source for the few entries of a typical edit.
@@ -194,6 +173,62 @@ class Reader {
   }
 }
 
+/**
+ * The numbers that one reader of a tape gave to entries. They stay with their entries when the file
+ * changes. Each reader has its own, so that several can share a tape.
+ */
+export class Tags {
+  private column: Int32Array<ArrayBuffer>
+  /** The numbers of entries that are gone, until the reader has seen to them. */
+  lost = new Int32Array(16)
+  lostCount = 0
+
+  constructor(private readonly tape: { readonly count: number }) {
+    this.column = new Int32Array(tape.count + (tape.count >> 3) + 16).fill(NONE)
+  }
+
+  /** The number of an entry, or {@link NONE}. */
+  of(entry: number): number {
+    return this.column[entry]!
+  }
+
+  set(entry: number, tag: number): void {
+    this.column[entry] = tag
+  }
+
+  /** Writes down where the entry of every number is now, from the entry `first` on. */
+  locate(places: Int32Array, first: number): void {
+    const { column, tape } = this
+    for (let at = first; at < tape.count; at++) if (column[at] !== NONE) places[column[at]!] = at
+  }
+
+  /**
+   * Puts `count` entries in the place of those from `first` to `end`, before the tape does.
+   * `origins` has the old entry that each of them stands for, and `moved` room for as many tags.
+   */
+  splice(first: number, end: number, count: number, origins: Int32Array, moved: Int32Array): void {
+    const all = this.tape.count
+    const next = first + count
+    if (all + next - end > this.column.length) this.column = grown(this.column, all + next - end)
+    const { column } = this
+    for (let at = 0; at < count; at++) {
+      const origin = origins[at]!
+      moved[at] = NONE
+      if (origin === NONE) continue
+      moved[at] = column[origin]!
+      column[origin] = NONE
+    }
+    // Nothing stands for what is left.
+    for (let at = first; at < end; at++) {
+      if (column[at] === NONE) continue
+      if (this.lostCount === this.lost.length) this.lost = grown(this.lost, this.lostCount + 1)
+      this.lost[this.lostCount++] = column[at]!
+    }
+    if (next !== end) column.copyWithin(next, end, all)
+    for (let at = 0; at < count; at++) column[first + at] = moved[at]!
+  }
+}
+
 export interface Damage {
   /** The container whose members were read again, or {@link NONE} if that was the whole file. */
   container: number
@@ -202,8 +237,11 @@ export interface Damage {
   end: number
   /** Only values are new. The same entries are in the same places. */
   isSameShape: boolean
-  /** Entries are somewhere else now, or something else has their place. */
-  hasMoved: boolean
+  /** A single member is new, and has the name of the old one. */
+  isOneValue: boolean
+  /** How many entries and comments there are more than before, unless the whole file is new. */
+  grown: number
+  grownComments: number
 }
 
 export class Tape<T extends Source = Text> {
@@ -218,14 +256,13 @@ export class Tape<T extends Source = Text> {
   brokenTo = NONE
   /** The first thing that is wrong with a text that cannot be read. */
   problem = 0
-  /** What owned the entries that disappeared with the last update. */
-  lost = new Int32Array(16)
-  lostCount = 0
   /** The container that is being read. */
   private owner = NONE
-  private hasOwners = false
-  /** The last edit changed only the value of one member. */
-  private isOneValue = false
+  /** The numbers that readers gave to entries. */
+  private tags: Tags[] = []
+  /** The old entry that each one that was read stands for, and room for the tags of these. */
+  private origins = new Int32Array(0)
+  private moved = new Int32Array(0)
   /** Texts and numbers that the last edit changed, and by how much they grew. */
   private leaves = new Int32Array(16)
   private growth = new Int32Array(16)
@@ -234,7 +271,9 @@ export class Tape<T extends Source = Text> {
     first: 0,
     end: 0,
     isSameShape: false,
-    hasMoved: false
+    isOneValue: false,
+    grown: 0,
+    grownComments: 0
   }
 
   constructor(
@@ -285,17 +324,15 @@ export class Tape<T extends Source = Text> {
     return key < 0 ? '' : this.strings.text(key)
   }
 
-  node(entry: number): number {
-    return this.hasOwners ? this.entries.node[entry]! : NONE
+  /** Room for the numbers of another reader, until {@link removeTags}. */
+  addTags(): Tags {
+    const tags = new Tags(this)
+    this.tags.push(tags)
+    return tags
   }
 
-  setNode(entry: number, node: number): void {
-    if (!this.hasOwners) {
-      this.hasOwners = true
-      this.entries.addOwners()
-      this.fresh.addOwners()
-    }
-    this.entries.node[entry] = node
+  removeTags(tags: Tags): void {
+    this.tags = this.tags.filter(other => other !== tags)
   }
 
   /** The first entry behind a value and everything in it. */
@@ -338,13 +375,6 @@ export class Tape<T extends Source = Text> {
     return index
   }
 
-  /** Tells every owner from `first` on where its entry is now. */
-  retag(tags: Int32Array, first: number): void {
-    if (!this.hasOwners) return
-    const { node, count } = this.entries
-    for (let at = first; at < count; at++) if (node[at] !== NONE) tags[node[at]!] = at
-  }
-
   source(entry: number): string {
     return this.text.slice(this.start(entry), this.end(entry))
   }
@@ -352,8 +382,18 @@ export class Tape<T extends Source = Text> {
   /** The text of a string, or null for anything else. */
   string(entry: number): string | null {
     if (entry === NONE || this.entries.kind[entry] !== STRING) return null
-    const inner = this.text.slice(this.start(entry) + 1, this.end(entry) - 1)
-    return inner.includes('\\') ? unescapeString(inner) : inner
+    const from = this.start(entry) + 1
+    const to = this.end(entry) - 1
+    // Where the text is broken, there may be nothing left of it.
+    if (to <= from) return ''
+    const inner = this.text.slice(from, to)
+    if (!inner.includes('\\')) return inner
+    try {
+      return unescapeString(inner)
+    } catch {
+      // What is left can also end within an escape.
+      return inner
+    }
   }
 
   /** The value with everything in it. For small ones, such as the selected component. */
@@ -381,50 +421,6 @@ export class Tape<T extends Source = Text> {
       else members[key] = value
     }
     return members
-  }
-
-  /**
-   * The value of the whole file. With the one from before the last edit that could be read, only what
-   * changed and everything around it is new, so readers can skip what is still the same object.
-   */
-  snapshot(previous?: unknown): unknown {
-    if (this.isBroken || !this.count) throw new SyntaxError('Incomplete JSONC')
-    const { container, first } = this.damage
-    if (container === NONE || previous === undefined) return this.value(0)
-    const { parent } = this.entries
-    const path: number[] = []
-    for (let at = this.isOneValue ? first : container; parent[at] !== NONE; at = parent[at]!)
-      path.push(at)
-    return this.renew(previous, path, path.length)
-  }
-
-  private renew(old: unknown, path: readonly number[], level: number): unknown {
-    if (!level) {
-      if (this.isOneValue) return this.value(this.damage.first)
-      const { container, first, end } = this.damage
-      if (!Array.isArray(old)) return this.value(container)
-      let index = 0
-      for (let at = container + 1; at < first; at = this.after(at)) index++
-      const items = old.slice(0, index)
-      for (let at = first; at < end; at = this.after(at)) items.push(this.value(at))
-      // Whatever follows the new ones is the same as before.
-      let rest = 0
-      for (let at = end; at < this.after(container); at = this.after(at)) rest++
-      for (let at = old.length - rest; at < old.length; at++) items.push(old[at])
-      return items
-    }
-    const member = path[level - 1]!
-    if (Array.isArray(old)) {
-      const items = old.slice()
-      const index = this.indexOf(member)
-      items[index] = this.renew(old[index], path, level - 1)
-      return items
-    }
-    // Another member with the same name comes later, so this one cannot be seen.
-    if (this.child(this.parent(member), this.key(member)) !== member) return old
-    const name = this.keyText(member)
-    const members = old as Record<string, unknown>
-    return { ...members, [name]: this.renew(members[name], path, level - 1) }
   }
 
   /** The JSON pointer of an entry. */
@@ -502,11 +498,9 @@ export class Tape<T extends Source = Text> {
 
   private read(text: T, changes: readonly Span[]): boolean {
     this.commentsChanged = false
-    this.lostCount = 0
     const delta = text.length - this.text.length
     this.text = text
     if (!changes.length) return !this.isBroken
-    if (this.comments?.count && this.isBroken) return this.readAll()
     if (!this.isBroken && this.count && this.updateLeaves(changes)) return true
     let { from } = changes[0]!
     let { to } = changes[changes.length - 1]!
@@ -532,6 +526,7 @@ export class Tape<T extends Source = Text> {
     }
     if (this.readAll()) return true
     this.shift(from, to, delta)
+    this.comments?.shiftAround(from, to, delta)
     this.brokenFrom = from
     this.brokenTo = to + delta
     return false
@@ -606,9 +601,9 @@ export class Tape<T extends Source = Text> {
     damage.container = container
     damage.first = from
     damage.end = to + size[to]!
-    this.isOneValue = from === to
+    damage.isOneValue = from === to
     damage.isSameShape = true
-    damage.hasMoved = false
+    damage.grown = damage.grownComments = 0
     return true
   }
 
@@ -660,8 +655,12 @@ export class Tape<T extends Source = Text> {
     const stop = this.readBody(isObject, position, isFirst, 0, isResync)
     if (stop < 0 || (this.stoppedAtClose && stop !== close + 1)) return false
     if (this.stoppedAtClose) next = end
-    if (this.comments)
+    this.damage.grownComments = 0
+    if (this.comments) {
+      const { count } = this.comments
       this.commentsChanged = this.comments.splice(position, stop - delta, delta, this.pending!)
+      this.damage.grownComments = this.comments.count - count
+    }
     this.replace(container, first, next, delta)
     return true
   }
@@ -670,16 +669,14 @@ export class Tape<T extends Source = Text> {
   private replace(container: number, first: number, next: number, delta: number): void {
     const { entries, fresh, damage } = this
     damage.isSameShape = this.hasSameShape(first, next)
-    this.isOneValue =
+    damage.isOneValue =
       first < next &&
       fresh.count > 0 &&
       this.after(first) === next &&
       fresh.size[0] === fresh.count &&
       entries.key[first] === fresh.key[0]
-    if (this.hasOwners) {
-      this.adopt(first, next, 0, fresh.count)
-      for (let at = first; at < next; at++) this.lose(entries.node[at]!)
-    }
+    // With the same shape, everything stands for what had its place.
+    if (!damage.isSameShape) this.followTags(first, next)
     // The start of everything behind the change moves, and all containers around it grow.
     const grown = fresh.count - (next - first)
     for (let at = container; at !== NONE; at = entries.parent[at]!) {
@@ -698,7 +695,22 @@ export class Tape<T extends Source = Text> {
     damage.container = container
     damage.first = first
     damage.end = end
-    damage.hasMoved = !damage.isSameShape || this.lostCount > 0
+    damage.grown = grown
+  }
+
+  /** Lets readers keep the numbers of entries whose place others take. */
+  private followTags(first: number, next: number): void {
+    const { tags } = this
+    const { count } = this.fresh
+    if (!tags.length) return
+    if (this.origins.length < count) {
+      this.origins = new Int32Array(count + (count >> 3))
+      this.moved = new Int32Array(this.origins.length)
+    }
+    this.origins.fill(NONE, 0, count)
+    this.adopt(first, next, 0, count)
+    for (let at = 0; at < tags.length; at++)
+      tags[at]!.splice(first, next, count, this.origins, this.moved)
   }
 
   private hasSameShape(first: number, next: number): boolean {
@@ -715,7 +727,7 @@ export class Tape<T extends Source = Text> {
   }
 
   /**
-   * Gives new entries what belonged to the old ones they stand for: a member with the same name, a
+   * Finds the old entries that new ones stand for: a member with the same name, a
    * member that was renamed, or an item in the same place.
    */
   private adopt(first: number, end: number, freshFirst: number, freshEnd: number): void {
@@ -796,21 +808,9 @@ export class Tape<T extends Source = Text> {
 
   private adoptOne(at: number, freshAt: number): void {
     const { entries, fresh } = this
-    if (fresh.node[freshAt] !== NONE) return
-    fresh.node[freshAt] = entries.node[at]!
-    entries.node[at] = NONE
+    this.origins[freshAt] = at
     if (entries.kind[at] === fresh.kind[freshAt])
       this.adopt(at + 1, at + entries.size[at]!, freshAt + 1, freshAt + fresh.size[freshAt]!)
-  }
-
-  private lose(node: number): void {
-    if (node === NONE) return
-    if (this.lostCount === this.lost.length) {
-      const lost = new Int32Array(this.lostCount * 2)
-      lost.set(this.lost)
-      this.lost = lost
-    }
-    this.lost[this.lostCount++] = node
   }
 
   /** Reads the whole text. */
@@ -827,10 +827,7 @@ export class Tape<T extends Source = Text> {
       this.problem = position < 0 ? ~position : position
       return false
     }
-    if (this.hasOwners) {
-      this.adopt(0, entries.count, 0, fresh.count)
-      for (let at = 0; at < entries.count; at++) this.lose(entries.node[at]!)
-    }
+    this.followTags(0, entries.count)
     if (this.comments) {
       this.commentsChanged = !!(this.comments.count || this.pending!.count)
       this.comments.take(this.pending!)
@@ -842,7 +839,6 @@ export class Tape<T extends Source = Text> {
     this.damage.first = 0
     this.damage.end = this.entries.count
     this.damage.isSameShape = false
-    this.damage.hasMoved = true
     return true
   }
 
