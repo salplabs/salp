@@ -1,4 +1,5 @@
-import { CHUNK_SIZE, type Text } from '../text/text'
+import type { Text } from '../text/text'
+import { MERGE_SIZE } from '../text/tree'
 
 /** Mapping positions needs only the length of the inserted text. */
 export interface ChangeRange {
@@ -25,29 +26,6 @@ export function sortChanges(changes: Changes): Changes {
   return sorted
 }
 
-/** Copying and lexing this much text takes less time than another edit of the tree. */
-const NEARBY = 1024
-
-export function applyChanges(text: Text, changes: Changes): Text {
-  for (let index = changes.length - 1; index >= 0; index--) {
-    let { from, to, insert } = changes[index]!
-    // Limit both the gap copied per edit and the string built per batch.
-    // Large pastes keep their own trees. Reversed ranges go to replace for validation.
-    let tail = ''
-    while (index && tail.length < CHUNK_SIZE) {
-      const { from: start, to: end, insert: value } = changes[index - 1]!
-      if (from > to || start > end || Math.max(from - end, insert.length, value.length) > NEARBY)
-        break
-      tail = text.slice(end, from) + insert.toString() + tail
-      from = start
-      insert = value
-      index--
-    }
-    text = text.replace(from, to, tail ? text.create(insert.toString() + tail) : insert)
-  }
-  return text
-}
-
 /** The changes that restore `before` from the text these changes produced. */
 export function invertChanges(before: Text, changes: Changes): Changes {
   let shift = 0
@@ -55,7 +33,8 @@ export function invertChanges(before: Text, changes: Changes): Changes {
   return changes.map(({ from, to, insert }) => {
     // Replacing a word everywhere takes the same one out each time, so all of them share it. Longer
     // texts share their chunks with the one before, and are not worth reading.
-    if (to - from > NEARBY || cut?.toString() !== before.slice(from, to)) cut = before.cut(from, to)
+    if (to - from > MERGE_SIZE || cut?.toString() !== before.slice(from, to))
+      cut = before.cut(from, to)
     const start = from + shift
     shift -= cut.length - insert.length
     return { from: start, to: start + insert.length, insert: cut }

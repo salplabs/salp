@@ -168,6 +168,8 @@ export {
   isJsonEditorBudgetError,
   requestJsonEditorModel,
   requestJsonEditorModels,
+  requestJsonEditorViews,
+  type JsonEditorView,
   requestJsonTransformers,
   requestJsonEditorCompletionPage,
   requestSchemaReferencePlaces

@@ -16,7 +16,7 @@ parent.append(view.element)
 view.setLayout(isTouch, isPhone)
 ```
 
-The form edits the text of that document, so it shares undo and redo with every other view of it. It works without schemas. `form.wanted(first, last)` says which groups on the screen could use one, and `form.setModels()` takes them. Everything that needs an IDE, such as code fields, menus and shortcuts, comes from the host (`FormHost`).
+The form edits the text of that document, so it shares undo and redo with every other view of it. It works without schemas. `form.wanted(first, last)` says which groups on the screen could use one, and `form.setModels()` takes them. For a list, that is the schema of its items. Everything that needs an IDE, such as code fields, menus and shortcuts, comes from the host (`FormHost`).
 
 ## How it works
 
@@ -34,7 +34,7 @@ The form edits the text of that document, so it shares undo and redo with every 
 | `formDocument.ts` | The rows of a file, and everything that can change them    |
 | `rows.ts`         | Which entry each row shows, and how deep it is             |
 | `textSearch.ts`   | Finds text in the file, and replaces it in strings         |
-| `shapes.ts`       | What all groups with the same schema have in common        |
+| `shapes.ts`       | What all groups of the same kind have in common            |
 | `formSchema.ts`   | What the language server says about a group, as a schema   |
 | `control.ts`      | Which control a value gets                                 |
 | `view/`           | Rows, the input, lists to pick from, gestures and commands |
@@ -53,7 +53,7 @@ The browser benchmark opens the file with everything in it unfolded. "Open" is o
 
 - **Removed** — the lowercased document, lowercase labels, filtered suggestion arrays, sorted open pointers, the last shape, per-shape member and position caches, the global property conversion cache and the validation regex map. Each lazy property owns its normalized schema.
 - **Search** — the row filter and the search for strings to replace go through Pegea pieces with the same code (`textSearch.ts`). The search for strings keeps the first and last place in each value. A replacement is one change per value, however often the text is in it, and values that have it once share the new text. Only strings with an escape are decoded. Only possible cross-piece matches need a short joined slice. Queries longer than 1,024 code units use a contiguous scan to bound overlap work. Open pointers are emitted in tape order on save.
-- **Schema identity** — `propertyLists`, `modelSchemas`, `itemSchemas` and the IDE list wrappers share immutable schema objects. Keeping their identity lets the form skip unchanged responses. Each group has its `Shape` at its number, so listing looks nothing up for groups that the language server described. A `Shape` keeps required and suggested positions and the names of the members as the tape's numbers, sorted for a binary search. The tape has one scratch column by name, which says which members the group at hand has. Display labels are shared by interned key.
+- **Schema identity** — a schema stays with the shape that the language server named, so all files get the same object and it goes when the shape is forgotten (`requestJsonEditorViews`). In a form, every group holds on to its `Kind`, which says what the server said and goes with the last group. New groups find theirs by looking at all kinds, of which there are only a few. A `Shape` leads to the shapes of its members and items, so listing takes no lookup by schema. A list puts together what the server and the group around it say when it is listed, and again only if either of them changes. The names of members are the tape's numbers, sorted for a binary search. The tape has one scratch column by name, which says which members the group at hand has. Display labels are shared by interned key.
 - **Diagnostics** — schema and diagnostic results delivered together trigger one row pass. Diagnostics at unchanged positions update their contents without rebuilding the list. A forward cursor merges sorted problems into rows.
 - **Shared text** — Pegea’s weak reference to the most recent large text helps reopen similar files. It can hide full tree construction on cold loads.
 - **View state** — pooled rows retain the last drawn values to skip DOM writes. Scroll offsets, selection, schema versions and the comment ranges are live document or view state. No comment text is cached outside the visible row pool.

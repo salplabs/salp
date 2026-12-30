@@ -1,19 +1,17 @@
 import { depthAt, findBracket, readBrackets } from './brackets'
+import { editTree, type TextEdit } from './edits'
 import { noLexer, type Lexer } from './lexer'
 import { stateInLeaf } from './reading'
 import {
   breaksBefore,
   CHUNK_SIZE,
-  editLeaf,
   isLeaf,
-  joinMerging,
   leafOfLine,
   leafStart,
   linesBefore,
   MERGE_SIZE,
   rescanTree,
   sliceTree,
-  split,
   stateBehind,
   treeOf,
   type Leaf,
@@ -57,8 +55,7 @@ export class Text {
     const known = recent?.deref()
     if (known?.lexer === lexer && known.#source === text) return known
     const empty = new Text(null, lexer)
-    if (!text) return empty
-    const result = new Text(treeOf(text, lexer), lexer, empty)
+    const result = empty.create(text)
     if (text.length > CHUNK_SIZE) {
       result.#source = text
       recent = new WeakRef(result)
@@ -88,19 +85,18 @@ export class Text {
   }
 
   replace(from: number, to: number, insert: Text): Text {
-    this.#checkRange(from, to)
-    insert = insert.rescan(this.lexer)
-    if (this.root && insert.length < MERGE_SIZE) {
-      const edited = editLeaf(this.root, from, to, insert.root, this.lexer)
-      if (edited) return new Text(edited, this.lexer, this.#empty)
+    return this.edit([{ from, to, insert }])
+  }
+
+  /** Edits many places at once. All positions are those before, sorted and without overlaps. */
+  edit(edits: readonly TextEdit[]): Text {
+    let end = 0
+    for (const { from, to } of edits) {
+      this.#checkRange(end, from)
+      this.#checkRange(from, to)
+      end = to
     }
-    const [before, rest] = split(this.root, from, this.lexer)
-    const [, after] = split(rest, to - from, this.lexer)
-    return new Text(
-      joinMerging(joinMerging(before, insert.root, this.lexer), after, this.lexer),
-      this.lexer,
-      this.#empty
-    )
+    return new Text(editTree(this.root, edits, this.lexer), this.lexer, this.#empty)
   }
 
   append(insert: Text): Text {
@@ -112,8 +108,11 @@ export class Text {
     this.#checkRange(from, to)
     // Copying a few characters is cheaper than cutting the tree.
     if (to - from <= MERGE_SIZE) return this.create(this.slice(from, to))
-    const [, rest] = split(this.root, from, this.lexer)
-    return new Text(split(rest, to - from, this.lexer)[0], this.lexer, this.#empty)
+    const insert = this.#empty
+    return this.edit([
+      { from: 0, to: from, insert },
+      { from: to, to: this.length, insert }
+    ])
   }
 
   slice(from: number, to: number): string {
@@ -130,13 +129,14 @@ export class Text {
   common(left: number, other: Text | string, right: number, length: number, backwards = false) {
     const delta = backwards ? -length : 0
     this.#checkRange(left + delta, left + delta + length)
-    if (right + delta < 0 || right + delta + length > other.length) throw new RangeError()
+    this.#checkRange(right + delta, right + delta + length, other.length)
     let same = 0
     while (same < length) {
       let x = this.root!
       let y = typeof other === 'string' ? null : other.root!
-      let a = left + (backwards ? -same : same)
-      let b = right + (backwards ? -same : same)
+      const offset = backwards ? -same : same
+      let a = left + offset
+      let b = right + offset
       // Descent stops at a shared subtree, even when the edit shifted it.
       while (x !== y || a !== b) {
         if (!isLeaf(x) && (!y || x.height >= y.height)) {
@@ -158,11 +158,13 @@ export class Text {
         backwards ? a : x.length - a,
         y ? (backwards ? b : y.length - b) : Infinity
       )
-      if (isLeaf(x) && (!y || isLeaf(y)) && (x !== y || a !== b)) {
-        const start = x.from + a - (backwards ? n : 0)
-        const at = (y ? y.from : 0) + b - (backwards ? n : 0)
-        const l = x.chunk.text.slice(start, start + n)
-        const r = (y ? y.chunk.text : (other as string)).slice(at, at + n)
+      // Different subtrees can only leave the descent at two leaves.
+      if (x !== y || a !== b) {
+        const shift = backwards ? n : 0
+        const start = (x as Leaf).from + a - shift
+        const at = (y ? (y as Leaf).from : 0) + b - shift
+        const l = (x as Leaf).chunk.text.slice(start, start + n)
+        const r = (y ? (y as Leaf).chunk.text : (other as string)).slice(at, at + n)
         if (l !== r) {
           let i = backwards ? n - 1 : 0
           while (l.charCodeAt(i) === r.charCodeAt(i)) i += backwards ? -1 : 1
@@ -217,8 +219,8 @@ export class Text {
   }
 
   lineStart(number: number): number {
-    if (number < 0 || number >= this.lines) throw new RangeError(`No line ${number}`)
     if (number === 0) return 0
+    this.#checkRange(0, number, this.lines - 1)
     // The line starts after its preceding newline.
     const { chunk, from } = leafOfLine(this.root!, number)
     const index = breaksBefore(chunk, from) + number - 1 - linesBefore
@@ -295,8 +297,8 @@ export class Text {
     return this.slice(0, this.length)
   }
 
-  #checkRange(from: number, to: number): void {
-    if (!(from >= 0 && from <= to && to <= this.length))
-      throw new RangeError(`Range ${from}–${to} is outside a text of length ${this.length}`)
+  #checkRange(from: number, to: number, length = this.length): void {
+    if (!(from >= 0 && from <= to && to <= length))
+      throw new RangeError(`Range ${from}–${to}/${length}`)
   }
 }

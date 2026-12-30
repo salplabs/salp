@@ -32,8 +32,8 @@ function sum(tree: Tree, state: number, lexer: Lexer): boolean {
     const { left, right } = tree
     if (!sum(left, state, lexer) || !sum(right, stateBehind(left, state, lexer), lexer))
       return false
-    tree.rise = left.rise + right.rise
-    tree.lowest = Math.min(left.lowest, left.rise + right.lowest)
+    tree.rise = left.rise! + right.rise!
+    tree.lowest = Math.min(left.lowest!, left.rise! + right.lowest!)
   }
   tree.summed = state
   return true
@@ -71,7 +71,7 @@ export function depthAt(tree: Tree, position: number, lexer: Lexer): number {
     else {
       sum(left, state, lexer)
       position -= left.length
-      depth += left.rise
+      depth += left.rise!
       state = stateBehind(left, state, lexer)
       tree = tree.right
     }
@@ -125,9 +125,9 @@ function search(tree: Tree, start: number, state: number, lexer: Lexer): number 
     isWhole &&
     (isLeaf(tree) || tree.summed === state) &&
     sum(tree, state, lexer) &&
-    depth + tree.lowest >= (isBack ? tree.rise : 0)
+    depth + tree.lowest! >= (isBack ? tree.rise! : 0)
   ) {
-    depth += isBack ? -tree.rise : tree.rise
+    depth += isBack ? -tree.rise! : tree.rise!
     return -1
   }
   if (isLeaf(tree)) return searchLeaf(tree, start, state, lexer)

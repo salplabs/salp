@@ -73,13 +73,8 @@ class LazyProperty implements FormProperty {
   }
 }
 
-const propertyLists = new WeakMap<readonly JsonEditorProperty[], FormProperty[]>()
-
 function propertiesOf(list: readonly JsonEditorProperty[]): FormProperty[] {
-  let properties = propertyLists.get(list)
-  if (!properties)
-    propertyLists.set(list, (properties = list.map(property => new LazyProperty(property))))
-  return properties
+  return list.map(property => new LazyProperty(property))
 }
 
 /** The member of a schema with a name. */
@@ -209,40 +204,15 @@ function formDynamicFromEditor(dynamic: JsonEditorDynamicProperty): FormDynamicP
   }
 }
 
-const modelSchemas = new WeakMap<object, FormSchema>()
-
-/** What an editor model says about an object. Models with the same members share it. */
+/**
+ * What an editor model says about an object. Whoever keeps the model keeps this with it: forms
+ * recognize a schema that they have already.
+ */
 export function formSchemaFromEditorModel(model: JsonEditorModel): FormSchema {
   const { properties, dynamicProperties: dynamic } = model
-  // Shapes without listed members can share one empty list, and only differ in this.
-  const shape = dynamic ?? properties
-  let schema = modelSchemas.get(shape)
-  if (!schema) {
-    schema = emptyFormSchema({
-      types: ['object'],
-      properties: propertiesOf(properties),
-      dynamic: dynamic ? formDynamicFromEditor(dynamic) : null
-    })
-    modelSchemas.set(shape, schema)
-  }
-  return schema
-}
-
-const itemSchemas = new WeakMap<FormSchema, WeakMap<FormSchema, FormSchema>>()
-
-/**
- * A list whose items have the members of one schema, and everything else of the one that the group
- * around the list has for them, such as choices for those that are texts.
- */
-export function withItemMembers(list: FormSchema, members: FormSchema): FormSchema {
-  const { items } = list
-  if (!items) return members
-  let known = itemSchemas.get(list)
-  if (!known) itemSchemas.set(list, (known = new WeakMap()))
-  let schema = known.get(members)
-  if (!schema) {
-    const { properties, dynamic } = members.items!
-    known.set(members, (schema = { ...list, items: { ...items, properties, dynamic } }))
-  }
-  return schema
+  return emptyFormSchema({
+    types: ['object'],
+    properties: propertiesOf(properties),
+    dynamic: dynamic ? formDynamicFromEditor(dynamic) : null
+  })
 }

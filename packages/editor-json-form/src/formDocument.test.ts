@@ -513,7 +513,7 @@ function columns({ rows, tape }: FormDocument) {
     rows.depth[row],
     rows.parent[row],
     rows.detail[row],
-    rows.schema[row]
+    rows.shape[row]?.schema ?? null
   ])
 }
 
