@@ -1,19 +1,16 @@
 //! Tests for analysis computations independent of server scheduling.
-use crate::completion::{
-    completion_prefix, schema_properties, schema_property_replace_range, schema_value_snippet,
-};
+use crate::completion::{completion_prefix, schema_property_replace_range};
 use crate::diagnostics::append_embedded_molang_findings;
 use crate::documents::uri_path_string;
 use crate::queries::pointer_path;
 use crate::semantic_tokens::filter_semantic_tokens;
 use crate::LineIndex;
 use lsp_types::{Position, Range};
-use salp_bedrock_catalog::{BedrockCatalog, BedrockSchemaProperty};
+use salp_bedrock_catalog::BedrockCatalog;
 use salp_json::{JsonPathSegment, JsonSource, JsonSourceTokenKind};
 use salp_molang::MolangLanguageService;
 use salp_molang::{parse as parse_molang, ParsedEmbeddedMolang};
 use serde_json::json;
-use std::collections::BTreeMap;
 
 pub(super) fn test_files(files: &[(&str, &str)]) -> Vec<crate::WorkspaceFileEntry> {
     files
@@ -235,51 +232,6 @@ fn completion_paths_survive_mismatched_delimiters() {
         let document = salp_json::JsonDocument::parse(source);
         assert!(document.object_path_at(source.len()).len() <= 1, "{source}");
     }
-}
-
-#[test]
-fn schema_value_snippets_use_safe_json_starters() {
-    let object = BedrockSchemaProperty {
-        name: "value".into(),
-        title: None,
-        description: None,
-        markdown_description: None,
-        values: Vec::new(),
-        value_descriptions: BTreeMap::new(),
-        value_options: Vec::new(),
-        types: vec!["object".into(), "string".into()],
-        default: None,
-        default_snippets: Vec::new(),
-        deprecated: false,
-        do_not_suggest: false,
-        read_only: false,
-        required: false,
-        sort_text: None,
-        properties: Vec::new(),
-        items: None,
-        dynamic: None,
-        embedded_languages: Vec::new(),
-        reference: None,
-        constraints: Default::default(),
-        examples: Vec::new(),
-    };
-    // An open type still leaves a tab stop for the value.
-    assert_eq!(schema_value_snippet(&object), "${1}");
-    let nested = BedrockSchemaProperty {
-        default: Some(json!({"min": 1, "max": [2, 3]})),
-        types: vec!["object".into()],
-        ..object.clone()
-    };
-    assert_eq!(
-        schema_value_snippet(&nested),
-        "{\n\t\"min\": 1,\n\t\"max\": [\n\t\t2,\n\t\t3\n\t]\n}"
-    );
-    let string = BedrockSchemaProperty {
-        default: Some(json!("a}b")),
-        types: vec!["string".into()],
-        ..object
-    };
-    assert_eq!(schema_value_snippet(&string), "\"${1}\"");
 }
 
 #[test]
@@ -769,55 +721,7 @@ fn versioned_molang_editor_requests_reach_wrapped_expression_strings() {
 }
 
 #[test]
-fn entity_component_schema_properties_use_shared_arcs() {
-    let catalog = BedrockCatalog::bundled().unwrap();
-    let path = [
-        JsonPathSegment::Property("minecraft:entity".into()),
-        JsonPathSegment::Property("components".into()),
-    ];
-    let instance = json!({
-        "format_version": "1.21.0",
-        "minecraft:entity": {
-            "description": { "identifier": "demo:entity" },
-            "components": {}
-        }
-    });
-    let instance_document = salp_json::JsonDocument::parse(instance.to_string());
-    let first = schema_properties(
-        &catalog,
-        "entity",
-        &path,
-        instance_document
-            .root()
-            .map(crate::documents::JsonInstance::Node),
-        None,
-    );
-    let second = schema_properties(
-        &catalog,
-        "entity",
-        &path,
-        instance_document
-            .root()
-            .map(crate::documents::JsonInstance::Node),
-        None,
-    );
-    assert!(
-        first.len() > 100,
-        "expected a large component catalog, got {}",
-        first.len()
-    );
-    assert_eq!(first.len(), second.len());
-    let reused = first
-        .iter()
-        .zip(second.iter())
-        .filter(|(left, right)| std::sync::Arc::ptr_eq(left, right))
-        .count();
-    assert!(
-        reused * 2 > first.len(),
-        "completion should reuse shallow property Arcs, reused={reused}/{}",
-        first.len()
-    );
-
+fn entity_components_offer_health() {
     let uri = "file:///workspace/BP/entities/components.json";
     let source = r#"{"format_version":"1.21.0","minecraft:entity":{"description":{"identifier":"demo:entity"},"components":{}}}"#;
     let mut analysis = crate::Analysis::try_new().unwrap();

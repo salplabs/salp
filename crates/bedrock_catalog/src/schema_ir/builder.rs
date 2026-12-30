@@ -322,6 +322,16 @@ impl Builder {
         }
     }
 
+    /// The word that links to `node`, if it lives in a linked chunk.
+    pub(crate) fn link_to(&self, node: Schema<'_>) -> Option<Word> {
+        let (chunk, at) = node.resolve();
+        let position = self
+            .links
+            .iter()
+            .position(|link| std::ptr::eq(&**link, chunk))?;
+        Some(word(node.tag(), position + 1, at))
+    }
+
     /// `node` as a word of this chunk: a link where `node` lives in a linked
     /// chunk, else a copy.
     pub(crate) fn import(&mut self, node: Schema<'_>) -> Word {
@@ -329,13 +339,8 @@ impl Builder {
         if matches!(tag, Tag::Const | Tag::Int | Tag::Keyword) {
             return node.word();
         }
-        let (chunk, at) = node.resolve();
-        if let Some(position) = self
-            .links
-            .iter()
-            .position(|link| std::ptr::eq(&**link, chunk))
-        {
-            return word(tag, position + 1, at);
+        if let Some(linked) = self.link_to(node) {
+            return linked;
         }
         let id = node.id();
         if let Some(&known) = self.imported.get(&id) {

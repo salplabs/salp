@@ -177,21 +177,21 @@ fn pack_properties<'a>(properties: &'a PropertyMenu, menu: &mut Menu<'a>) -> boo
     let sorted = is_sorted(
         properties
             .iter()
-            .map(|property| property.sort_text.as_deref().unwrap_or(&property.name)),
+            .map(|property| property.sort_text().unwrap_or(property.name())),
     );
-    let mut known = Vec::<(Cow<'static, str>, bool, Option<&str>, u32)>::new();
+    let mut known = Vec::<(&str, bool, Option<&str>, u32)>::new();
     for property in properties.iter() {
         let key = properties.key(property);
         let value = properties.value(property);
-        let sort_text = property.sort_text.as_deref().filter(|_| !sorted);
+        let sort_text = property.sort_text().filter(|_| !sorted);
         let is_plain = matches!(key, Cow::Borrowed(_));
         let same = known.iter().find(|(text, deprecated, sort, _)| {
-            is_plain && *text == value && *deprecated == property.deprecated && *sort == sort_text
+            is_plain && *text == value && *deprecated == property.deprecated() && *sort == sort_text
         });
         let shape = if let Some((.., shape)) = same {
             *shape
         } else {
-            let tail = properties.tail(&value);
+            let tail = properties.tail(value);
             let text = if is_plain {
                 format!("\"{tail}")
             } else {
@@ -200,7 +200,7 @@ fn pack_properties<'a>(properties: &'a PropertyMenu, menu: &mut Menu<'a>) -> boo
             let shape = menu.add_shape(&Shape {
                 item: &CompletionItem {
                     kind: Some(CompletionItemKind::PROPERTY),
-                    deprecated: property.deprecated.then_some(true),
+                    deprecated: property.deprecated().then_some(true),
                     sort_text: sort_text.map(str::to_owned),
                     insert_text_format: Some(properties.format()),
                     text_edit: Some(CompletionTextEdit::Edit(TextEdit::new(
@@ -219,11 +219,11 @@ fn pack_properties<'a>(properties: &'a PropertyMenu, menu: &mut Menu<'a>) -> boo
                 filter: None,
             });
             if is_plain && known.len() < KNOWN_SHAPES {
-                known.push((value, property.deprecated, sort_text, shape));
+                known.push((value, property.deprecated(), sort_text, shape));
             }
             shape
         };
-        menu.push(shape, &property.name, PropertyMenu::detail(property));
+        menu.push(shape, property.name(), PropertyMenu::detail(property));
     }
     sorted
 }

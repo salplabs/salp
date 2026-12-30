@@ -190,53 +190,32 @@ impl LanguageFeatures for Projected {
             match kind {
                 CompletionKind::Property => {
                     let Ok(mut properties) =
-                        schema.completion_properties(&path, document.root(), |name| {
-                            query.score(name)
-                        })
+                        schema.property_matches(&path, document.root(), prefix)
                     else {
                         continue;
                     };
-                    properties.retain(|(_, property)| !property.do_not_suggest);
-                    properties.sort_by_key(|(score, _)| std::cmp::Reverse(*score));
+                    properties.sort_by_score();
                     let parent = document.root().and_then(|root| node_at_path(root, &path));
-                    for (_, property) in properties {
-                        let name = &property.name;
-                        if parent.and_then(|node| node.get(name)).is_some() && *name != prefix {
+                    for property in properties.iter() {
+                        let name = property.name();
+                        if parent.and_then(|node| node.get(name)).is_some() && name != prefix {
                             continue;
                         }
                         if entries.len() == limit {
                             incomplete = true;
                             break;
                         }
-                        let starter = property
-                            .default
-                            .clone()
-                            .or_else(|| {
-                                property
-                                    .value_options
-                                    .first()
-                                    .map(|option| option.value.clone())
-                            })
-                            .unwrap_or_else(|| match property.types.first().map(String::as_str) {
-                                Some("object") => serde_json::json!({}),
-                                Some("array") => serde_json::json!([]),
-                                Some("boolean") => Value::Bool(false),
-                                Some("number" | "integer") => serde_json::json!(0),
-                                Some("string") => Value::String(String::new()),
-                                _ => Value::Null,
-                            });
                         let markdown = property
-                            .markdown_description
-                            .as_deref()
-                            .or(property.description.as_deref())
+                            .markdown()
+                            .or_else(|| property.description())
                             .unwrap_or_default();
                         entries.push((
-                            name.clone(),
+                            name.to_owned(),
                             CompletionItemKind::PROPERTY,
-                            property.title.clone(),
+                            property.title().map(str::to_owned),
                             markdown.to_owned(),
                         ));
-                        candidates.push((Some(name.clone()), starter.to_string()));
+                        candidates.push((Some(name.to_owned()), property.starter().into_owned()));
                     }
                 }
                 CompletionKind::Value => {

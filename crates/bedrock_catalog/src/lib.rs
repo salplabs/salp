@@ -17,7 +17,7 @@ pub use catalog::{
     BedrockValidationContext, BedrockValueCompletion, CachedValidationResult,
     EmbeddedLanguageActivation, EmbeddedLanguages, EmbeddedMcfunctionLeadingSlash, EmbeddedRule,
     FeatureDuplication, FeatureMembership, FileFeatureView, MissingName, OwnedMember,
-    SchemaReferenceValues, UndeclaredName, UNDECLARED_HELP,
+    PropertyMatch, PropertyMatches, SchemaReferenceValues, UndeclaredName, UNDECLARED_HELP,
 };
 pub use names::Names;
 pub use projection::{
@@ -44,4 +44,4 @@ pub use texture_set::{
 
 pub use catalog::{BedrockPropertyProjection, Stopped};
 
-pub use catalog::InlineSchema;
+pub use catalog::{schema_value_snippet, InlineSchema};

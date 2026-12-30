@@ -30,7 +30,11 @@ pub(crate) fn project(
         memo: HashMap::new(),
     };
     let word = projector.rebuild(root.get())?;
-    Ok(SchemaArc::new(Arc::new(projector.builder.finish()), word))
+    // Menus are compiled for the nodes as authored.
+    let rebuilt = projector.memo.into_values().collect();
+    let mut projection = projector.builder.finish();
+    projection.set_rebuilt(rebuilt);
+    Ok(SchemaArc::new(Arc::new(projection), word))
 }
 
 struct Projector<'c> {
@@ -38,7 +42,8 @@ struct Projector<'c> {
     validation: bool,
     builder: Builder,
     /// Rebuilt nodes by identity: a shared dynamic node projects once.
-    memo: HashMap<NodeId, Word>,
+    /// With each, the word that links to the node as authored.
+    memo: HashMap<NodeId, (Word, Word)>,
 }
 
 impl Projector<'_> {
@@ -46,7 +51,7 @@ impl Projector<'_> {
         if !node.has_dynamic() {
             return Ok(self.builder.import(node));
         }
-        if let Some(&word) = self.memo.get(&node.id()) {
+        if let Some(&(_, word)) = self.memo.get(&node.id()) {
             return Ok(word);
         }
         let word = match node.tag() {
@@ -78,7 +83,11 @@ impl Projector<'_> {
             }
             _ => self.builder.import(node),
         };
-        self.memo.insert(node.id(), word);
+        let authored = self
+            .builder
+            .link_to(node)
+            .expect("projections link to what they rebuild");
+        self.memo.insert(node.id(), (authored, word));
         Ok(word)
     }
 

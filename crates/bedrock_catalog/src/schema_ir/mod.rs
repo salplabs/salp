@@ -41,6 +41,7 @@ mod builder;
 pub(crate) mod bundle;
 mod de;
 pub(crate) mod keywords;
+pub(crate) mod menus;
 pub(crate) mod project;
 pub(crate) mod tree;
 
@@ -200,8 +201,14 @@ pub(crate) struct Chunk {
     /// Where each string starts in the string bytes, and where the last ends,
     /// decoded from the stored lengths.
     offsets: Box<[u32]>,
-    /// A chunk of the process's bundle, kept until the process ends.
-    bundled: bool,
+    /// A chunk of the process's bundle, kept until the process ends, with its
+    /// place in the bundle.
+    bundled: Option<u32>,
+    /// The compiled property menus of the nodes here, after the words.
+    menus: std::sync::OnceLock<Option<Box<menus::Table>>>,
+    /// For a projection: the nodes it rebuilt, as words that link to them,
+    /// and what they became. Sorted.
+    rebuilt: Box<[(Word, Word)]>,
 }
 
 impl fmt::Debug for Chunk {
@@ -251,7 +258,9 @@ impl Chunk {
             links: links.into(),
             starts: Box::new([]),
             offsets: Box::new([]),
-            bundled: false,
+            bundled: None,
+            menus: Default::default(),
+            rebuilt: Box::new([]),
         };
         chunk.offsets = chunk.string_offsets()?;
         chunk.check_sections()?;
@@ -266,11 +275,51 @@ impl Chunk {
     /// Whether this is a chunk of the process's bundle, which lives until
     /// the process ends and reads alike in every context.
     pub(crate) fn is_bundled(&self) -> bool {
+        self.bundled.is_some()
+    }
+
+    /// Where the chunk is in the process's bundle.
+    pub(crate) fn bundle_place(&self) -> Option<u32> {
         self.bundled
     }
 
-    pub(crate) fn mark_bundled(&mut self) {
-        self.bundled = true;
+    pub(crate) fn mark_bundled(&mut self, place: u32) {
+        self.bundled = Some(place);
+    }
+
+    pub(crate) fn set_rebuilt(&mut self, mut rebuilt: Vec<(Word, Word)>) {
+        rebuilt.sort_unstable();
+        self.rebuilt = rebuilt.into();
+    }
+
+    /// The node `node` was authored as, if this projection rebuilt it.
+    pub(crate) fn authored<'a>(&'a self, node: Schema<'a>) -> Schema<'a> {
+        let node = node.canonical();
+        if !std::ptr::eq(node.chunk, self) {
+            return node;
+        }
+        self.rebuilt
+            .iter()
+            .find(|(_, to)| *to == node.word)
+            .map_or(node, |(from, _)| self.node(*from).canonical())
+    }
+
+    /// What this projection made of `node`, a node of a chunk it links to.
+    pub(crate) fn projected<'a>(&'a self, node: Schema<'a>) -> Option<Schema<'a>> {
+        let (chunk, at) = node.resolve();
+        let place = self
+            .links
+            .iter()
+            .position(|link| std::ptr::eq(&**link, chunk))?;
+        let from = word(node.tag(), place + 1, at);
+        let found = self.rebuilt.binary_search_by_key(&from, |(from, _)| *from);
+        Some(self.node(self.rebuilt[found.ok()?].1))
+    }
+
+    /// Every string the chunk itself has.
+    #[cfg(any(test, feature = "compile"))]
+    pub(crate) fn strings(&self) -> impl Iterator<Item = Schema<'_>> {
+        (0..self.sections.string_count as usize).map(|at| self.node(word(Tag::String, 0, at)))
     }
 
     pub(crate) fn links(&self) -> &[Arc<Chunk>] {
@@ -650,6 +699,7 @@ impl<'a> Schema<'a> {
     }
 
     /// The chunk that holds this node and the node's position in it.
+    #[cfg(any(test, feature = "compile"))]
     pub(crate) fn position(self) -> (&'a Chunk, u32) {
         let (chunk, at) = self.resolve();
         (chunk, at as u32)
@@ -1290,6 +1340,7 @@ impl<'a> Object<'a> {
     /// [`SORTED_MEMBERS`] of them. A large object of a chunk loaded without
     /// [`Chunk::decode`]'s checks may lack its permutation; it iterates in
     /// authored order.
+    #[cfg(test)]
     pub(crate) fn iter_by_key(self) -> impl Iterator<Item = (&'a str, Schema<'a>)> + 'a {
         let mut order = [0u8; SORTED_MEMBERS];
         let unsorted_large = !self.sorted && self.len > SORTED_MEMBERS;

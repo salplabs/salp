@@ -169,7 +169,7 @@ impl<'s> Shape<'s> {
             return;
         }
         self.budget -= 1;
-        let mut property = self.catalog.schema_property_depth_checked(
+        let mut property = self.catalog.schema_property_depth(
             name.unwrap_or("[]"),
             schema,
             base,

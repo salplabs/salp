@@ -13,7 +13,7 @@ impl<'s> RootPropertySink<'s> for Roots<'s> {
         _catalog: &BedrockCatalog,
         name: &'s str,
         schema: Schema<'s>,
-        path: &str,
+        path: &'s str,
         _required: bool,
         _recursive: bool,
     ) {

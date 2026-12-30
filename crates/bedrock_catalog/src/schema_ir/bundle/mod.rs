@@ -100,8 +100,19 @@ impl SchemaBundle {
         self
     }
 
+    /// Chunk `at`, if a document loaded it.
+    #[cfg(any(test, feature = "compile"))]
+    pub(crate) fn bundled(&self, at: usize) -> Option<&Chunk> {
+        self.chunks[at].get()?.as_deref().ok()
+    }
+
+    #[cfg(any(test, feature = "compile"))]
+    pub(crate) fn name(&self, at: usize) -> &str {
+        &self.names[at]
+    }
+
     /// Every document key, sorted.
-    #[cfg(test)]
+    #[cfg(any(test, feature = "compile"))]
     pub(crate) fn keys(&self) -> impl Iterator<Item = &str> + '_ {
         self.documents.iter().map(|document| &*document.key)
     }
@@ -112,10 +123,19 @@ impl SchemaBundle {
     }
 
     fn find(&self, key: &str) -> Option<&Document> {
+        self.position(key).map(|position| &self.documents[position])
+    }
+
+    /// The number of document `key`, which chunks' menus name it by.
+    pub(crate) fn position(&self, key: &str) -> Option<usize> {
         self.documents
             .binary_search_by(|document| (*document.key).cmp(key))
             .ok()
-            .map(|position| &self.documents[position])
+    }
+
+    /// The key of the document [`Self::position`] numbers so.
+    pub(crate) fn key_at(&self, position: u32) -> &str {
+        &self.documents[position as usize].key
     }
 
     /// Document `key` as authored: dynamic objects unprojected.
@@ -176,13 +196,22 @@ impl SchemaBundle {
                 Chunk::load(self.source(at)?, links)
                     .map(|mut chunk| {
                         if self.process {
-                            chunk.mark_bundled();
+                            chunk.mark_bundled(at as u32);
                         }
                         Arc::new(chunk)
                     })
                     .map_err(|error| format!("{}: {error}", chunk_path(&self.names[at])))
             })
             .clone()
+    }
+
+    /// The chunk of this bundle that `chunk` is.
+    pub(crate) fn same_chunk(&self, chunk: &Chunk) -> Option<&Chunk> {
+        let found = &**self.chunks[chunk.bundle_place()? as usize]
+            .get()?
+            .as_ref()
+            .ok()?;
+        std::ptr::eq(found, chunk).then_some(found)
     }
 
     /// Decode every chunk in full and check every document root: what
@@ -198,6 +227,11 @@ impl SchemaBundle {
         let mut chunks = vec![Arc::clone(&common)];
         for at in 1..self.names.len() {
             chunks.push(Arc::new(decode(at, vec![Arc::clone(&common)])?));
+        }
+        for (chunk, name) in chunks.iter().zip(&self.names) {
+            chunk
+                .check_menus(self.documents.len())
+                .map_err(|error| format!("{}: {error}", chunk_path(name)))?;
         }
         for document in self.documents.iter() {
             let chunk = chunks
@@ -298,7 +332,7 @@ impl<'b> Reader<'b> {
 
 impl Chunk {
     /// Whether `root` names a node of this chunk or its links.
-    fn check_root(&self, root: Word) -> Result<(), String> {
+    pub(super) fn check_root(&self, root: Word) -> Result<(), String> {
         let tag = Tag::of(root).ok_or("unknown root tag")?;
         match tag {
             // Inline roots have the same constraints as inline children.

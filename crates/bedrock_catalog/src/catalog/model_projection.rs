@@ -25,7 +25,7 @@ impl<'s> RootPropertySink<'s> for ModelSchemas<'_, 's> {
         _catalog: &BedrockCatalog,
         name: &'s str,
         schema: Schema<'s>,
-        path: &str,
+        path: &'s str,
         required: bool,
         _recursive: bool,
     ) {
@@ -91,14 +91,8 @@ impl BedrockResolvedSchema<'_> {
             } else {
                 0
             };
-            let mut property = catalog.schema_property_depth_checked(
-                &name,
-                schema,
-                &path,
-                0,
-                &mut shape,
-                Some(stopped),
-            );
+            let mut property =
+                catalog.schema_property_depth(&name, schema, &path, 0, &mut shape, Some(stopped));
             property.required = required;
             if recursive && shape == 0 {
                 truncated = true;

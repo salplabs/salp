@@ -258,30 +258,13 @@ impl BedrockResolvedSchema<'_> {
         instance: Option<I>,
         recursive: bool,
     ) -> Result<Vec<BedrockSchemaProperty>, BedrockSchemaError> {
-        Ok(self
-            .properties_shared(path, instance, recursive)?
-            .into_iter()
-            .map(Arc::unwrap_or_clone)
-            .collect())
-    }
-
-    /// Same as [`Self::properties`], but keeps shallow cache hits behind
-    /// `Arc` so completion can read hundreds of component names without
-    /// cloning each fat `BedrockSchemaProperty`.
-    pub fn properties_shared<'v, I: JsonRead<'v>>(
-        &self,
-        path: &[JsonPathSegment],
-        instance: Option<I>,
-        recursive: bool,
-    ) -> Result<Vec<Arc<BedrockSchemaProperty>>, BedrockSchemaError> {
         if let Some(schema) = self.for_instance(instance) {
-            return schema.properties_shared(path, instance, recursive);
+            return schema.properties(path, instance, recursive);
         }
-        let schema = self.root_schema(false)?;
-        let mut properties = super::SharedProperties::new(recursive);
+        let mut properties = BTreeMap::<String, BedrockSchemaProperty>::new();
         let mut budget = MAX_SCHEMA_PROPERTY_TRAVERSAL_NODES;
         self.catalog.collect_properties_at_location(
-            schema,
+            self.root_schema(false)?,
             &self.key,
             path,
             instance,
@@ -291,56 +274,7 @@ impl BedrockResolvedSchema<'_> {
             recursive,
             0,
         );
-        Ok(properties.into_sorted(&self.catalog))
-    }
-
-    /// Like [`Self::properties_shared`], but materializes only the metadata
-    /// needed for property completion, of the names that `score` keeps, and
-    /// returns each with its score. Other names are dropped before looking up
-    /// or building their records. Sorted by name.
-    pub fn completion_properties<'v, I: JsonRead<'v>>(
-        &self,
-        path: &[JsonPathSegment],
-        instance: Option<I>,
-        mut score: impl FnMut(&str) -> Option<i32>,
-    ) -> Result<Vec<ScoredProperty>, BedrockSchemaError> {
-        if let Some(schema) = self.for_instance(instance) {
-            return schema.completion_properties(path, instance, score);
-        }
-        let schema = self.root_schema(false)?;
-        let mut properties = super::SharedProperties::new(false);
-        let mut budget = MAX_SCHEMA_PROPERTY_TRAVERSAL_NODES;
-        self.catalog.collect_properties_at_location(
-            schema,
-            &self.key,
-            path,
-            instance,
-            &mut HashSet::default(),
-            &mut properties,
-            &mut budget,
-            false,
-            0,
-        );
-        // That walk visits every schema the one for listed names would.
-        let may_list_names = properties.may_list_names;
-        let mut properties = properties.into_sorted_completion(&self.catalog, &mut score);
-        if !may_list_names {
-            return Ok(properties);
-        }
-        let declared = properties.len();
-        for name in self.listed_names(path, instance, &mut score)? {
-            let known = properties[..declared]
-                .binary_search_by(|(_, property)| property.name.cmp(&name.1.name))
-                .is_ok();
-            if !known {
-                properties.push(name);
-            }
-        }
-        // The editor searches this slice by name when excluding sibling keys.
-        if properties.len() != declared {
-            properties.sort_unstable_by(|(_, a), (_, b)| a.name.cmp(&b.name));
-        }
-        Ok(properties)
+        Ok(properties.into_values().collect())
     }
 
     /// Metadata for the value selected by an exact source path.
@@ -417,35 +351,9 @@ impl BedrockResolvedSchema<'_> {
         if let Some(schema) = self.for_instance(instance) {
             return schema.completion_documentation(path, instance, target);
         }
-        let schema = self.root_schema(false)?;
         match target {
             BedrockCompletionTarget::Property { name, .. } => {
-                let mut sink = TargetPropertySchemaSink::new(name);
-                let mut budget = MAX_SCHEMA_PROPERTY_TRAVERSAL_NODES;
-                self.catalog.collect_properties_at_location(
-                    schema,
-                    &self.key,
-                    path,
-                    instance,
-                    &mut HashSet::default(),
-                    &mut sink,
-                    &mut budget,
-                    false,
-                    0,
-                );
-                let mut metadata = CompletionDocumentationBuilder::new(target.clone());
-                for (schema_path, schema) in sink.schemas {
-                    self.catalog.collect_schema_metadata(
-                        schema,
-                        &schema_path,
-                        &mut HashSet::default(),
-                        &mut metadata,
-                    );
-                    if metadata.is_complete() {
-                        break;
-                    }
-                }
-                Ok(metadata.finish())
+                self.property_documentation(path, instance, name)
             }
             BedrockCompletionTarget::Value(label) => {
                 let values = self.value_schemas(path, instance)?;
@@ -506,7 +414,7 @@ impl BedrockResolvedSchema<'_> {
         Ok(Some(metadata))
     }
 
-    fn dynamic_keys<'v, I: JsonRead<'v>>(
+    pub(super) fn dynamic_keys<'v, I: JsonRead<'v>>(
         &self,
         path: &[JsonPathSegment],
         instance: Option<I>,
@@ -524,52 +432,6 @@ impl BedrockResolvedSchema<'_> {
         );
         Ok((metadata, found))
     }
-
-    /// The names `propertyNames` lists for the object at `path`, such as the
-    /// animations a controller state maps to conditions. Each has the metadata
-    /// of the value it takes, and says as its title where the name is from.
-    fn listed_names<'v, I: JsonRead<'v>>(
-        &self,
-        path: &[JsonPathSegment],
-        instance: Option<I>,
-        score: &mut dyn FnMut(&str) -> Option<i32>,
-    ) -> Result<Vec<ScoredProperty>, BedrockSchemaError> {
-        let (metadata, found) = self.dynamic_keys(path, instance)?;
-        if metadata.property_name_values.is_empty() {
-            return Ok(Vec::new());
-        }
-        if self.catalog.schemas.context.place.is_none() {
-            return self
-                .at_place(path, instance)
-                .listed_names(path, instance, score);
-        }
-        let names = self
-            .catalog
-            .value_completions_from_schemas(found.names, "", usize::MAX)?;
-        let mut types = metadata.value_types;
-        types.sort();
-        types.dedup();
-        Ok(names
-            .options
-            .into_iter()
-            .filter_map(|option| match option.value {
-                Value::String(name) => {
-                    let score = score(&name)?;
-                    let property = BedrockSchemaProperty {
-                        name,
-                        title: option.description.or_else(|| metadata.title.clone()),
-                        description: metadata.description.clone(),
-                        types: types.clone(),
-                        default: metadata.default.clone(),
-                        default_snippets: metadata.default_snippets.clone(),
-                        ..Default::default()
-                    };
-                    Some((score, Arc::new(property)))
-                }
-                _ => None,
-            })
-            .collect())
-    }
 }
 
 #[cfg(test)]
@@ -584,22 +446,12 @@ mod tests {
         path: &[JsonPathSegment],
         instance: Option<&Value>,
     ) -> (Vec<String>, bool) {
-        let found = schema
-            .completion_properties(path, instance, |_| Some(0))
-            .unwrap();
-        let listed = schema
-            .listed_names(path, instance, &mut |_| Some(0))
-            .unwrap();
-        for (_, name) in &listed {
-            assert!(
-                found
-                    .binary_search_by(|(_, known)| known.name.cmp(&name.name))
-                    .is_ok(),
-                "{path:?} lacks {}",
-                name.name
-            );
+        let found = schema.property_matches(path, instance, "").unwrap();
+        let names: Vec<String> = found.iter().map(|found| found.name().to_owned()).collect();
+        let listed = schema.listed_name_texts(path, instance);
+        for name in &listed {
+            assert!(names.binary_search(name).is_ok(), "{path:?} lacks {name}");
         }
-        let names = found.iter().map(|(_, found)| found.name.clone()).collect();
         (names, !listed.is_empty())
     }
 

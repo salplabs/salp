@@ -1657,15 +1657,11 @@ impl BedrockSchemaContext {
         self.owned_query(query, self.place.as_ref()?.owner(query)?)
     }
 
-    /// Whether the active document's format version admits `schema`, read
-    /// by completion and hover traversals. Validators compare the validated
-    /// document's own version instead. Only a bounded schema records the
-    /// read, so results that meet none stay shared across documents.
-    pub(crate) fn admits_format(&self, schema: crate::schema_ir::Schema<'_>) -> bool {
-        format_requirement(schema).is_none_or(|requirement| self.admits_requirement(requirement))
-    }
-
-    /// [`Self::admits_format`] for a requirement already read.
+    /// Whether the active document's format version meets a schema's
+    /// `requirement`, read by completion and hover traversals. Validators
+    /// compare the validated document's own version instead. Only a bounded
+    /// schema has one, so results that meet none stay shared across
+    /// documents.
     pub(crate) fn admits_requirement(&self, requirement: FormatRequirement) -> bool {
         if is_recording_reads() {
             static KEY: std::sync::LazyLock<Arc<str>> =

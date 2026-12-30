@@ -58,21 +58,6 @@ fn validation_codes(
         .collect()
 }
 
-fn entity_components() -> (Value, [JsonPathSegment; 2]) {
-    let instance = json!({
-        "format_version": "1.21.0",
-        "minecraft:entity": {
-            "description": { "identifier": "demo:entity" },
-            "components": {}
-        }
-    });
-    let path = [
-        JsonPathSegment::Property("minecraft:entity".into()),
-        JsonPathSegment::Property("components".into()),
-    ];
-    (instance, path)
-}
-
 pub(super) fn valid(catalog: &BedrockCatalog, definition: &str, document: &Value) {
     let findings = catalog.validate_value(definition, document).unwrap();
     assert!(
@@ -2438,111 +2423,6 @@ fn classification_preserves_path_aliases_and_match_precedence() {
 }
 
 #[test]
-fn entity_component_properties_shared_match_owned_and_reuse_arcs() {
-    use std::sync::Arc;
-
-    let catalog = catalog();
-    let (instance, path) = entity_components();
-    let schema = catalog.resolve_schema("entity", None).unwrap();
-    let owned = schema.properties(&path, Some(&instance), false).unwrap();
-    let shared = schema
-        .properties_shared(&path, Some(&instance), false)
-        .unwrap();
-    assert_eq!(owned.len(), shared.len());
-    assert!(owned
-        .iter()
-        .zip(shared.iter())
-        .all(|(left, right)| left == right.as_ref()));
-
-    let again = schema
-        .properties_shared(&path, Some(&instance), false)
-        .unwrap();
-    assert_eq!(shared.len(), again.len());
-    let reused = shared
-        .iter()
-        .zip(again.iter())
-        .filter(|(left, right)| Arc::ptr_eq(left, right))
-        .count();
-    // Warm shallow hits must share the cached Arc; dynamic/combinator
-    // branches that never enter the shallow cache may still allocate.
-    assert!(
-        reused * 2 > shared.len(),
-        "expected most component properties to reuse shallow Arcs, reused={reused}/{}",
-        shared.len()
-    );
-}
-
-#[test]
-fn entity_completion_properties_match_full_completion_fields_and_upgrade_cleanly() {
-    let catalog = BedrockCatalog::bundled().unwrap();
-    let (instance, path) = entity_components();
-    let schema = catalog.resolve_schema("entity", None).unwrap();
-    let completion = schema
-        .completion_properties(&path, Some(&instance), |name| Some(name.len() as i32))
-        .unwrap();
-    let filtered = schema
-        .completion_properties(&path, Some(&instance), |name| {
-            name.contains("minecraft:ph").then_some(7)
-        })
-        .unwrap();
-    let full = schema
-        .properties_shared(&path, Some(&instance), false)
-        .unwrap();
-
-    assert_eq!(completion.len(), full.len());
-    assert!(
-        !filtered.is_empty() && filtered.len() < completion.len(),
-        "filtered={}",
-        filtered.len()
-    );
-    assert!(filtered.iter().all(|(score, _)| *score == 7));
-    for ((score, left), right) in completion.iter().zip(full.iter()) {
-        assert_eq!(*score, left.name.len() as i32, "{}", left.name);
-        assert_eq!(left.name, right.name);
-        assert_eq!(left.title, right.title, "{}", left.name);
-        assert_eq!(left.description, right.description, "{}", left.name);
-        assert_eq!(
-            left.markdown_description, right.markdown_description,
-            "{}",
-            left.name
-        );
-        assert_eq!(left.types, right.types, "{}", left.name);
-        assert_eq!(left.default, right.default, "{}", left.name);
-        assert_eq!(
-            left.default_snippets.first(),
-            right.default_snippets.first(),
-            "{}",
-            left.name
-        );
-        if left.default.is_none() {
-            assert_eq!(
-                left.value_options.first(),
-                right.value_options.first(),
-                "{}",
-                left.name
-            );
-        }
-        assert_eq!(left.deprecated, right.deprecated, "{}", left.name);
-        assert_eq!(left.do_not_suggest, right.do_not_suggest, "{}", left.name);
-        assert_eq!(left.sort_text, right.sort_text, "{}", left.name);
-    }
-    // Calling `properties_shared` after `completion_properties` must still
-    // materialize full editor-model metadata identical to an isolated catalog
-    // (upgrading any completion-only shallow slots in place).
-    let mut isolated = catalog.clone();
-    isolated.schemas = catalog.schemas.with_isolated_parse_cache();
-    let expected_full = isolated
-        .resolve_schema("entity", None)
-        .unwrap()
-        .properties_shared(&path, Some(&instance), false)
-        .unwrap();
-    assert_eq!(full.len(), expected_full.len());
-    for (actual, expected) in full.iter().zip(expected_full.iter()) {
-        assert_eq!(actual.as_ref(), expected.as_ref(), "{}", actual.name);
-    }
-}
-
-#[test]
 fn nested_array_items_and_fragment_references_provide_properties() {
     let catalog = catalog();
     let instance = json!({
@@ -2982,7 +2862,7 @@ fn do_not_suggest_is_not_reported_as_deprecation() {
 }
 
 #[test]
-fn repeated_properties_keep_first_metadata_and_merge_required_in_both_sinks() {
+fn repeated_properties_keep_first_metadata_and_merge_required() {
     fn collect<'s, S: super::RootPropertySink<'s>>(
         catalog: &'s BedrockCatalog,
         schema: crate::schema_ir::Schema<'s>,
@@ -3015,18 +2895,7 @@ fn repeated_properties_keep_first_metadata_and_merge_required_in_both_sinks() {
     for recursive in [false, true] {
         let owned: BTreeMap<String, super::BedrockSchemaProperty> =
             collect(&catalog, schema.get(), recursive, BTreeMap::new());
-        let shared = collect(
-            &catalog,
-            schema.get(),
-            recursive,
-            super::SharedProperties::new(recursive),
-        )
-        .into_sorted(&catalog);
         assert_eq!(owned.len(), 2);
-        assert_eq!(shared.len(), 2);
-        for (property, shared) in owned.values().zip(&shared) {
-            assert_eq!(property, shared.as_ref());
-        }
         let property = &owned["shared"];
         assert!(property.required);
         assert_eq!(property.title.as_deref(), Some("First"));
@@ -3151,6 +3020,7 @@ fn recursive_schema_shape_shares_one_budget_across_properties_and_items() {
                 "animation/main.json",
                 depth,
                 &mut budget,
+                None,
             );
             let expected_nodes = initial_budget.min(available_nodes);
             assert_eq!(
@@ -6573,21 +6443,18 @@ impl crate::SchemaReferenceSource for Names {
     }
 }
 
-/// What a kept property says of the project decides who else may use it.
+/// A key inserts the first name the project has, and shows it at once.
 #[test]
-fn kept_properties_live_as_long_as_what_they_show_of_the_project() {
-    let mut catalog = catalog();
-    // Records of its own, which no other test replaces.
-    catalog.schemas = catalog.schemas.with_overrides(BTreeMap::new());
+fn menus_insert_the_first_name_a_project_has() {
+    let catalog = catalog();
     let instance = json!({"format_version": "1.21.50"});
     let path = [JsonPathSegment::Property(
         "minecraft:aim_assist_preset".into(),
     )];
-    // Each context stands for the project after one more edit.
-    let property = |files: &[&str], names: &[(&'static str, &'static str)], full: bool| {
+    let snippet = |names: &[(&'static str, &'static str)]| {
         let context = crate::BedrockSchemaContext::new(
             Default::default(),
-            Arc::new(files.iter().map(|path| (*path).to_owned()).collect()),
+            Default::default(),
             Default::default(),
             Some(Arc::new(Names("aimAssistCategories", names.to_vec()))),
             Default::default(),
@@ -6596,40 +6463,14 @@ fn kept_properties_live_as_long_as_what_they_show_of_the_project() {
         let schema = catalog
             .resolve_schema("aimAssistPreset", Some(&context))
             .unwrap();
-        let mut properties = if full {
-            schema.properties_shared(&path, Some(&instance), false)
-        } else {
-            let scored = schema.completion_properties(&path, Some(&instance), |_| Some(0));
-            scored.map(|found| found.into_iter().map(|(_, property)| property).collect())
-        }
-        .unwrap()
-        .into_iter();
-        properties
-            .find(|property| property.name == "categories")
-            .unwrap()
+        let found = schema.property_matches(&path, Some(&instance), "categories");
+        let found = found.unwrap();
+        let property = found.iter().find(|found| found.name() == "categories");
+        property.unwrap().snippet().to_owned()
     };
-    let one = [("demo:one", "BP/a.json")];
-    for full in [false, true] {
-        let first = property(&[], &one, full);
-        assert_eq!(first.value_options[0].value, json!("demo:one"));
-        // Other files are nothing to it.
-        assert!(Arc::ptr_eq(
-            &first,
-            &property(&["BP/entities/other.json"], &one, full)
-        ));
-        // Where a name is from only matters to what shows it.
-        let moved = property(&[], &[("demo:one", "BP/b.json")], full);
-        assert_eq!(Arc::ptr_eq(&first, &moved), !full);
-        let renamed = property(&[], &[("demo:two", "BP/b.json")], full);
-        assert_eq!(renamed.value_options[0].value, json!("demo:two"));
-    }
-    // What an editor form had shown does not keep keys from being kept again.
-    let two = [("demo:two", "BP/a.json")];
-    for names in [[("demo:one", "BP/b.json")], two] {
-        property(&[], &one, true);
-        let keys = property(&[], &names, false);
-        assert!(Arc::ptr_eq(&keys, &property(&[], &names, false)));
-    }
+    assert!(snippet(&[("demo:one", "BP/a.json")]).contains("demo:one"));
+    assert!(snippet(&[("demo:two", "BP/a.json")]).contains("demo:two"));
+    assert!(!snippet(&[]).contains("demo:"));
 }
 
 #[test]

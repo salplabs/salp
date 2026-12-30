@@ -273,6 +273,13 @@ pub fn compile() -> Result<Vec<(String, Vec<u8>)>, String> {
         crate::schema_ir::Bytes::Owned(embedded_bytes.as_slice().into()),
     )?));
     let members_bytes = catalog.compile_known_members()?;
+    let mut schemas = schemas;
+    for (chunk, menus) in catalog.compile_menus()? {
+        let path = bundle::chunk_path(&chunk);
+        let found = schemas.iter_mut().find(|(known, _)| *known == path);
+        let (_, bytes) = found.ok_or_else(|| format!("{path} was not compiled"))?;
+        bytes.extend(menus);
+    }
     let mut artifacts: Vec<(String, Vec<u8>)> = schemas
         .into_iter()
         .map(|(path, bytes)| (salp_bedrock_data::compiled_path(&path), bytes))

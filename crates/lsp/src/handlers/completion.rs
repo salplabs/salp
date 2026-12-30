@@ -85,7 +85,7 @@ impl CompletionReply {
     /// values. Encode what follows a name once per value and copy it after.
     fn write_properties(&self, menu: &PropertyMenu, out: &mut Vec<u8>) {
         const MAX_TAILS: usize = 8;
-        let mut tails: Vec<(Cow<'static, str>, std::ops::Range<usize>)> = Vec::new();
+        let mut tails: Vec<(&str, std::ops::Range<usize>)> = Vec::new();
         let mut open = Vec::with_capacity(160);
         if self.defaults.insert_text_format.is_none() {
             open.extend_from_slice(br#","insertTextFormat":"#);
@@ -107,17 +107,17 @@ impl CompletionReply {
             out.extend_from_slice(br#"{"label":"#);
             match key {
                 Cow::Borrowed(name) => write_plain(out, name),
-                Cow::Owned(_) => write_json(out, &property.name),
+                Cow::Owned(_) => write_json(out, &property.name()),
             }
             out.extend_from_slice(br#","kind":10"#);
             if let Some(detail) = PropertyMenu::detail(property) {
                 out.extend_from_slice(br#","detail":"#);
                 write_text(out, detail);
             }
-            if property.deprecated {
+            if property.deprecated() {
                 out.extend_from_slice(br#","deprecated":true"#);
             }
-            if let Some(sort) = &property.sort_text {
+            if let Some(sort) = property.sort_text() {
                 out.extend_from_slice(br#","sortText":"#);
                 write_text(out, sort);
             }
@@ -131,7 +131,7 @@ impl CompletionReply {
                 out.extend_from_within(tail.clone());
             } else {
                 let start = out.len();
-                let tail = menu.tail(&value);
+                let tail = menu.tail(value);
                 out.extend_from_slice(br#"\""#);
                 write_contents(out, &tail);
                 out.push(b'"');

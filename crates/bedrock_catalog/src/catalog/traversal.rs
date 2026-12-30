@@ -430,7 +430,7 @@ impl BedrockCatalog {
         if !branches.is_empty() && branches.iter().all(Schema::has_format_bound) {
             let mut active = branches.iter().filter(|branch| {
                 crate::schema_keywords::format_requirement(*branch)
-                    .is_none_or(|gate| self.schemas.context.admits_requirement(gate))
+                    .is_none_or(|gate| self.admits_requirement(gate))
             });
             match (active.next(), active.next()) {
                 (Some(branch), None) => return vec![branch],
@@ -1084,19 +1084,14 @@ impl BedrockCatalog {
     }
 
     #[allow(clippy::too_many_arguments)]
-    pub(super) fn collect_properties_at_location<
-        's,
-        'v,
-        S: RootPropertySink<'s>,
-        I: JsonRead<'v>,
-    >(
+    pub(super) fn collect_properties_at_location<'s, 'v, I: JsonRead<'v>>(
         &'s self,
         schema: Schema<'s>,
-        schema_path: &str,
+        schema_path: &'s str,
         path: &[JsonPathSegment],
         instance: Option<I>,
         visited: &mut Visited,
-        properties: &mut S,
+        properties: &mut dyn RootPropertySink<'s>,
         budget: &mut usize,
         recursive: bool,
         depth: usize,
@@ -1113,6 +1108,9 @@ impl BedrockCatalog {
             return;
         }
         if path.is_empty() {
+            if properties.takes(schema, schema_path) {
+                return;
+            }
             self.collect_root_properties_for_instance(
                 schema,
                 schema_path,
@@ -1328,14 +1326,14 @@ impl BedrockCatalog {
     }
 
     #[allow(clippy::too_many_arguments)]
-    pub(super) fn collect_properties_at_path<'s, 'v, S: RootPropertySink<'s>, I: JsonRead<'v>>(
+    pub(super) fn collect_properties_at_path<'s, 'v, I: JsonRead<'v>>(
         &'s self,
         schema: Schema<'s>,
-        schema_path: &str,
+        schema_path: &'s str,
         path: &[String],
         instance: Option<I>,
         visited: &mut Visited,
-        properties: &mut S,
+        properties: &mut dyn RootPropertySink<'s>,
         budget: &mut usize,
         depth: usize,
     ) {
@@ -1560,7 +1558,7 @@ impl BedrockCatalog {
     pub(super) fn collect_root_properties<'s>(
         &'s self,
         schema: Schema<'s>,
-        schema_path: &str,
+        schema_path: &'s str,
         visited: &mut Visited,
         properties: &mut BTreeMap<String, BedrockSchemaProperty>,
         budget: &mut usize,
@@ -1578,18 +1576,13 @@ impl BedrockCatalog {
     }
 
     #[allow(clippy::too_many_arguments)]
-    pub(super) fn collect_root_properties_for_instance<
-        's,
-        'v,
-        S: RootPropertySink<'s>,
-        I: JsonRead<'v>,
-    >(
+    pub(super) fn collect_root_properties_for_instance<'s, 'v, I: JsonRead<'v>>(
         &'s self,
         schema: Schema<'s>,
-        schema_path: &str,
+        schema_path: &'s str,
         instance: Option<I>,
         visited: &mut Visited,
-        properties: &mut S,
+        properties: &mut dyn RootPropertySink<'s>,
         budget: &mut usize,
         recursive: bool,
         depth: usize,
@@ -1617,8 +1610,7 @@ impl BedrockCatalog {
                 .flatten()
                 .filter_map(Schema::as_str)
                 .collect::<Vec<_>>();
-            let by_name = properties.sorts_by_name();
-            let mut add = |(name, property)| {
+            for (name, property) in object {
                 properties.add(
                     self,
                     name,
@@ -1627,11 +1619,6 @@ impl BedrockCatalog {
                     required.contains(&name),
                     recursive,
                 );
-            };
-            if by_name {
-                object.iter_by_key().for_each(&mut add);
-            } else {
-                object.iter().for_each(&mut add);
             }
         }
         if let Some(reference) = schema.get("$ref").and_then(Schema::as_str) {

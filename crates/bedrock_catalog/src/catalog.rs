@@ -33,6 +33,8 @@ pub(crate) use validator::TestValidator;
 pub use validator::UNDECLARED_HELP;
 
 mod completion;
+mod menus;
+pub use menus::{schema_value_snippet, PropertyMatch, PropertyMatches};
 
 mod traversal;
 
@@ -715,24 +717,6 @@ struct Shared<T> {
     value: T,
 }
 
-/// A shallow property record and the context answers it read.
-type ShallowProperty = Shared<Arc<BedrockSchemaProperty>>;
-
-/// A shallow property record of the [`is_shared_property_node`] at `at` in a
-/// bundled chunk.
-#[derive(Debug)]
-struct ShallowSlot {
-    chunk: usize,
-    at: u32,
-    /// Whether `record` holds full editor-model metadata rather than the
-    /// completion-only subset.
-    full: bool,
-    record: ShallowProperty,
-}
-
-/// Bounds [`EmbeddedSchemas::shallow_properties`]; it starts over when full.
-const MAX_SHALLOW_PROPERTIES: usize = 8192;
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct SchemaMetadataRequest {
     title: bool,
@@ -859,6 +843,13 @@ trait SchemaMetadataSink<'s> {
     }
 
     fn record_field(&mut self, field: SchemaMetadataField<'s>);
+
+    /// Whether `schema` asks not to be offered. The compiler of menus also
+    /// asks what follows when a project lacks its requirements.
+    fn hides(&mut self, schema_path: &str, schema: Schema<'s>) -> bool {
+        let _ = schema_path;
+        schema.get("doNotSuggest").and_then(Schema::as_bool) == Some(true)
+    }
 
     /// An allowed value, read where it is stored; sinks copy what they keep.
     fn record_value(&mut self, value: Schema<'s>, description: Option<Schema<'s>>, is_const: bool);
@@ -1053,35 +1044,6 @@ struct CompletionPropertyMetadata {
     sort_text: Option<String>,
 }
 
-impl CompletionPropertyMetadata {
-    fn into_property(self, name: &str) -> BedrockSchemaProperty {
-        BedrockSchemaProperty {
-            name: name.to_owned(),
-            title: self.title,
-            description: self.description,
-            markdown_description: self.markdown_description,
-            values: Vec::new(),
-            value_descriptions: BTreeMap::new(),
-            value_options: self.first_value_option.into_iter().collect(),
-            types: self.types.into_iter().collect(),
-            default: self.default,
-            default_snippets: self.first_default_snippet.into_iter().collect(),
-            deprecated: self.deprecated,
-            do_not_suggest: self.do_not_suggest,
-            read_only: false,
-            required: false,
-            sort_text: self.sort_text,
-            properties: Vec::new(),
-            items: None,
-            dynamic: None,
-            embedded_languages: Vec::new(),
-            reference: None,
-            constraints: BedrockSchemaConstraints::default(),
-            examples: Vec::new(),
-        }
-    }
-}
-
 impl<'s> SchemaMetadataSink<'s> for CompletionPropertyMetadata {
     fn request(&self) -> SchemaMetadataRequest {
         SchemaMetadataRequest::completion_property()
@@ -1172,10 +1134,10 @@ trait RootPropertySink<'s> {
         false
     }
 
-    /// Whether the sink sorts what it receives, and so wants each object's
-    /// properties in key order: sorted runs to merge. Others receive them
-    /// in authored order, which limits that truncate keep.
-    fn sorts_by_name(&self) -> bool {
+    /// Takes over the object at the end of the path: a sink that knows its
+    /// menu needs no walk below it.
+    fn takes(&mut self, schema: Schema<'s>, schema_path: &'s str) -> bool {
+        let _ = (schema, schema_path);
         false
     }
 
@@ -1187,7 +1149,7 @@ trait RootPropertySink<'s> {
         catalog: &BedrockCatalog,
         name: &'s str,
         schema: Schema<'s>,
-        schema_path: &str,
+        schema_path: &'s str,
         required: bool,
         recursive: bool,
     );
@@ -1199,7 +1161,7 @@ impl<'s> RootPropertySink<'s> for BTreeMap<String, BedrockSchemaProperty> {
         catalog: &BedrockCatalog,
         name: &'s str,
         schema: Schema<'s>,
-        schema_path: &str,
+        schema_path: &'s str,
         required: bool,
         recursive: bool,
     ) {
@@ -1217,246 +1179,6 @@ impl<'s> RootPropertySink<'s> for BTreeMap<String, BedrockSchemaProperty> {
     }
 }
 
-/// Shared property records, for [`BedrockResolvedSchema::properties_shared`].
-/// The walk only notes where each property's schema is; once it ends, the
-/// notes are sorted by name and a name that several branches list keeps its
-/// first schema, so only one record is ever built per name.
-pub(crate) struct SharedProperties<'s> {
-    found: Vec<FoundProperty<'s>>,
-    /// The schema paths the notes name, each once in a row.
-    paths: Vec<String>,
-    /// Whether records describe their shape recursively.
-    recursive: bool,
-    /// Whether `propertyNames` may list more names than the walk found.
-    may_list_names: bool,
-}
-
-struct FoundProperty<'s> {
-    name: &'s str,
-    schema: Schema<'s>,
-    /// The index in [`SharedProperties::paths`], above a bit that says
-    /// whether the property is required.
-    path_and_required: u32,
-    /// How well the name fits what a menu is asked for.
-    score: i32,
-}
-
-impl FoundProperty<'_> {
-    fn path(&self) -> usize {
-        (self.path_and_required >> 1) as usize
-    }
-
-    fn required(&self) -> bool {
-        self.path_and_required & 1 != 0
-    }
-
-    /// `property`, required if a branch lists it so. Menus do not show that.
-    fn record(
-        &self,
-        mut property: Arc<BedrockSchemaProperty>,
-        full: bool,
-    ) -> Arc<BedrockSchemaProperty> {
-        if full && self.required() && !property.required {
-            Arc::make_mut(&mut property).required = true;
-        }
-        property
-    }
-}
-
-/// A property and the score its name was kept with.
-pub(crate) type ScoredProperty = (i32, Arc<BedrockSchemaProperty>);
-
-impl SharedProperties<'_> {
-    pub(crate) fn new(recursive: bool) -> Self {
-        Self {
-            found: Vec::new(),
-            paths: Vec::new(),
-            recursive,
-            may_list_names: false,
-        }
-    }
-
-    pub(crate) fn into_sorted(self, catalog: &BedrockCatalog) -> Vec<Arc<BedrockSchemaProperty>> {
-        self.into_records(catalog, true)
-            .into_iter()
-            .map(|(_, property)| property)
-            .collect()
-    }
-
-    /// The menu records of the names that `score` keeps, sorted by name.
-    pub(crate) fn into_sorted_completion(
-        mut self,
-        catalog: &BedrockCatalog,
-        mut score: impl FnMut(&str) -> Option<i32>,
-    ) -> Vec<ScoredProperty> {
-        // Filtering before sorting skips non-matching names before touching
-        // schema metadata or the shared shallow-property table.
-        self.found.retain_mut(|found| {
-            let score = score(found.name);
-            found.score = score.unwrap_or_default();
-            score.is_some()
-        });
-        self.into_records(catalog, false)
-    }
-
-    fn into_records(mut self, catalog: &BedrockCatalog, full: bool) -> Vec<ScoredProperty> {
-        // Each object's properties arrive in key order, so this merges a
-        // few sorted runs. Stable, so the first schema of a repeated name
-        // stays in front.
-        self.found.sort_by(|left, right| left.name.cmp(right.name));
-        self.found.dedup_by(|later, first| {
-            let same = later.name == first.name;
-            // A later branch can only make the property required.
-            first.path_and_required |= u32::from(same && later.required());
-            same
-        });
-        if self.found.is_empty() {
-            return Vec::new();
-        }
-        if self.recursive
-            || !catalog.schemas.overrides.is_empty()
-            || catalog.schemas.context.place.is_some()
-        {
-            return self
-                .found
-                .iter()
-                .map(|found| {
-                    let property = catalog.schema_property_arc_with_shape_mode(
-                        found.name,
-                        found.schema,
-                        &self.paths[found.path()],
-                        self.recursive,
-                        full,
-                    );
-                    (found.score, found.record(property, full))
-                })
-                .collect();
-        }
-        // Batch lookups under one lock instead of locking the shallow table
-        // once per property across hundreds of components.
-        let mut results: Vec<(i32, Option<Arc<BedrockSchemaProperty>>)> =
-            Vec::with_capacity(self.found.len());
-        let mut misses = Vec::new();
-        {
-            let table = catalog.schemas.shallow_properties.lock().unwrap();
-            for (index, found) in self.found.iter().enumerate() {
-                let (chunk, at) = found.schema.position();
-                if chunk.is_bundled() {
-                    let key = (chunk as *const schema_ir::Chunk as usize, at);
-                    let hit = shallow_slots(&table, key).find(|slot| {
-                        (!full || slot.full)
-                            && slot.record.value.name == found.name
-                            && catalog.schemas.answers_alike(&slot.record)
-                    });
-                    if let Some(slot) = hit {
-                        record_reads(&slot.record.reads);
-                        let property = Arc::clone(&slot.record.value);
-                        results.push((found.score, Some(found.record(property, full))));
-                        continue;
-                    }
-                }
-                misses.push(index);
-                results.push((found.score, None));
-            }
-        }
-        if !misses.is_empty() {
-            let mut inserts: Vec<ShallowSlot> = Vec::new();
-            for index in misses {
-                let found = &self.found[index];
-                let path = &self.paths[found.path()];
-                let (chunk, at) = found.schema.position();
-                let node = chunk
-                    .is_bundled()
-                    .then_some((chunk as *const schema_ir::Chunk as usize, at))
-                    .filter(|_| is_shared_property_node(found.schema));
-                let (property, reads) = recording_reads(|| {
-                    catalog.compute_shallow_property_arc(found.name, found.schema, path, full)
-                });
-                if let Some((chunk, at)) = node {
-                    inserts.push(ShallowSlot {
-                        chunk,
-                        at,
-                        full,
-                        record: Shared {
-                            base: catalog.schemas.base,
-                            reads: reads.into(),
-                            value: Arc::clone(&property),
-                        },
-                    });
-                }
-                results[index].1 = Some(found.record(property, full));
-            }
-            if !inserts.is_empty() {
-                let mut table = catalog.schemas.shallow_properties.lock().unwrap();
-                if table.len() + inserts.len() >= MAX_SHALLOW_PROPERTIES {
-                    table.clear();
-                }
-                let sorted_len = table.len();
-                let counts = |slot: &ShallowSlot| catalog.schemas.answers_alike(&slot.record);
-                for slot in inserts {
-                    let key = (slot.chunk, slot.at);
-                    let sorted = &table[..sorted_len];
-                    let start =
-                        sorted.partition_point(|existing| (existing.chunk, existing.at) < key);
-                    let end = start + shallow_slots(&sorted[start..], key).count();
-                    match (start..end)
-                        .find(|&at| table[at].record.value.name == slot.record.value.name)
-                    {
-                        Some(at) => {
-                            if slot.full || !table[at].full || !counts(&table[at]) {
-                                table[at].full = slot.full;
-                                table[at].record = slot.record;
-                            }
-                        }
-                        None => {
-                            table.push(slot);
-                        }
-                    }
-                }
-                if table.len() > sorted_len {
-                    table.sort_by_key(|slot| (slot.chunk, slot.at));
-                }
-            }
-        }
-        results
-            .into_iter()
-            .map(|(score, property)| (score, property.expect("every property resolved")))
-            .collect()
-    }
-}
-
-impl<'s> RootPropertySink<'s> for SharedProperties<'s> {
-    fn sorts_by_name(&self) -> bool {
-        true
-    }
-
-    fn may_list_names(&mut self) {
-        self.may_list_names = true;
-    }
-
-    fn add(
-        &mut self,
-        _catalog: &BedrockCatalog,
-        name: &'s str,
-        schema: Schema<'s>,
-        schema_path: &str,
-        required: bool,
-        _recursive: bool,
-    ) {
-        // An object's properties arrive together, under one path.
-        if self.paths.last().is_none_or(|last| last != schema_path) {
-            assert!(self.paths.len() <= (u32::MAX >> 1) as usize);
-            self.paths.push(schema_path.to_owned());
-        }
-        self.found.push(FoundProperty {
-            name,
-            schema,
-            path_and_required: ((self.paths.len() - 1) as u32) << 1 | u32::from(required),
-            score: 0,
-        });
-    }
-}
-
 /// One property of a [`BTreeMap<String, BedrockSchemaProperty>`] sink: the
 /// same record, without materializing the others.
 struct NamedPropertySink<'a> {
@@ -1470,7 +1192,7 @@ impl<'s> RootPropertySink<'s> for NamedPropertySink<'_> {
         catalog: &BedrockCatalog,
         name: &'s str,
         schema: Schema<'s>,
-        schema_path: &str,
+        schema_path: &'s str,
         required: bool,
         recursive: bool,
     ) {
@@ -1485,37 +1207,6 @@ impl<'s> RootPropertySink<'s> for NamedPropertySink<'_> {
                 self.property = Some(property);
             }
             Some(property) => property.required |= required,
-        }
-    }
-}
-
-#[derive(Debug)]
-struct TargetPropertySchemaSink<'a, 's> {
-    target: &'a str,
-    schemas: Vec<(String, Schema<'s>)>,
-}
-
-impl<'a> TargetPropertySchemaSink<'a, '_> {
-    fn new(target: &'a str) -> Self {
-        Self {
-            target,
-            schemas: Vec::new(),
-        }
-    }
-}
-
-impl<'a, 's> RootPropertySink<'s> for TargetPropertySchemaSink<'a, 's> {
-    fn add(
-        &mut self,
-        _catalog: &BedrockCatalog,
-        name: &'s str,
-        schema: Schema<'s>,
-        schema_path: &str,
-        _required: bool,
-        _recursive: bool,
-    ) {
-        if name == self.target {
-            self.schemas.push((schema_path.to_owned(), schema));
         }
     }
 }
@@ -1543,14 +1234,6 @@ struct EmbeddedSchemas {
     /// A test catalog's own reach over its overrides.
     #[cfg(test)]
     reach: Arc<OnceLock<schema_reach::SchemaReach>>,
-    /// Shallow editor properties of bare references and format-bounded
-    /// members in bundled chunks, sorted by (chunk, node position); a node may
-    /// hold several names. Bundled references are absolute, so the node names
-    /// its target, and a
-    /// bundled chunk's address is stable for the process. Shared by every
-    /// catalog instance, so warm lists such as entity `components` return
-    /// hundreds of records without building them.
-    shallow_properties: Arc<Mutex<Vec<ShallowSlot>>>,
     /// Validators by (schema selection, `format_version`). Every edit starts
     /// a new context, so validators and the references they resolved outlive
     /// contexts like projections.
@@ -1606,7 +1289,6 @@ impl EmbeddedSchemas {
             index_graphs: Default::default(),
             #[cfg(test)]
             reach: Default::default(),
-            shallow_properties: Default::default(),
             shared_validators: Default::default(),
             overrides: Default::default(),
         })
@@ -1632,7 +1314,6 @@ impl EmbeddedSchemas {
             index_graphs: Default::default(),
             #[cfg(test)]
             reach: Default::default(),
-            shallow_properties: Default::default(),
             shared_validators: Default::default(),
             overrides: Arc::new(overrides),
         }
@@ -1654,7 +1335,6 @@ impl EmbeddedSchemas {
             } else {
                 Default::default()
             },
-            shallow_properties: Arc::clone(&self.shallow_properties),
             shared_validators: Arc::clone(&self.shared_validators),
             overrides: Default::default(),
         }
@@ -1672,7 +1352,6 @@ impl EmbeddedSchemas {
             index_graphs: Arc::clone(&self.index_graphs),
             #[cfg(test)]
             reach: Arc::clone(&self.reach),
-            shallow_properties: Arc::clone(&self.shallow_properties),
             shared_validators: Arc::clone(&self.shared_validators),
             overrides: Arc::clone(&self.overrides),
         }
@@ -1887,6 +1566,13 @@ impl EmbeddedSchemas {
         self.form_arc_keyed(key, validation).map(|(_, form)| form)
     }
 
+    /// The bundle's `chunk`, if its menus hold here: an override may replace
+    /// what they were compiled from.
+    fn menu_chunk(&self, chunk: &schema_ir::Chunk) -> Option<&'static schema_ir::Chunk> {
+        let chunk = self.bundle.same_chunk(chunk)?;
+        self.overrides.is_empty().then_some(chunk)
+    }
+
     /// [`Self::form_arc`] with the document's stored key, from one lookup.
     fn form_arc_keyed(
         &self,
@@ -1918,7 +1604,6 @@ impl EmbeddedSchemas {
         // Shared caches would answer without projecting anything.
         Self {
             shared: Default::default(),
-            shallow_properties: Default::default(),
             shared_validators: Default::default(),
             ..self.with_fresh_context_caches()
         }
@@ -2538,7 +2223,17 @@ impl BedrockCatalog {
     /// Whether the active document's format version admits `schema`'s
     /// `x-salp-requires` `formatVersion` bound, for completion and hover.
     pub(super) fn admits_format(&self, schema: Schema<'_>) -> bool {
-        self.schemas.context.admits_format(schema)
+        crate::schema_keywords::format_requirement(schema)
+            .is_none_or(|requirement| self.admits_requirement(requirement))
+    }
+
+    pub(super) fn admits_requirement(
+        &self,
+        requirement: crate::schema_keywords::FormatRequirement,
+    ) -> bool {
+        #[cfg(any(test, feature = "compile"))]
+        menus::compile::note_bound(requirement);
+        self.schemas.context.admits_requirement(requirement)
     }
 
     /// The live branch of a condition on the document's format version alone
@@ -2618,7 +2313,7 @@ impl BedrockCatalog {
         if !bare(only) {
             return None;
         }
-        Some(if self.schemas.context.admits_requirement(requirement) {
+        Some(if self.admits_requirement(requirement) {
             BoundedMember::Live(only)
         } else {
             BoundedMember::Absent
@@ -2635,13 +2330,11 @@ impl BedrockCatalog {
             return None;
         }
         let requirement = crate::schema_keywords::format_requirement(condition)?;
-        Some(
-            schema.get(if self.schemas.context.admits_requirement(requirement) {
-                "then"
-            } else {
-                "else"
-            }),
-        )
+        Some(schema.get(if self.admits_requirement(requirement) {
+            "then"
+        } else {
+            "else"
+        }))
     }
 
     /// [`schema_condition_matches`] for completion and hover: a condition
@@ -2714,78 +2407,15 @@ impl BedrockCatalog {
         schema_path: &str,
         recursive: bool,
     ) -> BedrockSchemaProperty {
-        Arc::unwrap_or_clone(self.schema_property_arc_with_shape(
-            name,
-            schema,
-            schema_path,
-            recursive,
-        ))
-    }
-
-    fn schema_property_arc_with_shape(
-        &self,
-        name: &str,
-        schema: Schema<'_>,
-        schema_path: &str,
-        recursive: bool,
-    ) -> Arc<BedrockSchemaProperty> {
-        self.schema_property_arc_with_shape_mode(name, schema, schema_path, recursive, true)
-    }
-
-    fn schema_property_arc_with_shape_mode(
-        &self,
-        name: &str,
-        schema: Schema<'_>,
-        schema_path: &str,
-        recursive: bool,
-        full: bool,
-    ) -> Arc<BedrockSchemaProperty> {
         let mut shape_budget = if recursive {
             MAX_RECURSIVE_SCHEMA_SHAPE_NODES
         } else {
             0
         };
-        self.schema_property_arc_depth_checked_mode(
-            name,
-            schema,
-            schema_path,
-            0,
-            &mut shape_budget,
-            None,
-            full,
-        )
+        self.schema_property_depth(name, schema, schema_path, 0, &mut shape_budget, None)
     }
 
-    fn compute_shallow_property_arc(
-        &self,
-        name: &str,
-        schema: Schema<'_>,
-        schema_path: &str,
-        full: bool,
-    ) -> Arc<BedrockSchemaProperty> {
-        match self.bounded_member(schema) {
-            Some(BoundedMember::Live(live)) => self.schema_property_arc_depth_checked_mode(
-                name,
-                live,
-                schema_path,
-                0,
-                &mut 0,
-                None,
-                full,
-            ),
-            Some(BoundedMember::Absent) => {
-                let mut property = SchemaMetadata::default().into_property(name);
-                property.do_not_suggest = true;
-                Arc::new(property)
-            }
-            None if full => {
-                Arc::new(self.schema_property_uncached(name, schema, schema_path, 0, &mut 0, None))
-            }
-            None => Arc::new(self.schema_completion_property_uncached(name, schema, schema_path)),
-        }
-    }
-
-    #[cfg(test)]
+    #[allow(clippy::too_many_arguments)]
     fn schema_property_depth(
         &self,
         name: &str,
@@ -2793,181 +2423,43 @@ impl BedrockCatalog {
         schema_path: &str,
         depth: usize,
         shape_budget: &mut usize,
-    ) -> BedrockSchemaProperty {
-        Arc::unwrap_or_clone(self.schema_property_arc_depth_checked(
-            name,
-            schema,
-            schema_path,
-            depth,
-            shape_budget,
-            None,
-        ))
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    fn schema_property_depth_checked(
-        &self,
-        name: &str,
-        schema: Schema<'_>,
-        schema_path: &str,
-        depth: usize,
-        shape_budget: &mut usize,
         stopped: Option<Stopped<'_>>,
     ) -> BedrockSchemaProperty {
-        Arc::unwrap_or_clone(self.schema_property_arc_depth_checked(
-            name,
-            schema,
-            schema_path,
-            depth,
-            shape_budget,
-            stopped,
-        ))
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    fn schema_property_arc_depth_checked(
-        &self,
-        name: &str,
-        schema: Schema<'_>,
-        schema_path: &str,
-        depth: usize,
-        shape_budget: &mut usize,
-        stopped: Option<Stopped<'_>>,
-    ) -> Arc<BedrockSchemaProperty> {
-        self.schema_property_arc_depth_checked_mode(
-            name,
-            schema,
-            schema_path,
-            depth,
-            shape_budget,
-            stopped,
-            true,
-        )
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    fn schema_property_arc_depth_checked_mode(
-        &self,
-        name: &str,
-        schema: Schema<'_>,
-        schema_path: &str,
-        depth: usize,
-        shape_budget: &mut usize,
-        stopped: Option<Stopped<'_>>,
-        full: bool,
-    ) -> Arc<BedrockSchemaProperty> {
-        // A shallow property behind a bare reference is the same in every
-        // context that answers its recorded reads alike; component catalogs
-        // list hundreds of them. So is a member that format-version bounds
-        // select, so that a hit skips walking its bounds. Bundled references
-        // are absolute, so the node names what it reads as, and the record
-        // lives in a table on the chunk that holds the node, sorted by its
-        // position.
-        let shallow = depth == 0 && *shape_budget == 0 && self.schemas.overrides.is_empty();
-        // Only shared nodes hold records, so a node is looked up by its
-        // position first: a probe of the sorted table costs less than
-        // deciding whether the node is shareable, which only a miss needs.
-        // What a place narrows is of no use to another.
-        let position = (shallow && self.schemas.context.place.is_none())
-            .then(|| schema.position())
-            .filter(|(chunk, _)| chunk.is_bundled())
-            .map(|(chunk, at)| (chunk as *const schema_ir::Chunk as usize, at));
-        if let Some(key) = position {
-            let table = self.schemas.shallow_properties.lock().unwrap();
-            // Equal nodes are shared, so several names can hold one.
-            let hit = shallow_slots(&table, key).find(|slot| {
-                (!full || slot.full)
-                    && slot.record.value.name == name
-                    && self.schemas.answers_alike(&slot.record)
-            });
-            if let Some(slot) = hit {
-                record_reads(&slot.record.reads);
-                return Arc::clone(&slot.record.value);
-            }
-        }
-        let node = position.filter(|_| is_shared_property_node(schema));
-        let (property, reads) = recording_reads(|| match self.bounded_member(schema) {
-            // A bounded member reads as its live link, which a bare reference
-            // shares with every list naming it.
-            Some(BoundedMember::Live(live)) => self.schema_property_arc_depth_checked_mode(
-                name,
-                live,
-                schema_path,
-                depth,
-                shape_budget,
-                stopped,
-                full,
-            ),
+        let schema = match self.bounded_member(schema) {
+            // A bounded member reads as its live link.
+            Some(BoundedMember::Live(live)) => live,
             // A version that lacks the member has nothing to describe.
             Some(BoundedMember::Absent) => {
                 let mut property = SchemaMetadata::default().into_property(name);
                 property.do_not_suggest = true;
-                Arc::new(property)
+                return property;
             }
-            None if full || !shallow => Arc::new(self.schema_property_uncached(
-                name,
-                schema,
-                schema_path,
-                depth,
-                shape_budget,
-                stopped,
-            )),
-            None => Arc::new(self.schema_completion_property_uncached(name, schema, schema_path)),
-        });
-        if let Some((chunk, at)) = node {
-            let record = Shared {
-                base: self.schemas.base,
-                reads: reads.into(),
-                value: Arc::clone(&property),
-            };
-            let mut table = self.schemas.shallow_properties.lock().unwrap();
-            if table.len() >= MAX_SHALLOW_PROPERTIES {
-                table.clear();
-            }
-            let start = table.partition_point(|slot| (slot.chunk, slot.at) < (chunk, at));
-            let end = start + shallow_slots(&table[start..], (chunk, at)).count();
-            // Replace this name's record from another context, else add one. A
-            // full record serves completion too, for as long as it counts.
-            match (start..end).find(|&slot| table[slot].record.value.name == name) {
-                Some(slot) => {
-                    if full || !table[slot].full || !self.schemas.answers_alike(&table[slot].record)
-                    {
-                        table[slot].full = full;
-                        table[slot].record = record;
-                    }
-                }
-                None => table.insert(
-                    end,
-                    ShallowSlot {
-                        chunk,
-                        at,
-                        full,
-                        record,
-                    },
-                ),
-            }
-        }
-        property
+            None => schema,
+        };
+        self.schema_property_uncached(name, schema, schema_path, depth, shape_budget, stopped)
     }
 
-    fn schema_completion_property_uncached(
-        &self,
-        name: &str,
-        schema: Schema<'_>,
+    /// What a menu shows and inserts for a property with `schema`, read into
+    /// `metadata`: whether its types include an object no `type` names, or
+    /// `None` when the document's format version lacks the property.
+    fn completion_metadata<'s, S: SchemaMetadataSink<'s>>(
+        &'s self,
+        schema: Schema<'s>,
         schema_path: &str,
-    ) -> BedrockSchemaProperty {
-        let mut metadata = CompletionPropertyMetadata::default();
-        self.collect_schema_metadata(schema, schema_path, &mut HashSet::default(), &mut metadata);
-        let mut property = metadata.into_property(name);
+        metadata: &mut S,
+    ) -> Option<bool> {
+        let schema = match self.bounded_member(schema) {
+            // The bound can come with requirements on the project, which only
+            // the compiler of menus knows to be there when they are met.
+            Some(BoundedMember::Live(live)) if !metadata.hides(schema_path, schema) => live,
+            Some(BoundedMember::Absent) => return None,
+            _ => schema,
+        };
+        self.collect_schema_metadata(schema, schema_path, &mut HashSet::default(), metadata);
         if matches!(self.format_branch(schema), Some(None)) {
-            property.do_not_suggest = true;
+            metadata.record_field(SchemaMetadataField::DoNotSuggest(true));
         }
-        if !property.types.iter().any(|kind| kind == "object")
-            && self.schema_is_objectish(schema, schema_path, &mut HashSet::default())
-        {
-            property.types.push("object".to_owned());
-        }
-        property
+        Some(self.schema_is_objectish(schema, schema_path, &mut HashSet::default()))
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -3013,14 +2505,8 @@ impl BedrockCatalog {
                 &mut item_schemas,
             );
             for (item, item_path) in item_schemas {
-                let item = self.schema_property_depth_checked(
-                    "[]",
-                    item,
-                    &item_path,
-                    depth + 1,
-                    &mut 0,
-                    stopped,
-                );
+                let item =
+                    self.schema_property_depth("[]", item, &item_path, depth + 1, &mut 0, stopped);
                 match property.items.as_mut() {
                     Some(existing) => merge_schema_property_value(existing, item),
                     None => property.items = Some(Box::new(item)),
@@ -3350,12 +2836,8 @@ impl BedrockCatalog {
                     .unwrap_or(false)
                     || schema.get("deprecationMessage").is_some(),
             ));
-            sink.record_field(SchemaMetadataField::DoNotSuggest(
-                schema
-                    .get("doNotSuggest")
-                    .and_then(Schema::as_bool)
-                    .unwrap_or(false),
-            ));
+            let hidden = sink.hides(schema_path, schema);
+            sink.record_field(SchemaMetadataField::DoNotSuggest(hidden));
             sink.record_field(SchemaMetadataField::ReadOnly(
                 schema
                     .get("readOnly")
@@ -3414,19 +2896,19 @@ impl BedrockCatalog {
                     .flatten()
                     .filter(|branch| self.admits_format(*branch))
             };
-            let hidden = |branch: &Schema<'_>| {
-                branch.get("doNotSuggest").and_then(Schema::as_bool) == Some(true)
-            };
             // An alternative can be accepted without being offered. Its
             // siblings still are, so the flag must not reach the value. It
             // does if it's all there is, as for components of older versions.
             let mut others_offered = None;
-            for branch in branches().filter(|branch| {
-                keyword == "allOf"
-                    || !hidden(branch)
-                    || !*others_offered
-                        .get_or_insert_with(|| branches().any(|branch| !hidden(&branch)))
-            }) {
+            for branch in branches() {
+                if keyword != "allOf"
+                    && sink.hides(schema_path, branch)
+                    && *others_offered.get_or_insert_with(|| {
+                        branches().any(|branch| !sink.hides(schema_path, branch))
+                    })
+                {
+                    continue;
+                }
                 self.collect_schema_metadata(branch, schema_path, visited, sink);
                 if sink.is_complete() {
                     return;
@@ -4246,14 +3728,6 @@ fn push_schema_key_part(key: &mut String, part: &str) {
     key.push_str(part);
 }
 
-/// The shallow property slots of the node `key` names, one per name.
-fn shallow_slots(table: &[ShallowSlot], key: (usize, u32)) -> impl Iterator<Item = &ShallowSlot> {
-    let start = table.partition_point(|slot| (slot.chunk, slot.at) < key);
-    table[start..]
-        .iter()
-        .take_while(move |slot| (slot.chunk, slot.at) == key)
-}
-
 /// A format-bounded member, read in the active document's version.
 #[derive(Clone, Copy)]
 enum BoundedMember<'s> {
@@ -4261,20 +3735,6 @@ enum BoundedMember<'s> {
     Live(Schema<'s>),
     /// The version lacks the member.
     Absent,
-}
-
-/// Whether `schema`'s shallow property records are shared: a schema that is
-/// only a `$ref`, or a member bounded by the document's format version. Only
-/// nodes of bundled chunks, whose addresses name them for the process, are
-/// recorded.
-fn is_shared_property_node(schema: Schema<'_>) -> bool {
-    schema.has_format_bound()
-        || schema
-            .get("if")
-            .is_some_and(crate::schema_ir::Schema::has_format_bound)
-        || schema.as_object().is_some_and(|object| {
-            object.len() == 1 && object.get("$ref").and_then(Schema::as_str).is_some()
-        })
 }
 
 /// The URL prefix of bundled schema documents.

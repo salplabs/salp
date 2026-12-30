@@ -6,6 +6,7 @@
 //! keeps no more of it than the page has room for, and copies text only for
 //! the values it returns. Nothing outlives the request.
 
+use super::menus::lists_choices;
 use super::*;
 use crate::schema_ir::NodeId;
 use salp_json::FuzzyQuery;
@@ -86,7 +87,7 @@ impl<'s> SchemaMetadataSink<'s> for ValueMenu<'s> {
             SchemaMetadataField::Default(value)
             | SchemaMetadataField::DefaultSnippet(value)
             | SchemaMetadataField::Example(value)
-                if !lists_choices(value) =>
+                if !(value.is_array() && lists_choices(&value.to_value())) =>
             {
                 self.add(value, None);
             }
@@ -130,17 +131,6 @@ impl<'s> SchemaMetadataSink<'s> for ValueMenu<'s> {
             });
         }
     }
-}
-
-/// Whether `value` is a filled list of names or objects. Authors pick its items
-/// one by one, so no menu offers the whole list. Numbers in a list are the parts
-/// of one value, such as a size or a color.
-fn lists_choices(value: Schema<'_>) -> bool {
-    value.as_array().is_some_and(|items| {
-        items
-            .iter()
-            .any(|item| item.is_string() || item.is_object())
-    })
 }
 
 impl<'s> ValueMenu<'s> {

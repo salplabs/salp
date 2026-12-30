@@ -15,7 +15,6 @@ use serde::Deserialize;
 use std::ops::Range as ByteRange;
 
 use crate::analysis::Analysis;
-use crate::completion::schema_value_snippet;
 use crate::documents::{translation_key_at, Document, Language};
 use crate::features::projected::splits_scalar;
 use crate::LineIndex;
@@ -417,7 +416,7 @@ pub(crate) fn required_property_value(
         .property_at_path(definition, &path, name)
         .ok()
         .flatten()
-        .map(|property| plain_snippet(&schema_value_snippet(&property)))
+        .map(|property| plain_snippet(&salp_bedrock_catalog::schema_value_snippet(&property)))
         .and_then(|text| serde_json::from_str(&text).ok())
         .unwrap_or(serde_json::Value::Null)
 }
