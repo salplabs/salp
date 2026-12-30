@@ -265,22 +265,6 @@ impl Dispatcher {
         self.work_done_progress
     }
 
-    /// Apply a host change to a binary file the index reads: its bytes, or
-    /// `None` when it was deleted.
-    pub fn apply_workspace_binary_change(
-        &mut self,
-        relative_path: &str,
-        bytes: Option<std::sync::Arc<[u8]>>,
-        revision: Option<u64>,
-    ) {
-        if self
-            .analysis
-            .apply_workspace_binary_change(relative_path, bytes, revision)
-        {
-            self.project_changed();
-        }
-    }
-
     /// Apply a host file change. `revision` is the host's workspace revision
     /// for the change, when it has one.
     pub fn apply_workspace_file_change(
