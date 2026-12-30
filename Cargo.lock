@@ -4994,6 +4994,7 @@ name = "salp_bedrock_data"
 version = "0.1.0"
 dependencies = [
  "ruzstd",
+ "salp_zstd",
  "serde",
  "serde_json",
  "sha2 0.11.3",
@@ -5749,6 +5750,13 @@ dependencies = [
  "tempfile",
  "thiserror 2.0.24",
  "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "salp_zstd"
+version = "0.1.0"
+dependencies = [
+ "zstd",
 ]
 
 [[package]]

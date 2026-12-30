@@ -21,6 +21,7 @@ project module. The shared source crate keeps input definitions independent.
 | `std` | `salp_std` | Builtin execution adapters, JavaScript plugins and script preparation |
 | `cache` | `salp_cache` | Persistent content keys, namespaces and memo storage helpers |
 | `bedrock_data` | `salp_bedrock_data` | Immutable release bytes and project metadata, without domain dependencies |
+| `zstd` | `salp_zstd` | Decodes zstd frames of known size straight into their output |
 | `bedrock_bundle` | `salp_bedrock_bundle` | `cargo bedrock-data`: compiles the checkout's Bedrock data into the one bundle every host loads; nothing depends on it |
 | `bedrock_catalog` | `salp_bedrock_catalog` | Stateless classification, schemas and completion over semantic projections |
 | `bedrock` | `salp_bedrock` | Project index, compiled lightning declarations and pack graphs |

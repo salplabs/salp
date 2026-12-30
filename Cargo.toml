@@ -41,6 +41,7 @@ salp_bedrock = { path = "crates/bedrock" }
 salp_bedrock_catalog = { path = "crates/bedrock_catalog" }
 salp_bedrock_formats = { path = "crates/bedrock_formats" }
 salp_bedrock_data = { path = "crates/bedrock_data" }
+salp_zstd = { path = "crates/zstd" }
 salp_analysis = { path = "crates/analysis", default-features = false }
 salp_typescript = { path = "crates/typescript" }
 salp_lsp = { path = "crates/lsp", default-features = false }
@@ -196,7 +197,7 @@ opt-level = 3
 [profile.wasm-release.package.salp_syntax]
 opt-level = 3
 
-[profile.wasm-release.package.ruzstd]
+[profile.wasm-release.package.salp_zstd]
 opt-level = 3
 
 [profile.wasm-release.package.serde_json]

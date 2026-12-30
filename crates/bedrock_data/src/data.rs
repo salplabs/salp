@@ -9,11 +9,11 @@ use sha2::{Digest, Sha256};
 #[cfg(not(target_arch = "wasm32"))]
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::{
+    borrow::Cow,
     collections::BTreeMap,
-    io::Read,
     ops::Deref,
     path::{Path, PathBuf},
-    sync::{Arc, Mutex, OnceLock},
+    sync::{Arc, Mutex, OnceLock, Weak},
 };
 
 pub const BEDROCK_BUNDLE_NAME: &str = concat!("salp-bedrock-", env!("CARGO_PKG_VERSION"), ".bin");
@@ -29,14 +29,14 @@ pub const BEDROCK_BUNDLE_NAME: &str = concat!("salp-bedrock-", env!("CARGO_PKG_V
 /// bounded by `x-salp-requires` `formatVersion` in the compiled IR; format 10
 /// stores object keys naming a schema keyword as fixed keyword words; format 11
 /// adds the `x-salp-removed` keyword word; format 12 adds the
-/// compiled `schema/knownMembers.bin`.
-pub const BUNDLE_FORMAT: u32 = 12;
+/// compiled `schema/knownMembers.bin`; format 13 adds each section's SHA-256
+/// to the head, which hosts check when they read the section.
+pub const BUNDLE_FORMAT: u32 = 13;
 /// Where compiled artifacts live in a bundle, beside the sources.
 const COMPILED: &str = "compiled/";
 /// Upper bound on the JSON head. Real heads are about 100 bytes.
 const MAX_BUNDLE_HEAD: usize = 64 * 1024;
-/// Upper bound on the zstd window, which sizes the decoder's buffer. The
-/// compiler writes 4 MB windows.
+/// Upper bound on the zstd window. The compiler writes 4 MB windows.
 const MAX_ZSTD_WINDOW: u64 = 8 * 1024 * 1024;
 /// Upper bound on an inflated bundle payload. The index is a tighter cap when it is smaller.
 const MAX_BUNDLE_PAYLOAD: usize = 64 * 1024 * 1024;
@@ -55,8 +55,7 @@ pub(crate) fn error(message: impl Into<String>) -> BedrockDataError {
     BedrockDataError::Data(message.into())
 }
 
-/// A section's bytes. The extra box lets a [`Weak`](std::sync::Weak) outlive
-/// the bytes: a weak `Arc<[u8]>` would keep the whole allocation.
+/// A section's bytes. The extra box lets a [`Weak`] outlive the bytes: a weak `Arc<[u8]>` would keep the whole allocation.
 type Buffer = Arc<Box<[u8]>>;
 
 #[derive(Debug, Clone)]
@@ -112,11 +111,12 @@ impl DataFile {
 /// Loads validate the resource inventory and lightning UTF-8. Domain-specific
 /// declaration compilation belongs to `salp_bedrock::LightningResources`.
 ///
-/// A bundle's files sit in sections, each decompressed the first time one of
-/// its files is read, so a host holds only the sections it reads.
+/// A bundle's files sit in sections, each read and decompressed the first
+/// time one of its files is, so a host holds only the sections it reads.
 pub struct BedrockData {
     files: BTreeMap<String, Entry>,
     sections: Box<[Section]>,
+    source: Source,
     digest: Option<[u8; 32]>,
 }
 
@@ -140,6 +140,65 @@ struct Entry {
 /// assigns a source to; files without one go to [`CORE_SECTION`].
 pub const CORE_SECTION: &str = "core";
 
+/// Where a bundle's compressed sections are.
+enum Source {
+    /// The bytes the host handed over, or none when every section is plain.
+    Bytes(Arc<[u8]>),
+    /// The open bundle. Replacing the file at its path leaves this one as it
+    /// is; writing into it fails the digest of the sections read afterwards.
+    #[cfg(not(target_arch = "wasm32"))]
+    File(std::fs::File),
+}
+
+impl Source {
+    fn read(&self, range: std::ops::Range<usize>) -> Result<Cow<'_, [u8]>, BedrockDataError> {
+        match self {
+            Self::Bytes(bytes) => bytes
+                .get(range)
+                .map(Cow::Borrowed)
+                .ok_or_else(|| error("truncated Bedrock bundle")),
+            #[cfg(not(target_arch = "wasm32"))]
+            Self::File(file) => {
+                let mut frame = vec![0; range.len()];
+                read_exact_at(file, &mut frame, range.start as u64).map_err(|err| {
+                    match err.kind() {
+                        std::io::ErrorKind::UnexpectedEof => {
+                            error("truncated; the bundle changed while open")
+                        }
+                        _ => error(err.to_string()),
+                    }
+                })?;
+                Ok(Cow::Owned(frame))
+            }
+        }
+    }
+}
+
+/// Fill `bytes` from `offset` of `file`, whatever other threads read of it.
+#[cfg(unix)]
+fn read_exact_at(file: &std::fs::File, bytes: &mut [u8], offset: u64) -> std::io::Result<()> {
+    std::os::unix::fs::FileExt::read_exact_at(file, bytes, offset)
+}
+#[cfg(windows)]
+fn read_exact_at(
+    file: &std::fs::File,
+    mut bytes: &mut [u8],
+    mut offset: u64,
+) -> std::io::Result<()> {
+    while !bytes.is_empty() {
+        match std::os::windows::fs::FileExt::seek_read(file, bytes, offset) {
+            Ok(0) => return Err(std::io::ErrorKind::UnexpectedEof.into()),
+            Ok(read) => {
+                bytes = &mut bytes[read..];
+                offset += read as u64;
+            }
+            Err(err) if err.kind() == std::io::ErrorKind::Interrupted => {}
+            Err(err) => return Err(err),
+        }
+    }
+    Ok(())
+}
+
 /// One part of the payload, decompressed when one of its files is read.
 ///
 /// Only the core section stays decompressed for the data's lifetime. Every
@@ -150,27 +209,14 @@ struct Section {
     name: Box<str>,
     /// Bytes once decompressed.
     length: usize,
-    stored: Stored,
-    /// Lock-free fast path for the permanently pinned `core` section.
+    /// The section's zstd frame, unless its bytes were pinned from the start.
+    frame: std::ops::Range<usize>,
+    digest: [u8; 32],
+    /// The core section once decompressed, and sources, which never are.
+    /// Readers take no lock.
     pinned: OnceLock<Buffer>,
-    cache: Mutex<Cache>,
-}
-
-enum Cache {
-    Unread,
-    /// The core section, once decompressed.
-    Pinned(Buffer),
     /// Any other section, while some [`DataBytes`] holds it.
-    Held(std::sync::Weak<Box<[u8]>>),
-    /// Decompression fails the same way every time.
-    Failed(BedrockDataError),
-}
-
-enum Stored {
-    /// Already in memory: sources, which are never compressed.
-    Plain(Buffer),
-    /// A zstd frame in the bundle's bytes.
-    Frame(Arc<[u8]>, std::ops::Range<usize>),
+    held: Mutex<Weak<Box<[u8]>>>,
 }
 
 impl std::fmt::Debug for Section {
@@ -184,64 +230,48 @@ impl std::fmt::Debug for Section {
 }
 
 impl Section {
-    /// The section's bytes, decompressing them unless they are in memory.
-    fn bytes(&self) -> Result<Buffer, BedrockDataError> {
+    /// The section's bytes, read from `source` unless they are in memory.
+    fn bytes(&self, source: &Source) -> Result<Buffer, BedrockDataError> {
         if let Some(bytes) = self.pinned.get() {
             return Ok(Arc::clone(bytes));
         }
-        let (bundle, range) = match &self.stored {
-            Stored::Plain(bytes) => return Ok(Arc::clone(bytes)),
-            Stored::Frame(bundle, range) => (bundle, range),
-        };
         // Holding the lock while decompressing keeps concurrent first reads
         // from each decompressing their own copy.
-        let mut cache = self
-            .cache
+        let mut held = self
+            .held
             .lock()
             .unwrap_or_else(|poison| poison.into_inner());
-        match &*cache {
-            Cache::Pinned(bytes) => return Ok(Arc::clone(bytes)),
-            Cache::Held(bytes) => {
-                if let Some(bytes) = bytes.upgrade() {
-                    return Ok(bytes);
-                }
-            }
-            Cache::Failed(err) => return Err(err.clone()),
-            Cache::Unread => {}
+        if let Some(bytes) = held.upgrade() {
+            return Ok(bytes);
         }
-        match decompress(&bundle[range.clone()], self.length) {
-            Ok(bytes) => {
-                let bytes = Arc::new(bytes);
-                *cache = if *self.name == *CORE_SECTION {
-                    let _ = self.pinned.set(Arc::clone(&bytes));
-                    Cache::Pinned(Arc::clone(&bytes))
-                } else {
-                    Cache::Held(Arc::downgrade(&bytes))
-                };
-                Ok(bytes)
-            }
-            Err(err) => {
-                let err = error(format!("Bedrock bundle section {}: {err}", self.name));
-                *cache = Cache::Failed(err.clone());
-                Err(err)
-            }
+        let bytes = Arc::new(
+            self.decompress(source)
+                .map_err(|err| error(format!("Bedrock bundle section {}: {err}", self.name)))?,
+        );
+        *held = Arc::downgrade(&bytes);
+        if *self.name == *CORE_SECTION {
+            let _ = self.pinned.set(Arc::clone(&bytes));
         }
+        Ok(bytes)
+    }
+
+    fn decompress(&self, source: &Source) -> Result<Box<[u8]>, BedrockDataError> {
+        let frame = source.read(self.frame.clone())?;
+        if Sha256::digest(&frame)[..] != self.digest {
+            return Err(error("checksum mismatch; the bundle changed while open"));
+        }
+        decompress(&frame, self.length)
     }
 
     /// Whether the section's bytes are in memory.
     fn decompressed(&self) -> bool {
-        match &self.stored {
-            Stored::Plain(_) => true,
-            Stored::Frame(..) => match &*self
-                .cache
+        self.pinned.get().is_some()
+            || self
+                .held
                 .lock()
                 .unwrap_or_else(|poison| poison.into_inner())
-            {
-                Cache::Pinned(_) => true,
-                Cache::Held(bytes) => bytes.strong_count() > 0,
-                Cache::Unread | Cache::Failed(_) => false,
-            },
-        }
+                .strong_count()
+                > 0
     }
 }
 /// The bundle path of the compiled artifact `name`.
@@ -283,6 +313,44 @@ struct SectionHead {
     name: String,
     #[serde(flatten)]
     frame: StoredFrame,
+    /// SHA-256 of the stored frame.
+    #[serde(with = "hex")]
+    sha256: [u8; 32],
+}
+
+/// Digests in the head, as lowercase hex.
+mod hex {
+    use serde::{de::Error, Deserialize, Deserializer, Serializer};
+
+    pub(super) fn encode(digest: &[u8; 32]) -> String {
+        const DIGITS: &[u8; 16] = b"0123456789abcdef";
+        digest
+            .iter()
+            .flat_map(|byte| [byte >> 4, byte & 15])
+            .map(|digit| char::from(DIGITS[usize::from(digit)]))
+            .collect()
+    }
+
+    pub(super) fn serialize<S: Serializer>(digest: &[u8; 32], out: S) -> Result<S::Ok, S::Error> {
+        out.serialize_str(&encode(digest))
+    }
+
+    pub(super) fn deserialize<'de, D: Deserializer<'de>>(from: D) -> Result<[u8; 32], D::Error> {
+        let text = String::deserialize(from)?;
+        let mut digest = [0; 32];
+        let (pairs, rest) = text.as_bytes().as_chunks::<2>();
+        if pairs.len() != digest.len() || !rest.is_empty() {
+            return Err(D::Error::custom("invalid SHA-256"));
+        }
+        for (byte, pair) in digest.iter_mut().zip(pairs) {
+            let digit = |at: usize| char::from(pair[at]).to_digit(16);
+            let (Some(high), Some(low)) = (digit(0), digit(1)) else {
+                return Err(D::Error::custom("invalid SHA-256"));
+            };
+            *byte = (high << 4 | low) as u8;
+        }
+        Ok(digest)
+    }
 }
 
 fn valid_path(path: &str) -> bool {
@@ -389,71 +457,23 @@ fn decompress(stored: &[u8], length: usize) -> Result<Box<[u8]>, BedrockDataErro
     if length > MAX_BUNDLE_PAYLOAD {
         return Err(error("Bedrock bundle payload too large"));
     }
-    let zstd = |err: &dyn std::fmt::Display| error(format!("Bedrock bundle zstd: {err}"));
     check_frame_header(stored, length as u64)?;
-    // The decoder reads the frame block by block and leaves following bytes.
-    let mut source = stored;
-    let mut payload = Vec::with_capacity(length);
-    {
-        let mut decoder =
-            ruzstd::decoding::StreamingDecoder::new(&mut source).map_err(|err| zstd(&err))?;
-        (&mut decoder)
-            .take(length as u64 + 1)
-            .read_to_end(&mut payload)
-            .map_err(|err| zstd(&err))?;
-    }
-    if payload.len() != length {
-        return Err(error("Bedrock bundle zstd does not match its index"));
-    }
-    if !source.is_empty() {
-        return Err(error("trailing Bedrock bundle zstd bytes"));
-    }
-    // Exactly `length` was reserved, so this keeps the buffer.
-    Ok(payload.into_boxed_slice())
+    let bytes = salp_zstd::decode(stored, length, &[])
+        .map_err(|err| error(format!("Bedrock bundle zstd: {err}")))?;
+    Ok(bytes.into_boxed_slice())
 }
 
-/// Reject a frame the decoder would buffer more than [`MAX_ZSTD_WINDOW`]
-/// for, or that needs a dictionary, before decoding any of it. Reads the
-/// frame header descriptor and window descriptor (RFC 8878 §3.1.1.1).
+/// Reject a frame with a window beyond [`MAX_ZSTD_WINDOW`], another size, or
+/// that needs a dictionary, from its first bytes.
 fn check_frame_header(stored: &[u8], length: u64) -> Result<(), BedrockDataError> {
-    let invalid = || error("invalid Bedrock bundle zstd frame header");
-    let header = stored.get(..6).ok_or_else(invalid)?;
-    if header[..4] != [0x28, 0xb5, 0x2f, 0xfd] {
-        return Err(invalid());
-    }
-    let descriptor = header[4];
-    if descriptor & 0b11 != 0 {
-        return Err(error("Bedrock bundle zstd frame needs a dictionary"));
-    }
-    let single_segment = descriptor & 0b0010_0000 != 0;
-    let content_size_offset = if single_segment { 5 } else { 6 };
-    let content_size_bytes = match descriptor >> 6 {
-        0 => usize::from(single_segment),
-        flag => 1 << flag,
-    };
-    let declared = if content_size_bytes == 0 {
-        None
-    } else {
-        let size = stored
-            .get(content_size_offset..content_size_offset + content_size_bytes)
-            .ok_or_else(invalid)?;
-        let mut bytes = [0; 8];
-        bytes[..content_size_bytes].copy_from_slice(size);
-        Some(u64::from_le_bytes(bytes) + if content_size_bytes == 2 { 256 } else { 0 })
-    };
-    if declared.is_some_and(|size| size != length) {
+    let header = salp_zstd::Header::read(stored)
+        .map_err(|err| error(format!("invalid Bedrock bundle zstd frame header: {err}")))?;
+    if header.size.is_some_and(|size| size != length) {
         return Err(error(
             "Bedrock bundle zstd frame size does not match its head",
         ));
     }
-    let window_size = if single_segment {
-        length
-    } else {
-        let window = header[5];
-        let base = 1u64 << (10 + (window >> 3));
-        base + base / 8 * u64::from(window & 0b111)
-    };
-    if window_size > MAX_ZSTD_WINDOW {
+    if header.window > MAX_ZSTD_WINDOW {
         return Err(error("Bedrock bundle zstd window too large"));
     }
     Ok(())
@@ -486,104 +506,60 @@ fn incompatibility(header: &BundleHeader, version: &str) -> Option<String> {
     })
 }
 
-fn bundle_index_end(bytes: &[u8]) -> Result<usize, BedrockDataError> {
-    if bytes.len() < 48 || &bytes[..8] != b"SALPDATA" {
+/// Where the head ends, from a bundle's first [`PREFIX`] bytes and its size.
+fn head_end(prefix: &[u8], length: usize) -> Result<usize, BedrockDataError> {
+    if prefix.len() < PREFIX || &prefix[..8] != b"SALPDATA" {
         return Err(error("invalid Bedrock bundle header"));
     }
-    let size = usize::try_from(u64::from_le_bytes(bytes[8..16].try_into().unwrap()))
+    let size = usize::try_from(u64::from_le_bytes(prefix[8..16].try_into().unwrap()))
         .ok()
         .filter(|size| (1..=MAX_BUNDLE_HEAD).contains(size))
         .ok_or_else(|| error("invalid Bedrock bundle head length"))?;
-    let start = 48usize
+    PREFIX
         .checked_add(size)
-        .filter(|&n| n <= bytes.len())
-        .ok_or_else(|| error("truncated Bedrock bundle index"))?;
-    Ok(start)
+        .filter(|&end| end <= length)
+        .ok_or_else(|| error("truncated Bedrock bundle index"))
 }
 
-enum BundleIntegrity {
-    Trusted,
-    Verify,
-    HostDigest([u8; 32]),
+fn checksum_mismatch() -> BedrockDataError {
+    error("Bedrock bundle checksum mismatch")
 }
 
-impl BedrockData {
-    pub fn from_bundle(bytes: Arc<[u8]>) -> Result<Self, BedrockDataError> {
-        Self::from_versioned_bundle(bytes, env!("CARGO_PKG_VERSION"))
-    }
-    /// Decode and check a release bundle against its expected Salp version.
-    /// Domain declaration/schema validation is performed by the domain consumers.
-    pub fn from_versioned_bundle(
-        bytes: Arc<[u8]>,
+/// The digest in a bundle's prefix.
+fn stored_digest(prefix: &[u8]) -> [u8; 32] {
+    prefix[16..PREFIX].try_into().unwrap()
+}
+
+/// A bundle's layout: everything its head says, checked against its size.
+struct Layout {
+    index: std::ops::Range<usize>,
+    index_length: usize,
+    sections: Box<[Section]>,
+}
+
+impl Layout {
+    /// Read the head of a bundle of `length` bytes, which ends at `end`.
+    fn read(
+        head: &[u8],
+        end: usize,
+        length: usize,
         version: &str,
     ) -> Result<Self, BedrockDataError> {
-        Self::from_versioned_bundle_inner(bytes, version, BundleIntegrity::Verify)
-    }
-
-    /// Decode a trusted release bundle (e.g., packaged inside the signed desktop
-    /// app bundle), skipping redundant full-body SHA-256 verification and eager
-    /// `core` decompression at startup.
-    pub fn from_versioned_bundle_trusted(
-        bytes: Arc<[u8]>,
-        version: &str,
-    ) -> Result<Self, BedrockDataError> {
-        Self::from_versioned_bundle_inner(bytes, version, BundleIntegrity::Trusted)
-    }
-
-    /// Compute the body digest with the host's SHA-256 implementation when
-    /// available. The decoder owns the bytes throughout and checks the digest
-    /// against the header just as on the synchronous path.
-    pub async fn from_bundle_with_sha256(
-        bytes: Arc<[u8]>,
-        sha256: impl AsyncFnOnce(&[u8]) -> Option<[u8; 32]>,
-    ) -> Result<Self, BedrockDataError> {
-        let start = bundle_index_end(&bytes)?;
-        let integrity = sha256(&bytes[48..])
-            .await
-            .map_or(BundleIntegrity::Verify, BundleIntegrity::HostDigest);
-        Self::decode_bundle(bytes, env!("CARGO_PKG_VERSION"), start, integrity)
-    }
-
-    fn from_versioned_bundle_inner(
-        bytes: Arc<[u8]>,
-        version: &str,
-        integrity: BundleIntegrity,
-    ) -> Result<Self, BedrockDataError> {
-        let start = bundle_index_end(&bytes)?;
-        Self::decode_bundle(bytes, version, start, integrity)
-    }
-
-    fn decode_bundle(
-        bytes: Arc<[u8]>,
-        version: &str,
-        start: usize,
-        integrity: BundleIntegrity,
-    ) -> Result<Self, BedrockDataError> {
-        let digest = match integrity {
-            BundleIntegrity::Trusted => None,
-            BundleIntegrity::Verify => Some(Sha256::digest(&bytes[48..]).into()),
-            BundleIntegrity::HostDigest(digest) => Some(digest),
-        };
-        let verify_integrity = digest.is_some();
-        if digest.is_some_and(|digest| digest != bytes[16..48]) {
-            return Err(error("Bedrock bundle checksum mismatch"));
-        }
         // Parse the full Head in one pass; fall back to minimal BundleHeader only on
         // deserialize failure so older/incompatible bundle formats report cleanly.
-        let head: Head = match serde_json::from_slice(&bytes[48..start]) {
+        let head: Head = match serde_json::from_slice(head) {
             Ok(head) => head,
             Err(parse_err) => {
-                if let Ok(header) = serde_json::from_slice::<BundleHeader>(&bytes[48..start]) {
-                    if let Some(message) = incompatibility(&header, version) {
-                        return Err(error(message));
-                    }
-                }
-                return Err(error(format!("invalid Bedrock bundle head: {parse_err}")));
+                let message = serde_json::from_slice::<BundleHeader>(head)
+                    .ok()
+                    .and_then(|header| incompatibility(&header, version))
+                    .unwrap_or_else(|| format!("invalid Bedrock bundle head: {parse_err}"));
+                return Err(error(message));
             }
         };
         let header = BundleHeader {
             format: u64::from(head.format),
-            salp_version: head.salp_version.clone(),
+            salp_version: head.salp_version,
         };
         if let Some(message) = incompatibility(&header, version) {
             return Err(error(message));
@@ -596,41 +572,95 @@ impl BedrockData {
             .filter(|&total| total <= MAX_BUNDLE_PAYLOAD)
             .ok_or_else(|| error("Bedrock bundle payload too large"))?;
         // The frames follow the head back to back and fill the body.
-        let mut at = start;
+        let mut at = end;
         let mut frame = |stored: usize| {
-            let range = at
+            let start = at;
+            at = at
                 .checked_add(stored)
-                .filter(|&end| end <= bytes.len())
-                .map(|end| at..end)
-                .ok_or_else(|| error("truncated Bedrock bundle sections"));
-            if let Ok(range) = &range {
-                at = range.end;
-            }
-            range
+                .filter(|&end| end <= length)
+                .ok_or_else(|| error("truncated Bedrock bundle sections"))?;
+            Ok(start..at)
         };
-        let index_range = frame(head.index.stored)?;
-        let mut sections = Vec::with_capacity(head.sections.len());
-        for section in &head.sections {
-            let range = frame(section.frame.stored)?;
-            // Rejects windows and dictionaries before any section is read.
-            check_frame_header(&bytes[range.clone()], section.frame.length as u64)?;
-            sections.push(Section {
-                name: section.name.as_str().into(),
-                length: section.frame.length,
-                stored: Stored::Frame(Arc::clone(&bytes), range),
-                pinned: OnceLock::new(),
-                cache: Mutex::new(Cache::Unread),
-            });
-        }
-        if at != bytes.len() {
+        let index = frame(head.index.stored)?;
+        let sections = head
+            .sections
+            .into_iter()
+            .map(|section| {
+                Ok(Section {
+                    name: section.name.into(),
+                    length: section.frame.length,
+                    frame: frame(section.frame.stored)?,
+                    digest: section.sha256,
+                    pinned: OnceLock::new(),
+                    held: Mutex::default(),
+                })
+            })
+            .collect::<Result<_, BedrockDataError>>()?;
+        if at != length {
             return Err(error("trailing Bedrock bundle bytes"));
         }
-        let mut digest = [0u8; 32];
-        digest.copy_from_slice(&bytes[16..48]);
-        let index = decompress(&bytes[index_range], head.index.length)?;
-        let lengths: Vec<usize> = sections.iter().map(|section| section.length).collect();
-        let files = decode_index(&index, &lengths)?.into_iter().collect();
-        Self::from_parts_checked(files, sections.into(), Some(digest), verify_integrity)
+        Ok(Self {
+            index,
+            index_length: head.index.length,
+            sections,
+        })
+    }
+
+    /// The files of the bundle, from its stored index.
+    fn files(&self, index: &[u8]) -> Result<BTreeMap<String, Entry>, BedrockDataError> {
+        let index = decompress(index, self.index_length)?;
+        let lengths: Vec<usize> = self.sections.iter().map(|section| section.length).collect();
+        Ok(decode_index(&index, &lengths)?.into_iter().collect())
+    }
+}
+
+/// Magic, head length and the body's SHA-256.
+const PREFIX: usize = 48;
+
+impl BedrockData {
+    pub fn from_bundle(bytes: Arc<[u8]>) -> Result<Self, BedrockDataError> {
+        Self::from_versioned_bundle(bytes, env!("CARGO_PKG_VERSION"))
+    }
+    /// Decode and check a release bundle against its expected Salp version.
+    /// Domain declaration/schema validation is performed by the domain consumers.
+    pub fn from_versioned_bundle(
+        bytes: Arc<[u8]>,
+        version: &str,
+    ) -> Result<Self, BedrockDataError> {
+        Self::decode_bundle(bytes, version, None)
+    }
+
+    /// Compute the body digest with the host's SHA-256 implementation when
+    /// available. The decoder owns the bytes throughout and checks the digest
+    /// against the header just as on the synchronous path.
+    pub async fn from_bundle_with_sha256(
+        bytes: Arc<[u8]>,
+        sha256: impl AsyncFnOnce(&[u8]) -> Option<[u8; 32]>,
+    ) -> Result<Self, BedrockDataError> {
+        head_end(&bytes, bytes.len())?;
+        let digest = sha256(&bytes[PREFIX..]).await;
+        Self::decode_bundle(bytes, env!("CARGO_PKG_VERSION"), digest)
+    }
+
+    /// The bundle in `bytes`, whose body has `digest` if the host hashed it.
+    fn decode_bundle(
+        bytes: Arc<[u8]>,
+        version: &str,
+        digest: Option<[u8; 32]>,
+    ) -> Result<Self, BedrockDataError> {
+        let end = head_end(&bytes, bytes.len())?;
+        let stored = stored_digest(&bytes);
+        if digest.unwrap_or_else(|| Sha256::digest(&bytes[PREFIX..]).into()) != stored {
+            return Err(checksum_mismatch());
+        }
+        let layout = Layout::read(&bytes[PREFIX..end], end, bytes.len(), version)?;
+        for section in &layout.sections {
+            // Rejects windows and dictionaries before any section is read.
+            check_frame_header(&bytes[section.frame.clone()], section.length as u64)?;
+        }
+        let files = layout.files(&bytes[layout.index.clone()])?;
+        let source = Source::Bytes(bytes);
+        Self::from_parts(files, layout.sections, source, Some(stored), true)
     }
     /// Resources from files keyed by bundle path: what the packager reads
     /// from a checkout, and what tests build fixtures from. Hosts load
@@ -651,14 +681,16 @@ impl BedrockData {
                 sections.push(Section {
                     name: CORE_SECTION.into(),
                     length: bytes.len(),
-                    stored: Stored::Plain(Arc::new(bytes.into_boxed_slice())),
-                    pinned: OnceLock::new(),
-                    cache: Mutex::new(Cache::Unread),
+                    frame: 0..0,
+                    digest: [0; 32],
+                    pinned: OnceLock::from(Arc::new(bytes.into_boxed_slice())),
+                    held: Mutex::default(),
                 });
                 (path, entry)
             })
             .collect();
-        Self::from_parts(files, sections.into())
+        let source = Source::Bytes(Arc::default());
+        Self::from_parts(files, sections.into(), source, None, true)
     }
     /// The bundle of these files for Salp `version`, compressed quickly, in
     /// one section.
@@ -779,6 +811,7 @@ impl BedrockData {
                         stored: frame.len(),
                         length: *length,
                     },
+                    sha256: Sha256::digest(frame).into(),
                 })
                 .collect(),
         })
@@ -815,15 +848,60 @@ impl BedrockData {
         trusted_installed: bool,
     ) -> Result<Self, BedrockDataError> {
         let read = || {
-            let bytes = std::fs::read(path).map_err(|e| error(e.to_string()))?;
-            if let Some((source, require_stamp)) = checkout {
-                crate::checkout::ensure_current(path, source, &bytes, require_stamp)?;
-                Self::from_bundle(bytes.into())
-            } else if trusted_installed {
-                Self::from_versioned_bundle_trusted(bytes.into(), env!("CARGO_PKG_VERSION"))
-            } else {
-                Self::from_bundle(bytes.into())
+            use std::io::Read;
+            let mut file = std::fs::File::open(path).map_err(|e| error(e.to_string()))?;
+            let length = file.metadata().map_err(|e| error(e.to_string()))?.len();
+            let length = usize::try_from(length).map_err(|e| error(e.to_string()))?;
+            let mut read = |bytes: &mut [u8]| {
+                file.read_exact(bytes)
+                    .map_err(|_| error("truncated Bedrock bundle"))
+            };
+            let mut prefix = [0; PREFIX];
+            if length < PREFIX {
+                return Err(error("invalid Bedrock bundle header"));
             }
+            read(&mut prefix)?;
+            if let Some((source, require_stamp)) = checkout {
+                crate::checkout::ensure_current(path, source, &prefix, require_stamp)?;
+            }
+            let end = head_end(&prefix, length)?;
+            let mut head = vec![0; end - PREFIX];
+            read(&mut head)?;
+            let layout = Layout::read(&head, end, length, env!("CARGO_PKG_VERSION"));
+            // The index and head used are the bytes hashed. The sections pass
+            // through a small buffer; each is checked again when it is read.
+            let mut index = Vec::new();
+            if let Ok(layout) = &layout {
+                index.resize(layout.index.len(), 0);
+                read(&mut index)?;
+            }
+            if !trusted_installed {
+                let mut digest = Sha256::new();
+                digest.update(&head);
+                digest.update(&index);
+                let mut left = length - end - index.len();
+                let mut buffer = vec![0; left.min(64 * 1024)];
+                while left > 0 {
+                    let count = left.min(buffer.len());
+                    let part = &mut buffer[..count];
+                    read(part)?;
+                    digest.update(part);
+                    left -= count;
+                }
+                if digest.finalize()[..] != prefix[16..] {
+                    return Err(checksum_mismatch());
+                }
+            }
+            drop(head);
+            let layout = layout?;
+            let files = layout.files(&index)?;
+            Self::from_parts(
+                files,
+                layout.sections,
+                Source::File(file),
+                Some(stored_digest(&prefix)),
+                !trusted_installed,
+            )
         };
         read()
             .map_err(|e| {
@@ -836,19 +914,14 @@ impl BedrockData {
     fn from_parts(
         files: BTreeMap<String, Entry>,
         sections: Box<[Section]>,
-    ) -> Result<Self, BedrockDataError> {
-        Self::from_parts_checked(files, sections, None, true)
-    }
-
-    fn from_parts_checked(
-        files: BTreeMap<String, Entry>,
-        sections: Box<[Section]>,
+        source: Source,
         digest: Option<[u8; 32]>,
         eager_utf8_check: bool,
     ) -> Result<Self, BedrockDataError> {
         let data = Self {
             files,
             sections,
+            source,
             digest,
         };
         if eager_utf8_check {
@@ -865,13 +938,7 @@ impl BedrockData {
 
     /// Header SHA-256 digest of the loaded Bedrock bundle, when loaded from a bundle.
     pub fn bundle_digest_hex(&self) -> Option<String> {
-        let digest = self.digest?;
-        let mut out = String::with_capacity(64);
-        for byte in digest {
-            use std::fmt::Write as _;
-            let _ = write!(&mut out, "{byte:02x}");
-        }
-        Some(out)
+        self.digest.as_ref().map(hex::encode)
     }
 
     /// The sections of this data by name, and whether each is in memory.
@@ -977,7 +1044,7 @@ impl BedrockData {
             .get(path)
             .ok_or_else(|| error(format!("missing Bedrock resource {path}")))?;
         Ok(DataBytes {
-            bytes: self.sections[entry.section].bytes()?,
+            bytes: self.sections[entry.section].bytes(&self.source)?,
             range: entry.range.clone(),
         })
     }
@@ -1260,6 +1327,7 @@ mod tests {
                 "name": CORE_SECTION,
                 "stored": section.len(),
                 "length": self.payload.len(),
+                "sha256": hex::encode(&Sha256::digest(&section).into()),
             }]);
             let mut body = serde_json::to_vec(&head).unwrap();
             let head_len = body.len() as u64;
@@ -1389,17 +1457,21 @@ mod tests {
         let sources = source();
         let mut bytes = sectioned(&sources);
         let head_len = u64::from_le_bytes(bytes[8..16].try_into().unwrap()) as usize;
-        let head: Head = serde_json::from_slice(&bytes[48..48 + head_len]).unwrap();
+        let mut head: Head = serde_json::from_slice(&bytes[48..48 + head_len]).unwrap();
         let mut at = 48 + head_len + head.index.stored;
-        for section in &head.sections {
+        for section in &mut head.sections {
             if section.name == "schemas" {
                 // Valid zstd header without a size, then a reserved block type.
                 assert!(section.frame.stored >= 9);
                 bytes[at + 4..at + 9].copy_from_slice(&[0, 0, 7, 0, 0]);
+                section.sha256 = Sha256::digest(&bytes[at..at + section.frame.stored]).into();
                 break;
             }
             at += section.frame.stored;
         }
+        let head = serde_json::to_vec(&head).unwrap();
+        assert_eq!(head.len(), head_len);
+        bytes[48..48 + head_len].copy_from_slice(&head);
         let digest = Sha256::digest(&bytes[48..]);
         bytes[16..48].copy_from_slice(&digest);
         let bundle = BedrockData::from_bundle(bytes.into()).expect("other sections load");
@@ -1616,6 +1688,86 @@ mod tests {
         let other = dir.path().join("other.bin");
         std::fs::write(&other, source().encode("999.0.0")).unwrap();
         assert!(BedrockData::read_file(&other, None).is_err());
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn bundles_read_from_files_hold_the_same_bytes() {
+        let sources = source();
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("bundle.bin");
+        let bytes = sectioned(&sources);
+        std::fs::write(&path, &bytes).unwrap();
+        let memory = BedrockData::from_bundle(bytes.into()).unwrap();
+        for trusted in [false, true] {
+            let file = BedrockData::read_file_with_trust(&path, None, trusted).unwrap();
+            assert_eq!(file.bundle_digest_hex(), memory.bundle_digest_hex());
+            assert!(file.files.keys().eq(sources.files.keys()));
+            for path in sources.files.keys() {
+                assert_eq!(
+                    &*file.bytes(path).unwrap(),
+                    &*sources.bytes(path).unwrap(),
+                    "{path}"
+                );
+            }
+        }
+    }
+
+    /// An open bundle keeps to its own file when another takes its path, and
+    /// reports a file written over in place instead of mixing the two.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn a_bundle_replaced_while_open_never_mixes_versions() {
+        let old = source();
+        let mut files = read_sources(&source_directory()).unwrap();
+        for (path, bytes) in &mut files {
+            if path.starts_with("schema/") {
+                bytes.push(b'\n');
+            }
+        }
+        let new = sectioned(&BedrockData::from_sources(files).unwrap());
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("bundle.bin");
+        let schema = old.paths("schema/").next().unwrap();
+        for trusted in [false, true] {
+            std::fs::write(&path, sectioned(&old)).unwrap();
+            let open = BedrockData::read_file_with_trust(&path, None, trusted).unwrap();
+            crate::checkout::write_atomically(&path, &new).unwrap();
+            assert_eq!(&*open.bytes(schema).unwrap(), &*old.bytes(schema).unwrap());
+
+            std::fs::write(&path, sectioned(&old)).unwrap();
+            let open = BedrockData::read_file_with_trust(&path, None, trusted).unwrap();
+            std::fs::write(&path, &new).unwrap();
+            let error = open.bytes(schema).unwrap_err().to_string();
+            assert!(error.contains("changed while open"), "{error}");
+            // Cut short, then whole again.
+            std::fs::write(&path, &new[..new.len() / 2]).unwrap();
+            assert!(open.bytes(schema).is_err());
+            std::fs::write(&path, sectioned(&old)).unwrap();
+            assert_eq!(&*open.bytes(schema).unwrap(), &*old.bytes(schema).unwrap());
+        }
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn truncated_and_damaged_files_do_not_load() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("bundle.bin");
+        let bytes = sectioned(&source());
+        let head = 48 + u64::from_le_bytes(bytes[8..16].try_into().unwrap()) as usize;
+        for length in [0, 7, 47, 48, head - 1, head, head + 20, bytes.len() - 1] {
+            std::fs::write(&path, &bytes[..length]).unwrap();
+            assert!(BedrockData::from_file(&path).is_err(), "{length}");
+        }
+        std::fs::write(&path, [&bytes[..], b"!"].concat()).unwrap();
+        assert!(BedrockData::from_file(&path).is_err());
+        for at in [20, 60, head + 9, bytes.len() / 2, bytes.len() - 1] {
+            let mut damaged = bytes.clone();
+            damaged[at] ^= 1;
+            std::fs::write(&path, damaged).unwrap();
+            let error = BedrockData::from_file(&path).unwrap_err().to_string();
+            assert!(error.contains("checksum"), "{at}: {error}");
+        }
     }
 
     #[cfg(not(target_arch = "wasm32"))]
