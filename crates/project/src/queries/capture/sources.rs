@@ -142,6 +142,11 @@ impl SourceCapture {
     /// A text overlay over binary saved content still reaches the queries.
     fn put(&mut self, path: PathKey, lanes: Lanes) {
         let binary = |lane: &Option<SourceContent>| matches!(lane, Some(SourceContent::Binary(_)));
+        if !matches!(lanes.effective(), Some(SourceContent::Text(_))) {
+            if let Some(file) = self.inputs.file(path.as_str()) {
+                self.loads.forget(file);
+            }
+        }
         if binary(&lanes.disk) || binary(&lanes.overlay) {
             let overlay = match lanes.effective() {
                 Some(SourceContent::Text(text)) => Some(text.clone()),

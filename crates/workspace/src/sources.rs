@@ -3,9 +3,9 @@
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 
-use crate::saved_sources::{SavedSources, SourcePages};
+use crate::saved_sources::{host_prefix, SavedSources, SourcePages};
 use camino::{Utf8Path, Utf8PathBuf};
-use salp_fs::{canonical_path_str, PathKey, PathMapExt, PathStr};
+use salp_fs::{canonical_path_str, remove_subtree, PathKey, PathMapExt, PathStr};
 use salp_fs::{DirEntry, FsError, FsFuture, FsMetadata, ProjectFs, SharedRead, SharedSource};
 
 use crate::{SourceContent, SourceExclusions, SourceSnapshot};
@@ -21,7 +21,7 @@ struct Sources {
     reads: BTreeMap<PathKey, u64>,
     config: Option<ProjectConfig>,
     config_path: Option<Utf8PathBuf>,
-    exclusions: Option<SourceExclusions>,
+    exclusions: Option<Arc<SourceExclusions>>,
 }
 
 /// Read tickets are consecutive within a batch. On cancellation or a host
@@ -67,7 +67,17 @@ impl Sources {
         // An unknown timestamp can never validate a read. Skip the
         // preliminary stat and get the next stamp with the file itself.
         let stamp = stamp.filter(|stamp| stamp.modified_ns.is_some());
-        Some((source.clone(), stamp.cloned()))
+        Some((source.clone(), stamp))
+    }
+
+    /// Revoke the pending reads in `scope`, visiting only those. Volume and
+    /// absolute paths have several spellings that do not sort together.
+    fn revoke_reads(&mut self, scope: &PathKey) {
+        if host_prefix(scope) {
+            self.reads.retain(|path, _| !path.starts_with(&**scope));
+        } else {
+            remove_subtree(&mut self.reads, scope);
+        }
     }
 }
 
@@ -104,7 +114,7 @@ impl WorkspaceSources {
         let mut state = self.lock();
         let refresh = state.config_path.as_deref() == Some(&path);
         let excluded = SourceExclusions::excludes_save(
-            state.exclusions.as_ref(),
+            state.exclusions.as_deref(),
             state.config.as_ref(),
             &path,
         );
@@ -218,9 +228,7 @@ impl WorkspaceSources {
         let state = self.lock();
         let path = canonical_path_str(path.as_str());
         let (source, metadata) = state.saved.get(PathStr::new(&path))?;
-        metadata
-            .filter(|_| source.revision() == Some(text))
-            .cloned()
+        metadata.filter(|_| source.revision() == Some(text))
     }
 
     /// The editor overlays `owner` published, without saved text.
@@ -248,18 +256,14 @@ impl WorkspaceSources {
     pub fn invalidate(&self, path: &Utf8Path) {
         let scope = scope_of(path);
         let mut state = self.lock();
-        state
-            .reads
-            .retain(|candidate, _| !candidate.starts_with(&*scope));
+        state.revoke_reads(&scope);
         state.saved.invalidate(&scope);
     }
 
     pub fn forget(&self, path: &Utf8Path) {
         let scope = scope_of(path);
         let mut state = self.lock();
-        state
-            .reads
-            .retain(|candidate, _| !candidate.starts_with(&*scope));
+        state.revoke_reads(&scope);
         if state.saved.forget(&scope) {
             state.revision += 1;
         }
@@ -323,7 +327,7 @@ impl WorkspaceSources {
         }
     }
 
-    pub async fn exclusions(&self, fs: &(impl ProjectFs + ?Sized)) -> SourceExclusions {
+    pub async fn exclusions(&self, fs: &(impl ProjectFs + ?Sized)) -> Arc<SourceExclusions> {
         let config = {
             let state = self.lock();
             if let Some(exclusions) = &state.exclusions {
@@ -331,7 +335,7 @@ impl WorkspaceSources {
             }
             state.config.clone()
         };
-        let exclusions = SourceExclusions::new(fs, config.as_ref()).await;
+        let exclusions = Arc::new(SourceExclusions::new(fs, config.as_ref()).await);
         let mut state = self.lock();
         if state.config == config {
             state.exclusions = Some(exclusions.clone());
@@ -355,7 +359,7 @@ impl WorkspaceSources {
         let mut exclusions = match crate::ProjectIgnore::load_project_config(fs).await {
             Some(config) if !custom => SourceExclusions::new(fs, Some(&config)).await,
             Some(config) => {
-                let mut exclusions = self.exclusions(fs).await;
+                let mut exclusions = (*self.exclusions(fs).await).clone();
                 exclusions.include_project_ignore(&config);
                 exclusions
             }
@@ -366,7 +370,7 @@ impl WorkspaceSources {
             {
                 SourceExclusions::new(fs, None).await
             }
-            None => self.exclusions(fs).await,
+            None => (*self.exclusions(fs).await).clone(),
         };
         exclusions.include_listed_outputs(fs).await;
         exclusions
@@ -470,8 +474,14 @@ impl WorkspaceSources {
         let stamped = (0..paths.len())
             .filter(|&index| matches!(&previous[index], Some((_, Some(_)))))
             .collect::<Vec<_>>();
-        let stamped_paths = crate::discover::selected_paths(paths, &stamped);
-        let metadata = fs.metadata_batch(&stamped_paths).await?;
+        // A fresh capture or a watch burst has none.
+        let metadata = if stamped.is_empty() {
+            Vec::new()
+        } else {
+            let paths = crate::discover::selected_paths(paths, &stamped);
+            fs.metadata_batch(&paths).await?
+        };
+        let mut refresh_config = false;
         let mut results = (0..paths.len()).map(|_| None).collect::<Vec<_>>();
         {
             let state = self.lock();
@@ -483,6 +493,7 @@ impl WorkspaceSources {
                     metadata == held
                         && state.reads.get_path(&paths[index]) == Some(&(first + index as u64))
                 }) {
+                    refresh_config |= state.config_path.as_ref() == Some(&paths[index]);
                     results[index] = Some(Ok((source.clone(), metadata)));
                 }
             }
@@ -490,8 +501,20 @@ impl WorkspaceSources {
         let unread = (0..paths.len())
             .filter(|&index| results[index].is_none())
             .collect::<Vec<_>>();
-        let unread_paths = crate::discover::selected_paths(paths, &unread);
-        let reads = fs.read_batch_with_metadata(&unread_paths).await?;
+        // The owner already holds these sources and stamps. Only the
+        // configuration may still have to be read from its source.
+        if unread.is_empty() && !refresh_config {
+            return Ok(results.into_iter().flatten().collect());
+        }
+        let reads = if unread.is_empty() {
+            Vec::new()
+        } else {
+            let paths = crate::discover::selected_paths(paths, &unread);
+            fs.read_batch_with_metadata(&paths).await?
+        };
+        if reads.len() != unread.len() {
+            return Err(FsError::Other("incomplete batch read".into()));
+        }
         for (&index, read) in unread.iter().zip(reads) {
             // Bytes equal to the held text keep its allocation.
             let held = previous[index].as_ref().map(|(source, _)| source);
@@ -770,6 +793,13 @@ impl ProjectFs for SourceFs {
     }
     fn walk_files<'a>(&'a self, root: &'a Utf8Path) -> FsFuture<'a, Vec<Utf8PathBuf>> {
         self.inner.walk_files(root)
+    }
+    fn walk_files_with_identity<'a>(
+        &'a self,
+        root: &'a Utf8Path,
+        ignored: &'a [&'a str],
+    ) -> FsFuture<'a, Vec<salp_fs::WalkFile>> {
+        self.inner.walk_files_with_identity(root, ignored)
     }
     fn walk_files_filtered<'a>(
         &'a self,
@@ -1098,6 +1128,72 @@ mod tests {
         assert_eq!(newer.await.unwrap().text(), Some("old"));
         assert!(sources.lock().reads.is_empty());
         assert_eq!(sources.snapshot(None).source(&paths[0]), Some("old"));
+    }
+
+    #[tokio::test]
+    async fn a_folder_event_during_a_batch_spares_siblings_and_old_snapshots() {
+        use std::{
+            future::Future,
+            task::{Context, Waker},
+        };
+        let mut cx = Context::from_waker(Waker::noop());
+        let sources = WorkspaceSources::default();
+        let fs = TestFs::new(3, true);
+        let paths = ["BP/a.json", "BP-old/a.json"].map(Utf8PathBuf::from);
+        fs.inner.write(&paths[1], b"sibling").await.unwrap();
+        sources.set_saved(paths[0].clone(), Some("before".into()));
+        let before = sources.snapshot(None);
+        let mut batch = Box::pin(sources.read_shared_found(&fs, &paths));
+        assert!(batch.as_mut().poll(&mut cx).is_pending());
+        sources.forget(Utf8Path::new("./BP/"));
+        assert_eq!(sources.lock().reads.len(), 1);
+        fs.release.notify_one();
+        let reads = batch.await.unwrap();
+        assert_eq!(reads[0].as_ref().unwrap().0.text(), Some("old"));
+        assert_eq!(before.source(&paths[0]), Some("before"));
+        let after = sources.snapshot(None);
+        assert_eq!(after.source(&paths[0]), None);
+        assert_eq!(after.source(&paths[1]), Some("sibling"));
+        assert!(sources.lock().reads.is_empty());
+
+        // Saving the same text clears the stamp and keeps the shared map.
+        let text = Revision::from("sibling");
+        assert!(sources.saved_text_metadata(&paths[1], &text).is_some());
+        sources.set_saved(paths[1].clone(), Some("sibling".into()));
+        assert!(sources.saved_text_metadata(&paths[1], &text).is_none());
+        assert!(Arc::ptr_eq(&after.saved, &sources.snapshot(None).saved));
+    }
+
+    #[tokio::test]
+    async fn an_unchanged_batch_reads_nothing_and_retires_its_tickets() {
+        let sources = WorkspaceSources::default();
+        let fs = TestFs::new(0, true);
+        let config = r#"{"name":"p","packs":{"behaviorPack":"BP"}}"#;
+        let config_path = Utf8Path::new("config.json");
+        fs.inner
+            .write(config_path, config.as_bytes())
+            .await
+            .unwrap();
+        let paths = ["BP/a.json".into(), config_path.to_owned()];
+        sources.read_shared_batch(&fs, &paths).await.unwrap();
+        let reads = fs.reads.load(Ordering::SeqCst);
+        let before = sources.snapshot(None);
+        let again = sources.read_shared_batch(&fs, &paths).await.unwrap();
+        assert_eq!(again[0].as_ref().unwrap().0.text(), Some("old"));
+        assert_eq!(fs.reads.load(Ordering::SeqCst), reads);
+        assert!(sources.lock().reads.is_empty());
+        let after = sources.snapshot(None);
+        assert_eq!(after.revision, before.revision);
+        assert!(Arc::ptr_eq(&before.saved, &after.saved));
+
+        // A batch that validates the selected config still applies it.
+        let parse = |text: &str| salp_project_config::parse_project_config(text).unwrap();
+        sources.set_config_from_source(config_path, config, parse(config));
+        sources.set_config(parse(r#"{"name":"other"}"#));
+        sources.read_shared_batch(&fs, &paths).await.unwrap();
+        assert_eq!(fs.reads.load(Ordering::SeqCst), reads);
+        assert_eq!(sources.config(), Some(parse(config)));
+        assert!(sources.lock().reads.is_empty());
     }
 
     #[tokio::test]

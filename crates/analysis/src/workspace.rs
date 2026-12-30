@@ -21,6 +21,9 @@ use thiserror::Error;
 /// How many pack files to read concurrently while building a snapshot.
 const SNAPSHOT_READ_CONCURRENCY: usize = 32;
 
+/// How many pack files a native host reads per batch.
+const NATIVE_READ_BATCH: usize = 256;
+
 /// One authored file in a native analysis input. Clones share immutable text.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WorkspaceFileEntry {
@@ -310,24 +313,20 @@ pub async fn capture(
     }
     let total = text_paths.len();
     progress(0, total);
-    // Keep the bounded read window full as ordered results arrive, instead
-    // of waiting for the slowest read at each fixed batch boundary.
-    let mut reads = stream::iter(text_paths.iter())
-        .map(|path| async move { (path, sources.read_shared(fs, path).await) })
-        .buffered(SNAPSHOT_READ_CONCURRENCY);
     let mut completed = 0;
-    while let Some((path, result)) = reads.next().await {
+    let mut record = |path: camino::Utf8PathBuf,
+                      result: Result<SourceContent, salp_fs::FsError>| {
         match result {
             Ok(SourceContent::Text(source)) => {
-                files.insert(path.to_string(), source);
+                files.insert(path.into_string(), source);
             }
-            Ok(SourceContent::Binary(_)) if loaders.reads(path) => {
-                files.insert(path.to_string(), salp_source::Revision::default());
+            Ok(SourceContent::Binary(_)) if loaders.reads(&path) => {
+                files.insert(path.into_string(), salp_source::Revision::default());
             }
             Ok(SourceContent::Binary(_)) if best_effort => {}
             Ok(SourceContent::Binary(_)) => {
                 return Err(WorkspaceError::File {
-                    path: path.to_string(),
+                    path: path.into_string(),
                     message: "source is not valid UTF-8".into(),
                 })
             }
@@ -336,7 +335,7 @@ pub async fn capture(
             Err(_) if best_effort => {}
             Err(error) => {
                 return Err(WorkspaceError::File {
-                    path: path.to_string(),
+                    path: path.into_string(),
                     message: error.to_string(),
                 })
             }
@@ -345,7 +344,38 @@ pub async fn capture(
         if completed % SNAPSHOT_READ_CONCURRENCY == 0 || completed == total {
             progress(completed, total);
         }
+        Ok(())
+    };
+    // A native batch resolves parent folders once and takes a few blocking
+    // tasks instead of several per file. Other hosts keep a window of
+    // independent reads full, so one slow read holds up no batch.
+    let native = fs.native_root().is_some();
+    for batch in text_paths.chunks_mut(if native {
+        NATIVE_READ_BATCH
+    } else {
+        total.max(1)
+    }) {
+        if native {
+            // The error of a whole batch names no file. Read those again one
+            // by one, for the same errors in the same order.
+            if let Ok(results) = sources.read_shared_batch(fs, batch).await {
+                for (path, result) in batch.iter_mut().zip(results) {
+                    record(std::mem::take(path), result.map(|(source, _)| source))?;
+                }
+                continue;
+            }
+        }
+        let mut reads = stream::iter(batch.iter_mut())
+            .map(|path| async move {
+                let result = sources.read_shared(fs, path).await;
+                (std::mem::take(path), result)
+            })
+            .buffered(SNAPSHOT_READ_CONCURRENCY);
+        while let Some((path, result)) = reads.next().await {
+            record(path, result)?;
+        }
     }
+    drop(text_paths);
     // Binary files the index reads keep their bytes; one that cannot be
     // read stays a path stub, as every other asset is.
     let read_binaries = async {
@@ -597,6 +627,63 @@ mod tests {
             .windows(2)
             .all(|files| files[0].path < files[1].path));
         assert_eq!(*progress.lock().unwrap(), vec![(0, 33), (32, 33), (33, 33)]);
+    }
+
+    #[tokio::test]
+    async fn native_batches_match_the_portable_capture_across_boundaries() {
+        let config = br#"{"name":"probe","packs":{"behaviorPack":"BP"}}"#;
+        let files = std::iter::once(("config.json".to_owned(), config.to_vec()))
+            .chain((0..521).map(|i| {
+                (
+                    format!("BP/entities/é-{i:03}.json"),
+                    if i == 256 {
+                        vec![0xff]
+                    } else {
+                        format!(r#"{{"id":{i}}}"#).into_bytes()
+                    },
+                )
+            }))
+            .chain([
+                ("BP/structures/a.mcstructure".into(), vec![0xff, 0]),
+                ("BP/textures/b.png".into(), vec![0xff]),
+            ])
+            .collect::<Vec<_>>();
+        let virtual_fs = MemFs::with_files(files.iter().map(|(p, b)| (p, b)));
+        let root = std::env::temp_dir().join(format!(
+            "salp-batch-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        for (path, bytes) in &files {
+            let path = root.join(path);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, bytes).unwrap();
+        }
+        let native = salp_fs::NativeFs::new(&root);
+        let run = async |fs: &dyn ProjectFs, best_effort: bool| {
+            let progress = std::sync::Mutex::new(Vec::new());
+            let result = capture(
+                &WorkspaceSources::default(),
+                fs,
+                "file:///probe",
+                CapturePolicy::packs(Utf8Path::new("config.json"), best_effort),
+                |done, total| progress.lock().unwrap().push((done, total)),
+            )
+            .await;
+            (
+                result.map_err(|e| e.to_string()),
+                progress.into_inner().unwrap(),
+            )
+        };
+        for best_effort in [false, true] {
+            let expected = run(&virtual_fs, best_effort).await;
+            assert_eq!(expected.0.is_ok(), best_effort);
+            assert_eq!(run(&native, best_effort).await, expected);
+        }
+        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[tokio::test]

@@ -419,7 +419,7 @@ pub(crate) fn load_inputs_parallel(
 
 /// Provenance is checked before selecting a pure query, including builtin-name overrides.
 pub(crate) fn query_load(
-    capture: &SourceCapture,
+    capture: &mut SourceCapture,
     registry: &salp_pipeline::PluginRegistry,
     loader: Option<&LoaderConfig>,
     path: &Utf8Path,
@@ -445,11 +445,11 @@ pub(crate) fn query_builtin(
     .filter(|builtin| builtin.capabilities().query_owned)
 }
 
-/// Load `file`, authored or generated, through the memoized query of its
-/// pure builtin loader; `None` for a loader that runs on the host. `files` are
-/// the project files reading transformers get as arguments.
+/// Load `file`, authored or generated, through its pure builtin loader;
+/// `None` for a loader that runs on the host. `files` are the project files
+/// reading transformers get as arguments.
 pub(crate) fn query_load_file(
-    capture: &SourceCapture,
+    capture: &mut SourceCapture,
     registry: &salp_pipeline::PluginRegistry,
     loader: Option<&LoaderConfig>,
     path: &Utf8Path,
@@ -461,7 +461,7 @@ pub(crate) fn query_load_file(
         return Ok(None);
     };
     let options = capture.loader_options(loader);
-    let mut output = super::salsa_slice::query_file(capture, file, builtin, mode, options)?;
+    let mut output = capture.load(file, builtin, mode, options)?;
     if let Some(loader) = loader {
         finish_load(
             registry,
@@ -697,9 +697,9 @@ pub(crate) async fn process_virtual_inputs(
             )));
         }
 
-        // Generated text loads like authored text: through the memoized
-        // query of a pure builtin, from an input that keeps its identity,
-        // so an unchanged file reuses its parse and loaded result.
+        // Generated text loads like authored text: through a pure builtin,
+        // from an input that keeps its identity, so an unchanged file reuses
+        // its parse and loaded result.
         let text = std::str::from_utf8(&work.bytes)
             .ok()
             .filter(|_| query_builtin(pipeline.registry(), Some(loader)).is_some());
@@ -921,7 +921,7 @@ pub(crate) fn insert_virtual_node(
 /// Whether `loaded` is what `prior` was loaded from, by `root` and `loader`.
 fn emits_same(prior: &ModuleNode, root: &Utf8Path, loader: &str, loaded: &LoadOutput) -> bool {
     let same_content = match (&prior.source_content, &loaded.content) {
-        // A memoized load hands back the same document.
+        // A retained load hands back the same document.
         (
             ModuleContent::Document { document: a, .. },
             ModuleContent::Document { document: b, .. },

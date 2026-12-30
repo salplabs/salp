@@ -6,7 +6,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use camino::{Utf8Path, Utf8PathBuf};
 use futures_channel::mpsc;
 use futures_util::StreamExt;
-use salp_fs::{is_within, FsError, PathKey, ProjectFs};
+use salp_fs::{remove_subtree, FsError, PathKey, PathMapExt, ProjectFs};
 use salp_project::BuildChange;
 use salp_project_config::ProjectConfig;
 use salp_protocol::HostError;
@@ -99,6 +99,27 @@ pub(super) fn excluded_roots(
 pub(super) struct Reported(BTreeMap<PathKey, Option<SourceContent>>);
 
 impl Reported {
+    /// Whether the file on disk still has the contents the session was told
+    /// about. Lost events need a full refresh regardless; this only keeps a
+    /// save that arrives with them from being echoed.
+    pub(super) async fn confirms_save(&self, event: &WatchedPath, fs: &dyn ProjectFs) -> bool {
+        if event.rescan {
+            return false;
+        }
+        let Some(Some(saved)) = self.0.get_path(&event.path) else {
+            return false;
+        };
+        let Ok(bytes) = fs.read(&event.path).await else {
+            return false;
+        };
+        match saved {
+            SourceContent::Text(text) => {
+                std::str::from_utf8(&bytes).is_ok_and(|bytes| text.equals(bytes))
+            }
+            SourceContent::Binary(saved) => **saved == *bytes,
+        }
+    }
+
     /// Note the change the session is about to be told. Returns whether it is news.
     pub(super) async fn note(
         &mut self,
@@ -111,7 +132,7 @@ impl Reported {
                 self.note_ancestors(path);
                 sources.invalidate(path);
                 let Ok(saved) = sources.read_shared(fs, path).await else {
-                    self.0.remove(&PathKey::from(path));
+                    self.0.remove_path(path);
                     return true;
                 };
                 (path, Some(saved))
@@ -126,8 +147,7 @@ impl Reported {
                 }
                 // What was told about files in there no longer holds: one
                 // that comes back with the same contents is news.
-                self.0
-                    .retain(|known, _| !is_within(known.as_str(), key.as_str()));
+                remove_subtree(&mut self.0, &key);
                 if gone {
                     self.0.insert(key, None);
                 } else {
@@ -144,9 +164,8 @@ impl Reported {
     // recreated tree. Its parents can be removed again.
     fn note_ancestors(&mut self, path: &Utf8Path) {
         for directory in path.ancestors().skip(1) {
-            let key = PathKey::from(directory);
-            if self.0.get(&key) == Some(&None) {
-                self.0.remove(&key);
+            if self.0.get_path(directory) == Some(&None) {
+                self.0.remove_path(directory);
             }
         }
     }
@@ -266,6 +285,10 @@ mod tests {
 
         /// Tell the session of a batch that lost events and names `paths`.
         async fn rescan(&self, paths: &[&str]) {
+            assert_eq!(self.lost_events(paths).await.changed, paths);
+        }
+
+        async fn lost_events(&self, paths: &[&str]) -> SourceDelta {
             let mut batch = vec![WatchedPath {
                 path: Utf8PathBuf::new(),
                 rescan: true,
@@ -276,13 +299,12 @@ mod tests {
             }));
             let handles = self.service.state.builds.lookup(&self.id).unwrap();
             let fs = Arc::clone(&handles.admitted.source_fs);
-            let delta = handles
+            handles
                 .actor
                 .call(move |entry| Box::pin(async move { entry.take_in(batch, fs.as_ref()).await }))
                 .await
                 .unwrap()
-                .unwrap();
-            assert_eq!(delta.changed, paths);
+                .unwrap()
         }
 
         fn write(&self, path: &str, text: &str) {
@@ -349,6 +371,28 @@ mod tests {
         let seen = project.next_until("BP/b.txt").await;
         assert!(!seen.iter().any(|path| path == "BP/a.txt"), "{seen:?}");
         assert!(!seen.iter().any(|path| path.starts_with("out")), "{seen:?}");
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_lost_batch_checks_reported_saves_and_still_refreshes() {
+        let project = Project::open().await;
+        project.build(false).await;
+        project.write("BP/a.txt", "here");
+        project
+            .service
+            .apply_build_changes(&project.id, vec![SessionChange::Path("BP/a.txt".into())])
+            .await
+            .unwrap();
+        project.build(true).await;
+
+        // A different file changed without any named event.
+        project.write("BP/b.txt", "missed");
+        assert!(project.lost_events(&["BP/a.txt"]).await.changed.is_empty());
+        project.write("BP/a.txt", "away");
+        project.rescan(&["BP/a.txt", "config.json"]).await;
+        project.build(true).await;
+        assert_eq!(project.output("BP/a.txt").as_deref(), Some("away"));
+        assert_eq!(project.output("BP/b.txt").as_deref(), Some("missed"));
     }
 
     #[tokio::test(flavor = "multi_thread")]
