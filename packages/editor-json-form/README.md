@@ -33,6 +33,7 @@ The form edits the text of that document, so it shares undo and redo with every 
 | ----------------- | ---------------------------------------------------------- |
 | `formDocument.ts` | The rows of a file, and everything that can change them    |
 | `rows.ts`         | Which entry each row shows, and how deep it is             |
+| `textSearch.ts`   | Finds text in the file, and replaces it in strings         |
 | `shapes.ts`       | What all groups with the same schema have in common        |
 | `formSchema.ts`   | What the language server says about a group, as a schema   |
 | `control.ts`      | Which control a value gets                                 |
@@ -51,7 +52,7 @@ The browser benchmark opens the file with everything in it unfolded. "Open" is o
 ## Cache audit
 
 - **Removed** — the lowercased document, lowercase labels, filtered suggestion arrays, sorted open pointers, the last shape, per-shape member and position caches, the global property conversion cache and the validation regex map. Each lazy property owns its normalized schema.
-- **Search** — the current query scans Pegea pieces with an escaped literal pattern. Only possible cross-piece matches need a short joined slice. Queries longer than 1,024 code units use a contiguous scan to bound overlap work. Open pointers are emitted in tape order on save.
+- **Search** — the row filter and the search for strings to replace scan Pegea pieces with the same code (`textSearch.ts`) and an escaped literal pattern. Only strings that have a hit or an escape are decoded, and what was found is one array of entries. Only possible cross-piece matches need a short joined slice. Queries longer than 1,024 code units use a contiguous scan to bound overlap work. Open pointers are emitted in tape order on save.
 - **Schema identity** — `propertyLists`, `modelSchemas`, `itemSchemas` and the IDE list wrappers share immutable schema objects. Keeping their identity lets the form skip unchanged responses. `Shapes` keeps required and suggested positions and the names of the members as the tape's numbers, sorted for a binary search. The tape has one scratch column by name, which says which members the group at hand has. Display labels are shared by interned key.
 - **Diagnostics** — schema and diagnostic results delivered together trigger one row pass. Diagnostics at unchanged positions update their contents without rebuilding the list. A forward cursor merges sorted problems into rows.
 - **Shared text** — Pegea’s weak reference to the most recent large text helps reopen similar files. It can hide full tree construction on cold loads.

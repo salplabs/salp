@@ -1,5 +1,10 @@
 import { EditorDocument, Text } from '@salpland/pegea/document'
-import { FormDocument, formSchemaFromEditorModel, type FormSchema } from '../../src/index'
+import {
+  FormDocument,
+  formSchemaFromEditorModel,
+  StringMatches,
+  type FormSchema
+} from '../../src/index'
 import { FormView } from '../../src/view/index'
 
 /** The page that `bench/browser.mjs` drives. */
@@ -147,6 +152,15 @@ const actions: Record<string, (frame: number) => void> = {
     else form.addMember(entry, 'extra', 1)
   },
   search: frame => form.setQuery('example_1'.slice(0, 1 + (frame % 9))),
+  // As the search does it with every key: finds all, and shows one.
+  'find strings': frame => {
+    const matches = new StringMatches(form, 'player'.slice(0, 1 + (frame % 6)))
+    matches.at(matches.count - 1)
+  },
+  'replace strings': frame => {
+    const [from, to] = frame % 2 ? ['mob', 'player'] : ['player', 'mob']
+    new StringMatches(form, from!).replace(to!)
+  },
   problems: frame => form.setIssues(problems(groups, frame % 2 ? 'is not a name' : 'is no name')),
   'all open': frame => form.setOpen(0, frame % 2 === 0, true),
   move: frame => {

@@ -37,6 +37,8 @@ const ACTIONS = [
   'undo',
   'problems',
   'search',
+  'find strings',
+  'replace strings',
   'all open',
   'switch tab'
 ]

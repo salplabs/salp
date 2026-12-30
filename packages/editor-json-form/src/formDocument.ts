@@ -12,12 +12,7 @@ import {
   type Tags
 } from '@salpland/json-source/tape'
 import { grown, Strings } from '@salpland/columns'
-import {
-  forEachPiece,
-  singleSelection,
-  type Changes,
-  type EditorDocument
-} from '@salpland/pegea/document'
+import { singleSelection, type Changes, type EditorDocument } from '@salpland/pegea/document'
 import { controlFor, GROUP, isVector, LIST, TEXT } from './control'
 import {
   propertyOf,
@@ -31,6 +26,7 @@ import { humanizeKey, jsonValueType, schemaValueTypes, starterValue } from './fo
 import { validateDynamicKey, type FormFix, type FormIssue } from './formValidation'
 import { ABSENT, COMMENT, FIELD, PROBLEM, Rows } from './rows'
 import { Shapes } from './shapes'
+import { entryBehind, literalPattern, scanText } from './textSearch'
 
 /** What a form remembers about a value, wherever the value goes. */
 const OPEN = 1
@@ -719,44 +715,16 @@ export class FormDocument {
     if (this.ownMatch.length < count) this.ownMatch = new Uint8Array(count + (count >> 3))
     else this.ownMatch.fill(0)
     const own = this.ownMatch
-    // Scan the rope directly. Only matches crossing a piece boundary need a joined string.
-    const literal = needle.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
-    const pattern = new RegExp(literal, 'gi')
+    const literal = literalPattern(needle)
     let entry = 0
-    const scan = (piece: string, offset: number, before: number) => {
-      pattern.lastIndex = 0
-      while (pattern.test(piece)) {
-        const at = offset + pattern.lastIndex - needle.length
-        if (at >= before) break
-        while (
-          entry < count &&
-          (tape.kind(entry) <= ARRAY ? tape.start(entry) : tape.end(entry)) <= at
-        )
-          entry++
-        if (entry === count) break
-        let next = at + 1
-        if (tape.memberStart(entry) <= at) {
-          own[entry] = 1
-          next = tape.kind(entry) <= ARRAY ? tape.start(entry) + 1 : tape.end(entry)
-        }
-        pattern.lastIndex = next - offset
-      }
-    }
-    if (needle.length > 1024) scan(text.toString(), 0, text.length)
-    else
-      forEachPiece(text, (piece, offset) => {
-        // The first character of this run must occur after the first character
-        // of a crossing match. Most boundaries after bulk edits fail this test.
-        if (
-          offset &&
-          needle.length > 1 &&
-          (piece.charCodeAt(0) > 127 || needle.includes(piece[0]!.toLowerCase(), 1))
-        ) {
-          const from = Math.max(0, offset - needle.length + 1)
-          scan(text.slice(from, Math.min(text.length, offset + needle.length - 1)), from, offset)
-        }
-        scan(piece, offset, text.length)
-      })
+    scanText(text, new RegExp(literal, 'gi'), needle, last => {
+      const at = last - needle.length + 1
+      entry = entryBehind(tape, entry, at)
+      if (entry === count) return text.length
+      if (tape.memberStart(entry) > at) return at + 1
+      own[entry] = 1
+      return tape.kind(entry) <= ARRAY ? tape.start(entry) + 1 : tape.end(entry)
+    })
     this.namePattern = new RegExp(literal.replaceAll(' ', '_'), 'i')
     this.titlePattern = new RegExp(literal, 'i')
     const held = this.entryOf(this.held)

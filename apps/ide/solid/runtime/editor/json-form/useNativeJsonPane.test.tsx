@@ -288,6 +288,189 @@ describe('the Visual Editor of a file', () => {
   })
 })
 
+it('previews string changes, rejects a replaced source and shares one undo step', async () => {
+  const f = await open(await resourceOf('{"name":"Bee","other":"Bee"}'))
+  const view = f.show()
+  const second = (await open(f.resource, 'second')).show()
+  f.adapter.handle()!.capabilities!.jsonForm!.setSearch!('replace')
+  flush()
+  const toolbar = view.querySelector('form[aria-label="Find and replace in file"]')!
+  const fields = toolbar.querySelectorAll('textarea')
+  await waitFor(() => expect(document.activeElement).toBe(fields[0]))
+  fireEvent.input(fields[0]!, { target: { value: 'Bee' } })
+  fireEvent.input(fields[1]!, { target: { value: 'Fox' } })
+  flush()
+  function click(label: string) {
+    const button = Array.from(view.querySelectorAll('button')).find(
+      node => node.textContent === label || node.getAttribute('aria-label') === label
+    )
+    fireEvent.click(button!)
+    flush()
+  }
+  expect(view.textContent).toContain('1 of 2')
+  click('Next match')
+  expect(view.textContent).toContain('/other')
+  fireEvent.keyDown(fields[0]!, { key: 'Enter', shiftKey: true })
+  flush()
+  expect(view.textContent).toContain('/name')
+  expect(view.querySelector('ins')?.textContent).toBe('"Fox"')
+  await f.resource.commitSource(SOURCE)
+  await whenSettled()
+  click('Replace all')
+  expect(view.textContent).toContain('The file changed')
+  expect(f.resource.document.text.toString()).toBe(SOURCE)
+  click('Replace all')
+  expect(f.resource.snapshot()).toMatchObject({ source: SOURCE.replace('Bee', 'Fox'), dirty: true })
+  await waitFor(() => expect(valueOf(second, 'Name')).toBe('Fox'))
+  await f.resource.undo()
+  expect(f.resource.document.text.toString()).toBe(SOURCE)
+  fireEvent.keyDown(fields[0]!, { key: 'Escape' })
+  flush()
+  expect(toolbar.isConnected).toBe(false)
+})
+
+it('replaces just the displayed multiline string with Enter', async () => {
+  const f = await open(await resourceOf(JSON.stringify(['Bee\nBee', 'Bee\nBee'])))
+  const view = f.show()
+  f.adapter.handle()!.capabilities!.jsonForm!.setSearch!('replace')
+  flush()
+  const search = view.querySelector('textarea[name="search"]')!
+  const replace = view.querySelector('textarea[name="replace"]')!
+  fireEvent.input(search, { target: { value: 'Bee\nBee' } })
+  fireEvent.input(replace, { target: { value: 'Fox\nFox' } })
+  flush()
+  fireEvent.keyDown(search, { key: 'Enter' })
+  flush()
+  expect(view.textContent).toContain('/1')
+  fireEvent.keyDown(replace, { key: 'Enter' })
+  flush()
+  expect(JSON.parse(f.resource.document.text.toString())).toEqual(['Bee\nBee', 'Fox\nFox'])
+  expect(view.textContent).toContain('1 of 1')
+})
+
+it('uses one search field for settings and string replacement and clears the filter on close', async () => {
+  const f = await open()
+  const view = f.show()
+  const pane = f.model().getSnapshot()
+  pane.setSearch('find')
+  flush()
+  const field = view.querySelector('input[aria-label="Find a setting"]')!
+  fireEvent.input(field, { target: { value: 'health' } })
+  flush()
+  expect(pane.json.form.query).toBe('health')
+  expect(view.querySelector('input[name="search"]')).toBe(field)
+  fireEvent.click(view.querySelector('[aria-label="Show replace"]')!)
+  flush()
+  expect(view.querySelector<HTMLTextAreaElement>('textarea[name="search"]')?.value).toBe('health')
+  expect(pane.json.form.query).toBe('')
+  fireEvent.click(view.querySelector('[aria-label="Hide replace"]')!)
+  flush()
+  expect(pane.json.form.query).toBe('health')
+  fireEvent.keyDown(view.querySelector('input[name="search"]')!, { key: 'Escape' })
+  flush()
+  expect(pane.json.form.query).toBe('')
+  expect(view.querySelector('[name="search"]')).toBeNull()
+})
+
+describe('replacing strings', () => {
+  const button = (view: HTMLElement, label: string) =>
+    view.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`)!
+  const type = (view: HTMLElement, name: string, value: string) => {
+    fireEvent.input(view.querySelector(`[name="${name}"]`)!, { target: { value } })
+    flush()
+  }
+  const press = (view: HTMLElement, label: string) => {
+    fireEvent.click(button(view, label))
+    flush()
+  }
+
+  async function replacing(source: string) {
+    const f = await open(await resourceOf(source))
+    const view = f.show()
+    const pane = f.model().getSnapshot()
+    pane.setSearch('replace')
+    flush()
+    return { f, view, pane }
+  }
+
+  it('offers what undo brought back without typing the search again', async () => {
+    const { f, view } = await replacing('["Bee","Bee"]')
+    type(view, 'search', 'Bee')
+    type(view, 'replace', 'Fox')
+    press(view, 'Replace all')
+    expect(view.textContent).toContain('No results')
+    await f.resource.undo()
+    await waitFor(() => expect(view.textContent).toContain('1 of 2'))
+    expect(view.textContent).not.toContain('Replaced all')
+    press(view, 'Replace all')
+    expect(f.resource.document.text.toString()).toBe('["Fox","Fox"]')
+  })
+
+  it('goes on to the next value after it replaced one', async () => {
+    const { f, view } = await replacing('["a","a","a"]')
+    type(view, 'search', 'a')
+    type(view, 'replace', 'aa')
+    press(view, 'Replace value')
+    expect(view.textContent).toContain('2 of 3')
+    press(view, 'Replace value')
+    expect(f.resource.document.text.toString()).toBe('["aa","aa","a"]')
+    type(view, 'replace', 'b')
+    press(view, 'Next match')
+    press(view, 'Replace value')
+    expect(f.resource.document.text.toString()).toBe('["bb","aa","a"]')
+    expect(view.textContent).toContain('1 of 2')
+  })
+
+  it('never goes through the matches of an older file', async () => {
+    const { f, view } = await replacing('["Bee","Bee"]')
+    type(view, 'search', 'Bee')
+    await f.resource.commitSource('["a","Bee"]')
+    press(view, 'Next match')
+    expect(view.textContent).toContain('The file changed')
+    expect(view.textContent).toContain('/1')
+    expect(view.textContent).toContain('1 of 1')
+  })
+
+  it('goes back to finding settings when the file becomes read-only', async () => {
+    const { f, view, pane } = await replacing('{"name":"Bee"}')
+    pane.setSearch(null)
+    f.setReadonly(true)
+    flush()
+    pane.setSearch('replace')
+    flush()
+    expect(pane.searchMode.now).toBe('find')
+    expect(view.querySelector('[name="replace"]')).toBeNull()
+    expect(button(view, 'Show replace')).toBeNull()
+    f.setReadonly(false)
+    flush()
+    pane.setSearch('replace')
+    f.setReadonly(true)
+    flush()
+    expect(pane.searchMode.now).toBe('find')
+  })
+
+  it('leaves the focus alone when it comes back with its file', async () => {
+    const { f, view, pane } = await replacing('{"name":"Bee"}')
+    type(view, 'search', 'Bee')
+    type(view, 'replace', 'Fox')
+    const outside = document.createElement('input')
+    document.body.append(outside)
+    cleanups.push(() => outside.remove())
+    outside.focus()
+    await f.resource.commitSource('{"name":')
+    await whenSettled()
+    expect(pane.isBroken.now).toBe(true)
+    expect(view.querySelector('[name="search"]')).toBeNull()
+    await f.resource.commitSource('{"name":"Bee"}')
+    await whenSettled()
+    expect(view.querySelector<HTMLTextAreaElement>('[name="replace"]')!.value).toBe('Fox')
+    expect(document.activeElement).toBe(outside)
+    pane.setSearch('find')
+    flush()
+    await waitFor(() => expect(document.activeElement).toBe(view.querySelector('[name="search"]')))
+  })
+})
+
 it('toggles a property through the shared document history', async () => {
   const f = await open()
   f.show()
