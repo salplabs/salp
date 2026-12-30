@@ -10,6 +10,7 @@ import type { ViewportOrbit } from '@salpland/model-viewer/orbit'
 import type { PreviewCameraView } from '~/shared/preview/previewContracts'
 import type { StudioCell, StudioReadCell } from '../../studio/runtime/types'
 import { createParticleGuides, disposeParticleGuides } from '../particleStageGuides'
+import { resolvePreviewColorMode } from '~/shared/preview/previewColorMode'
 import type { ParticlePreviewSettings } from '../types'
 import type { CameraSnapshot, ParticlePreviewPanelInput } from './particlePreviewContracts'
 
@@ -221,7 +222,11 @@ export function createParticlePreviewCamera(bindings: Context) {
       !bindings.previewSettings().showEmitterShape
     )
       return
-    bindings.emitterGizmo = createParticleGuides(bindings.threeModule, guides)
+    bindings.emitterGizmo = createParticleGuides(
+      bindings.threeModule,
+      guides,
+      resolvePreviewColorMode()
+    )
     bindings.attachmentGroup.add(bindings.emitterGizmo)
   }
 

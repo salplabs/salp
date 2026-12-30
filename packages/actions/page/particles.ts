@@ -175,7 +175,7 @@ export class ParticleView implements View {
 
   /** `elapsed` moves the camera, `seconds` the effect. Says whether the camera still moves. */
   draw(elapsed: number, seconds: number) {
-    if (!this.runtime || !this.surface || this.lost || (!seconds && !this.dirty)) return false
+    if (!this.runtime || !this.surface || this.lost) return false
     if (this.dirty) this.updateCamera(elapsed)
     this.runtime.advance(seconds, this.camera)
     this.list.render(this.surface, this.runtime, this.camera.clip, this.grid)

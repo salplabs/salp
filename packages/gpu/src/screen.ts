@@ -9,9 +9,9 @@ const fits = (size: number, needed: number) => size >= needed && size < needed +
 /** A canvas that may be larger than what is visible. It stays invisible while it could flicker. */
 export class Screen {
   readonly canvas = document.createElement('canvas')
-  private readonly context: GPUCanvasContext
-  private texture: GPUTexture | undefined
-  private outdatedBuffers = BUFFERS
+  readonly #context: GPUCanvasContext
+  #texture: GPUTexture | undefined
+  #outdatedBuffers = BUFFERS
   /** Whether it had something to show in all buffers. */
   isFilled = !BUFFERS
 
@@ -23,7 +23,7 @@ export class Screen {
     canvas.style.cssText = `position:absolute;top:0;left:0;opacity:${+this.isFilled}`
     const context = canvas.getContext('webgpu')
     if (!context) throw new Error('WebGPU unavailable.')
-    this.context = context
+    this.#context = context
     // The DOM draws the background, because an opaque canvas is black before its first frame.
     context.configure({ device, format, alphaMode: 'premultiplied' })
   }
@@ -35,26 +35,26 @@ export class Screen {
 
   /** Whether no buffer is empty or has a frame from before {@link outdate}. */
   get isCurrent(): boolean {
-    return !this.outdatedBuffers
+    return !this.#outdatedBuffers
   }
 
-  /** Says that older frames look wrong now, for example in the colors of another theme. */
+  /** Says that older frames look wrong now. WebKit may show one until something else is drawn. */
   outdate(): void {
-    this.outdatedBuffers = BUFFERS
+    this.#outdatedBuffers = BUFFERS
   }
 
   /** What the next frame is drawn to. */
   nextTexture(): GPUTexture {
-    const texture = this.context.getCurrentTexture()
+    const texture = this.#context.getCurrentTexture()
     // Two frames in the same task go to the same buffer. During a view transition, WebKit can drop
     // frames, so those that replace older ones only count after it.
     if (
-      this.outdatedBuffers &&
-      texture !== this.texture &&
+      this.#outdatedBuffers &&
+      texture !== this.#texture &&
       !(this.isFilled && document.activeViewTransition)
     ) {
-      if (!--this.outdatedBuffers) this.isFilled = true
-      this.texture = texture
+      if (!--this.#outdatedBuffers) this.isFilled = true
+      this.#texture = texture
     }
     return texture
   }
@@ -65,7 +65,7 @@ export class Screen {
 
   dispose(): void {
     this.canvas.remove()
-    this.context.unconfigure()
+    this.#context.unconfigure()
   }
 }
 

@@ -15,6 +15,9 @@ import { Minimap } from './minimap'
 import type { Theme } from './scene'
 import { GraphView, type Host } from './view'
 
+const createGpuSurface = vi.hoisted(() => vi.fn())
+vi.mock('./gpu/gpuSurface', () => ({ createGpuSurface }))
+
 const IN = 1
 const OUT = 2
 let views: GraphView[] = []
@@ -351,6 +354,37 @@ it('has the colors of a new theme at once, so that a view transition fades to th
   drawn.mockClear()
   view.setTheme({ kinds: [], wires: [], pins: [], dashed: [] } as unknown as Theme)
   expect(drawn).toHaveBeenCalledOnce()
+})
+
+it('repeats the last frame as long as the surface asks, and says what is a change', async () => {
+  let frame: (() => void) | undefined
+  vi.stubGlobal('requestAnimationFrame', (callback: () => void) => {
+    frame = callback
+    return 1
+  })
+  const next = () => {
+    const callback = frame
+    frame = undefined
+    callback?.()
+  }
+  const { view } = open()
+  let left = 0
+  const draw = vi.fn((_scene: unknown, isRepeat: boolean) => {
+    if (!isRepeat) left = 3
+    return --left > 0
+  })
+  const element = document.createElement('div')
+  createGpuSurface.mockResolvedValue({ element, draw, resize() {}, dispose() {} })
+  await view.useGpu()
+  for (let index = 0; index < 5; index++) next()
+  draw.mockClear()
+  view.invalidate()
+  next()
+  next()
+  view.invalidate()
+  for (let index = 0; index < 5; index++) next()
+  expect(draw.mock.calls.map(([, isRepeat]) => isRepeat)).toEqual([false, true, false, true, true])
+  expect(frame).toBeUndefined()
 })
 
 it('builds only visible DOM rows and restores changed labels after zooming in', () => {

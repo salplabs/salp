@@ -22,6 +22,7 @@ import type { ParticlePreviewContext } from '~/shared/preview/previewContext'
 import type { PreviewCameraView } from '~/shared/preview/previewContracts'
 import type { FeatureRuntime } from '../../studio/runtime/featureRuntime'
 import { disposeParticleGuides } from '../particleStageGuides'
+import { watchPreviewColorMode } from '~/shared/preview/previewColorMode'
 import { copyParticlePreviewSettings, DEFAULT_PARTICLE_PREVIEW_SETTINGS } from '../types'
 import { createParticlePicking } from './particlePicking'
 import { createParticlePreviewCamera } from './particlePreviewCamera'
@@ -695,6 +696,7 @@ export function createParticlePreviewPanel(
     () => untrack(syncEmitterGizmo),
     { defer: true }
   )
+  onCleanup(watchPreviewColorMode(() => untrack(syncEmitterGizmo)))
   // Handles are dragged on the canvas host; the guides hold the targets.
   createEffect(
     () => canvasHostRef[0](),
