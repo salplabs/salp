@@ -656,6 +656,24 @@ mod tests {
     }
 
     #[test]
+    fn a_config_created_or_removed_later_is_noticed() {
+        let parent = tempfile::tempdir().unwrap();
+        let dir = parent.path().join("project");
+        std::fs::create_dir(&dir).unwrap();
+        let missing = project_settings(&dir).unwrap_err().to_string();
+        assert!(missing.contains("no config.json"), "{missing}");
+        // One in a parent folder counts until the project has its own.
+        std::fs::write(parent.path().join("config.json"), r#"{"name":"parent","packs":{}}"#).unwrap();
+        assert_eq!(project_settings(&dir).unwrap().1.len(), 0);
+        project(&dir);
+        let (experiments, authored) = project_settings(&dir).unwrap();
+        assert_eq!(experiments, ["upcomingCreatorFeatures"]);
+        assert_eq!(authored.len(), 2);
+        std::fs::remove_file(dir.join("config.json")).unwrap();
+        assert_eq!(project_settings(&dir).unwrap().1.len(), 0);
+    }
+
+    #[test]
     fn reads_experiments_and_authored_pack_identities() {
         let dir = tempfile::tempdir().unwrap();
         project(dir.path());

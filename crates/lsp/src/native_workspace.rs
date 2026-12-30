@@ -103,13 +103,6 @@ impl NativeWorkspace {
                 let Some(changes) = message["params"]["changes"].as_array() else {
                     return;
                 };
-                if changes.iter().any(|change| {
-                    change["uri"]
-                        .as_str()
-                        .is_some_and(|uri| uri.ends_with("/config.json"))
-                }) {
-                    salp_project_config::clear_project_config_cache();
-                }
                 let (Some(fs), Some(root)) = (&self.filesystem, &self.root_uri) else {
                     return;
                 };
