@@ -23,6 +23,9 @@ export interface LensSource {
 export function codeLens(view: EditorView, source: LensSource) {
   const { model, layout, blockLayer } = view
   const marks = new MarkSet()
+  /** By mark: the row of the server, and whether its line has no space for a label. */
+  let ids: Int32Array = empty
+  let bare = new Uint8Array()
   let pinned = false
   let found = new MarkBuffer()
   const layer = part('lenses', blockLayer)
@@ -36,22 +39,23 @@ export function codeLens(view: EditorView, source: LensSource) {
   const height = () => Math.max(18, view.lineHeight)
   function create() {
     const action = layer.appendChild(document.createElement('button')) as HTMLButtonElement & {
-      row: number
+      mark: number
       position: number
-      collapsed: boolean
     }
     action.type = 'button'
     action.tabIndex = -1
     action.onclick = () => {
-      if (lastLayout >= 0 && !dirty) source.open(action.position, action.row)
+      if (lastLayout >= 0 && !dirty) source.open(action.position, ids[action.mark]!)
     }
     return action
   }
   const pool: ReturnType<typeof create>[] = []
-  const refresh = () => resolve(!dirty && visible && pool.length ? 90 : undefined)
+  const spare: typeof pool = []
+  const refresh = () =>
+    resolve(lastLayout >= 0 && !dirty && visible && pool.length ? 90 : undefined)
   const resolve = pause(async signal => {
     const answer = await source.counts(
-      pool.map(s => s.row),
+      pool.map(s => ids[s.mark]!),
       signal
     )
     if (!answer || signal.aborted) return
@@ -59,7 +63,7 @@ export function codeLens(view: EditorView, source: LensSource) {
     for (const [i, action] of pool.entries()) {
       const n = answer[i]
       const value = n ? source.label(n) : ''
-      action.collapsed = !value
+      bare[action.mark] = value ? 0 : 1
       if (action.textContent !== value) action.textContent = value
       // Keep the mark so a later project update can restore a collapsed lens.
       layout.setFixedHeight(model.text.lineAt(action.position), value ? height() : 0)
@@ -69,6 +73,7 @@ export function codeLens(view: EditorView, source: LensSource) {
       view.flush()
     }
   })
+  /** Finds the first mark of each line. The ends of the marks become their lines. */
   function collect(from: number, to: number) {
     const { text } = model
     found.clear()
@@ -76,6 +81,15 @@ export function codeLens(view: EditorView, source: LensSource) {
       for (let line = from; line <= to; line = layout.moveBy(line, 1))
         marks.collect(text.lineStart(line), text.lineEnd(line), found)
     else marks.collect(text.lineStart(from), text.lineEnd(to), found)
+    let n = 0
+    for (let i = 0; i < found.length; i++) {
+      const line = text.lineAt(found.from[i]!)
+      if (n && found.to[n - 1] === line) continue
+      found.from[n] = found.from[i]!
+      found.value[n] = found.value[i]!
+      found.to[n++] = line
+    }
+    return (found.length = n)
   }
   let lastFirst: number,
     lastEnd: number,
@@ -93,8 +107,7 @@ export function codeLens(view: EditorView, source: LensSource) {
     const reposition =
       lastLeft !== horizontal.offset || lastBase !== vertical.base || lastLayout !== layout.version
     if (!reposition && start === lastFirst && end === lastEnd) return
-    collect(start, end)
-    const n = found.length
+    const n = collect(start, end)
     let changed = n !== pool.length || lastLayout < 0
     lastFirst = start
     lastEnd = end
@@ -102,24 +115,22 @@ export function codeLens(view: EditorView, source: LensSource) {
     lastBase = vertical.base
     lastLayout = layout.version
     const h = height()
-    // IDs track marks during edits. Across server responses the ID can
-    // change, so match the new result to its tracked position instead.
     const kept = Array.from({ length: n }, (_, i) => {
-      const j = pool.findIndex(s =>
-        dirty ? s.row === found.value[i] : s.position === found.from[i]
-      )
+      const j = pool.findIndex(s => s.mark === found.value[i])
       return j < 0 ? undefined : pool.splice(j, 1)[0]
     })
-    pool.unshift(...kept.map(slot => slot ?? pool.pop() ?? create()))
-    for (const slot of pool.splice(n)) slot.remove()
+    pool.unshift(...kept.map(slot => slot ?? pool.pop() ?? spare.pop() ?? create()))
+    for (const slot of pool.splice(n)) {
+      slot.textContent = ''
+      spare.push(slot)
+    }
     for (const [i, action] of pool.entries()) {
       const reuse = kept[i]
-      action.row = found.value[i]!
+      const line = found.to[i]!
+      action.mark = found.value[i]!
       action.position = found.from[i]!
-      const line = model.text.lineAt(action.position)
       if (!reuse) {
         changed = true
-        action.collapsed = !layout.fixedHeight(line)
         action.textContent = ''
       }
       if (!reuse || reposition) {
@@ -134,47 +145,44 @@ export function codeLens(view: EditorView, source: LensSource) {
   }
   const reserve = (from: number, to: number) => {
     collect(from, to - 1)
-    const lines = found.to
-    const collapsed = new Set(pool.filter(s => s.collapsed).map(s => s.row))
     let n = 0
-    for (let i = 0; i < found.length; i++) {
-      if (collapsed.has(found.value[i]!)) continue
-      const line = model.text.lineAt(found.from[i]!)
-      if (lines[n - 1] !== line) lines[n++] = line
-    }
-    layout.fixedBlocks(from, to, lines.subarray(0, n), height())
+    for (let i = 0; i < found.length; i++) if (!bare[found.value[i]!]) found.to[n++] = found.to[i]!
+    layout.fixedBlocks(from, to, found.to.subarray(0, n), height())
     if (found.length > 1024) found = new MarkBuffer()
   }
-  // An edit can open folds before the marks have moved. These lines wait for them.
-  let text = model.text,
-    opened = Infinity,
-    below = Infinity
+  // An edit can open folds before the marks have moved. It reserves everything again below.
+  let { text } = model,
+    { unfolded } = layout
   layout.refreshFixed = (from, to) => {
-    if (text === model.text) return reserve(from, to)
-    opened = Math.min(opened, from)
-    below = Math.min(below, layout.lineCount - to)
+    if (text === model.text) reserve(from, to)
   }
   const load = pause(async signal => {
     const result = await source.places(signal)
     if (signal.aborted) return
     // After a failed request, the places are not known yet.
     if (!result) return void (dirty = true)
-    const { lines, positions, ids } = result
-    lastLayout = -1
+    const { lines, positions } = result
     // Only the first dense result needs speculative space to anchor jumps.
-    layout.fixedBlocks(
-      0,
-      layout.lineCount,
-      lines,
-      !marks.length && lines.length > 1 ? height() : undefined
-    )
+    const isFirst = !marks.length && lines.length > 1
+    layout.fixedBlocks(0, layout.lineCount, lines, isFirst ? height() : undefined)
+    // The server may number its rows anew, so marks are the same if they are at the same place.
+    found.clear()
+    marks.collect(0, model.text.length, found)
+    const next = new Uint8Array(lines.length).fill(isFirst ? 0 : 1)
+    for (let i = 0, j = 0; i < found.length; i++) {
+      while (positions[j]! < found.from[i]!) j++
+      if (positions[j] === found.from[i]) next[j] = bare[found.value[i]!]!
+    }
+    // Without a frame since the last edit, the places of the buttons are outdated.
+    for (const slot of pool) slot.mark = lastLayout < 0 ? -1 : positions.indexOf(slot.position)
+    lastLayout = -1
+    ids = result.ids
+    bare = next
     // A single file-level lens at offset zero stays above the document.
     pinned = positions.length === 1 && positions[0] === 0
-    marks.set(positions, positions, ids)
+    marks.set(positions, positions)
     dirty = false
-    // The next edit already relies on the new IDs.
     view.requestRender()
-    view.flush()
   })
   const render = view.onRendered(draw)
   const changed = model.subscribe(({ before, after, changes }) => {
@@ -183,14 +191,14 @@ export function codeLens(view: EditorView, source: LensSource) {
     if (!pinned) marks.apply(changes)
     dirty = true
     resolve()
-    // The edit split or joined lines, or opened folds.
-    if (lastLayout !== layout.version)
+    if (unfolded !== layout.unfolded) reserve(0, after.lines)
+    else if (lastLayout !== layout.version)
       reserve(
-        Math.min(opened, before.lineAt(changes[0]!.from)),
-        after.lines - Math.min(below, before.lines - 1 - before.lineAt(changes.at(-1)!.to))
+        before.lineAt(changes[0]!.from),
+        before.lineAt(changes.at(-1)!.to) + 1 + after.lines - before.lines
       )
+    unfolded = layout.unfolded
     lastLayout = -1
-    opened = below = Infinity
     load(500)
   })
   const observer = new IntersectionObserver(entries => {

@@ -495,3 +495,60 @@ it('keeps counts at their lines when an edit follows new places before a frame',
   editor.insert(model.text.length, '!')
   expect(editor.labels()).toEqual(all)
 })
+
+it('opens no gaps above lines without files that are off the screen', async () => {
+  using editor = placed([0, 40, 50, 60], id => (id ? 0 : 1))
+  const { model, view } = editor
+  await editor.wait()
+  for (const line of [40, 50, 60, 0]) {
+    view.scrollToLine(line)
+    view.flush()
+    await editor.wait()
+  }
+  const spaces = () => [0, 40, 50, 60].map(editor.space)
+  expect(spaces()).toEqual([view.lineHeight, 0, 0, 0])
+  // Two edits before a frame, like quick typing with a caret at each end.
+  for (let i = 0; i < 2; i++)
+    model.edit({
+      changes: [1, 80].map(line => {
+        const from = model.text.lineEnd(line)
+        return { from, to: from, insert: model.text.create('!') }
+      })
+    })
+  view.flush()
+  expect(spaces()).toEqual([view.lineHeight, 0, 0, 0])
+  await editor.wait()
+  view.layout.fold(35, 30)
+  view.layout.unfold(35)
+  expect(spaces()).toEqual([view.lineHeight, 0, 0, 0])
+})
+
+it('shows one label after joining two lines that have one', async () => {
+  using editor = placed([1, 2, 3])
+  await editor.wait()
+  await editor.wait()
+  const { text } = editor.model
+  editor.insert(text.lineEnd(1), '', text.lineStart(2))
+  expect(editor.labels().toSorted()).toEqual(['2 files', '4 files'])
+})
+
+it('shows no count at another line after edits in a hidden editor', async () => {
+  using editor = placed([1, 2, 3, 4])
+  const { model, view } = editor
+  await editor.wait()
+  await editor.wait()
+  const edit = () => model.edit({ changes: [{ from: 0, to: 0, insert: model.text.create('!') }] })
+  const { height } = view
+  view.height = 0
+  edit()
+  editor.state.firstId = 1
+  await vi.advanceTimersByTimeAsync(700)
+  edit()
+  view.height = height
+  view.requestRender()
+  view.flush()
+  expect(editor.labels()).toEqual([])
+  await editor.wait()
+  await editor.wait()
+  expect(editor.labels().toSorted()).toEqual(['2 files', '3 files', '4 files', '5 files'])
+})
