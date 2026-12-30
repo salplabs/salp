@@ -202,7 +202,11 @@ mod tests {
         }
         assert!(first.references("new").is_empty(), "an old answer is fixed");
 
-        let added = file(&mut db, "BP/functions/new.mcfunction".into(), "function f0\n");
+        let added = file(
+            &mut db,
+            "BP/functions/new.mcfunction".into(),
+            "function f0\n",
+        );
         files.extend([other, added]);
         files.remove(39);
         workspace.set_files(&mut db, files.clone());
@@ -257,14 +261,20 @@ mod tests {
                     PAGE_FILES => "RP/functions/same.mcfunction".to_owned(),
                     _ => format!("BP/functions/other/{i}.mcfunction"),
                 };
-                let text = if i % PAGE_FILES == 0 { "function same" } else { "say" };
+                let text = if i % PAGE_FILES == 0 {
+                    "function same"
+                } else {
+                    "say"
+                };
                 file(&mut db, path, text)
             })
             .collect();
         let workspace = test_workspace(&mut db, files.clone());
         let before = index.update(&db, workspace);
         let winner = |index: &FunctionPages| Arc::clone(&index.definition("same").unwrap().path);
-        let same = before.definitions().filter(|row| row.name.as_ref() == "same");
+        let same = before
+            .definitions()
+            .filter(|row| row.name.as_ref() == "same");
         assert_eq!(same.count(), 1);
         assert_eq!(winner(&before).as_ref(), "BP/functions/same.mcfunction");
         assert_eq!(

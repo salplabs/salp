@@ -3,7 +3,8 @@ use std::{hint::black_box, sync::Arc};
 
 use criterion::{criterion_group, criterion_main, BenchmarkId, Criterion};
 use salp_bedrock::index_queries::{
-    jigsaw_preview_sources, IndexDatabase, IndexWorkspace, IndexWorkspaceInputs, JigsawPreviewSources, SourceFile,
+    jigsaw_preview_sources, IndexDatabase, IndexWorkspace, IndexWorkspaceInputs,
+    JigsawPreviewSources, SourceFile,
 };
 use salp_bedrock_formats::structure::{McStructureBlock, McStructureDocument, McStructureSize};
 use salp_bedrock_formats::{NbtCompound, NbtTag};

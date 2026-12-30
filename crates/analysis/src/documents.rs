@@ -72,8 +72,14 @@ impl DocumentLineage {
         &self,
         schema: Arc<salp_bedrock_catalog::BedrockSchemaContext>,
     ) -> BedrockValidationContext {
-        let mut held = self.validation.lock().unwrap_or_else(PoisonError::into_inner);
-        if let Some(held) = held.as_ref().filter(|held| Arc::ptr_eq(&held.schema, &schema)) {
+        let mut held = self
+            .validation
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        if let Some(held) = held
+            .as_ref()
+            .filter(|held| Arc::ptr_eq(&held.schema, &schema))
+        {
             return held.context.clone();
         }
         let context = BedrockCatalog::bundled()
@@ -217,15 +223,16 @@ impl Document {
             let workspace = self.input.and_then(|input| input.workspace);
             // The file's commands, found when the first one is asked for.
             let commands = LazyCell::new(|| {
-                self.query_matching_source(db, file, |db, file| {
-                    file_commands(db, workspace, file)
-                })
+                self.query_matching_source(db, file, |db, file| file_commands(db, workspace, file))
             });
-            let analyze = |node: salp_json::NodeId, source: &str| {
-                command_at(commands.as_ref(), node, source)
-            };
+            let analyze =
+                |node: salp_json::NodeId, source: &str| command_at(commands.as_ref(), node, source);
             let previous = Arc::clone(
-                &self.lineage.molang.lock().unwrap_or_else(PoisonError::into_inner),
+                &self
+                    .lineage
+                    .molang
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner),
             );
             let parses = crate::queries::EmbeddedParses::after(&previous);
             let molang = |decoded: &str| parses.parse(decoded);
@@ -259,8 +266,11 @@ impl Document {
             // Text that broke mid-edit was not scanned; what was found
             // before it still helps once it parses again.
             if let Some(json) = snapshot.json().filter(|json| json.embedded_molang_scanned) {
-                *self.lineage.molang.lock().unwrap_or_else(PoisonError::into_inner) =
-                    Arc::clone(&json.embedded_molang);
+                *self
+                    .lineage
+                    .molang
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner) = Arc::clone(&json.embedded_molang);
             }
             snapshot
         })
@@ -1901,9 +1911,8 @@ pub(crate) fn project_diagnostic_snapshot(
     let file = input.file;
     let parsed = shared_analysis(db, file, Language::detect(uri, ""));
     let commands = LazyCell::new(|| file_commands(db, input.workspace, file));
-    let analyze = |node: salp_json::NodeId, source: &str| {
-        command_at(commands.as_ref(), node, source)
-    };
+    let analyze =
+        |node: salp_json::NodeId, source: &str| command_at(commands.as_ref(), node, source);
     let parses = crate::queries::EmbeddedParses::after(&[]);
     let molang = |decoded: &str| parses.parse(decoded);
     complete_snapshot(
@@ -2479,10 +2488,7 @@ mod document_cache_tests {
         assert!(Arc::ptr_eq(&parsed, &embedded.index));
         assert_eq!(embedded.embedded.command_offset, 2);
         assert_eq!(embedded.embedded.command(), "function demo/start");
-        file.set_revision(
-            &mut db,
-            source.replace("demo/start", "demo/changed").into(),
-        );
+        file.set_revision(&mut db, source.replace("demo/start", "demo/changed").into());
         let queued = Document::new(
             uri.into(),
             "json".into(),
@@ -2509,7 +2515,7 @@ mod document_cache_tests {
 mod molang_analysis_tests {
     use super::*;
     #[test]
-fn a_worker_shares_its_version_parse_and_ignores_a_newer_input() {
+    fn a_worker_shares_its_version_parse_and_ignores_a_newer_input() {
         let uri = "file:///test.molang";
         let source = "query.life_time+1";
         let mut db = crate::queries::SalpDatabase::default();

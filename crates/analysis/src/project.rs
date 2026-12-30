@@ -416,24 +416,24 @@ impl Project {
             files.push(file);
         }
         let inputs = ProjectWorkspaceInputs {
-                root_uri: snapshot.root_uri.clone(),
-                namespace: settings.namespace.clone(),
-                target_version: settings.target_version.clone(),
-                experimental_gameplay: settings
-                    .experimental_gameplay
-                    .iter()
-                    .map(|(name, enabled)| (name.clone(), *enabled))
-                    .collect(),
-                bds_project: settings.bds_project,
-                declared: settings.declared.clone(),
-                behavior_pack: pack_roots.behavior_pack,
-                resource_pack: pack_roots.resource_pack,
-                skin_pack: pack_roots.skin_pack,
-                world_template: pack_roots.world_template,
-                files,
-                config_only,
-                keep: config.keep.clone(),
-                ..Default::default()
+            root_uri: snapshot.root_uri.clone(),
+            namespace: settings.namespace.clone(),
+            target_version: settings.target_version.clone(),
+            experimental_gameplay: settings
+                .experimental_gameplay
+                .iter()
+                .map(|(name, enabled)| (name.clone(), *enabled))
+                .collect(),
+            bds_project: settings.bds_project,
+            declared: settings.declared.clone(),
+            behavior_pack: pack_roots.behavior_pack,
+            resource_pack: pack_roots.resource_pack,
+            skin_pack: pack_roots.skin_pack,
+            world_template: pack_roots.world_template,
+            files,
+            config_only,
+            keep: config.keep.clone(),
+            ..Default::default()
         };
         let input = match input {
             Some(input) => {
@@ -1042,21 +1042,22 @@ impl Project {
         let roots = &config.pack_roots;
         let input = self.input;
         input.set_namespace(db, settings.namespace.clone());
-        input
-            .set_target_version(db, settings.target_version.clone());
-        input.set_experimental_gameplay(db, settings
-            .experimental_gameplay
-            .iter()
-            .map(|(name, enabled)| (name.clone(), *enabled))
-            .collect());
+        input.set_target_version(db, settings.target_version.clone());
+        input.set_experimental_gameplay(
+            db,
+            settings
+                .experimental_gameplay
+                .iter()
+                .map(|(name, enabled)| (name.clone(), *enabled))
+                .collect(),
+        );
         input.set_bds_project(db, settings.bds_project);
         input.set_declared(db, settings.declared.clone());
         input.set_keep(db, config.keep.clone());
         input.set_behavior_pack(db, roots.behavior_pack.clone());
         input.set_resource_pack(db, roots.resource_pack.clone());
         input.set_skin_pack(db, roots.skin_pack.clone());
-        input
-            .set_world_template(db, roots.world_template.clone());
+        input.set_world_template(db, roots.world_template.clone());
     }
 
     pub(crate) fn root_uri(&self) -> &str {

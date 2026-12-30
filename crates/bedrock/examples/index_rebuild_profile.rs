@@ -16,7 +16,12 @@ use salp_bedrock::index_queries::{
     IndexWorkspaceInputs, SourceFile,
 };
 
-const STAGES: [&str; 4] = ["facts", "schema_context", "index_snapshot", "feature_groups"];
+const STAGES: [&str; 4] = [
+    "facts",
+    "schema_context",
+    "index_snapshot",
+    "feature_groups",
+];
 type Times = [Duration; STAGES.len()];
 
 fn entity(i: usize, identifier: &str, health: u32) -> String {
@@ -112,7 +117,11 @@ fn main() {
                 kept += u32::from(index.ptr_eq(&next));
                 drop(reader);
             }
-            let held = if shared { "under a snapshot" } else { "unshared" };
+            let held = if shared {
+                "under a snapshot"
+            } else {
+                "unshared"
+            };
             println!(
                 "{label}, {held}: write {:.2?}, same index after {kept} of {edits}",
                 write / edits

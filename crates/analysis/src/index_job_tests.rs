@@ -197,7 +197,11 @@ fn reinstalled_projects_leave_nothing_of_the_last_one() {
     // The open document moved out of the project it was opened in.
     assert!(analysis.db.len() <= 41, "{} inputs", analysis.db.len());
     let live = indexes.iter().filter(|index| index.strong_count() > 0);
-    assert_eq!(live.count(), 1, "only the installed project's index is held");
+    assert_eq!(
+        live.count(),
+        1,
+        "only the installed project's index is held"
+    );
     let held = analysis
         .db
         .changed_since(0)

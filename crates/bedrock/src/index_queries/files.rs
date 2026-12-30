@@ -102,7 +102,10 @@ impl FileTable {
     /// Prepare for a write, `generation` being the one before it.
     pub fn park(&mut self, generation: u64) {
         if let Some(pages) = self.current.take() {
-            *self.parked.get_mut().unwrap_or_else(PoisonError::into_inner) = (pages, generation);
+            *self
+                .parked
+                .get_mut()
+                .unwrap_or_else(PoisonError::into_inner) = (pages, generation);
         }
     }
 

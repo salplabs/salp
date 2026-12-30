@@ -269,7 +269,12 @@ impl JsonEditorModelJob {
             definition,
             schema: crate::queries::active_schema(&self.db, self.workspace, *file),
         };
-        let held = || lineage.models.lock().unwrap_or_else(PoisonError::into_inner);
+        let held = || {
+            lineage
+                .models
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+        };
         if let Some(model) = held().find(&basis, pointer, self.options) {
             return Ok(model);
         }

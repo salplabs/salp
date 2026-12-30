@@ -78,7 +78,9 @@ impl Probe {
             .effective_snapshot()
             .json_document_of(&document.text)
             .is_some_and(|open| std::ptr::eq(open, Arc::as_ptr(&parse)))
-            && indexed.strict().is_some_and(|held| Arc::ptr_eq(held, &parse))
+            && indexed
+                .strict()
+                .is_some_and(|held| Arc::ptr_eq(held, &parse))
     }
 
     fn uri(&self, path: &str) -> String {
@@ -594,9 +596,8 @@ fn edit_work_is_independent_of_project_size() {
                 .iter()
                 .all(|(parse, uri)| Arc::ptr_eq(parse, &probe.parse(uri)))
         };
-        let changed = |probe: &Probe, generation| {
-            probe.analysis.db.changed_since(generation).count()
-        };
+        let changed =
+            |probe: &Probe, generation| probe.analysis.db.changed_since(generation).count();
 
         // A sparse ranged edit inside the identifier, then a full rewrite.
         let start = entity("demo:e0").find("e0\"").unwrap() as u32;
@@ -913,7 +914,10 @@ fn line_and_expression_files_share_one_parse_per_version() {
         let file = probe.analysis.source_file(&uri).unwrap();
         let shared = &crate::queries::mcfunction_analysis(&probe.analysis.db, file).document;
         let snapshot = probe.analysis.document(&uri).unwrap().effective_snapshot();
-        assert!(Arc::ptr_eq(shared, snapshot.mcfunction_index().unwrap()), "{text:?}");
+        assert!(
+            Arc::ptr_eq(shared, snapshot.mcfunction_index().unwrap()),
+            "{text:?}"
+        );
         assert_eq!(shared.source(), text);
     }
     let uri = probe.uri(SCRIPT);
@@ -953,7 +957,10 @@ fn schema_completion_alone_answers_like_one_after_the_index() {
         .unwrap();
     assert!(items.iter().any(|item| item.label == "minecraft:health"));
     let labels = |items: Vec<lsp_types::CompletionItem>| {
-        items.iter().map(|item| item.label.clone()).collect::<Vec<_>>()
+        items
+            .iter()
+            .map(|item| item.label.clone())
+            .collect::<Vec<_>>()
     };
     let cold = labels(items);
     probe.analysis.project_index().unwrap();

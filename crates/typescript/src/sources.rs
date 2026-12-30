@@ -1122,7 +1122,11 @@ const a = obj{}[/\"/.source](/\"/);
 import data from "./real.json";"#,
             // Oxc's debug-only pointer checker walks every node recursively
             // before returning the AST. Exercise the full chain in release.
-            ".prop[key]()".repeat(if cfg!(debug_assertions) { 2_000 } else { 30_000 }),
+            ".prop[key]()".repeat(if cfg!(debug_assertions) {
+                2_000
+            } else {
+                30_000
+            }),
         );
         let names = string_literals("main.ts", &source)
             .map(|(_, literal)| literal)

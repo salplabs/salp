@@ -5,8 +5,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use crate::queries::{
-    active_schema, project_index, validation_context_for_parsed, FunctionIndex,
-    SalpDatabase, SourceFile,
+    active_schema, project_index, validation_context_for_parsed, FunctionIndex, SalpDatabase,
+    SourceFile,
 };
 use salp_bedrock::BedrockProjectIndex;
 use salp_bedrock_catalog::{BedrockCatalog, BedrockValidationContext};
@@ -267,7 +267,10 @@ impl Analysis {
             ProjectConfig::parse(&snapshot.config_source, &extensions)?
         };
         let previous = self.project.take();
-        *self.searches.get_mut().unwrap_or_else(PoisonError::into_inner) = Default::default();
+        *self
+            .searches
+            .get_mut()
+            .unwrap_or_else(PoisonError::into_inner) = Default::default();
         let root_uri = snapshot.root_uri.clone();
         // Editors of one file bind in turn: the one that wrote it goes last.
         let mut uris = self.documents.keys().cloned().collect::<Vec<_>>();
@@ -659,7 +662,9 @@ impl Analysis {
     pub fn pack_feature_group(&self, path: &str) -> Option<salp_bedrock::FeatureGroup> {
         let input = self.project.as_ref()?.input;
         salp_bedrock::index_queries::pack_feature_group(&self.db, input, path)
-            .groups.into_iter().next()
+            .groups
+            .into_iter()
+            .next()
     }
 
     /// What a jigsaw preview reads from the retained index (the jigsaw view,
@@ -699,10 +704,7 @@ impl Analysis {
     /// over a vanilla release.
     pub fn pack_layer(&self) -> Option<salp_bedrock::PackLayer> {
         let project = self.project.as_ref()?;
-        Some(
-            salp_bedrock::index_queries::pack_layer(&self.db, project.input)
-                .layer,
-        )
+        Some(salp_bedrock::index_queries::pack_layer(&self.db, project.input).layer)
     }
 
     pub fn pack_feature_catalog(&self, kind: &str) -> Vec<salp_bedrock::FeatureCatalogEntry> {
@@ -721,13 +723,7 @@ impl Analysis {
         let Some(input) = self.project_input(uri) else {
             return Vec::new();
         };
-        salp_bedrock::index_queries::definition_targets(
-            &self.db,
-            input,
-            path,
-            pointer,
-        )
-        .targets
+        salp_bedrock::index_queries::definition_targets(&self.db, input, path, pointer).targets
     }
     pub fn lightning_paths(
         &self,
@@ -739,9 +735,7 @@ impl Analysis {
         let Some(input) = self.project.as_ref().map(|project| project.input) else {
             return Vec::new();
         };
-        salp_bedrock::index_queries::lightning_paths(
-            &self.db, input, &kinds, &key, &matches, all,
-        )
+        salp_bedrock::index_queries::lightning_paths(&self.db, input, &kinds, &key, &matches, all)
             .paths
     }
     /// The values the schema location `reference` allows, as completion

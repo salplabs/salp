@@ -44,10 +44,7 @@ struct MeasuredProperty {
     item: Option<Box<MeasuredProperty>>,
     bytes: usize,
 }
-fn encoded_bytes(
-    value: &impl serde::Serialize,
-    limit: usize,
-) -> Result<usize, NoModel> {
+fn encoded_bytes(value: &impl serde::Serialize, limit: usize) -> Result<usize, NoModel> {
     let mut budget = ByteBudget(limit);
     serde_json::to_writer(&mut budget, value).map_err(|_| NoModel::TooLarge)?;
     Ok(limit - budget.0)
@@ -159,9 +156,7 @@ fn bound_model(
         .iter()
         .map(|property| property.bytes + 1)
         .sum::<usize>();
-    let extra = limit
-        .checked_sub(used + roots)
-        .ok_or(NoModel::TooLarge)?;
+    let extra = limit.checked_sub(used + roots).ok_or(NoModel::TooLarge)?;
     let count = measured.len().max(1);
     for property in measured {
         if stopped() {

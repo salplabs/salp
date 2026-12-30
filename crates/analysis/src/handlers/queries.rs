@@ -1,8 +1,6 @@
 //! Focused project computations shared by editor and service consumers.
 
-use crate::{
-    analysis::Analysis, documents::Language, transformer::TransformerInfo,
-};
+use crate::{analysis::Analysis, documents::Language, transformer::TransformerInfo};
 use salp_editor_types::SchemaReferencePlace;
 use salp_json::{TextRange, TransformerArgument, TransformerComment as ParsedTransformerComment};
 use serde_json::Value;

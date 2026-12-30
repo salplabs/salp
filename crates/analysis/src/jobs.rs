@@ -458,33 +458,33 @@ pub(crate) fn run_project_batch_file(
             None,
         )
     } else {
-            let snapshot = crate::documents::project_diagnostic_snapshot(
-                uri,
-                source,
-                &services.bedrock,
+        let snapshot = crate::documents::project_diagnostic_snapshot(
+            uri,
+            source,
+            &services.bedrock,
+            db,
+            crate::documents::DocumentInput {
+                file,
+                workspace: services.workspace,
+            },
+        );
+        let built = (language == crate::Language::Json)
+            .then(|| crate::queries::built_document(db, services.workspace, Some(file)))
+            .flatten();
+        // A file with a transformed build output validates against its
+        // merged facts, like its editor; the rest read the index.
+        let fallback_validation = if language == crate::Language::Json
+            && (project_index.is_none() || services.bedrock.is_none() || built.is_some())
+        {
+            Some(crate::queries::validation_context(
                 db,
-                crate::documents::DocumentInput {
-                    file,
-                    workspace: services.workspace,
-                },
-            );
-            let built = (language == crate::Language::Json)
-                .then(|| crate::queries::built_document(db, services.workspace, Some(file)))
-                .flatten();
-            // A file with a transformed build output validates against its
-            // merged facts, like its editor; the rest read the index.
-            let fallback_validation = if language == crate::Language::Json
-                && (project_index.is_none() || services.bedrock.is_none() || built.is_some())
-            {
-                Some(crate::queries::validation_context(
-                    db,
-                    services.workspace,
-                    file,
-                ))
-            } else {
-                None
-            };
-            (snapshot, fallback_validation, built)
+                services.workspace,
+                file,
+            ))
+        } else {
+            None
+        };
+        (snapshot, fallback_validation, built)
     };
     if cancelled.load(Ordering::Acquire) || !snapshot.prepare_projection(cancelled) {
         return None;
@@ -851,7 +851,13 @@ mod snapshot_job_tests {
     fn an_edit_elsewhere_does_not_lose_a_running_jobs_findings() {
         let mut analysis = Analysis::try_new().unwrap();
         let uri = "file:///workspace/BP/functions/a.mcfunction";
-        analysis.open_document(uri.into(), "mcfunction".into(), 1, "not_a_command".into(), true);
+        analysis.open_document(
+            uri.into(),
+            "mcfunction".into(),
+            1,
+            "not_a_command".into(),
+            true,
+        );
         let job = analysis
             .prepare_document_diagnostics(uri, Default::default())
             .unwrap();
@@ -862,7 +868,9 @@ mod snapshot_job_tests {
             "{}".into(),
             true,
         );
-        let findings = run_diagnostics(job).findings.expect("still the open version");
+        let findings = run_diagnostics(job)
+            .findings
+            .expect("still the open version");
         assert!(!findings.is_empty());
     }
 

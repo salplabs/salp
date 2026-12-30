@@ -140,10 +140,7 @@ fn held_views_are_immutable_and_deleted_sources_are_released() {
     let old_layer = session.pack_layer();
     let parsed = session.parsed_json(path).unwrap().0;
     assert!(parsed.revision().same(&original));
-    assert!(Arc::ptr_eq(
-        &parsed,
-        session.files[path].json()
-    ));
+    assert!(Arc::ptr_eq(&parsed, session.files[path].json()));
     let released = Arc::downgrade(&parsed);
     drop(parsed);
     let block = session.parsed_json(BLOCK).unwrap().0;

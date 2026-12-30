@@ -8,7 +8,8 @@ use criterion::{criterion_group, criterion_main, Criterion, Throughput};
 /// Stresses PackSpider path unique-merge while resolving feature_group textures.
 fn texture_path_resolve(c: &mut Criterion) {
     use salp_bedrock::index_queries::{
-        cache_data, pack_feature_groups, IndexDatabase, IndexWorkspace, IndexWorkspaceInputs, SourceFile,
+        cache_data, pack_feature_groups, IndexDatabase, IndexWorkspace, IndexWorkspaceInputs,
+        SourceFile,
     };
     use serde_json::{json, Value};
 
@@ -46,7 +47,8 @@ fn texture_path_resolve(c: &mut Criterion) {
                 }
             })
             .to_string();
-            SourceFile::new(&mut db,
+            SourceFile::new(
+                &mut db,
                 format!("BP/blocks/block_{i}.json"),
                 source.into(),
                 false,
@@ -54,14 +56,16 @@ fn texture_path_resolve(c: &mut Criterion) {
         })
         .collect();
     let edited = files[block_count - 1];
-    files.push(SourceFile::new(&mut db,
+    files.push(SourceFile::new(
+        &mut db,
         "RP/textures/terrain_texture.json".into(),
         terrain.into(),
         false,
     ));
     for key in 0..key_count {
         for path_i in 0..paths_per_key {
-            files.push(SourceFile::new(&mut db,
+            files.push(SourceFile::new(
+                &mut db,
                 format!("RP/textures/bench_{key}_{path_i}.png"),
                 String::new().into(),
                 false,

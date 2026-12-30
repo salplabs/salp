@@ -197,20 +197,24 @@ fn project_index_benches(c: &mut Criterion) {
 
 /// Body edits followed by an all-key cache request, with catalog-derived textures.
 fn resolved_cache_edits(c: &mut Criterion) {
-    use salp_bedrock::index_queries::{cache_data, IndexDatabase, IndexWorkspace, IndexWorkspaceInputs, SourceFile};
+    use salp_bedrock::index_queries::{
+        cache_data, IndexDatabase, IndexWorkspace, IndexWorkspaceInputs, SourceFile,
+    };
     let mut db = IndexDatabase::default();
     let files: Vec<_> = (0..500).map(|i| SourceFile::new(&mut db,
         format!("BP/blocks/block_{i}.json"),
         format!(r#"{{"minecraft:block":{{"description":{{"identifier":"demo:block_{i}"}},"components":{{"minecraft:material_instances":{{"*":{{"texture":"bench"}}}},"minecraft:destroy_time":1}}}}}}"#).into(), false)).collect();
     let edited = files[499];
     let mut files = files;
-    files.push(SourceFile::new(&mut db,
+    files.push(SourceFile::new(
+        &mut db,
         "RP/textures/terrain_texture.json".into(),
         r#"{"texture_data":{"bench":{"textures":["textures/bench_a","textures/bench_b"]}}}"#.into(),
         false,
     ));
     for name in ["a", "b"] {
-        files.push(SourceFile::new(&mut db,
+        files.push(SourceFile::new(
+            &mut db,
             format!("RP/textures/bench_{name}.png"),
             String::new().into(),
             false,
@@ -234,9 +238,7 @@ fn resolved_cache_edits(c: &mut Criterion) {
             .into(),
     ];
     assert_ne!(sources[0], sources[1]);
-    assert!(
-        !cache_data(&db, workspace, "block", None, None).values["texturePath"].is_empty()
-    );
+    assert!(!cache_data(&db, workspace, "block", None, None).values["texturePath"].is_empty());
     let mut edit = 0;
     c.bench_function("project_index/all-key-cache-body-edit/500-blocks", |b| {
         b.iter(|| {
@@ -259,7 +261,9 @@ fn resolved_cache_edits(c: &mut Criterion) {
 /// Keystrokes in one open buffer of a large project, alone and while a
 /// background reader still holds the previous snapshot, as in hosts.
 fn keystroke_index_snapshot(c: &mut Criterion) {
-    use salp_bedrock::index_queries::{index_snapshot, IndexDatabase, IndexWorkspace, IndexWorkspaceInputs, SourceFile};
+    use salp_bedrock::index_queries::{
+        index_snapshot, IndexDatabase, IndexWorkspace, IndexWorkspaceInputs, SourceFile,
+    };
     let db_files = 4000;
     let mut db = IndexDatabase::default();
     let block = |i: usize, time: u32| {
@@ -292,8 +296,7 @@ fn keystroke_index_snapshot(c: &mut Criterion) {
     c.bench_function("project_index/keystroke-index-snapshot/4000-blocks", |b| {
         b.iter(|| {
             time += 1;
-            edited
-                .set_revision(&mut db, block(db_files / 2, time).into());
+            edited.set_revision(&mut db, block(db_files / 2, time).into());
             black_box(index_snapshot(&db, workspace));
         });
     });

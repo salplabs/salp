@@ -23,9 +23,11 @@ pub(crate) struct NameWords {
 /// shard, and an edit copies only those of the words it adds or removes.
 #[derive(Clone)]
 pub(crate) struct WordCounts {
-    words: Box<[Arc<BTreeMap<Box<str>, usize>>; WORD_SHARDS]>,
-    prefixes: Arc<BTreeMap<Box<str>, usize>>,
+    words: Box<[Counts; WORD_SHARDS]>,
+    prefixes: Counts,
 }
+
+type Counts = Arc<BTreeMap<Box<str>, usize>>;
 
 const WORD_SHARDS: usize = 64;
 
@@ -49,7 +51,7 @@ fn shard(word: &str) -> usize {
 
 /// Count one more or one less file for `word`; whether that made it appear
 /// or disappear.
-fn count(counts: &mut Arc<BTreeMap<Box<str>, usize>>, word: &str, added: bool) -> bool {
+fn count(counts: &mut Counts, word: &str, added: bool) -> bool {
     let counts = Arc::make_mut(counts);
     if added {
         if let Some(count) = counts.get_mut(word) {
@@ -81,7 +83,11 @@ impl WordCounts {
             for word in old.dotted.iter().filter(|word| !new.dotted.contains(word)) {
                 changed |= count(&mut self.words[shard(word)], word, added);
             }
-            for word in old.prefixes.iter().filter(|word| !new.prefixes.contains(word)) {
+            for word in old
+                .prefixes
+                .iter()
+                .filter(|word| !new.prefixes.contains(word))
+            {
                 changed |= count(&mut self.prefixes, word, added);
             }
         }

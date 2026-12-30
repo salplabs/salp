@@ -151,8 +151,8 @@ mod tests {
     fn a_stopped_walk_answers_nothing_and_leaves_later_answers_whole() {
         let catalog = BedrockCatalog::bundled().unwrap();
         let schema = catalog.resolve_schema("entity", None).unwrap();
-        let path = ["minecraft:entity", "components"]
-            .map(|name| JsonPathSegment::Property(name.into()));
+        let path =
+            ["minecraft:entity", "components"].map(|name| JsonPathSegment::Property(name.into()));
         let none = None::<salp_json::JsonNode<'_>>;
         let project = |recursive, stopped: Stopped<'_>| {
             schema

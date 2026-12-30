@@ -199,7 +199,10 @@ fn search_first_lookups_match_the_eager_index() {
     let input = workspace(&mut db, &files);
     assert!(assert_parity(&mut searches, &db, input, &files, 1) > 50);
     // Spot checks that the corpus exercises the interesting paths.
-    assert_eq!(searches.translation_locations(&db, input, "shared").len(), 7);
+    assert_eq!(
+        searches.translation_locations(&db, input, "shared").len(),
+        7
+    );
     assert_eq!(searches.word_locations(&db, input, "demo:zombie").len(), 7);
     assert!(searches.word_locations(&db, input, "demo").is_empty());
     // A Unicode escape is part of the decoded translation, not a raw word.
@@ -223,17 +226,29 @@ fn search_first_lookups_follow_file_changes() {
         )
     }));
     let input = workspace(&mut db, &files);
-    assert_eq!(searches.word_locations(&db, input, "demo:zombie").len(), 157);
-    assert_eq!(searches.translation_locations(&db, input, "renamed"), Vec::new());
+    assert_eq!(
+        searches.word_locations(&db, input, "demo:zombie").len(),
+        157
+    );
+    assert_eq!(
+        searches.translation_locations(&db, input, "renamed"),
+        Vec::new()
+    );
     let file = input.files(&db)[0];
     files[0].1 = "renamed=First\nshared=Again\n".into();
     file.set_revision(&mut db, files[0].1.as_str().into());
-    assert_eq!(searches.translation_locations(&db, input, "renamed").len(), 1);
+    assert_eq!(
+        searches.translation_locations(&db, input, "renamed").len(),
+        1
+    );
     assert_parity(&mut searches, &db, input, &files, 1);
     let last = *input.files(&db).last().unwrap();
     files.last_mut().unwrap().1 = "say demo:zombie demo:zombie\n".into();
     last.set_revision(&mut db, files.last().unwrap().1.as_str().into());
-    assert_eq!(searches.word_locations(&db, input, "demo:zombie").len(), 157);
+    assert_eq!(
+        searches.word_locations(&db, input, "demo:zombie").len(),
+        157
+    );
     assert_parity(&mut searches, &db, input, &files, 1);
 
     // A file that joins ahead of the others, one that leaves, and one that
@@ -248,7 +263,8 @@ fn search_first_lookups_follow_file_changes() {
     files.insert(0, joined);
     input.set_files(&mut db, handles.clone());
     assert_parity(&mut searches, &db, input, &files, 1);
-    gone.0.set_revision(&mut db, "{\"k\":\"shared demo:zombie\"}".into());
+    gone.0
+        .set_revision(&mut db, "{\"k\":\"shared demo:zombie\"}".into());
     assert_parity(&mut searches, &db, input, &files, 1);
     handles.insert(2, gone.0);
     files.insert(2, (gone.1 .0, "{\"k\":\"shared demo:zombie\"}".into()));
@@ -271,7 +287,12 @@ fn a_repeated_search_reads_only_changed_files_and_the_kept_ones_are_bounded() {
     let mut db = SalpDatabase::default();
     let mut searches = Searches::default();
     let files = (0..300)
-        .map(|index| (format!("BP/functions/f{index}.mcfunction"), "say name\n".into()))
+        .map(|index| {
+            (
+                format!("BP/functions/f{index}.mcfunction"),
+                "say name\n".into(),
+            )
+        })
         .collect::<Vec<_>>();
     let input = workspace(&mut db, &files);
     assert_eq!(searches.word_locations(&db, input, "name").len(), 300);

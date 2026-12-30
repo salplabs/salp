@@ -240,7 +240,10 @@ mod tests {
         };
         // A stale output's words count like those of a project file.
         let by_file = used(&counts, &[]);
-        assert_eq!(by_file, used(&none, &[Arc::new(NameWords::of(text, false))]));
+        assert_eq!(
+            by_file,
+            used(&none, &[Arc::new(NameWords::of(text, false))])
+        );
         by_file
     }
 

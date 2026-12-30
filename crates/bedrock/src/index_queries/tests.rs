@@ -696,8 +696,8 @@ fn texture_set_reference_survives_an_image_with_the_same_stem() {
                 &db,
                 workspace,
                 "clientEntity",
-                Some(owner.into()),
-                Some("texturePath".into())
+                Some(owner),
+                Some("texturePath")
             )
             .values["texturePath"],
             [sidecar]
@@ -838,7 +838,7 @@ fn pack_spider_uses_workspace_classification_for_unindexed_members() {
             ..Default::default()
         },
     );
-    let groups = &pack_feature_group(&db, workspace, path.into()).groups;
+    let groups = &pack_feature_group(&db, workspace, path).groups;
     let member = groups[0]
         .members
         .iter()
@@ -1632,8 +1632,8 @@ fn file_set_and_root_changes_match_a_fresh_build() {
             &db,
             workspace,
             "block",
-            Some("BP/blocks/two.json".into()),
-            Some("texturePath".into())
+            Some("BP/blocks/two.json"),
+            Some("texturePath")
         )
         .values["texturePath"],
         ["RP/textures/one.png"]
@@ -1643,7 +1643,7 @@ fn file_set_and_root_changes_match_a_fresh_build() {
     workspace.set_files(&mut db, vec![one, png, sidecar, two]);
     assert_matches_fresh(&db, workspace);
     assert!(
-        cache_data(&db, workspace, "block", None, Some("texturePath".into()))
+        cache_data(&db, workspace, "block", None, Some("texturePath"))
             .values
             .get("texturePath")
             .is_none_or(Vec::is_empty)
@@ -2056,7 +2056,7 @@ fn a_clone_that_indexes_in_the_background_answers_for_the_live_database() {
         })
         .collect();
     let workspace = workspace(&mut db, files.clone());
-    for round in 0..3 {
+    for (round, file) in files[..3].iter().enumerate() {
         let reader = db.clone();
         let index = std::thread::spawn(move || {
             let mut stage = 0;
@@ -2068,7 +2068,7 @@ fn a_clone_that_indexes_in_the_background_answers_for_the_live_database() {
         .join()
         .unwrap();
         assert!(Arc::ptr_eq(&index, &index_snapshot(&db, workspace).index));
-        files[round].set_revision(&mut db, entity(&format!("demo:r{round}")).into());
+        file.set_revision(&mut db, entity(&format!("demo:r{round}")).into());
         assert_matches_fresh(&db, workspace);
     }
 }

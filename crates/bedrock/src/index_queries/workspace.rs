@@ -182,6 +182,9 @@ enum WarmState {
     Finished,
 }
 
+/// A file's rows with the generation they were read at.
+type ReadRows = (u64, Option<SharedLightningEntry>);
+
 struct WarmRows {
     /// The project whose files these are. A later file list starts from them
     /// too, like an update of a state.
@@ -189,7 +192,7 @@ struct WarmRows {
     files: Arc<[SourceFile]>,
     paths: Arc<BTreeSet<String>>,
     /// Parallel to `files`, each with the file's generation when read.
-    rows: Box<[OnceLock<(u64, Option<SharedLightningEntry>)>]>,
+    rows: Box<[OnceLock<ReadRows>]>,
 }
 
 impl WarmRows {
@@ -283,7 +286,7 @@ pub(super) struct State {
     outputs: OnceLock<Outputs>,
     /// Rows of files that are not members: stale outputs and files open
     /// beside the output that stands for them.
-    others: Memo<HashMap<SourceFile, (u64, Option<SharedLightningEntry>)>>,
+    others: Memo<HashMap<SourceFile, ReadRows>>,
     pub schema: OnceLock<SchemaContextView>,
     pub snapshot: OnceLock<IndexSnapshot>,
     pub graph: OnceLock<Arc<crate::PackSpiderGraph>>,
