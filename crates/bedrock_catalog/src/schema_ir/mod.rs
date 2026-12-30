@@ -1133,10 +1133,6 @@ impl<'a> Array<'a> {
         None
     }
 
-    pub(crate) fn to_vec(self) -> Vec<Value> {
-        self.iter().map(Schema::to_value).collect()
-    }
-
     /// The node this array is.
     pub(crate) fn node(self) -> Schema<'a> {
         Schema {

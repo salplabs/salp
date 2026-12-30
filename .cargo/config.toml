@@ -36,5 +36,6 @@ protocol = "run --locked -p salp_protocol --features typescript --bin export_pro
 bedrock-data = "run --locked -q -p salp_bedrock_bundle --bin package_bedrock_data --"
 # Add the names Mojang's packs define to the lists of vanilla names.
 vanilla-names = "run --locked -q --release -p salp_bedrock --example vanilla_names --"
+vanilla-block-states = "run --locked -q -p salp_bedrock_catalog --example vanilla_block_states --"
 # List the plain string fields that hold such names in Mojang's packs.
 vanilla-fields = "run --locked -q --release -p salp_bedrock --example vanilla_fields --"

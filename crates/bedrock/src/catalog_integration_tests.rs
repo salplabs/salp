@@ -698,9 +698,33 @@ fn block_state_domains_are_cached_scoped_and_typed() {
     let vanilla = catalog.block_state_values("oak_log", &index.schema_context());
     assert_eq!(
         vanilla["pillar_axis"],
-        vec![json!("x"), json!("y"), json!("z")]
+        vec![json!("y"), json!("x"), json!("z")]
     );
-    assert_eq!(vanilla["open_bit"], vec![json!(true), json!(false)]);
+    assert!(!vanilla.contains_key("open_bit"));
+}
+
+#[test]
+fn custom_block_domains_override_vanilla_even_for_another_engine_target() {
+    let catalog = catalog();
+    let index = BedrockProjectIndex::build(
+        BedrockProjectSettings {
+            target_version: Some("1.21.0".into()),
+            ..Default::default()
+        },
+        vec![BedrockProjectFile {
+            path: "BP/blocks/override.json".into(),
+            source: json!({"minecraft:block":{"description":{
+                "identifier":"minecraft:oak_log", "states":{"demo:on":[true,false]}
+            }}})
+            .to_string()
+            .into(),
+        }],
+    );
+    let domains = catalog
+        .block_state_domains("oak_log", &index.schema_context())
+        .unwrap();
+    assert_eq!(domains.keys().cloned().collect::<Vec<_>>(), vec!["demo:on"]);
+    assert_eq!(domains["demo:on"], vec![json!(true), json!(false)]);
 }
 
 #[test]

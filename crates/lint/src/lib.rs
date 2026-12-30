@@ -51,7 +51,7 @@ pub use salp_analysis::{FileFindings, FindingFix};
 pub enum FileFindings {}
 
 /// Bump when rule or schema validation semantics or the memo layout change.
-pub const ENGINE_VERSION: &str = "salp-lint-v14";
+pub const ENGINE_VERSION: &str = "salp-lint-v15";
 
 #[cfg(not(target_arch = "wasm32"))]
 pub type BoxFuture<'a, T> = std::pin::Pin<Box<dyn std::future::Future<Output = T> + Send + 'a>>;
