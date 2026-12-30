@@ -191,6 +191,9 @@ Every click and key shows its result within 8.3 ms of main-thread time.
 - A tab with a visual editor shows first, and its studio mounts after that paint.
 - Lists that know how tall they will be (`expectedHeight`) only make the rows that fit.
 - Block and pack icons are encoded off the main thread.
+- The explorer's dialogs load after the first paint. None of them shows before a click.
+- The problems of a file share the texts they have in common. Parsing makes a new string for every rule, help and message, which took half of the memory of a project with 40,000 problems (30.7 MiB, now 16.5).
+- A project has one index of its features by file, built once for each list. Not in a lazy memo: that forgets its value when nothing on screen reads it, so every menu would build it again.
 
 Still above the goal: splitting the editor, the first time a tab's menu opens, starting a build with many panels open, and the frames after the first one while studios, textures and structures load (18–36 ms). What is left there is mostly the number of elements, so it needs fewer of them.
 

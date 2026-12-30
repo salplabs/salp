@@ -31,6 +31,27 @@ function withoutReportedIgnores(lint: Problems, language: readonly Diagnostic[] 
 }
 
 /**
+ * Lets the problems of one file share the texts that they have in common. Parsing makes a new
+ * string for each, and a rule, its help and often the message are the same again and again.
+ */
+export function shareTexts<T extends object>(problems: readonly T[]): readonly T[] {
+  if (problems.length < 2) return problems
+  const texts = new Map<string, string>()
+  const share = (holder: Record<string, unknown>) => {
+    for (const key in holder) {
+      const value = holder[key]
+      if (typeof value === 'string') {
+        const known = texts.get(value)
+        if (known === undefined) texts.set(value, value)
+        else holder[key] = known
+      } else if (typeof value === 'object' && value) share(value as Record<string, unknown>)
+    }
+  }
+  for (const problem of problems) share(problem as Record<string, unknown>)
+  return problems
+}
+
+/**
  * The problems of a project, with one row for every file that has some and every folder around
  * them. A change only touches the row of its file and those above it. Each source has a list of
  * its own for a file, so none can clear those of another.

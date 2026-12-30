@@ -1,7 +1,7 @@
 import type { Diagnostic } from 'vscode-languageserver-protocol'
 import { describe, expect, it } from 'vite-plus/test'
 import type { ProblemDiagnostic } from './problems'
-import { problemsOf, ProblemTable, type ProblemSource } from './problemTable'
+import { problemsOf, ProblemTable, shareTexts, type ProblemSource } from './problemTable'
 
 const at = (line: number) => ({ start: { line, character: 0 }, end: { line, character: 1 } })
 const problem = (severity: 1 | 2 | 3 | 4, line = 0, more = {}): ProblemDiagnostic & Diagnostic => ({
@@ -11,6 +11,28 @@ const problem = (severity: 1 | 2 | 3 | 4, line = 0, more = {}): ProblemDiagnosti
   ...more
 })
 const IGNORE = { code: 'std/check/unused-ignore' }
+
+describe('shareTexts', () => {
+  it('gives equal texts of a file one string and changes nothing else', () => {
+    const source = Array.from({ length: 4 }, (_, line) =>
+      problem(1, line, { code: line % 2 ? 'b' : 7, data: { help: 'Check it.', at: [null, 'x'] } })
+    )
+    const parsed: typeof source = JSON.parse(JSON.stringify(source))
+    // Only an assignment tells whether a string is another's: they compare by value.
+    const given: unknown[] = []
+    for (const { data } of parsed)
+      Object.defineProperty(data, 'help', {
+        enumerable: true,
+        get: () => 'Check it.',
+        set: value => {
+          given.push(value)
+        }
+      })
+    expect(shareTexts(parsed)).toBe(parsed)
+    expect(parsed).toEqual(source)
+    expect(given).toEqual(['Check it.', 'Check it.', 'Check it.'])
+  })
+})
 
 describe('ProblemTable', () => {
   it('sums up errors and warnings of files and the folders around them', () => {
