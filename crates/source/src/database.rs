@@ -378,6 +378,14 @@ impl SourceFile {
         }
     }
 
+    /// Give `db`, a snapshot, its own slot for the parse of `file`, so the
+    /// parse it makes goes when it does. One that was already made stays shared.
+    pub fn detach_parse(self, db: &mut Database) {
+        if self.held_parse(db).is_none() {
+            db.page_mut(self).slots[self.index() % PAGE].forget_parse();
+        }
+    }
+
     /// The parse of the current text, when this database or a snapshot of the
     /// same text has made it.
     pub(crate) fn held_parse(self, db: &Database) -> Option<&JsonParse> {
@@ -625,6 +633,25 @@ mod tests {
         assert!(current.upgrade().is_none());
         assert_eq!(db.generation(), generation);
         assert_eq!(json_parse(&db, files[0]).document().source(), "[2]");
+    }
+
+    #[test]
+    fn a_detached_parse_goes_with_its_snapshot() {
+        let (db, files) = filled(2);
+        let mut job = db.clone();
+        files[0].detach_parse(&mut job);
+        assert_eq!(job.generation(), db.generation());
+        assert!(files[0].revision(&job).same(files[0].revision(&db)));
+        let own = Arc::downgrade(json_parse(&job, files[0]).document());
+        // Its neighbours, and a parse someone made before, stay shared.
+        let shared = Arc::clone(json_parse(&job, files[1]).document());
+        files[1].detach_parse(&mut job);
+        assert!(files[1].held_parse(&job).is_some());
+        assert!(files[0].held_parse(&db).is_none());
+        drop(job);
+        assert!(own.upgrade().is_none());
+        let held = files[1].held_parse(&db).unwrap();
+        assert!(Arc::ptr_eq(&shared, held.document()));
     }
 
     #[test]

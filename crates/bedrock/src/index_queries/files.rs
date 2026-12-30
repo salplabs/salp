@@ -67,6 +67,10 @@ impl Node {
         template: Template(JigsawTemplateView);
     }
 
+    pub fn is_parsed(&self) -> bool {
+        self.text.get().is_some()
+    }
+
     /// The commands of this text, if some reader kept them.
     pub fn held_commands(&self) -> Option<&Arc<CommandDocument>> {
         let mut node = self;
@@ -154,6 +158,23 @@ impl FileTable {
             current: OnceLock::from(Arc::clone(self.pages(db))),
             parked: Mutex::default(),
         }
+    }
+
+    /// Give this table its own slot for `file`, unless the shared one already
+    /// holds a parse of it.
+    pub fn detach(&mut self, db: &Database, file: SourceFile) {
+        if self.held(db, file).is_some_and(Node::is_parsed) {
+            return;
+        }
+        let pages = Arc::make_mut(self.current.get_mut().expect("held made it"));
+        let page = &mut pages[file.index() / PAGE];
+        // An empty page must part from the shared one too, see `pages`.
+        let mut own = page.take().unwrap_or_default();
+        let slot = &mut Arc::make_mut(&mut own).0[file.index() % PAGE];
+        if let Some(node) = slot.get() {
+            *slot = node.succeed();
+        }
+        *page = OnceLock::from(own);
     }
 
     /// What was kept for the text `file` has in `db`; makes no slot.

@@ -87,6 +87,13 @@ impl IndexDatabase {
         }
     }
 
+    /// Keep what this snapshot parses of `file` to itself, so it goes when the
+    /// snapshot does. What others already parsed stays shared.
+    pub fn detach_parses(&mut self, file: SourceFile) {
+        self.files.detach(&self.source, file);
+        file.detach_parse(&mut self.source);
+    }
+
     fn node(&self, file: SourceFile) -> &Node {
         self.files.node(&self.source, file)
     }

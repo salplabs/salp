@@ -2322,6 +2322,46 @@ fn random_edits_on_branches_match_fresh_databases() {
 /// A slot nobody read before the edit holds no result to tell the two texts
 /// apart by.
 #[test]
+fn detached_parses_go_with_their_snapshot() {
+    let mut db = IndexDatabase::default();
+    let mut file =
+        |path: &str, text: &str| SourceFile::new(&mut db, path.into(), text.into(), false);
+    let lang = file("a.lang", "a=b");
+    let json = file("a.json", "[1]");
+    let commands = file(COMMANDS, "say a");
+    let held = |db: &IndexDatabase, file| {
+        let node = db.files.held(&db.source, file);
+        node.is_some_and(Node::is_parsed)
+    };
+    let parse = |db: &IndexDatabase| {
+        lang_analysis(db, lang);
+        parsed_document(db, json);
+        mcfunction_analysis(db, commands);
+    };
+    // With no page made yet, and with a neighbour's results in it.
+    for neighbour in [false, true] {
+        if neighbour {
+            lang_analysis(&db, lang);
+        }
+        let mut job = db.clone();
+        for file in [json, commands] {
+            job.detach_parses(file);
+        }
+        parse(&job);
+        assert!([json, commands].iter().all(|&file| held(&job, file)));
+        assert!([json, commands].iter().all(|&file| !held(&db, file)));
+        drop(job);
+    }
+    // What the live database has parsed is not parsed again.
+    parse(&db);
+    let mut job = db.clone();
+    for file in [lang, json, commands] {
+        job.detach_parses(file);
+        assert!(held(&job, file));
+    }
+}
+
+#[test]
 fn a_file_first_read_after_a_snapshot_has_its_own_results_on_each_side() {
     // With nothing read yet, and with a neighbour's results in place.
     for neighbour in [false, true] {

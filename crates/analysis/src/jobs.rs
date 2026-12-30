@@ -200,7 +200,12 @@ pub fn run_diagnostics(job: DiagnosticJob) -> DiagnosticResult {
     if result.cancelled.load(Ordering::Acquire) {
         return result;
     }
-    let JobContext { db, services } = context;
+    let JobContext { mut db, services } = context;
+    if let (DiagnosticDocument::Project(_), Some(file)) = (&document, file) {
+        // A sweep reads every closed file once. Kept parses would add up to
+        // several times the project's text.
+        db.detach_parses(file);
+    }
     let JobServices {
         bedrock,
         molang,
