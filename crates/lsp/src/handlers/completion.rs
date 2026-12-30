@@ -1,26 +1,16 @@
 //! Completion and completion-resolution requests.
 
-use crate::completion::{CompletionResolveData, ScriptCompletionOrigin};
+use crate::completion::{CompletionResolveData, ItemDefaults, ScriptCompletionOrigin};
 use crate::{Dispatcher, Language};
-use lsp_types::{Command, CompletionItem, CompletionParams, InsertTextFormat, Range};
+use lsp_types::{
+    Command, CompletionItem, CompletionParams, CompletionTextEdit, InsertTextFormat, TextEdit,
+};
 use salp_analysis::{plain_snippet, CompletionItems, CompletionOrigin, PropertyMenu};
 use serde_json::{json, Value};
 use std::borrow::Cow;
-use std::sync::Arc;
-
-/// Defaults are independently negotiated. Never infer support from snippet
-/// support, or apply a schema range to a menu from another provider.
-#[derive(serde::Serialize, Default)]
-#[serde(rename_all = "camelCase")]
-struct ItemDefaults {
-    #[serde(skip_serializing_if = "Option::is_none")]
-    edit_range: Option<Range>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    insert_text_format: Option<InsertTextFormat>,
-}
 
 pub(crate) struct CompletionReply {
-    items: Arc<CompletionItems>,
+    items: CompletionItems,
     language: Language,
     handle: u64,
     is_incomplete: bool,
@@ -68,7 +58,7 @@ impl CompletionReply {
             out.extend_from_slice(br#","items":"#);
         }
         out.push(b'[');
-        match self.items.as_ref() {
+        match &self.items {
             CompletionItems::Properties(menu) => self.write_properties(menu, &mut out),
             CompletionItems::Items(items) => self.write_items(items, &mut out),
         }
@@ -122,11 +112,9 @@ impl CompletionReply {
                 out.extend_from_slice(br#","detail":"#);
                 write_text(out, detail);
             }
-            out.extend_from_slice(if property.deprecated {
-                br#","deprecated":true"#
-            } else {
-                br#","deprecated":false"#
-            });
+            if property.deprecated {
+                out.extend_from_slice(br#","deprecated":true"#);
+            }
             if let Some(sort) = &property.sort_text {
                 out.extend_from_slice(br#","sortText":"#);
                 write_text(out, sort);
@@ -232,7 +220,7 @@ impl Dispatcher {
         let position = params.text_document_position.position;
         let Some((language, version)) = self.analysis.supported_document(&uri) else {
             return CompletionReply {
-                items: Arc::default(),
+                items: CompletionItems::default(),
                 defaults: ItemDefaults::default(),
                 language: Language::Other,
                 handle: 0,
@@ -241,19 +229,9 @@ impl Dispatcher {
         };
         let (items, is_incomplete) = self
             .analysis
-            .shared_completion_items_at(&uri, position, params.context.as_ref(), false)
-            .unwrap_or_else(|| (Arc::default(), false));
-        let handle = if items.is_empty() {
-            0
-        } else {
-            self.remember_completion(CompletionOrigin {
-                uri,
-                version,
-                position,
-                context: params.context,
-            })
-        };
-        let defaults = match items.as_ref() {
+            .completion_list_at(&uri, position, params.context.as_ref(), false)
+            .unwrap_or_default();
+        let defaults = match &items {
             CompletionItems::Properties(menu) => ItemDefaults {
                 edit_range: self.completion_defaults.edit_range.then_some(menu.range()),
                 insert_text_format: self
@@ -262,6 +240,17 @@ impl Dispatcher {
                     .then_some(menu.format()),
             },
             CompletionItems::Items(_) => ItemDefaults::default(),
+        };
+        let handle = if items.is_empty() {
+            0
+        } else {
+            let origin = CompletionOrigin {
+                uri,
+                version,
+                position,
+                context: params.context,
+            };
+            self.remember_completion(origin, defaults)
         };
         CompletionReply {
             defaults,
@@ -283,7 +272,17 @@ impl Dispatcher {
             } = serde::Deserialize::deserialize(data).ok()?;
             Some((self.completion_origins.get(&handle)?, index))
         });
-        if let Some((origin, index)) = handle {
+        if let Some(((origin, defaults), index)) = handle {
+            // Put back what the list said once for all of its items.
+            if let (None, Some(range), Some(text)) = (
+                &item.text_edit,
+                defaults.edit_range,
+                text.as_ref().and_then(Value::as_str),
+            ) {
+                let edit = TextEdit::new(range, text.to_owned());
+                item.text_edit = Some(CompletionTextEdit::Edit(edit));
+            }
+            item.insert_text_format = item.insert_text_format.or(defaults.insert_text_format);
             // The wire encoder may have added a trigger to this candidate.
             let command = item.command.take();
             item = self.analysis.resolve_completion_item(origin, index, item);
@@ -456,7 +455,7 @@ mod tests {
     #[test]
     fn mixed_menus_keep_unusual_fields_and_individual_edits() {
         use crate::outbound::Encoding;
-        use lsp_types::{CompletionItemKind, CompletionTextEdit, Range, TextEdit};
+        use lsp_types::{CompletionItemKind, Range};
         let item = CompletionItem {
             label: "quote \" slash \\ 雪".into(),
             kind: Some(CompletionItemKind::PROPERTY),
@@ -488,7 +487,7 @@ mod tests {
         };
         edit.range.end.character = 1;
         let reply = CompletionReply {
-            items: Arc::new(CompletionItems::Items(items)),
+            items: CompletionItems::Items(items),
             language: Language::Json,
             handle: u64::MAX,
             is_incomplete: true,

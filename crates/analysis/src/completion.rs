@@ -18,7 +18,7 @@ use salp_text::LineIndex;
 use std::borrow::Cow;
 use std::sync::Arc;
 
-#[derive(Debug, Clone)]
+#[derive(Debug)]
 pub(crate) struct JsonCompletionResult {
     pub(crate) items: CompletionItems,
     pub(crate) is_incomplete: bool,
@@ -79,25 +79,30 @@ pub(crate) fn json_completions(
     }
     let json_value = snapshot.json_instance_for_completion();
     let definition = snapshot.schema_context();
-    let schema = schema_completions(
-        source,
-        offset,
-        catalog,
-        definition,
-        json_value,
-        line_index,
-        validation_context,
-        include_documentation,
-        index,
-        page_results.then_some(MAX_JSON_COMPLETION_ITEMS),
-    );
-    if !schema.items.is_empty() {
-        return schema;
-    }
-    let schema_less =
-        schema_less_property_completions(source, offset, json_value, line_index, index);
-    if !schema_less.is_empty() {
-        return JsonCompletionResult::complete(schema_less);
+    // Values, which have no property range, skip both property providers.
+    if let Some(replace) = schema_property_replace_range(source, offset, index) {
+        let schema = schema_completions(
+            source,
+            offset,
+            replace.clone(),
+            catalog,
+            definition,
+            json_value,
+            line_index,
+            validation_context,
+            include_documentation,
+            index,
+            page_results.then_some(MAX_JSON_COMPLETION_ITEMS),
+        );
+        if !schema.items.is_empty() {
+            return schema;
+        }
+        let schema_less = schema_less_property_completions(
+            source, offset, replace, json_value, line_index, index,
+        );
+        if !schema_less.is_empty() {
+            return JsonCompletionResult::complete(schema_less);
+        }
     }
     let schema_values = schema_value_completions(
         source,
@@ -116,16 +121,14 @@ pub(crate) fn json_completions(
     JsonCompletionResult::complete(generic_value_completions(source, offset, line_index, index))
 }
 
-pub(crate) fn schema_less_property_completions(
+fn schema_less_property_completions(
     source: &str,
     offset: usize,
+    replace: std::ops::Range<usize>,
     json_value: Option<JsonInstance<'_>>,
     line_index: &LineIndex,
     index: &JsonSourceIndex,
 ) -> Vec<CompletionItem> {
-    let Some(replace) = schema_property_replace_range(source, offset, index) else {
-        return Vec::new();
-    };
     let path = object_path(source, offset, json_value);
     let Some(mut value) = json_value else {
         return Vec::new();
@@ -636,9 +639,10 @@ fn enclosing_property_name(
 }
 
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn schema_completions(
+fn schema_completions(
     source: &str,
     offset: usize,
+    replace: std::ops::Range<usize>,
     catalog: Option<&BedrockCatalog>,
     definition: Option<&str>,
     json_value: Option<JsonInstance<'_>>,
@@ -649,9 +653,6 @@ pub(crate) fn schema_completions(
     item_limit: Option<usize>,
 ) -> JsonCompletionResult {
     let Some(catalog) = catalog else {
-        return JsonCompletionResult::complete(Vec::new());
-    };
-    let Some(replace) = schema_property_replace_range(source, offset, index) else {
         return JsonCompletionResult::complete(Vec::new());
     };
     let Some(definition) = definition else {
@@ -702,7 +703,7 @@ pub(crate) fn schema_completions(
     let common = constant_range.map(make_edit);
     let items = if let Some(edit) = common.filter(|_| !include_documentation) {
         CompletionItems::Properties(PropertyMenu {
-            properties: matched.into_iter().map(|(_, property)| property).collect(),
+            properties: matched,
             edit,
         })
     } else {
@@ -728,9 +729,10 @@ pub(crate) fn schema_completions(
     }
 }
 
-/// A uniform schema menu is shared by the wire encoder and resolve. Providers
-/// with arbitrary fields or candidate-specific edits keep their full items.
-#[derive(Debug, Clone)]
+/// One reply's list. The wire encoder writes a uniform schema menu straight
+/// from the catalog's records. Providers with arbitrary fields or
+/// candidate-specific edits build full items.
+#[derive(Debug)]
 pub enum CompletionItems {
     Properties(PropertyMenu),
     Items(Vec<CompletionItem>),
@@ -754,28 +756,18 @@ impl CompletionItems {
         self.len() == 0
     }
 
-    pub(crate) fn to_vec(&self) -> Vec<CompletionItem> {
-        match self {
-            Self::Properties(menu) => menu
-                .properties
-                .iter()
-                .map(|p| menu.edit.item(p, false))
-                .collect(),
-            Self::Items(items) => items.clone(),
-        }
-    }
-
     pub(crate) fn into_vec(self) -> Vec<CompletionItem> {
         match self {
+            Self::Properties(menu) => menu.iter().map(|p| menu.edit.item(p, false)).collect(),
             Self::Items(items) => items,
-            _ => self.to_vec(),
         }
     }
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug)]
 pub struct PropertyMenu {
-    properties: Box<[Arc<BedrockSchemaProperty>]>,
+    /// The catalog's matches with their scores, already in menu order.
+    properties: Vec<(i32, Arc<BedrockSchemaProperty>)>,
     edit: PropertyEdit,
 }
 
@@ -789,7 +781,9 @@ impl PropertyMenu {
     }
 
     pub fn iter(&self) -> impl Iterator<Item = &BedrockSchemaProperty> {
-        self.properties.iter().map(Arc::as_ref)
+        self.properties
+            .iter()
+            .map(|(_, property)| property.as_ref())
     }
 
     /// What the menu shows beside a name.
@@ -815,19 +809,6 @@ impl PropertyMenu {
     /// Everything inserted after the quoted name for a [`Self::value`].
     pub fn tail(&self, value: &str) -> String {
         self.edit.tail(value)
-    }
-
-    pub(crate) fn selected(&self, index: usize, item: &CompletionItem) -> Option<CompletionItem> {
-        if item.kind != Some(CompletionItemKind::PROPERTY) {
-            return None;
-        }
-        let same = |property: &&Arc<BedrockSchemaProperty>| property.name == item.label;
-        let property = self
-            .properties
-            .get(index)
-            .filter(same)
-            .or_else(|| self.properties.iter().find(same))?;
-        Some(self.edit.item(property, false))
     }
 }
 
@@ -879,7 +860,7 @@ impl PropertyEdit {
                 self.range, text,
             ))),
             insert_text_format: Some(self.format),
-            deprecated: Some(property.deprecated),
+            deprecated: property.deprecated.then_some(true),
             sort_text: property.sort_text.clone(),
             ..Default::default()
         }
@@ -936,35 +917,19 @@ pub(crate) fn schema_value_snippet(
     if let Some(value) = property.value_options.first() {
         return json_value_snippet(&value.value, &property.types);
     }
-    let types = &property.types;
-    if types.len() > 1 {
+    std::borrow::Cow::Borrowed(match property.types.as_slice() {
+        [kind] => match kind.as_str() {
+            "object" => "{${1}}",
+            "array" => "[${1}]",
+            "string" => "\"${1}\"",
+            "number" | "integer" => "${1:0}",
+            "boolean" => "${1:false}",
+            "null" => "${1:null}",
+            _ => "${1}",
+        },
         // The value's type is open; leave a stop where completion reopens.
-        return std::borrow::Cow::Borrowed("${1}");
-    }
-    if types.len() == 1 {
-        match types[0].as_str() {
-            "object" => return std::borrow::Cow::Borrowed("{${1}}"),
-            "array" => return std::borrow::Cow::Borrowed("[${1}]"),
-            "string" => return std::borrow::Cow::Borrowed("\"${1}\""),
-            _ => {}
-        }
-    }
-    let first = types.iter().find_map(|kind| match kind.as_str() {
-        "string" => Some("\"\""),
-        "number" | "integer" => Some("0"),
-        "boolean" => Some("false"),
-        "object" => Some("{${1}}"),
-        "array" => Some("[${1}]"),
-        "null" => Some("null"),
-        _ => None,
-    });
-    match first {
-        None => std::borrow::Cow::Borrowed("${1}"),
-        Some(value) if value.starts_with('{') || value.starts_with('[') => {
-            std::borrow::Cow::Borrowed(value)
-        }
-        Some(value) => std::borrow::Cow::Owned(format!("${{1:{value}}}")),
-    }
+        _ => "${1}",
+    })
 }
 
 /// Produce a JSON starter snippet. Complex literals are kept out of
@@ -988,6 +953,8 @@ pub(crate) fn json_value_snippet(
         Value::String(_) => std::borrow::Cow::Borrowed("\"${1}\""),
         Value::Object(object) if object.is_empty() => std::borrow::Cow::Borrowed("{${1}}"),
         Value::Array(array) if array.is_empty() => std::borrow::Cow::Borrowed("[${1}]"),
+        Value::Bool(true) => std::borrow::Cow::Borrowed("${1:true}"),
+        Value::Bool(false) => std::borrow::Cow::Borrowed("${1:false}"),
         Value::Object(_) | Value::Array(_) => {
             let encoded = pretty_json_with_tabs(value);
             if !encoded
@@ -1468,7 +1435,7 @@ mod property_completion_tests {
     use super::*;
 
     #[test]
-    fn escapes_keys_and_resolve_checks_the_label() {
+    fn property_keys_are_escaped_for_their_insert_format() {
         let property = Arc::new(BedrockSchemaProperty {
             name: "雪\"\\\n$1}".into(),
             types: vec!["string".into()],
@@ -1477,7 +1444,7 @@ mod property_completion_tests {
             ..Default::default()
         });
         let mut menu = PropertyMenu {
-            properties: Box::new([property.clone()]),
+            properties: vec![(0, property.clone())],
             edit: PropertyEdit {
                 range: Range::default(),
                 format: InsertTextFormat::SNIPPET,
@@ -1488,20 +1455,13 @@ mod property_completion_tests {
         let escaped = crate::features::json::escape_snippet(&quoted);
         assert_eq!(format!("\"{}\"", menu.key(&property)), escaped);
         assert_eq!(menu.tail(&menu.value(&property)), ": \"${1}\",${0}");
-        let mut item = CompletionItem {
-            kind: Some(CompletionItemKind::PROPERTY),
-            label: property.name.clone(),
-            ..Default::default()
-        };
-        let selected = menu.selected(usize::MAX, &item).unwrap();
-        assert_eq!(selected.deprecated, Some(true));
-        assert_eq!(selected.sort_text.as_deref(), Some("rank"));
-        let Some(lsp_types::CompletionTextEdit::Edit(edit)) = selected.text_edit else {
+        let item = menu.edit.item(&property, false);
+        assert_eq!(item.deprecated, Some(true));
+        assert_eq!(item.sort_text.as_deref(), Some("rank"));
+        let Some(lsp_types::CompletionTextEdit::Edit(edit)) = item.text_edit else {
             unreachable!()
         };
         assert_eq!(edit.new_text, format!("{escaped}: \"${{1}}\",${{0}}"));
-        item.label.clear();
-        assert!(menu.selected(0, &item).is_none());
         menu.edit.format = InsertTextFormat::PLAIN_TEXT;
         assert_eq!(format!("\"{}\"", menu.key(&property)), quoted);
         assert_eq!(menu.tail(&menu.value(&property)), "");

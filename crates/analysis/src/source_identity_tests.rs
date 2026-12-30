@@ -912,7 +912,7 @@ fn line_and_expression_files_share_one_parse_per_version() {
         probe.edit(&uri, version, text.into(), false);
         probe.diagnostics(&uri);
         let file = probe.analysis.source_file(&uri).unwrap();
-        let shared = &crate::queries::mcfunction_analysis(&probe.analysis.db, file).document;
+        let shared = crate::queries::mcfunction_analysis(&probe.analysis.db, file);
         let snapshot = probe.analysis.document(&uri).unwrap().effective_snapshot();
         assert!(
             Arc::ptr_eq(shared, snapshot.mcfunction_index().unwrap()),

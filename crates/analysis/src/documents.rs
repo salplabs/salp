@@ -22,7 +22,6 @@ use salp_molang::{parse as parse_molang, Parsed as MolangParsed, ParsedEmbeddedM
 use salp_text::{remap_completion_item_ranges, LineIndex};
 use serde_json::Value;
 
-use crate::completion::{CompletionItems, JsonCompletionResult};
 use crate::lang;
 
 use crate::completion::json_string_value_range;
@@ -225,8 +224,9 @@ impl Document {
             let commands = LazyCell::new(|| {
                 self.query_matching_source(db, file, |db, file| file_commands(db, workspace, file))
             });
-            let analyze =
-                |node: salp_json::NodeId, source: &str| command_at(commands.as_ref(), node, source);
+            let analyze = |node: salp_json::NodeId, source: &str| {
+                command_at(commands.as_deref(), node, source)
+            };
             let previous = Arc::clone(
                 &self
                     .lineage
@@ -678,7 +678,6 @@ impl JsonSnapshot {
 #[derive(Debug, Default)]
 struct JsonFeatureCache {
     value: OnceLock<Option<JsonContext>>,
-    completion: Mutex<Option<JsonCompletionCacheEntry>>,
     validation_result: Mutex<Option<salp_bedrock_catalog::CachedValidationResult>>,
 }
 
@@ -886,23 +885,6 @@ pub(crate) struct DocumentFeatureCache {
     /// An mcfunction document as its own command host; see
     /// [`DocumentSnapshot::standalone_command`].
     pub(crate) standalone_command: OnceLock<ParsedEmbeddedMcfunction>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
-pub(crate) struct JsonCompletionCacheKey {
-    pub(crate) project_generation: u64,
-    pub(crate) line: u32,
-    pub(crate) character: u32,
-    pub(crate) trigger_kind: u8,
-    pub(crate) trigger_character: Option<String>,
-    pub(crate) include_documentation: bool,
-}
-
-#[derive(Debug, Clone)]
-pub(crate) struct JsonCompletionCacheEntry {
-    key: JsonCompletionCacheKey,
-    pub(crate) items: Arc<CompletionItems>,
-    pub(crate) is_incomplete: bool,
 }
 
 /// The language a document is analyzed as, resolved once from its URI and
@@ -1470,46 +1452,6 @@ impl DocumentSnapshot {
             .as_slice()
     }
 
-    pub(crate) fn cached_json_completions<F>(
-        &self,
-        key: JsonCompletionCacheKey,
-        item_limit: Option<usize>,
-        build: F,
-    ) -> (Arc<CompletionItems>, bool)
-    where
-        F: FnOnce() -> JsonCompletionResult,
-    {
-        let json = self
-            .json()
-            .expect("JSON completion cache requires a JSON document");
-        if let Ok(cache) = json.cache.completion.lock() {
-            if let Some(entry) = cache.as_ref().filter(|entry| entry.key == key) {
-                return (Arc::clone(&entry.items), entry.is_incomplete);
-            }
-        }
-        let mut result = build();
-        let is_incomplete =
-            result.is_incomplete || item_limit.is_some_and(|limit| result.items.len() > limit);
-        if let (CompletionItems::Items(items), Some(limit)) = (&mut result.items, item_limit) {
-            if items.len() > limit {
-                items.truncate(limit);
-                // Do not retain capacity for a discarded tail in the snapshot.
-                items.shrink_to_fit();
-            }
-        }
-        // A resolve normally follows the last list. Older origins can
-        // regenerate it; never retain 32 lists of owned protocol items.
-        let items = Arc::new(result.items);
-        if let Ok(mut cache) = json.cache.completion.lock() {
-            *cache = Some(JsonCompletionCacheEntry {
-                key,
-                items: Arc::clone(&items),
-                is_incomplete,
-            });
-        }
-        (items, is_incomplete)
-    }
-
     pub(crate) fn cached_folding_ranges(&self) -> &[FoldingRange] {
         self.feature_cache
             .folding_ranges
@@ -1865,10 +1807,10 @@ fn shared_analysis(
             crate::queries::parsed_document(db, file).clone(),
         )),
         Language::Lang => Some(SharedAnalysis::Lang(Arc::clone(
-            &crate::queries::lang_analysis(db, file).document,
+            crate::queries::lang_analysis(db, file),
         ))),
         Language::Mcfunction => Some(SharedAnalysis::Mcfunction(Arc::clone(
-            &crate::queries::mcfunction_analysis(db, file).document,
+            crate::queries::mcfunction_analysis(db, file),
         ))),
         // An open document's versions share their own parse, and nothing else
         // reads one.
@@ -1881,7 +1823,7 @@ fn file_commands(
     db: &crate::queries::SalpDatabase,
     workspace: Option<crate::queries::ProjectWorkspaceInput>,
     file: crate::queries::SourceFile,
-) -> Option<salp_bedrock::index_queries::EmbeddedCommands> {
+) -> Option<Arc<salp_bedrock::index_queries::EmbeddedCommands>> {
     let definition = crate::queries::file_definition(db, workspace, file)?;
     Some(crate::queries::embedded_commands(db, file, definition))
 }
@@ -1912,7 +1854,7 @@ pub(crate) fn project_diagnostic_snapshot(
     let parsed = shared_analysis(db, file, Language::detect(uri, ""));
     let commands = LazyCell::new(|| file_commands(db, input.workspace, file));
     let analyze =
-        |node: salp_json::NodeId, source: &str| command_at(commands.as_ref(), node, source);
+        |node: salp_json::NodeId, source: &str| command_at(commands.as_deref(), node, source);
     let parses = crate::queries::EmbeddedParses::after(&[]);
     let molang = |decoded: &str| parses.parse(decoded);
     complete_snapshot(
@@ -2300,32 +2242,6 @@ mod document_cache_tests {
     }
 
     #[test]
-    fn changing_cursor_releases_the_previous_completion_list() {
-        let snapshot = DocumentSnapshot::new(0, "json", "file:///entity.json", "{}");
-        let list = |character| {
-            snapshot
-                .cached_json_completions(
-                    JsonCompletionCacheKey {
-                        project_generation: 1,
-                        line: 0,
-                        character,
-                        trigger_kind: 1,
-                        trigger_character: None,
-                        include_documentation: false,
-                    },
-                    None,
-                    || JsonCompletionResult::complete(vec![CompletionItem::default()]),
-                )
-                .0
-        };
-        let old = Arc::downgrade(&list(0));
-        assert!(old.upgrade().is_some());
-        let next = list(1);
-        assert!(old.upgrade().is_none());
-        assert!(Arc::ptr_eq(&next, &list(1)));
-    }
-
-    #[test]
     fn parsed_snapshots_defer_editor_caches_and_share_first_feature_lookup() {
         let snapshot = DocumentSnapshot::new(0, "json", "file:///entity.json", r#"{"value":1}"#);
         // The parsed document is ready without materializing a value.
@@ -2406,7 +2322,7 @@ mod document_cache_tests {
             if language == "lang" {
                 assert!(Arc::ptr_eq(
                     snapshot.lang().unwrap(),
-                    &crate::queries::lang_analysis(&db, file).document
+                    crate::queries::lang_analysis(&db, file)
                 ));
             } else {
                 assert!(Arc::ptr_eq(
@@ -2415,7 +2331,7 @@ mod document_cache_tests {
                 ));
                 assert!(Arc::ptr_eq(
                     snapshot.mcfunction_index().unwrap(),
-                    &crate::queries::mcfunction_analysis(&db, file).document
+                    crate::queries::mcfunction_analysis(&db, file)
                 ));
             }
             file.set_revision(&mut db, "# newer version".into());
@@ -2430,7 +2346,7 @@ mod document_cache_tests {
                 assert_eq!(snapshot.lang().unwrap().entry(0).key(), "action.real");
                 assert!(!Arc::ptr_eq(
                     snapshot.lang().unwrap(),
-                    &crate::queries::lang_analysis(&db, file).document
+                    crate::queries::lang_analysis(&db, file)
                 ));
             } else {
                 assert_eq!(
@@ -2441,7 +2357,7 @@ mod document_cache_tests {
                 );
                 assert!(!Arc::ptr_eq(
                     snapshot.mcfunction_index().unwrap(),
-                    &crate::queries::mcfunction_analysis(&db, file).document
+                    crate::queries::mcfunction_analysis(&db, file)
                 ));
             }
         }

@@ -2,49 +2,22 @@
 
 use crate::analysis::Analysis;
 use crate::completion::{CompletionItems, CompletionOrigin};
-use crate::features::{features, CompletionRequest};
+use crate::features::{features, json_completion_list, CompletionRequest};
 use crate::Language;
-
-use std::sync::Arc;
 
 use lsp_types::{CompletionContext, CompletionItem, MarkupContent, MarkupKind, Position};
 use salp_bedrock_catalog::BedrockCompletionTarget;
 
 impl Analysis {
-    /// Run the single completion-generation path used by both completion and
-    /// completionItem/resolve. Documentation is an explicit resolve-only
-    /// setting; ordinary completion requests leave it disabled.
-    pub fn completion_items_at(
+    /// Run the single completion-generation path. Documentation is a
+    /// resolve-only setting; completion requests leave it disabled.
+    pub fn completion_list_at(
         &self,
         uri: &str,
         position: Position,
         context: Option<&CompletionContext>,
         include_documentation: bool,
-    ) -> Option<(Vec<CompletionItem>, bool)> {
-        let document = self.document(uri)?;
-        let (items, is_incomplete) = features(document.language).completion(
-            self,
-            &CompletionRequest {
-                uri,
-                document,
-                position,
-                context,
-                include_documentation,
-            },
-        );
-        Some((items, is_incomplete))
-    }
-
-    /// Like [`Self::completion_items_at`], but keeps cached JSON completion
-    /// lists borrowed behind `Arc` so transports can serialize straight from
-    /// the cached items without cloning every entry first.
-    pub fn shared_completion_items_at(
-        &self,
-        uri: &str,
-        position: Position,
-        context: Option<&CompletionContext>,
-        include_documentation: bool,
-    ) -> Option<(Arc<CompletionItems>, bool)> {
+    ) -> Option<(CompletionItems, bool)> {
         let document = self.document(uri)?;
         let request = CompletionRequest {
             uri,
@@ -54,15 +27,26 @@ impl Analysis {
             include_documentation,
         };
         if document.language == Language::Json {
-            let (items, is_incomplete) = crate::features::shared_json_completions(self, &request);
-            return Some((items, is_incomplete));
+            return Some(json_completion_list(self, &request));
         }
         let (items, is_incomplete) = features(document.language).completion(self, &request);
-        Some((Arc::new(CompletionItems::Items(items)), is_incomplete))
+        Some((CompletionItems::Items(items), is_incomplete))
     }
 
-    /// Recover one completion item from the request that produced it, with
-    /// documentation filled in.
+    /// [`Self::completion_list_at`] as protocol items.
+    pub fn completion_items_at(
+        &self,
+        uri: &str,
+        position: Position,
+        context: Option<&CompletionContext>,
+        include_documentation: bool,
+    ) -> Option<(Vec<CompletionItem>, bool)> {
+        let (items, is_incomplete) =
+            self.completion_list_at(uri, position, context, include_documentation)?;
+        Some((items.into_vec(), is_incomplete))
+    }
+
+    /// `item`, which the request `origin` offered, with documentation.
     pub fn resolve_completion_item(
         &self,
         origin: &CompletionOrigin,
@@ -75,42 +59,24 @@ impl Analysis {
         if document.version != origin.version {
             return item;
         }
-        // JSON completion requests are already cached without documentation.
-        // Resolving one of those items should only recover the selected
-        // candidate, not regenerate a complete schema completion list with
-        // documentation enabled. Functions come from embedded providers
-        // and use the documentation-aware resolve path below.
+        // The item is complete apart from its documentation, which the schema
+        // has by name. Functions come from embedded providers and use the
+        // documentation-aware path below.
         if document.language == Language::Json
             && item.kind != Some(lsp_types::CompletionItemKind::FUNCTION)
         {
-            let (items, _) = crate::features::shared_json_completions(
-                self,
-                &CompletionRequest {
-                    uri: &origin.uri,
-                    document,
-                    position: origin.position,
-                    context: origin.context.as_ref(),
-                    include_documentation: false,
-                },
-            );
-            let selected = match items.as_ref() {
-                CompletionItems::Properties(menu) => menu.selected(index, &item),
-                CompletionItems::Items(items) => requested_item(items, index, &item).cloned(),
-            };
-            let Some(mut resolved) = selected else {
-                return item;
-            };
+            let mut resolved = item;
             if let Some(catalog) = self.bedrock.as_ref() {
                 let snapshot = document.effective_snapshot();
-                let target = match item.kind {
+                let target = match resolved.kind {
                     Some(lsp_types::CompletionItemKind::PROPERTY) => {
                         Some(BedrockCompletionTarget::Property {
-                            name: item.label,
+                            name: resolved.label.clone(),
                             include_values: false,
                         })
                     }
                     Some(lsp_types::CompletionItemKind::VALUE) => {
-                        Some(BedrockCompletionTarget::Value(item.label))
+                        Some(BedrockCompletionTarget::Value(resolved.label.clone()))
                     }
                     _ => None,
                 };
@@ -172,7 +138,6 @@ impl Analysis {
                     }
                 }
             }
-            resolved.data = item.data;
             return resolved;
         }
         let Some((items, _)) =

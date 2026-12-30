@@ -7,11 +7,9 @@
 //! texts, results of replaced ones go as soon as anything is read, and what
 //! one branch derives never reaches another.
 
-use super::{
-    ActiveContext, CommandAnalysis, EmbeddedCommands, JigsawTemplateView, ParsedDocument,
-    TranslationAnalysis,
-};
+use super::{ActiveContext, EmbeddedCommands, JigsawTemplateView, ParsedDocument};
 use crate::name_words::NameWords;
+use salp_language_analysis::CommandDocument;
 use salp_source::{Database, SourceFile};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
@@ -19,24 +17,28 @@ const PAGE: usize = 64;
 
 #[derive(Default)]
 pub(super) struct Node {
-    pub parsed: OnceLock<Box<ParsedDocument>>,
     text: OnceLock<TextAnalysis>,
     /// For a file also read by a second frontend, as in an editor that shows
     /// it in another language.
     other: OnceLock<Box<Node>>,
     pub words: OnceLock<Arc<NameWords>>,
     /// The commands of one definition's schema.
-    pub embedded: OnceLock<EmbeddedCommands>,
+    pub embedded: OnceLock<Arc<EmbeddedCommands>>,
     pub unscoped: OnceLock<Arc<ActiveContext>>,
     /// Results of the previous text, which this one's may equal.
-    pub previous_embedded: Option<EmbeddedCommands>,
+    pub previous_embedded: Option<Arc<EmbeddedCommands>>,
     pub previous_unscoped: Option<Arc<ActiveContext>>,
 }
 
+// Every file pays for one primary parse slot. Keep command collections
+// out of line, including the previous generation carried across an edit.
+const _: () = assert!(std::mem::size_of::<Node>() <= 112);
+
 /// Most files are read by the one frontend their path names.
 enum TextAnalysis {
-    Commands(CommandAnalysis),
-    Lang(TranslationAnalysis),
+    Json(Box<ParsedDocument>),
+    Commands(Arc<CommandDocument>),
+    Lang(Arc<crate::LangDocument>),
     Template(JigsawTemplateView),
 }
 
@@ -59,8 +61,9 @@ macro_rules! frontends {
 
 impl Node {
     frontends! {
-        commands: Commands(CommandAnalysis);
-        lang: Lang(TranslationAnalysis);
+        parsed: Json(Box<ParsedDocument>);
+        commands: Commands(Arc<CommandDocument>);
+        lang: Lang(Arc<crate::LangDocument>);
         template: Template(JigsawTemplateView);
     }
 

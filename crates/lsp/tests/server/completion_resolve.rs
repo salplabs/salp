@@ -367,3 +367,41 @@ fn unexpanded_completion_resolves_and_survives_stale_requests() {
         item
     );
 }
+
+/// Resolving needs only the item and its request, not the newest list.
+#[test]
+fn compact_items_of_an_earlier_menu_resolve_with_their_own_edit() {
+    for (source, format) in [("{\n  \n}", 2), ("{\n  \"\": 1\n}", 1)] {
+        let (mut server, list) =
+            property_menu(json!(["editRange", "insertTextFormat"]), source, true);
+        let later = server.handle_deferred(request(
+            4,
+            "textDocument/completion",
+            json!({
+                "textDocument":{"uri":MANIFEST_JSON_URI},"position":{"line":0,"character":1}
+            }),
+        ));
+        assert_ne!(
+            later[0]["result"]["itemDefaults"]["editRange"],
+            list["itemDefaults"]["editRange"]
+        );
+        for item in list["items"].as_array().unwrap() {
+            assert_ne!(item.get("deprecated"), Some(&json!(false)));
+            let resolved =
+                server.handle_deferred(request(5, "completionItem/resolve", item.clone()));
+            let mut result = resolved[0]["result"].clone();
+            let result = result.as_object_mut().unwrap();
+            assert_eq!(
+                result.remove("textEdit").unwrap(),
+                json!({"range":list["itemDefaults"]["editRange"],"newText":item["textEditText"]})
+            );
+            assert_eq!(result.remove("insertTextFormat"), Some(json!(format)));
+            for (field, value) in item.as_object().unwrap() {
+                if field != "textEditText" {
+                    assert_eq!(result.get(field), Some(value), "{field}");
+                }
+            }
+            assert!(result.get("textEditText").is_none());
+        }
+    }
+}

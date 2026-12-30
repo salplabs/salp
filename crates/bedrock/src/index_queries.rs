@@ -148,7 +148,7 @@ impl ParsedDocument {
     }
 }
 pub fn parsed_document(db: &IndexDatabase, file: SourceFile) -> &ParsedDocument {
-    db.node(file).parsed.get_or_init(|| {
+    db.node(file).parsed(|| {
         // The shared parse of this revision (also read by the build loader). Its
         // token stream, also for malformed input, is scanned when first read.
         let parse = json_parse(db, file);
@@ -178,19 +178,11 @@ pub fn parsed_document(db: &IndexDatabase, file: SourceFile) -> &ParsedDocument 
     })
 }
 
-/// Owned syntax results for a stable source identity. No database borrow is retained.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct CommandAnalysis {
-    pub source: salp_json::Revision,
-    pub document: Arc<salp_language_analysis::CommandDocument>,
-}
-impl Hash for CommandAnalysis {
-    fn hash<H: Hasher>(&self, state: &mut H) {
-        self.source.hash(state);
-    }
-}
 /// A whole-file mcfunction document, read by every consumer of the file.
-pub fn mcfunction_analysis(db: &IndexDatabase, file: SourceFile) -> &CommandAnalysis {
+pub fn mcfunction_analysis(
+    db: &IndexDatabase,
+    file: SourceFile,
+) -> &Arc<salp_language_analysis::CommandDocument> {
     db.node(file).commands(|| {
         let source = file.revision(db).clone();
         // An edit splices into the previous revision's parse.
@@ -199,129 +191,115 @@ pub fn mcfunction_analysis(db: &IndexDatabase, file: SourceFile) -> &CommandAnal
             let change = previous.ast().revision().change_to(&source)?;
             previous.reparse(source.clone(), change)
         });
-        let document = Arc::new(
-            spliced
-                .unwrap_or_else(|| salp_language_analysis::CommandDocument::parse(source.clone())),
-        );
-        CommandAnalysis { source, document }
+        Arc::new(spliced.unwrap_or_else(|| salp_language_analysis::CommandDocument::parse(source)))
     })
 }
 
-/// The JSON strings of `file` its definition's schema declares as
-/// commands, in node order, as commands. A host edit that keeps every command
-/// string compares equal, so [`embedded_commands`] keeps its documents.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Hash)]
-pub struct EmbeddedCommandSources {
-    nodes: Arc<[u32]>,
-    sources: Arc<[Arc<str>]>,
-}
-fn embedded_command_sources(
-    db: &IndexDatabase,
-    file: SourceFile,
-    definition: &str,
-) -> EmbeddedCommandSources {
-    let document = json_parse(db, file).document();
-    // The strings the file's schema declares as commands, as the editor
-    // reads them.
-    let Some(embedded) = document
-        .is_tolerant()
-        .then(indexing_catalog)
-        .flatten()
-        .and_then(|catalog| catalog.embedded_languages(definition).ok())
-    else {
-        return EmbeddedCommandSources::default();
-    };
-    let strings = crate::lightning_cache::schema_command_strings(&embedded, document);
-    EmbeddedCommandSources {
-        nodes: strings.iter().map(|(node, _)| node.0).collect(),
-        sources: strings
-            .iter()
-            .map(|(_, text)| Arc::from(salp_language_analysis::embedded_command_source(text).0))
-            .collect(),
-    }
+/// Commands in document order. The parse owns the text used to match
+/// commands across edits, so a separate column of source strings is unnecessary.
+#[derive(Debug)]
+pub struct EmbeddedCommands {
+    definition: &'static str,
+    entries: Box<
+        [(
+            salp_json::NodeId,
+            Arc<salp_language_analysis::CommandDocument>,
+        )],
+    >,
 }
 
-/// Every embedded command of a file, parsed once per change to its command
-/// strings and shared by the index, editors and diagnostics.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct EmbeddedCommands {
-    definition: Arc<str>,
-    sources: EmbeddedCommandSources,
-    documents: Arc<[Arc<salp_language_analysis::CommandDocument>]>,
-}
-impl Hash for EmbeddedCommands {
-    fn hash<H: Hasher>(&self, state: &mut H) {
-        self.sources.hash(state);
-    }
-}
 impl EmbeddedCommands {
-    /// The command in the JSON string at `node`.
     pub fn at_node(
         &self,
         node: salp_json::NodeId,
     ) -> Option<&Arc<salp_language_analysis::CommandDocument>> {
-        let position = self.sources.nodes.binary_search(&node.0).ok()?;
-        Some(&self.documents[position])
+        let at = self
+            .entries
+            .binary_search_by_key(&node.0, |(id, _)| id.0)
+            .ok()?;
+        Some(&self.entries[at].1)
     }
 }
+
 /// Commands whose text an edit kept are not parsed again.
 pub fn embedded_commands(
     db: &IndexDatabase,
     file: SourceFile,
-    definition: &str,
-) -> EmbeddedCommands {
+    definition: &'static str,
+) -> Arc<EmbeddedCommands> {
     let node = db.node(file);
     let read = || {
-        let sources = embedded_command_sources(db, file, definition);
+        let document = json_parse(db, file).document();
         let previous = node
             .previous_embedded
             .as_ref()
-            .filter(|previous| &*previous.definition == definition);
-        let documents = match previous {
-            Some(previous) if previous.sources.sources == sources.sources => {
-                Arc::clone(&previous.documents)
-            }
-            _ => {
-                let held: std::collections::HashMap<&str, _> = previous
-                    .into_iter()
-                    .flat_map(|held| held.sources.sources.iter().zip(held.documents.iter()))
-                    .map(|(source, document)| (&**source, document))
-                    .collect();
-                let parse = |source: &Arc<str>| match held.get(&**source) {
-                    Some(document) => Arc::clone(document),
-                    None => Arc::new(salp_language_analysis::CommandDocument::parse(Arc::clone(
-                        source,
-                    ))),
-                };
-                sources.sources.iter().map(parse).collect()
-            }
-        };
-        EmbeddedCommands {
-            definition: definition.into(),
-            sources,
-            documents,
+            .filter(|old| old.definition == definition);
+        let old = previous.map_or(&[][..], |table| &*table.entries);
+        let mut entries = Vec::new();
+        let mut count = 0;
+        if let Some(languages) = document
+            .is_tolerant()
+            .then(indexing_catalog)
+            .flatten()
+            .and_then(|catalog| catalog.embedded_languages(definition).ok())
+        {
+            // Match in document order without allocating. Only a change to
+            // the sequence of command texts needs a lookup by content.
+            let by_text = std::cell::LazyCell::new(|| {
+                old.iter()
+                    .map(|(_, doc)| (doc.source(), doc))
+                    .collect::<std::collections::HashMap<_, _>>()
+            });
+            crate::lightning_cache::walk_schema_commands(&languages, document, |id, text, _| {
+                let text = salp_language_analysis::embedded_command_source(text).0;
+                let same = old.get(count).filter(|(_, doc)| doc.source() == text);
+                count += 1;
+                if entries.is_empty() && same.is_some_and(|(old_id, _)| *old_id == id) {
+                    return;
+                }
+                if entries.is_empty() {
+                    entries.extend_from_slice(&old[..count - 1]);
+                }
+                let doc = same
+                    .map(|(_, doc)| doc)
+                    .or_else(|| {
+                        if old.is_empty() {
+                            None
+                        } else {
+                            by_text.get(text).copied()
+                        }
+                    })
+                    .cloned()
+                    .unwrap_or_else(|| {
+                        Arc::new(salp_language_analysis::CommandDocument::new(text))
+                    });
+                entries.push((id, doc));
+            });
         }
+        if let Some(previous) = previous {
+            if count == old.len() && entries.is_empty() {
+                return Arc::clone(previous);
+            }
+        }
+        if entries.is_empty() {
+            entries.extend_from_slice(&old[..count]);
+        }
+        let entries = entries.into_boxed_slice();
+        Arc::new(EmbeddedCommands {
+            definition,
+            entries,
+        })
     };
     let commands = node.embedded.get_or_init(read);
-    if &*commands.definition == definition {
-        commands.clone()
+    if commands.definition == definition {
+        Arc::clone(commands)
     } else {
         // Two projects classify the file differently.
         read()
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct TranslationAnalysis {
-    pub source: salp_json::Revision,
-    pub document: Arc<crate::LangDocument>,
-}
-impl Hash for TranslationAnalysis {
-    fn hash<H: Hasher>(&self, state: &mut H) {
-        self.source.hash(state);
-    }
-}
-pub fn lang_analysis(db: &IndexDatabase, file: SourceFile) -> &TranslationAnalysis {
+pub fn lang_analysis(db: &IndexDatabase, file: SourceFile) -> &Arc<crate::LangDocument> {
     db.node(file).lang(|| {
         let source = file.revision(db).clone();
         // A value edit splices into the previous revision's parse.
@@ -330,9 +308,7 @@ pub fn lang_analysis(db: &IndexDatabase, file: SourceFile) -> &TranslationAnalys
             let change = previous.revision().change_to(&source)?;
             previous.reparse(source.clone(), change)
         });
-        let document =
-            Arc::new(spliced.unwrap_or_else(|| crate::LangDocument::parse(source.clone())));
-        TranslationAnalysis { source, document }
+        Arc::new(spliced.unwrap_or_else(|| crate::LangDocument::parse(source)))
     })
 }
 

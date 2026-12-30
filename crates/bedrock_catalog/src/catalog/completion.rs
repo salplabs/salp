@@ -528,7 +528,12 @@ impl BedrockResolvedSchema<'_> {
             false,
             0,
         );
+        // That walk visits every schema the one for listed names would.
+        let may_list_names = properties.may_list_names;
         let mut properties = properties.into_sorted_completion(&self.catalog, &mut score);
+        if !may_list_names {
+            return Ok(properties);
+        }
         let declared = properties.len();
         for name in self.listed_names(path, instance, &mut score)? {
             let known = properties[..declared]
@@ -810,6 +815,102 @@ impl BedrockCatalog {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
+
+    /// The names of a menu, once it is known to have all that `propertyNames`
+    /// lists, and whether that is any.
+    fn menu(
+        schema: &BedrockResolvedSchema<'_>,
+        path: &[JsonPathSegment],
+        instance: Option<&Value>,
+    ) -> (Vec<String>, bool) {
+        let found = schema
+            .completion_properties(path, instance, |_| Some(0))
+            .unwrap();
+        let listed = schema
+            .listed_names(path, instance, &mut |_| Some(0))
+            .unwrap();
+        for (_, name) in &listed {
+            assert!(
+                found
+                    .binary_search_by(|(_, known)| known.name.cmp(&name.name))
+                    .is_ok(),
+                "{path:?} lacks {}",
+                name.name
+            );
+        }
+        let names = found.iter().map(|(_, found)| found.name.clone()).collect();
+        (names, !listed.is_empty())
+    }
+
+    #[test]
+    fn menus_have_the_names_property_names_lists_wherever_it_is() {
+        let listed = json!({"type": "object", "propertyNames": {"enum": ["alpha", "beta"]}});
+        // Deeper than the walk for declared properties goes.
+        let deep = (0..200).fold(listed.clone(), |schema, _| json!({"allOf": [schema]}));
+        let cases = [
+            (listed.clone(), true),
+            (json!({"$ref": "#/definitions/listed"}), true),
+            (json!({"anyOf": [{"type": "string"}, listed]}), true),
+            (json!({"if": {"required": ["on"]}, "then": listed}), true),
+            (json!({"if": {"required": ["on"]}, "else": listed}), false),
+            (json!({"propertyNames": {"pattern": "^a"}}), false),
+            (json!({"additionalProperties": true}), false),
+            (deep, true),
+        ];
+        let path = [JsonPathSegment::Property("map".into())];
+        let instance = json!({"map": {"on": 1}});
+        for (map, lists) in cases {
+            let mut catalog = BedrockCatalog::bundled().unwrap();
+            let schema = json!({
+                "definitions": {"listed": listed},
+                "properties": {"map": {"allOf": [{"properties": {"alpha": {}, "zeta": {}}}, map]}}
+            });
+            catalog.schemas = catalog
+                .schemas
+                .with_overrides(BTreeMap::from([("demo/main.json".into(), schema)]));
+            let schema = catalog
+                .resolve_schema(
+                    "/data/packages/minecraftBedrock/schema/demo/main.json",
+                    None,
+                )
+                .unwrap();
+            let (names, any) = menu(&schema, &path, Some(&instance));
+            assert_eq!(any, lists, "{map}");
+            let expected: &[_] = if lists {
+                &["alpha", "beta", "zeta"]
+            } else {
+                &["alpha", "zeta"]
+            };
+            assert_eq!(names, expected, "{map}");
+        }
+    }
+
+    #[test]
+    fn menus_of_bundled_schemas_have_every_listed_name() {
+        let catalog = BedrockCatalog::bundled().unwrap();
+        let mut lists = 0;
+        for definition in catalog.definitions.iter() {
+            if definition.schema.is_empty() {
+                continue;
+            }
+            let schema = catalog.resolve_schema(&definition.id, None).unwrap();
+            let mut paths = vec![Vec::new()];
+            while let Some(path) = paths.pop() {
+                let (names, any) = menu(&schema, &path, None);
+                lists += usize::from(any);
+                // Listed names all take the same value.
+                if path.len() < 3 && !any {
+                    paths.extend(names.into_iter().map(|name| {
+                        let mut path = path.clone();
+                        path.push(JsonPathSegment::Property(name));
+                        path
+                    }));
+                }
+            }
+        }
+        assert!(lists > 0);
+    }
 
     #[test]
     fn cached_enum_candidates_read_their_strings_in_place() {

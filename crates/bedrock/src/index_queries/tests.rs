@@ -1132,10 +1132,10 @@ fn text_analysis_is_shared_by_declarative_facts_and_updates_without_stale_values
         false,
     );
     let workspace = workspace(&mut db, vec![function, language]);
-    let commands = Arc::clone(&mcfunction_analysis(&db, function).document);
-    let translations = Arc::clone(&lang_analysis(&db, language).document);
+    let commands = Arc::clone(mcfunction_analysis(&db, function));
+    let translations = Arc::clone(lang_analysis(&db, language));
     let command_again = mcfunction_analysis(&db, function);
-    assert!(Arc::ptr_eq(&commands, &command_again.document));
+    assert!(Arc::ptr_eq(&commands, command_again));
     let index = index_snapshot(&db, workspace).index.clone();
     assert_eq!(
         index
@@ -1169,14 +1169,8 @@ fn text_analysis_is_shared_by_declarative_facts_and_updates_without_stale_values
             .unwrap_or_default(),
         vec!["action.real".to_owned(), "other".to_owned()]
     );
-    assert!(Arc::ptr_eq(
-        &translations,
-        &lang_analysis(&db, language).document
-    ));
-    assert!(Arc::ptr_eq(
-        &commands,
-        &mcfunction_analysis(&db, function).document
-    ));
+    assert!(Arc::ptr_eq(&translations, lang_analysis(&db, language)));
+    assert!(Arc::ptr_eq(&commands, mcfunction_analysis(&db, function)));
     let facts = workspace.state(&db).rows(&db, function).unwrap();
     for value in facts.rows() {
         assert_eq!(
@@ -1213,10 +1207,7 @@ fn text_analysis_is_shared_by_declarative_facts_and_updates_without_stale_values
             .unwrap_or_default(),
         vec!["visible".to_owned()]
     );
-    assert!(Arc::ptr_eq(
-        &translations,
-        &lang_analysis(&db, language).document
-    ));
+    assert!(Arc::ptr_eq(&translations, lang_analysis(&db, language)));
 }
 #[test]
 fn embedded_command_analysis_survives_unrelated_host_edits() {
@@ -1251,6 +1242,7 @@ fn embedded_command_analysis_survives_unrelated_host_edits() {
         )
     };
     let before = command(&db);
+    let table = embedded_commands(&db, file, "entity");
     assert_eq!(
         index_snapshot(&db, workspace)
             .index
@@ -1258,6 +1250,13 @@ fn embedded_command_analysis_survives_unrelated_host_edits() {
         vec!["BP/functions/demo/start.mcfunction".to_owned()]
     );
     file.set_revision(&mut db, host(20).into());
+    assert!(Arc::ptr_eq(&table, &embedded_commands(&db, file, "entity")));
+    let shifted = host(20).replace(r#""events":"#, r#""extra":true,"events":"#);
+    file.set_revision(&mut db, shifted.into());
+    assert!(!Arc::ptr_eq(
+        &table,
+        &embedded_commands(&db, file, "entity")
+    ));
     assert!(Arc::ptr_eq(&before, &command(&db)));
     let facts = workspace.state(&db).rows(&db, file).unwrap();
     let provenance = facts
@@ -1306,7 +1305,6 @@ fn normalized_function_cache_paths_match_navigation_and_keep_nested_functions_fo
     let workspace = workspace(&mut db, vec![main, nested, next]);
     let index = index_snapshot(&db, workspace).index.clone();
     let mut targets = mcfunction_analysis(&db, main)
-        .document
         .function_references()
         .iter()
         .map(|reference| {
@@ -1918,7 +1916,7 @@ const COMMANDS: &str = "BP/functions/main.mcfunction";
 
 /// A function's document while it is alive.
 fn commands(db: &IndexDatabase, file: SourceFile) -> std::sync::Weak<impl Sized + use<>> {
-    Arc::downgrade(&mcfunction_analysis(db, file).document)
+    Arc::downgrade(mcfunction_analysis(db, file))
 }
 
 #[test]
@@ -1992,13 +1990,10 @@ fn replaced_results_go_with_the_first_read_or_clone_after_any_number_of_writes()
 fn a_file_two_frontends_read_keeps_both_results() {
     let mut db = IndexDatabase::default();
     let file = SourceFile::new(&mut db, COMMANDS.into(), "a.b=c".into(), false);
-    let commands = Arc::clone(&mcfunction_analysis(&db, file).document);
-    let lang = Arc::clone(&lang_analysis(&db, file).document);
-    assert!(Arc::ptr_eq(
-        &commands,
-        &mcfunction_analysis(&db, file).document
-    ));
-    assert!(Arc::ptr_eq(&lang, &lang_analysis(&db, file).document));
+    let commands = Arc::clone(mcfunction_analysis(&db, file));
+    let lang = Arc::clone(lang_analysis(&db, file));
+    assert!(Arc::ptr_eq(&commands, mcfunction_analysis(&db, file)));
+    assert!(Arc::ptr_eq(&lang, lang_analysis(&db, file)));
     assert_eq!(lang.entry(0).key(), "a.b");
 }
 
@@ -2300,7 +2295,7 @@ fn a_file_first_read_after_a_snapshot_has_its_own_results_on_each_side() {
             let check = |db: &IndexDatabase| {
                 for file in [file, json] {
                     let text = file.revision(db);
-                    assert!(mcfunction_analysis(db, file).source.same(text));
+                    assert!(mcfunction_analysis(db, file).ast().revision().same(text));
                     assert!(parsed_document(db, file).source().same(text));
                 }
             };
@@ -2328,7 +2323,13 @@ fn branches_adding_different_files_at_one_index_keep_their_own_results() {
         };
         let (one, two) = (add(&mut left, "say 1"), add(&mut right, "say 2"));
         assert_eq!(one, two);
-        assert_eq!(mcfunction_analysis(&left, one).source.as_ref(), "say 1");
-        assert_eq!(mcfunction_analysis(&right, two).source.as_ref(), "say 2");
+        assert_eq!(
+            mcfunction_analysis(&left, one).ast().revision().as_ref(),
+            "say 1"
+        );
+        assert_eq!(
+            mcfunction_analysis(&right, two).ast().revision().as_ref(),
+            "say 2"
+        );
     }
 }

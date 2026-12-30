@@ -32,3 +32,15 @@ impl CompletionDefaults {
         }
     }
 }
+
+/// Defaults are independently negotiated. Never infer support from snippet
+/// support, or apply a schema range to a menu from another provider.
+/// Kept with the request, because resolving an item needs them again.
+#[derive(Clone, Copy, Debug, serde::Serialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct ItemDefaults {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) edit_range: Option<lsp_types::Range>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) insert_text_format: Option<lsp_types::InsertTextFormat>,
+}

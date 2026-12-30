@@ -140,12 +140,12 @@ impl<'a> Input<'a> {
             .then(|| self.json())
             .filter(|doc| doc.is_tolerant());
         // Only files whose rules read commands look them up.
-        let embedded = OnceCell::<EmbeddedCommands>::new();
+        let embedded = OnceCell::<Arc<EmbeddedCommands>>::new();
         let commands = |node: Option<salp_json::NodeId>, source: &str| match (self, node) {
             (Self::Session(_), None) => {
                 Arc::new(salp_language_analysis::CommandDocument::parse(text.clone()))
             }
-            (Self::Database(db, file), None) => Arc::clone(&mcfunction_analysis(db, file).document),
+            (Self::Database(db, file), None) => Arc::clone(mcfunction_analysis(db, file)),
             (input, Some(node)) => {
                 let shared = match input {
                     Self::Session(_) => None,
@@ -164,7 +164,7 @@ impl<'a> Input<'a> {
         let lang = match self {
             Self::Session(_) => languages.documents.get(path).map(Arc::as_ref),
             Self::Database(db, file) => {
-                is_lang_path(path).then(|| lang_analysis(db, file).document.as_ref())
+                is_lang_path(path).then(|| lang_analysis(db, file).as_ref())
             }
         };
         lightning_entry_for_file(
@@ -184,7 +184,7 @@ impl<'a> Input<'a> {
 
     fn lang(self, old: Option<Arc<LangDocument>>) -> Arc<LangDocument> {
         match self {
-            Self::Database(db, file) => Arc::clone(&lang_analysis(db, file).document),
+            Self::Database(db, file) => Arc::clone(lang_analysis(db, file)),
             Self::Session(source) => {
                 let text = source.text();
                 let spliced = old.and_then(|doc| {

@@ -4,8 +4,8 @@ use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use lsp_types::{
-    CodeActionOrCommand, CompletionItem, CompletionTriggerKind, Diagnostic, DocumentLink, Hover,
-    Location, Position, SignatureHelp, Uri,
+    CodeActionOrCommand, CompletionItem, Diagnostic, DocumentLink, Hover, Location, Position,
+    SignatureHelp, Uri,
 };
 use salp_mcfunction::McfunctionSource;
 
@@ -19,9 +19,7 @@ use crate::completion::{
     JsonCompletionOptions, JsonCompletionResult, MAX_JSON_COMPLETION_ITEMS,
 };
 use crate::diagnostics::json_code_actions;
-use crate::documents::{
-    byte_range_with_index, translation_key_at, Document, DocumentSnapshot, JsonCompletionCacheKey,
-};
+use crate::documents::{byte_range_with_index, translation_key_at, Document, DocumentSnapshot};
 use crate::json_document::json_hover;
 use crate::mcfunction::LspSchemaValueProvider;
 use crate::transformer::transformer_hover;
@@ -74,40 +72,23 @@ fn typed_symbol_at(analysis: &Analysis, document: &Document, offset: usize) -> O
     })
 }
 
-/// Resolution needs just the selected item. Keep the shared list borrowed
-/// until a caller actually needs an owned response.
-pub(crate) fn shared_json_completions(
+/// The JSON list for a request. It belongs to its reply and nothing keeps it:
+/// resolving an item only adds documentation to what the client sends back.
+pub(crate) fn json_completion_list(
     analysis: &Analysis,
     request: &CompletionRequest<'_>,
-) -> (Arc<CompletionItems>, bool) {
-    let snapshot = request.document.effective_snapshot();
-    let context = request.context;
-    let key = JsonCompletionCacheKey {
-        project_generation: analysis.project_revision(),
-        line: request.position.line,
-        character: request.position.character,
-        trigger_kind: match context.map(|context| context.trigger_kind) {
-            Some(CompletionTriggerKind::TRIGGER_CHARACTER) => 2,
-            Some(CompletionTriggerKind::TRIGGER_FOR_INCOMPLETE_COMPLETIONS) => 3,
-            _ => 1,
-        },
-        trigger_character: context.and_then(|context| context.trigger_character.clone()),
-        include_documentation: request.include_documentation,
-    };
-    let limit = request.pages_results().then_some(MAX_JSON_COMPLETION_ITEMS);
-    snapshot.cached_json_completions(key, limit, || json_completion(analysis, request))
+) -> (CompletionItems, bool) {
+    let mut result = json_completion(analysis, request);
+    if let CompletionItems::Items(items) = &mut result.items {
+        if request.pages_results() && items.len() > MAX_JSON_COMPLETION_ITEMS {
+            items.truncate(MAX_JSON_COMPLETION_ITEMS);
+            result.is_incomplete = true;
+        }
+    }
+    (result.items, result.is_incomplete)
 }
 
 impl LanguageFeatures for Json {
-    fn completion(
-        &self,
-        analysis: &Analysis,
-        request: &CompletionRequest<'_>,
-    ) -> (Vec<CompletionItem>, bool) {
-        let (items, is_incomplete) = shared_json_completions(analysis, request);
-        (items.to_vec(), is_incomplete)
-    }
-
     fn hover(&self, analysis: &Analysis, document: &Document, position: Position) -> Option<Hover> {
         let snapshot = document.effective_snapshot();
         let text = &document.text;
@@ -369,8 +350,8 @@ fn in_molang_literal(document: &Document, offset: usize) -> bool {
         })
 }
 
-/// Uncached JSON completion. Embedded languages own completion inside their
-/// strings; schema-driven JSON completion applies everywhere else.
+/// Embedded languages own completion inside their strings; schema-driven JSON
+/// completion applies everywhere else.
 fn json_completion(analysis: &Analysis, request: &CompletionRequest<'_>) -> JsonCompletionResult {
     let document = request.document;
     let snapshot = document.effective_snapshot();

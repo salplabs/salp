@@ -1553,7 +1553,7 @@ fn names_variable(text: &str) -> bool {
 
 /// Call `found` for every string of `document` its schema declares as a
 /// command, once each in document order, with its decoded text and path.
-fn walk_schema_commands<'doc>(
+pub(crate) fn walk_schema_commands<'doc>(
     embedded: &salp_bedrock_catalog::EmbeddedLanguages,
     document: &'doc salp_json::JsonDocument,
     found: impl FnMut(NodeId, &'doc str, &[salp_json::pointer_automaton::PathSegment<'doc>]),
@@ -1588,17 +1588,6 @@ fn walk_schema_strings<'doc>(
             found(hit.node.id(), text, hit.path);
         }
     });
-}
-
-/// Every string of `document` its schema declares as a command, once each
-/// in document order (node order), with its decoded text.
-pub(crate) fn schema_command_strings<'doc>(
-    embedded: &salp_bedrock_catalog::EmbeddedLanguages,
-    document: &'doc salp_json::JsonDocument,
-) -> Vec<(NodeId, &'doc str)> {
-    let mut found = Vec::new();
-    walk_schema_commands(embedded, document, |node, text, _| found.push((node, text)));
-    found
 }
 
 /// Call `on_match` for every value of `value` some rule's path reaches, once
@@ -2819,7 +2808,8 @@ mod tests {
             &BTreeSet::new(),
         );
         assert_eq!(rows, fresh);
-        let strings = schema_command_strings(&embedded, &document);
+        let mut strings = Vec::new();
+        walk_schema_commands(&embedded, &document, |id, text, _| strings.push((id, text)));
         assert_eq!(
             strings.iter().map(|(_, text)| *text).collect::<Vec<_>>(),
             [

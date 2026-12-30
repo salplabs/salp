@@ -35,7 +35,7 @@ pub fn fuzzy_completion_score(candidate: &str, query: &str) -> Option<i32> {
 pub struct FuzzyQuery<'a> {
     query: &'a str,
     /// The [`ascii_mask`] of an ASCII query. Others have their characters.
-    ascii: Result<u128, Vec<char>>,
+    ascii: Result<u32, Vec<char>>,
 }
 impl<'a> FuzzyQuery<'a> {
     pub fn new(query: &'a str) -> Self {
@@ -54,20 +54,21 @@ impl<'a> FuzzyQuery<'a> {
     }
 }
 
-/// Case-folded byte presence for rejecting impossible ASCII matches.
+/// Which letters ASCII text has, for rejecting impossible matches: text that
+/// lacks a bit lacks its letters, but other characters can share that bit.
 /// Non-ASCII names need character comparisons instead.
-pub fn ascii_letters(text: &str) -> Option<u128> {
+pub fn ascii_letters(text: &str) -> Option<u32> {
     text.is_ascii().then(|| ascii_mask(text.as_bytes()))
 }
 
-/// Bit set of the case-folded bytes in ASCII text.
-fn ascii_mask(bytes: &[u8]) -> u128 {
+/// Bit set of the low five bits of each byte, which both cases of a letter share.
+fn ascii_mask(bytes: &[u8]) -> u32 {
     bytes
         .iter()
-        .fold(0, |mask, byte| mask | 1u128 << byte.to_ascii_lowercase())
+        .fold(0, |mask, byte| mask | 1u32 << (byte & 31))
 }
 
-fn score_ascii(name: &[u8], query: &[u8], query_mask: u128) -> Option<i32> {
+fn score_ascii(name: &[u8], query: &[u8], query_mask: u32) -> Option<i32> {
     // A literal prefix already has the best possible score. This includes
     // typing a shared namespace across hundreds of names.
     if query.is_empty() {

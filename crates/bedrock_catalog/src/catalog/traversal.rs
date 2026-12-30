@@ -1111,6 +1111,7 @@ impl BedrockCatalog {
             return;
         }
         if !consume_schema_property_traversal_budget(budget, depth) {
+            properties.may_list_names();
             return;
         }
         if path.is_empty() {
@@ -1603,7 +1604,11 @@ impl BedrockCatalog {
             return;
         }
         if !consume_schema_property_traversal_budget(budget, depth) {
+            properties.may_list_names();
             return;
+        }
+        if schema.get("propertyNames").is_some() {
+            properties.may_list_names();
         }
         if let Some(object) = schema.get("properties").and_then(Schema::as_object) {
             // Required lists are short; scanning one beats hashing every name.

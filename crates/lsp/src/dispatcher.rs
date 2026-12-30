@@ -10,7 +10,7 @@ use serde_json::Value;
 use web_time::Instant;
 
 use crate::capabilities::initialize_result;
-use crate::completion::{CompletionDefaults, ScriptCompletionOrigin};
+use crate::completion::{CompletionDefaults, ItemDefaults, ScriptCompletionOrigin};
 use crate::outbound::{Encoding, Outbound};
 use crate::rpc::decode;
 use crate::rpc::{encoded_response, error_response, invalid_params, response, typed_response};
@@ -94,7 +94,7 @@ pub struct Dispatcher {
     last_poll: Option<Instant>,
     pub(crate) completion_defaults: CompletionDefaults,
     /// Completion requests whose items may still be resolved, by handle.
-    pub(crate) completion_origins: BTreeMap<u64, CompletionOrigin>,
+    pub(crate) completion_origins: BTreeMap<u64, (CompletionOrigin, ItemDefaults)>,
     pub(crate) next_completion_origin: u64,
     /// The same for scripts. These outlive edits: clients keep filtering one
     /// list while its word is typed, and resolve items of it afterwards.
@@ -518,7 +518,7 @@ impl Dispatcher {
     /// next delta request names the previous version's result id.
     pub(crate) fn forget_completions(&mut self, uri: &str) {
         self.completion_origins
-            .retain(|_, origin| origin.uri != uri);
+            .retain(|_, (origin, _)| origin.uri != uri);
     }
 
     /// Drop all protocol state for a closed document.
@@ -535,9 +535,13 @@ impl Dispatcher {
     }
 
     /// Remember a completion request so its items can be resolved later.
-    pub(crate) fn remember_completion(&mut self, origin: CompletionOrigin) -> u64 {
+    pub(crate) fn remember_completion(
+        &mut self,
+        origin: CompletionOrigin,
+        defaults: ItemDefaults,
+    ) -> u64 {
         let handle = self.next_completion_handle();
-        self.completion_origins.insert(handle, origin);
+        self.completion_origins.insert(handle, (origin, defaults));
         while self.completion_origins.len() > MAX_COMPLETION_RESOLVE_REQUESTS {
             self.completion_origins.pop_first();
         }

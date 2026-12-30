@@ -1199,6 +1199,9 @@ trait RootPropertySink<'s> {
         false
     }
 
+    /// The walk met `propertyNames`, or ended before it could tell.
+    fn may_list_names(&mut self) {}
+
     fn add(
         &mut self,
         catalog: &BedrockCatalog,
@@ -1244,6 +1247,8 @@ pub(crate) struct SharedProperties<'s> {
     paths: Vec<String>,
     /// Whether records describe their shape recursively.
     recursive: bool,
+    /// Whether `propertyNames` may list more names than the walk found.
+    may_list_names: bool,
 }
 
 struct FoundProperty<'s> {
@@ -1287,6 +1292,7 @@ impl SharedProperties<'_> {
             found: Vec::new(),
             paths: Vec::new(),
             recursive,
+            may_list_names: false,
         }
     }
 
@@ -1442,6 +1448,10 @@ impl SharedProperties<'_> {
 impl<'s> RootPropertySink<'s> for SharedProperties<'s> {
     fn sorts_by_name(&self) -> bool {
         true
+    }
+
+    fn may_list_names(&mut self) {
+        self.may_list_names = true;
     }
 
     fn add(
