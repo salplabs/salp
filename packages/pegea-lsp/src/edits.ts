@@ -43,18 +43,18 @@ export async function requestFormat(
 ): Promise<Changes | null> {
   const textDocument = { uri: file.uri }
   const about = file.snapshot()
-  const answer = await (
-    range
+  const [{ whitespaceChanges }, answer] = await Promise.all([
+    import('./details'),
+    (range
       ? connection.request('textDocument/rangeFormatting', { textDocument, options, range })
       : connection.request('textDocument/formatting', { textDocument, options })
-  ).orUndefined()
+    ).orUndefined()
+  ])
   // What the user typed meanwhile is worth more than the format.
   if (!answer?.length || file.document.version !== about.version) return null
   const changes = changesFrom(file, about, answer)
   const isLarge = changes?.some(({ from, to, insert }) => to > from && insert.length > 1)
   if (!isLarge) return changes
-  const { whitespaceChanges } = await import('./details')
-  if (file.document.version !== about.version) return null
   return changes!.flatMap(change => whitespaceChanges(about.text, change))
 }
 

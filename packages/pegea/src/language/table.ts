@@ -1,6 +1,7 @@
 import { STATES, packFlow, type Flow } from '../text/flow'
 import type { Lexer } from '../text/lexer'
 import { BLOCK_SIZE, setSum, type BracketList } from '../text/reading'
+import { bytes, encode, readBytes } from './bytes'
 
 /**
  * Tables have an entry for each byte. The bytes of characters that take several are all of class 0,
@@ -8,10 +9,6 @@ import { BLOCK_SIZE, setSum, type BracketList } from '../text/reading'
  */
 const CODES = 256
 const OTHER = 128
-
-/** A block of text as UTF-8, whose bytes are much faster to read than the characters of a string. */
-const bytes = new Uint8Array(BLOCK_SIZE * 3)
-const encoder = new TextEncoder()
 
 export interface TableOptions {
   /** The characters of each class but the first, which has all others. They have to be ASCII. */
@@ -72,21 +69,23 @@ export function createTableLexer({
     state: number,
     found?: BracketList
   ): number {
+    const codes = bytes
     let base = state * CODES
-    for (let at = from; at < to; at++) {
-      const char = text.charCodeAt(at)
-      const place = base + (char < CODES ? char : OTHER)
-      const event = events[place]!
-      // Most characters change nothing, so this branch is easy to predict.
-      if (event === 0) continue
-      if (event & 2) found?.add(at - from, event & 1)
-      base = (event >> 2) * CODES
+    for (let start = from; start < to; start += BLOCK_SIZE) {
+      const length = readBytes(text, start, Math.min(to, start + BLOCK_SIZE))
+      for (let at = 0; at < length; at++) {
+        const event = events[base + codes[at]!]!
+        // Most characters change nothing, so this branch is easy to predict.
+        if (event === 0) continue
+        if (event & 2) found?.add(start - from + at, event & 1)
+        base = (event >> 2) * CODES
+      }
     }
     return base / CODES
   }
 
   function sumBrackets(block: string, state: number): number {
-    const { written } = encoder.encodeInto(block, bytes)
+    const written = encode(block)
     let base = state * CODES
     let rise = 0
     let lowest = 0

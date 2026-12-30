@@ -120,12 +120,15 @@ export class LanguageCommands {
       })
       let mounted = false
       try {
+        const preview = import('./definitionPeek')
+        // Only matters if there is something to show.
+        preview.catch(() => {})
         const locations = await client.findDefinition(features.file, position, signal)
         if (!current()) return
         if (!locations.length) return panels.showMessage('No definition found.')
         const target = await this.chooseLocation(locations, signal)
         if (!target || !current()) return
-        const { showDefinition } = await import('./definitionPeek')
+        const { showDefinition } = await preview
         if (current())
           mounted = await showDefinition(this.editor, client, target, position, signal, current)
       } catch (error) {

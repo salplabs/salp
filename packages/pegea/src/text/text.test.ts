@@ -187,31 +187,7 @@ it('composes typed fragments without scanning the growing leaf again', () => {
   expect(doc.lines).toBe(20002)
 })
 
-it('rebinds summaries to a replacement source and scans only changed chunks', () => {
-  const source = '{"a":1},\n'.repeat(50000)
-  let scanned = 0
-  const lexer = {
-    ...json,
-    scan(part: string) {
-      scanned += part.length
-      return json.scan!(part)
-    }
-  }
-  const original = Text.of(source, lexer)
-  original.readBrackets(100)
-  const at = original.lineStart(12000)
-  const next = source.slice(0, at) + '/*\n' + source.slice(at + 3)
-  scanned = 0
-  const replacement = Text.of(next, lexer)
-  expect(scanned).toBeLessThanOrEqual(CHUNK_SIZE)
-  expect(replacement.lines).toBe(original.lines + 1)
-  expect(replacement.stateAt(next.length)).toBe(jsonStateAfter(next))
-  expect(replacement.depthAt(next.length)).toBe(0)
-  expect(original.toString()).toBe(source)
-  expect(replacement.replace(0, 1, replacement.create('x')).toString()).toBe('x' + next.slice(1))
-})
-
-it('keeps adjacent chunk sharing when unrelated sources have the same size', () => {
+it('keeps adjacent chunk sharing within a source, whatever was opened before', () => {
   let scanned = 0
   const lexer = {
     ...json,

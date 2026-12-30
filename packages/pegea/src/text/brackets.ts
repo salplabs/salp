@@ -1,5 +1,5 @@
 import type { Lexer } from './lexer'
-import { endOfPiece, list, lowest, readPiece, rise, sumPiece } from './reading'
+import { endOfPiece, isListed, list, lowest, readPiece, rise, sumPiece } from './reading'
 import { isLeaf, stateBehind, type Leaf, type Tree } from './tree'
 
 const UNLIMITED = 2 ** 30
@@ -89,13 +89,21 @@ export function depthAt(tree: Tree, position: number, lexer: Lexer): number {
 
 /** Depth relative to where a search started. */
 let depth = 0
+/** Where a search puts what it finds, instead of ending there. */
+let all: number[] | undefined
 
 /**
  * The last bracket before a position that is still open there, or -1. This and {@link closerAfter}
  * read nothing but the text between the position and the bracket.
  */
-export function openerBefore(tree: Tree, position: number, lexer: Lexer): number {
+export function openerBefore(
+  tree: Tree,
+  position: number,
+  lexer: Lexer,
+  openers?: number[]
+): number {
   depth = 0
+  all = openers
   return searchBack(tree, 0, position, 0, lexer)
 }
 
@@ -118,8 +126,7 @@ function searchBack(
     return -1
   }
   if (isLeaf(tree)) {
-    const at = searchBackInLeaf(tree, 0, Math.min(tree.length, before - start), state, lexer)
-    return at < 0 ? -1 : start + at
+    return searchBackInLeaf(tree, start, 0, Math.min(tree.length, before - start), state, lexer)
   }
   const { left, right } = tree
   const middle = start + left.length
@@ -133,6 +140,7 @@ function searchBack(
 /** Its pieces have to be entered from the left, and are looked at on the way back. */
 function searchBackInLeaf(
   leaf: Leaf,
+  start: number,
   from: number,
   end: number,
   state: number,
@@ -143,24 +151,37 @@ function searchBackInLeaf(
   const after = sumPiece(leaf, from, to, state, lexer)
   const pieceRise = rise
   const pieceLowest = lowest
-  const inRest = searchBackInLeaf(leaf, to, end, after, lexer)
+  // Most answers are in the last piece, right before the position.
+  const isLast = to >= end && isListed
+  const inRest = searchBackInLeaf(leaf, start, to, end, after, lexer)
   if (inRest >= 0) return inRest
   if (depth + pieceRise - pieceLowest < 1) {
     depth += pieceRise
     return -1
   }
-  readPiece(leaf, from, to, state, lexer)
+  if (!isLast) readPiece(leaf, from, to, state, lexer)
   const { data, count } = list
   for (let index = count - 1; index >= 0; index--) {
     depth += data[index]! & 1 ? -1 : 1
-    if (depth > 0) return from + (data[index]! >> 1)
+    if (depth <= 0) continue
+    const at = start + from + (data[index]! >> 1)
+    if (!all) return at
+    all.push(at)
+    depth = 0
   }
   return -1
 }
 
 /** The first bracket from a position up to `end` that closes what is open there, or -1. */
-export function closerAfter(tree: Tree, position: number, end: number, lexer: Lexer): number {
+export function closerAfter(
+  tree: Tree,
+  position: number,
+  end: number,
+  lexer: Lexer,
+  closers?: number[]
+): number {
   depth = 0
+  all = closers
   return searchOn(tree, 0, position, end, 0, lexer)
 }
 
@@ -179,8 +200,14 @@ function searchOn(
     return -1
   }
   if (isLeaf(tree)) {
-    const at = searchOnInLeaf(tree, from - start, Math.min(tree.length, end - start), state, lexer)
-    return at < 0 ? -1 : start + at
+    return searchOnInLeaf(
+      tree,
+      start,
+      from - start,
+      Math.min(tree.length, end - start),
+      state,
+      lexer
+    )
   }
   const { left, right } = tree
   let at = searchOn(left, start, from, end, state, lexer)
@@ -192,6 +219,7 @@ function searchOn(
 
 function searchOnInLeaf(
   leaf: Leaf,
+  start: number,
   from: number,
   end: number,
   state: number,
@@ -203,13 +231,16 @@ function searchOnInLeaf(
     if (to > from) {
       if (at >= from && depth + lowest >= 0) depth += rise
       else {
-        readPiece(leaf, at, to, state, lexer)
+        if (!isListed) readPiece(leaf, at, to, state, lexer)
         const { data, count } = list
         for (let index = 0; index < count; index++) {
           const place = at + (data[index]! >> 1)
           if (place < from) continue
           depth += data[index]! & 1 ? -1 : 1
-          if (depth < 0) return place
+          if (depth >= 0) continue
+          if (!all) return start + place
+          all.push(start + place)
+          depth = 0
         }
       }
     }

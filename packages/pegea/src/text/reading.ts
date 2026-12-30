@@ -34,11 +34,14 @@ export class BracketList {
 
 /** The brackets of the last piece that was read, relative to its start. */
 export const list = new BracketList()
+/** Whether {@link list} has the brackets of the last piece that was added up. */
+export let isListed = false
 /** What the last piece adds up to. */
 export let rise = 0
 export let lowest = 0
 
 export function setSum(newRise: number, newLowest: number): void {
+  isListed = false
   rise = newRise
   lowest = newLowest
 }
@@ -72,6 +75,7 @@ export function readString(
   const after = lexer.findBrackets!(text, start + from, start + to, state, list, start)
   rise = 0
   lowest = 0
+  isListed = true
   const { data, count } = list
   for (let index = 0; index < count; index++) {
     rise += data[index]! & 1 ? -1 : 1
@@ -80,7 +84,7 @@ export function readString(
   return after
 }
 
-/** Like {@link readPiece}, but whole blocks are only read once. `list` is not filled. */
+/** Like {@link readPiece}, but whole blocks are only read once, and then not listed. */
 export function sumPiece(
   leaf: Leaf,
   from: number,
@@ -107,9 +111,8 @@ export function sumPiece(
     return blocks[at + 1]!
   }
   const sums = blocks[at + 2]!
-  rise = sums >> 16
   // Not negated, because -0 would be an allocated number.
-  lowest = 0 - (sums & (HALF - 1))
+  setSum(sums >> 16, 0 - (sums & (HALF - 1)))
   return blocks[at + 1]!
 }
 

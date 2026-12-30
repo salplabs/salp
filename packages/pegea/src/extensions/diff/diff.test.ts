@@ -104,6 +104,14 @@ it('finds the words that changed', () => {
   expect(listed(diffWords('"value": 10,', '"value": 25,'))).toEqual([[9, 11, 9, 11]])
   expect(listed(diffWords('one two', 'one more two'))).toEqual([[4, 4, 4, 9]])
   expect(listed(diffWords('a.b', 'c.d'))).toEqual([[0, 3, 0, 3]])
+  expect(listed(diffWords('été 日本 😀!', 'été 日 😁!'))).toEqual([[4, 9, 4, 8]])
+})
+
+it('tells halves of characters apart', () => {
+  expect(lines('a\n\ud800\nb\nc', 'a\n\ud801\nb\nd')).toEqual([
+    [1, 2, 1, 2],
+    [3, 4, 3, 4]
+  ])
 })
 
 function bufferBytes(diff: SequenceDiff) {
@@ -117,8 +125,8 @@ it('keeps one index per distinct line and distinguishes equal hashes and empty l
   const ids = Int32Array.of(0, 1, 1, 2)
   const diff = new SequenceDiff(ids, ids, 3, new Hunks())
   expect(bufferBytes(diff) - 2 * ids.byteLength).toBeLessThanOrEqual(3 * 4)
-  // Aa and BB collide in the line hash, as do an empty line and a NUL.
-  expect(lines('Aa\n\nsame\nend', 'BB\n\0\nsame\n!')).toEqual([
+  // The first lines collide in the hash, as do an empty line and a NUL.
+  expect(lines('ldaat\n\nsame\nend', '102d9\n\0\nsame\n!')).toEqual([
     [0, 2, 0, 2],
     [3, 4, 3, 4]
   ])
