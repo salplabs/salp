@@ -38,6 +38,10 @@ tsrs_module = { git = "https://github.com/oxc-project/tsrs", rev = "a4d40558433b
 tsrs_parser = { git = "https://github.com/oxc-project/tsrs", rev = "a4d40558433b227e46cd036814cb5d3ea891f815" }
 tsrs_projectutil = { git = "https://github.com/oxc-project/tsrs", rev = "a4d40558433b227e46cd036814cb5d3ea891f815" }
 tsrs_tsoptions = { git = "https://github.com/oxc-project/tsrs", rev = "a4d40558433b227e46cd036814cb5d3ea891f815" }
+# The standard library is stored without its repeats instead: see build.rs.
+tsrs_vfs = { git = "https://github.com/oxc-project/tsrs", rev = "a4d40558433b227e46cd036814cb5d3ea891f815", features = ["noembed"] }
+
+[build-dependencies]
 tsrs_vfs = { git = "https://github.com/oxc-project/tsrs", rev = "a4d40558433b227e46cd036814cb5d3ea891f815" }
 
 [dev-dependencies]

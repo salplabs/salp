@@ -19,11 +19,12 @@ use tsrs_ls::sourcemap::ECMALineInfo;
 use tsrs_ls::{new_language_service, Host, LanguageService};
 use tsrs_lsproto::{self as protocol, Json};
 use tsrs_tsoptions::ParseConfigHost;
-use tsrs_vfs::{bundled, vfsmatch, FS};
+use tsrs_vfs::{vfsmatch, FS};
 
 mod acquisition;
 mod autoimport;
 mod formatting;
+mod library;
 mod sources;
 mod typings;
 mod vfs;
@@ -195,7 +196,7 @@ impl TypeScriptProject {
         });
         let snapshot = vfs::SnapshotFs::new(files);
         let inputs = Arc::clone(&snapshot.inputs);
-        let fs: Arc<dyn FS> = Arc::new(bundled::wrap_fs(snapshot));
+        let fs: Arc<dyn FS> = Arc::new(snapshot);
         let inputs_for_lines = Arc::clone(&inputs);
         let converters =
             lsconv::new_converters(protocol::PositionEncodingKind::UTF16, move |path| {
@@ -236,7 +237,7 @@ impl TypeScriptProject {
                     .join("\n"),
             ));
         };
-        let compiler_host = new_compiler_host("/", fs, &bundled::lib_path(), None, None, None);
+        let compiler_host = new_compiler_host("/", fs, library::PATH, None, None, None);
         let mut options = ProgramOptions::new(P::new(parsed), compiler_host);
         options.single_threaded = Tristate::True;
         options.canonical_diagnostics = false;
@@ -361,14 +362,8 @@ impl TypeScriptProject {
     /// Replace one script in place when tsrs can keep the rest of the program.
     fn reuse_script_program(&mut self, absolute_path: &str) -> bool {
         let host = &self.host;
-        let compiler_host = new_compiler_host(
-            "/",
-            Arc::clone(&host.fs),
-            &bundled::lib_path(),
-            None,
-            None,
-            None,
-        );
+        let compiler_host =
+            new_compiler_host("/", Arc::clone(&host.fs), library::PATH, None, None, None);
         let changed = TsPath::from(absolute_path);
         // Enter the project region so the replacement SourceFile lives with the
         // rest of the capture, matching `from_shared` construction.
@@ -1019,6 +1014,52 @@ mod tests {
         new.inherit_auto_imports(&old);
         drop(old);
         assert_eq!(offered(&new), names("New").into());
+    }
+
+    #[test]
+    fn worker_and_browser_libraries_check_hover_and_open() {
+        for (lib, name, other) in [
+            ("WebWorker", "importScripts", "document"),
+            ("DOM", "document", "importScripts"),
+        ] {
+            let config = format!(r#"{{"compilerOptions":{{"lib":["ES2022","{lib}"]}}}}"#);
+            let project = TypeScriptProject::new(Sources {
+                files: BTreeMap::from([
+                    ("main.ts".into(), format!("{name};\n{other};\n").into()),
+                    ("tsconfig.json".into(), config.into()),
+                ]),
+                config: None,
+            })
+            .unwrap();
+            let diagnostics = project.diagnostics("main.ts").unwrap();
+            assert!(!diagnostics.is_empty(), "{lib}");
+            assert!(
+                diagnostics.iter().all(|d| d.range.start.line == 1),
+                "{diagnostics:?}"
+            );
+            let at = serde_json::json!({
+                "textDocument": {"uri": "file:///main.ts"},
+                "position": {"line": 0, "character": 1},
+            });
+            let hover = project.request("textDocument/hover", at.clone()).unwrap();
+            assert!(
+                hover.to_string().contains("developer.mozilla.org"),
+                "{hover}"
+            );
+            // The reported range selects the declaration in the text that the editor opens.
+            let found = project.request("textDocument/definition", at).unwrap();
+            let link = &found[0];
+            let path = format!("bundled:///libs/lib.{}.d.ts", lib.to_lowercase());
+            assert_eq!(link["targetUri"], path.as_str(), "{found}");
+            let start = &link["targetSelectionRange"]["start"];
+            let text = project.source(&path).unwrap();
+            let line = text
+                .lines()
+                .nth(start["line"].as_u64().unwrap() as usize)
+                .unwrap();
+            let column = start["character"].as_u64().unwrap() as usize;
+            assert!(line[column..].starts_with(name), "{line}");
+        }
     }
 
     #[test]

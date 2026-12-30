@@ -6,7 +6,7 @@ use std::sync::Arc;
 use tsrs_core::{arena::Region, ModuleKind};
 use tsrs_module::{new_resolver, ResolutionHost, ResolverOptions};
 use tsrs_tsoptions::ParseConfigHost;
-use tsrs_vfs::{bundled, FS};
+use tsrs_vfs::FS;
 
 use crate::{absolute, vfs, Sources};
 
@@ -58,7 +58,7 @@ pub(super) fn configured_files(sources: &Sources) -> Option<ConfiguredProgram> {
         .iter()
         .map(|(path, source)| (absolute(path), source.clone()))
         .collect();
-    let fs = Arc::new(bundled::wrap_fs(vfs::SnapshotFs::new(files)));
+    let fs = Arc::new(vfs::SnapshotFs::new(files));
     let owner = OwnedHost(Box::into_raw(Box::new(InputHost(fs))));
     // SAFETY: upstream accepts a static host; `owner` outlives the parsed
     // config and resolver, and we return only owned project-relative paths.

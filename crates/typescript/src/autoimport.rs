@@ -224,7 +224,7 @@ impl RegistryCloneHost for CloneHost {
                 contents: None,
             });
         };
-        let (fields, parseable) = match packagejson::parse(text) {
+        let (fields, parseable) = match packagejson::parse(&text) {
             Ok(fields) => (fields, true),
             Err(_) => (packagejson::Fields::default(), false),
         };
@@ -251,7 +251,7 @@ impl RegistryCloneHost for CloneHost {
                     path: path.clone(),
                     ..Default::default()
                 },
-                text,
+                &text,
                 tsrs_core::ensure_script_kind_from_file_name(file_name),
             );
             tsrs_binder::bind_source_file(file);

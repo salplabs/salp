@@ -2,13 +2,17 @@
 //!
 //! File payloads stay in a path-keyed map for tsrs lookups. Directory listings use a
 //! prebuilt children index (parent → child name vectors) so `get_accessible_entries`
-//! does not scan every file on each probe during program construction.
+//! does not scan every file on each probe during program construction. The standard
+//! library is mounted at `bundled:///libs`.
 use salp_json::Revision;
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::{Arc, Mutex};
 use std::time::SystemTime;
 use tsrs_ls::lsconv::{compute_lsp_line_starts, LSPLineMap};
-use tsrs_vfs::{bundled, Entries, FileInfo, FileMode, FS};
+use tsrs_vfs::{Entries, FileInfo, FileMode, FS};
+
+use crate::library;
 
 /// Keep only the current revision per path. The file set is fixed for the
 /// life of a program, but a successful incremental edit replaces its text.
@@ -34,11 +38,12 @@ impl Inputs {
         Some(source)
     }
 
-    pub(crate) fn text(&mut self, path: &str) -> Option<&str> {
-        if let Some(text) = bundled::embedded_file(path) {
-            return Some(text);
+    pub(crate) fn text(&mut self, path: &str) -> Option<Cow<'_, str>> {
+        if let Some(entry) = library::entry(path) {
+            return entry.read().map(Cow::Owned);
         }
-        Some(self.read(&normalize(path))?)
+        let text: &str = self.read(&normalize(path))?;
+        Some(Cow::Borrowed(text))
     }
 
     pub(crate) fn line_map(&mut self, path: &str) -> Option<Arc<LSPLineMap>> {
@@ -46,8 +51,8 @@ impl Inputs {
             return Some(Arc::clone(map));
         }
         // Unlike FS::read_file, line mapping can borrow the source directly.
-        let (key, map) = if let Some(text) = bundled::embedded_file(path) {
-            (path.to_owned(), compute_lsp_line_starts(text))
+        let (key, map) = if let Some(entry) = library::entry(path) {
+            (path.to_owned(), compute_lsp_line_starts(&entry.read()?))
         } else {
             let key = normalize(path);
             let map = compute_lsp_line_starts(self.read(&key)?);
@@ -128,6 +133,9 @@ impl FS for SnapshotFs {
         true
     }
     fn file_exists(&self, path: &str) -> bool {
+        if let Some(entry) = library::entry(path) {
+            return entry.is_file();
+        }
         self.inputs
             .lock()
             .unwrap_or_else(|e| e.into_inner())
@@ -135,6 +143,9 @@ impl FS for SnapshotFs {
             .contains_key(&normalize(path))
     }
     fn read_file(&self, path: &str) -> Option<String> {
+        if let Some(entry) = library::entry(path) {
+            return entry.read();
+        }
         let mut inputs = self.inputs.lock().unwrap_or_else(|e| e.into_inner());
         let source = inputs.read(&normalize(path))?;
         // tsrs requires an owned String. Copy pieces straight into that allocation.
@@ -143,9 +154,15 @@ impl FS for SnapshotFs {
         Some(text)
     }
     fn directory_exists(&self, path: &str) -> bool {
+        if let Some(entry) = library::entry(path) {
+            return entry.is_directory();
+        }
         self.directories.contains(&normalize(path))
     }
     fn realpath(&self, path: &str) -> String {
+        if library::entry(path).is_some() {
+            return path.to_owned();
+        }
         normalize(path)
     }
     fn write_file(&self, _: &str, _: &str) -> Result<(), String> {
@@ -161,6 +178,9 @@ impl FS for SnapshotFs {
         Err("TypeScript source snapshots are read-only".into())
     }
     fn get_accessible_entries(&self, path: &str) -> Entries {
+        if let Some(entry) = library::entry(path) {
+            return entry.children();
+        }
         let path = normalize(path);
         Entries {
             files: self.child_files.get(&path).cloned().unwrap_or_default(),
@@ -169,6 +189,9 @@ impl FS for SnapshotFs {
         }
     }
     fn stat(&self, path: &str) -> Option<FileInfo> {
+        if let Some(entry) = library::entry(path) {
+            return entry.stat();
+        }
         let path = normalize(path);
         let inputs = self.inputs.lock().unwrap_or_else(|e| e.into_inner());
         let (size, mode) = if let Some(source) = inputs.files.get(&path) {
