@@ -129,6 +129,10 @@ opt-level = 3
 [profile.release.package.salp_cli]
 opt-level = "z"
 
+# Only used to generate shell completion scripts.
+[profile.release.package.clap_complete]
+opt-level = "z"
+
 # Optimized builds for iterating on performance work, never for shipping.
 # Release's thin LTO, single codegen unit and non-incremental builds make a
 # one-line CLI change cost ~100 s to rebuild; this profile takes ~2 s and keeps
