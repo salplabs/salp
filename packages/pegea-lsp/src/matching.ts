@@ -131,6 +131,11 @@ export class Matcher {
     return this.order[this.keys[row]! % this.names.length]!
   }
 
+  /** The name of the first row, if there is one. */
+  get best(): string {
+    return this.names[this.at(0)]!
+  }
+
   filter(typed: string): void {
     if (typed === this.typed) return
     const { names, lower, starts, order, keys } = this

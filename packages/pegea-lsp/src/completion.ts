@@ -14,8 +14,9 @@ import { VirtualList, type ListRow } from './list'
 import { Matcher, matchOffsets } from './matching'
 import { Popup } from './popup'
 import { offsetOf, positionOf } from './positions'
+import type { CompletionItems, CompletionList } from './protocol'
 import type { Snippets } from './snippet'
-import { continuesList, isJson, jsonWordStart, triggerOf } from './triggers'
+import { continuesList, isJson, jsonWordStart, onlyNarrows, triggerOf } from './triggers'
 
 /** The command that opens the menu again after an item was accepted. */
 const SUGGEST_AGAIN = 'editor.action.triggerSuggest'
@@ -38,7 +39,7 @@ export interface CompletionOptions {
 
 /** Items that the server sent, and what is needed to filter them. */
 interface List {
-  readonly items: readonly lsp.CompletionItem[]
+  readonly items: CompletionItems
   readonly defaults: lsp.CompletionList['itemDefaults']
   readonly isIncomplete: boolean
   readonly about: Snapshot
@@ -48,20 +49,22 @@ interface List {
 
 /** Suggests what could come next while the user types. */
 export class Completion {
-  private readonly popup: Popup
-  private readonly details: Popup
-  private readonly rows: VirtualList
-  private list: List | null = null
+  readonly #popup: Popup
+  readonly #details: Popup
+  readonly #rows: VirtualList
+  #list: List | null = null
   /** Where the typed part starts that the names are compared with. It moves with the text. */
-  private from = 0
-  private typed = ''
-  private call: Call<'textDocument/completion'> | null = null
+  #from = 0
+  #typed = ''
+  #call: Call<'textDocument/completion'> | null = null
   /** The caret when the server was asked, which edits move along. */
-  private askedAt = 0
-  private detailsTimer: ReturnType<typeof setTimeout> | undefined
-  private detailsCall: Call<'completionItem/resolve'> | null = null
-  private isAccepting = false
-  private readonly cleanups: (() => void)[]
+  #askedAt = 0
+  /** Where a word goes on that the server knows nothing for, or -1. */
+  #nothingAt = -1
+  #detailsTimer: ReturnType<typeof setTimeout> | undefined
+  #detailsCall: Call<'completionItem/resolve'> | null = null
+  #isAccepting = false
+  readonly #cleanups: (() => void)[]
 
   constructor(
     private readonly view: EditorView,
@@ -70,40 +73,40 @@ export class Completion {
     private readonly snippets: Snippets,
     private readonly options: CompletionOptions = {}
   ) {
-    this.popup = new Popup(view, 'salp-completion')
-    this.details = new Popup(view, 'salp-completion-details')
-    this.details.placement = this.placeDetails
-    this.rows = new VirtualList(this.renderRow, this.selected, index => this.accept(index))
-    this.popup.element.append(this.rows.element)
+    this.#popup = new Popup(view, 'salp-completion')
+    this.#details = new Popup(view, 'salp-completion-details')
+    this.#details.placement = this.#placeDetails
+    this.#rows = new VirtualList(this.#renderRow, this.#selected, index => this.#accept(index))
+    this.#popup.element.append(this.#rows.element)
     const close = () => this.close()
     view.content.addEventListener('focusout', close)
-    this.cleanups = [
-      view.model.subscribe(this.updated),
+    this.#cleanups = [
+      view.model.subscribe(this.#updated),
       () => view.content.removeEventListener('focusout', close)
     ]
   }
 
   get isShown(): boolean {
-    return this.popup.isShown
+    return this.#popup.isShown
   }
 
   dispose(): void {
     this.close()
-    this.popup.dispose()
-    this.details.dispose()
-    for (const cleanup of this.cleanups) cleanup()
+    this.#popup.dispose()
+    this.#details.dispose()
+    for (const cleanup of this.#cleanups) cleanup()
   }
 
   /** Suggests something at the caret, also if nothing was typed. */
   open(): void {
     this.close()
-    this.ask({ triggerKind: INVOKED })
+    this.#ask({ triggerKind: INVOKED })
   }
 
   close(): void {
-    this.call?.cancel()
-    this.call = this.list = null
-    this.hide()
+    this.#call?.cancel()
+    this.#call = this.#list = null
+    this.#hide()
   }
 
   /** Called with every text that was typed, after it is in the document. */
@@ -114,16 +117,27 @@ export class Completion {
     const more = this.options.triggers?.(languageId) ?? ''
     const kind =
       character === '\n' ? null : triggerOf(languageId, character, this.view.model.text, head, more)
+    const list = this.#list
     if (kind === 'character') {
-      this.call?.cancel()
-      return this.ask({ triggerKind: TRIGGER_CHARACTER, triggerCharacter: character })
+      // Whatever starts with `minecraft:` was already found for its first letter.
+      if (
+        /[:/]/.test(character) &&
+        this.isShown &&
+        list!.isInString &&
+        !list!.isIncomplete &&
+        list!.matcher.best.startsWith(this.#typed)
+      )
+        return
+      this.#call?.cancel()
+      return this.#ask({ triggerKind: TRIGGER_CHARACTER, triggerCharacter: character })
     }
-    const { list } = this
-    if (list?.isIncomplete) return this.ask({ triggerKind: INCOMPLETE })
+    if (list?.isIncomplete) return this.#ask({ triggerKind: INCOMPLETE })
     // An answer that is on its way stays right while a word gets longer, and so does a list. When
     // nothing in it matches any more, the server may still know something: many match a single
     // letter with less than a whole word.
-    if (kind === 'word' && !this.isShown && !this.call) this.ask({ triggerKind: INVOKED })
+    if (kind !== 'word') this.#nothingAt = -1
+    else if (!this.isShown && !this.#call && this.#nothingAt !== head)
+      this.#ask({ triggerKind: INVOKED })
   }
 
   /** Handles a key while the menu is open. */
@@ -137,16 +151,16 @@ export class Completion {
     switch (key) {
       case 'ArrowDown':
       case 'ArrowUp':
-        this.rows.move(key === 'ArrowDown' ? 1 : -1)
+        this.#rows.move(key === 'ArrowDown' ? 1 : -1)
         return true
       case 'PageDown':
       case 'PageUp':
-        this.rows.movePage(key === 'PageDown' ? 1 : -1)
+        this.#rows.movePage(key === 'PageDown' ? 1 : -1)
         return true
       case 'Enter':
       case 'Tab':
         if (event.shiftKey) return false
-        this.accept(this.rows.selected)
+        this.#accept(this.#rows.selected)
         return true
       case 'Escape':
         this.close()
@@ -157,89 +171,111 @@ export class Completion {
 
   /** Accepts the selected item if the character that was typed says so. */
   onText(text: string): boolean {
-    if (!this.isShown || text.length !== 1 || !this.typed) return false
-    const { items, defaults } = this.list!
-    const item = items[this.list!.matcher.at(this.rows.selected)]!
-    if ((item.commitCharacters ?? defaults?.commitCharacters)?.includes(text))
-      this.accept(this.rows.selected)
+    if (!this.isShown || text.length !== 1 || !this.#typed) return false
+    const { commitCharacters } = this.#itemAt(this.#rows.selected)
+    if ((commitCharacters ?? this.#list!.defaults?.commitCharacters)?.includes(text))
+      this.#accept(this.#rows.selected)
     return false
   }
 
-  private readonly updated = ({ changes }: Update): void => {
-    if ((!this.list && !this.call) || this.isAccepting) return
+  readonly #updated = ({ changes }: Update): void => {
+    if (this.#nothingAt >= 0 && changes.length) {
+      const [{ from, to, insert }] = changes as [Change]
+      const isTyped = changes.length === 1 && from === this.#nothingAt && to === from
+      this.#nothingAt = isTyped ? to + insert.length : -1
+    }
+    if ((!this.#list && !this.#call) || this.#isAccepting) return
     const { selection } = this.view.model
     const { head } = mainRange(selection)
     if (!changes.length) {
       // Only the selection changed. It also does when a bracket is stepped over.
-      if (!isCaret(mainRange(selection)) || head < this.from || head !== this.askedAt) this.close()
+      if (!isCaret(mainRange(selection)) || head < this.#from || head !== this.#askedAt)
+        this.close()
       return
     }
     const { from, to } = changes[0]!
     // Deleting beyond the start of the word ends it.
-    if (from < this.from && to >= this.from) return this.close()
-    this.from = mapPosition(this.from, changes, -1)
-    this.askedAt = head
-    this.filter()
+    if (from < this.#from && to >= this.#from) return this.close()
+    this.#from = mapPosition(this.#from, changes, -1)
+    this.#askedAt = head
+    this.#filter()
   }
 
-  private ask(context: lsp.CompletionContext): void {
+  #ask(context: lsp.CompletionContext): void {
     const { selection, text } = this.view.model
     const main = mainRange(selection)
     if (selection.ranges.length > 1 && !selection.ranges.every(isCaret)) return
     const about = this.file.snapshot()
-    this.askedAt = main.head
-    if (!this.list) this.from = main.head
+    this.#askedAt = main.head
+    this.#nothingAt = -1
+    if (!this.#list) this.#from = main.head
     const extra = this.options.extra?.(main.head)
-    if (extra) return this.show(extra, about, main.head)
-    this.call?.cancel()
-    this.call = this.connection.request('textDocument/completion', {
+    if (extra) return this.#show(extra, about, main.head)
+    this.#call?.cancel()
+    this.#call = this.connection.request('textDocument/completion', {
       textDocument: { uri: this.file.uri },
       position: positionOf(text, main.head),
       context
     })
-    void this.receive(this.call, about, main.head)
+    void this.#receive(this.#call, about, main.head)
   }
 
-  private async receive(
+  async #receive(
     call: Call<'textDocument/completion'>,
     about: Snapshot,
     position: number
   ): Promise<void> {
     const answer = await call.orUndefined()
-    if (this.call !== call) return
-    this.call = null
+    if (this.#call !== call) return
+    this.#call = null
     const list = Array.isArray(answer) ? { isIncomplete: false, items: answer } : answer
     const isOld = about.text !== this.view.model.text
     if (list?.items.length) {
-      this.show(list, about, position)
+      this.#show(list, about, position)
       // What was typed in the meantime can match something that the server left out.
-      if (isOld && this.list && (list.isIncomplete || !this.isShown))
-        this.ask({ triggerKind: INCOMPLETE })
-    } else if (isOld && this.isInWord()) this.ask({ triggerKind: INVOKED })
+      if (isOld && this.#list && (list.isIncomplete || !this.isShown))
+        this.#ask({ triggerKind: INCOMPLETE })
+      return
+    }
+    const isNothing =
+      answer !== undefined &&
+      onlyNarrows(this.file.languageId) &&
+      wordStart(about.text, position) < position
+    if (isOld && this.#isInWord() && !isNothing) return this.#ask({ triggerKind: INVOKED })
+    if (isNothing) this.#nothingAt = this.#askedAt
     // A list without matches stays, because deleting a character can bring it back.
-    else if (!this.list || this.isShown) this.close()
+    if (!this.#list || this.isShown) this.close()
   }
 
-  private isInWord(): boolean {
+  #isInWord(): boolean {
     const { text, selection } = this.view.model
-    const typed = text.slice(this.from, Math.max(this.from, mainRange(selection).head))
+    const typed = text.slice(this.#from, Math.max(this.#from, mainRange(selection).head))
     return !!typed && continuesList(this.file.languageId, typed, false)
   }
 
-  private show(answer: lsp.CompletionList, about: Snapshot, position: number): void {
+  #show(answer: CompletionList, about: Snapshot, position: number): void {
     const { items, itemDefaults: defaults, isIncomplete } = answer
     const { text } = about
     const isJsonFile = isJson(this.file.languageId)
-    let { start, names } = namesOf(items, defaults, about, position)
+    const shapeAt = (index: number) => items.shapeAt?.(index) ?? items.at(index)!
+    const order = new Int32Array(items.length).map((_, i) => i)
+    const labels = items.labels ?? Array.from(order, i => items.at(i)!.label)
+    let { start, names } = namesOf(
+      items.names ?? labels.map((label, i) => shapeAt(i).filterText ?? label),
+      index => rangeOfItem(shapeAt(index), defaults)?.start,
+      about,
+      position
+    )
     if (isJsonFile) start = jsonWordStart(text, position, start)
     const at = this.file.offsetAt(about, positionOf(text, start), -1)
     if (at < 0) return this.close()
-    this.from = at
-    const keys = items.map(item => item.sortText ?? item.label)
-    const order = new Int32Array(items.length).map((_, i) => i)
-    if (keys.some((key, i) => keys[i - 1]! > key))
-      order.sort((a, b) => +(keys[a]! > keys[b]!) - +(keys[a]! < keys[b]!))
-    this.list = {
+    this.#from = at
+    if (!items.isSorted) {
+      const keys = labels.map((label, i) => shapeAt(i).sortText ?? label)
+      if (keys.some((key, i) => keys[i - 1]! > key))
+        order.sort((a, b) => +(keys[a]! > keys[b]!) - +(keys[a]! < keys[b]!))
+    }
+    this.#list = {
       items,
       defaults,
       isIncomplete,
@@ -247,92 +283,96 @@ export class Completion {
       matcher: new Matcher(
         names,
         order,
-        items.findIndex(item => item.preselect)
+        labels.findIndex((_, i) => shapeAt(i).preselect)
       ),
       isInString: isJsonFile && start > 0 && text.slice(start - 1, start) === '"'
     }
-    this.filter()
+    this.#filter()
   }
 
   /** Compares the names with what is in front of the caret now. */
-  private filter(): void {
-    const { list } = this
+  #filter(): void {
+    const list = this.#list
     if (!list) return
     const { text, selection } = this.view.model
     const { head } = mainRange(selection)
-    if (head < this.from || head - this.from > 256) return this.close()
-    this.typed = text.slice(this.from, head)
-    if (!continuesList(this.file.languageId, this.typed, list.isInString)) return this.close()
+    if (head < this.#from || head - this.#from > 256) return this.close()
+    this.#typed = text.slice(this.#from, head)
+    if (!continuesList(this.file.languageId, this.#typed, list.isInString)) return this.close()
     const { matcher } = list
-    matcher.filter(this.typed)
+    matcher.filter(this.#typed)
     // Nothing matches, but deleting a character can bring the list back.
-    if (!matcher.count) return this.hide()
+    if (!matcher.count) return this.#hide()
     const isNew = !this.isShown
-    this.rows.reset(matcher.count)
-    this.popup.show(this.from, false)
-    if (isNew) this.view.textbox.setAttribute('aria-controls', this.rows.element.id)
-    this.selected()
+    this.#rows.reset(matcher.count)
+    this.#popup.show(this.#from, false)
+    if (isNew) this.view.textbox.setAttribute('aria-controls', this.#rows.element.id)
+    this.#selected()
   }
 
-  private hideDetails(): void {
-    clearTimeout(this.detailsTimer)
-    this.detailsCall?.cancel()
-    this.detailsCall = null
-    this.details.hide()
+  #hideDetails(): void {
+    clearTimeout(this.#detailsTimer)
+    this.#detailsCall?.cancel()
+    this.#detailsCall = null
+    this.#details.hide()
   }
 
-  private hide(): void {
-    this.hideDetails()
+  #hide(): void {
+    this.#hideDetails()
     if (!this.isShown) return
-    this.popup.hide()
+    this.#popup.hide()
     this.view.textbox.removeAttribute('aria-controls')
     this.view.textbox.removeAttribute('aria-activedescendant')
   }
 
-  private itemAt(row: number): lsp.CompletionItem {
-    const { items, matcher } = this.list!
-    return items[matcher.at(row)]!
+  #itemAt(row: number): lsp.CompletionItem {
+    const { items, matcher } = this.#list!
+    return items.at(matcher.at(row))!
   }
 
-  private readonly renderRow = ({ element, icon, label, detail }: ListRow, row: number): void => {
-    const item = this.itemAt(row)
+  readonly #renderRow = ({ element, icon, label, detail }: ListRow, row: number): void => {
+    const item = this.#itemAt(row)
     const isDeprecated = item.deprecated || item.tags?.includes(DEPRECATED)
     element.classList.toggle('salp-list-deprecated', !!isDeprecated)
     this.options.renderIcon?.(icon, item.kind ?? 0)
-    renderMatch(label, item.label, matchOffsets(item.label, this.typed))
+    renderMatch(label, item.label, matchOffsets(item.label, this.#typed))
     if (item.labelDetails?.detail) label.append(item.labelDetails.detail)
     detail.textContent = item.detail ?? item.labelDetails?.description ?? ''
   }
 
-  private readonly selected = (): void => {
-    this.view.textbox.setAttribute('aria-activedescendant', this.rows.selectedId)
-    this.hideDetails()
+  readonly #selected = (): void => {
+    this.view.textbox.setAttribute('aria-activedescendant', this.#rows.selectedId)
+    this.#hideDetails()
     if (this.options.renderMarkup)
-      this.detailsTimer = setTimeout(() => void this.showDetails(), DELAY_BEFORE_DETAILS)
+      this.#detailsTimer = setTimeout(() => void this.#showDetails(), DELAY_BEFORE_DETAILS)
   }
 
-  private async showDetails(): Promise<void> {
-    const item = this.itemAt(this.rows.selected)
+  async #showDetails(): Promise<void> {
+    const { matcher } = this.#list!
+    const { selected } = this.#rows
+    const item = this.#itemAt(selected)
+    const index = matcher.at(selected)
     let { documentation } = item
     if (!documentation && item.data != null) {
       const call = this.connection.request('completionItem/resolve', item)
-      this.detailsCall = call
+      this.#detailsCall = call
       documentation = (await call.orUndefined())?.documentation
-      if (this.detailsCall !== call) return
-      this.detailsCall = null
+      if (this.#detailsCall !== call) return
+      this.#detailsCall = null
     }
     if (!documentation) return
     const content = await this.options.renderMarkup!(documentation)
-    if (!this.isShown || this.itemAt(this.rows.selected) !== item) return
+    if (!this.isShown || this.#list!.matcher !== matcher) return
+    if (matcher.at(this.#rows.selected) !== index) return
     content.classList.add('salp-popup-text')
-    this.details.element.replaceChildren(content)
-    this.details.show(this.from, false)
+    this.#details.element.replaceChildren(content)
+    this.#details.show(this.#from, false)
   }
 
   /** Beside the menu if there is room, and else above or below it. */
-  private readonly placeDetails = (width: number, height: number): void => {
-    const menu = this.popup.element.getBoundingClientRect()
-    const { element } = this.details
+  readonly #placeDetails = (width: number, height: number): void => {
+    const menu = this.#popup.element.getBoundingClientRect()
+    const { element } = this.#details
     const isRight = menu.right + width + 4 <= innerWidth
     if (!isRight && menu.left - width - 4 < 0) {
       const top = menu.bottom + height + 4 <= innerHeight ? menu.bottom + 4 : menu.top - height - 4
@@ -341,10 +381,11 @@ export class Completion {
       element.style.transform = `translate(${isRight ? menu.right + 4 : menu.left - width - 4}px,${Math.max(0, Math.min(menu.top, innerHeight - height))}px)`
   }
 
-  private accept(row: number): void {
-    const { about, defaults } = this.list!
-    const item = this.itemAt(row)
-    const { file, view, from: typedFrom } = this
+  #accept(row: number): void {
+    const { about, defaults } = this.#list!
+    const item = this.#itemAt(row)
+    const { file, view } = this
+    const typedFrom = this.#from
     const { model } = view
     const { head } = mainRange(model.selection)
     const range = rangeOfItem(item, defaults)
@@ -376,12 +417,12 @@ export class Completion {
     const format = item.insertTextFormat ?? defaults?.insertTextFormat
     const keepsIndent = (item.insertTextMode ?? defaults?.insertTextMode) === AS_IS
     this.close()
-    this.isAccepting = true
+    this.#isAccepting = true
     // Text without stops goes the same way, apart from its dollar signs.
     const template = format === SNIPPET ? text : text.replace(/[$}\\]/g, '\\$&')
     this.snippets.insert(places, template, { others, keepsIndent })
-    this.isAccepting = false
-    if (item.command?.command === SUGGEST_AGAIN) this.ask({ triggerKind: INVOKED })
+    this.#isAccepting = false
+    if (item.command?.command === SUGGEST_AGAIN) this.#ask({ triggerKind: INVOKED })
     else if (item.command)
       void this.connection.request('workspace/executeCommand', item.command).orUndefined()
   }
@@ -410,17 +451,16 @@ function wordStart(text: Snapshot['text'], position: number): number {
  * out. Otherwise it is the earliest.
  */
 function namesOf(
-  items: readonly lsp.CompletionItem[],
-  defaults: lsp.CompletionList['itemDefaults'],
+  names: readonly string[],
+  startAt: (index: number) => lsp.Position | undefined,
   { text }: Snapshot,
   position: number
-): { start: number; names: string[] } {
-  const names = items.map(item => item.filterText ?? item.label)
+): { start: number; names: readonly string[] } {
   const wordFrom = wordStart(text, position)
   let previous: lsp.Position | undefined
   let offset = wordFrom
-  const startOf = (item: lsp.CompletionItem) => {
-    const start = rangeOfItem(item, defaults)?.start
+  const startOf = (index: number) => {
+    const start = startAt(index)
     if (!start) return wordFrom
     if (previous?.line !== start.line || previous.character !== start.character) {
       previous = start
@@ -431,8 +471,8 @@ function namesOf(
   let earliest = position
   let latest = 0
   // Nearly all items have the same range, often even the same object.
-  for (let index = 0; index < items.length; index++) {
-    const start = startOf(items[index]!)
+  for (let index = 0; index < names.length; index++) {
+    const start = startOf(index)
     if (start < earliest) earliest = start
     if (start > latest) latest = start
   }
@@ -441,7 +481,7 @@ function namesOf(
   const shorter: string[] = []
   for (let index = 0; index < names.length; index++) {
     const name = names[index]!
-    const start = startOf(items[index]!)
+    const start = startOf(index)
     const rest = start < latest ? textAfter(name, skipped.slice(start - earliest)) : name
     if (rest === null) return { start: earliest, names }
     shorter.push(rest)

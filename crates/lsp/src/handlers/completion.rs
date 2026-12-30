@@ -1,5 +1,7 @@
 //! Completion and completion-resolution requests.
 
+mod packed;
+
 use crate::completion::{CompletionResolveData, ItemDefaults, ScriptCompletionOrigin};
 use crate::{Dispatcher, Language};
 use lsp_types::{

@@ -20,4 +20,4 @@ export {
 export { changesFrom, type FileCommands, type FormatOptions, type Rename } from './edits'
 export { Hover, sectionHover, type HoverSection, type HoverSource } from './hover'
 export { Popup } from './popup'
-export type { Requests } from './protocol'
+export type { CompletionItems, Requests } from './protocol'

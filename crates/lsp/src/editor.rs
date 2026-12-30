@@ -1,11 +1,14 @@
-//! The two frequent messages in a language-service frame. JSON-RPC is
+//! The frequent messages in a language-service frame. JSON-RPC is
 //! still accepted, including for mixed ordered batches and extension calls.
-use crate::{Dispatcher, Outbound};
+use crate::{Dispatcher, Language, Outbound};
 use lsp_types::{
-    DidChangeTextDocumentParams, Position, Range, TextDocumentContentChangeEvent,
-    VersionedTextDocumentIdentifier,
+    CompletionContext, CompletionParams, CompletionTriggerKind, DidChangeTextDocumentParams,
+    Position, Range, TextDocumentContentChangeEvent, TextDocumentIdentifier,
+    TextDocumentPositionParams, VersionedTextDocumentIdentifier,
 };
 use serde_json::Value;
+
+const COMPLETION: &str = "textDocument/completion";
 
 #[derive(Debug)]
 pub enum EditorMessage {
@@ -16,6 +19,27 @@ pub enum EditorMessage {
         uri: lsp_types::Uri,
         range: Range,
     },
+    Completion {
+        id: u32,
+        params: CompletionParams,
+    },
+}
+
+/// An answer to an [`EditorMessage`].
+#[derive(Debug)]
+pub enum EditorReply {
+    Rpc(Outbound),
+    /// A packed menu. Only binary completion requests are answered with it.
+    Menu(Vec<u8>),
+}
+
+impl EditorReply {
+    pub fn into_editor_bytes(self) -> Vec<u8> {
+        match self {
+            Self::Rpc(message) => message.into_editor_bytes(),
+            Self::Menu(bytes) => bytes,
+        }
+    }
 }
 
 impl EditorMessage {
@@ -55,6 +79,30 @@ impl EditorMessage {
                 uri,
                 range,
             }),
+            // The end of the range has the kind and character of the trigger.
+            3 if text.is_empty() => Ok(Self::Completion {
+                id: word(2),
+                params: CompletionParams {
+                    text_document_position: TextDocumentPositionParams {
+                        text_document: TextDocumentIdentifier { uri },
+                        position: range.start,
+                    },
+                    context: Some(CompletionContext {
+                        trigger_kind: match range.end.line {
+                            1 => CompletionTriggerKind::INVOKED,
+                            2 => CompletionTriggerKind::TRIGGER_CHARACTER,
+                            3 => CompletionTriggerKind::TRIGGER_FOR_INCOMPLETE_COMPLETIONS,
+                            _ => return Err(invalid()),
+                        },
+                        trigger_character: match range.end.character {
+                            0 => None,
+                            code => Some(char::from_u32(code).ok_or_else(invalid)?.into()),
+                        },
+                    }),
+                    work_done_progress_params: Default::default(),
+                    partial_result_params: Default::default(),
+                },
+            }),
             _ => Err(invalid()),
         }
     }
@@ -63,6 +111,7 @@ impl EditorMessage {
             Self::Rpc(v) => v.get("method")?.as_str(),
             Self::Edit(_) => Some("textDocument/didChange"),
             Self::Colors { .. } => Some("textDocument/semanticTokens/range"),
+            Self::Completion { .. } => Some(COMPLETION),
         }
     }
     pub fn uri(&self) -> Option<&str> {
@@ -70,13 +119,27 @@ impl EditorMessage {
             Self::Rpc(v) => v.pointer("/params/textDocument/uri")?.as_str(),
             Self::Edit(p) => Some(p.text_document.uri.as_str()),
             Self::Colors { uri, .. } => Some(uri.as_str()),
+            Self::Completion { params, .. } => {
+                Some(params.text_document_position.text_document.uri.as_str())
+            }
         }
     }
 }
 
 impl Dispatcher {
-    pub fn handle_editor(&mut self, message: EditorMessage) -> Vec<Outbound> {
-        match message {
+    pub fn handle_editor(&mut self, message: EditorMessage) -> Vec<EditorReply> {
+        let replies = match message {
+            EditorMessage::Completion { id, params } => {
+                let uri = &params.text_document_position.text_document.uri;
+                let language = self.analysis.supported_document(uri.as_str());
+                if !language.is_some_and(|(language, _)| language == Language::Script) {
+                    return vec![EditorReply::Menu(self.completion(params).pack(id))];
+                }
+                // The TypeScript compiler answers with JSON of its own.
+                self.handle_deferred_encoded(serde_json::json!({
+                    "jsonrpc": crate::rpc::JSONRPC, "id": id, "method": COMPLETION, "params": params
+                }))
+            }
             EditorMessage::Rpc(v) => self.handle_deferred_encoded(v),
             EditorMessage::Edit(params) => {
                 self.defer_diagnostics = true;
@@ -87,7 +150,7 @@ impl Dispatcher {
             EditorMessage::Colors { id, uri, range } => {
                 let uri = uri.to_string();
                 let Some((_, version)) = self.analysis.supported_document(&uri) else {
-                    return vec![Outbound::colors(id, &[])];
+                    return vec![EditorReply::Rpc(Outbound::colors(id, &[]))];
                 };
                 if cfg!(target_arch = "wasm32") {
                     let data = self.analysis.semantic_token_data(
@@ -97,7 +160,7 @@ impl Dispatcher {
                             (range.end.line, range.end.character),
                         )),
                     );
-                    return vec![Outbound::colors(id, &data)];
+                    return vec![EditorReply::Rpc(Outbound::colors(id, &data))];
                 }
                 let due = self
                     .diagnostics
@@ -116,6 +179,7 @@ impl Dispatcher {
                 );
                 Vec::new()
             }
-        }
+        };
+        replies.into_iter().map(EditorReply::Rpc).collect()
     }
 }

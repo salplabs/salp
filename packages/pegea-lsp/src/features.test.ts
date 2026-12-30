@@ -256,6 +256,96 @@ it('asks again when nothing in a list matches any more, and keeps it for deletin
   expect(shown()).toEqual(['blightbound:seal_wound'])
 })
 
+it('narrows a complete list of names behind their namespace without asking', async () => {
+  const { type, answer, requests, shown, press, model } = await open('{ "": 1 }', { caret: 3 })
+  type('m')
+  await answer([{ label: 'minecraft:pig' }, { label: 'minecraft:cow' }, { label: 'my:a/b' }])
+  type('inecraft:')
+  expect(requests()).toBe(1)
+  expect(shown()).toEqual(['minecraft:cow', 'minecraft:pig'])
+  type('p')
+  press('Enter')
+  expect(model.text.toString()).toBe('{ "minecraft:pig": 1 }')
+  expect(requests()).toBe(1)
+})
+
+it.each([
+  ['the list is incomplete', 'm', 'inecraft:', { isIncomplete: true }, '{ "" }'],
+  ['no name goes on like that', 'p', ':', {}, '{ "" }'],
+  ['the names are not of a whole string', 'm', 'inecraft:', {}, '{ x }']
+])('asks at a namespace if %s', async (_, first, rest, list, text) => {
+  const { type, answer, server } = await open(text, { caret: 3 })
+  type(first)
+  await answer([{ label: 'minecraft:pig' }], list)
+  type(rest)
+  expect(server.last('textDocument/completion').context.triggerCharacter).toBe(':')
+})
+
+it('asks once for a word that the server knows nothing for', async () => {
+  const { type, answer, requests, model } = await open('{ "" }', { caret: 3 })
+  type('m')
+  await answer([])
+  type('y')
+  type('cow')
+  expect(requests()).toBe(1)
+  // Another word, a changed one and one that starts a list can have something.
+  type(' p')
+  expect(requests()).toBe(2)
+  await answer([])
+  type('i')
+  expect(requests()).toBe(2)
+  const { head } = mainRange(model.selection)
+  model.edit({ changes: [{ from: head - 1, to: head, insert: model.text.create('') }] })
+  type('i')
+  expect(requests()).toBe(3)
+  type('g')
+  await answer([])
+  expect(requests()).toBe(3)
+  type('s')
+  expect(requests()).toBe(3)
+  type('/')
+  expect(requests()).toBe(4)
+})
+
+it('asks again for a word if a request failed, or if an extension decides', async () => {
+  const { type, server, requests } = await open('{ "" }', { caret: 3 })
+  type('m')
+  server.fail('textDocument/completion', -32801)
+  await vi.advanceTimersByTimeAsync(0)
+  type('y')
+  expect(requests()).toBe(2)
+  const other = await open('', { languageId: 'own' })
+  other.type('m')
+  await other.answer([])
+  other.type('y')
+  expect(other.requests()).toBe(2)
+})
+
+it('makes only the items of a shared list that someone looks at', async () => {
+  const { type, server, press, model, shown } = await open('{ "" }', { caret: 3 })
+  type('a')
+  const range = { start: { line: 0, character: 2 }, end: { line: 0, character: 5 } }
+  const shape = { label: '', textEdit: { range, newText: '' }, insertTextFormat: 2 as const }
+  const labels = Array.from({ length: 5000 }, (_, index) => `a${index}`)
+  const at = vi.fn((index: number) => ({
+    ...shape,
+    label: labels[index]!,
+    textEdit: { range, newText: `"${labels[index]}": $1` },
+    data: index
+  }))
+  const items = { length: 5000, labels, isSorted: true, shapeAt: () => shape, at }
+  server.answer('textDocument/completion', { isIncomplete: false, items })
+  await vi.advanceTimersByTimeAsync(20)
+  expect(shown()).toHaveLength(12)
+  expect(at.mock.calls.length).toBeLessThan(30)
+  await vi.advanceTimersByTimeAsync(100)
+  expect(server.last('completionItem/resolve').data).toBe(0)
+  type('4999')
+  expect(shown()).toEqual(['a4999'])
+  press('Enter')
+  expect(model.text.toString()).toBe('{ "a4999":  }')
+})
+
 it('closes the menu when the caret goes elsewhere, and at Escape', async () => {
   const { type, answer, shown, press, model, requests } = await open('{ "" }', { caret: 3 })
   type('a')

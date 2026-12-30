@@ -2,13 +2,27 @@ import type * as lsp from 'vscode-languageserver-protocol'
 
 type At = lsp.TextDocumentPositionParams
 
+/**
+ * What a list offers. A plain array is one, too. A transport can send items that share most of
+ * what they say, and only make those that someone looks at.
+ */
+export interface CompletionItems {
+  readonly length: number
+  at(index: number): lsp.CompletionItem | undefined
+  readonly labels?: readonly string[]
+  /** What an item has besides its label, detail and text. The same object if others have it too. */
+  shapeAt?(index: number): lsp.CompletionItem
+  /** The texts to filter by, if they are not the labels. */
+  readonly names?: readonly string[]
+  /** Whether the items are in order, whatever their shapes say. */
+  readonly isSorted?: boolean
+}
+export type CompletionList = Omit<lsp.CompletionList, 'items'> & { items: CompletionItems }
+
 /** The requests that the client sends: what goes in, and what comes back. */
 export interface Requests {
   initialize: [lsp.InitializeParams, lsp.InitializeResult]
-  'textDocument/completion': [
-    lsp.CompletionParams,
-    lsp.CompletionItem[] | lsp.CompletionList | null
-  ]
+  'textDocument/completion': [lsp.CompletionParams, lsp.CompletionItem[] | CompletionList | null]
   'completionItem/resolve': [lsp.CompletionItem, lsp.CompletionItem]
   'textDocument/hover': [At, lsp.Hover | null]
   'textDocument/signatureHelp': [lsp.SignatureHelpParams, lsp.SignatureHelp | null]

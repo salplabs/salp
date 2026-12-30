@@ -1,4 +1,4 @@
-import { editorCommand, tokenAnswer } from './lspBinary'
+import { binaryAnswer, completionCommand, editorCommand } from './lspBinary'
 import type { LanguageQuery, LanguageRequest } from '@salpland/protocol'
 import {
   beginOwnershipClose,
@@ -74,7 +74,7 @@ function encodeMessages(messages: (string | Uint8Array)[]): Uint8Array[] {
 function decodeBatch(batch: { messages: Uint8Array[]; pending: boolean }): LspMessageBatch {
   return {
     messages: batch.messages.map(message =>
-      message[0] === 255 ? tokenAnswer(message) : decoder.decode(message)
+      message[0] === 255 ? binaryAnswer(message) : decoder.decode(message)
     ),
     pending: batch.pending
   }
@@ -165,6 +165,18 @@ export async function openLanguageSession(
         if (!bytes) return false
         if (acceptsWork(life) && !failure)
           transport.sendQueue.send(bytes, { method: 'textDocument/didChange', uri })
+        return true
+      },
+      'textDocument/completion'(
+        { textDocument: { uri }, position, context, workDoneToken, partialResultToken },
+        id
+      ) {
+        if (workDoneToken !== undefined || partialResultToken !== undefined) return false
+        const { triggerKind, triggerCharacter } = context ?? {}
+        const bytes = completionCommand(uri, position, id, triggerKind, triggerCharacter)
+        if (!bytes) return false
+        if (acceptsWork(life) && !failure)
+          transport.sendQueue.send(bytes, { method: 'textDocument/completion', uri, id })
         return true
       },
       'textDocument/semanticTokens/range'(

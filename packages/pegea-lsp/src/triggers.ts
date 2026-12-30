@@ -21,6 +21,12 @@ const LETTER = /[a-zA-Z_]/
 
 export const isJson = (languageId: string) => languageId === 'json' || languageId === 'jsonc'
 
+/**
+ * Whether the server finds nothing for a longer word if it finds nothing for its start. Its own
+ * languages all compare names by the same rules. Those of extensions do what they want.
+ */
+export const onlyNarrows = (languageId: string) => languageId in TRIGGERS
+
 export type TriggerKind = 'character' | 'word' | null
 
 /** What typing a character means for suggestions. `more` has triggers of an extension's language. */

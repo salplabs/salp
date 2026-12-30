@@ -414,13 +414,17 @@ it('orders a packed edit before viewport colors and delivers the packed reply', 
   expect(
     connection.commands!['textDocument/semanticTokens/range']!({ textDocument, range }, 7)
   ).toBe(true)
+  const complete = connection.commands!['textDocument/completion']!
+  expect(complete({ textDocument, position: range.start, workDoneToken: 1 }, 8)).toBe(false)
+  expect(complete({ textDocument, position: range.start }, 8)).toBe(true)
   await vi.waitFor(() =>
     expect(received).toHaveBeenCalledWith({
       id: 7,
       result: { data: Uint8Array.of(0, 2, 1, 3, 0) }
     })
   )
-  expect(tags).toEqual([1, 2])
+  // The menu lets the colors wait.
+  expect(tags).toEqual([1, 3, 2])
   unsubscribe()
   await connection.dispose()
 })
