@@ -4866,6 +4866,7 @@ dependencies = [
  "camino",
  "criterion",
  "futures-util",
+ "libc",
  "lsp-types",
  "memchr",
  "miette",

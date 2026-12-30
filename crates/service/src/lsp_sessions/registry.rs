@@ -365,6 +365,7 @@ impl LanguageSessions {
                     let mut state = LspSessionState::new(server, root_uri_for_init.clone());
                     state.bind_sources(sources_for_init, id.clone());
                     let progress = state.track_seed();
+                    salp_analysis::priority::enter();
                     Ok((state, (root_uri_for_init, config_source, progress)))
                 })
             })
@@ -663,7 +664,7 @@ impl LanguageSessions {
                 &actor,
                 &session_id,
                 "request",
-                Turn::Ordered,
+                Turn::Request,
                 move |state| {
                     Box::pin(async move {
                         let batch = state.send_editor_batch(messages)?;

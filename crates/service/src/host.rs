@@ -386,10 +386,13 @@ pub(crate) fn spawn_default_worker(name: &str, task: WorkerTask) -> Result<(), H
     std::thread::Builder::new()
         .name(name.to_owned())
         .spawn(move || {
-            match tokio::runtime::Builder::new_current_thread()
-                .enable_all()
-                .build()
-            {
+            let mut runtime = tokio::runtime::Builder::new_current_thread();
+            // Only threads that answer the editor have a priority to change.
+            #[cfg(feature = "language")]
+            runtime
+                .on_thread_park(salp_analysis::priority::waiting)
+                .on_thread_unpark(salp_analysis::priority::woken);
+            match runtime.enable_all().build() {
                 Ok(runtime) => runtime.block_on(task()),
                 Err(error) => eprintln!("salp worker runtime failed to start: {error}"),
             }

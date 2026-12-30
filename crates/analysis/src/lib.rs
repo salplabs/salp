@@ -28,6 +28,7 @@ mod mcfunction;
 mod molang_arguments;
 mod molang_variables;
 mod navigation;
+pub mod priority;
 mod project;
 pub mod queries;
 mod render_controller_names;

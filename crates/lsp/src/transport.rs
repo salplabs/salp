@@ -9,6 +9,8 @@ use std::{
 };
 
 use lsp_server::Message;
+#[cfg(all(feature = "native", not(target_arch = "wasm32")))]
+use salp_analysis::priority;
 use serde_json::Value;
 use thiserror::Error;
 
@@ -72,8 +74,8 @@ pub async fn run_stdio() -> Result<(), ServerError> {
     let waker = std::task::Waker::from(std::sync::Arc::new(WakeSender(message_sender.clone())));
     let mut wake = server.background_wake().subscribe();
     thread::spawn(move || {
-        let stdin = std::io::stdin();
-        let mut input = std::io::BufReader::new(stdin.lock());
+        priority::enter();
+        let mut input = std::io::BufReader::new(RequestInput(std::io::stdin().lock()));
         loop {
             match read_message(&mut input) {
                 Ok(Some(message)) => {
@@ -98,6 +100,7 @@ pub async fn run_stdio() -> Result<(), ServerError> {
             }
         }
     });
+    priority::enter();
     // Sleep until the earliest scheduler deadline instead of ticking: a
     // debounced result goes out when due, and idle waits cost nothing.
     // Worker completions arrive as `Incoming::Wake`. The fallback only bounds
@@ -111,14 +114,18 @@ pub async fn run_stdio() -> Result<(), ServerError> {
         }
         // Idle servers sleep until input arrives. Poll only while there is
         // actual deferred work, and bound each background dispatch turn.
-        let incoming = if server.has_deferred_work() {
-            let wait = until_poll(&server, poll_now, fallback);
+        let deferred = server
+            .has_deferred_work()
+            .then(|| until_poll(&server, poll_now, fallback));
+        priority::waiting();
+        let incoming = if let Some(wait) = deferred {
             message_receiver.recv_timeout(crate::timer_slice(wait))
         } else {
             message_receiver
                 .recv()
                 .map_err(|_| mpsc::RecvTimeoutError::Disconnected)
         };
+        priority::woken();
         match incoming {
             Ok(Incoming::Message(Ok(Some(message)))) => {
                 // Progress such as a guest compile goes out while it runs;
@@ -161,6 +168,7 @@ pub async fn run_stdio() -> Result<(), ServerError> {
         // resetting a recv_timeout after each keystroke can starve analysis.
         // Messages may have scheduled earlier work, so ask again after each.
         if server.has_deferred_work() && until_poll(&server, poll_now, fallback).is_zero() {
+            priority::long_work();
             let polled = Instant::now();
             for response in
                 server.poll_encoded_diagnostics_with_budget(false, Some(DEFERRED_POLL_BUDGET))
@@ -174,6 +182,20 @@ pub async fn run_stdio() -> Result<(), ServerError> {
         }
     }
     Ok(())
+}
+
+/// Standard input, read by a request thread.
+#[cfg(all(feature = "native", not(target_arch = "wasm32")))]
+struct RequestInput<R>(R);
+
+#[cfg(all(feature = "native", not(target_arch = "wasm32")))]
+impl<R: std::io::Read> std::io::Read for RequestInput<R> {
+    fn read(&mut self, buffer: &mut [u8]) -> std::io::Result<usize> {
+        priority::waiting();
+        let read = self.0.read(buffer);
+        priority::woken();
+        read
+    }
 }
 
 /// Background work started per poll before the loop reads input again.

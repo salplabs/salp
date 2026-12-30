@@ -41,6 +41,8 @@ miette.workspace = true
 web-time = { workspace = true }
 xxhash-rust = { workspace = true }
 
+[target.'cfg(target_os = "macos")'.dependencies]
+libc = "0.2"
 
 [dev-dependencies]
 criterion.workspace = true
