@@ -102,7 +102,7 @@ struct CapturedDocument {
     shadowed: Option<String>,
     active: bool,
     version: i32,
-    text: Arc<str>,
+    text: salp_source::Revision,
 }
 
 type OpenDocuments = Arc<[CapturedDocument]>;
@@ -194,7 +194,7 @@ impl CapturedInputs {
                 |(previous, (uri, document))| {
                     &previous.uri == uri
                         && previous.version == document.version
-                        && Arc::ptr_eq(&previous.text, &document.text)
+                        && previous.text.same(&document.text)
                 },
             );
         if self.project_revision == analysis.project_revision && !documents_changed {
@@ -266,7 +266,7 @@ impl CapturedInputs {
 
 /// A live editor wins over a disk spelling shadowed by another editor.
 fn open_sources(documents: &[CapturedDocument]) -> BTreeMap<&str, Option<&Arc<str>>> {
-    let mut open = BTreeMap::new();
+    let mut open: BTreeMap<&str, Option<&Arc<str>>> = BTreeMap::new();
     for document in documents {
         if let Some(path) = document.shadowed.as_deref() {
             open.entry(path).or_insert(None);
@@ -287,13 +287,13 @@ fn open_documents(analysis: &Analysis, root: &ScriptRoot) -> OpenDocuments {
         .iter()
         .map(|(uri, document)| {
             let raw = crate::workspace::relative_path_in(&root.uri, uri, root.fold_case);
-            let input = analysis.project_document_input(uri);
+            let input = analysis.project_document_revision(uri);
             let path = input
                 .map(|(path, _)| path.to_owned())
                 .or_else(|| raw.clone())
                 .filter(|path| relevant(path));
             if let Some(path) = &path {
-                let text: &Arc<str> = input.map_or(&document.text, |(_, text)| text);
+                let text = input.map_or(&document.text, |(_, text)| text);
                 selected
                     .entry(path.clone())
                     .and_modify(|value| *value = Some(text))
@@ -307,7 +307,7 @@ fn open_documents(analysis: &Analysis, root: &ScriptRoot) -> OpenDocuments {
                 path,
                 active: true,
                 version: document.version,
-                text: Arc::clone(&document.text),
+                text: document.text.clone(),
             }
         })
         .collect();

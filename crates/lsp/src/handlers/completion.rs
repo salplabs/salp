@@ -23,7 +23,117 @@ pub(crate) struct CompletionReply {
 }
 
 impl CompletionReply {
-    pub(crate) fn wire_capacity(&self) -> usize {
+    pub(crate) fn response(
+        &self,
+        id: Option<Value>,
+        encoding: crate::outbound::Encoding,
+    ) -> Vec<crate::Outbound> {
+        if encoding == crate::outbound::Encoding::Json
+            && self.language == Language::Json
+            && self.items.len() >= 16
+            && !self.is_incomplete
+        {
+            if let Some(body) = id
+                .as_ref()
+                .filter(|id| !id.is_null())
+                .and_then(|id| self.property_list(id))
+            {
+                return vec![crate::Outbound::json(body)];
+            }
+        }
+        crate::rpc::encoded_response_sized(id, self, encoding, self.wire_capacity())
+    }
+
+    /// A property menu repeats the same edit range and snippet metadata
+    /// hundreds of times. Encode that part once per reply. Require the exact
+    /// item shape so a future protocol field cannot silently disappear.
+    fn property_list(&self, id: &Value) -> Option<String> {
+        use lsp_types::{CompletionItemKind, CompletionTextEdit};
+        let Some(CompletionTextEdit::Edit(first)) = &self.items.first()?.text_edit else {
+            return None;
+        };
+        // A mixed list can differ only at the last item. Check before
+        // allocating or encoding so fallback never builds the reply twice.
+        for item in self.items.iter() {
+            let CompletionItem {
+                label: _,
+                detail: _,
+                kind: Some(CompletionItemKind::PROPERTY),
+                deprecated: Some(false),
+                insert_text_format: Some(InsertTextFormat::SNIPPET),
+                text_edit: Some(CompletionTextEdit::Edit(edit)),
+                label_details: None,
+                documentation: None,
+                preselect: None,
+                sort_text: None,
+                filter_text: None,
+                insert_text: None,
+                insert_text_mode: None,
+                additional_text_edits: None,
+                command: None,
+                commit_characters: None,
+                data: None,
+                tags: None,
+            } = item
+            else {
+                return None;
+            };
+            if edit.range != first.range {
+                return None;
+            }
+        }
+        let mut common = 0..0;
+        let mut out = Vec::with_capacity(self.wire_capacity());
+        out.extend_from_slice(br#"{"jsonrpc":"2.0","id":"#);
+        serde_json::to_writer(&mut out, id).ok()?;
+        out.extend_from_slice(br#","result":["#);
+        let suggest = trigger_suggest_command();
+        for (index, item) in self.items.iter().enumerate() {
+            let Some(CompletionTextEdit::Edit(edit)) = &item.text_edit else {
+                return None;
+            };
+            if index != 0 {
+                out.push(b',');
+            }
+            out.extend_from_slice(br#"{"label":"#);
+            serde_json::to_writer(&mut out, &item.label).ok()?;
+            out.extend_from_slice(br#","kind":10"#);
+            if let Some(detail) = &item.detail {
+                out.extend_from_slice(br#","detail":"#);
+                serde_json::to_writer(&mut out, detail).ok()?;
+            }
+            if index == 0 {
+                let start = out.len();
+                out.extend_from_slice(
+                    br#","deprecated":false,"insertTextFormat":2,"textEdit":{"range":"#,
+                );
+                serde_json::to_writer(&mut out, &first.range).ok()?;
+                out.extend_from_slice(br#","newText":"#);
+                common = start..out.len();
+            } else {
+                out.extend_from_within(common.clone());
+            }
+            serde_json::to_writer(&mut out, &edit.new_text).ok()?;
+            out.push(b'}');
+            if opens_completion_slot(self.language, item) {
+                out.extend_from_slice(br#","command":"#);
+                serde_json::to_writer(&mut out, &suggest).ok()?;
+            }
+            out.extend_from_slice(br#","data":"#);
+            serde_json::to_writer(
+                &mut out,
+                &CompletionResolveData {
+                    salp: (self.handle, index),
+                },
+            )
+            .ok()?;
+            out.push(b'}');
+        }
+        out.extend_from_slice(b"]}");
+        String::from_utf8(out).ok()
+    }
+
+    fn wire_capacity(&self) -> usize {
         // The entity typing trace carries ~290 bytes per item. Reserve one
         // bounded buffer without walking the list or sizing every string.
         self.items.len().min(512) * 320
@@ -294,27 +404,84 @@ fn opens_completion_slot(language: Language, item: &CompletionItem) -> bool {
         .then(|| first_tab_stop(text))
         .flatten()
         .map(|stop| text[..stop].trim_end_matches(['"', '\'']));
-    let static_text = || {
+    let static_ends_with = |chars: &[char]| {
         if snippet {
-            plain_snippet(text)
+            ends_with_any(&plain_snippet(text), chars)
         } else {
-            text.to_owned()
+            ends_with_any(text, chars)
         }
     };
     if language == Language::Json {
         return match before_stop {
             Some(prefix) => ends_with_any(prefix, &[':']),
-            None => ends_with_any(&static_text(), &[':']),
+            None => static_ends_with(&[':']),
         };
     }
     const OPENERS: &[char] = &[':', '=', '{', '[', ','];
-    before_stop.is_some_and(|prefix| ends_with_any(prefix, OPENERS))
-        || ends_with_any(&static_text(), OPENERS)
+    before_stop.is_some_and(|prefix| ends_with_any(prefix, OPENERS)) || static_ends_with(OPENERS)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn property_menus_match_typed_replies_and_keep_unusual_fields() {
+        use crate::outbound::Encoding;
+        use lsp_types::{CompletionItemKind, CompletionTextEdit, Range, TextEdit};
+        let item = CompletionItem {
+            label: "quote \" slash \\ 雪".into(),
+            kind: Some(CompletionItemKind::PROPERTY),
+            detail: Some("two\nlines".into()),
+            text_edit: Some(CompletionTextEdit::Edit(TextEdit::new(
+                Range::default(),
+                r#""name": "${1}""#.into(),
+            ))),
+            deprecated: Some(false),
+            insert_text_format: Some(InsertTextFormat::SNIPPET),
+            ..Default::default()
+        };
+        let mut items = vec![item; 32];
+        items[1].detail = None;
+        items[1].text_edit = Some(CompletionTextEdit::Edit(TextEdit::new(
+            Range::default(),
+            r#""obj": {${1}}"#.into(),
+        )));
+        let mut reply = CompletionReply {
+            items: Arc::new(items),
+            language: Language::Json,
+            handle: u64::MAX,
+            is_incomplete: false,
+        };
+        let id = json!("id\"雪");
+        let encode = |reply: &CompletionReply| {
+            let actual = reply
+                .response(Some(id.clone()), Encoding::Json)
+                .remove(0)
+                .into_json();
+            let expected = crate::rpc::encoded_response(Some(id.clone()), reply, Encoding::Json)
+                .remove(0)
+                .into_json();
+            assert_eq!(actual, expected);
+        };
+        assert!(reply.property_list(&id).is_some());
+        encode(&reply);
+        reply.is_incomplete = true;
+        encode(&reply);
+        reply.is_incomplete = false;
+        let last = Arc::make_mut(&mut reply.items).last_mut().unwrap();
+        last.sort_text = Some("custom".into());
+        assert!(reply.property_list(&id).is_none());
+        encode(&reply);
+        let last = Arc::make_mut(&mut reply.items).last_mut().unwrap();
+        last.sort_text = None;
+        let Some(CompletionTextEdit::Edit(edit)) = &mut last.text_edit else {
+            unreachable!()
+        };
+        edit.range.end.character = 1;
+        assert!(reply.property_list(&id).is_none());
+        encode(&reply);
+    }
 
     fn snippet(text: &str) -> CompletionItem {
         CompletionItem {

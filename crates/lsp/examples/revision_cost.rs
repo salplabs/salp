@@ -59,7 +59,8 @@ fn main() {
     let mut s = None;
     sample("cold", 1, |_| s = Some(Dispatcher::try_new().unwrap()));
     let mut s = s.unwrap();
-    let text = "    texture_10000: { textures: textures/texture_10000 },\n".repeat(100_000);
+    let mut text = "    texture_10000: { textures: textures/texture_10000 },\n".repeat(100_000);
+    text.reserve_exact(1);
     let before = CALLS.load(Relaxed);
     let opened = sample("open", 5, |_| {
         s.handle_deferred(json!({
@@ -89,10 +90,22 @@ fn main() {
     s.handle_deferred(json!({"method":"textDocument/didChange","params":{
         "textDocument":{"uri":uri,"version":102},
         "contentChanges":[{"range":{"start":{"line":0,"character":4},"end":{"line":0,"character":4}},"text":"x"}]}}));
-    sample("read_after_insert", 1, |_| {
+    // Read every byte, including both sides of a single insertion. Keeping
+    // the expected text outside the meter isolates the cost of the read.
+    text.insert(4, 'x');
+    let read = sample("read_after_insert", 1, |_| {
         let current = s.analysis().document_info(uri).unwrap();
-        assert_eq!(current.text.len(), text.len() + 1);
-        assert_eq!(current.text.as_bytes()[4], b'x');
+        let mut rest = text.as_str();
+        current.text.for_each_chunk(|chunk| {
+            rest = rest.strip_prefix(chunk).expect("incorrect revision bytes");
+        });
+        assert!(rest.is_empty());
+    });
+    assert!(read < 1024, "reading shared text allocated {read} bytes");
+    // A caller demanding one contiguous string still pays for joining it.
+    sample("contiguous_after_insert", 1, |_| {
+        let current = s.analysis().document_info(uri).unwrap();
+        assert_eq!(current.text.as_ref(), text);
     });
     s.handle_deferred(
         json!({"method":"textDocument/didClose","params":{"textDocument":{"uri":uri}}}),
@@ -184,7 +197,7 @@ fn main() {
         "edit and completion allocated {menu_bytes} bytes"
     );
     // Requested bytes, including JSON-RPC envelopes. A splice must share the source.
-    assert!(opened < 14_000_000, "open allocated {opened} bytes");
+    assert!(opened < 8_000_000, "open allocated {opened} bytes");
     assert!(bytes < 64_000, "one splice allocated {bytes} bytes");
     assert!(
         tokens < 4_000_000,

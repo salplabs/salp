@@ -462,13 +462,16 @@ impl NativeWorkspace {
         self.aliased_overlays = false;
         for (uri, _) in server.analysis().open_documents() {
             if let Some(path) = relative_path_from_workspace_uri(root, uri) {
-                let document = server.analysis().document_info(uri).expect("open document");
+                let document = server
+                    .analysis()
+                    .document_revision(uri)
+                    .expect("open document");
                 self.aliased_overlays |= overlays
-                    .insert(path.into(), SourceContent::Text(document.text))
+                    .insert(path.into(), SourceContent::Text(document.clone()))
                     .is_some();
             }
         }
-        self.sources.set_overlays("stdio", overlays);
+        self.sources.set_editor_overlays("stdio", overlays);
         responses
     }
 }

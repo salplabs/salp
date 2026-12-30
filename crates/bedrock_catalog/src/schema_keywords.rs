@@ -535,13 +535,19 @@ impl UnbuiltSources {
     }
 
     fn note(&mut self, path: &str) {
-        let Some((stem, extension)) = path.rsplit_once('.') else {
-            return;
-        };
-        match extension {
-            "js" | "mjs" | "ts" | "mts" => self.generators |= stem.ends_with(".gen"),
-            "bbmodel" => self.models = true,
-            _ => self.yaml |= is_yaml(extension),
+        // A project context visits every path. Reject common pack files
+        // (.json, .mcfunction, .png, ...) before looking for a separator.
+        match path.as_bytes().last() {
+            Some(b's') => {
+                self.generators |= [".gen.js", ".gen.mjs", ".gen.ts", ".gen.mts"]
+                    .iter()
+                    .any(|suffix| path.ends_with(suffix))
+            }
+            Some(b'l' | b'L') => {
+                self.models |= path.ends_with(".bbmodel");
+                self.yaml |= path.rsplit_once('.').is_some_and(|(_, ext)| is_yaml(ext));
+            }
+            _ => {}
         }
     }
 
@@ -3405,6 +3411,29 @@ mod tests {
     fn project(context: &BedrockSchemaContext, mut schema: Value, validation: bool) -> Value {
         project_schema(&mut schema, context, validation).unwrap();
         schema
+    }
+
+    #[test]
+    fn unbuilt_paths_preserve_extension_case_and_generator_boundaries() {
+        for extension in ["js", "ts", "mjs", "mts"] {
+            assert!(is_unbuilt_source(&format!("BP/name.gen.{extension}")));
+            assert!(!is_unbuilt_source(&format!(
+                "BP/name.gen/other.{extension}"
+            )));
+        }
+        for path in ["a.bbmodel", "a.YaMl", ".yml", "dir.b/b.YML"] {
+            assert!(is_unbuilt_source(path), "{path}");
+        }
+        for path in [
+            "",
+            "a.BBMODEL",
+            "name.gen.TS",
+            "yml",
+            "a.json",
+            "a.mcfunction",
+        ] {
+            assert!(!is_unbuilt_source(path), "{path}");
+        }
     }
 
     #[test]

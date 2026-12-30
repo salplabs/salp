@@ -471,9 +471,12 @@ pub(crate) fn schema_value_completions(
         items: deduped
             .into_iter()
             .map(|option| {
-                let label = display_json_value(&option.value);
                 let (edit_range, edit_text, snippet) =
-                    json_value_edit(source, replace.clone(), option.value.clone(), in_string);
+                    json_value_edit(source, replace.clone(), &option.value, in_string);
+                let label = match option.value {
+                    Value::String(label) => label,
+                    other => display_json_value(&other),
+                };
                 CompletionItem {
                     label,
                     kind: Some(CompletionItemKind::VALUE),
@@ -513,7 +516,7 @@ fn json_value_insert_text(value: &Value) -> (String, bool) {
 pub(crate) fn json_value_edit(
     source: &str,
     replace: std::ops::Range<usize>,
-    value: Value,
+    value: &Value,
     in_string: bool,
 ) -> (std::ops::Range<usize>, String, bool) {
     if in_string {
@@ -528,14 +531,14 @@ pub(crate) fn json_value_edit(
             .unwrap_or(replace.start);
         let has_closing_quote = source.as_bytes().get(replace.end) == Some(&b'"');
         let end = replace.end + usize::from(has_closing_quote);
-        let (text, snippet) = json_value_insert_text(&value);
+        let (text, snippet) = json_value_insert_text(value);
         return (
             start..end,
             format!("{text}{}", completion_separator(source, end)),
             snippet,
         );
     }
-    let (text, snippet) = json_value_insert_text(&value);
+    let (text, snippet) = json_value_insert_text(value);
     (
         replace.clone(),
         format!("{text}{}", completion_separator(source, replace.end)),
@@ -550,12 +553,11 @@ pub(crate) fn quoted_value_edit(
 ) -> (std::ops::Range<usize>, String) {
     let has_closing_quote = source.as_bytes().get(replace.end) == Some(&b'"');
     let end = replace.end + usize::from(has_closing_quote);
-    let escaped = serde_json::to_string(value).unwrap_or_else(|_| format!("\"{value}\""));
-    let content = escaped
-        .strip_prefix('"')
-        .and_then(|value| value.strip_suffix('"'))
-        .unwrap_or(value);
-    (replace.start..end, format!("{content}\""))
+    // The opening quote is already in the file. Keep the closing quote in
+    // the serialized buffer, including for escaped characters.
+    let mut quoted = serde_json::to_string(value).expect("a string is valid JSON");
+    quoted.remove(0);
+    (replace.start..end, quoted)
 }
 
 /// Limit a string token to the current line. The tolerant JSON scanner may

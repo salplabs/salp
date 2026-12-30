@@ -23,8 +23,7 @@ pub struct DocumentChange {
     uri: String,
     language_id: String,
     version: i32,
-    previous_version: i32,
-    previous_source: Revision,
+    previous: crate::documents::DocumentStamp,
     text: Revision,
     incremental: IncrementalSnapshotState,
 }
@@ -38,21 +37,23 @@ impl Analysis {
         text: String,
         defer: bool,
     ) {
-        // A second view can reopen the same bytes. Share only immutable
-        // indexes. A fresh source identity invalidates pending changes even
-        // when the client reuses the version.
-        let indexes = self
-            .documents
-            .get(&uri)
-            .filter(|old| old.text.equals(&text))
-            .map(|old| {
+        // A second view can reopen the same bytes. Keep the immutable text
+        // and indexes, but install a fresh document for outstanding requests.
+        let (text, indexes) = match self.documents.get(&uri) {
+            Some(old) if old.text.equals(&text) => {
+                drop(text);
                 let snapshot = &old.snapshot;
-                IncrementalSnapshotState {
-                    line_index: snapshot.line_index.clone(),
-                    json_index: snapshot.json_index().cloned(),
-                }
-            });
-        self.install_document(uri, language_id, version, text.into(), indexes, defer);
+                (
+                    old.text.clone(),
+                    Some(IncrementalSnapshotState {
+                        line_index: snapshot.line_index.clone(),
+                        json_index: snapshot.json_index().cloned(),
+                    }),
+                )
+            }
+            _ => (text.into(), None),
+        };
+        self.install_document(uri, language_id, version, text, indexes, defer);
     }
     /// Apply ordered edits. Stale versions and invalid byte boundaries leave the document intact.
     pub fn prepare_document_change(
@@ -106,20 +107,18 @@ impl Analysis {
             uri: uri.to_owned(),
             language_id,
             version,
-            previous_version: document.version,
-            previous_source: document.text.clone(),
+            previous: document.stamp(),
             text,
             incremental,
         })
     }
     /// Apply only while the original document remains installed, even across version reuse.
     pub fn apply_document_change(&mut self, change: DocumentChange, defer: bool) -> bool {
-        if self.documents.get(&change.uri).is_none_or(|document| {
-            // A new open always owns a fresh allocation. A no-op change
-            // can reuse its source because its version strictly advances.
-            document.version != change.previous_version
-                || !document.text.same(&change.previous_source)
-        }) {
+        if !self
+            .documents
+            .get(&change.uri)
+            .is_some_and(|doc| change.previous.matches(doc))
+        {
             return false;
         }
         self.install_document(
@@ -239,6 +238,7 @@ mod tests {
             .unwrap();
         open(&mut analysis, source);
         let reopened = &analysis.document(uri).unwrap().snapshot;
+        assert!(before.source.same(&reopened.source));
         assert!(std::ptr::eq(
             before.json_tokens().unwrap(),
             reopened.json_tokens().unwrap()

@@ -74,7 +74,25 @@ impl Clone for Document {
     }
 }
 
+/// Each installation has its own snapshot feature storage, even if a reopened document
+/// reuses both the client version and the same immutable text. A weak handle
+/// identifies that installation without keeping an obsolete parse alive.
+pub(crate) struct DocumentStamp(std::sync::Weak<LazyLock<DocumentFeatureCache>>);
+
+impl DocumentStamp {
+    pub(crate) fn matches(&self, document: &Document) -> bool {
+        std::ptr::eq(
+            self.0.as_ptr(),
+            Arc::as_ptr(&document.snapshot.feature_cache),
+        )
+    }
+}
+
 impl Document {
+    pub(crate) fn stamp(&self) -> DocumentStamp {
+        DocumentStamp(Arc::downgrade(&self.snapshot.feature_cache))
+    }
+
     pub(crate) fn new(
         uri: String,
         language_id: String,

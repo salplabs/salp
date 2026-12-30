@@ -404,6 +404,31 @@ fn compiled_index_walk_matches_the_original_walker_on_override_schemas() {
 }
 
 #[test]
+fn pruning_unreachable_properties_preserves_patterns_and_additional_exclusions() {
+    for additional in [json!({}), json!({"x-salp-index": {"key": "other"}})] {
+        let mut catalog = BedrockCatalog::bundled().unwrap();
+        catalog.schemas = catalog.schemas.with_overrides(BTreeMap::from([(
+            "entity/main.json".into(),
+            json!({
+                "properties": {
+                    "a": {}, "b": {"x-salp-index": {"key": "first"}},
+                    "c": {}, "d": {"x-salp-index": {"key": "last"}}
+                },
+                "patternProperties": {"^c": {"x-salp-index": {"key": "pattern"}}},
+                "additionalProperties": additional
+            }),
+        )]));
+        let document = json!({"a":"ignored", "b":"B","c":"C","d":"D","e":"extra"});
+        let expected = Legacy::values(&catalog, "entity", &document);
+        let parsed = salp_json::JsonDocument::parse(document.to_string());
+        assert_eq!(
+            catalog.schema_index_values("entity", parsed.root().unwrap()),
+            expected
+        );
+    }
+}
+
+#[test]
 fn single_indexed_property_uses_the_visible_value_and_escapes_its_path() {
     let mut catalog = BedrockCatalog::bundled().unwrap();
     catalog.schemas = catalog.schemas.with_overrides(BTreeMap::from([(

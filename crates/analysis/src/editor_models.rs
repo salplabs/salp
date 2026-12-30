@@ -28,7 +28,7 @@ pub enum JsonEditorModelError {
 pub struct JsonEditorModelJob {
     lease: Arc<LintLease>,
     uri: String,
-    source: Option<(i32, Arc<str>)>,
+    source: Option<crate::documents::DocumentStamp>,
     revision: u64,
     file: Option<SourceFile>,
     pointers: Vec<String>,
@@ -109,9 +109,9 @@ impl Analysis {
         }
         let count = pointers.len().max(1);
         let source = self
-            .document_info(uri)
+            .document(uri)
             .filter(|document| document.language == Language::Json)
-            .map(|document| (document.version, document.text));
+            .map(|document| document.stamp());
         Ok(JsonEditorModelJob {
             lease: self.lease_for_read(Some(uri), false),
             uri: uri.into(),
@@ -201,10 +201,8 @@ impl JsonEditorModelJob {
         if self.cancelled.load(Ordering::Acquire) || self.revision != analysis.project_revision() {
             return false;
         }
-        match (&self.source, analysis.document_info(&self.uri)) {
-            (Some((version, source)), Some(current)) => {
-                *version == current.version && Arc::ptr_eq(source, &current.text)
-            }
+        match (&self.source, analysis.document(&self.uri)) {
+            (Some(stamp), Some(current)) => stamp.matches(current),
             (None, None) => true,
             (None, Some(current)) => current.language != Language::Json,
             _ => false,
@@ -418,6 +416,19 @@ mod tests {
             Err(JsonEditorModelError::PointerTooLong)
         ));
     }
+    #[test]
+    fn reopening_the_same_bytes_invalidates_models_even_when_text_is_shared() {
+        let mut analysis = analysis();
+        let job = run(analysis
+            .prepare_json_editor_models(URI, vec![String::new()], false, true)
+            .unwrap());
+        assert!(job.is_current(&analysis));
+        let original = analysis.document_revision(URI).unwrap().clone();
+        analysis.open_document(URI.into(), "json".into(), 1, SOURCE.into(), true);
+        assert!(original.same(analysis.document_revision(URI).unwrap()));
+        assert!(!job.is_current(&analysis));
+    }
+
     #[test]
     fn pending_and_completed_models_reject_close_reopen_at_the_same_version() {
         let mut analysis = analysis();

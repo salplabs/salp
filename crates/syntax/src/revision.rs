@@ -107,6 +107,17 @@ impl Revision {
         }])
     }
 
+    /// Visit the complete UTF-8 document in order without allocating a flat
+    /// string. The visitor runs without the directory lock, so it may reenter
+    /// this revision, even if another reader requests contiguous text.
+    pub fn for_each_chunk(&self, mut visit: impl FnMut(&str)) {
+        self.with_pieces(|pieces| {
+            for piece in pieces {
+                visit(piece.text());
+            }
+        })
+    }
+
     /// Borrow the requested bytes, joining only a range that crosses pieces.
     pub fn read<T>(&self, range: Range<usize>, f: impl FnOnce(&str) -> T) -> Option<T> {
         if range.start > range.end || range.end > self.len() {
@@ -293,6 +304,25 @@ mod tests {
         let short = undo.replace(1..18001, "").unwrap();
         drop((source, undo));
         assert_eq!(short.len(), 6576);
+        assert!(weak.upgrade().is_none());
+    }
+
+    #[test]
+    fn full_scans_preserve_pieces_and_allow_reentrant_reads() {
+        let input: Arc<str> = "😀\r\n".repeat(4096).into();
+        let weak = Arc::downgrade(&input);
+        let rev = Revision::from(input).replace(4..6, "雪").unwrap();
+        let expected = "😀雪".to_owned() + &"😀\r\n".repeat(4095);
+        let mut output = String::new();
+        rev.for_each_chunk(|chunk| output.push_str(chunk));
+        assert_eq!(output, expected);
+        assert!(weak.upgrade().is_some(), "scan flattened the revision");
+        output.clear();
+        rev.for_each_chunk(|chunk| {
+            assert_eq!(rev.as_ref(), expected);
+            output.push_str(chunk);
+        });
+        assert_eq!(output, expected);
         assert!(weak.upgrade().is_none());
     }
 

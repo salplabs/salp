@@ -1,12 +1,55 @@
 # Editing a shared source
 
-A ranged edit reaches the native session or the browser engine in one language message. A request for visible colors follows on the same queue. Only the changed workspace path needs publishing when membership is unchanged. Opening, closing, changing multiple files or losing the active path still reconciles the complete overlay map. Two URIs can refer to the same input, so publication reads the winning project revision.
+Typing in one tab updates that file in the workspace. Opening or closing a tab, changing several files or losing the active path still updates the full set of unsaved files. If two tabs point at the same file, the workspace uses the revision selected by the project.
+
+## Large files and autocomplete
+
+This follow-up compares the previous PR head (`655de457`) with the changes to document reads, repeated opens and JSON suggestions. Earlier measurements below use a different baseline and machine load.
+
+### Reading a 100,000-line file
+
+The editor keeps an insertion and the surrounding text in separate pieces. Looking up a path, checking for unsaved changes and collecting open documents used to join those pieces. They now keep a handle to the revision or compare the pieces directly. Reopening identical content shares the text and indexes. A fresh document identity still invalidates work started before the reopen, even when the editor reuses the version number.
+
+Medians from 12 alternating pairs of release builds on Apple Silicon. Each process opens the same file five times, including the first open. Allocation figures are bytes requested per operation, including the dispatcher and its workers. Peak RSS covers the entire process.
+
+| Operation | Previous head | Updated |
+| --- | ---: | ---: |
+| Open time | 239.56 µs | 159.90 µs |
+| Allocation per open | 11,415,495 B | 6,855,483 B |
+| One ranged edit | 1.25 µs | 1.25 µs |
+| Check all bytes after an insertion | 161.69 µs | 93.17 µs |
+| Allocation for that check | 5,700,097 B | 73 B |
+| Then require a single string | 97.40 µs | 162.46 µs |
+| Both checks together | 260.56 µs | 254.92 µs |
+| Process peak RSS | 76.32 MB | 69.84 MB |
+
+Both versions check every byte after inserting one character. The new reader uses `Revision::for_each_chunk`. The next operation explicitly requests one contiguous string. That still costs a full copy on a split revision, and subsequent readers share the string. The old reader already paid for this copy during the first check. Peak memory includes both reads on both versions. Peak RSS fell in all 12 pairs. The edit itself requested 3,634 bytes on both versions. Its median stayed flat and its p95 rose from 1.46 to 1.63 µs.
+
+### Getting suggestions while typing
+
+Schema indexing skips properties that cannot contribute declarations. The server still checks names that affect `additionalProperties`. Large JSON property menus share the encoded edit range within a reply. Lists with mixed ranges or extra fields go through the standard encoder.
+
+Each cell shows median / p95 in microseconds across all keystrokes, including the first request. The workspace holds 3,000 background files and an open entity with 400 components. Each burst case has 720 keystrokes across 12 paired runs. The paced case has 120 across two pairs with workspace diagnostics and 80 ms between keystrokes. All 1,560 completion and resolve pairs matched the previous version in the JSON trace.
+
+| Input | Completion before | Completion after | Edit through resolve before | Edit through resolve after |
+| --- | ---: | ---: | ---: | ---: |
+| Valid JSON | 122.33 / 160.12 | 108.25 / 134.12 | 137.19 / 186.12 | 123.04 / 146.75 |
+| Incomplete property | 150.77 / 183.58 | 117.79 / 149.08 | 170.88 / 211.87 | 137.98 / 178.29 |
+| Incomplete, paced | 1,258.81 / 1,532.83 | 1,060.83 / 1,305.58 | 1,467.13 / 1,861.25 | 1,260.60 / 1,681.92 |
+
+In every paired run, both the median and p95 fell for completion alone and for the three operations together. The first request improved in 11 of 12 pairs for each burst case and in one of two paced pairs. The separate typing processes used slightly more peak memory during bursts. Median peak RSS rose from 39.52 to 39.76 MB for valid JSON and from 41.91 to 42.19 MB for incomplete properties. With diagnostics it fell from 46.73 to 46.34 MB.
+
+### How to repeat the follow-up
+
+Use the release build and native commands below with the same Bedrock data on both revisions. Copy the updated `revision_cost` example to the old revision. There, replace the chunk loop with `rest = rest.strip_prefix(current.text.as_ref()).unwrap();` and omit the two new allocation limits on reads and opens. Keep the second read. Alternate which executable runs first in each pair.
+
+For `typing_latency 1500 400`, enable `TRACE=1 RESOLVE=1 OBS=1` on all runs. Set `BURST=1` for the two burst cases and add `VALID=1` for the valid case only. For paced typing set only `WORKSPACE_DIAGNOSTICS=1` in addition to the three tracing flags. Compare the JSON lines on stdout. Sum the last three nanosecond fields of each `OBS` line on stderr to measure edit, completion and first-item resolution together. This excludes the time the test client spends decoding the reply. For p95 use the zero-based index `floor(0.95 × (count − 1))` in the sorted samples. The table pools the keystrokes, while the paired comparisons calculate each statistic per run.
 
 ## What gets copied
 
 - Small sources up to 4 KiB keep the flat representation. A larger revision copies a directory of byte ranges and shares immutable UTF-8 allocations. Adjacent small inserts coalesce up to 512 bytes. Undo can rejoin adjacent slices of the original allocation. A deletion that would leave a backing more than twice the size of the document compacts the remaining pieces. A revision never links to its parent.
 - Typing inside an ASCII row records one byte displacement at the next line boundary. Forward and reverse lookups account for it directly. Undo can cancel it. A resize on a different row or a structural edit applies the displacement to the packed line ends and the directory. With a live older snapshot this copies the directory and the affected page. Other splices rescan touched rows, joining those rows if necessary. Cost still grows with page count (512 lines per full page), fragmentation and the length of a touched Unicode line.
-- A parser, save, extension projection or whole-file snapshot that needs contiguous text joins the pieces once into a shared string. The directory is consumed on conversion. The first such request pays for the join and both representations briefly coexist. A reader of an old revision may still own the previous allocation. A sequence of edits with a whole-file read after **each** edit can still copy the file each time.
+- A parser, save, extension projection or whole-file snapshot that needs contiguous text joins the pieces once into a shared string. The directory is consumed on conversion. The first such request pays for the join and both representations briefly coexist. A reader of an old revision may still own the previous allocation. Requesting contiguous text after **each** edit can still copy the file each time.
 - Warm JSON scalar edits share the token vector. Each distinct resized token adds a boundary with a cumulative displacement. The start of that token uses the previous displacement, the end uses the new one. Undo removes redundant boundaries. Updating the sorted directory costs O(changed tokens), locating an offset costs O(log boundaries) per token. This favors typing runs over scattered edits. Formatting, symbols and structural reparses can request a complete absolute array. Syntax arena reuse still uses #147's checked shift and fresh parsing fallback. A cold token stream stays cold.
 - The worker pools leave waiting requests in the scheduler. Only free workers get input snapshots. Results wake the actor and free capacity when collected. Cancellation removes a waiter or cancels the last one's job. A running Salsa query can still delay a write until it checks cancellation or drops its handle. Open diagnostics choose the oldest due document on native. The threadless engine still runs analysis inline.
 
@@ -33,7 +76,7 @@ A binary color reply has `ff`, the smallest lossless integer width (1, 2 or 4), 
 
 See also the [LSP inventory](lsp-performance.md) and [analysis measurements](analysis-performance.md).
 
-## Reproducing the comparison
+## Reproducing the original comparison
 
 Use the original combined baseline `b617043f` (main `66064375`, #140 `790ea418`, #141 `ddcd722f`, #147 `e7305ee5`). The PR comparison branch `b45b1788` also includes #147 projected empty-string retention `b6eac9a5`, #140 cancellation, delta, alias, ownership and deadline fixes through `16399178`, and #154 editor navigation `3aa42ae2`. Both sides of the PR retain those fixes. The historical benchmark baseline remains unchanged. The baseline service probe adds the ignored test alone, using the original JSON decoder and `send_batch`. The candidate also runs the binary variant of that probe.
 
@@ -66,7 +109,7 @@ node packages/ide-runtime/scripts/editor-cost.mjs
 
 The replay uses in-memory browser file handles for `fixtures/base`, a generated CRLF overlay with emoji and two service calls per step. It alternates binary and JSON requests in blocks of four, pairing each format with insertion and deletion. It asserts the same token words for each resulting document. Queue time counts time between admission and dispatch and between the first reply and second dispatch. Transport includes message creation, outer frame encoding and reply decoding. Engine time includes the WASM boundary and dispatch. Total ends after reading every token word. This excludes editor debounce, worker messaging, layout and paint.
 
-## Release measurements
+## Original release measurements
 
 Apple Silicon, local release builds. The JSON query used `c738fce4`. The native service probe used the publication implementation at `124d16d5` with the #147 fix. Its build overlapped the #140 sync from `c738fce4` through `87447f78`, so it cannot distinguish the effects of those individual dependency changes. The dispatcher and typing probes use the final implementation at `0e1c83ff`, including all changes on the comparison branch. The host was shared with other builds. Times below are microseconds in median / p95 / worst order. The 8.33 ms frame budget includes much more than the work measured here.
 

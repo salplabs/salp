@@ -198,22 +198,25 @@ impl IndexSchemaGraph {
             {
                 flags |= DESCENDS_OBJECT;
             }
-            // A schema may describe many properties while indexing just an
-            // identifier. A direct lookup is safe only when no other rule
-            // needs to see each name, including additionalProperties.
-            let mut single = None;
-            if flags & DESCENDS_OBJECT == 0 {
-                let mut live = node
-                    .properties
-                    .range()
-                    .filter(|&i| self.may_index(self.storage.properties[i].1));
-                if let Some(first) = live.next() {
-                    flags |= DESCENDS_OBJECT;
-                    if live.next().is_none() {
-                        flags |= SINGLE_PROPERTY;
-                        single = Some(Span::new(first, first + 1));
+            // Keep the declaration edges in key order. Unreachable names
+            // still exclude additionalProperties when that branch indexes.
+            let mut properties = node.properties.range();
+            if flags & NEEDS_MATCHED == 0 {
+                let mut end = properties.start;
+                for i in properties.clone() {
+                    let edge = self.storage.properties[i];
+                    if self.may_index(edge.1) {
+                        self.storage.properties[end] = edge;
+                        end += 1;
                     }
                 }
+                properties.end = end;
+            }
+            if !properties.is_empty() {
+                if flags & DESCENDS_OBJECT == 0 && properties.len() == 1 {
+                    flags |= SINGLE_PROPERTY;
+                }
+                flags |= DESCENDS_OBJECT;
             }
             if self.may_index(node.items)
                 || self.storage.edges[node.tuple.range()]
@@ -222,9 +225,7 @@ impl IndexSchemaGraph {
             {
                 flags |= DESCENDS_ARRAY;
             }
-            if let Some(property) = single {
-                self.storage.nodes[id].properties = property;
-            }
+            self.storage.nodes[id].properties = Span::new(properties.start, properties.end);
             self.storage.nodes[id].flags |= flags;
         }
     }

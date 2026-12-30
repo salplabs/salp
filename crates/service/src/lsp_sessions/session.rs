@@ -484,7 +484,7 @@ impl LspSessionState {
             };
             analysis
                 .saved_project_source(&rel)
-                .is_none_or(|saved| saved.as_ref() != doc.text.as_ref())
+                .is_none_or(|saved| !doc.text.equals(&saved))
         })
     }
 
@@ -653,7 +653,9 @@ impl LspSessionState {
                             .unwrap_or(path);
                         sources.set_saved(
                             path.into(),
-                            Some(salp_workspace::SourceContent::Text(document.text)),
+                            Some(salp_workspace::SourceContent::Text(Arc::clone(
+                                &document.text,
+                            ))),
                         );
                     }
                 }
@@ -897,7 +899,7 @@ impl LspSessionState {
             return;
         }
         let text = match self.server.analysis().document_info(uri) {
-            Some(document) => Some(document.text),
+            Some(document) => Some(Arc::clone(&document.text)),
             None if path == "config.json" => self.server.analysis().project_config_source(),
             None => self
                 .server

@@ -496,11 +496,7 @@ impl Analysis {
     /// Record a saved buffer as the file's disk text. Returns whether project
     /// inputs changed (a saved `config.json` retargets the project).
     pub fn record_saved_document(&mut self, uri: &str) -> bool {
-        let Some(text) = self
-            .documents
-            .get(uri)
-            .map(|document| Arc::clone(&document.text))
-        else {
+        let Some(document) = self.documents.get(uri) else {
             return false;
         };
         let Some(project) = self.project.as_mut() else {
@@ -508,9 +504,11 @@ impl Analysis {
         };
         match project.editor_path(uri).as_deref() {
             Some("config.json") => {
+                let text = Arc::clone(&document.text);
                 self.apply_workspace_file_change("config.json", Some(&text), None)
             }
             Some(path) if !path.is_empty() => {
+                let text = Arc::clone(&document.text);
                 let path = path.to_owned();
                 // Saving can clear the input's unsaved flag: a write.
                 self.revoke_lint_leases();
@@ -1093,7 +1091,7 @@ impl Analysis {
 
     /// Project-relative path for a URI inside the project.
     pub(crate) fn relative_path(&self, uri: &str) -> Option<String> {
-        if let Some((path, _)) = self.project_document_input(uri) {
+        if let Some((path, _)) = self.project_document_revision(uri) {
             return Some(path.to_owned());
         }
         self.project.as_ref()?.relative_path(uri)
@@ -1431,7 +1429,8 @@ pub struct DocumentInfo {
     pub language_id: String,
     pub language: Language,
     pub version: i32,
-    pub text: Arc<str>,
+    /// Reading metadata and iterating the text leave shared pieces intact.
+    pub text: salp_source::Revision,
 }
 impl Analysis {
     /// Metadata-only queries must not request contiguous source bytes.
@@ -1451,7 +1450,7 @@ impl Analysis {
             language_id: document.language_id.clone(),
             language: document.language,
             version: document.version,
-            text: Arc::clone(&document.text),
+            text: document.text.clone(),
         })
     }
     pub fn open_documents(&self) -> impl Iterator<Item = (&str, i32)> {

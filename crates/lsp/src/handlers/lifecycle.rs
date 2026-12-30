@@ -76,7 +76,7 @@ impl Dispatcher {
         };
         let (language_id, version) = (document.language_id.clone(), document.version);
         let responses = match params.text {
-            Some(text) if text != document.text.as_ref() => {
+            Some(text) if !document.text.equals(&text) => {
                 self.update_document(uri.clone(), language_id, version, text)
             }
             _ if self.defer_diagnostics => {
