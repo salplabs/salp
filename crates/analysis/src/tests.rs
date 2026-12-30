@@ -1060,13 +1060,13 @@ mod json_editor {
             .unwrap();
         assert!(item.documentation.is_none());
         let resolved = analysis.resolve_completion_item(
-            CompletionOrigin {
+            &CompletionOrigin {
                 uri: uri.into(),
                 version: 1,
                 position,
                 context: None,
-                index,
             },
+            index,
             item,
         );
         assert!(resolved.documentation.is_some());

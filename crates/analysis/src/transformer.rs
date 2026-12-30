@@ -327,7 +327,7 @@ fn path_completion_schema(analysis: &crate::Analysis) -> serde_json::Value {
             .project
             .as_ref()
             .and_then(|project| {
-                project.shared_source(&format!(
+                project.shared_revision(&format!(
                     "{}/{extension}/manifest.json",
                     salp_project_config::extension::EXTENSION_ROOT
                 ))

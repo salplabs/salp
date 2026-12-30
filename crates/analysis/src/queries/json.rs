@@ -151,7 +151,7 @@ mod tests {
         assert_eq!(json_index(&db, file).token_count, 5);
         assert!(json_diagnostics(&db, file).is_empty());
 
-        file.set_content(&mut db)
+        file.set_revision(&mut db)
             .to(r#"{"format_version":1"#.into());
         assert!(!json_parse(&db, file).syntax_ok);
         let diagnostics = json_diagnostics(&db, file);
@@ -213,7 +213,7 @@ mod navigation_tests {
         );
 
         let edited = format!("// 😀\n{}", source.replace("q.is_alive", "q.life_time"));
-        file.set_content(&mut db).to(edited.clone().into());
+        file.set_revision(&mut db).to(edited.clone().into());
         let next = json_navigation(&db, file);
         let changed = next.embedded(&db, &catalog, "clientEntity").unwrap();
         assert!(!Arc::ptr_eq(&entries, &changed));

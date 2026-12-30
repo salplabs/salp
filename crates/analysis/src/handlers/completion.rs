@@ -1,7 +1,7 @@
 //! Completion and completion-resolution requests.
 
 use crate::analysis::Analysis;
-use crate::completion::CompletionOrigin;
+use crate::completion::{CompletionItems, CompletionOrigin};
 use crate::features::{features, CompletionRequest};
 use crate::Language;
 
@@ -44,7 +44,7 @@ impl Analysis {
         position: Position,
         context: Option<&CompletionContext>,
         include_documentation: bool,
-    ) -> Option<(Arc<Vec<CompletionItem>>, bool)> {
+    ) -> Option<(Arc<CompletionItems>, bool)> {
         let document = self.document(uri)?;
         let request = CompletionRequest {
             uri,
@@ -58,14 +58,15 @@ impl Analysis {
             return Some((items, is_incomplete));
         }
         let (items, is_incomplete) = features(document.language).completion(self, &request);
-        Some((Arc::new(items), is_incomplete))
+        Some((Arc::new(CompletionItems::Items(items)), is_incomplete))
     }
 
     /// Recover one completion item from the request that produced it, with
     /// documentation filled in.
     pub fn resolve_completion_item(
         &self,
-        origin: CompletionOrigin,
+        origin: &CompletionOrigin,
+        index: usize,
         item: CompletionItem,
     ) -> CompletionItem {
         let Some(document) = self.document(&origin.uri) else {
@@ -92,7 +93,11 @@ impl Analysis {
                     include_documentation: false,
                 },
             );
-            let Some(mut resolved) = requested_item(&items, origin.index, &item).cloned() else {
+            let selected = match items.as_ref() {
+                CompletionItems::Properties(menu) => menu.selected(index, &item),
+                CompletionItems::Items(items) => requested_item(items, index, &item).cloned(),
+            };
+            let Some(mut resolved) = selected else {
                 return item;
             };
             if let Some(catalog) = self.bedrock.as_ref() {
@@ -100,12 +105,12 @@ impl Analysis {
                 let target = match item.kind {
                     Some(lsp_types::CompletionItemKind::PROPERTY) => {
                         Some(BedrockCompletionTarget::Property {
-                            name: item.label.clone(),
+                            name: item.label,
                             include_values: false,
                         })
                     }
                     Some(lsp_types::CompletionItemKind::VALUE) => {
-                        Some(BedrockCompletionTarget::Value(item.label.clone()))
+                        Some(BedrockCompletionTarget::Value(item.label))
                     }
                     _ => None,
                 };
@@ -175,7 +180,7 @@ impl Analysis {
         else {
             return item;
         };
-        let Some(mut resolved) = requested_item(&items, origin.index, &item).cloned() else {
+        let Some(mut resolved) = requested_item(&items, index, &item).cloned() else {
             return item;
         };
         resolved.data = item.data;

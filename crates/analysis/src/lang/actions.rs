@@ -159,7 +159,7 @@ fn register_locale(analysis: &Analysis, document: &Document) -> Option<CodeActio
     let open = analysis.document(&uri);
     let catalog = match open {
         Some(document) => document.text.clone(),
-        None => analysis.project_source(&catalog_path)?.into(),
+        None => analysis.project_source(&catalog_path)?,
     };
     let source = catalog.as_ref();
     let document = salp_json::JsonDocument::parse_strict(catalog.clone(), None).ok()?;

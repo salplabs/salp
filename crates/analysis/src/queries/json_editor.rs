@@ -9,7 +9,7 @@ use salp_json::JsonPathSegment;
 
 pub use salp_editor_types::{JsonEditorDiagnostic, JsonEditorModel};
 
-use crate::queries::project::{project_index, BedrockCatalogInput, ProjectWorkspaceInput};
+use crate::queries::project::{BedrockCatalogInput, ProjectWorkspaceInput};
 use crate::queries::validation::{validation_context, validation_context_unscoped};
 use salp_source::SourceFile;
 
@@ -330,52 +330,6 @@ pub fn schema_reference_places(
         .unwrap_or_default()
 }
 
-/// Schema diagnostics for a JSON document (empty pointer, full document).
-#[salsa::tracked]
-pub fn json_schema_diagnostics(
-    db: &dyn crate::queries::Db,
-    catalog_input: BedrockCatalogInput,
-    workspace: Option<ProjectWorkspaceInput>,
-    file: SourceFile,
-) -> Box<[JsonSchemaDiagnosticEntry]> {
-    let _ = catalog_input.preview(db);
-    let catalog = BedrockCatalog::bundled().expect("bundled Bedrock catalog");
-    let parsed = salp_bedrock::index_queries::parsed_document(db, file);
-    let Some(value) = parsed.strict().and_then(|document| document.root()) else {
-        return Box::new([]);
-    };
-    let Some(definition) = super::project::file_definition(db, workspace, file) else {
-        return Box::new([]);
-    };
-    let schema_context = schema_context_for(db, catalog_input, workspace, file);
-    match catalog
-        .resolve_schema(definition, Some(&schema_context))
-        .and_then(|schema| schema.validate(value))
-    {
-        Ok(findings) => findings
-            .into_iter()
-            .map(|finding| JsonSchemaDiagnosticEntry {
-                code: finding.code,
-                pointer: finding.instance_path,
-                message: finding.message,
-                help: Some(finding.help).filter(|help| !help.is_empty()),
-                definition: definition.to_owned(),
-            })
-            .collect::<Vec<_>>()
-            .into_boxed_slice(),
-        Err(_) => Box::new([]),
-    }
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, salsa::SalsaValue)]
-pub struct JsonSchemaDiagnosticEntry {
-    pub code: String,
-    pub pointer: String,
-    pub message: String,
-    pub help: Option<String>,
-    pub definition: String,
-}
-
 /// Helper used by hosts that already hold a parsed project index handle.
 pub fn validation_context_for_parsed(
     catalog: &BedrockCatalog,
@@ -386,7 +340,7 @@ pub fn validation_context_for_parsed(
 ) -> BedrockValidationContext {
     let active = BedrockProjectFile {
         path: path.to_owned(),
-        source: Arc::<str>::from(source),
+        source: source.into(),
     };
     let fallback;
     let index = match project_index {
@@ -397,9 +351,4 @@ pub fn validation_context_for_parsed(
         }
     };
     catalog.validation_context(index.schema_context_for_active(Some(&active), parsed))
-}
-
-/// Ensure the project index query is warmed for `workspace`.
-pub fn warm_project_index(db: &dyn crate::queries::Db, workspace: ProjectWorkspaceInput) {
-    let _ = project_index(db, workspace);
 }

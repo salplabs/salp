@@ -211,7 +211,7 @@ mod tests {
     #[test]
     fn reading_an_arena_does_not_allocate_editor_indexes() {
         let db = crate::Database::new().with_editor_tokens();
-        let file = SourceFile::new(&db, "a.json".into(), Arc::from("[42]"), false);
+        let file = SourceFile::new(&db, "a.json".into(), "[42]".into(), false);
         let document = json_document(&db, file);
         let parsed = json_parse(&db, file);
         assert!(Arc::ptr_eq(&document, parsed.document()));

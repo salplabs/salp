@@ -594,6 +594,44 @@ pub fn is_transformed(source: &str) -> bool {
             .map_or(true, |statements| !statements.is_empty())
 }
 
+/// Detect directives in a revision without joining the document. Only
+/// a quote immediately before a dollar and the schema exception can
+/// straddle a boundary. Both are ASCII, so an invalid end offset cannot
+/// be the end of the exception.
+pub fn is_transformed_revision(source: &salp_json::Revision) -> bool {
+    if let Some(text) = source.contiguous() {
+        return is_transformed(text);
+    }
+    let mut offset = 0;
+    let mut quoted = false;
+    let mut found = false;
+    source.for_each_chunk(|chunk| {
+        if found {
+            return;
+        }
+        let bytes = chunk.as_bytes();
+        for i in memchr::memchr_iter(b'$', bytes) {
+            if !(if i == 0 { quoted } else { bytes[i - 1] == b'"' }) {
+                continue;
+            }
+            let schema = "$schema\"";
+            let at = offset + i;
+            if !chunk[i..].starts_with(schema)
+                && (bytes.len() - i >= schema.len()
+                    || source.read(at..at + schema.len(), |s| s == schema) != Some(true))
+            {
+                found = true;
+                return;
+            }
+        }
+        quoted = bytes.last() == Some(&b'"');
+        offset += bytes.len();
+    });
+    found
+        || salp_json::parse_revision_comment(source)
+            .map_or(true, |statements| !statements.is_empty())
+}
+
 /// [`is_transformed`] for JSON UI, where `$name` members are variables: only
 /// statements and members a plugin can replace (`$component:…`) count.
 pub fn is_transformed_ui(source: &str) -> bool {
@@ -602,6 +640,32 @@ pub fn is_transformed_ui(source: &str) -> bool {
         name.contains(':') || name == "$component_definition"
     }) || salp_json::parse_top_level_comment(source)
         .map_or(true, |statements| !statements.is_empty())
+}
+
+#[test]
+fn split_directives_match_contiguous_detection() {
+    for input in [
+        " // salp-ignore-file a/b\r\n/* @import(./雪) */ {}",
+        "/* salp-ignore-file a/b */\r\n/* @omit */ {}",
+        "/* @import(",
+        r#"{"$schema":"é","雪":"😀$name"}"#,
+        r#"{"$schema":"é","$name":"😀"}"#,
+        r#"{"$schem雪":"é"}"#,
+    ] {
+        let text = format!("{input}{}", " ".repeat(8192));
+        let original = salp_json::Revision::from(text.as_str());
+        for (at, ch) in input.char_indices() {
+            let split = original
+                .replace(at..at + ch.len_utf8(), &ch.to_string())
+                .unwrap();
+            assert_eq!(
+                is_transformed_revision(&split),
+                is_transformed(&text),
+                "{input} at {at}"
+            );
+            assert!(split.contiguous().is_none());
+        }
+    }
 }
 
 #[test]

@@ -45,7 +45,7 @@ fn main() {
         let start = Instant::now();
         if round != 0 {
             edited
-                .set_content(&mut db)
+                .set_revision(&mut db)
                 .to(format!("function {name}\n").into());
         }
         let index = &function_workspace_index(&db, input).index;

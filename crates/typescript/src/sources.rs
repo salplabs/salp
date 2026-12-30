@@ -795,26 +795,59 @@ fn string_literals<'a>(
 ) -> impl Iterator<Item = (&'a str, &'a str)> {
     // Only the parser knows whether a slash opens a comment or a regex.
     // Keep ordinary module paths on the direct literal scan.
+    fn next_quote(source: &str) -> Option<usize> {
+        source
+            .bytes()
+            .position(|byte| matches!(byte, b'"' | b'\'' | b'`'))
+    }
+    let mut quote_at = next_quote(source);
     let mut skipped = Vec::new();
-    if source.contains('/')
+    if quote_at.is_some()
+        && source.contains('/')
         && (source.contains('\\') || source.contains("//") || source.contains("/*"))
     {
         use oxc::{
             allocator::Allocator,
-            parser::{config::TokensParserConfig, Kind, Parser},
+            ast::ast::{Expression, RegExpLiteral},
+            ast_visit::{walk, Visit},
+            parser::{ParseOptions, Parser},
+            span::Span,
         };
+
+        // Keep only regexp spans. Asking Oxc for every token would also
+        // instantiate a second parser for this one caller. A fatal parse
+        // discards both the program body and the token stream.
+        struct Regexps<'s>(&'s mut Vec<Span>);
+        impl<'a> Visit<'a> for Regexps<'_> {
+            fn visit_expression(&mut self, mut expr: &Expression<'a>) {
+                // A flat operator chain can have an arbitrarily deep left
+                // spine. Walk it iteratively, visiting right operands first.
+                // All skipped spans are sorted together below.
+                loop {
+                    let (left, right) = match expr {
+                        Expression::BinaryExpression(e) => (&e.left, &e.right),
+                        Expression::LogicalExpression(e) => (&e.left, &e.right),
+                        _ => return walk::walk_expression(self, expr),
+                    };
+                    self.visit_expression(right);
+                    expr = left;
+                }
+            }
+
+            fn visit_reg_exp_literal(&mut self, literal: &RegExpLiteral<'a>) {
+                self.0.push(literal.span);
+            }
+        }
+
         let allocator = Allocator::default();
-        let kind = script_type(path);
-        let parsed = Parser::new(&allocator, source, kind)
-            .with_config(TokensParserConfig)
+        let parsed = Parser::new(&allocator, source, script_type(path))
+            .with_options(ParseOptions {
+                enable_ident_hashes: false,
+                ..ParseOptions::default()
+            })
             .parse();
-        skipped.extend(
-            parsed
-                .tokens
-                .iter()
-                .filter(|token| token.kind() == Kind::RegExp)
-                .map(|token| token.span()),
-        );
+        skipped.reserve_exact(parsed.program.comments.len());
+        Regexps(&mut skipped).visit_program(&parsed.program);
         for comment in &parsed.program.comments {
             let text = &source[comment.span.start as usize..comment.span.end as usize];
             // Both JSDoc import types and triple-slash directives can
@@ -831,13 +864,14 @@ fn string_literals<'a>(
     let full = source;
     let mut skipped = skipped.into_iter().peekable();
     std::iter::from_fn(move || 'literal: loop {
-        let start = source.find(['"', '\'', '`'])?;
+        let start = quote_at?;
         let offset = full.len() - source.len() + start;
         let mut prefix = &source[..start];
         while let Some(span) = skipped.next_if(|span| span.start as usize <= offset) {
             let end = span.end as usize;
             if end > offset {
                 source = &full[end..];
+                quote_at = next_quote(source);
                 continue 'literal;
             }
             if end >= full.len() - source.len() {
@@ -853,6 +887,7 @@ fn string_literals<'a>(
             stop
         })?;
         source = &body[end + 1..];
+        quote_at = next_quote(source);
         if body.as_bytes()[end] == quote {
             return Some((prefix, &body[..end]));
         }
@@ -1045,6 +1080,32 @@ mod tests {
             .sources()
             .files
             .contains_key("next.json"));
+    }
+
+    #[test]
+    fn regexp_scan_handles_long_operator_chains() {
+        let source = format!(
+            r#"const ok = /\"/.test(s){}{} || /\"/.test(t); /* ' */
+import data from "./real.json";"#,
+            " + x".repeat(30_000),
+            " || y".repeat(30_000),
+        );
+        let names = string_literals("main.ts", &source)
+            .map(|(_, literal)| literal)
+            .collect::<Vec<_>>();
+        assert_eq!(names, ["./real.json"]);
+    }
+
+    #[test]
+    fn regexp_quotes_in_nested_expressions_do_not_name_inputs() {
+        let source = r#"const render = () => <div>{/["']fake.json["']/.test(value)}</div>;
+/* import "hidden" */
+function nested() { return /\"/.test("visible"); }
+import data from "./real.json";"#;
+        let names = string_literals("main.tsx", source)
+            .map(|(_, literal)| literal)
+            .collect::<Vec<_>>();
+        assert_eq!(names, ["visible", "./real.json"]);
     }
 
     #[tokio::test]

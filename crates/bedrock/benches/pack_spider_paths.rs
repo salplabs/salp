@@ -86,10 +86,11 @@ fn texture_path_resolve(c: &mut Criterion) {
         None,
         files,
     );
-    let source = edited.content(&db).clone();
+    let source = edited.revision(&db).clone();
     let sources = [
         source.clone(),
         source
+            .as_ref()
             .replace(
                 "\"minecraft:destroy_time\":1",
                 "\"minecraft:destroy_time\":2",
@@ -111,18 +112,14 @@ fn texture_path_resolve(c: &mut Criterion) {
     group.bench_function("cache_data_body_edit/500-blocks-shared-terrain", |b| {
         b.iter(|| {
             edit ^= 1;
-            edited
-                .set_revision(&mut db)
-                .to(sources[edit].clone().into());
+            edited.set_revision(&mut db).to(sources[edit].clone());
             black_box(cache_data(&db, workspace, "block".into(), None, None));
         })
     });
     group.bench_function("feature_groups_body_edit/500-blocks-shared-terrain", |b| {
         b.iter(|| {
             edit ^= 1;
-            edited
-                .set_revision(&mut db)
-                .to(sources[edit].clone().into());
+            edited.set_revision(&mut db).to(sources[edit].clone());
             black_box(pack_feature_groups(&db, workspace));
         })
     });

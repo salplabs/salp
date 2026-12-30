@@ -563,7 +563,7 @@ async fn the_index_reads_what_dash_changed_and_added() {
     );
     sync(&mut stage).await;
     let outputs =
-        stage.effective_outputs(|path| (path == "BP/entities/a.json").then(|| Arc::from(entity)));
+        stage.effective_outputs(|path| (path == "BP/entities/a.json").then(|| entity.into()));
     let listed: Vec<_> = outputs
         .iter()
         .map(|output| (output.path.as_str(), output.authored.is_some()))

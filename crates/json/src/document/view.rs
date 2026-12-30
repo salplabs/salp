@@ -60,7 +60,7 @@ impl<'d> JsonNode<'d> {
     /// The value's exact source text.
     #[inline]
     pub fn source_text(self) -> &'d str {
-        self.span().text(self.doc.source())
+        self.doc.revision().slice(self.span().range())
     }
 
     /// The container or string reached end of input unclosed.
@@ -695,17 +695,23 @@ impl<'d> JsonObject<'d> {
     #[inline]
     pub fn get(self, key: &str) -> Option<JsonNode<'d>> {
         let doc = self.0.doc;
-        let source = doc.source().as_bytes();
+        let source = doc.revision().contiguous().map(str::as_bytes);
         let mut next = self.0.id.0 + 1;
         let object = doc.raw(self.0.id);
         let end = object.data;
         let matches = |name: super::Node| {
             let name = name.shifted_key(doc.shift);
             if name.has(ESCAPED | INCOMPLETE) {
-                doc.text_of(name) == key
-            } else {
-                (name.end - name.start) as usize == key.len() + 2
-                    && &source[name.start as usize + 1..name.end as usize - 1] == key.as_bytes()
+                return doc.text_of(name) == key;
+            }
+            if (name.end - name.start) as usize != key.len() + 2 {
+                return false;
+            }
+            match source {
+                Some(bytes) => {
+                    &bytes[name.start as usize + 1..name.end as usize - 1] == key.as_bytes()
+                }
+                None => doc.text_of(name) == key,
             }
         };
         // Two nodes per visible member proves there are no hidden names,

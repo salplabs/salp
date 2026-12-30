@@ -1,9 +1,9 @@
-use std::collections::BTreeMap;
 use std::sync::Arc;
 
+use crate::saved_sources::SourcePages;
 use camino::{Utf8Path, Utf8PathBuf};
 pub use salp_fs::SharedSource as SourceContent;
-use salp_fs::{PathKey, PathMapExt};
+use salp_fs::{canonical_path_str, PathKey, PathStr};
 
 /// A change to the shared project snapshot. Build-specific graph changes are
 /// handled by `salp_project`; these changes describe the state consumed by
@@ -42,15 +42,25 @@ impl ProjectChange {
 #[derive(Debug, Clone)]
 pub struct SourceSnapshot {
     pub revision: u64,
-    pub(crate) saved: Arc<crate::saved_sources::SavedSources>,
-    pub(crate) overlays: Option<Arc<BTreeMap<PathKey, SourceContent>>>,
+    pub(crate) saved: Arc<SourcePages>,
+    pub(crate) overlays: Option<Arc<SourcePages>>,
 }
 
 impl SourceSnapshot {
-    pub fn new(revision: u64, sources: BTreeMap<PathKey, SourceContent>) -> Self {
+    /// Build directly from entries in strictly increasing [`PathKey`] order.
+    /// Callers holding an ordered inventory need no intermediate map.
+    pub fn from_sorted(
+        revision: u64,
+        entries: impl Iterator<Item = (PathKey, SourceContent)>,
+    ) -> Self {
+        let saved = SourcePages::from_sorted(entries);
+        assert!(
+            saved.iter().map(|(key, _)| key).is_sorted_by(|a, b| a < b),
+            "snapshot paths must be unique and in PathKey order"
+        );
         Self {
             revision,
-            saved: Arc::new(crate::saved_sources::SavedSources::frozen(sources)),
+            saved: Arc::new(saved),
             overlays: None,
         }
     }
@@ -60,10 +70,12 @@ impl SourceSnapshot {
     }
 
     pub fn content(&self, path: &Utf8Path) -> Option<&SourceContent> {
+        let path = canonical_path_str(path.as_str());
+        let key = PathStr::new(&path);
         self.overlays
             .as_ref()
-            .and_then(|lane| lane.get_path(path))
-            .or_else(|| self.saved.get_path(path))
+            .and_then(|lane| lane.get(key))
+            .or_else(|| self.saved.get(key))
     }
 
     pub fn bytes(&self, path: &Utf8Path) -> Option<&[u8]> {
@@ -77,8 +89,8 @@ impl SourceSnapshot {
     pub fn len(&self) -> usize {
         self.saved.len()
             + self.overlays.as_ref().map_or(0, |lane| {
-                lane.keys()
-                    .filter(|key| !self.saved.contains_path(key))
+                lane.iter()
+                    .filter(|(key, _)| self.saved.get(key.as_path_str()).is_none())
                     .count()
             })
     }

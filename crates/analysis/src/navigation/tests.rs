@@ -240,12 +240,12 @@ fn search_first_lookups_follow_file_changes() {
     assert_eq!(translation_locations(&db, input, "renamed"), Vec::new());
     let file = input.files(&db)[0];
     files[0].1 = "renamed=First\nshared=Again\n".into();
-    file.set_content(&mut db).to(files[0].1.as_str().into());
+    file.set_revision(&mut db).to(files[0].1.as_str().into());
     assert_eq!(translation_locations(&db, input, "renamed").len(), 1);
     assert_parity(&db, input, &files, 1);
     let last = *input.files(&db).last().unwrap();
     files.last_mut().unwrap().1 = "say demo:zombie demo:zombie\n".into();
-    last.set_content(&mut db)
+    last.set_revision(&mut db)
         .to(files.last().unwrap().1.as_str().into());
     assert_eq!(word_locations(&db, input, "demo:zombie").len(), 157);
     assert_parity(&db, input, &files, 1);

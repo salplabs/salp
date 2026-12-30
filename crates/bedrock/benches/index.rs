@@ -92,7 +92,7 @@ fn schema_validation(c: &mut Criterion) {
         let mut edit = 0;
         b.iter(|| {
             edit ^= 1;
-            file.set_content(&mut db).to(sources[edit].into());
+            file.set_revision(&mut db).to(sources[edit].into());
             black_box(classify_file(&db, file));
         });
     });
@@ -234,10 +234,11 @@ fn resolved_cache_edits(c: &mut Criterion) {
         None,
         files,
     );
-    let source = edited.content(&db).clone();
+    let source = edited.revision(&db).clone();
     let sources = [
         source.clone(),
         source
+            .as_ref()
             .replace("destroy_time\":1", "destroy_time\":2")
             .into(),
     ];
@@ -249,9 +250,7 @@ fn resolved_cache_edits(c: &mut Criterion) {
     c.bench_function("project_index/all-key-cache-body-edit/500-blocks", |b| {
         b.iter(|| {
             edit ^= 1;
-            edited
-                .set_revision(&mut db)
-                .to(sources[edit].clone().into());
+            edited.set_revision(&mut db).to(sources[edit].clone());
             black_box(cache_data(&db, workspace, "block".into(), None, None));
         })
     });
@@ -260,9 +259,7 @@ fn resolved_cache_edits(c: &mut Criterion) {
     c.bench_function("project_index/pack-groups-body-edit/500-blocks", |b| {
         b.iter(|| {
             edit ^= 1;
-            edited
-                .set_revision(&mut db)
-                .to(sources[edit].clone().into());
+            edited.set_revision(&mut db).to(sources[edit].clone());
             black_box(pack_feature_groups(&db, workspace));
         });
     });
@@ -313,7 +310,7 @@ fn keystroke_index_snapshot(c: &mut Criterion) {
         b.iter(|| {
             time += 1;
             edited
-                .set_content(&mut db)
+                .set_revision(&mut db)
                 .with_durability(Durability::LOW)
                 .to(block(db_files / 2, time).into());
             black_box(index_snapshot(&db, workspace));

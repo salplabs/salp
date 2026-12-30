@@ -50,7 +50,7 @@ pub struct FileReferenceSite {
 /// One file's text and line index, read once for all of its sites.
 struct SiteFile {
     path: String,
-    source: Option<std::sync::Arc<str>>,
+    source: Option<salp_source::Revision>,
     json: Option<salp_bedrock::index_queries::ParsedDocument>,
     lines: Option<salp_text::LineIndex>,
 }
@@ -144,7 +144,7 @@ impl Analysis {
             let json = self.project_json(path);
             let source = json
                 .as_ref()
-                .map(|json| std::sync::Arc::clone(json.source()))
+                .map(|json| json.source().clone())
                 .or_else(|| self.project_source(path));
             *file = Some(SiteFile {
                 path: path.to_owned(),

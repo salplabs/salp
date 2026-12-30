@@ -40,6 +40,7 @@ pub use serde_impl::{from_node, from_str, JsonDeError, JsonReadError};
 /// The tokens of `source` that start before `limit`, lexed as a parse with
 /// tokens records them.
 pub use parse::for_each_token;
+pub(crate) use parse::lex_revision;
 
 pub(crate) fn lex_tokens(source: &str, limit: usize) -> Vec<crate::source::JsonSourceToken> {
     parse::Parser::lex_tokens(source, limit)
@@ -403,11 +404,6 @@ impl JsonDocument {
         &self.source
     }
 
-    #[inline]
-    pub fn shared_source(&self) -> &Arc<str> {
-        self.source.materialize_arc()
-    }
-
     pub fn revision(&self) -> &crate::Revision {
         &self.source
     }
@@ -479,15 +475,7 @@ impl JsonDocument {
     /// repeats across objects. Validators prune schemas to these names.
     pub fn keys(&self) -> impl Iterator<Item = &str> + '_ {
         let arena = &self.arena;
-        let source = &self.source;
-        let text = move |node: &Node| {
-            node_text(
-                source,
-                &arena.strings,
-                &arena.escapes,
-                node.shifted_key(self.shift),
-            )
-        };
+        let text = move |node: &Node| self.text_of(node.shifted_key(self.shift));
         // A flat object has a visible key at every other record.
         let nodes = &arena.nodes[..];
         let (pairs, general) = match nodes.split_first() {
@@ -569,14 +557,25 @@ impl JsonDocument {
     /// Decoded text of a string or key node.
     #[inline]
     pub(crate) fn text_of(&self, node: Node) -> &str {
-        node_text(&self.source, &self.arena.strings, &self.arena.escapes, node)
+        if let Some(source) = self.source.contiguous() {
+            return node_text(source, &self.arena.strings, &self.arena.escapes, node);
+        }
+        if node.has(ESCAPED) {
+            self.arena.escapes[node.data as usize].text(&self.arena.strings)
+        } else {
+            self.source.slice(string_range(node))
+        }
     }
 }
 
 /// Whether string or key nodes `a` of `left` and `b` of `right` read alike.
 #[inline(always)]
 pub(crate) fn same_text(left: &JsonDocument, a: Node, right: &JsonDocument, b: Node) -> bool {
-    if a.has(ESCAPED | INCOMPLETE) || b.has(ESCAPED | INCOMPLETE) {
+    if a.has(ESCAPED | INCOMPLETE)
+        || b.has(ESCAPED | INCOMPLETE)
+        || left.source.contiguous().is_none()
+        || right.source.contiguous().is_none()
+    {
         return left.text_of(a) == right.text_of(b);
     }
     let len = a.end - a.start;
@@ -615,6 +614,13 @@ pub(crate) fn same_bytes(a: &[u8], i: usize, b: &[u8], j: usize, len: usize) -> 
     a[i..i + len] == b[j..j + len]
 }
 
+#[inline]
+fn string_range(node: Node) -> std::ops::Range<usize> {
+    let start = node.start as usize + 1;
+    let end = node.end as usize - usize::from(!node.has(INCOMPLETE));
+    start..end.max(start)
+}
+
 /// Decoded text of a string or key node, readable during parsing too.
 #[inline]
 pub(crate) fn node_text<'a>(
@@ -626,13 +632,7 @@ pub(crate) fn node_text<'a>(
     if node.has(ESCAPED) {
         escapes[node.data as usize].text(strings)
     } else {
-        let start = node.start as usize + 1;
-        let end = if node.has(INCOMPLETE) {
-            node.end as usize
-        } else {
-            node.end as usize - 1
-        };
-        let end = end.max(start);
+        let std::ops::Range { start, end } = string_range(node);
         debug_assert!(source.is_char_boundary(start) && source.is_char_boundary(end));
         // SAFETY: the lexer ends a string beside an ASCII quote, a line break
         // or the end of the source, so both offsets are character boundaries

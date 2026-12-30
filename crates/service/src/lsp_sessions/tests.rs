@@ -1,5 +1,5 @@
 use super::registry::LanguageSessions;
-use super::session::{LspSessionState, SeedProgress};
+use super::session::LspSessionState;
 use super::*;
 use crate::runtime::Actor;
 use crate::test_support::MemHost;
@@ -935,8 +935,7 @@ fn initialize(state: &mut LspSessionState, capabilities: Value) -> Vec<Blob> {
 #[test]
 fn seed_scan_reports_work_done_progress_after_initialize() {
     let mut state = test_state();
-    let progress = Arc::new(SeedProgress::new());
-    state.track_seed(Arc::clone(&progress));
+    let progress = state.track_seed();
 
     let messages = initialize(
         &mut state,
@@ -989,8 +988,7 @@ fn seed_scan_reports_work_done_progress_after_initialize() {
 #[test]
 fn seed_progress_is_silent_without_client_support_and_ends_when_abandoned() {
     let mut state = test_state();
-    let progress = Arc::new(SeedProgress::new());
-    state.track_seed(Arc::clone(&progress));
+    let progress = state.track_seed();
     assert!(progress_values(&initialize(&mut state, serde_json::json!({}))).is_empty());
     progress.record(5, 10);
     assert!(progress_values(&state.poll(false).unwrap().messages).is_empty());
@@ -998,7 +996,7 @@ fn seed_progress_is_silent_without_client_support_and_ends_when_abandoned() {
     assert!(!state.poll(false).unwrap().pending);
 
     let mut state = test_state();
-    state.track_seed(Arc::new(SeedProgress::new()));
+    state.track_seed();
     initialize(
         &mut state,
         serde_json::json!({ "window": { "workDoneProgress": true } }),
@@ -2092,7 +2090,7 @@ async fn layered_definitions_follow_buffers_over_project_and_vanilla() {
     ];
     let sources: Vec<_> = files
         .iter()
-        .map(|file| (file.path.clone(), Arc::clone(&file.source)))
+        .map(|file| (file.path.clone(), Arc::clone(file.source.materialize_arc())))
         .collect();
     let vanilla = Arc::new(
         VanillaLayer::new(
@@ -4356,4 +4354,103 @@ fn build_snapshot_keeps_its_revision_as_two_sessions_edit_the_same_path() {
         expected.insert_str(6, prefix);
         assert_eq!(view.source(path), Some(expected.as_str()));
     }
+}
+
+#[test]
+fn seed_wakes_are_coalesced_and_never_schedule_an_idle_tick() {
+    let mut state = test_state();
+    let progress = state.track_seed();
+    let mut wake = state.server.background_wake().subscribe();
+    let waker = std::task::Waker::noop();
+    assert!(state.poll(false).unwrap().pending);
+    assert_eq!(state.until_next_wake(Duration::from_secs(1)), None);
+    assert!(wake.poll(waker).is_pending());
+    let mut events = 0;
+    for read in 0..=3000 {
+        progress.record(read, 3000);
+        if wake.poll(waker).is_ready() {
+            events += 1;
+        }
+    }
+    assert_eq!(events, 51);
+    assert!(wake.poll(waker).is_pending());
+    state.abandon_seed();
+    assert!(wake.poll(waker).is_ready());
+    assert!(!state.poll(false).unwrap().pending);
+    assert_eq!(state.until_next_wake(Duration::ZERO), None);
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[tokio::test]
+async fn an_edit_and_close_wake_a_sleeping_seed_waiter() {
+    use crate::host::{Host, HostFs, ProjectAdmit};
+    struct WaitingHost {
+        inner: MemHost,
+        waits: tokio::sync::mpsc::UnboundedSender<Duration>,
+    }
+    impl ProjectAdmit for WaitingHost {
+        fn admit_project(&self, path: &str) -> Result<crate::host::AdmittedProject, HostError> {
+            self.inner.admit_project(path)
+        }
+    }
+    impl HostFs for WaitingHost {}
+    impl Host for WaitingHost {
+        fn now_millis(&self) -> u64 {
+            0
+        }
+        fn config(&self) -> &crate::host::HostConfig {
+            self.inner.config()
+        }
+        fn emit(&self, _: salp_protocol::Event) {}
+        fn sleep(&self, duration: Duration) -> crate::host::BoxFuture<'static, ()> {
+            self.waits.send(duration).unwrap();
+            Box::pin(std::future::pending())
+        }
+    }
+    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+    let host = Arc::new(WaitingHost {
+        inner: MemHost::new(&[]),
+        waits: tx,
+    });
+    let sessions = Arc::new(LanguageSessions::default());
+    let (actor, ()) = Actor::spawn(host.as_ref(), "held-seed", || {
+        Box::pin(async {
+            let mut state = test_state();
+            state.track_seed();
+            Ok((state, ()))
+        })
+    })
+    .await
+    .unwrap();
+    let id = String::from("editor");
+    sessions.insert_test_session(id.clone(), actor).unwrap();
+    let waiting = {
+        let (sessions, host, id) = (sessions.clone(), host.clone(), id.clone());
+        tokio::spawn(async move { sessions.await_messages(host.as_ref(), id).await })
+    };
+    let timeout = Duration::from_secs(5);
+    assert!(
+        tokio::time::timeout(timeout, rx.recv())
+            .await
+            .unwrap()
+            .unwrap()
+            > Duration::from_secs(1)
+    );
+    sessions.send_batch(id.clone(),vec![serde_json::json!({
+        "method":"textDocument/didOpen","params":{"textDocument":{"uri":"file:///salp/test/BP/entities/t.json","version":1,"languageId":"json","text":"{"}}
+    })]).await.unwrap();
+    assert!(
+        tokio::time::timeout(timeout, rx.recv())
+            .await
+            .unwrap()
+            .unwrap()
+            < Duration::from_secs(1)
+    );
+    sessions.dispose_session(id).await.unwrap();
+    let error = tokio::time::timeout(timeout, waiting)
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap_err();
+    assert_eq!(error.code, ErrorCode::Closed);
 }

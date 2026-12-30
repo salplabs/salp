@@ -241,13 +241,13 @@ struct EffectiveView {
     read: std::collections::BTreeSet<String>,
     /// The sources some output read that the project did not hold, with the
     /// text read. Keyed by [`Project::folded`].
-    untracked: BTreeMap<String, Arc<str>>,
+    untracked: BTreeMap<String, Revision>,
     /// A source changed after the build read it, and comparing the text held
     /// here does not show that. See [`Project::misses`].
     outdated: bool,
     /// The files only the project's own loaders read, with the text the build
     /// read. They need not make outputs the index reads.
-    custom: BTreeMap<String, Arc<str>>,
+    custom: BTreeMap<String, Revision>,
     /// Where the outputs held come from.
     build: HeldBuild,
     /// The store's revision that `outdated` and `custom` reflect.
@@ -279,14 +279,14 @@ struct HeldBuild {
 
 #[derive(Debug)]
 struct BuiltFrom {
-    authored: Option<Arc<str>>,
+    authored: Option<Revision>,
     /// The output differs from its authored text: transforms changed it.
     transformed: bool,
     /// Its authored text looks as if a build changes it, whether or not one
     /// did ([`salp_bedrock_catalog::is_transformed`]).
     marked: bool,
     /// The other sources it read, of those the project holds.
-    inputs: Vec<(String, Arc<str>)>,
+    inputs: Vec<(String, Revision)>,
     global: bool,
 }
 
@@ -464,7 +464,7 @@ impl Project {
     /// path.
     fn fresh(&self, path: &str, built: &BuiltFrom) -> bool {
         let same =
-            |built: &Arc<str>, held: Option<&Revision>| held.is_some_and(|held| built == held);
+            |built: &Revision, held: Option<&Revision>| held.is_some_and(|held| built == held);
         match &built.authored {
             Some(_) if self.effective.current => true,
             None if self.effective.current => self.sources.effective(path).is_none(),
@@ -493,7 +493,7 @@ impl Project {
         if self.effective.outdated {
             return false;
         }
-        let held = |path: &str, text: &Arc<str>| {
+        let held = |path: &str, text: &Revision| {
             self.sources
                 .effective(path)
                 .is_some_and(|held| text == held)
@@ -530,10 +530,9 @@ impl Project {
                 let authored = output.and_then(|output| output.authored.as_ref());
                 authored.is_some_and(|authored| held(path, authored))
                     || !output.is_some_and(|output| output.transformed)
-                        && self
-                            .sources
-                            .effective(path)
-                            .is_some_and(|text| !salp_bedrock_catalog::is_transformed(text))
+                        && self.sources.effective(path).is_some_and(|text| {
+                            !salp_bedrock_catalog::is_transformed_revision(text)
+                        })
             })
     }
 
@@ -608,7 +607,7 @@ impl Project {
                     true => self.sources.effective(path),
                     false => self.sources.disk(path),
                 };
-                Some((path.to_owned(), Arc::clone(text?.materialize_arc())))
+                Some((path.to_owned(), text?.clone()))
             })
             .collect::<Vec<_>>();
         self.effective.custom.extend(read);
@@ -722,7 +721,7 @@ impl Project {
         for (path, file) in self.sources.members() {
             if (path.ends_with(".json") || path.ends_with(".jsonc"))
                 && !self.effective.built_from.contains_key(path)
-                && salp_bedrock_catalog::is_transformed(file.revision(db))
+                && salp_bedrock_catalog::is_transformed_revision(file.revision(db))
             {
                 fragments.entry(path.to_owned()).or_default();
             }
@@ -786,7 +785,7 @@ impl Project {
 
     fn malformed_output(db: &SalpDatabase, output: SourceFile, built: &BuiltFrom) -> bool {
         built.transformed
-            && *crate::queries::analysis_file_kind(db, output)
+            && crate::queries::analysis_file_kind(db, output)
                 == crate::queries::AnalysisFileKind::Json
             && !salp_source::json_document(db, output).is_tolerant()
     }
@@ -899,17 +898,18 @@ impl Project {
         let built_from = outputs
             .iter()
             .map(|output| {
-                let transformed = output.authored.as_ref().is_some_and(|authored| {
-                    !Arc::ptr_eq(authored, &output.text) && *authored != output.text
-                });
+                let transformed = output
+                    .authored
+                    .as_ref()
+                    .is_some_and(|authored| *authored != output.text);
                 let inputs = output
                     .inputs
                     .iter()
-                    .map(|(path, text)| (spelled(path), Arc::clone(text)))
+                    .map(|(path, text)| (spelled(path), text.clone()))
                     .filter(|(path, text)| {
                         let tracked = tracked(path);
                         if !tracked {
-                            untracked.insert(self.folded(path), Arc::clone(text));
+                            untracked.insert(self.folded(path), text.clone());
                         }
                         tracked
                     })
@@ -922,13 +922,13 @@ impl Project {
                         if previous
                             .authored
                             .as_ref()
-                            .is_some_and(|previous| Arc::ptr_eq(previous, authored)) =>
+                            .is_some_and(|previous| previous.same(authored)) =>
                     {
                         previous.marked
                     }
                     (authored, _) => authored
-                        .as_deref()
-                        .is_some_and(salp_bedrock_catalog::is_transformed),
+                        .as_ref()
+                        .is_some_and(salp_bedrock_catalog::is_transformed_revision),
                 };
                 (
                     path,
@@ -945,7 +945,7 @@ impl Project {
         let entries = built_from
             .iter()
             .zip(outputs)
-            .map(|((path, _), output)| (path.clone(), Arc::clone(&output.text), false))
+            .map(|((path, _), output)| (path.clone(), output.text.clone(), false))
             .collect::<Vec<_>>();
         let update = self.effective.inputs.sync_effective(db, entries);
         self.effective.built_from = built_from.into_iter().collect();
@@ -994,7 +994,7 @@ impl Project {
             .filter(|output| {
                 output.authored.as_ref() != Some(&output.text)
                     || output.inputs.iter().any(|(input, _)| *input != output.path)
-                    || salp_bedrock_catalog::is_transformed(&output.text)
+                    || salp_bedrock_catalog::is_transformed_revision(&output.text)
             })
             .cloned()
             .collect::<Vec<_>>();
@@ -1227,7 +1227,7 @@ impl Project {
             && self
                 .sources
                 .effective(path)
-                .is_some_and(|text| salp_bedrock_catalog::is_transformed(text))
+                .is_some_and(salp_bedrock_catalog::is_transformed_revision)
     }
 
     /// Note a write. `was_transformed` is [`Self::is_unbuilt_transformed`]
@@ -1297,13 +1297,6 @@ impl Project {
 
     pub(crate) fn shared_revision(&self, relative_path: &str) -> Option<Revision> {
         self.sources.effective(relative_path).cloned()
-    }
-
-    /// Effective immutable text, sharing storage with disk/overlay owners.
-    pub(crate) fn shared_source(&self, relative_path: &str) -> Option<Arc<str>> {
-        self.sources
-            .effective(relative_path)
-            .map(|r| r.materialize_arc().clone())
     }
 
     /// Saved text the project holds, so a host can reuse it instead of a copy.

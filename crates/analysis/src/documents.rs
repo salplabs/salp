@@ -21,7 +21,7 @@ use salp_molang::{parse as parse_molang, Parsed as MolangParsed, ParsedEmbeddedM
 use salp_text::{remap_completion_item_ranges, LineIndex};
 use serde_json::Value;
 
-use crate::completion::JsonCompletionResult;
+use crate::completion::{CompletionItems, JsonCompletionResult};
 use crate::lang;
 
 use crate::completion::json_string_value_range;
@@ -844,7 +844,7 @@ pub(crate) struct JsonCompletionCacheKey {
 #[derive(Debug, Clone)]
 pub(crate) struct JsonCompletionCacheEntry {
     key: JsonCompletionCacheKey,
-    pub(crate) items: Arc<Vec<CompletionItem>>,
+    pub(crate) items: Arc<CompletionItems>,
     pub(crate) is_incomplete: bool,
 }
 
@@ -1420,7 +1420,7 @@ impl DocumentSnapshot {
         key: JsonCompletionCacheKey,
         item_limit: Option<usize>,
         build: F,
-    ) -> (Arc<Vec<CompletionItem>>, bool)
+    ) -> (Arc<CompletionItems>, bool)
     where
         F: FnOnce() -> JsonCompletionResult,
     {
@@ -1435,15 +1435,15 @@ impl DocumentSnapshot {
         let mut result = build();
         let is_incomplete =
             result.is_incomplete || item_limit.is_some_and(|limit| result.items.len() > limit);
-        if let Some(limit) = item_limit.filter(|&limit| result.items.len() > limit) {
-            result.items.truncate(limit);
-            // Do not retain capacity for a discarded tail in the snapshot.
-            result.items.shrink_to_fit();
+        if let (CompletionItems::Items(items), Some(limit)) = (&mut result.items, item_limit) {
+            if items.len() > limit {
+                items.truncate(limit);
+                // Do not retain capacity for a discarded tail in the snapshot.
+                items.shrink_to_fit();
+            }
         }
         // A resolve normally follows the last list. Older origins can
         // regenerate it; never retain 32 lists of owned protocol items.
-        // Keep the backing buffer. Moving hundreds of large protocol records
-        // into a new Arc slice would copy the whole menu on every key.
         let items = Arc::new(result.items);
         if let Ok(mut cache) = json.cache.completion.lock() {
             *cache = Some(JsonCompletionCacheEntry {
@@ -2357,7 +2357,7 @@ mod document_cache_tests {
                     &crate::queries::mcfunction_analysis(&db, file).document
                 ));
             }
-            file.set_content(&mut db).to("# newer version".into());
+            file.set_revision(&mut db).to("# newer version".into());
             let queued = Document::new(
                 uri.clone(),
                 language.into(),
@@ -2428,7 +2428,7 @@ mod document_cache_tests {
         assert!(Arc::ptr_eq(&parsed, &embedded.index));
         assert_eq!(embedded.embedded.command_offset, 2);
         assert_eq!(embedded.embedded.command(), "function demo/start");
-        file.set_content(&mut db)
+        file.set_revision(&mut db)
             .to(source.replace("demo/start", "demo/changed").into());
         let queued = Document::new(
             uri.into(),
@@ -2471,7 +2471,7 @@ mod molang_analysis_tests {
         );
         let snapshot = document.ensure_analysis_with_db(&None, Some(&db), Some(file));
         assert!(Arc::ptr_eq(&parsed, snapshot.molang().unwrap()));
-        file.set_content(&mut db).to("2".into());
+        file.set_revision(&mut db).to("2".into());
         let queued = Document::new(
             uri.into(),
             "molang".into(),

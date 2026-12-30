@@ -208,7 +208,7 @@ impl DashStage {
     /// `authored` answers with the saved text of a path.
     pub fn effective_outputs(
         &self,
-        authored: impl Fn(&Utf8Path) -> Option<Arc<str>>,
+        authored: impl Fn(&Utf8Path) -> Option<salp_source::Revision>,
     ) -> Vec<EffectiveOutput> {
         let files = self.compiled.files();
         let mut outputs = Vec::new();
@@ -217,9 +217,10 @@ impl DashStage {
             let (text, authored) = match file {
                 CompiledFile::Copy(source) if source == &**path => continue,
                 CompiledFile::Copy(source) => (authored(source).filter(|_| is_json), None),
-                CompiledFile::Content(content) => {
-                    (content.shared_text().filter(|_| is_json), authored(path))
-                }
+                CompiledFile::Content(content) => (
+                    content.revision().filter(|_| is_json).cloned(),
+                    authored(path),
+                ),
             };
             outputs.push(EffectiveOutput {
                 path: path.to_string(),

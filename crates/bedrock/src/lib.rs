@@ -2,6 +2,7 @@
 //! Stateless catalog and schema consumers use `salp_bedrock_catalog` directly.
 
 pub mod compiled;
+mod index_facts;
 pub mod index_queries;
 mod project_index;
 mod resources;

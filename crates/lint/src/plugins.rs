@@ -3,7 +3,7 @@
 //! Hooks are effects outside tracked Salsa queries; results are memoized by the plugin rule set
 //! (part of the memo key) and each file's content hash.
 
-use std::sync::Arc;
+use salp_json::Revision;
 
 use salp_project_config::{RuleSet, RuleSeverity};
 use salp_protocol::{
@@ -12,9 +12,9 @@ use salp_protocol::{
 use salp_std::PluginRegistry;
 use salp_syntax::{IgnorePass, UNUSED_IGNORE_RULE};
 
+use crate::lint_severity;
 use crate::memo::LintMemo;
 use crate::text::TextMap;
-use crate::{content_hash, lint_severity};
 
 /// Reports an extension rule that failed.
 const RULE_ERROR: &str = "std/plugin/error";
@@ -23,14 +23,14 @@ pub(crate) fn run(
     registry: &PluginRegistry,
     rules: &RuleSet,
     installed: Option<&[String]>,
-    files: Vec<(String, Arc<str>)>,
+    files: Vec<(String, Revision)>,
     memo: &mut LintMemo,
     profile: &mut LintProfile,
 ) -> Vec<LintDiagnostic> {
     let mut found = Vec::new();
     let mut misses = Vec::new();
     for (path, source) in files {
-        let hash = content_hash(&source);
+        let hash = salp_cache::hash_revision(&source);
         match memo.plugin(&path, &hash) {
             Some(cached) => {
                 profile.cache_hits += 1;
@@ -77,7 +77,7 @@ pub(crate) fn drop_reported_ignores(found: &mut Vec<LintDiagnostic>, reported: &
 
 type Checked = (
     String,
-    Arc<str>,
+    Revision,
     String,
     Result<Vec<LintDiagnostic>, String>,
 );
@@ -163,7 +163,7 @@ fn check(
 #[cfg(not(target_arch = "wasm32"))]
 fn check_all(
     check: impl Fn(&str, &str) -> Result<Vec<LintDiagnostic>, String> + Sync,
-    files: Vec<(String, Arc<str>, String)>,
+    files: Vec<(String, Revision, String)>,
 ) -> Vec<Checked> {
     use std::sync::Mutex;
 
@@ -199,7 +199,7 @@ fn check_all(
 #[cfg(target_arch = "wasm32")]
 fn check_all(
     check: impl Fn(&str, &str) -> Result<Vec<LintDiagnostic>, String>,
-    files: Vec<(String, Arc<str>, String)>,
+    files: Vec<(String, Revision, String)>,
 ) -> Vec<Checked> {
     files
         .into_iter()

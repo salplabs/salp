@@ -92,7 +92,7 @@ pub(crate) fn project_files(analysis: &Analysis) -> Vec<String> {
 }
 
 /// [`project_files`] with their committed text.
-pub(crate) fn project_sources(analysis: &Analysis) -> Vec<(String, Arc<str>)> {
+pub(crate) fn project_sources(analysis: &Analysis) -> Vec<(String, salp_source::Revision)> {
     let Some(project) = analysis.project.as_ref() else {
         return Vec::new();
     };
@@ -103,7 +103,7 @@ pub(crate) fn project_sources(analysis: &Analysis) -> Vec<(String, Arc<str>)> {
                 && !salp_fs::layout::is_internal(path)
                 && analysis.is_supported_path(path)
         })
-        .map(|(path, file)| (path.to_owned(), Arc::clone(file.content(&analysis.db))))
+        .map(|(path, file)| (path.to_owned(), file.revision(&analysis.db).clone()))
         .collect()
 }
 

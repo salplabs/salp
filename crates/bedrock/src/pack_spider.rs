@@ -7,7 +7,6 @@
 //! into a CSR of dense [`FileId`]s: connect matches are a sorted posting list,
 //! and the flood reads neighbor slices instead of scanning every file of a type.
 
-#[cfg(test)]
 use salp_bedrock_catalog::PackRoots;
 #[cfg(test)]
 use salp_bedrock_catalog::SchemaIndexValue;
@@ -23,7 +22,6 @@ use salp_bedrock_data::BedrockDataHandle;
 #[cfg(test)]
 use serde_json::Value;
 
-#[cfg(test)]
 use crate::lightning_cache::resolve_resource_texture_path;
 #[cfg(any(test, feature = "compile"))]
 use crate::BedrockCatalog;
@@ -194,7 +192,7 @@ impl KeyTable {
                 continue;
             };
             for value in values {
-                pairs.push((value, slot as u32));
+                pairs.push((value, u32::try_from(slot).expect("file slot fits in u32")));
             }
         }
         if pairs.is_empty() {
@@ -213,7 +211,7 @@ impl KeyTable {
             while let Some((_, next_slot)) = iter.next_if(|(next_val, _)| *next_val == value) {
                 slots.push(next_slot);
             }
-            offsets.push(slots.len() as u32);
+            offsets.push(u32::try_from(slots.len()).expect("postings fit in u32"));
         }
         let values = crate::SortedNames::from_sorted(&distinct);
         Self {
@@ -476,8 +474,8 @@ impl FlatEntries {
         let total: usize = kinds.iter().map(|table| table.paths.len()).sum();
         let mut order: Vec<(u32, u32)> = Vec::with_capacity(total);
         for (kind_index, table) in kinds.iter().enumerate() {
-            let kind_index = kind_index as u32;
-            for local in 0..table.paths.len() as u32 {
+            let kind_index = u32::try_from(kind_index).expect("kind slot fits in u32");
+            for local in 0..u32::try_from(table.paths.len()).expect("file slots fit in u32") {
                 order.push((kind_index, local));
             }
         }
@@ -486,11 +484,12 @@ impl FlatEntries {
         });
         let mut by_type: BTreeMap<String, Vec<u32>> = BTreeMap::new();
         for (global, &(kind_index, _)) in order.iter().enumerate() {
+            let global = u32::try_from(global).expect("global file slot fits in u32");
             let file_type = &kinds[kind_index as usize].file_type;
             match by_type.get_mut(file_type.as_str()) {
-                Some(slots) => slots.push(global as u32),
+                Some(slots) => slots.push(global),
                 None => {
-                    by_type.insert(file_type.clone(), vec![global as u32]);
+                    by_type.insert(file_type.clone(), vec![global]);
                 }
             }
         }
@@ -720,34 +719,68 @@ impl LightningStore {
         Arc::make_mut(table).insert(path, entry);
     }
 
-    /// Resolve data-defined catalog references once for the complete cache.
-    /// Both PackSpider feature groups and lightning-cache consumers read this
-    /// same derived result. Salsa resolves per file instead; see `index_queries`.
-    #[cfg(test)]
-    pub fn resolve_texture_paths(
-        &mut self,
-        pack_roots: &PackRoots,
-        known_files: &BTreeSet<String>,
-    ) {
-        let catalogs = TextureCatalogs::new(self.iter_shared());
-        let mut next = BTreeMap::new();
-        for (kind, table) in &self.by_kind {
-            let resolved: Vec<_> = table
-                .entries
-                .iter()
-                .map(|entry| catalogs.resolve(entry, pack_roots, known_files))
-                .collect();
-            next.insert(
-                kind.clone(),
-                Arc::new(KindTable::from_sorted_entries(
-                    kind.clone(),
-                    table.paths.clone(),
-                    resolved,
-                )),
-            );
+    pub(crate) fn kinds(&self) -> impl Iterator<Item = &str> {
+        self.by_kind.keys().map(String::as_str)
+    }
+
+    /// Avoid building the global path permutation for order-independent folds.
+    pub(crate) fn rows_by_kind(&self) -> impl Iterator<Item = (&str, &SharedLightningEntry)> {
+        self.by_kind
+            .values()
+            .flat_map(|table| table.paths.iter().map(String::as_str).zip(&table.entries))
+    }
+
+    pub(crate) fn remove(&mut self, kind: &str, path: &str) {
+        self.flat.take();
+        if let Some(table) = self.by_kind.get_mut(kind) {
+            Arc::make_mut(table).remove(path);
+            if table.is_empty() {
+                self.by_kind.remove(kind);
+            }
         }
-        self.by_kind = next;
-        self.flat = OnceLock::new();
+    }
+
+    pub(crate) fn texture_catalogs(&self) -> TextureCatalogs {
+        TextureCatalogs::new(
+            self.by_kind
+                .iter()
+                .filter(|(kind, _)| is_resolution_catalog_type(kind))
+                .flat_map(|(_, table)| table.paths.iter().map(String::as_str).zip(&table.entries)),
+        )
+    }
+
+    /// The derived paths live on the entries. Resolution only reads their
+    /// raw rows, so there is no need to keep a second store for a session.
+    pub(crate) fn refresh_textures(
+        &mut self,
+        catalogs: &TextureCatalogs,
+        roots: &PackRoots,
+        known: &BTreeSet<String>,
+    ) {
+        self.flat.take();
+        for (kind, table) in &mut self.by_kind {
+            if !resolves_textures(kind) {
+                continue;
+            }
+            let mut changed = false;
+            for slot in 0..table.entries.len() {
+                let entry = &table.entries[slot];
+                let next = catalogs.resolve(entry, roots, known);
+                if !Arc::ptr_eq(&next.value, &entry.value) {
+                    let table = Arc::make_mut(table);
+                    if !changed {
+                        table.clear_derived();
+                        changed = true;
+                    }
+                    table.entries[slot] = next;
+                }
+            }
+        }
+    }
+
+    #[cfg(test)]
+    pub fn resolve_texture_paths(&mut self, roots: &PackRoots, known: &BTreeSet<String>) {
+        self.refresh_textures(&self.texture_catalogs(), roots, known);
     }
 
     pub fn get(&self, path: &str) -> Option<&LightningFileEntry> {
@@ -1241,7 +1274,6 @@ impl TextureCatalogs {
 
     /// Derive one entry's texture paths from its raw cache values. The raw
     /// entry is returned unchanged (same allocation) when nothing differs.
-    #[cfg(test)]
     pub(crate) fn resolve(
         &self,
         entry: &SharedLightningEntry,
@@ -2318,7 +2350,7 @@ fn mark_owned_members<S: GroupSource + ?Sized>(
     }
 }
 
-pub(crate) use crate::index_queries::indexing_catalog as bundled_catalog;
+pub(crate) use crate::index_facts::indexing_catalog as bundled_catalog;
 
 /// One rule's view of a reference: which shared kinds it searches, the
 /// cache key holding the record keys there, the referencing cache key, and

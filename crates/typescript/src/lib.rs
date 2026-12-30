@@ -423,8 +423,11 @@ impl TypeScriptProject {
                 self.prepare_auto_imports(file);
             }
         }
-        let raw = tsrs_core::json::unmarshal(&params.to_string())
-            .map_err(|e| TypeScriptError::Analysis(e.to_string()))?;
+        let raw = match request_json(params, 0) {
+            Some(value) => value,
+            None => tsrs_core::json::unmarshal(&params.to_string())
+                .map_err(TypeScriptError::Analysis)?,
+        };
         macro_rules! parse {
             ($ty:ty) => {
                 <$ty>::from_json(&raw).map_err(|e| TypeScriptError::Analysis(e.to_string()))?
@@ -756,6 +759,38 @@ pub fn is_declaration(path: &str) -> bool {
         .any(|ext| path.ends_with(ext))
 }
 
+/// Convert the already decoded LSP request without printing and reparsing it.
+/// As in tsrs unmarshal, all numbers (including integers) are doubles.
+fn request_json(value: &serde_json::Value, depth: usize) -> Option<tsrs_core::json::Value> {
+    use serde_json::Value;
+    use tsrs_core::json::{JsonMap, Value as Json};
+    // Beyond serde_json's normal recursion limit, defer to tsrs so its own
+    // depth check and error offsets still apply to hand-built requests.
+    if depth == 128 {
+        return None;
+    }
+    Some(match value {
+        Value::Null => Json::Null,
+        Value::Bool(v) => Json::Bool(*v),
+        Value::Number(n) => Json::Number(n.as_f64()?),
+        Value::String(s) => Json::String(s.clone()),
+        Value::Array(values) => {
+            let mut array = Vec::with_capacity(values.len());
+            for item in values {
+                array.push(request_json(item, depth + 1)?);
+            }
+            Json::Array(array)
+        }
+        Value::Object(values) => {
+            let mut object = JsonMap::with_capacity(values.len());
+            for (key, item) in values {
+                object.insert(key.clone(), request_json(item, depth + 1)?);
+            }
+            Json::Object(object)
+        }
+    })
+}
+
 /// The same document as a `serde_json` value, moving its strings.
 fn json_value(value: tsrs_core::json::Value) -> serde_json::Value {
     use serde_json::Value;
@@ -804,6 +839,18 @@ mod tests {
         assert!(!expected.is_empty());
         assert_eq!(project.diagnostics("a b.ts").unwrap(), expected);
         assert!(project.diagnostics("missing.ts").is_err());
+    }
+
+    #[test]
+    fn request_values_match_the_tsrs_wire_decoder() {
+        let params = serde_json::json!({
+            "textDocument": {"uri": "file:///a%20b.ts"},
+            "position": {"line": 0, "character": 17},
+            "data": [null, true, "é😀\n\"\\", 1.25, -0.0, i64::MIN, u64::MAX, 1e300, {}, []],
+        });
+        let expected = tsrs_core::json::unmarshal(&params.to_string()).unwrap();
+        assert_eq!(request_json(&params, 0).unwrap(), expected);
+        assert!(request_json(&params, 128).is_none());
     }
 
     #[test]

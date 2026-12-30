@@ -588,8 +588,7 @@ impl BuildHost {
                 continue;
             }
             if let Some(overlay) = state.overlay_source(&path) {
-                let new_state =
-                    source_state_from_bytes(overlay.bytes(), None, state.file_states().get(&path));
+                let new_state = super::fingerprint::source_state_from_source(&overlay, None);
                 if state.file_states().get(&path) != Some(&new_state) {
                     changed.insert(PathKey::from(path));
                 }
@@ -1251,7 +1250,10 @@ mod pending_and_hydrate_tests {
         assert_eq!(engine.capture.source_text(&path), Some(r#"{"value":1}"#));
         // The query input is the store, so it rolled back too.
         let file = engine.capture.file(path.as_str()).unwrap();
-        assert_eq!(file.content(engine.capture.db()).as_ref(), r#"{"value":1}"#);
+        assert_eq!(
+            file.revision(engine.capture.db()).as_ref(),
+            r#"{"value":1}"#
+        );
     }
 
     #[tokio::test]
@@ -1375,7 +1377,7 @@ mod pending_and_hydrate_tests {
             sources
                 .file("BP/a.json")
                 .unwrap()
-                .content(sources.db())
+                .revision(sources.db())
                 .as_ref(),
             "{\"old\":true}"
         );

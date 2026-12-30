@@ -1,5 +1,5 @@
-//! Salsa owns Bedrock index derivation. Only source and configuration are
-//! inputs; parsed documents, extracted facts and relationships are tracked results.
+//! Database bridge for hosts that share source inputs with analysis and build.
+//! Standalone pack sessions use the same extraction and relationship rules directly.
 use crate::jigsaw_assembly::JigsawTemplate;
 use crate::lightning_cache::{resolve_resource_texture_path, InventoryNeed};
 use crate::pack_spider::{
@@ -7,7 +7,7 @@ use crate::pack_spider::{
     KindTable, SharedLightningEntry, TextureCatalogs,
 };
 use crate::project_index::{
-    ends_with_ignore_ascii_case, file_contribution, is_script_path, lightning_entry_for_file,
+    ends_with_ignore_ascii_case, file_contribution, lightning_entry_for_file,
     BedrockLanguageInputs, BedrockProjectIndexParts, FileIndexContribution, ProjectTranslations,
 };
 use crate::{BedrockProjectFile, BedrockProjectIndex, BedrockProjectSettings, PackRoots};
@@ -15,20 +15,12 @@ use salp_bedrock_catalog::FileClassification;
 use std::cell::OnceCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::hash::{Hash, Hasher};
-use std::sync::{Arc, OnceLock};
+use std::sync::Arc;
 
-// Index queries use only the bundled catalog's immutable default context.
-// Keep its handles instead of allocating fresh context caches for every file.
-// A built catalog proves the data loaded, so most calls take no lock; failed
-// loads remain retryable.
-pub(crate) fn indexing_catalog() -> Option<&'static crate::BedrockCatalog> {
-    static CATALOG: OnceLock<crate::BedrockCatalog> = OnceLock::new();
-    if let Some(catalog) = CATALOG.get() {
-        return Some(catalog);
-    }
-    let catalog = crate::BedrockCatalog::bundled().ok()?;
-    Some(CATALOG.get_or_init(|| catalog))
-}
+use crate::index_facts::{
+    add_components, component_groups, event_names, feature_catalog_for, indexes_json,
+    indexing_catalog, inventory_need, is_lang_path, is_language_catalog_path, is_pack_script_path,
+};
 
 #[salsa::db]
 pub trait IndexDb: salsa::Database {}
@@ -114,7 +106,7 @@ impl IndexWorkspace {
     pub fn bedrock_files(self, db: &dyn IndexDb) -> Vec<BedrockProjectFile> {
         self.files(db)
             .iter()
-            .map(|file| source_view(db, *file).file.clone())
+            .map(|file| project_file(db, *file))
             .collect()
     }
 }
@@ -441,23 +433,6 @@ pub fn project_has_scripts(db: &dyn IndexDb, workspace: IndexWorkspace) -> bool 
     })
 }
 
-/// Whether a classification path is in a behavior pack's `scripts/` folder.
-fn is_pack_script_path(path: &str) -> bool {
-    let folder = |kind, fallback| salp_bedrock_data::default_pack_folder(kind).unwrap_or(fallback);
-    let is = |segment: Option<&str>, name: &str| {
-        segment.is_some_and(|segment| segment.eq_ignore_ascii_case(name))
-    };
-    let mut segments = path.split('/');
-    let first = segments.next();
-    if is(first, folder("behaviorPack", "BP")) {
-        return is(segments.next(), "scripts");
-    }
-    is(first, folder("worldTemplate", "WT"))
-        && is(segments.next(), "behavior_packs")
-        && segments.next().is_some()
-        && is(segments.next(), "scripts")
-}
-
 /// The inventory of a file whose facts never read it.
 fn no_inventory(db: &dyn IndexDb) -> FileInventory<'_> {
     static EMPTY: std::sync::LazyLock<Arc<BTreeSet<String>>> =
@@ -499,8 +474,8 @@ impl Hash for ParsedDocument {
     }
 }
 impl ParsedDocument {
-    pub fn source(&self) -> &Arc<str> {
-        self.document.shared_source()
+    pub fn source(&self) -> &salp_json::Revision {
+        self.document.revision()
     }
 
     /// The document when it is Bedrock-strict JSON (validation, editor).
@@ -711,11 +686,7 @@ pub fn file_facts<'db>(
 
 fn index_json(db: &dyn IndexDb, file: SourceFile) -> Option<&Arc<salp_json::JsonDocument>> {
     let path = file.path(db);
-    if file.revision(db).is_empty()
-        || is_lang_path(path)
-        || ends_with_ignore_ascii_case(path, ".mcfunction")
-        || is_script_path(path)
-    {
+    if !indexes_json(path, file.revision(db)) {
         return None;
     }
     let document = json_parse(db, file).document();
@@ -738,15 +709,6 @@ pub fn warm_file(db: &dyn IndexDb, workspace: IndexWorkspace, file: SourceFile) 
     if is_lang_path(file.path(db)) {
         file_contribution_query(db, file);
     }
-}
-
-// Inventory need is a property of the compiled rule set, already a
-// constant-time field read. Do not retain a Salsa memo for each file.
-fn inventory_need(kind: Option<&str>) -> InventoryNeed {
-    kind.and_then(|kind| crate::project_index::compiled_lightning(indexing_catalog()?, kind))
-        .map_or(InventoryNeed::None, |instructions| {
-            instructions.inventory_need()
-        })
 }
 
 fn effective_inventory<'db>(
@@ -845,13 +807,6 @@ pub fn file_contribution_query(db: &dyn IndexDb, file: SourceFile) -> FileContri
         contribution: Arc::new(contribution),
     }
 }
-fn is_lang_path(path: &str) -> bool {
-    ends_with_ignore_ascii_case(path, ".lang")
-}
-fn is_language_catalog_path(path: &str) -> bool {
-    path.rsplit('/').next() == Some("languages.json")
-}
-
 #[derive(Debug, Clone, PartialEq, Eq, salsa::SalsaValue)]
 struct ProjectTranslationsView {
     #[salsa_value(unsafe(prove_safe_to_retain_manually))]
@@ -924,18 +879,7 @@ fn project_components(db: &dyn IndexDb, workspace: IndexWorkspace) -> ProjectCom
         let Some(entry) = &file_lightning_for(db, workspace, file, roots).entry else {
             continue;
         };
-        for name in entry.data("blockCustomComponent").into_iter().flatten() {
-            components
-                .entry("block".into())
-                .or_default()
-                .insert(name.to_owned());
-        }
-        for name in entry.data("itemCustomComponent").into_iter().flatten() {
-            components
-                .entry("item".into())
-                .or_default()
-                .insert(name.to_owned());
-        }
+        add_components(&mut components, entry);
     }
     ProjectComponents {
         components: Arc::new(components),
@@ -960,7 +904,7 @@ fn project_languages(db: &dyn IndexDb, workspace: IndexWorkspace) -> ProjectLang
     for &file in workspace_lang_catalog_files(db, workspace).files.iter() {
         inputs
             .catalogs
-            .insert(file.path(db).clone(), Arc::clone(file.content(db)));
+            .insert(file.path(db).clone(), file.revision(db).clone());
     }
     ProjectLanguages {
         inputs: Arc::new(inputs),
@@ -1298,15 +1242,6 @@ pub struct EntityEventUsesView {
     #[salsa_value(unsafe(prove_safe_to_retain_manually))]
     pub names: Arc<crate::SortedNames>,
 }
-/// Cache keys of the entity events a file uses.
-pub(crate) const EVENT_USE_KEYS: &[&str] = &[
-    "entityEvent",
-    "entityTypeEvent",
-    "eventReference",
-    "eventTrigger",
-    "spawnedEntityEvent",
-];
-
 #[salsa::tracked]
 fn chunk_entity_event_uses(
     db: &dyn IndexDb,
@@ -1315,17 +1250,7 @@ fn chunk_entity_event_uses(
     chunk: u32,
 ) -> EntityEventUsesView {
     let entries = &raw_lightning_chunk(db, workspace, kind, chunk).entries;
-    let names = crate::SortedNames::new(
-        entries
-            .iter()
-            .flatten()
-            .flat_map(|entry| {
-                EVENT_USE_KEYS
-                    .iter()
-                    .filter_map(move |key| entry.value().data(key))
-            })
-            .flat_map(|values| values.iter()),
-    );
+    let names = event_names(entries.iter().flatten());
     EntityEventUsesView {
         names: Arc::new(names),
     }
@@ -1513,34 +1438,9 @@ fn chunk_component_group_uses(
     workspace: IndexWorkspace,
     chunk: u32,
 ) -> EntityEventUsesView {
-    // A transformation component's pointer: the rows' paths up to it.
-    fn owner(path: &str) -> Option<&str> {
-        path.rfind("minecraft:transformation")
-            .map(|at| &path[..at + "minecraft:transformation".len()])
-    }
     let entries = &raw_lightning_chunk(db, workspace, "entity".into(), chunk).entries;
-    let mut pairs = Vec::new();
-    for entry in entries.iter().flatten() {
-        let mut groups = entry.rows_for_key("transformationGroup").peekable();
-        if groups.peek().is_none() {
-            continue;
-        }
-        let targets: Vec<(&str, &str)> = entry
-            .rows_for_key("transformationTarget")
-            .filter_map(|row| {
-                let target = row.value.split_once('<').map_or(row.value, |(id, _)| id);
-                Some((owner(row.path)?, target))
-            })
-            .collect();
-        for row in groups {
-            let target = owner(row.path)
-                .and_then(|owner| targets.iter().find(|(known, _)| *known == owner))
-                .map_or("", |(_, target)| target);
-            pairs.push(format!("{target}\0{}", row.value));
-        }
-    }
     EntityEventUsesView {
-        names: Arc::new(crate::SortedNames::new(pairs.iter().map(String::as_str))),
+        names: Arc::new(component_groups(entries.iter().flatten())),
     }
 }
 
@@ -1786,8 +1686,10 @@ fn unreferenced_translations(
         None
     };
     let uses = KeyUses {
-        texts: &texts,
-        all_prefixes: merged_prefixes,
+        texts: crate::translation_uses::TextUses::Chunks {
+            texts: &texts,
+            all_prefixes: merged_prefixes,
+        },
         content: &content_identifiers(db, workspace).content,
     };
     keys.retain(|(_, key)| !key.used(&uses));
@@ -2264,14 +2166,9 @@ fn pack_world_block_sources(db: &dyn IndexDb, workspace: IndexWorkspace) -> Worl
     let roots = *pack_roots_id(db, workspace);
     let mut sources = crate::WorldBlockSources::default();
     for file in workspace.files(db) {
-        let documents = match file_definition(db, *file, roots) {
-            Some("clientBlock") => &mut sources.client_blocks,
-            Some("block") => &mut sources.blocks,
-            Some("terrainTexture") => &mut sources.terrain,
-            Some("geometry") => &mut sources.geometries,
-            _ => continue,
-        };
-        documents.push((file.path(db).clone(), Arc::clone(file.content(db))));
+        sources.push(file_definition(db, *file, roots), file.path(db), || {
+            json_parse(db, *file).document().clone()
+        });
     }
     for documents in [
         &mut sources.client_blocks,
@@ -2320,41 +2217,20 @@ pub fn pack_feature_catalog(
     workspace: IndexWorkspace,
     kind: String,
 ) -> FeatureCatalogView {
-    let Some(catalog) = crate::pack_spider::bundled_catalog() else {
-        return FeatureCatalogView {
-            entries: Vec::new(),
-        };
-    };
-    let roots = pack_roots_id(db, workspace).roots(db);
-    let roots: Vec<&str> = [&roots.behavior_pack, &roots.resource_pack]
-        .into_iter()
-        .flatten()
-        .map(String::as_str)
-        .collect();
-    let translations = &project_translations(db, workspace).entries;
     FeatureCatalogView {
-        entries: crate::feature_catalog(
-            catalog,
+        entries: feature_catalog_for(
+            pack_roots_id(db, workspace).roots(db),
             &resolved_lightning(db, workspace).store,
+            &project_translations(db, workspace).entries,
             &kind,
-            &roots,
-            &|key| translations.preferred(key),
         ),
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, salsa::SalsaValue)]
-pub struct SourceView {
-    #[salsa_value(unsafe(prove_safe_to_retain_manually))]
-    pub file: BedrockProjectFile,
-}
-#[salsa::tracked]
-pub fn source_view(db: &dyn IndexDb, file: SourceFile) -> SourceView {
-    SourceView {
-        file: BedrockProjectFile {
-            path: file.path(db).clone(),
-            source: Arc::clone(file.content(db)),
-        },
+fn project_file(db: &dyn IndexDb, file: SourceFile) -> BedrockProjectFile {
+    BedrockProjectFile {
+        path: file.path(db).clone(),
+        source: file.revision(db).clone(),
     }
 }
 
@@ -3016,7 +2892,7 @@ mod tests {
         // An edit outside the jigsaw sources keeps the same view.
         let before = jigsaw_pack(&db, workspace).pack.clone().unwrap();
         unrelated
-            .set_content(&mut db)
+            .set_revision(&mut db)
             .to(r#"{"minecraft:entity":{"components":{}}}"#.into());
         assert!(Arc::ptr_eq(
             &before,
@@ -3081,7 +2957,7 @@ mod tests {
         assert_eq!(first.file_type, "entity");
         assert_eq!(first.data("identifier").unwrap().to_vec(), ["demo:one"]);
 
-        file.set_content(&mut db)
+        file.set_revision(&mut db)
             .to(r#"{"minecraft:item":{"description":{"identifier":"demo:two"}}}"#.into());
         let second = facts(&db).lightning.unwrap();
         assert_eq!(second.file_type, "item");
@@ -3092,7 +2968,7 @@ mod tests {
         assert_eq!(classify_file(&db, file).kind(), Some("entity"));
         assert_eq!(facts(&db).lightning.unwrap().file_type, "entity");
         // Empty asset stubs still have no lightning entry.
-        file.set_content(&mut db).to("".into());
+        file.set_revision(&mut db).to("".into());
         assert!(facts(&db).lightning.is_none());
     }
 
@@ -3113,7 +2989,7 @@ mod tests {
             Some("item")
         );
         executions.store(0, Ordering::Relaxed);
-        file.set_content(&mut db).to("{\"changed\":true}".into());
+        file.set_revision(&mut db).to("{\"changed\":true}".into());
         assert_eq!(
             classify_pack_file(&db, file, PackRootsId::new(&db, behavior)).kind(),
             Some("item")
@@ -3277,11 +3153,11 @@ mod tests {
             .is_empty());
 
         // An unsaved edit that drops the call drops the edge.
-        start.set_content(&mut db).to("say bye\n".into());
+        start.set_revision(&mut db).to("say bye\n".into());
         let main_refs = references(&db, "BP/functions/main.mcfunction");
         assert_eq!(paths(&main_refs.incoming), ["BP/functions/tick.json"]);
         // A cycle is two edges, not a walk.
-        start.set_content(&mut db).to("function main\n".into());
+        start.set_revision(&mut db).to("function main\n".into());
         let start_refs = references(&db, "BP/functions/demo/start.mcfunction");
         assert_eq!(
             paths(&start_refs.incoming),
@@ -3575,7 +3451,7 @@ mod tests {
                 executions.store(0, Ordering::Relaxed);
                 assert_eq!(file_definition(&db, file, id), Some("entity"));
                 assert_eq!(executions.load(Ordering::Relaxed), 0);
-                file.set_content(&mut db).to("{}".into());
+                file.set_revision(&mut db).to("{}".into());
                 assert_eq!(
                     file_definition(&db, file, PackRootsId::new(&db, &roots)),
                     None
@@ -3591,7 +3467,7 @@ mod tests {
         assert_eq!(classify_file(&db, file).kind(), Some("animation"));
         executions.store(0, Ordering::Relaxed);
 
-        file.set_content(&mut db).to("{\"animations\":{}}".into());
+        file.set_revision(&mut db).to("{\"animations\":{}}".into());
         file.set_overlay(&mut db).to(true);
         assert_eq!(classify_file(&db, file).kind(), Some("animation"));
         assert_eq!(
@@ -3637,7 +3513,9 @@ mod tests {
         .unwrap();
         let snapshot = Arc::clone(&index_snapshot(&db, workspace).index);
         executions.store(0, Ordering::Relaxed);
-        first.set_content(&mut db).to(entity("demo:changed").into());
+        first
+            .set_revision(&mut db)
+            .to(entity("demo:changed").into());
         let after = file_facts(
             &db,
             second,
@@ -3670,7 +3548,7 @@ mod tests {
         );
         let previous_context = schema_context(&db, workspace).clone();
         let context = Arc::clone(&previous_context.context);
-        first.set_content(&mut db).to(r#"{"minecraft:entity":{"description":{"identifier":"demo:changed"},"components":{"minecraft:health":{"value":10}}}}"#.into());
+        first.set_revision(&mut db).to(r#"{"minecraft:entity":{"description":{"identifier":"demo:changed"},"components":{"minecraft:health":{"value":10}}}}"#.into());
         let next = schema_context(&db, workspace);
         assert!(
             Arc::ptr_eq(&context, &next.context),
@@ -3707,7 +3585,7 @@ mod tests {
             .is_missing());
 
         // The same values, paired the other way round.
-        zombie.set_content(&mut db).to(body("g2", "g1").into());
+        zombie.set_revision(&mut db).to(body("g2", "g1").into());
         assert_ne!(&before, project_declarations(&db, workspace));
         let index = Arc::clone(&index_snapshot(&db, workspace).index);
         assert_eq!(
@@ -3751,7 +3629,7 @@ mod tests {
         let signature = project_declarations(&db, workspace).clone();
 
         // A body edit re-parses one file, and every cross-file query backdates.
-        edited.set_content(&mut db).to(body("demo:one", 20).into());
+        edited.set_revision(&mut db).to(body("demo:one", 20).into());
         executions.store(0, Ordering::Relaxed);
         assert!(Arc::ptr_eq(&index, &index_snapshot(&db, workspace).index));
         assert!(Arc::ptr_eq(
@@ -3765,7 +3643,7 @@ mod tests {
             executions.load(Ordering::Relaxed)
         );
         assert_eq!(
-            &*source_view(&db, edited).file.source,
+            edited.revision(&db).as_ref(),
             body("demo:one", 20),
             "file bodies are read from per-file queries, not the index"
         );
@@ -3773,7 +3651,7 @@ mod tests {
         // A whitespace-only script edit keeps registration names. Provenance
         // ranges may move, so component Arc identity need not be reused.
         script
-            .set_content(&mut db)
+            .set_revision(&mut db)
             .to("\nblockComponentRegistry.registerCustomComponent('demo:a', {});\n".into());
         let after_whitespace = Arc::clone(&index_snapshot(&db, workspace).index);
         assert_eq!(
@@ -3786,7 +3664,7 @@ mod tests {
         );
 
         edited
-            .set_content(&mut db)
+            .set_revision(&mut db)
             .to(body("demo:renamed", 20).into());
         let renamed = Arc::clone(&index_snapshot(&db, workspace).index);
         assert!(!Arc::ptr_eq(&after_whitespace, &renamed));
@@ -3805,7 +3683,7 @@ mod tests {
         assert_ne!(&signature, project_declarations(&db, workspace));
 
         language
-            .set_content(&mut db)
+            .set_revision(&mut db)
             .to("entity.demo:one.name=Renamed\n".into());
         let translated = Arc::clone(&index_snapshot(&db, workspace).index);
         assert_eq!(
@@ -3823,7 +3701,7 @@ mod tests {
         assert!(Arc::ptr_eq(&renamed.lightning, &translated.lightning));
 
         script
-            .set_content(&mut db)
+            .set_revision(&mut db)
             .to("itemComponentRegistry.registerCustomComponent('demo:b', {});\n".into());
         let registered = Arc::clone(&index_snapshot(&db, workspace).index);
         assert!(registered.custom_component_names("block").is_empty());
@@ -3909,7 +3787,7 @@ mod tests {
         assert!(Arc::ptr_eq(&parsed, facts.parsed.as_ref().unwrap()));
         // The inventory and extraction execute; the warmed parser does not.
         assert_eq!(executions.load(Ordering::Relaxed), 2);
-        file.set_content(&mut db)
+        file.set_revision(&mut db)
             .to(r#"{"minecraft:entity":{"description":{"identifier":"demo:edited",}}}"#.into());
         let parsed = parsed_document(&db, file);
         assert!(parsed.strict().is_none());
@@ -3996,7 +3874,7 @@ mod tests {
             );
         }
         function
-            .set_content(&mut db)
+            .set_revision(&mut db)
             .to("tag @s remove changed".into());
         let updated = index_snapshot(&db, workspace).index.clone();
         assert!(updated
@@ -4061,7 +3939,7 @@ mod tests {
                 .lightning_cache_data_for("entity", None, Some("functionPath"))["functionPath"],
             vec!["BP/functions/demo/start.mcfunction".to_owned()]
         );
-        file.set_content(&mut db).to(host(20).into());
+        file.set_revision(&mut db).to(host(20).into());
         assert!(Arc::ptr_eq(&before, &command(&db)));
         let inventory = *file_inventory(&db, workspace);
         let facts = file_facts(&db, file, *pack_roots_id(&db, workspace), inventory);
@@ -4077,7 +3955,7 @@ mod tests {
             "/minecraft:entity/events/go/queue_command/command"
         );
         assert!(provenance.range.is_none());
-        file.set_content(&mut db)
+        file.set_revision(&mut db)
             .to(host(20).replace("demo:start", "demo:changed").into());
         assert!(!Arc::ptr_eq(&before, &command(&db)));
         assert_eq!(
@@ -4226,7 +4104,7 @@ mod tests {
         );
         let workspace = workspace(&db, vec![file, spawn]);
         let index = index_snapshot(&db, workspace).index.clone();
-        let active = source_view(&db, file).file.clone();
+        let active = project_file(&db, file);
         let offline = index.schema_context_for_active(Some(&active), None);
         let live = active_schema_context(&db, workspace, file);
         for key in [
@@ -4270,7 +4148,7 @@ mod tests {
         let mut edited: serde_json::Value = serde_json::from_str(source).unwrap();
         edited["minecraft:entity"]["components"] =
             serde_json::json!({"minecraft:health":{"value":20}});
-        file.set_content(&mut db).to(edited.to_string().into());
+        file.set_revision(&mut db).to(edited.to_string().into());
         executions.store(0, Ordering::Relaxed);
         assert_eq!(
             &original,
@@ -4309,12 +4187,12 @@ mod tests {
         let first = Arc::clone(&active_schema_context(&db, workspace, file).context);
 
         // A component value is neither a reference nor a provider input.
-        file.set_content(&mut db).to(body(20).into());
+        file.set_revision(&mut db).to(body(20).into());
         let same = Arc::clone(&active_schema_context(&db, workspace, file).context);
         assert!(Arc::ptr_eq(&first, &same));
 
         // Renaming the entity changes its document references.
-        file.set_content(&mut db)
+        file.set_revision(&mut db)
             .to(body(20).replace("demo:a", "demo:b").into());
         let renamed = active_schema_context(&db, workspace, file);
         assert!(!Arc::ptr_eq(&first, &renamed.context));
@@ -4416,7 +4294,7 @@ mod tests {
             member.owned = None;
         }
         assert_eq!(single, groups.groups);
-        block.set_content(&mut db).to(source
+        block.set_revision(&mut db).to(source
             .replace("destroy_time\":1", "destroy_time\":2")
             .into());
         executions.store(0, Ordering::Relaxed);
@@ -4439,7 +4317,7 @@ mod tests {
             executions.load(Ordering::Relaxed)
         );
         catalog
-            .set_content(&mut db)
+            .set_revision(&mut db)
             .to(r#"{"texture_data":{"demo":{"textures":"textures/a"}}}"#.into());
         assert_eq!(
             cache_data(&db, workspace, "block".into(), None, None).values["texturePath"],
@@ -4490,7 +4368,7 @@ mod tests {
                 SourceFile::new(
                     &fresh,
                     file.path(db).clone(),
-                    Arc::clone(file.content(db)),
+                    file.revision(db).clone(),
                     false,
                 )
             })
@@ -4556,9 +4434,9 @@ mod tests {
         }
         assert_matches_fresh(&db, ws);
         files[0]
-            .set_content(&mut db)
+            .set_revision(&mut db)
             .to(entity("demo:added").into());
-        files[1].set_content(&mut db).to("".into());
+        files[1].set_revision(&mut db).to("".into());
         assert_matches_fresh(&db, ws);
     }
 
@@ -4645,7 +4523,7 @@ mod tests {
         for (keystroke, identifier) in ["demo:typed", "demo:typed2"].into_iter().enumerate() {
             log.lock().unwrap().clear();
             edited
-                .set_content(&mut db)
+                .set_revision(&mut db)
                 .with_durability(salsa::Durability::LOW)
                 .to(block(identifier, "one").into());
             let _ = resolved_lightning(&db, workspace);
@@ -4685,7 +4563,7 @@ mod tests {
             .is_some());
 
         files[LIGHTNING_CHUNK + 1]
-            .set_content(&mut db)
+            .set_revision(&mut db)
             .to(block("demo:renamed", "one").into());
         log.lock().unwrap().clear();
         assert_matches_fresh(&db, workspace);
@@ -4744,7 +4622,7 @@ mod tests {
             ["RP/textures/one.png", "RP/textures/two.png"]
         );
 
-        one.set_content(&mut db)
+        one.set_revision(&mut db)
             .to(block("demo:renamed", "two").into());
         log.lock().unwrap().clear();
         assert_matches_fresh(&db, workspace);
@@ -4783,7 +4661,7 @@ mod tests {
         ));
 
         // A catalog edit re-resolves its dependents.
-        catalog.set_content(&mut db).to(
+        catalog.set_revision(&mut db).to(
             r#"{"texture_data":{"one":{"textures":"textures/one"},"two":{"textures":"textures/one"}}}"#.into(),
         );
         assert_matches_fresh(&db, workspace);
@@ -4976,7 +4854,7 @@ mod tests {
 
         // 1. Editing one key in terrain_texture.json re-resolves ONLY the 1 affected block.
         atlas
-            .set_content(&mut db)
+            .set_revision(&mut db)
             .with_durability(saved)
             .to(atlas_src
                 .replace("textures/blocks/b_005", "textures/blocks/b_006")
@@ -5000,7 +4878,7 @@ mod tests {
 
         // 2. Editing a translation value (changing line lengths) must not re-run
         //    unreferenced_translations or content_identifiers.
-        lang.set_content(&mut db)
+        lang.set_revision(&mut db)
             .with_durability(saved)
             .to("tile.demo:b_000.name=Block Zero Updated\ntile.demo:b_001.name=Block One\n".into());
         log.lock().unwrap().clear();

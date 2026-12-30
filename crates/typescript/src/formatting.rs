@@ -1,8 +1,8 @@
 use miette::{LabeledSpan, NamedSource};
 use oxc::{
     allocator::Allocator,
-    ast::AstKind,
-    ast_visit::Visit,
+    ast::{ast::Statement, AstKind},
+    ast_visit::{walk, Visit},
     span::{GetSpan, Span},
 };
 use oxc_formatter::{JsFormatOptions, Source};
@@ -114,14 +114,34 @@ struct Ignored {
     ranges: Vec<std::ops::Range<usize>>,
 }
 
-impl<'a> Visit<'a> for Ignored {
-    fn enter_node(&mut self, kind: AstKind<'a>) {
-        if matches!(kind, AstKind::Program(_)) {
-            return;
-        }
-        let Span { start, end, .. } = kind.span();
+impl Ignored {
+    // Oxc inlines the walk for every node type. Share the two boundary
+    // searches across those node types, passing just the resolved span.
+    #[inline(never)]
+    fn record(&mut self, Span { start, end, .. }: Span) {
         if self.starts.binary_search(&start).is_ok() || self.ends.binary_search(&end).is_ok() {
             self.ranges.push(start as usize..end as usize);
+        }
+    }
+}
+
+impl<'a> Visit<'a> for Ignored {
+    fn visit_statement(&mut self, statement: &Statement<'a>) {
+        // Most statements contain no suppression boundary. Skip their entire
+        // subtree, including any nested expressions and type annotations.
+        let span = statement.span();
+        let overlaps = |positions: &[u32]| {
+            let at = positions.partition_point(|&offset| offset < span.start);
+            positions.get(at).is_some_and(|&offset| offset <= span.end)
+        };
+        if overlaps(&self.starts) || overlaps(&self.ends) {
+            walk::walk_statement(self, statement);
+        }
+    }
+
+    fn enter_node(&mut self, kind: AstKind<'a>) {
+        if !matches!(kind, AstKind::Program(_)) {
+            self.record(kind.span());
         }
     }
 }
@@ -129,6 +149,34 @@ impl<'a> Visit<'a> for Ignored {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn ignore_ranges_follow_nested_script_nodes_and_types() {
+        let source = r#"function run() {
+    a("first");
+    // prettier-ignore
+    if (ok) { b("skip"); }
+    c("last");
+}
+// oxfmt-ignore
+type T = { value: "kept" };
+type U = { value: "changed" };"#;
+        let ranges = ignored_script_ranges("main.ts", source);
+        for (text, expected) in [
+            ("first", false),
+            ("skip", true),
+            ("last", false),
+            ("kept", true),
+            ("changed", false),
+        ] {
+            let at = source.find(text).unwrap();
+            assert_eq!(
+                ranges.iter().any(|range| range.contains(&at)),
+                expected,
+                "{text}"
+            );
+        }
+    }
 
     #[test]
     fn clamps_editor_indent_and_formats_declarations() {

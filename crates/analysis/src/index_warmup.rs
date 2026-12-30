@@ -319,8 +319,8 @@ mod tests {
         let serial_file = serial_input.files(&serial_db)[0];
         let warmed_file = input.files(&warmed_db)[0];
         let edited = r#"{"minecraft:entity":{"description":{"identifier":"demo:changed"}}}"#;
-        serial_file.set_content(&mut serial_db).to(edited.into());
-        warmed_file.set_content(&mut warmed_db).to(edited.into());
+        serial_file.set_revision(&mut serial_db).to(edited.into());
+        warmed_file.set_revision(&mut warmed_db).to(edited.into());
         let serial_after = project_index(&serial_db, serial_input).index.clone();
         let warmed_after = project_index(&warmed_db, input).index.clone();
         assert_ne!(*serial, *serial_after);

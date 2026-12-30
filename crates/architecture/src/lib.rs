@@ -218,17 +218,9 @@ pub const FINDING_COMPUTATION_FILES: &[&str] = &[
 pub const TOKEN_COMPUTATION_FILES: &[&str] =
     &["analysis/src/semantic_tokens.rs", "analysis/src/jobs.rs"];
 
-/// Production files that may construct `SourceFile` inputs. `salp_source`'s
-/// `SourceInputs` owns one input per resource identity; the others are a
-/// document outside any project, the separate vanilla-pack index database and
-/// the one-shot inventory helper. Any other constructor would be a second
-/// input (and parse) for a resource another owner already holds.
-pub const SOURCE_INPUT_CONSTRUCTORS: &[&str] = &[
-    "source/src/lib.rs",
-    "analysis/src/analysis.rs",
-    "bedrock/src/project_index_session.rs",
-    "project/src/queries/inventory.rs",
-];
+/// Only the workspace input owner and standalone editor documents may
+/// create source inputs. Pack indexes consume revisions directly.
+pub const SOURCE_INPUT_CONSTRUCTORS: &[&str] = &["source/src/lib.rs", "analysis/src/analysis.rs"];
 
 pub fn resolved_domain_allowlist(krate: &str) -> Option<Names> {
     Some(match krate {

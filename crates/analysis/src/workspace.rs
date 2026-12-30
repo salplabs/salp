@@ -101,7 +101,7 @@ impl WorkspaceSnapshot {
             .into_iter()
             .map(|file| BedrockProjectFile {
                 path: file.path,
-                source: file.source.materialize_arc().clone(),
+                source: file.source,
             })
             .collect()
     }
@@ -112,7 +112,7 @@ impl WorkspaceSnapshot {
             .iter()
             .map(|file| BedrockProjectFile {
                 path: file.path.clone(),
-                source: file.source.materialize_arc().clone(),
+                source: file.source.clone(),
             })
             .collect()
     }
@@ -840,19 +840,25 @@ mod tests {
     #[test]
     fn native_snapshot_keeps_source_allocations() {
         let text: Arc<str> = Arc::from("{\"minecraft:entity\":{}}");
-        let captured = salp_workspace::SourceSnapshot::new(
+        let captured = salp_workspace::SourceSnapshot::from_sorted(
             1,
             [(
                 salp_fs::PathKey::from("BP/entities/example.json"),
                 SourceContent::Text(text.clone().into()),
             )]
-            .into(),
+            .into_iter(),
         );
         let seeded = WorkspaceSnapshot::from_source_snapshot("file:///project", "{}", &captured);
         assert_eq!(seeded.revision, captured.revision);
         assert!(std::ptr::eq(seeded.files[0].source.as_ref(), text.as_ref()));
-        assert!(Arc::ptr_eq(&seeded.bedrock_files()[0].source, &text));
-        assert!(Arc::ptr_eq(&seeded.into_bedrock_files()[0].source, &text));
+        assert!(std::ptr::eq(
+            seeded.bedrock_files()[0].source.as_ref(),
+            text.as_ref()
+        ));
+        assert!(std::ptr::eq(
+            seeded.into_bedrock_files()[0].source.as_ref(),
+            text.as_ref()
+        ));
     }
 
     #[test]

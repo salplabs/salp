@@ -3,17 +3,19 @@
 //! Everything an agent changes goes to one draft of the project, so an agent
 //! never touches files its user works on, and several agents can work at once.
 
+use std::fmt::Write as _;
+
 use futures_util::lock::Mutex;
 use miette::{IntoDiagnostic, Result};
 use salp_protocol::{
-    DraftApplyRequest, DraftEdit, DraftOpenRequest, DraftRequest, FsRequest, KnowledgeRequest,
-    ProjectPathRequest, ProjectRootRequest, Request, Response, SearchProjectRequest, SearchQuery,
-    SearchRequest, SearchResponse, SessionIdRequest,
+    DraftApplyRequest, DraftEdit, DraftOpenRequest, KnowledgeRequest, SearchProjectRequest,
+    SearchQuery, SearchRequest, SearchResponse, SessionIdRequest,
 };
 use serde::Deserialize;
 use serde_json::{json, Value};
 
-use super::draft::{self, call};
+use super::diagnostics::host_error_report;
+use super::draft;
 use super::session::CliService;
 use super::{project_root, BuildFlags, ProjectRoot};
 use crate::native_host::CliHost;
@@ -22,7 +24,9 @@ use crate::native_host::CliHost;
 const PROTOCOL: &str = "2025-06-18";
 /// Search results an agent gets at once.
 const MATCHES: usize = 200;
-/// Characters one answer holds at most.
+/// Bound concurrent reads and the number of complete files waiting for output.
+const READ_BATCH: usize = 16;
+/// Bytes one answer holds at most before its truncation notice.
 const ANSWER: usize = 60_000;
 
 const INSTRUCTIONS: &str = "Tools for a Minecraft Bedrock add-on. All reads and edits happen in a \
@@ -91,7 +95,7 @@ pub async fn run(name: Option<String>, config: &str) -> Result<()> {
 impl Server {
     /// The response to one message; notifications have none.
     async fn answer(&self, line: &str) -> Option<Value> {
-        let message = match serde_json::from_str::<Value>(line) {
+        let mut message = match serde_json::from_str::<Value>(line) {
             Ok(message) => message,
             Err(error) => {
                 return Some(json!({
@@ -111,11 +115,13 @@ impl Server {
             "ping" => json!({}),
             "tools/list" => json!({ "tools": tools() }),
             "tools/call" => {
-                let params = &message["params"];
-                let name = params["name"].as_str().unwrap_or_default();
-                let input = match &params["arguments"] {
-                    Value::Null => json!({}),
-                    arguments @ Value::Object(_) => arguments.clone(),
+                let input = match message
+                    .get_mut("params")
+                    .and_then(|params| params.get_mut("arguments"))
+                    .map(Value::take)
+                {
+                    None | Some(Value::Null) => json!({}),
+                    Some(arguments @ Value::Object(_)) => arguments,
                     _ => {
                         return Some(json!({
                             "id": id,
@@ -123,6 +129,7 @@ impl Server {
                         }))
                     }
                 };
+                let name = message["params"]["name"].as_str().unwrap_or_default();
                 // A failed tool is an answer the agent reads, not a protocol error.
                 match self.call_tool(name, input).await {
                     Ok(text) => {
@@ -141,7 +148,9 @@ impl Server {
                 }))
             }
         };
-        Some(json!({ "id": id, "result": result }))
+        let mut answer = json!({ "id": id });
+        answer["result"] = result;
+        Some(answer)
     }
 
     fn root(&self) -> String {
@@ -150,16 +159,13 @@ impl Server {
 
     /// Where files are read: the project until the draft exists.
     async fn read_root(&self) -> Result<String> {
-        let root = self.project.path.to_string();
-        let (drafts,) = call(
-            &self.service,
-            DraftRequest::list(ProjectRootRequest {
-                root_path: root.clone(),
-            }),
-        )
-        .await?;
+        let drafts = draft::list(&self.service, &self.project).await?;
         let stored = drafts.iter().any(|draft| draft.id == self.name());
-        Ok(if stored { self.root() } else { root })
+        Ok(if stored {
+            self.root()
+        } else {
+            self.project.path.to_string()
+        })
     }
 
     /// Keep the files of `root` between searches, which read only what changed
@@ -173,13 +179,16 @@ impl Server {
         }
         if let Some((_, session_id)) = searched.take() {
             let close = SearchRequest::CloseSession(SessionIdRequest { session_id });
-            self.handle(Request::Search(close)).await?;
+            self.service
+                .search(close)
+                .await
+                .map_err(host_error_report)?;
         }
         let open = SearchRequest::OpenSession {
             root_path: root.to_owned(),
         };
-        let Response::Search(SearchResponse::SessionOpened { session_id }) =
-            self.handle(Request::Search(open)).await?
+        let SearchResponse::SessionOpened { session_id } =
+            self.service.search(open).await.map_err(host_error_report)?
         else {
             return Err(miette::miette!("unexpected answer"));
         };
@@ -193,23 +202,44 @@ impl Server {
 
     /// Created with the first change, so an agent that only reads leaves none.
     async fn open(&self) -> Result<()> {
-        call(
-            &self.service,
-            DraftRequest::open(DraftOpenRequest {
+        self.service
+            .open_draft(DraftOpenRequest {
                 root_path: self.project.path.to_string(),
                 id: self.name().to_owned(),
                 title: String::new(),
-            }),
-        )
-        .await?;
+            })
+            .await
+            .map_err(host_error_report)?;
         draft::take_folder_changes(&self.service, &self.project).await
     }
 
-    async fn handle(&self, request: Request) -> Result<Response> {
-        self.service
-            .handle(request)
-            .await
-            .map_err(super::diagnostics::host_error_report)
+    async fn read_files(&self, paths: &[String]) -> Result<String> {
+        let root = self.read_root().await?;
+        let mut out = String::new();
+        for batch in paths.chunks(READ_BATCH) {
+            let reads = batch.iter().map(|path| self.service.read_text(&root, path));
+            for (path, result) in batch
+                .iter()
+                .zip(futures_util::future::join_all(reads).await)
+            {
+                let _ = writeln!(out, "=== {path}");
+                match result {
+                    Ok(text) => {
+                        // Only the visible prefix and its last character can reach the client.
+                        let remaining = ANSWER.saturating_sub(out.len()).min(text.len());
+                        out.push_str(&text[..text.ceil_char_boundary(remaining)]);
+                        out.push('\n');
+                    }
+                    Err(error) => {
+                        let _ = writeln!(out, "(not read: {})", host_error_report(error));
+                    }
+                }
+                if out.len() > ANSWER {
+                    return Ok(out);
+                }
+            }
+        }
+        Ok(out)
     }
 
     async fn call_tool(&self, name: &str, input: Value) -> Result<String> {
@@ -223,13 +253,11 @@ impl Server {
                 let Input { folder } = parse(input)?;
                 let folder = folder.trim_start_matches("./").trim_matches('/');
                 let folder = if folder == "." { "" } else { folder };
-                let (mut paths,) = call(
-                    &self.service,
-                    FsRequest::discover_files(ProjectRootRequest {
-                        root_path: self.read_root().await?,
-                    }),
-                )
-                .await?;
+                let mut paths = self
+                    .service
+                    .discover_files(&self.read_root().await?)
+                    .await
+                    .map_err(host_error_report)?;
                 paths.retain(|path| {
                     folder.is_empty()
                         || path
@@ -244,26 +272,7 @@ impl Server {
                     paths: Vec<String>,
                 }
                 let Input { paths } = parse(input)?;
-                let root = self.read_root().await?;
-                let reads = paths.iter().map(|path| {
-                    call(
-                        &self.service,
-                        FsRequest::read_text(ProjectPathRequest {
-                            root_path: root.clone(),
-                            path: path.clone(),
-                        }),
-                    )
-                });
-                let mut out = String::new();
-                for (path, text) in paths
-                    .iter()
-                    .zip(futures_util::future::join_all(reads).await)
-                {
-                    let text =
-                        text.map_or_else(|error| format!("(not read: {error})"), |(text,)| text);
-                    out.push_str(&format!("=== {path}\n{text}\n"));
-                }
-                Ok(out)
+                self.read_files(&paths).await
             }
             "search_files" => {
                 let query: SearchQuery = parse(input)?;
@@ -275,19 +284,23 @@ impl Server {
                     query,
                     live_revision: None,
                 });
-                let Response::Search(SearchResponse::Matches { matches }) =
-                    self.handle(Request::Search(found)).await?
+                let SearchResponse::Matches { matches } = self
+                    .service
+                    .search(found)
+                    .await
+                    .map_err(host_error_report)?
                 else {
                     return Err(miette::miette!("unexpected answer"));
                 };
                 let mut out = String::new();
                 for index in 0..matches.len().min(MATCHES) {
-                    out.push_str(&format!(
-                        "{}:{}: {}\n",
+                    let _ = writeln!(
+                        out,
+                        "{}:{}: {}",
                         matches.paths[matches.path_index[index] as usize],
                         matches.line[index],
                         matches.preview[index].trim()
-                    ));
+                    );
                 }
                 match matches.len() {
                     0 => out.push_str("No matches.\n"),
@@ -306,15 +319,15 @@ impl Server {
                 let Input { edits } = parse(input)?;
                 let edits = edits.into_iter().map(wire_edit).collect::<Result<_>>()?;
                 self.open().await?;
-                let (paths, check) = call(
-                    &self.service,
-                    DraftRequest::apply(DraftApplyRequest {
+                let (paths, check) = self
+                    .service
+                    .apply_draft(DraftApplyRequest {
                         root_path: self.root(),
                         edits,
                         check: true,
-                    }),
-                )
-                .await?;
+                    })
+                    .await
+                    .map_err(host_error_report)?;
                 let mut out = format!("Changed {}\n", paths.join(", "));
                 if let Some(check) = check {
                     out.push_str(&draft::describe_check(&check));
@@ -344,13 +357,11 @@ impl Server {
             }
             "draft_folder" => {
                 self.open().await?;
-                let (path, taken) = call(
-                    &self.service,
-                    DraftRequest::materialize(ProjectRootRequest {
-                        root_path: self.root(),
-                    }),
-                )
-                .await?;
+                let (path, taken) = self
+                    .service
+                    .materialize_draft(&self.root())
+                    .await
+                    .map_err(host_error_report)?;
                 let taken = match taken.is_empty() {
                     true => String::new(),
                     false => format!("\nNow in the draft: {}", taken.join(", ")),
@@ -398,13 +409,12 @@ impl Server {
                 }
                 .into();
                 let request: KnowledgeRequest = parse(input)?;
-                let response = self.handle(Request::Knowledge(request)).await?;
-                match response {
-                    Response::Knowledge(response) => {
-                        serde_json::to_string(&response).into_diagnostic()
-                    }
-                    _ => Err(miette::miette!("unexpected answer")),
-                }
+                let response = self
+                    .service
+                    .knowledge(request)
+                    .await
+                    .map_err(host_error_report)?;
+                serde_json::to_string(&response).into_diagnostic()
             }
             _ => Err(miette::miette!("unknown tool `{name}`")),
         }
@@ -584,16 +594,47 @@ fn tools() -> Value {
 mod tests {
     use super::*;
 
-    #[tokio::test]
-    async fn initialization_selects_a_supported_version() {
-        let temp = tempfile::tempdir().unwrap();
+    fn server(temp: &tempfile::TempDir) -> Server {
         let config = temp.path().join("config.json").to_str().unwrap().to_owned();
-        let server = Server {
+        Server {
             service: CliHost::service(),
             project: project_root(&config).unwrap(),
             config,
             searched: Mutex::default(),
-        };
+        }
+    }
+
+    #[tokio::test]
+    async fn batched_reads_keep_order_and_cut_off_inside_a_multibyte_character() {
+        let temp = tempfile::tempdir().unwrap();
+        let server = server(&temp);
+        let mut paths = Vec::new();
+        let mut expected = String::new();
+        for index in 0..=READ_BATCH {
+            let path = format!("{index}.txt");
+            let text = index.to_string();
+            std::fs::write(temp.path().join(&path), &text).unwrap();
+            writeln!(expected, "=== {path}\n{text}").unwrap();
+            paths.push(path);
+        }
+        paths.push("large.txt".into());
+        expected.push_str("=== large.txt\n");
+        let text = format!("{}🚀more", "a".repeat(ANSWER - expected.len() - 1));
+        std::fs::write(temp.path().join("large.txt"), &text).unwrap();
+        expected.push_str(&text);
+        expected.push('\n');
+        paths.push("unseen.txt".into());
+        let reply = server
+            .call_tool("read_files", json!({ "paths": paths }))
+            .await
+            .unwrap();
+        assert_eq!(shorten(reply), shorten(expected));
+    }
+
+    #[tokio::test]
+    async fn initialization_selects_a_supported_version() {
+        let temp = tempfile::tempdir().unwrap();
+        let server = server(&temp);
         let request = json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2099-01-01"}});
         assert_eq!(
             server.answer(&request.to_string()).await.unwrap()["result"]["protocolVersion"],

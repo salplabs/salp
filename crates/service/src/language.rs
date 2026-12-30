@@ -392,13 +392,7 @@ mod tests {
         assert_eq!(&*native.files[0].source, text);
         let source = native.files[0].source.clone();
         assert!(source.same(&native.clone().files[0].source));
-        assert!(std::sync::Arc::ptr_eq(
-            &native.bedrock_files()[0].source,
-            source.materialize_arc()
-        ));
-        assert!(std::sync::Arc::ptr_eq(
-            &native.into_bedrock_files()[0].source,
-            source.materialize_arc()
-        ));
+        assert!(native.bedrock_files()[0].source.same(&source));
+        assert!(native.into_bedrock_files()[0].source.same(&source));
     }
 }

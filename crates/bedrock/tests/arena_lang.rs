@@ -9,7 +9,7 @@ fn translations_keep_shared_source_and_last_values() {
         vec![
             BedrockProjectFile {
                 path: "RP/texts/en_US.lang".into(),
-                source: source.clone(),
+                source: source.clone().into(),
             },
             BedrockProjectFile {
                 path: "RP/texts/de_DE.lang".into(),

@@ -3,6 +3,7 @@
 //! translation key.
 
 use crate::SortedNames;
+use std::collections::BTreeMap;
 
 /// Split per file, so an edit splits one file again.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -14,6 +15,61 @@ pub(crate) struct NameWords {
     /// Ends of string parts that end in a separator, which something is
     /// appended to (`'demo.quest.' + id`, `` `demo:${name}` ``).
     prefixes: SortedNames,
+}
+
+/// A standalone session has both sides of each change. Retain one count
+/// per distinct word instead of every file's words plus merged copies.
+#[derive(Default)]
+pub(crate) struct WordCounts {
+    words: BTreeMap<Box<str>, usize>,
+    prefixes: BTreeMap<Box<str>, usize>,
+}
+
+impl WordCounts {
+    pub(crate) fn change(&mut self, before: Option<&str>, after: Option<&str>) -> bool {
+        let before = before
+            .map(|text| NameWords::of(text, false))
+            .unwrap_or_default();
+        let after = after
+            .map(|text| NameWords::of(text, false))
+            .unwrap_or_default();
+        if before == after {
+            return false;
+        }
+        let mut changed = false;
+        for (counts, old, new) in [
+            (&mut self.words, &before.dotted, &after.dotted),
+            (&mut self.prefixes, &before.prefixes, &after.prefixes),
+        ] {
+            for word in old.iter().filter(|word| !new.contains(word)) {
+                let count = counts.get_mut(word).expect("word in previous revision");
+                *count -= 1;
+                if *count == 0 {
+                    counts.remove(word);
+                    changed = true;
+                }
+            }
+            for word in new.iter().filter(|word| !old.contains(word)) {
+                if let Some(count) = counts.get_mut(word) {
+                    *count += 1;
+                } else {
+                    counts.insert(word.into(), 1);
+                    changed = true;
+                }
+            }
+        }
+        changed
+    }
+
+    pub(crate) fn writes(&self, name: &str) -> bool {
+        self.words.contains_key(trim(name))
+    }
+    pub(crate) fn has_prefixes(&self) -> bool {
+        !self.prefixes.is_empty()
+    }
+    pub(crate) fn appends_to(&self, prefix: &str) -> bool {
+        self.prefixes.contains_key(prefix)
+    }
 }
 
 impl NameWords {

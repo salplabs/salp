@@ -1230,9 +1230,7 @@ mod tests {
     use crate::host::ProjectAdmit;
     use crate::test_support::MemHost;
     use crate::Service;
-    use salp_protocol::{
-        BuildRequest, BuildSessionOpenRequest, ChangeKind, ExportChannel, SessionChange,
-    };
+    use salp_protocol::{BuildSessionOpenRequest, ChangeKind, ExportChannel, SessionChange};
 
     const SAVED_MANIFEST: &str = r#"{"format_version":2,"header":{"name":"Behavior","uuid":"11111111-1111-4111-8111-111111111111","version":[1,0,0]},"modules":[{"type":"data","uuid":"aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa","version":[1,0,0]}]}"#;
 
@@ -2203,20 +2201,15 @@ mod tests {
             ),
             ("BP/readme.txt", "built source"),
         ]));
-        let opened = service
-            .request(BuildRequest::open_session(BuildSessionOpenRequest {
+        let id = service
+            .open_build(BuildSessionOpenRequest {
                 path: "/project".into(),
                 config_path: None,
                 options: Default::default(),
-            }))
+            })
             .await
             .unwrap();
-        service
-            .request(BuildRequest::build_session(
-                opened.session_id.clone().into(),
-            ))
-            .await
-            .unwrap();
+        service.run_build(id.clone().into()).await.unwrap();
         // Saved after the build: the export carries what the session built.
         service
             .host()
@@ -2227,11 +2220,11 @@ mod tests {
             .await
             .unwrap();
         let development = service
-            .request(BuildRequest::export(ExportRequest {
+            .export(ExportRequest {
                 profile: Some("dev".into()),
-                session_id: Some(opened.session_id.clone()),
+                session_id: Some(id.clone()),
                 ..export_request()
-            }))
+            })
             .await
             .unwrap();
         assert_eq!(development.stats.files_written, 0);
@@ -2245,11 +2238,11 @@ mod tests {
 
         // Another mode than the session compiled in builds afresh.
         let release = service
-            .request(BuildRequest::export(ExportRequest {
+            .export(ExportRequest {
                 profile: Some("release".into()),
-                session_id: Some(opened.session_id.clone()),
+                session_id: Some(id.clone()),
                 ..export_request()
-            }))
+            })
             .await
             .unwrap();
         let files = unpack(release);
@@ -2257,12 +2250,7 @@ mod tests {
         let manifest: serde_json::Value =
             serde_json::from_slice(&files["BP/manifest.json"]).unwrap();
         assert_eq!(manifest["header"]["name"], "Behavior");
-        service
-            .state
-            .builds
-            .dispose_session(&opened.session_id)
-            .await
-            .unwrap();
+        service.dispose_build(&id).await.unwrap();
     }
 
     #[tokio::test]
@@ -2375,19 +2363,17 @@ mod tests {
             ("BP/readme.txt", "saved source"),
             ("BP/texture.png", "saved pixels"),
         ]));
-        let opened = service
-            .request(BuildRequest::open_session(BuildSessionOpenRequest {
+        let id = service
+            .open_build(BuildSessionOpenRequest {
                 path: "/project".into(),
                 config_path: None,
                 options: Default::default(),
-            }))
+            })
             .await
             .unwrap();
         service
-            .state
-            .builds
-            .apply_changes(
-                &opened.session_id,
+            .apply_build_changes(
+                &id,
                 vec![
                     SessionChange::Entry {
                         path: "BP/readme.txt".into(),
@@ -2411,10 +2397,7 @@ mod tests {
             )
             .await
             .unwrap();
-        let saved = service
-            .request(BuildRequest::export(export_request()))
-            .await
-            .unwrap();
+        let saved = service.export(export_request()).await.unwrap();
         let files = unpack(saved);
         assert_eq!(files["BP/readme.txt"], b"saved source");
         assert_eq!(files["BP/texture.png"], b"saved pixels");
@@ -2422,11 +2405,11 @@ mod tests {
         // A session export packages what the session holds, unsaved edits included,
         // with the configuration the session runs with.
         let development = service
-            .request(BuildRequest::export(ExportRequest {
+            .export(ExportRequest {
                 profile: Some("dev".into()),
-                session_id: Some(opened.session_id.clone()),
+                session_id: Some(id.clone()),
                 ..export_request()
-            }))
+            })
             .await
             .unwrap();
         assert!(development.exports[0]
@@ -2441,20 +2424,15 @@ mod tests {
         assert_eq!(files["BP/texture.png"], [8, 9]);
         // Another project's export never picks up this session's edits.
         let elsewhere = service
-            .request(BuildRequest::export(ExportRequest {
+            .export(ExportRequest {
                 path: "/other".into(),
-                session_id: Some(opened.session_id.clone()),
+                session_id: Some(id.clone()),
                 ..export_request()
-            }))
+            })
             .await
             .unwrap_err();
         assert!(elsewhere.message.contains("another project"));
-        service
-            .state
-            .builds
-            .dispose_session(&opened.session_id)
-            .await
-            .unwrap();
+        service.dispose_build(&id).await.unwrap();
     }
 
     #[tokio::test]

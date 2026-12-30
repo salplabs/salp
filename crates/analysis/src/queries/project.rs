@@ -244,9 +244,9 @@ mod tests {
         let first = Arc::clone(&project_index(&db, workspace).index);
         assert_eq!(project_index(&db, workspace).index.paths().count(), 1);
         // Command text that declares nothing other files read keeps the index.
-        file.set_content(&mut db).to("say bye\n".into());
+        file.set_revision(&mut db).to("say bye\n".into());
         assert!(Arc::ptr_eq(&first, &project_index(&db, workspace).index));
-        file.set_content(&mut db).to("tag @s add visible\n".into());
+        file.set_revision(&mut db).to("tag @s add visible\n".into());
         let second = Arc::clone(&project_index(&db, workspace).index);
         assert_ne!(first, second);
     }
@@ -287,7 +287,7 @@ mod tests {
 
         // An edit, a new file and a deleted file update the Salsa-derived index.
         files[1]
-            .set_content(&mut db)
+            .set_revision(&mut db)
             .to("function new\nfunction f2\n".into());
         files.push(SourceFile::new(
             &db,
@@ -303,7 +303,7 @@ mod tests {
         let rebuilt = FunctionWorkspaceIndex::from_files(
             files
                 .iter()
-                .map(|file| (file.path(&db).as_str(), file.content(&db).as_ref())),
+                .map(|file| (file.path(&db).as_str(), file.revision(&db).as_ref())),
         );
         assert_eq!(
             summary(&updated, &names),
@@ -375,7 +375,7 @@ mod tests {
         files.push(second);
         let workspace = entity_workspace(&db, files);
         let before = Arc::clone(&function_page(&db, workspace, 1).index);
-        first.set_content(&mut db).to("function new".into());
+        first.set_revision(&mut db).to("function new".into());
         assert!(Arc::ptr_eq(
             &before,
             &function_page(&db, workspace, 1).index
@@ -422,22 +422,14 @@ mod tests {
             false,
         );
         let workspace = entity_workspace(&db, vec![edited, untouched]);
-        let source = |db: &SalpDatabase, file: SourceFile| {
-            Arc::clone(
-                &salp_bedrock::index_queries::source_view(db, file)
-                    .file
-                    .source,
-            )
-        };
-        let untouched_before = source(&db, untouched);
+        let untouched_before = untouched.revision(&db).clone();
         let before = Arc::clone(&project_index(&db, workspace).index);
 
-        edited.set_content(&mut db).to(entity("demo:c").into());
+        edited.set_revision(&mut db).to(entity("demo:c").into());
         let after = Arc::clone(&project_index(&db, workspace).index);
 
-        // The untouched file reuses its memoized source view.
-        assert!(Arc::ptr_eq(&untouched_before, &source(&db, untouched)));
-        assert_eq!(&*source(&db, edited), entity("demo:c"));
+        assert!(untouched_before.same(untouched.revision(&db)));
+        assert_eq!(edited.revision(&db).as_ref(), entity("demo:c"));
         assert_ne!(before, after);
 
         let fresh_db = SalpDatabase::default();

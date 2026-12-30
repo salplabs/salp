@@ -176,38 +176,36 @@ fn builds_copy_files_without_a_loader() {
 }
 
 #[test]
-fn check_and_legacy_lint_preserve_reports_and_exit_status() {
-    let cwd = unique_test_dir("check-compatibility");
+fn check_preserves_reports_and_exit_status() {
+    let cwd = unique_test_dir("check-reports");
     copy_tree(
         &PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/testdata/builtins"),
         &cwd,
     );
-    for name in ["check", "lint"] {
-        let output = isolated(Command::new(binary_path()))
-            .args([name, "--category", "project", "--json", "--no-cache"])
-            .current_dir(&cwd)
-            .output()
-            .unwrap();
-        assert!(
-            output.status.success(),
-            "{name}: {}",
-            String::from_utf8_lossy(&output.stderr)
-        );
-        let report: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
-        assert_eq!(report["errors"], 0);
-        assert!(report["diagnostics"].is_array());
+    let output = isolated(Command::new(binary_path()))
+        .args(["check", "--category", "project", "--json", "--no-cache"])
+        .current_dir(&cwd)
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let report: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(report["errors"], 0);
+    assert!(report["diagnostics"].is_array());
 
-        let output = isolated(Command::new(binary_path()))
-            .args([name, "--config", "missing.json", "--json"])
-            .current_dir(&cwd)
-            .output()
-            .unwrap();
-        assert!(!output.status.success());
-        let report: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
-        assert_eq!(report["version"], 1);
-        assert_eq!(report["command"], name);
-        assert_eq!(report["success"], false);
-    }
+    let output = isolated(Command::new(binary_path()))
+        .args(["check", "--config", "missing.json", "--json"])
+        .current_dir(&cwd)
+        .output()
+        .unwrap();
+    assert!(!output.status.success());
+    let report: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(report["version"], 1);
+    assert_eq!(report["command"], "check");
+    assert_eq!(report["success"], false);
     fs::remove_dir_all(cwd).unwrap();
 }
 
@@ -1277,7 +1275,7 @@ fn ci_compares_a_pull_request_with_its_base() {
 }
 
 #[test]
-fn build_and_bundle_preserve_crlf_passthrough_bytes() {
+fn build_and_export_preserve_crlf_passthrough_bytes() {
     let cwd = unique_test_dir("crlf-passthrough");
     copy_tree(
         &PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/testdata/no_salp"),

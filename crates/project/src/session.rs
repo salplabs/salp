@@ -481,7 +481,13 @@ impl ProjectBuildHost {
         let mut texts = OutputTexts::with_capacity(published.len());
         // The authored text the build read for a source: one allocation with
         // the workspace owner's, so a consumer compares it by pointer.
-        let read = |path: &Utf8Path| self.inner.capture.effective_source(path)?.shared_text();
+        let read = |path: &Utf8Path| {
+            self.inner
+                .capture
+                .effective_source(path)?
+                .revision()
+                .cloned()
+        };
         for id in graph.live_ids() {
             let Some(node) = graph.node_at(id) else {
                 continue;
@@ -511,10 +517,10 @@ impl ProjectBuildHost {
                     Some((path.to_string(), read(path)?))
                 })
                 .collect::<Vec<_>>();
-            let text: Arc<str> = match &node.content {
+            let text: salp_source::Revision = match &node.content {
                 ModuleContent::Document { document, .. } => {
                     documents.push(Arc::clone(document));
-                    Arc::clone(document.shared_source())
+                    document.revision().clone()
                 }
                 ModuleContent::Edited(value) => {
                     let key = node.output_path.to_string();
@@ -525,21 +531,29 @@ impl ProjectBuildHost {
                             .into(),
                     };
                     texts.insert(key, (Arc::clone(value), Arc::clone(&text)));
-                    text
+                    text.into()
+                }
+                ModuleContent::Lang(value)
+                    if node.output_path.extension() == Some("lang")
+                        && value.segments().len() == 1 =>
+                {
+                    value.segments()[0].clone()
                 }
                 _ if !json => match node.output_path.extension() {
                     // Commands and translations define names as JSON does.
                     Some("mcfunction" | "lang") => {
-                        String::from_utf8_lossy(&node.content.raw_bytes()).into()
+                        String::from_utf8_lossy(&node.content.raw_bytes())
+                            .as_ref()
+                            .into()
                     }
-                    _ => Arc::from(""),
+                    _ => "".into(),
                 },
                 _ => continue,
             };
             // Only an output indexed at its source path has authored text there.
             let authored = match (at_output, &node.source_content) {
                 (false, ModuleContent::Document { document, .. }) => {
-                    Some(Arc::clone(document.shared_source()))
+                    Some(document.revision().clone())
                 }
                 _ => None,
             };

@@ -161,9 +161,9 @@ mod tests {
     use std::time::Duration;
 
     use salp_protocol::{
-        BuildOptions, BuildRequest, BuildRunRequest, BuildSessionChangesRequest, BuildSessionId,
+        BuildOptions, BuildRequest, BuildResponse, BuildRunRequest, BuildSessionId,
         BuildSessionOpenRequest, BuildSessionRequest, BuildStats, BuildWatchRequest, ErrorCode,
-        SessionChange, SourceDelta,
+        Request, Response, SessionChange, SourceDelta,
     };
 
     use super::*;
@@ -192,21 +192,21 @@ mod tests {
                 std::fs::write(path, text).unwrap();
             }
             let service = Service::new(NativeHost::new());
-            let opened = service
-                .request(BuildRequest::open_session(BuildSessionOpenRequest {
+            let id = service
+                .open_build(BuildSessionOpenRequest {
                     path: folder.path().to_str().unwrap().into(),
                     config_path: None,
                     options: BuildOptions {
                         saved_only: Some(true),
                         ..Default::default()
                     },
-                }))
+                })
                 .await
                 .unwrap();
             let project = Self {
                 service,
                 folder,
-                id: opened.session_id,
+                id,
             };
             project.watch(true).await;
             project
@@ -217,7 +217,9 @@ mod tests {
                 session_id: self.id.clone(),
                 enabled,
             };
-            let watched = self.service.request(BuildRequest::watch_session(request));
+            let watched = self
+                .service
+                .handle(Request::Build(BuildRequest::WatchSession(request)));
             watched.await.unwrap();
         }
 
@@ -231,17 +233,21 @@ mod tests {
                 tracked: Some(tracked),
                 full: Some(full),
             };
-            let built = self.service.request(BuildRequest::build_session(request));
-            built.await.unwrap()
+            self.service.run_build(request).await.unwrap()
         }
 
         async fn next(&self) -> Result<SourceDelta, HostError> {
             let request = BuildSessionRequest {
                 session_id: self.id.clone(),
             };
-            self.service
-                .request(BuildRequest::next_changes(request))
-                .await
+            let Response::Build(BuildResponse::SourceDelta(delta)) = self
+                .service
+                .handle(Request::Build(BuildRequest::NextChanges(request)))
+                .await?
+            else {
+                panic!("expected a source delta")
+            };
+            Ok(delta)
         }
 
         /// Wait until `path` is reported, and return all that was before it.
@@ -331,14 +337,12 @@ mod tests {
         let project = Project::open().await;
         project.build(false).await;
         project.write("BP/a.txt", "saved here");
-        let changes = BuildSessionChangesRequest {
-            session_id: project.id.clone(),
-            changes: vec![SessionChange::Path("BP/a.txt".into())],
-        };
         let told = project
             .service
-            .request(BuildRequest::apply_changes(changes));
-        assert_eq!(told.await.unwrap().changed, ["BP/a.txt"]);
+            .apply_build_changes(&project.id, vec![SessionChange::Path("BP/a.txt".into())])
+            .await
+            .unwrap();
+        assert_eq!(told.changed, ["BP/a.txt"]);
         assert_eq!(project.build(true).await.files_written, 1);
 
         project.write("BP/b.txt", "saved elsewhere");
@@ -487,13 +491,7 @@ mod tests {
             let stopping = async {
                 tokio::time::sleep(Duration::from_millis(50)).await;
                 if stop {
-                    let request = BuildSessionRequest {
-                        session_id: project.id.clone(),
-                    };
-                    let disposed = project
-                        .service
-                        .request(BuildRequest::dispose_session(request));
-                    disposed.await.unwrap();
+                    project.service.dispose_build(&project.id).await.unwrap();
                 } else {
                     project.watch(false).await;
                 }
@@ -552,26 +550,23 @@ mod tests {
             id: "moth".into(),
             title: String::new(),
         };
-        let created = project
+        project.service.open_draft(draft).await.unwrap();
+        let session_id = project
             .service
-            .request(salp_protocol::DraftRequest::open(draft));
-        created.await.unwrap();
-        let opened = project
-            .service
-            .request(BuildRequest::open_session(BuildSessionOpenRequest {
+            .open_build(BuildSessionOpenRequest {
                 path: root,
                 config_path: None,
                 options: BuildOptions::default(),
-            }))
+            })
             .await
             .unwrap();
         let request = BuildWatchRequest {
-            session_id: opened.session_id,
+            session_id,
             enabled: true,
         };
         let watched = project
             .service
-            .request(BuildRequest::watch_session(request));
+            .handle(Request::Build(BuildRequest::WatchSession(request)));
         assert_eq!(watched.await.unwrap_err().code, ErrorCode::InvalidInput);
     }
 

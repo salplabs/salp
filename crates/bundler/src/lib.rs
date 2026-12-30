@@ -38,10 +38,7 @@ use std::{
     pin::Pin,
     sync::Arc,
 };
-pub use typescript::{
-    prepare_script_source, transpile_typescript, transpile_typescript_module,
-    transpile_with_literals, SourceMapMode, TranspileResult, TypescriptError,
-};
+pub use typescript::{transpile_typescript, SourceMapMode, TranspileResult, TypescriptError};
 
 #[derive(Debug, thiserror::Error)]
 pub enum BundleError {
@@ -599,21 +596,22 @@ impl ModuleInput {
 
 /// Pure linking and emission, suitable for a retained compiler query.
 pub fn emit_bundle(input: &BundleInput) -> Result<Bundle, BundleError> {
-    emit_bundle_with_chunks(input, &emit_chunk)
+    emit_bundle_with_queries(input, None, &DirectLinkQueries)
 }
 
-pub fn emit_bundle_with_chunks(
-    input: &BundleInput,
-    chunk: &dyn Fn(&ChunkInput) -> Result<BundleChunk, BundleError>,
-) -> Result<Bundle, BundleError> {
-    emit_bundle_with_queries(input, chunk, &DirectLinkQueries)
-}
+/// The retained compiler already prepared the routes for each module in
+/// graph order. Ask it for the output and body at that same module ID.
+pub type ChunkQuery<'a> = dyn Fn(usize) -> Result<(Utf8PathBuf, BundleChunk), BundleError> + 'a;
 
 pub fn emit_bundle_with_queries(
     input: &BundleInput,
-    chunk: &dyn Fn(&ChunkInput) -> Result<BundleChunk, BundleError>,
+    chunk: Option<&ChunkQuery<'_>>,
     queries: &dyn LinkQueries,
 ) -> Result<Bundle, BundleError> {
+    let prefix = bundle_prefix(&input.modules);
+    if input.native {
+        return chunks::bundle(input, &prefix, chunk, queries);
+    }
     let entry = input.entry;
     let path = input.source_entry.as_path();
     let options = &input.options;
@@ -621,20 +619,6 @@ pub fn emit_bundle_with_queries(
         .output_path
         .clone()
         .unwrap_or_else(|| path.with_extension("js"));
-    let prefix = bundle_prefix(&input.modules);
-    if input.native {
-        return chunks::bundle(
-            &input.modules,
-            entry,
-            &output,
-            options,
-            &prefix,
-            input.imports.clone(),
-            path,
-            chunk,
-            queries,
-        );
-    }
     let modules: Vec<ModuleInput> = input
         .modules
         .iter()
@@ -1416,7 +1400,7 @@ impl LinkQueries for DirectLinkQueries {
             module,
             id,
             prefix,
-            |dep| plan.surfaces[dep].as_ref(),
+            link::Surfaces::All(&plan.surfaces),
             &plan.externals,
         )?;
         Ok(LinkedBody {
@@ -1437,7 +1421,7 @@ pub fn link_module_scoped(
         module,
         id,
         prefix,
-        |dep| plan.surfaces[&dep].as_ref(),
+        link::Surfaces::Scoped(&plan.surfaces),
         &plan.externals,
     )?;
     Ok(LinkedBody {

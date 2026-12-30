@@ -35,6 +35,7 @@ pub enum ServerError {
 impl ServerError {
     /// The JSON-RPC error that answers a message which can't be understood.
     /// `None` for errors after which the start of the next message is unknown.
+    #[cfg(any(test, all(feature = "native", not(target_arch = "wasm32"))))]
     fn reply(&self) -> Option<Value> {
         // JSON-RPC asks for a null id where it is unknown.
         let (code, id) = match self {
@@ -277,6 +278,7 @@ pub fn write_message(writer: &mut impl Write, value: &Value) -> Result<(), Serve
 
 /// Write encoded bodies as they are; values take [`write_message`], which
 /// normalizes messages such as one with a null `id` or `params`.
+#[cfg(any(test, all(feature = "native", not(target_arch = "wasm32"))))]
 fn write_outbound(writer: &mut impl Write, message: crate::Outbound) -> Result<(), ServerError> {
     match message.into_encoded() {
         Ok(json) => write_encoded(writer, &json),

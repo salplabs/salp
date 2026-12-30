@@ -38,7 +38,7 @@ impl LanguageFeatures for Mcfunction {
         ) {
             // Inside an embedded JSON argument only JSON completion applies.
             let result = embedded_json_completion(analysis, request, &embedded, inner);
-            return (result.items, result.is_incomplete);
+            return (result.items.into_vec(), result.is_incomplete);
         }
         // standalone_command also supplies a current index while background
         // analysis is pending; the lightweight snapshot has no retained index.

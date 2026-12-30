@@ -10,14 +10,14 @@ use serde_json::Value;
 use web_time::Instant;
 
 use crate::capabilities::initialize_result;
-use crate::completion::{CompletionRequestOrigin, ScriptCompletionOrigin};
+use crate::completion::{CompletionDefaults, ScriptCompletionOrigin};
 use crate::outbound::{Encoding, Outbound};
 use crate::rpc::decode;
 use crate::rpc::{encoded_response, error_response, invalid_params, response, typed_response};
 use crate::schedulers::{DiagnosticScheduler, SemanticScheduler, WorkspaceDiagnosticScheduler};
 use crate::AnalysisError;
-use salp_analysis::Analysis;
 use salp_analysis::WorkspaceSnapshot;
+use salp_analysis::{Analysis, CompletionOrigin};
 
 pub(crate) const MAX_COMPLETION_RESOLVE_REQUESTS: usize = 128;
 
@@ -92,8 +92,9 @@ pub struct Dispatcher {
     pub(crate) last_edit: Option<Instant>,
     /// When background work was last polled; paces cooperative index warmup.
     last_poll: Option<Instant>,
+    pub(crate) completion_defaults: CompletionDefaults,
     /// Completion requests whose items may still be resolved, by handle.
-    pub(crate) completion_origins: BTreeMap<u64, CompletionRequestOrigin>,
+    pub(crate) completion_origins: BTreeMap<u64, CompletionOrigin>,
     pub(crate) next_completion_origin: u64,
     /// The same for scripts. These outlive edits: clients keep filtering one
     /// list while its word is typed, and resolve items of it afterwards.
@@ -121,6 +122,7 @@ impl Dispatcher {
             reported_builds: 0,
             last_edit: None,
             last_poll: None,
+            completion_defaults: CompletionDefaults::default(),
             completion_origins: BTreeMap::new(),
             next_completion_origin: 0,
             script_completions: BTreeMap::new(),
@@ -366,7 +368,7 @@ impl Dispatcher {
 
     /// Project files the linter's language rules cover with their current
     /// text, including unsaved editor overlays.
-    pub fn lint_sources(&mut self) -> Vec<(String, std::sync::Arc<str>)> {
+    pub fn lint_sources(&mut self) -> Vec<(String, salp_fs::Revision)> {
         if self.analysis.has_pending_project_changes() {
             self.commit_project_query_inputs();
         }
@@ -450,6 +452,7 @@ impl Dispatcher {
     }
 
     fn initialize(&mut self, id: Option<Value>, params: Value) -> Vec<Value> {
+        self.completion_defaults = CompletionDefaults::from_initialize(&params);
         self.work_done_progress = params
             .pointer("/capabilities/window/workDoneProgress")
             .and_then(Value::as_bool)
@@ -533,7 +536,7 @@ impl Dispatcher {
     }
 
     /// Remember a completion request so its items can be resolved later.
-    pub(crate) fn remember_completion(&mut self, origin: CompletionRequestOrigin) -> u64 {
+    pub(crate) fn remember_completion(&mut self, origin: CompletionOrigin) -> u64 {
         let handle = self.next_completion_handle();
         self.completion_origins.insert(handle, origin);
         while self.completion_origins.len() > MAX_COMPLETION_RESOLVE_REQUESTS {
@@ -814,7 +817,8 @@ impl Dispatcher {
                 Err(_) => outbound(invalid_params(id)),
             },
             "completionItem/resolve" => {
-                reply(id, params, encoding, |p| self.completion_item_resolve(p))
+                let text = params.get_mut("textEditText").map(Value::take);
+                reply(id, params, encoding, |p| self.resolve_completion(p, text))
             }
             "textDocument/hover" => reply(id, params, encoding, |p| self.analysis.hover(p)),
             "textDocument/signatureHelp" => {

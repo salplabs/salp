@@ -141,7 +141,7 @@ fn main() {
                 entity(0, "e0", 11 + edit as u32)
             };
             edited
-                .set_content(&mut db)
+                .set_revision(&mut db)
                 .with_durability(salsa::Durability::LOW)
                 .to(source.into());
             // The edited file's own facts, before any fold reads them.

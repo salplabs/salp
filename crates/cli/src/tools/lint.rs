@@ -13,8 +13,7 @@ use miette::{
 };
 use salp_fs::ProjectFsExt;
 use salp_protocol::{
-    LintCategory, LintDiagnostic, LintFixMode, LintReport, LintRequest, LintRunRequest,
-    LintSeverity,
+    LintCategory, LintDiagnostic, LintFixMode, LintReport, LintRunRequest, LintSeverity,
 };
 use thiserror::Error;
 
@@ -23,7 +22,6 @@ use crate::cli::CliLintFormat;
 use crate::native_host::CliHost;
 
 pub struct LintArgs {
-    pub command: &'static str,
     pub config: String,
     pub paths: Vec<String>,
     pub fix: LintFixMode,
@@ -52,7 +50,7 @@ pub async fn run(args: LintArgs) -> Result<()> {
                     .downcast_ref::<super::report::ReportedFailure>()
                     .is_none()
             {
-                super::report::failure(args.command, &error)?;
+                super::report::failure("check", &error)?;
             }
             eprintln!("{error:?}");
         }
@@ -107,7 +105,7 @@ pub(super) async fn check_project(
 
     let service = CliHost::service();
     let mut report = service
-        .request(LintRequest::run(request))
+        .lint_saved(request)
         .await
         .map_err(super::diagnostics::host_error_report)?;
     if project.config_file.as_str() != "config.json" {

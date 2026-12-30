@@ -1,23 +1,67 @@
-//! Input owner for consumers without an application Salsa database.
-//! It updates source inputs; all indexing and invalidation belongs to Salsa.
-//! The index holds cross-file facts only; file bodies are read from here.
-use crate::index_queries::{
-    index_snapshot, source_view, IndexDatabase, IndexWorkspace, SourceFile,
-};
+//! A standalone pack owns its sources and cross-file facts, independently of
+//! the build and analysis database. Edits replace one source revision. Only
+//! externally held views require copy-on-write of the touched kind table.
+mod facts;
+
+use crate::index_facts::{feature_catalog_for, indexing_catalog};
 use crate::{
     BedrockProjectFile, BedrockProjectIndex, BedrockProjectSettings, DefinitionTargetPath,
     PackRoots,
 };
-use salsa::Setter;
+use facts::Facts;
+use salp_json::{JsonDocument, JsonSourceIndex, Revision};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
+
+#[derive(Default)]
+struct Source {
+    text: Revision,
+    document: OnceLock<Arc<JsonDocument>>,
+    tokens: OnceLock<Arc<JsonSourceIndex>>,
+}
+
+impl Source {
+    fn new(text: Revision) -> Self {
+        Self {
+            text,
+            ..Self::default()
+        }
+    }
+
+    fn replace(&mut self, text: Revision) {
+        let splice = self.document.get().and_then(|document| {
+            document.reparse_revision(text.clone(), self.tokens.get().map(Arc::as_ref))
+        });
+        *self = Self::new(text);
+        if let Some((document, tokens, _)) = splice {
+            self.document = OnceLock::from(Arc::new(document));
+            if let Some(tokens) = tokens {
+                self.tokens = OnceLock::from(Arc::new(tokens));
+            }
+        }
+    }
+
+    fn json(&self) -> &Arc<JsonDocument> {
+        self.document
+            .get_or_init(|| Arc::new(JsonDocument::parse(self.text.clone())))
+    }
+
+    fn kind(&self, path: &str, roots: &PackRoots) -> Option<&'static str> {
+        let catalog = indexing_catalog()?;
+        catalog.classify_with_content(catalog.classify_pack_path(path, roots), || {
+            Some(self.json().as_ref())
+        })
+    }
+}
 
 pub struct ProjectIndexSession {
-    db: IndexDatabase,
-    workspace: IndexWorkspace,
-    files: BTreeMap<String, SourceFile>,
+    settings: BedrockProjectSettings,
+    roots: PackRoots,
+    files: BTreeMap<String, Source>,
+    facts: OnceLock<Facts>,
 }
+
 impl std::fmt::Debug for ProjectIndexSession {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("ProjectIndexSession")
@@ -40,171 +84,218 @@ impl ProjectIndexSession {
         files: Vec<BedrockProjectFile>,
         roots: PackRoots,
     ) -> Self {
-        let db = IndexDatabase::new().with_editor_tokens();
-        let files: BTreeMap<_, _> = files
+        let files = files
             .into_iter()
             .map(|file| {
-                let path = salp_fs::normalize_slashes(&file.path);
-                let input = SourceFile::new(&db, path.clone(), file.source, false);
-                (path, input)
+                (
+                    salp_fs::normalize_slashes(&file.path),
+                    Source::new(file.source),
+                )
             })
             .collect();
-        let workspace = IndexWorkspace::new(
-            &db,
-            String::new(),
-            settings.namespace,
-            settings.target_version,
-            settings.experimental_gameplay.into_iter().collect(),
-            settings.bds_project,
-            settings.declared,
-            roots.behavior_pack,
-            roots.resource_pack,
-            roots.skin_pack,
-            roots.world_template,
-            files.values().copied().collect(),
-        );
         Self {
-            db,
-            workspace,
+            settings,
+            roots,
             files,
+            facts: OnceLock::new(),
         }
     }
+
+    fn facts(&self) -> &Facts {
+        self.facts.get_or_init(|| Facts::build(self))
+    }
+
     pub fn index(&self) -> &BedrockProjectIndex {
-        &index_snapshot(&self.db, self.workspace).index
+        let facts = self.facts();
+        facts.index.get_or_init(|| facts.snapshot(self))
     }
+
     pub fn into_index(self) -> BedrockProjectIndex {
-        self.index().clone()
+        self.index();
+        self.facts.into_inner().unwrap().index.into_inner().unwrap()
     }
-    /// The current source of a project file.
+
     pub fn file(&self, path: &str) -> Option<BedrockProjectFile> {
-        let file = self.files.get(&salp_fs::normalize_slashes(path))?;
-        Some(source_view(&self.db, *file).file.clone())
+        let path = salp_fs::normalize_slashes(path);
+        let source = self.files.get(&path)?.text.clone();
+        Some(BedrockProjectFile { path, source })
     }
-    /// Shared arena and editor tokens for the current file version. Indexing
-    /// and navigation borrow the same Salsa parse instead of rescanning JSON.
-    pub fn parsed_json(
-        &self,
-        path: &str,
-    ) -> Option<(
-        Arc<salp_json::JsonDocument>,
-        Arc<salp_json::JsonSourceIndex>,
-    )> {
+
+    /// The arena used by indexing, with editor tokens only on demand.
+    pub fn parsed_json(&self, path: &str) -> Option<(Arc<JsonDocument>, Arc<JsonSourceIndex>)> {
         let file = self.files.get(&salp_fs::normalize_slashes(path))?;
-        let parsed = crate::index_queries::parsed_document(&self.db, *file);
-        Some((Arc::clone(&parsed.document), Arc::clone(&parsed.json_index)))
+        let tokens = file
+            .tokens
+            .get_or_init(|| Arc::new(JsonSourceIndex::lazy(file.text.clone())));
+        Some((file.json().clone(), tokens.clone()))
     }
-    /// Every project file with its current source, in path order.
+
     pub fn files(&self) -> Vec<BedrockProjectFile> {
         self.files
-            .values()
-            .map(|file| source_view(&self.db, *file).file.clone())
+            .iter()
+            .map(|(path, file)| BedrockProjectFile {
+                path: path.clone(),
+                source: file.text.clone(),
+            })
             .collect()
     }
-    /// Build an immutable world-generation view for the behavior pack owning
-    /// `source_path`. Jigsaw consumers must resolve through this boundary so
-    /// project-wide files and resource packs cannot satisfy pack-local links.
+
     pub fn jigsaw_pack_for_path(
         &self,
         source_path: &str,
     ) -> Result<crate::JigsawPackIndex, crate::JigsawPackIndexError> {
-        let pack = crate::index_queries::jigsaw_pack(&self.db, self.workspace)
-            .pack
-            .clone()?;
+        let typed = self
+            .files
+            .iter()
+            .map(|(path, file)| (path.clone(), file.kind(path, &self.roots)));
+        let pack = crate::JigsawPackIndex::from_typed_files(
+            &self.roots,
+            self.roots.behavior_pack.as_deref().unwrap_or_default(),
+            typed,
+            |path| {
+                let doc = self.files.get(path).ok_or_else(String::new)?.json();
+                if !doc.is_tolerant() {
+                    return Err(salp_json::JsonParseError::from_document(doc, Some(path))
+                        .map(|error| error.to_string())
+                        .unwrap_or_default());
+                }
+                Ok(doc.clone())
+            },
+        )?;
         pack.check_source_path(source_path)?;
-        Ok((*pack).clone())
+        Ok(pack)
     }
-    /// Resolve bridge file-definition targets for the JSON value at
-    /// `source_pointer` in `source_path`.
+
     pub fn definition_paths_for(
         &self,
         source_path: &str,
         source_pointer: &str,
     ) -> Vec<DefinitionTargetPath> {
-        crate::index_queries::definition_targets(
-            &self.db,
-            self.workspace,
-            salp_fs::normalize_slashes(source_path),
-            source_pointer.to_owned(),
+        let path = salp_fs::normalize_slashes(source_path);
+        let instance = self
+            .files
+            .get(&path)
+            .map(Source::json)
+            .filter(|doc| doc.is_tolerant())
+            .and_then(|doc| doc.root())
+            .map(salp_json::JsonNode::to_value);
+        let facts = self.facts();
+        let store = &facts.store;
+        crate::project_index::definition_paths(
+            store,
+            instance.as_ref(),
+            &path,
+            source_pointer,
+            &|kind, key, values, all| store.find(kind, key, values, all),
+            &|kind, key| {
+                store
+                    .cache_data_for(kind, None, Some(key))
+                    .remove(key)
+                    .unwrap_or_default()
+            },
+            &self.roots,
+            &facts.paths,
         )
-        .targets
-        .clone()
+    }
+
+    fn member_kind(&self, path: &str) -> String {
+        self.files.get(path).map_or_else(
+            || crate::pack_spider::classify_member_kind(path),
+            |file| file.kind(path, &self.roots).unwrap_or("file").to_owned(),
+        )
     }
     pub fn feature_groups(&self) -> Vec<crate::FeatureGroup> {
-        crate::index_queries::pack_feature_groups(&self.db, self.workspace)
-            .groups
-            .clone()
+        let store = &self.facts().store;
+        crate::pack_spider::feature_groups_with_graph_and_classification(
+            store,
+            &crate::PackSpiderGraph::build(store),
+            &indexing_catalog()
+                .map(|catalog| catalog.pack_spider_seed_types())
+                .unwrap_or_default(),
+            &|path| self.member_kind(path),
+        )
     }
     pub fn feature_group_for_path(&self, path: &str) -> crate::FeatureGroup {
-        crate::index_queries::pack_feature_group(&self.db, self.workspace, path.to_owned()).groups
-            [0]
-        .clone()
+        crate::pack_spider::feature_group_for_path_with_classification(
+            &*self.facts().store,
+            path,
+            &|member| self.member_kind(member),
+        )
     }
     pub fn model_assets_for_path(&self, path: &str) -> crate::ModelAssets {
-        crate::index_queries::pack_model_assets(&self.db, self.workspace, path.to_owned())
-            .assets
-            .clone()
+        crate::model_assets::model_assets(&crate::Layers::project(self.layer(), self), path)
     }
     pub fn feature_visual_for_path(&self, path: &str) -> crate::FeatureVisual {
-        crate::index_queries::pack_feature_visual(&self.db, self.workspace, path.to_owned())
-            .visual
-            .clone()
+        crate::feature_visual(&crate::Layers::project(self.layer(), self), path)
     }
-    /// This session's packs as a layer, to layer under a project or to
-    /// answer vanilla-only queries.
+
+    fn layer(&self) -> &crate::PackLayer {
+        let facts = self.facts();
+        facts.layer.get_or_init(|| {
+            let mut sources = crate::WorldBlockSources::default();
+            for (path, file) in &self.files {
+                sources.push(file.kind(path, &self.roots), path, || file.json().clone());
+            }
+            crate::PackLayer::new(
+                facts.store.clone(),
+                facts.paths.clone(),
+                self.roots.clone(),
+                Arc::new(crate::AtlasIndex::build(&facts.store)),
+                Arc::new(sources),
+            )
+        })
+    }
+
     pub fn pack_layer(&self) -> crate::PackLayer {
-        crate::index_queries::pack_layer(&self.db, self.workspace)
-            .layer
-            .clone()
+        self.layer().clone()
     }
     pub fn feature_catalog(&self, kind: &str) -> Vec<crate::FeatureCatalogEntry> {
-        crate::index_queries::pack_feature_catalog(&self.db, self.workspace, kind.to_owned())
-            .entries
-            .clone()
+        let facts = self.facts();
+        feature_catalog_for(&self.roots, &facts.store, &facts.translations, kind)
     }
     pub fn rebuild_from_files(
         &mut self,
         settings: BedrockProjectSettings,
         files: Vec<BedrockProjectFile>,
     ) {
-        *self = Self::from_files(settings, files, self.index().pack_roots().clone());
+        *self = Self::from_files(settings, files, self.roots.clone());
     }
-    pub fn apply_file_change(&mut self, path: impl Into<String>, source: Option<Arc<str>>) {
+    pub fn apply_file_change(&mut self, path: impl Into<String>, source: Option<Revision>) {
         let path = salp_fs::normalize_slashes(&path.into());
-        match (self.files.get(&path).copied(), source) {
-            (Some(file), Some(source)) => {
-                if !file.revision(&self.db).equals(&source) {
-                    file.set_revision(&mut self.db).to(source.into());
+        let previous = match (self.files.get_mut(&path), source) {
+            (Some(file), Some(text)) => {
+                if file.text == text {
+                    return;
                 }
+                let previous = file.text.clone();
+                file.replace(text);
+                Some(previous)
             }
-            (None, Some(source)) => {
-                let file = SourceFile::new(&self.db, path.clone(), source, false);
-                self.files.insert(path, file);
-                self.workspace
-                    .set_files(&mut self.db)
-                    .to(self.files.values().copied().collect());
+            (None, Some(text)) => {
+                self.files.insert(path.clone(), Source::new(text));
+                None
             }
-            (Some(_), None) => {
-                self.files.remove(&path);
-                self.workspace
-                    .set_files(&mut self.db)
-                    .to(self.files.values().copied().collect());
-            }
-            (None, None) => {}
+            (Some(_), None) => self.files.remove(&path).map(|file| file.text),
+            (None, None) => return,
+        };
+        if let Some(facts) = self.facts.get_mut() {
+            facts.change(&self.files, &self.roots, &path, previous.as_ref());
         }
     }
     pub fn set_pack_roots(&mut self, roots: PackRoots) {
-        self.workspace
-            .set_behavior_pack(&mut self.db)
-            .to(roots.behavior_pack);
-        self.workspace
-            .set_resource_pack(&mut self.db)
-            .to(roots.resource_pack);
-        self.workspace
-            .set_skin_pack(&mut self.db)
-            .to(roots.skin_pack);
-        self.workspace
-            .set_world_template(&mut self.db)
-            .to(roots.world_template);
+        if roots != self.roots {
+            self.roots = roots;
+            self.facts.take();
+        }
+    }
+}
+
+impl crate::TrackedQueries for ProjectIndexSession {
+    fn feature_group(&self, path: &str) -> crate::FeatureGroup {
+        self.feature_group_for_path(path)
+    }
+    fn model_assets(&self, path: &str) -> crate::ModelAssets {
+        self.model_assets_for_path(path)
     }
 }
 
@@ -219,9 +310,9 @@ struct StoredSession {
 impl Serialize for ProjectIndexSession {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         StoredSession {
-            settings: self.index().settings().clone(),
+            settings: self.settings.clone(),
             files: self.files(),
-            pack_roots: self.index().pack_roots().clone(),
+            pack_roots: self.roots.clone(),
         }
         .serialize(serializer)
     }
@@ -248,7 +339,7 @@ mod arena_tests {
             BedrockProjectSettings::default(),
             vec![BedrockProjectFile {
                 path: path.into(),
-                source: Arc::from("\u{feff}{\"id\":\"minecraft:bee\"}"),
+                source: "\u{feff}{\"id\":\"minecraft:bee\"}".into(),
             }],
             PackRoots::default(),
         );
@@ -260,7 +351,7 @@ mod arena_tests {
             first.root().unwrap().get("id").unwrap().as_str(),
             Some("minecraft:bee")
         );
-        session.apply_file_change(path, Some(Arc::from("{\"id\":\"demo:bee\"}")));
+        session.apply_file_change(path, Some("{\"id\":\"demo:bee\"}".into()));
         let (changed, _) = session.parsed_json(path).unwrap();
         assert!(!Arc::ptr_eq(&first, &changed));
         assert_eq!(
@@ -269,3 +360,6 @@ mod arena_tests {
         );
     }
 }
+
+#[cfg(test)]
+mod tests;

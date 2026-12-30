@@ -6,14 +6,12 @@
 mod capture;
 mod database;
 mod error;
-mod inventory;
 mod modules;
 mod script;
 
 pub use capture::{SourceCapture, SourcesCheckpoint};
 pub use database::{Db, SalpDatabase};
 pub use error::BuildQueryError;
-pub use inventory::SourceInventory;
 pub(crate) use modules::load_text;
 pub use modules::{
     loaded_module, module_content_to_pipeline, LoadedModuleView, LoaderOptions, ModuleContentKind,

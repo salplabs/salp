@@ -6,7 +6,6 @@ mod database;
 mod file_kind;
 mod json;
 mod json_editor;
-mod line_index;
 mod mcfunction;
 mod molang;
 mod project;
@@ -23,19 +22,12 @@ pub use json::{
 #[cfg(test)]
 pub(crate) use json_editor::pointer_path;
 pub use json_editor::{
-    json_editor_model, json_schema_diagnostics, schema_reference_places,
-    validation_context_for_parsed, warm_project_index, JsonEditorDiagnostic, JsonEditorModel,
-    JsonEditorModelLimit, JsonEditorModelOptions, JsonEditorModelView, JsonSchemaDiagnosticEntry,
+    json_editor_model, schema_reference_places, validation_context_for_parsed,
+    JsonEditorDiagnostic, JsonEditorModel, JsonEditorModelLimit, JsonEditorModelOptions,
+    JsonEditorModelView,
 };
-pub use line_index::{line_index as source_line_index, LineIndexView};
-pub use mcfunction::{
-    mcfunction_index, mcfunction_service, mcfunction_service_or_default, modern_requires_input,
-    McfunctionIndexView, McfunctionServiceView,
-};
-pub use molang::{
-    embedded_molang, molang_analysis, molang_diagnostics, molang_parse_ok, MolangAnalysisView,
-    MolangDiagnosticEntry,
-};
+pub use mcfunction::{mcfunction_service, modern_requires_input, McfunctionServiceView};
+pub use molang::{embedded_molang, molang_analysis, MolangAnalysisView};
 pub(crate) use project::file_definition;
 pub use project::{
     function_workspace_index, project_index, BedrockCatalogInput, FunctionPages,

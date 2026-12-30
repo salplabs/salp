@@ -165,7 +165,7 @@ pub fn assemble_project_jigsaw_preview(
         .into_iter()
         .map(|file| BedrockProjectFile {
             path: crate::jigsaw::normalize_path(&file.path),
-            source: Arc::from(file.source),
+            source: file.source.into(),
         })
         .collect::<Vec<_>>();
     for structure in &structures {
@@ -173,7 +173,7 @@ pub fn assemble_project_jigsaw_preview(
         if !bedrock_files.iter().any(|file| file.path == path) {
             bedrock_files.push(BedrockProjectFile {
                 path,
-                source: Arc::from(""),
+                source: "".into(),
             });
         }
     }

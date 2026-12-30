@@ -1,14 +1,13 @@
 use std::hint::black_box;
 
 use criterion::{criterion_group, criterion_main, BatchSize, Criterion};
-use salp_analysis::queries::{
-    molang_diagnostics, molang_parse_ok, semantic_token_data, SalpDatabase, SourceFile,
-};
+use salp_analysis::queries::{molang_analysis, semantic_token_data, SalpDatabase, SourceFile};
 use salsa::Setter;
 
 fn features(db: &SalpDatabase, file: SourceFile) {
-    black_box(molang_diagnostics(db, file));
-    black_box(molang_parse_ok(db, file));
+    let diagnostics = molang_analysis(db, file).parsed.diagnostics();
+    black_box(diagnostics);
+    black_box(diagnostics.is_empty());
     black_box(semantic_token_data(db, file, None, None));
 }
 fn benchmarks(c: &mut Criterion) {
@@ -35,7 +34,7 @@ fn benchmarks(c: &mut Criterion) {
     group.bench_function("edit", |b| {
         b.iter(|| {
             alternate = !alternate;
-            file.set_content(&mut db).to(if alternate {
+            file.set_revision(&mut db).to(if alternate {
                 edited.clone().into()
             } else {
                 source.clone().into()

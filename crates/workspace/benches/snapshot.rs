@@ -18,7 +18,7 @@ fn seeded_snapshot(files: usize) -> SourceSnapshot {
             )
         })
         .collect::<BTreeMap<_, _>>();
-    SourceSnapshot::new(1, sources)
+    SourceSnapshot::from_sorted(1, sources.into_iter())
 }
 
 fn bench_snapshot_clone(c: &mut Criterion) {
@@ -50,6 +50,53 @@ fn bench_live_snapshot(c: &mut Criterion) {
             toggle = !toggle;
             let source = if toggle { "[]" } else { "{}" };
             store.set_saved("BP/f20.json".into(), Some(source.into()));
+            std::hint::black_box(snapshot)
+        });
+    });
+    c.bench_function("forget_and_restore_one_100k", |b| {
+        b.iter(|| {
+            store.forget("BP/f20.json".into());
+            store.set_saved("BP/f20.json".into(), Some("{}".into()));
+        });
+    });
+    let saved = store.snapshot(None);
+    let keys = saved.entries().map(|(key, _)| key).collect::<Vec<_>>();
+    c.bench_function("saved_lookup_100k", |b| {
+        let mut seed = 0x9e3779b97f4a7c15u64;
+        b.iter(|| {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            store.saved_revision(keys[seed as usize % keys.len()])
+        });
+    });
+    c.bench_function("from_sorted_100k", |b| {
+        b.iter(|| {
+            SourceSnapshot::from_sorted(
+                1,
+                saved
+                    .entries()
+                    .map(|(key, source)| (key.clone(), source.clone())),
+            )
+        });
+    });
+    let text = salp_fs::Revision::from("edited");
+    let reopen = || {
+        store.set_overlays("editor", Default::default());
+        store.sync_documents(
+            "editor",
+            keys[..10_000].iter().map(|&key| (key.clone(), &text, None)),
+        );
+    };
+    c.bench_function("reopen_10k_overlays", |b| b.iter(reopen));
+    reopen();
+    let edit_path = keys[5000];
+    c.bench_function("capture_and_edit_10k_overlays", |b| {
+        b.iter(|| {
+            let snapshot = store.snapshot(Some("editor"));
+            toggle = !toggle;
+            let source = if toggle { "[]" } else { "{}" };
+            assert!(store.replace_overlay("editor", edit_path, source.into()));
             std::hint::black_box(snapshot)
         });
     });

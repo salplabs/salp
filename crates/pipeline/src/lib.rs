@@ -34,7 +34,7 @@ pub use plugins::{
 };
 pub use registry::{
     unknown_transformer, PluginRegistry, RegistrationKind, SchemaCheck, TransformerBinding,
-    TransformerChecks, TransformerReads,
+    TransformerChecks, TransformerReads, TransformerSource,
 };
 pub use spi::{
     BuildPipeline, EncodeCx, Encoder, FingerprintLookup, GeneratorProfile, LoadCx, LoadOutput,

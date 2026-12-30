@@ -831,7 +831,8 @@ async fn index<H: Host + ?Sized>(
     }
     let index = host
         .spawn_blocking(move || {
-            let mut files = Vec::new();
+            let mut files = Vec::with_capacity(pack.catalog.files.len());
+            let mut sources = Vec::new();
             for file in &pack.catalog.files {
                 let extension = file.path.rsplit_once('.').map(|(_, extension)| extension);
                 // JSON is indexed; the base locale names features.
@@ -839,23 +840,21 @@ async fn index<H: Host + ?Sized>(
                     .is_some_and(|extension| matches!(extension, "json" | "jsonc"))
                     || file.path == "resource_pack/texts/en_US.lang"
                 {
-                    Arc::from(
-                        String::from_utf8(pack.read(&file.path)?)
-                            .map_err(crate::error::internal)?,
-                    )
+                    let text: Arc<str> = String::from_utf8(pack.read(&file.path)?)
+                        .map_err(crate::error::internal)?
+                        .into();
+                    if !text.is_empty() {
+                        sources.push((file.path.clone(), Arc::clone(&text)));
+                    }
+                    text.into()
                 } else {
-                    Arc::from("")
+                    "".into()
                 };
                 files.push(BedrockProjectFile {
                     path: file.path.clone(),
                     source,
                 });
             }
-            let sources: Vec<(String, Arc<str>)> = files
-                .iter()
-                .filter(|file| !file.source.is_empty())
-                .map(|file| (file.path.clone(), Arc::clone(&file.source)))
-                .collect();
             let session = ProjectIndexSession::from_files(
                 BedrockProjectSettings::default(),
                 files,

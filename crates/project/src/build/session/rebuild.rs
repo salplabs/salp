@@ -304,8 +304,8 @@ impl BuildHost {
                     delta: RebuildGraphDelta::default(),
                 });
             }
-            let bytes = snapshot
-                .bytes(path)
+            let source = snapshot
+                .content(path)
                 .expect("hydrated snapshot must contain remaining rebuild inputs");
             let Some(loader) = loader else {
                 self.remove_generated_children(path, txn);
@@ -313,7 +313,7 @@ impl BuildHost {
                     path.to_path_buf(),
                     path.to_path_buf(),
                     "passthrough".into(),
-                    crate::graph::ModuleContent::bytes(bytes.to_vec()),
+                    crate::graph::ModuleContent::Bytes(source.shared_bytes()),
                     vec![],
                     true,
                 )));
@@ -358,16 +358,10 @@ impl BuildHost {
                 self.options.mode,
                 &reads,
             )?;
-            let finished = queried.is_some();
-            let (prepared, script_topology_changed) = if let Some(loaded) = queried {
-                (
-                    salp_pipeline::PreparedLoad {
-                        loaded: Some(loaded),
-                        ..Default::default()
-                    },
-                    true,
-                )
+            let (loaded, imports, script_topology_changed) = if let Some(loaded) = queried {
+                (loaded, Default::default(), true)
             } else {
+                let bytes = source.bytes();
                 let file_states = self.capture.shared_file_states();
                 let script_session = crate::queries::ScriptSession::with_incremental(
                     &mut self.capture,
@@ -394,33 +388,32 @@ impl BuildHost {
                     true
                 };
                 drop(script_session);
-                (prepared?, topology_changed)
-            };
-            if let Some(manifest) = prepared.no_script_module.clone() {
-                left_out
-                    .entry(manifest)
-                    .or_default()
-                    .push(path.clone().into_path_buf());
-            }
-            self.remove_generated_children(path, txn);
-            let mut loaded = prepared.finish(
-                pipeline.registry(),
-                &loader.name,
-                path,
-                bytes,
-                self.options.mode,
-                &loader.options.clone().unwrap_or_default(),
-            )?;
-            if !finished {
+                let prepared = prepared?;
+                if let Some(manifest) = prepared.no_script_module.clone() {
+                    left_out
+                        .entry(manifest)
+                        .or_default()
+                        .push(path.clone().into_path_buf());
+                }
+                let mut loaded = prepared.finish(
+                    pipeline.registry(),
+                    &loader.name,
+                    path,
+                    bytes,
+                    self.options.mode,
+                    &loader.options.clone().unwrap_or_default(),
+                )?;
                 super::super::load::finish_load(
                     pipeline.registry(),
                     &loader,
                     path,
-                    bytes,
+                    salp_pipeline::TransformerSource::Bytes(bytes),
                     &reads,
                     &mut loaded,
                 )?;
-            }
+                (loaded, prepared.imports, topology_changed)
+            };
+            self.remove_generated_children(path, txn);
             let virtual_files = loaded.virtual_files.clone();
             if matches!(loader.name.as_str(), "generator" | "script") {
                 let module = insert_loaded_owned(
@@ -435,7 +428,7 @@ impl BuildHost {
                     super::super::load::record_script_imports(
                         &mut self.graph,
                         module,
-                        &prepared.imports,
+                        &imports,
                         self.source_fs.as_ref(),
                         &mut self.capture,
                         Some(txn),

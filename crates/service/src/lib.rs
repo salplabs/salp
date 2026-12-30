@@ -3,8 +3,9 @@
 //!
 //! Hosts inject platform capabilities through [`Host`]. A [`Service`] owns
 //! every retained session (build, language, world, structure) and the
-//! one-shot transport payloads, so a host keeps exactly one long-lived
-//! `Service` and routes all requests through [`Service::handle`].
+//! one-shot transport payloads. Wire hosts use [`Service::handle`]. In-process
+//! callers can invoke the same operations directly without linking unrelated
+//! domains or carrying the largest request future through every call.
 
 #[cfg(all(feature = "bds", not(target_arch = "wasm32")))]
 mod bds;
@@ -116,7 +117,10 @@ pub fn minecraft_target_resolver() -> std::sync::Arc<dyn TargetResolver> {
 use std::fmt::Debug;
 use std::future::Future;
 
-use salp_protocol::{Domain, HostError, Request, Response, ServedDomains};
+use salp_protocol::{
+    Domain, HostError, KnowledgeRequest, KnowledgeResponse, Request, Response, SearchRequest,
+    SearchResponse, ServedDomains,
+};
 
 pub use error::unserved;
 
@@ -269,12 +273,22 @@ impl<H: Host> Service<H> {
         self.state.debugger.detach_all().await;
     }
 
-    /// Invoke a typed in-process request generated from the protocol route table.
-    pub async fn request<T>(
-        &self,
-        request: salp_protocol::TypedRequest<T>,
-    ) -> Result<T, HostError> {
-        request.dispatch(|body| self.handle(body)).await
+    pub async fn search(&self, body: SearchRequest) -> Result<SearchResponse, HostError> {
+        routed(body.expects(), search::handle(self, body)).await
+    }
+
+    pub async fn knowledge(&self, body: KnowledgeRequest) -> Result<KnowledgeResponse, HostError> {
+        routed(body.expects(), async {
+            // An installed release answers vanilla questions before GitHub.
+            #[cfg(feature = "vanilla")]
+            if let Some(answer) =
+                vanilla::knowledge::answer(&self.host, &self.state.vanilla, &body).await
+            {
+                return answer;
+            }
+            knowledge::handle(&self.host, &self.state.knowledge, body).await
+        })
+        .await
     }
 
     pub async fn handle(&self, request: Request) -> Result<Response, HostError> {
@@ -303,9 +317,7 @@ impl<H: Host> Service<H> {
             Request::Fs(body) => routed(body.expects(), fs::handle(&self.host, body))
                 .await
                 .map(Response::Fs),
-            Request::Search(body) => routed(body.expects(), search::handle(self, body))
-                .await
-                .map(Response::Search),
+            Request::Search(body) => self.search(body).await.map(Response::Search),
             #[cfg(feature = "build")]
             Request::Build(body) => {
                 routed(body.expects(), self.state.builds.handle(&self.host, body))
@@ -341,18 +353,7 @@ impl<H: Host> Service<H> {
                 .map(Response::Lint),
             #[cfg(not(feature = "lint"))]
             Request::Lint(_) => Err(unserved(Domain::Lint)),
-            Request::Knowledge(body) => routed(body.expects(), async {
-                // An installed release answers vanilla questions before GitHub.
-                #[cfg(feature = "vanilla")]
-                if let Some(answer) =
-                    vanilla::knowledge::answer(&self.host, &self.state.vanilla, &body).await
-                {
-                    return answer;
-                }
-                knowledge::handle(&self.host, &self.state.knowledge, body).await
-            })
-            .await
-            .map(Response::Knowledge),
+            Request::Knowledge(body) => self.knowledge(body).await.map(Response::Knowledge),
             #[cfg(feature = "vanilla")]
             Request::Vanilla(body) => routed(
                 body.expects(),

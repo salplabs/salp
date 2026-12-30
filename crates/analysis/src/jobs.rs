@@ -958,12 +958,9 @@ mod project_diagnostic_tests {
             let job = analysis
                 .prepare_project_diagnostics(&uri, Arc::new(AtomicBool::new(false)))
                 .unwrap();
-            let expected_source = Arc::clone(job.file.unwrap().content(&analysis.db));
+            let expected_source = job.file.unwrap().revision(&analysis.db).clone();
             let closed = run_diagnostics(job);
-            assert!(Arc::ptr_eq(
-                closed.source.materialize_arc(),
-                &expected_source
-            ));
+            assert!(closed.source.same(&expected_source));
             let lint = analysis.prepare_lint(&[path.into()]).run().unwrap();
             assert_eq!(
                 closed.findings.as_ref().unwrap(),

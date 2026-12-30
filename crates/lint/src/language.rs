@@ -6,8 +6,8 @@ use salp_project_config::keep::KeepList;
 use salp_project_config::{RuleSet, RuleSeverity};
 use salp_protocol::{LintCategory, LintDiagnostic, LintFix, LintSeverity, LintTextEdit};
 
+use salp_cache::hash_revision;
 use std::collections::{BTreeMap, BTreeSet};
-use std::sync::Arc;
 
 use camino::Utf8Path;
 use salp_analysis::WorkspaceSnapshot;
@@ -16,7 +16,7 @@ use salp_workspace::{classify_workspace_path_in, WorkspacePathKind};
 
 use crate::memo::LintMemo;
 use crate::text::TextMap;
-use crate::{content_hash, LanguageBackend, LintEnvironment, LintError, PathFilter};
+use crate::{LanguageBackend, LintEnvironment, LintError, PathFilter};
 
 /// Rule whose unconfigured findings lint reports as errors even when the
 /// editor softens them: an incomplete document is expected while typing, but
@@ -103,7 +103,7 @@ pub(crate) async fn snapshot(
     sources: &crate::Sources,
     environment: &LintEnvironment,
     config_source: &str,
-    texts: &BTreeMap<String, Option<Arc<str>>>,
+    texts: &BTreeMap<String, Option<salp_json::Revision>>,
     assets: &[String],
     policy: (&RuleSet, &PathFilter),
 ) -> Result<(WorkspaceSnapshot, Vec<LintDiagnostic>, CompilerConfigs), LintError> {
@@ -129,9 +129,7 @@ pub(crate) async fn snapshot(
         .collect();
     for (path, source) in &sources.overlays {
         if salp_typescript::is_script(path) || path.ends_with(".json") || path.ends_with(".jsonc") {
-            captured
-                .files
-                .insert(path.clone(), Arc::clone(source).into());
+            captured.files.insert(path.clone(), source.clone().into());
         }
     }
     let config = salp_project_config::parse_project_config(config_source);
@@ -148,11 +146,7 @@ pub(crate) async fn snapshot(
             continue;
         }
         // A binary file is listed too: a loader may make names of it.
-        if let Some(text) = text
-            .clone()
-            .map(salp_json::Revision::from)
-            .or_else(|| own.then(|| "".into()))
-        {
+        if let Some(text) = text.clone().or_else(|| own.then(|| "".into())) {
             captured.files.insert(path.clone(), text);
         }
     }
@@ -261,7 +255,7 @@ impl LanguageRun<'_> {
         &mut self,
         analyzed: &[FileFindings],
         fingerprint: Option<u64>,
-        key: impl Fn(&str, &str) -> String,
+        key: impl Fn(&str, &salp_json::Revision) -> String,
     ) -> Vec<LintDiagnostic> {
         let mut found = Vec::new();
         for file in analyzed {
@@ -298,13 +292,13 @@ impl LanguageRun<'_> {
                 for file in &analyzed.files {
                     originals.insert(
                         (LintCategory::Language, file.path.clone()),
-                        Some(content_hash(&file.source)),
+                        Some(hash_revision(&file.source)),
                     );
                 }
             }
             found.extend(
                 self.record(&analyzed.files, analyzed.fingerprint, |_, source| {
-                    content_hash(source)
+                    hash_revision(source)
                 }),
             );
         }
@@ -330,8 +324,8 @@ impl LanguageRun<'_> {
             build_hash(build)
         );
         let digests = output_digests(build);
-        let key = |path: &str, source: &str| {
-            let hash = content_hash(source);
+        let key = |path: &str, source: &salp_json::Revision| {
+            let hash = hash_revision(source);
             match digests.get(path) {
                 Some(digests) => format!("{hash}:{}", digests.join(":")),
                 None => hash,
@@ -429,7 +423,7 @@ fn output_digests(
         if readers.peek().is_none() {
             continue;
         }
-        let digest = content_hash(&output.text);
+        let digest = hash_revision(&output.text);
         for path in readers {
             digests.entry(path).or_default().push(digest.clone());
         }
@@ -451,16 +445,16 @@ fn build_hash(build: Option<Option<&[salp_analysis::EffectiveOutput]>>) -> Strin
     };
     let mut outputs = outputs.iter().collect::<Vec<_>>();
     outputs.sort_by(|a, b| a.path.cmp(&b.path));
-    let mut parts = Vec::with_capacity(outputs.len() * 2);
+    let mut parts = salp_cache::Fingerprint::default();
     for output in outputs {
-        parts.push(output.path.as_bytes());
+        parts.bytes(output.path.as_bytes());
         // Untransformed text is in the snapshot already.
         let authored = output.authored.as_ref();
-        if authored.is_none_or(|authored| !Arc::ptr_eq(authored, &output.text)) {
-            parts.push(output.text.as_bytes());
+        if authored.is_none_or(|authored| !authored.same(&output.text)) {
+            parts.revision(&output.text);
         }
     }
-    salp_cache::fingerprint(parts)
+    parts.finish()
 }
 
 /// The finding for a project that does not build, unless one of `known`
@@ -514,11 +508,11 @@ pub(crate) fn build_failure(
 }
 
 fn project_hash(config_source: &str, snapshot: &WorkspaceSnapshot) -> String {
-    let mut parts: Vec<Vec<u8>> = vec![config_source.as_bytes().to_vec()];
+    let mut parts = salp_cache::Fingerprint::default();
+    parts.bytes(config_source.as_bytes());
     for file in &snapshot.files {
-        parts.push(file.path.as_bytes().to_vec());
-        parts.push(content_hash(&file.source).into_bytes());
+        parts.bytes(file.path.as_bytes());
+        parts.bytes(hash_revision(&file.source).as_bytes());
     }
-    let refs = parts.iter().map(Vec::as_slice).collect::<Vec<_>>();
-    salp_cache::fingerprint(refs)
+    parts.finish()
 }

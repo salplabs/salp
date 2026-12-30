@@ -67,27 +67,47 @@ pub(crate) struct ContentIdentifiers {
     pub(crate) blocks: Option<SortedNames>,
 }
 
+pub(crate) enum TextUses<'a> {
+    Chunks {
+        texts: &'a [&'a NameWords],
+        all_prefixes: Option<&'a SortedNames>,
+    },
+    Counts(&'a crate::name_words::WordCounts),
+}
+
 /// What translation keys are looked up in.
 pub(crate) struct KeyUses<'a> {
-    /// Text of every file.
-    pub(crate) texts: &'a [&'a NameWords],
-    /// Merged appended-to prefixes across all `texts`, when precomputed.
-    pub(crate) all_prefixes: Option<&'a SortedNames>,
+    pub(crate) texts: TextUses<'a>,
     pub(crate) content: &'a ContentIdentifiers,
 }
 
 impl KeyUses<'_> {
+    fn writes(&self, name: &str) -> bool {
+        match self.texts {
+            TextUses::Counts(counts) => counts.writes(name),
+            TextUses::Chunks { texts, .. } => texts.iter().any(|text| text.writes(name)),
+        }
+    }
+
     fn appends_to(&self, prefix: &str) -> bool {
-        match self.all_prefixes {
-            Some(prefixes) => !prefixes.is_empty() && prefixes.contains(prefix),
-            None => self.texts.iter().any(|text| text.appends_to(prefix)),
+        match self.texts {
+            TextUses::Counts(counts) => counts.appends_to(prefix),
+            TextUses::Chunks {
+                all_prefixes: Some(prefixes),
+                ..
+            } => prefixes.contains(prefix),
+            TextUses::Chunks { texts, .. } => texts.iter().any(|text| text.appends_to(prefix)),
         }
     }
 
     fn has_prefixes(&self) -> bool {
-        match self.all_prefixes {
-            Some(prefixes) => !prefixes.is_empty(),
-            None => self.texts.iter().any(|text| text.has_prefixes()),
+        match self.texts {
+            TextUses::Counts(counts) => counts.has_prefixes(),
+            TextUses::Chunks {
+                all_prefixes: Some(prefixes),
+                ..
+            } => !prefixes.is_empty(),
+            TextUses::Chunks { texts, .. } => texts.iter().any(|text| text.has_prefixes()),
         }
     }
 }
@@ -149,7 +169,7 @@ impl<'a> AuthoredKey<'a> {
                 return true;
             }
         }
-        if uses.texts.iter().any(|text| text.writes(self.key)) {
+        if uses.writes(self.key) {
             return true;
         }
         if uses.has_prefixes()
@@ -188,7 +208,7 @@ impl<'a> AuthoredKey<'a> {
                         .is_some_and(|entity| defined(&content.entities, entity))
             }),
             None => {
-                identifiers.any(|name| uses.texts.iter().any(|text| text.writes(name)))
+                identifiers.any(|name| uses.writes(name))
                     || (uses.has_prefixes()
                         && self
                             .starts(start, colon_end)
@@ -230,8 +250,10 @@ mod tests {
         AuthoredKey::new(key, Some("demo"))
             .unwrap_or_else(|| panic!("{key} is checked"))
             .used(&KeyUses {
-                texts: &[&NameWords::default(), &NameWords::of(text, false)],
-                all_prefixes: None,
+                texts: TextUses::Chunks {
+                    texts: &[&NameWords::default(), &NameWords::of(text, false)],
+                    all_prefixes: None,
+                },
                 content,
             })
     }

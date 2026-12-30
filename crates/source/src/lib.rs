@@ -55,7 +55,7 @@ where
 }
 
 /// Effective text for a source path in one database.
-#[salsa::input(debug, constructor = from_revision)]
+#[salsa::input(debug)]
 pub struct SourceFile {
     pub path: String,
     pub revision: Revision,
@@ -71,27 +71,6 @@ pub struct SourceFile {
     /// files have no overlay: editors write them to disk.
     #[default]
     pub bytes: Option<Arc<[u8]>>,
-}
-
-impl SourceFile {
-    pub fn new<Db: ?Sized + salsa::Database>(
-        db: &Db,
-        path: String,
-        text: Arc<str>,
-        overlay: bool,
-    ) -> Self {
-        Self::from_revision(db, path, text.into(), overlay)
-    }
-    /// Contiguous access for parsers and consumers of complete files.
-    pub fn content<Db: ?Sized + salsa::Database>(self, db: &Db) -> &Arc<str> {
-        self.revision(db).materialize_arc()
-    }
-    pub fn set_content<Db: ?Sized + salsa::Database>(
-        self,
-        db: &mut Db,
-    ) -> impl Setter<FieldTy = Revision> + '_ {
-        self.set_revision(db)
-    }
 }
 
 /// How one update changed the inputs of a [`SourceInputs`] owner.
@@ -235,13 +214,6 @@ impl SourceInputs {
             .collect()
     }
 
-    /// Member inputs in path order, for a membership input.
-    pub fn member_files(&self) -> Vec<SourceFile> {
-        let mut files = Vec::with_capacity(self.members);
-        files.extend(self.members().map(|(_, file)| file));
-        files
-    }
-
     /// Set the saved text of `path`; `None` removes it from disk.
     pub fn set_disk<Db>(&mut self, db: &mut Db, path: &str, text: Option<Revision>) -> SourceUpdate
     where
@@ -375,7 +347,7 @@ impl SourceInputs {
     pub fn sync_effective<Db>(
         &mut self,
         db: &mut Db,
-        rows: impl IntoIterator<Item = (String, Arc<str>, bool)>,
+        rows: impl IntoIterator<Item = (String, Revision, bool)>,
     ) -> SourceUpdate
     where
         Db: ?Sized + salsa::Database,
@@ -395,8 +367,8 @@ impl SourceInputs {
         });
         let update = self.merge(db, rows, false, |disk, row| {
             let (disk, overlay) = match row {
-                Some((text, true)) => (disk.cloned(), Some(text.into())),
-                Some((text, false)) => (Some(text.into()), None),
+                Some((text, true)) => (disk.cloned(), Some(text)),
+                Some((text, false)) => (Some(text), None),
                 None => (None, None),
             };
             SourceLanes {
@@ -857,7 +829,7 @@ mod tests {
         let added = inputs.set_disk(&mut db, "BP/a.json", text("disk"));
         assert!(added.membership);
         let file = inputs.file("BP/a.json").unwrap();
-        let disk = Arc::clone(file.content(&db));
+        let disk = file.revision(&db).clone();
 
         assert!(
             inputs
@@ -865,21 +837,21 @@ mod tests {
                 .content
         );
         assert_eq!(inputs.file("BP/a.json"), Some(file));
-        assert_eq!(file.content(&db).as_ref(), "draft");
+        assert_eq!(file.revision(&db).as_ref(), "draft");
         assert!(*file.overlay(&db));
 
         // Saving the draft moves the disk lane and clears only the flag.
-        let saved = Arc::clone(file.content(&db));
-        let update = inputs.set_disk(&mut db, "BP/a.json", Some(saved.into()));
+        let saved = file.revision(&db).clone();
+        let update = inputs.set_disk(&mut db, "BP/a.json", Some(saved));
         assert!(!update.changed() && update.unsaved);
         assert!(!*file.overlay(&db));
 
         // Closing without saving reverts to the disk allocation.
-        inputs.set_disk(&mut db, "BP/a.json", Some(disk.into()));
+        inputs.set_disk(&mut db, "BP/a.json", Some(disk));
         assert!(*file.overlay(&db));
         let reverted = inputs.set_overlay(&mut db, "BP/a.json", None);
         assert!(reverted.content && !reverted.membership);
-        assert_eq!(file.content(&db).as_ref(), "disk");
+        assert_eq!(file.revision(&db).as_ref(), "disk");
         assert!(!*file.overlay(&db));
     }
 
@@ -889,12 +861,12 @@ mod tests {
         let mut inputs = SourceInputs::new();
         inputs.set_disk(&mut db, "a", text("{}"));
         let file = inputs.file("a").unwrap();
-        let backing = file.content(&db).as_ptr();
+        let backing = file.revision(&db).as_ptr();
         let revision = salsa::plumbing::current_revision(&db);
         assert!(!inputs.set_disk(&mut db, "a", text("{}")).changed());
         assert_eq!(salsa::plumbing::current_revision(&db), revision);
         assert_eq!(inputs.disk("a").unwrap().as_ptr(), backing);
-        assert_eq!(file.content(&db).as_ptr(), backing);
+        assert_eq!(file.revision(&db).as_ptr(), backing);
     }
 
     #[test]
@@ -922,12 +894,12 @@ mod tests {
         assert!(inputs.file("a").is_none());
         assert!(inputs.is_empty());
         assert_eq!(inputs.retained("a"), Some(file));
-        assert_eq!(file.content(&db).as_ref(), "draft");
+        assert_eq!(file.revision(&db).as_ref(), "draft");
 
         let readded = inputs.set_disk(&mut db, "a", text("two"));
         assert!(readded.membership && readded.content);
         assert_eq!(inputs.file("a"), Some(file));
-        assert_eq!(file.content(&db).as_ref(), "two");
+        assert_eq!(file.revision(&db).as_ref(), "two");
         assert!(!*file.overlay(&db));
         assert_eq!(inputs.len(), 1);
     }
@@ -936,39 +908,41 @@ mod tests {
     fn sync_merges_in_one_walk_and_keeps_untouched_identities() {
         let mut db = Db::default();
         let mut inputs = SourceInputs::new();
-        let rows = |n: usize| (0..n).map(|i| (format!("{i:04}"), Arc::<str>::from("{}"), false));
+        let rows = |n: usize| (0..n).map(|i| (format!("{i:04}"), Revision::from("{}"), false));
         inputs.sync_effective(&mut db, rows(100));
         let peer = inputs.file("0099").unwrap();
-        let backing = peer.content(&db).as_ptr();
+        let backing = peer.revision(&db).as_ptr();
         let update = inputs.sync_effective(
             &mut db,
             rows(99)
-                .chain([("0099".to_owned(), Arc::from("{}"), false)])
-                .chain([("0050".to_owned(), Arc::from("{\"x\":1}"), true)])
-                .chain([("new".to_owned(), Arc::from("{}"), false)]),
+                .chain([("0099".to_owned(), Revision::from("{}"), false)])
+                .chain([("0050".to_owned(), Revision::from("{\"x\":1}"), true)])
+                .chain([("new".to_owned(), Revision::from("{}"), false)]),
         );
         assert!(update.content && update.membership);
         assert_eq!(inputs.len(), 101);
         assert_eq!(inputs.file("0099"), Some(peer));
-        assert_eq!(peer.content(&db).as_ptr(), backing);
+        assert_eq!(peer.revision(&db).as_ptr(), backing);
         assert!(*inputs.file("0050").unwrap().overlay(&db));
 
         let shrink = inputs.sync_effective(&mut db, rows(1));
         assert!(shrink.membership);
-        assert_eq!(inputs.member_files(), vec![inputs.file("0000").unwrap()]);
+        assert!(inputs
+            .members()
+            .eq([("0000", inputs.file("0000").unwrap())]));
         // Released outputs are emptied and reused instead of retained.
         assert_eq!(inputs.retained("0099"), None);
         assert_eq!(inputs.len(), 1);
-        assert_eq!(peer.content(&db).as_ref(), "");
+        assert_eq!(peer.revision(&db).as_ref(), "");
         inputs.sync_effective(
             &mut db,
-            rows(1).chain([("later".to_owned(), Arc::from("[]"), false)]),
+            rows(1).chain([("later".to_owned(), Revision::from("[]"), false)]),
         );
         let later = inputs.file("later").unwrap();
         // The 100 released inputs, less the one `later` took.
         assert_eq!(inputs.free.len(), 99);
         assert_eq!(later.path(&db), "later");
-        assert_eq!(later.content(&db).as_ref(), "[]");
+        assert_eq!(later.revision(&db).as_ref(), "[]");
     }
 
     #[test]
@@ -1001,13 +975,13 @@ mod tests {
         }
         let reused = inputs.source(&mut db, "BP/b.json", "[]");
         assert_eq!(reused.path(&db), "BP/b.json");
-        assert_eq!(reused.content(&db).as_ref(), "[]");
+        assert_eq!(reused.revision(&db).as_ref(), "[]");
         assert_eq!((inputs.live.len(), inputs.free.len()), (2, 0));
     }
 
     #[salsa::tracked]
     fn text_len(db: &dyn salsa::Database, file: SourceFile) -> usize {
-        file.content(db).len()
+        file.revision(db).len()
     }
 
     /// Reads `text_len`, so a deep check also validates that memo.

@@ -19,8 +19,9 @@ type SnapshotToPersist = (
 
 /// Files read by the initial seed scan, written by the seed worker and read
 /// by the session to report work-done progress.
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub(crate) struct SeedProgress {
+    wake: salp_lsp::BackgroundWake,
     read: AtomicUsize,
     /// `usize::MAX` until the pack files are discovered.
     total: AtomicUsize,
@@ -29,8 +30,9 @@ pub(crate) struct SeedProgress {
 }
 
 impl SeedProgress {
-    pub(crate) fn new() -> Self {
+    fn new(wake: salp_lsp::BackgroundWake) -> Self {
         Self {
+            wake,
             read: AtomicUsize::new(0),
             total: AtomicUsize::new(usize::MAX),
             compiling: std::sync::Mutex::new(None),
@@ -39,11 +41,20 @@ impl SeedProgress {
 
     pub(crate) fn compiling(&self, extension: &str) {
         *self.compiling.lock().expect("seed progress") = Some(extension.to_owned());
+        self.wake.notify();
     }
 
     pub(crate) fn record(&self, read: usize, total: usize) {
-        self.total.store(total, Ordering::Release);
+        // The scan is the sole writer. Wake only on reportable progress,
+        // including jumps over a step and the final partial step.
+        let step = (total / PROGRESS_STEPS).max(1);
+        let old = self.read.load(Ordering::Relaxed);
+        let changed = self.total.load(Ordering::Relaxed) != total;
         self.read.store(read, Ordering::Release);
+        self.total.store(total, Ordering::Release);
+        if changed || old / step != read / step || (read == total && old != read) {
+            self.wake.notify();
+        }
     }
 
     fn snapshot(&self) -> Option<(usize, usize)> {
@@ -165,6 +176,7 @@ pub(super) struct ReloadStart {
     snapshot_epoch: u64,
     pub files: Option<salp_workspace::ExtensionFiles>,
     pub compiling: Arc<std::sync::Mutex<Option<String>>>,
+    pub wake: salp_lsp::BackgroundWake,
 }
 
 pub(crate) struct LspSessionState {
@@ -289,34 +301,25 @@ impl LspSessionState {
     fn sync_overlays(&mut self) {
         if let Some((sources, owner)) = &self.sources {
             let analysis = self.server.analysis();
-            let mut overlays = BTreeMap::new();
-            for (uri, _) in analysis.open_documents() {
-                let Some(path) = document_path(analysis, &self.root_uri, uri) else {
-                    continue;
+            let documents = analysis.open_documents().filter_map(|(uri, _)| {
+                let (path, active) = match analysis.project_document_revision(uri) {
+                    Some((path, active)) => (path.to_owned(), Some(active)),
+                    None => (analysis.workspace_relative_path(&self.root_uri, uri)?, None),
                 };
-                let Some(document) = analysis.document_revision(uri) else {
-                    continue;
-                };
-                overlays
-                    .entry(path.into())
-                    .and_modify(|source| {
-                        let text = analysis
-                            .project_document_revision(uri)
-                            .map_or(document, |(_, active)| active);
-                        *source = salp_workspace::SourceContent::Text(text.clone());
-                    })
-                    .or_insert(salp_workspace::SourceContent::Text(document.clone()));
-            }
-            sources.set_overlays(owner, overlays);
+                Some((path.into(), analysis.document_revision(uri)?, active))
+            });
+            sources.sync_documents(owner, documents);
             self.server.share_edits();
         }
     }
 
     /// Report the seed scan as work-done progress while it runs.
-    pub(crate) fn track_seed(&mut self, progress: Arc<SeedProgress>) {
+    pub(crate) fn track_seed(&mut self) -> Arc<SeedProgress> {
+        let progress = Arc::new(SeedProgress::new(self.server.background_wake()));
         if self.seed.is_collecting() {
-            self.seed_progress = Some(progress);
+            self.seed_progress = Some(Arc::clone(&progress));
         }
+        progress
     }
 
     /// Queue progress notifications for a seed that is still running. Nothing
@@ -358,6 +361,7 @@ impl LspSessionState {
 
     /// The seed finished, failed or was superseded: end its progress.
     fn finish_seed_progress(&mut self, files: Option<usize>) {
+        self.server.background_wake().notify();
         let tracked = self.seed_progress.take().is_some();
         if tracked && self.progress_reported.take().is_some() {
             self.outbox.extend(
@@ -401,16 +405,25 @@ impl LspSessionState {
         }
     }
 
-    /// How long `AwaitMessages` may sleep before polling again. Seed, reload
-    /// and type-acquisition progress is read on each poll and signals no
-    /// wake, so it keeps the progress pace; otherwise the server's
-    /// scheduler deadlines decide.
-    pub(crate) fn until_next_wake(&self) -> Option<std::time::Duration> {
+    /// Only a build can change the session without signalling the dispatcher.
+    /// A busy cooperative warmup can continue after a host yield. Time spent
+    /// waiting for the actor, or for a worker result, never counts as warmup.
+    pub(crate) fn until_next_wake(
+        &self,
+        elapsed: std::time::Duration,
+    ) -> Option<std::time::Duration> {
+        if elapsed >= LSP_DEFERRED_POLL_BUDGET
+            && self.server.analysis().has_index_warmup()
+            && !self.server.analysis().has_pending_project_changes()
+        {
+            return Some(std::time::Duration::ZERO);
+        }
         let wake = self.server.until_next_wake();
-        if self.seed_progress.is_some() || self.reloads > 0 || self.type_acquisition_running {
-            return Some(wake.map_or(super::LSP_PROGRESS_INTERVAL, |wake| {
-                wake.min(super::LSP_PROGRESS_INTERVAL)
-            }));
+        if self.server.analysis().awaits_effective_outputs() {
+            return Some(
+                wake.unwrap_or(super::LSP_AWAIT_FALLBACK)
+                    .min(super::LSP_AWAIT_FALLBACK),
+            );
         }
         wake
     }
@@ -436,6 +449,7 @@ impl LspSessionState {
             return;
         }
         if self.server.workspace_diagnostics_enabled() {
+            self.server.background_wake().notify();
             let emitted = self
                 .server
                 .seed_cached_workspace_diagnostics(entries, false);
@@ -530,6 +544,7 @@ impl LspSessionState {
 
     pub(crate) fn close(&mut self) {
         self.closed = true;
+        self.server.background_wake().notify();
         if let Some((sources, owner)) = &self.sources {
             sources.set_overlays(owner, Default::default());
         }
@@ -567,8 +582,14 @@ impl LspSessionState {
         let mut responses = Vec::new();
         let mut edited = None;
         let mut reconcile = false;
+        let mut reschedule = false;
         for value in messages {
             let method = value.method();
+            // The common completion/resolve pair changes no deadlines.
+            reschedule |= !matches!(
+                method,
+                Some("textDocument/completion" | "completionItem/resolve" | "textDocument/hover")
+            );
             let type_input = method
                 .filter(|method| type_inputs_changed(method))
                 .and_then(|_| value.uri())
@@ -680,6 +701,9 @@ impl LspSessionState {
                 self.sync_overlays()
             }
         }
+        if reschedule {
+            self.server.background_wake().notify();
+        }
         Ok(self.batch(responses))
     }
 
@@ -771,6 +795,7 @@ impl LspSessionState {
     ) -> Result<LspMessageBatch, HostError> {
         self.ensure_open()?;
         self.update_saved_file(change);
+        self.server.background_wake().notify();
         Ok(self.batch(Vec::new()))
     }
 
@@ -826,6 +851,7 @@ impl LspSessionState {
             }
             self.journal_file_change(path, content);
         }
+        self.server.background_wake().notify();
         Ok(self.batch(Vec::new()))
     }
 
@@ -859,6 +885,7 @@ impl LspSessionState {
         for change in changes {
             self.update_saved_file(change);
         }
+        self.server.background_wake().notify();
         Ok(self.batch(Vec::new()))
     }
 
@@ -963,9 +990,14 @@ impl LspSessionState {
     ) -> Option<(u64, Arc<salp_typescript::Sources>)> {
         let inputs = self.capture_type_sources();
         if inputs.is_none() {
-            self.type_acquisition_running = false;
+            self.finish_type_acquisition();
         }
         inputs
+    }
+
+    pub(crate) fn finish_type_acquisition(&mut self) {
+        self.type_acquisition_running = false;
+        self.server.background_wake().notify();
     }
 
     /// Capture script sources for acquisition when the plan may have changed
@@ -1174,11 +1206,13 @@ impl LspSessionState {
             snapshot_epoch: self.snapshot_epoch,
             files: self.extension_files.clone(),
             compiling: Arc::clone(&self.reload_compiling),
+            wake: self.server.background_wake(),
         })
     }
 
     pub(super) fn finish_reload(&mut self) {
         self.reloads = self.reloads.saturating_sub(1);
+        self.server.background_wake().notify();
         if self.reloads == 0 {
             self.reload_journal = FileJournal::default();
         }
@@ -1353,6 +1387,7 @@ impl LspSessionState {
                 }
             }
         }
+        self.server.background_wake().notify();
         Ok(self.batch(Vec::new()))
     }
 

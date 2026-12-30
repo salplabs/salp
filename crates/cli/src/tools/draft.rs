@@ -5,11 +5,11 @@ use std::fmt::Write as _;
 use miette::Result;
 use salp_protocol::{
     DraftAction, DraftChangesRequest, DraftCheck, DraftDiscardRequest, DraftFileChange,
-    DraftKeepRequest, DraftKept, DraftOpenRequest, DraftPreference, DraftRequest, DraftSummary,
-    LintSeverity, ProjectRootRequest, TypedRequest,
+    DraftKeepRequest, DraftKept, DraftOpenRequest, DraftPreference, DraftSummary, LintSeverity,
 };
 use salp_workspace::valid_draft_id;
 
+use super::diagnostics::host_error_report;
 use super::session::CliService;
 use super::{project_root, ui, ProjectRoot};
 use crate::cli::{CliDraftSide, DraftAction as Command};
@@ -29,22 +29,11 @@ pub(crate) fn draft_id(name: &str) -> Result<String> {
     ))
 }
 
-pub(super) async fn call<T>(service: &CliService, request: TypedRequest<T>) -> Result<T> {
-    service
-        .request(request)
-        .await
-        .map_err(super::diagnostics::host_error_report)
-}
-
 pub(super) async fn list(service: &CliService, project: &ProjectRoot) -> Result<Vec<DraftSummary>> {
-    call(
-        service,
-        DraftRequest::list(ProjectRootRequest {
-            root_path: project.path.to_string(),
-        }),
-    )
-    .await
-    .map(|(drafts,)| drafts)
+    service
+        .list_drafts(project.path.as_str())
+        .await
+        .map_err(host_error_report)
 }
 
 /// Address `project` through one of its drafts, which must exist.
@@ -96,17 +85,15 @@ pub(crate) async fn changes(
     root_path: String,
     contents: bool,
 ) -> Result<Vec<DraftFileChange>> {
-    call(
-        service,
-        DraftRequest::changes(DraftChangesRequest {
+    service
+        .draft_changes(DraftChangesRequest {
             root_path,
             since: None,
             contents,
             known: Vec::new(),
-        }),
-    )
-    .await
-    .map(|(changes,)| changes)
+        })
+        .await
+        .map_err(host_error_report)
 }
 
 pub async fn run(action: Command, config: &str, json: bool) -> Result<()> {
@@ -114,15 +101,14 @@ pub async fn run(action: Command, config: &str, json: bool) -> Result<()> {
     let service = CliHost::service();
     match action {
         Command::New { name } => {
-            let draft = call(
-                &service,
-                DraftRequest::open(DraftOpenRequest {
+            let draft = service
+                .open_draft(DraftOpenRequest {
                     root_path: project.path.to_string(),
                     id: draft_id(&name)?,
                     title: name,
-                }),
-            )
-            .await?;
+                })
+                .await
+                .map_err(host_error_report)?;
             if json {
                 return super::report::success("draft", draft);
             }
@@ -197,13 +183,10 @@ pub async fn run(action: Command, config: &str, json: bool) -> Result<()> {
         }
         Command::Path { name } => {
             enter(&service, &mut project, &name).await?;
-            let (path, taken) = call(
-                &service,
-                DraftRequest::materialize(ProjectRootRequest {
-                    root_path: project.request_root(),
-                }),
-            )
-            .await?;
+            let (path, taken) = service
+                .materialize_draft(&project.request_root())
+                .await
+                .map_err(host_error_report)?;
             if json {
                 return super::report::success(
                     "draft",
@@ -226,10 +209,11 @@ pub async fn run(action: Command, config: &str, json: bool) -> Result<()> {
             prefer,
         } => {
             enter(&service, &mut project, &name).await?;
-            let kept = keep(&service, &project, paths.clone(), prefer).await?;
+            let whole = paths.is_empty();
+            let kept = keep(&service, &project, paths, prefer).await?;
             let conflicts = kept.conflicts.len();
             // Nothing left to do in a draft that is in the project as a whole.
-            if conflicts == 0 && paths.is_empty() {
+            if conflicts == 0 && whole {
                 discard(&service, &project, Vec::new()).await?;
             }
             if json {
@@ -281,39 +265,34 @@ pub(super) async fn keep(
     prefer: Option<CliDraftSide>,
 ) -> Result<DraftKept> {
     take_folder_changes(service, project).await?;
-    call(
-        service,
-        DraftRequest::keep(DraftKeepRequest {
+    service
+        .keep_draft(DraftKeepRequest {
             root_path: project.request_root(),
             paths: (!paths.is_empty()).then_some(paths),
             prefer: prefer.map(|side| match side {
                 CliDraftSide::Draft => DraftPreference::Draft,
                 CliDraftSide::Project => DraftPreference::Project,
             }),
-        }),
-    )
-    .await
+        })
+        .await
+        .map_err(host_error_report)
 }
 
 async fn discard(service: &CliService, project: &ProjectRoot, paths: Vec<String>) -> Result<()> {
-    call(
-        service,
-        DraftRequest::discard(DraftDiscardRequest {
+    service
+        .discard_draft(DraftDiscardRequest {
             root_path: project.request_root(),
             paths: (!paths.is_empty()).then_some(paths),
-        }),
-    )
-    .await
+        })
+        .await
+        .map_err(host_error_report)
 }
 
 pub(super) async fn check_draft(service: &CliService, project: &ProjectRoot) -> Result<DraftCheck> {
-    call(
-        service,
-        DraftRequest::check(ProjectRootRequest {
-            root_path: project.request_root(),
-        }),
-    )
-    .await
+    service
+        .check_draft(&project.request_root())
+        .await
+        .map_err(host_error_report)
 }
 
 /// Changes made in the draft's folder become part of the draft. Only a draft
@@ -327,13 +306,10 @@ pub(crate) async fn take_folder_changes(service: &CliService, project: &ProjectR
         .await
         .map_err(|error| miette::miette!("{error}"))?
     {
-        call(
-            service,
-            DraftRequest::materialize(ProjectRootRequest {
-                root_path: project.request_root(),
-            }),
-        )
-        .await?;
+        service
+            .materialize_draft(&project.request_root())
+            .await
+            .map_err(host_error_report)?;
     }
     Ok(())
 }

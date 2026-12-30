@@ -245,7 +245,7 @@ impl Analysis {
                 file
             }
             None => {
-                let file = SourceFile::from_revision(&self.db, uri_path_string(uri), content, true);
+                let file = SourceFile::new(&self.db, uri_path_string(uri), content, true);
                 self.detached.insert(uri.to_owned(), file);
                 file
             }
@@ -1072,9 +1072,9 @@ impl Analysis {
 
     /// Committed source of a project file. The project index holds only
     /// cross-file facts, so consumers that need file text read it here.
-    pub(crate) fn project_source(&self, relative_path: &str) -> Option<Arc<str>> {
+    pub(crate) fn project_source(&self, relative_path: &str) -> Option<salp_source::Revision> {
         let file = self.project.as_ref()?.file(relative_path)?;
-        Some(Arc::clone(file.content(&self.db)))
+        Some(file.revision(&self.db).clone())
     }
 
     /// Saved text the project holds for `relative_path`, so a host installing
@@ -1478,7 +1478,7 @@ impl Analysis {
     pub fn contains_project_file(&self, uri: &str) -> bool {
         self.project_source_file(uri).is_some()
     }
-    pub fn lint_sources(&mut self) -> Vec<(String, Arc<str>)> {
+    pub fn lint_sources(&mut self) -> Vec<(String, salp_source::Revision)> {
         if self.has_pending_project_changes() {
             self.commit_project_now();
         }

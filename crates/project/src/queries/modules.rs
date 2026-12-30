@@ -217,7 +217,6 @@ pub fn loaded_module(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::queries::inventory::hydrate_source_inventory;
     use crate::queries::SalpDatabase;
 
     #[test]
@@ -226,11 +225,7 @@ mod tests {
         use salsa::Setter;
         let mut db = SalpDatabase::default();
         let first_source = "{\"😀\":1,}";
-        let inventory = hydrate_source_inventory(
-            &mut db,
-            [("BP/bad.json".into(), first_source.into(), false)],
-        );
-        let file = inventory.files(&db)[0];
+        let file = SourceFile::new(&db, "BP/bad.json".into(), first_source.into(), false);
         let Err(first) = loaded_module(
             &db,
             file,
@@ -260,7 +255,7 @@ mod tests {
             .unwrap();
         assert_eq!(captured.name(), Some("BP/bad.json"));
         assert_eq!(captured.data(), first_source.as_bytes());
-        file.set_content(&mut db).to("{\"moved\":1,}".into());
+        file.set_revision(&mut db).to("{\"moved\":1,}".into());
         let Err(changed) = loaded_module(
             &db,
             file,
@@ -285,12 +280,13 @@ mod tests {
 
     #[test]
     fn loaded_module_json_dev_passthrough() {
-        let mut db = SalpDatabase::default();
-        let inventory = hydrate_source_inventory(
-            &mut db,
-            [("BP/a.json".into(), "{ /* c */ \"a\": 1 }".into(), false)],
+        let db = SalpDatabase::default();
+        let file = SourceFile::new(
+            &db,
+            "BP/a.json".into(),
+            "{ /* c */ \"a\": 1 }".into(),
+            false,
         );
-        let file = inventory.files(&db)[0];
         let loaded = loaded_module(
             &db,
             file,
@@ -306,10 +302,8 @@ mod tests {
 
     #[test]
     fn json_dev_passthrough_rejects_malformed_json() {
-        let mut db = SalpDatabase::default();
-        let inventory =
-            hydrate_source_inventory(&mut db, [("BP/a.json".into(), "{".into(), false)]);
-        let file = inventory.files(&db)[0];
+        let db = SalpDatabase::default();
+        let file = SourceFile::new(&db, "BP/a.json".into(), "{".into(), false);
         assert!(loaded_module(
             &db,
             file,
@@ -322,10 +316,8 @@ mod tests {
 
     #[test]
     fn a_json_load_shares_the_parse_and_the_input_allocation() {
-        let mut db = SalpDatabase::default();
-        let inventory =
-            hydrate_source_inventory(&mut db, [("BP/a.json".into(), "{\"a\":1}".into(), false)]);
-        let file = inventory.files(&db)[0];
+        let db = SalpDatabase::default();
+        let file = SourceFile::new(&db, "BP/a.json".into(), "{\"a\":1}".into(), false);
         let loaded = loaded_module(
             &db,
             file,
@@ -341,17 +333,18 @@ mod tests {
         };
         // A build-only database parses inline: no token stream, no second
         // memo, and the document keeps the input's allocation.
-        assert!(std::ptr::eq(document.source(), file.content(&db).as_ref()));
+        assert!(document.revision().same(file.revision(&db)));
     }
 
     #[test]
     fn a_lang_load_shares_the_input_allocation() {
-        let mut db = SalpDatabase::default();
-        let inventory = hydrate_source_inventory(
-            &mut db,
-            [("RP/texts/en_US.lang".into(), "demo.a=A\n".into(), false)],
+        let db = SalpDatabase::default();
+        let file = SourceFile::new(
+            &db,
+            "RP/texts/en_US.lang".into(),
+            "demo.a=A\n".into(),
+            false,
         );
-        let file = inventory.files(&db)[0];
         let loaded = loaded_module(
             &db,
             file,

@@ -1,4 +1,4 @@
-//! Editor revisions share immutable byte ranges. A contiguous read consumes
+//! Editor revisions share immutable byte ranges. A contiguous read can consume
 //! the directory. When no snapshot still sees the old bytes, a short edit
 //! can reuse the allocation by moving the shorter side into spare space.
 use std::{
@@ -18,9 +18,27 @@ struct Split {
     len: usize,
     editable: bool,
     pieces: Mutex<Option<Arc<Vec<Piece>>>>,
-    contiguous: OnceLock<Piece>,
+    // The first escaping borrow decides which storage must remain valid.
+    borrowed: OnceLock<Borrowed>,
     exact: OnceLock<Arc<str>>,
 }
+#[derive(Debug)]
+enum Borrowed {
+    Whole(Piece),
+    // A caller can keep a slice into a piece while another asks for the
+    // whole string. The directory then has to live as long as the revision.
+    Pieces(Arc<Vec<Piece>>, OnceLock<Piece>),
+}
+
+impl Borrowed {
+    fn contiguous(&self) -> Option<&Piece> {
+        match self {
+            Self::Whole(piece) => Some(piece),
+            Self::Pieces(_, whole) => whole.get(),
+        }
+    }
+}
+
 #[derive(Clone, Debug)]
 struct Piece {
     start: usize,
@@ -193,28 +211,51 @@ fn common(mut a: &[Piece], mut b: &[Piece], limit: usize, reverse: bool) -> usiz
     matched
 }
 
+fn containing(pieces: &[Piece], range: Range<usize>) -> Option<&str> {
+    if range.start > range.end {
+        return None;
+    }
+    let i = pieces.partition_point(|p| p.start <= range.start) - 1;
+    let piece = &pieces[i];
+    piece
+        .text()
+        .get(range.start - piece.start..range.end - piece.start)
+}
+
 impl Split {
-    #[inline]
-    fn flat(&self, borrow: bool) -> &Piece {
-        self.contiguous.get_or_init(|| {
+    fn join(&self, pieces: &[Piece], borrow: bool) -> Piece {
+        let parts = pieces.iter().map(Piece::text);
+        if borrow && self.editable {
+            return Piece::padded(self.len, parts);
+        }
+        Piece {
+            start: 0,
+            data: join(self.len, parts),
+            bytes: 0..self.len,
+        }
+    }
+
+    fn borrow(&self, range: Option<Range<usize>>, padded: bool) -> &Borrowed {
+        self.borrowed.get_or_init(|| {
             let mut pieces = self.pieces.lock().unwrap().take().unwrap();
-            if borrow || (pieces.len() == 3 && pieces[0].data.len() == self.len) {
+            if range.is_some_and(|range| containing(&pieces, range).is_some()) {
+                return Borrowed::Pieces(pieces, OnceLock::new());
+            }
+            if padded || (pieces.len() == 3 && pieces[0].data.len() == self.len) {
                 if let Some(piece) = Arc::get_mut(&mut pieces).and_then(|v| reuse(v, self.len)) {
-                    return piece;
+                    return Borrowed::Whole(piece);
                 }
             }
-            let parts = pieces.iter().map(Piece::text);
-            // After a long typing run or a concurrent reader, pay for one
-            // join and leave room for the next run of edits.
-            if borrow && self.editable {
-                return Piece::padded(self.len, parts);
-            }
-            Piece {
-                start: 0,
-                data: join(self.len, parts),
-                bytes: 0..self.len,
-            }
+            Borrowed::Whole(self.join(&pieces, padded))
         })
+    }
+
+    #[inline]
+    fn flat(&self, padded: bool) -> &Piece {
+        match self.borrow(None, padded) {
+            Borrowed::Whole(piece) => piece,
+            Borrowed::Pieces(pieces, whole) => whole.get_or_init(|| self.join(pieces, padded)),
+        }
     }
 }
 
@@ -263,7 +304,7 @@ impl Revision {
             len,
             editable: true,
             pieces: Mutex::new(None),
-            contiguous: OnceLock::from(piece),
+            borrowed: OnceLock::from(Borrowed::Whole(piece)),
             exact: OnceLock::new(),
         })))
     }
@@ -273,7 +314,11 @@ impl Revision {
     pub fn contiguous(&self) -> Option<&str> {
         match &self.0 {
             Storage::Flat(text) => Some(text),
-            Storage::Split(s) => s.contiguous.get().map(Piece::text),
+            Storage::Split(s) => s
+                .borrowed
+                .get()
+                .and_then(Borrowed::contiguous)
+                .map(Piece::text),
         }
     }
 
@@ -303,6 +348,16 @@ impl Revision {
     pub fn is_empty(&self) -> bool {
         self.len() == 0
     }
+    /// Address of this revision's owner. Stable across contiguous reads.
+    /// A weak lookup must still check `same` after upgrading its result,
+    /// since the allocator may reuse an address after the last drop.
+    pub fn identity(&self) -> usize {
+        match &self.0 {
+            Storage::Flat(text) => text.as_ptr() as usize,
+            Storage::Split(split) => Arc::as_ptr(split) as usize,
+        }
+    }
+
     pub fn same(&self, other: &Self) -> bool {
         match (&self.0, &other.0) {
             (Storage::Flat(a), Storage::Flat(b)) => Arc::ptr_eq(a, b),
@@ -312,20 +367,49 @@ impl Revision {
     }
 
     fn with_pieces<T>(&self, f: impl FnOnce(&[Piece]) -> T) -> T {
-        if let Storage::Split(s) = &self.0 {
-            if let Some(pieces) = {
-                let guard = s.pieces.lock().unwrap();
-                guard.clone()
-            } {
+        let split = match &self.0 {
+            Storage::Flat(text) => {
+                return f(&[Piece {
+                    start: 0,
+                    data: text.clone(),
+                    bytes: 0..text.len(),
+                }])
+            }
+            Storage::Split(split) => split,
+        };
+        if split.borrowed.get().is_none() {
+            let held = split.pieces.lock().unwrap().clone();
+            if let Some(pieces) = held {
                 return f(&pieces);
             }
-            return f(std::slice::from_ref(s.flat(true)));
         }
-        f(&[Piece {
-            start: 0,
-            data: Arc::clone(self.materialize_arc()),
-            bytes: 0..self.len(),
-        }])
+        // A concurrent first borrow may have taken the directory and
+        // still be publishing it. Wait for that initialization to finish.
+        let borrowed = split.borrowed.wait();
+        match borrowed {
+            Borrowed::Whole(piece) => f(std::slice::from_ref(piece)),
+            Borrowed::Pieces(pieces, whole) => {
+                f(whole.get().map_or(pieces.as_slice(), std::slice::from_ref))
+            }
+        }
+    }
+
+    /// Borrow a range for the lifetime of the revision. A single-piece
+    /// range keeps the directory alive. A range spanning pieces requires
+    /// contiguous storage. Prefer `read` for temporary access.
+    pub fn slice(&self, range: Range<usize>) -> &str {
+        match &self.0 {
+            Storage::Flat(text) => &text[range],
+            Storage::Split(s) => match s.borrow(Some(range.clone()), true) {
+                Borrowed::Whole(piece) => &piece.text()[range],
+                Borrowed::Pieces(pieces, whole) => {
+                    if let Some(whole) = whole.get() {
+                        return &whole.text()[range];
+                    }
+                    containing(pieces, range.clone()).unwrap_or_else(|| &s.flat(true).text()[range])
+                }
+            },
+        }
     }
 
     /// The same minimal UTF-8 edit as TextChange::between, including for
@@ -358,10 +442,91 @@ impl Revision {
     /// string. The visitor runs without the directory lock, so it may reenter
     /// this revision, even if another reader requests contiguous text.
     pub fn for_each_chunk(&self, mut visit: impl FnMut(&str)) {
+        if let Some(text) = self.contiguous() {
+            return visit(text);
+        }
         self.with_pieces(|pieces| {
             for piece in pieces {
                 visit(piece.text());
             }
+        })
+    }
+
+    /// Try a parser on a growing window from `start`. The first piece is
+    /// borrowed directly. Only an incomplete token or header needs a larger
+    /// window. The second argument is true at EOF, where no more can be read.
+    pub fn read_from<T>(
+        &self,
+        start: usize,
+        mut parse: impl FnMut(&str, bool) -> Option<T>,
+    ) -> Option<T> {
+        if let Some(text) = self.contiguous() {
+            return parse(text.get(start..)?, true);
+        }
+        self.with_pieces(|pieces| {
+            let at = pieces.partition_point(|p| p.start <= start) - 1;
+            let first = pieces[at].text().get(start - pieces[at].start..)?;
+            if let Some(result) = parse(first, at + 1 == pieces.len()) {
+                return Some(result);
+            }
+            if at + 1 == pieces.len() {
+                return None;
+            }
+            let mut prefix = first.to_owned();
+            let mut target = prefix.len().max(64).saturating_mul(2);
+            for piece in &pieces[at + 1..] {
+                let mut tail = piece.text();
+                while !tail.is_empty() {
+                    let end = tail.ceil_char_boundary((target - prefix.len()).min(tail.len()));
+                    prefix.push_str(&tail[..end]);
+                    tail = &tail[end..];
+                    let eof = prefix.len() == self.len() - start;
+                    if prefix.len() >= target || eof {
+                        if let Some(result) = parse(&prefix, eof) {
+                            return Some(result);
+                        }
+                        target = prefix.len().saturating_mul(2);
+                    }
+                }
+            }
+            None
+        })
+    }
+
+    /// Search across piece boundaries without joining the revision. The
+    /// overlap contains at most one marker minus a byte on either side.
+    pub fn contains_str(&self, marker: &str) -> bool {
+        if marker.is_empty() || marker.len() > self.len() {
+            return marker.is_empty();
+        }
+        let finder = memchr::memmem::Finder::new(marker.as_bytes());
+        if let Some(text) = self.contiguous() {
+            return finder.find(text.as_bytes()).is_some();
+        }
+        self.with_pieces(|pieces| {
+            let width = marker.len() - 1;
+            let mut overlap = Vec::new();
+            for piece in pieces {
+                let bytes = piece.text().as_bytes();
+                if finder.find(bytes).is_some() {
+                    return true;
+                }
+                if width == 0 {
+                    continue;
+                }
+                let prefix = bytes.len().min(width);
+                overlap.extend_from_slice(&bytes[..prefix]);
+                if finder.find(&overlap).is_some() {
+                    return true;
+                }
+                if bytes.len() > width {
+                    overlap.clear();
+                    overlap.extend_from_slice(&bytes[bytes.len() - width..]);
+                } else if overlap.len() > width {
+                    overlap.drain(..overlap.len() - width);
+                }
+            }
+            false
         })
     }
 
@@ -473,7 +638,7 @@ impl Revision {
                 len,
                 editable: matches!(&self.0, Storage::Split(s) if s.editable),
                 pieces: Mutex::new(Some(Arc::new(next))),
-                contiguous: OnceLock::new(),
+                borrowed: OnceLock::new(),
                 exact: OnceLock::new(),
             }))))
         })
@@ -542,6 +707,49 @@ impl PartialEq<Arc<str>> for Revision {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn borrowed_ranges_survive_a_concurrent_flat_read() {
+        let original = Revision::editable("a雪\r\n😀".repeat(9000));
+        let split = original.replace(4..4, "😀").unwrap();
+        let borrowed = split.slice(1..4);
+        assert_eq!(borrowed.as_ptr(), original[1..4].as_ptr());
+        assert_eq!(split.slice(4..8), "😀");
+        assert!(split.contiguous().is_none());
+        let copy = split.clone();
+        let reader = std::thread::spawn(move || {
+            assert_eq!(copy.slice(1..10), "雪😀\r\n");
+            assert_eq!(copy.materialize_arc().as_ref(), copy.as_ref());
+        });
+        reader.join().unwrap();
+        assert_eq!(borrowed, "雪");
+        assert_eq!(&original[..6], "a雪\r\n");
+    }
+
+    #[test]
+    fn markers_and_prefixes_span_several_pieces() {
+        let rev = Revision::from("a雪\r\n😀".repeat(9000))
+            .replace(4..4, "use")
+            .unwrap()
+            .replace(4..4, "@")
+            .unwrap();
+        for marker in [
+            "",
+            "a雪@use",
+            "雪@use\r\n😀",
+            "😀a雪@",
+            "😀a雪\r",
+            "@uses",
+            "a雪u",
+            "a雪@us\n",
+        ] {
+            let expected = "a雪@use\r\n😀a雪\r\n😀".contains(marker);
+            assert_eq!(rev.contains_str(marker), expected, "{marker}");
+        }
+        assert_eq!(rev.read_from(1, |s, _| s.find('😀')), Some(9));
+        assert_eq!(rev.read_from(2, |_, _| Some(())), None);
+        assert!(rev.contiguous().is_none());
+    }
+
     #[test]
     fn split_changes_match_flat_utf8_edits_in_both_directions() {
         let mut text = "aé雪🦀aaaaaaaa".repeat(640);

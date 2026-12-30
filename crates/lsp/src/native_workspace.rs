@@ -1,6 +1,5 @@
 //! Native stdio owns filesystem effects; the dispatcher consumes captured inputs.
 
-use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use camino::{Utf8Path, Utf8PathBuf};
@@ -458,20 +457,13 @@ impl NativeWorkspace {
             }
         }
         // Only membership changes (or aliases) need a full reconciliation.
-        let mut overlays = BTreeMap::new();
-        self.aliased_overlays = false;
-        for (uri, _) in server.analysis().open_documents() {
-            if let Some(path) = relative_path_from_workspace_uri(root, uri) {
-                let document = server
-                    .analysis()
-                    .document_revision(uri)
-                    .expect("open document");
-                self.aliased_overlays |= overlays
-                    .insert(path.into(), SourceContent::Text(document.clone()))
-                    .is_some();
-            }
-        }
-        self.sources.set_overlays("stdio", overlays);
+        let analysis = server.analysis();
+        let documents = analysis.open_documents().filter_map(|(uri, _)| {
+            let path = relative_path_from_workspace_uri(root, uri)?;
+            let document = analysis.document_revision(uri).expect("open document");
+            Some((path.into(), document, None))
+        });
+        self.aliased_overlays = self.sources.sync_documents("stdio", documents);
         responses
     }
 }

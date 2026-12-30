@@ -5,7 +5,7 @@
 //! [`BuildHost`] retains discovery, loader prep, permits, and commit glue.
 
 mod encode;
-mod fingerprint;
+pub(crate) mod fingerprint;
 #[cfg(not(target_arch = "wasm32"))]
 mod identity;
 mod load;

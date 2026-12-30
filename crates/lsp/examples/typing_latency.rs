@@ -11,6 +11,7 @@
 //! open entity with `components` invalid components (default 400). Set
 //! `VALID=1` to type inside a string so the document stays valid JSON, and
 //! `WORKSPACE_DIAGNOSTICS=1` to analyze closed files as the IDE does.
+//! `ITEM_DEFAULTS=1` advertises Pegea’s shared edit ranges and snippet format.
 //! `RESOLVE=1` measures encoded completion replies and resolving the first
 //! suggestion separately. Decoding the reply is outside both timers.
 //! `BURST=1` skips inter-keystroke sleeps and background polls; `OBS=1` emits
@@ -89,8 +90,16 @@ fn main() {
     if workspace_diagnostics {
         options = json!({"workspaceDiagnostics": true});
     }
+    let capabilities = if std::env::var_os("ITEM_DEFAULTS").is_some() {
+        json!({"textDocument": {"completion": {
+            "completionItem": {"snippetSupport": true},
+            "completionList": {"itemDefaults": ["commitCharacters", "editRange", "insertTextFormat"]}
+        }}})
+    } else {
+        json!({})
+    };
     server.handle(json!({"jsonrpc": "2.0", "id": 0, "method": "initialize",
-        "params": {"capabilities": {}, "initializationOptions": options}}));
+        "params": {"capabilities": capabilities, "initializationOptions": options}}));
     let uri = "file:///bench/BP/entities/open.json";
     server.handle_deferred(json!({"jsonrpc": "2.0", "method": "textDocument/didOpen",
         "params": {"textDocument": {"uri": uri, "languageId": "json", "version": 1, "text": open_text}}}));

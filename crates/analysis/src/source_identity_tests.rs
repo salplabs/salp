@@ -288,15 +288,15 @@ fn buffers_overlay_the_project_input_and_closing_reverts_to_disk() {
         .analysis
         .project_source_file(&probe.uri("BP/entities/peer.json"))
         .unwrap();
-    let peer_text = Arc::clone(peer.content(&probe.analysis.db));
+    let peer_text = peer.revision(&probe.analysis.db).clone();
     let file = probe.analysis.project_source_file(&uri).unwrap();
-    let disk = Arc::clone(file.content(&probe.analysis.db));
+    let disk = file.revision(&probe.analysis.db).clone();
 
     probe
         .analysis
         .open_document(uri.clone(), "json".into(), 1, entity("demo:a"), true);
     // Equal text keeps the saved allocation and writes nothing.
-    assert!(Arc::ptr_eq(file.content(&probe.analysis.db), &disk));
+    assert!(file.revision(&probe.analysis.db).same(&disk));
     assert!(!probe.analysis.has_pending_project_changes());
 
     // An unsaved edit is pending publication, yet the one input already
@@ -305,7 +305,7 @@ fn buffers_overlay_the_project_input_and_closing_reverts_to_disk() {
     assert!(probe.analysis.has_pending_project_changes());
     assert_eq!(probe.analysis.source_file(&uri), Some(file));
     assert_eq!(
-        file.content(&probe.analysis.db).as_ref(),
+        file.revision(&probe.analysis.db).as_ref(),
         entity("demo:draft")
     );
     assert!(*file.overlay(&probe.analysis.db));
@@ -319,7 +319,7 @@ fn buffers_overlay_the_project_input_and_closing_reverts_to_disk() {
     let (_, changed) = probe.analysis.close_document(&uri).unwrap();
     assert!(changed);
     assert_eq!(probe.analysis.project_source_file(&uri), Some(file));
-    assert!(Arc::ptr_eq(file.content(&probe.analysis.db), &disk));
+    assert!(file.revision(&probe.analysis.db).same(&disk));
     assert!(!*file.overlay(&probe.analysis.db));
     assert!(probe.identifiers().contains("demo:a"));
 
@@ -330,7 +330,7 @@ fn buffers_overlay_the_project_input_and_closing_reverts_to_disk() {
             .project_source_file(&probe.uri("BP/entities/peer.json")),
         Some(peer)
     );
-    assert!(Arc::ptr_eq(peer.content(&probe.analysis.db), &peer_text));
+    assert!(peer.revision(&probe.analysis.db).same(&peer_text));
 }
 
 #[test]
@@ -343,12 +343,12 @@ fn saving_moves_the_disk_lane_without_writing_the_input() {
     probe.edit(&uri, 2, entity("demo:saved"), false);
     probe.take();
     let file = probe.analysis.source_file(&uri).unwrap();
-    let saved = Arc::clone(file.content(&probe.analysis.db));
+    let saved = file.revision(&probe.analysis.db).clone();
     assert!(!probe.analysis.record_saved_document(&uri));
     assert!(probe.take().is_empty(), "saving executes nothing");
     // After the save, closing keeps the saved text: nothing to revert.
     probe.analysis.close_document(&uri).unwrap();
-    assert!(Arc::ptr_eq(file.content(&probe.analysis.db), &saved));
+    assert!(file.revision(&probe.analysis.db).same(&saved));
     assert!(!*file.overlay(&probe.analysis.db));
 }
 
@@ -490,7 +490,7 @@ fn reinstalling_keeps_inputs_overlays_and_text_allocations() {
         .analysis
         .project_source_file(&probe.uri("BP/entities/peer.json"))
         .unwrap();
-    let peer_text = Arc::clone(peer.content(&probe.analysis.db));
+    let peer_text = peer.revision(&probe.analysis.db).clone();
     probe.take();
     probe
         .analysis
@@ -514,7 +514,7 @@ fn reinstalling_keeps_inputs_overlays_and_text_allocations() {
         .unwrap();
     assert_eq!(probe.analysis.source_file(&uri), Some(file));
     assert_eq!(
-        file.content(&probe.analysis.db).as_ref(),
+        file.revision(&probe.analysis.db).as_ref(),
         entity("demo:draft")
     );
     assert_eq!(
@@ -523,7 +523,7 @@ fn reinstalling_keeps_inputs_overlays_and_text_allocations() {
             .project_source_file(&probe.uri("BP/entities/peer.json")),
         Some(peer)
     );
-    assert!(Arc::ptr_eq(peer.content(&probe.analysis.db), &peer_text));
+    assert!(peer.revision(&probe.analysis.db).same(&peer_text));
     probe.analysis.project_index().unwrap();
     let reinstall = probe.take();
     assert_eq!(count(&reinstall, "json_parse"), 0, "{reinstall:?}");
@@ -1101,7 +1101,7 @@ fn a_file_without_an_output_gets_and_loses_a_transformer() {
     let root = "file:///transformed";
     let entity = r#"{"format_version":"1.21.0","minecraft:entity":{"description":{"identifier":"demo:pig"},"components":{},"events":{"demo:poke":{}}}}"#;
     let item = r#"{"minecraft:item":{"description":{"identifier":"demo:wand"}}}"#;
-    let source: Arc<str> = format!("/* @import(./base.json) */ {item}").into();
+    let source: salp_source::Revision = format!("/* @import(./base.json) */ {item}").into();
     let (wand, table) = ("BP/items/wand.json", "BP/loot_tables/a.json");
     let plain = r#"{"pools":[]}"#;
     let transformed = format!("/* @import(./base.json) */ {plain}");
@@ -1134,8 +1134,8 @@ fn a_file_without_an_output_gets_and_loses_a_transformer() {
         vec![salp_source::EffectiveOutput {
             path: wand.into(),
             text: item.into(),
-            authored: Some(Arc::clone(&source)),
-            inputs: vec![(wand.into(), Arc::clone(&source))],
+            authored: Some(source.clone()),
+            inputs: vec![(wand.into(), source.clone())],
             global: false,
         }],
         &[],
@@ -1363,7 +1363,7 @@ fn output_uses_live_spelling_after_a_case_only_rename() {
         })
         .unwrap();
     let renamed = "BP/entities/Demo.json";
-    let authored: Arc<str> = entity("demo:b").into();
+    let authored: salp_source::Revision = entity("demo:b").into();
     analysis.apply_workspace_file_change(PATH, None, None);
     analysis.apply_workspace_file_change(renamed, Some(&authored), None);
     let store = salp_source::ArtifactStore::new();

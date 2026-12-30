@@ -48,28 +48,22 @@ pub fn script_module(db: &dyn Db, input: ScriptModule) -> Result<ModuleValue, St
 }
 #[salsa::tracked]
 pub fn script_bundle(db: &dyn Db, entry: ScriptEntry) -> Result<BundleValue, String> {
-    let chunks: BTreeMap<_, _> = entry
-        .chunks(db)
-        .iter()
-        .map(|chunk| (chunk.input(db).0.outputs[0].clone(), *chunk))
-        .collect();
+    // Both input slices are published in graph order. Only the identity
+    // of a retained module is path-based, not its position in this bundle.
+    let chunks = entry.chunks(db);
     let queries = QueryLinker {
         db,
-        modules: entry
-            .links(db)
-            .iter()
-            .map(|module| (Arc::clone(&module.input(db).0.module.path), *module))
-            .collect(),
+        modules: entry.links(db),
     };
     salp_bundler::emit_bundle_with_queries(
         &entry.graph(db).0,
-        &|input| {
-            let key = chunks[&input.outputs[0]];
-            script_chunk(db, key)
-                .clone()
-                .map(|value| value.0)
-                .map_err(BundleError::Message)
-        },
+        Some(&|id| {
+            let chunk = chunks[id];
+            let body = script_chunk(db, chunk)
+                .as_ref()
+                .map_err(|error| BundleError::Message(error.clone()))?;
+            Ok((chunk.input(db).0.outputs[0].clone(), body.0.clone()))
+        }),
         &queries,
     )
     .map(BundleValue)
@@ -752,6 +746,24 @@ fn script_normalize(db: &dyn Db, module: ScriptLinkModule) -> Result<NormalizedV
         .map(NormalizedValue)
         .map_err(|error| error.to_string())
 }
+// A module without a default export is already in its final form. Borrow
+// the prepared input directly for both interface analysis and body linking.
+fn link_input(
+    db: &dyn Db,
+    module: ScriptLinkModule,
+) -> Result<(&ModuleInput, usize, &str), String> {
+    let input = &module.input(db).0;
+    let normalized = if input.module.has_default_export {
+        &script_normalize(db, module)
+            .as_ref()
+            .map_err(Clone::clone)?
+            .0
+    } else {
+        &input.module
+    };
+    Ok((normalized, input.id, &input.prefix))
+}
+
 #[salsa::tracked]
 fn script_interface(
     db: &dyn Db,
@@ -759,17 +771,9 @@ fn script_interface(
     settings: ExternalSettings<'_>,
 ) -> Result<AnalysisValue, String> {
     use salp_bundler::LinkQueries;
-    let normalized = script_normalize(db, module)
-        .as_ref()
-        .map_err(Clone::clone)?;
-    let input = &module.input(db).0;
+    let (normalized, id, prefix) = link_input(db, module)?;
     salp_bundler::DirectLinkQueries
-        .analyze(
-            &normalized.0,
-            input.id,
-            &input.prefix,
-            &settings.value(db).0,
-        )
+        .analyze(normalized, id, prefix, &settings.value(db).0)
         .map(AnalysisValue)
         .map_err(|error| error.to_string())
 }
@@ -779,43 +783,34 @@ fn script_link_body(
     module: ScriptLinkModule,
     settings: PlanSettings<'_>,
 ) -> Result<LinkedValue, String> {
-    let input = &module.input(db).0;
-    let normalized = if input.module.has_default_export {
-        script_normalize(db, module)
-            .as_ref()
-            .map_err(Clone::clone)?
-            .0
-            .clone()
-    } else {
-        input.module.clone()
-    };
-    salp_bundler::link_module_scoped(&normalized, input.id, &input.prefix, &settings.value(db).0)
+    let (normalized, id, prefix) = link_input(db, module)?;
+    salp_bundler::link_module_scoped(normalized, id, prefix, &settings.value(db).0)
         .map(LinkedValue)
         .map_err(|error| error.to_string())
 }
 struct QueryLinker<'a> {
     db: &'a dyn Db,
-    modules: BTreeMap<Arc<str>, ScriptLinkModule>,
+    modules: &'a [ScriptLinkModule],
 }
 impl salp_bundler::LinkQueries for QueryLinker<'_> {
     fn normalize(
         &self,
         input: &salp_bundler::NormalizeInput,
     ) -> Result<salp_bundler::ModuleInput, BundleError> {
-        script_normalize(self.db, self.modules[&input.module.path])
+        script_normalize(self.db, self.modules[input.id])
             .clone()
             .map(|value| value.0)
             .map_err(BundleError::Message)
     }
     fn analyze(
         &self,
-        module: &salp_bundler::ModuleInput,
-        _id: usize,
+        _module: &salp_bundler::ModuleInput,
+        id: usize,
         _prefix: &str,
         externals: &salp_bundler::Externals,
     ) -> Result<salp_bundler::ModuleAnalysis, BundleError> {
         let settings = ExternalSettings::new(self.db, ExternalValue(externals.clone()));
-        script_interface(self.db, self.modules[&module.path], settings)
+        script_interface(self.db, self.modules[id], settings)
             .clone()
             .map(|value| value.0)
             .map_err(BundleError::Message)
@@ -823,7 +818,7 @@ impl salp_bundler::LinkQueries for QueryLinker<'_> {
     fn link(
         &self,
         module: &salp_bundler::ModuleInput,
-        _id: usize,
+        id: usize,
         _prefix: &str,
         plan: &salp_bundler::LinkPlan,
     ) -> Result<salp_bundler::LinkedBody, BundleError> {
@@ -847,7 +842,7 @@ impl salp_bundler::LinkQueries for QueryLinker<'_> {
             externals,
         };
         let settings = PlanSettings::new(self.db, ScopedPlanValue(scoped));
-        script_link_body(self.db, self.modules[&module.path], settings)
+        script_link_body(self.db, self.modules[id], settings)
             .clone()
             .map(|value| value.0)
             .map_err(BundleError::Message)
@@ -1098,10 +1093,31 @@ mod tests {
         );
         Arc::make_mut(&mut graph.modules[0].dependencies).insert("./a.js".into(), Some(2));
         graph.order = vec![1, 2, 3, 0];
-        session.emit(&graph).unwrap();
+        assert_eq!(
+            session.emit(&graph).unwrap(),
+            salp_bundler::emit_bundle(&graph).unwrap()
+        );
         // Only the new module's compile + chunk + renumbered link bodies + entry run;
         // unchanged peers keep their chunk emission memos.
-        assert_eq!(executions.load(Ordering::Relaxed), 7);
+        assert_eq!(executions.swap(0, Ordering::Relaxed), 7);
+
+        // A module without a pre-scanned interface needs analysis but no
+        // normalization. Only the entry, interface, link body and chunk run.
+        graph.modules[1].exports = None;
+        assert_eq!(
+            session.emit(&graph).unwrap(),
+            salp_bundler::emit_bundle(&graph).unwrap()
+        );
+        assert_eq!(executions.swap(0, Ordering::Relaxed), 4);
+
+        // Moving the entry must keep every local route valid.
+        graph.modules.swap(0, 3);
+        graph.entry = 3;
+        graph.order = vec![1, 2, 0, 3];
+        assert_eq!(
+            session.emit(&graph).unwrap(),
+            salp_bundler::emit_bundle(&graph).unwrap()
+        );
     }
 
     #[test]

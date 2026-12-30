@@ -748,3 +748,58 @@ fn enclosing_container_matches_recovery_without_scanning_cold_paths() {
         }
     }
 }
+
+#[test]
+fn split_lexer_matches_every_boundary_and_token_limit() {
+    for input in [
+        "\u{feff} { \"key雪\": [-1.23e+45,0.3F,7.2dema,2L,3e-4,9.,true,null,false] }",
+        "/* test\r\n * / */ [//hi😀\r\n\"foo\\\"雪\\\\bar\",\"\\\r\nunterminated\n]",
+        "0.1.2 -1.-2 /*/ \u{feff}3@word \n\tinvalid_1 //tail",
+        r#"[true-11.,1e+3,1e-2,1.3e+.,1d2,1e-9F,foo2"tail\\"#,
+        "true\u{feff}null\n/* last 😀",
+    ] {
+        let text = format!("{input}{}", " ".repeat(6000));
+        let flat = crate::Revision::from(text.as_str());
+        let expected = scan_tokens(&text);
+        for (at, ch) in input.char_indices() {
+            let next = flat
+                .replace(at..at + ch.len_utf8(), &ch.to_string())
+                .unwrap();
+            assert!(next.contiguous().is_none());
+            assert_eq!(
+                JsonSourceIndex::lazy(next.clone()).tokens(),
+                expected,
+                "split at {at} in {input:?}"
+            );
+            for limit in [at, at + 1, input.len()] {
+                assert_eq!(
+                    crate::document::lex_revision(&next, 0, limit).unwrap(),
+                    scan_tokens_before(&text, limit),
+                    "at {at}, limit {limit}, input {input:?}"
+                );
+            }
+            assert!(next.contiguous().is_none());
+        }
+    }
+}
+
+#[test]
+fn warm_edits_do_not_join_a_retained_string() {
+    let source = format!(r#"{{"key":"{}","end":42}}"#, "x".repeat(90_000));
+    let original = crate::Revision::editable(source.clone());
+    let mut revision = original.clone();
+    let mut index = JsonSourceIndex::scan(&source);
+    let mut expected = source.clone();
+    for inserted in ["雪", "😀", "\\\\", "a", "\\n", "b"] {
+        let at = 45_000;
+        let next = revision.replace(at..at, inserted).unwrap();
+        index = index
+            .edit_revision(&revision, &next, at..at, inserted)
+            .unwrap();
+        expected.insert_str(at, inserted);
+        assert_eq!(index.tokens().absolute().as_ref(), scan_tokens(&expected));
+        assert!(next.contiguous().is_none());
+        revision = next;
+    }
+    assert!(original.equals(&source));
+}

@@ -809,7 +809,7 @@ impl<'a, H: Host> CheckBuild<'a, H> {
     async fn run(
         &self,
         config_source: Arc<str>,
-        texts: BTreeMap<PathKey, Arc<str>>,
+        texts: BTreeMap<PathKey, salp_source::Revision>,
     ) -> Result<Vec<salp_source::EffectiveOutput>, HostError> {
         let config = salp_project_config::parse_project_config(&config_source)
             .map_err(salp_project::host_error_from_config)?;
@@ -863,13 +863,11 @@ impl<H: Host> salp_lint::ProjectBuilder for CheckBuild<'_, H> {
     fn build<'a>(
         &'a self,
         config: &'a str,
-        texts: &'a BTreeMap<String, Option<Arc<str>>>,
+        texts: &'a BTreeMap<String, Option<salp_source::Revision>>,
     ) -> salp_lint::BoxFuture<'a, Result<salp_lint::BuildOutputs, HostError>> {
         let texts = texts
             .iter()
-            .filter_map(|(path, text)| {
-                Some((PathKey::from(path.as_str()), Arc::clone(text.as_ref()?)))
-            })
+            .filter_map(|(path, text)| Some((PathKey::from(path.as_str()), text.clone()?)))
             .collect();
         Box::pin(self.run(config.into(), texts))
     }
@@ -879,12 +877,12 @@ impl<H: Host> salp_lint::ProjectBuilder for CheckBuild<'_, H> {
 #[cfg(feature = "lint")]
 struct HeldTexts {
     inner: Arc<dyn ProjectFs>,
-    texts: BTreeMap<PathKey, Arc<str>>,
+    texts: BTreeMap<PathKey, salp_source::Revision>,
 }
 
 #[cfg(feature = "lint")]
 impl HeldTexts {
-    fn text(&self, path: &Utf8Path) -> Option<Arc<str>> {
+    fn text(&self, path: &Utf8Path) -> Option<salp_source::Revision> {
         self.texts.get_path(path).cloned()
     }
 
@@ -894,7 +892,7 @@ impl HeldTexts {
             len: text.len() as u64,
             ..FsMetadata::default()
         };
-        Some((SharedSource::Text(text.into()), metadata))
+        Some((SharedSource::Text(text), metadata))
     }
 }
 
@@ -902,7 +900,11 @@ impl HeldTexts {
 impl ProjectFs for HeldTexts {
     fn read<'a>(&'a self, path: &'a Utf8Path) -> FsFuture<'a, Vec<u8>> {
         match self.text(path) {
-            Some(text) => Box::pin(async move { Ok(text.as_bytes().to_vec()) }),
+            Some(text) => Box::pin(async move {
+                let mut bytes = Vec::with_capacity(text.len());
+                text.for_each_chunk(|chunk| bytes.extend_from_slice(chunk.as_bytes()));
+                Ok(bytes)
+            }),
             None => self.inner.read(path),
         }
     }

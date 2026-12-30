@@ -125,6 +125,33 @@ it('asks once per word and filters the answer while typing goes on', async () =>
   expect(shown()).toBeNull()
 })
 
+it('accepts a shared JSON edit range and snippet format after more typing', async () => {
+  const { type, answer, press, model, requests } = await open('{ "" }', { caret: 3 })
+  type('f')
+  await answer(
+    [
+      {
+        label: 'format_version',
+        textEditText: '"format_version": ${1:1}${0}',
+        command: { title: 'Suggest', command: 'editor.action.triggerSuggest' }
+      }
+    ],
+    {
+      itemDefaults: {
+        editRange: { start: { line: 0, character: 2 }, end: { line: 0, character: 5 } },
+        insertTextFormat: 2
+      }
+    }
+  )
+  type('o')
+  expect(requests()).toBe(1)
+  expect(press('Enter')).toBe(true)
+  expect(model.text.toString()).toBe('{ "format_version": 1 }')
+  expect(requests()).toBe(2)
+  typeText(model, '2')
+  expect(model.text.toString()).toBe('{ "format_version": 2 }')
+})
+
 it('replaces the range of an item where it is now, along with its other edits', async () => {
   const { type, answer, press, model } = await open('import a\nfo', { languageId: 'javascript' })
   type('o')

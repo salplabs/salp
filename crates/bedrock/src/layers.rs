@@ -912,7 +912,7 @@ impl<'a> Layers<'a> {
             .blocks
             .iter()
             .find(|(path, _)| *path == local)
-            .map(|(_, text)| &**text)
+            .map(|(_, document)| document.source())
     }
 
     /// The atlas texture whose file is named `name`, project first.

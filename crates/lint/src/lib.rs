@@ -117,7 +117,7 @@ pub trait ProjectBuilder: Send + Sync {
     fn build<'a>(
         &'a self,
         config: &'a str,
-        texts: &'a BTreeMap<String, Option<Arc<str>>>,
+        texts: &'a BTreeMap<String, Option<salp_json::Revision>>,
     ) -> BoxFuture<'a, Result<BuildOutputs, salp_protocol::HostError>>;
 }
 
@@ -128,7 +128,7 @@ pub trait ProjectBuilder {
     fn build<'a>(
         &'a self,
         config: &'a str,
-        texts: &'a BTreeMap<String, Option<Arc<str>>>,
+        texts: &'a BTreeMap<String, Option<salp_json::Revision>>,
     ) -> BoxFuture<'a, Result<BuildOutputs, salp_protocol::HostError>>;
 }
 
@@ -145,6 +145,8 @@ pub enum LintError {
     #[error("could not write fixes to `{path}`: {message}")]
     Write { path: String, message: String },
 }
+
+pub use salp_cache::hash_revision;
 
 /// Content hash used for lint memo entries.
 pub fn content_hash(text: &str) -> String {
@@ -177,17 +179,10 @@ impl Sources {
     }
 
     pub(crate) async fn read_text(&self, fs: &dyn ProjectFs, path: &str) -> Option<String> {
-        self.read_shared(fs, path)
-            .await
-            .map(|text| text.to_string())
-    }
-
-    async fn read_shared(&self, fs: &dyn ProjectFs, path: &str) -> Option<Arc<str>> {
         if let Some(text) = self.overlays.get(path) {
-            return Some(Arc::clone(text));
+            return Some(text.to_string());
         }
-        let bytes = fs.read(Utf8Path::new(path)).await.ok()?;
-        String::from_utf8(bytes).ok().map(Arc::from)
+        String::from_utf8(fs.read(Utf8Path::new(path)).await.ok()?).ok()
     }
 }
 
@@ -405,7 +400,7 @@ async fn run_once(
         .map(|path| normalize_path(path.as_str()))
         .collect::<BTreeSet<_>>();
     let standalone_language = run_language && backend.is_none();
-    let mut texts: BTreeMap<String, Option<Arc<str>>> = BTreeMap::new();
+    let mut texts: BTreeMap<String, Option<salp_json::Revision>> = BTreeMap::new();
     let mut assets = Vec::new();
     let loaders = salp_workspace::ProjectLoaders::new(&config, &manifests.files);
     for path in &discovered {
@@ -507,7 +502,7 @@ async fn run_once(
                         if authored.contains(&file.path) && filter.matches(&file.path) {
                             originals.insert(
                                 (LintCategory::Language, file.path.clone()),
-                                Some(content_hash(&file.source)),
+                                Some(salp_cache::hash_revision(&file.source)),
                             );
                         }
                     }
@@ -530,7 +525,7 @@ async fn run_once(
                 let files = texts
                     .iter()
                     .filter(|(path, text)| text.is_some() && plugin_checks(path))
-                    .map(|(path, text)| (path.clone(), Arc::clone(text.as_ref().expect("text"))))
+                    .map(|(path, text)| (path.clone(), text.as_ref().expect("text").clone()))
                     .collect::<Vec<_>>();
                 let mut found = plugins::run(
                     registry,
@@ -545,7 +540,9 @@ async fn run_once(
                         if let Some(path) = &diagnostic.path {
                             originals
                                 .entry((LintCategory::Plugin, path.clone()))
-                                .or_insert_with(|| texts.get(path)?.as_deref().map(content_hash));
+                                .or_insert_with(|| {
+                                    texts.get(path)?.as_ref().map(salp_cache::hash_revision)
+                                });
                         }
                     }
                 }
@@ -598,14 +595,14 @@ async fn run_once(
 async fn read_all(
     fs: &dyn ProjectFs,
     sources: &Sources,
-    texts: &mut BTreeMap<String, Option<Arc<str>>>,
+    texts: &mut BTreeMap<String, Option<salp_json::Revision>>,
 ) -> BTreeMap<String, salp_fs::FsError> {
     let mut errors = BTreeMap::new();
     let mut disk_keys = Vec::new();
     let mut disk_paths = Vec::new();
     for (path, slot) in texts.iter_mut() {
         if let Some(overlay) = sources.overlays.get(path) {
-            *slot = Some(Arc::clone(overlay));
+            *slot = Some(Arc::clone(overlay).into());
         } else {
             disk_keys.push(path.clone());
             disk_paths.push(camino::Utf8PathBuf::from(path.as_str()));
@@ -616,7 +613,7 @@ async fn read_all(
     }
     // A binary input is intentionally skipped. Retain I/O failures so
     // selected plugin inputs cannot silently count as checked.
-    let mut store = |path, read: Result<Option<Arc<str>>, salp_fs::FsError>| match read {
+    let mut store = |path, read: Result<Option<salp_json::Revision>, salp_fs::FsError>| match read {
         Ok(text) => {
             texts.insert(path, text);
         }
@@ -629,14 +626,14 @@ async fn read_all(
             store(
                 key,
                 read.map(|(source, _)| match source {
-                    salp_fs::SharedSource::Text(text) => Some(text.materialize_arc().clone()),
+                    salp_fs::SharedSource::Text(text) => Some(text),
                     salp_fs::SharedSource::Binary(_) => None,
                 }),
             );
         }
         return errors;
     }
-    let decode = |bytes| String::from_utf8(bytes).ok().map(Arc::from);
+    let decode = |bytes| String::from_utf8(bytes).ok().map(salp_json::Revision::from);
     // Native backends batch all reads across coarse blocking tasks; browser
     // backends without `read_shared_sources` keep 64-way plain `fs.read` calls
     // so they avoid extra per-file metadata IPC and keep concurrency high.

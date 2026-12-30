@@ -60,11 +60,6 @@ async fn run(cli: Cli) -> Result<()> {
         use miette::IntoDiagnostic;
         salp_bedrock_data::BedrockDataHandle::current().into_diagnostic()?;
     }
-    let check_command = if matches!(&cli.command, Commands::Lint(_)) {
-        "lint"
-    } else {
-        "check"
-    };
     match cli.command {
         Commands::CheckData => {
             use miette::IntoDiagnostic;
@@ -163,7 +158,6 @@ async fn run(cli: Cli) -> Result<()> {
             draft,
             targets,
             strict,
-            watch: _,
             once,
             timings,
             no_cache,
@@ -280,7 +274,7 @@ async fn run(cli: Cli) -> Result<()> {
             })
             .await
         }
-        Commands::Check(args) | Commands::Lint(args) => {
+        Commands::Check(args) => {
             let cli::CheckArgs {
                 config,
                 paths,
@@ -296,7 +290,6 @@ async fn run(cli: Cli) -> Result<()> {
                 watch,
             } = args;
             tools::lint(tools::LintArgs {
-                command: check_command,
                 config,
                 paths,
                 fix: if unsafe_fixes {

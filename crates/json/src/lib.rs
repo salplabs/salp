@@ -43,9 +43,9 @@ pub use source::{
     JsonPathSegment, JsonSource, JsonSourceIndex, JsonSourceToken, JsonSourceTokenKind, JsonTokens,
 };
 pub use transformer::{
-    parse_top_level_comment, parse_transformer_statements, ParseError, TextRange,
-    TransformerArgument, TransformerComment, TransformerParseDiagnostic, TransformerStatement,
-    TransformerSyntax,
+    parse_revision_comment, parse_top_level_comment, parse_transformer_statements, ParseError,
+    TextRange, TransformerArgument, TransformerComment, TransformerParseDiagnostic,
+    TransformerStatement, TransformerSyntax,
 };
 
 pub use salp_syntax::Revision;

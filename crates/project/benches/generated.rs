@@ -113,7 +113,8 @@ fn benches(c: &mut Criterion) {
         let store = salp_source::ArtifactStore::new();
         let config_source: Arc<str> = CONFIG.into();
         session.share_artifacts(Arc::clone(&store));
-        let mut previous: std::collections::HashMap<String, Arc<str>> = Default::default();
+        let mut previous: std::collections::HashMap<String, salp_source::Revision> =
+            Default::default();
         let mut kept = (0usize, 0usize);
         let mut changed = 0u64;
         b.iter(|| {
@@ -137,13 +138,13 @@ fn benches(c: &mut Criterion) {
                 .filter(|output| {
                     previous
                         .get(&output.path)
-                        .is_some_and(|text| Arc::ptr_eq(text, &output.text))
+                        .is_some_and(|text| text.same(&output.text))
                 })
                 .count();
             kept.1 += outputs.len();
             previous = outputs
                 .iter()
-                .map(|output| (output.path.clone(), Arc::clone(&output.text)))
+                .map(|output| (output.path.clone(), output.text.clone()))
                 .collect();
             store.publish_outputs(
                 ticket,

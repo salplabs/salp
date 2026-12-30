@@ -9,7 +9,6 @@ use std::sync::Arc;
 
 use salsa::Setter;
 
-use super::inventory::SourceInventory;
 use crate::queries::SalpDatabase;
 use salp_source::{SourceFile, SourceInputs};
 
@@ -19,7 +18,6 @@ use salp_source::{SourceFile, SourceInputs};
 pub struct SourceCapture {
     pub(crate) scripts: crate::queries::script::ScriptInputs,
     db: SalpDatabase,
-    inventory: Option<SourceInventory>,
     /// Text lanes of every source: the only copy the build holds.
     inputs: SourceInputs,
     /// The text of files hooks generate. A keyspace of its own: a generated
@@ -43,7 +41,6 @@ impl std::fmt::Debug for SourceCapture {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("SourceCapture")
             .field("files", &self.inputs.len())
-            .field("has_inventory", &self.inventory.is_some())
             .finish_non_exhaustive()
     }
 }
@@ -72,10 +69,6 @@ impl SourceCapture {
 
     pub(crate) fn db_mut(&mut self) -> &mut SalpDatabase {
         &mut self.db
-    }
-
-    pub fn inventory(&self) -> Option<SourceInventory> {
-        self.inventory
     }
 
     /// Inventory members in path order.
@@ -125,20 +118,6 @@ impl SourceCapture {
     pub(crate) fn retain_source(&mut self, path: &str, text: &str) -> SourceFile {
         self.inputs.retain(&mut self.db, path, text)
     }
-
-    fn publish_inventory(&mut self, membership: bool) {
-        match self.inventory {
-            Some(inventory) if membership => {
-                inventory
-                    .set_files(&mut self.db)
-                    .to(self.inputs.member_files());
-            }
-            Some(_) => {}
-            None => {
-                self.inventory = Some(SourceInventory::new(&self.db, self.inputs.member_files()));
-            }
-        }
-    }
 }
 
 /// Attach `store` to `db`, replacing an earlier one.
@@ -176,27 +155,25 @@ mod tests {
         }]);
         let second = capture.file("BP/a.json").expect("file");
         assert_eq!(first, second);
-        assert_eq!(second.content(capture.db()).as_ref(), "{\"x\":1}");
+        assert_eq!(second.revision(capture.db()).as_ref(), "{\"x\":1}");
         assert!(second.overlay(capture.db()));
-        let inventory = capture.inventory().expect("inventory");
         assert_eq!(second.path(capture.db()), "BP/a.json");
-        assert_eq!(inventory.files(capture.db()).as_slice(), &[second]);
+        assert!(capture.files().eq([("BP/a.json", second)]));
     }
 
     #[test]
-    fn edits_keep_membership_storage_and_untouched_sources() {
+    fn edits_keep_membership_and_untouched_sources() {
         let mut capture = SourceCapture::new();
         capture.apply_source_changes((0..1000).map(|i| upsert(&format!("BP/{i}.json"), "{}")));
-        let inventory = capture.inventory().unwrap();
-        let membership = inventory.files(capture.db()).as_ptr();
+        let membership: Vec<_> = capture.files().map(|(_, file)| file).collect();
         let peer = capture.file("BP/999.json").unwrap();
         capture.apply_source_changes([ProjectChange::EditorOverlay {
             path: "BP/0.json".into(),
             source: "{\"edited\":true}".into(),
         }]);
-        assert_eq!(inventory.files(capture.db()).as_ptr(), membership);
+        assert!(capture.files().map(|(_, file)| file).eq(membership));
         assert_eq!(capture.file("BP/999.json"), Some(peer));
-        assert_eq!(peer.content(capture.db()).as_ref(), "{}");
+        assert_eq!(peer.revision(capture.db()).as_ref(), "{}");
         assert!(*capture.file("BP/0.json").unwrap().overlay(capture.db()));
         capture.apply_source_changes([
             ProjectChange::Remove("BP/0.json".into()),
@@ -204,6 +181,6 @@ mod tests {
         ]);
         assert!(capture.file("BP/0.json").is_none());
         assert!(capture.file("BP/new.json").is_some());
-        assert_eq!(inventory.files(capture.db()).len(), 1000);
+        assert_eq!(capture.files().count(), 1000);
     }
 }

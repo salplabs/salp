@@ -542,7 +542,7 @@ fn cell(text: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use salp_protocol::{CiChange, LintCategory, LintDiagnostic, LintRequest};
+    use salp_protocol::{CiChange, LintCategory, LintDiagnostic};
 
     use super::*;
     use crate::test_support::NativeHost;
@@ -650,11 +650,19 @@ mod tests {
             r#"{"format_version":2,"header":{"name":"BP","description":"BP","uuid":"11111111-1111-4111-8111-111111111111","version":[1,2,0],"min_engine_version":[1,21,0]},"modules":[{"type":"data","uuid":"aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa","version":[1,2,0]}]}"#,
         );
         let service = Service::new(NativeHost::new());
-        let run = || {
-            service.request(LintRequest::ci(CiRequest {
+        let run = async || {
+            use salp_protocol::{LintRequest, LintResponse, Request, Response};
+
+            let request = LintRequest::Ci(CiRequest {
                 root_path: dir.path().to_string_lossy().into_owned(),
                 profile: None,
-            }))
+            });
+            let Response::Lint(LintResponse::Ci(report)) =
+                service.handle(Request::Lint(request)).await?
+            else {
+                panic!("expected CI report")
+            };
+            Ok::<_, HostError>(report)
         };
         let report = run().await.unwrap();
         let check = report.check.as_ref().unwrap();

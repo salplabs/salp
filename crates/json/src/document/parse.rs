@@ -297,7 +297,7 @@ impl<'s, 't> Parser<'s, 't> {
         }
         // Bedrock JSON averages about one token per 6 source bytes.
         tokens.reserve((limit.min(source.len()) / 6).min(1 << 18));
-        let _ = for_each_token_before(source, limit, |token| {
+        let _ = for_each_token_before(source, limit, true, |token| {
             tokens.push(token);
             ControlFlow::Continue(())
         });
@@ -1462,6 +1462,102 @@ fn source_token(tok: Tok, pos: usize) -> Option<JsonSourceToken> {
     })
 }
 
+/// Resume a string across pieces with the parser's escape and newline
+/// rules. Only a dangling backslash affects the next piece.
+fn string_end(source: &crate::Revision, mut at: usize, mut escaped: bool) -> usize {
+    while at < source.len() {
+        let (end, more, slash) = source
+            .read_from(at, |part, _| {
+                let mut lexer = Parser::new(part, None);
+                let start = if escaped {
+                    part.ceil_char_boundary(1)
+                } else {
+                    0
+                };
+                let tok = lexer.string_tail(0, skip_string_body(part.as_bytes(), start));
+                let more = tok.flags & INCOMPLETE != 0 && lexer.pos == part.len();
+                Some((lexer.pos, more, more && dangling_escape(&part[start..])))
+            })
+            .expect("the lexer ends on a character boundary");
+        at += end;
+        if !more {
+            break;
+        }
+        escaped = slash;
+    }
+    at
+}
+
+fn dangling_escape(text: &str) -> bool {
+    text.bytes().rev().take_while(|&b| b == b'\\').count() % 2 == 1
+}
+
+/// Scan the same tokens as a contiguous parse. Commit only complete runs:
+/// a number needs up to three bytes of lookahead (`e+1`), and a word or
+/// a comment ending at the boundary can still grow. Retry such a token
+/// from its own start. Strings can instead stream across any number of
+/// pieces without copying their contents.
+pub(crate) fn lex_revision(
+    source: &crate::Revision,
+    start: usize,
+    limit: usize,
+) -> Option<Vec<JsonSourceToken>> {
+    if let Some(flat) = source.contiguous() {
+        return Some(Parser::lex_tokens(flat.get(start..)?, limit));
+    }
+    let len = source.len().checked_sub(start)?;
+    if u32::try_from(len).is_err() {
+        return Some(Vec::new());
+    }
+    let mut tokens = Vec::new();
+    let mut sink = TokenSink {
+        limit,
+        invalid: None,
+        visit: |t| {
+            tokens.push(t);
+            ControlFlow::Continue(())
+        },
+    };
+    let mut at = 0;
+    while at < limit.min(len) {
+        let step = source.read_from(start + at, |part, eof| {
+            let mut consumed = part.len();
+            let _ = for_each_token_before(part, limit - at, at == 0, |mut token| {
+                let range = token.range.clone();
+                let end = range.end;
+                if !eof && part.len() - end < 3 {
+                    match token.kind {
+                        JsonSourceTokenKind::String
+                            if end == part.len() && !token.string_contents(part).1 =>
+                        {
+                            consumed =
+                                string_end(source, start + at + end, dangling_escape(&part[range]))
+                                    - start
+                                    - at;
+                            token.range.end = consumed;
+                        }
+                        JsonSourceTokenKind::Invalid
+                        | JsonSourceTokenKind::Keyword
+                        | JsonSourceTokenKind::Number
+                        | JsonSourceTokenKind::Comment => {
+                            consumed = range.start;
+                            return ControlFlow::Break(());
+                        }
+                        _ => {}
+                    }
+                }
+                token.range.start += at;
+                token.range.end += at;
+                sink.push(token)
+            });
+            (consumed != 0).then_some(consumed)
+        })?;
+        at += step;
+    }
+    let _ = sink.finish();
+    Some(tokens)
+}
+
 /// Feed the parser's token stream for `source` to `visit`, the tokens
 /// [`JsonDocument::parse_with_tokens`] records, without building a document
 /// or holding them. `visit` can stop the scan early.
@@ -1469,7 +1565,7 @@ pub fn for_each_token(
     source: &str,
     visit: impl FnMut(JsonSourceToken) -> ControlFlow<()>,
 ) -> ControlFlow<()> {
-    for_each_token_before(source, source.len(), visit)
+    for_each_token_before(source, source.len(), true, visit)
 }
 
 /// [`for_each_token`] for the tokens that start before `limit`. Lexing
@@ -1477,6 +1573,7 @@ pub fn for_each_token(
 pub(crate) fn for_each_token_before(
     source: &str,
     limit: usize,
+    skip_bom: bool,
     visit: impl FnMut(JsonSourceToken) -> ControlFlow<()>,
 ) -> ControlFlow<()> {
     // Spans are `u32`: a larger source has no token stream.
@@ -1491,7 +1588,7 @@ pub(crate) fn for_each_token_before(
     };
     let bytes = source.as_bytes();
     let mut lexer = Parser::new(source, None);
-    let mut pos = if source.starts_with('\u{feff}') {
+    let mut pos = if skip_bom && source.starts_with('\u{feff}') {
         '\u{feff}'.len_utf8()
     } else {
         0

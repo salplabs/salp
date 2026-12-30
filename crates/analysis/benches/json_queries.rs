@@ -86,7 +86,7 @@ fn json_query_latency(c: &mut Criterion) {
                 if let Some(ch) = edited.find('0') {
                     edited.replace_range(ch..ch + 1, "1");
                 }
-                file.set_content(&mut db).to(edited.into());
+                file.set_revision(&mut db).to(edited.into());
                 (db, file)
             },
             |(db, file)| {

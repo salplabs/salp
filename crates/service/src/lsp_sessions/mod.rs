@@ -15,13 +15,9 @@ use salp_protocol::{ErrorCode, HostError};
 
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) const LSP_SESSION_REPLY_TIMEOUT: Duration = Duration::from_secs(15);
-pub(crate) const LSP_DEFERRED_POLL_BUDGET: Duration = Duration::from_millis(4);
-/// Longest sleep while deferred work reports no deadline. Debounce deadlines
-/// and worker completions wake sooner.
+pub(crate) const LSP_DEFERRED_POLL_BUDGET: Duration = Duration::from_millis(1);
+/// Build publication lives outside the language server's notification stream.
 pub(crate) const LSP_AWAIT_FALLBACK: Duration = Duration::from_millis(250);
-/// Poll interval while seed, reload or type-acquisition progress is pending;
-/// that progress is read on each poll rather than signalled.
-pub(crate) const LSP_PROGRESS_INTERVAL: Duration = Duration::from_millis(10);
 /// Longest an `AwaitMessages` request is held before answering anyway, well
 /// under client request watchdogs.
 pub(crate) const LSP_AWAIT_LIMIT_MILLIS: u64 = 5_000;

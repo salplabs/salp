@@ -146,12 +146,18 @@ pub(super) async fn read_one_shot(
             "Source read batch did not match discovery".into(),
         ));
     }
-    let fingerprint = |input: &super::InputFile| {
-        super::source_state_from_bytes(input.bytes(), input.modified_ns, None)
+    let fingerprint = |input: &super::InputFile| match &input.shared {
+        Some(source) => {
+            super::super::fingerprint::source_state_from_source(source, input.modified_ns)
+        }
+        None => super::source_state_from_bytes(&input.owned, input.modified_ns, None),
     };
     #[cfg(feature = "native")]
     let states =
-        if crate::cache::should_hash_in_parallel(reads.iter().map(|input| input.bytes().len())) {
+        if crate::cache::should_hash_in_parallel(reads.iter().map(|input| match &input.shared {
+            Some(salp_fs::SharedSource::Text(text)) => text.len(),
+            _ => input.bytes().len(),
+        })) {
             use rayon::prelude::*;
             reads.par_iter().map(fingerprint).collect()
         } else {
@@ -495,7 +501,14 @@ async fn discover_and_load_modules(
     {
         let mut loaded = loaded?;
         if let Some(loader) = loader {
-            super::finish_load(registry, loader, path, text.as_bytes(), &reads, &mut loaded)?;
+            super::finish_load(
+                registry,
+                loader,
+                path,
+                salp_pipeline::TransformerSource::Text(text),
+                &reads,
+                &mut loaded,
+            )?;
         }
         cached_loads.push((id, path.clone(), loader_name, loaded));
     }

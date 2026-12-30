@@ -1,4 +1,4 @@
-//! Immutable Bedrock project view materialized from Salsa file queries.
+//! Immutable Bedrock project view shared by the workspace and standalone sessions.
 
 use salp_bedrock_catalog::{BedrockProjectSettings, PackRoots};
 
@@ -63,11 +63,32 @@ fn bundled_script_modules() -> &'static [RawScriptModule] {
     })
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct BedrockProjectFile {
     /// Path relative to the project root, using `/` separators.
     pub path: String,
-    pub source: Arc<str>,
+    #[serde(with = "file_text")]
+    pub source: salp_json::Revision,
+}
+
+mod file_text {
+    use salp_json::Revision;
+    use serde::{Deserialize, Deserializer, Serializer};
+
+    pub fn serialize<S: Serializer>(text: &Revision, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(text)
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Revision, D::Error> {
+        String::deserialize(deserializer).map(Revision::from)
+    }
+}
+
+impl Hash for BedrockProjectFile {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        self.path.hash(state);
+        self.source.hash(state);
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -172,11 +193,8 @@ pub struct BedrockLanguageFile {
     pub locale: String,
 }
 
-/// Cross-file facts materialized from Salsa file queries. File bodies and
-/// parsed documents stay behind per-file queries, so an edit that changes no
-/// fact below yields an equal index and Salsa keeps every dependent result.
-/// This contains no mutation, invalidation, hydration state, or independently
-/// maintained cache.
+/// Immutable cross-file facts, independent of the source owner. Consumers can
+/// keep this snapshot while a session installs a newer set of declarations.
 #[derive(Debug, Clone)]
 pub struct BedrockProjectIndex {
     settings: BedrockProjectSettings,
@@ -212,7 +230,7 @@ pub struct BedrockProjectIndex {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct BedrockLanguageInputs {
     pub(crate) documents: BTreeMap<String, Arc<crate::LangDocument>>,
-    pub(crate) catalogs: BTreeMap<String, Arc<str>>,
+    pub(crate) catalogs: BTreeMap<String, salp_json::Revision>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Hash)]
@@ -276,8 +294,7 @@ impl ProjectTranslations {
     }
 }
 
-/// The parts of a [`BedrockProjectIndex`], each shared with the Salsa query
-/// that derived it.
+/// Shared parts of a [`BedrockProjectIndex`].
 pub(crate) struct BedrockProjectIndexParts {
     pub(crate) settings: BedrockProjectSettings,
     pub(crate) pack_roots: PackRoots,
@@ -370,7 +387,7 @@ impl BedrockProjectIndex {
             has_scripts,
         } = parts;
         Self {
-            event_uses_open: unbuilt.may_use(Some(crate::index_queries::EVENT_USE_KEYS)),
+            event_uses_open: unbuilt.may_use(Some(crate::index_facts::EVENT_USE_KEYS)),
             unbuilt,
             settings,
             pack_roots,
@@ -997,7 +1014,7 @@ impl BedrockProjectIndex {
         let root = match document {
             Some(root) => Some(root),
             None if !active.source.is_empty() => {
-                parsed = salp_json::JsonDocument::parse(Arc::clone(&active.source));
+                parsed = salp_json::JsonDocument::parse(active.source.clone());
                 parsed.is_tolerant().then(|| parsed.root()).flatten()
             }
             None => None,
@@ -1008,7 +1025,7 @@ impl BedrockProjectIndex {
                 catalog.classify_with_pack_roots(&active.path, &active.source, &self.pack_roots)?;
             lightning_entry_for_file(
                 &active.path,
-                &active.source.clone().into(),
+                &active.source,
                 &catalog,
                 file_type,
                 &self.pack_roots,
@@ -1108,7 +1125,7 @@ fn catalog_values<T>(
     if let Some(values) = slot.get() {
         return Some(values);
     }
-    let catalog = crate::index_queries::indexing_catalog()?;
+    let catalog = crate::index_facts::indexing_catalog()?;
     Some(slot.get_or_init(|| build(catalog)))
 }
 
@@ -1382,7 +1399,7 @@ pub(crate) fn compile_group_tables(
         .iter()
         .map(|(_, target)| target)
         .filter(|(kind, key)| {
-            !(crate::index_queries::EVENT_USE_KEYS.contains(&key.as_str())
+            !(crate::index_facts::EVENT_USE_KEYS.contains(&key.as_str())
                 || kind == "flipbookTexture" && key == "texture")
         })
         .cloned()

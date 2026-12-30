@@ -456,16 +456,16 @@ fn todo_project(replacement: &str) -> tempfile::TempDir {
 #[cfg(all(feature = "native", feature = "language", feature = "plugins"))]
 #[tokio::test]
 async fn safe_fixes_preserve_text_saved_during_analysis() {
+    use salp_json::Revision;
     use salp_lint::{BoxFuture, BuildOutputs, ProjectBuilder};
     use std::collections::BTreeMap;
-    use std::sync::Arc;
 
     struct SaveDuringBuild<'a>(&'a Path);
     impl ProjectBuilder for SaveDuringBuild<'_> {
         fn build<'a>(
             &'a self,
             _: &'a str,
-            texts: &'a BTreeMap<String, Option<Arc<str>>>,
+            texts: &'a BTreeMap<String, Option<Revision>>,
         ) -> BoxFuture<'a, Result<BuildOutputs, salp_protocol::HostError>> {
             Box::pin(async move {
                 if texts["BP/texts/notes.txt"].as_deref() == Some("TODO") {

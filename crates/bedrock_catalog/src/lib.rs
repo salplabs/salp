@@ -29,11 +29,12 @@ pub use reference_presentation::{
     ReferenceOpenKind,
 };
 pub use schema_keywords::{
-    authored_path_relative, format_reference_source, is_transformed, is_transformed_ui,
-    is_unbuilt_source, pack_root, pack_texts_directory, path_in_directory, query_pack_directory,
-    relative_project_path, resolve_reference_path_files, BedrockSchemaContext, BuildState,
-    FileOutput, IndexQuery, Provider as BedrockSchemaProvider, QueryOutput, QueryScope,
-    ReferenceCheck, ReferencePath, ReferencePathBase, ValueTransform, TRANSFORMED_KEY,
+    authored_path_relative, format_reference_source, is_transformed, is_transformed_revision,
+    is_transformed_ui, is_unbuilt_source, pack_root, pack_texts_directory, path_in_directory,
+    query_pack_directory, relative_project_path, resolve_reference_path_files,
+    BedrockSchemaContext, BuildState, FileOutput, IndexQuery, Provider as BedrockSchemaProvider,
+    QueryOutput, QueryScope, ReferenceCheck, ReferencePath, ReferencePathBase, ValueTransform,
+    TRANSFORMED_KEY,
 };
 pub use texture_set::{
     TextureSetDiagnostic, TextureSetDocument, TextureSetLayer, TextureSetLayerKind,

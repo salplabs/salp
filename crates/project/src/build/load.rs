@@ -274,7 +274,7 @@ pub(crate) async fn capture_build_snapshot(
         // Only attach filesystem metadata here; do not hash the same bytes twice.
         let mut file_state = advance_to(&mut previous, path)
             .cloned()
-            .unwrap_or_else(|| source_state_from_bytes(content.bytes(), *modified_ns, None));
+            .unwrap_or_else(|| super::fingerprint::source_state_from_source(content, *modified_ns));
         file_state.modified_ns = *modified_ns;
         states.push((path.clone(), file_state));
     }
@@ -406,7 +406,7 @@ pub(crate) fn load_inputs_parallel(
                         pipeline.registry(),
                         loader,
                         &input.path,
-                        input.bytes,
+                        salp_pipeline::TransformerSource::Bytes(input.bytes),
                         files,
                         &mut loaded,
                     )?;
@@ -467,7 +467,7 @@ pub(crate) fn query_load_file(
             registry,
             loader,
             path,
-            file.content(capture.db()).as_bytes(),
+            salp_pipeline::TransformerSource::Text(file.revision(capture.db())),
             files,
             &mut output,
         )?;
@@ -482,7 +482,7 @@ pub(crate) fn finish_load(
     registry: &salp_pipeline::PluginRegistry,
     loader: &LoaderConfig,
     path: &Utf8Path,
-    source: &[u8],
+    source: salp_pipeline::TransformerSource<'_>,
     files: &salp_pipeline::TransformerReads<'_>,
     output: &mut LoadOutput,
 ) -> Result<(), BuildError> {
@@ -754,7 +754,7 @@ pub(crate) async fn process_virtual_inputs(
             pipeline.registry(),
             loader,
             &path,
-            &work.bytes,
+            salp_pipeline::TransformerSource::Bytes(&work.bytes),
             files,
             &mut loaded,
         )?;
@@ -1240,10 +1240,6 @@ mod tests {
             assert_eq!(
                 capture.file_states().as_map(),
                 retained.file_states().as_map()
-            );
-            assert_eq!(
-                capture.inventory().is_some(),
-                retained.inventory().is_some()
             );
             assert!(capture
                 .files()

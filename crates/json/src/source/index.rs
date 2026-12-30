@@ -39,7 +39,13 @@ struct TokenStream {
 impl TokenStream {
     fn get(&self) -> &JsonTokens {
         self.tokens.get_or_init(|| {
-            JsonTokens::new(scan_tokens(self.source.as_ref().map_or("", |s| s.as_ref())))
+            let source = self
+                .source
+                .as_ref()
+                .expect("unscanned tokens have a source");
+            JsonTokens::new(
+                crate::document::lex_revision(source, 0, source.len()).expect("complete revision"),
+            )
         })
     }
 }
@@ -182,16 +188,18 @@ impl JsonSourceIndex {
                 && range.end < t.range.end
                 && !is_key_token(tokens, at)
                 && plain(inserted)
-                && old.read(t.range, |s| {
-                    s.strip_prefix('"')
-                        .and_then(|s| s.strip_suffix('"'))
-                        .is_some_and(plain)
-                }) == Some(true)
+                // Replacing ordinary characters cannot change where this
+                // token ends unless it changes an escape at the left edge.
+                // A non-boundary one byte back is part of a multibyte char.
+                && old.read(range.start - 1..range.start, |s| s == "\\") != Some(true)
+                && old.read(range.clone(), plain) == Some(true)
             {
                 return Some(self.resized(at, inserted.len().wrapping_sub(range.len())));
             }
         }
-        self.try_apply_replace(next, range, inserted.len())
+        self.rescan(range, inserted.len(), |start, limit| {
+            crate::document::lex_revision(next, start, limit)
+        })
     }
 
     /// Update an index after an edit wholly contained in one non-key scalar or
@@ -205,6 +213,17 @@ impl JsonSourceIndex {
         new_source: &str,
         replaced: Range<usize>,
         inserted_len: usize,
+    ) -> Option<Self> {
+        self.rescan(replaced, inserted_len, |start, limit| {
+            Some(scan_tokens_before(new_source.get(start..)?, limit))
+        })
+    }
+
+    fn rescan(
+        &self,
+        replaced: Range<usize>,
+        inserted_len: usize,
+        scan: impl FnOnce(usize, usize) -> Option<Vec<JsonSourceToken>>,
     ) -> Option<Self> {
         let token_index = self
             .tokens()
@@ -241,7 +260,7 @@ impl JsonSourceIndex {
             .count();
         let first = token_index - run;
         let start = self.tokens().at(first).range.start;
-        let rescanned = scan_tokens_before(new_source.get(start..)?, new_token_end - start);
+        let rescanned = scan(start, new_token_end - start)?;
         let (edited, before) = rescanned.split_last()?;
         let stays = |now: &JsonSourceToken, old: &JsonSourceToken, end: usize| {
             now.kind == old.kind && now.range == (old.range.start - start..end - start)
