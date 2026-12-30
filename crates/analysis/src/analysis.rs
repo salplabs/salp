@@ -542,13 +542,7 @@ impl Analysis {
         self.revoke_lint_leases();
         let project = self.project.as_mut().expect("checked above");
         if let Some(other) = surviving.and_then(|uri| self.documents.get(&uri)) {
-            project.set_overlay(
-                &mut self.db,
-                path,
-                other.text.clone(),
-                None,
-                Instant::now(),
-            );
+            project.set_overlay(&mut self.db, path, other.text.clone(), None, Instant::now());
         } else {
             project.remove_overlay(&mut self.db, path);
         }
