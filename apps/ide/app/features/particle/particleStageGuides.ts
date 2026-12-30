@@ -19,8 +19,8 @@ const HANDLE_COLORS = {
   dark: { shape: 0xbae6fd, motion: 0xfde68a, killPlane: 0xfecaca }
 } as const
 const HALO_OPACITY = 0.2
-/** In blocks. Farther than the halo reaches, so that small handles stay easy to grab. */
-const HANDLE_REACH = 0.11
+/** In blocks. As far as the largest halo under the pointer, so that all of what lights up can be grabbed. */
+const HANDLE_REACH = 0.145
 const CIRCLE_SEGMENTS = 48
 /** Bounds the entity preview attachment passes to entity_aabb emitters. */
 const ENTITY_BOUNDS = { min: [-0.5, 0, -0.5], max: [0.5, 2, 0.5] } as const

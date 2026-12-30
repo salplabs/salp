@@ -235,6 +235,8 @@ export function createParticlePreviewCamera(bindings: Context) {
     // Dragging a handle changes the guides with every move.
     highlightParticleHandle(bindings.emitterGizmo, bindings.hoveredHandle())
     bindings.attachmentGroup.add(bindings.emitterGizmo)
+    // The pointer may look for a handle before the next frame places them.
+    bindings.emitterGizmo.updateWorldMatrix(true, true)
   }
 
   return {
