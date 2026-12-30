@@ -87,22 +87,25 @@ const schemaOf = (pointer: string): FormSchema | null => {
 }
 
 /** Answers what the form wants to know, as the language server does. */
-function answer(first: number, last: number): void {
+function answer(first: number, last: number, count: number): void {
   const ids = form.wanted(first, last)
   const schemas = ids.map(id => schemaOf(form.tape.pointer(form.entryOf(id))))
-  form.setModels(ids, schemas, document_.version)
+  form.setModels(ids, schemas, document_.version, problems(count))
 }
 
 /** A problem in every fourth group. */
-function problems(count: number, text = 'is not a name'): void {
+function problems(count: number, text = 'is not a name') {
   const issues = new Map<string, { message: string; severity: 'error' }[]>()
   for (let index = 0; index < count; index += 4)
     issues.set(`/groups/salp:group_${index}/minecraft:behavior.example_0/name`, [
       { message: `\`value ${index}\` ${text}`, severity: 'error' }
     ])
-  form.setIssues(issues)
+  return issues
 }
 
+let source = ''
+let folds: string[] = []
+let shown: readonly [number, number] = [0, 0]
 let groups = 0
 let edits = 0
 const pointer = (type: string, target: Element, clientX: number, clientY: number) =>
@@ -144,7 +147,7 @@ const actions: Record<string, (frame: number) => void> = {
     else form.addMember(entry, 'extra', 1)
   },
   search: frame => form.setQuery('example_1'.slice(0, 1 + (frame % 9))),
-  problems: frame => problems(groups, frame % 2 ? 'is not a name' : 'is no name'),
+  problems: frame => form.setIssues(problems(groups, frame % 2 ? 'is not a name' : 'is no name')),
   'all open': frame => form.setOpen(0, frame % 2 === 0, true),
   move: frame => {
     const { tape } = form
@@ -170,19 +173,54 @@ const actions: Record<string, (frame: number) => void> = {
   }
 }
 
+// The app has shown text long before it opens a form, so the first fonts are not a part of that.
+const text = document.createElement('p')
+text.innerHTML = 'Text <b style="font-weight:500">Text</b> <i>Text</i>'
+document.body.append(text)
+text.getBoundingClientRect()
+text.remove()
+
 Object.assign(globalThis, {
   bench: {
     isReady: true,
     nextFrame,
-    async open(count: number, isOpen: boolean): Promise<void> {
-      document_ = new EditorDocument(entity(count))
+    /** The file and its folds, which the app has before it opens a form. */
+    prepare(count: number, comments = false): void {
+      source = entity(count)
+      if (comments)
+        source = source
+          .replaceAll('"priority":', '// Behavior order\n          "priority":')
+          .replaceAll('"speed_multiplier": 1.25,', '"speed_multiplier": 1.25, // Speed')
       groups = count
-      form = new FormDocument(document_)
-      view = new FormView(form, { drawn: () => {} })
+      folds = ['', '/groups']
+      for (let index = 0; index < count; index++) {
+        const group = `/groups/salp:group_${index}`
+        folds.push(group)
+        for (let at = 0; at < 6; at++)
+          folds.push(
+            `${group}/minecraft:behavior.example_${at}`,
+            `${group}/minecraft:behavior.example_${at}/filters`
+          )
+      }
+      // As they come from where the app keeps them.
+      folds = JSON.parse(JSON.stringify(folds)) as string[]
+    },
+    /** From the text to the first rows on the screen. */
+    async open(): Promise<void> {
+      document_ = new EditorDocument(source)
+      form = new FormDocument(document_, { comments: true, open: folds })
+      view = new FormView(form, { drawn: (first, last) => (shown = [first, last]) })
       document.getElementById('form')!.append(view.element)
-      if (isOpen) form.setOpen(0, true, true)
-      answer(0, form.rows.count)
-      problems(count)
+      await nextFrame()
+    },
+    /** The first answer of the language server, which only knows what is on the screen. */
+    async schemas(): Promise<void> {
+      answer(...shown, groups)
+      await nextFrame()
+    },
+    /** Everything else that somebody sees in the course of time. */
+    async learn(): Promise<void> {
+      answer(0, form.rows.count, groups)
       await nextFrame()
     },
     look(top: number): void {

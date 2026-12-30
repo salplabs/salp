@@ -1,3 +1,4 @@
+import { editJsonc, type Jsonc } from '@salpland/json-source'
 import { fireEvent, render } from '@solidjs/testing-library'
 import { screen, waitFor } from '@testing-library/dom'
 import { createSignal, flush } from 'solid-js'
@@ -165,8 +166,8 @@ it('reorders, moves and removes texture array entries in the render controller f
     entityOwnerPath: () => 'RP/entity/llama.entity.json',
     canWriteProject: () => true,
     renderControllerToEdit: vi.fn(async () => ({ path: file, users: [] })),
-    editRenderController: vi.fn(async (_id: string, change: (text: string) => string | null) => {
-      const next = change(text)
+    editRenderController: vi.fn(async (_id: string, change: (file: Jsonc) => Jsonc | null) => {
+      const next = editJsonc(text, change)
       if (next === null) return 'does not fit'
       text = next
       await reloaded()
@@ -320,15 +321,15 @@ function editableLlama() {
       path: 'RP/render_controllers/llama.render_controllers.json',
       users: []
     })),
-    editRenderController: vi.fn(async (_id: string, change: (text: string) => string | null) => {
-      const next = change(controllerText)
+    editRenderController: vi.fn(async (_id: string, change: (file: Jsonc) => Jsonc | null) => {
+      const next = editJsonc(controllerText, change)
       if (next === null) return 'does not fit'
       controllerText = next
       setState(read())
       return null
     }),
-    editEntity: vi.fn(async (change: (text: string) => string | null) => {
-      const next = change(entityText)
+    editEntity: vi.fn(async (change: (file: Jsonc) => Jsonc | null) => {
+      const next = editJsonc(entityText, change)
       if (next === null) return 'does not fit'
       entityText = next
       setState(read())

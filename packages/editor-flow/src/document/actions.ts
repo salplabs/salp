@@ -221,7 +221,7 @@ export class FlowActions {
     const { flow } = this
     const { graph } = flow
     const style = graph.wireStyle(wire)
-    if ((style !== ADDS && style !== REMOVES) || flow.isBroken) return null
+    if (!isChange(style) || flow.isBroken) return null
     const name = this.tape.string(flow.entryOfWire(wire))!
     const from = pinRow(graph.wireFrom(wire))
     const response = flow.entryOfRow(from)
@@ -237,11 +237,7 @@ export class FlowActions {
     // Both happen in the same object, where a comma belongs to only one of them.
     const removed = this.disconnect(wire)
     if (!removed) return null
-    if (!isOnly || other < response) {
-      this.changeGroup(edits, block, name, style === ADDS)
-      return [...edits.finish(), ...removed].sort((a, b) => a.from - b.from)
-    }
-    this.addName(edits, other, name)
+    this.changeGroup(edits, block, name, style === ADDS)
     return [...edits.finish(), ...removed].sort((a, b) => a.from - b.from)
   }
 
@@ -348,9 +344,9 @@ export class FlowActions {
       const members: [string, unknown][] = []
       for (const [name, value] of Object.entries(clip[section] ?? {})) {
         if (isComponents && container !== NONE && tape.named(container, name) !== NONE) continue
-        const next = (section === 'events' ? events : groups).get(name)
+        const names = section === 'events' ? events : groups
         members.push([
-          isComponents ? name : (next ?? name),
+          (!isComponents && names.get(name)) || name,
           renamed(flow, value, events, groups, section, name)
         ])
       }
@@ -475,38 +471,14 @@ export class FlowActions {
     }
     if (tape.kind(entry) === OBJECT && slot.isDefinition) {
       const existing = tape.named(entry, 'event')
-      if (existing === NONE) {
-        edits.append(entry, 'event', event)
-      } else this.retarget(edits, entry, event)
+      if (existing === NONE) edits.append(entry, 'event', event)
+      else this.retarget(edits, entry, event)
     } else edits.replace(entry, value)
   }
 
   /** Removes what a wire stands for, and what makes no sense without it. */
   disconnect(wire: number): Changes | null {
-    const { flow, tape } = this
-    const { graph } = flow
-    const entry = flow.entryOfWire(wire)
-    if (entry === NONE || flow.isBroken) return null
-    const edits = new Edits(tape)
-    const response = flow.entryOfRow(pinRow(graph.wireFrom(wire)))
-    const style = graph.wireStyle(wire)
-    if (style === ADDS || style === REMOVES) {
-      const list = flow.groupList(response)
-      const isLast = tape.kind(list) !== ARRAY || tape.childCount(list) === 1
-      const isAll = list === response || tape.childCount(response) === 1
-      if (!isLast) edits.remove(entry)
-      else if (isAll) edits.remove(response)
-      else edits.remove(list)
-    } else this.removeTrigger(edits, response, entry)
-    return edits.finish()
-  }
-
-  /** An event definition goes as a whole, unless there is more in it. */
-  private removeTrigger(edits: Edits, definition: number, event: number): void {
-    const { tape } = this
-    edits.remove(
-      tape.kind(definition) === OBJECT && hasOther(tape, definition) ? event : definition
-    )
+    return this.flow.isBroken ? null : this.removeEntries(this.mentions([wire]))
   }
 
   /**
@@ -539,7 +511,7 @@ export class FlowActions {
     if (!isLegal || flow.entryOfWire(wire) === NONE || !this.canConnect(from, to)) return null
     const edits = new Edits(this.tape)
     const style = graph.wireStyle(wire)
-    if (style === ADDS || style === REMOVES) edits.replace(flow.entryOfWire(wire), this.nameOf(to))
+    if (isChange(style)) edits.replace(flow.entryOfWire(wire), this.nameOf(to))
     else this.retarget(edits, flow.entryOfRow(pinRow(from)), this.nameOf(to))
     return edits.finish()
   }
@@ -553,11 +525,12 @@ export class FlowActions {
     taken?: ReadonlySet<string>
   ): string {
     const container = this.section(section)
-    const isFree = (name: string) => container === NONE || this.tape.named(container, name) === NONE
+    const isFree = (name: string) => this.tape.named(container, name) === NONE
     if (isFree(base)) return base
-    let index = 2
-    while (!isFree(`${base}_${index}`) || taken?.has(`${base}_${index}`)) index++
-    return `${base}_${index}`
+    for (let index = 2; ; index++) {
+      const name = `${base}_${index}`
+      if (isFree(name) && !taken?.has(name)) return name
+    }
   }
 
   private section(name: string): number {
@@ -592,12 +565,12 @@ export class FlowActions {
   /** Adds a component to a group, or to those that the entity always has. */
   addComponent(frame: number, name: string, value: unknown): Changes | null {
     const container = this.flow.entryOf(frame)
-    if (
-      this.flow.isBroken ||
-      this.tape.kind(container) !== OBJECT ||
-      this.tape.named(container, name) !== NONE
-    )
-      return null
+    return this.tape.kind(container) === OBJECT ? this.append(container, name, value) : null
+  }
+
+  /** Adds something that a container does not have yet. */
+  private append(container: number, name: string, value: unknown): Changes | null {
+    if (this.flow.isBroken || this.tape.named(container, name) !== NONE) return null
     const edits = new Edits(this.tape)
     edits.append(container, name, value)
     return edits.finish()
@@ -618,10 +591,7 @@ export class FlowActions {
   /** Adds a response to an event or a step. */
   addResponse(row: number, name: string, value: unknown): Changes | null {
     const block = this.blockOf(row)
-    if (block === NONE || this.flow.isBroken || this.tape.named(block, name) !== NONE) return null
-    const edits = new Edits(this.tape)
-    edits.append(block, name, value)
-    return edits.finish()
+    return block === NONE ? null : this.append(block, name, value)
   }
 
   /** Adds a step to a card of steps. */
@@ -652,11 +622,7 @@ export class FlowActions {
     const edits = new Edits(tape)
     edits.rename(entry, name)
     if (flow.cardOf(tape.keyText(entry), kind === GROUP) === node)
-      for (
-        let wire = graph.firstWire[leftPin(graph.firstRow[node]!)]!;
-        wire !== NONE;
-        wire = graph.nextWire[wire * 2 + 1]!
-      ) {
+      for (const wire of this.wiresTo(leftPin(graph.firstRow[node]!))) {
         const mention = flow.entryOfWire(wire)
         if (mention !== NONE) edits.replace(mention, name)
       }
@@ -676,14 +642,14 @@ export class FlowActions {
       const kind = kindOf(graph.look[node * 2]!)
       if (kind !== DEFAULTS && kind !== MENTIONED) removed.push(flow.entryOf(node))
     }
-    const pins = nodes
+    const wires = nodes
       .filter(node => {
         const kind = kindOf(graph.look[node * 2]!)
         const isNamed = kind === EVENT || kind === GROUP
         return isNamed && flow.cardOf(tape.keyText(flow.entryOf(node)), kind === GROUP) === node
       })
-      .map(node => leftPin(graph.firstRow[node]!))
-    removed.push(...this.mentions(pins))
+      .flatMap(node => this.wiresTo(leftPin(graph.firstRow[node]!)))
+    removed.push(...this.mentions(wires))
     return this.removeEntries(removed)
   }
 
@@ -693,31 +659,40 @@ export class FlowActions {
     const { graph } = flow
     const wire = graph.firstWire[pin]!
     if (wire === NONE || flow.isBroken) return null
-    if (!isRight(pin)) return this.removeEntries(this.mentions([pin]))
+    if (!isRight(pin)) return this.removeEntries(this.mentions(this.wiresTo(pin)))
     const style = graph.wireStyle(wire)
-    return style === ADDS || style === REMOVES
+    return isChange(style)
       ? this.removeEntries([flow.entryOfRow(pinRow(pin))])
       : this.disconnect(wire)
   }
 
-  /** What has to go for nothing to refer to some events and groups. */
-  private mentions(pins: readonly number[]): number[] {
+  /** The wires that end at a pin on the left. */
+  private wiresTo(pin: number): number[] {
+    const { graph } = this.flow
+    const wires: number[] = []
+    for (let wire = graph.firstWire[pin]!; wire !== NONE; wire = graph.nextWire[wire * 2 + 1]!)
+      wires.push(wire)
+    return wires
+  }
+
+  /** What wires stand for, and what makes no sense without it. */
+  private mentions(wires: readonly number[]): number[] {
     const { flow, tape } = this
     const { graph } = flow
-    const mentions: { entry: number; response: number; style: number }[] = []
-    for (const pin of pins)
-      for (let wire = graph.firstWire[pin]!; wire !== NONE; wire = graph.nextWire[wire * 2 + 1]!) {
-        const entry = flow.entryOfWire(wire)
-        if (entry === NONE) continue
-        const response = flow.entryOfRow(pinRow(graph.wireFrom(wire)))
-        mentions.push({ entry, response, style: graph.wireStyle(wire) })
-      }
+    const mentions = wires
+      .map(wire => ({
+        entry: flow.entryOfWire(wire),
+        response: flow.entryOfRow(pinRow(graph.wireFrom(wire))),
+        style: graph.wireStyle(wire)
+      }))
+      .filter(({ entry }) => entry !== NONE)
     // Lists that lose all of their names go as a whole.
     const lists = new Map<number, number>()
     for (const { response, style } of mentions)
-      if (style === ADDS || style === REMOVES) lists.set(response, (lists.get(response) ?? 0) + 1)
+      if (isChange(style)) lists.set(response, (lists.get(response) ?? 0) + 1)
     return mentions.map(({ entry, response, style }) => {
-      if (style !== ADDS && style !== REMOVES)
+      // An event definition goes as a whole, unless there is more in it.
+      if (!isChange(style))
         return tape.kind(response) !== OBJECT || !hasOther(tape, response) ? response : entry
       const list = flow.groupList(response)
       const count = tape.kind(list) === ARRAY ? tape.childCount(list) : 1
@@ -738,16 +713,15 @@ export class FlowActions {
       end = tape.after(entry)
     }
     if (!kept.length) return null
-    const groups = new Map<number, number[]>()
-    for (const entry of kept) {
-      const parent = tape.parent(entry)
-      const siblings = groups.get(parent)
-      if (siblings) siblings.push(entry)
-      else groups.set(parent, [entry])
-    }
     const edits = new Edits(tape)
-    for (const [parent, siblings] of groups) edits.removeAll(parent, siblings)
+    this.removeFrom(edits, kept)
     return edits.finish()
+  }
+
+  /** Removes entries that are in order, all of the same container at once. */
+  private removeFrom(edits: Edits, entries: readonly number[]): void {
+    const groups = Map.groupBy(entries, entry => this.tape.parent(entry))
+    for (const [parent, siblings] of groups) edits.removeAll(parent, siblings)
   }
 
   /** Moves components to another group. Those that it has already stay where they are. */
@@ -770,15 +744,13 @@ export class FlowActions {
       container,
       moved.map(entry => [tape.keyText(entry), edits.copy(entry)] as const)
     )
-    const groups = new Map<number, number[]>()
-    for (const entry of moved) {
-      const parent = tape.parent(entry)
-      groups.set(parent, [...(groups.get(parent) ?? []), entry])
-    }
-    for (const [parent, siblings] of groups) edits.removeAll(parent, siblings)
+    this.removeFrom(edits, moved)
     return edits.finish()
   }
 }
+
+/** Whether a wire adds or removes a group. */
+const isChange = (style: number): boolean => style === ADDS || style === REMOVES
 
 function hasOther(tape: Tape, definition: number): boolean {
   for (let at = definition + 1; at < tape.after(definition); at = tape.after(at))

@@ -89,6 +89,21 @@ const pointer = (element: Element, kind: string, x: number, y: number, extra = {
 }
 const isTyping = () => document.activeElement?.className === 'form-field'
 
+it('has an input for colors once somebody picks one, and uses it again', () => {
+  open({ first: '#112233', second: '#80aabbcc' })
+  const inputs = () => view.element.querySelectorAll<HTMLInputElement>('input[type=color]')
+  expect(inputs()).toHaveLength(0)
+  view.field.pickColor(row('first'))
+  view.field.pickColor(row('second'))
+  expect(inputs()).toHaveLength(1)
+  const [input] = inputs()
+  expect(input!.value).toBe('#aabbcc')
+  input!.value = '#010203'
+  input!.dispatchEvent(new Event('input'))
+  // The opacity stays as it was.
+  expect(value()).toEqual({ first: '#112233', second: '#80010203' })
+})
+
 describe('what is around a part', () => {
   const key = (key: string, options = {}) =>
     view.element.dispatchEvent(
@@ -682,4 +697,237 @@ it('opens the menu of a row with its items', () => {
   expect(menu).toHaveBeenCalledOnce()
   expect(view.form.active).toBe(row('name'))
   expect(event.defaultPrevented).toBe(false)
+})
+
+function openComments(source: string) {
+  document_ = new EditorDocument(source)
+  view = new FormView(new FormDocument(document_, { comments: true }), {})
+  document.body.append(view.element)
+  view.flush()
+  view.focus()
+  return view.form
+}
+
+it('draws comments in order, folds the ones inside a group and edits through shared history', () => {
+  const source = '// heading\n{\n/*one\ntwo*/ "a":1, // note\n "b":[/* nested */2]}'
+  const form = openComments(source)
+  expect(names()).toEqual(['// heading', '/*one', 'two*/', 'A', 'B', '/* nested */', '1'])
+  const annotation = line('a').querySelector('.form-annotation')!
+  expect(annotation.textContent).toBe('// note')
+  click(annotation)
+  type(' changed')
+  press('Enter')
+  expect(document_.text.toString()).toBe(source.replace('note', 'changed'))
+  form.undo()
+  expect(document_.text.toString()).toBe(source)
+  form.setOpen(form.tape.find('/b'), false)
+  expect(names()).not.toContain('/* nested */')
+  form.setOpen(form.tape.find('/b'), true)
+  expect(names()).toContain('/* nested */')
+  view.go(2)
+  press('Enter')
+  type('new\nbody')
+  press('Enter')
+  expect(document_.text.toString()).toBe(source.replace('one\ntwo', 'new\nbody'))
+})
+
+it('rejects broken delimiters, stale drafts and readonly comment edits', () => {
+  const source = '{/* test */"a":1}'
+  const form = openComments(source)
+  view.go(0)
+  press('Enter')
+  type('oops */')
+  press('Enter')
+  expect(view.field.input.getAttribute('aria-invalid')).toBe('true')
+  insert('/* first */')
+  view.field.finish(true)
+  expect(document_.text.toString()).toBe('{/* first *//* test */"a":1}')
+  form.isReadonly = true
+  view.go(0)
+  view.focus()
+  press('Enter')
+  expect(view.field.isOpen).toBe(false)
+})
+
+it('keeps the draft of a comment that edits elsewhere move, and gives the focus back', () => {
+  const form = openComments('{"n":1,"a":{"b":1}, // keep\n /* note */ "c":2}')
+  view.go(form.rows.count - 2)
+  press('Enter')
+  type(' mine ')
+  document_.edit({ changes: [{ from: 5, to: 6, insert: document_.text.create('1000') }] })
+  insert('"new":0, /* other */')
+  expect(isTyping()).toBe(true)
+  press('Enter')
+  expect(document_.text.toString()).toBe(
+    '{"new":0, /* other */"n":1000,"a":{"b":1}, // keep\n /* mine */ "c":2}'
+  )
+  click(line('a').querySelector('.form-annotation')!)
+  type(' lost')
+  const from = document_.text.toString().indexOf('keep')
+  document_.edit({ changes: [{ from, to: from + 4, insert: document_.text.create('theirs') }] })
+  expect(view.field.isOpen).toBe(false)
+  expect(document.activeElement).toBe(view.element)
+  expect(document_.text.toString()).toContain('// theirs\n')
+})
+
+it('restores the comment that was chosen after edits that move or remove others', () => {
+  const form = openComments('{"a":{}, /*"x":1,*/ "b":0, /*"y":2,*/ "c":0 /*one\ntwo*/}')
+  view.go(form.rows.count - 1)
+  expect(form.label(form.active)).toBe('Comment')
+  insert('/* new */')
+  expect(form.commentLine(form.active)).toBe('two*/')
+  form.remove([form.tape.find('/a')])
+  expect(form.commentLine(form.active)).toBe('two*/')
+
+  const chosen = view.rowsElement.querySelectorAll('.form-restore > .form-value')
+  view.flush()
+  const target = [...chosen].find(value => value.parentElement!.textContent!.includes('"y"'))!
+  pointer(target, 'pointerdown', 0, 0)
+  insert('\n//"z":3\n')
+  pointer(target, 'pointerup', 0, 0)
+  click(target)
+  expect(form.tape.find('/y')).not.toBe(NONE)
+  expect(form.tape.find('/z')).toBe(NONE)
+  expect(form.tape.find('/x')).toBe(NONE)
+})
+
+it('drags a setting past the comments between others', () => {
+  const form = openComments('{"a":1,\n// one\n"b":2,\n/* two */\n"c":3\n// end\n}')
+  const drag = (name: string, y: number) => {
+    const target = line(name).children[0]!
+    pointer(target, 'pointerdown', 10, row(name) * 28)
+    pointer(target, 'pointermove', 12, y)
+    pointer(target, 'pointerup', 12, y)
+  }
+  drag('a', 5 * 28)
+  expect(form.tape.keyText(form.tape.lastOf(0))).toBe('a')
+  drag('a', 0)
+  expect(form.tape.keyText(1)).toBe('a')
+})
+
+it('keeps comments outside a relisted group aligned and limits the DOM to the viewport', () => {
+  const form = openComments('{"a":{ "b":1 }, // a\n "c":2 // c\n}')
+  insert(' ')
+  const at = form.tape.memberStart(form.tape.find('/a/b'))
+  document_.edit({ changes: [{ from: at, to: at, insert: document_.text.create('// inner\n') }] })
+  expect(names()).toEqual(['A', '// inner', 'B', 'C'])
+  expect(line('a').querySelector('.form-annotation')!.textContent).toBe('// a')
+  expect(line('c').querySelector('.form-annotation')!.textContent).toBe('// c')
+  insert('// note\n'.repeat(10000))
+  view.flush()
+  expect(form.rows.count).toBeGreaterThan(10000)
+  expect(view.rowsElement.querySelectorAll('.form-row').length).toBeLessThan(60)
+})
+
+it.each([
+  '{"x":1,"b":2}',
+  '{"a":1, "x" : [1,{"c":3}], "b":2}',
+  '{"a":1 /* keep */, // lead\r\n "x":true // end\r\n}',
+  '{"x": {"inner": [/* kept */ "*/", "a*/b", 1.0e2]},}',
+  '{"x":null}',
+  '{"a":1,"x":2 /* after */, "b":3}'
+])('round trips the authored property in %s', source => {
+  const form = openComments(source)
+  view.go(row('x'))
+  expect(
+    menuOf(view)
+      .flat()
+      .some(item => item.label === 'Comment out')
+  ).toBe(true)
+  for (let n = 0; n < 2; n++) {
+    press('/', { ctrlKey: true })
+    expect(form.isBroken).toBe(false)
+    expect(form.tape.find('/x')).toBe(NONE)
+    view.flush()
+    const restore = view.rowsElement.querySelector('.form-restore > .form-value')
+    expect(restore?.textContent).toBe('Restore')
+    if (n) click(restore!)
+    else press('/', { metaKey: true })
+    expect(document_.text.toString()).toBe(source)
+  }
+  form.undo()
+  expect(form.tape.find('/x')).toBe(NONE)
+  form.undo()
+  expect(document_.text.toString()).toBe(source)
+})
+
+it('restores a property right away that has a comment before its value', () => {
+  const source = '{"a": /* k */ 1}'
+  const form = openComments(source)
+  view.go(row('a'))
+  press('/', { ctrlKey: true })
+  expect(form.tape.find('/a')).toBe(NONE)
+  press('/', { ctrlKey: true })
+  expect(document_.text.toString()).toBe(source)
+})
+
+it('restores a hand-written nested line comment, repairing missing commas', () => {
+  const form = openComments('{"a":[{"b":1\n// "x":2\r\n}]}')
+  view.flush()
+  click(view.rowsElement.querySelector('.form-restore > .form-value')!)
+  expect(document_.text.toString()).toBe('{"a":[{"b":1,\n"x":2\r\n}]}')
+  expect(form.isBroken).toBe(false)
+})
+
+it.each(['{/*"x":1,"y":2*/}', '{"x":1,/*"x":2*/}', '{/*"x":1// note*/}', '{/*ordinary*/}'])(
+  'explains unsafe restores in %s',
+  source => {
+    openComments(source)
+    const error = vi.fn()
+    view.host.commentError = error
+    view.go(source.startsWith('{"') ? 1 : 0)
+    press('/', { ctrlKey: true })
+    expect(error).toHaveBeenCalled()
+    expect(document_.text.toString()).toBe(source)
+  }
+)
+
+it('leaves read-only and malformed documents alone', () => {
+  open({ x: 1 }, { comments: true, shape: { x: { readOnly: true } } })
+  view.go(row('x'))
+  press('/', { ctrlKey: true })
+  expect(value()).toEqual({ x: 1 })
+  insert('!')
+  expect(view.form.isBroken).toBe(true)
+  expect(
+    menuOf(view)
+      .flat()
+      .some(item => item.id === 'toggleComment')
+  ).toBe(false)
+})
+
+it('restores a trailing line property without mistaking commas in comments for separators', () => {
+  const form = openComments('{"a":1 // "x":2,\n/* , */ , "b":3}')
+  view.go(1)
+  press('/', { ctrlKey: true })
+  expect(document_.text.toString()).toBe('{"a":1, "x":2\n/* , */ , "b":3}')
+  expect(form.active).toBe(row('x'))
+})
+
+it('recycles rows when scrolling in both directions', () => {
+  open(Array.from({ length: 5000 }, (_, i) => i))
+  for (const at of [100, 101, 102, 101, 100, 4998, 0]) {
+    view.element.scrollTop = at * 28
+    view.element.dispatchEvent(new Event('scroll'))
+    expect(names()).toContain(String(at + 1))
+  }
+})
+
+it('uses the row schema for hover and only describes the settled row', () => {
+  vi.useFakeTimers()
+  try {
+    open(ENTITY, { shape: { loot: { description: 'Drops' } } })
+    const schema = vi.spyOn(view.form, 'schemaAt')
+    const first = line('name').firstElementChild!
+    const second = line('loot').firstElementChild!
+    pointer(first, 'pointerover', 0, 0)
+    pointer(second, 'pointerover', 0, 0)
+    expect(schema).not.toHaveBeenCalled()
+    expect(second.hasAttribute('title')).toBe(false)
+    vi.advanceTimersByTime(180)
+    expect(first.hasAttribute('title')).toBe(false)
+    expect(second.getAttribute('title')).toContain('Drops')
+  } finally {
+    vi.useRealTimers()
+  }
 })

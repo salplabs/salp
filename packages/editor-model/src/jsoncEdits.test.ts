@@ -1,6 +1,11 @@
+import { onTexts } from '@salpland/json-source/testing'
 import { describe, expect, it } from 'vite-plus/test'
-import { jsoncNodeValue, replaceJsoncValue } from '@salpland/json-source'
-import { arrayBoneRules, objectBoneRules, putJsoncValue } from './jsoncEdits'
+import * as jsonSource from '@salpland/json-source'
+import { arrayBoneRules, objectBoneRules } from './jsoncEdits'
+import * as jsoncEdits from './jsoncEdits'
+
+const { jsoncNodeValue } = onTexts(jsonSource)
+const { putJsoncValue } = onTexts(jsoncEdits)
 
 describe('bone rules', () => {
   it('edits rules written as one object, one per bone, in no order', () => {
@@ -8,7 +13,7 @@ describe('bone rules', () => {
   // The lid opens.
   "geometry": { "identifier": "geometry.chest", "bone_visibility": { "lid": "q.block_state('open')" } }
 }`
-    const rules = objectBoneRules('/geometry', 'bone_visibility', { literal: true })
+    const rules = onTexts(objectBoneRules('/geometry', 'bone_visibility', { literal: true }))
     expect(rules.read(source)).toEqual([{ pattern: 'lid', value: "q.block_state('open')" }])
     expect(rules.ordered).toBe(false)
     let text = rules.add(source, 'latch', 'false')!
@@ -28,15 +33,17 @@ describe('bone rules', () => {
 
   it('makes the parent writable before the first rule', () => {
     const source = `{ "geometry": "geometry.chest" }`
-    const rules = objectBoneRules('/geometry', 'bone_visibility', {
-      literal: true,
-      prepare: text => {
-        const identifier = jsoncNodeValue(text, '/geometry')
-        return typeof identifier === 'string'
-          ? replaceJsoncValue(text, '/geometry', { identifier })
-          : text
-      }
-    })
+    const rules = onTexts(
+      objectBoneRules('/geometry', 'bone_visibility', {
+        literal: true,
+        prepare: text => {
+          const identifier = jsonSource.jsoncNodeValue(text, '/geometry')
+          return typeof identifier === 'string'
+            ? jsonSource.replaceJsoncValue(text, '/geometry', { identifier })
+            : text
+        }
+      })
+    )
     expect(rules.read(source)).toEqual([])
     expect(JSON.parse(rules.add(source, 'lid', 'false')!)).toEqual({
       geometry: { identifier: 'geometry.chest', bone_visibility: { lid: false } }
@@ -44,7 +51,7 @@ describe('bone rules', () => {
   })
 
   it('moves array rules only while each has its object to itself', () => {
-    const rules = arrayBoneRules('', 'rules')
+    const rules = onTexts(arrayBoneRules('', 'rules'))
     const shared = `{ "rules": [{ "*": "a", "leg": "b" }] }`
     expect(rules.movable(shared)).toBe(false)
     const single = `{ "rules": [{ "*": "a" }, { "leg": "b" }] }`

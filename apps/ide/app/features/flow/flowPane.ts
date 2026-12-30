@@ -300,8 +300,8 @@ export class FlowPane implements Host {
     const { flow, layoutFile, key } = this
     this.layoutError.set(layoutFile.error)
     const saved = layoutFile.read(key)
+    this.drafts = saved?.drafts ?? []
     if (saved) {
-      this.drafts = saved.drafts
       flow.restore(saved)
       if (saved.isOld) flow.separate()
       // The file can arrive after the entity, when everything was arranged already.

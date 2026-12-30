@@ -1,3 +1,4 @@
+import { Jsonc } from '@salpland/json-source'
 import {
   DEFAULT_PARTICLE_PREVIEW_SETTINGS,
   applyParticleEffectEdit,
@@ -49,8 +50,8 @@ type Example = {
 
 /** What applying the template would put into a new file. */
 function templateSource(template: ParticleStudioTemplate): Record<string, unknown> {
-  const text = applyParticleEffectEdit(
-    '{"particle_effect":{"description":{"identifier":"example:example"}}}',
+  const effect = applyParticleEffectEdit(
+    new Jsonc('{"particle_effect":{"description":{"identifier":"example:example"}}}'),
     {
       kind: 'template',
       template,
@@ -59,7 +60,7 @@ function templateSource(template: ParticleStudioTemplate): Record<string, unknow
       layout: PARTICLE_SPRITE_LAYOUT
     }
   )
-  return JSON.parse(text!) as Record<string, unknown>
+  return JSON.parse(effect!.source) as Record<string, unknown>
 }
 
 /**

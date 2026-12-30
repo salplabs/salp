@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vite-plus/test'
 import { json, jsonStateAfter } from '../language/json'
+import { forEachPiece } from './pieces'
 import { CHUNK_SIZE, Text } from './text'
 import { MERGE_SIZE } from './tree'
 
@@ -214,4 +215,16 @@ it('keeps adjacent chunk sharing within a source, whatever was opened before', (
   const next = Text.of('x'.repeat(length), lexer)
   expect(scanned).toBe(CHUNK_SIZE)
   expect(next.length).toBe(original.length)
+})
+
+it('visits edited pieces at their document offsets without losing split leaves', () => {
+  const text = Text.of('a'.repeat(CHUNK_SIZE * 3))
+  for (const changed of [text, text.replace(1200, 1300, text.create('inserted')), Text.of('')]) {
+    let joined = ''
+    forEachPiece(changed, (piece, offset) => {
+      expect(offset).toBe(joined.length)
+      joined += piece
+    })
+    expect(joined).toBe(changed.toString())
+  }
 })
