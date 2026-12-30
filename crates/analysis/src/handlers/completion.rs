@@ -44,7 +44,7 @@ impl Analysis {
         position: Position,
         context: Option<&CompletionContext>,
         include_documentation: bool,
-    ) -> Option<(Arc<[CompletionItem]>, bool)> {
+    ) -> Option<(Arc<Vec<CompletionItem>>, bool)> {
         let document = self.document(uri)?;
         let request = CompletionRequest {
             uri,
@@ -58,7 +58,7 @@ impl Analysis {
             return Some((items, is_incomplete));
         }
         let (items, is_incomplete) = features(document.language).completion(self, &request);
-        Some((Arc::from(items), is_incomplete))
+        Some((Arc::new(items), is_incomplete))
     }
 
     /// Recover one completion item from the request that produced it, with

@@ -521,7 +521,7 @@ fn incremental_tokens_equal_a_full_scan() {
 fn path_checkpoints_keep_linear_space_for_unclosed_arrays() {
     let source = "[".repeat(8192);
     let tokens = scan_tokens(&source);
-    let (_, _, _, checkpoints) = path::build_source_metadata(&tokens);
+    let (_, _, checkpoints) = path::build_source_metadata(&tokens);
     let frames: usize = checkpoints.iter().map(|state| state.containers.len()).sum();
     assert!(
         frames <= 2 * tokens.len(),
@@ -657,4 +657,28 @@ fn minify_drops_comments_and_whitespace_but_keeps_values() {
         crate::JsonDocument::parse(minified).root_value(),
         crate::JsonDocument::parse(source).root_value()
     );
+}
+
+#[test]
+fn same_width_scalar_edits_share_the_token_stream() {
+    let source = r#"{"k":"old","n":1}"#;
+    let index = JsonSourceIndex::scan(source);
+    let next = index
+        .try_apply_replace(&source.replace("old", "new"), 6..9, 3)
+        .unwrap();
+    assert!(std::ptr::eq(index.tokens(), next.tokens()));
+}
+
+#[test]
+fn shifted_plain_and_escaped_keys_follow_the_new_revision() {
+    let old = r#"{"first":"a","plain":2,"k\u0065y":3}"#;
+    let index = JsonSourceIndex::scan(old);
+    let at = old.rfind('3').unwrap();
+    let expected = ["first", "plain", "key"].into_iter().collect();
+    assert_eq!(index.object_keys_at_offset_str(old, at), expected);
+    let start = old.find("\"a\"").unwrap() + 2;
+    let mut next = old.to_owned();
+    next.insert(start, '😀');
+    let updated = index.try_apply_replace(&next, start..start, 4).unwrap();
+    assert_eq!(updated.object_keys_at_offset_str(&next, at + 4), expected);
 }
