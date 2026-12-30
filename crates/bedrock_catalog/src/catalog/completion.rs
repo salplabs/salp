@@ -502,17 +502,17 @@ impl BedrockResolvedSchema<'_> {
     }
 
     /// Like [`Self::properties_shared`], but materializes only the metadata
-    /// needed for property completion and filters candidate names before
-    /// looking up or building property records. Names that `propertyNames`
-    /// lists follow the declared ones.
+    /// needed for property completion, of the names that `score` keeps, and
+    /// returns each with its score. Other names are dropped before looking up
+    /// or building their records. Sorted by name.
     pub fn completion_properties<'v, I: JsonRead<'v>>(
         &self,
         path: &[JsonPathSegment],
         instance: Option<I>,
-        mut keep_name: impl FnMut(&str) -> bool,
-    ) -> Result<Vec<Arc<BedrockSchemaProperty>>, BedrockSchemaError> {
+        mut score: impl FnMut(&str) -> Option<i32>,
+    ) -> Result<Vec<ScoredProperty>, BedrockSchemaError> {
         if let Some(schema) = self.for_instance(instance) {
-            return schema.completion_properties(path, instance, keep_name);
+            return schema.completion_properties(path, instance, score);
         }
         let schema = self.root_schema(false)?;
         let mut properties = super::SharedProperties::new(false);
@@ -528,11 +528,11 @@ impl BedrockResolvedSchema<'_> {
             false,
             0,
         );
-        let mut properties = properties.into_sorted_completion(&self.catalog, &mut keep_name);
+        let mut properties = properties.into_sorted_completion(&self.catalog, &mut score);
         let declared = properties.len();
-        for name in self.listed_names(path, instance, &mut keep_name)? {
+        for name in self.listed_names(path, instance, &mut score)? {
             let known = properties[..declared]
-                .binary_search_by(|property| property.name.cmp(&name.name))
+                .binary_search_by(|(_, property)| property.name.cmp(&name.1.name))
                 .is_ok();
             if !known {
                 properties.push(name);
@@ -540,7 +540,7 @@ impl BedrockResolvedSchema<'_> {
         }
         // The editor searches this slice by name when excluding sibling keys.
         if properties.len() != declared {
-            properties.sort_unstable_by(|a, b| a.name.cmp(&b.name));
+            properties.sort_unstable_by(|(_, a), (_, b)| a.name.cmp(&b.name));
         }
         Ok(properties)
     }
@@ -734,8 +734,8 @@ impl BedrockResolvedSchema<'_> {
         &self,
         path: &[JsonPathSegment],
         instance: Option<I>,
-        keep_name: &mut dyn FnMut(&str) -> bool,
-    ) -> Result<Vec<Arc<BedrockSchemaProperty>>, BedrockSchemaError> {
+        score: &mut dyn FnMut(&str) -> Option<i32>,
+    ) -> Result<Vec<ScoredProperty>, BedrockSchemaError> {
         let (metadata, found) = self.dynamic_keys(path, instance)?;
         if metadata.property_name_values.is_empty() {
             return Ok(Vec::new());
@@ -743,7 +743,7 @@ impl BedrockResolvedSchema<'_> {
         if self.catalog.schemas.context.place.is_none() {
             return self
                 .at_place(path, instance)
-                .listed_names(path, instance, keep_name);
+                .listed_names(path, instance, score);
         }
         let names = self
             .catalog
@@ -755,15 +755,19 @@ impl BedrockResolvedSchema<'_> {
             .options
             .into_iter()
             .filter_map(|option| match option.value {
-                Value::String(name) if keep_name(&name) => Some(Arc::new(BedrockSchemaProperty {
-                    name,
-                    title: option.description.or_else(|| metadata.title.clone()),
-                    description: metadata.description.clone(),
-                    types: types.clone(),
-                    default: metadata.default.clone(),
-                    default_snippets: metadata.default_snippets.clone(),
-                    ..Default::default()
-                })),
+                Value::String(name) => {
+                    let score = score(&name)?;
+                    let property = BedrockSchemaProperty {
+                        name,
+                        title: option.description.or_else(|| metadata.title.clone()),
+                        description: metadata.description.clone(),
+                        types: types.clone(),
+                        default: metadata.default.clone(),
+                        default_snippets: metadata.default_snippets.clone(),
+                        ..Default::default()
+                    };
+                    Some((score, Arc::new(property)))
+                }
                 _ => None,
             })
             .collect())

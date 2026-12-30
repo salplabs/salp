@@ -189,18 +189,14 @@ impl LanguageFeatures for Projected {
         for kind in kinds {
             match kind {
                 CompletionKind::Property => {
-                    let Ok(properties) =
+                    let Ok(mut properties) =
                         schema.completion_properties(&path, document.root(), |name| {
-                            query.score(name).is_some()
+                            query.score(name)
                         })
                     else {
                         continue;
                     };
-                    let mut properties = properties
-                        .into_iter()
-                        .filter(|property| !property.do_not_suggest)
-                        .filter_map(|property| Some((query.score(&property.name)?, property)))
-                        .collect::<Vec<_>>();
+                    properties.retain(|(_, property)| !property.do_not_suggest);
                     properties.sort_by_key(|(score, _)| std::cmp::Reverse(*score));
                     let parent = document.root().and_then(|root| node_at_path(root, &path));
                     for (_, property) in properties {

@@ -2482,10 +2482,12 @@ fn entity_completion_properties_match_full_completion_fields_and_upgrade_cleanly
     let (instance, path) = entity_components();
     let schema = catalog.resolve_schema("entity", None).unwrap();
     let completion = schema
-        .completion_properties(&path, Some(&instance), |_| true)
+        .completion_properties(&path, Some(&instance), |name| Some(name.len() as i32))
         .unwrap();
     let filtered = schema
-        .completion_properties(&path, Some(&instance), |name| name.contains("minecraft:ph"))
+        .completion_properties(&path, Some(&instance), |name| {
+            name.contains("minecraft:ph").then_some(7)
+        })
         .unwrap();
     let full = schema
         .properties_shared(&path, Some(&instance), false)
@@ -2497,7 +2499,9 @@ fn entity_completion_properties_match_full_completion_fields_and_upgrade_cleanly
         "filtered={}",
         filtered.len()
     );
-    for (left, right) in completion.iter().zip(full.iter()) {
+    assert!(filtered.iter().all(|(score, _)| *score == 7));
+    for ((score, left), right) in completion.iter().zip(full.iter()) {
+        assert_eq!(*score, left.name.len() as i32, "{}", left.name);
         assert_eq!(left.name, right.name);
         assert_eq!(left.title, right.title, "{}", left.name);
         assert_eq!(left.description, right.description, "{}", left.name);
@@ -6603,7 +6607,8 @@ fn kept_properties_live_as_long_as_what_they_show_of_the_project() {
         let mut properties = if full {
             schema.properties_shared(&path, Some(&instance), false)
         } else {
-            schema.completion_properties(&path, Some(&instance), |_| true)
+            let scored = schema.completion_properties(&path, Some(&instance), |_| Some(0));
+            scored.map(|found| found.into_iter().map(|(_, property)| property).collect())
         }
         .unwrap()
         .into_iter();

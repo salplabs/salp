@@ -1249,9 +1249,37 @@ pub(crate) struct SharedProperties<'s> {
 struct FoundProperty<'s> {
     name: &'s str,
     schema: Schema<'s>,
-    path: u32,
-    required: bool,
+    /// The index in [`SharedProperties::paths`], above a bit that says
+    /// whether the property is required.
+    path_and_required: u32,
+    /// How well the name fits what a menu is asked for.
+    score: i32,
 }
+
+impl FoundProperty<'_> {
+    fn path(&self) -> usize {
+        (self.path_and_required >> 1) as usize
+    }
+
+    fn required(&self) -> bool {
+        self.path_and_required & 1 != 0
+    }
+
+    /// `property`, required if a branch lists it so. Menus do not show that.
+    fn record(
+        &self,
+        mut property: Arc<BedrockSchemaProperty>,
+        full: bool,
+    ) -> Arc<BedrockSchemaProperty> {
+        if full && self.required() && !property.required {
+            Arc::make_mut(&mut property).required = true;
+        }
+        property
+    }
+}
+
+/// A property and the score its name was kept with.
+pub(crate) type ScoredProperty = (i32, Arc<BedrockSchemaProperty>);
 
 impl SharedProperties<'_> {
     pub(crate) fn new(recursive: bool) -> Self {
@@ -1263,34 +1291,38 @@ impl SharedProperties<'_> {
     }
 
     pub(crate) fn into_sorted(self, catalog: &BedrockCatalog) -> Vec<Arc<BedrockSchemaProperty>> {
-        self.into_sorted_filtered(catalog, true, |_| true)
+        self.into_records(catalog, true)
+            .into_iter()
+            .map(|(_, property)| property)
+            .collect()
     }
 
+    /// The menu records of the names that `score` keeps, sorted by name.
     pub(crate) fn into_sorted_completion(
-        self,
-        catalog: &BedrockCatalog,
-        keep_name: impl FnMut(&str) -> bool,
-    ) -> Vec<Arc<BedrockSchemaProperty>> {
-        self.into_sorted_filtered(catalog, false, keep_name)
-    }
-
-    fn into_sorted_filtered(
         mut self,
         catalog: &BedrockCatalog,
-        full: bool,
-        mut keep_name: impl FnMut(&str) -> bool,
-    ) -> Vec<Arc<BedrockSchemaProperty>> {
+        mut score: impl FnMut(&str) -> Option<i32>,
+    ) -> Vec<ScoredProperty> {
         // Filtering before sorting skips non-matching names before touching
         // schema metadata or the shared shallow-property table.
-        self.found.retain(|found| keep_name(found.name));
+        self.found.retain_mut(|found| {
+            let score = score(found.name);
+            found.score = score.unwrap_or_default();
+            score.is_some()
+        });
+        self.into_records(catalog, false)
+    }
+
+    fn into_records(mut self, catalog: &BedrockCatalog, full: bool) -> Vec<ScoredProperty> {
         // Each object's properties arrive in key order, so this merges a
         // few sorted runs. Stable, so the first schema of a repeated name
         // stays in front.
         self.found.sort_by(|left, right| left.name.cmp(right.name));
         self.found.dedup_by(|later, first| {
+            let same = later.name == first.name;
             // A later branch can only make the property required.
-            first.required |= later.required && later.name == first.name;
-            later.name == first.name
+            first.path_and_required |= u32::from(same && later.required());
+            same
         });
         if self.found.is_empty() {
             return Vec::new();
@@ -1303,27 +1335,21 @@ impl SharedProperties<'_> {
                 .found
                 .iter()
                 .map(|found| {
-                    let path = &self.paths[found.path as usize];
                     let property = catalog.schema_property_arc_with_shape_mode(
                         found.name,
                         found.schema,
-                        path,
+                        &self.paths[found.path()],
                         self.recursive,
                         full,
                     );
-                    if full && found.required && !property.required {
-                        let mut owned = (*property).clone();
-                        owned.required = true;
-                        Arc::new(owned)
-                    } else {
-                        property
-                    }
+                    (found.score, found.record(property, full))
                 })
                 .collect();
         }
         // Batch lookups under one lock instead of locking the shallow table
         // once per property across hundreds of components.
-        let mut results: Vec<Option<Arc<BedrockSchemaProperty>>> = vec![None; self.found.len()];
+        let mut results: Vec<(i32, Option<Arc<BedrockSchemaProperty>>)> =
+            Vec::with_capacity(self.found.len());
         let mut misses = Vec::new();
         {
             let table = catalog.schemas.shallow_properties.lock().unwrap();
@@ -1339,24 +1365,19 @@ impl SharedProperties<'_> {
                     if let Some(slot) = hit {
                         record_reads(&slot.record.reads);
                         let property = Arc::clone(&slot.record.value);
-                        results[index] = Some(if full && found.required && !property.required {
-                            let mut owned = (*property).clone();
-                            owned.required = true;
-                            Arc::new(owned)
-                        } else {
-                            property
-                        });
+                        results.push((found.score, Some(found.record(property, full))));
                         continue;
                     }
                 }
                 misses.push(index);
+                results.push((found.score, None));
             }
         }
         if !misses.is_empty() {
             let mut inserts: Vec<ShallowSlot> = Vec::new();
             for index in misses {
                 let found = &self.found[index];
-                let path = &self.paths[found.path as usize];
+                let path = &self.paths[found.path()];
                 let (chunk, at) = found.schema.position();
                 let node = chunk
                     .is_bundled()
@@ -1377,13 +1398,7 @@ impl SharedProperties<'_> {
                         },
                     });
                 }
-                results[index] = Some(if full && found.required && !property.required {
-                    let mut owned = (*property).clone();
-                    owned.required = true;
-                    Arc::new(owned)
-                } else {
-                    property
-                });
+                results[index].1 = Some(found.record(property, full));
             }
             if !inserts.is_empty() {
                 let mut table = catalog.schemas.shallow_properties.lock().unwrap();
@@ -1419,7 +1434,7 @@ impl SharedProperties<'_> {
         }
         results
             .into_iter()
-            .map(|property| property.expect("every property resolved"))
+            .map(|(score, property)| (score, property.expect("every property resolved")))
             .collect()
     }
 }
@@ -1440,13 +1455,14 @@ impl<'s> RootPropertySink<'s> for SharedProperties<'s> {
     ) {
         // An object's properties arrive together, under one path.
         if self.paths.last().is_none_or(|last| last != schema_path) {
+            assert!(self.paths.len() <= (u32::MAX >> 1) as usize);
             self.paths.push(schema_path.to_owned());
         }
         self.found.push(FoundProperty {
             name,
             schema,
-            path: (self.paths.len() - 1) as u32,
-            required,
+            path_and_required: ((self.paths.len() - 1) as u32) << 1 | u32::from(required),
+            score: 0,
         });
     }
 }

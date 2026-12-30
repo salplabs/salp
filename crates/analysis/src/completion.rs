@@ -660,20 +660,13 @@ pub(crate) fn schema_completions(
     let location = object_path(source, offset, json_value);
     let prefix = completion_prefix(source, &replace);
     let query = salp_json::FuzzyQuery::new(&prefix);
-    let properties = catalog
+    let mut matched = catalog
         .resolve_schema(definition, validation_context)
         .and_then(|schema| {
-            schema.completion_properties(&location, json_value, |name| query.score(name).is_some())
+            schema.completion_properties(&location, json_value, |name| query.score(name))
         })
         .unwrap_or_default();
-    let mut matched = Vec::with_capacity(properties.len());
-    for property in properties {
-        if !property.do_not_suggest {
-            if let Some(score) = query.score(&property.name) {
-                matched.push((score, property));
-            }
-        }
-    }
+    matched.retain(|(_, property)| !property.do_not_suggest);
     if matched.is_empty() {
         return JsonCompletionResult::complete(Vec::new());
     }
