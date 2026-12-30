@@ -408,6 +408,8 @@ export type BinaryResourceOptions<T> = {
   revert?: () => Promise<Uint8Array | undefined>
   /** Retained documents can defer full encoding until the save boundary. */
   encodeOnCommit?: boolean
+  /** Coalesce expensive overlays while retaining each edit in history. */
+  overlayDelay?(value: T): number
 }
 
 export type ProjectBinaryResourceOptions<T> = Omit<

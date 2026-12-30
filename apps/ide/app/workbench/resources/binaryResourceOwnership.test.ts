@@ -345,3 +345,64 @@ it('owns one commit snapshot and saves its encoded revision independently of lat
     resource.dispose()
   }
 })
+
+describe('deferred binary overlays', () => {
+  it('surfaces a delayed encoder failure and publishes a later edit', async () => {
+    const resource = createBinaryResource<number>({
+      identity: 'test:deferred-failure',
+      decode: input => input[0]!,
+      encode: value => {
+        if (value === 2) throw new Error('codec failed')
+        return bytes(value)
+      },
+      clone: value => value,
+      overlayDelay: () => 60000
+    })
+    try {
+      await resource.load(bytes(1))
+      const failed = expect(resource.commit(2)).rejects.toThrow('codec failed')
+      await expect(resource.flush!()).rejects.toThrow('codec failed')
+      await failed
+      expect(resource.snapshot().error).toBe('codec failed')
+      const next = resource.commit(3)
+      await resource.flush!()
+      expect(await next).toBe(true)
+      expect(resource.snapshot().bytes).toEqual(bytes(3))
+      expect(resource.snapshot().error).toBeNull()
+    } finally {
+      resource.dispose()
+    }
+  })
+
+  it.each(['close', 'dispose', 'flush', 'timer'] as const)(
+    'handles %s with a pending edit',
+    async action => {
+      const encoded: number[] = []
+      const resource = createBinaryResource<number>({
+        identity: 'test:deferred',
+        decode: input => input[0]!,
+        encode: value => {
+          encoded.push(value)
+          return bytes(value)
+        },
+        clone: value => value,
+        overlayDelay: () => (action === 'timer' ? 5 : 60000)
+      })
+      try {
+        await resource.load(bytes(1))
+        const edit = resource.commit(2)
+        await whenSettled()
+        expect(resource.snapshot().value).toBe(2)
+        if (action !== 'timer') {
+          expect(resource.hasPendingWork!()).toBe(true)
+          await resource[action]!()
+        }
+        expect(await edit).toBe(action !== 'dispose')
+        expect(encoded).toEqual(action === 'dispose' ? [] : [2])
+        expect(resource.hasPendingWork!()).toBe(false)
+      } finally {
+        resource.dispose()
+      }
+    }
+  )
+})

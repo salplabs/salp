@@ -1,3 +1,4 @@
+import { StudioDelta } from './model/texturePixels'
 import { HistoryEntries } from '~/workbench/editor/historyEntries'
 import type { ResourceTransaction } from '@salpland/ide-core/workspace'
 import type {
@@ -426,11 +427,31 @@ export class PixelPatchHistory
   push(transition: HistoryTransition<TextureResourceState>): boolean {
     const { before, after } = transition
     if (this.current === null) this.current = cloneTextureResourceState(before)
-    const hint = this.takePatchHint(before, after)
+    const delta = after instanceof StudioDelta && after.previous === before
+    const hint = delta ? undefined : this.takePatchHint(before, after)
     if (sameTextureContent(before, after)) return false
     if (this.cursor > 0 && sameTextureContent(this.current, after)) return false
-    const patch = hint === null ? null : changedPixelRect(before.imageData, after.imageData, hint)
-    const entry = this.buildEntry(before, after, transition.label, transition.transaction, patch)
+    let entry: StoredEntry
+    if (delta) {
+      // The cursor already owns the exact previous pixels. Reading either
+      // published image here would force a full strip for every gesture.
+      const region = after.region
+      const length = region?.pixels.byteLength ?? 0
+      entry = {
+        label: transition.label,
+        transaction: transition.transaction,
+        beforeMeta: metaOf(before),
+        afterMeta: metaOf(after),
+        patch: region?.rect,
+        beforePixels: region && extractPixels(this.current.imageData, region.rect),
+        afterPixels:
+          region && new Uint8ClampedArray(region.pixels.buffer, region.pixels.byteOffset, length),
+        bytes: length * 2
+      }
+    } else {
+      const patch = hint === null ? null : changedPixelRect(before.imageData, after.imageData, hint)
+      entry = this.buildEntry(before, after, transition.label, transition.transaction, patch)
+    }
     // Entries past the cursor are discarded by `record`; `current` already is
     // the state at the cursor, so the new entry applies directly to it.
     this.current = this.applyAfter(this.current, entry)

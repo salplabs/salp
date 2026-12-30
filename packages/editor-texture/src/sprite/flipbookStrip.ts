@@ -81,6 +81,28 @@ export function patchSpriteStrip(
     return null
   }
 
+  const regions = spriteStripRegions(sprite, change, options)
+  const rgba = new Uint8ClampedArray(previous.rgba)
+  const dst = new Uint32Array(rgba.buffer)
+  let stripDirty: PixelRect | null = null
+  for (const { rect, pixels } of regions) {
+    writeStripRegion(dst, width, rect, pixels)
+    stripDirty = stripDirty ? unionPixelRect(stripDirty, rect) : rect
+  }
+  return { width, height: stripHeight, rgba, dirty: stripDirty }
+}
+
+export type StripRegion = { rect: PixelRect; pixels: Uint32Array }
+
+/** Capture changed pixels immediately, before the next gesture mutates the sprite.
+ * Callers handle structural changes with spriteToStrip. */
+export function spriteStripRegions(
+  sprite: Sprite,
+  change: SpriteChange,
+  options: Omit<CompositeOptions, 'rect' | 'out'> = {}
+): StripRegion[] {
+  const regions: StripRegion[] = []
+  const { width, height: frameHeight } = sprite
   // Most gestures edit one cel. Index by image only for multi-image changes.
   const single = change.pixels.length === 1 ? change.pixels[0] : undefined
   const byImage = single ? null : new Map<TiledImage, PixelRect>()
@@ -89,9 +111,6 @@ export function patchSpriteStrip(
       const prior = byImage.get(image)
       byImage.set(image, prior ? unionPixelRect(prior, bounds) : bounds)
     }
-  const rgba = new Uint8ClampedArray(previous.rgba)
-  const dst = new Uint32Array(rgba.buffer)
-  let stripDirty: PixelRect | null = null
   for (let frameIndex = 0; frameIndex < sprite.frames.length; frameIndex++) {
     const frame = sprite.frames[frameIndex]!
     let changed: PixelRect | undefined
@@ -115,20 +134,27 @@ export function patchSpriteStrip(
     if (!rect) continue
     const composited = compositeFrame(sprite, frame.id, { ...options, rect })
     const frameY = frameIndex * frameHeight
-    for (let row = 0; row < rect.height; row++) {
-      const srcStart = row * rect.width
-      const dstStart = (frameY + rect.y + row) * width + rect.x
-      if (rect.height === 1) dst.set(composited, dstStart)
-      else dst.set(composited.subarray(srcStart, srcStart + rect.width), dstStart)
-    }
     const stripRect: PixelRect = {
       x: rect.x,
       y: frameY + rect.y,
       width: rect.width,
       height: rect.height
     }
-    stripDirty = stripDirty ? unionPixelRect(stripDirty, stripRect) : stripRect
+    regions.push({ rect: stripRect, pixels: composited })
   }
+  return regions
+}
 
-  return { width, height: stripHeight, rgba, dirty: stripDirty }
+export function writeStripRegion(
+  dst: Uint32Array,
+  width: number,
+  rect: PixelRect,
+  composited: Uint32Array
+) {
+  for (let row = 0; row < rect.height; row++) {
+    const srcStart = row * rect.width
+    const dstStart = (rect.y + row) * width + rect.x
+    if (rect.height === 1) dst.set(composited, dstStart)
+    else dst.set(composited.subarray(srcStart, srcStart + rect.width), dstStart)
+  }
 }

@@ -1,3 +1,4 @@
+import { StudioDelta } from './model/texturePixels'
 import { escapePointerSegment, replaceJsoncValue } from '@salpland/json-source'
 import {
   createMemo,
@@ -906,6 +907,7 @@ export function acquireTextureResource(
         identity,
         path,
         clone: receiveTexture,
+        overlayDelay: value => (value instanceof StudioDelta ? 100 : 0),
         equals: sameTextureContent,
         history,
         additionalChanges: {

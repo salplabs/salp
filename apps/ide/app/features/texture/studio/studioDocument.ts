@@ -1,6 +1,11 @@
 import { createEffect, createSignal, untrack } from '@solidjs/signals'
 import { makeImageData } from '@salpland/asset-source/imageData'
-import { resolveFlipbookForTexture, type ResolvedFlipbook } from '@salpland/editor-texture'
+import {
+  unionPixelRect,
+  type PixelRect,
+  resolveFlipbookForTexture,
+  type ResolvedFlipbook
+} from '@salpland/editor-texture'
 import {
   appendFlipbookFileEntry,
   flipbookJsonPathFor,
@@ -14,7 +19,8 @@ import {
   layerFilePathFor,
   matchesFlatTexture,
   packRgba,
-  patchSpriteStrip,
+  spriteStripRegions,
+  writeStripRegion,
   resizeOffset,
   spriteFromTexture,
   spriteNeedsLayerFile,
@@ -32,7 +38,7 @@ import {
   imageDataToPngBytes,
   imageDataToPreviewUrl
 } from '~/shared/image/imageCodec'
-import { StudioSnapshot } from '../model/texturePixels'
+import { StudioDelta, StudioSnapshot } from '../model/texturePixels'
 import { isOpenedFilePath } from '~/utils/openedFiles'
 import type { ImageEditContext } from '~/shared/preview/previewContext'
 import {
@@ -107,18 +113,8 @@ export function createStudioDocument(options: StudioDocumentOptions) {
   /** The layer file is being matched to the loaded pixels; edits wait for it. */
   let restoring = false
   const [busy, setBusy] = createSignal(false)
-  /** Latest flattened strip for `token`, used to composite only dirty rects on commit. */
-  let lastStrip: { token: number; width: number; height: number; rgba: Uint8ClampedArray } | null =
-    null
-
-  function rememberStrip(revision: number, imageData: ImageData) {
-    lastStrip = {
-      token: revision,
-      width: imageData.width,
-      height: imageData.height,
-      rgba: imageData.data
-    }
-  }
+  /** Last submitted revision, including edits still in the resource queue. */
+  let lastStrip: TextureResourceState | null = null
 
   function adopt(state: TextureResourceState, layout: ResolvedFlipbook | null) {
     const { width, height, data } = state.imageData
@@ -136,7 +132,7 @@ export function createStudioDocument(options: StudioDocumentOptions) {
     redoTokens = []
     layerEncodings = new WeakMap()
     loadedLayers = null
-    rememberStrip(token, state.imageData)
+    lastStrip = state
     if (bound) cancelPendingLayers(bound)
     setDocument(next)
     flipbookFrames = next.sprite.frames.map(frame => frame.id)
@@ -215,7 +211,7 @@ export function createStudioDocument(options: StudioDocumentOptions) {
         redoTokens = kept.redoTokens
         layerEncodings = kept.layerEncodings
         loadedLayers = kept.loadedLayers
-        rememberStrip(token, state.imageData)
+        lastStrip = state
         setDocument(kept.document)
         flipbookFrames = kept.document.sprite.frames.map(frame => frame.id)
         options.replaced(kept.document.sprite)
@@ -623,24 +619,33 @@ export function createStudioDocument(options: StudioDocumentOptions) {
     const resource = options.resource()
     const state = resource?.value.value
     if (!current || !resource || !state) return
-    const previousToken = token
-    const base = lastStrip?.rgba
-    const patched =
-      change && lastStrip && lastStrip.token === previousToken
-        ? patchSpriteStrip(current.sprite, lastStrip, change)
+    const previous = lastStrip
+    const regions =
+      change && !change.structure && previous && (previous.contentRevision ?? 0) === token
+        ? spriteStripRegions(current.sprite, change)
         : null
-    const strip = patched ?? spriteToStrip(current.sprite)
+    let dirty: PixelRect | undefined
+    const fromRevision = token
     recordStep(resource, current)
-    lastStrip = { token, width: strip.width, height: strip.height, rgba: strip.rgba }
+    if (previous && regions && regions.length <= 1) {
+      lastStrip = new StudioDelta(previous, regions[0], token)
+    } else if (previous && regions) {
+      const { width, height, data } = previous.imageData
+      const rgba = data.slice()
+      const dst = new Uint32Array(rgba.buffer)
+      for (const { rect, pixels } of regions) {
+        writeStripRegion(dst, width, rect, pixels)
+        dirty = dirty ? unionPixelRect(dirty, rect) : rect
+      }
+      lastStrip = new StudioSnapshot(makeImageData(width, height, rgba), token, data, dirty)
+    } else {
+      const strip = spriteToStrip(current.sprite)
+      lastStrip = new StudioSnapshot(makeImageData(strip.width, strip.height, strip.rgba), token)
+    }
     publishing = true
     const published = resource.commit(
-      new StudioSnapshot(
-        makeImageData(strip.width, strip.height, strip.rgba),
-        token,
-        base,
-        patched?.dirty
-      ),
-      patched ? { dirty: { fromRevision: previousToken, rect: patched.dirty } } : undefined
+      lastStrip,
+      dirty ? { dirty: { fromRevision, rect: dirty } } : undefined
     )
     writeLayers()
     syncFlipbook()
@@ -697,7 +702,7 @@ export function createStudioDocument(options: StudioDocumentOptions) {
       recordStep(resource, current, mine)
       options.changed(change)
       setDocument(current)
-      lastStrip = { token: mine, width: strip.width, height: strip.height, rgba: strip.rgba }
+      lastStrip = resource.value.value
       writeLayers()
       schedulePreview()
       return true
@@ -799,10 +804,13 @@ export function createStudioDocument(options: StudioDocumentOptions) {
         if (!state || !current || disposed || pending || resource !== bound) return
         const revision = state.contentRevision ?? 0
         if (resizing && revision === resizing) return
-        if (revision === token && (revision !== 0 || lastStrip?.rgba === state.imageData.data)) {
+        if (
+          revision === token &&
+          (revision !== 0 || lastStrip?.imageData.data === state.imageData.data)
+        ) {
           publishing = false
-          // Point our strip cache at the resource's settled buffer so no extra copy is retained.
-          rememberStrip(token, state.imageData)
+          // Keep the exact resource identity for the next history transition.
+          lastStrip = state
           return
         }
         // Queued edits can publish intermediate revisions whose sprite steps
@@ -819,7 +827,7 @@ export function createStudioDocument(options: StudioDocumentOptions) {
           (stepTo(current, revision, 'undo') || stepTo(current, revision, 'redo')) &&
           (revision !== 0 || showsPixels(current, state))
         ) {
-          rememberStrip(token, state.imageData)
+          lastStrip = state
           setDocument(current)
           writeLayers()
           syncFlipbook()
