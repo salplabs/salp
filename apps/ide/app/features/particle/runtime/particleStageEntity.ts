@@ -154,6 +154,7 @@ export function createParticleStageEntity(options: {
       entity.tick(PARTICLE_STAGE_STEP)
     }
     placeParticleActor(settings, seconds, entity.object)
+    entity.object.updateMatrixWorld(true)
   }
 
   return {

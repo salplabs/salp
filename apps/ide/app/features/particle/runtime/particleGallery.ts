@@ -101,7 +101,8 @@ export function createParticleGallery(options: { still: boolean }) {
         import('~/shared/preview/scenePrimitives'),
         import('@salpland/particle-renderer')
       ])
-      if (disposed || !examples.has(example)) return
+      const isCurrent = () => !disposed && examples.has(example)
+      if (!isCurrent()) return
       const { template } = example
       const document = { path: template.value, source: templateSource(template) }
       const config = parseParticleDocument(document)
@@ -114,9 +115,11 @@ export function createParticleGallery(options: { still: boolean }) {
           run: createParticleStageRun(settings),
           anchor: new three.Group(),
           fired: null,
-          duration: Math.min(6, inferParticleDuration(config) + 1)
+          duration: Math.min(6, inferParticleDuration(config) + 1),
+          isCurrent
         })
       )
+      if (!isCurrent()) return
       const ends = Math.max(0, ...trace.lives.map(life => life.diedAt ?? 0))
       const run = createParticleStageRun(settings)
       runtime = new particles.ParticleRuntime({

@@ -99,6 +99,11 @@ export type CachedExpression = {
   program?: MolangProgram
   staticValue?: number
   hasAssignments?: boolean
+  /**
+   * How many numbers each evaluation takes from the emitter's random source.
+   * Null when that varies, or when it writes something other particles can read.
+   */
+  draws?: number | null
 }
 
 // Molang programs use dynamic paths and therefore do not capture an emitter's
@@ -146,6 +151,35 @@ export function cloneVariables(value: Record<string, MolangValue>): Record<strin
   return result
 }
 
+export function staticValue(expression: CachedExpression) {
+  return expression.literal ?? expression.staticValue
+}
+
+/**
+ * How many random numbers to take instead of evaluating an expression whose
+ * result nobody needs, or null when it has to run. `keepsWrites` is for a
+ * particle that lives on and may read what the expression assigned.
+ */
+export function skippedDraws(expression: CachedExpression, keepsWrites: boolean): number | null {
+  if (staticValue(expression) !== undefined) return 0
+  if (keepsWrites && expression.hasAssignments) return null
+  return expression.draws ?? null
+}
+
+/** `skippedDraws` of an expression by its source. */
+function countDraws(source: string, hasAssignments: boolean): number | null {
+  // Temporary values, structs of the game and the emitter's own variables are shared by all particles.
+  if (hasAssignments && /\b(?:t|temp|q|query|c|context)\s*[.[]|emitter/i.test(source)) return null
+  const draws = source.match(/(?:^|[^a-z_])(?:random|die_roll)/gi)?.length ?? 0
+  if (draws === 0) return 0
+  // Only `math.random` in plain arithmetic always runs, and always draws one number.
+  return /[?{&|]|->|\breturn\b|\bloop\b|for_each|die_roll|\b(?:q|query|c|context)\s*\./i.test(
+    source
+  )
+    ? null
+    : draws
+}
+
 /** Compile once per source, bounding literals and programs by the same budget. */
 export function compileExpression(molang: Molang, expression: string | number): CachedExpression {
   const source = typeof expression === 'number' ? String(expression) : expression.trim()
@@ -158,7 +192,12 @@ export function compileExpression(molang: Molang, expression: string | number): 
   } else {
     try {
       const program = molang.compile(source)
-      result = { program, staticValue: program.staticValue, hasAssignments: program.hasAssignments }
+      result = {
+        program,
+        staticValue: program.staticValue,
+        hasAssignments: program.hasAssignments,
+        draws: countDraws(source, program.hasAssignments)
+      }
     } catch {
       // Match the executor's safe zero result for malformed authoring expressions.
       result = { literal: 0 }
