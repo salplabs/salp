@@ -88,7 +88,7 @@ export class GpuSurface implements Surface, Canvas {
   // Each row owns only its glyphs. The GPU packs them in slot order, in
   // pages sharing one y coordinate. A wide line cannot widen its neighbors.
   readonly #glyphs: Int32Array<ArrayBuffer>[] = []
-  readonly #tops: number[] = []
+  readonly #tops = new Float64Array(MAX_ROWS)
   readonly #starts: number[] = []
   readonly #counts: number[] = []
   readonly #coveredFrom: number[] = []
@@ -212,7 +212,7 @@ export class GpuSurface implements Surface, Canvas {
     }
     this.#left = left * this.scale
     this.#visibleLeft = Math.min(Math.round(visibleLeft * this.scale), this.screen.canvas.width)
-    this.#tops.fill(NaN)
+    this.#tops.fill(Infinity)
     this.boxes = this.#boxesBelowText = this.#boxesBelowGutter = this.slots = 0
   }
 
@@ -309,20 +309,19 @@ export class GpuSurface implements Surface, Canvas {
     this.atlas.flush()
     frame[MAX_ROWS] = Math.round(this.#left)
     // A tall viewport can use larger pages without needing a larger uniform.
-    let stride = 16,
-      pages = 0
-    for (;;) {
+    let stride = 8,
+      pages
+    do {
+      stride *= 2
       pages = 0
       for (let i = 0; i < slots; i++)
-        if (Number.isFinite(this.#tops[i])) pages += Math.ceil(this.#counts[i]! / stride)
-      if (pages <= MAX_ROWS) break
-      stride *= 2
-    }
+        if (this.#tops[i]! < Infinity) pages += Math.ceil(this.#counts[i]! / stride)
+    } while (pages > MAX_ROWS)
     if (frame[MAX_ROWS + 1] !== stride) this.#starts.length = 0
     frame[MAX_ROWS + 1] = stride
     const size = pages * stride * GLYPH_FIELDS * 4
-    if (!this.#glyphBuffer || this.#glyphBuffer.size < size) {
-      const old = this.#glyphBuffer
+    const old = this.#glyphBuffer
+    if (!old || old.size < size) {
       old?.destroy()
       this.#glyphBuffer = this.#createBuffer(Math.max(size, old ? old.size * 2 : 4096))
       this.#starts.length = 0
@@ -330,7 +329,7 @@ export class GpuSurface implements Surface, Canvas {
     let page = 0
     for (let i = 0; i < slots; i++) {
       const top = this.#tops[i]!
-      if (!Number.isFinite(top)) {
+      if (top === Infinity) {
         this.#starts[i] = -1
         continue
       }
@@ -343,7 +342,7 @@ export class GpuSurface implements Surface, Canvas {
         let data = this.#glyphs[i]!
         if (data.length < length) this.#glyphs[i] = data = grow(data, length)
         data.fill(0, count * GLYPH_FIELDS, length)
-        queue.writeBuffer(this.#glyphBuffer, start * GLYPH_FIELDS * 4, data, 0, length)
+        queue.writeBuffer(this.#glyphBuffer!, start * GLYPH_FIELDS * 4, data, 0, length)
       }
       this.#starts[i] = start
     }
@@ -376,7 +375,7 @@ export class GpuSurface implements Surface, Canvas {
       pass.draw(4, boxesBelowText)
     }
     pass.setPipeline(this.programs.glyphPipeline)
-    pass.setVertexBuffer(0, this.#glyphBuffer)
+    pass.setVertexBuffer(0, this.#glyphBuffer!)
     if (pages) pass.draw(4, pages * stride)
     pass.setPipeline(this.programs.boxPipeline)
     pass.setVertexBuffer(0, this.#frameBuffer, FRAME_SIZE)

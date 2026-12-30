@@ -41,8 +41,8 @@ function open(host: Partial<Host> = {}) {
   const card = (x: number, y: number, flags = 0, parent = NONE) => {
     const node = graph.addNode(0, flags, parent)
     graph.setRowCount(node, 2)
-    graph.setRow(graph.firstRow[node]!, 0, 0, rowBits(IN, OUT))
-    graph.setRow(graph.firstRow[node]! + 1, 0, 0, rowBits(0, OUT))
+    graph.setRow(graph.firstRow[node]!, rowBits(IN, OUT))
+    graph.setRow(graph.firstRow[node]! + 1, rowBits(0, OUT))
     graph.sizeNode(node, 200, flags & FRAME ? 400 : heightOf(2))
     graph.moveNode(node, x, y)
     return node
@@ -56,7 +56,8 @@ function open(host: Partial<Host> = {}) {
     moved: vi.fn(),
     menu: vi.fn()
   }
-  const view = new GraphView(graph, { ...calls, ...host })
+  const texts = { label: vi.fn((_row: number) => ''), detail: () => '' }
+  const view = new GraphView(graph, texts, { ...calls, ...host })
   views.push(view)
   document.body.append(view.element)
   view.measure()
@@ -81,7 +82,7 @@ function open(host: Partial<Host> = {}) {
     send('pointermove', ...to, more)
     send('pointerup', ...to, more)
   }
-  return { graph, view, card, calls, send, drag }
+  return { graph, view, texts, card, calls, send, drag }
 }
 
 it('connects two cards from either end, and offers a wire that ends on the canvas', () => {
@@ -345,20 +346,26 @@ it('says where it is after the canvas was dragged, and undoes a rectangle with i
 })
 
 it('builds only visible DOM rows and restores changed labels after zooming in', () => {
-  const { view, card, graph } = open()
+  const { view, card, graph, texts } = open()
   const node = card(0, 0)
+  card(50_000, 50_000)
   view.setTheme({ kinds: [], wires: [], pins: [], dashed: [] } as unknown as Theme)
   const rows = () => view.element.querySelectorAll('.catena-card > div')
   view.lookAt(0, 0, 0.1)
   view.draw()
   expect(rows()).toHaveLength(1)
   expect(rows()[0]!.childElementCount).toBe(0)
-  graph.setRow(graph.firstRow[node]! + 1, graph.strings.id('updated'), 0, rowBits(0, OUT))
+  texts.label.mockReturnValue('updated')
+  graph.rewrite(node)
   view.draw()
   view.lookAt(0, 0, 1)
   view.draw()
   expect(rows()).toHaveLength(2)
   expect(rows()[1]!.textContent).toBe('updated')
+  // Nobody asks what is on a card that nobody sees.
+  expect(new Set(texts.label.mock.calls.map(([row]) => graph.nodeOfRow(row)))).toEqual(
+    new Set([node])
+  )
 })
 
 it('keeps the DOM camera aligned through fractional pans, zoom and layer boundaries', () => {

@@ -109,6 +109,14 @@ it('keeps the last structure while the text is broken', () => {
   expect(tape.isBroken).toBe(true)
   const b = tape.find('/minecraft:entity/events/demo:b')
   expect(document.text.slice(tape.start(b), tape.start(b) + 3)).toBe('{ "')
+  // What was there before can still be read, also inside the broken part.
+  const before = new Tape(document.text.create(SOURCE), new Strings())
+  edit(document.text.length - 4, document.text.length - 4, '{')
+  for (let entry = 0; entry < before.count; entry++) {
+    expect(tape.source(entry, true)).toBe(before.source(entry))
+    expect(tape.string(entry, true)).toBe(before.string(entry))
+  }
+  edit(document.text.length - 5, document.text.length - 4, '')
   edit(at + 12, at + 12, '{}, ')
   expect(tape.isBroken).toBe(false)
   expect(dump(tape)).toEqual(dump(new Tape(document.text, new Strings())))

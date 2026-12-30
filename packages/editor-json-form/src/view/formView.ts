@@ -250,6 +250,7 @@ export class FormView {
       if (!isFresh && line.row === row && !stale.includes(row)) continue
       line.moveTo(row * rowHeight)
       line.draw(this, row)
+      if (row === this.toolsRow) this.explain(row)
     }
     if (last - first + 1 < pool.length)
       for (const line of pool) if (line.row < first || line.row > last) line.hide()
@@ -601,8 +602,15 @@ export class FormView {
     tools.style.transform = `translateY(${row * this.rowHeight}px)`
     const canAdd = form.hasMembers(row) && form.canAdd(form.rows.entry[row]!, row)
     if (this.addButton.hidden === canAdd) this.addButton.hidden = !canAdd
+    this.explain(row)
+  }
+
+  /** Says what a row is about, once the pointer has stayed there for a moment. */
+  private explain(row: number): void {
+    clearTimeout(this.hint)
     this.hint = window.setTimeout(() => {
-      if (tools.hidden || row !== this.toolsRow) return
+      const { form, tools } = this
+      if (tools.hidden || row !== this.toolsRow || form.rows.kind[row] !== FIELD) return
       const { description } = form.schemaOf(row) ?? {}
       const name = this.showsKeys ? form.label(row) : form.nameOf(row)
       this.describe(row, description ? `${name}\n${description}` : name)

@@ -173,10 +173,10 @@ Go to Problem and Previous/Next Change without the map.
 
 ### Editing commands
 
-On desktop use Mod+Alt+Left/Right to move by a part of an identifier, adding
-Shift to select. Mod+Alt+Backspace/Delete removes one part. Mod is Command on
-Mac and Control elsewhere. For a rectangle, press Mod+K then Shift and an arrow.
-Mod+K followed by J joins lines, A/R sorts ascending/descending, T trims trailing
+On desktop press Mod+K then Left/Right to move by a part of an identifier, or use
+Mod+Alt+Shift+Left/Right to select one. Mod+Alt+Backspace/Delete removes one part.
+Mod is Command on Mac and Control elsewhere. For a rectangle, press Mod+K then
+Shift and an arrow. Mod+K followed by J joins lines, A/R sorts ascending/descending, T trims trailing
 spaces and tabs, and U/L changes case. The IDE also offers these transformations
 in the editor menu. Rebind shortcuts in Settings.
 
