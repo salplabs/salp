@@ -337,45 +337,85 @@ pub fn select_inputs(candidates: &BTreeMap<String, Revision>) -> BTreeMap<String
         .collect()
 }
 
-/// Scripts and compiler files live in the selected map. Keep data JSON by
-/// basename so a first or last mention only visits matching candidates.
+/// Data JSON in one list ordered by basename, then path. A project has
+/// thousands of them and rarely a script that names one, so they get no node
+/// each. A script edited letter by letter can mention another name with each
+/// letter, so a name finds its files with a binary search, not a walk.
+struct DataFiles(Vec<(Box<str>, Revision)>);
+
+impl DataFiles {
+    fn new(mut files: Vec<(Box<str>, Revision)>) -> Self {
+        files.sort_unstable_by(|(a, _), (b, _)| Self::key(a).cmp(&Self::key(b)));
+        files.shrink_to_fit();
+        Self(files)
+    }
+
+    fn key(path: &str) -> (&str, &str) {
+        (basename(path), path)
+    }
+
+    fn find(&self, path: &str) -> Result<usize, usize> {
+        self.0
+            .binary_search_by(|(held, _)| Self::key(held).cmp(&Self::key(path)))
+    }
+
+    fn get(&self, path: &str) -> Option<&Revision> {
+        self.find(path).ok().map(|index| &self.0[index].1)
+    }
+
+    fn set(&mut self, path: &str, text: Option<Revision>) {
+        match (self.find(path), text) {
+            (Ok(index), Some(text)) => self.0[index].1 = text,
+            (Ok(index), None) => {
+                self.0.remove(index);
+            }
+            (Err(index), Some(text)) => self.0.insert(index, (path.into(), text)),
+            (Err(_), None) => {}
+        }
+    }
+
+    /// The files called `name`.
+    fn named(&self, name: &str) -> &[(Box<str>, Revision)] {
+        let start = self.0.partition_point(|(path, _)| basename(path) < name);
+        let files = &self.0[start..];
+        &files[..files.partition_point(|(path, _)| basename(path) == name)]
+    }
+}
+
+/// Scripts, compiler files and the data JSON they mention live in the
+/// selected map; `data` holds every data JSON.
 pub struct InputSelection {
     sources: Arc<Sources>,
-    data: std::collections::HashMap<String, BTreeMap<String, Revision>>,
+    data: DataFiles,
     uses: BTreeMap<String, usize>,
 }
 
 impl InputSelection {
     pub fn new(candidates: BTreeMap<String, Revision>) -> Self {
         let mut uses = BTreeMap::new();
-        let mut data = std::collections::HashMap::<String, BTreeMap<_, _>>::new();
+        let mut data = Vec::new();
         let mut files: BTreeMap<_, _> = candidates
             .into_iter()
             .filter_map(|(path, source)| {
                 if !required(&path) {
-                    data.entry(basename(&path).to_owned())
-                        .or_default()
-                        .insert(path, source);
+                    data.push((path.into(), source));
                     return None;
                 }
                 Some((path, source))
             })
             .collect();
+        let data = DataFiles::new(data);
         for (path, source) in &files {
-            for name in json_names(path, source, |key| {
-                files.get(key).or_else(|| data.get(basename(key))?.get(key))
-            }) {
+            for name in json_names(path, source, |key| files.get(key).or_else(|| data.get(key))) {
                 *uses.entry(name).or_default() += 1;
             }
         }
         for name in uses.keys() {
-            if let Some(matches) = data.get(name) {
-                files.extend(
-                    matches
-                        .iter()
-                        .map(|(path, text)| (path.clone(), text.clone())),
-                );
-            }
+            files.extend(
+                data.named(name)
+                    .iter()
+                    .map(|(path, text)| (path.to_string(), text.clone())),
+            );
         }
         Self {
             sources: Arc::new(Sources {
@@ -411,25 +451,7 @@ impl InputSelection {
         let compiler = compiler_json(name);
         let always = compiler || is_script(path) || path == crate::ACQUIRED_SOURCES_PATH;
         if !always {
-            if let Some(text) = &text {
-                if let Some(old) = self
-                    .data
-                    .get_mut(name)
-                    .and_then(|files| files.get_mut(path))
-                {
-                    *old = text.clone();
-                } else {
-                    self.data
-                        .entry(name.to_owned())
-                        .or_default()
-                        .insert(path.to_owned(), text.clone());
-                }
-            } else if let Some(files) = self.data.get_mut(name) {
-                files.remove(path);
-                if files.is_empty() {
-                    self.data.remove(name);
-                }
-            }
+            self.data.set(path, text.clone());
             if !self.uses.contains_key(name) {
                 return false;
             }
@@ -450,7 +472,7 @@ impl InputSelection {
                 } else if required(key) {
                     self.sources.files.get(key)
                 } else {
-                    self.data.get(basename(key))?.get(key)
+                    self.data.get(key)
                 }
             })
         };
@@ -487,10 +509,11 @@ impl InputSelection {
                 *count -= 1;
                 if *count == 0 {
                     self.uses.remove(name);
-                    if let Some(matches) = self.data.get(name) {
+                    let matches = self.data.named(name);
+                    if !matches.is_empty() {
                         let files = &mut Arc::make_mut(&mut self.sources).files;
-                        for path in matches.keys() {
-                            files.remove(path);
+                        for (path, _) in matches {
+                            files.remove(&**path);
                         }
                         rediscover = true;
                     }
@@ -500,11 +523,12 @@ impl InputSelection {
                 let count = self.uses.entry(name.clone()).or_default();
                 *count += 1;
                 if *count == 1 {
-                    if let Some(matches) = self.data.get(name) {
+                    let matches = self.data.named(name);
+                    if !matches.is_empty() {
                         Arc::make_mut(&mut self.sources).files.extend(
                             matches
                                 .iter()
-                                .map(|(path, text)| (path.clone(), text.clone())),
+                                .map(|(path, text)| (path.to_string(), text.clone())),
                         );
                         rediscover = true;
                     }
@@ -1022,6 +1046,59 @@ fn capture_futures_are_send(fs: &dyn ProjectFs, captured: &BTreeMap<String, Revi
 mod tests {
     use super::*;
     use salp_fs::MemFs;
+
+    /// Any order of edits, additions and removals leaves the selection that a
+    /// project opened in its final state gets.
+    #[test]
+    fn selection_updates_match_a_fresh_selection() {
+        let mut seed = 0x2545_f491_4f6c_dd1du64;
+        let mut random = |below: usize| {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            (seed % below as u64) as usize
+        };
+        let names = ["a.json", "ab.json", "b.json", "é.json"];
+        let folders = ["", "BP/", "BP/x/", "RP/x/"];
+        let mut files = BTreeMap::new();
+        let mut live = InputSelection::new(files.clone());
+        for step in 0..3000 {
+            let folder = folders[random(4)];
+            let (path, text) = if random(3) == 0 {
+                let import = names[random(4)];
+                (
+                    format!("{folder}main.ts"),
+                    format!("import x from './{import}';"),
+                )
+            } else {
+                (format!("{folder}{}", names[random(4)]), format!("[{step}]"))
+            };
+            let text = (random(4) != 0).then(|| Revision::from(text));
+            match text.clone() {
+                Some(text) => files.insert(path.clone(), text),
+                None => files.remove(&path),
+            };
+            live.update(&path, text, &BTreeSet::new());
+            assert_eq!(live.sources().files, select_inputs(&files), "{step} {path}");
+            let fresh = InputSelection::new(files.clone());
+            assert!(live.data.0 == fresh.data.0, "{step} {path}");
+            assert_eq!(live.uses, fresh.uses, "{step} {path}");
+        }
+    }
+
+    #[test]
+    fn data_files_are_found_by_name() {
+        let files = (0..4096)
+            .map(|i| (format!("BP/entities/{i:04}.json").into(), "{}".into()))
+            .chain([("RP/entities/2048.json".into(), "{}".into())]);
+        let data = DataFiles::new(files.collect());
+        let found = data.named("2048.json");
+        assert_eq!(
+            found.iter().map(|(path, _)| &**path).collect::<Vec<_>>(),
+            ["BP/entities/2048.json", "RP/entities/2048.json"]
+        );
+        assert!(data.named("204.json").is_empty());
+    }
 
     #[tokio::test]
     async fn selection_jsdoc_keeps_import_types_in_javascript() {
