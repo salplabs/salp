@@ -9,7 +9,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::Arc;
 
 use camino::{Utf8Path, Utf8PathBuf};
-use salp_analysis::{Analysis, SweepInputs};
+use salp_analysis::{Analysis, SweepInputs, WorkspaceChanges};
 use salp_fs::ProjectFs;
 use salp_project_config::{parse_project_config, ProjectConfig, RuleSet};
 use salp_protocol::{LintDiagnostic, LintRunRequest};
@@ -241,14 +241,16 @@ impl OverlayLint {
             return Ok(());
         }
         self.apply(BTreeMap::new());
+        let mut batch = WorkspaceChanges::default();
         for (path, text) in changed {
             self.analysis
-                .apply_workspace_file_revision(&path, text.clone(), None);
+                .write_workspace_file(&mut batch, &path, text.clone(), None);
             match text {
                 Some(text) => self.base.insert(path, text),
                 None => self.base.remove(&path),
             };
         }
+        self.analysis.commit_workspace_changes(batch);
         self.baseline.clear();
         self.base_inputs = None;
         Ok(())
@@ -417,16 +419,19 @@ impl OverlayLint {
     /// Turn the changes the analysis holds into `overlay`.
     fn apply(&mut self, overlay: BTreeMap<String, Option<salp_json::Revision>>) {
         let previous = std::mem::take(&mut self.applied);
+        let mut batch = WorkspaceChanges::default();
         for path in previous.keys().filter(|path| !overlay.contains_key(*path)) {
+            let text = self.base.get(path).cloned();
             self.analysis
-                .apply_workspace_file_revision(path, self.base.get(path).cloned(), None);
+                .write_workspace_file(&mut batch, path, text, None);
         }
         for (path, text) in &overlay {
             if previous.get(path) != Some(text) {
                 self.analysis
-                    .apply_workspace_file_revision(path, text.clone(), None);
+                    .write_workspace_file(&mut batch, path, text.clone(), None);
             }
         }
+        self.analysis.commit_workspace_changes(batch);
         self.applied = overlay;
     }
 }
