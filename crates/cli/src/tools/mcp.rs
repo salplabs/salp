@@ -422,7 +422,7 @@ impl Server {
 }
 
 fn parse<T: serde::de::DeserializeOwned>(input: Value) -> Result<T> {
-    serde_json::from_value(input).map_err(|error| miette::miette!("invalid input: {error}"))
+    salp_json::from_value(input).map_err(|error| miette::miette!("invalid input: {error}"))
 }
 
 fn explain(error: &miette::Report) -> String {

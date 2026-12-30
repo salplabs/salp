@@ -824,7 +824,7 @@ fn world_title(files: &BTreeMap<String, Vec<u8>>, fallback: &str) -> String {
 }
 
 pub(crate) fn parse_languages(bytes: &[u8]) -> Result<Vec<String>, String> {
-    serde_json::from_value(parse_manifest(bytes)?).map_err(|error| error.to_string())
+    salp_json::from_value(parse_manifest(bytes)?).map_err(|error| error.to_string())
 }
 
 pub(crate) fn lang_defines(source: &str, key: &str) -> bool {

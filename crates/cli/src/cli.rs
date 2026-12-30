@@ -655,7 +655,7 @@ fn server_reload(value: &str) -> Result<ServerReload, String> {
 
 /// Parse a lowercase wire enum value, e.g. `preview` or `flat`.
 fn wire<T: serde::de::DeserializeOwned>(value: &str) -> Result<T, String> {
-    serde_json::from_value(serde_json::Value::String(value.to_ascii_lowercase()))
+    salp_json::from_value(serde_json::Value::String(value.to_ascii_lowercase()))
         .map_err(|_| format!("`{value}` is not a valid value"))
 }
 

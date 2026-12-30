@@ -66,9 +66,9 @@ impl<'de> Deserialize<'de> for ExportProfiles {
     fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         let value = serde_json::Value::deserialize(deserializer)?;
         let parsed = if value.is_array() {
-            serde_json::from_value(value).map(Self::Many)
+            salp_json::from_value(value).map(Self::Many)
         } else {
-            serde_json::from_value(value).map(Self::One)
+            salp_json::from_value(value).map(Self::One)
         };
         parsed.map_err(serde::de::Error::custom)
     }

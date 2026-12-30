@@ -349,7 +349,7 @@ impl From<salp_protocol::BuildStats> for BuildStats {
             // Wire profile is opaque JSON; engine pretty-printing uses typed profiles.
             profile: stats
                 .profile
-                .and_then(|value| serde_json::from_value(value).ok()),
+                .and_then(|value| salp_json::from_value(value).ok()),
             // Paths stay in process; the wire carries counts.
             published: Vec::new(),
         }
