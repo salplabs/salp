@@ -1,5 +1,5 @@
 import { expect, it } from 'vite-plus/test'
-import { neighbour, nodeAt, nodesIn, pinAt, Visible, wireAt, wireReach } from './geometry'
+import { neighbour, nodeAt, nodesIn, Visible, wireAt, wireReach } from './geometry'
 import { gridStep, Scene } from './scene'
 import {
   Changes,
@@ -64,8 +64,8 @@ it('finds pins, wires and nodes at a point', () => {
   const a = addCard(graph, 3)
   const b = addCard(graph, 3, 500, 200)
   const wire = graph.connect(right(graph, a, 2), left(graph, b, 1))
-  expect(pinAt(graph, 203, graph.pinY(right(graph, a, 2)), 8)).toBe(right(graph, a, 2))
-  expect(pinAt(graph, 100, 40, 8)).toBe(NONE)
+  expect(nodeAt(graph, 203, graph.pinY(right(graph, a, 2)), undefined, 8)).toBe(right(graph, a, 2))
+  expect(nodeAt(graph, 100, 40, undefined, 8)).toBe(NONE)
   const y = (graph.pinY(right(graph, a, 2)) + graph.pinY(left(graph, b, 1))) / 2
   expect(wireAt(new Scene(graph), 350, y, 4)).toBe(wire)
   expect(wireAt(new Scene(graph), 350, y + 60, 4)).toBe(NONE)
@@ -343,7 +343,7 @@ it('matches full node and pin hits across a pending move and a raised card', () 
   const check = () => {
     for (const x of [-1, 0, 100, 200, 201, 1500]) {
       expect(nodeAt(graph, x, 12, list)).toBe(nodeAt(graph, x, 12))
-      expect(pinAt(graph, x, 12, 8, list)).toBe(pinAt(graph, x, 12, 8))
+      expect(nodeAt(graph, x, 12, list, 8)).toBe(nodeAt(graph, x, 12, undefined, 8))
     }
     list.update(scene, changes)
     changes.clear()

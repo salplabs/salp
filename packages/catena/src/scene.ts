@@ -83,6 +83,42 @@ export interface Theme {
   readonly grid: string
 }
 
+/**
+ * Colors by number, for both renderers: per kind, those of all cards, per pin type and wire style.
+ * The canvas paints the parts of a card in this order.
+ */
+export const BORDER = 16
+export const ALARM = 17
+export const ACCENT = 18
+export const CARD = 19
+export const HEAD = 20
+export const TEXT = 21
+export const MUTED = 22
+export const GRID = 23
+export const PINS = 24
+export const WIRES = 56
+export const COLORS = 72
+
+export function colorsOf(theme: Theme): string[] {
+  const { kinds, border, warning, accent, card, header, text, muted, grid, pins, wires } = theme
+  const fill = (some: readonly string[], length: number, otherwise = '#0000') =>
+    Array.from({ length }, (_, at) => some[at] ?? otherwise)
+  return [
+    // A kind without a color is not invisible.
+    ...fill(kinds, BORDER, border),
+    border,
+    warning,
+    accent,
+    card,
+    header,
+    text,
+    muted,
+    grid,
+    ...fill(pins, WIRES - PINS),
+    ...fill(wires, COLORS - WIRES)
+  ]
+}
+
 export const FONT_SIZE = 12
 export const TEXT_INSET = 14
 /** Below these scales, rows and then all texts but those of frames are too small to read. */

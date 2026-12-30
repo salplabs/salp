@@ -89,7 +89,7 @@ it('moves the canvas with a stationary camera change inside the same visible lis
   scene.width = scene.height = 400
   const surface = new DomSurface(scene.graph, NO_TEXTS)
   surface.resize(400, 400, 1)
-  surface.setTheme({ kinds: [] } as unknown as Theme)
+  surface.setTheme({ kinds: [], pins: [], wires: [] } as unknown as Theme)
   surface.draw(scene)
   scene.x = 20
   surface.draw(scene)
@@ -99,31 +99,25 @@ it('moves the canvas with a stationary camera change inside the same visible lis
   surface.dispose()
 })
 
-it('does not make a DOM surface when the GPU is ready at once', async () => {
-  const surface = { element: document.createElement('i'), resize() {}, dispose() {} }
-  vi.mocked(createGpuSurface).mockReturnValueOnce(surface as unknown as GpuSurface)
-  const started = view.useGpu()
-  expect(view.isGpu).toBe(true)
-  expect([...view.element.children]).toEqual([surface.element])
-  expect(await started).toBe(true)
+it('does not make a DOM surface when the GPU is ready before the next frame', async () => {
+  const { surface } = offerGpu()
+  const dom = vi.spyOn(DomSurface.prototype, 'draw')
+  view.measure()
+  expect(await view.useGpu()).toBe(true)
+  expect(view.element.firstChild).toBe(surface.element)
+  expect(dom).not.toHaveBeenCalled()
 })
 
 it('draws far cards on the canvas in the colors of their state, and tells screen readers the names', () => {
-  class Path {
-    count = 0
-    rect() {
-      this.count++
-    }
-  }
-  vi.stubGlobal('Path2D', Path)
+  let count = 0
   const filled: [string, number][] = []
   const context = {
     canvas: { width: 400, height: 400 },
     fillStyle: '',
     measureText: () => ({ width: 10 }),
-    fill(path: Path) {
-      filled.push([context.fillStyle, path.count])
-    },
+    beginPath: () => (count = 0),
+    rect: () => count++,
+    fill: () => filled.push([context.fillStyle, count]),
     ...Object.fromEntries(
       ['setTransform', 'clearRect', 'fillRect', 'fillText', 'setLineDash', 'stroke'].map(name => [
         name,
@@ -170,5 +164,4 @@ it('draws far cards on the canvas in the colors of their state, and tells screen
   expect(surface.element.querySelectorAll('.catena-card')).toHaveLength(0)
   expect(surface.element.querySelector('canvas')!.innerText.trim()).toBe('name 0')
   surface.dispose()
-  vi.unstubAllGlobals()
 })

@@ -7,31 +7,18 @@ import {
   type Screen
 } from '@salpland/gpu'
 import { type Changes, FRAME, type Graph, NONE, PIN_MASK, type Texts } from '../graph'
-import { FONT_SIZE, gridStep, HEADERS_SCALE, type Scene, type Surface, type Theme } from '../scene'
-import type { SlotSet } from '../slots'
+import { colorsOf, FONT_SIZE, gridStep, HEADERS_SCALE, type Scene, type Surface, type Theme } from '../scene'
 import { BOLD, type Glyphs, glyphsOf } from '../text'
-import { type Atlas, Font, readback, sizeAt } from './atlas'
+import { type Atlas, atlasOf, readback, sizeAt } from './atlas'
 import { Letters } from './letters'
-import {
-  CARD,
-  COLORS,
-  GLYPH,
-  KINDS,
-  PINS,
-  SCENE_SIZE,
-  SETTINGS,
-  SHADER,
-  WIRE_STEPS,
-  WIRES
-} from './shader'
+import { Mirror } from './mirror'
+import { GLYPH, SCENE_SIZE, SETTINGS, SHADER, WIRE_STEPS } from './shader'
 
 const DEPTH_FORMAT = 'depth32float'
 /** Glyphs that are out of sight cost the GPU less than another call to draw. */
 const LARGEST_GAP = 3000
 /** The same for pins, which are worth less: a card far from all others must not cost much. */
 const LARGEST_PIN_GAP = 256
-/** With more changed places than this, one large upload is cheaper than many small ones. */
-const MOST_UPLOADS = 64
 
 /** In the same order as the parallel compilation below. */
 const enum Pipeline {
@@ -39,14 +26,11 @@ const enum Pipeline {
   Cards,
   Pins,
   Wires,
-  Loose,
-  Letters,
-  Marquee
+  Letters
 }
 type Programs = Awaited<ReturnType<typeof compile>>
 
 const compiling = new WeakMap<Gpu, Promise<Programs>>()
-let ready: Programs | undefined
 
 async function load(): Promise<Programs | null> {
   const gpu = await connectGpu()
@@ -54,78 +38,63 @@ async function load(): Promise<Programs | null> {
   let programs = compiling.get(gpu)
   if (!programs) compiling.set(gpu, (programs = compile(gpu)))
   const compiled = await programs
-  return connected === gpu ? (ready = compiled) : null
+  return connected === gpu ? compiled : null
 }
 
 /**
- * A surface that the GPU draws, or null where that is not possible. At once if the GPU is ready, so
- * that the DOM has nothing to do.
+ * A surface that the GPU draws, or null where that is not possible. If the GPU is ready, that is
+ * before the next frame, so the DOM has nothing to do.
  */
-export function createGpuSurface(
-  graph: Graph,
-  texts: Texts
-): GpuSurface | Promise<GpuSurface | null> {
-  if (ready && ready.gpu === connected) return new GpuSurface(ready, graph, texts)
-  return load().then(programs => programs && new GpuSurface(programs, graph, texts))
+export async function createGpuSurface(graph: Graph, texts: Texts): Promise<GpuSurface | null> {
+  const programs = await load()
+  return programs && new GpuSurface(programs, graph, texts)
 }
 
-/** Compiles the programs, and measures and draws the letters of English, a few per frame. */
-export async function prepareGpu(family: string): Promise<void> {
-  const programs = await load()
+/**
+ * Does what the first graph would have to wait for otherwise, for the font of its theme. To be called
+ * when the code of an editor has loaded. A graph that opens before this is done works all the same.
+ */
+export async function prepareGraph(font: string, usesGpu: boolean): Promise<void> {
+  const glyphs = glyphsOf(font)
+  // The first letter has the browser find and read the font.
+  glyphs.glyph('a', 0)
+  const programs = usesGpu && (await load())
   if (!programs) return
-  const font = fontOf(programs, glyphsOf(family))
-  const size = sizeAt(1, devicePixelRatio)
-  const atlas = font.find(size) ?? font.add(size)
+  // The letters of English at their own size, and at the smallest one, which an overview has.
+  const atlases = [1, 0].map(scale => atlasOf(programs, glyphs, sizeAt(scale, devicePixelRatio))!)
   for (let code = 32; code < 127; code++) {
     const letter = String.fromCharCode(code)
-    font.glyphs.glyph(letter, 0)
-    font.glyphs.glyph(letter, BOLD)
-    if (code % 16) continue
-    await new Promise(requestAnimationFrame)
-    atlas.fill(false)
+    glyphs.glyph(letter, 0)
+    glyphs.glyph(letter, BOLD)
+    // A few per frame.
+    if (code % 16 !== 14) continue
+    for (const atlas of atlases) {
+      await new Promise(requestAnimationFrame)
+      atlas.fill(false)
+    }
   }
-  atlas.fill(false)
-}
-
-function fontOf(programs: Programs, glyphs: Glyphs): Font {
-  if (programs.font?.glyphs !== glyphs) {
-    programs.font?.clear()
-    programs.font = new Font(programs.gpu.device, glyphs)
-  }
-  return programs.font
 }
 
 async function compile(gpu: Gpu) {
   const { device, format } = gpu
   const module = device.createShaderModule({ code: SHADER })
   const { VERTEX, FRAGMENT } = GPUShaderStage
-  const storage = (binding: number): GPUBindGroupLayoutEntry => ({
-    binding,
-    visibility: VERTEX,
-    buffer: { type: 'read-only-storage' }
-  })
-  const sceneLayout = device.createBindGroupLayout({
+  const layout = device.createBindGroupLayout({
     entries: [
       { binding: 0, visibility: VERTEX | FRAGMENT, buffer: {} },
-      storage(1),
-      storage(2),
-      storage(3),
-      storage(4)
+      ...[1, 2, 3, 4, 5].map((binding): GPUBindGroupLayoutEntry => ({
+        binding,
+        visibility: VERTEX,
+        buffer: { type: 'read-only-storage' }
+      })),
+      { binding: 6, visibility: FRAGMENT, texture: {} },
+      { binding: 7, visibility: FRAGMENT, sampler: {} }
     ]
   })
-  const glyphLayout = device.createBindGroupLayout({
-    entries: [
-      { binding: 0, visibility: FRAGMENT, texture: {} },
-      { binding: 1, visibility: FRAGMENT, sampler: {} },
-      storage(2)
-    ]
-  })
-  const layout = device.createPipelineLayout({ bindGroupLayouts: [sceneLayout] })
-  const letterLayout = device.createPipelineLayout({ bindGroupLayouts: [sceneLayout, glyphLayout] })
   const blend = { srcFactor: 'one', dstFactor: 'one-minus-src-alpha' } as const
   const create = (name: string, attribute?: GPUVertexFormat) =>
     device.createRenderPipelineAsync({
-      layout: name === 'letter' ? letterLayout : layout,
+      layout: device.createPipelineLayout({ bindGroupLayouts: [layout] }),
       vertex: {
         module,
         entryPoint: `${name}Vertex`,
@@ -141,15 +110,14 @@ async function compile(gpu: Gpu) {
       },
       fragment: {
         module,
-        entryPoint: `${name === 'loose' ? 'wire' : name}Color`,
+        entryPoint: `${name}Color`,
         targets: [{ format, blend: { color: blend, alpha: blend } }]
       },
       primitive: { topology: 'triangle-strip' },
       depthStencil: {
         format: DEPTH_FORMAT,
         depthWriteEnabled: name === 'card',
-        depthCompare:
-          name === 'pin' || name === 'letter' || name === 'card' ? 'greater-equal' : 'always'
+        depthCompare: 'greater-equal'
       }
     })
   const pipelines = await Promise.all([
@@ -157,11 +125,8 @@ async function compile(gpu: Gpu) {
     create('card', 'uint32'),
     create('pin'),
     create('wire', 'sint32x3'),
-    create('loose'),
-    create('letter', 'uint32x3'),
-    create('marquee')
+    create('letter', 'uint32x3')
   ])
-  const sampler = device.createSampler({ magFilter: 'linear', minFilter: 'linear' })
   const surfaces = new Set<GpuSurface>()
   // Only once, because the connection would hold on to every graph that listens to it by itself.
   void device.lost.then(() => {
@@ -169,67 +134,10 @@ async function compile(gpu: Gpu) {
   })
   return {
     gpu,
-    font: undefined as Font | undefined,
-    sceneLayout,
-    glyphLayout,
+    atlases: [] as Atlas[],
+    layout,
     pipelines,
-    sampler,
     surfaces
-  }
-}
-
-/** A buffer of the GPU that follows an array of the graph. */
-class Mirror {
-  buffer!: GPUBuffer
-
-  constructor(
-    private readonly device: GPUDevice,
-    private readonly usage: number
-  ) {}
-
-  /** Create at first use, when the actual column size is known. */
-  fit(data: Float32Array | Int32Array): boolean {
-    if (this.buffer && data.byteLength <= this.buffer.size) return false
-    this.buffer?.destroy()
-    this.buffer = this.device.createBuffer({
-      size: data.byteLength,
-      usage: this.usage | GPUBufferUsage.COPY_DST
-    })
-    return true
-  }
-
-  /** Uploads `fields` numbers per slot, for the slots that changed. */
-  send(
-    data: Float32Array<ArrayBuffer> | Int32Array<ArrayBuffer>,
-    slots: SlotSet,
-    fields: number
-  ): boolean {
-    const { queue } = this.device
-    const { list, count } = slots
-    if (this.fit(data)) {
-      queue.writeBuffer(this.buffer, 0, data)
-      return true
-    }
-    if (!count) return false
-    if (count > MOST_UPLOADS) {
-      let first = list[0]!
-      let last = first
-      for (let at = 1; at < count; at++) {
-        const slot = list[at]!
-        if (slot < first) first = slot
-        else if (slot > last) last = slot
-      }
-      queue.writeBuffer(
-        this.buffer,
-        first * fields * 4,
-        data,
-        first * fields,
-        (last - first + 1) * fields
-      )
-    } else
-      for (let at = 0; at < count; at++)
-        queue.writeBuffer(this.buffer, list[at]! * fields * 4, data, list[at]! * fields, fields)
-    return false
   }
 }
 
@@ -238,13 +146,13 @@ export class GpuSurface implements Surface {
   /** Called once the GPU is no longer there. */
   onLost: (() => void) | undefined
 
+  readonly #programs: Programs
   readonly #device: GPUDevice
   readonly #changes: Changes
   #screen: Screen | undefined
   /** Stays below the new one until that has something to show. */
   #lastScreen: Screen | undefined
   #depth: GPUTexture | undefined
-  #depthView: GPUTextureView | undefined
   #width = 0
   #height = 0
   #density = 1
@@ -252,17 +160,17 @@ export class GpuSurface implements Surface {
   readonly #settings = new ArrayBuffer(SCENE_SIZE)
   readonly #floats = new Float32Array(this.#settings)
   readonly #ints = new Int32Array(this.#settings)
-  readonly #uniform: GPUBuffer
+  readonly #uniform: Mirror
   /** Boxes, looks, parents and rows, in the order of the shader. */
   readonly #tables: readonly Mirror[]
   readonly #visible: Mirror
   readonly #letters: Mirror
-  #sceneGroup: GPUBindGroup | undefined
+  /** What the shader reads. */
+  #group: GPUBindGroup | undefined
+  #revision = 0
 
-  #font: Font | undefined
+  #glyphs: Glyphs | undefined
   #atlas: Atlas | undefined
-  #glyphGroup: GPUBindGroup | undefined
-  #glyphRevision = -1
 
   readonly #texts: Letters
 
@@ -284,158 +192,115 @@ export class GpuSurface implements Surface {
   readonly #commands: GPUCommandBuffer[] = []
 
   constructor(
-    private readonly programs: Programs,
+    programs: Programs,
     private readonly graph: Graph,
     texts: Texts
   ) {
     const { device } = programs.gpu
+    this.#programs = programs
     this.#device = device
     programs.surfaces.add(this)
     this.#changes = graph.watch()
     this.element.style.cssText = 'position:absolute;inset:0;overflow:hidden;pointer-events:none'
-    const { STORAGE, VERTEX, UNIFORM } = GPUBufferUsage
-    this.#uniform = device.createBuffer({
-      size: SCENE_SIZE,
-      usage: UNIFORM | GPUBufferUsage.COPY_DST
-    })
-    this.#tables = [0, 1, 2, 3].map(() => new Mirror(device, STORAGE))
-    this.#visible = new Mirror(device, VERTEX)
+    this.#uniform = new Mirror(device)
+    this.#visible = new Mirror(device)
+    this.#letters = new Mirror(device)
+    this.#tables = [0, 1, 2, 3].map(() => new Mirror(device, () => (this.#group = undefined)))
+    this.#uniform.fit(this.#floats)
     this.#texts = new Letters(graph, texts)
-    this.#letters = new Mirror(device, VERTEX)
   }
 
   setTheme(theme: Theme): void {
-    const colors = new Array<string>(COLORS).fill('#0000')
-    const put = (first: number, some: readonly string[]) =>
-      some.forEach((color, index) => (colors[first + index] = color))
-    // In the order of the shader, from CARD to GRID.
-    put(CARD, [
-      theme.card,
-      theme.header,
-      theme.border,
-      theme.text,
-      theme.muted,
-      theme.accent,
-      theme.warning,
-      theme.grid
-    ])
-    put(KINDS, theme.kinds)
-    put(PINS, theme.pins)
-    put(WIRES, theme.wires)
-    this.#floats.set(readColors(colors), SETTINGS)
+    this.#floats.set(readColors(colorsOf(theme)), SETTINGS)
     this.#ints[7] = theme.dashed.reduce(
-      (bits, isDashed, style) => bits | (Number(isDashed) << style),
+      (bits, isDashed, style) => bits | (+isDashed << style),
       0
     )
-    this.#device.queue.writeBuffer(this.#uniform, SETTINGS * 4, this.#floats, SETTINGS)
-    if (this.#font?.glyphs.family !== theme.font) this.#useFont(glyphsOf(theme.font))
+    this.#device.queue.writeBuffer(this.#uniform.buffer, SETTINGS * 4, this.#floats, SETTINGS)
+    if (this.#glyphs?.family !== theme.font) this.#useFont(glyphsOf(theme.font))
   }
 
   readFont(): void {
-    const old = this.#font?.glyphs
+    const old = this.#glyphs
     if (old) this.#useFont(glyphsOf(old.family, old))
   }
 
   /** Lays out all texts again, because the font changed. */
   #useFont(glyphs: Glyphs): void {
-    const isFirst = !this.#font
-    this.#leaveFont()
-    this.#font = fontOf(this.programs, glyphs)
-    if (isFirst) return
-    const { order, nodeCount } = this.graph
-    for (let at = 0; at < nodeCount; at++) this.#changes.contents.add(order[at]!)
+    this.#useAtlas()
+    this.#glyphs = glyphs
+    for (let node = 0; node < this.graph.nodeEnd; node++) this.#changes.contents.add(node)
   }
 
-  #leaveFont(): void {
+  /** The next graph starts with the letters of this one, so they stay for a while. */
+  #useAtlas(atlas?: Atlas): void {
+    if (atlas) atlas.users++
     if (this.#atlas) this.#atlas.users--
-    this.#atlas = undefined
-    // The next graph starts with the letters of this one, unless the font is another one by now.
-    if (this.#font !== this.programs.font) this.#font?.clear()
+    this.#atlas = atlas
+    this.#group = undefined
   }
 
   resize(width: number, height: number, density: number): void {
     this.#density = density
     this.#width = Math.max(1, Math.round(width * density))
     this.#height = Math.max(1, Math.round(height * density))
-    if (this.#screen?.fits(this.#width, this.#height)) {
-      this.#sizeCanvas()
-      return
+    if (!this.#screen?.fits(this.#width, this.#height)) {
+      if (this.#lastScreen) this.#screen?.dispose()
+      else this.#lastScreen = this.#screen
+      const { canvas } = (this.#screen = takeScreen(this.#programs.gpu, this.#width, this.#height))
+      this.element.append(canvas)
+      this.#depth?.destroy()
+      this.#depth = this.#device.createTexture({
+        size: [canvas.width, canvas.height],
+        format: DEPTH_FORMAT,
+        // The pass clears and discards depth. Tile GPUs may keep it entirely on chip.
+        usage: GPUTextureUsage.RENDER_ATTACHMENT | (GPUTextureUsage.TRANSIENT_ATTACHMENT ?? 0)
+      })
+      this.#depthAttachment.view = this.#depth.createView()
     }
-    if (this.#lastScreen) this.#screen?.dispose()
-    else this.#lastScreen = this.#screen
-    const screen = (this.#screen = takeScreen(this.programs.gpu, this.#width, this.#height))
-    const { canvas } = screen
-    this.#sizeCanvas()
-    this.element.append(canvas)
-    this.#depth?.destroy()
-    this.#depth = this.#device.createTexture({
-      size: [canvas.width, canvas.height],
-      format: DEPTH_FORMAT,
-      // The pass clears and discards depth. Tile GPUs may keep it entirely on chip.
-      usage: GPUTextureUsage.RENDER_ATTACHMENT | (GPUTextureUsage.TRANSIENT_ATTACHMENT ?? 0)
-    })
-    this.#depthView = this.#depth.createView()
-  }
-
-  #sizeCanvas(): void {
     const { canvas } = this.#screen!
-    canvas.style.width = `${canvas.width / this.#density}px`
-    canvas.style.height = `${canvas.height / this.#density}px`
+    canvas.style.width = `${canvas.width / density}px`
+    canvas.style.height = `${canvas.height / density}px`
   }
 
   draw(scene: Scene, isRepeat: boolean): boolean {
-    const { pipelines } = this.programs
+    const { pipelines } = this.#programs
     const screen = this.#screen
-    const font = this.#font
+    const glyphs = this.#glyphs
     const device = this.#device
-    if (!screen || !font) return false
+    if (!screen || !glyphs) return false
     const list = scene.visible
     const count = this.#cull(scene)
     const labels = scene.scale < HEADERS_SCALE ? this.#shownFrames : count
     this.#texts.change(this.#changes.contents)
-    this.#texts.layout(list.data, labels, font.glyphs)
-    if (!this.#sceneGroup || !this.#changes.isEmpty || this.#texts.changed.length) this.#upload()
-    const isSharp = this.#pickAtlas(scene, font)
+    this.#texts.layout(list.data, labels, glyphs)
+    if (!this.#group || !this.#changes.isEmpty || this.#texts.changed.length) this.#upload()
+    const isSharp = this.#pickAtlas(scene, glyphs)
     this.#writeSettings(scene, isSharp)
 
     const encoder = device.createCommandEncoder()
     if (!isRepeat) screen.outdate()
-    const texture = screen.nextTexture()
-    this.#attachment.view = texture.createView()
-    this.#depthAttachment.view = this.#depthView!
+    this.#attachment.view = screen.nextTexture().createView()
     const pass = encoder.beginRenderPass(this.#pass)
     pass.setViewport(0, 0, this.#width, this.#height, 0, 1)
-    pass.setBindGroup(0, this.#sceneGroup!)
-    pass.setPipeline(pipelines[Pipeline.Grid])
+    const use = (pipeline: Pipeline, buffer = this.#visible.buffer, offset = 0) => {
+      pass.setPipeline(pipelines[pipeline])
+      pass.setVertexBuffer(0, buffer, offset)
+    }
+    pass.setBindGroup(0, this.#group!)
+    use(Pipeline.Grid)
     pass.draw(4)
-    pass.setPipeline(pipelines[Pipeline.Cards])
-    pass.setVertexBuffer(0, this.#visible.buffer)
     const frames = this.#shownFrames
-    if (frames) pass.draw(4, frames)
-    if (list.end > count) {
-      pass.setPipeline(pipelines[Pipeline.Wires])
-      pass.setVertexBuffer(0, this.#visible.buffer, count * 4)
-      pass.draw((WIRE_STEPS + 1) * 2, (list.end - count) / 3)
-    }
-    if (count > frames) {
-      pass.setPipeline(pipelines[Pipeline.Cards])
-      pass.setVertexBuffer(0, this.#visible.buffer)
-      pass.draw(4, count - frames, 0, frames)
-    }
-    pass.setPipeline(pipelines[Pipeline.Pins])
+    use(Pipeline.Cards)
+    pass.draw(4, frames)
+    use(Pipeline.Wires, undefined, count * 4)
+    pass.draw((WIRE_STEPS + 1) * 2, (list.end - count) / 3)
+    use(Pipeline.Cards)
+    pass.draw(4, count - frames, 0, frames)
+    use(Pipeline.Pins)
     if (scene.scale > 0.2) this.#drawPins(pass, list.data, count)
-    pass.setPipeline(pipelines[Pipeline.Letters])
-    pass.setBindGroup(1, this.#glyphGroup!)
-    pass.setVertexBuffer(0, this.#letters.buffer)
+    use(Pipeline.Letters, this.#letters.buffer)
     this.#drawLetters(pass, list.data, labels)
-    if (scene.wirePin !== NONE) {
-      pass.setPipeline(pipelines[Pipeline.Loose])
-      pass.draw((WIRE_STEPS + 1) * 2)
-    }
-    if (scene.right > scene.left) {
-      pass.setPipeline(pipelines[Pipeline.Marquee])
-      pass.draw(4)
-    }
     pass.end()
     this.#commands[0] = encoder.finish()
     device.queue.submit(this.#commands)
@@ -451,14 +316,13 @@ export class GpuSurface implements Surface {
   }
 
   dispose(): void {
-    this.programs.surfaces.delete(this)
+    this.#programs.surfaces.delete(this)
     this.graph.unwatch(this.#changes)
-    if (this.#screen) returnScreen(this.programs.gpu, this.#screen)
+    if (this.#screen) returnScreen(this.#programs.gpu, this.#screen)
     this.#lastScreen?.dispose()
     this.#depth?.destroy()
-    this.#uniform.destroy()
-    for (const mirror of [...this.#tables, this.#visible, this.#letters]) mirror.buffer?.destroy()
-    this.#leaveFont()
+    for (const mirror of [this.#uniform, this.#visible, this.#letters, ...this.#tables]) mirror.buffer?.destroy()
+    this.#useAtlas()
     this.element.remove()
   }
 
@@ -522,19 +386,10 @@ export class GpuSurface implements Surface {
     const { queue } = this.#device
     const [boxes, looks, parents, rows] = tables as [Mirror, Mirror, Mirror, Mirror]
     // Grow and initialize only the columns that ran out of room.
-    let fresh = boxes.send(graph.box, nodes, 4)
-    fresh = looks.send(graph.look, nodes, 2) || fresh
-    if (changes.order) fresh = parents.send(graph.parent, nodes, 1) || fresh
-    fresh = rows.send(graph.row, changes.rows, 2) || fresh
-    if (fresh) {
-      this.#sceneGroup = this.#device.createBindGroup({
-        layout: this.programs.sceneLayout,
-        entries: [this.#uniform, ...tables.map(({ buffer }) => buffer)].map((buffer, binding) => ({
-          binding,
-          resource: { buffer }
-        }))
-      })
-    }
+    boxes.send(graph.box, nodes, 4)
+    looks.send(graph.look, nodes, 2)
+    if (changes.order) parents.send(graph.parent, nodes, 1)
+    rows.send(graph.row, changes.rows, 2)
     const { data, changed } = this.#texts
     if (this.#letters.fit(data)) queue.writeBuffer(this.#letters.buffer, 0, data)
     else
@@ -547,33 +402,26 @@ export class GpuSurface implements Surface {
   }
 
   /** Returns whether the glyphs are in the size that they are shown in. */
-  #pickAtlas(scene: Scene, font: Font): boolean {
+  #pickAtlas(scene: Scene, glyphs: Glyphs): boolean {
     const size = sizeAt(scene.scale, this.#density)
     const current = this.#atlas
-    let next = current?.size === size ? current : font.find(size)
     // While the camera moves, glyphs in a similar size are good enough.
     const isUsable = current && size < current.size * 1.6 && size > current.size * 0.45
-    if (!next && !(scene.isMoving && isUsable)) next = font.add(size)
+    const next = atlasOf(this.#programs, glyphs, size, !(scene.isMoving && isUsable))
     next?.fill(!current)
     if (current && current !== next && !current.isComplete) current.fill(true)
-    if (next?.isComplete) this.#atlas = next
-    this.#atlas ??= next!
-    const atlas = this.#atlas
-    if (atlas !== current) {
-      atlas.users++
-      if (current) current.users--
-    }
-    if (atlas !== current || atlas.revision !== this.#glyphRevision) {
-      this.#glyphRevision = atlas.revision
-      this.#glyphGroup = this.#device.createBindGroup({
-        layout: this.programs.glyphLayout,
-        entries: [
-          { binding: 0, resource: atlas.texture.createView() },
-          { binding: 1, resource: this.programs.sampler },
-          { binding: 2, resource: { buffer: atlas.places } }
-        ]
-      })
-    }
+    const atlas = next?.isComplete || !current ? next! : current
+    if (atlas !== current) this.#useAtlas(atlas)
+    if (this.#revision !== atlas.revision) this.#group = undefined
+    this.#revision = atlas.revision
+    this.#group ??= this.#device.createBindGroup({
+      layout: this.#programs.layout,
+      entries: [
+        ...[this.#uniform, ...this.#tables, atlas.places].map(({ buffer }) => ({ buffer })),
+        atlas.texture.createView(),
+        this.#device.createSampler({ magFilter: 'linear', minFilter: 'linear' })
+      ].map((resource, binding) => ({ binding, resource }))
+    })
     return atlas.size === size
   }
 
@@ -582,7 +430,7 @@ export class GpuSurface implements Surface {
     const floats = this.#floats
     const ints = this.#ints
     const density = this.#density
-    const atlas = this.#atlas
+    const atlas = this.#atlas!
     const scale = scene.scale * density
     floats[0] = this.#width
     floats[1] = this.#height
@@ -591,29 +439,22 @@ export class GpuSurface implements Surface {
     floats[4] = scale
     floats[5] = density
     const isStill = isSharp && !scene.isMoving && scene.scale >= 0.5
-    floats[6] = isStill ? 1 : 0
+    floats[6] = +isStill
     ints[8] = scene.hoveredNode
     ints[9] = scene.hoveredPin
     ints[10] = scene.hoveredWire
     ints[11] = scene.selectedWire
     ints[12] = scene.wirePin
     ints[13] = scene.wireTarget
-    floats[14] = scene.wireX
-    floats[15] = scene.wireY
+    // Without a selected row, this is the header, which never is.
+    ints[14] = graph.nodeOfRow(scene.selectedRow)
+    ints[15] = graph.indexOfRow(scene.selectedRow)
     ints[16] = scene.legalTypes
-    floats[17] = isStill ? 1 : (scale * FONT_SIZE) / atlas!.size
-    floats[18] = atlas!.baseline
-    ints[19] = PINS + (scene.wirePin === NONE ? 0 : graph.pinType(scene.wirePin))
-    floats[20] = scene.left
-    floats[21] = scene.top
-    floats[22] = scene.right
-    floats[23] = scene.bottom
-    const { selectedRow } = scene
-    ints[24] = selectedRow === NONE ? NONE : graph.nodeOfRow(selectedRow)
-    ints[25] = selectedRow === NONE ? NONE : graph.indexOfRow(selectedRow)
-    ints[26] = scene.movedWire
-    floats[27] = gridStep(scene.scale) * density
-    this.#device.queue.writeBuffer(this.#uniform, 0, this.#settings, 0, SETTINGS * 4)
+    floats[17] = isStill ? 1 : (scale * FONT_SIZE) / atlas.size
+    floats[18] = atlas.baseline
+    ints[19] = scene.movedWire
+    floats[20] = gridStep(scene.scale) * density
+    this.#device.queue.writeBuffer(this.#uniform.buffer, 0, this.#settings, 0, SETTINGS * 4)
   }
 
   /** One call to draw for all visible nodes whose glyphs are close to each other in memory. */

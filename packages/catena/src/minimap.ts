@@ -1,11 +1,16 @@
 import { FRAME, HIDDEN, kindOf, SELECTED } from './graph'
 import { boundsOf } from './geometry'
-import type { Theme } from './scene'
+import { ACCENT, colorsOf, type Theme } from './scene'
+import { Shapes } from './shapes'
 import type { GraphView } from './view'
 
 /** The picture is drawn again this often at most while cards move. */
 const REDRAW_MS = 100
+const WIDTH = 200
+const HEIGHT = 130
 const MARGIN = 6
+/** Shapes of cards count from here on, above those of frames. */
+const COLORED = 32
 
 /**
  * Shows the whole graph in a corner. Moving the camera moves one element. The picture is only drawn
@@ -16,6 +21,8 @@ export class Minimap {
   readonly #canvas = document.createElement('canvas')
   readonly #window = document.createElement('div')
   readonly #context = this.#canvas.getContext('2d')
+  readonly #shapes = new Shapes()
+  #colors: string[] = []
   #revision = -1
   #timer: ReturnType<typeof setTimeout> | undefined
   #drawnAt = -Infinity
@@ -25,15 +32,13 @@ export class Minimap {
 
   constructor(
     private readonly view: GraphView,
-    private theme: Theme,
-    private readonly width = 200,
-    private readonly height = 130
+    theme: Theme
   ) {
     const { element } = this
     const canvas = this.#canvas
     const frame = this.#window
-    element.style.cssText = `position:relative;width:${width}px;height:${height}px;overflow:hidden;touch-action:none;cursor:pointer`
-    canvas.style.cssText = `width:${width}px;height:${height}px;display:block`
+    element.style.cssText = `position:relative;width:${WIDTH}px;height:${HEIGHT}px;overflow:hidden;touch-action:none;cursor:pointer`
+    canvas.style.cssText = `width:${WIDTH}px;height:${HEIGHT}px;display:block`
     frame.style.cssText =
       'position:absolute;left:0;top:0;box-sizing:border-box;border-radius:3px;transform-origin:0 0;pointer-events:none'
     element.append(canvas, frame)
@@ -43,7 +48,7 @@ export class Minimap {
   }
 
   setTheme(theme: Theme): void {
-    this.theme = theme
+    this.#colors = colorsOf(theme)
     this.#window.style.border = `1.5px solid ${theme.accent}`
     this.#drawnAt = -Infinity
     this.#revision = -1
@@ -70,7 +75,7 @@ export class Minimap {
     const y = (scene.y - this.#top) * this.#scale
     const width = (scene.width / scene.scale) * this.#scale
     const height = (scene.height / scene.scale) * this.#scale
-    this.#window.style.transform = `translate(${x.toFixed(1)}px,${y.toFixed(1)}px)`
+    this.#window.style.transform = `translate(${x}px,${y}px)`
     this.#window.style.width = `${width}px`
     this.#window.style.height = `${height}px`
   }
@@ -80,7 +85,6 @@ export class Minimap {
     this.#timer = undefined
     this.#drawnAt = performance.now()
     this.#revision = this.view.graph.revision
-    const { theme } = this
     const graph = this.view.graph
     const context = this.#context
     const canvas = this.#canvas
@@ -88,41 +92,37 @@ export class Minimap {
     const { box, order, look, nodeCount } = graph
     const { left, top, right, bottom } = boundsOf(graph)
     const density = devicePixelRatio || 1
-    canvas.width = this.width * density
-    canvas.height = this.height * density
+    canvas.width = WIDTH * density
+    canvas.height = HEIGHT * density
     if (left > right) return
     const scale = Math.min(
-      (this.width - MARGIN * 2) / (right - left || 1),
-      (this.height - MARGIN * 2) / (bottom - top || 1)
+      (WIDTH - MARGIN * 2) / (right - left || 1),
+      (HEIGHT - MARGIN * 2) / (bottom - top || 1)
     )
     this.#scale = scale
-    this.#left = (left + right - this.width / scale) / 2
-    this.#top = (top + bottom - this.height / scale) / 2
-    context.setTransform(
-      scale * density,
-      0,
-      0,
-      scale * density,
-      -this.#left * scale * density,
-      -this.#top * scale * density
-    )
-    let color = ''
+    this.#left = (left + right - WIDTH / scale) / 2
+    this.#top = (top + bottom - HEIGHT / scale) / 2
+    context.scale(scale * density, scale * density)
+    context.translate(-this.#left, -this.#top)
     const least = 1.5 / scale
     for (let at = 0; at < nodeCount; at++) {
       const node = order[at]!
       const bits = look[node * 2]!
       if (bits & HIDDEN) continue
-      const next = bits & SELECTED ? theme.accent : (theme.kinds[kindOf(bits)] ?? theme.border)
-      if (next !== color) context.fillStyle = color = next
-      context.globalAlpha = bits & FRAME ? 0.22 : 0.85
       const place = node * 4
-      context.fillRect(
+      this.#shapes.add(
+        (bits & FRAME ? 0 : COLORED) + (bits & SELECTED ? ACCENT : kindOf(bits)),
         box[place]!,
         box[place + 1]!,
         Math.max(box[place + 2]!, least),
         Math.max(box[place + 3]!, least)
       )
     }
+    this.#shapes.draw(context, key => {
+      context.fillStyle = this.#colors[key % COLORED]!
+      context.globalAlpha = key < COLORED ? 0.22 : 0.85
+      context.fill()
+    })
   }
 
   readonly #onDown = (event: PointerEvent): void => {

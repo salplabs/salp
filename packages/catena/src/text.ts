@@ -2,9 +2,9 @@ import { grown } from '@salpland/columns'
 import { FONT_SIZE } from './scene'
 
 /** Letters that change with their neighbors, so a text can only be drawn as a whole. */
-const JOINED = /[\u0590-\u08ff\u0900-\u0dff\u0e00-\u0fff\u1780-\u17ff\ufb1d-\ufdff\ufe70-\ufeff]/
+const JOINED = /[\u0590-\u0fff\u1780-\u17ff\ufb1d-\ufdff\ufe70-\ufeff]/
 /** Characters made of several code points. */
-const COMBINED = /\p{M}|\p{Cs}|\p{Join_Control}|\p{Variation_Selector}|[\u{10000}-\u{10ffff}]/u
+const COMBINED = /[\p{M}\p{Cs}\p{Join_Control}\u{10000}-\u{10ffff}]/u
 /** Bits of a glyph above its character: the weight. */
 export const BOLD = 1
 

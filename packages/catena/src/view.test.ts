@@ -306,7 +306,7 @@ it('stacks elements as the graph does, also those that come into view later', ()
 it('shows on the small map how much of the graph is visible', () => {
   const { view, card } = open()
   card(0, 0)
-  const colors = { kinds: [], accent: '', border: '' } as unknown as Theme
+  const colors = { kinds: [], pins: [], wires: [], accent: '', border: '' } as unknown as Theme
   const map = new Minimap(view, colors)
   map.update()
   const frame = map.element.lastElementChild as HTMLElement

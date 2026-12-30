@@ -1,6 +1,8 @@
+import type { Gpu } from '@salpland/gpu'
 import { fontOf, type Glyphs } from '../text'
 import { FONT_SIZE } from '../scene'
 import { grown } from '../graph'
+import { Mirror } from './mirror'
 
 const WIDTH = 1024
 const LARGEST_HEIGHT = 4096
@@ -18,41 +20,29 @@ const MOST_ATLASES = 4
 export const sizeAt = (scale: number, density: number): number =>
   Math.min(Math.round(Math.max(scale, 0.5) * density * FONT_SIZE * 2) / 2, 128)
 
-/** A font in all its sizes, which the graphs that a device draws have in common. */
-export class Font {
-  #atlases: Atlas[] = []
-
-  constructor(
-    private readonly device: GPUDevice,
-    readonly glyphs: Glyphs
-  ) {}
-
-  find(size: number): Atlas | undefined {
-    return this.#atlases.find(atlas => atlas.size === size)
-  }
-
-  add(size: number): Atlas {
-    const atlases = this.#atlases
-    if (atlases.length >= MOST_ATLASES) {
-      const old = atlases.findIndex(({ users }) => !users)
-      if (old >= 0) atlases.splice(old, 1)[0]!.dispose()
-    }
-    const atlas = new Atlas(this.device, this.glyphs, size)
-    atlases.push(atlas)
-    return atlas
-  }
-
-  /** Lets go of everything that nothing draws with. */
-  clear(): void {
-    this.#atlases = this.#atlases.filter(atlas => atlas.users || atlas.dispose())
-  }
+/**
+ * The glyphs in a size, which all graphs that a device draws have in common, or nothing if there are
+ * none yet and none should be made.
+ */
+export function atlasOf(
+  { atlases, gpu }: { atlases: Atlas[]; gpu: Gpu },
+  glyphs: Glyphs,
+  size: number,
+  isMade = true
+): Atlas | undefined {
+  let atlas = atlases.find(atlas => atlas.glyphs === glyphs && atlas.size === size)
+  if (atlas || !isMade) return atlas
+  const old = atlases.findIndex(({ users }) => !users)
+  if (old >= 0 && atlases.length >= MOST_ATLASES) atlases.splice(old, 1)[0]!.dispose()
+  atlases.push((atlas = new Atlas(gpu.device, glyphs, size)))
+  return atlas
 }
 
 /** The glyphs in one size. Another zoom gets another atlas, and this one is scaled until it is ready. */
 export class Atlas {
   texture: GPUTexture
   /** Where every glyph is, for the shader. */
-  places: GPUBuffer
+  readonly places: Mirror
   /** How many graphs draw with it. */
   users = 0
   /** Changes whenever the texture or the buffer is another one. */
@@ -70,7 +60,7 @@ export class Atlas {
   /** `size` is the size of the font in device pixels. */
   constructor(
     private readonly device: GPUDevice,
-    private readonly glyphs: Glyphs,
+    readonly glyphs: Glyphs,
     readonly size: number
   ) {
     this.height = Math.ceil(size * 1.5) + PADDING * 2
@@ -78,7 +68,8 @@ export class Atlas {
     this.#context.fillStyle = '#fff'
     this.baseline = Math.round(PADDING + size * 1.1)
     this.texture = this.#createTexture(this.height)
-    this.places = this.#createPlaces()
+    this.places = new Mirror(device, () => this.revision++)
+    this.places.fit(this.#data)
   }
 
   get isComplete(): boolean {
@@ -91,13 +82,10 @@ export class Atlas {
     const context = this.#context
     const end = all ? glyphs.count : Math.min(glyphs.count, this.ready + PER_FRAME)
     if (this.ready === end) return
-    if (end * PLACE > this.#data.length) {
-      this.#data = grown(this.#data, end * PLACE)
-      this.places.destroy()
-      this.places = this.#createPlaces()
-      device.queue.writeBuffer(this.places, 0, this.#data, 0, this.ready * PLACE)
-      this.revision++
-    }
+    const { queue } = device
+    if (end * PLACE > this.#data.length) this.#data = grown(this.#data, end * PLACE)
+    if (this.places.fit(this.#data))
+      queue.writeBuffer(this.places.buffer, 0, this.#data, 0, this.ready * PLACE)
     let start = this.#left
     for (let glyph = this.ready; glyph < end; glyph++) {
       const width = Math.min(
@@ -122,8 +110,8 @@ export class Atlas {
       this.#left += width
     }
     this.#send(start)
-    device.queue.writeBuffer(
-      this.places,
+    queue.writeBuffer(
+      this.places.buffer,
       this.ready * PLACE * 4,
       this.#data,
       this.ready * PLACE,
@@ -172,16 +160,9 @@ export class Atlas {
     })
   }
 
-  #createPlaces(): GPUBuffer {
-    return this.device.createBuffer({
-      size: this.#data.byteLength,
-      usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST
-    })
-  }
-
   dispose(): void {
     this.texture.destroy()
-    this.places.destroy()
+    this.places.buffer.destroy()
   }
 }
 

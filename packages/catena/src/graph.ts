@@ -244,17 +244,18 @@ export class Graph {
   setFlag(node: number, flag: number, isOn: boolean): void {
     const look = this.look[node * 2]!
     const next = isOn ? look | flag : look & ~flag
-    if (next === look) return
-    this.look[node * 2] = next
-    this.#markNode(node, flag & (HIDDEN | FRAME | COLLAPSED) ? Infinity : 0)
+    this.#setLook(node, next, flag & (HIDDEN | FRAME | COLLAPSED) ? Infinity : 0)
   }
 
   setKind(node: number, kind: number): void {
     const look = this.look[node * 2]!
-    const next = (look & ~(KIND_MASK << SLOT_BITS)) | (kind << SLOT_BITS)
-    if (next === look) return
-    this.look[node * 2] = next
-    this.#markNode(node, 0)
+    this.#setLook(node, (look & ~(KIND_MASK << SLOT_BITS)) | (kind << SLOT_BITS), 0)
+  }
+
+  #setLook(node: number, look: number, travel: number): void {
+    if (look === this.look[node * 2]) return
+    this.look[node * 2] = look
+    this.#markNode(node, travel)
   }
 
   hasFlag(node: number, flag: number): boolean {
