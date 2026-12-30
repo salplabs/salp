@@ -10,7 +10,6 @@ description = "Bedrock release resource bundles and project metadata"
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
-ruzstd.workspace = true
 salp_zstd.workspace = true
 thiserror.workspace = true
 

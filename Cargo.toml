@@ -75,9 +75,8 @@ xxhash-rust = { version = "0.8.21", features = ["xxh3"] }
 flate2 = { version = "1.1.11", default-features = false, features = ["rust_backend"] }
 # Block texture tiles: pure-Rust PNG decoding for native and WASM services.
 png = { version = "0.18.1", default-features = false }
-# Hosts decode zstd frames with `salp_zstd`. Build scripts and the bundle compiler
-# link the C encoder; ruzstd encodes quickly where that is not available.
-ruzstd = { version = "0.9.1", default-features = false, features = ["std"] }
+# Build scripts and the bundle compiler link the C encoder. Hosts decode zstd
+# frames with `salp_zstd`.
 zstd = { version = "0.14.6", default-features = false }
 base64 = "0.23.1"
 thiserror = "2.0.24"
