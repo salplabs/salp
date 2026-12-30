@@ -93,3 +93,16 @@ it('keeps stepping while a stepper is held', () => {
     vi.useRealTimers()
   }
 })
+
+it('brings a typed zero into the bounds and keeps every digit of a long number', () => {
+  const changed = vi.fn()
+  const view = render(() => (
+    <NumberField label="Size" value={12} min={10} onValueChange={changed} />
+  ))
+  const field = view.getByLabelText('Size')
+  fireEvent.input(field, { target: { value: '0' } })
+  fireEvent.keyDown(field, { key: 'Enter' })
+  expect(changed).toHaveBeenLastCalledWith(10)
+  fireEvent.input(field, { target: { value: '1234567890123456' } })
+  expect(changed).toHaveBeenLastCalledWith(1234567890123456)
+})

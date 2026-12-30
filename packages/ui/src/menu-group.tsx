@@ -17,6 +17,8 @@ type MenuGroupContextValue = {
   entry: () => HTMLElement | undefined
   join: (menu: GroupedMenu) => () => void
   contains: (target: Node) => boolean
+  /** Called by a menu that opens: only one is open at a time. */
+  opening: (menu: GroupedMenu) => void
   /** While a menu is open, the pointer moves it to the trigger it reaches. */
   hover: (menu: GroupedMenu) => void
   /** Moves an open menu to the one beside it. */
@@ -59,11 +61,11 @@ export function MenuGroup(props: MenuGroupProps) {
       return () => setMenus(menus => menus.filter(other => other !== menu))
     },
     contains: target => bar.contains(target),
+    opening(menu) {
+      for (const other of untrack(menus)) if (other !== menu) other.setOpen(false)
+    },
     hover(menu) {
-      const open = untrack(menus).find(other => other.open())
-      if (!open || open === menu || menu.disabled()) return
-      open.setOpen(false)
-      menu.setOpen(true)
+      if (untrack(menus).some(other => other.open())) menu.setOpen(true)
     },
     step(menu, direction) {
       const next = beside(
@@ -71,9 +73,7 @@ export function MenuGroup(props: MenuGroupProps) {
         menu,
         direction
       )
-      if (!next || next === menu) return
-      menu.setOpen(false)
-      next.setOpen(true, 'first')
+      if (next && next !== menu) next.setOpen(true, 'first')
     }
   }
   return (

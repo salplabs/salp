@@ -32,6 +32,9 @@ export function Menu(props: MenuProps) {
   const setOpen = (next: boolean, start: MenuFocus = 'menu') =>
     untrack(() => {
       if (next === open() || (next && props.disabled)) return
+      if (next) group?.opening(member)
+      // The click of a press that ended on an item never came.
+      pressed = false
       setFocus(start)
       setInternalOpen(next)
       props.onOpenChange?.(next)
@@ -104,8 +107,9 @@ export function Menu(props: MenuProps) {
     },
     // A menu opens with the press, like the system's own.
     onPointerDown(event) {
-      pressed = event.button === 0 && event.pointerType === 'mouse' && !event.ctrlKey
-      if (pressed) setOpen(!untrack(open))
+      const opens = event.button === 0 && event.pointerType === 'mouse' && !event.ctrlKey
+      if (opens) setOpen(!untrack(open))
+      pressed = opens
     },
     onClick(event) {
       if (pressed) pressed = false

@@ -1,4 +1,4 @@
-import { createEffect, createSignal, createUniqueId, onSettled, Show, untrack } from 'solid-js'
+import { createEffect, createSignal, createUniqueId, Show, untrack } from 'solid-js'
 import type { JSX } from '@solidjs/web'
 import { bindLayer } from '../layer'
 import { createExitPresence } from '../motion'
@@ -82,7 +82,6 @@ function DialogLayer(props: DialogProps) {
     if (target instanceof HTMLElement && target.isConnected) target.focus({ preventScroll: true })
   }
   const dismiss = (reason: string) => {
-    if (!props.open) return
     const outside = reason === 'outside-press'
     if (outside && !modal) return
     if (
@@ -92,24 +91,22 @@ function DialogLayer(props: DialogProps) {
       return props.onClosePrevented?.()
     props.onOpenChange(false)
   }
-  onSettled(() => {
-    const element = untrack(panel)!
-    layer.showPopover()
-    // Not earlier: until the element is on the page, it belongs to the document of its template.
-    const release = bindLayer(element, { modal, onDismiss: dismiss })
-    if (!element.contains(document.activeElement))
-      (props.initialFocus?.() ?? firstTabStop(element)).focus({ preventScroll: true })
-    return () => {
-      release()
-      returnFocus(element)
-    }
-  })
+  // While it fades out it takes no keys or presses any more, and it can open again.
   createEffect(
     () => props.open,
     open => {
-      if (!open) returnFocus(untrack(panel)!)
-    },
-    { defer: true }
+      if (!open) return
+      const element = untrack(panel)!
+      if (!layer.matches(':popover-open')) layer.showPopover()
+      // Not earlier: until the element is on the page, it belongs to the document of its template.
+      const release = bindLayer(element, { modal, onDismiss: dismiss })
+      if (!element.contains(document.activeElement))
+        (props.initialFocus?.() ?? firstTabStop(element)).focus({ preventScroll: true })
+      return () => {
+        release()
+        returnFocus(element)
+      }
+    }
   )
   return (
     <div

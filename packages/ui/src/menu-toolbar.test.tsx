@@ -152,6 +152,8 @@ describe('MenuToolbar', () => {
     })
     render(() => <MenuToolbar ariaLabel="Tab actions" groups={groups} />)
     flush()
+    // Its last action has the focus, and with it the toolbar's tab stop, when the room gets smaller.
+    screen.getByRole('button', { name: 'Reveal in Project Explorer' }).focus()
     await new Promise(resolve => requestAnimationFrame(resolve))
     flush()
     const toolbar = screen.getByRole('toolbar', { name: 'Tab actions' })
@@ -160,5 +162,7 @@ describe('MenuToolbar', () => {
     ].map(button => button.getAttribute('aria-label'))
     expect(shown).toEqual(['Close', 'Close All'])
     expect(screen.getByRole('button', { name: 'More actions' })).toBeDefined()
+    const stops = [...toolbar.querySelectorAll('button[tabindex="0"]')]
+    expect(stops.filter(button => !button.closest('[hidden]'))).toHaveLength(1)
   })
 })

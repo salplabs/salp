@@ -100,6 +100,22 @@ describe('connected menu buttons', () => {
     }
   })
 
+  it('has one open menu when another trigger is tapped without a hover', async () => {
+    render(() => (
+      <MenuGroup ariaLabel="Main">
+        <Menu label="File" groups={[[{ id: 'open', label: 'Open' }]]} />
+        <Menu label="Edit" groups={[[{ id: 'undo', label: 'Undo' }]]} />
+      </MenuGroup>
+    ))
+    flush()
+    fireEvent.click(trigger('File'))
+    flush()
+    fireEvent.click(trigger('Edit'))
+    flush()
+    expect(await screen.findByRole('menuitem', { name: 'Undo' })).toBeDefined()
+    expect(screen.getAllByRole('menu')).toHaveLength(1)
+  })
+
   it('anchors each popup to its own nonzero trigger rectangle after switching', async () => {
     const rect = (x: number, width: number) => ({
       x,

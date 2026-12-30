@@ -53,6 +53,8 @@ export function MenuToolbar(props: MenuToolbarProps) {
     const style = getComputedStyle(root)
     const rtl = style.direction === 'rtl'
     const width = root.clientWidth
+    // Nothing to measure while a parent is hidden; the observer reports again when it shows.
+    if (!width) return
     if (!edges().length) {
       const items = [...root.querySelectorAll<HTMLElement>('[data-menu-toolbar-item]')]
       setSlot(items[0]?.offsetWidth ?? 0)
@@ -102,50 +104,48 @@ export function MenuToolbar(props: MenuToolbarProps) {
             </Show>
             <For each={group()} keyed={item => item.id}>
               {(item, offset) => (
-                <span
-                  data-menu-toolbar-item=""
-                  class="inline-flex shrink-0"
-                  hidden={starts()[index]! + offset() >= visible()}
-                >
-                  <Show
-                    when={item().children?.some(entries => entries.length)}
-                    fallback={
-                      <ToolbarButton
-                        icon={item().iconName ?? 'circle'}
-                        label={item().label}
-                        size={props.size ?? 'xs'}
-                        variant="ghost"
-                        tone={item().danger ? 'danger' : undefined}
-                        disabled={item().disabled || item().loading}
-                        active={item().checked}
-                        aria-pressed={
-                          item().checked === undefined
-                            ? undefined
-                            : item().checked
-                              ? 'true'
-                              : 'false'
-                        }
-                        onClick={() => run(item())}
-                      />
-                    }
-                  >
-                    <Menu
-                      groups={item().children ?? []}
-                      ariaLabel={item().label}
-                      onSelect={props.onSelect}
-                      disabled={item().disabled || item().loading}
-                      renderTrigger={attributes => (
+                <Show when={starts()[index]! + offset() < visible()}>
+                  <span data-menu-toolbar-item="" class="inline-flex shrink-0">
+                    <Show
+                      when={item().children?.some(entries => entries.length)}
+                      fallback={
                         <ToolbarButton
-                          {...attributes}
-                          icon={item().iconName ?? 'ellipsis'}
+                          icon={item().iconName ?? 'circle'}
                           label={item().label}
                           size={props.size ?? 'xs'}
                           variant="ghost"
+                          tone={item().danger ? 'danger' : undefined}
+                          disabled={item().disabled || item().loading}
+                          active={item().checked}
+                          aria-pressed={
+                            item().checked === undefined
+                              ? undefined
+                              : item().checked
+                                ? 'true'
+                                : 'false'
+                          }
+                          onClick={() => run(item())}
                         />
-                      )}
-                    />
-                  </Show>
-                </span>
+                      }
+                    >
+                      <Menu
+                        groups={item().children ?? []}
+                        ariaLabel={item().label}
+                        onSelect={props.onSelect}
+                        disabled={item().disabled || item().loading}
+                        renderTrigger={attributes => (
+                          <ToolbarButton
+                            {...attributes}
+                            icon={item().iconName ?? 'ellipsis'}
+                            label={item().label}
+                            size={props.size ?? 'xs'}
+                            variant="ghost"
+                          />
+                        )}
+                      />
+                    </Show>
+                  </span>
+                </Show>
               )}
             </For>
           </>

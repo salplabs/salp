@@ -59,6 +59,14 @@ export function ResizeHandle(props: ResizeHandleProps) {
   const clamp = (value: number) =>
     Math.min(Math.max(props.min ?? 0, props.max ?? Infinity), Math.max(props.min ?? 0, value))
 
+  /** Which way the pane grows along the axis; right to left turns the row around. */
+  const towards = (element: Element) =>
+    (props.direction ?? 1) *
+    ((props.orientation ?? 'horizontal') === 'horizontal' &&
+    getComputedStyle(element).direction === 'rtl'
+      ? -1
+      : 1)
+
   onSettled(() => () => stopDrag?.())
 
   const onPointerDown: JSX.EventHandler<HTMLDivElement, PointerEvent> = event => {
@@ -69,7 +77,7 @@ export function ResizeHandle(props: ResizeHandleProps) {
     const axis = props.orientation ?? 'horizontal'
     const startPoint = axis === 'horizontal' ? event.clientX : event.clientY
     const startValue = props.value
-    const direction = (props.direction ?? 1) / (props.pixelsPerUnit?.() || 1)
+    const direction = towards(element) / (props.pixelsPerUnit?.() || 1)
     let lastValue = startValue
     element.focus()
     element.setAttribute('data-resizing', '')
@@ -106,9 +114,9 @@ export function ResizeHandle(props: ResizeHandleProps) {
     const step = event.shiftKey ? (props.pageStep ?? (props.step ?? 10) * 10) : (props.step ?? 10)
     let value: number
     if (event.key === (horizontal ? 'ArrowLeft' : 'ArrowUp'))
-      value = props.value - step * (props.direction ?? 1)
+      value = props.value - step * towards(event.currentTarget)
     else if (event.key === (horizontal ? 'ArrowRight' : 'ArrowDown'))
-      value = props.value + step * (props.direction ?? 1)
+      value = props.value + step * towards(event.currentTarget)
     else if (event.key === 'Enter' && props.onReset) {
       event.preventDefault()
       props.onReset()

@@ -234,7 +234,7 @@ export function ToastViewport<TId extends ToastId>(props: ToastViewportProps<TId
     const added = rows.filter(row => !shown.has(row.key))
     shown = new Set(rows.map(row => row.key))
     // Showing it again also puts it above a dialog that opened since.
-    if (added.length || !rows.length) region.hidePopover()
+    if ((added.length || !rows.length) && region.matches(':popover-open')) region.hidePopover()
     if (added.length) region.showPopover()
     untrack(() => {
       for (const { item } of added)

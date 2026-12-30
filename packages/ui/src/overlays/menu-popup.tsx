@@ -137,7 +137,8 @@ function MenuLayer(props: MenuPopupProps) {
       () => untrack(() => props.placement)
     )
     const release = bindLayer(menu, {
-      modal: true,
+      // A press on the menu around a submenu is for that menu.
+      modal: !parent,
       contains: target => !!props.owner?.(target),
       onDismiss: () => props.onClose()
     })

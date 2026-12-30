@@ -39,6 +39,8 @@ export function Select(source: SelectProps) {
   const setOpen = (next: boolean, at: Start = 'selected') =>
     untrack(() => {
       if (next === open() || (next && locked())) return
+      // The click of a press that ended on an option never came.
+      pressed = false
       start = at
       setInternalOpen(next)
       props.onOpenChange?.(next)
@@ -110,8 +112,9 @@ export function Select(source: SelectProps) {
           aria-readonly={props.readOnly ? 'true' : undefined}
           aria-required={props.required ? 'true' : undefined}
           onPointerDown={event => {
-            pressed = event.button === 0 && event.pointerType === 'mouse' && !event.ctrlKey
-            if (pressed) setOpen(!untrack(open))
+            const opens = event.button === 0 && event.pointerType === 'mouse' && !event.ctrlKey
+            if (opens) setOpen(!untrack(open))
+            pressed = opens
           }}
           onClick={() => {
             if (pressed) pressed = false

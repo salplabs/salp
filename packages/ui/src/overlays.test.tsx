@@ -768,3 +768,128 @@ it('keeps the page usable beside a non-modal dialog that its header can move', a
   await settled()
   expect(closed).toHaveBeenCalledWith(false)
 })
+
+it('leaves Escape to the dialog beneath while it fades out, and takes the focus when it reopens', async () => {
+  const [below, setBelow] = createSignal(true)
+  const [open, setOpen] = createSignal(false)
+  const view = render(() => (
+    <>
+      <Dialog open={below()} onOpenChange={setBelow} title="Settings">
+        <button>Rename</button>
+      </Dialog>
+      <Dialog open={open()} onOpenChange={setOpen} title="Rename">
+        <input aria-label="Name" autofocus disabled />
+        <p tabindex="-1">Hint</p>
+      </Dialog>
+    </>
+  ))
+  await settled()
+  const opener = screen.getByRole('button', { name: 'Rename' })
+  opener.focus()
+  setOpen(true)
+  await settled()
+  const dialog = screen.getByRole('dialog', { name: 'Rename' })
+  const close = dialog.querySelector('button')!
+  // A disabled field can't take the focus.
+  expect(document.activeElement).toBe(close)
+  // Past the last stop, but not on one.
+  const hint = screen.getByText('Hint')
+  hint.focus()
+  fireEvent.keyDown(hint, { key: 'Tab' })
+  expect(document.activeElement).toBe(close)
+
+  setOpen(false)
+  await settled()
+  expect(document.activeElement).toBe(opener)
+  setOpen(true)
+  await settled()
+  expect(screen.getByRole('dialog', { name: 'Rename' })).toBe(dialog)
+  expect(document.activeElement).toBe(close)
+
+  setOpen(false)
+  await settled()
+  fireEvent.keyDown(document.activeElement!, { key: 'Escape' })
+  flush()
+  expect(below()).toBe(false)
+  view.unmount()
+})
+
+it('chooses an item beside an open submenu with one press', async () => {
+  const selected = vi.fn()
+  const view = render(() => (
+    <Menu
+      label="Actions"
+      onSelect={selected}
+      groups={[
+        [
+          { id: 'more', label: 'More', children: [[{ id: 'inner', label: 'Inner' }]] },
+          { id: 'copy', label: 'Copy' }
+        ]
+      ]}
+    />
+  ))
+  fireEvent.click(screen.getByRole('button', { name: 'Actions' }))
+  flush()
+  const more = await screen.findByRole('menuitem', { name: 'More' })
+  more.focus()
+  fireEvent.keyDown(more, { key: 'ArrowRight' })
+  flush()
+  await screen.findByRole('menuitem', { name: 'Inner' })
+  const copy = screen.getByRole('menuitem', { name: 'Copy' })
+  const press = { bubbles: true, cancelable: true, button: 0, pointerType: 'mouse' }
+  copy.dispatchEvent(new PointerEvent('pointerdown', press))
+  copy.dispatchEvent(new MouseEvent('click', { ...press, detail: 1 }))
+  await settled()
+  await waitFor(() => expect(selected).toHaveBeenCalledExactlyOnceWith('copy'))
+  view.unmount()
+})
+
+it('opens again after a press that was dragged onto an item', async () => {
+  const view = render(() => (
+    <>
+      <Menu label="Actions" groups={[[{ id: 'copy', label: 'Copy' }]]} />
+      <Select
+        ariaLabel="Size"
+        value={null}
+        onValueChange={() => {}}
+        options={[{ value: 's', label: 'Small' }]}
+      />
+    </>
+  ))
+  for (const [trigger, item] of [
+    [screen.getByRole('button', { name: 'Actions' }), 'menuitem'],
+    [screen.getByRole('combobox', { name: 'Size' }), 'option']
+  ] as const) {
+    trigger.dispatchEvent(
+      new PointerEvent('pointerdown', { bubbles: true, button: 0, pointerType: 'mouse' })
+    )
+    flush()
+    fireEvent.click(await screen.findByRole(item))
+    await waitFor(() => expect(screen.queryByRole(item)).toBeNull())
+    // An assistive click comes without a press.
+    fireEvent.click(trigger)
+    flush()
+    expect(await screen.findByRole(item)).toBeDefined()
+    fireEvent.click(trigger)
+    await waitFor(() => expect(screen.queryByRole(item)).toBeNull())
+  }
+  view.unmount()
+})
+
+it('focuses the first item when the keyboard asks for a context menu at a position', async () => {
+  const view = render(() => (
+    <ContextMenu ariaLabel="Asset actions" groups={[[{ id: 'copy', label: 'Copy' }]]}>
+      <span>Asset</span>
+    </ContextMenu>
+  ))
+  const area = screen.getByText('Asset')
+  fireEvent.contextMenu(area, { button: 0, clientX: 120, clientY: 80 })
+  await settled()
+  expect(document.activeElement).toBe(screen.getByRole('menuitem', { name: 'Copy' }))
+  fireEvent.keyDown(document.activeElement!, { key: 'Escape' })
+  await settled()
+  fireEvent.contextMenu(area, { button: 2, clientX: 120, clientY: 80 })
+  await settled()
+  expect(document.activeElement).toBe(screen.getByRole('menu'))
+  view.unmount()
+})

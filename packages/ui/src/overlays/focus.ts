@@ -9,13 +9,13 @@ const tabStops = (root: HTMLElement) =>
 /** Where focus starts in a surface that opened. */
 export function firstTabStop(root: HTMLElement): HTMLElement {
   const marked = root.querySelector<HTMLElement>('[autofocus]')
-  if (marked) return marked
+  if (marked && isTabStop(marked)) return marked
   for (const element of root.querySelectorAll<HTMLElement>(FOCUSABLE))
     if (isTabStop(element)) return element
   return root
 }
 
-/** Runs `leave` when Tab goes past the first or last element of a surface. */
+/** Runs `leave` when Tab goes past the first or last stop of a surface. */
 export function onTabOut(
   event: KeyboardEvent & { currentTarget: HTMLElement },
   leave: (event: KeyboardEvent, stops: readonly HTMLElement[]) => void
@@ -23,8 +23,9 @@ export function onTabOut(
   if (event.key !== 'Tab' || event.defaultPrevented) return
   const stops = tabStops(event.currentTarget)
   const active = document.activeElement
-  const edge = event.shiftKey ? stops[0] : stops.at(-1)
-  if (stops.length && active !== edge && (active !== event.currentTarget || !event.shiftKey)) return
+  const ahead = event.shiftKey ? Node.DOCUMENT_POSITION_PRECEDING : Node.DOCUMENT_POSITION_FOLLOWING
+  // Focus can also be on something that isn't a stop, like a text that was clicked.
+  if (stops.some(stop => active && active.compareDocumentPosition(stop) & ahead)) return
   leave(event, stops)
 }
 

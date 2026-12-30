@@ -70,7 +70,8 @@ export function placePopup(
   let side = placement.side
   if (!vertical && rtl) side = OPPOSITE[side]
   const needed = vertical ? height : width
-  if (!point && room[side] < needed && room[OPPOSITE[side]] > room[side]) side = OPPOSITE[side]
+  // A popup as tall as its limit may want more, and its height is rounded.
+  if (!point && room[side] - 1 < needed && room[OPPOSITE[side]] > room[side]) side = OPPOSITE[side]
   const available = heightAt(from, side, offset)
   const shown = Math.min(height, available)
   const align = (start: number, end: number, size: number, mirrored: boolean) =>
@@ -115,9 +116,15 @@ export function openPopup(
   const box = beside && boxOf(beside)
   if (box) {
     const { side, offset } = placement()
-    limitPopup(popup, box, heightAt(box, side, offset))
+    // The larger side, or it would always fit the preferred one.
+    limitPopup(
+      popup,
+      box,
+      Math.max(heightAt(box, side, offset), heightAt(box, OPPOSITE[side], offset))
+    )
   }
-  popup.showPopover()
+  // A hint moves between triggers while it is open, which older WebKit rejects.
+  if (!popup.matches(':popover-open')) popup.showPopover()
   place(box)
   let frame = 0
   // What moves the anchor also moves the page in the same frame.

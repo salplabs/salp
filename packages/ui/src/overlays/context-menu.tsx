@@ -64,13 +64,17 @@ export function ContextMenu(props: ContextMenuProps) {
           // A right-click inside the open menu reaches its owner through the portal.
           if (!event.currentTarget.contains(event.target as Node)) return
           event.preventDefault()
-          // The keyboard asks without a position.
-          const byKeyboard = !event.clientX && !event.clientY
-          setAt(
-            byKeyboard
-              ? { anchor: document.activeElement ?? trigger, focus: 'first' }
-              : { anchor: { x: event.clientX, y: event.clientY }, focus: 'menu' }
-          )
+          const byKeyboard =
+            event.button !== 2 &&
+            !event.ctrlKey &&
+            event.pointerType !== 'touch' &&
+            event.pointerType !== 'pen'
+          const { clientX: x, clientY: y } = event
+          // Not every browser gives the keyboard's request a position.
+          setAt({
+            anchor: x || y ? { x, y } : (document.activeElement ?? trigger),
+            focus: byKeyboard ? 'first' : 'menu'
+          })
           setOpen(true)
         }}
       >

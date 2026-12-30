@@ -33,7 +33,7 @@ const HOLD_DELAY = 400
 const HOLD_REPEAT = 60
 
 /** Rounds away what binary fractions add, like 0.30000000000000004. */
-const exact = (value: number) => Number(value.toPrecision(12))
+const exact = (value: number) => (Number.isInteger(value) ? value : Number(value.toPrecision(12)))
 const format = (value: number | null) => {
   if (value === null) return ''
   const text = String(value)
@@ -88,7 +88,7 @@ export function NumberField(source: NumberFieldProps) {
       const value = parse(text)
       setDraft(null)
       if (value === undefined || locked()) return
-      report(value && clamp(value))
+      report(value === null ? null : clamp(value))
     })
   const stepBy = (amount: number) =>
     untrack(() => {

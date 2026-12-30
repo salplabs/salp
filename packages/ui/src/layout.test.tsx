@@ -16,6 +16,17 @@ function pointer(
 const frame = () => new Promise(resolve => requestAnimationFrame(() => resolve(undefined)))
 
 describe('ResizeHandle', () => {
+  it('follows the arrow keys from right to left', () => {
+    const changed = vi.fn()
+    const view = render(() => (
+      <div dir="rtl" style={{ direction: 'rtl' }}>
+        <ResizeHandle value={200} onValueChange={changed} />
+      </div>
+    ))
+    fireEvent.keyDown(view.getByRole('separator'), { key: 'ArrowLeft' })
+    expect(changed).toHaveBeenLastCalledWith(210)
+  })
+
   it('keeps a controlled pane within bounds through keyboard navigation', () => {
     const ended = vi.fn()
     const result = render(() => {

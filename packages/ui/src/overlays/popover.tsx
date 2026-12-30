@@ -1,12 +1,4 @@
-import {
-  children,
-  createEffect,
-  createSignal,
-  createUniqueId,
-  onSettled,
-  Show,
-  untrack
-} from 'solid-js'
+import { children, createEffect, createSignal, createUniqueId, Show, untrack } from 'solid-js'
 import { Portal, type JSX } from '@solidjs/web'
 import { bindLayer } from '../layer'
 import { createExitPresence } from '../motion'
@@ -130,37 +122,34 @@ function PopoverLayer(own: {
     if (active && active !== document.body && !element.contains(active)) return
     ;(props.returnFocus?.() ?? trigger())?.focus({ preventScroll: true })
   }
-  onSettled(() => {
-    const close = openPopup(
-      element,
-      () => untrack(() => props.anchor ?? trigger()),
-      () => untrack(() => ({ ...placementSide(props.placement ?? 'bottom-start'), offset: 6 }))
-    )
-    const release = bindLayer(element, {
-      modal: untrack(() => !!props.modal),
-      contains: target => !!trigger()?.contains(target),
-      onDismiss: reason => {
-        if (!props.open) return
-        if (reason === 'outside-press' ? props.preventOutsideClose : props.preventEscapeClose)
-          return
-        props.onOpenChange(false)
-      }
-    })
-    const focus = untrack(() => props.initialFocus)
-    if (focus !== 'none' && !element.contains(document.activeElement))
-      (focus?.() ?? firstTabStop(element)).focus({ preventScroll: true })
-    return () => {
-      release()
-      close()
-      returnFocus()
-    }
-  })
+  // While it fades out it takes no keys or presses any more, and it can open again.
   createEffect(
     () => props.open,
     open => {
-      if (!open) returnFocus()
-    },
-    { defer: true }
+      if (!open) return
+      const close = openPopup(
+        element,
+        () => untrack(() => props.anchor ?? trigger()),
+        () => untrack(() => ({ ...placementSide(props.placement ?? 'bottom-start'), offset: 6 }))
+      )
+      const release = bindLayer(element, {
+        modal: untrack(() => !!props.modal),
+        contains: target => !!trigger()?.contains(target),
+        onDismiss: reason => {
+          if (reason === 'outside-press' ? props.preventOutsideClose : props.preventEscapeClose)
+            return
+          props.onOpenChange(false)
+        }
+      })
+      const focus = untrack(() => props.initialFocus)
+      if (focus !== 'none' && !element.contains(document.activeElement))
+        (focus?.() ?? firstTabStop(element)).focus({ preventScroll: true })
+      return () => {
+        release()
+        close()
+        returnFocus()
+      }
+    }
   )
   return (
     <OverlayMountContext value={content}>
