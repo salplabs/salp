@@ -50,9 +50,9 @@ export class Rows {
     return row
   }
 
-  private reserve(count: number): void {
+  reserve(count: number): void {
     if (count <= this.kind.length) return
-    const length = Math.max(count, this.kind.length * 2)
+    const length = Math.max(count + (count >> 3), this.kind.length * 2)
     this.kind = grownTo(this.kind, new Uint8Array(length))
     this.depth = grownTo(this.depth, new Uint16Array(length))
     for (const name of ['entry', 'parent', 'detail'] as const)

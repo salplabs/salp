@@ -80,7 +80,7 @@ class Columns {
 
   push(kind: number, start: number, keyBack: number, key: number, parent: number): number {
     const at = this.count++
-    this.reserve(this.count)
+    if (at === this.kind.length) this.reserve(this.count)
     this.kind[at] = kind
     this.start[at] = start
     this.parent[at] = parent
@@ -165,17 +165,20 @@ class Reader {
 
   /** The character at a position, or -1 behind the end. Never goes back before where it was opened. */
   at(position: number): number {
-    if (position >= this.end) {
-      const text = this.text!
-      if (position >= text.length) return -1
-      const end = Math.min(
-        text.length,
-        Math.max(position + 1, this.end + Math.max(256, this.piece.length))
-      )
-      this.piece += text.slice(this.end, end)
-      this.end = end
-    }
+    if (position >= this.end && !this.extend(position)) return -1
     return this.piece.charCodeAt(position - this.base)
+  }
+
+  private extend(position: number): boolean {
+    const text = this.text!
+    if (position >= text.length) return false
+    const end = Math.min(
+      text.length,
+      Math.max(position + 1, this.end + Math.max(256, this.piece.length))
+    )
+    this.piece += text.slice(this.end, end)
+    this.end = end
+    return true
   }
 
   /** Lets go of the text, which can be a large one. */
@@ -186,7 +189,7 @@ class Reader {
   }
 
   slice(from: number, to: number): string {
-    this.at(to - 1)
+    if (to > this.end) this.extend(to - 1)
     return this.piece.slice(from - this.base, to - this.base)
   }
 }
@@ -937,9 +940,11 @@ export class Tape<T extends Source = Text> {
         let key = inner.includes('\\') ? NONE : this.strings.find(inner)
         // A name of its own, because a part of the text would keep all of it.
         if (key < 0) key = this.strings.id(unescapeString(inner))
-        position = this.skip(position)
-        if (position < 0) return position
-        if (reader.at(position) !== 58) return ~position
+        if (reader.at(position) !== 58) {
+          position = this.skip(position)
+          if (position < 0) return position
+          if (reader.at(position) !== 58) return ~position
+        }
         position = this.skip(position + 1)
         if (position < 0) return position
         position = this.readValue(position, position - start, key, level + 1)

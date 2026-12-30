@@ -720,3 +720,41 @@ describe('a second look', () => {
     expect(read(document)).toEqual({ name: 'Cow' })
   })
 })
+
+it('finds literal punctuation across split text pieces after an edit', () => {
+  const { document, form: view } = form({
+    first: 'a'.repeat(50000) + 'b'.repeat(50000),
+    other: 'axb'
+  })
+  const at = view.tape.start(1) + 50001
+  document.edit({ changes: [{ from: at, to: at, insert: document.text.create('.') }] })
+  view.setQuery('A.B')
+  expect(lines(view)).toEqual(['First'])
+  undo(document)
+  expect(lines(view)).toEqual([])
+})
+
+it('updates issue text in place and keeps missing and escaped paths attached to their owner', () => {
+  const { form: view } = form({ 'a/b': { '~': 1 }, c: { d: 1 } })
+  const update = (message: string) =>
+    view.setIssues(
+      new Map([
+        ['/a~1b/~0/missing', [{ message, severity: 'error' as const }]],
+        ['/c/d', [{ message: 'second', severity: 'error' as const }]]
+      ])
+    )
+  update('first')
+  update('changed')
+  expect(view.problemEntry(0)).toBe(view.tape.find('/a~1b/~0'))
+  expect(
+    lines(view)
+      .map(line => line.trim())
+      .filter(line => line.startsWith('!'))
+  ).toEqual(['! changed', '! second'])
+  view.setOpen(view.tape.find('/a~1b'), false)
+  expect(
+    lines(view)
+      .map(line => line.trim())
+      .filter(line => line.startsWith('!'))
+  ).toEqual(['! second'])
+})

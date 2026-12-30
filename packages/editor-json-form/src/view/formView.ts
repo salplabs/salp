@@ -3,7 +3,7 @@ import { TOGGLE } from '../control'
 import type { Candidate, FormDocument } from '../formDocument'
 import type { FormOption, FormSchema } from '../formSchema'
 import { validateDynamicKey } from '../formValidation'
-import { humanizeKey, starterValue } from '../formValues'
+import { humanizeKey } from '../formValues'
 import { ABSENT, COMMENT, FIELD, PROBLEM } from '../rows'
 import { commandForKey, run, toggle, use, type FormCommand } from './commands'
 import { Field, type CodeField } from './field'
@@ -39,7 +39,7 @@ export interface FormHost {
   resized?(share: number): void
 }
 
-const OVERSCAN = 6
+const OVERSCAN = 3
 const MOST_PINS = 5
 const ROW = 28
 const TOUCH_ROW = 52
@@ -555,8 +555,7 @@ export class FormView {
           // An edit from somewhere else can have moved the group.
           const at = tape.find(pointer)
           const schema = candidate ? candidate.schema : (shape?.dynamic?.schema ?? null)
-          const value = schema || !isFree ? starterValue(schema) : similar(form, at)
-          if (at !== NONE && form.addMember(at, candidate?.name ?? text, value)) this.added()
+          if (form.addSetting(at, candidate?.name ?? text, schema, isFree)) this.added()
           else this.focus()
         },
         cancel: () => this.focus()
@@ -591,7 +590,7 @@ export class FormView {
     const row = this.isPin(event.target) ? NONE : this.rowOf(event.target)
     const { form, tools } = this
     const isShown = row !== NONE && form.rows.kind[row] === FIELD && !this.isField(event.target)
-    tools.hidden = !isShown
+    if (tools.hidden === isShown) tools.hidden = !isShown
     if (!isShown) {
       if (row !== NONE && form.rows.kind[row] === PROBLEM)
         this.describe(row, form.problems[form.rows.detail[row]!]!.message)
@@ -601,7 +600,8 @@ export class FormView {
       this.toolsRow = row
       tools.style.transform = `translateY(${row * this.rowHeight}px)`
     }
-    this.addButton.hidden = !form.hasMembers(row) || !form.canAdd(form.rows.entry[row]!)
+    const canAdd = form.hasMembers(row) && form.canAdd(form.rows.entry[row]!)
+    if (this.addButton.hidden === canAdd) this.addButton.hidden = !canAdd
     const { description } = form.schemaOf(row) ?? {}
     const name = this.showsKeys ? form.label(row) : form.nameOf(row)
     this.describe(row, description ? `${name}\n${description}` : name)
@@ -752,9 +752,4 @@ const isSwatch = ({ target, clientX }: MouseEvent) =>
 function topOf(element: HTMLElement): DOMRect {
   const { left, top, width } = element.getBoundingClientRect()
   return new DOMRect(left + 8, top, width - 16, 4)
-}
-
-/** Without a schema, a new member is of the same kind as the last one. */
-function similar(form: FormDocument, owner: number): unknown {
-  return owner === NONE ? '' : form.itemStarter(owner)
 }

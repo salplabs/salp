@@ -1,7 +1,5 @@
 import { ARRAY, NONE } from '@salpland/json-source/tape'
 import { CODE, COLOR, GROUP, LIST, TOGGLE } from '../control'
-import { toggleProperty } from './propertyComment'
-import { starterValue } from '../formValues'
 import { ABSENT, COMMENT, FIELD, PROBLEM } from '../rows'
 import type { FormView } from './formView'
 
@@ -144,9 +142,12 @@ export function run(view: FormView, command: FormCommand): boolean {
     case 'duplicate':
       form.duplicate()
       break
-    case 'toggleComment':
-      toggleProperty(view)
+    case 'toggleComment': {
+      const result = form.toggleComment()
+      if (typeof result === 'string') view.host.commentError?.(result)
+      else if (result !== NONE) view.go(result)
       break
+    }
     case 'delete':
     case 'deleteBackward':
       form.remove()
@@ -167,7 +168,7 @@ export function use(view: FormView, row: number, part = 0, isSwatch = false): vo
   }
   const control = form.control(row)
   if (control === GROUP || control === LIST) {
-    if (rows.kind[row] === ABSENT) form.commit(row, starterValue(form.schemaOf(row)))
+    if (rows.kind[row] === ABSENT) form.commitStarter(row)
     else if (form.isPaged) view.enter(rows.entry[row]!)
     else form.setOpen(rows.entry[row]!, !form.showsMembers(row))
     return
@@ -265,7 +266,7 @@ export function menuOf(view: FormView): FormMenuItem[][] {
       id: `type-${type}`,
       label: `Change to ${TYPE_NAMES[type]}`,
       icon: 'replace',
-      run: () => void form.commit(form.active, starterValue(form.schemaOf(form.active), type))
+      run: () => void form.commitStarter(form.active, type)
     })),
     [
       ...(isField

@@ -1,7 +1,7 @@
 import type { Names, Tape } from '@salpland/json-source/tape'
 import {
   isSuggested,
-  propertyIndex,
+  propertyPositions,
   titleOf,
   type FormProperty,
   type FormSchema
@@ -19,15 +19,11 @@ export class Shape {
   readonly suggested: number[] = []
   /** Both of them, for those who want to see everything. */
   readonly shown: number[] = []
-  /** The place of a member by the number of its name, as far as anybody asked. */
-  private readonly places = new Map<number, number>()
+  private readonly positions: ReadonlyMap<string, number>
   private readonly properties: readonly FormProperty[]
-  private readonly members: FormSchema[] = []
   /** The last group that was looked at in which a member was there. */
   private readonly seen: Int32Array
   private look = 0
-  private query = ''
-  private matching: number[] = []
 
   constructor(
     readonly schema: FormSchema,
@@ -35,6 +31,7 @@ export class Shape {
   ) {
     const { properties } = schema
     this.properties = properties
+    this.positions = propertyPositions(properties)
     this.seen = new Int32Array(properties.length)
     for (let index = 0; index < properties.length; index++) {
       const property = properties[index]!
@@ -46,12 +43,7 @@ export class Shape {
   }
 
   private placeOf(key: number): number {
-    let place = this.places.get(key)
-    if (place === undefined) {
-      place = propertyIndex(this.properties, this.names.text(key))
-      this.places.set(key, place)
-    }
-    return place
+    return this.positions.get(this.names.text(key)) ?? NO_PROPERTY
   }
 
   /** What a member has to look like, or an item for -1. */
@@ -60,7 +52,7 @@ export class Shape {
     const place = this.placeOf(key)
     return place === NO_PROPERTY
       ? (this.schema.dynamic?.schema ?? null)
-      : (this.members[place] ??= this.properties[place]!.schema)
+      : this.properties[place]!.schema
   }
 
   /** Remembers which members a group has, for {@link has}. */
@@ -78,34 +70,23 @@ export class Shape {
     return this.seen[place] === this.look
   }
 
-  /** The members worth offering whose name contains what somebody is looking for. */
-  search(query: string): readonly number[] {
-    if (query !== this.query) {
-      this.query = query
-      const name = query.replaceAll(' ', '_')
-      this.matching = this.suggested.filter(index => {
-        const property = this.properties[index]!
-        return (
-          property.name.toLowerCase().includes(name) ||
-          !!titleOf(property)?.toLowerCase().includes(query)
-        )
-      })
-    }
-    return this.matching
+  matches(index: number, name: RegExp, title: RegExp): boolean {
+    const property = this.properties[index]!
+    if (name.test(property.name)) return true
+    const label = titleOf(property)
+    return !!label && title.test(label)
   }
 }
 
 /** The kinds of groups that a form has met. */
 export class Shapes {
   private readonly shapes = new WeakMap<FormSchema, Shape>()
-  private last: Shape | null = null
 
   constructor(private readonly names: Names) {}
 
   of(schema: FormSchema): Shape {
-    if (this.last?.schema === schema) return this.last
     let shape = this.shapes.get(schema)
     if (!shape) this.shapes.set(schema, (shape = new Shape(schema, this.names)))
-    return (this.last = shape)
+    return shape
   }
 }

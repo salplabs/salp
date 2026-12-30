@@ -66,6 +66,7 @@ export const isSuggested = (property: FormProperty): boolean =>
  * members, and a form shows only a few of them.
  */
 class LazyProperty implements FormProperty {
+  private normalized?: FormSchema
   constructor(private readonly property: JsonEditorProperty) {}
 
   get name(): string {
@@ -85,7 +86,7 @@ class LazyProperty implements FormProperty {
   }
 
   get schema(): FormSchema {
-    return formSchemaFromEditorProperty(this.property)
+    return (this.normalized ??= formSchemaFromEditorProperty(this.property))
   }
 }
 
@@ -107,14 +108,19 @@ export function propertyOf(schema: FormSchema | null, name: string): FormPropert
 }
 
 export function propertyIndex(properties: readonly FormProperty[], name: string): number {
-  if (!properties.length) return -1
+  return properties.length ? (propertyPositions(properties).get(name) ?? -1) : -1
+}
+
+export function propertyPositions(
+  properties: readonly FormProperty[]
+): ReadonlyMap<string, number> {
   let names = propertyNames.get(properties)
   if (!names) {
     names = new Map()
     for (let i = 0; i < properties.length; i++) names.set(properties[i]!.name, i)
     propertyNames.set(properties, names)
   }
-  return names.get(name) ?? -1
+  return names
 }
 
 /** Keys an object accepts beyond its listed properties (`additionalProperties`, `patternProperties`). */
@@ -182,15 +188,7 @@ function isFormJsonType(value: string): value is FormJsonType {
   return (FORM_JSON_TYPES as readonly string[]).includes(value)
 }
 
-const propertyCache = new WeakMap<JsonEditorProperty, FormSchema>()
-
-/**
- * Normalize a catalog property from the language server. Results are cached
- * per (immutable) property object so repeated row builds share schemas.
- */
 export function formSchemaFromEditorProperty(property: JsonEditorProperty): FormSchema {
-  const cached = propertyCache.get(property)
-  if (cached) return cached
   const types = property.types.filter(isFormJsonType)
   if (property.properties.length && !types.includes('object')) types.push('object')
   if (property.items && !types.includes('array')) types.push('array')
@@ -238,7 +236,6 @@ export function formSchemaFromEditorProperty(property: JsonEditorProperty): Form
     reference: property.reference ?? null
   })
   stripUndefined(schema.constraints)
-  propertyCache.set(property, schema)
   return schema
 }
 

@@ -92,21 +92,13 @@ export function formIssuesFromLsp(
   return { issues, transformers }
 }
 
-const MAX_PATTERN_CACHE = 512
-const patternCache = new Map<string, RegExp | null>()
-
 function compilePattern(pattern: string): RegExp | null {
-  if (patternCache.has(pattern)) return patternCache.get(pattern)!
-  let compiled: RegExp | null
   try {
-    compiled = new RegExp(pattern, 'u')
+    return new RegExp(pattern, 'u')
   } catch {
-    // Schema regex dialects (e.g. ECMA-262 vs. PCRE) differ; skip what JS cannot compile.
-    compiled = null
+    // The schema may use a regex dialect that JavaScript cannot compile.
+    return null
   }
-  if (patternCache.size >= MAX_PATTERN_CACHE) patternCache.clear()
-  patternCache.set(pattern, compiled)
-  return compiled
 }
 
 /** Whether `key` is accepted as a new dynamic object key. Returns an error message or null. */

@@ -14,7 +14,6 @@ import {
 } from '../control'
 import type { Place } from '../formDocument'
 import type { FormOption } from '../formSchema'
-import { starterValue } from '../formValues'
 import { ABSENT, FIELD } from '../rows'
 import type { FormView } from './formView'
 import type { PickerItem } from './picker'
@@ -346,8 +345,7 @@ export class Field {
       const { form } = view
       this.finish(true)
       // Nothing to say about an absent setting still means that it is wanted.
-      if (!isName && !text && form.rows.kind[row] === ABSENT)
-        form.commit(row, starterValue(form.schemaOf(row)))
+      if (!isName && !text && form.rows.kind[row] === ABSENT) form.commitStarter(row)
       view.focus()
     } else if (key === 'Escape') {
       event.preventDefault()

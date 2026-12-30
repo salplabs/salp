@@ -2,7 +2,7 @@
 
 **The form behind Salp's Visual Editor**, the cards of the flow editor, and the values in Particle Studio and texture sets.
 
-A file with 26,000 open rows scrolls with less than two milliseconds of work per frame, and a 120 Hz screen leaves 8.3. The whole form is about 170 elements, however long the file is.
+The browser benchmark opens about 26,000 rows. At 120 Hz a frame has 8.33 ms for all work, including rendering. The form keeps the visible rows and three more on each side in the DOM.
 
 ## Use it
 
@@ -49,9 +49,10 @@ Use **Comment out** or Ctrl/Cmd+/ on one authored object property. **Restore** v
 
 ## Cache audit
 
-- **Worth revisiting** — `FormDocument.searched` holds a lowercased copy of the file during search. Each new text version can require flattening and lowercasing the entire document. `Shape.matching` avoids repeating a scan per group but still filters suggested properties on every query. `pointers` hides a sort and path reconstruction after changes to open groups.
-- **Lookup cost addressed here** — `Shape.places` used to mask a linear property search after a successful name lookup. The shared name index now stores positions directly. The sparse numeric map avoids allocating a document-sized key table per schema, especially with dynamic identifiers.
-- **Shared schema work** — `propertyLists`, `propertyCache`, `modelSchemas`, `itemSchemas`, the IDE's list wrappers and `Shapes` preserve schema identity. `Shape.members`, the last shape, labels and lowercase labels avoid repeated lazy conversion or formatting. The validation pattern map avoids recompiling regular expressions but retains distinct patterns for the module lifetime.
+- **Removed** — the lowercased document, lowercase labels, filtered suggestion arrays, sorted open pointers, the last shape, per-shape member and position caches, the global property conversion cache and the validation regex map. Each lazy property owns its normalized schema.
+- **Search** — the current query scans Pegea pieces with an escaped literal pattern. Only possible cross-piece matches need a short joined slice. Queries longer than 1,024 code units use a contiguous scan to bound overlap work. Open pointers are emitted in tape order on save.
+- **Schema identity** — `propertyLists`, `modelSchemas`, `itemSchemas` and the IDE list wrappers share immutable schema objects. Keeping their identity lets the form skip unchanged responses. `propertyNames` is the shared name-to-position index. `Shapes` keeps required and suggested positions and a scratch column for presence checks. Display labels are shared by interned key.
+- **Diagnostics** — schema and diagnostic results delivered together trigger one row pass. Diagnostics at unchanged positions update their contents without rebuilding the list. A forward cursor merges sorted problems into rows.
 - **Shared text** — Pegea’s weak reference to the most recent large text helps reopen similar files. It can hide full tree construction on cold loads.
 - **View state** — pooled rows retain the last drawn values to skip DOM writes. Scroll offsets, selection, schema versions and the comment ranges are live document or view state. No comment text is cached outside the visible row pool.
 

@@ -87,20 +87,20 @@ const schemaOf = (pointer: string): FormSchema | null => {
 }
 
 /** Answers what the form wants to know, as the language server does. */
-function answer(first: number, last: number): void {
+function answer(first: number, last: number, count: number): void {
   const ids = form.wanted(first, last)
   const schemas = ids.map(id => schemaOf(form.tape.pointer(form.entryOf(id))))
-  form.setModels(ids, schemas, document_.version)
+  form.setModels(ids, schemas, document_.version, problems(count))
 }
 
 /** A problem in every fourth group. */
-function problems(count: number, text = 'is not a name'): void {
+function problems(count: number, text = 'is not a name') {
   const issues = new Map<string, { message: string; severity: 'error' }[]>()
   for (let index = 0; index < count; index += 4)
     issues.set(`/groups/salp:group_${index}/minecraft:behavior.example_0/name`, [
       { message: `\`value ${index}\` ${text}`, severity: 'error' }
     ])
-  form.setIssues(issues)
+  return issues
 }
 
 let groups = 0
@@ -144,7 +144,7 @@ const actions: Record<string, (frame: number) => void> = {
     else form.addMember(entry, 'extra', 1)
   },
   search: frame => form.setQuery('example_1'.slice(0, 1 + (frame % 9))),
-  problems: frame => problems(groups, frame % 2 ? 'is not a name' : 'is no name'),
+  problems: frame => form.setIssues(problems(groups, frame % 2 ? 'is not a name' : 'is no name')),
   'all open': frame => form.setOpen(0, frame % 2 === 0, true),
   move: frame => {
     const { tape } = form
@@ -188,8 +188,7 @@ Object.assign(globalThis, {
       view = new FormView(form, { drawn: () => {} })
       document.getElementById('form')!.append(view.element)
       if (isOpen) form.setOpen(0, true, true)
-      answer(0, form.rows.count)
-      problems(count)
+      answer(0, form.rows.count, count)
       await nextFrame()
     },
     look(top: number): void {

@@ -8,7 +8,7 @@ const STYLE = `
 .form-rows{position:relative;contain:layout style;touch-action:pan-y}
 .form-pins{position:sticky;top:0;height:0;z-index:2}
 .form-row{position:absolute;top:0;left:0;right:0;height:var(--form-row);line-height:var(--form-row);
- contain:size layout style;white-space:nowrap;cursor:default}
+ contain:strict;white-space:nowrap;cursor:default}
 .form-pins .form-row{background:var(--salp-surface);box-shadow:0 1px var(--salp-border)}
 .form-row>span{position:absolute;top:0;bottom:0;overflow:clip;text-overflow:ellipsis;box-sizing:border-box}
 .form-name{left:0;width:var(--form-name);padding:0 8px 0 calc(22px + var(--depth,0)*14px);
@@ -64,7 +64,7 @@ const STYLE = `
 .form-annotated>.form-value{right:32%}
 .form-annotation{left:68%;right:56px;padding:0 6px}
 .form-alone>.form-value{display:none}
-.form-tools{position:absolute;top:0;right:4px;height:var(--form-row);display:flex;align-items:center;gap:2px;z-index:1}
+.form-tools{will-change:transform;position:absolute;top:0;right:4px;height:var(--form-row);display:flex;align-items:center;gap:2px;z-index:1}
 .form-touch .form-tools,.form-tools[hidden]{display:none}
 .form-tools button{all:unset;width:22px;height:22px;border-radius:5px;text-align:center;font-size:15px;line-height:21px;color:var(--salp-text-muted)}
 .form-tools button:hover{background:var(--salp-state-hover);color:var(--salp-text)}

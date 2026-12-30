@@ -227,3 +227,14 @@ it('keeps adjacent chunk sharing when unrelated sources have the same size', () 
   expect(scanned).toBe(CHUNK_SIZE)
   expect(next.length).toBe(original.length)
 })
+
+it('visits edited pieces at their document offsets without losing split leaves', () => {
+  const text = Text.of('a'.repeat(CHUNK_SIZE * 3))
+  const changed = text.replace(1200, 1300, text.create('inserted'))
+  let joined = ''
+  changed.forEachPiece((piece, offset) => {
+    expect(offset).toBe(joined.length)
+    joined += piece
+  })
+  expect(joined).toBe(changed.toString())
+})
