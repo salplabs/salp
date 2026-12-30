@@ -432,19 +432,25 @@ function createOwnedBinaryResource<T>(
   async function publishValue(snapshot: T, expectedRevision: number): Promise<void> {
     if (lifecycle.isDisposed() || draft.revision !== expectedRevision) return
     const isCurrent = () => !lifecycle.isDisposed() && draft.revision === expectedRevision
-    await lifecycle.publish(async () => {
-      const encoded =
-        options.encodeOnCommit === false
-          ? new Uint8Array(draft.bytes ?? [])
-          : new Uint8Array(await options.encode(snapshot))
-      if (!isCurrent()) return
-      draft.bytes = encoded
-      encodedRevision = expectedRevision
-      await options.onOverlay?.(
-        { bytes: encoded.slice(), dirty: draft.recovered || history.dirty },
-        isCurrent
-      )
-    }, isCurrent)
+    await lifecycle
+      .publish(async () => {
+        const encoded =
+          options.encodeOnCommit === false
+            ? new Uint8Array(draft.bytes ?? [])
+            : new Uint8Array(await options.encode(snapshot))
+        if (!isCurrent()) return
+        draft.bytes = encoded
+        encodedRevision = expectedRevision
+        await options.onOverlay?.(
+          { bytes: encoded.slice(), dirty: draft.recovered || history.dirty },
+          isCurrent
+        )
+      }, isCurrent)
+      .catch(cause => {
+        // Disposal cancels an encoder that still runs. The edit just ends.
+        if (!lifecycle.isDisposed() || (cause as Error | undefined)?.name !== 'AbortError')
+          throw cause
+      })
   }
 
   function publishSource(): Promise<void> {
