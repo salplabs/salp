@@ -1,8 +1,13 @@
-import { jsoncNodeValue } from '@salpland/json-source'
+import { onTexts } from '@salpland/json-source/testing'
+import * as jsonSource from '@salpland/json-source'
 import { describe, expect, it } from 'vite-plus/test'
 import templates from '../../../../crates/bedrock/bedrock_data/studio/particle/templates.json'
-import { applyParticleEffectEdit, type ParticleEffectEdit } from './effectEdits'
+import { type ParticleEffectEdit } from './effectEdits'
+import * as effectEdits from './effectEdits'
 import { readParticleEffect } from './effectModel'
+
+const { jsoncNodeValue } = onTexts(jsonSource)
+const { applyParticleEffectEdit } = onTexts(effectEdits)
 
 const SOURCE = `{
   "format_version": "1.10.0",

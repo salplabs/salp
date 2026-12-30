@@ -1,5 +1,10 @@
-import { describe, expect, it } from 'vite-plus/test'
-import {
+import { describe, expect, it, vi } from 'vite-plus/test'
+import * as sourceEdits from './sourceEdits'
+import { Tape } from './tape'
+import { onTexts } from './testing'
+import { childPointer, pointerSegments } from './jsonPointer'
+
+const {
   appendJsoncArrayItem,
   appendJsoncObjectProperty,
   duplicateJsoncNode,
@@ -12,8 +17,7 @@ import {
   removeJsoncNode,
   replaceJsoncValue,
   setJsoncPath
-} from './sourceEdits'
-import { childPointer, pointerSegments } from './jsonPointer'
+} = onTexts(sourceEdits)
 
 describe('JSONC value and container edits', () => {
   it('edits a nested value without touching JSONC comments or layout', () => {
@@ -385,4 +389,36 @@ it('knows where names with escapes end', () => {
   expect(keyOf('/a"')).toBe('"a\\""')
   expect(keyOf('/b')).toBe('"\\u0062"')
   expect([...jsoncNodeLocations(source).keys()]).toEqual(['', '/a"', '/b', '/b/0'])
+})
+
+describe('files that go from one edit to the next', () => {
+  const { Jsonc, appendJsoncArrayItem, editJsonc, jsoncNodeValue, replaceJsoncValue } = sourceEdits
+
+  it('leaves the file as it was, whichever of its copies is used', () => {
+    const file = new Jsonc('{ "a": 1, "list": [] }')
+    const left = replaceJsoncValue(file, '/a', 22222)!
+    const right = appendJsoncArrayItem(file, '/list', 'x')!
+    // Both come from the same file, and only one of them can go on with its structure.
+    expect(jsoncNodeValue(left, '')).toEqual({ a: 22222, list: [] })
+    expect(jsoncNodeValue(right, '')).toEqual({ a: 1, list: ['x'] })
+    expect(jsoncNodeValue(file, '')).toEqual({ a: 1, list: [] })
+    expect(replaceJsoncValue(left, '/list', [1])!.source).toBe('{ "a": 22222, "list": [1] }')
+    expect(jsoncNodeValue(left, '/a')).toBe(22222)
+  })
+
+  it('reads the whole text only once for edits that follow each other', () => {
+    const counted = vi.spyOn(Tape.prototype as never as { readAll(): boolean }, 'readAll')
+    let file = new Jsonc(JSON.stringify({ values: Array.from({ length: 50 }, (_, at) => at) }))
+    for (let at = 0; at < 50; at++) file = replaceJsoncValue(file, `/values/${at}`, at * 1000)!
+    expect(jsoncNodeValue(file, '/values/49')).toBe(49000)
+    const read = counted.mock.calls.length
+    counted.mockRestore()
+    expect(read).toBe(1)
+  })
+
+  it('is the same file if nothing changes', () => {
+    const file = new Jsonc('{ "a": 1 }')
+    expect(replaceJsoncValue(file, '/a', 1)).toBe(file)
+    expect(editJsonc('{ "a": 1 }', now => replaceJsoncValue(now, '/b', 1))).toBeNull()
+  })
 })

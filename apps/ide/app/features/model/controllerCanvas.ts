@@ -1,3 +1,4 @@
+import { type Jsonc } from '@salpland/json-source'
 import { GraphView, GRID_STEP, neighbour, type Host, type Theme } from '@salpland/catena'
 import {
   DIVIDED,
@@ -27,7 +28,7 @@ export type Positions = Record<string, StatePosition>
 
 export interface ControllerCanvasHost {
   /** Writes an edit. With `from`, only if the transitions of that state are still those shown. */
-  edit(change: (edits: Edits, source: string) => string | null, from?: string): void
+  edit(change: (edits: Edits, source: Jsonc) => Jsonc | null, from?: string): void
   select(state: string | null): void
   moved(positions: Positions): void
 }
@@ -291,7 +292,7 @@ export class ControllerCanvas implements Host {
   private lead(
     from: number,
     target: string,
-    prepare?: (edits: Edits, text: string) => string | null
+    prepare?: (edits: Edits, text: Jsonc) => Jsonc | null
   ) {
     const { graph } = this
     const state = this.nameOf(graph.nodeOfRow(pinRow(from)))
@@ -329,7 +330,7 @@ export class ControllerCanvas implements Host {
   /** A wire that ends on the canvas leads to a new state there. */
   dropWire(pin: number, x: number, y: number): void {
     const name = this.freeName()
-    const add = (edits: Edits, source: string) => edits.addState(source, name)
+    const add = (edits: Edits, source: Jsonc) => edits.addState(source, name)
     this.placeNew(name, isRight(pin) ? x : x - WIDTH, y)
     if (isRight(pin)) this.lead(pin, name, add)
     else {
@@ -420,7 +421,7 @@ export class ControllerCanvas implements Host {
     if (!names.length) return
     this.host.select(null)
     this.host.edit((edits, source) =>
-      names.reduce<string | null>((text, name) => text && edits.removeState(text, name), source)
+      names.reduce<Jsonc | null>((text, name) => text && edits.removeState(text, name), source)
     )
   }
 

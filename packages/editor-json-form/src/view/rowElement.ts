@@ -159,7 +159,8 @@ export class RowElement {
         isOpen = form.showsMembers(row)
         if (isOpen) classes += ' form-open'
         else {
-          text = previewOf(tape, entry, form.shapeOf(entry, schema))
+          const shape = form.shapeOf(entry, schema)
+          text = previewOf(tape, entry, shape && form.shapes.of(shape))
           if (form.problems.length) count = form.problemsInside(entry)
         }
       } else if (control === VECTOR) isVector = true

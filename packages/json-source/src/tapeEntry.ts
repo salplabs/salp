@@ -7,7 +7,6 @@ export {
   STRING,
   Tape,
   type Damage,
-  type Names,
   type Source,
   type Tags
 } from './tape'

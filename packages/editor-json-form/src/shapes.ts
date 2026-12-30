@@ -1,13 +1,6 @@
-import type { Names, Tape } from '@salpland/json-source/tape'
-import {
-  isSuggested,
-  propertyPositions,
-  titleOf,
-  type FormProperty,
-  type FormSchema
-} from './formSchema'
-
-const NO_PROPERTY = -1
+import type { Tape } from '@salpland/json-source/tape'
+import type { Strings } from '@salpland/columns'
+import { isSuggested, titleOf, type FormProperty, type FormSchema } from './formSchema'
 
 /**
  * What a form keeps asking about one kind of group. A file has thousands of groups, but only a few
@@ -19,22 +12,18 @@ export class Shape {
   readonly suggested: number[] = []
   /** Both of them, for those who want to see everything. */
   readonly shown: number[] = []
-  private readonly positions: ReadonlyMap<string, number>
-  private readonly properties: readonly FormProperty[]
-  /** The last group that was looked at in which a member was there. */
-  private readonly seen: Int32Array
-  private look = 0
+  /** The names of the members, as the numbers that the tape has for them. */
+  private readonly keys: Int32Array
 
   constructor(
     readonly schema: FormSchema,
-    private readonly names: Names
+    private readonly shapes: Shapes
   ) {
     const { properties } = schema
-    this.properties = properties
-    this.positions = propertyPositions(properties)
-    this.seen = new Int32Array(properties.length)
+    this.keys = new Int32Array(properties.length)
     for (let index = 0; index < properties.length; index++) {
       const property = properties[index]!
+      this.keys[index] = shapes.names.id(property.name)
       const isOffered = isSuggested(property)
       if (isOffered) this.suggested.push(index)
       if (property.required) this.required.push(index)
@@ -42,36 +31,32 @@ export class Shape {
     }
   }
 
-  private placeOf(key: number): number {
-    return this.positions.get(this.names.text(key)) ?? NO_PROPERTY
+  /** The listed member with a name. */
+  property(key: number): FormProperty | undefined {
+    const { keys } = this
+    for (let place = 0; place < keys.length; place++)
+      if (keys[place] === key) return this.schema.properties[place]
+    return undefined
   }
 
   /** What a member has to look like, or an item for -1. */
   member(key: number): FormSchema | null {
     if (key < 0) return this.schema.items
-    const place = this.placeOf(key)
-    return place === NO_PROPERTY
-      ? (this.schema.dynamic?.schema ?? null)
-      : this.properties[place]!.schema
+    return this.property(key)?.schema ?? this.schema.dynamic?.schema ?? null
   }
 
   /** Remembers which members a group has, for {@link has}. */
   visit(tape: Tape, group: number): void {
-    this.look++
-    const end = tape.after(group)
-    for (let at = group + 1; at < end; at = tape.after(at)) {
-      const place = this.placeOf(tape.key(at))
-      if (place !== NO_PROPERTY) this.seen[place] = this.look
-    }
+    this.shapes.visit(tape, group)
   }
 
   /** Whether the group that was visited last has a member. */
   has(place: number): boolean {
-    return this.seen[place] === this.look
+    return this.shapes.has(this.keys[place]!)
   }
 
   matches(index: number, name: RegExp, title: RegExp): boolean {
-    const property = this.properties[index]!
+    const property = this.schema.properties[index]!
     if (name.test(property.name)) return true
     const label = titleOf(property)
     return !!label && title.test(label)
@@ -81,12 +66,28 @@ export class Shape {
 /** The kinds of groups that a form has met. */
 export class Shapes {
   private readonly shapes = new WeakMap<FormSchema, Shape>()
+  /** For each name, the last group that was looked at with such a member. */
+  private seen = new Int32Array(0)
+  private look = 0
 
-  constructor(private readonly names: Names) {}
+  constructor(readonly names: Strings) {}
 
   of(schema: FormSchema): Shape {
     let shape = this.shapes.get(schema)
-    if (!shape) this.shapes.set(schema, (shape = new Shape(schema, this.names)))
+    if (!shape) this.shapes.set(schema, (shape = new Shape(schema, this)))
     return shape
+  }
+
+  visit(tape: Tape, group: number): void {
+    const { size } = this.names
+    if (size > this.seen.length) this.seen = new Int32Array(size + (size >> 1))
+    const { seen } = this
+    const look = ++this.look
+    const end = tape.after(group)
+    for (let at = group + 1; at < end; at = tape.after(at)) seen[tape.key(at)] = look
+  }
+
+  has(key: number): boolean {
+    return this.seen[key] === this.look
   }
 }

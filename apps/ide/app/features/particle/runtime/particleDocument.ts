@@ -1,5 +1,5 @@
 import { createMemo, createStore, type Accessor } from '@solidjs/signals'
-import { valueAtPointer } from '@salpland/json-source'
+import { editJsonc, valueAtPointer } from '@salpland/json-source'
 import { normalizeMolangExpressions } from '@salpland/molang/json'
 import {
   applyParticleEffectEdit,
@@ -103,7 +103,7 @@ export function createParticleDocument(options: Options) {
       text => {
         // A drag queues many writes; only the newest one needs to land.
         if (token && write !== token.latest) return null
-        const next = applyParticleEffectEdit(text, change)
+        const next = editJsonc(text, file => applyParticleEffectEdit(file, change))
         if (next === null) failed = true
         return next
       },

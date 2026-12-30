@@ -15,7 +15,6 @@ import { Strings } from '@salpland/columns'
 import { singleSelection, type Changes, type EditorDocument } from '@salpland/pegea/document'
 import { controlFor, GROUP, isVector, LIST, TEXT } from './control'
 import {
-  isSuggested,
   propertyOf,
   withItemMembers,
   type FormJsonType,
@@ -114,7 +113,7 @@ export class FormDocument {
   /** The numbers that values got. */
   private readonly tags: Tags
   private readonly strings: Strings
-  private readonly shapes: Shapes
+  readonly shapes: Shapes
   private readonly labels: string[] = []
   /** Where rows go while a single group is listed, and the row that the first one will have. */
   private readonly part = new Rows()
@@ -1410,8 +1409,9 @@ export class FormDocument {
     const shape = this.shapeOf(owner, this.schemaAt(owner))
     if (!shape || tape.kind(owner) !== OBJECT) return []
     const found: Candidate[] = []
-    for (const property of shape.properties)
-      if (tape.named(owner, property.name) === NONE && isSuggested(property)) found.push(property)
+    const known = this.shapes.of(shape)
+    known.visit(tape, owner)
+    for (const place of known.suggested) if (!known.has(place)) found.push(shape.properties[place]!)
     const { dynamic } = shape
     if (dynamic)
       for (const name of dynamic.keySuggestions)

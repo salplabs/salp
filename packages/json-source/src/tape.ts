@@ -1,5 +1,5 @@
 import { CommentRanges, MULTILINE, TRAILING } from './commentRanges'
-import { grown } from '@salpland/columns'
+import { grown, type Strings } from '@salpland/columns'
 import type { Text } from '@salpland/pegea/document'
 
 /**
@@ -11,14 +11,6 @@ import type { Text } from '@salpland/pegea/document'
  * as soon as it arrives at the start of an old one, since the file is the same from there. Edits
  * that only change texts and numbers, wherever they are, read nothing but these.
  */
-
-/** Every name once, as a small number. */
-export interface Names {
-  id(name: string): number
-  /** The number of a name, or -1 if nothing had it so far. */
-  find(name: string): number
-  text(id: number): string
-}
 
 /** A text that is read in pieces: a string, or the one of an editor. */
 export type Source = Pick<Text, 'length' | 'slice'>
@@ -47,25 +39,40 @@ const MOST_SEARCHES = 8
 const escaped = (name: string) =>
   /[~/]/.test(name) ? name.replaceAll('~', '~0').replaceAll('/', '~1') : name
 
+const COLUMNS = ['kind', 'start', 'length', 'size', 'parent', 'keyBack', 'key'] as const
+
 class Columns {
-  kind = new Uint8Array(64)
-  start = new Int32Array(64)
-  length = new Int32Array(64)
+  kind: Uint8Array<ArrayBuffer>
+  start: Int32Array<ArrayBuffer>
+  length: Int32Array<ArrayBuffer>
   /** Entries up to the next sibling, itself included. */
-  size = new Int32Array(64)
+  size: Int32Array<ArrayBuffer>
   /** The container around it, or {@link NONE}. */
-  parent = new Int32Array(64)
+  parent: Int32Array<ArrayBuffer>
   /** From the start of the key to the start of the value, or 0 without a key. */
-  keyBack = new Int32Array(64)
-  key = new Int32Array(64)
+  keyBack: Int32Array<ArrayBuffer>
+  key: Int32Array<ArrayBuffer>
   count = 0
+
+  constructor(room: number) {
+    this.kind = new Uint8Array(room)
+    this.start = new Int32Array(room)
+    this.length = new Int32Array(room)
+    this.size = new Int32Array(room)
+    this.parent = new Int32Array(room)
+    this.keyBack = new Int32Array(room)
+    this.key = new Int32Array(room)
+  }
 
   reserve(count: number): void {
     if (count <= this.kind.length) return
-    const length = Math.max(count, this.kind.length * 2)
-    this.kind = grown(this.kind, length)
-    for (const name of ['start', 'length', 'size', 'parent', 'keyBack', 'key'] as const)
-      this[name] = grown(this[name], length)
+    // Half as much again, because what is not used is the largest part of a file in memory.
+    const length = Math.max(count, this.kind.length + (this.kind.length >> 1))
+    for (const name of COLUMNS) {
+      const column = new (this[name].constructor as typeof Int32Array)(length)
+      column.set(this[name])
+      this[name] = column as Int32Array<ArrayBuffer> & Uint8Array<ArrayBuffer>
+    }
   }
 
   push(kind: number, start: number, keyBack: number, key: number, parent: number): number {
@@ -84,7 +91,7 @@ class Columns {
     const { count } = this
     const next = first + from.count
     this.reserve(count + next - end)
-    for (const name of ['kind', 'start', 'length', 'size', 'parent', 'keyBack', 'key'] as const) {
+    for (const name of COLUMNS) {
       const column = this[name]
       if (next !== end) column.copyWithin(next, end, count)
       const source = from[name]
@@ -120,7 +127,12 @@ class Reader {
       const { piece } = this
       const { length } = piece
       let at = position - this.base
-      while (at < length && isSpace(piece.charCodeAt(at))) at++
+      while (at < length) {
+        // Mostly the indentation of a line.
+        const code = piece.charCodeAt(at)
+        if (code !== 32 && !isSpace(code)) break
+        at++
+      }
       position = at + this.base
       if (at < length || this.at(position) < 0) return position
     }
@@ -165,6 +177,18 @@ class Reader {
     this.piece = ''
     this.end = 0
     this.text = undefined
+  }
+
+  /** Whether a quoted text without anything special in it starts at a position. */
+  hasQuoted(text: string, position: number): boolean {
+    const { piece } = this
+    const at = position - this.base
+    // Behind the end of the piece it is not found, and is read the longer way.
+    return (
+      piece.charCodeAt(at + text.length + 1) === 34 &&
+      piece.charCodeAt(at) === 34 &&
+      piece.startsWith(text, at + 1)
+    )
   }
 
   slice(from: number, to: number): string {
@@ -248,8 +272,8 @@ export class Tape<T extends Source = Text> {
   readonly comments?: CommentRanges
   private readonly pending?: CommentRanges
   commentsChanged = false
-  private entries = new Columns()
-  private fresh = new Columns()
+  private entries = new Columns(0)
+  private fresh = new Columns(64)
   private readonly reader = new Reader()
   /** Where the text is broken, or {@link NONE}. The entries are those from before. */
   brokenFrom = NONE
@@ -258,6 +282,12 @@ export class Tape<T extends Source = Text> {
   problem = 0
   /** The container that is being read. */
   private owner = NONE
+  /**
+   * For each name, the last one that was the first in it, and the last one that came behind it.
+   * Files repeat the same few groups, so most names are known before they are read. The first two
+   * places are for what has no name.
+   */
+  private following = new Int32Array(256)
   /** The numbers that readers gave to entries. */
   private tags: Tags[] = []
   /** The old entry that each one that was read stands for, and room for the tags of these. */
@@ -278,7 +308,7 @@ export class Tape<T extends Source = Text> {
 
   constructor(
     public text: T,
-    readonly strings: Names,
+    readonly strings: Strings,
     captureComments = false
   ) {
     if (captureComments) {
@@ -652,7 +682,10 @@ export class Tape<T extends Source = Text> {
     if (this.pending) this.pending.count = 0
     this.owner = NONE
     reader.open(this.text, position)
-    const stop = this.readBody(isObject, position, isFirst, 0, isResync)
+    let named = container
+    while (named !== NONE && entries.key[named]! < 0) named = entries.parent[named]!
+    const around = named === NONE ? NONE : entries.key[named]!
+    const stop = this.readBody(isObject, position, isFirst, 0, around, isResync)
     if (stop < 0 || (this.stoppedAtClose && stop !== close + 1)) return false
     if (this.stoppedAtClose) next = end
     this.damage.grownComments = 0
@@ -817,11 +850,13 @@ export class Tape<T extends Source = Text> {
   private readAll(): boolean {
     const { fresh, reader, entries } = this
     fresh.count = 0
+    // A guess that most files need to grow from once at most.
+    fresh.reserve(this.count + (this.count >> 4) || this.text.length >> 5)
     if (this.pending) this.pending.count = 0
     this.owner = NONE
     reader.open(this.text, 0, this.text.length)
     let position = this.skip(0)
-    if (position >= 0) position = this.readValue(position, 0, NONE, 0)
+    if (position >= 0) position = this.readValue(position, 0, NONE, 0, NONE)
     if (position >= 0) position = this.skip(position)
     if (position !== this.text.length) {
       this.problem = position < 0 ? ~position : position
@@ -832,7 +867,8 @@ export class Tape<T extends Source = Text> {
       this.commentsChanged = !!(this.comments.count || this.pending!.count)
       this.comments.take(this.pending!)
     }
-    this.fresh = entries
+    // The next edits need little room, so the old entries are let go.
+    this.fresh = new Columns(64)
     this.entries = fresh
     this.brokenFrom = this.brokenTo = NONE
     this.damage.container = NONE
@@ -904,12 +940,14 @@ export class Tape<T extends Source = Text> {
     position: number,
     isFirst: boolean,
     level: number,
+    around: number,
     isKnown?: (at: number) => boolean
   ): number {
     const { reader } = this
     const close = isObject ? 125 : 93
     let needsComma = !isFirst
     let previous = isFirst ? NONE : position
+    let place = around * 2 + 2
     for (;;) {
       position = this.skip(position, previous)
       if (position < 0) return position
@@ -930,12 +968,22 @@ export class Tape<T extends Source = Text> {
       }
       if (isObject) {
         const start = position
-        position = this.readString(position)
-        if (position < 0) return position
-        const inner = reader.slice(start + 1, position - 1)
-        let key = inner.includes('\\') ? NONE : this.strings.find(inner)
-        // A name of its own, because a part of the text would keep all of it.
-        if (key < 0) key = this.strings.id(unescapeString(inner))
+        let key = this.following[place]!
+        const name = this.strings.text(key)
+        if (reader.hasQuoted(name, position)) position += name.length + 2
+        else {
+          position = this.readString(position)
+          if (position < 0) return position
+          const inner = reader.slice(start + 1, position - 1)
+          const isPlain = !inner.includes('\\')
+          key = isPlain ? this.strings.find(inner) : NONE
+          // A name of its own, because a part of the text would keep all of it.
+          if (key < 0) key = this.strings.id(unescapeString(inner))
+          if (isPlain) this.following[place] = key
+          if (key * 2 + 4 > this.following.length)
+            this.following = grown(this.following, key * 2 + 4)
+        }
+        place = key * 2 + 3
         if (reader.at(position) !== 58) {
           position = this.skip(position)
           if (position < 0) return position
@@ -943,15 +991,21 @@ export class Tape<T extends Source = Text> {
         }
         position = this.skip(position + 1)
         if (position < 0) return position
-        position = this.readValue(position, position - start, key, level + 1)
-      } else position = this.readValue(position, 0, NONE, level + 1)
+        position = this.readValue(position, position - start, key, level + 1, around)
+      } else position = this.readValue(position, 0, NONE, level + 1, around)
       if (position < 0) return position
       previous = position
       needsComma = true
     }
   }
 
-  private readValue(position: number, keyBack: number, key: number, level: number): number {
+  private readValue(
+    position: number,
+    keyBack: number,
+    key: number,
+    level: number,
+    around: number
+  ): number {
     const { reader, fresh } = this
     const start = position
     const code = reader.at(position)
@@ -961,7 +1015,7 @@ export class Tape<T extends Source = Text> {
       if (level > MOST_LEVELS) return ~position
       entry = fresh.push(code === 123 ? OBJECT : ARRAY, start, keyBack, key, owner)
       this.owner = entry
-      position = this.readBody(code === 123, position + 1, true, level)
+      position = this.readBody(code === 123, position + 1, true, level, key < 0 ? around : key)
       this.owner = owner
     } else if (code === 34) {
       entry = fresh.push(STRING, start, keyBack, key, owner)

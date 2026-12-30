@@ -99,28 +99,9 @@ function propertiesOf(list: readonly JsonEditorProperty[]): FormProperty[] {
   return properties
 }
 
-const propertyNames = new WeakMap<readonly FormProperty[], Map<string, number>>()
-
 /** The member of a schema with a name. */
 export function propertyOf(schema: FormSchema | null, name: string): FormProperty | undefined {
-  if (!schema) return undefined
-  return schema.properties[propertyIndex(schema.properties, name)]
-}
-
-export function propertyIndex(properties: readonly FormProperty[], name: string): number {
-  return properties.length ? (propertyPositions(properties).get(name) ?? -1) : -1
-}
-
-export function propertyPositions(
-  properties: readonly FormProperty[]
-): ReadonlyMap<string, number> {
-  let names = propertyNames.get(properties)
-  if (!names) {
-    names = new Map()
-    for (let i = 0; i < properties.length; i++) names.set(properties[i]!.name, i)
-    propertyNames.set(properties, names)
-  }
-  return names
+  return schema?.properties.find(property => property.name === name)
 }
 
 /** Keys an object accepts beyond its listed properties (`additionalProperties`, `patternProperties`). */

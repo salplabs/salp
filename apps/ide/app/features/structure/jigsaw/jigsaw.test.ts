@@ -1,3 +1,4 @@
+import { onTexts } from '@salpland/json-source/testing'
 import {
   flushResourceWork,
   hasPendingResourceWork
@@ -20,19 +21,8 @@ const makeEditor = (options: Parameters<typeof createJigsawEditor>[0]) => {
   return newLifetime().run(() => createJigsawEditor(options))
 }
 
-import {
-  addPoolElement,
-  newPoolSource,
-  poolElement,
-  poolPathFor,
-  removePoolElement,
-  removeSetStructure,
-  setElementField,
-  setJsoncPath,
-  setPoolFallback,
-  setSetField,
-  setStructureField
-} from './jigsawEdits'
+import { newPoolSource, poolElement, poolPathFor } from './jigsawEdits'
+import * as jigsawEdits from './jigsawEdits'
 import {
   LOCATION_PRESETS,
   locationFields,
@@ -50,6 +40,17 @@ import {
   pieceAtCell,
   rayBoxDistance
 } from './jigsawScene'
+
+const {
+  addPoolElement,
+  removePoolElement,
+  removeSetStructure,
+  setElementField,
+  setJsoncPath,
+  setPoolFallback,
+  setSetField,
+  setStructureField
+} = onTexts(jigsawEdits)
 
 function connector(
   name: string,

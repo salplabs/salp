@@ -332,7 +332,7 @@ export class FlowDocument {
     else if (name === 'component_groups') {
       const frame = this.card(item, GROUP, FRAME)
       this.begin()
-      this.row(tape.keyText(item), '', GROUP_HEADER, item)
+      this.row(tape.key(item), '', GROUP_HEADER, item)
       this.end(frame)
       this.define(frame, tape.key(item) * 2 + GROUPS)
       this.projectComponents(frame, item)
@@ -564,7 +564,7 @@ export class FlowDocument {
     const node = this.card(entry, EVENT, 0)
     this.release(node)
     this.begin()
-    this.row(tape.keyText(entry), '', EVENT_HEADER, entry)
+    this.row(tape.key(entry), '', EVENT_HEADER, entry)
     this.projectResponses(node, entry)
     this.end(node)
     this.define(node, tape.key(entry) * 2 + EVENTS)
@@ -797,7 +797,7 @@ export class FlowDocument {
         this[name] = column
       }
     this.rowLabels[at] = typeof label === 'string' ? strings.id(label) : label
-    this.rowDetails[at] = strings.id(detail)
+    this.rowDetails[at] = detail ? strings.id(detail) : 0
     this.rowKinds[at] = bits
     this.rowEntries[at] = entry
     return at - this.rowStart

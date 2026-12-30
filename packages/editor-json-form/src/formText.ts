@@ -1,6 +1,7 @@
 import { ARRAY, LITERAL, OBJECT, STRING, type Tape } from '@salpland/json-source/tape'
 import { humanizeKey } from './formValues'
-import { propertyOf, titleOf, type FormSchema } from './formSchema'
+import { titleOf } from './formSchema'
+import type { Shape } from './shapes'
 
 /** Nobody reads more of a value in one line, and only the start has to be taken from the text. */
 const LONGEST_VALUE = 240
@@ -26,7 +27,7 @@ export function lineOf(tape: Tape, entry: number, longest = LONGEST_VALUE): stri
 const NAMES = new Set(['name', 'identifier', 'id', 'event', 'test', 'condition', 'type'])
 
 /** What is in a group or a list, in words. Reads only as much as fits. */
-export function previewOf(tape: Tape, entry: number, schema: FormSchema | null): string {
+export function previewOf(tape: Tape, entry: number, shape: Shape | null): string {
   const end = tape.after(entry)
   if (end === entry + 1) return tape.kind(entry) === ARRAY ? 'Empty list' : 'Empty'
   if (tape.kind(entry) === ARRAY) {
@@ -42,7 +43,7 @@ export function previewOf(tape: Tape, entry: number, schema: FormSchema | null):
   let text = ''
   for (let at = entry + 1; at < end && text.length < LONGEST_PREVIEW; at = tape.after(at)) {
     const key = tape.keyText(at)
-    const property = propertyOf(schema, key)
+    const property = shape?.property(tape.key(at))
     const name = (property && titleOf(property)) || humanizeKey(key)
     text += text ? ' · ' : ''
     if (tape.kind(at) === STRING && NAMES.has(key)) text += lineOf(tape, at, LONGEST_PART)

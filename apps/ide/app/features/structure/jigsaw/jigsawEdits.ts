@@ -1,5 +1,6 @@
 import { isNamespacedIdentifier as isIdentifier } from '@salpland/ide-runtime/browser/shell'
 import {
+  type Jsonc,
   appendJsoncArrayItem,
   hasJsoncValue,
   pathPointer as pointer,
@@ -13,19 +14,19 @@ export { setJsoncPath }
 export const JIGSAW_FORMAT_VERSION = '1.21.100'
 
 function appendJsoncPath(
-  source: string,
+  file: Jsonc,
   segments: readonly (string | number)[],
   item: unknown
-): string {
+): Jsonc {
   const target = pointer(segments)
-  if (!hasJsoncValue(source, target)) return setJsoncPath(source, segments, [item])
-  const next = appendJsoncArrayItem(source, target, item)
+  if (!hasJsoncValue(file, target)) return setJsoncPath(file, segments, [item])
+  const next = appendJsoncArrayItem(file, target, item)
   if (next === null) throw new Error(`Could not add to ${target}.`)
   return next
 }
 
-function removeJsoncPath(source: string, segments: readonly (string | number)[]): string {
-  const next = removeJsoncNode(source, pointer(segments))
+function removeJsoncPath(file: Jsonc, segments: readonly (string | number)[]): Jsonc {
+  const next = removeJsoncNode(file, pointer(segments))
   if (next === null) throw new Error(`Could not remove ${pointer(segments)}.`)
   return next
 }
@@ -35,45 +36,45 @@ const POOL_ROOT = 'minecraft:template_pool'
 export const SET_ROOT = 'minecraft:structure_set'
 
 export function setStructureField(
-  source: string,
+  file: Jsonc,
   field: readonly (string | number)[],
   value: unknown
-): string {
-  return setJsoncPath(source, [STRUCTURE_ROOT, ...field], value)
+): Jsonc {
+  return setJsoncPath(file, [STRUCTURE_ROOT, ...field], value)
 }
 
 /** Where the graph's entry is in the file: the graph leaves out entries that name no structure. */
-function setStructureIndex(source: string, index: number): number {
+function setStructureIndex(file: Jsonc, index: number): number {
   const entry = (at: number) => [SET_ROOT, 'structures', at]
-  for (let at = 0, named = 0; hasJsoncValue(source, pointer(entry(at))); at++)
-    if (hasJsoncValue(source, pointer([...entry(at), 'structure'])) && named++ === index) return at
+  for (let at = 0, named = 0; hasJsoncValue(file, pointer(entry(at))); at++)
+    if (hasJsoncValue(file, pointer([...entry(at), 'structure'])) && named++ === index) return at
   throw new Error('This structure is no longer in the set.')
 }
 
 export function setSetField(
-  source: string,
+  file: Jsonc,
   field: readonly (string | number)[],
   value: unknown
-): string {
+): Jsonc {
   const [name, index, ...rest] = field
   const path =
     name === 'structures' && typeof index === 'number'
-      ? [name, setStructureIndex(source, index), ...rest]
+      ? [name, setStructureIndex(file, index), ...rest]
       : field
-  return setJsoncPath(source, [SET_ROOT, ...path], value)
+  return setJsoncPath(file, [SET_ROOT, ...path], value)
 }
 
 export function setElementField(
-  source: string,
+  file: Jsonc,
   index: number,
   field: readonly string[],
   value: unknown
-): string {
-  return setJsoncPath(source, [POOL_ROOT, 'elements', index, ...field], value)
+): Jsonc {
+  return setJsoncPath(file, [POOL_ROOT, 'elements', index, ...field], value)
 }
 
-export function setPoolFallback(source: string, fallback: string | null): string {
-  return setJsoncPath(source, [POOL_ROOT, 'fallback'], fallback || undefined)
+export function setPoolFallback(file: Jsonc, fallback: string | null): Jsonc {
+  return setJsoncPath(file, [POOL_ROOT, 'fallback'], fallback || undefined)
 }
 
 export function poolElement(
@@ -97,20 +98,20 @@ export function emptyPoolElement(weight = 1): Record<string, unknown> {
   return { element: { element_type: 'minecraft:empty_pool_element' }, weight }
 }
 
-export function addPoolElement(source: string, element: Record<string, unknown>): string {
-  return appendJsoncPath(source, [POOL_ROOT, 'elements'], element)
+export function addPoolElement(file: Jsonc, element: Record<string, unknown>): Jsonc {
+  return appendJsoncPath(file, [POOL_ROOT, 'elements'], element)
 }
 
-export function removePoolElement(source: string, index: number): string {
-  return removeJsoncPath(source, [POOL_ROOT, 'elements', index])
+export function removePoolElement(file: Jsonc, index: number): Jsonc {
+  return removeJsoncPath(file, [POOL_ROOT, 'elements', index])
 }
 
-export function addSetStructure(source: string, identifier: string, weight = 1): string {
-  return appendJsoncPath(source, [SET_ROOT, 'structures'], { structure: identifier, weight })
+export function addSetStructure(file: Jsonc, identifier: string, weight = 1): Jsonc {
+  return appendJsoncPath(file, [SET_ROOT, 'structures'], { structure: identifier, weight })
 }
 
-export function removeSetStructure(source: string, index: number): string {
-  return removeJsoncPath(source, [SET_ROOT, 'structures', setStructureIndex(source, index)])
+export function removeSetStructure(file: Jsonc, index: number): Jsonc {
+  return removeJsoncPath(file, [SET_ROOT, 'structures', setStructureIndex(file, index)])
 }
 
 export function newPoolSource(
