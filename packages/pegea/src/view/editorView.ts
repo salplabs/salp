@@ -11,7 +11,7 @@ import type { Indentation } from '../model/newline'
 import { indentOf, linePrefix } from '../text/indent'
 import type { Text } from '../text/text'
 import type { EditorModel } from '../model/editorModel'
-import { isCaret, mainRange, rangeFrom, rangeTo } from '../model/selection'
+import { isCaret, mainRange, rangeFrom, rangeTo, singleSelection } from '../model/selection'
 import { Blocks, clipGutter, type BlockContent, type BlockHandle } from './blocks'
 import { FOLD_WIDTH, Shapes, type Boxes } from './boxes'
 import { attachInput, type InputHandler } from './input'
@@ -236,7 +236,7 @@ export class EditorView {
     this.canvas = part('canvas', this.dom)
     this.#underLayer = this.#createLayer()
     this.#gutter = part('gutter', this.canvas)
-    this.#gutter.setAttribute('aria-hidden', 'true')
+    this.#gutter.ariaHidden = 'true'
     this.content = part('content', this.canvas)
     this.#overLayer = this.#createLayer()
     this.#caretLayer = this.#createLayer()
@@ -257,7 +257,7 @@ export class EditorView {
     // A surface covers the gutter, so the canvas has to tell where the pointer is.
     this.canvas.addEventListener('pointermove', event => {
       if (!this.gutterPartAt(event.clientX)) return this.#hoverGutter(-1)
-      const y = event.clientY - this.dom.getBoundingClientRect().top + this.vertical.offset
+      const y = this.#documentY(event.clientY)
       this.#hoverGutter(this.layout.lineAt(y))
     })
     this.canvas.addEventListener('pointerleave', () => this.#hoverGutter(-1))
@@ -649,7 +649,7 @@ export class EditorView {
   positionAt(clientX: number, clientY: number): number {
     this.flush()
     const { text } = this.model
-    const y = clientY - this.dom.getBoundingClientRect().top + this.vertical.offset
+    const y = this.#documentY(clientY)
     if (y < 0) return 0
     if (y >= this.layout.height) return text.length
     const line = this.layout.lineAt(y)
@@ -675,17 +675,17 @@ export class EditorView {
 
   /** The label at a point on the screen, and the position that it belongs to. */
   labelAt(clientX: number, clientY: number): { label: Label; position: number } | undefined {
-    const row = this.#rowAt(clientY)
+    const y = this.#documentY(clientY)
+    const line = this.layout.lineAt(y)
+    const row = this.rows.get(line, Math.floor((y - this.layout.topOf(line)) / this.lineHeight))
     if (!row?.labels.length) return undefined
     const index = row.labelAt(this.columnAtX(clientX) - row.firstColumn, this.tabSize)
     if (index < 0) return undefined
     return { label: row.labels[index]!, position: row.from + row.labelOffsets[index]! }
   }
 
-  #rowAt(clientY: number): Row | undefined {
-    const y = clientY - this.dom.getBoundingClientRect().top + this.vertical.offset
-    const line = this.layout.lineAt(y)
-    return this.rows.get(line, Math.floor((y - this.layout.topOf(line)) / this.lineHeight))
+  #documentY(clientY: number) {
+    return clientY - this.dom.getBoundingClientRect().top + this.vertical.offset
   }
 
   gutterPartAt(clientX: number): GutterPart | undefined {
@@ -704,8 +704,8 @@ export class EditorView {
     const place = this.placeOf(position)
     if (!place) return null
     const box = this.dom.getBoundingClientRect()
-    const left = place.left + this.horizontal.base - this.horizontal.offset
-    const top = box.top + place.top + this.vertical.base - this.vertical.offset
+    const left = place.left - this.horizontal.position
+    const top = box.top + place.top - this.vertical.position
     return { left: box.left + this.gutterWidth + left, top, bottom: top + this.lineHeight }
   }
 
@@ -859,7 +859,7 @@ export class EditorView {
     const headLine = text.lineAt(head)
     if (headLine <= line || headLine > line + hidden) return
     const end = text.lineEnd(line)
-    this.model.select({ ranges: [{ anchor: end, head: end }], main: 0 })
+    this.model.select(singleSelection(end))
   }
 
   /**
@@ -1423,7 +1423,7 @@ export class EditorView {
       if (left !== row.left) row.element.style.marginLeft = `${(row.left = left)}px`
       if (row.isDomDrawn) {
         // It is above the surface, but must not cover the gutter there.
-        const hidden = Math.max(0, this.horizontal.offset - this.horizontal.base - left)
+        const hidden = Math.max(0, this.horizontal.position - left)
         clipGutter(row.element, hidden)
       }
     }

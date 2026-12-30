@@ -118,9 +118,8 @@ export class GpuSurface implements Surface, Canvas {
   }
 
   constructor(private readonly programs: TextGpu) {
-    const { device } = programs.gpu
-    this.device = device
-    this.element.setAttribute('aria-hidden', 'true')
+    this.device = programs.gpu.device
+    this.element.ariaHidden = 'true'
     this.element.style.overflow = 'hidden'
     this.#settings = this.#createBuffer(SETTINGS_SIZE)
     this.#frameBuffer = this.#createBuffer(this.frame.byteLength)
