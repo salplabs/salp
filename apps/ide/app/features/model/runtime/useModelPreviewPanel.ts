@@ -162,17 +162,15 @@ import type { BiomeTintMethod } from '~/features/biome/model/biomeTintResolver'
 import { createBiomeTintPreview } from '~/features/biome/biomeTintPreview'
 import { textureCreateTargetForPath } from '~/shared/assets/textureCreation'
 import { isTgaPath } from '~/shared/image/imageCodec'
+import {
+  resolvePreviewColorMode,
+  watchPreviewColorMode,
+  type PreviewColorMode
+} from '~/shared/preview/previewColorMode'
 import { createModelPaint, type PixelRect, type Rgba } from '../modelPaint'
 
 const FALLBACK_TEXTURE =
   'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=='
-
-type PreviewColorMode = 'dark' | 'light'
-
-function resolvePreviewColorMode(): PreviewColorMode {
-  if (typeof document === 'undefined') return 'light'
-  return document.documentElement.classList.contains('dark') ? 'dark' : 'light'
-}
 
 /** The schema location of a material an entity names. */
 const MATERIAL_REFERENCE = 'general/reference/material.json'
@@ -648,7 +646,7 @@ export function useModelPreviewPanel(
   let pendingSceneUpdate: 'texture' | 'material' | null = null
   let resizeObserver: ResizeObserver | null = null
   let resizeDebouncer: ReturnType<typeof createTrailingDebouncer> | null = null
-  let colorModeObserver: MutationObserver | null = null
+  let stopColorMode: (() => void) | undefined
   const previewColorMode = ref<PreviewColorMode>(resolvePreviewColorMode())
   const biomePreview = createBiomeTintPreview({
     preferences: runtime.biomeTint(
@@ -1860,14 +1858,8 @@ export function useModelPreviewPanel(
         resizeObserver = new ResizeObserver(() => onResize())
         resizeObserver.observe(host)
       }
-      if (typeof MutationObserver !== 'undefined' && typeof document !== 'undefined') {
-        colorModeObserver = new MutationObserver(() => syncPreviewColorMode())
-        colorModeObserver.observe(document.documentElement, {
-          attributes: true,
-          attributeFilter: ['class']
-        })
-        syncPreviewColorMode()
-      }
+      stopColorMode = watchPreviewColorMode(syncPreviewColorMode)
+      syncPreviewColorMode()
     })
   )
 
@@ -1932,8 +1924,7 @@ export function useModelPreviewPanel(
     persistSession()
     resizeObserver?.disconnect()
     resizeDebouncer?.cancel()
-    colorModeObserver?.disconnect()
-    colorModeObserver = null
+    stopColorMode?.()
     disposeAll()
   })
 

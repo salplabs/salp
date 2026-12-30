@@ -231,7 +231,8 @@ export class GraphView {
   setTheme(theme: Theme): void {
     this.#theme = theme
     this.#surface.setTheme(theme)
-    this.invalidate()
+    // In the next frame, a view transition would already fade to the old colors.
+    this.#drawNow()
   }
 
   /** Reads the size of the element. Has to be called when the density of the screen changes. */
@@ -245,24 +246,36 @@ export class GraphView {
     scene.height = height
     this.#density = density
     this.#surface.resize(scene.width, scene.height, this.#density)
+    // Resizing a canvas empties it, so waiting for the next frame would flicker.
+    this.#drawNow()
+  }
+
+  /** Draws in place of the frame that may be pending. */
+  #drawNow(): void {
     cancelAnimationFrame(this.#frame)
     this.#frame = 0
-    // Resizing a canvas empties it, so waiting for the next frame would flicker.
     this.draw()
   }
 
   /** Draws in the next frame. Has to be called after changes to the graph. */
   readonly invalidate = (): void => {
+    this.#isRepeat = false
+    this.#request()
+  }
+
+  /** Whether nothing changed since the last frame, which only has to be drawn again. */
+  #isRepeat = false
+  #request(): void {
     if (!this.#frame && !this.#isDisposed) this.#frame = requestAnimationFrame(this.#onFrame)
   }
 
   readonly #onFrame = (): void => {
     this.#frame = 0
-    this.draw()
+    this.draw(this.#isRepeat)
   }
 
   /** Does everything a frame does, now. */
-  draw(): void {
+  draw(isRepeat = false): void {
     if (!this.scene.width || !this.scene.height) return
     if (this.shouldFit && this.graph.nodeCount) {
       this.shouldFit = false
@@ -280,7 +293,10 @@ export class GraphView {
         ? 'crosshair'
         : ''
     if (cursor !== this.#cursor) this.element.style.cursor = this.#cursor = cursor
-    if (this.#surface.draw(scene)) this.invalidate()
+    if (this.#surface.draw(scene, isRepeat) && !this.#frame) {
+      this.#isRepeat = true
+      this.#request()
+    }
     this.host.drawn?.()
   }
 

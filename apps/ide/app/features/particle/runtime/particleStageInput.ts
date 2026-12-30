@@ -4,18 +4,21 @@ import {
   type ParticleStageHandle
 } from '@salpland/editor-particle'
 import { BEDROCK_MODEL_UNITS_PER_BLOCK } from '@salpland/particle-renderer/core'
+import { particleHandleAt } from '../particleStageGuides'
 import type { ParticlePreviewPanelInput, ThreeModule } from './particlePreviewContracts'
 
 type Vec3 = [number, number, number]
-type Object3D = InstanceType<ThreeModule['Object3D']>
+type Group = InstanceType<ThreeModule['Group']>
 type Camera = InstanceType<ThreeModule['Camera']>
 
 type Bindings = {
   three(): ThreeModule | null
   camera(): Camera | null
-  gizmo(): Object3D | null
+  gizmo(): Group | null
   guides(): ParticleStageGuides | null | undefined
   onHandle: ParticlePreviewPanelInput['onHandle']
+  /** Runs only when the pointer reaches another handle, or leaves one. */
+  onHover(id: string | null): void
   pickAt(event: PointerEvent): number | null
   onPick: ParticlePreviewPanelInput['onPick']
   /** Orbit controls stay off while a handle is dragged. */
@@ -28,6 +31,8 @@ type Bindings = {
  * orbit controls; any other press orbits as usual.
  */
 export function attachParticleStageInput(host: HTMLElement, bindings: Bindings): () => void {
+  let raycaster: InstanceType<ThreeModule['Raycaster']> | undefined
+  let hovered: string | null = null
   let press: { x: number; y: number } | null = null
   let drag: { handle: ParticleStageHandle; pointerId: number; rect: DOMRect } | null = null
 
@@ -36,14 +41,9 @@ export function attachParticleStageInput(host: HTMLElement, bindings: Bindings):
     const camera = bindings.camera()
     const gizmo = bindings.gizmo()
     if (!three || !camera || !gizmo) return null
-    const raycaster = new three.Raycaster()
+    raycaster ??= new three.Raycaster()
     raycaster.setFromCamera(pointer(three, event), camera)
-    const meshes: Object3D[] = []
-    gizmo.traverse(child => {
-      if (child.userData.particleHandle) meshes.push(child)
-    })
-    const first = raycaster.intersectObjects(meshes, false)[0]
-    return (first?.object.userData.particleHandle as ParticleStageHandle | undefined) ?? null
+    return particleHandleAt(gizmo, raycaster.ray)
   }
 
   function pointer(three: ThreeModule, event: PointerEvent, rect = host.getBoundingClientRect()) {
@@ -88,6 +88,7 @@ export function attachParticleStageInput(host: HTMLElement, bindings: Bindings):
     // The stage keeps its place during a drag, and measuring it again would force a layout.
     drag = { handle, pointerId: event.pointerId, rect: host.getBoundingClientRect() }
     bindings.setOrbit(false)
+    hover(handle.id)
     host.style.cursor = 'grabbing'
     bindings.onHandle('start', handle.key, null)
     window.addEventListener('pointermove', onMove)
@@ -110,6 +111,8 @@ export function attachParticleStageInput(host: HTMLElement, bindings: Bindings):
     drag = null
     bindings.setOrbit(true)
     host.style.cursor = ''
+    // A finger hovers nothing, and a mouse may be released outside of the stage.
+    if (event.pointerType !== 'mouse' || !host.contains(event.target as Node)) hover(null)
     window.removeEventListener('pointermove', onMove)
     window.removeEventListener('pointerup', onUp)
     window.removeEventListener('pointercancel', onUp)
@@ -125,18 +128,32 @@ export function attachParticleStageInput(host: HTMLElement, bindings: Bindings):
     bindings.onPick(bindings.pickAt(event))
   }
 
-  /** A grab cursor over handles tells the user they can drag them. */
+  function hover(id: string | null) {
+    if (id === hovered) return
+    hovered = id
+    bindings.onHover(id)
+  }
+
+  /** A grab cursor and a brighter handle tell the user they can drag it. */
   function onHover(event: PointerEvent) {
     if (drag || event.buttons) return
-    host.style.cursor = bindings.onHandle && hit(event) ? 'grab' : ''
+    const handle = bindings.onHandle ? hit(event) : null
+    hover(handle?.id ?? null)
+    host.style.cursor = handle ? 'grab' : ''
+  }
+
+  function onLeave() {
+    if (!drag) hover(null)
   }
 
   host.addEventListener('pointerdown', onDown, { capture: true })
   host.addEventListener('pointermove', onHover)
+  host.addEventListener('pointerleave', onLeave)
   host.addEventListener('pointerup', onRelease)
   return () => {
     host.removeEventListener('pointerdown', onDown, { capture: true })
     host.removeEventListener('pointermove', onHover)
+    host.removeEventListener('pointerleave', onLeave)
     host.removeEventListener('pointerup', onRelease)
     window.removeEventListener('pointermove', onMove)
     window.removeEventListener('pointerup', onUp)

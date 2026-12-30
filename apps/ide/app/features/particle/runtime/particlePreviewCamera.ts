@@ -9,7 +9,12 @@ import type { Box3, OrthographicCamera, PerspectiveCamera, Group } from '@salpla
 import type { ViewportOrbit } from '@salpland/model-viewer/orbit'
 import type { PreviewCameraView } from '~/shared/preview/previewContracts'
 import type { StudioCell, StudioReadCell } from '../../studio/runtime/types'
-import { createParticleGuides, disposeParticleGuides } from '../particleStageGuides'
+import {
+  createParticleGuides,
+  disposeParticleGuides,
+  highlightParticleHandle
+} from '../particleStageGuides'
+import { resolvePreviewColorMode } from '~/shared/preview/previewColorMode'
 import type { ParticlePreviewSettings } from '../types'
 import type { CameraSnapshot, ParticlePreviewPanelInput } from './particlePreviewContracts'
 
@@ -31,6 +36,7 @@ type Context = {
   runtime: Accessor<ParticleRuntime | null>
   setLocalSettings: StoreSetter<ParticlePreviewSettings>
   emitterGizmo: Group | null
+  hoveredHandle: () => string | null
   previewSettings: StudioReadCell<ParticlePreviewSettings>
   attachmentGroup: Group | null
   requestFrame: () => void
@@ -227,8 +233,16 @@ export function createParticlePreviewCamera(bindings: Context) {
       !bindings.previewSettings().showEmitterShape
     )
       return
-    bindings.emitterGizmo = createParticleGuides(bindings.threeModule, guides)
+    bindings.emitterGizmo = createParticleGuides(
+      bindings.threeModule,
+      guides,
+      resolvePreviewColorMode()
+    )
+    // Dragging a handle changes the guides with every move.
+    highlightParticleHandle(bindings.emitterGizmo, bindings.hoveredHandle())
     bindings.attachmentGroup.add(bindings.emitterGizmo)
+    // The pointer may look for a handle before the next frame places them.
+    bindings.emitterGizmo.updateWorldMatrix(true, true)
   }
 
   return {

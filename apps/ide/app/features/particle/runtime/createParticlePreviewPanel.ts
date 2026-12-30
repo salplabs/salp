@@ -21,7 +21,8 @@ import { assetPathsMatch, resolvePreviewTextureSource } from '~/shared/preview/a
 import type { ParticlePreviewContext } from '~/shared/preview/previewContext'
 import type { PreviewCameraView } from '~/shared/preview/previewContracts'
 import type { FeatureRuntime } from '../../studio/runtime/featureRuntime'
-import { disposeParticleGuides } from '../particleStageGuides'
+import { disposeParticleGuides, highlightParticleHandle } from '../particleStageGuides'
+import { watchPreviewColorMode } from '~/shared/preview/previewColorMode'
 import { copyParticlePreviewSettings, DEFAULT_PARTICLE_PREVIEW_SETTINGS } from '../types'
 import { createParticlePicking } from './particlePicking'
 import { createParticlePreviewCamera } from './particlePreviewCamera'
@@ -91,6 +92,7 @@ export function createParticlePreviewPanel(
   let axesHelper: InstanceType<ThreeModule['AxesHelper']> | null = null
   let attachmentGroup: InstanceType<ThreeModule['Group']> | null = null
   let emitterGizmo: InstanceType<ThreeModule['Group']> | null = null
+  let hoveredHandle: string | null = null
   let cameraSnapshot: CameraSnapshot | null = null
   let pendingPlayback: { time: number; playing: boolean } | null =
     props.initialPlaying === undefined ? null : { time: 0, playing: props.initialPlaying }
@@ -303,6 +305,7 @@ export function createParticlePreviewPanel(
     },
     runtime,
     setLocalSettings,
+    hoveredHandle: () => hoveredHandle,
     get emitterGizmo() {
       return emitterGizmo
     },
@@ -696,6 +699,7 @@ export function createParticlePreviewPanel(
     () => untrack(syncEmitterGizmo),
     { defer: true }
   )
+  onCleanup(watchPreviewColorMode(() => untrack(syncEmitterGizmo)))
   // Handles are dragged on the canvas host; the guides hold the targets.
   createEffect(
     () => canvasHostRef[0](),
@@ -706,6 +710,12 @@ export function createParticlePreviewPanel(
         camera: () => camera,
         gizmo: () => emitterGizmo,
         guides: () => props.guides,
+        onHover: id => {
+          hoveredHandle = id
+          if (!emitterGizmo) return
+          highlightParticleHandle(emitterGizmo, id)
+          requestFrame()
+        },
         pickAt: picking.pickAt,
         get onPick() {
           return props.onPick

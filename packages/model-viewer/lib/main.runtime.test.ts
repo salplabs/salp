@@ -422,6 +422,7 @@ it('shows the model as an item and returns to the camera it left', () => {
     groundGrid: new Group(),
     displayOptions: { grid: true, wireframe: false },
     itemDisplay: null,
+    hoverOverlayMaterial: new LineBasicMaterial(),
     captureViewport: () => 'model camera',
     restoreViewport: (value: unknown) => restored.push(value),
     setProjection: () => undefined,
@@ -442,6 +443,12 @@ it('shows the model as an item and returns to the camera it left', () => {
   const light = frame.material.color.getHex()
   viewport.setColorMode('dark')
   expect(frame.material.color.getHex()).not.toBe(light)
+  // White on a white background would show nothing.
+  const { color } = (viewport as unknown as { hoverOverlayMaterial: LineBasicMaterial })
+    .hoverOverlayMaterial
+  expect(color.getHex()).toBe(0xffffff)
+  viewport.setColorMode('light')
+  expect(color.getHex()).toBe(0x1b1b1b)
   const onion = { animationId: 'walk', layers: [{ time: 0 }] }
   const setOnionSkin = vi.fn()
   Object.assign(viewport, { onionSkin: onion, setOnionSkin })

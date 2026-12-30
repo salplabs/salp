@@ -338,7 +338,7 @@ export class GpuSurface implements Surface {
     canvas.style.height = `${canvas.height / this.#density}px`
   }
 
-  draw(scene: Scene): boolean {
+  draw(scene: Scene, isRepeat: boolean): boolean {
     const { pipelines } = this.programs
     const screen = this.#screen
     const glyphs = this.#glyphs
@@ -354,6 +354,7 @@ export class GpuSurface implements Surface {
     this.#writeSettings(scene, isSharp)
 
     const encoder = device.createCommandEncoder()
+    if (!isRepeat) screen.outdate()
     const texture = screen.nextTexture()
     this.#attachment.view = texture.createView()
     this.#depthAttachment.view = this.#depthView!
@@ -399,7 +400,9 @@ export class GpuSurface implements Surface {
       this.#lastScreen = undefined
       screen.show()
     }
-    return !screen.isFilled || !this.#atlas!.isComplete || !(isSharp || scene.isMoving)
+    if (this.#atlas!.isComplete && (isSharp || scene.isMoving)) return !screen.isCurrent
+    screen.outdate()
+    return true
   }
 
   dispose(): void {

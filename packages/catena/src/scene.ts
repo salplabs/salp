@@ -97,7 +97,10 @@ export interface Surface {
   readFont?(): void
   /** CSS pixels and device pixels per CSS pixel. */
   resize(width: number, height: number, density: number): void
-  /** Returns whether it needs another frame, for example because glyphs are missing. */
-  draw(scene: Scene): boolean
+  /**
+   * `isRepeat` if nothing changed since the last frame. Returns whether it needs another one, for
+   * example because glyphs are missing.
+   */
+  draw(scene: Scene, isRepeat: boolean): boolean
   dispose(): void
 }

@@ -2,16 +2,25 @@ import {
   PARTICLE_ACCELERATION_SCALE,
   particleKillPlane,
   particleStageHandles,
-  type ParticleStageGuides
+  type ParticleStageGuides,
+  type ParticleStageHandle
 } from '@salpland/editor-particle'
 import { BEDROCK_MODEL_UNITS_PER_BLOCK } from '@salpland/particle-renderer/core'
+import type { PreviewColorMode } from '~/shared/preview/previewColorMode'
 
 type ThreeModule = typeof import('~/shared/preview/scenePrimitives')
 
 const GIZMO_COLOR = 0x38bdf8
 const ACCELERATION_COLOR = 0xf59e0b
 const KILL_PLANE_COLOR = 0xf87171
-const HANDLE_COLOR = 0xffffff
+/** A handle has the hue of what it changes: deeper on a light stage, paler on a dark one. */
+const HANDLE_COLORS = {
+  light: { shape: 0x0284c7, motion: 0xd97706, killPlane: 0xdc2626 },
+  dark: { shape: 0xbae6fd, motion: 0xfde68a, killPlane: 0xfecaca }
+} as const
+const HALO_OPACITY = 0.2
+/** In blocks. As far as the largest halo under the pointer, so that all of what lights up can be grabbed. */
+const HANDLE_REACH = 0.145
 const CIRCLE_SEGMENTS = 48
 /** Bounds the entity preview attachment passes to entity_aabb emitters. */
 const ENTITY_BOUNDS = { min: [-0.5, 0, -0.5], max: [0.5, 2, 0.5] } as const
@@ -83,7 +92,8 @@ function arrow(three: ThreeModule, along: InstanceType<ThreeModule['Vector3']>, 
  */
 export function createParticleGuides(
   three: ThreeModule,
-  guides: ParticleStageGuides
+  guides: ParticleStageGuides,
+  mode: PreviewColorMode
 ): InstanceType<ThreeModule['Group']> {
   const { outline } = guides
   const unit = BEDROCK_MODEL_UNITS_PER_BLOCK
@@ -213,17 +223,23 @@ export function createParticleGuides(
     group.add(quad)
   }
 
-  // The stage raycasts handles by their user data.
+  // The pointer finds handles by their user data.
+  const colors = HANDLE_COLORS[mode]
   for (const handle of particleStageHandles(guides)) {
-    const mesh = new three.Mesh(
-      new three.SphereGeometry(unit * (handle.key === 'offset' ? 0.09 : 0.07), 12, 8),
-      new three.MeshBasicMaterial({
-        color: HANDLE_COLOR,
-        depthTest: false,
-        transparent: true,
-        opacity: 0.95
-      })
-    )
+    const { key } = handle
+    const color =
+      key === 'kill_plane'
+        ? colors.killPlane
+        : key === 'acceleration' || key === 'collision_radius'
+          ? colors.motion
+          : colors.shape
+    const ball = (radius: number, opacity: number) =>
+      new three.Mesh(
+        new three.SphereGeometry(radius, 24, 16),
+        new three.MeshBasicMaterial({ color, depthTest: false, transparent: true, opacity })
+      )
+    const radius = unit * (key === 'offset' ? 0.062 : 0.05)
+    const mesh = ball(radius, 1)
     mesh.name = `particle-handle:${handle.id}`
     mesh.userData.particleHandle = handle
     mesh.renderOrder = 12
@@ -231,9 +247,60 @@ export function createParticleGuides(
       .fromArray(handle.position)
       .sub(new three.Vector3().fromArray(outline.offset))
       .multiplyScalar(unit)
-    group.add(mesh)
+    const halo = ball(radius * 1.65, HALO_OPACITY)
+    mesh.userData.halo = halo
+    halo.renderOrder = 11.5
+    halo.position.copy(mesh.position)
+    group.add(halo, mesh)
   }
   return group
+}
+
+type Guides = InstanceType<ThreeModule['Group']>
+type Ray = InstanceType<ThreeModule['Raycaster']>['ray']
+
+/**
+ * The handle that the ray passes closest to. Handles are balls, so a distance to their centers
+ * tells it, without testing triangles or allocating anything per pointer move.
+ */
+export function particleHandleAt(
+  guides: Guides,
+  { origin, direction }: Ray
+): ParticleStageHandle | null {
+  const parent = guides.matrixWorld.elements
+  const reach =
+    HANDLE_REACH * BEDROCK_MODEL_UNITS_PER_BLOCK * Math.hypot(parent[0]!, parent[1]!, parent[2]!)
+  let closest = reach * reach
+  let found: ParticleStageHandle | null = null
+  for (const child of guides.children) {
+    const handle = child.userData.particleHandle as ParticleStageHandle | undefined
+    if (!handle) continue
+    const world = child.matrixWorld.elements
+    const x = world[12]! - origin.x
+    const y = world[13]! - origin.y
+    const z = world[14]! - origin.z
+    const along = x * direction.x + y * direction.y + z * direction.z
+    const distance = x * x + y * y + z * z - along * along
+    if (along <= 0 || distance > closest) continue
+    closest = distance
+    found = handle
+  }
+  return found
+}
+
+/** Makes the handle under the pointer stand out, without building any of them again. */
+export function highlightParticleHandle(guides: Guides, id: string | null) {
+  for (const child of guides.children) {
+    const handle = child.userData.particleHandle as ParticleStageHandle | undefined
+    if (!handle) continue
+    const halo = child.userData.halo as InstanceType<ThreeModule['Mesh']>
+    const isHovered = handle.id === id
+    child.scale.setScalar(isHovered ? 1.25 : 1)
+    halo.scale.setScalar(isHovered ? 1.4 : 1)
+    ;(halo.material as InstanceType<ThreeModule['MeshBasicMaterial']>).opacity = isHovered
+      ? HALO_OPACITY * 2
+      : HALO_OPACITY
+  }
 }
 
 /** Release the geometries and materials owned by the guides. */

@@ -32,6 +32,9 @@ const up = new Vector3(0, 1, 0)
 const forward = new Vector3(0, 0, 1)
 const snap = (x: number, step: number | null) => (step ? Math.round(x / step) * step : x)
 
+/** For what belongs to no axis. Readable on light and dark backgrounds. */
+const NEUTRAL_COLOR = 0x94a3b8
+
 // Handles live in world space with a single camera-dependent scale. Picking
 // transforms one ray into that unit space and never traverses model meshes.
 export class BedrockTransformHandles {
@@ -166,7 +169,7 @@ export class BedrockTransformHandles {
         this.add(
           axes[i] ?? 'E',
           new BufferGeometry().setAttribute('position', new BufferAttribute(points, 3)),
-          AXIS_COLORS[i] ?? 0xffffff,
+          AXIS_COLORS[i] ?? NEUTRAL_COLOR,
           1,
           true
         )
@@ -197,7 +200,7 @@ export class BedrockTransformHandles {
         0.44
       )
     }
-    this.add('XYZ', new BoxGeometry(0.09, 0.09, 0.09), 0xffffff, 0.8)
+    this.add('XYZ', new BoxGeometry(0.09, 0.09, 0.09), NEUTRAL_COLOR, 0.9)
   }
   sync() {
     const obj = this.object
