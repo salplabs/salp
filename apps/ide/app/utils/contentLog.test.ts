@@ -129,7 +129,9 @@ describe('Minecraft content diagnostics', () => {
       text,
       ['BP/blocks/table.jsonc', 'BP/recipes/blocks/table.json'],
       '',
-      true
+      true,
+      0,
+      new Map([['/var/mobile/games/com.mojang/development_behavior_packs/BP', 'BP']])
     )
     const diagnostics = [...result.values()].flat()
     expect(diagnostics).toHaveLength(8)
@@ -236,9 +238,14 @@ it('shows the actual component error without repeating device paths or object en
   const path =
     '/var/mobile/Containers/Data/Application/example/Documents/games/com.mojang/development_behavior_packs/BP'
   const raw = `22:05:38[Components][error]-block_definitions | ${path} | blocks/table.jsonc | ${path} | blocks/table.jsonc | example:table | components | To use component 'minecraft:geometry', use json format version 1.19.40 or higher\n`
-  const [diagnostic] = parseContentLog(raw, ['BP/blocks/table.jsonc'], '', true).get(
-    'BP/blocks/table.jsonc'
-  )!
+  const [diagnostic] = parseContentLog(
+    raw,
+    ['BP/blocks/table.jsonc'],
+    '',
+    true,
+    0,
+    new Map([[path, 'BP']])
+  ).get('BP/blocks/table.jsonc')!
   expect(diagnostic).toMatchObject({
     message: "To use component 'minecraft:geometry', use json format version 1.19.40 or higher",
     context: 'blocks/table.jsonc · example:table · components',
@@ -328,4 +335,85 @@ it('retains all 105 records from a real mobile export with concise diagnostics',
         String(item.message).startsWith('->')
     )
   ).toBe(false)
+})
+
+it('never attaches a matching file in a named foreign pack to the project', () => {
+  const raw =
+    '[Json][error]-Other World | actor_definitions | C:/com.mojang/behavior_packs/other_pack | entities/toad.json | demo:toad | minecraft:entity | bad field\n'
+  const result = parseContentLog(raw, ['BP/entities/toad.json'], 'C:/projects/my_project', true)
+  expect(result.has('BP/entities/toad.json')).toBe(false)
+  expect(parseContentLog(raw, ['BP/entities/toad.json']).has('BP/entities/toad.json')).toBe(false)
+  expect(resolveContentLocation(raw, ['BP/entities/toad.json'], '')).toBeNull()
+  expect(result.get('')).toMatchObject([
+    { message: 'bad field', packFolder: 'C:/com.mojang/behavior_packs/other_pack', raw }
+  ])
+})
+
+// Windows records from Blockception/Minecraft-bedrock-json-schemas#553
+// and FeedFall8/Hydra#12, with user, pack and world names removed.
+it('reads GDK and UWP paths and keeps identifiers ahead of component context', () => {
+  const gdk =
+    '%APPDATA%/Minecraft Bedrock/Users/Shared/games/com.mojang/development_behavior_packs/BP'
+  const uwp =
+    '%LOCALAPPDATA%/Packages/Microsoft.MinecraftUWP_8wekyb3d8bbwe/LocalState/games/com.mojang/development_behavior_packs/Other BP'
+  const raw = `[Blocks][error]-block_definitions | ${gdk} | blocks/block.b.json |  -> components -> minecraft:tags: expected an array\n10:35:18[Json][error]-Test World | actor_definitions | ${uwp} | minecraft:command_block_minecart | minecraft:entity | components | minecraft:timer | random_time_choices | random_time_choices | unknown child schema option type.  Allowed types:  'array'\n`
+  const result = parseContentLog(
+    raw,
+    ['BP/blocks/block.b.json'],
+    'C:/project',
+    true,
+    0,
+    new Map([[gdk, 'BP']])
+  )
+  expect(result.get('BP/blocks/block.b.json')).toMatchObject([
+    { message: 'expected an array', packFolder: gdk }
+  ])
+  expect(result.get('')).toMatchObject([
+    {
+      message: "unknown child schema option type.  Allowed types:  'array'",
+      packFolder: uwp,
+      context:
+        'minecraft:command_block_minecart · minecraft:entity · components · minecraft:timer · random_time_choices'
+    }
+  ])
+})
+
+it('preserves server records and distinguishes matching paths in multiple source packs', () => {
+  const folder = 'behavior_packs/renamed'
+  const raw = `[2025-02-02 12:34:56:789 ERROR] [Json] actor_definitions | ${folder} | entities/bee.json | demo:bee | bad field\n`
+  const result = parseContentLog(
+    raw,
+    [...files, 'Second/entities/bee.json'],
+    '/project',
+    true,
+    0,
+    new Map([[folder, 'Second']])
+  )
+  expect(result.get('Second/entities/bee.json')).toMatchObject([
+    { severity: 1, message: 'bad field', raw }
+  ])
+})
+
+// Bedrock Dedicated Server console from itzg/docker-minecraft-bedrock-server#436.
+it('reads the dedicated server timestamp and preserves script output', () => {
+  const raw =
+    '[2024-07-11 13:01:28:284 INFO] [Scripting] [DATABASE]: Creating new database instance for table: entities!'
+  expect(parseContentLog(raw, [], '', true).get('')).toMatchObject([
+    {
+      logLevel: 'info',
+      message: '[DATABASE]: Creating new database instance for table: entities!',
+      raw
+    }
+  ])
+})
+
+it('confines paths with spaces to their identified source, including root packs', () => {
+  const folder = 'C:/Projects/My Project/Build Output'
+  const raw = `[Json][error]-actor_definitions | ${folder} | entities/my bee.json:4:2 | demo:bee | bad field\n`
+  const files = ['My BP/entities/my bee.json']
+  const result = parseContentLog(raw, files, '', true, 0, new Map([[folder, 'My BP']]))
+  expect(result.get(files[0]!)).toMatchObject([
+    { message: 'bad field', range: { start: { line: 3, character: 1 } } }
+  ])
+  expect(parseContentLog(raw, files, '', true, 0, new Map([[folder, '']])).has('')).toBe(true)
 })

@@ -18,6 +18,7 @@ import {
 } from '@salpland/ui'
 import {
   groupProblems,
+  problemDetails,
   problemRows,
   problemSeverityIcon,
   PROBLEM_SOURCES,
@@ -61,9 +62,22 @@ export function ProblemsOutput() {
     observer.observe(root)
     return () => observer.disconnect()
   })
-  const groups = createMemo(() =>
+  const projectGroups = createMemo(() =>
     groupProblems(diagnostics.problems, { text: filter(), hidden: hidden(), sources: sources() })
   )
+  const groups = createMemo(() =>
+    log.showOther
+      ? [
+          ...projectGroups(),
+          ...groupProblems(log.otherPacks, { text: filter(), hidden: hidden(), otherPack: true })
+        ]
+      : projectGroups()
+  )
+  const otherCount = createMemo(() => {
+    let count = 0
+    for (const items of log.otherPacks.values()) count += items.length
+    return count
+  })
   const rows = createMemo(() => problemRows(groups(), collapsed()))
   const counts = createMemo(() => {
     const severity = [0, 0, 0, 0]
@@ -97,7 +111,7 @@ export function ProblemsOutput() {
   const open = (row: ProblemRow, repeat: boolean) => {
     if (row.kind === 'group') {
       if (!repeat) toggle(setCollapsed, row.group.path)
-    } else void openProblem(host, row.group.path, row.item)
+    } else if (!row.group.otherPack) void openProblem(host, row.group.path, row.item)
   }
   const actions: SidebarAction[] = [
     {
@@ -133,7 +147,7 @@ export function ProblemsOutput() {
       label: 'Clear Minecraft Problems',
       icon: 'eraser',
       get disabled() {
-        return !counts().providers.minecraft
+        return !counts().providers.minecraft && !otherCount()
       },
       run: () => log.clear()
     },
@@ -209,6 +223,14 @@ export function ProblemsOutput() {
               </ToggleButton>
             )}
           </For>
+          <ToggleButton
+            activeAppearance="neutral"
+            size="xs"
+            pressed={log.showOther}
+            onPressedChange={() => log.toggleOther()}
+          >
+            Other packs <Count value={otherCount()} />
+          </ToggleButton>
         </ToggleGroup>
         <Show when={language.indexing}>
           <span>
@@ -218,7 +240,7 @@ export function ProblemsOutput() {
         </Show>
         <Show when={filter() || hidden().size || sources().size < PROBLEM_SOURCES.length}>
           <span class="ms-auto tabular-nums">
-            {`Showing ${groups().reduce((sum, group) => sum + group.items.length, 0)} of ${counts()
+            {`Showing ${projectGroups().reduce((sum, group) => sum + group.items.length, 0)} of ${counts()
               .severity.slice(1)
               .reduce((a, b) => a + b, 0)}`}
           </span>
@@ -253,7 +275,7 @@ export function ProblemsOutput() {
             fallback={
               <TooltipArea content={log.path ?? undefined}>
                 {log.path
-                  ? `${log.path?.split(/[\\/]/).pop()} · ${log.following ? 'Live' : 'Paused / imported'} · May include other packs; reflects loaded content.`
+                  ? `${log.path?.split(/[\\/]/).pop()} · ${log.following ? 'Live' : 'Paused / imported'}`
                   : log.native
                     ? 'No content log found. Enable Content Log File in Minecraft → Settings → Creator, or import a log.'
                     : 'Import a Minecraft content log using the panel toolbar.'}
@@ -348,10 +370,16 @@ function ProblemResult(props: {
   const item = createMemo(() => (props.row.kind === 'item' ? props.row.item : null))
   const fix = () => item()?.lint?.fixes?.[0]
   return (
-    <TooltipArea as="div" content={item()?.message ?? props.row.group.path} class="h-full w-full">
+    <TooltipArea
+      as="div"
+      content={item() ? problemDetails(item()!) : props.row.group.path}
+      class="h-full w-full"
+    >
       <TreeRow
         label={group()?.group.name ?? item()?.summary ?? item()?.message ?? ''}
-        description={group()?.group.directory ?? (props.wrap ? undefined : item()?.source)}
+        description={
+          group()?.group.directory ?? item()?.context ?? (props.wrap ? undefined : item()?.source)
+        }
         labelClass={
           props.wrap && item() ? 'line-clamp-2 text-xs leading-4 whitespace-normal!' : undefined
         }
