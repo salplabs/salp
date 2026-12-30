@@ -1724,6 +1724,44 @@ fn a_script_renamed_by_case_while_open_keeps_its_new_path() {
 }
 
 #[test]
+fn closing_the_old_spelling_after_a_case_only_rename_keeps_one_file() {
+    let renamed = "BP/entities/Demo.json";
+    for close_first in [false, true] {
+        let mut analysis = Analysis::try_new().unwrap();
+        analysis.set_case_insensitive_paths(true);
+        let source = entity("demo:a");
+        analysis
+            .install_project(WorkspaceSnapshot {
+                root_uri: "file:///folded".into(),
+                config_source: r#"{"name":"demo","packs":{"behaviorPack":"BP"}}"#.into(),
+                revision: 1,
+                files: vec![WorkspaceFileEntry {
+                    path: PATH.into(),
+                    bytes: None,
+                    source: source.as_str().into(),
+                }],
+            })
+            .unwrap();
+        let old = format!("file:///folded/{PATH}");
+        let new = format!("file:///folded/{renamed}");
+        for uri in [&old, &new] {
+            analysis.open_document(uri.clone(), "json".into(), 1, source.clone(), false);
+        }
+        analysis.apply_workspace_file_change(PATH, None, None);
+        if close_first {
+            analysis.close_document(&old).unwrap();
+        }
+        analysis.apply_workspace_file_change(renamed, Some(&source), None);
+        if !close_first {
+            analysis.close_document(&old).unwrap();
+        }
+        assert_eq!(analysis.project_files_under("BP/entities"), [renamed]);
+        analysis.close_document(&new).unwrap();
+        assert_eq!(analysis.project_files_under("BP/entities"), [renamed]);
+    }
+}
+
+#[test]
 fn an_entity_open_before_seeding_resolves_its_index_entry() {
     let mut analysis = Analysis::try_new().unwrap();
     analysis.set_case_insensitive_paths(true);

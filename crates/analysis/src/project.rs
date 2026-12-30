@@ -1120,6 +1120,13 @@ impl Project {
         }
     }
 
+    /// A case-only rename retired `path`: drop its overlay, and its owners,
+    /// so closing one of them cannot restore the deleted file.
+    pub(crate) fn retire_editors(&mut self, db: &mut SalpDatabase, path: &str) {
+        self.shared_editors.remove(path);
+        self.remove_overlay(db, path.to_owned());
+    }
+
     /// Write an editor buffer as the overlay of its input. The project view
     /// republishes it at `due`. Returns the path's one input.
     pub(crate) fn set_overlay(
