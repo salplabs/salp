@@ -37,11 +37,11 @@ export function matchScore(
   lower: string,
   typed: string,
   typedLower: string,
-  found?: number[]
+  found?: number[],
+  namespace = lower.lastIndexOf(':') + 1
 ): number {
   if (!typed) return 0
   const length = Math.min(name.length, 200)
-  const namespace = lower.lastIndexOf(':') + 1
   let best = NONE
   let bestAt = 0
   for (let at = lower.indexOf(typedLower); at >= 0; at = lower.indexOf(typedLower, at + 1)) {
@@ -57,14 +57,13 @@ export function matchScore(
     if (isPrefix) break
   }
   if (best < WORDS && typed.length > 1) {
-    const size = Math.min(length, 100)
     let gaps = walk(name, lower, typedLower, 0, true, found)
-    if (gaps) return WORDS - 50 * Math.min(gaps, 8) - size
+    if (gaps) return WORDS - 50 * Math.min(gaps, 8) - Math.min(length, 100)
     if (best < 0) {
       if (lower[0] === typedLower[0]) gaps = walk(name, lower, typedLower, 0, false, found)
       if (!gaps && namespace && lower[namespace] === typedLower[0])
         gaps = walk(name, lower, typedLower, namespace, false, found)
-      return gaps ? ABBREVIATION - 20 * Math.min(gaps, 10) - size : NONE
+      return gaps ? ABBREVIATION - 20 * Math.min(gaps, 10) - Math.min(length, 100) : NONE
     }
   }
   if (found && best >= 0)
@@ -110,15 +109,18 @@ export function matchOffsets(name: string, typed: string): number[] {
 export class Matcher {
   count = 0
   private readonly lower: string[]
+  /** Where each name starts behind its namespace. */
+  private readonly starts: number[]
   private readonly keys: Uint32Array | Float64Array
   private typed?: string
 
   constructor(
     private readonly names: readonly string[],
     private readonly order: Int32Array,
-    private readonly preselected = -1
+    private readonly preselected?: number
   ) {
     this.lower = names.map(name => name.toLowerCase())
+    this.starts = this.lower.map(name => name.lastIndexOf(':') + 1)
     // The largest key is 8192 * length + length - 1. Preserve exact
     // server order even for lists beyond the 32-bit packing limit.
     this.keys = new (names.length <= 0x100000000 / 8193 ? Uint32Array : Float64Array)(names.length)
@@ -131,7 +133,7 @@ export class Matcher {
 
   filter(typed: string): void {
     if (typed === this.typed) return
-    const { names, lower, order, keys } = this
+    const { names, lower, starts, order, keys } = this
     const { length } = names
     // Each key already carries its rank. Narrow the sorted prefix in place:
     // the write cursor never passes the candidate we're reading.
@@ -143,7 +145,14 @@ export class Matcher {
     for (let at = 0; at < end; at++) {
       const rank = narrow ? keys[at]! % length : at
       const index = order[rank]!
-      const score = matchScore(names[index]!, lower[index]!, typed, typedLower)
+      const score = matchScore(
+        names[index]!,
+        lower[index]!,
+        typed,
+        typedLower,
+        undefined,
+        starts[index]
+      )
       if (score < 0) continue
       const boost = index === this.preselected ? 500 : 0
       keys[count++] = (8192 - score - boost) * length + rank
