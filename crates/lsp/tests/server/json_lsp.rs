@@ -3427,3 +3427,51 @@ fn ui_texture_value_completions_offer_scalar_and_sized_arrays() {
         );
     }
 }
+
+/// The items of a list are picked one by one: neither a menu nor a new property
+/// brings all of them at once.
+#[test]
+fn completions_never_offer_a_whole_list_of_names() {
+    let mut server = Dispatcher::try_new().unwrap();
+    let uri = "file:///workspace/BP/entities/panic.json";
+    let mut version = 0;
+    let mut complete = |panic: &str| {
+        version += 1;
+        let marked = format!(
+            r#"{{"format_version":"1.21.0","minecraft:entity":{{"description":{{"identifier":"demo:mob"}},"components":{{"minecraft:behavior.panic":{{{panic}}}}}}}}}"#
+        );
+        let offset = marked.find('|').unwrap();
+        let source = marked.replace('|', "");
+        server.handle(jsonc_update(uri, version, &source));
+        let response = server.handle(request(
+            500 + version,
+            "textDocument/completion",
+            json!({"textDocument": {"uri": uri}, "position": position_at(&source, offset)}),
+        ));
+        completion_items(&response[0])
+            .iter()
+            .map(|item| {
+                let edited = apply_completion_text_edit(&source, item);
+                (item["label"].as_str().unwrap().to_owned(), edited)
+            })
+            .collect::<Vec<_>>()
+    };
+
+    for item in [r#""damage_sources":["|"]"#, r#""damage_sources":[|]"#] {
+        let items = complete(item);
+        let labels: Vec<_> = items.iter().map(|(label, _)| label.as_str()).collect();
+        assert_eq!(labels[..3], ["all", "anvil", "any"], "{item}");
+        assert!(labels.contains(&"campfire"), "{item}");
+        assert!(!labels.iter().any(|label| label.starts_with('[')), "{item}");
+    }
+    let list = complete(r#""damage_sources":|"#);
+    assert_eq!(list.len(), 1, "{list:?}");
+    assert_eq!(list[0].0, "[]");
+    let keys = complete(r#""damage|""#);
+    let (_, edited) = keys
+        .iter()
+        .find(|(label, _)| label == "damage_sources")
+        .expect("the property");
+    assert!(!edited.contains("campfire"), "{edited}");
+    assert!(edited.contains(r#""damage_sources": [${1}]"#), "{edited}");
+}

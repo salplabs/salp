@@ -907,15 +907,20 @@ impl PropertyEdit {
 pub(crate) fn schema_value_snippet(
     property: &BedrockSchemaProperty,
 ) -> std::borrow::Cow<'static, str> {
-    if let Some(value) = property
+    // Authors pick the items of a list one by one: a list of names or objects
+    // starts empty. Numbers in a list are the parts of one value.
+    let lists_choices = |value: &Value| {
+        let mut items = value.as_array().into_iter().flatten();
+        items.any(|item| item.is_string() || item.is_object())
+    };
+    let value = property
         .default_snippets
         .first()
         .or(property.default.as_ref())
-    {
+        .or_else(|| property.value_options.first().map(|option| &option.value))
+        .filter(|value| !lists_choices(value));
+    if let Some(value) = value {
         return json_value_snippet(value, &property.types);
-    }
-    if let Some(value) = property.value_options.first() {
-        return json_value_snippet(&value.value, &property.types);
     }
     std::borrow::Cow::Borrowed(match property.types.as_slice() {
         [kind] => match kind.as_str() {

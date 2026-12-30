@@ -85,7 +85,11 @@ impl<'s> SchemaMetadataSink<'s> for ValueMenu<'s> {
             }
             SchemaMetadataField::Default(value)
             | SchemaMetadataField::DefaultSnippet(value)
-            | SchemaMetadataField::Example(value) => self.add(value, None),
+            | SchemaMetadataField::Example(value)
+                if !lists_choices(value) =>
+            {
+                self.add(value, None);
+            }
             _ => {}
         }
     }
@@ -126,6 +130,17 @@ impl<'s> SchemaMetadataSink<'s> for ValueMenu<'s> {
             });
         }
     }
+}
+
+/// Whether `value` is a filled list of names or objects. Authors pick its items
+/// one by one, so no menu offers the whole list. Numbers in a list are the parts
+/// of one value, such as a size or a color.
+fn lists_choices(value: Schema<'_>) -> bool {
+    value.as_array().is_some_and(|items| {
+        items
+            .iter()
+            .any(|item| item.is_string() || item.is_object())
+    })
 }
 
 impl<'s> ValueMenu<'s> {
@@ -396,6 +411,33 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn a_list_of_choices_is_never_one_value() {
+        let list = json!(["fire", "lava"]);
+        let schemas = [json!({
+            "default": list,
+            "examples": [list, [{"test": "is_family"}], [16, 16], []],
+            "defaultSnippets": [{"body": list}, {"body": [255, 255, 255, 255]}],
+            "enum": ["fire", "lava", "magma"]
+        })];
+        let values = |prefix| {
+            let page = page(&schemas, prefix, 16).options.into_iter();
+            page.map(|option| option.value).collect::<Vec<_>>()
+        };
+        assert_eq!(
+            values(""),
+            [
+                json!([16, 16]),
+                json!([255, 255, 255, 255]),
+                json!([]),
+                json!("fire"),
+                json!("lava"),
+                json!("magma"),
+            ]
+        );
+        assert_eq!(values("fire"), [json!("fire")]);
     }
 
     #[test]

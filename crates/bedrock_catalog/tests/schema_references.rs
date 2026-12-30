@@ -107,16 +107,15 @@ fn pointer_resolves(document: &Value, pointer: &str) -> bool {
     true
 }
 
-#[test]
-fn vendored_schemas_parse_and_local_references_resolve() {
-    let root = normalize(&schema_root());
+/// Every vendored schema by path, and what is wrong with those that don't parse.
+fn vendored_schemas(root: &Path) -> (BTreeMap<PathBuf, Value>, Vec<String>) {
     let mut files = Vec::new();
-    json_files(&root, &mut files);
+    json_files(root, &mut files);
     files.sort();
     let mut errors = Vec::new();
     let mut documents = BTreeMap::new();
     for path in files {
-        let label = path.strip_prefix(&root).unwrap().display().to_string();
+        let label = path.strip_prefix(root).unwrap().display().to_string();
         match fs::read(&path)
             .map_err(|error| error.to_string())
             .and_then(|bytes| String::from_utf8(bytes).map_err(|error| error.to_string()))
@@ -132,6 +131,83 @@ fn vendored_schemas_parse_and_local_references_resolve() {
             Err(error) => errors.push(format!("{label}: {error}")),
         }
     }
+    (documents, errors)
+}
+
+/// The types `schema` names itself or through the references it follows.
+fn types<'a>(
+    documents: &'a BTreeMap<PathBuf, Value>,
+    path: &Path,
+    schema: &'a Value,
+    out: &mut Vec<&'a str>,
+) {
+    match &schema["type"] {
+        Value::String(kind) => out.push(kind),
+        Value::Array(kinds) => out.extend(kinds.iter().filter_map(Value::as_str)),
+        _ => {}
+    }
+    let Some((target, pointer)) = schema["$ref"]
+        .as_str()
+        .map(|reference| reference.split_once('#').unwrap_or((reference, "")))
+    else {
+        return;
+    };
+    let target = match target {
+        "" => path.to_path_buf(),
+        target => normalize(&path.parent().unwrap().join(unquote(target))),
+    };
+    let referenced = documents
+        .get(&target)
+        .and_then(|document| document.pointer(&unquote(pointer)));
+    if let Some(referenced) = referenced.filter(|next| !std::ptr::eq(*next, schema)) {
+        types(documents, &target, referenced, out);
+    }
+}
+
+/// A default list belongs to the list, not to its items: the editor would offer
+/// the whole list as one item.
+#[test]
+fn only_lists_have_lists_as_their_default() {
+    fn check(
+        documents: &BTreeMap<PathBuf, Value>,
+        path: &Path,
+        schema: &Value,
+        counts: &mut (usize, Vec<String>),
+    ) {
+        match schema {
+            Value::Object(map) => {
+                if map.get("default").is_some_and(Value::is_array) {
+                    let mut kinds = Vec::new();
+                    types(documents, path, schema, &mut kinds);
+                    counts.0 += 1;
+                    if !kinds.is_empty() && !kinds.contains(&"array") {
+                        let default = &map["default"];
+                        let place = format!("{}: {default} for {kinds:?}", path.display());
+                        counts.1.push(place);
+                    }
+                }
+                map.values()
+                    .for_each(|child| check(documents, path, child, counts));
+            }
+            Value::Array(items) => items
+                .iter()
+                .for_each(|child| check(documents, path, child, counts)),
+            _ => {}
+        }
+    }
+    let (documents, _) = vendored_schemas(&normalize(&schema_root()));
+    let mut counts = (0, Vec::new());
+    for (path, document) in &documents {
+        check(&documents, path, document, &mut counts);
+    }
+    assert!(counts.0 >= 5, "found the lists");
+    assert!(counts.1.is_empty(), "{}", counts.1.join("\n"));
+}
+
+#[test]
+fn vendored_schemas_parse_and_local_references_resolve() {
+    let root = normalize(&schema_root());
+    let (documents, mut errors) = vendored_schemas(&root);
     let mut checked = 0;
     for (path, document) in &documents {
         let label = path.strip_prefix(&root).unwrap().display().to_string();
