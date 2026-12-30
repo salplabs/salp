@@ -24,14 +24,9 @@ pub enum DiscoverError {
     Glob { pattern: String, message: String },
 }
 
-/// Default directory names skipped during pack discovery and project walks.
-pub const IGNORED_ROOT_NAMES: &[&str] = &[
-    // Its internal folder included.
-    salp_fs::layout::PROJECT_DIR,
-    "target",
-    ".git",
-    "node_modules",
-];
+/// Only the project's own tool and output folders are reserved. Inside
+/// packs, both names are valid namespaces. See [salp_fs::is_pruned_directory].
+const PROJECT_PRUNE_RULES: &[&str] = &["/salp", "/target", ".git", "node_modules"];
 
 /// Dash/bridge. compiler output folder. Skipped only for Dash-managed projects.
 const DASH_OUTPUT_ROOT_NAME: &str = "builds";
@@ -53,6 +48,7 @@ pub const IGNORED_METADATA_NAMES: &[&str] = &[
 pub struct PackSources {
     roots: Vec<Utf8PathBuf>,
     dash_output: bool,
+    outputs: Vec<Utf8PathBuf>,
 }
 
 impl PackSources {
@@ -60,6 +56,7 @@ impl PackSources {
         Self {
             roots: config.packs.values().map(Utf8PathBuf::from).collect(),
             dash_output: config.has_dash_compiler(),
+            outputs: output_roots(Some(config)),
         }
     }
 
@@ -73,13 +70,31 @@ impl PackSources {
         self.roots.iter().any(|root| root.starts_with(directory))
     }
 
+    /// Directory rules for project walks, independent of the starting folder.
+    pub fn prune_rules(&self) -> Vec<&'static str> {
+        let mut rules = PROJECT_PRUNE_RULES.to_vec();
+        if self.dash_output {
+            rules.push(DASH_OUTPUT_ROOT_NAME);
+        }
+        rules
+    }
+
+    fn is_output(&self, path: &Utf8Path) -> bool {
+        self.outputs.iter().any(|root| path.starts_with(root))
+    }
+
     /// Config-level admission, without the project's `.gitignore`.
     pub fn contains(&self, path: &Utf8Path) -> bool {
-        in_pack_sources(
-            path,
-            self.roots.iter().map(|root| root.as_str()),
-            self.dash_output,
-        )
+        let normalized = canonical_path_str(path.as_str());
+        let path = Utf8Path::new(&normalized);
+        !path.has_root()
+            && path.as_str().as_bytes().get(1) != Some(&b':')
+            && self
+                .roots
+                .iter()
+                .any(|root| is_under_pack(path.as_str(), root.as_str()))
+            && !ignored_source(path, self.dash_output)
+            && !self.is_output(path)
     }
 }
 
@@ -149,13 +164,9 @@ impl ProjectIgnore {
         &self.gitignore.rules
     }
 
-    /// `base` plus the directory names this policy prunes wholesale.
-    pub fn prune<'a>(&self, base: &[&'a str]) -> Vec<&'a str> {
-        let mut names = base.to_vec();
-        if self.packs.dash_output {
-            names.push(DASH_OUTPUT_ROOT_NAME);
-        }
-        names
+    /// Directory rules shared by pack, search, script and watch walks.
+    pub fn prune_rules(&self) -> Vec<&'static str> {
+        self.packs.prune_rules()
     }
 
     /// Whether this project-relative path is generated or ignored output.
@@ -221,24 +232,7 @@ impl ProjectGitignore {
 /// discovery exclusions. Hosts holding a loaded [`ProjectIgnore`] also apply
 /// its `.gitignore` rules.
 pub fn is_pack_source_path(path: &Utf8Path, config: &ProjectConfig) -> bool {
-    in_pack_sources(
-        path,
-        config.packs.values().map(String::as_str),
-        config.has_dash_compiler(),
-    )
-}
-
-fn in_pack_sources<'a>(
-    path: &Utf8Path,
-    mut roots: impl Iterator<Item = &'a str>,
-    dash_output: bool,
-) -> bool {
-    let normalized = canonical_path_str(path.as_str());
-    let path = Utf8Path::new(&normalized);
-    !path.has_root()
-        && path.as_str().as_bytes().get(1) != Some(&b':')
-        && roots.any(|root| is_under_pack(path.as_str(), root))
-        && !ignored_source(path, dash_output)
+    PackSources::new(config).contains(path)
 }
 
 /// Discover pack-relative file paths for a project.
@@ -249,58 +243,12 @@ pub async fn discover_pack_files(
     fs: &(impl ProjectFs + ?Sized),
     config: &ProjectConfig,
 ) -> Result<Vec<Utf8PathBuf>, DiscoverError> {
-    let ignore = ProjectIgnore::load(fs, Some(config)).await;
-    discover_pack_files_with_ignore(fs, config, &ignore).await
+    let excluded = SourceExclusions::new(fs, Some(config)).await;
+    discover_pack_files_with_exclusions(fs, config, &excluded).await
 }
 
-/// [`discover_pack_files`] reusing an already-loaded [`ProjectIgnore`].
-pub async fn discover_pack_files_with_ignore(
-    fs: &(impl ProjectFs + ?Sized),
-    config: &ProjectConfig,
-    ignore: &ProjectIgnore,
-) -> Result<Vec<Utf8PathBuf>, DiscoverError> {
-    let pruned = ignore.prune(IGNORED_ROOT_NAMES);
-    let key = walk_key(config, ignore, &pruned, &[]);
-    remembered_walk(fs, "pack-files", &key, config, &pruned, async {
-        walk_pack_files(fs, config, ignore, &pruned).await
-    })
-    .await
-}
-
-async fn walk_pack_files(
-    fs: &(impl ProjectFs + ?Sized),
-    config: &ProjectConfig,
-    ignore: &ProjectIgnore,
-    pruned: &[&str],
-) -> Result<Vec<Utf8PathBuf>, DiscoverError> {
-    let ignore_ref = ignore;
-    let pruned_ref = pruned;
-    let per_pack = try_join_all(config.packs.values().map(|pack_path| async move {
-        let root = Utf8Path::new(pack_path);
-        if !fs.exists(root).await? {
-            return Ok::<Vec<Utf8PathBuf>, DiscoverError>(Vec::new());
-        }
-        let mut pack_files = Vec::new();
-        for path in fs.walk_files_filtered(root, pruned_ref).await? {
-            if has_ignored_component(&path) || ignore_ref.excludes(&path) {
-                continue;
-            }
-            pack_files.push(canonical_path(path));
-        }
-        Ok(pack_files)
-    }))
-    .await?;
-    let total = per_pack.iter().map(Vec::len).sum();
-    let mut files = Vec::with_capacity(total);
-    for pack_files in per_pack {
-        files.extend(pack_files);
-    }
-    // Walkers list each directory in name order; the stable sort merges
-    // those runs, comparing bytes instead of parsing components.
-    files.sort_by(|left, right| PathStr::new(left.as_str()).cmp(PathStr::new(right.as_str())));
-    files.dedup();
-    Ok(files)
-}
+/// Discover authored project files with the same exclusions as a pack build.
+pub use discover_pack_files as discover_source_files;
 
 /// `path` in canonical form; canonical paths are kept without copying.
 fn canonical_path(path: Utf8PathBuf) -> Utf8PathBuf {
@@ -310,17 +258,13 @@ fn canonical_path(path: Utf8PathBuf) -> Utf8PathBuf {
     }
 }
 
-/// Discover authored project files while excluding configured build outputs.
-///
-/// Pack discovery scopes the walk to configured pack roots, but a project may
-/// configure a target inside one of those roots. Source-oriented consumers
-/// must not present generated files as authored source.
-pub async fn discover_source_files(
+/// Reuse the exclusions loaded for the current build and its incremental updates.
+pub async fn discover_pack_files_with_exclusions(
     fs: &(impl ProjectFs + ?Sized),
     config: &ProjectConfig,
+    excluded: &SourceExclusions,
 ) -> Result<Vec<Utf8PathBuf>, DiscoverError> {
-    let excluded = SourceExclusions::new(fs, Some(config)).await;
-    let pruned = excluded.ignore().prune(IGNORED_ROOT_NAMES);
+    let pruned = excluded.ignore().prune_rules();
     let exclusions = excluded
         .lexical
         .iter()
@@ -328,8 +272,8 @@ pub async fn discover_source_files(
         .map(|path| path.as_str())
         .collect::<Vec<_>>();
     let key = walk_key(config, excluded.ignore(), &pruned, &exclusions);
-    remembered_walk(fs, "source-files", &key, config, &pruned, async {
-        walk_source_files(fs, config, &excluded, &pruned).await
+    remembered_walk(fs, "pack-files", &key, config, &pruned, async {
+        walk_source_files(fs, config, excluded, &pruned).await
     })
     .await
 }
@@ -344,19 +288,13 @@ async fn walk_source_files(
     let pruned_ref = pruned;
     let per_pack = try_join_all(config.packs.values().map(|pack_path| async move {
         let root = Utf8Path::new(pack_path);
-        if !fs.exists(root).await? {
+        if salp_fs::is_pruned_directory(root, pruned_ref) || !fs.exists(root).await? {
             return Ok::<Vec<Utf8PathBuf>, DiscoverError>(Vec::new());
         }
         let mut pack_files = Vec::new();
         for file in fs.walk_files_with_identity(root, pruned_ref).await? {
-            if !has_ignored_component(&file.path)
-                && !excluded_ref.contains_path(&file.path)
-                && !file
-                    .physical
-                    .as_deref()
-                    .is_some_and(|path| excluded_ref.contains_physical(path))
-            {
-                pack_files.push(file.path);
+            if !has_ignored_component(&file.path) && !excluded_ref.contains_file(&file) {
+                pack_files.push(canonical_path(file.path));
             }
         }
         Ok(pack_files)
@@ -367,7 +305,7 @@ async fn walk_source_files(
     for pack_files in per_pack {
         files.extend(pack_files);
     }
-    files.sort();
+    files.sort_by(|left, right| PathStr::new(left.as_str()).cmp(PathStr::new(right.as_str())));
     files.dedup();
     Ok(files)
 }
@@ -499,7 +437,7 @@ struct WalkRecord {
     files: Vec<String>,
 }
 
-const WALK_RECORD_VERSION: u8 = 2;
+const WALK_RECORD_VERSION: u8 = 3;
 /// Folders modified this close to a walk may change again within their
 /// timestamp's granularity, so they aren't trusted until a later walk.
 const RACY_MARGIN_NS: u128 = 2_000_000_000;
@@ -636,6 +574,7 @@ async fn trusted_folders(
         .packs
         .values()
         .map(|root| Utf8PathBuf::from(canonical_path_str(root.trim_end_matches('/')).as_ref()))
+        .filter(|root| !salp_fs::is_pruned_directory(root, pruned))
         .collect::<Vec<_>>();
     let mut folders = Vec::new();
     while let Some(folder) = pending.pop() {
@@ -661,7 +600,7 @@ async fn trusted_folders(
                 .await
                 .ok()?
                 .into_iter()
-                .filter(|entry| entry.is_dir && !pruned.contains(&entry.name.as_str()))
+                .filter(|entry| entry.is_dir && !salp_fs::is_pruned_directory(&entry.path, pruned))
                 .map(|entry| entry.path),
         );
         folders.push((folder.to_string(), modified));
@@ -715,54 +654,94 @@ async fn listed_root(fs: &(impl ProjectFs + ?Sized), root: &Utf8Path) -> Option<
 /// Shared authored-source exclusions for pack and script capture. Physical
 /// identities also reject aliases into generated output without forbidding
 /// linked dependency packages outside the project.
-#[derive(Clone)]
+#[derive(Clone, Default)]
 pub struct SourceExclusions {
     lexical: Vec<Utf8PathBuf>,
     physical: Vec<Utf8PathBuf>,
     ignore: ProjectIgnore,
 }
 
+fn output_roots(config: Option<&ProjectConfig>) -> Vec<Utf8PathBuf> {
+    let mut roots = vec!["target".into(), salp_fs::layout::INTERNAL_DIR.into()];
+    if let Some(config) = config {
+        roots.extend(project_output_roots(config));
+    }
+    normalized_outputs(roots)
+}
+
+fn normalized_outputs(roots: Vec<Utf8PathBuf>) -> Vec<Utf8PathBuf> {
+    let mut lexical = roots
+        .into_iter()
+        .filter_map(|root| {
+            let root = Utf8PathBuf::from(normalize_pack_path(root.as_str()));
+            if salp_fs::has_root_or_prefix(root.as_std_path())
+                || root
+                    .components()
+                    .any(|part| matches!(part, camino::Utf8Component::ParentDir))
+            {
+                return None;
+            }
+            let root = salp_fs::normalize_lexical_path(&root);
+            // Store slash-normalized roots once, including on Windows,
+            // rather than normalizing each root for every source file.
+            (!root.as_str().is_empty() && root != Utf8Path::new("."))
+                .then(|| Utf8PathBuf::from(normalize_slashes(root.as_str())))
+        })
+        .collect::<Vec<_>>();
+    lexical.sort();
+    lexical.dedup();
+    lexical
+}
+
 impl SourceExclusions {
     pub fn from_config(config: Option<&ProjectConfig>) -> Self {
-        let mut roots = vec!["target".into(), salp_fs::layout::INTERNAL_DIR.into()];
-        if let Some(config) = config {
-            roots.extend(project_output_roots(config));
-        }
-        let mut lexical = roots
-            .into_iter()
-            .filter_map(|root| {
-                let root = Utf8PathBuf::from(normalize_pack_path(root.as_str()));
-                if salp_fs::has_root_or_prefix(root.as_std_path())
-                    || root
-                        .components()
-                        .any(|part| matches!(part, camino::Utf8Component::ParentDir))
-                {
-                    return None;
-                }
-                let root = salp_fs::normalize_lexical_path(&root);
-                // Store slash-normalized roots once, including on Windows,
-                // rather than normalizing each root for every source file.
-                (!root.as_str().is_empty() && root != Utf8Path::new("."))
-                    .then(|| Utf8PathBuf::from(normalize_slashes(root.as_str())))
-            })
-            .collect::<Vec<_>>();
-        lexical.sort();
-        lexical.dedup();
+        let ignore = ProjectIgnore::from_config(config);
+        let lexical = match config {
+            Some(_) => ignore.packs.outputs.clone(),
+            None => output_roots(None),
+        };
         Self {
             lexical,
             physical: Vec::new(),
-            ignore: ProjectIgnore::from_config(config),
+            ignore,
         }
     }
 
     /// Config exclusions plus the project-root `.gitignore`.
     pub async fn new(fs: &(impl ProjectFs + ?Sized), config: Option<&ProjectConfig>) -> Self {
+        Self::with_outputs(fs, config, Vec::new()).await
+    }
+
+    /// Include destinations selected for one build (for example a CLI override).
+    pub async fn with_outputs(
+        fs: &(impl ProjectFs + ?Sized),
+        config: Option<&ProjectConfig>,
+        outputs: Vec<Utf8PathBuf>,
+    ) -> Self {
         let mut exclusions = Self::from_config(config);
+        if !outputs.is_empty() {
+            let native = fs.native_root().and_then(Utf8Path::from_path);
+            exclusions
+                .lexical
+                .extend(outputs.into_iter().filter_map(|root| {
+                    if root.is_absolute() {
+                        Some(root.strip_prefix(native?).ok()?.to_owned())
+                    } else {
+                        Some(root)
+                    }
+                }));
+            exclusions.lexical = normalized_outputs(exclusions.lexical);
+            exclusions
+                .ignore
+                .packs
+                .outputs
+                .clone_from(&exclusions.lexical);
+        }
         // Use per-root `canonicalize` (not `canonicalize_batch`) so plain
         // directories have their on-disk case normalized on case-insensitive
         // volumes, while still overlapping with `.gitignore` loading.
         let lexical = &exclusions.lexical;
-        let (ignore, physical) = join2(ProjectIgnore::load(fs, config), async move {
+        let (gitignore, physical) = join2(ProjectGitignore::load(fs), async move {
             let mut resolved = Vec::with_capacity(lexical.len());
             for root in lexical {
                 if let Ok(path) = fs.resolve_target(root).await {
@@ -772,7 +751,7 @@ impl SourceExclusions {
             resolved
         })
         .await;
-        exclusions.ignore = ignore;
+        exclusions.ignore.gitignore = gitignore;
         exclusions.physical = physical;
         exclusions
     }
@@ -935,7 +914,7 @@ pub async fn discover_search_files_with_ignore(
     ignore: &ProjectIgnore,
 ) -> Result<Vec<WalkFile>, FsError> {
     let mut files = fs
-        .walk_files_with_identity(Utf8Path::new(""), &ignore.prune(IGNORED_ROOT_NAMES))
+        .walk_files_with_identity(Utf8Path::new(""), &ignore.prune_rules())
         .await?;
     files.retain(|file| !has_ignored_component(&file.path) && !ignore.excludes(&file.path));
     Ok(files)
@@ -983,12 +962,11 @@ fn has_ignored_component(path: &Utf8Path) -> bool {
 }
 
 fn ignored_source(path: &Utf8Path, dash_output: bool) -> bool {
-    path.components().any(|c| {
-        let name = c.as_str();
-        (dash_output && name == DASH_OUTPUT_ROOT_NAME)
-            || IGNORED_ROOT_NAMES.contains(&name)
-            || is_os_metadata(name)
-    })
+    salp_fs::is_pruned_directory(path, PROJECT_PRUNE_RULES)
+        || path.components().any(|c| {
+            let name = c.as_str();
+            (dash_output && name == DASH_OUTPUT_ROOT_NAME) || is_os_metadata(name)
+        })
 }
 
 /// Whether an operating system left a file or folder of this name behind:
@@ -1355,7 +1333,7 @@ mod tests {
     async fn discovers_pack_files() {
         let fs = MemFs::with_files([
             ("BP/entities/foo.json", b"{}".as_slice()),
-            ("BP/salp/cache/x", b"no".as_slice()),
+            ("BP/salp/cache/x", b"source".as_slice()),
             ("BP/.DS_Store", b"metadata".as_slice()),
             ("BP/entities/._foo.json", b"metadata".as_slice()),
             ("RP/textures/Thumbs.db", b"metadata".as_slice()),
@@ -1374,6 +1352,7 @@ mod tests {
             files,
             vec![
                 Utf8PathBuf::from("BP/entities/foo.json"),
+                Utf8PathBuf::from("BP/salp/cache/x"),
                 Utf8PathBuf::from("RP/textures/a.png"),
             ]
         );
@@ -1385,14 +1364,28 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn salps_own_folder_is_never_a_source() {
+    async fn only_project_root_salp_and_target_are_reserved() {
         let fs = MemFs::with_files([
             ("entities/foo.json", b"{}".as_slice()),
+            ("BP/structures/salp/tower.mcstructure", b"binary".as_slice()),
+            ("BP/target/a.json", b"{}".as_slice()),
+            ("BP/salp/.git/config", b"no".as_slice()),
+            ("BP/target/node_modules/library/a.json", b"no".as_slice()),
+            (".git/config", b"no".as_slice()),
+            ("node_modules/library/a.json", b"no".as_slice()),
+            ("target/a.json", b"no".as_slice()),
+            ("salp/a.json", b"no".as_slice()),
             ("salp/.local/cache/build/release.json", b"{}".as_slice()),
             ("salp/.local/trash/1/payload.json", b"{}".as_slice()),
         ]);
         let config = parse_project_config(r#"{"name":"t","packs":{"behaviorPack":"."}}"#).unwrap();
-        let expected = [Utf8PathBuf::from("entities/foo.json")];
+        let expected = [
+            "BP/structures/salp/tower.mcstructure",
+            "BP/target/a.json",
+            "entities/foo.json",
+        ]
+        .map(Utf8PathBuf::from);
+        assert_eq!(discover_source_files(&fs, &config).await.unwrap(), expected);
         assert_eq!(discover_pack_files(&fs, &config).await.unwrap(), expected);
         assert_eq!(search_paths(&fs).await, expected);
     }
@@ -1558,6 +1551,11 @@ mod tests {
         )
         .unwrap();
         let files = discover_source_files(&fs, &config).await.unwrap();
+        assert_eq!(discover_pack_files(&fs, &config).await.unwrap(), files);
+        assert!(!is_pack_source_path(
+            Utf8Path::new("BP/generated/source.json"),
+            &config
+        ));
         assert_eq!(
             files,
             vec![
@@ -1625,6 +1623,7 @@ mod tests {
         let outside = temporary.join("outside");
         for dir in [
             "BP/authored",
+            "target/release/BP",
             "generated",
             "ignored",
             "BP/target",
@@ -1636,6 +1635,7 @@ mod tests {
         fs::create_dir_all(&outside).unwrap();
         fs::write(outside.join("external.json"), b"{}").unwrap();
         fs::write(project.join(".gitignore"), "ignored/\n").unwrap();
+        symlink(project.join("target"), project.join("BP/compiled")).unwrap();
         symlink(project.join("generated"), project.join("output")).unwrap();
         symlink(project.join("generated"), project.join("BP/output-dir")).unwrap();
         symlink(
@@ -1671,20 +1671,16 @@ mod tests {
             "BP/authored/a.json",
             "BP/external/external.json",
             "BP/external-file.json",
+            "BP/target/a.json",
         ]
         .map(Utf8PathBuf::from);
         let files = discover_source_files(&native, &config).await.unwrap();
         assert_eq!(files, expected);
-        // Match the old per-file canonicalization policy, including external
-        // packages (whose physical identities are deliberately unavailable).
+        assert_eq!(
+            discover_pack_files(&native, &config).await.unwrap(),
+            expected
+        );
         let excluded = SourceExclusions::new(&native, Some(&config)).await;
-        let mut legacy = Vec::new();
-        for path in discover_pack_files(&native, &config).await.unwrap() {
-            if !excluded.contains(&native, &path).await {
-                legacy.push(path);
-            }
-        }
-        assert_eq!(files, legacy);
         // What a walk found out about its files answers as resolving each does.
         for file in discover_search_files(&native).await.unwrap() {
             let resolved = excluded.contains(&native, &file.path).await;

@@ -1,3 +1,5 @@
+import type { Changes } from './changes'
+
 export interface SelectionRange {
   /** The end that stays when the selection is extended. */
   readonly anchor: number
@@ -6,7 +8,10 @@ export interface SelectionRange {
 }
 
 export interface Selection {
-  /** Sorted, without overlaps, and never empty. */
+  /**
+   * Sorted, without overlaps, and never empty. Pass external ranges through
+   * {@link createSelection} first. Edits map these ranges in document order.
+   */
   readonly ranges: readonly SelectionRange[]
   /** Index of the range that the view follows. */
   readonly main: number
@@ -21,6 +26,9 @@ export const singleSelection = (anchor: number, head = anchor): Selection => ({
   main: 0
 })
 
+const oriented = (range: SelectionRange, from: number, to: number) =>
+  range.anchor <= range.head ? { anchor: from, head: to } : { anchor: to, head: from }
+
 /** Sorts ranges and merges those that overlap, keeping track of the main one. */
 export function createSelection(ranges: readonly SelectionRange[], main: number): Selection {
   if (ranges.length === 1) return { ranges, main: 0 }
@@ -30,15 +38,17 @@ export function createSelection(ranges: readonly SelectionRange[], main: number)
   let mainIndex = 0
   for (const range of sorted) {
     const last = merged.at(-1)
-    const touches =
+    if (
       last &&
-      (rangeFrom(range) < rangeTo(last) ||
-        (rangeFrom(range) === rangeTo(last) && (isCaret(range) || isCaret(last))))
-    if (touches) {
-      const from = rangeFrom(last)
-      const to = Math.max(rangeTo(last), rangeTo(range))
-      const forward = isCaret(last) ? range.head >= range.anchor : last.head >= last.anchor
-      merged[merged.length - 1] = forward ? { anchor: from, head: to } : { anchor: to, head: from }
+      (isCaret(range) || isCaret(last)
+        ? rangeFrom(range) <= rangeTo(last)
+        : rangeFrom(range) < rangeTo(last))
+    ) {
+      merged[merged.length - 1] = oriented(
+        isCaret(last) ? range : last,
+        rangeFrom(last),
+        Math.max(rangeTo(last), rangeTo(range))
+      )
     } else merged.push(range)
     if (range === mainRange) mainIndex = merged.length - 1
   }
@@ -62,13 +72,33 @@ export function sameSelection(a: Selection, b: Selection): boolean {
 export function clampSelection(selection: Selection, length: number): Selection {
   const last = selection.ranges.at(-1)!
   if (rangeTo(last) <= length) return selection
+  return mapOrdered(selection, position => Math.min(position, length))
+}
+
+/** Map positions in ascending order, including within backwards ranges. */
+export function mapOrdered(
+  { ranges, main }: Selection,
+  map: (position: number) => number
+): Selection {
   return createSelection(
-    selection.ranges.map(({ anchor, head }) => ({
-      anchor: Math.min(anchor, length),
-      head: Math.min(head, length)
-    })),
-    selection.main
+    ranges.map(range => oriented(range, map(rangeFrom(range)), map(rangeTo(range)))),
+    main
   )
+}
+
+/** Sorted ranges let us advance through the changes just once per editor. */
+export function mapSelection(selection: Selection, changes: Changes): Selection {
+  let index = 0
+  let shift = 0
+  return mapOrdered(selection, position => {
+    for (; index < changes.length; index++) {
+      const { from, to, insert } = changes[index]!
+      // Like mapPosition with side -1, even the right edge maps to the left.
+      if (to >= position) return Math.min(position, from) + shift
+      shift += insert.length - (to - from)
+    }
+    return position + shift
+  })
 }
 
 /** What a caret or selection is replaced with, and where the caret goes in the new text. */

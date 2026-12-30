@@ -1,5 +1,6 @@
 import type { Change, Changes } from '../../model/changes'
 import type { Text } from '../../text/text'
+import { Names } from './names'
 import { FIELDS, Hunks, SequenceDiff } from './sequences'
 
 /** Compares lines, in ranges of line numbers. Adds hunks of line numbers to `hunks`. */
@@ -54,9 +55,9 @@ export function compareLines(
   )
     return hunks.add(oldFrom, oldRest, first, newRest)
 
-  const names = new LineNames(oldRest - oldFrom + newRest - first)
-  const oldIds = names.read(old, oldFrom, oldRest)
-  const newIds = names.read(next, first, newRest)
+  const names = new Names(oldRest - oldFrom + newRest - first)
+  const oldIds = nameLines(names, old, oldFrom, oldRest)
+  const newIds = nameLines(names, next, first, newRest)
   const diff = new SequenceDiff(oldIds, newIds, names.count, hunks, oldFrom, first)
   diff.compare(0, oldIds.length, 0, newIds.length)
 }
@@ -96,68 +97,35 @@ export function changeOf(text: Text, next: Text, data: Int32Array, at: number): 
 /** Where a range of lines ends, without the break behind the last one. */
 const endOf = (text: Text, line: number) => text.lineEnd(line - 1)
 
-/** Gives the same number to lines with the same text, in a table without any objects. */
-class LineNames {
-  /** By slot: the number of the line there plus one, or 0. */
-  private readonly slots: Int32Array
-  private readonly hashes: Int32Array
-  /** The first line of each number. */
-  private readonly sources: string[] = []
-  private readonly starts: Int32Array
-  count = 0
+const encoder = new TextEncoder()
 
-  constructor(lines: number) {
-    let size = 16
-    while (size < lines * 2) size *= 2
-    this.slots = new Int32Array(size)
-    this.hashes = new Int32Array(lines)
-    this.starts = new Int32Array(lines)
-  }
-
-  read(text: Text, from: number, to: number): Int32Array {
-    const ids = new Int32Array(to - from)
-    const source = text.slice(text.lineStart(from), endOf(text, to))
-    const sourceId = this.sources.push(source) - 1
-    let start = 0
-    for (let line = 0; line < ids.length; line++) {
-      let hash = 0
-      let at = start
-      for (let code; at < source.length && (code = source.charCodeAt(at)) !== 10; at++)
-        hash = (Math.imul(hash, 31) + code) | 0
-      ids[line] = this.name(source, sourceId, start, at - start, hash)
-      start = at + 1
+/** Numbers for a range of lines, the same for those with the same text. */
+function nameLines(names: Names, text: Text, from: number, to: number): Int32Array {
+  const ids = new Int32Array(to - from)
+  let source = text.slice(text.lineStart(from), endOf(text, to))
+  // Halves of characters would all become the same one. Files do not have any, but strings may.
+  if ((source as { isWellFormed?: () => boolean }).isWellFormed?.() === false)
+    source = source.replace(/\p{Surrogate}/gu, half => `\0${half.charCodeAt(0)}`)
+  const bytes = encoder.encode(source)
+  const { length } = bytes
+  const words = new DataView(bytes.buffer)
+  names.add(bytes)
+  let start = 0
+  for (let line = 0; line < ids.length; line++) {
+    let hash = 0
+    let at = start
+    // Four bytes at a time, until one of them is a newline.
+    for (; at + 4 <= length; at += 4) {
+      const word = words.getInt32(at, true)
+      const zeroed = word ^ 0x0a0a0a0a
+      if ((zeroed - 0x01010101) & ~zeroed & 0x80808080) break
+      hash = Math.imul(hash ^ word, 0x9e3779b1)
+      hash ^= hash >>> 15
     }
-    return ids
+    for (let byte; at < length && (byte = bytes[at]!) !== 10; at++)
+      hash = Math.imul(hash ^ byte, 0x9e3779b1)
+    ids[line] = names.name(start, at - start, hash)
+    start = at + 1
   }
-
-  private name(source: string, sourceId: number, start: number, length: number, hash: number) {
-    const { slots, hashes, starts, sources } = this
-    const mask = slots.length - 1
-    let slot = Math.imul(hash ^ (hash >>> 15), 0x9e3779b1) >>> 0
-    for (slot &= mask; slots[slot]; slot = (slot + 1) & mask) {
-      const id = slots[slot]! - 1
-      if (hashes[id] !== hash) continue
-      const position = starts[id]!
-      const other = sources[position >>> 31]!
-      const at = position & 0x7fffffff
-      if (
-        (at + length === other.length || other.charCodeAt(at + length) === 10) &&
-        isSame(other, at, source, start, length)
-      )
-        return id
-    }
-    const id = this.count++
-    slots[slot] = id + 1
-    hashes[id] = hash
-    // Strings are shorter than 2^31. The high bit selects one of the
-    // two inputs. The following newline or end of input proves the length.
-    starts[id] = start | (sourceId << 31)
-    return id
-  }
-}
-
-function isSame(a: string, aFrom: number, b: string, bFrom: number, length: number): boolean {
-  for (let at = 0; at < length; at++)
-    if (a.charCodeAt(aFrom + at) !== b.charCodeAt(bFrom + at)) return false
-  return true
+  return ids
 }

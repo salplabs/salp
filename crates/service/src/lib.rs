@@ -37,6 +37,8 @@ mod lint;
 mod live_reload;
 #[cfg(all(feature = "debugger", not(target_arch = "wasm32")))]
 mod minecraft_link;
+#[cfg(not(target_arch = "wasm32"))]
+mod pack_identity;
 mod paths;
 mod project;
 mod runtime;
@@ -76,6 +78,8 @@ mod speculation;
 mod blocking_session;
 #[cfg(feature = "world")]
 mod world;
+#[cfg(all(feature = "world", not(target_arch = "wasm32")))]
+pub use world::list_project_worlds;
 #[cfg(any(feature = "language", feature = "vanilla"))]
 mod world_blocks;
 

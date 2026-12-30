@@ -53,9 +53,13 @@ it.each([json, javascript])(
         else open.push(bracket >> 1)
       }
       expect(text.stateAt(position)).toBe(language.advance(source, 0, position, 0))
+      const expectedDepth = depth
       const isDepthFirst = !next(2)
-      if (isDepthFirst) expect(text.depthAt(position)).toBe(depth)
+      if (isDepthFirst) expect(text.depthAt(position)).toBe(expectedDepth)
       expect(text.openerBefore(position)).toBe(open.at(-1) ?? -1)
+      const openers: number[] = []
+      text.openerBefore(position, openers)
+      expect(openers).toEqual(open.toReversed())
       let inside = 0
       const closer = all.find(
         bracket => bracket >> 1 >= position && (inside += bracket & 1 ? -1 : 1) < 0
@@ -64,7 +68,17 @@ it.each([json, javascript])(
       const end = position + next(text.length - position + 1)
       expect(text.closerAfter(position, end)).toBe(at < end ? at : -1)
       expect(text.closerAfter(position)).toBe(at)
-      if (!isDepthFirst) expect(text.depthAt(position)).toBe(depth)
+      const closers: number[] = []
+      text.closerAfter(position, end, closers)
+      let least = 0
+      depth = 0
+      expect(closers).toEqual(
+        all
+          .filter(bracket => bracket >> 1 >= position && bracket >> 1 < end)
+          .filter(bracket => (depth += bracket & 1 ? -1 : 1) < least && (least = depth))
+          .map(bracket => bracket >> 1)
+      )
+      if (!isDepthFirst) expect(text.depthAt(position)).toBe(expectedDepth)
     }
   }
 )

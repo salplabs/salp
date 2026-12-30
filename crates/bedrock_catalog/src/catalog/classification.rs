@@ -10,6 +10,7 @@ pub enum FileClassification<'a> {
     JsonContent {
         pack_type: Option<&'static str>,
         jsonc: bool,
+        scoped: Option<(&'a str, &'a [String])>,
     },
     Unknown,
 }
@@ -156,7 +157,15 @@ impl BedrockCatalog {
         if in_extension(&crate::projection::forward_slashes(path)) {
             return self.classify_path(path);
         }
-        self.classify_path(&roots.classification_path(path))
+        let (routed, owned) = roots.classification_route(path);
+        let mut classification = self.classify_path(&routed);
+        if let FileClassification::JsonContent { scoped, .. } = &mut classification {
+            // Outside configured packs only unrestricted content guesses apply.
+            if !owned && *roots != crate::PackRoots::default() {
+                *scoped = None;
+            }
+        }
+        classification
     }
 
     /// Identify a Bedrock file definition from its path or external JSON content.
@@ -183,8 +192,8 @@ impl BedrockCatalog {
         self.classify_with_content(path, || Some(salp_json::JsonDocument::parse(source)))
     }
 
-    /// Resolve a path classification, lazily reading a strict JSON document
-    /// only if a path match could not decide the definition.
+    /// Resolve a path classification lazily. Scoped hints can recognize
+    /// a partial object while editing. External guesses require strict JSON.
     pub fn classify_with_content<'a, D: std::borrow::Borrow<salp_json::JsonDocument>>(
         &'a self,
         path: FileClassification<'a>,
@@ -192,13 +201,17 @@ impl BedrockCatalog {
     ) -> Option<&'a str> {
         match path {
             FileClassification::Definition(id) => Some(id),
-            FileClassification::JsonContent { pack_type, jsonc } => {
+            FileClassification::JsonContent {
+                pack_type,
+                jsonc,
+                scoped,
+            } => {
                 let document = document()?;
                 let document = document.borrow();
                 if !document.is_strict() {
-                    return None;
+                    return scoped_definition(scoped, document.root()?);
                 }
-                self.classify_content(pack_type, jsonc, document.root()?)
+                self.classify_content(pack_type, jsonc, scoped, document.root()?)
             }
             FileClassification::Unknown => None,
         }
@@ -212,9 +225,11 @@ impl BedrockCatalog {
     ) -> Option<&str> {
         match self.classify_scoped_path(path) {
             FileClassification::Definition(id) => Some(id),
-            FileClassification::JsonContent { pack_type, jsonc } => {
-                self.classify_content(pack_type, jsonc, root?)
-            }
+            FileClassification::JsonContent {
+                pack_type,
+                jsonc,
+                scoped,
+            } => self.classify_content(pack_type, jsonc, scoped, root?),
             FileClassification::Unknown => None,
         }
     }
@@ -229,9 +244,11 @@ impl BedrockCatalog {
         let catalog = Self::bundled_ref().ok()?;
         let id = definition.or_else(|| match catalog.classify_scoped_path(path) {
             FileClassification::Definition(id) => Some(id),
-            FileClassification::JsonContent { pack_type, jsonc } => {
-                catalog.classify_content(pack_type, jsonc, root?)
-            }
+            FileClassification::JsonContent {
+                pack_type,
+                jsonc,
+                scoped,
+            } => catalog.classify_content(pack_type, jsonc, scoped, root?),
             FileClassification::Unknown => None,
         })?;
         catalog
@@ -287,11 +304,10 @@ impl BedrockCatalog {
         // expressed relative to a behavior/resource pack (for example,
         // `entities/zombie.json`). Try every path suffix so that the matching
         // remains independent of where the workspace is checked out.
-        // Keep the normalized JSONC path alive so all candidates can borrow
-        // their suffixes instead of copying each remaining path segment.
-        let normalized = path
-            .ends_with(".jsonc")
-            .then(|| path.trim_end_matches(".jsonc").to_owned() + ".json");
+        // Match JSON globs and exclusions with the same extension rules
+        // as the candidate index, including mixed-case JSON and JSONC.
+        let normalized = (extension != "json" && extension_matches(extension, ".json"))
+            .then(|| format!("{}json", &path[..path.len() - extension.len()]));
         // Paths are a few folders deep: the suffixes fit on the stack.
         let mut path_candidates = smallvec::SmallVec::<[&str; 16]>::new();
         path_candidates.push(path);
@@ -323,16 +339,15 @@ impl BedrockCatalog {
                 .map(|(_, path)| path);
             let anchored = |candidate: &str, relative: &str| {
                 candidate == relative
-                    || relative
-                        .strip_suffix(".jsonc")
-                        .is_some_and(|stem| candidate.strip_suffix(".json") == Some(stem))
+                    || (normalized.is_some()
+                        && relative.strip_suffix(extension) == candidate.strip_suffix("json"))
             };
             path_candidates.retain(|candidate| {
                 anchored(candidate, relative)
                     || subpack_relative.is_some_and(|relative| anchored(candidate, relative))
             });
         }
-        let mut best: Option<(&str, usize, bool)> = None;
+        let mut best: Option<(&Definition, usize, bool)> = None;
         for &index in self
             .classification_candidates
             .get(explicit_pack_type, extension)
@@ -385,27 +400,37 @@ impl BedrockCatalog {
             if best.is_none_or(|(_, best_len, best_scoped)| {
                 len > best_len || (len == best_len && scoped && !best_scoped)
             }) {
-                best = Some((definition.id.as_str(), len, scoped));
+                best = Some((definition, len, scoped));
             }
         }
-        if let Some((id, _, _)) = best {
-            FileClassification::Definition(id)
-        } else if extension_matches(extension, ".json") {
+        // Resolve content hints only after ranking paths. Otherwise a shorter
+        // suffix such as ui/ can steal textures/ui/ on an unqualified path.
+        let scoped = if let Some((definition, _, _)) = best {
+            if definition.path_content.is_empty() {
+                return FileClassification::Definition(&definition.id);
+            }
+            Some((definition.id.as_str(), definition.path_content.as_slice()))
+        } else {
+            None
+        };
+        if extension_matches(extension, ".json") {
             FileClassification::JsonContent {
                 pack_type: explicit_pack_type,
                 jsonc: extension.eq_ignore_ascii_case("jsonc"),
+                scoped,
             }
         } else {
             FileClassification::Unknown
         }
     }
 
-    fn classify_content<'v>(
-        &self,
+    fn classify_content<'a, 'v>(
+        &'a self,
         pack_type: Option<&str>,
         jsonc: bool,
+        scoped: Option<(&'a str, &'a [String])>,
         root: impl salp_json::JsonRead<'v>,
-    ) -> Option<&str> {
+    ) -> Option<&'a str> {
         let extension = if jsonc { "jsonc" } else { "json" };
         // A miss in an arena object scans all its members. One pass over
         // wide roots rules out most detection paths before any such scan.
@@ -430,6 +455,7 @@ impl BedrockCatalog {
                 })
             })
             .map(|definition| definition.id.as_str())
+            .or_else(|| scoped_definition(scoped, root))
     }
 
     /// The `detect.fileExtensions` of a file definition (`.mcstructure`);
@@ -822,4 +848,15 @@ fn has_content_path<'v, V: salp_json::JsonRead<'v>>(value: V, pattern: &str) -> 
     } else {
         value.get(segment).is_some_and(matches)
     }
+}
+
+// Offer the first property in a new object. Once populated, use the keys
+// alone so malformed values still receive schema diagnostics.
+fn scoped_definition<'a, 'v>(
+    scoped: Option<(&'a str, &'a [String])>,
+    root: impl salp_json::JsonRead<'v>,
+) -> Option<&'a str> {
+    let (id, paths) = scoped?;
+    (root.object_len() == Some(0) || paths.iter().any(|path| has_content_path(root, path)))
+        .then_some(id)
 }

@@ -123,6 +123,10 @@ export function spawnParticles(host: ParticleEffectInstance, count: number, enfo
       const lifetime =
         host.staticLifetime ?? host.evaluateCompiledParticle(particle, host.compiledLifetime)
       particle.lifetime = Number.isFinite(lifetime) ? Math.max(0, lifetime) : 1
+      if (host.skipBirth(particle)) {
+        host.leaveParticleContext(particle, previousParticle)
+        continue
+      }
       host.updateParticleLifetimeSlot(particle)
       host.runCompiledParticleExpressions(particle, host.compiledParticleCreationExpressions)
       // Creation events are allowed to mutate emitter variables which are

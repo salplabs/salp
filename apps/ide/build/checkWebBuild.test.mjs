@@ -139,6 +139,11 @@ test('accepts reachable per-glyph registrations and rejects name-only icon inven
   input.readChunk = () =>
     'const a=g(`folder-tree`,{body:`<path/>`}),b=g("i-lucide-hard-drive",{body:"<path/>"}),c=g("file-code",{body:"<path/>"});'
   assert.doesNotThrow(() => checkIdeStartup(input))
+  input.readChunk = () =>
+    'g(`folder-tree`,`<path d="M1 1"/>`);g("hard-drive","<path/>");g("file-code","<path/>");'
+  assert.doesNotThrow(() => checkIdeStartup(input))
+  input.readChunk = () => 'g("folder-tree","not geometry");'
+  assert.throws(() => checkIdeStartup(input), /folder-tree must be bundled/)
   input.readChunk = () => 'const names=["folder-tree","hard-drive","file-code"];'
   assert.throws(() => checkIdeStartup(input), /folder-tree must be bundled/)
 })

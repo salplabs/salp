@@ -543,7 +543,11 @@ impl NativeFs {
                 kind.is_dir()
             };
             if is_dir {
-                if !ignored.contains(&name) {
+                if !crate::prunes_entry(
+                    name,
+                    directory.path.as_str().is_empty() || directory.path == ".",
+                    ignored,
+                ) {
                     directories.push(WalkDirectory {
                         path,
                         physical: (!is_symlink).then(|| physical.join(name)),

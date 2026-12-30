@@ -24,7 +24,7 @@ type Options = {
   path: () => string
   readonly: () => boolean
   resource: Accessor<DocumentResource<unknown> | undefined>
-  /** Runs after every committed edit, for texture and state refreshes. */
+  /** Runs after a committed edit, for texture and state refreshes. A drag changes neither. */
   onCommitted(): void | Promise<void>
 }
 
@@ -121,7 +121,7 @@ export function createParticleDocument(options: Options) {
     }
     if (!committed) return false
     if (pointer) setError(pointer, null)
-    await options.onCommitted()
+    if (!group) await options.onCommitted()
     return true
   }
 

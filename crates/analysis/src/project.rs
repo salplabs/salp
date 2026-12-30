@@ -764,17 +764,34 @@ impl Project {
             }
             // A malformed transformation supplies no indexable JSON.
             // Keep the author's declarations until a usable build arrives.
-            if built.transformed
-                && *crate::queries::analysis_file_kind(db, output)
-                    == crate::queries::AnalysisFileKind::Json
-                && !salp_source::json_document(db, output).is_tolerant()
-            {
+            if Self::malformed_output(db, output, built) {
                 files.extend(self.sources.file(path));
             } else {
                 files.push(output);
             }
         }
         (files, outputs)
+    }
+
+    fn malformed_output(db: &SalpDatabase, output: SourceFile, built: &BuiltFrom) -> bool {
+        built.transformed
+            && *crate::queries::analysis_file_kind(db, output)
+                == crate::queries::AnalysisFileKind::Json
+            && !salp_source::json_document(db, output).is_tolerant()
+    }
+
+    /// The latest build can still be available to diagnostics after the
+    /// index has switched back to the authored file.
+    pub(crate) fn indexes_transformed_text(&self, db: &SalpDatabase, path: &str) -> bool {
+        self.effective.built_from.get(path).is_some_and(|built| {
+            built.transformed
+                && self.fresh(path, built)
+                && self
+                    .effective
+                    .inputs
+                    .file(path)
+                    .is_some_and(|output| !Self::malformed_output(db, output, built))
+        })
     }
 
     /// Note every candidate once, even if it is for another editor or config.
@@ -1279,6 +1296,12 @@ impl Project {
     /// Saved text the project holds, so a host can reuse it instead of a copy.
     pub(crate) fn saved_source(&self, relative_path: &str) -> Option<&Arc<str>> {
         self.sources.disk(relative_path)
+    }
+
+    /// Without build outputs every indexed span already points into an
+    /// authored file. Counts can then use the cached file list directly.
+    pub(crate) fn has_build_outputs(&self) -> bool {
+        !self.effective.built_from.is_empty()
     }
 
     pub(crate) fn file(&self, relative_path: &str) -> Option<SourceFile> {

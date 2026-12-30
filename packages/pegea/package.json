@@ -3,6 +3,11 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
+  "sideEffects": [
+    "./src/*/**",
+    "./demo/**",
+    "./bench/**"
+  ],
   "exports": {
     ".": "./src/index.ts",
     "./commands": "./src/commands.ts",

@@ -185,6 +185,28 @@ it('highlights the other places of the selected text', () => {
   matches.dispose()
 })
 
+it('scans selection highlights once per window and keeps matches inside the covered range', () => {
+  // The run of five crosses the 65,536-character window. The final pair straddles the overscan edge.
+  const source = ('aa aa'.padEnd(65_535) + 'aaaaa').padEnd(69_999) + 'aa'
+  const { model, view } = createEditor(source)
+  vi.spyOn(view, 'visibleRange', 'get').mockReturnValue({ from: 0, to: 35_000 })
+  const shown = vi.spyOn(view, 'showMarks')
+  const matches = new SelectionMatches(view)
+  const slice = vi.spyOn(model.text, 'slice')
+  model.select(singleSelection(5, 3))
+  const found = new MarkBuffer()
+  shown.mock.calls[0]![0].collect(0, source.length, found)
+  expect(Array.from(found.from.subarray(0, found.length))).toEqual([0, 65_535, 65_537])
+  expect(Array.from(found.to.subarray(0, found.length))).toEqual([2, 65_537, 65_539])
+  expect(slice.mock.calls.filter(([from, to]) => to - from > 2)).toHaveLength(2)
+  model.select(singleSelection(0, 2))
+  found.clear()
+  shown.mock.calls[0]![0].collect(0, source.length, found)
+  expect(Array.from(found.from.subarray(0, found.length))).toEqual([3, 65_535, 65_537])
+  matches.dispose()
+  view.dispose()
+})
+
 it('keeps reversed and separate scopes anchored while navigating, replacing and undoing', () => {
   const { model, view } = createEditor('aa aa aa aa')
   model.select({

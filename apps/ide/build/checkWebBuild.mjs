@@ -4,6 +4,7 @@ import assert from 'node:assert/strict'
 import { existsSync, readFileSync, readdirSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { htmlModuleFiles } from './inlineStartupAssets.mjs'
 import { checkNoVanillaAssets } from './vanillaAssets.mjs'
 
 export const STUDIO_CONTRIBUTIONS = {
@@ -47,30 +48,6 @@ export function studioManifestEntries(manifest, { allowMissingServerPreview = fa
     assert.equal(entry.isDynamicEntry, true, `${source} must remain dynamic`)
     return [{ name, source, key, entry }]
   })
-}
-
-function htmlModuleFiles(html) {
-  const files = new Set()
-  for (const tag of html.matchAll(/<(?:script|link)\b[^>]*>/gi)) {
-    const attributes = Object.fromEntries(
-      [...tag[0].matchAll(/([\w-]+)\s*=\s*["']([^"']*)["']/g)].map(([, name, value]) => [
-        name.toLowerCase(),
-        value
-      ])
-    )
-    const value =
-      attributes.type === 'module'
-        ? attributes.src
-        : attributes.rel === 'modulepreload'
-          ? attributes.href
-          : undefined
-    if (!value) continue
-    const url = new URL(value, 'https://salp.invalid/')
-    assert.equal(url.origin, 'https://salp.invalid', 'the IDE entry must load local modules')
-    files.add(decodeURIComponent(url.pathname).replace(/^\//, ''))
-  }
-  assert.notEqual(files.size, 0, 'the IDE HTML must contain an emitted module entry')
-  return files
 }
 
 /** Follow the script and modulepreload roots through static imports. */
@@ -149,9 +126,11 @@ export function checkIdeStartup({ manifest, html, readChunk }) {
     const name = `["'\x60](?:i-lucide-|lucide:)?${icon}["'\x60]`
     const record = `${name}\\s*:\\s*(?:\\{\\s*["']?body["']?\\s*:|["'\x60])`
     const registration = `${name}\\s*,\\s*\\{\\s*["']?body["']?\\s*:`
+    // The icon compiler also registers a name and a literal SVG body directly.
+    const glyph = `\\(\\s*${name}\\s*,\\s*["'\x60]<path\\b`
     assert.match(
       startupCode,
-      new RegExp(`(?:${record}|${registration})`),
+      new RegExp(`(?:${record}|${registration}|${glyph})`),
       `${icon} must be bundled before the offline hub renders`
     )
   }

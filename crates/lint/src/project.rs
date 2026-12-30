@@ -2,6 +2,7 @@
 
 use camino::{Utf8Path, Utf8PathBuf};
 use salp_fs::{ProjectFs, ProjectFsExt};
+use salp_project_config::output::{ignores_target, TARGET_IGNORE};
 use salp_project_config::{LoaderConfig, ProjectConfig, ProjectConfigError, RuleSeverity};
 use salp_protocol::{LintCategory, LintDiagnostic, LintFix, LintSeverity, LintTextEdit};
 
@@ -10,9 +11,6 @@ use crate::Sources;
 
 pub(crate) const CONFIG_PATH: &str = "config.json";
 const GITIGNORE_PATH: &str = ".gitignore";
-/// `salp/.local` ignores itself (`salp_fs::layout::IGNORE_FILE`); only build output
-/// needs a project entry.
-const GITIGNORE_ENTRIES: [&str; 1] = ["target/"];
 
 /// A project rule finding before `salp.check.rules` severity resolution.
 pub(crate) struct ProjectFinding {
@@ -154,19 +152,13 @@ pub(crate) async fn project_rules(
         return findings;
     }
     let ignore = original.as_deref().unwrap_or_default();
-    let missing: Vec<_> = GITIGNORE_ENTRIES
-        .into_iter()
-        .filter(|entry| !ignore.lines().any(|line| line.trim() == *entry))
-        .collect();
-    if !missing.is_empty() {
+    if !ignores_target(ignore) {
         let mut addition = String::new();
         if !ignore.is_empty() && !ignore.ends_with('\n') {
             addition.push('\n');
         }
-        for entry in &missing {
-            addition.push_str(entry);
-            addition.push('\n');
-        }
+        addition.push_str(TARGET_IGNORE);
+        addition.push('\n');
         originals.insert(
             (LintCategory::Project, GITIGNORE_PATH.into()),
             original.as_deref().map(crate::content_hash),
@@ -176,14 +168,7 @@ pub(crate) async fn project_rules(
             "std/doctor/gitignore",
             RuleSeverity::Warning,
             Some(GITIGNORE_PATH),
-            format!(
-                "`.gitignore` should include {}",
-                missing
-                    .iter()
-                    .map(|entry| format!("`{entry}`"))
-                    .collect::<Vec<_>>()
-                    .join(" and ")
-            ),
+            format!("`.gitignore` should include `{TARGET_IGNORE}`"),
             None,
         );
         item.diagnostic.fixes.push(LintFix {

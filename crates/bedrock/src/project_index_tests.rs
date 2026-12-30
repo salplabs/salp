@@ -538,6 +538,122 @@ fn server_entity_owns_matching_client_entity_and_visual_assets() {
 }
 
 #[test]
+fn lens_separates_same_named_item_block_and_entity_across_languages() {
+    let item = "BP/items/ore.json";
+    let block = "BP/blocks/ore.json";
+    let entity = "BP/entities/ore.json";
+    let script = "BP/scripts/main.js";
+    let commands = "BP/functions/use.mcfunction";
+    let files = [
+        (item, r#"{"minecraft:item":{"description":{"identifier":"demo:ore"}}}"#),
+        ("RP/items/ore.json", r#"{"minecraft:item":{"description":{"identifier":"demo:ore"}}}"#),
+        (block, r#"{"minecraft:block":{"description":{"identifier":"demo:ore"}}}"#),
+        ("RP/blocks.json", r#"{"format_version":"1.1.0","demo:ore":{"textures":"ore"}}"#),
+        (entity, r#"{"minecraft:entity":{"description":{"identifier":"demo:ore"}}}"#),
+        (script, "new ItemStack('demo:ore'); BlockPermutation.resolve('demo:ore'); dimension.spawnEntity('demo:ore', loc);"),
+        (commands, "give @s demo:ore\nsetblock ~ ~ ~ demo:ore\nsummon demo:ore"),
+    ];
+    let index = BedrockProjectIndex::build_with_roots(
+        BedrockProjectSettings::default(),
+        files
+            .into_iter()
+            .map(|(path, source)| BedrockProjectFile {
+                path: path.into(),
+                source: source.into(),
+            })
+            .collect(),
+        pack_roots(),
+    );
+    for (path, counterpart, ordinal) in [
+        (item, Some("RP/items/ore.json"), 0),
+        (block, Some("RP/blocks.json"), 1),
+        (entity, None, 2),
+    ] {
+        let mut rows = Vec::new();
+        index.lens_places(path, |row, _, _| rows.push(row));
+        assert_eq!(rows.len(), 1, "{path}");
+        let refs = index.lens_references(path, rows[0]).unwrap();
+        assert_eq!(
+            refs.sites.iter().map(|(file, _)| *file).collect::<Vec<_>>(),
+            counterpart.into_iter().collect::<Vec<_>>(),
+            "{path}"
+        );
+        assert_eq!(refs.spans.len(), 2, "{path}");
+        for (file, start, end) in refs.spans {
+            let source = files.iter().find(|(p, _)| *p == file).unwrap().1;
+            assert_eq!(
+                source.match_indices("demo:ore").nth(ordinal).unwrap().0,
+                start,
+                "{path} in {file}"
+            );
+            assert_eq!(&source[start..end], "demo:ore");
+        }
+    }
+}
+
+#[test]
+fn lens_sites_follow_ownership_and_keep_distinct_geometry_uses() {
+    let entity = "BP/entities/cow.json";
+    let client = "RP/entity/cow.entity.json";
+    let spawn = "BP/spawn_rules/cow.json";
+    let geometry = "RP/models/entity/cow.geo.json";
+    let files = [
+        (
+            entity,
+            r#"{"minecraft:entity":{"description":{"identifier":"demo:cow"}}}"#,
+        ),
+        (
+            client,
+            r#"{"minecraft:client_entity":{"description":{"identifier":"demo:cow","geometry":{"default":"geometry.cow","baby":"geometry.cow"}}}}"#,
+        ),
+        (
+            spawn,
+            r#"{"minecraft:spawn_rules":{"description":{"identifier":"demo:cow"}}}"#,
+        ),
+        (
+            geometry,
+            r#"{"format_version":"1.16.0","minecraft:geometry":[{"description":{"identifier":"geometry.cow"},"bones":[]}]}"#,
+        ),
+    ];
+    let index = BedrockProjectIndex::build_with_roots(
+        BedrockProjectSettings::default(),
+        files
+            .into_iter()
+            .map(|(path, source)| BedrockProjectFile {
+                path: path.into(),
+                source: source.into(),
+            })
+            .collect(),
+        pack_roots(),
+    );
+    let sites = |path: &str| {
+        let mut rows = Vec::new();
+        index.lens_places(path, |row, _, _| rows.push(row));
+        assert_eq!(rows.len(), 1, "{path}");
+        let files = if path == geometry { 1 } else { 2 };
+        assert_eq!(index.lens_count(path, rows[0]), Some(files), "{path}");
+        index.lens_references(path, rows[0]).unwrap().sites
+    };
+    let behavior_id = (entity, "/minecraft:entity/description/identifier");
+    let client_id = (client, "/minecraft:client_entity/description/identifier");
+    let spawn_id = (spawn, "/minecraft:spawn_rules/description/identifier");
+    assert_eq!(sites(entity), BTreeSet::from([client_id, spawn_id]));
+    assert_eq!(sites(client), BTreeSet::from([behavior_id, spawn_id]));
+    assert_eq!(sites(spawn), BTreeSet::from([behavior_id, client_id]));
+    assert_eq!(
+        sites(geometry),
+        BTreeSet::from([
+            (
+                client,
+                "/minecraft:client_entity/description/geometry/default"
+            ),
+            (client, "/minecraft:client_entity/description/geometry/baby"),
+        ])
+    );
+    assert_eq!(index.lens_count(entity, u32::MAX), None);
+}
+
+#[test]
 fn client_entity_resolves_single_object_geometry_through_lightning_and_feature_groups() {
     let index = crate::ProjectIndexSession::from_files(
             BedrockProjectSettings::default(),
@@ -1080,16 +1196,40 @@ fn declarative_references_navigate_without_a_legacy_cache_reference_rule() {
         BedrockProjectFile {path:"BP/entities/target.json".into(),source:r#"{"format_version":"1.26.50","minecraft:entity":{"description":{"identifier":"demo:target"},"components":{}}}"#.into()},
     ], Default::default());
     let pointer = "/minecraft:entity/components/minecraft:projectile/ignored_entities/0";
+    let path = "BP/entities/source.json";
+    let target = "BP/entities/target.json";
+    let symbol = index
+        .typed_symbol_at(path, pointer)
+        .expect("indexed entity reference");
+    assert_eq!(
+        index.typed_references(&symbol, false),
+        [(path.into(), pointer.into())]
+    );
     assert!(index
-        .lightning
-        .get("BP/entities/source.json")
-        .unwrap()
-        .rows()
-        .all(|value| value.path != pointer));
-    assert!(index
-        .definition_paths_for("BP/entities/source.json", pointer)
+        .definition_paths_for(path, pointer)
         .iter()
-        .any(|target| target.path == "BP/entities/target.json"));
+        .any(|entry| entry.path == target));
+
+    // The common entity schema now also emits this use for CodeLens. Keep
+    // exercising the schema-only navigation fallback without that row.
+    let mut index = index.into_index();
+    let source_entry = index.lightning.get(path).unwrap();
+    let without_use = LightningFileEntry::from_rows(
+        "entity",
+        source_entry
+            .rows()
+            .filter(|row| row.path != pointer)
+            .map(|row| row.to_index_value()),
+    );
+    Arc::make_mut(&mut index.lightning).insert(path.into(), without_use);
+    assert!(definition_targets(
+        &index,
+        &serde_json::from_str(source).unwrap(),
+        path,
+        pointer
+    )
+    .iter()
+    .any(|entry| entry.path == target));
 }
 
 #[test]

@@ -1,0 +1,78 @@
+// Platform enum values are fixed by WebGL2 and WebGPU. Keep API names in
+// source and specialize the compiled device calls in every production host.
+export const values = {
+  gl: {
+    ARRAY_BUFFER: 34962,
+    BLEND: 3042,
+    CCW: 2305,
+    CLAMP_TO_EDGE: 33071,
+    COLOR_BUFFER_BIT: 16384,
+    CULL_FACE: 2884,
+    CW: 2304,
+    DEPTH_BUFFER_BIT: 256,
+    DEPTH_TEST: 2929,
+    DYNAMIC_DRAW: 35048,
+    ELEMENT_ARRAY_BUFFER: 34963,
+    FLOAT: 5126,
+    FRAGMENT_SHADER: 35632,
+    INT: 5124,
+    LEQUAL: 515,
+    LINEAR: 9729,
+    LINES: 1,
+    LINK_STATUS: 35714,
+    MAX_ARRAY_TEXTURE_LAYERS: 35071,
+    NEAREST: 9728,
+    NEAREST_MIPMAP_LINEAR: 9986,
+    ONE_MINUS_SRC_ALPHA: 771,
+    R8: 33321,
+    RED: 6403,
+    RGBA: 6408,
+    RGBA32F: 34836,
+    RGBA32I: 36226,
+    RGBA32UI: 36208,
+    RGBA8: 32856,
+    RGBA8UI: 36220,
+    RGBA_INTEGER: 36249,
+    SHORT: 5122,
+    SRC_ALPHA: 770,
+    SRGB8_ALPHA8: 35907,
+    STATIC_DRAW: 35044,
+    TEXTURE0: 33984,
+    TEXTURE_2D: 3553,
+    TEXTURE_2D_ARRAY: 35866,
+    TEXTURE_MAG_FILTER: 10240,
+    TEXTURE_MIN_FILTER: 10241,
+    TEXTURE_WRAP_S: 10242,
+    TEXTURE_WRAP_T: 10243,
+    TRIANGLES: 4,
+    TRIANGLE_STRIP: 5,
+    UNIFORM_BUFFER: 35345,
+    UNIFORM_BUFFER_OFFSET_ALIGNMENT: 35380,
+    UNPACK_ALIGNMENT: 3317,
+    UNPACK_COLORSPACE_CONVERSION_WEBGL: 37443,
+    UNPACK_ROW_LENGTH: 3314,
+    UNSIGNED_BYTE: 5121,
+    UNSIGNED_INT: 5125,
+    UNSIGNED_SHORT: 5123,
+    VERTEX_SHADER: 35633,
+    NONE: 0,
+    ONE: 1
+  },
+  GPUBufferUsage: {
+    COPY_DST: 8,
+    UNIFORM: 64,
+    VERTEX: 32,
+    INDEX: 16,
+    STORAGE: 128
+  },
+  GPUTextureUsage: {
+    COPY_DST: 2,
+    TEXTURE_BINDING: 4,
+    STORAGE_BINDING: 8,
+    RENDER_ATTACHMENT: 16
+  }
+} satisfies {
+  gl: Partial<WebGL2RenderingContext>
+  GPUBufferUsage: Partial<typeof GPUBufferUsage>
+  GPUTextureUsage: Partial<typeof GPUTextureUsage>
+}

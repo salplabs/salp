@@ -295,6 +295,8 @@ mod diagnostics;
 use diagnostics::{Samples, Subscription};
 
 pub(crate) struct Session {
+    /// A replacement world can have the same peer address and packs.
+    pub(crate) world: String,
     pub(crate) peer: SocketAddr,
     pub(crate) loopback: bool,
     inbound: bool,
@@ -443,6 +445,7 @@ impl Session {
             }
         });
         let session = Arc::new(Self {
+            world: uuid::Uuid::new_v4().to_string(),
             peer,
             loopback: peer.ip().to_canonical().is_loopback(),
             inbound,

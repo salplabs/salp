@@ -4,8 +4,7 @@ import type { ProblemDiagnostic } from './problems'
 // delimit records: they are retained as information, never swallowed by an error.
 const LOG_PREFIX = /^\s*(?:\d{2}:\d{2}:\d{2}|\[\d{2}:\d{2}:\d{2}|\[\d{4}-\d{2}-\d{2})/
 const PIPE_SEPARATOR = /\s+\|\s+/
-const FILE_FIELD =
-  /^(?:[^\s|]+[\\/])*[^\s|]+\.(?:jsonc?|mcfunction|[jt]s|lang|png|tga)(?::\d+(?::\d+)?)?$/i
+const FILE_FIELD = /^[^|\r\n]+\.(?:jsonc?|mcfunction|[jt]s|lang|png|tga)(?::\d+(?::\d+)?)?$/i
 const SCOPE_FIELD = /^\w+_definitions$/
 const NAMESPACED_FIELD = /^[\w.-]+:[\w./-]+$/
 const INDEXED_FIELD = /^[a-z_]+(?:\[\d+\])?$/
@@ -30,7 +29,12 @@ const STACK_AT_HINT = /\s\sat\s/
 
 function isAbsoluteField(field: string): boolean {
   const c0 = field.charCodeAt(0)
-  if (c0 === 47) return true
+  if (
+    c0 === 47 ||
+    /^%\w+%[\\/]/.test(field) ||
+    /^(?:\.\.?[\\/])?(?:development_)?(?:behavior|resource)_packs[\\/]/i.test(field)
+  )
+    return true
   if (field.length >= 3 && field.charCodeAt(1) === 58) {
     const c2 = field.charCodeAt(2)
     if (c2 === 47 || c2 === 92) {
@@ -40,39 +44,8 @@ function isAbsoluteField(field: string): boolean {
   return false
 }
 
-function isKnownExtension(ext: string): boolean {
-  switch (ext.length) {
-    case 2: {
-      const lower = ext.toLowerCase()
-      return lower === 'js' || lower === 'ts'
-    }
-    case 3: {
-      const lower = ext.toLowerCase()
-      return lower === 'png' || lower === 'tga'
-    }
-    case 4: {
-      const lower = ext.toLowerCase()
-      return lower === 'json' || lower === 'lang'
-    }
-    case 5:
-      return ext.toLowerCase() === 'jsonc'
-    case 10:
-      return ext.toLowerCase() === 'mcfunction'
-    default:
-      return false
-  }
-}
-
 function isFileField(field: string): boolean {
-  const dot = field.lastIndexOf('.')
-  if (dot <= 0) return false
-  // Fast reject when there is whitespace or pipe anywhere in the field.
-  if (field.includes(' ') || field.includes('\t') || field.includes('|')) return false
-  const colon = field.indexOf(':', dot + 1)
-  const ext = colon >= 0 ? field.slice(dot + 1, colon) : field.slice(dot + 1)
-  if (!isKnownExtension(ext)) return false
-  if (colon < 0) return FILE_FIELD.test(field)
-  return FILE_FIELD.test(field)
+  return field.includes('.') && FILE_FIELD.test(field)
 }
 
 function isScopeField(field: string): boolean {
@@ -111,6 +84,20 @@ function parseLogHeader(line: string): ParsedHeader | null {
   while (pos < len && isSpace(line.charCodeAt(pos))) pos++
   if (pos >= len) return null
 
+  // The Dedicated Server puts the level inside the timestamp bracket.
+  if (line.startsWith('[20')) {
+    const server =
+      /^\[([\d-]+ [\d:.,]+)\s+(ERROR|WARN(?:ING)?|INFO|DEBUG)\]\s*\[([^\]]+)\]\s*-?\s*(.*)$/i.exec(
+        line
+      )
+    if (server)
+      return {
+        timestamp: server[1],
+        level: server[2]!.toLowerCase(),
+        category: server[3]!,
+        body: server[4]!
+      }
+  }
   let timestamp: string | undefined
   const c0 = line.charCodeAt(pos)
   if (isDigit(c0)) {
@@ -208,7 +195,9 @@ export function parseContentLog(
   files: readonly string[],
   projectRoot = '',
   complete = false,
-  boundary = 0
+  boundary = 0,
+  sources?: ReadonlyMap<string, string | null>,
+  otherPacks?: Map<string, ProblemDiagnostic[]>
 ): Map<string, ProblemDiagnostic[]> {
   // Keep the original line endings for Copy Raw Log Entry, including export blanks.
   const bom = text.charCodeAt(0) === 0xfeff ? 1 : 0
@@ -300,9 +289,18 @@ export function parseContentLog(
       latestStarts[existingIndex] = entry.start
       continue
     }
-    const location = resolve(entry.body)
-    const path = location?.path ?? ''
     const presentation = describeEntry(entry)
+    const folder = presentation.packFolder
+    const source = folder ? sources?.get(folder) : undefined
+    const foreign = source === null
+    // An explicit folder takes precedence over any relative path elsewhere
+    // in the message. An unresolved folder stays visible at runtime level.
+    const location = folder
+      ? typeof source === 'string' && presentation.file
+        ? resolve(presentation.file, source)
+        : null
+      : resolve(entry.body)
+    const path = foreign && otherPacks ? folder! : (location?.path ?? '')
     const severity =
       entry.incomplete || !entry.body.trim() || entry.unrecognized
         ? 3
@@ -320,6 +318,7 @@ export function parseContentLog(
       message: presentation.message,
       summary: problemSummary(presentation.message),
       context: presentation.context,
+      packFolder: folder,
       logLevel: entry.level,
       firstTimestamp: entry.timestamp,
       lastTimestamp: entry.timestamp,
@@ -334,10 +333,11 @@ export function parseContentLog(
           }
         : {})
     }
-    let items = result.get(path)
+    const target = foreign && otherPacks ? otherPacks : result
+    let items = target.get(path)
     if (!items) {
       items = []
-      result.set(path, items)
+      target.set(path, items)
     }
     items.push(diagnostic)
     const diagnosticIndex = diagnostics.length
@@ -355,8 +355,33 @@ export function parseContentLog(
   return result
 }
 
+function splitFolder(field: string) {
+  const path = field.replaceAll('\\', '/').replace(/\/+$/, '')
+  const match = /^(.*?\b(?:development_)?(?:behavior|resource)_packs\/[^/]+)\/(.+)$/i.exec(path)
+  if (match) return { folder: match[1]!, file: match[2] }
+  return { folder: isFileField(path) ? undefined : path, file: undefined }
+}
+
+/** Ask the native service about each distinct folder once, never on web imports. */
+export function contentLogFolders(text: string) {
+  const folders = new Set<string>()
+  for (const line of text.replace(/^\uFEFF/, '').split(/[\r\n]/)) {
+    if (!line.includes('|')) continue
+    const header = parseLogHeader(line)
+    if (!header) continue
+    const { packFolder } = describeEntry({ ...header, raw: line, start: 0 })
+    if (packFolder) folders.add(packFolder)
+  }
+  return folders
+}
+
 /** Strip only recognized location/context envelopes; the original stays in raw. */
-function describeEntry(entry: LogEntry): { message: string; context?: string } {
+function describeEntry(entry: LogEntry): {
+  message: string
+  context?: string
+  packFolder?: string
+  file?: string
+} {
   if (entry.incomplete)
     return { message: 'Minecraft log entry is still being written.', context: entry.body.trim() }
   const trimmedBody = entry.body.trim()
@@ -377,6 +402,8 @@ function describeEntry(entry: LogEntry): { message: string; context?: string } {
   }
 
   let body = trimmedBody
+  let packFolder: string | undefined
+  let file: string | undefined
   const context: string[] = []
   if (entry.body.includes('|')) {
     const rawParts =
@@ -389,12 +416,18 @@ function describeEntry(entry: LogEntry): { message: string; context?: string } {
     if (rawParts.length > 1) {
       const parts = new Array<string>(rawParts.length)
       for (let index = 0; index < rawParts.length; index++) parts[index] = rawParts[index]!.trim()
-      const first = parts[0]!
+      // A display name can precede the scope. It is not a pack identity.
+      const start =
+        isScopeField(parts[1] ?? '') ||
+        (!isScopeField(parts[0]!) && !isAbsoluteField(parts[0]!) && isAbsoluteField(parts[1] ?? ''))
+          ? 1
+          : 0
+      const first = parts[start]!
       // A plain scripted message can itself contain pipes. Only split a recognized
       // Bedrock location envelope, and preserve pipes once the human message starts.
       if (isFileField(first) || isAbsoluteField(first) || isScopeField(first)) {
         let boundary = -1
-        for (let index = 1; index < parts.length; index++) {
+        for (let index = start + 1; index < parts.length; index++) {
           if (!isContextField(parts[index]!)) {
             boundary = index
             break
@@ -405,9 +438,16 @@ function describeEntry(entry: LogEntry): { message: string; context?: string } {
           messageStart === parts.length - 1
             ? parts[messageStart]!
             : parts.slice(messageStart).join(' | ')
-        for (let index = 0; index < messageStart; index++) {
+        for (let index = start; index < messageStart; index++) {
           const field = parts[index]!
-          if (!isAbsoluteField(field) && !isScopeField(field)) context.push(field)
+          if (isAbsoluteField(field)) {
+            const location = splitFolder(field)
+            packFolder ??= location.folder
+            file ??= location.file
+          } else if (!isScopeField(field)) {
+            if (isFileField(field)) file ??= field
+            context.push(field)
+          }
         }
       }
     }
@@ -445,7 +485,7 @@ function describeEntry(entry: LogEntry): { message: string; context?: string } {
   } else if (context.length > 1) {
     contextText = [...new Set(context)].join(' · ') || undefined
   }
-  return { message: message.trim(), context: contextText }
+  return { message: message.trim(), context: contextText, packFolder, file }
 }
 
 /** A compact row label only; details and clipboard actions use the full message. */
@@ -526,7 +566,21 @@ function createLocationResolver(files: readonly string[], projectRoot: string) {
     }
     return null
   }
-  return (message: string) => {
+  return (message: string, source?: string) => {
+    if (source !== undefined) {
+      // Only an exact file under this pack can match, even for a root pack.
+      const file = message.replaceAll('\\', '/')
+      const position = /:(\d+)(?::(\d+))?$/.exec(file)
+      const path = [source, file.slice(0, position?.index)].filter(Boolean).join('/')
+      if (!exact.has(path)) return null
+      const line = Number(position?.[1])
+      const column = Number(position?.[2])
+      return {
+        path,
+        line: Number.isSafeInteger(line) && line > 0 ? line : undefined,
+        column: Number.isSafeInteger(column) && column > 0 ? column : undefined
+      }
+    }
     // Prefer a resolvable frame to file names merely mentioned in the error.
     // Support both V8/Bedrock `at fn (path:line)` and QuickJS `fn@path:line`.
     if (STACK_HINT.test(message)) {
@@ -547,5 +601,10 @@ export function resolveContentLocation(
   files: readonly string[],
   projectRoot: string
 ) {
+  if (
+    message.includes('|') &&
+    describeEntry({ category: '', level: '', raw: message, body: message, start: 0 }).packFolder
+  )
+    return null
   return createLocationResolver(files, projectRoot)(message)
 }

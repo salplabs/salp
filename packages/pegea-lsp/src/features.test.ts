@@ -4,6 +4,7 @@ import {
   EditorModel,
   EditorView,
   mainRange,
+  mapPosition,
   MarkBuffer,
   type MarkSet,
   plainText,
@@ -311,6 +312,43 @@ it('puts problems where they are now, and gives them back to the server there', 
   expect(listener).toHaveBeenCalledWith(URI, diagnostics)
 })
 
+it('releases diagnostics on disconnect and on an empty report after edits removed the marks', async () => {
+  const { client, server, features, model } = await open('abc')
+  const problems = client.diagnostics.of(features.file)
+  const { marks } = problems
+  const listener = vi.fn()
+  client.diagnostics.subscribe(listener)
+  const range = { start: { line: 0, character: 1 }, end: { line: 0, character: 2 } }
+  const method = 'textDocument/publishDiagnostics'
+  const report = { uri: URI, version: 0, diagnostics: [{ range, message: 'old' }] }
+  server.notify(method, report)
+  expect(marks.length).toBe(1)
+  const duringClear = vi.fn(() => problems.next(0, 1)?.diagnostic.message)
+  marks.listeners.push(duringClear)
+  client.disconnect()
+  marks.listeners.pop()
+  expect(duringClear).toHaveReturnedWith('old')
+  expect(marks.length).toBe(0)
+  // Queries alone cannot detect diagnostic objects retained without marks.
+  expect(problems).toMatchObject({ items: [] })
+  server.notify(method, report)
+  expect(listener).toHaveBeenCalledTimes(1)
+
+  const next = new TestServer()
+  await client.connect(next)
+  next.notify(method, { ...report, diagnostics: [{ range, message: 'new' }] })
+  expect(problems.next(0, 1)?.diagnostic.message).toBe('new')
+  model.edit({ changes: [{ from: 0, to: 3, insert: model.text.create('') }] })
+  client.documents.flush()
+  expect(marks.length).toBe(0)
+  const version = marks.version
+  next.notify(method, { uri: URI, version: 1, diagnostics: [] })
+  expect(problems).toMatchObject({ items: [] })
+  expect(marks.version).toBe(version)
+  expect(listener).toHaveBeenCalledTimes(3)
+  expect(listener).toHaveBeenLastCalledWith(URI, [])
+})
+
 it('colors what is visible, and moves the colors until there are new ones', async () => {
   const { server, model, view, features } = await open('one\n'.repeat(1000), {
     languageId: 'javascript',
@@ -397,6 +435,69 @@ it('underlines links while the command key is held, and not without the focus', 
   expect(shown()).toBe(0)
 })
 
+it('underlines a name with a definition under the pointer while the command key is held', async () => {
+  const { server, view, model } = await open('see minecraft:a/b or here', {
+    capabilities: { definitionProvider: true }
+  })
+  await vi.advanceTimersByTimeAsync(1000)
+  let position = 16
+  vi.spyOn(view, 'positionAt').mockImplementation(() => position)
+  vi.spyOn(view, 'gutterPartAt').mockReturnValue(undefined)
+  const method = 'textDocument/definition'
+  const count = () => server.methods().filter(name => name === method).length
+  const held = { ctrlKey: true, metaKey: true, bubbles: true }
+  const move = async (to: number, options = held) => {
+    position = to
+    view.content.dispatchEvent(new MouseEvent('pointermove', options as MouseEventInit))
+    await vi.advanceTimersByTimeAsync(50)
+  }
+  const shown = () => {
+    view.flush()
+    const boxes = view.canvas.querySelectorAll('.salp-code-box[style*="link"]').length
+    return [boxes, view.content.style.cursor]
+  }
+  const at = (from: number, to: number) => ({
+    start: { line: 0, character: from },
+    end: { line: 0, character: to }
+  })
+  await move(16, { ...held, ctrlKey: false, metaKey: false })
+  expect(count()).toBe(0)
+  // The key is pressed while the pointer rests.
+  view.content.dispatchEvent(new KeyboardEvent('keydown', held))
+  await vi.advanceTimersByTimeAsync(50)
+  server.answer(method, [{ uri: 'file:///b.json', range: at(0, 1) }])
+  await vi.advanceTimersByTimeAsync(0)
+  expect(shown()).toEqual([1, 'pointer'])
+  // All of the identifier is one name.
+  await move(5)
+  expect(count()).toBe(1)
+  expect(shown()).toEqual([1, 'pointer'])
+  view.content.dispatchEvent(new KeyboardEvent('keyup'))
+  expect(shown()).toEqual([0, ''])
+
+  // The definition itself, and a name without any.
+  await move(23)
+  server.answer(method, [{ uri: URI, range: at(21, 25) }])
+  await move(24)
+  expect(count()).toBe(2)
+  expect(shown()).toEqual([0, ''])
+
+  // The server knows better how long a name is.
+  await move(5)
+  const link = { targetUri: URI, targetRange: at(21, 25), targetSelectionRange: at(21, 25) }
+  server.answer(method, [{ ...link, originSelectionRange: at(4, 13) }])
+  await move(6)
+  expect(shown()).toEqual([1, 'pointer'])
+  await move(16)
+  expect(count()).toBe(4)
+  expect(shown()).toEqual([0, ''])
+  server.answer(method, [link])
+  await vi.advanceTimersByTimeAsync(0)
+  expect(shown()).toEqual([1, 'pointer'])
+  model.edit({ changes: [{ from: 0, to: 0, insert: model.text.create('x') }] })
+  expect(shown()).toEqual([0, ''])
+})
+
 it('knows the links for a click whose key was pressed elsewhere, and asks again after a failure', async () => {
   const { host, server, view } = await open('one', { capabilities: { documentLinkProvider: {} } })
   const method = 'textDocument/documentLink'
@@ -469,6 +570,30 @@ it('changes only the white space that a formatter changed', async () => {
   expect(mainRange(model.selection).head).toBe(model.text.toString().indexOf('b"'))
   model.undo()
   expect(model.text.toString()).toBe('{"a":1,"b":[2]}')
+})
+
+it('keeps carets and marks apart when a formatter changes quotes and semicolons', async () => {
+  const before =
+    "import { a } from 'b'\nfunction f() {\n    a('é', .5)\n    return [a,\n    'x']\n}\n"
+  const after = 'import { a } from "b";\nfunction f() {\n\ta("é", 0.5);\n\treturn [a, "x"];\n}\n'
+  const { features, model, server, view } = await open(before, {
+    languageId: 'typescript',
+    caret: before.indexOf('turn')
+  })
+  const marks = ['function', '    a(', '    return'].map(text => before.indexOf(text))
+  let moved = marks
+  model.document.subscribe(({ changes }) => {
+    moved = marks.map(position => mapPosition(position, changes, 1))
+  })
+  const isDone = features.commands.format(view, false)
+  const range = { start: { line: 0, character: 0 }, end: { line: 6, character: 0 } }
+  server.answer('textDocument/formatting', [{ range, newText: after }])
+  expect(await isDone).toBe(true)
+  expect(model.text.toString()).toBe(after)
+  expect(mainRange(model.selection).head).toBe(after.indexOf('turn'))
+  expect(moved.map(position => model.text.lineAt(position))).toEqual([1, 2, 3])
+  model.undo()
+  expect(model.text.toString()).toBe(before)
 })
 
 it.each(['.', '"', "'", '/', '@'])('opens suggestions behind %s in scripts', async character => {

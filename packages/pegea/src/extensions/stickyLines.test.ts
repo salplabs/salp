@@ -93,3 +93,15 @@ it('shows the brackets of a large file in color once they were read', () => {
   sticky.dispose()
   view.dispose()
 })
+
+it('shows the same blocks on an empty line as on the next one', () => {
+  const text = `a\n  b\n${'    c\n\n'.repeat(20)}  d\ne\n`
+  const { rows, scrollTo } = scrolledTo(text, 160, plainText)
+  const expected = [
+    [1, 'a'],
+    [2, '  b']
+  ]
+  expect(rows()).toEqual(expected)
+  scrollTo(180)
+  expect(rows()).toEqual(expected)
+})

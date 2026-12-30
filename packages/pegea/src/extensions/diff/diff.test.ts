@@ -104,19 +104,138 @@ it('finds the words that changed', () => {
   expect(listed(diffWords('"value": 10,', '"value": 25,'))).toEqual([[9, 11, 9, 11]])
   expect(listed(diffWords('one two', 'one more two'))).toEqual([[4, 4, 4, 9]])
   expect(listed(diffWords('a.b', 'c.d'))).toEqual([[0, 3, 0, 3]])
+  expect(listed(diffWords('été 日本 😀!', 'été 日 😁!'))).toEqual([[4, 9, 4, 8]])
 })
+
+it('tells halves of characters apart', () => {
+  expect(lines('a\n\ud800\nb\nc', 'a\n\ud801\nb\nd')).toEqual([
+    [1, 2, 1, 2],
+    [3, 4, 3, 4]
+  ])
+})
+
+function bufferBytes(diff: SequenceDiff) {
+  return Object.values(diff).reduce<number>(
+    (sum, value) => sum + (ArrayBuffer.isView(value) ? value.byteLength : 0),
+    0
+  )
+}
 
 it('keeps one index per distinct line and distinguishes equal hashes and empty lines', () => {
   const ids = Int32Array.of(0, 1, 1, 2)
   const diff = new SequenceDiff(ids, ids, 3, new Hunks())
-  const bytes = Object.values(diff).reduce<number>(
-    (n, v) => n + (ArrayBuffer.isView(v) && v !== ids ? v.byteLength : 0),
-    0
-  )
-  expect(bytes).toBeLessThanOrEqual(3 * 4)
-  // Aa and BB collide in the line hash, as do an empty line and a NUL.
-  expect(lines('Aa\n\nsame\nend', 'BB\n\0\nsame\n!')).toEqual([
+  expect(bufferBytes(diff) - 2 * ids.byteLength).toBeLessThanOrEqual(3 * 4)
+  // The first lines collide in the hash, as do an empty line and a NUL.
+  expect(lines('ldaat\n\nsame\nend', '102d9\n\0\nsame\n!')).toEqual([
     [0, 2, 0, 2],
     [3, 4, 3, 4]
   ])
+})
+
+it('keeps repeated matches at the edit limit and gives up one edit later', () => {
+  const block = (name: string, count: number) => Array(count).fill(name)
+  const old = [...block('a', 256), 'x', 'x'].join('\n')
+  const next = ['x', 'x', ...block('b', 256)].join('\n')
+  expect(lines(old, next)).toEqual([
+    [0, 256, 0, 0],
+    [258, 258, 2, 258]
+  ])
+  expect(lines(old, next + '\nb')).toEqual([[0, 258, 0, 259]])
+})
+
+it('preserves tie breaks across disjoint and repeated ranges between anchors', () => {
+  expect(
+    lines('a\nb\na\nb\nfirst\na\na\nsecond\nb\na\nb', 'b\na\nb\na\nfirst\nb\nb\nsecond\na\nb\na')
+  ).toEqual([
+    [0, 1, 0, 0],
+    [4, 4, 3, 4],
+    [5, 7, 5, 7],
+    [8, 9, 8, 8],
+    [11, 11, 10, 11]
+  ])
+})
+
+// A small reference for anchor-free ranges. Carry the entire path forward on
+// each signed diagonal, without table offsets, storage reuse or backtracking.
+function referencePath(old: string, next: string) {
+  type Edit = [number, number, number, number]
+  type Path = { x: number; y: number; edits: Edit[] }
+  let paths = new Map<number, Path>([[0, { x: 0, y: 0, edits: [] }]])
+  for (let distance = 1; distance <= old.length + next.length; distance++) {
+    const row = new Map<number, Path>()
+    for (let diagonal = -distance; diagonal <= distance; diagonal += 2) {
+      const insert = paths.get(diagonal + 1)
+      const remove = paths.get(diagonal - 1)
+      // Prefer insertion when the two edits reach the same endpoint.
+      const add = insert && (!remove || insert.x >= remove.x + 1)
+      const from = add ? insert : remove!
+      let x = from.x + (add ? 0 : 1)
+      let y = from.y + (add ? 1 : 0)
+      const edits: Edit[] = [...from.edits, [from.x, x, from.y, y]]
+      while (x < old.length && y < next.length && old[x] === next[y]) {
+        x++
+        y++
+      }
+      if (x === old.length && y === next.length) return edits
+      row.set(diagonal, { x, y, edits })
+    }
+    paths = row
+  }
+  throw new Error('No edit path')
+}
+
+it('matches fresh edit paths across short ambiguous and disjoint sections', () => {
+  // Drop the leading bit to enumerate all nonempty binary strings through length six.
+  const inputs = Array.from({ length: 126 }, (_, i) => (i + 2).toString(2).slice(1))
+  const old: string[] = []
+  const next: string[] = []
+  const expected = new Hunks()
+  for (const a of inputs)
+    for (const b of inputs) {
+      // Leave only ranges with no common ends or unique anchors, so the
+      // reference never needs the editor's trimming or anchor selection.
+      if (a[0] === b[0] || a.at(-1) === b.at(-1)) continue
+      if (['0', '1'].some(id => a.split(id).length === 2 && b.split(id).length === 2)) continue
+      const anchor = 'section ' + old.length
+      old.push(anchor)
+      next.push(anchor)
+      for (const [x, endX, y, endY] of referencePath(a, b))
+        expected.add(old.length + x, old.length + endX, next.length + y, next.length + endY)
+      old.push(...a)
+      next.push(...b)
+    }
+  expect(lines(old.join('\n'), next.join('\n'))).toEqual(listed(expected))
+})
+
+it('reuses scratch after asymmetric searches at and beyond the work limit', () => {
+  // A single shared line occurs twice on the other side. The first occurrence wins.
+  const atLimit = ['b', 'x', 'x', ...Array(510).fill('b')]
+  const over = [...atLimit, 'b']
+  const old = ['x', 'first', ...over, 'second', 'a', 'b', 'a', 'third', ...atLimit]
+  const next = [...atLimit, 'first', 'x', 'second', 'b', 'a', 'b', 'third', 'x']
+  expect(lines(old.join('\n'), next.join('\n'))).toEqual([
+    [0, 0, 0, 1],
+    [1, 1, 2, 513],
+    [2, 516, 514, 515],
+    [517, 518, 516, 516],
+    [520, 520, 518, 519],
+    [521, 522, 520, 520],
+    [523, 1034, 521, 521]
+  ])
+})
+
+it('needs no search storage for disjoint ranges even when IDs recur across sections', () => {
+  const zeros = new Int32Array(300)
+  const ones = new Int32Array(300).fill(1)
+  const old = Int32Array.of(...zeros, 2, ...ones)
+  const next = Int32Array.of(...ones, 2, ...zeros)
+  const hunks = new Hunks()
+  const diff = new SequenceDiff(old, next, 3, hunks)
+  const before = bufferBytes(diff)
+  diff.compare(0, old.length, 0, next.length)
+  expect(listed(hunks)).toEqual([
+    [0, 300, 0, 300],
+    [301, 601, 301, 601]
+  ])
+  expect(bufferBytes(diff)).toBe(before)
 })

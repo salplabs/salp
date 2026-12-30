@@ -182,6 +182,113 @@ impl CommandDocument {
             .get(line as usize)
             .and_then(|entry| source.get(entry.byte_range.clone()))
     }
+    /// Statically named Bedrock identifiers in command argument slots and
+    /// selector fields. Byte offsets are relative to the whole command source.
+    pub fn visit_identifiers(
+        &self,
+        mut visit: impl FnMut(&'static str, &str, std::ops::Range<usize>),
+    ) {
+        for reference in self.function_references() {
+            visit("function", &reference.name, reference.range.clone());
+        }
+        let mut emit = |kind, mut range: std::ops::Range<usize>| {
+            let raw = &self.source()[range.clone()];
+            let value = if let Some(value) = raw.strip_prefix('"').and_then(|v| v.strip_suffix('"'))
+            {
+                range.start += 1;
+                range.end -= 1;
+                value
+            } else {
+                raw
+            };
+            if !value.is_empty() {
+                visit(kind, value, range);
+            }
+        };
+        for (command, _) in self
+            .ast
+            .nodes()
+            .filter(|(_, n)| n.kind == SyntaxKind::Command)
+        {
+            let mut children = self.ast.children(command);
+            let Some(head) = children.next() else {
+                continue;
+            };
+            let name = crate::command_name(self.ast.text(head));
+            let mut previous = "";
+            for (i, id) in children.enumerate() {
+                let arg = self.ast.node(id);
+                if arg.kind == SyntaxKind::Command || i >= message_after(name) {
+                    break;
+                }
+                let word = self.ast.text(id);
+                let kind = match (name, i) {
+                    ("summon", 0) => Some("entity"),
+                    ("ride", 2) if matches!(previous, "summon_rider" | "summon_ride") => {
+                        Some("entity")
+                    }
+                    ("give" | "clear", 1) => Some("item"),
+                    ("setblock" | "testforblock", 3) | ("fill", 6) => Some("block"),
+                    ("particle", 0) => Some("particle"),
+                    ("playsound", 0) | ("stopsound", 1) => Some("soundDefinition"),
+                    ("playanimation", 1) => Some("clientAnimation"),
+                    _ => None,
+                };
+                if let Some(kind) = kind {
+                    let mut range = arg.range();
+                    if kind == "block" {
+                        if let Some(end) = word.find('[') {
+                            range.end = range.start + end;
+                        }
+                    }
+                    emit(kind, range);
+                }
+                if arg.kind == SyntaxKind::Selector {
+                    let Some(list) = self
+                        .ast
+                        .view()
+                        .value_at(arg.range().start)
+                        .and_then(|selector| selector.child(SyntaxKind::List))
+                    else {
+                        continue;
+                    };
+                    for field in list.fields() {
+                        let Some((key, _, value)) = field.assignment() else {
+                            continue;
+                        };
+                        match key.text() {
+                            "type" => {
+                                let mut range = value.range();
+                                range.start += usize::from(value.text().starts_with('!'));
+                                emit("entity", range);
+                            }
+                            "hasitem" => {
+                                let mut item = |map: crate::command::SyntaxNodeRef<'_>| {
+                                    for field in map.fields() {
+                                        if let Some((key, _, id)) = field.assignment() {
+                                            if key.text() == "item" {
+                                                emit("item", id.range());
+                                            }
+                                        }
+                                    }
+                                };
+                                if value.kind() == SyntaxKind::Map {
+                                    item(value);
+                                } else {
+                                    for map in value.fields().filter_map(|field| field.value()) {
+                                        item(map);
+                                    }
+                                }
+                            }
+                            _ => {}
+                        }
+                    }
+                }
+                previous = word;
+            }
+        }
+    }
+
     pub fn function_references(&self) -> &[FunctionReference] {
         self.references.get_or_init(|| {
             self.arguments()
@@ -895,6 +1002,45 @@ mod tests {
         assert_eq!(
             format_document("say hi  \r\n# comment\t\r\n"),
             "say hi\n# comment\n"
+        );
+    }
+
+    #[test]
+    fn identifier_slots_keep_typed_ranges_and_skip_messages() {
+        let source = concat!(
+            "execute as @e[type=!demo:cat,name=demo:cat] run summon demo:cat\n",
+            "ride @p summon_rider demo:cat\n",
+            "give @s demo:cat 2\n",
+            "setblock ~ ~ ~ demo:cat[\"age\"=1]\n",
+            "fill ~ ~ ~ ~ ~ ~ demo:cat\n",
+            "particle demo:cat ~ ~ ~\n",
+            "playsound demo:cat @s\n",
+            "playanimation @s demo:cat\n",
+            "kill @e[hasitem={item=demo:cat}]\n",
+            "kill @e[hasitem=[{item=demo:cat}]]\n",
+            "say @e[type=demo:cat]\n# summon demo:cat",
+        );
+        let mut kinds = Vec::new();
+        CommandDocument::new(source).visit_identifiers(|kind, value, range| {
+            assert_eq!(value, "demo:cat");
+            assert_eq!(&source[range], value);
+            kinds.push(kind);
+        });
+        assert_eq!(
+            kinds,
+            [
+                "entity",
+                "entity",
+                "entity",
+                "item",
+                "block",
+                "block",
+                "particle",
+                "soundDefinition",
+                "clientAnimation",
+                "item",
+                "item"
+            ]
         );
     }
 

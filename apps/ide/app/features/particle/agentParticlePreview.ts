@@ -132,7 +132,7 @@ export async function previewAgentParticle(input: Input) {
         expandBounds(box) {
           for (const effect of runtime!.effects) {
             const batch = effect.billboardBatch
-            if (batch) expandBillboardBounds(box, batch.data, batch.count)
+            if (batch) expandBillboardBounds(box, batch.stream, batch.count, batch.centersOnly)
           }
         },
         async draw(camera, size) {

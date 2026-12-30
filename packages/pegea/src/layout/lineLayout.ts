@@ -117,8 +117,12 @@ export class LineLayout {
   /** Fixed-height blocks share the gap buffer with wraps and folds. Only a
    * changed height moves the gap. A reset or unfold asks for just that range. */
   refreshFixed?: (from: number, to: number) => void
-  fixedBlocks(from: number, to: number, lines: Int32Array, height: number) {
-    if (!this.count && lines.length) {
+  setFixedHeight(line: number, height: number) {
+    this.#set(line, FIXED, height)
+  }
+  fixedBlocks(from: number, to: number, lines: Int32Array, height?: number) {
+    // When revalidating, keep current heights for surviving lines, including zero.
+    if (!this.count && lines.length && height) {
       // Initial placement in one pass, no binary searches or interim gap moves.
       if (this.data.length < lines.length * FIELDS)
         this.data = new Int32Array((lines.length + 16) * FIELDS)
@@ -144,7 +148,9 @@ export class LineLayout {
       if (line >= to) break
       const amount = next === line ? height : 0
       if (next === line) j++
-      if (old !== line || this.#get(i, FIXED) !== amount) {
+      if (amount === undefined) {
+        if (old === line) i++
+      } else if (old !== line || this.#get(i, FIXED) !== amount) {
         this.#set(line, FIXED, amount)
         i = this.#indexOf(line + 1)
       } else i++
@@ -159,11 +165,9 @@ export class LineLayout {
   }
 
   resizeBlock(block: Block, height: number): void {
-    const field = block.isAbove ? ABOVE : BELOW
     const added = height - block.height
     block.height = height
-    if (!this.isHidden(block.line))
-      this.#set(block.line, field, this.#valueOf(block.line, field) + added)
+    this.#place(block, added)
   }
 
   /** Index of the first block at or after a line. */
@@ -309,14 +313,7 @@ export class LineLayout {
 
   /** The visible line at a vertical position. */
   lineAt(y: number): number {
-    let low = 0
-    let high = this.count
-    while (low < high) {
-      const middle = (low + high) >> 1
-      if (this.#get(middle, TOP) <= y) low = middle + 1
-      else high = middle
-    }
-    const index = low - 1
+    const index = this.#lastUpTo(TOP, y)
     let line = Math.floor(y / this.lineHeight)
     if (index >= 0) {
       const bottom = this.#bottomOf(index)
@@ -362,9 +359,9 @@ export class LineLayout {
     }
   }
 
-  #place({ line, isAbove, height }: Block): void {
+  #place({ line, isAbove, height }: Block, added = height): void {
     const field = isAbove ? ABOVE : BELOW
-    if (!this.isHidden(line)) this.#set(line, field, this.#valueOf(line, field) + height)
+    if (!this.isHidden(line)) this.#set(line, field, this.#valueOf(line, field) + added)
   }
 
   #valueOf(line: number, field: number): number {
@@ -379,7 +376,6 @@ export class LineLayout {
     const isKnown = index < this.count && this.#get(index, LINE) === line
     const old = isKnown ? this.#get(index, field) : Number(field === ROWS)
     if (value === old || (!isKnown && this.isHidden(line))) return
-    const { data } = this
     if (isKnown) this.#moveGap(index + 1)
     else {
       const top = this.outerTopOf(line)
@@ -393,12 +389,13 @@ export class LineLayout {
       this.count++
     }
     const at = index * FIELDS
-    this.data[at + field] = value
+    const { data } = this
+    data[at + field] = value
     if (field === ROWS) this.height += (value - old) * this.lineHeight
     else if (field >= ABOVE) this.height += value - old
     this.version++
     const isDefault =
-      data === this.data &&
+      isKnown &&
       data[at + ROWS] === 1 &&
       !(data[at + FOLD]! | data[at + ABOVE]! | data[at + BELOW]! | data[at + FIXED]!)
     if (isDefault) {
@@ -436,21 +433,26 @@ export class LineLayout {
     )
   }
 
-  /** Index of the first entry at or after a line. */
-  #indexOf(line: number): number {
+  /** The last entry whose line or top is at most `value`, or -1. */
+  #lastUpTo(field: number, value: number): number {
     let low = 0
     let high = this.count
     while (low < high) {
       const middle = (low + high) >> 1
-      if (this.#get(middle, LINE) < line) low = middle + 1
+      if (this.#get(middle, field) <= value) low = middle + 1
       else high = middle
     }
-    return low
+    return low - 1
+  }
+
+  /** Index of the first entry at or after a line. */
+  #indexOf(line: number): number {
+    return this.#lastUpTo(LINE, line - 1) + 1
   }
 
   /** The last entry at or before a line, or -1. */
   #entryBefore(line: number): number {
-    return this.count ? this.#indexOf(line + 1) - 1 : -1
+    return this.#lastUpTo(LINE, line)
   }
 
   #reserve(added: number): void {
@@ -465,10 +467,9 @@ export class LineLayout {
   #moveGap(to: number): void {
     const { data, gap } = this
     if (to === gap) return
-    const from = this.#offsetOf(Math.min(to, gap))
     const isDown = to > gap
     const size = Math.abs(to - gap) * FIELDS
-    const source = isDown ? this.#offsetOf(gap) : from
+    const source = this.#offsetOf(Math.min(to, gap))
     this.gap = to
     const target = isDown ? gap * FIELDS : this.#offsetOf(to)
     data.copyWithin(target, source, source + size)

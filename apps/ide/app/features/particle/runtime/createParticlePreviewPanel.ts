@@ -34,6 +34,7 @@ import type {
 import { createParticlePreviewMount } from './particlePreviewMount'
 import { createParticlePreviewPlayback } from './particlePreviewPlayback'
 import { attachParticleStageInput } from './particleStageInput'
+import { createQuietRevision } from './quietRevision'
 
 export type { ParticlePreviewPanelInput } from './particlePreviewContracts'
 export function createParticlePreviewPanel(
@@ -656,7 +657,7 @@ export function createParticlePreviewPanel(
     { defer: true }
   )
   createEffect(
-    () => props.context?.revision?.(),
+    createQuietRevision(() => props.context),
     () => {
       void untrack(() => updateParticleSource(undefined, undefined, true))
     },

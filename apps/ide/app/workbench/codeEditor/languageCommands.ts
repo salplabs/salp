@@ -94,29 +94,71 @@ export class LanguageCommands {
 
   // Definitions and references
 
+  private definition?: AbortController
+
+  closeDefinition(): boolean {
+    this.editor.features?.links.cancelFollow()
+    if (!this.definition) return false
+    const request = this.definition
+    this.definition = undefined
+    request.abort()
+    return true
+  }
+
   goToDefinition(position = this.caret): Promise<void> {
-    const { features, panels } = this.editor
-    if (!features || !this.canFindDefinition) return Promise.resolve()
+    const { features, panels, client, document } = this.editor
+    if (!features || !client || !this.canFindDefinition) return Promise.resolve()
+    this.closeDefinition()
+    const request = (this.definition = new AbortController())
+    const { signal } = request
+    const { version } = document
+    const current = () =>
+      !signal.aborted && document.version === version && this.editor.features === features
     return this.run('Could not find the definition', async () => {
-      if (!(await features.links.openDefinition(position)))
-        panels.showMessage('No definition found.')
+      const stop = document.subscribe(() => {
+        if (!current() && this.definition === request) this.closeDefinition()
+      })
+      let mounted = false
+      try {
+        const preview = import('./definitionPeek')
+        // Only matters if there is something to show.
+        preview.catch(() => {})
+        const locations = await client.findDefinition(features.file, position, signal)
+        if (!current()) return
+        if (!locations.length) return panels.showMessage('No definition found.')
+        const target = await this.chooseLocation(locations, signal)
+        if (!target || !current()) return
+        const { showDefinition } = await preview
+        if (current())
+          mounted = await showDefinition(this.editor, client, target, position, signal, current)
+      } catch (error) {
+        if (current()) throw error
+      } finally {
+        stop()
+        if (!mounted && request === this.definition) this.closeDefinition()
+      }
     })
   }
 
-  /** Goes to the only place, or lets the user choose one. */
+  /** Diagnostic links still navigate directly. */
   readonly openLocations = async (locations: readonly lsp.Location[]): Promise<void> => {
-    let [target] = locations
-    if (locations.length > 1) {
-      const root = this.root
-      const index = await this.editor.panels.choose({
+    const target = await this.chooseLocation(locations)
+    if (target) this.open(target.uri, target.range.start)
+  }
+
+  private async chooseLocation(locations: readonly lsp.Location[], signal?: AbortSignal) {
+    if (locations.length <= 1) return locations[0]
+    const root = this.root
+    const index = await this.editor.panels.choose(
+      {
         title: 'Go to definition',
         icon: 'file',
         emptyMessage: 'No definitions found.',
         items: locations.map(({ uri, range }) => fileRow(uri, root, range.start))
-      })
-      target = index === null ? undefined : locations[index]
-    }
-    if (target) this.open(target.uri, target.range.start)
+      },
+      signal
+    )
+    return index === null ? undefined : locations[index]
   }
 
   private get root(): string {
@@ -485,7 +527,7 @@ export function fileParts(
 }
 
 /** The file name over its directory, like in Quick Open, with the place behind it. */
-function fileRow(uri: string, root: string, { line, character }: lsp.Position) {
+export function fileRow(uri: string, root: string, { line, character }: lsp.Position) {
   const { name, directory, path } = fileParts(uri, root)
   return {
     title: name,

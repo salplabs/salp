@@ -32,6 +32,7 @@ const { window } = new JSDOM(html, {
 const { document, location, HTMLElement, Element, Node, MutationObserver } = window
 Object.assign(globalThis, {
   window,
+  getComputedStyle: window.getComputedStyle.bind(window),
   document,
   location,
   HTMLElement,
@@ -57,5 +58,11 @@ for (const script of window.document.querySelectorAll('script[type="module"][src
   await import(pathToFileURL(join(root, url.pathname)).href)
 }
 assert.equal(performance.getEntriesByName('salp-startup:entry-evaluated').length, 1)
-// Do not run pending effects, timers or lazy imports outside the native shell.
+// Connecting is the first time a desktop session loads the editor palette.
+// Evaluate this entry before any editor opens so another import cannot hide a cycle.
+const client = manifest['app/workbench/lsp/ideLanguageClient.ts']
+assert.equal(client?.isDynamicEntry, true)
+const { IdeLanguageClient } = await import(pathToFileURL(join(root, client.file)).href)
+assert.equal(typeof IdeLanguageClient, 'function')
+// Leave IPC and other effects pending outside the native shell.
 process.exit(0)

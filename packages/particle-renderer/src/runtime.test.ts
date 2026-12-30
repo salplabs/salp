@@ -4293,6 +4293,84 @@ describe('ParticleRuntime', () => {
     runtime.dispose()
   })
 
+  it('streams uniform bursts directly until an inspector takes the interleaved array', async () => {
+    const texture = textureSource(new Uint8Array([255, 255, 255, 255]), 1, 1)
+    const runtime = new ParticleRuntime({
+      assets: { resolveTexture: () => texture },
+      maxParticles: 100,
+      maxSubSteps: 60
+    })
+    const instance = await runtime.loadEffect({
+      path: 'pooled-visibility.json',
+      source: {
+        particle_effect: {
+          description: { basic_render_parameters: { texture: 'textures/particle/atlas' } },
+          components: {
+            'minecraft:emitter_rate_manual': { max_particles: 100 },
+            'minecraft:particle_lifetime': { max_lifetime: 0.1 }
+          }
+        }
+      }
+    })
+    const batch = instance.billboardBatch!
+
+    instance.emit(50)
+    expect(batch.count).toBe(50)
+    expect(batch.centersOnly).toBe(true)
+    const src = batch.stream
+    expect(src.length).toBe(14 + 3 * batch.capacity)
+    const makeBounds = () => ({
+      min: { x: Infinity, y: Infinity, z: Infinity },
+      max: { x: -Infinity, y: -Infinity, z: -Infinity }
+    })
+    const direct = makeBounds(),
+      expanded = makeBounds()
+    expandBillboardBounds(direct, src, batch.count, batch.centersOnly)
+    expect(batch.centersOnly).toBe(true)
+    const data = batch.data
+    expandBillboardBounds(expanded, data, batch.count)
+    expect(direct).toEqual(expanded)
+    for (let i = 0; i < 50; i++) {
+      expect(data.slice(i * 17, i * 17 + 3)).toEqual(src.slice(14 + 3 * i, 17 + 3 * i))
+      expect(data.slice(i * 17 + 3, i * 17 + 17)).toEqual(src.slice(0, 14))
+    }
+    data[3] = 12345
+    instance.emit(1)
+    expect(batch.stream).toBe(data)
+    expect(data[3]).not.toBe(12345)
+    runtime.dispose()
+  })
+
+  it('preserves signed zero in otherwise uniform billboard attributes', async () => {
+    const runtime = new ParticleRuntime()
+    const instance = await runtime.loadEffect({
+      path: 'signed-zero.json',
+      source: {
+        particle_effect: {
+          components: { 'minecraft:emitter_rate_manual': { max_particles: 32 } }
+        }
+      }
+    })
+    instance.emit(32)
+    const batch = instance.billboardBatch!
+    expect(batch.centersOnly).toBe(true)
+    for (const name of ['size', 'color', 'worldQuaternion'] as const) {
+      for (const particle of instance.particles) particle[name].x = 0
+      instance.particles[15]![name].x = -0
+      instance.emit(0)
+      expect(batch.centersOnly).toBe(false)
+      const lane = { size: 7, color: 9, worldQuaternion: 3 }[name]
+      expect(batch.stream[15 * 17 + lane]).toBe(-0)
+      instance.particles[15]![name].x = 0
+      instance.emit(0)
+      expect(batch.centersOnly).toBe(true)
+    }
+    for (const particle of instance.particles) particle.color.x = NaN
+    instance.emit(0)
+    expect(batch.centersOnly).toBe(false)
+    runtime.dispose()
+  })
+
   it('hides released pooled instances before reusing their arena slot', async () => {
     const texture = textureSource(new Uint8Array([255, 255, 255, 255]), 1, 1)
     const runtime = new ParticleRuntime({

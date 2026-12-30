@@ -33,6 +33,8 @@ mod list;
 #[cfg(not(target_arch = "wasm32"))]
 mod machine;
 #[cfg(not(target_arch = "wasm32"))]
+mod membership;
+#[cfg(not(target_arch = "wasm32"))]
 mod open;
 #[cfg(not(target_arch = "wasm32"))]
 mod options;
@@ -97,6 +99,8 @@ pub use machine::{
     write_machine_settings_at,
 };
 #[cfg(not(target_arch = "wasm32"))]
+pub use membership::mark_project_worlds;
+#[cfg(not(target_arch = "wasm32"))]
 pub use open::{open_world, open_worlds_with_packs, OpenWorld};
 pub use preview_cache::{
     PreviewCacheEntry, PreviewColumnCache, PreviewColumnKey, RegionMeshCache, RegionMeshKey,
@@ -104,7 +108,10 @@ pub use preview_cache::{
 pub use section_visibility::{face_pair_bit, section_visibility, ALL_FACES_CONNECTED};
 pub use subchunk::{BlockLayer, SubChunk, SubChunkError, SUBCHUNK_AXIS, SUBCHUNK_VOLUME};
 #[cfg(not(target_arch = "wasm32"))]
-pub use sync::{execute_sync, plan_sync, replace_world_directory, SyncDirection, SyncPlan};
+pub use sync::{
+    copy_planned_world, execute_sync, plan_selected_sync, plan_sync, replace_world_directory,
+    SyncDirection, SyncPlan,
+};
 #[cfg(target_arch = "wasm32")]
 pub use web_session::{open_world_db_snapshot, WebWorldSnapshot};
 #[cfg(not(target_arch = "wasm32"))]

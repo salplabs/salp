@@ -134,6 +134,8 @@ it('comments lines and blocks, and takes it back', () => {
   expect(after('  // a|b', toggle)).toBe('  a|b')
   expect(after('a|\n\n  b|', toggle)).toBe('// a|\n\n//   b|')
   expect(after('|a', model => commentLines(model, 'remove'))).toBe('|a')
+  // Several carets on a line, and one where the comment starts.
+  expect(after('|a|b|\n|  c|d', toggle)).toBe('// |a|b|\n// |  c|d')
   expect(after(' a|', commentBlocks)).toBe(' /* a| */')
   expect(after(' /* a| */', commentBlocks)).toBe(' a|')
   expect(after(' a| b|\nc|', commentBlocks)).toBe(' /* a| b| */\n/* c| */')
@@ -143,6 +145,34 @@ it('splits lines and swaps characters', () => {
   expect(after('a|b', splitLine)).toBe('a|\nb')
   expect(after('a|b', transposeCharacters)).toBe('ba|')
   expect(after('ab|', transposeCharacters)).toBe('ba|')
+})
+
+it('copies each range on its own line and preserves the last selection ending', () => {
+  const model = parse('|ab\ncd\nef')
+  model.select({
+    main: 0,
+    ranges: [
+      { anchor: 1, head: 0 },
+      { anchor: 2, head: 2 },
+      { anchor: 3, head: 6 },
+      { anchor: 8, head: 6 }
+    ]
+  })
+  expect(copySelection(model)).toEqual({
+    text: 'a\nab\ncd\nef',
+    parts: [
+      { from: 0, to: 1 },
+      { from: 0, to: 3 },
+      { from: 3, to: 6 },
+      { from: 6, to: 8 }
+    ]
+  })
+})
+
+it('copies repeated lines and only adds a newline for a lone empty last line', () => {
+  expect(copySelection(parse('a|b|\n|'))!.text).toBe('ab\nab\n')
+  expect(copySelection(parse('ab\n|'))!.text).toBe('\n')
+  expect(copySelection(parse('|'))!.text).toBe('\n')
 })
 
 it('pastes a line at every caret, and whole lines above theirs', () => {

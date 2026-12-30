@@ -9,7 +9,7 @@ export class LineNumbers {
   readonly #container = part('line-numbers')
   readonly #texts: HTMLElement[] = []
   /** Lies above the number in the text, so that moving the caret does not rewrite that. */
-  readonly #active = part('line-number-active')
+  readonly #active = part('line-number-active', this.#container)
   #first = -1
   #last = -1
   #version = -1
@@ -17,9 +17,7 @@ export class LineNumbers {
   #activeLine = -1
   #activeTop = NaN
 
-  constructor(private readonly gutter: HTMLElement) {
-    this.#container.append(this.#active)
-  }
+  constructor(private readonly gutter: HTMLElement) {}
 
   clear(): void {
     this.#container.remove()
@@ -38,46 +36,40 @@ export class LineNumbers {
     active: Row | undefined
   ): void {
     const container = this.#container
+    while (first <= last && rows[first]!.segment) first++
+    if (first > last) return this.clear()
     if (!container.parentNode) this.gutter.append(container)
-    while (first < last && rows[first]!.segment) first++
-    if (first > last) return
     const { line, top } = rows[first]!
     const lastLine = rows[last]!.line
     if (top !== this.#top) container.style.top = `${(this.#top = top)}px`
-    if (line !== this.#first || lastLine !== this.#last || version !== this.#version) {
-      this.#first = line
-      this.#last = lastLine
-      this.#version = version
-      this.#write(rows, first, last, lineHeight)
+    const number = active ? active.line + 1 : 0
+    if (number !== this.#activeLine) {
+      this.#activeLine = number
+      this.#active.textContent = number ? String(number) : ''
     }
-    const activeLine = active ? active.line : -1
-    const activeTop = active ? active.top - top : 0
-    if (activeLine === this.#activeLine && activeTop === this.#activeTop) return
-    this.#activeLine = activeLine
-    this.#activeTop = activeTop
-    this.#active.textContent = active ? String(activeLine + 1) : ''
-    this.#active.style.top = `${activeTop}px`
-  }
-
-  #write(rows: readonly Row[], first: number, last: number, lineHeight: number): void {
-    const container = this.#container,
-      texts = this.#texts
+    if (active && active.top - top !== this.#activeTop)
+      this.#active.style.top = `${(this.#activeTop = active.top - top)}px`
+    if (line === this.#first && lastLine === this.#last && version === this.#version) return
+    this.#first = line
+    this.#last = lastLine
+    this.#version = version
+    const texts = this.#texts
     let count = 0
     while (first <= last) {
-      const { top, line } = rows[first]!
-      let text = String(line + 1)
+      const rowTop = rows[first]!.top
+      let text = String(rows[first]!.line + 1)
       let shown = 0
       for (first++; first <= last; first++) {
         const row = rows[first]!
         if (row.segment) continue
-        const next = (row.top - top) / lineHeight
+        const next = (row.top - rowTop) / lineHeight
         if (next % 1) break
         for (; shown < next; shown++) text += '\n'
         text += row.line + 1
       }
       const element = (texts[count] ??= container.appendChild(document.createElement('div')))
       element.textContent = text
-      element.style.top = `${top - this.#top}px`
+      element.style.top = `${rowTop - top}px`
       count++
     }
     while (texts.length > count) texts.pop()!.remove()

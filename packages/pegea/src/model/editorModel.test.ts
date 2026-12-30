@@ -1,10 +1,10 @@
 import { expect, it } from 'vite-plus/test'
 import { json } from '../language/json'
 import { MarkSet } from '../marks/markSet'
-import { applyChanges, changesTo, mapPosition } from './changes'
+import { applyChanges, changesTo, mapPosition, type Changes } from './changes'
 import { EditorDocument, UndoHistory } from './document'
 import { EditorModel } from './editorModel'
-import { createSelection, singleSelection } from './selection'
+import { createSelection, mapSelection, singleSelection, type Selection } from './selection'
 import { Text } from '../text/text'
 
 const insert = (model: EditorModel, at: number, text: string, group?: string) =>
@@ -68,6 +68,130 @@ it('maps positions through insertions and deletions', () => {
   ]
   expect([1, 2, 3, 6, 9].map(at => mapPosition(at, changes, -1))).toEqual([1, 2, 6, 7, 8])
   expect(mapPosition(2, changes, 1)).toBe(5)
+})
+
+function mapIndividually({ ranges, main }: Selection, changes: Changes): Selection {
+  return createSelection(
+    ranges.map(({ anchor, head }) => ({
+      anchor: mapPosition(anchor, changes, -1),
+      head: mapPosition(head, changes, -1)
+    })),
+    main
+  )
+}
+
+it('matches individual mapping for every pair of directed ranges around touching edits', () => {
+  const positions = [0, 1, 2, 3, 4, 5]
+  const ranges = positions.flatMap(anchor => positions.map(head => ({ anchor, head })))
+  const changes = [
+    { from: 0, to: 0, insert: Text.of('x') },
+    { from: 1, to: 3, insert: Text.of('') },
+    { from: 3, to: 3, insert: Text.of('ab') },
+    { from: 3, to: 4, insert: Text.of('y') }
+  ]
+  // External ranges can arrive in either order. Normalize them before selecting.
+  for (const first of ranges) {
+    for (const second of ranges) {
+      const selection = createSelection([first, second], 0)
+      expect(mapSelection(selection, changes)).toEqual(mapIndividually(selection, changes))
+    }
+  }
+})
+
+it('maps both editors through touching changes before restoring the history selection', () => {
+  const document = new EditorDocument('0123456789abcdef')
+  const writer = new EditorModel(document)
+  const reader = new EditorModel(document)
+  const selection = createSelection(
+    [
+      { anchor: 4, head: 0 },
+      { anchor: 4, head: 6 },
+      { anchor: 7, head: 7 },
+      { anchor: 10, head: 8 },
+      { anchor: 15, head: 15 }
+    ],
+    2
+  )
+  writer.select(selection)
+  reader.select(
+    createSelection(
+      [
+        { anchor: 14, head: 9 },
+        { anchor: 2, head: 2 }
+      ],
+      0
+    )
+  )
+  expect(reader.selection.main).toBe(1)
+  const seen: Selection[] = []
+  for (const model of [writer, reader]) {
+    let previous = model.selection
+    model.subscribe(({ changes }) => {
+      if (changes.length) {
+        expect(model.selection).toEqual(mapIndividually(previous, changes))
+        seen.push(model.selection)
+      }
+      previous = model.selection
+    })
+  }
+  writer.edit({
+    changes: [
+      { from: 1, to: 2, insert: writer.text.create('abc') },
+      { from: 4, to: 4, insert: writer.text.create('x') },
+      { from: 4, to: 4, insert: writer.text.create('y') },
+      { from: 4, to: 7, insert: writer.text.create('') },
+      { from: 7, to: 8, insert: writer.text.create('') },
+      { from: 9, to: 10, insert: writer.text.create('Z') }
+    ]
+  })
+  const edited = writer.selection
+  expect(edited.main).toBe(1)
+  expect(writer.undo()).toBe(true)
+  expect(writer.selection).toEqual(selection)
+  expect(writer.redo()).toBe(true)
+  expect(writer.selection).toEqual(edited)
+  expect(seen).toHaveLength(6)
+})
+
+it('restores a grouped edit from another view and clamps a shortened history selection', () => {
+  const document = new EditorDocument('0123456789')
+  const writer = new EditorModel(document)
+  const reader = new EditorModel(document)
+  writer.select(
+    createSelection(
+      [
+        { anchor: 10, head: 10 },
+        { anchor: 9, head: 5 },
+        { anchor: 2, head: 0 }
+      ],
+      0
+    )
+  )
+  reader.select(singleSelection(3))
+  const group = Symbol()
+  for (const at of [0, 2]) {
+    writer.edit({
+      group,
+      changes: [{ from: at, to: at, insert: writer.text.create('x') }],
+      selection: singleSelection(at + 1)
+    })
+  }
+  // An external truncation survives undo. The last caret collapses onto the reversed range.
+  document.edit({ history: false, changes: [{ from: 9, to: 12, insert: writer.text.create('') }] })
+  const beforeUndo = reader.selection
+  expect(reader.undo()).toBe(true)
+  expect(document.text.toString()).toBe('0123456')
+  expect(reader.selection).toEqual({
+    ranges: [
+      { anchor: 2, head: 0 },
+      { anchor: 7, head: 5 }
+    ],
+    main: 1
+  })
+  expect(writer.selection).toEqual(singleSelection(1))
+  expect(reader.redo()).toBe(true)
+  expect(reader.selection).toEqual(beforeUndo)
+  expect(writer.selection).toEqual(singleSelection(2))
 })
 
 it('merges overlapping carets and selections', () => {
