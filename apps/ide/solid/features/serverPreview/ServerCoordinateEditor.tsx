@@ -152,7 +152,8 @@ function CoordinateContent(props: { model: CanonicalFeatureModel<ServerCoordinat
         invalidate(value => value + 1)
         await preview.exposed.reload()
       },
-      focusEditor: preview.exposed.focusSelection
+      focusEditor: preview.exposed.focusSelection,
+      persistTransientState: preview.persistSession
     },
     layout
   )

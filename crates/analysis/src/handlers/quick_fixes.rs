@@ -13,7 +13,6 @@ use salp_bedrock_catalog::UndeclaredName;
 use salp_json::JsonDocument;
 use serde::Deserialize;
 use std::ops::Range as ByteRange;
-use std::sync::Arc;
 
 use crate::analysis::Analysis;
 use crate::completion::schema_value_snippet;
@@ -114,10 +113,8 @@ impl Analysis {
         let Some(uri) = self.project_file_uri("config.json") else {
             return Vec::new();
         };
-        let open = self
-            .document(&uri)
-            .map(|document| Arc::clone(&document.text));
-        let saved = || self.project.as_ref()?.config_source();
+        let open = self.document(&uri).map(|document| document.text.clone());
+        let saved = || self.project.as_ref()?.config_source().map(Into::into);
         let Some(source) = open.or_else(saved) else {
             return Vec::new();
         };

@@ -12,10 +12,12 @@ const commands = [
   ['collapse', 'Close setting or go outside', { key: 'ArrowLeft' }],
   ['edit', 'Edit selected setting', { key: 'Enter' }],
   ['add', 'Add a setting', { key: 'Enter', primary: true }],
+  ['goToDefinition', 'Go to definition', { key: 'F12' }],
   ['rename', 'Rename setting', { key: 'F2' }],
   ['selectAlike', 'Select all settings alike', { key: 'l', primary: true }],
   ['moveDown', 'Move setting down', { key: 'ArrowDown', alt: true }],
   ['moveUp', 'Move setting up', { key: 'ArrowUp', alt: true }],
+  ['toggleComment', 'Toggle property comment', { key: '/', primary: true }],
   ['duplicate', 'Duplicate setting', { key: 'd', primary: true }],
   ['delete', 'Remove selected setting', { key: 'Delete' }],
   ['deleteBackward', 'Remove selected setting with Backspace', { key: 'Backspace' }]

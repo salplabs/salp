@@ -13,18 +13,18 @@ Web app (WASM) ──┘
 `cargo test -p salp_architecture` checks which crates may depend on which. These rules explain why:
 
 - **Tauri stays in `apps/desktop`.** No crate depends on it.
-- **Builds and language features have separate Salsa databases.** Build queries live in `salp_project`, language queries in `salp_analysis`. Only `salp_source` defines source files.
-- **Reading a config stays cheap.** `salp_project` without its `build` feature must not pull in Salsa, schemas or the project index.
+- **Build and language sessions share source revisions.** Only `salp_source` defines source files. Each session owns its snapshot and the derived state it needs.
+- **Reading a config stays cheap.** `salp_project` without its `build` feature must not pull in build machinery, schemas or the project index.
 - **Checks don't need a language server.** `salp_lint` calls `salp_analysis` directly.
 - **The wire format is written in Rust.** Change types in `salp_protocol`, then run `cargo protocol` to update the TypeScript. Never write the same type twice.
 - **Handle errors by their code**, such as `FsError::Unsupported`. Never match the message text.
 
 ## Queries
 
-Salsa remembers the result of each query and runs it again when its input changes.
+A file handle indexes a slot in a paged source snapshot. A worker can keep reading its snapshot while the editor changes a file. Only a shared page needs copying on write. Build and language readers of the same revision can share one JSON tree.
 
 - A query must not read files or have other side effects. Load the content first and pass it in as an input.
-- Only the host changes inputs. A change waits until nothing else holds the database, and cancels queries that are running. So do slow work outside a query.
+- Only the host publishes changes. Track source and membership changes separately. Check cancellation while working and verify the revision before publishing results.
 - A plugin always runs outside queries, even if it replaces a builtin loader, because it can do anything.
 
 ## Builds

@@ -1,7 +1,8 @@
 //! JSON / Molang / mcfunction completion helpers.
 
 use lsp_types::{
-    CompletionItem, CompletionItemKind, MarkupContent, MarkupKind, Position, TextEdit,
+    CompletionContext, CompletionItem, CompletionItemKind, InsertTextFormat, MarkupContent,
+    MarkupKind, Position, Range, TextEdit,
 };
 use salp_bedrock_catalog::{
     BedrockCatalog, BedrockSchemaProperty, BedrockSchemaValue, BedrockValidationContext,
@@ -13,19 +14,20 @@ use serde_json::{json, Value};
 
 use crate::documents::{byte_range_with_index, json_string_values, DocumentSnapshot, JsonInstance};
 
-use lsp_types::CompletionContext;
 use salp_text::LineIndex;
+use std::borrow::Cow;
+use std::sync::Arc;
 
 #[derive(Debug, Clone)]
 pub(crate) struct JsonCompletionResult {
-    pub(crate) items: Vec<CompletionItem>,
+    pub(crate) items: CompletionItems,
     pub(crate) is_incomplete: bool,
 }
 
 impl JsonCompletionResult {
     pub(crate) fn complete(items: Vec<CompletionItem>) -> Self {
         Self {
-            items,
+            items: CompletionItems::Items(items),
             is_incomplete: false,
         }
     }
@@ -263,7 +265,7 @@ pub(crate) fn generic_value_replace_range(
     // including incomplete string values containing spaces.
     let end = tokens.partition_point(|token| token.range.start < offset);
     for token_index in (0..end).rev() {
-        let token = &tokens[token_index];
+        let token = tokens.at(token_index);
         let is_boundary = match token.kind {
             JsonSourceTokenKind::Colon => is_structural_value_colon(source, index, token_index),
             JsonSourceTokenKind::OpenArray | JsonSourceTokenKind::Comma => {
@@ -316,8 +318,9 @@ fn is_structural_value_colon(source: &str, index: &JsonSourceIndex, colon_index:
     else {
         return false;
     };
-    let previous = tokens[..colon_index]
+    let previous = tokens
         .iter()
+        .take(colon_index)
         .rev()
         .find(|token| token.kind != JsonSourceTokenKind::Comment);
     previous.is_some_and(|token| token.kind == JsonSourceTokenKind::String)
@@ -364,7 +367,7 @@ fn tolerant_unquoted_property_before_value(
     let end = tokens.partition_point(|token| token.range.end <= before_value.min(source.len()));
     let colon_index = (0..end)
         .rev()
-        .find(|index| tokens[*index].kind != JsonSourceTokenKind::Comment)?;
+        .find(|index| tokens.at(*index).kind != JsonSourceTokenKind::Comment)?;
     tolerant_unquoted_property_before_colon(source, index, colon_index).map(str::to_owned)
 }
 
@@ -384,7 +387,7 @@ fn tolerant_json_string_value_range(
     }
     let colon_index = (0..token_index)
         .rev()
-        .find(|index| tokens[*index].kind != JsonSourceTokenKind::Comment)?;
+        .find(|index| tokens.at(*index).kind != JsonSourceTokenKind::Comment)?;
     is_structural_value_colon(source, index, colon_index).then_some(())?;
     Some(token.string_contents(source).0)
 }
@@ -419,7 +422,13 @@ pub(crate) fn schema_value_completions(
         .or_else(|| {
             json_value
                 .and_then(|value| value.document_of(source))
-                .and_then(|document| document.value_path_at(replace.start))
+                .and_then(|document| {
+                    if in_string && document.issues().is_empty() && index.has_path_index() {
+                        index.value_path_at_offset(source, replace.start)
+                    } else {
+                        document.value_path_at(replace.start)
+                    }
+                })
         })
         // A value not typed yet (`"name": |`) belongs to the member before it.
         .or_else(|| enclosing_property_name(source, replace.start, index).map(member_of))?;
@@ -459,29 +468,31 @@ pub(crate) fn schema_value_completions(
             return None;
         }
     }
+    let edit = ValueEdit::new(source, replace, in_string, line_index);
     Some(JsonCompletionResult {
         is_incomplete: completion.has_more,
-        items: deduped
-            .into_iter()
-            .map(|option| {
-                let label = display_json_value(&option.value);
-                let (edit_range, edit_text, snippet) =
-                    json_value_edit(source, replace.clone(), option.value.clone(), in_string);
-                CompletionItem {
-                    label,
-                    kind: Some(CompletionItemKind::VALUE),
-                    detail: option
-                        .description
-                        .or_else(|| completion.property_description.clone()),
-                    text_edit: Some(lsp_types::CompletionTextEdit::Edit(TextEdit::new(
-                        byte_range_with_index(source, edit_range, line_index),
-                        edit_text,
-                    ))),
-                    insert_text_format: snippet.then_some(lsp_types::InsertTextFormat::SNIPPET),
-                    ..Default::default()
-                }
-            })
-            .collect(),
+        items: CompletionItems::Items(
+            deduped
+                .into_iter()
+                .map(|option| {
+                    let (text_edit, snippet) = edit.text_edit(&option.value);
+                    let label = match option.value {
+                        Value::String(label) => label,
+                        other => display_json_value(&other),
+                    };
+                    CompletionItem {
+                        label,
+                        kind: Some(CompletionItemKind::VALUE),
+                        detail: option
+                            .description
+                            .or_else(|| completion.property_description.clone()),
+                        text_edit: Some(lsp_types::CompletionTextEdit::Edit(text_edit)),
+                        insert_text_format: snippet.then_some(lsp_types::InsertTextFormat::SNIPPET),
+                        ..Default::default()
+                    }
+                })
+                .collect(),
+        ),
     })
 }
 
@@ -502,53 +513,50 @@ fn json_value_insert_text(value: &Value) -> (String, bool) {
     }
 }
 
-/// Replacement range, text, and whether the text is a snippet.
-pub(crate) fn json_value_edit(
-    source: &str,
-    replace: std::ops::Range<usize>,
-    value: Value,
-    in_string: bool,
-) -> (std::ops::Range<usize>, String, bool) {
-    if in_string {
-        if let Some(value) = value.as_str() {
-            let (range, text) = quoted_value_edit(source, replace, value);
-            return (range, text, false);
-        }
-        let start = replace
-            .start
-            .checked_sub(1)
-            .filter(|start| source.as_bytes().get(*start) == Some(&b'"'))
-            .unwrap_or(replace.start);
-        let has_closing_quote = source.as_bytes().get(replace.end) == Some(&b'"');
-        let end = replace.end + usize::from(has_closing_quote);
-        let (text, snippet) = json_value_insert_text(&value);
-        return (
-            start..end,
-            format!("{text}{}", completion_separator(source, end)),
-            snippet,
-        );
-    }
-    let (text, snippet) = json_value_insert_text(&value);
-    (
-        replace.clone(),
-        format!("{text}{}", completion_separator(source, replace.end)),
-        snippet,
-    )
+/// How a value menu edits the document. Only the kind of a value decides
+/// what it replaces, so its options share these ranges.
+struct ValueEdit {
+    /// Replaces the contents and closing quote of the string being typed.
+    in_string: Option<Range>,
+    /// Replaces the whole value, with its quotes.
+    whole: Range,
+    separator: &'static str,
 }
 
-pub(crate) fn quoted_value_edit(
-    source: &str,
-    replace: std::ops::Range<usize>,
-    value: &str,
-) -> (std::ops::Range<usize>, String) {
-    let has_closing_quote = source.as_bytes().get(replace.end) == Some(&b'"');
-    let end = replace.end + usize::from(has_closing_quote);
-    let escaped = serde_json::to_string(value).unwrap_or_else(|_| format!("\"{value}\""));
-    let content = escaped
-        .strip_prefix('"')
-        .and_then(|value| value.strip_suffix('"'))
-        .unwrap_or(value);
-    (replace.start..end, format!("{content}\""))
+impl ValueEdit {
+    fn new(
+        source: &str,
+        replace: std::ops::Range<usize>,
+        in_string: bool,
+        lines: &LineIndex,
+    ) -> Self {
+        let mut whole = replace.clone();
+        if in_string {
+            let quote = |at: usize| source.as_bytes().get(at) == Some(&b'"');
+            whole.start -= usize::from(replace.start.checked_sub(1).is_some_and(quote));
+            whole.end += usize::from(quote(replace.end));
+        }
+        Self {
+            in_string: in_string
+                .then(|| byte_range_with_index(source, replace.start..whole.end, lines)),
+            separator: completion_separator(source, whole.end),
+            whole: byte_range_with_index(source, whole, lines),
+        }
+    }
+
+    /// The edit that inserts `value`, and whether its text is a snippet.
+    fn text_edit(&self, value: &Value) -> (TextEdit, bool) {
+        if let (Some(range), Value::String(value)) = (self.in_string, value) {
+            // The opening quote is already in the file. Keep the closing
+            // quote of the literal, including for escaped characters.
+            let mut quoted = serde_json::to_string(value).expect("a string is valid JSON");
+            quoted.remove(0);
+            return (TextEdit::new(range, quoted), false);
+        }
+        let (mut text, snippet) = json_value_insert_text(value);
+        text.push_str(self.separator);
+        (TextEdit::new(self.whole, text), snippet)
+    }
 }
 
 /// Limit a string token to the current line. The tolerant JSON scanner may
@@ -607,13 +615,14 @@ fn enclosing_property_name(
     // The last name written before `limit`: a string followed by a colon.
     let tokens = index.tokens();
     let code = |position: usize| {
-        tokens[position..]
+        tokens
             .iter()
+            .skip(position)
             .find(|token| token.kind != JsonSourceTokenKind::Comment)
     };
     let end = tokens.partition_point(|token| token.range.start < limit);
     (0..end).rev().find_map(|position| {
-        let token = &tokens[position];
+        let token = tokens.at(position);
         let colon = code(position + 1)?;
         (token.kind == JsonSourceTokenKind::String
             && colon.kind == JsonSourceTokenKind::Colon
@@ -657,14 +666,14 @@ pub(crate) fn schema_completions(
             schema.completion_properties(&location, json_value, |name| query.score(name).is_some())
         })
         .unwrap_or_default();
-    let mut matched = properties
-        .into_iter()
-        .filter(|property| !property.do_not_suggest)
-        .filter_map(|property| {
-            let score = query.score(&property.name)?;
-            Some((score, property))
-        })
-        .collect::<Vec<_>>();
+    let mut matched = Vec::with_capacity(properties.len());
+    for property in properties {
+        if !property.do_not_suggest {
+            if let Some(score) = query.score(&property.name) {
+                matched.push((score, property));
+            }
+        }
+    }
     if matched.is_empty() {
         return JsonCompletionResult::complete(Vec::new());
     }
@@ -686,93 +695,238 @@ pub(crate) fn schema_completions(
     if matched.is_empty() {
         return JsonCompletionResult::complete(Vec::new());
     }
-    matched.sort_by(|left, right| {
-        right
-            .0
-            .cmp(&left.0)
-            .then_with(|| left.1.name.cmp(&right.1.name))
-    });
+    // Stable sort preserves alphabetical order within each score.
+    if !prefix.is_empty() {
+        matched.sort_by_key(|(score, _)| std::cmp::Reverse(*score));
+    }
     let limit = item_limit.unwrap_or(usize::MAX);
     let is_incomplete = matched.len() > limit;
     matched.truncate(limit);
-    let constant_edit = constant_range.map(|edit_range| {
-        let has_colon = source
-            .as_bytes()
-            .get(skip_json_trivia(source, edit_range.end))
-            == Some(&b':');
-        let separator = if has_colon {
-            ""
-        } else {
-            completion_separator(source, edit_range.end)
-        };
-        let lsp_range = byte_range_with_index(source, edit_range, line_index);
-        (lsp_range, has_colon, separator)
-    });
-    let items = matched
-        .into_iter()
-        .map(|(_, property)| {
-            let (lsp_range, has_colon, separator) = match constant_edit {
-                Some(constant) => constant,
-                None => {
-                    let edit_range =
-                        property_completion_range(source, replace.clone(), &property.name);
-                    let has_colon = source
-                        .as_bytes()
-                        .get(skip_json_trivia(source, edit_range.end))
-                        == Some(&b':');
-                    let separator = if has_colon {
-                        ""
-                    } else {
-                        completion_separator(source, edit_range.end)
-                    };
-                    let lsp_range = byte_range_with_index(source, edit_range, line_index);
-                    (lsp_range, has_colon, separator)
-                }
-            };
-            let new_text = if has_colon {
-                format_json_property_edit(&property.name, true, "", "")
-            } else {
-                let value_snippet = schema_value_snippet(&property);
-                format_json_property_edit(&property.name, false, &value_snippet, separator)
-            };
-            CompletionItem {
-                label: property.name.clone(),
-                kind: Some(CompletionItemKind::PROPERTY),
-                detail: property
-                    .title
-                    .clone()
-                    .or_else(|| property.description.clone()),
-                documentation: include_documentation
-                    .then(|| {
-                        property
-                            .markdown_description
-                            .clone()
-                            .or(property.description.clone())
-                            .map(|value| {
-                                lsp_types::Documentation::MarkupContent(MarkupContent {
-                                    kind: MarkupKind::Markdown,
-                                    value,
-                                })
-                            })
-                    })
-                    .flatten(),
-                text_edit: Some(lsp_types::CompletionTextEdit::Edit(TextEdit::new(
-                    lsp_range, new_text,
-                ))),
-                insert_text_format: Some(if has_colon {
-                    lsp_types::InsertTextFormat::PLAIN_TEXT
-                } else {
-                    lsp_types::InsertTextFormat::SNIPPET
-                }),
-                deprecated: Some(property.deprecated),
-                sort_text: property.sort_text.clone(),
-                ..Default::default()
-            }
+    // A namespace colon can make the replacement depend on the name.
+    // Embedded consumers and resolves need owned protocol items; normal
+    // menus keep just the catalog references and one edit description.
+    let make_edit = |range| PropertyEdit::new(source, range, line_index);
+    let common = constant_range.map(make_edit);
+    let items = if let Some(edit) = common.filter(|_| !include_documentation) {
+        CompletionItems::Properties(PropertyMenu {
+            properties: matched.into_iter().map(|(_, property)| property).collect(),
+            edit,
         })
-        .collect();
+    } else {
+        CompletionItems::Items(
+            matched
+                .into_iter()
+                .map(|(_, property)| {
+                    let edit = common.unwrap_or_else(|| {
+                        make_edit(property_completion_range(
+                            source,
+                            replace.clone(),
+                            &property.name,
+                        ))
+                    });
+                    edit.item(&property, include_documentation)
+                })
+                .collect(),
+        )
+    };
     JsonCompletionResult {
         items,
         is_incomplete,
+    }
+}
+
+/// A uniform schema menu is shared by the wire encoder and resolve. Providers
+/// with arbitrary fields or candidate-specific edits keep their full items.
+#[derive(Debug, Clone)]
+pub enum CompletionItems {
+    Properties(PropertyMenu),
+    Items(Vec<CompletionItem>),
+}
+
+impl Default for CompletionItems {
+    fn default() -> Self {
+        Self::Items(Vec::new())
+    }
+}
+
+impl CompletionItems {
+    pub fn len(&self) -> usize {
+        match self {
+            Self::Properties(menu) => menu.properties.len(),
+            Self::Items(items) => items.len(),
+        }
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+
+    pub(crate) fn to_vec(&self) -> Vec<CompletionItem> {
+        match self {
+            Self::Properties(menu) => menu
+                .properties
+                .iter()
+                .map(|p| menu.edit.item(p, false))
+                .collect(),
+            Self::Items(items) => items.clone(),
+        }
+    }
+
+    pub(crate) fn into_vec(self) -> Vec<CompletionItem> {
+        match self {
+            Self::Items(items) => items,
+            _ => self.to_vec(),
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct PropertyMenu {
+    properties: Box<[Arc<BedrockSchemaProperty>]>,
+    edit: PropertyEdit,
+}
+
+impl PropertyMenu {
+    pub fn range(&self) -> Range {
+        self.edit.range
+    }
+
+    pub fn format(&self) -> InsertTextFormat {
+        self.edit.format
+    }
+
+    pub fn iter(&self) -> impl Iterator<Item = &BedrockSchemaProperty> {
+        self.properties.iter().map(Arc::as_ref)
+    }
+
+    /// What the menu shows beside a name.
+    pub fn detail(property: &BedrockSchemaProperty) -> Option<&str> {
+        property
+            .title
+            .as_deref()
+            .or(property.description.as_deref())
+    }
+
+    /// The name as inserted, without its quotes. Borrowed names need no
+    /// escaping, neither here nor inside another JSON string.
+    pub fn key<'a>(&self, property: &'a BedrockSchemaProperty) -> Cow<'a, str> {
+        self.edit.key(&property.name)
+    }
+
+    /// The value inserted with a name; empty if only the name is replaced.
+    /// Hundreds of properties share a few of these.
+    pub fn value(&self, property: &BedrockSchemaProperty) -> Cow<'static, str> {
+        self.edit.value(property)
+    }
+
+    /// Everything inserted after the quoted name for a [`Self::value`].
+    pub fn tail(&self, value: &str) -> String {
+        self.edit.tail(value)
+    }
+
+    pub(crate) fn selected(&self, index: usize, item: &CompletionItem) -> Option<CompletionItem> {
+        if item.kind != Some(CompletionItemKind::PROPERTY) {
+            return None;
+        }
+        let same = |property: &&Arc<BedrockSchemaProperty>| property.name == item.label;
+        let property = self
+            .properties
+            .get(index)
+            .filter(same)
+            .or_else(|| self.properties.iter().find(same))?;
+        Some(self.edit.item(property, false))
+    }
+}
+
+#[derive(Debug, Clone, Copy)]
+struct PropertyEdit {
+    range: Range,
+    format: InsertTextFormat,
+    separator: &'static str,
+}
+
+impl PropertyEdit {
+    fn new(source: &str, range: std::ops::Range<usize>, lines: &LineIndex) -> Self {
+        let has_colon = source.as_bytes().get(skip_json_trivia(source, range.end)) == Some(&b':');
+        Self {
+            separator: if has_colon {
+                ""
+            } else {
+                completion_separator(source, range.end)
+            },
+            range: byte_range_with_index(source, range, lines),
+            format: if has_colon {
+                InsertTextFormat::PLAIN_TEXT
+            } else {
+                InsertTextFormat::SNIPPET
+            },
+        }
+    }
+
+    fn item(self, property: &BedrockSchemaProperty, include_documentation: bool) -> CompletionItem {
+        let text = format!(
+            "\"{}\"{}",
+            self.key(&property.name),
+            self.tail(&self.value(property))
+        );
+        CompletionItem {
+            label: property.name.clone(),
+            kind: Some(CompletionItemKind::PROPERTY),
+            detail: PropertyMenu::detail(property).map(str::to_owned),
+            documentation: include_documentation
+                .then_some(property)
+                .and_then(|p| p.markdown_description.as_ref().or(p.description.as_ref()))
+                .map(|value| {
+                    lsp_types::Documentation::MarkupContent(MarkupContent {
+                        kind: MarkupKind::Markdown,
+                        value: value.clone(),
+                    })
+                }),
+            text_edit: Some(lsp_types::CompletionTextEdit::Edit(TextEdit::new(
+                self.range, text,
+            ))),
+            insert_text_format: Some(self.format),
+            deprecated: Some(property.deprecated),
+            sort_text: property.sort_text.clone(),
+            ..Default::default()
+        }
+    }
+
+    fn is_snippet(self) -> bool {
+        self.format == InsertTextFormat::SNIPPET
+    }
+
+    fn key(self, name: &str) -> Cow<'_, str> {
+        // Without an early exit, this compiles to vector instructions.
+        let escapes = name.bytes().fold(false, |found, byte| {
+            found | (byte < 0x20) | matches!(byte, b'"' | b'\\' | b'$' | b'}')
+        });
+        if !escapes {
+            return Cow::Borrowed(name);
+        }
+        let quoted = serde_json::to_string(name).expect("a string is valid JSON");
+        let key = &quoted[1..quoted.len() - 1];
+        Cow::Owned(if self.is_snippet() {
+            crate::features::json::escape_snippet(key)
+        } else {
+            key.to_owned()
+        })
+    }
+
+    fn value(self, property: &BedrockSchemaProperty) -> Cow<'static, str> {
+        if self.is_snippet() {
+            schema_value_snippet(property)
+        } else {
+            Cow::Borrowed("")
+        }
+    }
+
+    fn tail(self, value: &str) -> String {
+        if self.is_snippet() {
+            format!(": {value}{}${{0}}", self.separator)
+        } else {
+            String::new()
+        }
     }
 }
 
@@ -876,79 +1030,8 @@ pub(crate) fn json_value_snippet(
     }
 }
 
-fn format_json_property_edit(
-    name: &str,
-    has_colon: bool,
-    value_snippet: &str,
-    separator: &str,
-) -> String {
-    let plain = name
-        .bytes()
-        .all(|byte| byte >= 0x20 && !matches!(byte, b'"' | b'\\' | b'$' | b'}'));
-    if plain {
-        if has_colon {
-            let mut out = String::with_capacity(name.len() + 2);
-            out.push('"');
-            out.push_str(name);
-            out.push('"');
-            out
-        } else {
-            let mut out =
-                String::with_capacity(name.len() + value_snippet.len() + separator.len() + 8);
-            out.push('"');
-            out.push_str(name);
-            out.push_str("\": ");
-            out.push_str(value_snippet);
-            out.push_str(separator);
-            out.push_str("${0}");
-            out
-        }
-    } else if has_colon {
-        serde_json::to_string(name).unwrap()
-    } else {
-        format!(
-            "{}: {}{}${{0}}",
-            crate::features::json::escape_snippet(&serde_json::to_string(name).unwrap()),
-            value_snippet,
-            separator,
-        )
-    }
-}
-
-/// Fast non-cryptographic hasher for in-process candidate-name sets (keys are
-/// schema property names from the bundled catalog, not attacker-chosen).
-#[derive(Default)]
-struct CandidateNameHasher(u64);
-
-impl std::hash::Hasher for CandidateNameHasher {
-    fn write(&mut self, bytes: &[u8]) {
-        let mut h = self.0;
-        let (chunks, remainder) = bytes.as_chunks::<8>();
-        for chunk in chunks {
-            h = (h.rotate_left(5) ^ u64::from_le_bytes(*chunk))
-                .wrapping_mul(0x51_7c_c1_b7_27_22_0a_95);
-        }
-        if !remainder.is_empty() {
-            let mut tail = [0u8; 8];
-            tail[..remainder.len()].copy_from_slice(remainder);
-            h = (h.rotate_left(5) ^ u64::from_le_bytes(tail))
-                .wrapping_mul(0x51_7c_c1_b7_27_22_0a_95);
-        }
-        self.0 = h;
-    }
-
-    fn finish(&self) -> u64 {
-        self.0
-    }
-}
-
-type CandidateNameMap<'a> =
-    std::collections::HashMap<&'a str, usize, std::hash::BuildHasherDefault<CandidateNameHasher>>;
-
-/// Drop candidates already present in the enclosing object without hashing
-/// every sibling key of a large object into a table: put the bounded candidate
-/// names into an L1-sized map and mark any key seen during one read-only scan
-/// of the object's members.
+/// The catalog includes listed names in sorted order. The last byte and length
+/// rule out most unrelated keys without hashing or comparing their prefixes.
 fn filter_existing_candidates(
     matched: &mut Vec<(i32, std::sync::Arc<BedrockSchemaProperty>)>,
     source: &str,
@@ -958,52 +1041,41 @@ fn filter_existing_candidates(
     location: &[JsonPathSegment],
     current: Option<&str>,
 ) {
-    let mut keep = CandidateNameMap::with_capacity_and_hasher(matched.len(), Default::default());
-    for (idx, (_, property)) in matched.iter().enumerate() {
-        keep.insert(property.name.as_str(), idx);
+    debug_assert!(matched.is_sorted_by(|a, b| a.1.name <= b.1.name));
+    let mut lengths = [0u64; 256];
+    let last = |name: &str| name.as_bytes().last().copied().unwrap_or_default() as usize;
+    for (_, property) in matched.iter() {
+        lengths[last(&property.name)] |= 1 << (property.name.len() % 64);
     }
-    let mut removed = vec![false; matched.len()];
-    let mut removed_count = 0usize;
+    // Scores are nonnegative. Mark a hit in place, keeping name order
+    // available for the next search even when the object repeats a key.
+    let mut remaining = matched.len();
+    let mut visit = |key: &str| {
+        if current != Some(key) && lengths[last(key)] & (1 << (key.len() % 64)) != 0 {
+            if let Ok(i) = matched.binary_search_by(|(_, property)| property.name.as_str().cmp(key))
+            {
+                if matched[i].0 >= 0 {
+                    matched[i].0 = -1;
+                    remaining -= 1;
+                }
+            }
+        }
+        remaining == 0
+    };
     if let Some((document, partial)) = json_value.and_then(|value| {
         Some((
             value.document_of(source)?,
             matches!(value, JsonInstance::Partial(_)),
         ))
     }) {
-        for key in document.completion_object_keys(location, offset, partial) {
-            if current == Some(key) {
-                continue;
-            }
-            if let Some(idx) = keep.remove(key) {
-                removed[idx] = true;
-                removed_count += 1;
-                if keep.is_empty() {
-                    break;
-                }
-            }
-        }
+        document
+            .completion_object_keys(location, offset, partial)
+            .any(&mut visit);
     } else {
-        for key in index.object_keys_at_offset_str(source, offset) {
-            if current == Some(key) {
-                continue;
-            }
-            if let Some(idx) = keep.remove(key) {
-                removed[idx] = true;
-                removed_count += 1;
-                if keep.is_empty() {
-                    break;
-                }
-            }
-        }
+        index.sibling_keys(source, offset).any(&mut visit);
     }
-    drop(keep);
-    if removed_count > 0 {
-        let mut idx = 0usize;
-        matched.retain(|_| {
-            let keep = !removed[idx];
-            idx += 1;
-            keep
-        });
+    if remaining != matched.len() {
+        matched.retain(|(score, _)| *score >= 0);
     }
 }
 
@@ -1233,7 +1305,7 @@ pub(crate) fn schema_property_replace_range(
     let containing = tokens
         .partition_point(|token| token.range.start < offset)
         .checked_sub(1)
-        .map(|position| &tokens[position])
+        .map(|position| tokens.at(position))
         .filter(|token| token.kind == JsonSourceTokenKind::String && offset <= token.range.end);
     if let Some(token) = containing {
         if json_member_context(source, token.range.start, index) {
@@ -1266,6 +1338,9 @@ pub(crate) fn completion_prefix(source: &str, replace: &std::ops::Range<usize>) 
 /// strings use serde_json for Unicode and surrogate-pair correctness; the
 /// fallback keeps incomplete escapes usable while the user is still typing.
 pub(crate) fn decode_json_string_prefix(value: &str) -> String {
+    if !value.as_bytes().contains(&b'\\') {
+        return value.to_owned();
+    }
     let quoted = format!("\"{value}\"");
     if let Some(decoded) =
         salp_json::decode_string_literal(&quoted).map(std::borrow::Cow::into_owned)
@@ -1305,24 +1380,25 @@ pub(crate) fn json_member_context(source: &str, offset: usize, index: &JsonSourc
     let offset = offset.min(source.len());
     let tokens = index.tokens();
     let before = tokens.partition_point(|token| token.range.end <= offset);
-    let previous = tokens[..before]
+    let previous = tokens
         .iter()
+        .take(before)
         .rev()
         .find(|token| token.kind != JsonSourceTokenKind::Comment)
         .map(|token| token.kind);
     matches!(
         previous,
         Some(JsonSourceTokenKind::OpenObject | JsonSourceTokenKind::Comma)
-    ) && index.container_stack_at_offset(source, offset).last() == Some(&b'{')
+    ) && index.container_at_offset(source, offset) == Some(b'{')
 }
 
-#[derive(Debug, serde::Serialize, serde::Deserialize)]
+/// The request shared by every resolve handle in one menu.
+#[derive(Debug)]
 pub struct CompletionOrigin {
     pub uri: String,
     pub version: i32,
     pub position: Position,
     pub context: Option<CompletionContext>,
-    pub index: usize,
 }
 
 #[cfg(test)]
@@ -1391,5 +1467,50 @@ mod existing_object_keys_tests {
         assert!(!keys.contains("delta"));
         keys.remove("alpha");
         assert!(!keys.contains("alpha"));
+    }
+}
+
+#[cfg(test)]
+mod property_completion_tests {
+    use super::*;
+
+    #[test]
+    fn escapes_keys_and_resolve_checks_the_label() {
+        let property = Arc::new(BedrockSchemaProperty {
+            name: "雪\"\\\n$1}".into(),
+            types: vec!["string".into()],
+            sort_text: Some("rank".into()),
+            deprecated: true,
+            ..Default::default()
+        });
+        let mut menu = PropertyMenu {
+            properties: Box::new([property.clone()]),
+            edit: PropertyEdit {
+                range: Range::default(),
+                format: InsertTextFormat::SNIPPET,
+                separator: ",",
+            },
+        };
+        let quoted = serde_json::to_string(&property.name).unwrap();
+        let escaped = crate::features::json::escape_snippet(&quoted);
+        assert_eq!(format!("\"{}\"", menu.key(&property)), escaped);
+        assert_eq!(menu.tail(&menu.value(&property)), ": \"${1}\",${0}");
+        let mut item = CompletionItem {
+            kind: Some(CompletionItemKind::PROPERTY),
+            label: property.name.clone(),
+            ..Default::default()
+        };
+        let selected = menu.selected(usize::MAX, &item).unwrap();
+        assert_eq!(selected.deprecated, Some(true));
+        assert_eq!(selected.sort_text.as_deref(), Some("rank"));
+        let Some(lsp_types::CompletionTextEdit::Edit(edit)) = selected.text_edit else {
+            unreachable!()
+        };
+        assert_eq!(edit.new_text, format!("{escaped}: \"${{1}}\",${{0}}"));
+        item.label.clear();
+        assert!(menu.selected(0, &item).is_none());
+        menu.edit.format = InsertTextFormat::PLAIN_TEXT;
+        assert_eq!(format!("\"{}\"", menu.key(&property)), quoted);
+        assert_eq!(menu.tail(&menu.value(&property)), "");
     }
 }

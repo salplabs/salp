@@ -6,9 +6,9 @@
 //! values are spans into those. An entry is a handful of allocations however
 //! many rows it has, and lends out borrowed views instead of owned strings.
 
+use salp_syntax::Revision;
 use std::collections::BTreeMap;
 use std::ops::Range;
-use std::sync::Arc;
 
 use salp_bedrock_catalog::SchemaIndexValue;
 use salp_syntax::Span;
@@ -22,7 +22,7 @@ pub struct LightningFileEntry {
     pub file_type: String,
     text: Box<str>,
     /// The file's source, shared with it, when a value's span is into it.
-    source: Option<Arc<str>>,
+    source: Option<Revision>,
     /// Emitted rows in extraction order, stored as parallel arrays (SoA) so
     /// key-filtered scans touch only the dense `row_keys` array.
     row_keys: Box<[u32]>,
@@ -115,8 +115,7 @@ impl<'e> Values<'e> {
     }
 
     pub fn iter(self) -> impl DoubleEndedIterator<Item = &'e str> + ExactSizeIterator + Clone + 'e {
-        let entry = self.entry;
-        self.spans.iter().map(move |span| entry.text(*span))
+        self.into_iter()
     }
 
     /// Whether `value` is one of these; the values are sorted.
@@ -144,12 +143,37 @@ impl<'e> Values<'e> {
     }
 }
 
+#[derive(Clone)]
+pub struct ValueIter<'e> {
+    entry: &'e LightningFileEntry,
+    spans: std::slice::Iter<'e, Span>,
+}
+
+impl<'e> Iterator for ValueIter<'e> {
+    type Item = &'e str;
+    fn next(&mut self) -> Option<Self::Item> {
+        self.spans.next().map(|span| self.entry.text(*span))
+    }
+    fn size_hint(&self) -> (usize, Option<usize>) {
+        self.spans.size_hint()
+    }
+}
+impl DoubleEndedIterator for ValueIter<'_> {
+    fn next_back(&mut self) -> Option<Self::Item> {
+        self.spans.next_back().map(|span| self.entry.text(*span))
+    }
+}
+impl ExactSizeIterator for ValueIter<'_> {}
+
 impl<'e> IntoIterator for Values<'e> {
     type Item = &'e str;
-    type IntoIter = Box<dyn DoubleEndedIterator<Item = &'e str> + 'e>;
+    type IntoIter = ValueIter<'e>;
 
     fn into_iter(self) -> Self::IntoIter {
-        Box::new(self.iter())
+        ValueIter {
+            entry: self.entry,
+            spans: self.spans.iter(),
+        }
     }
 }
 
@@ -275,7 +299,12 @@ impl LightningFileEntry {
             cache_key: self.text(self.keys[self.row_keys[index] as usize].name),
             path: self.text(self.row_paths[index]),
             value: self.text(self.row_values[index]),
-            range: self.row_ranges[index].map(|range| range.start as usize..range.end as usize),
+            range: self
+                .row_ranges
+                .get(index)
+                .copied()
+                .flatten()
+                .map(|range| range.start as usize..range.end as usize),
         }
     }
 
@@ -439,7 +468,7 @@ pub(crate) struct EntryBuilder {
     text: String,
     /// The file's source: a value that is exactly its text at the row's
     /// range is a span into it instead of a copy.
-    source: Option<Arc<str>>,
+    source: Option<Revision>,
     /// Whether a span is into `source`, so the entry keeps it.
     uses_source: bool,
     row_keys: Vec<u32>,
@@ -490,8 +519,8 @@ impl EntryBuilder {
     }
 
     /// The file's source, which rows with a range may point into.
-    pub(crate) fn with_source(&mut self, source: &Arc<str>) {
-        self.source = Some(Arc::clone(source));
+    pub(crate) fn with_source(&mut self, source: &Revision) {
+        self.source = Some(source.clone());
     }
 
     /// `value` as a span: into the source when it is the source's text at
@@ -607,17 +636,16 @@ impl EntryBuilder {
         for key in &mut self.row_keys {
             *key = rank[*key as usize];
         }
-        let mut pairs: Vec<(u32, Span)> = self
-            .row_keys
-            .iter()
-            .copied()
-            .zip(self.row_values.iter().copied())
-            .chain(
-                self.data
-                    .iter()
-                    .map(|&(key, value)| (rank[key as usize], value)),
-            )
-            .collect();
+        let pairs = &mut self.data;
+        for (key, _) in pairs.iter_mut() {
+            *key = rank[*key as usize];
+        }
+        pairs.extend(
+            self.row_keys
+                .iter()
+                .copied()
+                .zip(self.row_values.iter().copied()),
+        );
         pairs.sort_unstable_by(|a, b| a.0.cmp(&b.0).then_with(|| slice(a.1).cmp(slice(b.1))));
         pairs.dedup_by(|b, a| a.0 == b.0 && slice(a.1) == slice(b.1));
         let mut groups: Vec<KeyGroup> = order
@@ -639,12 +667,16 @@ impl EntryBuilder {
         }
         let entry = LightningFileEntry {
             file_type,
-            data: pairs.into_iter().map(|(_, value)| value).collect(),
+            data: pairs.iter().map(|&(_, value)| value).collect(),
             keys: groups.into(),
             row_keys: self.row_keys.as_slice().into(),
             row_paths: self.row_paths.as_slice().into(),
             row_values: self.row_values.as_slice().into(),
-            row_ranges: self.row_ranges.as_slice().into(),
+            row_ranges: if self.row_ranges.iter().any(Option::is_some) {
+                self.row_ranges.as_slice().into()
+            } else {
+                Box::default()
+            },
             text: self.text.as_str().into(),
             source: if self.uses_source {
                 self.source.take()
@@ -715,7 +747,7 @@ mod tests {
     #[test]
     fn values_that_are_their_source_text_share_the_source() {
         let entry = |source: &str| {
-            let source: Arc<str> = source.into();
+            let source: Revision = source.into();
             let mut builder = EntryBuilder::default();
             builder.with_source(&source);
             // The source's text at the range: shared.

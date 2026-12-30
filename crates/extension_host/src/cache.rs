@@ -43,17 +43,17 @@ impl CompiledModules {
         compiling: impl FnOnce() + Send,
     ) -> Result<wasmtime::Module, crate::ExtensionError> {
         use sha2::{Digest, Sha256};
-        let digest: String = Sha256::digest(bytes)
-            .iter()
-            .map(|byte| format!("{byte:02x}"))
-            .collect();
+        use std::fmt::Write;
+        let mut key = String::with_capacity(64);
+        for byte in Sha256::digest(bytes) {
+            write!(key, "{byte:02x}").expect("writing to a string");
+        }
         // One partition per engine build: modules compiled by an older Salp
         // stay together, so Settings › Storage can remove them as one entry.
         let store = self
             .store
             .partition(&format!("engine_{:016x}", crate::native::compatibility()))
             .map_err(crate::ExtensionError::Failed)?;
-        let key = digest;
         // A missing, unreadable or stale entry only costs a compile.
         if let Ok(Some(artifact)) = store.read(&key).await {
             if let Some(module) = crate::native::deserialize(&artifact) {

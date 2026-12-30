@@ -1,11 +1,12 @@
 //! A deliberately bounded ESM linker. Resolution and transpilation are separate
 //! from linking; unsupported runtime semantics are diagnosed, never approximated.
+use super::exports::Surface;
 use super::maps::{self, Edit, SharedSourceMap};
 use crate::{BundleError, ModuleInput};
 use oxc::{
     allocator::{Allocator, TakeIn},
     ast::{ast::*, builder::AstBuilder, AstKind},
-    ast_visit::{walk_mut, VisitMut},
+    ast_visit::{walk_js_mut, VisitJsMut},
     codegen::{Codegen, CodegenOptions},
     parser::Parser,
     semantic::{Scoping, SemanticBuilder},
@@ -172,17 +173,33 @@ pub(super) fn normalize(module: &Module, id: usize, prefix: &str) -> Module {
     }
 }
 
-pub(super) fn link<'a>(
+/// Both link plans address the same exports by module ID. A scoped plan
+/// retains only direct dependencies, while the full plan has a dense slice.
+pub(super) enum Surfaces<'a> {
+    All(&'a [Arc<Surface>]),
+    Scoped(&'a BTreeMap<usize, Arc<Surface>>),
+}
+
+impl Surfaces<'_> {
+    fn get(&self, id: usize) -> &Surface {
+        match self {
+            Self::All(all) => &all[id],
+            Self::Scoped(scoped) => &scoped[&id],
+        }
+    }
+}
+
+pub(super) fn link(
     module: &Module,
     id: usize,
     prefix: &str,
-    surface: impl Fn(usize) -> &'a super::exports::Surface,
+    surfaces: Surfaces<'_>,
     externals: &super::exports::Externals,
 ) -> Result<LinkedModule, BundleError> {
     if let Some(template) = &module.link_template {
-        return link_from_template(module, template, id, prefix, surface, externals);
+        return link_from_template(module, template, id, prefix, surfaces, externals);
     }
-    link_with_scope(module, id, prefix, surface, externals, false).map(|(module, _)| module)
+    link_with_scope(module, id, prefix, surfaces, externals, false).map(|(module, _)| module)
 }
 
 /// Build a single-pass [`LinkTemplate`] directly from the already-parsed,
@@ -271,42 +288,14 @@ pub(super) fn build_template_from_program<'a>(
         }
     }
 
-    if !strip_indices.is_empty() {
-        keep_leading_comments(program, &strip_indices);
-        let ast = AstBuilder::from_program(allocator, program);
-        let mut drop_flags = vec![false; program.body.len()];
-        for (idx, unwrap_decl) in strip_indices {
-            if unwrap_decl {
-                let stmt = program.body[idx].take_in(&ast);
-                if let Statement::ExportDeclaration(export) = stmt {
-                    program.body[idx] = Statement::from(export.unbox().declaration);
-                }
-            } else {
-                drop_flags[idx] = true;
-            }
-        }
-        let mut idx = 0usize;
-        program.body.retain(|_| {
-            let keep = !drop_flags[idx];
-            idx += 1;
-            keep
-        });
-    }
-
-    let mut replacements_made = 0usize;
-    if !names.is_empty() {
-        let mut ast_rename = AstRename {
-            allocator,
-            ast: AstBuilder::from_program(allocator, program),
-            scoping,
-            names: &names,
-            removed_imports: &removed_imports,
-            replacements_made: 0,
-        };
-        ast_rename.visit_program(program);
-        replacements_made = ast_rename.replacements_made;
-    }
-
+    let replacements_made = rewrite_module(
+        allocator,
+        program,
+        scoping,
+        &strip_indices,
+        &names,
+        &removed_imports,
+    );
     let codegen_options = CodegenOptions {
         source_map_path: mapped.then(|| std::path::PathBuf::from(path)),
         ..Default::default()
@@ -411,17 +400,17 @@ fn scan_template_slots(
     (slots.len() == expected_count).then_some(slots)
 }
 
-fn link_from_template<'a>(
+fn link_from_template(
     module: &Module,
     template: &LinkTemplate,
     id: usize,
     prefix: &str,
-    surface: impl Fn(usize) -> &'a super::exports::Surface,
+    surfaces: Surfaces<'_>,
     externals: &super::exports::Externals,
 ) -> Result<LinkedModule, BundleError> {
     let mut import_values: Vec<String> = Vec::with_capacity(template.imports.len());
     for imp in &template.imports {
-        let dep = module.dependencies[imp.specifier.as_ref()].map(&surface);
+        let dep = module.dependencies[imp.specifier.as_ref()].map(|id| surfaces.get(id));
         let value = match (dep, imp.imported.as_deref()) {
             (Some(dep), Some(name)) => {
                 if dep.ambiguous.contains(name) {
@@ -554,21 +543,21 @@ fn shift_template_sourcemap(
 
 /// An isolated synchronous module keeps lexical names visible to direct eval.
 /// Import aliases are real local bindings; graph/export identities remain unique.
-pub(super) fn link_isolated<'a>(
+pub(super) fn link_isolated(
     module: &Module,
     id: usize,
     prefix: &str,
-    surface: impl Fn(usize) -> &'a super::exports::Surface,
+    surfaces: &[Arc<Surface>],
     externals: &super::exports::Externals,
 ) -> Result<(LinkedModule, BTreeMap<String, String>), BundleError> {
-    link_with_scope(module, id, prefix, surface, externals, true)
+    link_with_scope(module, id, prefix, Surfaces::All(surfaces), externals, true)
 }
 
-fn link_with_scope<'a>(
+fn link_with_scope(
     module: &Module,
     id: usize,
     prefix: &str,
-    surface: impl Fn(usize) -> &'a super::exports::Surface,
+    surfaces: Surfaces<'_>,
     externals: &super::exports::Externals,
     isolated: bool,
 ) -> Result<(LinkedModule, BTreeMap<String, String>), BundleError> {
@@ -586,26 +575,23 @@ fn link_with_scope<'a>(
         return Err(error(&module.path, diagnostic));
     }
     let scoping = semantic.semantic.scoping();
-    let bindings: BTreeMap<SymbolId, String> = scoping
+    let bindings = scoping
         .iter_bindings_in(scoping.root_scope_id())
         .enumerate()
-        .map(|(n, symbol)| (symbol, format!("{prefix}m{id}_{n}")))
-        .collect();
-    let locals = if isolated {
-        bindings
-            .iter()
-            .map(|(symbol, binding)| (binding.clone(), scoping.symbol_name(*symbol).to_owned()))
-            .collect()
+        .map(|(n, symbol)| (symbol, format!("{prefix}m{id}_{n}")));
+    let (mut names, locals) = if isolated {
+        // Direct eval needs the lexical name. Build only this reverse map.
+        let locals = bindings
+            .map(|(symbol, binding)| (binding, scoping.symbol_name(symbol).to_owned()))
+            .collect();
+        (BTreeMap::new(), locals)
     } else {
-        BTreeMap::new()
+        (bindings.collect(), BTreeMap::new())
     };
-    let mut names = if isolated { BTreeMap::new() } else { bindings };
     let mut imports = String::new();
     let mut next_getter = 0;
     let mut edits = Vec::new();
-    let dependency = |specifier: &str| -> Option<&'a super::exports::Surface> {
-        module.dependencies[specifier].map(&surface)
-    };
+    let dependency = |specifier: &str| module.dependencies[specifier].map(|id| surfaces.get(id));
     let exported = |dep: &super::exports::Surface, export: &str| -> Result<String, BundleError> {
         if dep.ambiguous.contains(export) {
             return Err(error(&module.path, format!("ambiguous export `{export}`")));
@@ -684,8 +670,8 @@ fn link_with_scope<'a>(
                         imports.push_str(&format!("const {} = {value};\n", local.name));
                     } else {
                         names.insert(symbol, value);
+                        removed_imports.insert(symbol);
                     }
-                    removed_imports.insert(symbol);
                 }
                 // Keep side-effect-only runtime imports. Named runtime bindings
                 // are emitted once by the plan so diamonds share symbol identity.
@@ -777,38 +763,14 @@ fn link_with_scope<'a>(
     // Mutate the parsed AST in place and run Codegen once — eliminates
     // character-level `maps::edit`, a redundant Oxc re-parse, and one
     // `maps::compose` pass per module.
-    if !strip_indices.is_empty() {
-        keep_leading_comments(&parsed.program, &strip_indices);
-        let ast = AstBuilder::from_program(&allocator, &parsed.program);
-        let mut drop_flags = vec![false; parsed.program.body.len()];
-        for (idx, unwrap_decl) in strip_indices {
-            if unwrap_decl {
-                let stmt = parsed.program.body[idx].take_in(&ast);
-                if let Statement::ExportDeclaration(export) = stmt {
-                    parsed.program.body[idx] = Statement::from(export.unbox().declaration);
-                }
-            } else {
-                drop_flags[idx] = true;
-            }
-        }
-        let mut idx = 0usize;
-        parsed.program.body.retain(|_| {
-            let keep = !drop_flags[idx];
-            idx += 1;
-            keep
-        });
-    }
-    if !names.is_empty() {
-        let mut ast_rename = AstRename {
-            allocator: &allocator,
-            ast: AstBuilder::from_program(&allocator, &parsed.program),
-            scoping: &scoping,
-            names: &names,
-            removed_imports: &removed_imports,
-            replacements_made: 0,
-        };
-        ast_rename.visit_program(&mut parsed.program);
-    }
+    rewrite_module(
+        &allocator,
+        &mut parsed.program,
+        &scoping,
+        &strip_indices,
+        &names,
+        &removed_imports,
+    );
     let want_map = !module.map.is_empty();
     let mut codegen_options = CodegenOptions::default();
     if want_map {
@@ -882,6 +844,52 @@ pub(super) fn settle_comments(program: &mut Program<'_>) {
     }
 }
 
+/// Templates and direct links strip the same module statements and rename
+/// the same bindings. Consume edits in statement order without a flag per row.
+fn rewrite_module<'a>(
+    allocator: &'a Allocator,
+    program: &mut Program<'a>,
+    scoping: &Scoping,
+    strip_indices: &[(usize, bool)],
+    names: &BTreeMap<SymbolId, String>,
+    removed_imports: &BTreeSet<SymbolId>,
+) -> usize {
+    let ast = AstBuilder::from_program(allocator, program);
+    if !strip_indices.is_empty() {
+        keep_leading_comments(program, strip_indices);
+        let mut stripped = strip_indices.iter().peekable();
+        let mut index = 0;
+        program.body.retain_mut(|statement| {
+            let edit = stripped.next_if(|(at, _)| *at == index);
+            index += 1;
+            match edit {
+                None => true,
+                Some((_, false)) => false,
+                Some((_, true)) => {
+                    let Statement::ExportDeclaration(export) = statement.take_in(&ast) else {
+                        unreachable!("only export declarations are unwrapped")
+                    };
+                    *statement = Statement::from(export.unbox().declaration);
+                    true
+                }
+            }
+        });
+    }
+    if names.is_empty() {
+        return 0;
+    }
+    let mut rename = AstRename {
+        allocator,
+        ast,
+        scoping,
+        names,
+        removed_imports,
+        replacements_made: 0,
+    };
+    rename.visit_program(program);
+    rename.replacements_made
+}
+
 /// Codegen prints a comment together with the node that owns it. Hand the
 /// comments above each stripped statement to what is printed in its place: the
 /// unwrapped declaration, or the next statement that stays.
@@ -953,7 +961,7 @@ impl<'a> AstRename<'a, '_> {
     }
 }
 
-impl<'a> VisitMut<'a> for AstRename<'a, '_> {
+impl<'a> VisitJsMut<'a> for AstRename<'a, '_> {
     fn visit_object_property(&mut self, property: &mut ObjectProperty<'a>) {
         if property.shorthand {
             if let Expression::Identifier(id) = &property.value {
@@ -962,7 +970,7 @@ impl<'a> VisitMut<'a> for AstRename<'a, '_> {
                 }
             }
         }
-        walk_mut::walk_object_property(self, property);
+        walk_js_mut::walk_object_property(self, property);
     }
 
     fn visit_binding_property(&mut self, property: &mut BindingProperty<'a>) {
@@ -981,12 +989,13 @@ impl<'a> VisitMut<'a> for AstRename<'a, '_> {
                 property.shorthand = false;
             }
         }
-        walk_mut::walk_binding_property(self, property);
+        walk_js_mut::walk_binding_property(self, property);
     }
 
     fn visit_assignment_target_property(&mut self, property: &mut AssignmentTargetProperty<'a>) {
         if let AssignmentTargetProperty::AssignmentTargetPropertyIdentifier(prop) = property {
-            if let Some(new_name) = self.renamed_ref(&prop.binding).map(str::to_owned) {
+            if let Some(new_name) = self.renamed_ref(&prop.binding) {
+                let renamed = self.alloc_ident(new_name);
                 let prop_span = prop.span;
                 let binding_span = prop.binding.span;
                 let original_name = prop.binding.name;
@@ -994,7 +1003,6 @@ impl<'a> VisitMut<'a> for AstRename<'a, '_> {
                     self.visit_expression(init);
                 }
                 let init = prop.init.take();
-                let renamed = self.alloc_ident(&new_name);
                 let key =
                     PropertyKey::new_static_identifier(binding_span, original_name, &self.ast);
                 let target = match init {
@@ -1021,7 +1029,7 @@ impl<'a> VisitMut<'a> for AstRename<'a, '_> {
                 return;
             }
         }
-        walk_mut::walk_assignment_target_property(self, property);
+        walk_js_mut::walk_assignment_target_property(self, property);
     }
 
     fn visit_binding_identifier(&mut self, id: &mut BindingIdentifier<'a>) {

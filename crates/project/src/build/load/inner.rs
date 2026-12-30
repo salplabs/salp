@@ -147,12 +147,18 @@ pub(super) async fn read_one_shot(
             "Source read batch did not match discovery".into(),
         ));
     }
-    let fingerprint = |input: &super::InputFile| {
-        super::source_state_from_bytes(input.bytes(), input.modified_ns, None)
+    let fingerprint = |input: &super::InputFile| match &input.shared {
+        Some(source) => {
+            super::super::fingerprint::source_state_from_source(source, input.modified_ns)
+        }
+        None => super::source_state_from_bytes(&input.owned, input.modified_ns, None),
     };
     #[cfg(feature = "native")]
     let states =
-        if crate::cache::should_hash_in_parallel(reads.iter().map(|input| input.bytes().len())) {
+        if crate::cache::should_hash_in_parallel(reads.iter().map(|input| match &input.shared {
+            Some(salp_fs::SharedSource::Text(text)) => text.len(),
+            _ => input.bytes().len(),
+        })) {
             use rayon::prelude::*;
             reads.par_iter().map(fingerprint).collect()
         } else {
@@ -396,7 +402,7 @@ type OneShotLoad<'a> = (
     &'a str,
     salp_project_config::builtins::BuiltinLoader,
     crate::queries::LoaderOptions,
-    &'a Arc<str>,
+    &'a salp_json::Revision,
 );
 
 #[allow(clippy::too_many_arguments)]
@@ -472,15 +478,15 @@ async fn discover_and_load_modules(
             prepared: Default::default(),
         });
     }
-    // Nothing reads these loads again, so they skip the memoized queries,
-    // which run one at a time.
+    // Nothing reads these loads again, so they are not retained and can run
+    // on all cores.
     let mode = options.mode;
     let load_pure = |(_, path, _, _, builtin, options, text): &OneShotLoad<'_>| {
         registry.check_cancelled()?;
         let loaded = crate::queries::load_text(
             path,
             text,
-            || Arc::new(salp_json::JsonDocument::parse(Arc::clone(text))),
+            || Arc::new(salp_json::JsonDocument::parse((*text).clone())),
             *builtin,
             mode,
             options,
@@ -503,7 +509,14 @@ async fn discover_and_load_modules(
     {
         let mut loaded = loaded?;
         if let Some(loader) = loader {
-            super::finish_load(registry, loader, path, text.as_bytes(), &reads, &mut loaded)?;
+            super::finish_load(
+                registry,
+                loader,
+                path,
+                salp_pipeline::TransformerSource::Text(text),
+                &reads,
+                &mut loaded,
+            )?;
         }
         cached_loads.push((id, path.clone(), loader_name, loaded));
     }

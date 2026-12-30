@@ -43,10 +43,10 @@ pub struct CommandDocument {
 }
 
 // Lazy projections are derived from source and must not change document
-// equality after a feature request initializes a cache (including in Salsa).
+// equality after a feature request initializes a cache.
 impl PartialEq for CommandDocument {
     fn eq(&self, other: &Self) -> bool {
-        self.source() == other.source()
+        self.ast.revision() == other.ast.revision()
     }
 }
 impl Eq for CommandDocument {}
@@ -56,14 +56,19 @@ impl CommandDocument {
         Self::parse(Arc::<str>::from(source))
     }
 
-    pub fn parse(source: Arc<str>) -> Self {
+    pub fn parse(source: impl Into<salp_syntax::Revision>) -> Self {
         Self::from_ast(CommandAst::parse(source))
     }
 
     /// This document with `change` applied, splicing only the edited line
     /// ([`CommandAst::reparse`]); `None` asks for a full parse.
-    pub fn reparse(&self, source: Arc<str>, change: salp_syntax::TextChange) -> Option<Self> {
-        let byte_delta = source.len() as i64 - self.source().len() as i64;
+    pub fn reparse(
+        &self,
+        source: impl Into<salp_syntax::Revision>,
+        change: salp_syntax::TextChange,
+    ) -> Option<Self> {
+        let source = source.into();
+        let byte_delta = source.len() as i64 - self.ast.revision().len() as i64;
         let ast = self.ast.reparse(source, change)?;
         let node_delta = (ast.node_count() as u32).wrapping_sub(self.ast.node_count() as u32);
         // The edited line is rebuilt; earlier lines are kept and later ones
@@ -666,6 +671,13 @@ pub fn function_path_from_name(path: &str, name: &str) -> Option<String> {
         .map(|(prefix, _)| format!("{prefix}/functions"))
         .or_else(|| path.strip_prefix("functions/").map(|_| "functions".into()))?;
     Some(format!("{prefix}/{name}.mcfunction"))
+}
+
+/// Match command files without lowercasing or slicing through a UTF-8 character.
+pub fn is_function_path(path: &str) -> bool {
+    const SUFFIX: &str = ".mcfunction";
+    path.len() >= SUFFIX.len()
+        && path.as_bytes()[path.len() - SUFFIX.len()..].eq_ignore_ascii_case(SUFFIX.as_bytes())
 }
 
 pub fn function_name_from_path(path: &str) -> Option<String> {

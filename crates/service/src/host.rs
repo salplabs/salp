@@ -348,23 +348,36 @@ fn default_sleep(duration: std::time::Duration) -> BoxFuture<'static, ()> {
         });
     }
 
+    // A worker notification or session close can win the race with a
+    // deadline. Cancel the outstanding JS callback even on an unpolled drop.
+    struct Timer(Option<wasm_bindgen::JsValue>);
+    impl Drop for Timer {
+        fn drop(&mut self) {
+            let Some(id) = self.0.take() else { return };
+            let global = js_sys::global();
+            if let Some(clear) = js_sys::Reflect::get(&global, &"clearTimeout".into())
+                .ok()
+                .and_then(|value| value.dyn_into::<js_sys::Function>().ok())
+            {
+                let _ = clear.call1(&global, &id);
+            }
+        }
+    }
+    let mut timer = Timer(None);
     let millis = i32::try_from(duration.as_millis()).unwrap_or(i32::MAX);
     let promise = js_sys::Promise::new(&mut |resolve, _reject| {
         let global = js_sys::global();
-        let set_timeout = js_sys::Reflect::get(&global, &"setTimeout".into())
+        timer.0 = js_sys::Reflect::get(&global, &"setTimeout".into())
             .ok()
-            .and_then(|function| function.dyn_into::<js_sys::Function>().ok());
-        match set_timeout {
-            Some(set_timeout) => {
-                let _ = set_timeout.call2(&global, &resolve, &millis.into());
-            }
-            None => {
-                let _ = resolve.call0(&wasm_bindgen::JsValue::UNDEFINED);
-            }
+            .and_then(|function| function.dyn_into::<js_sys::Function>().ok())
+            .and_then(|timeout| timeout.call2(&global, &resolve, &millis.into()).ok());
+        if timer.0.is_none() {
+            let _ = resolve.call0(&wasm_bindgen::JsValue::UNDEFINED);
         }
     });
     Box::pin(async move {
         let _ = wasm_bindgen_futures::JsFuture::from(promise).await;
+        drop(timer.0.take());
     })
 }
 

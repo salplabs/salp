@@ -107,7 +107,7 @@ export function minimap(view: EditorView, canvas: HTMLCanvasElement, colors: str
       changed |= preview.draw(pixels, base, width, palette, tabSize)
     }
     preview.reset()
-    dirty.fill(0, start, end)
+    dirty.fill(0)
     if (changed) ctx.putImageData(image, 0, 0, 0, start, width, end - start)
   }
   return { render, stop }

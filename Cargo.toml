@@ -62,7 +62,6 @@ salp_syntax = { path = "crates/syntax" }
 salp_source = { path = "crates/source" }
 
 camino = "1.2.6"
-salsa = "0.29.0"
 globset = "0.4.22"
 icu_normalizer = { version = "=2.3.0", default-features = false, features = ["compiled_data"] }
 ignore = "0.4.35"
@@ -124,6 +123,11 @@ strip = "symbols"
 # time. Only brotli runs long enough at build time, compressing the frontend.
 [profile.release.package.brotli]
 opt-level = 3
+
+# The command tree and CLI glue ship in the same executable as the LSP.
+# Keep the server, parsers and type checker at the release defaults.
+[profile.release.package.salp_cli]
+opt-level = "z"
 
 # Optimized builds for iterating on performance work, never for shipping.
 # Release's thin LTO, single codegen unit and non-incremental builds make a
@@ -189,9 +193,6 @@ opt-level = 3
 opt-level = 3
 
 [profile.wasm-release.package.ruzstd]
-opt-level = 3
-
-[profile.wasm-release.package.salsa]
 opt-level = 3
 
 [profile.wasm-release.package.serde_json]

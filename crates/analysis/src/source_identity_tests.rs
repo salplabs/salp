@@ -6,9 +6,9 @@
 use crate::{
     run_diagnostics, Analysis, DocumentContentChange, WorkspaceFileEntry, WorkspaceSnapshot,
 };
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 use std::sync::atomic::AtomicBool;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 const PATH: &str = "BP/entities/demo.json";
 
@@ -18,10 +18,9 @@ fn entity(identifier: &str) -> String {
     )
 }
 
-/// Analysis whose query executions are counted by ingredient name.
+/// One installed project and what its readers share.
 struct Probe {
     analysis: Analysis,
-    executions: Arc<Mutex<Vec<salsa::IngredientIndex>>>,
 }
 
 impl Probe {
@@ -40,19 +39,11 @@ impl Probe {
     fn with_config(root_uri: &str, config: &str, files: &[(&str, String)]) -> Self {
         let probe = Self::cold(root_uri, config, files);
         probe.analysis.project_index().unwrap();
-        probe.take();
         probe
     }
 
     fn cold(root_uri: &str, config: &str, files: &[(&str, String)]) -> Self {
-        let executions = Arc::new(Mutex::new(Vec::new()));
-        let sink = Arc::clone(&executions);
-        let mut analysis = Analysis::try_new_observed(Box::new(move |event| {
-            if let salsa::EventKind::WillExecute { database_key } = event.kind {
-                sink.lock().unwrap().push(database_key.ingredient_index());
-            }
-        }))
-        .unwrap();
+        let mut analysis = Analysis::try_new().unwrap();
         analysis
             .install_project(WorkspaceSnapshot {
                 root_uri: root_uri.into(),
@@ -68,20 +59,26 @@ impl Probe {
                 revision: 0,
             })
             .unwrap();
-        Self {
-            analysis,
-            executions,
-        }
+        Self { analysis }
     }
 
-    fn take(&self) -> BTreeMap<String, usize> {
-        let mut counts = BTreeMap::<String, usize>::new();
-        for index in std::mem::take(&mut *self.executions.lock().unwrap()) {
-            *counts
-                .entry(self.analysis.ingredient_debug_name(index))
-                .or_default() += 1;
-        }
-        counts
+    /// The one parse of the file's current text.
+    fn parse(&self, uri: &str) -> Arc<salp_json::JsonDocument> {
+        let file = self.analysis.project_source_file(uri).unwrap();
+        Arc::clone(salp_source::json_parse(&self.analysis.db, file).document())
+    }
+
+    /// Whether the open view and the index read that parse.
+    fn shares_its_parse(&self, uri: &str) -> bool {
+        let document = self.analysis.document(uri).unwrap();
+        let file = self.analysis.source_file(uri).unwrap();
+        let parse = self.parse(uri);
+        let indexed = crate::queries::parsed_document(&self.analysis.db, file);
+        document
+            .effective_snapshot()
+            .json_document_of(&document.text)
+            .is_some_and(|open| std::ptr::eq(open, Arc::as_ptr(&parse)))
+            && indexed.strict().is_some_and(|held| Arc::ptr_eq(held, &parse))
     }
 
     fn uri(&self, path: &str) -> String {
@@ -209,22 +206,18 @@ fn a_manifest_hint_uses_its_own_pack_translation() {
     assert_eq!(label, "= Resources");
 }
 
-fn count(counts: &BTreeMap<String, usize>, name: &str) -> usize {
-    counts.get(name).copied().unwrap_or(0)
-}
-
 #[test]
 fn an_open_document_revision_is_parsed_once_per_input() {
     let mut probe = Probe::new(&[(PATH, entity("demo:a"))]);
     let uri = probe.uri(PATH);
     // Opening the saved text reuses the parse the project input already has.
+    let indexed = probe.parse(&uri);
     probe
         .analysis
         .open_document(uri.clone(), "json".into(), 1, entity("demo:a"), false);
     probe.diagnostics(&uri);
-    let open = probe.take();
-    assert_eq!(count(&open, "json_parse"), 0, "{open:?}");
-    assert_eq!(count(&open, "file_facts_query"), 0, "{open:?}");
+    assert!(Arc::ptr_eq(&indexed, &probe.parse(&uri)));
+    assert!(probe.shares_its_parse(&uri));
     assert_eq!(
         probe.analysis.source_file(&uri),
         probe.analysis.project_source_file(&uri),
@@ -236,9 +229,8 @@ fn an_open_document_revision_is_parsed_once_per_input() {
     probe.analysis.commit_project_now();
     probe.analysis.project_index().unwrap();
     probe.diagnostics(&uri);
-    let edit = probe.take();
-    assert_eq!(edit.get("json_parse"), Some(&1), "{edit:?}");
-    assert_eq!(edit.get("file_facts_query"), Some(&1), "{edit:?}");
+    assert!(!Arc::ptr_eq(&indexed, &probe.parse(&uri)));
+    assert!(probe.shares_its_parse(&uri));
     assert!(probe.identifiers().contains("demo:b"));
 }
 
@@ -288,15 +280,15 @@ fn buffers_overlay_the_project_input_and_closing_reverts_to_disk() {
         .analysis
         .project_source_file(&probe.uri("BP/entities/peer.json"))
         .unwrap();
-    let peer_text = Arc::clone(peer.content(&probe.analysis.db));
+    let peer_text = peer.revision(&probe.analysis.db).clone();
     let file = probe.analysis.project_source_file(&uri).unwrap();
-    let disk = Arc::clone(file.content(&probe.analysis.db));
+    let disk = file.revision(&probe.analysis.db).clone();
 
     probe
         .analysis
         .open_document(uri.clone(), "json".into(), 1, entity("demo:a"), true);
     // Equal text keeps the saved allocation and writes nothing.
-    assert!(Arc::ptr_eq(file.content(&probe.analysis.db), &disk));
+    assert!(file.revision(&probe.analysis.db).same(&disk));
     assert!(!probe.analysis.has_pending_project_changes());
 
     // An unsaved edit is pending publication, yet the one input already
@@ -305,7 +297,7 @@ fn buffers_overlay_the_project_input_and_closing_reverts_to_disk() {
     assert!(probe.analysis.has_pending_project_changes());
     assert_eq!(probe.analysis.source_file(&uri), Some(file));
     assert_eq!(
-        file.content(&probe.analysis.db).as_ref(),
+        file.revision(&probe.analysis.db).as_ref(),
         entity("demo:draft")
     );
     assert!(*file.overlay(&probe.analysis.db));
@@ -319,7 +311,7 @@ fn buffers_overlay_the_project_input_and_closing_reverts_to_disk() {
     let (_, changed) = probe.analysis.close_document(&uri).unwrap();
     assert!(changed);
     assert_eq!(probe.analysis.project_source_file(&uri), Some(file));
-    assert!(Arc::ptr_eq(file.content(&probe.analysis.db), &disk));
+    assert!(file.revision(&probe.analysis.db).same(&disk));
     assert!(!*file.overlay(&probe.analysis.db));
     assert!(probe.identifiers().contains("demo:a"));
 
@@ -330,7 +322,7 @@ fn buffers_overlay_the_project_input_and_closing_reverts_to_disk() {
             .project_source_file(&probe.uri("BP/entities/peer.json")),
         Some(peer)
     );
-    assert!(Arc::ptr_eq(peer.content(&probe.analysis.db), &peer_text));
+    assert!(peer.revision(&probe.analysis.db).same(&peer_text));
 }
 
 #[test]
@@ -341,14 +333,22 @@ fn saving_moves_the_disk_lane_without_writing_the_input() {
         .analysis
         .open_document(uri.clone(), "json".into(), 1, entity("demo:a"), false);
     probe.edit(&uri, 2, entity("demo:saved"), false);
-    probe.take();
+    let (index, parse) = (probe.analysis.project_index(), probe.parse(&uri));
+    let generation = probe.analysis.db.generation();
     let file = probe.analysis.source_file(&uri).unwrap();
-    let saved = Arc::clone(file.content(&probe.analysis.db));
+    let saved = file.revision(&probe.analysis.db).clone();
     assert!(!probe.analysis.record_saved_document(&uri));
-    assert!(probe.take().is_empty(), "saving executes nothing");
+    let changed = probe.analysis.db.changed_since(generation);
+    assert_eq!(changed.collect::<Vec<_>>(), [file], "only its unsaved flag");
+    assert!(file.revision(&probe.analysis.db).same(&saved));
+    assert!(Arc::ptr_eq(&parse, &probe.parse(&uri)));
+    assert!(Arc::ptr_eq(
+        &index.unwrap(),
+        &probe.analysis.project_index().unwrap()
+    ));
     // After the save, closing keeps the saved text: nothing to revert.
     probe.analysis.close_document(&uri).unwrap();
-    assert!(Arc::ptr_eq(file.content(&probe.analysis.db), &saved));
+    assert!(file.revision(&probe.analysis.db).same(&saved));
     assert!(!*file.overlay(&probe.analysis.db));
 }
 
@@ -490,8 +490,12 @@ fn reinstalling_keeps_inputs_overlays_and_text_allocations() {
         .analysis
         .project_source_file(&probe.uri("BP/entities/peer.json"))
         .unwrap();
-    let peer_text = Arc::clone(peer.content(&probe.analysis.db));
-    probe.take();
+    let peer_text = peer.revision(&probe.analysis.db).clone();
+    probe.analysis.project_index().unwrap();
+    let parses = [uri.clone(), probe.uri("BP/entities/peer.json")].map(|uri| {
+        let parse = probe.parse(&uri);
+        (uri, parse)
+    });
     probe
         .analysis
         .install_project(WorkspaceSnapshot {
@@ -514,7 +518,7 @@ fn reinstalling_keeps_inputs_overlays_and_text_allocations() {
         .unwrap();
     assert_eq!(probe.analysis.source_file(&uri), Some(file));
     assert_eq!(
-        file.content(&probe.analysis.db).as_ref(),
+        file.revision(&probe.analysis.db).as_ref(),
         entity("demo:draft")
     );
     assert_eq!(
@@ -523,24 +527,24 @@ fn reinstalling_keeps_inputs_overlays_and_text_allocations() {
             .project_source_file(&probe.uri("BP/entities/peer.json")),
         Some(peer)
     );
-    assert!(Arc::ptr_eq(peer.content(&probe.analysis.db), &peer_text));
+    assert!(peer.revision(&probe.analysis.db).same(&peer_text));
     probe.analysis.project_index().unwrap();
-    let reinstall = probe.take();
-    assert_eq!(count(&reinstall, "json_parse"), 0, "{reinstall:?}");
+    for (uri, parse) in parses {
+        assert!(Arc::ptr_eq(&parse, &probe.parse(&uri)), "{uri}");
+    }
 }
 
 #[cfg(not(target_arch = "wasm32"))]
 #[test]
-fn a_write_revokes_idle_reader_leases_instead_of_waiting_for_them() {
+fn a_write_supersedes_a_prepared_lint_instead_of_waiting_for_it() {
     use std::time::{Duration, Instant};
     let mut probe = Probe::new(&[(PATH, entity("demo:a"))]);
     let uri = probe.uri(PATH);
     probe
         .analysis
         .open_document(uri.clone(), "json".into(), 1, entity("demo:a"), false);
-    // A prepared lint holds a database handle; a reader thread keeps it idle
-    // far longer than the write may take. Salsa setters wait for every
-    // handle, so only revocation bounds the write.
+    // A prepared lint holds a snapshot; its thread keeps it far longer than
+    // the write may take.
     let jobs = probe.analysis.prepare_lint(&[PATH.to_owned()]);
     assert!(!jobs.is_empty());
     let (held, release) = std::sync::mpsc::channel::<()>();
@@ -554,7 +558,7 @@ fn a_write_revokes_idle_reader_leases_instead_of_waiting_for_them() {
     held.send(()).unwrap();
     assert!(
         reader.join().unwrap().is_none(),
-        "a revoked lint reports a stale revision instead of results"
+        "a superseded lint reports a stale revision instead of results"
     );
     assert!(write < Duration::from_millis(500), "write waited {write:?}");
 }
@@ -581,10 +585,22 @@ fn edit_work_is_independent_of_project_size() {
             .analysis
             .open_document(uri.clone(), "json".into(), 1, entity("demo:e0"), false);
         probe.diagnostics(&uri);
-        probe.take();
+        let peers = (1..size)
+            .map(|i| probe.uri(&format!("BP/entities/e{i}.json")))
+            .map(|uri| (probe.parse(&uri), uri))
+            .collect::<Vec<_>>();
+        let unchanged = |probe: &Probe| {
+            peers
+                .iter()
+                .all(|(parse, uri)| Arc::ptr_eq(parse, &probe.parse(uri)))
+        };
+        let changed = |probe: &Probe, generation| {
+            probe.analysis.db.changed_since(generation).count()
+        };
 
         // A sparse ranged edit inside the identifier, then a full rewrite.
         let start = entity("demo:e0").find("e0\"").unwrap() as u32;
+        let generation = probe.analysis.db.generation();
         let change = probe
             .analysis
             .prepare_document_change(
@@ -599,18 +615,100 @@ fn edit_work_is_independent_of_project_size() {
         assert!(probe.analysis.apply_document_change(change, false));
         probe.analysis.project_index().unwrap();
         probe.diagnostics(&uri);
-        let sparse = probe.take();
+        assert_eq!(changed(&probe, generation), 1, "{size}");
+        assert!(probe.shares_its_parse(&uri) && unchanged(&probe), "{size}");
+        let generation = probe.analysis.db.generation();
         probe.edit(&uri, 3, entity("demo:rewritten"), false);
         probe.analysis.project_index().unwrap();
         probe.diagnostics(&uri);
-        let rewrite = probe.take();
-        for counts in [&sparse, &rewrite] {
-            assert_eq!(count(counts, "json_parse"), 1, "{size}: {counts:?}");
-            assert_eq!(count(counts, "file_facts_query"), 1, "{size}: {counts:?}");
-            assert_eq!(count(counts, "classify_pack_file"), 0, "{size}: {counts:?}");
-        }
+        assert_eq!(changed(&probe, generation), 1, "{size}");
+        assert!(probe.shares_its_parse(&uri) && unchanged(&probe), "{size}");
         assert!(probe.identifiers().contains("demo:rewritten"));
     }
+}
+
+#[test]
+fn standalone_tokens_follow_the_requested_buffer_when_uri_aliases_diverge() {
+    let mut analysis = Probe::new(&[]).analysis;
+    for (language, text, other) in [
+        ("molang", "return 1", "return math.sin(42)"),
+        ("lang", "demo=😀", "another.key=hello"),
+    ] {
+        let uri = format!("file:///workspace/BP/a.{language}");
+        let alias = format!("file:///workspace/BP/%61.{language}");
+        analysis.open_document(uri.clone(), language.into(), 1, text.into(), true);
+        let range = Some(((0, 0), (0, 6)));
+        let full = analysis.semantic_token_data(&uri, None);
+        let part = analysis.semantic_token_data(&uri, range);
+        assert!(!part.is_empty());
+        analysis.open_document(alias.clone(), language.into(), 1, other.into(), true);
+        assert_eq!(analysis.source_file(&uri), analysis.source_file(&alias));
+        assert_ne!(analysis.semantic_token_data(&alias, None), full);
+        assert_eq!(analysis.semantic_token_data(&uri, None), full);
+        let job = analysis
+            .prepare_semantic_tokens(&uri, range, Default::default())
+            .unwrap();
+        assert_eq!(crate::run_semantic_tokens(job).tokens, Some(part));
+    }
+}
+
+#[test]
+fn closing_the_last_writer_restores_an_open_alias_before_disk() {
+    let path = "BP/scripts/a.ts";
+    let uri = "file:///workspace/BP/scripts/a.ts";
+    let alias = "file:///workspace/BP/scripts/%61.ts";
+    for (saved, later) in [
+        (Some("disk"), "view"),
+        (None, "view"),
+        (Some("disk"), "original"),
+    ] {
+        let mut analysis = Analysis::try_new().unwrap();
+        let files = saved
+            .map(|text| (path, text))
+            .into_iter()
+            .collect::<Vec<_>>();
+        analysis
+            .install_project(crate::tests::test_snapshot("file:///workspace", &files))
+            .unwrap();
+        analysis.open_document(uri.into(), "typescript".into(), 1, "original".into(), false);
+        analysis.open_document(alias.into(), "typescript".into(), 1, later.into(), false);
+        assert_eq!(analysis.project_source(path).as_deref(), Some(later));
+        analysis.close_document(alias).unwrap();
+        assert_eq!(analysis.project_source(path).as_deref(), Some("original"));
+        analysis.close_document(uri).unwrap();
+        assert_eq!(analysis.project_source(path).as_deref(), saved);
+    }
+}
+
+#[test]
+fn shared_overlay_ownership_survives_reseeding_and_repeated_opens() {
+    let path = "BP/scripts/a.ts";
+    let uri = "file:///workspace/BP/scripts/a.ts";
+    let second = "file:///workspace/BP/scripts/%61.ts";
+    let third = "file:///workspace/BP/scripts/a%2Ets";
+    let seed = || crate::tests::test_snapshot("file:///workspace", &[(path, "disk")]);
+    let mut analysis = Analysis::try_new().unwrap();
+    analysis.install_project(seed()).unwrap();
+    for (editor, text) in [(uri, "first"), (second, "second"), (third, "third")] {
+        analysis.open_document(editor.into(), "typescript".into(), 1, text.into(), false);
+    }
+    analysis.install_project(seed()).unwrap();
+    analysis.open_document(
+        third.into(),
+        "typescript".into(),
+        1,
+        "replacement".into(),
+        false,
+    );
+    analysis.close_document(second).unwrap();
+    assert_eq!(
+        analysis.project_source(path).as_deref(),
+        Some("replacement")
+    );
+    analysis.close_document(third).unwrap();
+    assert_eq!(analysis.project_source(path).as_deref(), Some("first"));
+    analysis.close_document(uri).unwrap();
+    assert_eq!(analysis.project_source(path).as_deref(), Some("disk"));
 }
 
 #[test]
@@ -628,7 +726,8 @@ fn uri_aliases_of_an_in_project_file_attach_to_its_project_input() {
     assert_eq!(probe.analysis.source_file(&alias), Some(file));
     probe.edit(&alias, 2, entity("demo:alias"), false);
     assert!(probe.identifiers().contains("demo:alias"));
-    assert_eq!(count(&probe.take(), "json_parse"), 1);
+    probe.diagnostics(&alias);
+    assert!(probe.shares_its_parse(&alias));
 }
 
 #[test]
@@ -742,9 +841,8 @@ fn animations(first: &str, second: &str, padding: &str) -> String {
     )
 }
 
-/// Embedded Molang reads the shared JSON parse and parses each expression
-/// through a query keyed by its text: an edit outside every Molang string
-/// parses none, an edit inside one string parses one.
+/// Embedded Molang reads the shared JSON parse, and the next version takes
+/// over the parse of each expression whose text stayed.
 #[test]
 fn embedded_molang_is_reparsed_only_for_changed_strings() {
     const ANIMATION: &str = "RP/animations/demo.animation.json";
@@ -762,29 +860,28 @@ fn embedded_molang_is_reparsed_only_for_changed_strings() {
         false,
     );
     probe.diagnostics(&uri);
-    let cold = probe.take();
-    assert_eq!(count(&cold, "embedded_molang_parse"), 2, "{cold:?}");
-    assert_eq!(
-        probe
-            .analysis
-            .document(&uri)
-            .unwrap()
-            .effective_snapshot()
-            .embedded_molang()
-            .len(),
-        2
-    );
+    let parses = |probe: &Probe| {
+        let snapshot = probe.analysis.document(&uri).unwrap().effective_snapshot();
+        let entries = snapshot.embedded_molang().iter();
+        entries
+            .map(|entry| (entry.embedded.decoded.clone(), Arc::clone(&entry.parsed)))
+            .collect::<Vec<_>>()
+    };
+    let cold = parses(&probe);
+    assert_eq!(cold.len(), 2);
 
     probe.edit(&uri, 2, animations("math.sin(1)", "q.x", "b"), false);
     probe.diagnostics(&uri);
-    let outside = probe.take();
-    assert_eq!(count(&outside, "json_parse"), 1);
-    assert_eq!(count(&outside, "embedded_molang_parse"), 0, "{outside:?}");
+    let outside = parses(&probe);
+    for ((_, before), (text, after)) in cold.iter().zip(&outside) {
+        assert!(Arc::ptr_eq(before, after), "{text}");
+    }
 
     probe.edit(&uri, 3, animations("math.sin(1)", "q.y", "b"), false);
     probe.diagnostics(&uri);
-    let inside = probe.take();
-    assert_eq!(count(&inside, "embedded_molang_parse"), 1, "{inside:?}");
+    let inside = parses(&probe);
+    assert!(Arc::ptr_eq(&cold[0].1, &inside[0].1));
+    assert!(!Arc::ptr_eq(&cold[1].1, &inside[1].1));
     let snapshot = probe.analysis.document(&uri).unwrap().effective_snapshot();
     let text = animations("math.sin(1)", "q.y", "b");
     let entry = snapshot
@@ -795,10 +892,10 @@ fn embedded_molang_is_reparsed_only_for_changed_strings() {
     assert_eq!(&text[entry.embedded.source_span.clone()], "\"q.y\"");
 }
 
-/// mcfunction and standalone Molang files already parse once per needed
-/// revision: one shared parse per edit, read by every consumer.
+/// The open view, its worker and, for functions, the index read one parse of
+/// each version.
 #[test]
-fn line_and_expression_files_parse_once_per_revision() {
+fn line_and_expression_files_share_one_parse_per_version() {
     const FUNCTION: &str = "BP/functions/demo.mcfunction";
     const SCRIPT: &str = "RP/scripts/demo.molang";
     let mut probe = Probe::with_config(
@@ -806,37 +903,39 @@ fn line_and_expression_files_parse_once_per_revision() {
         r#"{"name":"test","packs":{"behaviorPack":"BP","resourcePack":"RP"}}"#,
         &[(FUNCTION, "say a\n".into()), (SCRIPT, "v.a = 1;".into())],
     );
-    for (path, language, edits, query) in [
-        (
-            FUNCTION,
-            "mcfunction",
-            ["say b\n", "say c\ntp @s ~ ~ ~\n"],
-            "mcfunction_analysis",
-        ),
-        (
-            SCRIPT,
-            "molang",
-            ["v.a = 2;", "v.b = q.x;"],
-            "molang_analysis",
-        ),
-    ] {
-        let uri = probe.uri(path);
-        probe
-            .analysis
-            .open_document(uri.clone(), language.into(), 1, edits[0].into(), false);
+    let uri = probe.uri(FUNCTION);
+    probe
+        .analysis
+        .open_document(uri.clone(), "mcfunction".into(), 1, "say b\n".into(), false);
+    for (version, text) in (2..).zip(["say c\ntp @s ~ ~ ~\n", "x"]) {
+        probe.edit(&uri, version, text.into(), false);
         probe.diagnostics(&uri);
-        probe.take();
-        for (version, text) in (2..).zip(edits.into_iter().skip(1).chain(["x"])) {
-            probe.edit(&uri, version, text.into(), false);
-            probe.diagnostics(&uri);
-            let counts = probe.take();
-            assert_eq!(count(&counts, query), 1, "{path} {text:?}: {counts:?}");
-        }
+        let file = probe.analysis.source_file(&uri).unwrap();
+        let shared = &crate::queries::mcfunction_analysis(&probe.analysis.db, file).document;
+        let snapshot = probe.analysis.document(&uri).unwrap().effective_snapshot();
+        assert!(Arc::ptr_eq(shared, snapshot.mcfunction_index().unwrap()), "{text:?}");
+        assert_eq!(shared.source(), text);
+    }
+    let uri = probe.uri(SCRIPT);
+    probe
+        .analysis
+        .open_document(uri.clone(), "molang".into(), 1, "v.a = 2;".into(), false);
+    for (version, text) in (2..).zip(["v.b = q.x;", "x"]) {
+        probe.edit(&uri, version, text.into(), false);
+        let parse = |probe: &Probe| {
+            let snapshot = probe.analysis.document(&uri).unwrap().effective_snapshot();
+            Arc::clone(snapshot.molang().unwrap())
+        };
+        probe.diagnostics(&uri);
+        let first = parse(&probe);
+        probe.diagnostics(&uri);
+        probe.analysis.semantic_token_data(&uri, None);
+        assert!(Arc::ptr_eq(&first, &parse(&probe)), "{text:?}");
     }
 }
 
 #[test]
-fn schema_completion_does_not_build_the_full_project_index() {
+fn schema_completion_alone_answers_like_one_after_the_index() {
     let source = entity("demo:a");
     let mut probe = Probe::cold(
         "file:///workspace",
@@ -853,11 +952,16 @@ fn schema_completion_does_not_build_the_full_project_index() {
         .completion_items_at(&uri, lsp_types::Position::new(0, at as u32), None, false)
         .unwrap();
     assert!(items.iter().any(|item| item.label == "minecraft:health"));
-    let queries = probe.take();
-    assert_eq!(count(&queries, "active_schema_context"), 1, "{queries:?}");
-    assert_eq!(count(&queries, "index_snapshot"), 0, "{queries:?}");
+    let labels = |items: Vec<lsp_types::CompletionItem>| {
+        items.iter().map(|item| item.label.clone()).collect::<Vec<_>>()
+    };
+    let cold = labels(items);
     probe.analysis.project_index().unwrap();
-    assert_eq!(count(&probe.take(), "index_snapshot"), 1);
+    let (items, _) = probe
+        .analysis
+        .completion_items_at(&uri, lsp_types::Position::new(0, at as u32), None, false)
+        .unwrap();
+    assert_eq!(cold, labels(items));
 }
 
 #[test]
@@ -924,7 +1028,7 @@ fn an_editor_edit_splices_into_the_previous_parse() {
         snapshot.json_index().unwrap().tokens(),
         parse.tokens().unwrap().tokens()
     );
-    assert_eq!(count(&probe.take(), "json_parse"), 1);
+    assert!(probe.shares_its_parse(&uri));
 }
 
 #[test]
@@ -980,8 +1084,8 @@ fn deferred_json_completion_reuses_validation_context_and_splices_valid_edits() 
         .expect("deferred scalar edit should splice into previous shared parse");
     assert!(reparsed < 32, "{reparsed}");
 
-    // Step 3: consecutive broken-JSON edits leave active_schema_context
-    // unchanged, so validation_context backdates instead of rebuilding caches.
+    // Step 3: consecutive broken-JSON edits change nothing the document's
+    // schema context reads, so it keeps the one validation context.
     let broken = |prefix: &str| {
         format!(
             r#"{{"format_version":"1.21.0","minecraft:entity":{{"description":{{"identifier":"demo:a"}},"components":{{{components},{prefix}}}}}}}"#
@@ -994,7 +1098,11 @@ fn deferred_json_completion_reuses_validation_context_and_splices_valid_edits() 
         .analysis
         .completion_items_at(&uri, lsp_types::Position::new(0, b1_at as u32), None, false)
         .unwrap();
-    probe.take();
+    let schema = |probe: &Probe| {
+        let file = probe.analysis.source_file(&uri).unwrap();
+        crate::queries::active_schema(&probe.analysis.db, probe.analysis.project_input(&uri), file)
+    };
+    let before = schema(&probe);
 
     let b2 = broken(r#""minecraft:he"#);
     let b2_at = b2.find(r#""minecraft:he"#).unwrap() + r#""minecraft:he"#.len();
@@ -1004,8 +1112,7 @@ fn deferred_json_completion_reuses_validation_context_and_splices_valid_edits() 
         .completion_items_at(&uri, lsp_types::Position::new(0, b2_at as u32), None, false)
         .unwrap();
     assert!(items_b2.iter().any(|item| item.label == "minecraft:health"));
-    let queries = probe.take();
-    assert_eq!(count(&queries, "validation_context"), 0, "{queries:?}");
+    assert!(Arc::ptr_eq(&before, &schema(&probe)));
 }
 
 /// A build may add names while a file has a transformer it did not run, so
@@ -1017,7 +1124,7 @@ fn a_file_without_an_output_gets_and_loses_a_transformer() {
     let root = "file:///transformed";
     let entity = r#"{"format_version":"1.21.0","minecraft:entity":{"description":{"identifier":"demo:pig"},"components":{},"events":{"demo:poke":{}}}}"#;
     let item = r#"{"minecraft:item":{"description":{"identifier":"demo:wand"}}}"#;
-    let source: Arc<str> = format!("/* @import(./base.json) */ {item}").into();
+    let source: salp_source::Revision = format!("/* @import(./base.json) */ {item}").into();
     let (wand, table) = ("BP/items/wand.json", "BP/loot_tables/a.json");
     let plain = r#"{"pools":[]}"#;
     let transformed = format!("/* @import(./base.json) */ {plain}");
@@ -1050,8 +1157,8 @@ fn a_file_without_an_output_gets_and_loses_a_transformer() {
         vec![salp_source::EffectiveOutput {
             path: wand.into(),
             text: item.into(),
-            authored: Some(Arc::clone(&source)),
-            inputs: vec![(wand.into(), Arc::clone(&source))],
+            authored: Some(source.clone()),
+            inputs: vec![(wand.into(), source.clone())],
             global: false,
         }],
         &[],
@@ -1117,7 +1224,7 @@ fn a_changed_config_that_is_not_open_is_checked_again() {
 }
 
 #[tokio::test]
-async fn installing_extension_languages_revokes_prepared_lint() {
+async fn installing_extension_languages_supersedes_a_prepared_lint() {
     let mut probe = Probe::new(&[(
         PATH,
         format!("// salp-ignore missing/rule\n{}", entity("demo:a")),
@@ -1142,7 +1249,7 @@ async fn installing_extension_languages_revokes_prepared_lint() {
 }
 
 #[test]
-fn a_due_membership_write_always_revokes_its_reader() {
+fn a_due_membership_write_always_supersedes_its_readers() {
     use std::time::Duration;
     use web_time::Instant;
     let mut probe = Probe::new(&[]);
@@ -1151,7 +1258,7 @@ fn a_due_membership_write_always_revokes_its_reader() {
     // becomes due between editor polls.
     let later = Instant::now() + Duration::from_secs(60);
     for i in 0..512 {
-        analysis.write_document_input(&probe_uri(i), "{}".into(), None, later);
+        analysis.write_document_input(&probe_uri(i), "{}".into(), None, later, true);
     }
     fn probe_uri(i: usize) -> String {
         format!("file:///workspace/BP/entities/{i}.json")
@@ -1162,20 +1269,13 @@ fn a_due_membership_write_always_revokes_its_reader() {
             "{}".into(),
             None,
             Instant::now() + Duration::from_millis(2),
+            true,
         );
-        let lease = analysis.lease_for_read(None, false);
-        let revoked = lease.revoked_flag();
-        let (done, release) = std::sync::mpsc::channel::<()>();
-        let reader = std::thread::spawn(move || {
-            let _ = release.recv_timeout(Duration::from_millis(500));
-            drop(lease);
-        });
+        let superseded = analysis.superseded();
         while !analysis.commit_project(None) {
             std::thread::yield_now();
         }
-        let _ = done.send(());
-        reader.join().unwrap();
-        assert!(revoked.load(std::sync::atomic::Ordering::Acquire));
+        assert!(superseded.load(std::sync::atomic::Ordering::Acquire));
     }
 }
 
@@ -1278,7 +1378,7 @@ fn output_uses_live_spelling_after_a_case_only_rename() {
         })
         .unwrap();
     let renamed = "BP/entities/Demo.json";
-    let authored: Arc<str> = entity("demo:b").into();
+    let authored: salp_source::Revision = entity("demo:b").into();
     analysis.apply_workspace_file_change(PATH, None, None);
     analysis.apply_workspace_file_change(renamed, Some(&authored), None);
     let store = salp_source::ArtifactStore::new();
@@ -1639,6 +1739,44 @@ fn a_script_renamed_by_case_while_open_keeps_its_new_path() {
 }
 
 #[test]
+fn closing_the_old_spelling_after_a_case_only_rename_keeps_one_file() {
+    let renamed = "BP/entities/Demo.json";
+    for close_first in [false, true] {
+        let mut analysis = Analysis::try_new().unwrap();
+        analysis.set_case_insensitive_paths(true);
+        let source = entity("demo:a");
+        analysis
+            .install_project(WorkspaceSnapshot {
+                root_uri: "file:///folded".into(),
+                config_source: r#"{"name":"demo","packs":{"behaviorPack":"BP"}}"#.into(),
+                revision: 1,
+                files: vec![WorkspaceFileEntry {
+                    path: PATH.into(),
+                    bytes: None,
+                    source: source.as_str().into(),
+                }],
+            })
+            .unwrap();
+        let old = format!("file:///folded/{PATH}");
+        let new = format!("file:///folded/{renamed}");
+        for uri in [&old, &new] {
+            analysis.open_document(uri.clone(), "json".into(), 1, source.clone(), false);
+        }
+        analysis.apply_workspace_file_change(PATH, None, None);
+        if close_first {
+            analysis.close_document(&old).unwrap();
+        }
+        analysis.apply_workspace_file_change(renamed, Some(&source), None);
+        if !close_first {
+            analysis.close_document(&old).unwrap();
+        }
+        assert_eq!(analysis.project_files_under("BP/entities"), [renamed]);
+        analysis.close_document(&new).unwrap();
+        assert_eq!(analysis.project_files_under("BP/entities"), [renamed]);
+    }
+}
+
+#[test]
 fn an_entity_open_before_seeding_resolves_its_index_entry() {
     let mut analysis = Analysis::try_new().unwrap();
     analysis.set_case_insensitive_paths(true);
@@ -1754,4 +1892,24 @@ fn escaped_script_alias_cannot_receive_another_editors_rename() {
         "textDocument":{"uri":escaped}, "position":{"line":0,"character":6}, "newName":"updated"
     })).unwrap().unwrap();
     assert!(response["changes"].get(&escaped).is_none(), "{response}");
+}
+
+#[test]
+fn sweep_counts_authored_scripts_until_the_last_lane_leaves() {
+    let path = "tools/loose.d.MTS";
+    let mut probe = Probe::new(&[(path, String::new()), (PATH, entity("demo:a"))]);
+    let uri = probe.uri(path);
+    let analysis = &mut probe.analysis;
+    let scripts = |a: &Analysis| a.sweep_inputs().unwrap().has_script_inputs();
+    assert!(scripts(analysis));
+    analysis.open_document(uri.clone(), "typescript".into(), 1, String::new(), false);
+    analysis.apply_workspace_file_change("tools", None, None);
+    assert!(scripts(analysis));
+    analysis.close_document(&uri);
+    assert!(!scripts(analysis));
+    analysis.apply_workspace_file_change("outside.jsx", Some(""), None);
+    analysis.apply_workspace_file_change("outside.jsx", Some("updated"), None);
+    assert!(scripts(analysis));
+    analysis.apply_workspace_file_change("outside.jsx", None, None);
+    assert!(!scripts(analysis));
 }

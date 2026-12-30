@@ -1,6 +1,6 @@
 //! Flat Molang syntax storage and borrowed, Copy node views.
 use salp_syntax::{Idx, Span, Trivia};
-use std::{fmt, ops::Index, sync::Arc};
+use std::{fmt, ops::Index};
 
 salp_syntax::define_index! { pub struct NodeId; }
 salp_syntax::define_index! { pub struct TextId; }
@@ -194,7 +194,7 @@ impl<I: Idx, A: smallvec::Array<Item: fmt::Debug + Copy>> std::ops::IndexMut<I>
 /// Cloning copies flat buffers; dropping never traverses syntax.
 #[derive(Debug, Clone)]
 pub struct MolangDocument {
-    source: Arc<str>,
+    source: salp_syntax::Revision,
     pub(crate) nodes: InlineArena<NodeId, [Node; 1]>,
     pub(crate) edges: Vec<NodeId>,
     texts: InlineArena<TextId, [Text; 2]>,
@@ -208,8 +208,14 @@ pub struct MolangDocument {
     trivia: std::sync::OnceLock<Trivia>,
     pub(crate) execution: crate::execution::Cache,
 }
+// Every parser has already read the complete input. Accessing a node must
+// never join pieces or pull the editor's splice machinery into preview WASM.
+fn parsed_text(source: &salp_syntax::Revision) -> &str {
+    source.contiguous().expect("parsed Molang source")
+}
+
 impl MolangDocument {
-    pub(crate) fn lowercase_pair(source: Arc<str>, dot: usize) -> Self {
+    pub(crate) fn lowercase_pair(source: salp_syntax::Revision, dot: usize) -> Self {
         let text = |start, end| Text {
             span: Span::from_usize(start, end),
             normalized: false,
@@ -224,16 +230,16 @@ impl MolangDocument {
         }
     }
     pub fn number(source: &str, value: f64) -> Self {
-        let mut ast = Self::new(Arc::from(source));
+        let mut ast = Self::new(source.into());
         ast.root = ast.push(Kind::Number(value), 0..source.len());
         ast
     }
     pub fn number_at(value: f64, span: crate::Span) -> Self {
-        let mut ast = Self::new(Arc::from(""));
+        let mut ast = Self::new("".into());
         ast.root = ast.push(Kind::Number(value), span);
         ast
     }
-    pub(crate) fn new(source: Arc<str>) -> Self {
+    pub(crate) fn new(source: salp_syntax::Revision) -> Self {
         Self {
             source,
             nodes: InlineArena::new(),
@@ -254,9 +260,9 @@ impl MolangDocument {
         MolangNode { ast: self, id }
     }
     pub fn source(&self) -> &str {
-        &self.source
+        parsed_text(&self.source)
     }
-    pub fn source_arc(&self) -> &Arc<str> {
+    pub fn revision(&self) -> &salp_syntax::Revision {
         &self.source
     }
     pub fn records(&self) -> &[Node] {
@@ -264,7 +270,7 @@ impl MolangDocument {
     }
     pub fn trivia(&self) -> &Trivia {
         self.trivia
-            .get_or_init(|| crate::semantic_tokens::trivia(&self.source))
+            .get_or_init(|| crate::semantic_tokens::trivia(self.source()))
     }
     /// Syntax issues in source order; empty for a valid expression.
     pub fn issues(&self) -> &[crate::ParseDiagnostic] {
@@ -274,7 +280,7 @@ impl MolangDocument {
         !self.issues.is_empty()
     }
     /// Reuse storage between expressions in the same host document.
-    pub(crate) fn reset_parse(&mut self, source: Arc<str>) {
+    pub(crate) fn reset_parse(&mut self, source: salp_syntax::Revision) {
         self.source = source;
         self.nodes.raw.clear();
         self.edges.clear();
@@ -308,7 +314,7 @@ impl MolangDocument {
         }
     }
     pub(crate) fn text(&mut self, span: crate::Span, normalize: bool) -> TextId {
-        let text = &self.source[span.clone()];
+        let text = &parsed_text(&self.source)[span.clone()];
         if normalize && text.bytes().any(|b| b.is_ascii_uppercase()) {
             let start = self.normalized.len();
             self.normalized.push_str(text);
@@ -342,7 +348,7 @@ impl MolangDocument {
         text.span.text(if text.normalized {
             &self.normalized
         } else {
-            &self.source
+            self.source()
         })
     }
     pub(crate) fn path(&mut self, segments: &[TextId]) -> ListRange {
@@ -913,10 +919,10 @@ impl<'a> Path<'a> {
         for text in rest {
             plain &= !text.normalized
                 && text.span.start == end + 1
-                && self.ast.source.as_bytes()[end as usize] == b'.';
+                && self.ast.source().as_bytes()[end as usize] == b'.';
             end = text.span.end;
         }
-        plain.then(|| &self.ast.source[first.span.start as usize..end as usize])
+        plain.then(|| &self.ast.source()[first.span.start as usize..end as usize])
     }
     pub fn to_vec(self) -> Vec<String> {
         self.iter().map(str::to_owned).collect()

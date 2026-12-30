@@ -593,10 +593,7 @@ async fn binary_overlays_build_without_saving_and_clear_back_to_disk() {
     let mut session = cold_session(source.clone(), output.clone(), &config).await;
     session.build(&pipeline).await.unwrap();
     let disk_snapshot = session.source_snapshot();
-    assert_eq!(
-        disk_snapshot.sources().get_path(path).unwrap().bytes(),
-        [0xff, 1, 2]
-    );
+    assert_eq!(disk_snapshot.content(path).unwrap().bytes(), [0xff, 1, 2]);
     let delta = session
         .apply_changes(&[ProjectChange::BinaryOverlay {
             path: path.into(),
@@ -608,10 +605,7 @@ async fn binary_overlays_build_without_saving_and_clear_back_to_disk() {
     let edited_snapshot = session.source_snapshot();
     assert_eq!(delta.revision, edited_snapshot.revision);
     assert_eq!(session.revision(), edited_snapshot.revision);
-    assert_eq!(
-        edited_snapshot.sources().get_path(path).unwrap().bytes(),
-        [0xfe, 3, 4]
-    );
+    assert_eq!(edited_snapshot.content(path).unwrap().bytes(), [0xfe, 3, 4]);
     assert_eq!(source.read(path).await.unwrap(), [0xff, 1, 2]);
     assert_eq!(
         output
@@ -633,22 +627,11 @@ async fn binary_overlays_build_without_saving_and_clear_back_to_disk() {
         [0xff, 1, 2]
     );
     assert_eq!(
-        session
-            .source_snapshot()
-            .sources()
-            .get_path(path)
-            .unwrap()
-            .bytes(),
+        session.source_snapshot().content(path).unwrap().bytes(),
         [0xff, 1, 2]
     );
-    assert_eq!(
-        edited_snapshot.sources().get_path(path).unwrap().bytes(),
-        [0xfe, 3, 4]
-    );
-    assert_eq!(
-        disk_snapshot.sources().get_path(path).unwrap().bytes(),
-        [0xff, 1, 2]
-    );
+    assert_eq!(edited_snapshot.content(path).unwrap().bytes(), [0xfe, 3, 4]);
+    assert_eq!(disk_snapshot.content(path).unwrap().bytes(), [0xff, 1, 2]);
 }
 
 #[tokio::test]
@@ -668,11 +651,8 @@ async fn external_binary_rebuild_updates_the_shared_snapshot() {
     let result = session.rebuild(&[path.into()], &pipeline).await.unwrap();
     assert!(result.delta.incremental);
     let updated = session.source_snapshot();
-    assert_eq!(updated.sources().get_path(path).unwrap().bytes(), [0xfe, 2]);
-    assert_eq!(
-        original.sources().get_path(path).unwrap().bytes(),
-        [0xff, 1]
-    );
+    assert_eq!(updated.content(path).unwrap().bytes(), [0xfe, 2]);
+    assert_eq!(original.content(path).unwrap().bytes(), [0xff, 1]);
     assert_eq!(updated.revision, original.revision + 1);
 }
 

@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 use std::hint::black_box;
 
 use criterion::{criterion_group, criterion_main, BenchmarkId, Criterion, Throughput};
-use salp_bundler::{transpile_typescript_module, ModuleOptions, SourceMapMode};
+use salp_bundler::{transpile_typescript, ModuleOptions, SourceMapMode};
 use salp_pipeline::ModuleContent;
 use salp_pipeline::TransformSession;
 use salp_project_config::BuildMode;
@@ -128,17 +128,16 @@ fn bench_typescript(c: &mut Criterion) {
             counter += 1;
             let path = format!("module_{counter}.ts");
             black_box(
-                transpile_typescript_module(&path, &source, false, SourceMapMode::Off).unwrap(),
+                transpile_typescript(&path, &source, false, SourceMapMode::Off, &[]).unwrap(),
             );
         });
     });
     // Warm the cache once, then measure hit path.
-    let _ = transpile_typescript_module("cached.ts", &source, false, SourceMapMode::Off).unwrap();
+    let _ = transpile_typescript("cached.ts", &source, false, SourceMapMode::Off, &[]).unwrap();
     group.bench_function("cache_hit", |b| {
         b.iter(|| {
             black_box(
-                transpile_typescript_module("cached.ts", &source, false, SourceMapMode::Off)
-                    .unwrap(),
+                transpile_typescript("cached.ts", &source, false, SourceMapMode::Off, &[]).unwrap(),
             );
         });
     });

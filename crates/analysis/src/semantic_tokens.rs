@@ -1,13 +1,13 @@
 //! Native semantic-token data and embedded-language merging.
 //! The LSP adapter owns result ids, deltas and wire serialization.
 
-use crate::queries::{BedrockCatalogInput, RequiresInput, SalpDatabase, SourceFile};
+use crate::queries::SalpDatabase;
 use lsp_types::{Position, Range, SemanticToken};
 use salp_bedrock_catalog::BedrockCatalog;
 use salp_mcfunction::McfunctionLanguageService;
 use salp_molang::MolangLanguageService;
 
-use salp_json::{JsonSource, JsonSourceToken, JsonSourceTokenKind};
+use salp_json::{JsonSourceToken, JsonSourceTokenKind};
 use salp_mcfunction::{McfunctionSource, ParsedEmbeddedMcfunction};
 
 #[cfg(test)]
@@ -17,37 +17,29 @@ use crate::documents::{
 };
 use crate::LineIndex;
 
-/// Inputs shared by the foreground and background token computations.
-pub(crate) struct TokenSources<'a> {
-    pub(crate) db: &'a SalpDatabase,
-    pub(crate) file: Option<SourceFile>,
-    pub(crate) requires: Option<RequiresInput>,
-    pub(crate) catalog: Option<BedrockCatalogInput>,
-    pub(crate) bedrock: &'a Option<BedrockCatalog>,
-    pub(crate) molang: &'a MolangLanguageService,
-    pub(crate) mcfunction: &'a McfunctionLanguageService,
-}
-
-/// The one semantic-token computation for a document version. Molang and
-/// `.lang` tokens come from salsa; JSON and mcfunction merge embedded
-/// languages over the completed document snapshot.
+/// The one semantic-token computation for a document version, over its
+/// completed snapshot. JSON and mcfunction merge their embedded languages.
 pub(crate) fn document_tokens(
-    sources: &TokenSources<'_>,
+    db: Option<&SalpDatabase>,
+    services: &crate::analysis::Services,
+    bedrock: &Option<BedrockCatalog>,
     document: &Document,
     range: Option<Range>,
 ) -> Box<[u32]> {
-    match document.language {
+    let file = document.input.map(|input| input.file);
+    // The document's text decides: URI aliases share one project input, but
+    // can have different buffers.
+    let data = match document.language {
         Language::Json | Language::Extension | Language::Mcfunction => {
-            let snapshot =
-                document.ensure_analysis_with_db(sources.bedrock, Some(sources.db), sources.file);
-            semantic_tokens_for_document_uncached(
+            let snapshot = document.ensure_analysis_with_db(bedrock, db, file);
+            return semantic_tokens_for_document_uncached(
                 &document.text,
                 snapshot,
-                sources.molang,
-                sources.mcfunction,
+                &services.molang,
+                &services.mcfunction,
                 range,
             )
-            .into_boxed_slice()
+            .into_boxed_slice();
         }
         // A script's tokens are TypeScript's; Salp adds its command strings'.
         Language::Script => {
@@ -55,37 +47,37 @@ pub(crate) fn document_tokens(
             if snapshot.embedded_mcfunction().is_empty() {
                 return Box::default();
             }
-            semantic_tokens_for_document_uncached(
+            return semantic_tokens_for_document_uncached(
                 &document.text,
                 snapshot,
-                sources.molang,
-                sources.mcfunction,
+                &services.molang,
+                &services.mcfunction,
                 range,
             )
-            .into_boxed_slice()
+            .into_boxed_slice();
         }
-        Language::Molang | Language::Lang | Language::Other => {
-            let data = sources
-                .file
-                .and_then(|file| {
-                    salsa::Cancelled::catch(std::panic::AssertUnwindSafe(|| {
-                        crate::queries::semantic_token_data(
-                            sources.db,
-                            file,
-                            sources.requires,
-                            sources.catalog,
-                        )
-                        .data
-                        .clone()
-                    }))
-                    .ok()
-                })
-                .unwrap_or_default();
-            match range {
-                Some(range) => filter_semantic_tokens(&data, &range).into_boxed_slice(),
-                None => data,
-            }
+        Language::Molang => {
+            let snapshot = document.ensure_analysis_with_db(bedrock, db, file);
+            let Some(parsed) = snapshot.molang() else {
+                return Box::default();
+            };
+            let tokens = services
+                .molang
+                .semantic_tokens_parsed(&document.text, parsed);
+            flatten_tokens(&tokens.data)
         }
+        Language::Lang => {
+            let snapshot = document.ensure_analysis_with_db(bedrock, db, file);
+            let Some(lang) = snapshot.lang() else {
+                return Box::default();
+            };
+            crate::queries::lang_tokens(&document.text, lang)
+        }
+        Language::Other => return Box::default(),
+    };
+    match range {
+        Some(range) => filter_semantic_tokens(&data, &range).into_boxed_slice(),
+        None => data.into_boxed_slice(),
     }
 }
 
@@ -524,7 +516,7 @@ pub(crate) fn merge_embedded_json_semantic_tokens(
         let inner = embedded.snapshot();
         let inner_tokens = json_semantic_tokens_from_tokens_for_range(
             &inner.source,
-            inner.json_tokens().unwrap_or(&[]),
+            inner.json_tokens().expect("embedded JSON index"),
             None,
             &inner.line_index,
         );
@@ -565,7 +557,7 @@ pub(crate) fn json_semantic_tokens(
 ) -> Vec<u32> {
     json_semantic_tokens_from_tokens_for_range(
         source,
-        &JsonSource::scan(source).tokens,
+        salp_json::JsonSourceIndex::scan(source).tokens(),
         range,
         lines,
     )
@@ -573,56 +565,67 @@ pub(crate) fn json_semantic_tokens(
 
 pub(crate) fn json_semantic_tokens_from_tokens_for_range(
     source: &str,
-    tokens: &[JsonSourceToken],
+    tokens: &salp_json::JsonTokens,
     range: Option<Range>,
     lines: &LineIndex,
 ) -> Vec<u32> {
     let byte_range = range
         .as_ref()
         .map(|r| line_range_to_byte_range_with_index(source, r, lines));
-    let tokens = if let Some(byte_range) = byte_range.as_ref() {
-        let start = tokens.partition_point(|token| token.range.end <= byte_range.start);
-        let end = tokens.partition_point(|token| token.range.start < byte_range.end);
-        &tokens[start.min(end)..end]
-    } else {
-        tokens
-    };
+    let mut bounds = 0..tokens.len();
+    if let Some(range) = &byte_range {
+        bounds.end = tokens.partition_point(|t| t.range.start < range.end);
+        bounds.start = tokens
+            .partition_point(|t| t.range.end <= range.start)
+            .min(bounds.end);
+    }
+    let tokens = tokens.iter().take(bounds.end).skip(bounds.start);
     let directives = salp_json::TransformerComment::discover(source)
         .map(|comment| comment.tokens(source))
         .unwrap_or_default();
-    let mut spans = Vec::new();
-    // Tokens arrive in source order, so one forward cursor finds every line.
+    // The lexer and transformer scanner both emit in source order. Write
+    // LSP deltas as we walk instead of collecting and sorting absolute spans.
     let mut lines = lines.cursor();
-    for token in tokens {
-        json_highlights(source, token, &directives, |span, kind| {
-            push_json_semantic_token_line_spans(
-                source,
-                &mut lines,
-                &span,
-                kind,
-                byte_range.as_ref(),
-                &mut spans,
-            );
-        });
-    }
-    spans.sort_by_key(|span| (span.0, span.1));
     let mut previous_line = 0;
     let mut previous_start = 0;
-    let mut data = Vec::new();
-    for (line, start, length, kind) in spans {
-        data.extend([
-            line - previous_line,
-            if line == previous_line {
-                start - previous_start
-            } else {
-                start
-            },
-            length,
-            kind,
-            0,
-        ]);
-        previous_line = line;
-        previous_start = start;
+    let mut data = Vec::with_capacity(tokens.len() * 2);
+    for token in tokens {
+        json_highlights(source, &token, &directives, |span, kind| {
+            let start = span.start.min(source.len());
+            let end = span.end.min(source.len());
+            if start >= end {
+                return;
+            }
+            let start_line = lines.line(start);
+            let end_line = lines.line(end);
+            for line in start_line..=end_line {
+                let bounds = if line == end_line {
+                    lines.bounds()
+                } else {
+                    lines.index().line_start(line)..lines.index().line_end(line)
+                };
+                let segment = start.max(bounds.start)..end.min(bounds.end);
+                if segment.is_empty()
+                    || byte_range
+                        .as_ref()
+                        .is_some_and(|r| !byte_spans_intersect(&segment, r))
+                {
+                    continue;
+                }
+                let column = lines.column(line, segment.start);
+                let length = lines.column(line, segment.end) - column;
+                push_delta_token(
+                    &mut data,
+                    &mut previous_line,
+                    &mut previous_start,
+                    line as u32,
+                    column,
+                    length,
+                    kind,
+                    0,
+                );
+            }
+        });
     }
     data
 }
@@ -671,45 +674,6 @@ fn json_highlights(
         _ => return,
     };
     emit(token.range.clone(), kind);
-}
-
-pub(crate) fn push_json_semantic_token_line_spans(
-    source: &str,
-    lines: &mut salp_text::LineCursor<'_>,
-    token_range: &std::ops::Range<usize>,
-    token_type: u32,
-    requested_range: Option<&std::ops::Range<usize>>,
-    spans: &mut Vec<(u32, u32, u32, u32)>,
-) {
-    let start = token_range.start.min(source.len());
-    let end = token_range.end.min(source.len());
-    if start >= end {
-        return;
-    }
-
-    let start_line = lines.line(start);
-    let end_line = lines.line(end);
-    for line in start_line..=end_line {
-        let index = lines.index();
-        let segment_start = start.max(index.line_start(line));
-        let segment_end = end.min(index.line_end(line));
-        let segment = segment_start..segment_end;
-        if segment.is_empty()
-            || requested_range.is_some_and(|range| !byte_spans_intersect(&segment, range))
-        {
-            continue;
-        }
-
-        // The segment lies on `line`, so only its columns are needed.
-        let start_column = lines.column(line, segment.start);
-        let end_column = lines.column(line, segment.end);
-        spans.push((
-            line as u32,
-            start_column,
-            end_column.saturating_sub(start_column),
-            token_type,
-        ));
-    }
 }
 
 /// Merge host JSON tokens with embedded Molang tokens while preserving the

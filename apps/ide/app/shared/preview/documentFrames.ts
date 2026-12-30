@@ -1,5 +1,4 @@
-import { Strings } from '@salpland/columns'
-import { Tape, type Source } from '@salpland/json-source/tape'
+import type { TextEdit } from '@salpland/json-source/tape'
 import type { Text } from '@salpland/pegea/document'
 import type { AssetChange, AssetKind } from '@salpland/asset-source'
 
@@ -7,50 +6,17 @@ import type { AssetChange, AssetKind } from '@salpland/asset-source'
 type PreviewSnapshot = {
   readonly revision: number
   readonly source: string
-  readonly text?: Text
-  readonly sourceEdit?: { base?: number; from: number; to: number; added: number }
 }
-export type PreviewDocument = { snapshot(): PreviewSnapshot; previewSnapshot?(): PreviewSnapshot }
-
-/** Only a subscriber asking for JSON creates a tape. Weak ownership also
- * lets closing a background resource release its text and parsed branches. */
-export function createDraftReader() {
-  interface State {
-    revision: number
-    readonly tape: Tape<Source>
-    readonly names: Strings
-    value: unknown
-  }
-  const states = new WeakMap<PreviewDocument, State>()
-  return async (document: PreviewDocument, snapshot: PreviewSnapshot) => {
-    const text = snapshot.text ?? snapshot.source
-    const state = states.get(document)
-    const revision = snapshot.revision
-    if (
-      !state ||
-      revision < state.revision ||
-      state.names.size > Math.max(1024, state.tape.count * 2)
-    ) {
-      const names = new Strings()
-      const tape = new Tape<Source>(text, names)
-      const value = tape.snapshot()
-      if (!state || revision > state.revision)
-        states.set(document, { revision, tape, names, value })
-      return value
-    }
-    const { tape } = state
-    if (revision !== state.revision) {
-      const edit = snapshot.sourceEdit
-      const change =
-        edit && (edit.base ?? revision - 1) === state.revision
-          ? { from: edit.from, to: edit.to, insert: { length: edit.added } }
-          : { from: 0, to: tape.text.length, insert: text }
-      state.revision = revision
-      if (tape.update(text, [change])) state.value = tape.snapshot(state.value)
-    }
-    if (tape.isBroken) throw new SyntaxError('Incomplete JSONC')
-    return state.value
-  }
+/** A snapshot of a text that editors share, and what is new since the last one. */
+export type DocumentSnapshot = PreviewSnapshot & {
+  readonly text: Text
+  /** The version of the document, which goes up with every edit of its text. */
+  readonly version: number
+  readonly sourceEdit?: TextEdit
+}
+export type PreviewDocument = {
+  snapshot(): PreviewSnapshot
+  previewSnapshot?(): DocumentSnapshot
 }
 
 /** A single immutable revision can feed several panels, including timeline and Play.
@@ -99,7 +65,7 @@ export function parsePreviewChange(
 
 export function createDocumentFrames(
   current: (path: string) => PreviewDocument | undefined,
-  publish: (path: string, snapshot: PreviewSnapshot) => void,
+  publish: (path: string, snapshot: PreviewSnapshot | DocumentSnapshot) => void,
   request: (callback: FrameRequestCallback) => number = callback => requestAnimationFrame(callback),
   cancel: (id: number) => void = id => cancelAnimationFrame(id)
 ) {

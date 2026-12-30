@@ -1,7 +1,7 @@
 //! Lint domain: one engine for the CLI, desktop and browser hosts.
 //!
 //! When a language session is open for the project, language rules run on its
-//! salsa database (open editor buffers included) instead of indexing the
+//! snapshot (open editor buffers included) instead of indexing the
 //! project a second time.
 
 use salp_lint::{LanguageBackend, LintEnvironment};
@@ -10,7 +10,7 @@ use salp_protocol::{
 };
 
 use crate::error;
-use crate::host::{Host, ProjectAdmit};
+use crate::host::{AdmittedProject, Host, ProjectAdmit};
 use crate::Service;
 
 pub(crate) async fn handle<H: Host>(
@@ -28,69 +28,88 @@ pub(crate) async fn handle<H: Host>(
     }
 }
 
+impl<H: Host> Service<H> {
+    /// Lint saved files with the supplied overlays, independent of open editor sessions.
+    pub async fn lint_saved(&self, request: LintRunRequest) -> Result<LintReport, HostError> {
+        let (project, environment) = self.lint_input(&request)?;
+        self.lint_with(request, project, environment, None).await
+    }
+
+    fn lint_input(
+        &self,
+        run: &LintRunRequest,
+    ) -> Result<(AdmittedProject, LintEnvironment), HostError> {
+        let project = self.host.admit_project(&run.root_path)?;
+        let environment = LintEnvironment {
+            root_uri: self.host.lsp_root_uri(&run.root_path),
+        };
+        Ok((project, environment))
+    }
+
+    async fn lint_with(
+        &self,
+        run: LintRunRequest,
+        project: AdmittedProject,
+        environment: LintEnvironment,
+        backend: Option<&mut dyn LanguageBackend>,
+    ) -> Result<LintReport, HostError> {
+        #[cfg(all(feature = "build", feature = "language"))]
+        let builder = Some(crate::speculation::CheckBuild::new(
+            &self.host,
+            &run.root_path,
+        )?);
+        #[cfg(all(feature = "build", feature = "language"))]
+        let builder = builder
+            .as_ref()
+            .map(|builder| builder as &dyn salp_lint::ProjectBuilder);
+        #[cfg(not(all(feature = "build", feature = "language")))]
+        let builder = None;
+
+        salp_lint::run(
+            project.source_fs.as_ref(),
+            &run,
+            &environment,
+            backend,
+            builder,
+        )
+        .await
+        .map_err(|error| match error {
+            salp_lint::LintError::Unavailable(_) => HostError::unsupported(error.to_string()),
+            salp_lint::LintError::Config(_) => error::invalid(error),
+            other => error::internal(other),
+        })
+    }
+}
+
 /// `open_editors` checks an open language session's text instead of saved files.
 pub(crate) async fn run<H: Host>(
     service: &Service<H>,
     run: LintRunRequest,
     open_editors: bool,
 ) -> Result<LintReport, HostError> {
-    let host = &service.host;
-    let project = host.admit_project(&run.root_path)?;
-    let environment = LintEnvironment {
-        root_uri: host.lsp_root_uri(&run.root_path),
-    };
-
     #[cfg(feature = "language")]
-    let mut backend = if open_editors && run.runs(LintCategory::Language) {
-        session::SessionBackend::open(
-            host,
+    if open_editors && run.runs(LintCategory::Language) {
+        let (project, environment) = service.lint_input(&run)?;
+        let mut backend = session::SessionBackend::open(
+            &service.host,
             &service.state.languages,
             &project.source_id,
             &environment.root_uri,
         )
-        .await?
-    } else {
-        None
-    };
-    #[cfg(feature = "language")]
-    let backend = backend
-        .as_mut()
-        .map(|backend| backend as &mut dyn LanguageBackend);
+        .await?;
+        let backend = backend
+            .as_mut()
+            .map(|backend| backend as &mut dyn LanguageBackend);
+        return service.lint_with(run, project, environment, backend).await;
+    }
     #[cfg(not(feature = "language"))]
-    let backend: Option<&mut dyn LanguageBackend> = {
-        let _ = (LintCategory::Language, open_editors);
-        None
-    };
-
-    #[cfg(all(feature = "build", feature = "language"))]
-    let builder = Some(crate::speculation::CheckBuild::new(host, &run.root_path)?);
-    #[cfg(all(feature = "build", feature = "language"))]
-    let builder = builder
-        .as_ref()
-        .map(|builder| builder as &dyn salp_lint::ProjectBuilder);
-    #[cfg(not(all(feature = "build", feature = "language")))]
-    let builder = None;
-
-    salp_lint::run(
-        project.source_fs.as_ref(),
-        &run,
-        &environment,
-        backend,
-        builder,
-    )
-    .await
-    .map_err(|error| match error {
-        salp_lint::LintError::Unavailable(_) => HostError::unsupported(error.to_string()),
-        salp_lint::LintError::Config(_) => error::invalid(error),
-        other => error::internal(other),
-    })
+    let _ = (LintCategory::Language, open_editors);
+    service.lint_saved(run).await
 }
 
 #[cfg(feature = "language")]
 mod session {
-    use salp_lint::{
-        content_hash, BoxFuture, LanguageAnalysis, LanguageBackend, LanguageInventory,
-    };
+    use salp_lint::{BoxFuture, LanguageAnalysis, LanguageBackend, LanguageInventory};
     use salp_protocol::{ErrorCode, HostError};
 
     use crate::host::Host;
@@ -130,7 +149,7 @@ mod session {
             let files = sources
                 .into_iter()
                 .map(|(path, source)| {
-                    let hash = content_hash(&source);
+                    let hash = salp_lint::hash_revision(&source);
                     (path, hash)
                 })
                 .collect();

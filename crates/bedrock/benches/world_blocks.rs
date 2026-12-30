@@ -1,6 +1,7 @@
 use criterion::{criterion_group, criterion_main, Criterion};
 use salp_bedrock::{WorldBlockLibrary, WorldBlockSources};
 use std::hint::black_box;
+use std::sync::Arc;
 
 const VANILLA_BLOCKS: &str = r#"{
   "format_version": [1, 1, 0],
@@ -35,18 +36,24 @@ const PACK_TERRAIN: &str = r#"{
 
 fn world_block_benchmarks(c: &mut Criterion) {
     let vanilla = WorldBlockSources {
-        client_blocks: vec![("resource_pack/blocks.json".into(), VANILLA_BLOCKS.into())],
+        client_blocks: vec![(
+            "resource_pack/blocks.json".into(),
+            Arc::new(salp_json::JsonDocument::parse(VANILLA_BLOCKS)),
+        )],
         terrain: vec![(
             "resource_pack/textures/terrain_texture.json".into(),
-            VANILLA_TERRAIN.into(),
+            Arc::new(salp_json::JsonDocument::parse(VANILLA_TERRAIN)),
         )],
         ..WorldBlockSources::default()
     };
     let pack = WorldBlockSources {
-        blocks: vec![("pack/blocks/preview.json".into(), PACK_BLOCKS.into())],
+        blocks: vec![(
+            "pack/blocks/preview.json".into(),
+            Arc::new(salp_json::JsonDocument::parse(PACK_BLOCKS)),
+        )],
         terrain: vec![(
             "pack/textures/terrain_texture.json".into(),
-            PACK_TERRAIN.into(),
+            Arc::new(salp_json::JsonDocument::parse(PACK_TERRAIN)),
         )],
         ..WorldBlockSources::default()
     };

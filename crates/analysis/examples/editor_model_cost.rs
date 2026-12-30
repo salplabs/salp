@@ -1,6 +1,5 @@
 //! Manual editor-model cost probe; reports observations, never timing assertions.
 use salp_analysis::{Analysis, WorkspaceFileEntry, WorkspaceSnapshot};
-use std::sync::Arc;
 use std::time::Instant;
 
 fn main() {
@@ -15,7 +14,7 @@ fn main() {
             files: vec![WorkspaceFileEntry {
                 bytes: None,
                 path: "BP/entities/demo.json".into(),
-                source: Arc::from(source),
+                source: salp_json::Revision::from(source),
             }],
             revision: 0,
         })

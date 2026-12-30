@@ -225,11 +225,11 @@ fn embedded_json_completion(
         },
     );
     JsonCompletionResult {
-        items: embedded.map_completion_items(
+        items: crate::completion::CompletionItems::Items(embedded.map_completion_items(
             text,
             &request.document.effective_snapshot().line_index,
-            items.items,
-        ),
+            items.items.into_vec(),
+        )),
         is_incomplete: items.is_incomplete,
     }
 }

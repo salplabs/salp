@@ -81,7 +81,7 @@ fn views_borrow_text_and_comments_from_a_send_document() {
     let source: std::sync::Arc<str> = "VARIABLE.X='a\\\'b';// note".into();
     let parsed = salp_molang::parse_shared(source.clone());
     assert!(std::sync::Arc::ptr_eq(
-        parsed.expression.source_arc(),
+        parsed.expression.revision().materialize_arc(),
         &source
     ));
     assert_eq!(std::mem::size_of::<salp_molang::ast::Node>(), 24);

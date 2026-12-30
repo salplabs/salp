@@ -1,4 +1,4 @@
-//! Immutable Bedrock project view materialized from Salsa file queries.
+//! Immutable Bedrock project view shared by the workspace and standalone sessions.
 
 use salp_bedrock_catalog::{BedrockProjectSettings, PackRoots};
 
@@ -63,11 +63,32 @@ fn bundled_script_modules() -> &'static [RawScriptModule] {
     })
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct BedrockProjectFile {
     /// Path relative to the project root, using `/` separators.
     pub path: String,
-    pub source: Arc<str>,
+    #[serde(with = "file_text")]
+    pub source: salp_json::Revision,
+}
+
+mod file_text {
+    use salp_json::Revision;
+    use serde::{Deserialize, Deserializer, Serializer};
+
+    pub fn serialize<S: Serializer>(text: &Revision, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(text)
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Revision, D::Error> {
+        String::deserialize(deserializer).map(Revision::from)
+    }
+}
+
+impl Hash for BedrockProjectFile {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        self.path.hash(state);
+        self.source.hash(state);
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -142,11 +163,6 @@ impl TranslationFile {
     pub(crate) fn iter(&self) -> impl Iterator<Item = BedrockTranslationView<'_>> {
         (0..self.entries.len()).map(|index| self.entry(index))
     }
-    pub(crate) fn keys(&self) -> impl Iterator<Item = &str> {
-        self.entries
-            .iter()
-            .map(|&id| self.document.entry(id as usize).key())
-    }
 }
 impl PartialEq for TranslationFile {
     fn eq(&self, other: &Self) -> bool {
@@ -172,11 +188,8 @@ pub struct BedrockLanguageFile {
     pub locale: String,
 }
 
-/// Cross-file facts materialized from Salsa file queries. File bodies and
-/// parsed documents stay behind per-file queries, so an edit that changes no
-/// fact below yields an equal index and Salsa keeps every dependent result.
-/// This contains no mutation, invalidation, hydration state, or independently
-/// maintained cache.
+/// Immutable cross-file facts, independent of the source owner. Consumers can
+/// keep this snapshot while a session installs a newer set of declarations.
 #[derive(Debug, Clone)]
 pub struct BedrockProjectIndex {
     settings: BedrockProjectSettings,
@@ -212,7 +225,7 @@ pub struct BedrockProjectIndex {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct BedrockLanguageInputs {
     pub(crate) documents: BTreeMap<String, Arc<crate::LangDocument>>,
-    pub(crate) catalogs: BTreeMap<String, Arc<str>>,
+    pub(crate) catalogs: BTreeMap<String, salp_json::Revision>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Hash)]
@@ -276,8 +289,7 @@ impl ProjectTranslations {
     }
 }
 
-/// The parts of a [`BedrockProjectIndex`], each shared with the Salsa query
-/// that derived it.
+/// Shared parts of a [`BedrockProjectIndex`].
 pub(crate) struct BedrockProjectIndexParts {
     pub(crate) settings: BedrockProjectSettings,
     pub(crate) pack_roots: PackRoots,
@@ -370,7 +382,7 @@ impl BedrockProjectIndex {
             has_scripts,
         } = parts;
         Self {
-            event_uses_open: unbuilt.may_use(Some(crate::index_queries::EVENT_USE_KEYS)),
+            event_uses_open: unbuilt.may_use(Some(crate::index_facts::EVENT_USE_KEYS)),
             unbuilt,
             settings,
             pack_roots,
@@ -613,8 +625,7 @@ impl BedrockProjectIndex {
         Self::build_with_roots(settings, files, PackRoots::default())
     }
 
-    /// Materialize an immutable index using the same Salsa queries as live
-    /// sessions. Use [`crate::ProjectIndexSession`] when file bodies, feature
+    /// Materialize an immutable index, by the same rules as live sessions. Use [`crate::ProjectIndexSession`] when file bodies, feature
     /// groups or jigsaw packs are needed as well.
     pub fn build_with_roots(
         settings: BedrockProjectSettings,
@@ -957,13 +968,13 @@ impl BedrockProjectIndex {
 
     /// Share an immutable snapshot of the existing project and lightning index.
     /// No schemas are generated. Validators and completion share a semantic
-    /// context retained by Salsa while its indexed facts remain unchanged.
+    /// context kept while its indexed facts remain unchanged.
     pub fn schema_context(&self) -> Arc<crate::BedrockSchemaContext> {
         Arc::clone(&self.context)
     }
 
     /// Overlay an already-indexed project document using its stored lightning
-    /// entry, avoiding per-file Salsa memoization and re-extraction during
+    /// entry, avoiding per-file memoization and re-extraction during
     /// parallel workspace sweeps.
     pub fn schema_context_for_indexed(
         &self,
@@ -997,7 +1008,7 @@ impl BedrockProjectIndex {
         let root = match document {
             Some(root) => Some(root),
             None if !active.source.is_empty() => {
-                parsed = salp_json::JsonDocument::parse(Arc::clone(&active.source));
+                parsed = salp_json::JsonDocument::parse(active.source.clone());
                 parsed.is_tolerant().then(|| parsed.root()).flatten()
             }
             None => None,
@@ -1108,7 +1119,7 @@ fn catalog_values<T>(
     if let Some(values) = slot.get() {
         return Some(values);
     }
-    let catalog = crate::index_queries::indexing_catalog()?;
+    let catalog = crate::index_facts::indexing_catalog()?;
     Some(slot.get_or_init(|| build(catalog)))
 }
 
@@ -1148,7 +1159,7 @@ pub fn indexes_binary_contents(path: &str) -> bool {
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn lightning_entry_for_file(
     path: &str,
-    source: &Arc<str>,
+    source: &salp_syntax::Revision,
     catalog: &BedrockCatalog,
     file_type: &str,
     pack_roots: &PackRoots,
@@ -1382,7 +1393,7 @@ pub(crate) fn compile_group_tables(
         .iter()
         .map(|(_, target)| target)
         .filter(|(kind, key)| {
-            !(crate::index_queries::EVENT_USE_KEYS.contains(&key.as_str())
+            !(crate::index_facts::EVENT_USE_KEYS.contains(&key.as_str())
                 || kind == "flipbookTexture" && key == "texture")
         })
         .cloned()
@@ -1597,38 +1608,33 @@ fn union_find_nodes(
 }
 
 pub(crate) fn file_contribution(
-    file: &BedrockProjectFile,
-    lang: Option<&Arc<crate::LangDocument>>,
+    path: &str,
+    document: Arc<crate::LangDocument>,
 ) -> FileIndexContribution {
     let mut contribution = FileIndexContribution::default();
-    if ends_with_ignore_ascii_case(&file.path, ".lang") {
-        let document = lang
-            .cloned()
-            .unwrap_or_else(|| Arc::new(crate::LangDocument::parse(Arc::clone(&file.source))));
-        // Each key's last entry, in key order: the last of each run of the
-        // document's key order, which keeps a key's entries in file order.
-        let order = document.key_order();
-        let key = |index: u32| document.entry(index as usize).key();
-        let entries: Vec<u32> = order
-            .iter()
-            .enumerate()
-            .filter(|&(at, &index)| {
-                order
-                    .get(at + 1)
-                    .is_none_or(|&next| key(next) != key(index))
-            })
-            .map(|(_, &index)| index)
-            .collect();
-        if entries.is_empty() {
-            return contribution;
-        }
-        contribution.translations = Some(Arc::new(TranslationFile {
-            document,
-            entries,
-            path: normalize_slashes(&file.path),
-            locale: lang_locale(&file.path),
-        }));
+    // Each key's last entry, in key order: the last of each run of the
+    // document's key order, which keeps a key's entries in file order.
+    let order = document.key_order();
+    let key = |index: u32| document.entry(index as usize).key();
+    let entries: Vec<u32> = order
+        .iter()
+        .enumerate()
+        .filter(|&(at, &index)| {
+            order
+                .get(at + 1)
+                .is_none_or(|&next| key(next) != key(index))
+        })
+        .map(|(_, &index)| index)
+        .collect();
+    if entries.is_empty() {
+        return contribution;
     }
+    contribution.translations = Some(Arc::new(TranslationFile {
+        document,
+        entries,
+        path: normalize_slashes(path),
+        locale: lang_locale(path),
+    }));
     contribution
 }
 

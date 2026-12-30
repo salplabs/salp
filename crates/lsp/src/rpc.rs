@@ -72,10 +72,6 @@ pub(crate) fn invalid_params(id: Option<Value>) -> Vec<Value> {
     error_response(id, -32602, "invalid parameters")
 }
 
-pub(crate) fn request_key(id: &Value) -> String {
-    serde_json::to_string(id).unwrap_or_else(|_| id.to_string())
-}
-
 pub(crate) fn decode<T: DeserializeOwned>(value: Value) -> Result<T, serde_json::Error> {
     serde_json::from_value(value)
 }

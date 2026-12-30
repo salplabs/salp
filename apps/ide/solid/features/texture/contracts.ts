@@ -35,6 +35,8 @@ export type TexturePaneModel = {
   commands: {
     panelCache?: EditorPanelCachePort
     resource(): TextureResource | TextureSetResource | undefined
+    viewState(): Readonly<Record<string, unknown>> | null | undefined
+    updateViewState(edit: (draft: Record<string, unknown>) => void): void
     isCurrent(): boolean
     emit<K extends keyof ImageEditPanelEmits>(event: K, ...args: ImageEditPanelEmits[K]): void
     connect(handle: EditorPaneHandle, panels: EditorPanelLayoutModel): () => void

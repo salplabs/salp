@@ -140,11 +140,7 @@ async fn image<H: Host + ?Sized>(
                 _ => reference,
             })
             .map(str::to_owned);
-        let layer = std::sync::Arc::clone(
-            &index(host, state, std::sync::Arc::clone(&pack))
-                .await?
-                .layer,
-        );
+        let layer = index(host, state, std::sync::Arc::clone(&pack)).await?;
         reference.and_then(|reference| {
             salp_bedrock::Layers::new(None, Some(&layer))
                 .texture_file(&reference)

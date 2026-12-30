@@ -1,11 +1,11 @@
 //! Parses shared by every database of one workspace root.
 //!
 //! The build and language engines of one root run on separate database
-//! instances, but read the same text allocations (the workspace source owner
-//! hands both the same `Arc<str>`). The store maps a source allocation to
+//! instances, but read the same revisions (the workspace source owner
+//! hands both the same `Revision`). The store maps a source allocation to
 //! the live parse of it, so whichever engine parses a revision first, the
 //! other reuses that document instead of parsing again. Entries are weak:
-//! the store keeps nothing alive; a parse lives as long as a memo or a
+//! the store keeps nothing alive; a parse lives as long as a database or a
 //! module holds it. Keys are allocation addresses validated against the
 //! document's own source, so equal text in another allocation is a miss,
 //! never a wrong hit.
@@ -27,7 +27,7 @@ use salp_json::JsonDocument;
 
 #[derive(Default)]
 pub struct ArtifactStore {
-    json: Mutex<BTreeMap<(usize, usize), Weak<JsonDocument>>>,
+    json: Mutex<BTreeMap<usize, Weak<JsonDocument>>>,
     inserted: AtomicUsize,
     hits: AtomicUsize,
     next_output_ticket: AtomicU64,
@@ -59,13 +59,13 @@ pub struct EffectiveOutput {
     pub path: String,
     /// The output as JSON text: its own source when it is an unwritten
     /// document, else written once from the edited value.
-    pub text: Arc<str>,
+    pub text: crate::Revision,
     /// The authored text the output was built from, so a consumer can tell
     /// whether it is fresh for the text it holds.
-    pub authored: Option<Arc<str>>,
+    pub authored: Option<crate::Revision>,
     /// Every other source it read (dependencies, its generator), with the
     /// text read: the output is stale once any of them changes or goes.
-    pub inputs: Vec<(String, Arc<str>)>,
+    pub inputs: Vec<(String, crate::Revision)>,
     /// It read more than its recorded inputs (a directory listing, a
     /// project-global plugin): coarse provenance, stale after any edit.
     pub global: bool,
@@ -152,19 +152,15 @@ impl PartialEq for ArtifactStore {
 }
 impl Eq for ArtifactStore {}
 
-fn key(source: &Arc<str>) -> (usize, usize) {
-    (Arc::as_ptr(source).cast::<u8>() as usize, source.len())
-}
-
 impl ArtifactStore {
     pub fn new() -> Arc<Self> {
         Arc::new(Self::default())
     }
 
-    /// The live parse of exactly this allocation.
-    pub fn json(&self, source: &Arc<str>) -> Option<Arc<JsonDocument>> {
-        let document = self.json.lock().ok()?.get(&key(source))?.upgrade()?;
-        if !Arc::ptr_eq(document.shared_source(), source) {
+    /// The live parse of exactly this revision, even if its pieces have since been joined.
+    pub fn json(&self, source: &crate::Revision) -> Option<Arc<JsonDocument>> {
+        let document = self.json.lock().ok()?.get(&source.identity())?.upgrade()?;
+        if !document.revision().same(source) {
             return None;
         }
         self.hits.fetch_add(1, Ordering::Relaxed);
@@ -175,7 +171,7 @@ impl ArtifactStore {
         let Ok(mut json) = self.json.lock() else {
             return;
         };
-        json.insert(key(document.shared_source()), Arc::downgrade(document));
+        json.insert(document.revision().identity(), Arc::downgrade(document));
         // Drop dead entries now and then, so the map tracks live parses.
         if self.inserted.fetch_add(1, Ordering::Relaxed) % 256 == 255 {
             json.retain(|_, document| document.strong_count() > 0);
@@ -358,16 +354,27 @@ impl ArtifactStore {
     }
 }
 
-/// The store a database shares with the other engines of its root.
-#[salsa::input(singleton)]
-pub struct SharedArtifacts {
-    #[returns(ref)]
-    pub store: Arc<ArtifactStore>,
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn recording_an_edit_does_not_join_the_buffer_for_a_weak_entry() {
+        let store = ArtifactStore::new();
+        let base = Arc::new(JsonDocument::parse(format!(r#"["{}"]"#, "a".repeat(8192))));
+        store.insert_json(&base);
+        let next = base.revision().replace(20..20, "x").unwrap();
+        let (doc, _, _) = base.reparse_revision(next.clone(), None).unwrap();
+        let edited = Arc::new(doc);
+        store.insert_json(&edited);
+        assert!(Arc::ptr_eq(&edited, &store.json(&next).unwrap()));
+        assert!(next.contiguous().is_none());
+        assert!(Arc::ptr_eq(&base, &store.json(base.revision()).unwrap()));
+        assert!(store.json(&crate::Revision::from(next.as_ref())).is_none());
+        assert!(Arc::ptr_eq(&edited, &store.json(&next).unwrap()));
+        drop(edited);
+        assert!(store.json(&next).is_none());
+    }
 
     #[test]
     fn a_newer_publication_or_retirement_rejects_older_preparations() {

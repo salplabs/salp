@@ -1,12 +1,11 @@
 import {
   isJsonEditorBudgetError,
   requestJsonEditorCompletionPage,
-  requestJsonEditorModels,
-  type JsonEditorModel,
+  requestJsonEditorViews,
+  type JsonEditorView,
   type LanguageServerConnection
 } from '@salpland/ide-runtime/browser'
 import {
-  emptyFormSchema,
   formIssuesByPointer,
   formIssuesFromLsp,
   formSchemaFromEditorModel,
@@ -35,7 +34,7 @@ const MOST_GROUPS = 32
 const FIRST_RETRIES = [80, 160, 320, 640, 1200, 2400, 4000, 7000]
 const RETRIES = [80, 160, 240]
 
-type Answer = JsonEditorModel | null
+type Answer = JsonEditorView<FormSchema> | null
 
 /**
  * Asks the language server what the visible groups of a form can have, and what is wrong in them.
@@ -49,7 +48,7 @@ export class FormSchemas {
   isWaiting = false
   onWaiting: ((isWaiting: boolean) => void) | undefined
 
-  private server: FormServer = {}
+  server: FormServer = {}
   private requests = new AbortController()
   private stops: (() => void)[] = []
   private timer: ReturnType<typeof setTimeout> | undefined
@@ -252,35 +251,40 @@ export class FormSchemas {
       this.wait(false)
     }
     this.attempt = 0
-    this.take(ids, answers, version)
+    this.take(ids, pointers, answers, version)
     this.answered = this.server
     // What has changed or come into view in the meantime is next.
     if (!this.timer) this.askIn(version === form.document.version ? 0 : EDIT_PAUSE_MS)
   }
 
-  private take(ids: readonly number[], answers: readonly Answer[], version: number): void {
-    const { form } = this
-    const models = answers.map((model, index): FormSchema | null => {
-      if (!model) return null
-      const schema = formSchemaFromEditorModel(model)
-      const entry = form.entryOf(ids[index]!)
-      return entry >= 0 && form.tape.kind(entry) === ARRAY ? listOf(schema) : schema
-    })
-    form.setModels(ids, models, version)
+  private take(
+    ids: readonly number[],
+    pointers: readonly string[],
+    answers: readonly Answer[],
+    version: number
+  ): void {
     // Without a client, nobody publishes problems, so they come with the root.
-    const root = answers.find(answer => answer?.pointer === '')
-    if (!this.server.client && root) form.setIssues(formIssuesByPointer(root.diagnostics ?? []))
+    const root = !this.server.client && answers[pointers.indexOf('')]
+    this.form.setModels(
+      ids,
+      answers.map(answer => answer && answer.view),
+      version,
+      root ? formIssuesByPointer(root.diagnostics ?? []) : undefined
+    )
   }
 
   /** The server has one budget for a question, so what is too much together may work in halves. */
   private async request(pointers: readonly string[], signal: AbortSignal): Promise<Answer[]> {
     const { connection, uri, client } = this.server
     try {
-      return await requestJsonEditorModels(connection!, uri!, pointers, signal, {
-        recursive: false,
-        skipValidation: !!client,
-        beforeIndexed: true
-      })
+      return await requestJsonEditorViews(
+        connection!,
+        uri!,
+        pointers,
+        formSchemaFromEditorModel,
+        signal,
+        { recursive: false, skipValidation: !!client, beforeIndexed: true }
+      )
     } catch (error) {
       if (signal.aborted || !isJsonEditorBudgetError(error)) throw error
       if (pointers.length === 1) return [null]
@@ -326,14 +330,4 @@ export class FormSchemas {
     this.disconnect()
     this.requests.abort()
   }
-}
-
-/** The server describes the items of a list, and a form wants the list around them. */
-const lists = new WeakMap<FormSchema, FormSchema>()
-
-function listOf(items: FormSchema): FormSchema | null {
-  if (!items.properties.length && !items.dynamic) return null
-  let list = lists.get(items)
-  if (!list) lists.set(items, (list = emptyFormSchema({ types: ['array'], items })))
-  return list
 }

@@ -13,18 +13,11 @@ pub fn open_worlds_with_packs(packs: &[String]) -> usize {
 }
 
 fn open_worlds_in(roots: &[PathBuf], packs: &[String], guess: bool) -> usize {
-    // Worlds list development packs like all others.
-    let has_pack = |world: &Path| {
-        ["world_behavior_packs.json", "world_resource_packs.json"]
-            .iter()
-            .filter_map(|name| std::fs::read_to_string(world.join(name)).ok())
-            .any(|list| {
-                let list = list.to_ascii_lowercase();
-                packs.iter().any(|pack| list.contains(pack))
-            })
-    };
+    let packs = packs.iter().map(String::as_str).collect();
     let open = open_in(roots, guess);
-    open.iter().filter(|world| has_pack(world)).count()
+    open.iter()
+        .filter(|world| crate::membership::uses_pack(world, &packs))
+        .count()
 }
 
 fn open_in(roots: &[PathBuf], guess: bool) -> Vec<PathBuf> {

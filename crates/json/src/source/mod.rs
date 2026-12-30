@@ -16,6 +16,8 @@ use std::ops::Range;
 mod document;
 mod format;
 mod index;
+mod table;
+pub use table::JsonTokens;
 mod path;
 
 #[cfg(test)]

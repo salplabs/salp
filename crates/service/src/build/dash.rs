@@ -223,7 +223,7 @@ impl DashBuild {
     pub(crate) fn effective_outputs(
         &self,
         built: Vec<EffectiveOutput>,
-        saved: impl Fn(&Utf8Path) -> Option<Arc<str>>,
+        saved: impl Fn(&Utf8Path) -> Option<salp_source::Revision>,
     ) -> Vec<EffectiveOutput> {
         let mut outputs: BTreeMap<_, _> = self
             .stage

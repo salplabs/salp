@@ -66,7 +66,7 @@ export async function showDefinition(
     const action = document.createElement('button')
     action.type = 'button'
     action.className =
-      'shrink-0 rounded-md px-2 py-1 outline-none hover:bg-[var(--salp-state-hover)] focus-visible:bg-[var(--salp-state-focus)]'
+      'shrink-0 cursor-pointer rounded-md px-2 py-1 outline-none hover:bg-[var(--salp-state-hover)] focus-visible:bg-[var(--salp-state-focus)]'
     action.textContent = name
     action.onclick = run
     return action
@@ -79,6 +79,7 @@ export async function showDefinition(
     commands.closeDefinition()
     view.focus()
   })
+  close.classList.add('text-lg', 'leading-none')
   close.setAttribute('aria-label', 'Close definition')
   header.append(label, open, close)
 
@@ -93,7 +94,7 @@ export async function showDefinition(
   }
   if (source) track(source)
   const acquire = async (): Promise<PeekLease | null> => {
-    if (readonly || signal.aborted) return null
+    if (signal.aborted) return null
     let lease: PeekLease | null | undefined
     try {
       // An inactive preview owns no document. Only re-read a closed file when
@@ -139,16 +140,21 @@ export async function showDefinition(
       return null
     }
   }
-  const preview = peek(view, text, language, first, target, count, acquire, () => {
-    untrack?.()
-    block.remove()
-    panel.remove()
-    commands.closeDefinition()
-  })
-  if (readonly) {
-    preview.element.setAttribute('aria-label', 'Read-only definition')
-    preview.element.onclick = null
-  }
+  const preview = peek(
+    view,
+    text,
+    language,
+    first,
+    target,
+    count,
+    readonly ? null : acquire,
+    () => {
+      untrack?.()
+      block.remove()
+      panel.remove()
+      commands.closeDefinition()
+    }
+  )
   panel.append(header, preview.element)
   panel.onkeydown = event => {
     event.stopPropagation()

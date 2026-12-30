@@ -313,6 +313,11 @@ impl GraphCompiler for Compiler<'_> {
                 ("propertyNames", _) => node.property_names = self.child(value, document),
                 ("properties", Kind::Object(properties)) => {
                     node.properties = self.property_children(properties, document);
+                    let storage = self.storage();
+                    let names = &storage.names;
+                    storage.properties[node.properties.range()].sort_unstable_by(|left, right| {
+                        names[left.0.range()].cmp(&names[right.0.range()])
+                    });
                 }
                 ("patternProperties", Kind::Object(patterns)) => {
                     node.patterns = self.pattern_children(patterns, document);

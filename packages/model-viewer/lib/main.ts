@@ -109,10 +109,10 @@ export interface IOptions {
 /** Blockbench-like preview chrome. */
 const VIEWPORT_THEME: Record<
   ModelViewerColorMode,
-  { background: number; gridCenter: number; grid: number }
+  { background: number; gridCenter: number; grid: number; hover: number }
 > = {
-  dark: { background: 0x1b1b1b, gridCenter: 0x5c5c5c, grid: 0x3a3a3a },
-  light: { background: 0xffffff, gridCenter: 0xb0b0b0, grid: 0xd8d8d8 }
+  dark: { background: 0x1b1b1b, gridCenter: 0x5c5c5c, grid: 0x3a3a3a, hover: 0xffffff },
+  light: { background: 0xffffff, gridCenter: 0xb0b0b0, grid: 0xd8d8d8, hover: 0x1b1b1b }
 }
 
 export type ModelViewerHit = {
@@ -171,7 +171,6 @@ export type ModelViewerCameraState = {
 
 const CAMERA_TWEEN_MS = 180
 const SELECTION_OUTLINE_COLOR = 0xffd166
-const HOVER_OUTLINE_COLOR = 0xffffff
 
 /** Read-only coordinate annotations authored in Bedrock entity space. */
 export type ModelPreviewOverlay = {
@@ -249,7 +248,8 @@ type OnionSkinOptions = {
   /** When set, only outline meshes under these bone pivots. */
   bones?: string[] | null
 }
-type ModelViewerViewport = {
+/** Where a camera looks from, to look from there again. */
+export type ModelViewerViewport = {
   projection: ModelViewerProjection
   position: [number, number, number]
   rotation: [number, number, number]
@@ -337,7 +337,7 @@ export class ModelEditorViewport {
   protected extraSelections: ModelViewerSelection[] = []
   protected hoverOverlay: Mesh | null = null
   protected readonly hoverOverlayMaterial = new LineBasicMaterial({
-    color: HOVER_OUTLINE_COLOR,
+    color: VIEWPORT_THEME.light.hover,
     transparent: true,
     opacity: 0.6,
     depthTest: false,
@@ -798,6 +798,7 @@ export class ModelEditorViewport {
       ? ''
       : new Color(theme.background).getStyle()
     this.replaceGroundGrid(theme.gridCenter, theme.grid)
+    this.hoverOverlayMaterial.color.set(theme.hover)
     ;(this.itemDisplay?.frame.material as LineBasicMaterial | undefined)?.color.set(
       theme.gridCenter
     )
@@ -1732,6 +1733,33 @@ export class ModelEditorViewport {
     this.rebuildWireframe()
     this.rebuildSelectionOverlay()
     this.requestRendering(true)
+  }
+
+  /** The model view's camera, already where a running flight takes it. */
+  getViewport(): ModelViewerViewport {
+    if (this.itemDisplay) return this.itemDisplay.viewport
+    const viewport = this.captureViewport()
+    const flight = this.cameraTween
+    return flight
+      ? {
+          ...viewport,
+          position: flight.toPosition.toArray() as [number, number, number],
+          target: flight.toTarget.toArray() as [number, number, number],
+          zoom: flight.toZoom
+        }
+      : viewport
+  }
+
+  /** Look from a viewport that an earlier viewer of the same model had. */
+  setViewport(viewport: ModelViewerViewport) {
+    if (this.disposed) return
+    this.cameraTween = null
+    this.restoreViewport(viewport)
+    const distance = this.camera.position.distanceTo(this.controls.target)
+    this.perspectiveCamera.far = Math.max(this.perspectiveCamera.far, distance * 8)
+    this.perspectiveCamera.updateProjectionMatrix()
+    this.notifyCameraListeners()
+    this.requestRendering()
   }
 
   protected captureViewport(): ModelViewerViewport {

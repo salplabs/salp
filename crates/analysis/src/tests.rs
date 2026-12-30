@@ -367,13 +367,13 @@ fn semantic_jobs_keep_native_data_and_cancel_before_computation() {
     assert!(!expected.is_empty());
     let cancelled = Arc::new(AtomicBool::new(false));
     let job = analysis
-        .prepare_semantic_tokens(uri, "native".into(), None, Arc::clone(&cancelled))
+        .prepare_semantic_tokens(uri, None, Arc::clone(&cancelled))
         .unwrap();
     let result = crate::run_semantic_tokens(job);
     assert_eq!(result.version, 3);
     assert_eq!(result.tokens.as_deref(), Some(expected.as_ref()));
     let job = analysis
-        .prepare_semantic_tokens(uri, "cancelled".into(), None, Arc::clone(&cancelled))
+        .prepare_semantic_tokens(uri, None, Arc::clone(&cancelled))
         .unwrap();
     cancelled.store(true, Ordering::Release);
     assert!(result.cancelled.load(Ordering::Acquire));
@@ -396,12 +396,7 @@ fn script_semantic_jobs_preserve_empty_native_token_contract() {
     for range in [None, Some(((0, 0), (1, 0)))] {
         assert!(analysis.semantic_token_data(uri, range).is_empty());
         let job = analysis
-            .prepare_semantic_tokens(
-                uri,
-                "script".into(),
-                range,
-                Arc::new(AtomicBool::new(false)),
-            )
+            .prepare_semantic_tokens(uri, range, Arc::new(AtomicBool::new(false)))
             .unwrap();
         let result = crate::run_semantic_tokens(job);
         assert_eq!(result.version, 4);
@@ -420,7 +415,7 @@ fn hover_property_paths_follow_the_document() {
     ] {
         let index = JsonSourceIndex::scan(source);
         let document = JsonDocument::parse(source);
-        for token in index.tokens() {
+        for token in index.tokens().iter() {
             if token.kind != JsonSourceTokenKind::String {
                 continue;
             }
@@ -1065,13 +1060,13 @@ mod json_editor {
             .unwrap();
         assert!(item.documentation.is_none());
         let resolved = analysis.resolve_completion_item(
-            CompletionOrigin {
+            &CompletionOrigin {
                 uri: uri.into(),
                 version: 1,
                 position,
                 context: None,
-                index,
             },
+            index,
             item,
         );
         assert!(resolved.documentation.is_some());

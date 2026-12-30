@@ -251,6 +251,26 @@ fn invalid_guests_are_rejected() {
 }
 
 #[test]
+fn repeated_input_imports_are_checked_in_order() {
+    // Two function types, (i32, i32, i32) -> i32 and () -> ().
+    let mut guest = b"\0asm\x01\0\0\0".to_vec();
+    guest.extend([1, 11, 2, 0x60, 3, 0x7f, 0x7f, 0x7f, 1, 0x7f, 0x60, 0, 0]);
+    guest.extend([2, 37, 2]);
+    for _ in 0..2 {
+        guest.extend(b"\x04salp\x0aread_input\0\0");
+    }
+    // Both imports link, then the missing ABI export rejects this guest.
+    let error = ExtensionModule::wasm(&guest).unwrap_err().to_string();
+    assert!(error.contains("salp_abi_version"), "{error}");
+    *guest.last_mut().unwrap() = 1;
+    let error = ExtensionModule::wasm(&guest).unwrap_err().to_string();
+    assert!(
+        error.contains("incompatible import type for `salp::read_input`"),
+        "{error}"
+    );
+}
+
+#[test]
 fn rust_finalizer_reads_only_the_selected_pack_files() {
     use salp_extension_host::FinalizeRequest;
     let Some(bytes) = salp_extension_host::testing::shout_guest() else {

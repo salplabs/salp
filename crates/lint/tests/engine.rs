@@ -456,16 +456,16 @@ fn todo_project(replacement: &str) -> tempfile::TempDir {
 #[cfg(all(feature = "native", feature = "language", feature = "plugins"))]
 #[tokio::test]
 async fn safe_fixes_preserve_text_saved_during_analysis() {
+    use salp_json::Revision;
     use salp_lint::{BoxFuture, BuildOutputs, ProjectBuilder};
     use std::collections::BTreeMap;
-    use std::sync::Arc;
 
     struct SaveDuringBuild<'a>(&'a Path);
     impl ProjectBuilder for SaveDuringBuild<'_> {
         fn build<'a>(
             &'a self,
             _: &'a str,
-            texts: &'a BTreeMap<String, Option<Arc<str>>>,
+            texts: &'a BTreeMap<String, Option<Revision>>,
         ) -> BoxFuture<'a, Result<BuildOutputs, salp_protocol::HostError>> {
             Box::pin(async move {
                 if texts["BP/texts/notes.txt"].as_deref() == Some("TODO") {
@@ -853,6 +853,45 @@ fn todo_rule_project(script: &str) -> tempfile::TempDir {
     );
     write(dir.path(), "salp/extensions/todo/rules/no-todo.js", script);
     dir
+}
+
+#[tokio::test]
+async fn uncached_run_matches_cold_and_warm_language_and_plugin_reports() {
+    let dir = todo_rule_project(
+        r#"export function check(path, source) {
+          const start = source.indexOf("TODO");
+          if (start >= 0) return { message: "Marker", start, end: start + 4, replacement: "DONE" };
+          return null;
+        }"#,
+    );
+    let root = dir.path();
+    write(root, "BP/entities/bad.json", r#"{"é😀":"TODO","missing":"#);
+    write(root, "BP/functions/bad.mcfunction", "notacommand\n");
+    write(
+        root,
+        "RP/animations/unused.json",
+        r#"{"format_version":"1.8.0","animations":{"animation.demo":{}}}"#,
+    );
+
+    let mut request = request(root);
+    request.no_cache = true;
+    let uncached = lint(root, request.clone()).await;
+    assert!(!root.join("salp/.local/cache/db/lint.json").exists());
+    find(&uncached, "std/json/syntax");
+    assert!(uncached
+        .diagnostics
+        .iter()
+        .any(|d| d.category == LintCategory::Plugin && !d.fixes.is_empty()));
+    assert_eq!(uncached.profile.cache_hits, 0);
+
+    request.no_cache = false;
+    let cold = lint(root, request.clone()).await;
+    let warm = lint(root, request).await;
+    assert_eq!(uncached.files_checked, cold.files_checked);
+    assert_eq!(uncached.profile.cache_misses, cold.profile.cache_misses);
+    assert_eq!(uncached.diagnostics, cold.diagnostics);
+    assert_eq!(uncached.diagnostics, warm.diagnostics);
+    assert_eq!(warm.profile.cache_misses, 0);
 }
 
 #[tokio::test]

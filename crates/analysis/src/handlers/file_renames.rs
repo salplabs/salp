@@ -105,7 +105,7 @@ impl Analysis {
         let json = self.project_json(file);
         let Some(source) = json
             .as_ref()
-            .map(|json| std::sync::Arc::clone(json.source()))
+            .map(|json| json.source().clone())
             .or_else(|| self.project_source(file))
         else {
             return Edits::new();
@@ -223,7 +223,7 @@ impl Analysis {
             return None;
         }
         let source = match self.project_json(file) {
-            Some(json) => std::sync::Arc::clone(json.source()),
+            Some(json) => json.source().clone(),
             None => self.project_source(file)?,
         };
         let lines = salp_text::LineIndex::new(&source);

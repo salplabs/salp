@@ -26,6 +26,21 @@ pub(crate) fn inventory_fingerprint(
     salp_cache::hash(bytes)
 }
 
+/// Capture a changed source without requiring a contiguous representation.
+pub(crate) fn source_state_from_source(
+    source: &salp_fs::SharedSource,
+    modified_ns: Option<u128>,
+) -> ProjectFileState {
+    match source {
+        salp_fs::SharedSource::Text(text) => ProjectFileState {
+            length: text.len() as u64,
+            fingerprint: salp_cache::hash_revision(text),
+            modified_ns,
+        },
+        salp_fs::SharedSource::Binary(bytes) => source_state_from_bytes(bytes, modified_ns, None),
+    }
+}
+
 pub(crate) fn source_state_from_bytes(
     bytes: &[u8],
     modified_ns: Option<u128>,

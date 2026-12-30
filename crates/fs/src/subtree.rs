@@ -32,6 +32,25 @@ pub fn any_within_sorted<'a, T>(sorted: &[T], key: impl Fn(&T) -> &'a str, root:
         .is_some_and(|item| is_within(key(item), root))
 }
 
+/// Remove `root` and everything below it, visiting only those entries. They
+/// are counted first so that extraction stops before the next sibling.
+pub fn remove_subtree<V>(map: &mut BTreeMap<PathKey, V>, root: &PathKey) {
+    if root.as_str().is_empty() {
+        map.clear();
+        return;
+    }
+    let bounds = (Bound::Included(root), Bound::Unbounded);
+    let count = map
+        .range::<PathKey, _>(bounds)
+        .take_while(|(path, _)| is_within(path.as_str(), root.as_str()))
+        .count();
+    if count != 0 {
+        map.extract_if(bounds, |_, _| true)
+            .take(count)
+            .for_each(drop);
+    }
+}
+
 /// Subtree probes on ordered collections of [`PathKey`]s. Roots are canonical.
 pub trait PathSubtreeExt {
     /// The first key at or after `root`, in a range that starts there.
@@ -77,6 +96,43 @@ impl PathSubtreeExt for BTreeSet<PathKey> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn removal_matches_component_filter_including_name_prefixed_siblings() {
+        let paths = [
+            "",
+            "BP",
+            "BP/a",
+            "BP/a/b",
+            "BP/a-b",
+            "BP/a.b",
+            "BP/A",
+            "BP/ä",
+            "BP/ä/🌍",
+            "BP-old",
+            "BPx",
+            "/x",
+            "C:/",
+            "C:/p",
+            "//server/share/a",
+            "//server/share-b",
+        ];
+        let all = paths
+            .into_iter()
+            .map(|p| (PathKey::new(p), ()))
+            .collect::<BTreeMap<_, _>>();
+        for root in paths
+            .into_iter()
+            .chain(["none", "/", "//server/share/", "BP/./a/"])
+        {
+            let root = PathKey::new(root);
+            let mut expected = all.clone();
+            expected.retain(|p, _| !is_within(p.as_str(), root.as_str()));
+            let mut actual = all.clone();
+            remove_subtree(&mut actual, &root);
+            assert_eq!(actual, expected, "{root}");
+        }
+    }
 
     #[test]
     fn roots_hold_themselves_and_their_descendants_only() {

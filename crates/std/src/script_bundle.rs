@@ -64,7 +64,7 @@ async fn read_text(
 ) -> Result<std::sync::Arc<str>, PipelineError> {
     if let Some(source) = ctx.compiler.and_then(|c| c.source(path)) {
         return match source {
-            salp_fs::SharedSource::Text(text) => Ok(text),
+            salp_fs::SharedSource::Text(text) => Ok(text.materialize_arc().clone()),
             salp_fs::SharedSource::Binary(bytes) => std::str::from_utf8(&bytes)
                 .map(std::sync::Arc::from)
                 .map_err(|e| PipelineError::other(e.to_string())),

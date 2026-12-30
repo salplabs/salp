@@ -11,12 +11,7 @@ import {
   shouldUseDurableAssetCache,
   WASM_ASSET_CACHE
 } from './durableAssetCache'
-import {
-  installWasmShareReceiver,
-  loadDeferredModule,
-  requestWorkspaceModule,
-  wasmFetchLock
-} from './wasmModuleShare'
+import { installWasmShareReceiver, requestWorkspaceModule, wasmFetchLock } from './wasmModuleShare'
 import { assertProtocol, HostFailure, hostErrorFromUnknown, type HostCapability } from './protocol'
 /**
  * Lazy WASM artifact loaders (architecture Step 7 / Phase 2).
@@ -85,7 +80,6 @@ type WasmArtifactModule = {
     module_or_path?: BufferSource | Response | URL | string | { module_or_path: WebAssembly.Module }
   ) => Promise<unknown>
   protocolInfo: () => unknown
-  provideDeferredModule?: (module: WebAssembly.Module) => void
   initializeBedrockDataAsync: (bytes: Uint8Array) => Promise<void>
 }
 
@@ -99,24 +93,8 @@ type WasmArtifactModule = {
  */
 async function instantiateArtifact(kind: ArtifactKind, wasm: WasmArtifactModule): Promise<void> {
   const shared = kind === 'workspace' ? await requestWorkspaceModule() : null
-  if (shared) {
-    await wasm.default({ module_or_path: shared.module })
-    provideDeferred(wasm, shared.deferred)
-    return
-  }
-  await loadOwnArtifact(kind, wasm)
-  if (kind === 'workspace') provideDeferred(wasm, loadDeferredModule())
-}
-
-/** Without them, the first call of a deferred function requests them itself. */
-function provideDeferred(
-  wasm: WasmArtifactModule,
-  deferred: Promise<WebAssembly.Module | null>
-): void {
-  void deferred.then(
-    module => module && wasm.provideDeferredModule?.(module),
-    () => {}
-  )
+  if (shared) await wasm.default({ module_or_path: shared })
+  else await loadOwnArtifact(kind, wasm)
 }
 
 async function loadOwnArtifact(kind: ArtifactKind, wasm: WasmArtifactModule): Promise<void> {
@@ -129,6 +107,7 @@ async function loadOwnArtifact(kind: ArtifactKind, wasm: WasmArtifactModule): Pr
 
   const instantiateFromCache = async (forceNetwork: boolean): Promise<void> => {
     await consumeDurableAssetResponse({
+      waitForPersistence: true,
       consume: async response => {
         await wasm.default(response)
       },
@@ -181,7 +160,7 @@ async function loadArtifact<T extends WasmArtifactModule>(
       ...failure,
       message:
         `Failed to load @salpland/salp-wasm/${kind} artifact (${failure.message}). ` +
-        'Run `pnpm package:wasm` to generate the split artifacts under packages/salp-wasm.'
+        'Run `pnpm package:wasm` to generate the artifacts under packages/salp-wasm.'
     })
   }
 }

@@ -96,9 +96,9 @@ wasm-bindgen = "0.2.131"
 js-sys = "0.3.108"
 
 [dev-dependencies]
+salp_pipeline.workspace = true
 png.workspace = true
 salp_bundler = { workspace = true }
-salsa = { workspace = true }
 tokio = { workspace = true, features = ["macros", "rt-multi-thread", "time"] }
 salp_fs = { workspace = true, features = ["native", "test-support"] }
 tempfile = "3.27.0"

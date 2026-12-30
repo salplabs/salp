@@ -261,7 +261,7 @@ impl Analysis {
                 uri,
                 String::new(),
                 0,
-                std::sync::Arc::clone(file.content(&self.db)),
+                file.revision(&self.db).clone(),
                 None,
                 Some(crate::documents::DocumentInput {
                     file,

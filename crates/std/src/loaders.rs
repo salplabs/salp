@@ -22,9 +22,7 @@ use salp_script::{GeneratorOutput, ScriptValue};
 use serde_json::Value;
 use thiserror::Error;
 
-#[cfg(any(feature = "native-quickjs", feature = "wasm"))]
-use salp_bundler::prepare_script_source;
-use salp_bundler::{transpile_with_literals, SourceMapMode};
+use salp_bundler::{transpile_typescript, SourceMapMode};
 #[cfg(any(feature = "native-quickjs", feature = "wasm"))]
 use salp_pipeline::stringify_json_text_raw;
 
@@ -130,7 +128,7 @@ pub(crate) fn load_unbundled_script(
 ) -> Result<LoadOutput, LoaderError> {
     let source = std::str::from_utf8(bytes).map_err(|e| LoaderError::Message(e.to_string()))?;
     let (minify, source_map) = script_output(Some(options), mode);
-    let result = transpile_with_literals(
+    let result = transpile_typescript(
         path.as_str(),
         source,
         minify,
@@ -195,8 +193,9 @@ fn load_javascript_generator_inner(
     let setup_started = Instant::now();
     let transpiled;
     let source = if !source_is_prepared && matches!(path.extension(), Some("ts" | "mts")) {
-        transpiled = prepare_script_source(path, source.to_owned())
-            .map_err(|e| LoaderError::Message(e.to_string()))?;
+        transpiled = transpile_typescript(path.as_str(), source, false, SourceMapMode::Off, &[])
+            .map_err(|e| LoaderError::Message(e.to_string()))?
+            .code;
         transpiled.as_str()
     } else {
         source

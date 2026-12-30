@@ -35,6 +35,7 @@ pub enum ServerError {
 impl ServerError {
     /// The JSON-RPC error that answers a message which can't be understood.
     /// `None` for errors after which the start of the next message is unknown.
+    #[cfg(any(test, all(feature = "native", not(target_arch = "wasm32"))))]
     fn reply(&self) -> Option<Value> {
         // JSON-RPC asks for a null id where it is unknown.
         let (code, id) = match self {
@@ -134,16 +135,8 @@ pub async fn run_stdio() -> Result<(), ServerError> {
                     .await;
                 written?;
                 // Deliver foreground responses before starting background work.
-                let method = message["method"].as_str().unwrap_or_default().to_owned();
-                let saved_uri = (method == "textDocument/didSave")
-                    .then(|| {
-                        message["params"]["textDocument"]["uri"]
-                            .as_str()
-                            .map(str::to_owned)
-                    })
-                    .flatten();
-                let responses = server.handle_deferred_encoded(message);
-                workspace.record_documents(&server, &method, saved_uri.as_deref());
+                let responses =
+                    workspace.dispatch(&mut server, message, Dispatcher::handle_deferred_encoded);
                 for response in responses {
                     write_outbound(&mut output, response)?;
                 }
@@ -285,6 +278,7 @@ pub fn write_message(writer: &mut impl Write, value: &Value) -> Result<(), Serve
 
 /// Write encoded bodies as they are; values take [`write_message`], which
 /// normalizes messages such as one with a null `id` or `params`.
+#[cfg(any(test, all(feature = "native", not(target_arch = "wasm32"))))]
 fn write_outbound(writer: &mut impl Write, message: crate::Outbound) -> Result<(), ServerError> {
     match message.into_encoded() {
         Ok(json) => write_encoded(writer, &json),

@@ -37,13 +37,13 @@ pub struct OverlayLint {
     extension_files: ExtensionFiles,
     loaders: ProjectLoaders,
     /// Text of every indexed project file; assets are empty.
-    base: BTreeMap<String, Arc<str>>,
+    base: BTreeMap<String, salp_json::Revision>,
     /// What the project's directories hold at each path that can configure
     /// the compiler, also where the index does not look.
     compiler_configs: BTreeMap<String, Option<Vec<u8>>>,
     stamps: HashMap<String, Stamp>,
     /// Differences from `base` the analysis currently holds.
-    applied: BTreeMap<String, Option<Arc<str>>>,
+    applied: BTreeMap<String, Option<salp_json::Revision>>,
     /// Findings of project files without any changes, filled as needed.
     baseline: HashMap<String, Vec<LintDiagnostic>>,
     base_inputs: Option<SweepInputs>,
@@ -107,7 +107,7 @@ impl OverlayLint {
         read_all(fs, &sources, &mut texts).await;
         texts.insert(
             crate::project::CONFIG_PATH.into(),
-            Some(Arc::from(&*config_source)),
+            Some(config_source.as_str().into()),
         );
         let rules = RuleSet::from_config(config.salp.check.rules.as_ref());
         let (snapshot, _, compiler_configs) = language::snapshot(
@@ -132,9 +132,9 @@ impl OverlayLint {
         let mut base = snapshot
             .files
             .iter()
-            .map(|file| (file.path.clone(), Arc::clone(&file.source)))
+            .map(|file| (file.path.clone(), file.source.clone()))
             .collect::<BTreeMap<_, _>>();
-        base.insert(crate::project::CONFIG_PATH.into(), Arc::from(config_source));
+        base.insert(crate::project::CONFIG_PATH.into(), config_source.into());
         let languages = salp_analysis::Languages::load(fs).await;
         let failed = |error: salp_analysis::AnalysisError| LintError::Language(error.to_string());
         let mut analysis = Analysis::try_new().map_err(failed)?;
@@ -196,7 +196,7 @@ impl OverlayLint {
             match self.classify(path) {
                 WorkspacePathKind::Text => {}
                 WorkspacePathKind::Asset if !self.base.contains_key(&key) => {
-                    changed.push((key.clone(), Some(Arc::from(""))));
+                    changed.push((key.clone(), Some("".into())));
                 }
                 WorkspacePathKind::Asset | WorkspacePathKind::Skip => {
                     live.insert(key);
@@ -217,7 +217,7 @@ impl OverlayLint {
         for (path, mut text) in stale {
             if text.is_none() && self.loaders.reads(Utf8Path::new(&path)) {
                 // Binary, but a loader still reads it.
-                text = Some(Arc::from(""));
+                text = Some("".into());
             }
             if self.base.get(&path) != text.as_ref() {
                 changed.push((path, text));
@@ -243,7 +243,7 @@ impl OverlayLint {
         self.apply(BTreeMap::new());
         for (path, text) in changed {
             self.analysis
-                .apply_workspace_file_change(&path, text.as_deref(), None);
+                .apply_workspace_file_revision(&path, text.clone(), None);
             match text {
                 Some(text) => self.base.insert(path, text),
                 None => self.base.remove(&path),
@@ -304,7 +304,7 @@ impl OverlayLint {
     fn overlay(
         &self,
         changes: impl IntoIterator<Item = (String, Option<Arc<[u8]>>)>,
-    ) -> BTreeMap<String, Option<Arc<str>>> {
+    ) -> BTreeMap<String, Option<salp_json::Revision>> {
         changes
             .into_iter()
             .filter_map(|(path, bytes)| {
@@ -312,15 +312,13 @@ impl OverlayLint {
                     None => None,
                     Some(bytes) => match self.classify(Utf8Path::new(&path)) {
                         WorkspacePathKind::Text => match std::str::from_utf8(&bytes) {
-                            Ok(text) => Some(Arc::from(text)),
-                            Err(_) if self.loaders.reads(Utf8Path::new(&path)) => {
-                                Some(Arc::from(""))
-                            }
+                            Ok(text) => Some(text.into()),
+                            Err(_) if self.loaders.reads(Utf8Path::new(&path)) => Some("".into()),
                             Err(_) => return None,
                         },
-                        WorkspacePathKind::Asset => Some(Arc::from("")),
+                        WorkspacePathKind::Asset => Some("".into()),
                         WorkspacePathKind::Skip if path == crate::project::CONFIG_PATH => {
-                            Some(Arc::from(std::str::from_utf8(&bytes).ok()?))
+                            Some(std::str::from_utf8(&bytes).ok()?.into())
                         }
                         WorkspacePathKind::Skip => return None,
                     },
@@ -333,7 +331,7 @@ impl OverlayLint {
     /// The findings of `files`, or of every file, with `overlay` laid over the project.
     fn findings_with(
         &mut self,
-        overlay: BTreeMap<String, Option<Arc<str>>>,
+        overlay: BTreeMap<String, Option<salp_json::Revision>>,
         files: Option<&[String]>,
     ) -> (Vec<String>, Vec<LintDiagnostic>) {
         self.apply(overlay);
@@ -417,19 +415,16 @@ impl OverlayLint {
     }
 
     /// Turn the changes the analysis holds into `overlay`.
-    fn apply(&mut self, overlay: BTreeMap<String, Option<Arc<str>>>) {
+    fn apply(&mut self, overlay: BTreeMap<String, Option<salp_json::Revision>>) {
         let previous = std::mem::take(&mut self.applied);
         for path in previous.keys().filter(|path| !overlay.contains_key(*path)) {
-            self.analysis.apply_workspace_file_change(
-                path,
-                self.base.get(path).map(|text| &**text),
-                None,
-            );
+            self.analysis
+                .apply_workspace_file_revision(path, self.base.get(path).cloned(), None);
         }
         for (path, text) in &overlay {
             if previous.get(path) != Some(text) {
                 self.analysis
-                    .apply_workspace_file_change(path, text.as_deref(), None);
+                    .apply_workspace_file_revision(path, text.clone(), None);
             }
         }
         self.applied = overlay;

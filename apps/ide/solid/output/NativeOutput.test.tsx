@@ -43,6 +43,8 @@ function fixture() {
       ['', [{ provider: 'minecraft', severity: 2, message: 'Runtime failure', occurrences: 3 }]]
     ]),
     log: {
+      otherPacks: new Map<string, readonly ProblemDiagnostic[]>(),
+      showOther: false,
       rawText: '',
       paths: [] as string[],
       path: null,
@@ -103,7 +105,7 @@ function fixture() {
   const commands = {
     openFile: vi.fn(),
     applyLintFix: vi.fn(),
-    log: { select: vi.fn(), importLog: vi.fn() },
+    log: { select: vi.fn(), importLog: vi.fn(), toggleOther: vi.fn() },
     debugger: {
       configureSettings: vi.fn(),
       applyConfiguration: vi.fn(),
@@ -599,6 +601,24 @@ describe('native output presentation', () => {
     view.unmount()
     view.actions.remove()
     vi.unstubAllGlobals()
+  })
+  it('groups other packs without adding file actions or project counts', () => {
+    const { state, commands } = fixture()
+    state.log.otherPacks.set('C:/other/behavior_packs/Foreign', [
+      { provider: 'minecraft', message: 'Foreign failure', severity: 1 }
+    ])
+    const view = mount(state, commands, 'problems')
+    expect(view.queryByText('Foreign failure')).toBeNull()
+    fireEvent.click(view.getByRole('button', { name: /Other packs/ }))
+    expect(commands.log.toggleOther).toHaveBeenCalled()
+    view.publish({ ...state, log: { ...state.log, showOther: true } })
+    flush()
+    expect(view.getByRole('button', { name: 'Errors' }).textContent).toBe('1')
+    expect(view.getByText('Foreign')).toBeDefined()
+    fireEvent.click(view.getByRole('treeitem', { name: /Foreign failure/ }))
+    expect(commands.openFile).not.toHaveBeenCalled()
+    view.unmount()
+    view.actions.remove()
   })
   it('updates native content-log choices and returns to following the latest log', async () => {
     const { state, commands } = fixture()

@@ -1,5 +1,5 @@
 /**
- * Durable Cache Storage for large hashed IDE assets (Bedrock catalog + split WASM).
+ * Durable Cache Storage for large hashed IDE assets (Bedrock catalog + WASM engines).
  *
  * Survives page reloads within the same origin. Coordinates with the PWA service
  * worker (`apps/ide/public/sw.js`), which must preserve these cache names on
@@ -21,11 +21,11 @@ export const WASM_ASSET_CACHE = 'salp-wasm-artifacts-v1'
  * release adds new keys and would otherwise leave the old ~MBs behind forever.
  * After each write the oldest entries beyond this limit are evicted
  * (`Cache#keys` is insertion ordered). Bedrock holds one catalog; the WASM
- * cache holds both halves of the workspace engine and the world artifact.
+ * cache holds the workspace and world engines.
  */
 const MAX_ENTRIES: Record<string, number> = {
   [BEDROCK_ASSET_CACHE]: 1,
-  [WASM_ASSET_CACHE]: 3
+  [WASM_ASSET_CACHE]: 2
 }
 
 /** Cache name prefixes the PWA SW must never delete on activate. */
@@ -103,10 +103,12 @@ export async function putDurableAsset(
   if (typeof caches === 'undefined') return
   try {
     const cache = await caches.open(cacheName)
-    const body = bytes.buffer.slice(
-      bytes.byteOffset,
-      bytes.byteOffset + bytes.byteLength
-    ) as ArrayBuffer
+    // Response snapshots just the view's byte range. A separate slice would
+    // copy it twice. Shared buffers need a private copy for the Fetch API.
+    const body =
+      bytes.buffer instanceof ArrayBuffer
+        ? new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.byteLength)
+        : bytes.slice()
     await cache.put(
       url,
       new Response(body, {
@@ -145,6 +147,12 @@ export async function deleteDurableAsset(cacheName: string, url: string): Promis
   } catch {}
 }
 
+// The runtime owns persistence. Avoid additional HTTP and service worker
+// shell copies, including in workers without navigator.serviceWorker.
+function fetchForStorage(url: string): Promise<Response> {
+  return fetch(url, { cache: 'no-store' })
+}
+
 type LoadDurableAssetResult = {
   bytes: Uint8Array<ArrayBuffer>
   fromCache: boolean
@@ -174,7 +182,7 @@ export async function loadDurableAsset(options: {
   }
 
   const fromNetwork = async (): Promise<LoadDurableAssetResult> => {
-    const response = await fetch(url)
+    const response = await fetchForStorage(url)
     if (!response.ok) {
       throw new Error(`Durable asset fetch failed (${response.status}): ${url}`)
     }
@@ -203,6 +211,8 @@ export async function loadDurableAsset(options: {
 /** Start streaming compilation at headers, while the cache fills under the
  * fetch lock. A failed compile must wait for the write before evicting it. */
 export async function consumeDurableAssetResponse(options: {
+  /** A worker can be terminated as soon as its first request completes. */
+  waitForPersistence?: boolean
   consume: (response: Response) => Promise<void>
   cacheName: string
   url: string
@@ -235,7 +245,7 @@ export async function consumeDurableAssetResponse(options: {
         return
       }
     }
-    const response = await fetch(url)
+    const response = await fetchForStorage(url)
     if (!response.ok) {
       throw new Error(`Durable asset fetch failed (${response.status}): ${url}`)
     }
@@ -252,14 +262,15 @@ export async function consumeDurableAssetResponse(options: {
       }
     }
     const writing = persist()
+    const consumed = Promise.resolve().then(() => options.consume(typed))
     deliver(
-      Promise.resolve()
-        .then(() => options.consume(typed))
-        .catch(async error => {
-          // A retry must not race a late cache.put of the rejected bytes.
-          await writing
-          throw error
-        })
+      options.waitForPersistence
+        ? consumed.finally(() => writing)
+        : consumed.catch(async error => {
+            // A retry must not race a late cache.put of the rejected bytes.
+            await writing
+            throw error
+          })
     )
     await writing
   }

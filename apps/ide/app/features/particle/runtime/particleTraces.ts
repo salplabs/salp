@@ -26,6 +26,7 @@ export function particleTraceInput(options: {
   /** How another effect starts this one; without it, it runs by itself. */
   fired: FiredEffect | null
   duration: number
+  isCurrent(): boolean
 }): ParticleTraceInput {
   const { run, fired } = options
   const one = /^particle(_with_velocity)?$/i.exec(fired?.event.type ?? '')
@@ -34,6 +35,7 @@ export function particleTraceInput(options: {
     runtime: run.runtime,
     instance: run.instance(options.config, options.anchor, fired),
     duration: options.duration,
+    isCurrent: options.isCurrent,
     ...(one ? { emitOne: { velocity: one[1] ? fired!.event.velocity : undefined } } : {})
   }
 }
@@ -72,8 +74,6 @@ export function createParticleTraces(options: {
   const life = createSignal<ParticlePath | null>(null)
   let generation = 0
   let timer: ReturnType<typeof setTimeout> | null = null
-  /** The last run's cost; slow effects wait for a longer pause between edits. */
-  let cost = 0
 
   /** Every setting that changes the simulation; display settings are left out. */
   const simulated = () => {
@@ -120,9 +120,9 @@ export function createParticleTraces(options: {
         run: createParticleStageRun(settings, locator),
         anchor: new Group(),
         fired,
-        duration
+        duration,
+        isCurrent: () => token === generation
       })
-    const start = performance.now()
     try {
       const duration = Math.min(TRACE_LIMIT_SECONDS, inferParticleDuration(config) + 1)
       const traced = await traceParticleEffect(input(duration))
@@ -142,8 +142,6 @@ export function createParticleTraces(options: {
       if (token !== generation) return
       effect[1](null)
       life[1](null)
-    } finally {
-      cost = performance.now() - start
     }
   }
 
@@ -158,13 +156,12 @@ export function createParticleTraces(options: {
       ] as const,
     ([, , picked]) => {
       if (timer) clearTimeout(timer)
-      timer = setTimeout(
-        () => {
-          timer = null
-          void untrack(() => run(picked))
-        },
-        Math.min(800, 60 + cost * 4)
-      )
+      // Stop the run for the version before.
+      generation++
+      timer = setTimeout(() => {
+        timer = null
+        void untrack(() => run(picked))
+      }, 60)
     }
   )
   onCleanup(() => {

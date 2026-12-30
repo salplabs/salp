@@ -38,7 +38,7 @@ pub(crate) fn non_finite_error<V: ResultValue>(text: &str, root: V) -> Option<St
     // stops following the value.
     let mut resolved = Vec::new();
     let mut root = Some(root);
-    for token in index.tokens() {
+    for token in index.tokens().iter() {
         let literal = &text[token.range.clone()];
         match token.kind {
             Kind::OpenObject => {

@@ -74,9 +74,9 @@ pnpm build:wasm --release       # for production
 pnpm verify:wasm                # build and test the package
 ```
 
-Release builds [run a session](packages/salp-wasm/scripts/record.mjs) on the engine and move the functions it never used to a second file, which loads in the background. If you add a feature that most people use, add its requests to that session. The first release build downloads `wasm-split`.
+Release builds use the pinned Binaryen `wasm-opt` to remove duplicate functions. The first build downloads Binaryen. Package verification [runs editing and build sessions](packages/salp-wasm/smoke/session.mjs) on the generated workspace engine.
 
-Don't add `wasm-opt`: it makes the files larger once they are compressed. Serve `.wasm` files with Brotli quality 11.
+Measure the compressed files before changing the optimization passes. The general `-Os` preset can increase transfer size. Serve `.wasm` files with Brotli quality 11.
 
 ## Conventions
 

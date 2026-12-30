@@ -2912,8 +2912,8 @@ impl Types {
 enum Options<'v> {
     Values(Array<'v>),
     References(Arc<Vec<String>>),
-    /// Values of several union branches that each allow a few.
-    Merged(Arc<Vec<Value>>),
+    /// Distinct alternatives from tied union branches.
+    Merged(Arc<UnionOptions<'v>>),
     Single(Schema<'v>),
 }
 
@@ -2923,7 +2923,7 @@ impl Options<'_> {
             Self::Single(_) => 1,
             Self::Values(values) => values.len(),
             Self::References(values) => values.len(),
-            Self::Merged(values) => values.len(),
+            Self::Merged(values) => values.order.len(),
         }
     }
 
@@ -2931,7 +2931,10 @@ impl Options<'_> {
         match self {
             Self::Single(value) => value.to_value(),
             Self::Values(values) => values.get(index).map_or(Value::Null, Schema::to_value),
-            Self::Merged(values) => values[index].clone(),
+            Self::Merged(values) => {
+                let (part, at) = values.order[index];
+                values.parts[part as usize].value(at as usize)
+            }
             Self::References(values) => Value::String(values[index].clone()),
         }
     }
@@ -2940,7 +2943,10 @@ impl Options<'_> {
         match self {
             Self::Single(value) => value.as_str(),
             Self::Values(values) => values.get(index).and_then(Schema::as_str),
-            Self::Merged(values) => values[index].as_str(),
+            Self::Merged(values) => {
+                let (part, at) = values.order[index];
+                values.parts[part as usize].text(at as usize)
+            }
             Self::References(values) => Some(&values[index]),
         }
     }
@@ -2963,25 +2969,56 @@ impl Options<'_> {
     }
 }
 
+/// Keep the first occurrence of each option in branch order. A reference
+/// alongside a vanilla enum can have thousands of alternatives. Borrow their
+/// strings for deduplication and materialize only the selected fixes.
+struct UnionOptions<'v> {
+    parts: Vec<Options<'v>>,
+    /// Branch and position within it.
+    order: Vec<(u32, u32)>,
+}
+
+impl<'v> UnionOptions<'v> {
+    fn new(parts: Vec<Options<'v>>) -> Self {
+        use std::collections::HashSet;
+        let total: usize = parts.iter().map(Options::len).sum();
+        assert!(u32::try_from(total.max(parts.len())).is_ok());
+        let mut order = Vec::with_capacity(total);
+        let mut strings = HashSet::with_capacity(total);
+        // Keep the previous JSON spelling comparison for non-string values.
+        // A numeric 1 and the string "1" are separate choices.
+        let mut other = HashSet::new();
+        for (branch, part) in parts.iter().enumerate() {
+            for at in 0..part.len() {
+                let first = match part.text(at) {
+                    Some(text) => strings.insert(text),
+                    None => other.insert(part.value(at).to_string()),
+                };
+                if first {
+                    order.push((branch as u32, at as u32));
+                }
+            }
+        }
+        Self { parts, order }
+    }
+}
+
 /// One validation can report the same union at many array items or keys.
 /// Compare the actual lists in branch order, not the schema location alone:
 /// a reference can have different owners in the same file.
 #[derive(Default)]
-struct Unions<'v>(Vec<(Vec<Options<'v>>, Arc<Vec<Value>>)>);
+struct Unions<'v>(Vec<Arc<UnionOptions<'v>>>);
 
 impl<'v> Unions<'v> {
     fn merge(&mut self, parts: Vec<Options<'v>>) -> Options<'v> {
-        if let Some((_, values)) = self.0.iter().find(|(seen, _)| {
-            seen.len() == parts.len() && seen.iter().zip(&parts).all(|(a, b)| a.same_source(b))
+        if let Some(values) = self.0.iter().find(|seen| {
+            seen.parts.len() == parts.len()
+                && seen.parts.iter().zip(&parts).all(|(a, b)| a.same_source(b))
         }) {
             return Options::Merged(Arc::clone(values));
         }
-        let values = parts
-            .iter()
-            .flat_map(|part| (0..part.len()).map(|i| part.value(i)))
-            .collect();
-        let values = Arc::new(distinct(values));
-        self.0.push((parts, Arc::clone(&values)));
+        let values = Arc::new(UnionOptions::new(parts));
+        self.0.push(Arc::clone(&values));
         Options::Merged(values)
     }
 }
@@ -3918,30 +3955,41 @@ fn closest(options: &Options<'_>, current: Option<&str>) -> Vec<Value> {
     };
     let length = current.chars().count();
     let ascii = current.is_ascii();
-    let mut ranked = (0..total)
-        .filter_map(|index| {
-            let text = options.text(index)?;
-            // Only a longer candidate can match a shorter query. With equal
-            // character counts, Unicode folding may still be asymmetric.
-            let score = match text.chars().count().cmp(&length) {
+    let query = salp_json::FuzzyQuery::new(current);
+    // Keep only the best few indices. Strict comparisons preserve the
+    // original branch order for equal scores, including at the cutoff.
+    let mut ranked = [None; MAX_SCHEMA_FIXES];
+    for index in 0..total {
+        let Some(text) = options.text(index) else {
+            continue;
+        };
+        let score = if ascii && text.is_ascii() {
+            match text.len().cmp(&length) {
                 std::cmp::Ordering::Less => fuzzy_completion_score(current, text),
-                std::cmp::Ordering::Greater => fuzzy_completion_score(text, current),
-                std::cmp::Ordering::Equal if ascii && text.is_ascii() => {
-                    fuzzy_completion_score(text, current)
-                }
-                std::cmp::Ordering::Equal => fuzzy_completion_score(text, current)
-                    .or_else(|| fuzzy_completion_score(current, text)),
-            }?;
-            Some((score, index))
-        })
-        .collect::<Vec<_>>();
-    ranked.sort_by_key(|(score, _)| std::cmp::Reverse(*score));
-    if ranked.is_empty() && total <= MAX_SCHEMA_FIXES {
+                std::cmp::Ordering::Equal if !text.eq_ignore_ascii_case(current) => None,
+                _ => query.score(text),
+            }
+        } else {
+            // Unicode folding can be asymmetric even for equal lengths.
+            query
+                .score(text)
+                .or_else(|| fuzzy_completion_score(current, text))
+        };
+        let Some(score) = score else { continue };
+        if let Some(at) = ranked
+            .iter()
+            .position(|slot| slot.is_none_or(|(prior, _)| score > prior))
+        {
+            ranked[at..].rotate_right(1);
+            ranked[at] = Some((score, index));
+        }
+    }
+    if ranked[0].is_none() && total <= MAX_SCHEMA_FIXES {
         return (0..total).map(|index| options.value(index)).collect();
     }
     ranked
         .into_iter()
-        .take(MAX_SCHEMA_FIXES)
+        .flatten()
         .map(|(_, index)| options.value(index))
         .collect()
 }
@@ -3980,10 +4028,14 @@ pub(super) fn suggest<'c>(
                 continue;
             };
             if let Some(a) = letters {
+                // Avoid building a mask for a name that cannot fit. Only
+                // ASCII byte lengths are also character counts.
+                if written.len().abs_diff(candidate.len()) > bound && candidate.is_ascii() {
+                    continue;
+                }
                 if let Some(b) = salp_json::ascii_letters(candidate) {
                     // One edit can introduce and remove at most one letter.
-                    if written.len().abs_diff(candidate.len()) > bound
-                        || (a & !b).count_ones() as usize > bound
+                    if (a & !b).count_ones() as usize > bound
                         || (b & !a).count_ones() as usize > bound
                     {
                         continue;
@@ -4000,34 +4052,6 @@ pub(super) fn suggest<'c>(
         }
     }
     best.map(|(_, candidate)| candidate)
-}
-
-/// `values` without repeats, each kept where it first appears. Sorting
-/// positions by value finds the repeats in `n log n` comparisons, where
-/// checking each value against those kept would compare every pair.
-fn distinct(values: Vec<Value>) -> Vec<Value> {
-    // Strings, nearly every enum value, compare as themselves; anything else
-    // by its JSON text, which is equal exactly when the values are.
-    let keys: Vec<(bool, std::borrow::Cow<'_, str>)> = values
-        .iter()
-        .map(|value| match value {
-            Value::String(text) => (true, text.as_str().into()),
-            other => (false, other.to_string().into()),
-        })
-        .collect();
-    let mut order: Vec<u32> = (0..values.len() as u32).collect();
-    order.sort_unstable_by(|&a, &b| keys[a as usize].cmp(&keys[b as usize]).then(a.cmp(&b)));
-    let mut keep = vec![false; values.len()];
-    for (position, &index) in order.iter().enumerate() {
-        keep[index as usize] =
-            position == 0 || keys[order[position - 1] as usize] != keys[index as usize];
-    }
-    drop(keys);
-    values
-        .into_iter()
-        .zip(keep)
-        .filter_map(|(value, keep)| keep.then_some(value))
-        .collect()
 }
 
 /// Optimal string alignment distance, or `None` beyond `limit`.
@@ -4340,10 +4364,10 @@ mod tests {
         };
         let first = merge(Arc::clone(&owner));
         assert!(Arc::ptr_eq(&first, &merge(owner)));
-        assert_eq!(
-            *merge(Arc::new(vec!["second".to_owned()])),
-            [json!("shared"), json!("second")]
-        );
+        let second = Options::Merged(merge(Arc::new(vec!["second".to_owned()])));
+        assert_eq!(second.len(), 2);
+        assert_eq!(second.text(0), Some("shared"));
+        assert_eq!(second.text(1), Some("second"));
     }
 
     #[test]
@@ -4394,9 +4418,40 @@ mod tests {
             json!(1),
             json!("1"),
         ];
+        let schema = SchemaArc::from_value(&Value::Array(values));
+        let mut unions = Unions::default();
+        let inner = unions.merge(vec![Options::Values(schema.get().as_array().unwrap())]);
+        let names = Arc::new(vec!["a".to_owned(), "é".to_owned()]);
+        let merged = unions.merge(vec![inner, Options::References(Arc::clone(&names))]);
         assert_eq!(
-            distinct(values),
-            vec![json!("b"), json!(1), json!("a"), json!("1")]
+            (0..merged.len())
+                .map(|i| merged.value(i))
+                .collect::<Vec<_>>(),
+            vec![json!("b"), json!(1), json!("a"), json!("1"), json!("é")]
+        );
+        assert!(std::ptr::eq(merged.text(4).unwrap(), names[1].as_str()));
+    }
+
+    #[test]
+    fn large_union_borrows_names_and_keeps_the_first_three_tied_fixes() {
+        let names = Arc::new(
+            (0..4096)
+                .map(|i| format!("tile_{i:04}"))
+                .collect::<Vec<_>>(),
+        );
+        let schema = SchemaArc::from_value(&json!(["tile_0002", "tile_0001", "tile_0002"]));
+        let options = Unions::default().merge(vec![
+            Options::Values(schema.get().as_array().unwrap()),
+            Options::References(Arc::clone(&names)),
+        ]);
+        assert_eq!(options.len(), names.len());
+        assert!(std::ptr::eq(
+            options.text(4095).unwrap(),
+            names[4095].as_str()
+        ));
+        assert_eq!(
+            closest(&options, Some("tile_")),
+            [json!("tile_0002"), json!("tile_0001"), json!("tile_0000")]
         );
     }
 

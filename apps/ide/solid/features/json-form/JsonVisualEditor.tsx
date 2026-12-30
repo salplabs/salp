@@ -1,9 +1,15 @@
-import { createSignal, Show, untrack } from 'solid-js'
+import { createSignal, lazy, Loading, Show, untrack } from 'solid-js'
 import { Button, classes, Empty, IconButton } from '@salpland/ui'
 import type { JsonPane } from '../../../app/features/json-form/jsonPane'
 import type { NativeFeatureModel } from '../../editor/nativePane'
 import { JsonFormSurface } from './JsonFormSurface'
+import { JsonSearch } from './JsonSearch'
 import { JsonTransformers } from './JsonTransformers'
+
+// Few values have several definitions, so opening a form does not wait for the dialog.
+const DefinitionPicker = lazy(() =>
+  import('./DefinitionPicker').then(m => ({ default: m.DefinitionPicker }))
+)
 
 /** The form draws itself. Solid only owns the bars around it, so scrolling and typing run none of it. */
 export function JsonVisualEditor(props: { model: NativeFeatureModel<JsonPane, unknown> }) {
@@ -14,6 +20,11 @@ export function JsonVisualEditor(props: { model: NativeFeatureModel<JsonPane, un
       class="flex h-full min-h-0 min-w-0 flex-col bg-[var(--salp-surface)] text-[var(--salp-text)]"
       data-json-visual-editor
     >
+      <Show when={pane.definitions.value.length}>
+        <Loading>
+          <DefinitionPicker pane={pane} />
+        </Loading>
+      </Show>
       <Show when={pane.isPhone.value && !pane.isBroken.value}>
         <PhoneHeader pane={pane} />
       </Show>
@@ -51,6 +62,9 @@ export function JsonVisualEditor(props: { model: NativeFeatureModel<JsonPane, un
             />
           </Show>
         </div>
+      </Show>
+      <Show when={pane.searchMode.value && !pane.isBroken.value}>
+        <JsonSearch pane={pane} />
       </Show>
       <JsonFormSurface
         json={pane.json}
@@ -134,7 +148,7 @@ function PhoneHeader(props: { pane: JsonPane }) {
   const { pane } = props
   return (
     <div class="flex h-12 shrink-0 items-center gap-1 border-b border-[var(--salp-border)] px-1">
-      <Show when={!pane.page.value.isAtTop || pane.shown.value.query}>
+      <Show when={!pane.page.value.isAtTop || pane.searchMode.value}>
         <IconButton
           size="lg"
           variant="ghost"
@@ -144,7 +158,7 @@ function PhoneHeader(props: { pane: JsonPane }) {
         />
       </Show>
       <h2 class="min-w-0 flex-1 truncate px-2 text-base font-semibold text-[var(--salp-text-highlighted)]">
-        {pane.shown.value.query ? 'Search' : pane.page.value.title}
+        {pane.searchMode.value ? 'Search' : pane.page.value.title}
       </h2>
     </div>
   )

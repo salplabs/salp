@@ -157,11 +157,11 @@ struct SpeculativeBuild {
     artifacts: Arc<salp_source::ArtifactStore>,
     graph: Graph,
     /// Overlays applied to the session, so each run applies only changes.
-    applied: BTreeMap<PathKey, Arc<str>>,
+    applied: BTreeMap<PathKey, salp_source::Revision>,
     /// The editor they are from.
     applied_for: Option<String>,
     /// The overlays of each editor's last build that succeeded.
-    good: BTreeMap<String, BTreeMap<PathKey, Arc<str>>>,
+    good: BTreeMap<String, BTreeMap<PathKey, salp_source::Revision>>,
     /// Broken overlays the session does not have. `applied` holds what it has
     /// instead, or nothing for the saved file.
     held: BTreeSet<PathKey>,
@@ -407,11 +407,15 @@ fn memory_options() -> BuildOptions {
 }
 
 /// Whether `path` is JSON that no build can read.
-fn is_broken_json(artifacts: &salp_source::ArtifactStore, path: &PathKey, text: &Arc<str>) -> bool {
+fn is_broken_json(
+    artifacts: &salp_source::ArtifactStore,
+    path: &PathKey,
+    text: &salp_source::Revision,
+) -> bool {
     matches!(path.extension(), Some("json" | "jsonc"))
         && match artifacts.json(text) {
             Some(document) => !document.is_strict(),
-            None => salp_json::JsonDocument::parse_strict(Arc::clone(text), None).is_err(),
+            None => salp_json::JsonDocument::parse_strict(text.clone(), None).is_err(),
         }
 }
 
@@ -575,7 +579,7 @@ impl SpeculativeBuild {
         {
             for path in &open {
                 match self.applied.get(path) {
-                    Some(older) => overlays.insert(path.clone(), Arc::clone(older)),
+                    Some(older) => overlays.insert(path.clone(), older.clone()),
                     None => overlays.remove(path),
                 };
             }
@@ -587,7 +591,7 @@ impl SpeculativeBuild {
             self.held.contains(path)
                 && self
                     .sources
-                    .saved_text(path)
+                    .saved_revision(path)
                     .is_some_and(|text| is_broken_json(&self.artifacts, path, &text))
         };
         changes.extend(
@@ -602,11 +606,11 @@ impl SpeculativeBuild {
             if self
                 .applied
                 .get(path)
-                .is_none_or(|applied| !Arc::ptr_eq(applied, text))
+                .is_none_or(|applied| !applied.same(text))
             {
                 changes.push(BuildChange::SharedOverlay {
                     path: path.to_path_buf(),
-                    source: Arc::clone(text),
+                    source: text.clone(),
                 });
             }
         }
@@ -687,7 +691,7 @@ impl SpeculativeBuild {
             let good = self.good.get(owner);
             changes.push(match good.and_then(|good| good.get(&path)).cloned() {
                 Some(source) => {
-                    self.applied.insert(path.clone(), Arc::clone(&source));
+                    self.applied.insert(path.clone(), source.clone());
                     BuildChange::SharedOverlay {
                         path: path.to_path_buf(),
                         source,
@@ -805,7 +809,7 @@ impl<'a, H: Host> CheckBuild<'a, H> {
     async fn run(
         &self,
         config_source: Arc<str>,
-        texts: BTreeMap<PathKey, Arc<str>>,
+        texts: BTreeMap<PathKey, salp_source::Revision>,
     ) -> Result<Vec<salp_source::EffectiveOutput>, HostError> {
         let config = salp_project_config::parse_project_config(&config_source)
             .map_err(salp_project::host_error_from_config)?;
@@ -859,13 +863,11 @@ impl<H: Host> salp_lint::ProjectBuilder for CheckBuild<'_, H> {
     fn build<'a>(
         &'a self,
         config: &'a str,
-        texts: &'a BTreeMap<String, Option<Arc<str>>>,
+        texts: &'a BTreeMap<String, Option<salp_source::Revision>>,
     ) -> salp_lint::BoxFuture<'a, Result<salp_lint::BuildOutputs, HostError>> {
         let texts = texts
             .iter()
-            .filter_map(|(path, text)| {
-                Some((PathKey::from(path.as_str()), Arc::clone(text.as_ref()?)))
-            })
+            .filter_map(|(path, text)| Some((PathKey::from(path.as_str()), text.clone()?)))
             .collect();
         Box::pin(self.run(config.into(), texts))
     }
@@ -875,12 +877,12 @@ impl<H: Host> salp_lint::ProjectBuilder for CheckBuild<'_, H> {
 #[cfg(feature = "lint")]
 struct HeldTexts {
     inner: Arc<dyn ProjectFs>,
-    texts: BTreeMap<PathKey, Arc<str>>,
+    texts: BTreeMap<PathKey, salp_source::Revision>,
 }
 
 #[cfg(feature = "lint")]
 impl HeldTexts {
-    fn text(&self, path: &Utf8Path) -> Option<Arc<str>> {
+    fn text(&self, path: &Utf8Path) -> Option<salp_source::Revision> {
         self.texts.get_path(path).cloned()
     }
 
@@ -898,7 +900,11 @@ impl HeldTexts {
 impl ProjectFs for HeldTexts {
     fn read<'a>(&'a self, path: &'a Utf8Path) -> FsFuture<'a, Vec<u8>> {
         match self.text(path) {
-            Some(text) => Box::pin(async move { Ok(text.as_bytes().to_vec()) }),
+            Some(text) => Box::pin(async move {
+                let mut bytes = Vec::with_capacity(text.len());
+                text.for_each_chunk(|chunk| bytes.extend_from_slice(chunk.as_bytes()));
+                Ok(bytes)
+            }),
             None => self.inner.read(path),
         }
     }
@@ -912,7 +918,7 @@ impl ProjectFs for HeldTexts {
                 return Ok(Some(held));
             }
             let (bytes, metadata) = self.inner.read_with_metadata(path).await?;
-            Ok(Some((SourceContent::from(bytes).into(), metadata)))
+            Ok(Some((SourceContent::from(bytes), metadata)))
         })
     }
 
@@ -933,7 +939,7 @@ impl ProjectFs for HeldTexts {
                 .read_batch_with_metadata(&rest)
                 .await?
                 .into_iter()
-                .map(|read| read.map(|(bytes, meta)| (SourceContent::from(bytes).into(), meta)));
+                .map(|read| read.map(|(bytes, meta)| (SourceContent::from(bytes), meta)));
             Ok(Some(
                 held.into_iter()
                     .map(|held| match held {

@@ -14,8 +14,9 @@ use salp_fs::{FsError, ProjectFs};
 use salp_project_config::TargetResolver;
 use salp_protocol::{
     Blob, DraftAction, DraftApplyRequest, DraftChangesRequest, DraftCheck, DraftConflict,
-    DraftEdit, DraftExpectation, DraftFileChange, DraftKept, DraftPreference, DraftRequest,
-    DraftResponse, DraftSummary, ErrorCode, Event, GitRequest, GitResponse, HostError,
+    DraftDiscardRequest, DraftEdit, DraftExpectation, DraftFileChange, DraftKeepRequest, DraftKept,
+    DraftOpenRequest, DraftPreference, DraftRequest, DraftResponse, DraftSummary, ErrorCode, Event,
+    GitRequest, GitResponse, HostError,
 };
 use salp_workspace::{
     draft_root, split_draft_root, valid_draft_id, DraftChange, DraftFs, DraftInfo, DraftSide,
@@ -287,107 +288,28 @@ pub(crate) async fn handle<H: Host>(
 ) -> Result<DraftResponse, HostError> {
     let host = &service.host;
     match request {
-        DraftRequest::Open(request) => {
-            if !valid_draft_id(&request.id) {
-                return Err(error::invalid(format!(
-                    "`{}` is not a draft name: use lowercase letters, digits and `_`",
-                    request.id
-                )));
-            }
-            let root = draft_root(&request.root_path, &request.id);
-            let over = split_draft_root(&request.root_path).map(|(_, id)| id);
-            if over == Some(request.id.as_str()) {
-                return Err(error::invalid("a draft cannot be stacked on itself"));
-            }
-            let (draft, _) = host.draft(&root)?;
-            let info = draft
-                .create(&request.title, over)
-                .await
-                .map_err(error::fs)?;
-            let folder = draft.has_folder().await.map_err(error::fs)?;
-            Ok(DraftResponse::Draft(summary(info, root, folder)))
-        }
-        DraftRequest::List(request) => {
-            let base = project_root(&request.root_path);
-            // Every project lists its drafts when it opens.
-            #[cfg(all(feature = "language", feature = "lint"))]
-            service.state.drafts.release_idle(host.now_millis())?;
-            let fs = host.admit_project(base)?.source_fs;
-            let stored = DraftFs::list(&fs).await.map_err(error::fs)?;
-            let mut roots = stored_roots(base, &stored);
-            let mut drafts = Vec::new();
-            for info in stored {
-                let draft = DraftFs::new(Arc::clone(&fs), info.id.as_str());
-                let folder = draft.has_folder().await.map_err(error::fs)?;
-                let root = roots.remove(&info.id).unwrap_or_default();
-                drafts.push(summary(info, root, folder));
-            }
-            Ok(DraftResponse::Drafts { drafts })
-        }
-        DraftRequest::Changes(request) => changes(host, request).await,
-        DraftRequest::Apply(request) => apply(service, request).await,
-        DraftRequest::Check(request) => check_all(service, &request.root_path)
+        DraftRequest::Open(request) => service.open_draft(request).await.map(DraftResponse::Draft),
+        DraftRequest::List(request) => service
+            .list_drafts(&request.root_path)
+            .await
+            .map(|drafts| DraftResponse::Drafts { drafts }),
+        DraftRequest::Changes(request) => service
+            .draft_changes(request)
+            .await
+            .map(|changes| DraftResponse::Changes { changes }),
+        DraftRequest::Apply(request) => service
+            .apply_draft(request)
+            .await
+            .map(|(paths, check)| DraftResponse::Applied { paths, check }),
+        DraftRequest::Check(request) => service
+            .check_draft(&request.root_path)
             .await
             .map(DraftResponse::Checked),
-        DraftRequest::Keep(request) => {
-            let (draft, _) = host.draft(&request.root_path)?;
-            let info = draft.info().await.map_err(error::fs)?;
-            host.validate_stack(&request.root_path, info.over.as_deref())
-                .await?;
-            // Keeping writes to the project, as file requests do.
-            let project = project_root(&request.root_path);
-            for change in draft.changes().await.map_err(error::fs)? {
-                let selected =
-                    (request.paths.as_deref()).is_none_or(|paths| paths.contains(&change.path));
-                if selected && change.after.is_some() {
-                    crate::paths::project_target(project, &change.path)?;
-                }
-            }
-            let prefer = request.prefer.map(|side| match side {
-                DraftPreference::Project => DraftSide::Project,
-                _ => DraftSide::Draft,
-            });
-            let kept = draft
-                .keep(request.paths.as_deref(), prefer)
-                .await
-                .map_err(error::fs)?;
-            Ok(DraftResponse::Kept(DraftKept {
-                written: kept.written,
-                deleted: kept.deleted,
-                conflicts: kept
-                    .conflicts
-                    .into_iter()
-                    .map(|conflict| DraftConflict {
-                        path: conflict.path,
-                        reason: conflict.reason,
-                    })
-                    .collect(),
-            }))
-        }
-        DraftRequest::Discard(request) => {
-            let (draft, _) = host.draft(&request.root_path)?;
-            match &request.paths {
-                Some(paths) => draft.discard(Some(paths)).await.map_err(error::fs)?,
-                // Others start from its files, so it stays, without changes.
-                None if carries_drafts(host, &request.root_path).await? => {
-                    draft.discard(None).await.map_err(error::fs)?;
-                }
-                None => {
-                    match draft.delete().await {
-                        Ok(()) | Err(FsError::NotFound { .. }) => {}
-                        Err(failure) => return Err(error::fs(failure)),
-                    }
-                    if host.close(&request.root_path)? {
-                        #[cfg(all(feature = "language", feature = "lint"))]
-                        service
-                            .state
-                            .drafts
-                            .forget(project_root(&request.root_path))?;
-                    }
-                }
-            }
-            Ok(DraftResponse::Empty)
-        }
+        DraftRequest::Keep(request) => service.keep_draft(request).await.map(DraftResponse::Kept),
+        DraftRequest::Discard(request) => service
+            .discard_draft(request)
+            .await
+            .map(|()| DraftResponse::Empty),
         DraftRequest::Checkpoint(request) => {
             let (draft, _) = host.draft(&request.root_path)?;
             draft
@@ -404,24 +326,191 @@ pub(crate) async fn handle<H: Host>(
                 .map_err(error::fs)?;
             Ok(DraftResponse::Empty)
         }
-        DraftRequest::Materialize(request) => {
-            let (draft, _) = host.draft(&request.root_path)?;
-            let project = host.admit_project(project_root(&request.root_path))?;
-            let Some(root) = project
-                .source_fs
-                .native_root()
-                .map(std::path::Path::to_path_buf)
-            else {
-                return Err(HostError::unsupported(
-                    "a draft becomes a folder only in the desktop app and the command line",
-                ));
-            };
-            let (folder, taken) = draft.sync_folder().await.map_err(error::fs)?;
-            Ok(DraftResponse::Materialized {
-                path: root.join(folder.as_std_path()).display().to_string(),
-                taken,
-            })
+        DraftRequest::Materialize(request) => service
+            .materialize_draft(&request.root_path)
+            .await
+            .map(|(path, taken)| DraftResponse::Materialized { path, taken }),
+    }
+}
+
+impl<H: Host> Service<H> {
+    pub async fn open_draft(&self, request: DraftOpenRequest) -> Result<DraftSummary, HostError> {
+        let host = &self.host;
+        if !valid_draft_id(&request.id) {
+            return Err(error::invalid(format!(
+                "`{}` is not a draft name: use lowercase letters, digits and `_`",
+                request.id
+            )));
         }
+        let root = draft_root(&request.root_path, &request.id);
+        let over = split_draft_root(&request.root_path).map(|(_, id)| id);
+        if over == Some(request.id.as_str()) {
+            return Err(error::invalid("a draft cannot be stacked on itself"));
+        }
+        let (draft, _) = host.draft(&root)?;
+        let info = draft
+            .create(&request.title, over)
+            .await
+            .map_err(error::fs)?;
+        let folder = draft.has_folder().await.map_err(error::fs)?;
+        Ok(summary(info, root, folder))
+    }
+
+    pub async fn list_drafts(&self, root_path: &str) -> Result<Vec<DraftSummary>, HostError> {
+        let host = &self.host;
+        let base = project_root(root_path);
+        // Every project lists its drafts when it opens.
+        #[cfg(all(feature = "language", feature = "lint"))]
+        self.state.drafts.release_idle(host.now_millis())?;
+        let fs = host.admit_project(base)?.source_fs;
+        let stored = DraftFs::list(&fs).await.map_err(error::fs)?;
+        let mut roots = stored_roots(base, &stored);
+        let mut drafts = Vec::with_capacity(stored.len());
+        for info in stored {
+            let draft = DraftFs::new(Arc::clone(&fs), info.id.as_str());
+            let folder = draft.has_folder().await.map_err(error::fs)?;
+            let root = roots.remove(&info.id).unwrap_or_default();
+            drafts.push(summary(info, root, folder));
+        }
+        Ok(drafts)
+    }
+
+    pub async fn check_draft(&self, root_path: &str) -> Result<DraftCheck, HostError> {
+        check_all(self, root_path).await
+    }
+
+    pub async fn keep_draft(&self, request: DraftKeepRequest) -> Result<DraftKept, HostError> {
+        let host = &self.host;
+        let (draft, _) = host.draft(&request.root_path)?;
+        let info = draft.info().await.map_err(error::fs)?;
+        host.validate_stack(&request.root_path, info.over.as_deref())
+            .await?;
+        // Keeping writes to the project, as file requests do.
+        let project = project_root(&request.root_path);
+        for change in draft.changes().await.map_err(error::fs)? {
+            let selected =
+                (request.paths.as_deref()).is_none_or(|paths| paths.contains(&change.path));
+            if selected && change.after.is_some() {
+                crate::paths::project_target(project, &change.path)?;
+            }
+        }
+        let prefer = request.prefer.map(|side| match side {
+            DraftPreference::Project => DraftSide::Project,
+            _ => DraftSide::Draft,
+        });
+        let kept = draft
+            .keep(request.paths.as_deref(), prefer)
+            .await
+            .map_err(error::fs)?;
+        Ok(DraftKept {
+            written: kept.written,
+            deleted: kept.deleted,
+            conflicts: kept
+                .conflicts
+                .into_iter()
+                .map(|conflict| DraftConflict {
+                    path: conflict.path,
+                    reason: conflict.reason,
+                })
+                .collect(),
+        })
+    }
+
+    pub async fn discard_draft(&self, request: DraftDiscardRequest) -> Result<(), HostError> {
+        let host = &self.host;
+        let (draft, _) = host.draft(&request.root_path)?;
+        match &request.paths {
+            Some(paths) => draft.discard(Some(paths)).await.map_err(error::fs)?,
+            // Others start from its files, so it stays, without changes.
+            None if carries_drafts(host, &request.root_path).await? => {
+                draft.discard(None).await.map_err(error::fs)?;
+            }
+            None => {
+                match draft.delete().await {
+                    Ok(()) | Err(FsError::NotFound { .. }) => {}
+                    Err(failure) => return Err(error::fs(failure)),
+                }
+                if host.close(&request.root_path)? {
+                    #[cfg(all(feature = "language", feature = "lint"))]
+                    self.state.drafts.forget(project_root(&request.root_path))?;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    pub async fn materialize_draft(
+        &self,
+        root_path: &str,
+    ) -> Result<(String, Vec<String>), HostError> {
+        let host = &self.host;
+        let (draft, _) = host.draft(root_path)?;
+        let project = host.admit_project(project_root(root_path))?;
+        let Some(root) = project
+            .source_fs
+            .native_root()
+            .map(std::path::Path::to_path_buf)
+        else {
+            return Err(HostError::unsupported(
+                "a draft becomes a folder only in the desktop app and the command line",
+            ));
+        };
+        let (folder, taken) = draft.sync_folder().await.map_err(error::fs)?;
+        Ok((root.join(folder.as_std_path()).display().to_string(), taken))
+    }
+
+    pub async fn draft_changes(
+        &self,
+        request: DraftChangesRequest,
+    ) -> Result<Vec<DraftFileChange>, HostError> {
+        let (draft, _) = self.host.draft(&request.root_path)?;
+        let known = request
+            .known
+            .iter()
+            .map(|change| (change.path.as_str(), change.revision.as_str()))
+            .collect::<HashMap<_, _>>();
+        let changes = match &request.since {
+            Some(checkpoint) => draft.changes_since(checkpoint).await,
+            None => draft.changes().await,
+        }
+        .map_err(error::fs)?
+        .into_iter()
+        .map(|change| {
+            let unchanged = known.get(change.path.as_str()) == Some(&change.revision.as_str());
+            wire_change(change, request.contents, unchanged)
+        })
+        .collect();
+        Ok(changes)
+    }
+
+    pub async fn apply_draft(
+        &self,
+        request: DraftApplyRequest,
+    ) -> Result<(Vec<String>, Option<DraftCheck>), HostError> {
+        let (draft, _) = self.host.draft(&request.root_path)?;
+        let writer = draft.begin_write().await.map_err(error::fs)?;
+        self.host
+            .validate_stack(&request.root_path, writer.over())
+            .await?;
+        // Later edits of a batch see the earlier ones; nothing is stored until all fit.
+        let mut planned = Vec::<(Utf8PathBuf, Option<Vec<u8>>)>::new();
+        for edit in request.edits {
+            let (path, bytes) = resolve(&writer, &planned, edit).await?;
+            match planned.iter_mut().find(|(known, _)| *known == path) {
+                Some((_, planned)) => *planned = bytes,
+                None => planned.push((path, bytes)),
+            }
+        }
+        let paths = planned
+            .iter()
+            .map(|(path, _)| path.as_str().to_owned())
+            .collect::<Vec<_>>();
+        writer.apply(planned).await.map_err(error::fs)?;
+        let check = match request.check {
+            true => check_changed(self, &request.root_path).await,
+            false => None,
+        };
+        Ok((paths, check))
     }
 }
 
@@ -446,30 +535,6 @@ fn summary(info: DraftInfo, root_path: String, folder: bool) -> DraftSummary {
         files: info.files,
         folder,
     }
-}
-
-async fn changes<H: Host>(
-    host: &DraftHost<H>,
-    request: DraftChangesRequest,
-) -> Result<DraftResponse, HostError> {
-    let (draft, _) = host.draft(&request.root_path)?;
-    let known = request
-        .known
-        .iter()
-        .map(|change| (change.path.as_str(), change.revision.as_str()))
-        .collect::<HashMap<_, _>>();
-    let changes = match &request.since {
-        Some(checkpoint) => draft.changes_since(checkpoint).await,
-        None => draft.changes().await,
-    }
-    .map_err(error::fs)?
-    .into_iter()
-    .map(|change| {
-        let unchanged = known.get(change.path.as_str()) == Some(&change.revision.as_str());
-        wire_change(change, request.contents, unchanged)
-    })
-    .collect();
-    Ok(DraftResponse::Changes { changes })
 }
 
 fn wire_change(change: DraftChange, contents: bool, unchanged: bool) -> DraftFileChange {
@@ -498,37 +563,6 @@ fn wire_change(change: DraftChange, contents: bool, unchanged: bool) -> DraftFil
         before: blob(change.before),
         after: blob(change.after),
     }
-}
-
-async fn apply<H: Host>(
-    service: &Service<H>,
-    request: DraftApplyRequest,
-) -> Result<DraftResponse, HostError> {
-    let (draft, _) = service.host.draft(&request.root_path)?;
-    let writer = draft.begin_write().await.map_err(error::fs)?;
-    service
-        .host
-        .validate_stack(&request.root_path, writer.over())
-        .await?;
-    // Later edits of a batch see the earlier ones; nothing is stored until all fit.
-    let mut planned = Vec::<(Utf8PathBuf, Option<Vec<u8>>)>::new();
-    for edit in request.edits {
-        let (path, bytes) = resolve(&writer, &planned, edit).await?;
-        match planned.iter_mut().find(|(known, _)| *known == path) {
-            Some((_, planned)) => *planned = bytes,
-            None => planned.push((path, bytes)),
-        }
-    }
-    let paths = planned
-        .iter()
-        .map(|(path, _)| path.as_str().to_owned())
-        .collect::<Vec<_>>();
-    writer.apply(planned).await.map_err(error::fs)?;
-    let check = match request.check {
-        true => check_changed(service, &request.root_path).await,
-        false => None,
-    };
-    Ok(DraftResponse::Applied { paths, check })
 }
 
 async fn resolve(

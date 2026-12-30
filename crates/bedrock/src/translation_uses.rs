@@ -12,8 +12,9 @@
 //!   more of them, their keys count as used. For other kinds of keys
 //!   (`biome.demo:void.name`) any file's text counts.
 
-use crate::name_words::{is_separator, is_word, NameWords};
+use crate::name_words::{is_separator, is_word, NameWords, WordCounts};
 use crate::SortedNames;
+use std::sync::Arc;
 
 /// Names the game builds from manifests and `skins.json`.
 const PACK_KEYS: &[&str] = &["pack", "skinpack", "skin"];
@@ -69,26 +70,25 @@ pub(crate) struct ContentIdentifiers {
 
 /// What translation keys are looked up in.
 pub(crate) struct KeyUses<'a> {
-    /// Text of every file.
-    pub(crate) texts: &'a [&'a NameWords],
-    /// Merged appended-to prefixes across all `texts`, when precomputed.
-    pub(crate) all_prefixes: Option<&'a SortedNames>,
+    /// The words of the project's files.
+    pub(crate) counts: &'a WordCounts,
+    /// Those of build outputs the project's files lack. The next build likely
+    /// still names what a stale one did.
+    pub(crate) outputs: &'a [Arc<NameWords>],
     pub(crate) content: &'a ContentIdentifiers,
 }
 
 impl KeyUses<'_> {
+    fn writes(&self, name: &str) -> bool {
+        self.counts.writes(name) || self.outputs.iter().any(|text| text.writes(name))
+    }
+
     fn appends_to(&self, prefix: &str) -> bool {
-        match self.all_prefixes {
-            Some(prefixes) => !prefixes.is_empty() && prefixes.contains(prefix),
-            None => self.texts.iter().any(|text| text.appends_to(prefix)),
-        }
+        self.counts.appends_to(prefix) || self.outputs.iter().any(|text| text.appends_to(prefix))
     }
 
     fn has_prefixes(&self) -> bool {
-        match self.all_prefixes {
-            Some(prefixes) => !prefixes.is_empty(),
-            None => self.texts.iter().any(|text| text.has_prefixes()),
-        }
+        self.counts.has_prefixes() || self.outputs.iter().any(|text| text.has_prefixes())
     }
 }
 
@@ -149,7 +149,7 @@ impl<'a> AuthoredKey<'a> {
                 return true;
             }
         }
-        if uses.texts.iter().any(|text| text.writes(self.key)) {
+        if uses.writes(self.key) {
             return true;
         }
         if uses.has_prefixes()
@@ -188,7 +188,7 @@ impl<'a> AuthoredKey<'a> {
                         .is_some_and(|entity| defined(&content.entities, entity))
             }),
             None => {
-                identifiers.any(|name| uses.texts.iter().any(|text| text.writes(name)))
+                identifiers.any(|name| uses.writes(name))
                     || (uses.has_prefixes()
                         && self
                             .starts(start, colon_end)
@@ -227,13 +227,21 @@ mod tests {
     }
 
     fn used_with(key: &str, text: &str, content: &ContentIdentifiers) -> bool {
-        AuthoredKey::new(key, Some("demo"))
-            .unwrap_or_else(|| panic!("{key} is checked"))
-            .used(&KeyUses {
-                texts: &[&NameWords::default(), &NameWords::of(text, false)],
-                all_prefixes: None,
+        let key = AuthoredKey::new(key, Some("demo")).unwrap_or_else(|| panic!("{key} is checked"));
+        let mut counts = WordCounts::default();
+        counts.change(None, Some(text));
+        let none = WordCounts::default();
+        let used = |counts, outputs: &[Arc<NameWords>]| {
+            key.used(&KeyUses {
+                counts,
+                outputs,
                 content,
             })
+        };
+        // A stale output's words count like those of a project file.
+        let by_file = used(&counts, &[]);
+        assert_eq!(by_file, used(&none, &[Arc::new(NameWords::of(text, false))]));
+        by_file
     }
 
     #[test]

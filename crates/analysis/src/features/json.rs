@@ -15,8 +15,8 @@ use super::{
 };
 use crate::analysis::Analysis;
 use crate::completion::{
-    json_completions, json_string_value_range, json_string_value_ranges, JsonCompletionOptions,
-    JsonCompletionResult, MAX_JSON_COMPLETION_ITEMS,
+    json_completions, json_string_value_range, json_string_value_ranges, CompletionItems,
+    JsonCompletionOptions, JsonCompletionResult, MAX_JSON_COMPLETION_ITEMS,
 };
 use crate::diagnostics::json_code_actions;
 use crate::documents::{
@@ -79,7 +79,7 @@ fn typed_symbol_at(analysis: &Analysis, document: &Document, offset: usize) -> O
 pub(crate) fn shared_json_completions(
     analysis: &Analysis,
     request: &CompletionRequest<'_>,
-) -> (Arc<[CompletionItem]>, bool) {
+) -> (Arc<CompletionItems>, bool) {
     let snapshot = request.document.effective_snapshot();
     let context = request.context;
     let key = JsonCompletionCacheKey {
@@ -538,9 +538,11 @@ fn close_unclosed_string(
     if !unclosed_at_cursor {
         return result;
     }
-    for item in &mut result.items {
+    let mut items = result.items.into_vec();
+    for item in &mut items {
         close_item_string(item);
     }
+    result.items = CompletionItems::Items(items);
     result
 }
 
@@ -617,7 +619,7 @@ fn json_schema_completion(
 /// A definition target's file: its committed text and, for project JSON,
 /// the parse the project index keeps, so navigating never rescans it.
 struct TargetFile {
-    source: std::sync::Arc<str>,
+    source: salp_source::Revision,
     parsed: Option<salp_bedrock::index_queries::ParsedDocument>,
 }
 
@@ -650,12 +652,12 @@ impl TargetFile {
     /// A release file's text, parsed on demand: vanilla tabs are read-only,
     /// so the text the layer indexed is the text the editor shows.
     fn vanilla(vanilla: &salp_bedrock::VanillaLayer, path: &str) -> Option<Self> {
-        let source = vanilla.source(path)?;
-        let document = Arc::new(salp_json::JsonDocument::parse(Arc::clone(&source)));
+        let source = salp_source::Revision::from(vanilla.source(path)?);
+        let document = Arc::new(salp_json::JsonDocument::parse(source.clone()));
         Some(Self {
             parsed: Some(salp_bedrock::index_queries::ParsedDocument {
                 path: path.to_owned(),
-                json_index: Arc::new(salp_json::JsonSourceIndex::lazy(Arc::clone(&source))),
+                json_index: Arc::new(salp_json::JsonSourceIndex::lazy(source.clone())),
                 document,
                 diagnostics: Box::default(),
             }),
@@ -696,9 +698,11 @@ impl Analysis {
         };
         let source = file.source.as_ref();
         let offset = LineIndex::new(source).offset(source.len(), Position::new(line, character));
-        let Some(pointer) =
-            salp_json::json_pointer_at_with_tokens(source, parsed.json_index.tokens(), offset)
-        else {
+        let Some(pointer) = salp_json::json_pointer_at_with_tokens(
+            source,
+            &parsed.json_index.tokens().absolute(),
+            offset,
+        ) else {
             return Vec::new();
         };
         let root = parsed.document.root();
@@ -968,8 +972,9 @@ pub(crate) fn property_name_at(
     if offset > token.range.end || token.kind != salp_json::JsonSourceTokenKind::String {
         return None;
     }
-    let next = tokens[index + 1..]
+    let next = tokens
         .iter()
+        .skip(index + 1)
         .find(|token| token.kind != salp_json::JsonSourceTokenKind::Comment)?;
     if next.kind != salp_json::JsonSourceTokenKind::Colon {
         return None;

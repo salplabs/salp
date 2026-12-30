@@ -48,7 +48,7 @@ impl Analysis {
             uri,
             String::new(),
             0,
-            Arc::clone(file.content(&self.db)),
+            file.revision(&self.db).clone(),
             None,
             Some(crate::documents::DocumentInput {
                 file,
@@ -304,7 +304,7 @@ impl Analysis {
                 .map(|document| document.text.to_string())
                 .or_else(|| {
                     self.project_source_file(&uri)
-                        .map(|file| file.content(&self.db).to_string())
+                        .map(|file| file.revision(&self.db).to_string())
                 });
             if expected_source.is_none() && !creates.contains(&path) {
                 return Err(format!("The retained source for {path} is unavailable."));

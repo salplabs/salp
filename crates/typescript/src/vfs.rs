@@ -1,63 +1,74 @@
-//! Immutable compiler filesystem with deterministic metadata on native and WASM.
+//! Read-only compiler filesystem with deterministic metadata on native and WASM.
 //!
 //! File payloads stay in a path-keyed map for tsrs lookups. Directory listings use a
 //! prebuilt children index (parent → child name vectors) so `get_accessible_entries`
 //! does not scan every file on each probe during program construction.
+use salp_json::Revision;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::{Arc, Mutex};
 use std::time::SystemTime;
 use tsrs_ls::lsconv::{compute_lsp_line_starts, LSPLineMap};
-use tsrs_vfs::{Entries, FileInfo, FileMode, FS};
+use tsrs_vfs::{bundled, Entries, FileInfo, FileMode, FS};
 
-#[derive(Default)]
-pub(crate) struct JsonInputs {
+/// Keep only the current revision per path. The file set is fixed for the
+/// life of a program, but a successful incremental edit replaces its text.
+pub(crate) struct Inputs {
+    files: BTreeMap<String, Revision>,
     pub(crate) reads: BTreeSet<String>,
-    /// Overlay payloads for unread JSON and in-place script updates.
-    updates: BTreeMap<String, Arc<str>>,
-    /// Where the lines of each file start. The language service asks for them
-    /// for every single position, and finding them reads the whole file.
+    /// The language service asks for line starts for every position.
     line_maps: HashMap<String, Arc<LSPLineMap>>,
 }
 
-impl JsonInputs {
-    /// Read `path` as `text` from now on, or as in the capture for `None`.
-    pub(crate) fn update(&mut self, path: String, text: Option<Arc<str>>) {
-        self.line_maps.remove(&path);
-        match text {
-            Some(text) => self.updates.insert(path, text),
-            None => self.updates.remove(&path),
-        };
+impl Inputs {
+    pub(crate) fn swap(&mut self, path: &str, text: &mut Revision) {
+        self.line_maps.remove(path);
+        std::mem::swap(self.files.get_mut(path).expect("existing input"), text);
     }
 
-    /// The line starts of `path` in `fs`, which reads its overlays from `inputs`.
-    pub(crate) fn line_map(
-        inputs: &Mutex<Self>,
-        fs: &dyn FS,
-        path: &str,
-    ) -> Option<Arc<LSPLineMap>> {
-        let lock = || inputs.lock().unwrap_or_else(|error| error.into_inner());
-        if let Some(map) = lock().line_maps.get(path) {
+    fn read(&mut self, path: &str) -> Option<&Revision> {
+        let source = self.files.get(path)?;
+        // Unread data JSON can be replaced without rebuilding the program.
+        if path.ends_with(".json") || path.ends_with(".jsonc") {
+            self.reads.insert(path.to_owned());
+        }
+        Some(source)
+    }
+
+    pub(crate) fn text(&mut self, path: &str) -> Option<&str> {
+        if let Some(text) = bundled::embedded_file(path) {
+            return Some(text);
+        }
+        Some(self.read(&normalize(path))?)
+    }
+
+    pub(crate) fn line_map(&mut self, path: &str) -> Option<Arc<LSPLineMap>> {
+        if let Some(map) = self.line_maps.get(path) {
             return Some(Arc::clone(map));
         }
-        // `fs` takes the lock itself.
-        let map = compute_lsp_line_starts(&fs.read_file(path)?);
-        lock().line_maps.insert(path.to_owned(), Arc::clone(&map));
+        // Unlike FS::read_file, line mapping can borrow the source directly.
+        let (key, map) = if let Some(text) = bundled::embedded_file(path) {
+            (path.to_owned(), compute_lsp_line_starts(text))
+        } else {
+            let key = normalize(path);
+            let map = compute_lsp_line_starts(self.read(&key)?);
+            (key, map)
+        };
+        self.line_maps.insert(key, Arc::clone(&map));
         Some(map)
     }
 }
 
 pub(crate) struct SnapshotFs {
-    files: BTreeMap<String, Arc<str>>,
+    pub(crate) inputs: Arc<Mutex<Inputs>>,
     directories: BTreeSet<String>,
     /// Parent directory path → immediate file names (no `/`).
     child_files: BTreeMap<String, Vec<String>>,
     /// Parent directory path → immediate subdirectory names (no `/`).
     child_dirs: BTreeMap<String, Vec<String>>,
-    json: Arc<Mutex<JsonInputs>>,
 }
 
 impl SnapshotFs {
-    pub(crate) fn new(files: BTreeMap<String, Arc<str>>, json: Arc<Mutex<JsonInputs>>) -> Self {
+    pub(crate) fn new(files: BTreeMap<String, Revision>) -> Self {
         let mut directories = BTreeSet::from(["/".into()]);
         let mut child_files: BTreeMap<String, Vec<String>> = BTreeMap::new();
         let mut child_dirs: BTreeMap<String, Vec<String>> = BTreeMap::new();
@@ -92,22 +103,24 @@ impl SnapshotFs {
             children.dedup();
         }
         Self {
-            files,
+            inputs: Arc::new(Mutex::new(Inputs {
+                files,
+                reads: BTreeSet::new(),
+                line_maps: HashMap::new(),
+            })),
             directories,
             child_files,
             child_dirs,
-            json,
         }
     }
 }
 
 fn normalize(path: &str) -> String {
-    let path = tsrs_core::tspath::normalize_path(path);
-    if path == "/" {
-        path
-    } else {
-        path.trim_end_matches('/').to_owned()
+    let mut path = tsrs_core::tspath::normalize_path(path);
+    if path != "/" {
+        path.truncate(path.trim_end_matches('/').len());
     }
+    path
 }
 
 impl FS for SnapshotFs {
@@ -115,18 +128,19 @@ impl FS for SnapshotFs {
         true
     }
     fn file_exists(&self, path: &str) -> bool {
-        self.files.contains_key(&normalize(path))
+        self.inputs
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .files
+            .contains_key(&normalize(path))
     }
     fn read_file(&self, path: &str) -> Option<String> {
-        let path = normalize(path);
-        let source = self.files.get(&path)?;
-        let mut json = self.json.lock().unwrap_or_else(|error| error.into_inner());
-        // Track JSON reads so unread JSON overlays can stay on the live checker.
-        // Script overlays reuse the same table for in-place program updates.
-        if path.ends_with(".json") || path.ends_with(".jsonc") {
-            json.reads.insert(path.clone());
-        }
-        Some(json.updates.get(&path).unwrap_or(source).to_string())
+        let mut inputs = self.inputs.lock().unwrap_or_else(|e| e.into_inner());
+        let source = inputs.read(&normalize(path))?;
+        // tsrs requires an owned String. Copy pieces straight into that allocation.
+        let mut text = String::with_capacity(source.len());
+        source.for_each_chunk(|chunk| text.push_str(chunk));
+        Some(text)
     }
     fn directory_exists(&self, path: &str) -> bool {
         self.directories.contains(&normalize(path))
@@ -156,16 +170,9 @@ impl FS for SnapshotFs {
     }
     fn stat(&self, path: &str) -> Option<FileInfo> {
         let path = normalize(path);
-        let (size, mode) = if let Some(source) = self.files.get(&path) {
-            let size = self
-                .json
-                .lock()
-                .unwrap_or_else(|error| error.into_inner())
-                .updates
-                .get(&path)
-                .unwrap_or(source)
-                .len();
-            (size as i64, FileMode::None)
+        let inputs = self.inputs.lock().unwrap_or_else(|e| e.into_inner());
+        let (size, mode) = if let Some(source) = inputs.files.get(&path) {
+            (source.len() as i64, FileMode::None)
         } else if self.directories.contains(&path) {
             (0, FileMode::Dir)
         } else {
@@ -177,5 +184,38 @@ impl FS for SnapshotFs {
             mode,
             mod_time: Some(SystemTime::UNIX_EPOCH),
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn tsrs_reads_pieces_directly_and_line_maps_follow_replacements() {
+        let path = "/main.ts";
+        let initial = Revision::from("a".repeat(8192));
+        let next = initial.replace(4096..4097, "\r\nλ").unwrap();
+        let fs = SnapshotFs::new(BTreeMap::from([(path.into(), initial.clone())]));
+        let first = fs.inputs.lock().unwrap().line_map(path).unwrap();
+        assert_eq!(first.line_starts, [0]);
+        let mut displaced = next.clone();
+        fs.inputs.lock().unwrap().swap(path, &mut displaced);
+        assert!(displaced.same(&initial));
+        assert_eq!(fs.stat(path).unwrap().size, next.len() as i64);
+        let text = fs.read_file(path).unwrap();
+        assert!(next.equals(&text));
+        let mut chunks = 0;
+        next.for_each_chunk(|_| chunks += 1);
+        assert!(
+            chunks > 1,
+            "an owned compiler read should not flatten the revision"
+        );
+        let mut inputs = fs.inputs.lock().unwrap();
+        assert!(inputs.files[path].same(&next));
+        let lines = inputs.line_map(path).unwrap();
+        assert_eq!(lines.line_starts, [0, 4098]);
+        assert!(!lines.ascii_only);
+        assert!(Arc::ptr_eq(&lines, &inputs.line_map(path).unwrap()));
     }
 }

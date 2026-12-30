@@ -83,16 +83,15 @@ fn schema_validation(c: &mut Criterion) {
     classify_group.throughput(Throughput::Elements(1));
     classify_group.bench_function("content-edit-query", |b| {
         use salp_bedrock::index_queries::{classify_file, IndexDatabase, SourceFile};
-        use salsa::Setter;
 
         let mut db = IndexDatabase::default();
-        let file = SourceFile::new(&db, "BP/entities/bench.json".into(), "{}".into(), false);
+        let file = SourceFile::new(&mut db, "BP/entities/bench.json".into(), "{}".into(), false);
         black_box(classify_file(&db, file));
         let sources = ["{}", "{\"minecraft:entity\":{}}"];
         let mut edit = 0;
         b.iter(|| {
             edit ^= 1;
-            file.set_content(&mut db).to(sources[edit].into());
+            file.set_revision(&mut db, sources[edit].into());
             black_box(classify_file(&db, file));
         });
     });
@@ -198,59 +197,52 @@ fn project_index_benches(c: &mut Criterion) {
 
 /// Body edits followed by an all-key cache request, with catalog-derived textures.
 fn resolved_cache_edits(c: &mut Criterion) {
-    use salp_bedrock::index_queries::{cache_data, IndexDatabase, IndexWorkspace, SourceFile};
-    use salsa::Setter;
+    use salp_bedrock::index_queries::{cache_data, IndexDatabase, IndexWorkspace, IndexWorkspaceInputs, SourceFile};
     let mut db = IndexDatabase::default();
-    let files: Vec<_> = (0..500).map(|i| SourceFile::new(&db,
+    let files: Vec<_> = (0..500).map(|i| SourceFile::new(&mut db,
         format!("BP/blocks/block_{i}.json"),
         format!(r#"{{"minecraft:block":{{"description":{{"identifier":"demo:block_{i}"}},"components":{{"minecraft:material_instances":{{"*":{{"texture":"bench"}}}},"minecraft:destroy_time":1}}}}}}"#).into(), false)).collect();
     let edited = files[499];
     let mut files = files;
-    files.push(SourceFile::new(
-        &db,
+    files.push(SourceFile::new(&mut db,
         "RP/textures/terrain_texture.json".into(),
         r#"{"texture_data":{"bench":{"textures":["textures/bench_a","textures/bench_b"]}}}"#.into(),
         false,
     ));
     for name in ["a", "b"] {
-        files.push(SourceFile::new(
-            &db,
+        files.push(SourceFile::new(&mut db,
             format!("RP/textures/bench_{name}.png"),
             String::new().into(),
             false,
         ));
     }
     let workspace = IndexWorkspace::new(
-        &db,
-        String::new(),
-        None,
-        None,
-        Vec::new(),
-        None,
-        Default::default(),
-        Some("BP".into()),
-        Some("RP".into()),
-        None,
-        None,
-        files,
+        &mut db,
+        IndexWorkspaceInputs {
+            behavior_pack: Some("BP".into()),
+            resource_pack: Some("RP".into()),
+            files,
+            ..Default::default()
+        },
     );
-    let source = edited.content(&db).clone();
+    let source = edited.revision(&db).clone();
     let sources = [
         source.clone(),
         source
+            .as_ref()
             .replace("destroy_time\":1", "destroy_time\":2")
             .into(),
     ];
     assert_ne!(sources[0], sources[1]);
     assert!(
-        !cache_data(&db, workspace, "block".into(), None, None).values["texturePath"].is_empty()
+        !cache_data(&db, workspace, "block", None, None).values["texturePath"].is_empty()
     );
     let mut edit = 0;
     c.bench_function("project_index/all-key-cache-body-edit/500-blocks", |b| {
         b.iter(|| {
             edit ^= 1;
-            edited.set_content(&mut db).to(sources[edit].clone());
-            black_box(cache_data(&db, workspace, "block".into(), None, None));
+            edited.set_revision(&mut db, sources[edit].clone());
+            black_box(cache_data(&db, workspace, "block", None, None));
         })
     });
     use salp_bedrock::index_queries::pack_feature_groups;
@@ -258,17 +250,16 @@ fn resolved_cache_edits(c: &mut Criterion) {
     c.bench_function("project_index/pack-groups-body-edit/500-blocks", |b| {
         b.iter(|| {
             edit ^= 1;
-            edited.set_content(&mut db).to(sources[edit].clone());
+            edited.set_revision(&mut db, sources[edit].clone());
             black_box(pack_feature_groups(&db, workspace));
         });
     });
 }
 
-/// Keystrokes in one open buffer of a large project: saved files keep project
-/// durability and only the edited buffer is editor-durable, as in hosts.
+/// Keystrokes in one open buffer of a large project, alone and while a
+/// background reader still holds the previous snapshot, as in hosts.
 fn keystroke_index_snapshot(c: &mut Criterion) {
-    use salp_bedrock::index_queries::{index_snapshot, IndexDatabase, IndexWorkspace, SourceFile};
-    use salsa::{Durability, Setter};
+    use salp_bedrock::index_queries::{index_snapshot, IndexDatabase, IndexWorkspace, IndexWorkspaceInputs, SourceFile};
     let db_files = 4000;
     let mut db = IndexDatabase::default();
     let block = |i: usize, time: u32| {
@@ -278,43 +269,46 @@ fn keystroke_index_snapshot(c: &mut Criterion) {
     };
     let files: Vec<_> = (0..db_files)
         .map(|i| {
-            SourceFile::builder(
+            SourceFile::new(
+                &mut db,
                 format!("BP/blocks/block_{i:05}.json"),
                 block(i, 1).into(),
                 false,
             )
-            .durability(Durability::MEDIUM)
-            .new(&db)
         })
         .collect();
     let edited = files[db_files / 2];
-    let workspace = IndexWorkspace::builder(
-        String::new(),
-        None,
-        None,
-        Vec::new(),
-        None,
-        Default::default(),
-        Some("BP".into()),
-        Some("RP".into()),
-        None,
-        None,
-        files,
-    )
-    .durability(Durability::MEDIUM)
-    .new(&db);
+    let workspace = IndexWorkspace::new(
+        &mut db,
+        IndexWorkspaceInputs {
+            behavior_pack: Some("BP".into()),
+            resource_pack: Some("RP".into()),
+            files,
+            ..Default::default()
+        },
+    );
     black_box(index_snapshot(&db, workspace));
     let mut time = 1;
     c.bench_function("project_index/keystroke-index-snapshot/4000-blocks", |b| {
         b.iter(|| {
             time += 1;
             edited
-                .set_content(&mut db)
-                .with_durability(Durability::LOW)
-                .to(block(db_files / 2, time).into());
+                .set_revision(&mut db, block(db_files / 2, time).into());
             black_box(index_snapshot(&db, workspace));
         });
     });
+    c.bench_function(
+        "project_index/keystroke-under-a-snapshot/4000-blocks",
+        |b| {
+            b.iter(|| {
+                time += 1;
+                let reader = db.clone();
+                edited.set_revision(&mut db, block(db_files / 2, time).into());
+                black_box(index_snapshot(&db, workspace));
+                drop(reader);
+            });
+        },
+    );
 }
 
 fn data_load_benches(c: &mut Criterion) {

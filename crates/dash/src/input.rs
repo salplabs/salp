@@ -19,7 +19,7 @@ pub(crate) struct Input {
 
 fn value(source: SharedSource) -> ProgramValue {
     match source {
-        SharedSource::Text(text) => ProgramValue::Text(text),
+        SharedSource::Text(text) => ProgramValue::Text(text.materialize_arc().clone()),
         SharedSource::Binary(bytes) => ProgramValue::Bytes(bytes),
     }
 }
@@ -54,7 +54,7 @@ impl Input {
             .iter()
             .map(|path| {
                 let overlay = self.overlays.get_path(path)?;
-                Some(value(overlay.clone().into()))
+                Some(value(overlay.clone()))
             })
             .collect();
         let (saved, slots): (Vec<_>, Vec<_>) = paths
@@ -72,7 +72,7 @@ impl Input {
                 .await
                 .map_err(|error| self.unreadable(&error))?
                 .into_iter()
-                .map(|read| read.map(|(bytes, meta)| (SourceContent::from(bytes).into(), meta)))
+                .map(|read| read.map(|(bytes, meta)| (SourceContent::from(bytes), meta)))
                 .collect(),
         };
         for ((slot, path), read) in slots.into_iter().zip(&saved).zip(reads) {

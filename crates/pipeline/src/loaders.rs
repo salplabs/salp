@@ -1,4 +1,4 @@
-//! Pure text loaders shared by the registry and Salsa queries.
+//! Pure text loaders shared by the registry and incremental builds.
 
 #![allow(clippy::result_large_err)] // diagnostics retain source spans by value
 
@@ -7,7 +7,7 @@ use std::sync::Arc;
 use camino::{Utf8Path, Utf8PathBuf};
 use miette::Diagnostic;
 use salp_json::{
-    parse_line_top_level_comment, parse_top_level_comment, JsonDocument, JsonParseError,
+    parse_line_top_level_comment, parse_revision_comment, JsonDocument, JsonParseError,
     TransformerParseDiagnostic,
 };
 use salp_project_config::BuildMode;
@@ -147,9 +147,8 @@ pub fn load_json_document(
     mode: BuildMode,
     options: &std::collections::BTreeMap<String, serde_json::Value>,
 ) -> Result<LoadOutput, BuiltinLoadError> {
-    let source = document.source();
-    let stmts = parse_top_level_comment(source)
-        .map_err(|error| error.into_diagnostic(path.as_str(), source))?;
+    let stmts = parse_revision_comment(document.revision())
+        .map_err(|error| error.into_diagnostic(path.as_str(), document.source()))?;
     let output_path = json_output_path(path);
     if let Some(error) = salp_json::JsonParseError::from_document(&document, Some(path.as_str())) {
         return Err(error.into());
@@ -176,11 +175,14 @@ pub fn load_json_document(
 
 /// Load a language file, preserving its source and leading transformer directives.
 pub fn load_lang(path: &Utf8Path, bytes: &[u8]) -> Result<LoadOutput, BuiltinLoadError> {
-    load_lang_shared(path, Arc::from(std::str::from_utf8(bytes)?))
+    load_lang_shared(path, std::str::from_utf8(bytes)?.into())
 }
 
 /// [`load_lang`] over text another owner holds; the module shares it.
-pub fn load_lang_shared(path: &Utf8Path, source: Arc<str>) -> Result<LoadOutput, BuiltinLoadError> {
+pub fn load_lang_shared(
+    path: &Utf8Path,
+    source: salp_json::Revision,
+) -> Result<LoadOutput, BuiltinLoadError> {
     let transformers = line_transformers(path, &source, "##")?;
     Ok(LoadOutput::plain(
         ModuleContent::shared_lang(source),
@@ -192,10 +194,21 @@ pub fn load_lang_shared(path: &Utf8Path, source: Arc<str>) -> Result<LoadOutput,
 
 fn line_transformers(
     path: &Utf8Path,
-    source: &str,
+    source: &salp_json::Revision,
     marker: &str,
 ) -> Result<Vec<AppliedTransformer>, BuiltinLoadError> {
-    let statements = parse_line_top_level_comment(source, marker)
+    let statements = source
+        .read_from(0, |prefix, eof| {
+            if !eof {
+                let mut lines = prefix.split_inclusive('\n');
+                let line = lines.find(|line| !line.starts_with(marker));
+                if line.is_none_or(|line| marker.starts_with(line)) {
+                    return None;
+                }
+            }
+            Some(parse_line_top_level_comment(prefix, marker))
+        })
+        .expect("complete header at EOF")
         .map_err(|error| error.into_diagnostic(path.as_str(), source))?;
     Ok(statements
         .iter()

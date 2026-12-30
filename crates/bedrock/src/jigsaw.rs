@@ -293,6 +293,11 @@ pub struct JigsawPackIndex {
 /// The catalog file type of structure templates.
 const STRUCTURE_TEMPLATE_TYPE: &str = "mcstructure";
 
+/// Whether a [`JigsawPackIndex`] reads files of this type.
+pub(crate) fn reads_file_type(file_type: &str) -> bool {
+    file_type == STRUCTURE_TEMPLATE_TYPE || JigsawSourceKind::from_file_type(file_type).is_some()
+}
+
 /// What a catalog file type contributes to the jigsaw view. The catalog
 /// decides which files have these types; this only names the parser.
 #[derive(Debug, Clone, Copy)]
@@ -350,7 +355,7 @@ impl JigsawPackIndex {
         pack_roots: &PackRoots,
         source_path: &str,
     ) -> Result<Self, JigsawPackIndexError> {
-        let catalog = crate::index_queries::indexing_catalog();
+        let catalog = crate::index_facts::indexing_catalog();
         let files = files
             .iter()
             .map(|file| (normalize_path(&file.path), file))
@@ -363,7 +368,7 @@ impl JigsawPackIndex {
         });
         Self::from_typed_files(pack_roots, source_path, typed, |path| {
             let file = files.get(path).ok_or_else(String::new)?;
-            salp_json::JsonDocument::parse_tolerant(std::sync::Arc::clone(&file.source), Some(path))
+            salp_json::JsonDocument::parse_tolerant(file.source.clone(), Some(path))
                 .map(std::sync::Arc::new)
                 .map_err(|error| error.to_string())
         })
@@ -1069,7 +1074,7 @@ impl JigsawPackIndex {
     /// cache rule of `file_type` so the preview and feature groups agree.
     fn structure_path(&self, file_type: &str, path: &str, location: &str) -> Option<String> {
         let instructions = crate::project_index::compiled_lightning(
-            crate::index_queries::indexing_catalog()?,
+            crate::index_facts::indexing_catalog()?,
             file_type,
         )?;
         let resolved = instructions.transform_value(
@@ -1655,7 +1660,6 @@ fn normalize_block_identifier(identifier: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use std::sync::Arc;
 
     use crate::{BedrockProjectFile, BedrockProjectSettings, PackRoots};
 
@@ -1664,7 +1668,7 @@ mod tests {
     fn file(path: &str, source: &str) -> BedrockProjectFile {
         BedrockProjectFile {
             path: path.into(),
-            source: Arc::from(source),
+            source: source.into(),
         }
     }
 

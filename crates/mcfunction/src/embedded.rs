@@ -14,7 +14,7 @@ use crate::CommandDocument;
 #[derive(Debug, Clone)]
 pub struct EmbeddedMcfunction {
     source_map: CommandSourceMap,
-    command: Arc<str>,
+    command: salp_json::Revision,
     /// Byte offset in the decoded JSON string where `command` begins. Leading
     /// whitespace and one optional slash are excluded from the virtual source;
     /// two slashes stay in it.
@@ -53,7 +53,7 @@ impl ParsedEmbeddedMcfunction {
     }
 
     pub fn standalone_with_index(index: Arc<CommandDocument>) -> Self {
-        let command = index.ast().shared_source();
+        let command = index.ast().revision().clone();
         let had_leading_slash = command.trim_start().starts_with('/');
         Self {
             embedded: EmbeddedMcfunction {
@@ -110,7 +110,7 @@ impl ParsedEmbeddedMcfunction {
             salp_language_analysis::embedded_command_source(&host.decoded);
         let index = analyze(&host.path, command);
         debug_assert_eq!(index.source(), command);
-        let command = index.ast().shared_source();
+        let command = index.ast().revision().clone();
         Self {
             embedded: EmbeddedMcfunction {
                 source_map: CommandSourceMap::HostString(host, HostQuote::Json),
@@ -547,14 +547,20 @@ mod tests {
         let source: Arc<str> = Arc::from("# 😀\n".repeat(10_000));
         let index = Arc::new(CommandDocument::parse(Arc::clone(&source)));
         let entry = ParsedEmbeddedMcfunction::standalone_with_index(Arc::clone(&index));
-        assert!(Arc::ptr_eq(&source, &entry.embedded.command));
+        assert!(std::ptr::eq(
+            source.as_ref(),
+            entry.embedded.command.as_ref()
+        ));
         assert!(Arc::ptr_eq(&index, &entry.index));
         assert!(matches!(
             entry.embedded.source_map,
             CommandSourceMap::Identity
         ));
         let cloned = entry.clone();
-        assert!(Arc::ptr_eq(&source, &cloned.embedded.command));
+        assert!(std::ptr::eq(
+            source.as_ref(),
+            cloned.embedded.command.as_ref()
+        ));
         assert!(entry.embedded.host().is_none());
         assert_eq!(entry.embedded.decoded_source(), source.as_ref());
         assert_eq!(entry.embedded.source_span(), 0..source.len());
@@ -646,10 +652,7 @@ mod tests {
             EmbeddedMcfunctionLeadingSlash::Optional,
         );
         let entry = &entries[0];
-        assert!(Arc::ptr_eq(
-            &entry.embedded.command,
-            &entry.index.ast().shared_source()
-        ));
+        assert!(entry.embedded.command.same(entry.index.ast().revision()));
         assert_eq!(entry.embedded.command(), "say é😀");
         assert_eq!(entry.embedded.decoded_source(), " /say é😀");
         assert_eq!(

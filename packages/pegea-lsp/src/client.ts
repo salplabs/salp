@@ -14,6 +14,9 @@ import { SemanticColors } from './semanticColors'
 import { SignatureHelp } from './signature'
 import { Snippets } from './snippet'
 
+/** Where a name comes from, and which part of the text the name is, if the server says so. */
+export type FoundLocation = lsp.Location & Pick<lsp.LocationLink, 'originSelectionRange'>
+
 /** What the application does for the features. */
 export interface LanguageHost
   extends DocumentationHost, Omit<CompletionOptions, 'renderMarkup' | 'extra'> {
@@ -102,7 +105,7 @@ export class LanguageClient {
     file: OpenDocument,
     position: number,
     signal?: AbortSignal
-  ): Promise<readonly lsp.Location[]> {
+  ): Promise<readonly FoundLocation[]> {
     if (signal?.aborted) return []
     const call = this.connection.request('textDocument/definition', {
       textDocument: { uri: file.uri },
@@ -111,7 +114,9 @@ export class LanguageClient {
     const answer = await call.orUndefined(signal)
     const list = answer ? (Array.isArray(answer) ? answer : [answer]) : []
     return list.map(found =>
-      'targetUri' in found ? { uri: found.targetUri, range: found.targetSelectionRange } : found
+      'targetUri' in found
+        ? { ...found, uri: found.targetUri, range: found.targetSelectionRange }
+        : found
     )
   }
 

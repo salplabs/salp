@@ -1,6 +1,6 @@
-//! The seeded project: one salsa input per workspace file, overlays included.
+//! The seeded project: one source input per workspace file, overlays included.
 //!
-//! Workspace files are salsa [`SourceFile`] inputs keyed by project-relative
+//! Workspace files are [`SourceFile`] inputs keyed by project-relative
 //! path in one [`SourceInputs`] owner. An open editor buffer is the overlay
 //! lane of the same input, so the open view and the project index read one
 //! input (and one parse) per revision. Editing one file sets only that input;
@@ -13,17 +13,18 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 use std::time::Duration;
 
-use crate::queries::{ProjectWorkspaceInput, SalpDatabase, SourceFile};
+use crate::queries::{ProjectWorkspaceInput, ProjectWorkspaceInputs, SalpDatabase, SourceFile};
 use salp_bedrock::{bedrock_pack_roots, bedrock_project_settings};
 use salp_bedrock_catalog::{BedrockProjectSettings, PackRoots};
 use salp_fs::normalize_slashes;
 use salp_json::Indent;
 use salp_project_config::{parse_project_config, RequiresContext, RuleSet, StandardProjectConfig};
-use salp_source::{OutputProvenance, OutputState, SourceChanges, SourceInputs};
+use salp_source::{
+    OutputProvenance, OutputState, Revision, SourceChanges, SourceInputs, SourceLanes,
+};
 use salp_workspace::{
     classify_workspace_path_in, ExtensionFiles, ProjectLoaders, WorkspacePathKind,
 };
-use salsa::Setter;
 use web_time::Instant;
 
 use crate::workspace::{join_workspace_uri, relative_path_in, WorkspaceSnapshot};
@@ -134,12 +135,68 @@ fn next_journal_epoch() -> u64 {
     NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
 }
 
+/// One deadline per written path. The path index coalesces repeated edits,
+/// the time index drains only due entries, and both share the path allocation.
+#[derive(Debug, Default)]
+struct PendingChanges {
+    paths: BTreeMap<Arc<str>, Instant>,
+    deadlines: BTreeSet<(Instant, Arc<str>)>,
+    manifests: usize,
+    expedited: bool,
+}
+
+impl PendingChanges {
+    fn schedule(&mut self, path: &str, due: Instant) {
+        let path = if let Some((held, &previous)) = self.paths.get_key_value(path) {
+            if previous <= due {
+                return;
+            }
+            let held = Arc::clone(held);
+            self.deadlines.remove(&(previous, Arc::clone(&held)));
+            held
+        } else {
+            self.manifests += usize::from(salp_project_config::extension::is_manifest_path(path));
+            Arc::from(path)
+        };
+        self.paths.insert(Arc::clone(&path), due);
+        self.deadlines.insert((due, path));
+    }
+
+    fn next(&self) -> Option<Instant> {
+        let (due, _) = self.deadlines.first()?;
+        Some(if self.expedited { Instant::now() } else { *due })
+    }
+
+    fn drain_due(&mut self, now: Instant) -> bool {
+        let before = self.paths.len();
+        // Pop a lone deadline so repeated single-file edits reuse both tree roots.
+        if self.expedited
+            || (before > 1 && self.deadlines.last().is_some_and(|(due, _)| *due <= now))
+        {
+            self.deadlines.clear();
+            self.paths.clear();
+            self.manifests = 0;
+            self.expedited = false;
+        } else {
+            while self.deadlines.first().is_some_and(|(due, _)| *due <= now) {
+                let (_, path) = self.deadlines.pop_first().unwrap();
+                self.paths.remove(&path);
+                self.manifests -=
+                    usize::from(salp_project_config::extension::is_manifest_path(&path));
+            }
+        }
+        self.paths.len() != before
+    }
+}
+
 #[derive(Debug)]
 pub(crate) struct Project {
     root_uri: String,
     /// The host filesystem ignores case: a path names the input spelled
     /// like it except for case, so one file has one input.
     pub(crate) fold_case: bool,
+    /// Only paths with multiple editors need an explicit set of owner URIs.
+    shared_editors: BTreeMap<String, BTreeSet<String>>,
     source_revision: u64,
     config_source: Option<Arc<str>>,
     pub(crate) loader_names: Option<BTreeSet<String>>,
@@ -150,8 +207,11 @@ pub(crate) struct Project {
     pub(crate) input: ProjectWorkspaceInput,
     /// Disk and overlay lanes with one input per project-relative path.
     sources: SourceInputs,
+    // Count authored members, including loose scripts and declarations outside
+    // packs. The effective workspace can substitute generated files.
+    pub(crate) script_members: usize,
     /// Paths written since the last publication, and when it becomes due.
-    pending: BTreeMap<String, Instant>,
+    pending: PendingChanges,
     /// Members changed since `input`'s file list was last published.
     membership: bool,
     /// Authored paths in write order, so readers catch up on what changed
@@ -180,13 +240,13 @@ struct EffectiveView {
     read: std::collections::BTreeSet<String>,
     /// The sources some output read that the project did not hold, with the
     /// text read. Keyed by [`Project::folded`].
-    untracked: BTreeMap<String, Arc<str>>,
+    untracked: BTreeMap<String, Revision>,
     /// A source changed after the build read it, and comparing the text held
     /// here does not show that. See [`Project::misses`].
     outdated: bool,
     /// The files only the project's own loaders read, with the text the build
     /// read. They need not make outputs the index reads.
-    custom: BTreeMap<String, Arc<str>>,
+    custom: BTreeMap<String, Revision>,
     /// Where the outputs held come from.
     build: HeldBuild,
     /// The store's revision that `outdated` and `custom` reflect.
@@ -218,107 +278,183 @@ struct HeldBuild {
 
 #[derive(Debug)]
 struct BuiltFrom {
-    authored: Option<Arc<str>>,
+    authored: Option<Revision>,
     /// The output differs from its authored text: transforms changed it.
     transformed: bool,
     /// Its authored text looks as if a build changes it, whether or not one
     /// did ([`salp_bedrock_catalog::is_transformed`]).
     marked: bool,
     /// The other sources it read, of those the project holds.
-    inputs: Vec<(String, Arc<str>)>,
+    inputs: Vec<(String, Revision)>,
     global: bool,
 }
 
 impl Project {
     /// Install `snapshot` with the overlays of open buffers, reusing the
-    /// inputs of `previous` so a re-seed does not allocate a second salsa
-    /// input per file. Unchanged text keeps its existing allocation.
-    pub(crate) fn new(
+    /// inputs of `previous` so a re-seed does not allocate a second input
+    /// per file, and what the index holds of it when most files stay. Unchanged text keeps its existing allocation.
+    pub(crate) fn new<'a>(
         db: &mut SalpDatabase,
         snapshot: WorkspaceSnapshot,
         config_only: bool,
         config: &ProjectConfig,
         previous: Option<Project>,
-        overlays: impl IntoIterator<Item = (String, Arc<str>)>,
+        overlays: impl IntoIterator<Item = (String, &'a str, Revision)>,
         fold_case: bool,
     ) -> Self {
-        let (mut sources, config_source, effective) = previous
-            .map(|project| (project.sources, project.config_source, project.effective))
-            .unwrap_or_default();
-        let mut lanes = BTreeMap::<String, (Option<Arc<str>>, Option<Arc<str>>)>::new();
-        let mut binaries = BTreeMap::<String, Arc<[u8]>>::new();
-        for entry in snapshot.files {
-            let path = normalize_slashes(entry.path.trim_start_matches('/'));
-            if let Some(bytes) = entry.bytes {
-                binaries.insert(path.clone(), bytes);
+        let input = previous.as_ref().map(|project| project.input);
+        let (mut sources, config_source, effective) = match previous {
+            Some(project) if project.root_uri == snapshot.root_uri => {
+                (project.sources, project.config_source, project.effective)
             }
-            lanes.entry(path).or_default().0 = Some(entry.source);
+            // The database drops no file, so another project takes over the
+            // emptied inputs of the last one.
+            Some(mut project) => {
+                project.sources.sync_effective(db, []);
+                project.effective.inputs.sync_effective(db, []);
+                let effective = EffectiveView {
+                    inputs: project.effective.inputs,
+                    ..Default::default()
+                };
+                (project.sources, Default::default(), effective)
+            }
+            None => Default::default(),
+        };
+        // Snapshot paths already arrive in order. Only noncanonical host
+        // paths can change that order. Keep the last spelling's text and
+        // the last available binary for duplicate paths.
+        let mut files = snapshot.files;
+        let mut reordered = false;
+        for file in &mut files {
+            if file.path.starts_with('/') || file.path.contains('\\') {
+                file.path = normalize_slashes(file.path.trim_start_matches('/'));
+                reordered = true;
+            }
         }
-        let mut opened = Vec::new();
-        for (path, text) in overlays {
-            let path = match fold_case && !lanes.contains_key(&path) {
-                true => lanes
-                    .keys()
-                    .find(|held| held.eq_ignore_ascii_case(&path))
-                    .cloned()
-                    .unwrap_or(path),
-                false => path,
-            };
-            opened.push(path.clone());
-            lanes.entry(path).or_default().1 = Some(text);
+        if reordered {
+            files.sort_by(|a, b| a.path.cmp(&b.path));
         }
+        files.dedup_by(|later, first| {
+            if later.path != first.path {
+                return false;
+            }
+            first.source = later.source.clone();
+            if later.bytes.is_some() {
+                first.bytes = later.bytes.take();
+            }
+            true
+        });
+        // Only open buffers need a second lane. Merge that sparse set with
+        // the sorted disk stream; never build a path map of all disk files.
+        let mut edits = BTreeMap::new();
+        let mut shared_editors = BTreeMap::new();
+        for (mut path, uri, text) in overlays {
+            if fold_case
+                && files.binary_search_by(|f| f.path.cmp(&path)).is_err()
+                && !edits.contains_key(&path)
+            {
+                if let Some(spelling) = files
+                    .iter()
+                    .map(|f| &f.path)
+                    .chain(edits.keys())
+                    .filter(|p| p.eq_ignore_ascii_case(&path))
+                    .min()
+                {
+                    path = spelling.clone();
+                }
+            }
+            if let Some((held, &(first, _))) = edits.get_key_value(&path) {
+                shared_editors
+                    .entry(held.clone())
+                    .or_insert_with(|| BTreeSet::from([String::from(first)]))
+                    .insert(uri.to_owned());
+            }
+            edits.insert(path, (uri, text));
+        }
+        let opened = edits.keys().cloned().collect::<Vec<_>>();
+        let mut disk = files.into_iter().peekable();
+        let mut edits = edits
+            .into_iter()
+            .map(|(path, (_, text))| (path, text))
+            .peekable();
         sources.sync_lanes(
             db,
-            lanes
-                .into_iter()
-                .map(|(path, (disk, overlay))| (path, disk, overlay)),
+            std::iter::from_fn(|| {
+                if edits
+                    .peek()
+                    .is_some_and(|(path, _)| disk.peek().is_none_or(|file| path < &file.path))
+                {
+                    let (path, text) = edits.next()?;
+                    return Some((
+                        path,
+                        SourceLanes {
+                            overlay: Some(text),
+                            ..Default::default()
+                        },
+                    ));
+                }
+                let file = disk.next()?;
+                let overlay = edits
+                    .next_if(|(path, _)| *path == file.path)
+                    .map(|(_, text)| text);
+                Some((
+                    file.path,
+                    SourceLanes {
+                        disk: Some(file.source),
+                        overlay,
+                        bytes: file.bytes,
+                    },
+                ))
+            }),
         );
-        // A member the snapshot holds no bytes for drops what it held.
-        let stale = sources
-            .members()
-            .filter(|(path, file)| file.bytes(db).is_some() && !binaries.contains_key(*path))
-            .map(|(path, _)| path.to_owned())
-            .collect::<Vec<_>>();
-        for path in stale {
-            sources.set_bytes(db, &path, None);
-        }
-        for (path, bytes) in binaries {
-            sources.set_bytes(db, &path, Some(bytes));
-        }
         let settings = &config.settings;
         let pack_roots = config.pack_roots.clone();
-        let input = ProjectWorkspaceInput::builder(
-            snapshot.root_uri.clone(),
-            settings.namespace.clone(),
-            settings.target_version.clone(),
-            settings
-                .experimental_gameplay
-                .iter()
-                .map(|(name, enabled)| (name.clone(), *enabled))
-                .collect(),
-            settings.bds_project,
-            settings.declared.clone(),
-            pack_roots.behavior_pack,
-            pack_roots.resource_pack,
-            pack_roots.skin_pack,
-            pack_roots.world_template,
-            sources.member_files(),
-        )
-        .config_only(config_only)
-        .keep(config.keep.clone())
-        .durability(salp_source::PROJECT_DURABILITY)
-        .new(db);
+        let mut script_members = 0;
+        let mut files = Vec::with_capacity(sources.len());
+        for (path, file) in sources.members() {
+            script_members += usize::from(salp_typescript::is_script(path));
+            files.push(file);
+        }
+        let inputs = ProjectWorkspaceInputs {
+                root_uri: snapshot.root_uri.clone(),
+                namespace: settings.namespace.clone(),
+                target_version: settings.target_version.clone(),
+                experimental_gameplay: settings
+                    .experimental_gameplay
+                    .iter()
+                    .map(|(name, enabled)| (name.clone(), *enabled))
+                    .collect(),
+                bds_project: settings.bds_project,
+                declared: settings.declared.clone(),
+                behavior_pack: pack_roots.behavior_pack,
+                resource_pack: pack_roots.resource_pack,
+                skin_pack: pack_roots.skin_pack,
+                world_template: pack_roots.world_template,
+                files,
+                config_only,
+                keep: config.keep.clone(),
+                ..Default::default()
+        };
+        let input = match input {
+            Some(input) => {
+                input.replace(db, inputs);
+                input
+            }
+            None => ProjectWorkspaceInput::new(db, inputs),
+        };
         let mut project = Self {
             root_uri: snapshot.root_uri,
             fold_case,
+            shared_editors,
             source_revision: snapshot.revision,
             config_source,
             loader_names: config.loader_names.clone(),
             loaders: config.loaders.clone(),
             indent: config.indent,
             input,
+            script_members,
             sources,
-            pending: BTreeMap::new(),
+            pending: PendingChanges::default(),
             membership: false,
             journal: Vec::new(),
             journal_epoch: next_journal_epoch(),
@@ -347,9 +483,8 @@ impl Project {
     /// it, its source or an input is deleted, or an authored file claims its
     /// path.
     fn fresh(&self, path: &str, built: &BuiltFrom) -> bool {
-        let same = |built: &Arc<str>, held: Option<&Arc<str>>| {
-            held.is_some_and(|held| Arc::ptr_eq(built, held) || built == held)
-        };
+        let same =
+            |built: &Revision, held: Option<&Revision>| held.is_some_and(|held| built == held);
         match &built.authored {
             Some(_) if self.effective.current => true,
             None if self.effective.current => self.sources.effective(path).is_none(),
@@ -378,10 +513,10 @@ impl Project {
         if self.effective.outdated {
             return false;
         }
-        let held = |path: &str, text: &Arc<str>| {
+        let held = |path: &str, text: &Revision| {
             self.sources
                 .effective(path)
-                .is_some_and(|held| Arc::ptr_eq(text, held) || text == held)
+                .is_some_and(|held| text == held)
         };
         let mut read = BTreeSet::new();
         let mut built = !self.effective.custom.is_empty();
@@ -415,10 +550,9 @@ impl Project {
                 let authored = output.and_then(|output| output.authored.as_ref());
                 authored.is_some_and(|authored| held(path, authored))
                     || !output.is_some_and(|output| output.transformed)
-                        && self
-                            .sources
-                            .effective(path)
-                            .is_some_and(|text| !salp_bedrock_catalog::is_transformed(text))
+                        && self.sources.effective(path).is_some_and(|text| {
+                            !salp_bedrock_catalog::is_transformed_revision(text)
+                        })
             })
     }
 
@@ -493,7 +627,7 @@ impl Project {
                     true => self.sources.effective(path),
                     false => self.sources.disk(path),
                 };
-                Some((path.to_owned(), Arc::clone(text?)))
+                Some((path.to_owned(), text?.clone()))
             })
             .collect::<Vec<_>>();
         self.effective.custom.extend(read);
@@ -543,7 +677,11 @@ impl Project {
     }
 
     fn note_edit(&mut self, path: &str) {
-        self.effective.edits.insert(path.to_owned(), u64::MAX);
+        if let Some(ticket) = self.effective.edits.get_mut(path) {
+            *ticket = u64::MAX;
+        } else {
+            self.effective.edits.insert(path.to_owned(), u64::MAX);
+        }
         self.effective.edits_changed = true;
     }
 
@@ -556,12 +694,12 @@ impl Project {
             None => Vec::new(),
         };
         if *self.input.fragments(db) != fragments {
-            self.input.set_fragments(db).to(fragments);
+            self.input.set_fragments(db, fragments);
         }
         if *self.input.built(db) == built {
             return false;
         }
-        self.input.set_built(db).to(built);
+        self.input.set_built(db, built);
         true
     }
 
@@ -570,7 +708,7 @@ impl Project {
         ExtensionFiles::from_manifests(
             self.sources
                 .members()
-                .map(|(path, file)| (path, file.content(db).as_ref())),
+                .map(|(path, file)| (path, file.revision(db).as_ref())),
         )
     }
 
@@ -585,7 +723,7 @@ impl Project {
     fn publish_custom_sources(&mut self, db: &mut SalpDatabase) {
         let custom = self.custom_sources().next().is_some();
         if *self.input.custom_sources(db) != custom {
-            self.input.set_custom_sources(db).to(custom);
+            self.input.set_custom_sources(db, custom);
         }
     }
 
@@ -603,7 +741,7 @@ impl Project {
         for (path, file) in self.sources.members() {
             if (path.ends_with(".json") || path.ends_with(".jsonc"))
                 && !self.effective.built_from.contains_key(path)
-                && salp_bedrock_catalog::is_transformed(file.content(db))
+                && salp_bedrock_catalog::is_transformed_revision(file.revision(db))
             {
                 fragments.entry(path.to_owned()).or_default();
             }
@@ -619,12 +757,12 @@ impl Project {
         let state_changed = !self.effective.current && self.publish_build(db);
         let (files, built) = self.published_files(db);
         if *self.input.built_outputs(db) != built {
-            self.input.set_built_outputs(db).to(built);
+            self.input.set_built_outputs(db, built);
         }
         if *self.input.files(db) == files {
             return state_changed;
         }
-        self.input.set_files(db).to(files);
+        self.input.set_files(db, files);
         true
     }
 
@@ -667,7 +805,7 @@ impl Project {
 
     fn malformed_output(db: &SalpDatabase, output: SourceFile, built: &BuiltFrom) -> bool {
         built.transformed
-            && *crate::queries::analysis_file_kind(db, output)
+            && crate::queries::analysis_file_kind(db, output)
                 == crate::queries::AnalysisFileKind::Json
             && !salp_source::json_document(db, output).is_tolerant()
     }
@@ -780,17 +918,18 @@ impl Project {
         let built_from = outputs
             .iter()
             .map(|output| {
-                let transformed = output.authored.as_ref().is_some_and(|authored| {
-                    !Arc::ptr_eq(authored, &output.text) && *authored != output.text
-                });
+                let transformed = output
+                    .authored
+                    .as_ref()
+                    .is_some_and(|authored| *authored != output.text);
                 let inputs = output
                     .inputs
                     .iter()
-                    .map(|(path, text)| (spelled(path), Arc::clone(text)))
+                    .map(|(path, text)| (spelled(path), text.clone()))
                     .filter(|(path, text)| {
                         let tracked = tracked(path);
                         if !tracked {
-                            untracked.insert(self.folded(path), Arc::clone(text));
+                            untracked.insert(self.folded(path), text.clone());
                         }
                         tracked
                     })
@@ -803,13 +942,13 @@ impl Project {
                         if previous
                             .authored
                             .as_ref()
-                            .is_some_and(|previous| Arc::ptr_eq(previous, authored)) =>
+                            .is_some_and(|previous| previous.same(authored)) =>
                     {
                         previous.marked
                     }
                     (authored, _) => authored
-                        .as_deref()
-                        .is_some_and(salp_bedrock_catalog::is_transformed),
+                        .as_ref()
+                        .is_some_and(salp_bedrock_catalog::is_transformed_revision),
                 };
                 (
                     path,
@@ -826,7 +965,7 @@ impl Project {
         let entries = built_from
             .iter()
             .zip(outputs)
-            .map(|((path, _), output)| (path.clone(), Arc::clone(&output.text), false))
+            .map(|((path, _), output)| (path.clone(), output.text.clone(), false))
             .collect::<Vec<_>>();
         let update = self.effective.inputs.sync_effective(db, entries);
         self.effective.built_from = built_from.into_iter().collect();
@@ -864,7 +1003,7 @@ impl Project {
         db: &mut SalpDatabase,
         outputs: Option<&[salp_source::EffectiveOutput]>,
     ) {
-        self.input.set_built(db).to(Some(outputs.is_some()));
+        self.input.set_built(db, Some(outputs.is_some()));
         let Some(outputs) = outputs else {
             return;
         };
@@ -875,7 +1014,7 @@ impl Project {
             .filter(|output| {
                 output.authored.as_ref() != Some(&output.text)
                     || output.inputs.iter().any(|(input, _)| *input != output.path)
-                    || salp_bedrock_catalog::is_transformed(&output.text)
+                    || salp_bedrock_catalog::is_transformed_revision(&output.text)
             })
             .cloned()
             .collect::<Vec<_>>();
@@ -890,7 +1029,7 @@ impl Project {
             },
         );
         let fragments = self.fragments(db);
-        self.input.set_fragments(db).to(fragments);
+        self.input.set_fragments(db, fragments);
     }
 
     /// Apply a changed `config.json` to the existing inputs.
@@ -902,24 +1041,22 @@ impl Project {
         let settings = &config.settings;
         let roots = &config.pack_roots;
         let input = self.input;
-        input.set_namespace(db).to(settings.namespace.clone());
+        input.set_namespace(db, settings.namespace.clone());
         input
-            .set_target_version(db)
-            .to(settings.target_version.clone());
-        input.set_experimental_gameplay(db).to(settings
+            .set_target_version(db, settings.target_version.clone());
+        input.set_experimental_gameplay(db, settings
             .experimental_gameplay
             .iter()
             .map(|(name, enabled)| (name.clone(), *enabled))
             .collect());
-        input.set_bds_project(db).to(settings.bds_project);
-        input.set_declared(db).to(settings.declared.clone());
-        input.set_keep(db).to(config.keep.clone());
-        input.set_behavior_pack(db).to(roots.behavior_pack.clone());
-        input.set_resource_pack(db).to(roots.resource_pack.clone());
-        input.set_skin_pack(db).to(roots.skin_pack.clone());
+        input.set_bds_project(db, settings.bds_project);
+        input.set_declared(db, settings.declared.clone());
+        input.set_keep(db, config.keep.clone());
+        input.set_behavior_pack(db, roots.behavior_pack.clone());
+        input.set_resource_pack(db, roots.resource_pack.clone());
+        input.set_skin_pack(db, roots.skin_pack.clone());
         input
-            .set_world_template(db)
-            .to(roots.world_template.clone());
+            .set_world_template(db, roots.world_template.clone());
     }
 
     pub(crate) fn root_uri(&self) -> &str {
@@ -977,20 +1114,62 @@ impl Project {
         join_workspace_uri(&self.root_uri, relative_path)
     }
 
+    pub(crate) fn open_editor(
+        &mut self,
+        path: &str,
+        uri: &str,
+        documents: &BTreeMap<String, crate::documents::Document>,
+    ) {
+        if self.sources.overlay(path).is_none() {
+            return;
+        }
+        // Only the first collision needs to locate the original owner.
+        let file = self.sources.file(path);
+        if let Some(owners) = self.shared_editors.get_mut(path) {
+            owners.insert(uri.to_owned());
+        } else if let Some(first) = documents
+            .values()
+            .find(|doc| doc.input.is_some_and(|input| Some(input.file) == file))
+        {
+            self.shared_editors.insert(
+                path.to_owned(),
+                BTreeSet::from([first.uri.clone(), uri.to_owned()]),
+            );
+        }
+    }
+
+    /// Prefer the last surviving URI in the same order used for a reseed.
+    pub(crate) fn close_editor(&mut self, path: &str, uri: &str) -> Option<String> {
+        let owners = self.shared_editors.get_mut(path)?;
+        owners.remove(uri);
+        if owners.len() == 1 {
+            self.shared_editors.remove(path)?.pop_last()
+        } else {
+            owners.last().cloned()
+        }
+    }
+
+    /// A case-only rename retired `path`: drop its overlay, and its owners,
+    /// so closing one of them cannot restore the deleted file.
+    pub(crate) fn retire_editors(&mut self, db: &mut SalpDatabase, path: &str) {
+        self.shared_editors.remove(path);
+        self.remove_overlay(db, path.to_owned());
+    }
+
     /// Write an editor buffer as the overlay of its input. The project view
     /// republishes it at `due`. Returns the path's one input.
     pub(crate) fn set_overlay(
         &mut self,
         db: &mut SalpDatabase,
         relative_path: String,
-        source: Arc<str>,
+        source: salp_source::Revision,
         base: Option<salp_source::ParseBase>,
         due: Instant,
     ) -> Option<SourceFile> {
         let transformed = self.is_unbuilt_transformed(&relative_path);
         let update = self
             .sources
-            .set_overlay_after(db, &relative_path, source, base);
+            .set_revision_after(db, &relative_path, source, base);
         let file = self.sources.retained(&relative_path);
         if update.changed() {
             self.note_edit(&relative_path);
@@ -1000,18 +1179,13 @@ impl Project {
     }
 
     /// Stop overlaying a closed buffer; its disk text returns immediately.
-    pub(crate) fn remove_overlay(&mut self, db: &mut SalpDatabase, relative_path: &str) {
-        let transformed = self.is_unbuilt_transformed(relative_path);
-        let update = self.sources.set_overlay(db, relative_path, None);
+    pub(crate) fn remove_overlay(&mut self, db: &mut SalpDatabase, relative_path: String) {
+        let transformed = self.is_unbuilt_transformed(&relative_path);
+        let update = self.sources.close_editor(db, &relative_path);
         if update.changed() {
-            self.note_edit(relative_path);
+            self.note_edit(&relative_path);
         }
-        self.record(
-            relative_path.to_owned(),
-            update,
-            transformed,
-            Instant::now(),
-        );
+        self.record(relative_path, update, transformed, Instant::now());
     }
 
     /// Record the saved text as the file's disk contribution.
@@ -1019,7 +1193,7 @@ impl Project {
         &mut self,
         db: &mut SalpDatabase,
         relative_path: String,
-        source: Arc<str>,
+        source: Revision,
     ) {
         let transformed = self.is_unbuilt_transformed(&relative_path);
         let update = self.sources.set_disk(db, &relative_path, Some(source));
@@ -1038,9 +1212,7 @@ impl Project {
             Some(_) if self.sources.disk(&relative_path).is_some() => {
                 salp_source::SourceUpdate::default()
             }
-            Some(_) => self
-                .sources
-                .set_disk(db, &relative_path, Some(Arc::from(""))),
+            Some(_) => self.sources.set_disk(db, &relative_path, Some("".into())),
             None => return self.set_disk(db, relative_path, None),
         };
         let written = self.sources.set_bytes(db, &relative_path, bytes);
@@ -1055,24 +1227,15 @@ impl Project {
         &mut self,
         db: &mut SalpDatabase,
         relative_path: String,
-        source: Option<&str>,
+        source: Option<Revision>,
     ) {
+        if source.is_some() && self.sources.disk(&relative_path) == source.as_ref() {
+            return;
+        }
         let transformed = self.is_unbuilt_transformed(&relative_path);
-        let mut update = match source {
-            Some(source)
-                if self
-                    .sources
-                    .disk(&relative_path)
-                    .is_some_and(|held| held.as_ref() == source) =>
-            {
-                return;
-            }
-            Some(source) => self
-                .sources
-                .set_disk(db, &relative_path, Some(Arc::from(source))),
-            None => self.sources.set_disk(db, &relative_path, None),
-        };
-        if source.is_none() {
+        let removed = source.is_none();
+        let mut update = self.sources.set_disk(db, &relative_path, source);
+        if removed {
             let cleared = self.sources.set_bytes(db, &relative_path, None);
             update.content |= cleared.content;
         }
@@ -1089,7 +1252,7 @@ impl Project {
             && self
                 .sources
                 .effective(path)
-                .is_some_and(|text| salp_bedrock_catalog::is_transformed(text))
+                .is_some_and(salp_bedrock_catalog::is_transformed_revision)
     }
 
     /// Note a write. `was_transformed` is [`Self::is_unbuilt_transformed`]
@@ -1103,6 +1266,13 @@ impl Project {
     ) {
         if !update.changed() {
             return;
+        }
+        if update.membership && salp_typescript::is_script(&relative_path) {
+            if self.sources.contains(&relative_path) {
+                self.script_members += 1;
+            } else {
+                self.script_members -= 1;
+            }
         }
         // An authored change can make the output at its path stale (or fresh
         // again), which changes the published file list.
@@ -1120,10 +1290,8 @@ impl Project {
             self.journal.clear();
             self.journal_epoch = next_journal_epoch();
         }
-        self.journal.push(relative_path.clone());
-        // Host changes are due now and must not wait behind a debounced edit.
-        let entry = self.pending.entry(relative_path).or_insert(due);
-        *entry = (*entry).min(due);
+        self.pending.schedule(&relative_path, due);
+        self.journal.push(relative_path);
     }
 
     /// Where the authored-source journal ends now.
@@ -1148,13 +1316,16 @@ impl Project {
         self.sources.members()
     }
 
-    /// Effective immutable text, sharing storage with disk/overlay owners.
-    pub(crate) fn shared_source(&self, relative_path: &str) -> Option<Arc<str>> {
+    pub(crate) fn files_under(&self, directory: &str) -> Vec<String> {
+        self.sources.members_under(directory)
+    }
+
+    pub(crate) fn shared_revision(&self, relative_path: &str) -> Option<Revision> {
         self.sources.effective(relative_path).cloned()
     }
 
     /// Saved text the project holds, so a host can reuse it instead of a copy.
-    pub(crate) fn saved_source(&self, relative_path: &str) -> Option<&Arc<str>> {
+    pub(crate) fn saved_source(&self, relative_path: &str) -> Option<&Revision> {
         self.sources.disk(relative_path)
     }
 
@@ -1169,9 +1340,7 @@ impl Project {
     }
 
     pub(crate) fn has_transformer_changes(&self) -> bool {
-        self.pending
-            .keys()
-            .any(|path| salp_project_config::extension::is_manifest_path(path))
+        self.pending.manifests != 0
     }
 
     pub(crate) fn has_pending_membership(&self) -> bool {
@@ -1179,26 +1348,22 @@ impl Project {
     }
 
     pub(crate) fn has_pending(&self) -> bool {
-        !self.pending.is_empty()
+        !self.pending.paths.is_empty()
     }
 
     /// When the earliest pending change becomes due.
     pub(crate) fn next_due(&self) -> Option<Instant> {
-        self.pending.values().min().copied()
+        self.pending.next()
     }
 
     /// Whether a commit now would write any input.
     pub(crate) fn has_due(&self) -> bool {
-        let now = Instant::now();
-        self.pending.values().any(|due| *due <= now)
+        self.next_due().is_some_and(|due| due <= Instant::now())
     }
 
     /// Make every pending change due now, ahead of its debounce.
     pub(crate) fn expedite_pending(&mut self) {
-        let now = Instant::now();
-        for due in self.pending.values_mut() {
-            *due = now;
-        }
+        self.pending.expedited = self.has_pending();
     }
 
     /// Publish due paths: their inputs are already written, so this only
@@ -1206,13 +1371,49 @@ impl Project {
     /// refreshed. `deadline` bounds nothing left to write; it is kept for
     /// hosts that pass a poll budget.
     pub(crate) fn commit_due(&mut self, db: &mut SalpDatabase, _deadline: Option<Instant>) -> bool {
-        let now = Instant::now();
-        let before = self.pending.len();
-        self.pending.retain(|_, due| *due > now);
-        let changed = self.pending.len() != before;
+        let changed = self.pending.drain_due(Instant::now());
         if changed && std::mem::take(&mut self.membership) {
             self.publish_files(db);
         }
         changed
+    }
+}
+
+#[cfg(test)]
+mod pending_tests {
+    use super::*;
+
+    #[test]
+    fn pending_writes_coalesce_to_the_earliest_deadline_and_drain_only_due_paths() {
+        let now = Instant::now();
+        let later = now + Duration::from_secs(10);
+        let last = later + Duration::from_secs(10);
+        let mut pending = PendingChanges::default();
+        let manifest = "salp/extensions/demo/manifest.json";
+        pending.schedule(manifest, last);
+        pending.schedule(manifest, later);
+        pending.schedule(manifest, last);
+        for i in 0..256 {
+            pending.schedule(&format!("BP/scripts/{i}.ts"), last);
+        }
+        pending.schedule("BP/scripts/12.ts", now);
+        assert_eq!(pending.next(), Some(now));
+        assert_eq!(pending.manifests, 1);
+        assert!(pending.drain_due(now));
+        assert!(!pending.drain_due(now));
+        assert_eq!(pending.next(), Some(later));
+        assert_eq!(pending.paths.len(), 256);
+        assert!(pending.drain_due(later));
+        assert_eq!(pending.manifests, 0);
+        assert_eq!(pending.next(), Some(last));
+        assert_eq!(pending.deadlines.len(), 255);
+        pending.expedited = true;
+        assert!(pending.drain_due(now));
+        assert!(pending.paths.is_empty());
+        assert_eq!(pending.next(), None);
+        pending.schedule(manifest, last);
+        assert!(!pending.drain_due(now));
+        assert!(pending.drain_due(last));
+        assert_eq!(pending.manifests, 0);
     }
 }

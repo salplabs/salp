@@ -5,6 +5,8 @@
  * the same project file.
  */
 import {
+  editJsonc,
+  Jsonc,
   appendJsoncObjectProperty,
   childPointer,
   jsoncNodeValue,
@@ -47,13 +49,13 @@ export function renderControllerCopyPath(
  * The entity using `to` wherever its `render_controllers` name `from`, its
  * conditions kept. Null when the entity does not list `from`.
  */
-export function switchRenderControllerEdit(text: string, from: string, to: string): string | null {
-  const base = descriptionPointer(text)
+export function switchRenderControllerEdit(file: Jsonc, from: string, to: string): Jsonc | null {
+  const base = descriptionPointer(file)
   if (base === null) return null
   const listPointer = childPointer(base, 'render_controllers')
-  const list = jsoncNodeValue(text, listPointer)
+  const list = jsoncNodeValue(file, listPointer)
   if (!Array.isArray(list)) return null
-  let next: string | null = text
+  let next: Jsonc | null = file
   let found = false
   for (const [index, entry] of list.entries()) {
     const item = childPointer(listPointer, index)
@@ -83,7 +85,7 @@ export function placeRenderControllerCopy(options: {
 }): { path: string; before: string | null; after: string } | null {
   const { from, to, original, target } = options
   if (original) {
-    const after = duplicateRenderController(original.text, from, to)
+    const after = editJsonc(original.text, file => duplicateRenderController(file, from, to))
     return after ? { path: original.path, before: original.text, after } : null
   }
   if (!isObject(options.controller)) return null
@@ -93,13 +95,8 @@ export function placeRenderControllerCopy(options: {
       before: null,
       after: renderControllerFile({ [to]: options.controller })
     }
-  if (jsoncNodeValue(target.text, childPointer('/render_controllers', to)) !== undefined)
-    return null
-  const after = appendJsoncObjectProperty(
-    target.text,
-    '/render_controllers',
-    to,
-    options.controller
-  )
-  return after ? { path: target.path, before: target.text, after } : null
+  const file = new Jsonc(target.text)
+  if (jsoncNodeValue(file, childPointer('/render_controllers', to)) !== undefined) return null
+  const after = appendJsoncObjectProperty(file, '/render_controllers', to, options.controller)
+  return after ? { path: target.path, before: target.text, after: after.source } : null
 }

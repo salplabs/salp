@@ -17,8 +17,8 @@ pub fn run(shell: CompletionShell) -> Result<()> {
     crate::output::write(&script)
 }
 
-/// Static completion generators include hidden subcommands. Keep compatibility
-/// and installer entry points out of the advertised command tree.
+/// Static completion generators include hidden subcommands. Keep the installer-only
+/// check-data command out of the advertised command tree.
 pub(crate) fn completion_command() -> Command {
     let definition = Cli::command();
     Command::new("salp")

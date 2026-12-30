@@ -1183,8 +1183,14 @@ mod reference_places;
 mod schema_shape;
 pub use model_projection::BedrockPropertyProjection;
 
+/// Whether the caller no longer wants the answer. Once true it stays true: a
+/// walk that sees it ends early, and its caller discards what it found.
+pub type Stopped<'a> = &'a dyn Fn() -> bool;
+
 trait RootPropertySink<'s> {
-    fn checkpoint(&self) {}
+    fn stopped(&self) -> bool {
+        false
+    }
 
     /// Whether the sink sorts what it receives, and so wants each object's
     /// properties in key order: sorted runs to merge. Others receive them
@@ -2807,7 +2813,7 @@ impl BedrockCatalog {
         schema_path: &str,
         depth: usize,
         shape_budget: &mut usize,
-        checkpoint: Option<&dyn Fn()>,
+        stopped: Option<Stopped<'_>>,
     ) -> BedrockSchemaProperty {
         Arc::unwrap_or_clone(self.schema_property_arc_depth_checked(
             name,
@@ -2815,7 +2821,7 @@ impl BedrockCatalog {
             schema_path,
             depth,
             shape_budget,
-            checkpoint,
+            stopped,
         ))
     }
 
@@ -2827,7 +2833,7 @@ impl BedrockCatalog {
         schema_path: &str,
         depth: usize,
         shape_budget: &mut usize,
-        checkpoint: Option<&dyn Fn()>,
+        stopped: Option<Stopped<'_>>,
     ) -> Arc<BedrockSchemaProperty> {
         self.schema_property_arc_depth_checked_mode(
             name,
@@ -2835,7 +2841,7 @@ impl BedrockCatalog {
             schema_path,
             depth,
             shape_budget,
-            checkpoint,
+            stopped,
             true,
         )
     }
@@ -2848,12 +2854,9 @@ impl BedrockCatalog {
         schema_path: &str,
         depth: usize,
         shape_budget: &mut usize,
-        checkpoint: Option<&dyn Fn()>,
+        stopped: Option<Stopped<'_>>,
         full: bool,
     ) -> Arc<BedrockSchemaProperty> {
-        if let Some(checkpoint) = checkpoint {
-            checkpoint();
-        }
         // A shallow property behind a bare reference is the same in every
         // context that answers its recorded reads alike; component catalogs
         // list hundreds of them. So is a member that format-version bounds
@@ -2893,7 +2896,7 @@ impl BedrockCatalog {
                 schema_path,
                 depth,
                 shape_budget,
-                checkpoint,
+                stopped,
                 full,
             ),
             // A version that lacks the member has nothing to describe.
@@ -2908,7 +2911,7 @@ impl BedrockCatalog {
                 schema_path,
                 depth,
                 shape_budget,
-                checkpoint,
+                stopped,
             )),
             None => Arc::new(self.schema_completion_property_uncached(name, schema, schema_path)),
         });
@@ -2976,7 +2979,7 @@ impl BedrockCatalog {
         schema_path: &str,
         depth: usize,
         shape_budget: &mut usize,
-        checkpoint: Option<&dyn Fn()>,
+        stopped: Option<Stopped<'_>>,
     ) -> BedrockSchemaProperty {
         let mut metadata = SchemaMetadata::default();
         self.collect_schema_metadata(schema, schema_path, &mut HashSet::new(), &mut metadata);
@@ -3012,7 +3015,7 @@ impl BedrockCatalog {
                     &item_path,
                     depth + 1,
                     &mut 0,
-                    checkpoint,
+                    stopped,
                 );
                 match property.items.as_mut() {
                     Some(existing) => merge_schema_property_value(existing, item),
@@ -3033,7 +3036,7 @@ impl BedrockCatalog {
             schema_path,
             depth,
             shape_budget,
-            checkpoint,
+            stopped,
         )
     }
 

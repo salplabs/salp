@@ -1,3 +1,4 @@
+import { editorCommand, tokenAnswer } from './lspBinary'
 import type { LanguageQuery, LanguageRequest } from '@salpland/protocol'
 import {
   beginOwnershipClose,
@@ -65,14 +66,16 @@ function finishDispose(life: SessionLifecycle): SessionLifecycle {
 const encoder = new TextEncoder()
 const decoder = new TextDecoder()
 
-/** Messages cross as UTF-8 blobs, so the frame never escapes or re-parses them. */
-function encodeMessages(messages: string[]): Uint8Array[] {
-  return messages.map(message => encoder.encode(message))
+/** JSON-RPC and binary commands share one ordered list of frame blobs. */
+function encodeMessages(messages: (string | Uint8Array)[]): Uint8Array[] {
+  return messages.map(message => (typeof message === 'string' ? encoder.encode(message) : message))
 }
 
 function decodeBatch(batch: { messages: Uint8Array[]; pending: boolean }): LspMessageBatch {
   return {
-    messages: batch.messages.map(message => decoder.decode(message)),
+    messages: batch.messages.map(message =>
+      message[0] === 255 ? tokenAnswer(message) : decoder.decode(message)
+    ),
     pending: batch.pending
   }
 }
@@ -153,6 +156,29 @@ export async function openLanguageSession(
     toFileUri: projectPath => joinWorkspaceUri(opened.rootUri, projectPath),
     toProjectPath: fileUri => relativePathFromWorkspaceUri(opened.rootUri, fileUri),
     ...transport.handlers,
+    commands: {
+      'textDocument/didChange'({ textDocument, contentChanges }) {
+        const edit = contentChanges[0]
+        if (contentChanges.length !== 1 || !edit || !('range' in edit) || !edit.range) return false
+        const { uri, version } = textDocument
+        const bytes = editorCommand(uri, edit.range, version, edit.text)
+        if (!bytes) return false
+        if (acceptsWork(life) && !failure)
+          transport.sendQueue.send(bytes, { method: 'textDocument/didChange', uri })
+        return true
+      },
+      'textDocument/semanticTokens/range'(
+        { textDocument: { uri }, range, workDoneToken, partialResultToken },
+        id
+      ) {
+        if (workDoneToken !== undefined || partialResultToken !== undefined) return false
+        const bytes = editorCommand(uri, range, id)
+        if (!bytes) return false
+        if (acceptsWork(life) && !failure)
+          transport.sendQueue.send(bytes, { method: 'textDocument/semanticTokens/range', uri, id })
+        return true
+      }
+    },
     send(message, info) {
       if (acceptsWork(life) && !failure) transport.sendQueue.send(message, info)
     },

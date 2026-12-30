@@ -15,8 +15,8 @@ fn bench_lsp_seed(c: &mut Criterion) {
                 )),
             )
         })
-        .collect();
-    let snapshot = SourceSnapshot::new(1, sources);
+        .collect::<std::collections::BTreeMap<_, _>>();
+    let snapshot = SourceSnapshot::from_sorted(1, sources.into_iter());
     c.bench_function("lsp_workspace_from_source_snapshot_1k", |b| {
         b.iter(|| {
             let seeded = WorkspaceSnapshot::from_source_snapshot(

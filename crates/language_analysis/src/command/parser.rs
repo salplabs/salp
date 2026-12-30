@@ -380,10 +380,31 @@ impl<'a> Parser<'a> {
         }
     }
 
+    /// Rebase only the nodes and issues produced from this line. The
+    /// full parser continues to use absolute offsets directly.
+    pub(super) fn replacement_line(&mut self, start: u32) {
+        let nodes = self.node_count();
+        let issues = self.issues.len();
+        self.line(0..self.source.len());
+        let place = |span: Span| Span::new(start + span.start, start + span.end);
+        for id in nodes..self.node_count() {
+            let node = self.nodes.node_mut(NodeId::new(id));
+            node.span = place(node.span);
+        }
+        for issue in &mut self.issues[issues..] {
+            issue.span = place(issue.span);
+        }
+    }
+
+    pub(super) fn finish(self) -> (NodeArena, Vec<SyntaxIssue>) {
+        let end = self.source.len();
+        self.finish_at(end)
+    }
+
     /// The syntax, returning the scratch buffers for the next parse.
-    pub(super) fn finish(mut self) -> (NodeArena, Vec<SyntaxIssue>) {
+    pub(super) fn finish_at(mut self, end: usize) -> (NodeArena, Vec<SyntaxIssue>) {
         self.open.clear();
-        self.close(NodeId::ROOT, self.source.len());
+        self.close(NodeId::ROOT, end);
         let (arena, nodes) = self.nodes.finish();
         SCRATCH.with(|scratch| {
             scratch.set(Some(Scratch {

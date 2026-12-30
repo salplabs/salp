@@ -8,7 +8,16 @@ import { FormSchemas } from './formSchemas'
 const request = vi.hoisted(() => ({ models: vi.fn(), isBudget: vi.fn(() => false) }))
 vi.mock('@salpland/ide-runtime/browser', async load => ({
   ...(await load<object>()),
-  requestJsonEditorModels: request.models,
+  requestJsonEditorViews: async (
+    connection: unknown,
+    uri: string,
+    pointers: string[],
+    read: (model: JsonEditorModel) => unknown
+  ) =>
+    (await request.models(connection, uri, pointers)).map(
+      (model: JsonEditorModel | null) =>
+        model && { view: read(model), diagnostics: model.diagnostics }
+    ),
   isJsonEditorBudgetError: request.isBudget
 }))
 
@@ -124,12 +133,12 @@ describe('FormSchemas', () => {
     request.models.mockResolvedValue([model('', ['name'])])
     const { form } = open('{"a":1}')
     await vi.advanceTimersByTimeAsync(1000)
-    const known = form.shapeOf(0, null)
+    const known = form.shapeAt(0)
     expect(known).not.toBeNull()
     request.models.mockRejectedValue(new Error('gone'))
     form.document.edit({ changes: [{ from: 6, to: 6, insert: Text.of('1') }] })
     await vi.advanceTimersByTimeAsync(5000)
-    expect(form.shapeOf(0, null)).toBe(known)
+    expect(form.shapeAt(0)).toBe(known)
     request.models.mockClear()
     await vi.advanceTimersByTimeAsync(60_000)
     expect(asked()).toHaveLength(0)

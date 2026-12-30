@@ -117,7 +117,7 @@ fn bench_publish(c: &mut Criterion) {
     related[0].related = (0..40)
         .map(|index| FindingRelated {
             uri: format!("file:///proj/BP/entities/related_{}.json", index % 2),
-            source: Arc::clone(&related_sources[index % 2]),
+            source: Arc::clone(&related_sources[index % 2]).into(),
             range: index * 100..index * 100 + 4,
             message: format!("declared here {index}"),
         })
@@ -168,7 +168,7 @@ fn bench_publish(c: &mut Criterion) {
             version: 0,
             revision: 0,
             findings: Some(findings(&source, count)),
-            source: Arc::clone(&source),
+            source: Arc::clone(&source).into(),
             cancelled: Default::default(),
             lines: Some(LineIndex::new(&source)),
         };

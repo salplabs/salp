@@ -676,7 +676,7 @@ mod tests {
                     version: "1.21.0".into(),
                     revision: "0123456789abcdef0123456789abcdef01234567".into(),
                 },
-                session.pack_layer(),
+                session,
             )
         }
 
@@ -722,7 +722,7 @@ mod tests {
                     version: "1.21.0".into(),
                     revision: "0123456789abcdef0123456789abcdef01234567".into(),
                 },
-                session.pack_layer(),
+                session,
             );
             let project = project(Vec::new());
             let layer = project.pack_layer();
@@ -1026,8 +1026,7 @@ mod tests {
                         resource_pack: Some("resource_pack".into()),
                         ..PackRoots::default()
                     },
-                )
-                .pack_layer(),
+                ),
             )
         }
 
@@ -1185,8 +1184,7 @@ mod tests {
                         resource_pack: Some("resource_pack".into()),
                         ..PackRoots::default()
                     },
-                )
-                .pack_layer(),
+                ),
             );
             let project = project(vec![file("RP/textures/blocks/stone.tga", "")]);
             let layer = project.pack_layer();

@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vite-plus/test'
 import { json, jsonStateAfter } from '../language/json'
+import { forEachPiece } from './pieces'
 import { CHUNK_SIZE, Text } from './text'
 import { MERGE_SIZE } from './tree'
 
@@ -96,6 +97,18 @@ describe('Text', () => {
     expect([...text.chunks()].length).toBeLessThan(24)
   })
 
+  it('reads any range in pieces', () => {
+    const plain = 'one line\n'.repeat(12_000)
+    const text = Text.of(plain).replace(50_000, 50_001, Text.of('typed'))
+    const all = text.toString()
+    const ends = [0, 1, 32_768, 49_999, 50_003, 80_000, text.length]
+    for (const from of ends)
+      for (const to of ends)
+        if (from <= to) expect([...text.chunks(from, to)].join('')).toBe(all.slice(from, to))
+    expect([...text.chunks(5, 5)]).toEqual([])
+    expect([...Text.of('').chunks()]).toEqual([])
+  })
+
   it('rejects positions outside the text', () => {
     expect(() => Text.of('ab').slice(1, 3)).toThrow(RangeError)
     expect(() => Text.of('ab').lineStart(1)).toThrow(RangeError)
@@ -187,31 +200,7 @@ it('composes typed fragments without scanning the growing leaf again', () => {
   expect(doc.lines).toBe(20002)
 })
 
-it('rebinds summaries to a replacement source and scans only changed chunks', () => {
-  const source = '{"a":1},\n'.repeat(50000)
-  let scanned = 0
-  const lexer = {
-    ...json,
-    scan(part: string) {
-      scanned += part.length
-      return json.scan!(part)
-    }
-  }
-  const original = Text.of(source, lexer)
-  original.readBrackets(100)
-  const at = original.lineStart(12000)
-  const next = source.slice(0, at) + '/*\n' + source.slice(at + 3)
-  scanned = 0
-  const replacement = Text.of(next, lexer)
-  expect(scanned).toBeLessThanOrEqual(CHUNK_SIZE)
-  expect(replacement.lines).toBe(original.lines + 1)
-  expect(replacement.stateAt(next.length)).toBe(jsonStateAfter(next))
-  expect(replacement.depthAt(next.length)).toBe(0)
-  expect(original.toString()).toBe(source)
-  expect(replacement.replace(0, 1, replacement.create('x')).toString()).toBe('x' + next.slice(1))
-})
-
-it('keeps adjacent chunk sharing when unrelated sources have the same size', () => {
+it('keeps adjacent chunk sharing within a source, whatever was opened before', () => {
   let scanned = 0
   const lexer = {
     ...json,
@@ -226,4 +215,16 @@ it('keeps adjacent chunk sharing when unrelated sources have the same size', () 
   const next = Text.of('x'.repeat(length), lexer)
   expect(scanned).toBe(CHUNK_SIZE)
   expect(next.length).toBe(original.length)
+})
+
+it('visits edited pieces at their document offsets without losing split leaves', () => {
+  const text = Text.of('a'.repeat(CHUNK_SIZE * 3))
+  for (const changed of [text, text.replace(1200, 1300, text.create('inserted')), Text.of('')]) {
+    let joined = ''
+    forEachPiece(changed, (piece, offset) => {
+      expect(offset).toBe(joined.length)
+      joined += piece
+    })
+    expect(joined).toBe(changed.toString())
+  }
 })

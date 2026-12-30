@@ -4,7 +4,7 @@ The one rule behind all of it: **work per keystroke and per frame never grows wi
 
 | Part        | Where                    | What it does                                                                                                                                             |
 | ----------- | ------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Text        | `src/text`               | An immutable balanced tree of chunks. Edits copy only the path to one leaf                                                                               |
+| Text        | `src/text`               | An immutable balanced tree of chunks. All edits of a change happen in one walk that copies only the paths to their leaves                                |
 | Lexer state | `src/text/flow.ts`       | Every tree node knows how its text changes the lexer state, packed in one integer. So the color of any line is known without reading the lines before it |
 | Model       | `src/model`              | Selections, changes and undo, without a page. Undo shares text with the document                                                                         |
 | Brackets    | `src/text/brackets.ts`   | Every tree node knows how its brackets change the depth, so pairs, colors and folds are found without a parser. Only read as far as needed               |

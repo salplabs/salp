@@ -171,6 +171,13 @@ impl ProjectIgnore {
 
     /// Whether this project-relative path is generated or ignored output.
     pub fn excludes(&self, path: &Utf8Path) -> bool {
+        self.excludes_with(path, true)
+    }
+
+    fn excludes_with(&self, path: &Utf8Path, include_gitignore: bool) -> bool {
+        if !self.packs.dash_output && (!include_gitignore || self.gitignore.matcher.is_none()) {
+            return false;
+        }
         let mut dependency = false;
         for part in path.components() {
             match part.as_str() {
@@ -179,7 +186,7 @@ impl ProjectIgnore {
                 _ => {}
             }
         }
-        !dependency && self.gitignore.is_ignored(path)
+        include_gitignore && !dependency && self.gitignore.is_ignored(path)
     }
 }
 
@@ -494,7 +501,11 @@ async fn remembered_walk(
         .filter(|(version, record)| *version == WALK_RECORD_VERSION && record.key == key)
         .map(|(_, record)| record);
     if let Some(record) = record {
-        if folders_unchanged(fs, &record).await {
+        // One-shot build snapshots use the pack walk's strict order directly.
+        // A damaged record must fall back to discovery, just like a stale one.
+        if (name != "pack-files" || ordered_pack_paths(&record.files))
+            && folders_unchanged(fs, &record).await
+        {
             return Ok(record.files.into_iter().map(Utf8PathBuf::from).collect());
         }
     }
@@ -517,6 +528,21 @@ async fn remembered_walk(
         }
     }
     Ok(files)
+}
+
+fn ordered_pack_paths(files: &[String]) -> bool {
+    let mut previous = None;
+    for file in files {
+        if !matches!(canonical_path_str(file), Cow::Borrowed(_)) {
+            return false;
+        }
+        let key = PathStr::new(file);
+        if previous.is_some_and(|last| last >= key) {
+            return false;
+        }
+        previous = Some(key);
+    }
+    true
 }
 
 /// Whether adding an entry to a folder changes the folder's modification time
@@ -756,17 +782,37 @@ impl SourceExclusions {
         exclusions
     }
 
-    pub fn contains_path(&self, path: &Utf8Path) -> bool {
+    fn under_output<'a>(path: &Utf8Path, mut roots: impl Iterator<Item = &'a str>) -> bool {
         let normalized = if path.as_str().contains('\\') {
             Cow::Owned(normalize_slashes(path.as_str()))
         } else {
             Cow::Borrowed(path.as_str())
         };
-        self.lexical.iter().any(|root| {
-            normalized
-                .strip_prefix(root.as_str())
-                .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
-        }) || self.ignore.excludes(path)
+        roots.any(|root| salp_fs::is_within(&normalized, root))
+    }
+
+    /// Synchronous saves use config rules alone. A loaded policy already
+    /// has those output roots, but its .gitignore must not hide an open file.
+    pub(crate) fn excludes_save(
+        loaded: Option<&Self>,
+        config: Option<&ProjectConfig>,
+        path: &Utf8Path,
+    ) -> bool {
+        match (loaded, config) {
+            (_, None) => Self::under_output(path, Self::DEFAULT_ROOTS.into_iter()),
+            (Some(policy), Some(_)) => {
+                policy.under_lexical_root(path) || policy.ignore.excludes_with(path, false)
+            }
+            (None, Some(_)) => Self::from_config(config).contains_path(path),
+        }
+    }
+
+    fn under_lexical_root(&self, path: &Utf8Path) -> bool {
+        Self::under_output(path, self.lexical.iter().map(|root| root.as_str()))
+    }
+
+    pub fn contains_path(&self, path: &Utf8Path) -> bool {
+        self.under_lexical_root(path) || self.ignore.excludes(path)
     }
 
     /// Virtual walks can use a different spelling even when the host
@@ -880,10 +926,7 @@ impl SourceExclusions {
         let unresolved = (0..paths.len())
             .filter(|&index| !excluded[index])
             .collect::<Vec<_>>();
-        let unresolved_paths = unresolved
-            .iter()
-            .map(|&index| paths[index].clone())
-            .collect::<Vec<_>>();
+        let unresolved_paths = selected_paths(paths, &unresolved);
         let physical = fs
             .canonicalize_batch(&unresolved_paths)
             .await
@@ -896,6 +939,19 @@ impl SourceExclusions {
 
     fn contains_physical(&self, path: &Utf8Path) -> bool {
         self.contains_path(path) || self.physical.iter().any(|root| path.starts_with(root))
+    }
+}
+
+/// Batch indices are a sorted subset. The common all-files batch already
+/// has the exact slice the host needs.
+pub(crate) fn selected_paths<'a>(
+    paths: &'a [Utf8PathBuf],
+    indices: &[usize],
+) -> Cow<'a, [Utf8PathBuf]> {
+    if indices.len() == paths.len() {
+        Cow::Borrowed(paths)
+    } else {
+        Cow::Owned(indices.iter().map(|&i| paths[i].clone()).collect())
     }
 }
 
@@ -1215,37 +1271,42 @@ impl ExtensionManifests {
         use crate::SourceContent;
         use salp_project_config::extension::{project_manifests, ExtensionManifest};
 
-        let mut entries = Vec::new();
+        use futures_util::{stream, StreamExt};
         let manifests = project_manifests(fs).await;
         let listed = manifests.is_ok();
-        for (id, path) in manifests.unwrap_or_default() {
-            let source = match sources {
-                Some(sources) => sources.read_shared(fs, &path).await,
-                None => fs.read(&path).await.map(SourceContent::from),
-            }
-            .and_then(|source| match source {
-                SourceContent::Text(text) => Ok(text),
-                SourceContent::Binary(bytes) => std::str::from_utf8(&bytes)
-                    .map(std::sync::Arc::from)
-                    .map_err(|source| salp_fs::FsError::InvalidUtf8 {
-                        path: path.clone(),
-                        source,
-                    }),
-            });
-            // Deleted since it was listed.
-            if matches!(source, Err(salp_fs::FsError::NotFound { .. })) {
-                continue;
-            }
-            let manifest = source
-                .as_deref()
-                .ok()
-                .and_then(|source| ExtensionManifest::parse(source, &id).ok());
-            entries.push(CapturedExtensionManifest {
-                path,
-                source,
-                manifest,
-            });
-        }
+        let entries: Vec<_> = stream::iter(manifests.unwrap_or_default())
+            .map(|(id, path)| async move {
+                let source = match sources {
+                    Some(sources) => sources.read_shared(fs, &path).await,
+                    None => fs.read(&path).await.map(SourceContent::from),
+                }
+                .and_then(|source| match source {
+                    SourceContent::Text(text) => Ok(text.materialize_arc().clone()),
+                    SourceContent::Binary(bytes) => std::str::from_utf8(&bytes)
+                        .map(std::sync::Arc::from)
+                        .map_err(|source| salp_fs::FsError::InvalidUtf8 {
+                            path: path.clone(),
+                            source,
+                        }),
+                });
+                // Deleted since it was listed.
+                if matches!(source, Err(salp_fs::FsError::NotFound { .. })) {
+                    return None;
+                }
+                let manifest = source
+                    .as_deref()
+                    .ok()
+                    .and_then(|source| ExtensionManifest::parse(source, &id).ok());
+                Some(CapturedExtensionManifest {
+                    path,
+                    source,
+                    manifest,
+                })
+            })
+            .buffered(8)
+            .filter_map(std::future::ready)
+            .collect()
+            .await;
         Self {
             files: ExtensionFiles::of(entries.iter().filter_map(|entry| entry.manifest.as_ref())),
             entries,
@@ -1294,6 +1355,33 @@ mod tests {
     use super::*;
     use salp_fs::MemFs;
     use salp_project_config::parse_project_config;
+
+    #[tokio::test]
+    async fn malformed_pack_walk_order_requires_rediscovery() {
+        let config = parse_project_config(r#"{"name":"t","packs":{"behaviorPack":"BP"}}"#).unwrap();
+        let fs = MemFs::with_files([("BP/current.json", "{}")]);
+        let ignore = ProjectIgnore::from_config(Some(&config));
+        let key = walk_key(&config, &ignore, &ignore.prune(IGNORED_ROOT_NAMES), &[]);
+        for files in [
+            vec!["BP/z.json".into(), "BP/a.json".into()],
+            vec!["BP/a.json".into(), "BP/a.json".into()],
+            vec!["BP/./a.json".into()],
+        ] {
+            let record = WalkRecord {
+                key: key.clone(),
+                folders: Vec::new(),
+                files,
+            };
+            let bytes = serde_json::to_vec(&(WALK_RECORD_VERSION, record)).unwrap();
+            fs.write(&walk_record_path("pack-files"), &bytes)
+                .await
+                .unwrap();
+            assert_eq!(
+                discover_pack_files(&fs, &config).await.unwrap(),
+                ["BP/current.json"]
+            );
+        }
+    }
 
     #[test]
     fn only_unknown_file_types_of_own_loaders_need_a_build() {

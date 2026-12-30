@@ -1,5 +1,5 @@
 use super::registry::LanguageSessions;
-use super::session::{LspSessionState, SeedProgress};
+use super::session::LspSessionState;
 use super::*;
 use crate::runtime::Actor;
 use crate::test_support::MemHost;
@@ -103,7 +103,7 @@ async fn seed_stamps_pair_captured_text_with_its_read_and_stat_assets() {
         .shared_text()
         .unwrap();
     let mut snapshot = test_snapshot("file:///salp/test", &[("BP/a.png", ""), ("BP/b.json", "")]);
-    snapshot.files[1].source = captured;
+    snapshot.files[1].source = captured.into();
     // A write racing seed installation must not stamp the old text as fresh.
     salp_fs::ProjectFs::write(&fs, path, b"changed")
         .await
@@ -935,8 +935,7 @@ fn initialize(state: &mut LspSessionState, capabilities: Value) -> Vec<Blob> {
 #[test]
 fn seed_scan_reports_work_done_progress_after_initialize() {
     let mut state = test_state();
-    let progress = Arc::new(SeedProgress::new());
-    state.track_seed(Arc::clone(&progress));
+    let progress = state.track_seed();
 
     let messages = initialize(
         &mut state,
@@ -989,8 +988,7 @@ fn seed_scan_reports_work_done_progress_after_initialize() {
 #[test]
 fn seed_progress_is_silent_without_client_support_and_ends_when_abandoned() {
     let mut state = test_state();
-    let progress = Arc::new(SeedProgress::new());
-    state.track_seed(Arc::clone(&progress));
+    let progress = state.track_seed();
     assert!(progress_values(&initialize(&mut state, serde_json::json!({}))).is_empty());
     progress.record(5, 10);
     assert!(progress_values(&state.poll(false).unwrap().messages).is_empty());
@@ -998,7 +996,7 @@ fn seed_progress_is_silent_without_client_support_and_ends_when_abandoned() {
     assert!(!state.poll(false).unwrap().pending);
 
     let mut state = test_state();
-    state.track_seed(Arc::new(SeedProgress::new()));
+    state.track_seed();
     initialize(
         &mut state,
         serde_json::json!({ "window": { "workDoneProgress": true } }),
@@ -1704,8 +1702,7 @@ async fn layered_visuals_follow_unsaved_buffers_over_project_and_vanilla() {
                 resource_pack: Some("resource_pack".into()),
                 ..Default::default()
             },
-        )
-        .pack_layer(),
+        ),
     ));
     let host = NativeTempHost {
         root: root.to_path_buf(),
@@ -1968,8 +1965,7 @@ async fn layered_biome_tints_follow_buffers_over_project_and_vanilla() {
                 resource_pack: Some("resource_pack".into()),
                 ..Default::default()
             },
-        )
-        .pack_layer(),
+        ),
     ));
     let host = NativeTempHost {
         root: root.to_path_buf(),
@@ -2090,26 +2086,18 @@ async fn layered_definitions_follow_buffers_over_project_and_vanilla() {
             geometry("geometry.own"),
         ),
     ];
-    let sources: Vec<_> = files
-        .iter()
-        .map(|file| (file.path.clone(), Arc::clone(&file.source)))
-        .collect();
-    let vanilla = Arc::new(
-        VanillaLayer::new(
-            version.clone(),
-            ProjectIndexSession::from_files(
-                Default::default(),
-                files,
-                salp_bedrock_catalog::PackRoots {
-                    behavior_pack: Some("behavior_pack".into()),
-                    resource_pack: Some("resource_pack".into()),
-                    ..Default::default()
-                },
-            )
-            .pack_layer(),
-        )
-        .with_sources(sources),
-    );
+    let vanilla = Arc::new(VanillaLayer::new(
+        version.clone(),
+        ProjectIndexSession::from_files(
+            Default::default(),
+            files,
+            salp_bedrock_catalog::PackRoots {
+                behavior_pack: Some("behavior_pack".into()),
+                resource_pack: Some("resource_pack".into()),
+                ..Default::default()
+            },
+        ),
+    ));
     let host = NativeTempHost {
         root: root.to_path_buf(),
         inner: MemHost::new(&[]),
@@ -4210,4 +4198,286 @@ fn raw_unicode_document_uris_propagate_saves_to_the_session() {
         sources.saved_text(camino::Utf8Path::new(path)).as_deref(),
         Some("{}")
     );
+}
+
+fn editor_frame(tag: u8, value: u32, start: u32, end: u32, text: &str) -> Blob {
+    let uri = "file:///salp/test/BP/0.json";
+    let mut bytes = vec![255, tag];
+    for field in [value, 0, start, 0, end, uri.len() as u32] {
+        bytes.extend(field.to_le_bytes());
+    }
+    bytes.extend(uri.as_bytes());
+    bytes.extend(text.as_bytes());
+    Blob::from(bytes)
+}
+
+#[test]
+fn editor_frames_are_atomic_and_match_json_even_with_cancelled_waiters() {
+    use super::session::decode_messages;
+    use serde_json::json;
+    let uri = "file:///salp/test/BP/0.json";
+    let mut state = test_state();
+    let open = json!({"method":"textDocument/didOpen",
+        "params":{"textDocument":{"uri":uri,"languageId":"json","version":1,"text":"{\"a\":\"😀\"}\r\n"}}});
+    let rpc = |v| Blob::from(serde_json::to_vec(&v).unwrap());
+    let edit = || editor_frame(1, 2, 8, 8, "雪");
+    let colors = |id| editor_frame(2, id, 0, 11, "");
+    for malformed in [Blob::from(vec![255]), editor_frame(2, 0, 0, 0, "tail"), {
+        let mut bytes = edit().to_vec();
+        bytes.pop();
+        Blob::from(bytes)
+    }] {
+        assert!(decode_messages(&[rpc(open.clone()), edit(), malformed]).is_err());
+    }
+    let batch = decode_messages(&[
+        rpc(open), edit(), editor_frame(1, 2, 6, 8, "stale"), colors(7), colors(8),
+        rpc(json!({"method":"$/cancelRequest","params":{"id":7}})),
+        rpc(json!({"id":9,"method":"textDocument/semanticTokens/range",
+            "params":{"textDocument":{"uri":uri},"range":{"start":{"line":0,"character":0},"end":{"line":0,"character":11}}}})),
+    ]).unwrap();
+    let mut replies = state.send_editor_batch(batch).unwrap().messages;
+    assert_eq!(
+        state
+            .server
+            .analysis()
+            .document_info(uri)
+            .unwrap()
+            .text
+            .as_ref(),
+        "{\"a\":\"😀雪\"}\r\n"
+    );
+    let until = Instant::now() + Duration::from_secs(5);
+    while state.server.has_deferred_work() {
+        replies.extend(state.poll(true).unwrap().messages);
+        assert!(Instant::now() < until);
+        thread::yield_now();
+    }
+    let packed = replies.iter().find(|r| r.first() == Some(&255)).unwrap();
+    assert_eq!(&packed[..6], &[255, 1, 8, 0, 0, 0]);
+    assert!(packed.len() > 6);
+    let json: Vec<Value> = replies
+        .iter()
+        .filter_map(|r| serde_json::from_slice(r).ok())
+        .collect();
+    assert!(json
+        .iter()
+        .any(|r| r["id"] == 7 && r["error"]["code"] == -32800));
+    let full = json.iter().find(|r| r["id"] == 9).unwrap();
+    assert_eq!(full["result"]["data"], json!(&packed[6..]));
+}
+
+/// Exercise the service with real shared workspace overlays, including decoding.
+#[test]
+#[ignore = "release timing probe"]
+fn shared_overlay_cost() {
+    use std::time::Instant;
+    for typed in [false, true] {
+        for tabs in [1, 128, 1024] {
+            let mut state = test_state();
+            let sources = Arc::new(salp_workspace::WorkspaceSources::default());
+            state.bind_sources(sources.clone(), "editor".into());
+            let open = (0..tabs).map(|i| serde_json::json!({
+            "method":"textDocument/didOpen",
+            "params":{"textDocument":{"uri":format!("file:///salp/test/BP/{i}.json"),"languageId":"json","version":1,"text":"{\"a\":\"😀\"}\r\n"}}
+        })).collect();
+            state.send_batch(open).unwrap();
+            assert_eq!(sources.overlays_of("editor").len(), tabs);
+            let mut samples = Vec::new();
+            for i in 0..101 {
+                let frame = if typed {
+                    editor_frame(1, i + 2, 6, 6 + i % 2, if i % 2 == 0 { "x" } else { "" })
+                } else {
+                    salp_protocol::Blob::from(serde_json::to_vec(&serde_json::json!({
+                "method":"textDocument/didChange",
+                "params":{"textDocument":{"uri":"file:///salp/test/BP/0.json","version":i+2},
+                "contentChanges":[{"range":{"start":{"line":0,"character":6},"end":{"line":0,"character":6+i%2}},"text":if i%2==0 {"x"} else {""}}]}
+            })).unwrap())
+                };
+                let start = Instant::now();
+                let batch = super::session::decode_messages(&[frame]).unwrap();
+                let decoded = start.elapsed();
+                state.send_editor_batch(batch).unwrap();
+                samples.push((decoded.as_nanos(), start.elapsed().as_nanos()));
+            }
+            let overlays = sources.overlays_of("editor");
+            assert_eq!(overlays.len(), tabs);
+            assert!(overlays
+                .values()
+                .any(|text| text.shared_text().as_deref() == Some("{\"a\":\"x😀\"}\r\n")));
+            for (decode, total) in samples {
+                let kind = if typed { "typed" } else { "overlay" };
+                println!("{kind} {tabs} {decode} {total}");
+            }
+        }
+    }
+}
+
+#[test]
+fn shared_overlay_keeps_the_surviving_alias_after_a_single_path_edit() {
+    use serde_json::json;
+    let first = "file:///Work/Pack/BP/scripts/main.ts";
+    let second = "file:///Work/Pack/BP/scripts/Main.ts";
+    for closing in [first, second] {
+        let (mut state, sources) = folded_session(first);
+        let check = |expected| {
+            let overlay = sources.overlays_of("editor");
+            assert_eq!(overlay.len(), 1);
+            assert_eq!(
+                sources
+                    .snapshot(Some("editor"))
+                    .source(camino::Utf8Path::new("BP/scripts/main.ts")),
+                Some(expected)
+            );
+        };
+        state.send_batch(vec![json!({
+            "method":"textDocument/didOpen",
+            "params":{"textDocument":{"uri":second,"languageId":"typescript","version":1,"text":"second"}}
+        })]).unwrap();
+        check("second");
+        state.send_batch(vec![json!({
+            "method":"textDocument/didChange",
+            "params":{"textDocument":{"uri":first,"version":2},"contentChanges":[{"text":"latest"}]}
+        })]).unwrap();
+        check("latest");
+        let close = |uri: &str| json!({"method":"textDocument/didClose","params":{"textDocument":{"uri":uri}}});
+        state.send_batch(vec![close(closing)]).unwrap();
+        check(if closing == first { "second" } else { "latest" });
+        state
+            .send_batch(vec![close(if closing == first { second } else { first })])
+            .unwrap();
+        assert!(sources.overlays_of("editor").is_empty());
+    }
+}
+
+#[test]
+fn build_snapshot_keeps_its_revision_as_two_sessions_edit_the_same_path() {
+    use serde_json::json;
+    let sources = Arc::new(salp_workspace::WorkspaceSources::default());
+    let path = camino::Utf8Path::new("BP/0.json");
+    let uri = "file:///salp/test/BP/0.json";
+    let original = format!("{{\"a\":\"{}\"}}", "x".repeat(8192));
+    let mut clients = ["first", "second"].map(|owner| {
+        let mut state = test_state();
+        state.bind_sources(sources.clone(), owner.into());
+        state.send_batch(vec![json!({"method":"textDocument/didOpen",
+            "params":{"textDocument":{"uri":uri,"languageId":"json","version":1,"text":original}}})]).unwrap();
+        state
+    });
+    let edit = |state: &mut LspSessionState, version, insert| {
+        let batch =
+            super::session::decode_messages(&[editor_frame(1, version, 6, 6, insert)]).unwrap();
+        state.send_editor_batch(batch).unwrap();
+    };
+    edit(&mut clients[0], 2, "a");
+    let building = sources.snapshot(Some("first"));
+    edit(&mut clients[1], 2, "b");
+    edit(&mut clients[0], 3, "c");
+    for (view, prefix) in [
+        (building, "a"),
+        (sources.snapshot(Some("first")), "ca"),
+        (sources.snapshot(Some("second")), "b"),
+    ] {
+        let mut expected = original.clone();
+        expected.insert_str(6, prefix);
+        assert_eq!(view.source(path), Some(expected.as_str()));
+    }
+}
+
+#[test]
+fn seed_wakes_are_coalesced_and_never_schedule_an_idle_tick() {
+    let mut state = test_state();
+    let progress = state.track_seed();
+    let mut wake = state.server.background_wake().subscribe();
+    let waker = std::task::Waker::noop();
+    assert!(state.poll(false).unwrap().pending);
+    assert_eq!(state.until_next_wake(Duration::from_secs(1)), None);
+    assert!(wake.poll(waker).is_pending());
+    let mut events = 0;
+    for read in 0..=3000 {
+        progress.record(read, 3000);
+        if wake.poll(waker).is_ready() {
+            events += 1;
+        }
+    }
+    assert_eq!(events, 51);
+    assert!(wake.poll(waker).is_pending());
+    state.abandon_seed();
+    assert!(wake.poll(waker).is_ready());
+    assert!(!state.poll(false).unwrap().pending);
+    assert_eq!(state.until_next_wake(Duration::ZERO), None);
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[tokio::test]
+async fn an_edit_and_close_wake_a_sleeping_seed_waiter() {
+    use crate::host::{Host, HostFs, ProjectAdmit};
+    struct WaitingHost {
+        inner: MemHost,
+        waits: tokio::sync::mpsc::UnboundedSender<Duration>,
+    }
+    impl ProjectAdmit for WaitingHost {
+        fn admit_project(&self, path: &str) -> Result<crate::host::AdmittedProject, HostError> {
+            self.inner.admit_project(path)
+        }
+    }
+    impl HostFs for WaitingHost {}
+    impl Host for WaitingHost {
+        fn now_millis(&self) -> u64 {
+            0
+        }
+        fn config(&self) -> &crate::host::HostConfig {
+            self.inner.config()
+        }
+        fn emit(&self, _: salp_protocol::Event) {}
+        fn sleep(&self, duration: Duration) -> crate::host::BoxFuture<'static, ()> {
+            self.waits.send(duration).unwrap();
+            Box::pin(std::future::pending())
+        }
+    }
+    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+    let host = Arc::new(WaitingHost {
+        inner: MemHost::new(&[]),
+        waits: tx,
+    });
+    let sessions = Arc::new(LanguageSessions::default());
+    let (actor, ()) = Actor::spawn(host.as_ref(), "held-seed", || {
+        Box::pin(async {
+            let mut state = test_state();
+            state.track_seed();
+            Ok((state, ()))
+        })
+    })
+    .await
+    .unwrap();
+    let id = String::from("editor");
+    sessions.insert_test_session(id.clone(), actor).unwrap();
+    let waiting = {
+        let (sessions, host, id) = (sessions.clone(), host.clone(), id.clone());
+        tokio::spawn(async move { sessions.await_messages(host.as_ref(), id).await })
+    };
+    let timeout = Duration::from_secs(5);
+    assert!(
+        tokio::time::timeout(timeout, rx.recv())
+            .await
+            .unwrap()
+            .unwrap()
+            > Duration::from_secs(1)
+    );
+    sessions.send_batch(id.clone(),vec![serde_json::json!({
+        "method":"textDocument/didOpen","params":{"textDocument":{"uri":"file:///salp/test/BP/entities/t.json","version":1,"languageId":"json","text":"{"}}
+    })]).await.unwrap();
+    assert!(
+        tokio::time::timeout(timeout, rx.recv())
+            .await
+            .unwrap()
+            .unwrap()
+            < Duration::from_secs(1)
+    );
+    sessions.dispose_session(id).await.unwrap();
+    let error = tokio::time::timeout(timeout, waiting)
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap_err();
+    assert_eq!(error.code, ErrorCode::Closed);
 }

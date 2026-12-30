@@ -13,33 +13,17 @@ impl Analysis {
     pub fn document_symbols(
         &self,
         params: lsp_types::DocumentSymbolParams,
-    ) -> lsp_types::DocumentSymbolResponse {
-        let uri = params.text_document.uri.to_string();
-        let symbols = self
-            .document(&uri)
-            .filter(|document| {
-                document.language == Language::Mcfunction
-                    || document.language == Language::Lang
-                    || document.language == Language::Json
-                    || document.language == Language::Extension
-            })
+    ) -> &[lsp_types::DocumentSymbol] {
+        self.document(params.text_document.uri.as_str())
             .map(|document| document.effective_snapshot().cached_symbols())
-            .unwrap_or_default();
-        lsp_types::DocumentSymbolResponse::Nested(symbols)
+            .unwrap_or_default()
     }
 
     pub fn folding_ranges(
         &self,
         params: lsp_types::FoldingRangeParams,
-    ) -> Vec<lsp_types::FoldingRange> {
-        let uri = params.text_document.uri.to_string();
-        self.document(&uri)
-            .filter(|document| {
-                document.language == Language::Mcfunction
-                    || document.language == Language::Lang
-                    || document.language == Language::Json
-                    || document.language == Language::Extension
-            })
+    ) -> &[lsp_types::FoldingRange] {
+        self.document(params.text_document.uri.as_str())
             .map(|document| document.effective_snapshot().cached_folding_ranges())
             .unwrap_or_default()
     }
@@ -66,10 +50,9 @@ impl Analysis {
             return Vec::new();
         };
         let snapshot = document.effective_snapshot();
-        if snapshot
-            .json_tokens()
-            .is_some_and(|tokens| first_unclosed_token(&document.text, tokens).is_some())
-        {
+        if snapshot.json_tokens().is_some_and(|tokens| {
+            first_unclosed_token(&document.text, &tokens.absolute()).is_some()
+        }) {
             return Vec::new();
         }
         let (tab_size, insert_spaces) = self.indentation(&uri, &params.options);
@@ -134,7 +117,8 @@ impl Analysis {
             .and_then(|d| {
                 let snapshot = d.effective_snapshot();
                 let (tab_size, insert_spaces) = self.indentation(&uri, &params.options);
-                let tokens = snapshot.json_tokens()?;
+                let absolute = snapshot.json_tokens()?.absolute();
+                let tokens = absolute.as_ref();
                 let index = &snapshot.line_index;
                 let Some(bad) = first_unclosed_token(&d.text, tokens) else {
                     let doc = snapshot.json_document_of(&d.text)?;

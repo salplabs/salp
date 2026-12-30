@@ -10,8 +10,8 @@ use std::sync::{Arc, LazyLock, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use wasmtime::{
-    Caller, Config, Engine, Instance, Linker, Memory, Module, Store, StoreLimits,
-    StoreLimitsBuilder, Strategy, TypedFunc, UpdateDeadline,
+    Caller, Config, Engine, Func, Instance, Memory, Module, Store, StoreLimits, StoreLimitsBuilder,
+    Strategy, TypedFunc, UpdateDeadline,
 };
 
 use crate::{ExtensionError, InputReads, MEMORY_LIMIT};
@@ -130,6 +130,11 @@ struct Running {
 
 impl Guest {
     pub(crate) fn new(module: Module) -> Result<Self, ExtensionError> {
+        for import in module.imports() {
+            if (import.module(), import.name()) != crate::HOST_IMPORT {
+                return Err(crate::unknown_import(import.module(), import.name()));
+            }
+        }
         let guest = Self {
             module,
             idle: Mutex::new(Vec::new()),
@@ -164,22 +169,26 @@ impl Guest {
                 UpdateDeadline::Continue(1)
             })
         });
-        if let Some(import) = self
-            .module
-            .imports()
-            .find(|import| (import.module(), import.name()) != crate::HOST_IMPORT)
-        {
-            return Err(crate::unknown_import(import.module(), import.name()));
+        // A guest has at most one distinct host function. Supply it directly
+        // in import order and let Wasmtime check every declared signature.
+        let imports = self.module.imports().len();
+        let instance = if imports == 0 {
+            Instance::new(&mut store, &self.module, &[])
+        } else {
+            let input = Func::try_wrap(&mut store, read_input).map_err(ExtensionError::failed)?;
+            if imports == 1 {
+                Instance::new(&mut store, &self.module, &[input.into()])
+            } else {
+                // WebAssembly allows the same import to appear more than once.
+                let mut repeated = Vec::new();
+                repeated
+                    .try_reserve_exact(imports)
+                    .map_err(ExtensionError::failed)?;
+                repeated.resize(imports, input.into());
+                Instance::new(&mut store, &self.module, &repeated)
+            }
         }
-        let mut linker = Linker::new(engine());
-        linker
-            .func_wrap(crate::HOST_IMPORT.0, crate::HOST_IMPORT.1, read_input)
-            .map_err(ExtensionError::failed)?;
-        let instance = linker
-            .instantiate(&mut store, &self.module)
-            .map_err(|error| {
-                ExtensionError::Failed(format!("cannot start the extension: {error}"))
-            })?;
+        .map_err(|error| ExtensionError::Failed(format!("cannot start the extension: {error}")))?;
         let export = |name: &str| -> ExtensionError {
             ExtensionError::Failed(format!("the extension does not export `{name}`"))
         };

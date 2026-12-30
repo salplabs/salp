@@ -9,7 +9,7 @@ description = "Salp build engine: config, module graph, and orchestration"
 [features]
 default = ["native", "build"]
 # Nonexecuting project utilities are available without the build engine.
-build = ["dep:salp_pipeline", "dep:salp_cache", "dep:salsa", "dep:salp_source", "dep:salp_bundler", "dep:web-time"]
+build = ["dep:salp_pipeline", "dep:salp_cache", "dep:salp_source", "dep:salp_bundler", "dep:web-time"]
 native = [
     "salp_fs/native",
     "salp_workspace/native",
@@ -28,7 +28,6 @@ salp_source = { workspace = true, optional = true }
 salp_bundler = { workspace = true, optional = true }
 salp_workspace = { workspace = true }
 salp_cache = { workspace = true, optional = true }
-salsa = { workspace = true, optional = true }
 salp_fs = { workspace = true }
 salp_json = { workspace = true }
 camino = { workspace = true }

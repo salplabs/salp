@@ -16,7 +16,7 @@ fn bench_related(c: &mut Criterion) {
             .iter()
             .map(|source| FindingRelated {
                 uri: "file:///project/small.ts".into(),
-                source: Arc::clone(source),
+                source: Arc::clone(source).into(),
                 range: 0..5,
                 message: "related".into(),
             })
@@ -31,7 +31,7 @@ fn bench_related(c: &mut Criterion) {
             related: (0..count)
                 .map(|i| FindingRelated {
                     uri: "file:///project/related.ts".into(),
-                    source: Arc::clone(&source),
+                    source: Arc::clone(&source).into(),
                     range: i * 10..i * 10 + 5,
                     message: "related".into(),
                 })

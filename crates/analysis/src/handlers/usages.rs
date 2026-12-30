@@ -10,6 +10,7 @@ use lsp_types::{
 use crate::analysis::Analysis;
 use crate::documents::byte_range_with_index;
 use crate::features::Symbol;
+use salp_language_analysis::is_function_path;
 
 /// What the usage view states about coverage. Every reference here is a
 /// value the project index resolved; what builds names at runtime is not.
@@ -49,7 +50,7 @@ pub struct FileReferenceSite {
 /// One file's text and line index, read once for all of its sites.
 struct SiteFile {
     path: String,
-    source: Option<std::sync::Arc<str>>,
+    source: Option<salp_source::Revision>,
     json: Option<salp_bedrock::index_queries::ParsedDocument>,
     lines: Option<salp_text::LineIndex>,
 }
@@ -77,25 +78,20 @@ impl Analysis {
         files.retain(|unused| {
             let source = project
                 .file(&unused.path)
-                .map(|file| file.content(&self.db));
+                .map(|file| file.revision(&self.db));
             !source
                 .and_then(|source| salp_language_analysis::ignores(&unused.path, source, None))
                 .is_some_and(|mut ignores| ignores.silence("std/asset/unreferenced", None))
         });
-        let scripts = *salp_bedrock::index_queries::project_has_scripts(&self.db, project.input);
+        let scripts = salp_bedrock::index_queries::project_has_scripts(&self.db, project.input);
         (files, scripts)
     }
 
     /// `path`'s incoming and outgoing references, unsaved buffers included.
     pub fn file_references(&self, path: &str) -> Option<FileReferenceReport> {
         let project = self.project.as_ref()?;
-        let references = salp_bedrock::index_queries::pack_file_references(
-            &self.db,
-            project.input,
-            path.to_owned(),
-        )
-        .references
-        .clone();
+        let references =
+            salp_bedrock::index_queries::pack_file_references(&self.db, project.input, path);
         let mut file: Option<SiteFile> = None;
         let mut link = |link: salp_bedrock::ReferenceLink, sites_in: &str| {
             let sites = link
@@ -148,7 +144,7 @@ impl Analysis {
             let json = self.project_json(path);
             let source = json
                 .as_ref()
-                .map(|json| std::sync::Arc::clone(json.source()))
+                .map(|json| json.source().clone())
                 .or_else(|| self.project_source(path));
             *file = Some(SiteFile {
                 path: path.to_owned(),
@@ -186,11 +182,11 @@ impl Analysis {
             Some(Symbol::Function { name, .. }) => {
                 let wanted = salp_mcfunction::normalize_function_name(&name);
                 let index = self.function_workspace_index_for(uri)?;
-                index.definition(&wanted)?.path.clone()
+                index.definition(&wanted)?.path.to_string()
             }
             _ => {
                 let path = self.relative_path(uri)?;
-                is_function(&path).then_some(path)?
+                is_function_path(&path).then_some(path)?
             }
         };
         Some(vec![self.call_hierarchy_item(&path)?])
@@ -229,7 +225,7 @@ impl Analysis {
             report
                 .outgoing
                 .into_iter()
-                .filter(|link| is_function(&link.path))
+                .filter(|link| is_function_path(&link.path))
                 .filter_map(|link| {
                     Some(CallHierarchyOutgoingCall {
                         from_ranges: site_ranges(&link.sites),
@@ -256,7 +252,7 @@ impl Analysis {
         );
         let selection = range;
         let file_name = path.rsplit('/').next().unwrap_or(path).to_owned();
-        let (name, kind) = match is_function(path)
+        let (name, kind) = match is_function_path(path)
             .then(|| salp_mcfunction::function_name_from_path(path))
             .flatten()
         {
@@ -286,41 +282,34 @@ fn site_ranges(sites: &[FileReferenceSite]) -> Vec<Range> {
     }
 }
 
-fn is_function(path: &str) -> bool {
-    const SUFFIX: &str = ".mcfunction";
-    path.len() >= SUFFIX.len()
-        && path.as_bytes()[path.len() - SUFFIX.len()..].eq_ignore_ascii_case(SUFFIX.as_bytes())
-}
-
 #[derive(serde::Deserialize)]
 pub struct LensRequest {
     pub uri: String,
     pub rows: Vec<u32>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Hash, salsa::SalsaValue)]
+#[derive(Debug)]
 struct LensSites {
     value: String,
     files: Vec<LensFile>,
     spans_only: bool,
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Eq, Hash, salsa::SalsaValue)]
+#[derive(Debug, Default)]
 struct LensFile {
     path: String,
     pointers: Vec<String>,
     span: Option<(usize, usize)>,
 }
 
-#[salsa::tracked(lru = 1024)]
 fn lens_sites(
-    db: &dyn crate::queries::Db,
+    db: &crate::queries::SalpDatabase,
     workspace: crate::queries::ProjectWorkspaceInput,
-    path: String,
+    path: &str,
     row: u32,
 ) -> Option<LensSites> {
     let index = &crate::queries::project_index(db, workspace).index;
-    let refs = index.lens_references(&path, row)?;
+    let refs = index.lens_references(path, row)?;
     let mut files = std::collections::BTreeMap::<&str, LensFile>::new();
     let spans_only = refs.sites.is_empty();
     for (file, pointer) in refs.sites {
@@ -365,7 +354,7 @@ impl Analysis {
         let Some(path) = self.relative_path(uri) else {
             return places;
         };
-        if is_function(&path) {
+        if is_function_path(&path) {
             places.push(lsp_types::CodeLens {
                 range: Range::default(),
                 command: None,
@@ -419,7 +408,7 @@ impl Analysis {
             let Some(file) = project.file(path) else {
                 continue;
             };
-            let source = file.content(&self.db);
+            let source = file.revision(&self.db);
             let mut first = target.span.filter(|&(start, end)| {
                 source.get(start..end).is_some()
                     && !project.indexes_transformed_text(&self.db, path)
@@ -463,8 +452,8 @@ impl Analysis {
             return Vec::new();
         };
         let mut locations = Vec::new();
-        if let Some(sites) = lens_sites(&self.db, workspace, path, row) {
-            self.resolve_lens(sites, Some(&mut locations));
+        if let Some(sites) = lens_sites(&self.db, workspace, &path, row) {
+            self.resolve_lens(&sites, Some(&mut locations));
         }
         locations
     }
@@ -482,8 +471,8 @@ impl Analysis {
             .iter()
             .take(512)
             .map(|&row| {
-                let sites = lens_sites(&self.db, workspace, path.clone(), row).as_ref()?;
-                self.resolve_lens(sites, None)
+                let sites = lens_sites(&self.db, workspace, &path, row)?;
+                self.resolve_lens(&sites, None)
             })
             .collect()
     }

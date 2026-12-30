@@ -546,7 +546,7 @@ fn source_path_resolves(sources: &Sources, path: &str, depth: usize) -> bool {
         && sources
             .files
             .get(&child(&path, "package.json"))
-            .and_then(|source| JsonDocument::parse_strict(source.as_ref() as &str, None).ok())
+            .and_then(|source| JsonDocument::parse_strict(source.clone(), None).ok())
             .is_some_and(|package| {
                 ["types", "typings", "main"].iter().any(|field| {
                     package
@@ -622,7 +622,7 @@ fn request_with_configs(
         if let Some(document) = sources
             .files
             .get(&child(directory, "manifest.json"))
-            .and_then(|text| JsonDocument::parse_strict(text.as_ref() as &str, None).ok())
+            .and_then(|text| JsonDocument::parse_strict(text.clone(), None).ok())
         {
             if let Some(selector) = config_value(&document, "/dependencies")
                 .and_then(JsonNode::as_array)
@@ -641,7 +641,7 @@ fn request_with_configs(
         if let Some(document) = sources
             .files
             .get(&child(directory, "package.json"))
-            .and_then(|text| JsonDocument::parse_strict(text.as_ref() as &str, None).ok())
+            .and_then(|text| JsonDocument::parse_strict(text.clone(), None).ok())
         {
             if let Some((selector, is_optional)) =
                 document.root().and_then(|root| dependency(root, &name))

@@ -43,11 +43,13 @@ export const JSON_FORM_COMMANDS = [
   'collapse',
   'edit',
   'add',
+  'goToDefinition',
   'rename',
   'selectAlike',
   'moveDown',
   'moveUp',
   'duplicate',
+  'toggleComment',
   'delete',
   'deleteBackward'
 ] as const
@@ -60,8 +62,9 @@ export type JsonFormCommandTarget = {
 }
 
 type JsonFormEditorCapabilities = JsonFormCommandTarget & {
-  query?: () => string
-  setQuery?: (value: string) => void
+  searchMode?: () => 'find' | 'replace' | null
+  setSearch?: (mode: 'find' | 'replace' | null) => void
+  canReplace?: () => boolean
   problemCount?: () => number
   /** Whether anything is worse than a warning. */
   hasErrors?: () => boolean

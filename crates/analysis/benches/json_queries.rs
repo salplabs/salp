@@ -1,16 +1,14 @@
-//! Salsa JSON diagnostics vs direct `salp_json` parse (DiagnosticScheduler core).
+//! The database's shared JSON parse against a direct `salp_json` parse: cold,
+//! asked again, and after an edit.
 //!
-//! `DiagnosticScheduler` adds 40ms debounce, a worker queue, and Bedrock schema
-//! validation. This bench compares only the syntax-parse + diagnostic extraction
-//! work that salsa will own in 4b, so warm memo hits and cold recompute stay
-//! apples-to-apples with the non-salsa parse path.
+//! Only the parse and its diagnostics are compared, without the diagnostic
+//! scheduler's debounce, worker queue and schema validation.
 
 use std::hint::black_box;
 
 use criterion::{criterion_group, criterion_main, BatchSize, Criterion, Throughput};
 use salp_analysis::queries::{json_diagnostics, json_index, json_parse, SalpDatabase, SourceFile};
 use salp_json::JsonSourceIndex;
-use salsa::Setter;
 
 fn large_entity_json() -> String {
     let mut source = String::from("{\n  \"format_version\": \"1.20.0\",\n");
@@ -45,11 +43,11 @@ fn json_query_latency(c: &mut Criterion) {
         b.iter(|| black_box(direct_syntax_diagnostics(path, black_box(source.as_str()))));
     });
 
-    group.bench_function("salsa_cold_analysis", |b| {
+    group.bench_function("cold", |b| {
         b.iter_batched(
             || {
-                let db = SalpDatabase::default();
-                let file = SourceFile::new(&db, path.into(), source.clone().into(), false);
+                let mut db = SalpDatabase::default();
+                let file = SourceFile::new(&mut db, path.into(), source.clone().into(), false);
                 (db, file)
             },
             |(db, file)| {
@@ -62,10 +60,9 @@ fn json_query_latency(c: &mut Criterion) {
         );
     });
 
-    group.bench_function("salsa_warm_memo", |b| {
-        let db = SalpDatabase::default();
-        let file = SourceFile::new(&db, path.into(), source.clone().into(), false);
-        // Prime memos once outside the timed loop.
+    group.bench_function("warm", |b| {
+        let mut db = SalpDatabase::default();
+        let file = SourceFile::new(&mut db, path.into(), source.clone().into(), false);
         let _ = json_diagnostics(&db, file);
         b.iter(|| {
             let parse = json_parse(&db, file);
@@ -75,18 +72,18 @@ fn json_query_latency(c: &mut Criterion) {
         });
     });
 
-    group.bench_function("salsa_after_edit", |b| {
+    group.bench_function("after_edit", |b| {
         b.iter_batched(
             || {
                 let mut db = SalpDatabase::default();
-                let file = SourceFile::new(&db, path.into(), source.clone().into(), false);
+                let file = SourceFile::new(&mut db, path.into(), source.clone().into(), false);
                 let _ = json_diagnostics(&db, file);
-                // Flip one digit so the memo must recompute.
+                // Flip one digit.
                 let mut edited = source.clone();
                 if let Some(ch) = edited.find('0') {
                     edited.replace_range(ch..ch + 1, "1");
                 }
-                file.set_content(&mut db).to(edited.into());
+                file.set_revision(&mut db, edited.into());
                 (db, file)
             },
             |(db, file)| {

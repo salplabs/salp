@@ -15,6 +15,8 @@ pub fn compile(name: &str, source: &str, file: &str) {
             .expect("valid embedded module")
             .write(WriteOptions {
                 endianness,
+                // Keep stack locations without shipping a second copy of each module.
+                strip_source: true,
                 ..Default::default()
             })
             .expect("serialize embedded module")

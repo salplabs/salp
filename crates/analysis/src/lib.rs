@@ -56,7 +56,7 @@ mod workspace;
 pub use crate::queries::JsonEditorModel;
 pub use analysis::{Analysis, DocumentInfo, SweepInputs};
 pub use batch::{LintJobs, ProjectDiagnostics};
-pub use completion::CompletionOrigin;
+pub use completion::{CompletionItems, CompletionOrigin, PropertyMenu};
 pub use documents::{file_uri, file_uri_path, DocumentSnapshot, Language};
 pub use editor_models::{JsonEditorModelError, JsonEditorModelJob, JsonEditorModels};
 pub use findings::{

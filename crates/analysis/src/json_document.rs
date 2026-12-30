@@ -367,14 +367,14 @@ pub(crate) fn json_document_links_with_index(
         },
         |index| index.string_value_tokens().to_vec(),
     );
-    let source_tokens = source_index.map_or_else(
-        || &scanned.as_ref().expect("scanned tokens").tokens,
-        JsonSourceIndex::tokens,
-    );
+
     tokens
         .into_iter()
         .filter_map(|token_index| {
-            let token = source_tokens.get(token_index)?;
+            let token = match source_index {
+                Some(index) => index.tokens().get(token_index)?,
+                None => scanned.as_ref()?.tokens.get(token_index)?.clone(),
+            };
             let raw = salp_json::decode_string_literal(&source[token.range.clone()])
                 .map(std::borrow::Cow::into_owned)?;
             let is_path = raw.starts_with("./")

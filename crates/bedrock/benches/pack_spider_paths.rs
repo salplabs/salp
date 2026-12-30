@@ -8,9 +8,8 @@ use criterion::{criterion_group, criterion_main, Criterion, Throughput};
 /// Stresses PackSpider path unique-merge while resolving feature_group textures.
 fn texture_path_resolve(c: &mut Criterion) {
     use salp_bedrock::index_queries::{
-        cache_data, pack_feature_groups, IndexDatabase, IndexWorkspace, SourceFile,
+        cache_data, pack_feature_groups, IndexDatabase, IndexWorkspace, IndexWorkspaceInputs, SourceFile,
     };
-    use salsa::Setter;
     use serde_json::{json, Value};
 
     salp_bedrock_data::bedrock_data().expect("Bedrock data; run `cargo bedrock-data`");
@@ -47,8 +46,7 @@ fn texture_path_resolve(c: &mut Criterion) {
                 }
             })
             .to_string();
-            SourceFile::new(
-                &db,
+            SourceFile::new(&mut db,
                 format!("BP/blocks/block_{i}.json"),
                 source.into(),
                 false,
@@ -56,16 +54,14 @@ fn texture_path_resolve(c: &mut Criterion) {
         })
         .collect();
     let edited = files[block_count - 1];
-    files.push(SourceFile::new(
-        &db,
+    files.push(SourceFile::new(&mut db,
         "RP/textures/terrain_texture.json".into(),
         terrain.into(),
         false,
     ));
     for key in 0..key_count {
         for path_i in 0..paths_per_key {
-            files.push(SourceFile::new(
-                &db,
+            files.push(SourceFile::new(&mut db,
                 format!("RP/textures/bench_{key}_{path_i}.png"),
                 String::new().into(),
                 false,
@@ -73,23 +69,19 @@ fn texture_path_resolve(c: &mut Criterion) {
         }
     }
     let workspace = IndexWorkspace::new(
-        &db,
-        String::new(),
-        None,
-        None,
-        Vec::new(),
-        None,
-        Default::default(),
-        Some("BP".into()),
-        Some("RP".into()),
-        None,
-        None,
-        files,
+        &mut db,
+        IndexWorkspaceInputs {
+            behavior_pack: Some("BP".into()),
+            resource_pack: Some("RP".into()),
+            files,
+            ..Default::default()
+        },
     );
-    let source = edited.content(&db).clone();
+    let source = edited.revision(&db).clone();
     let sources = [
         source.clone(),
         source
+            .as_ref()
             .replace(
                 "\"minecraft:destroy_time\":1",
                 "\"minecraft:destroy_time\":2",
@@ -97,7 +89,7 @@ fn texture_path_resolve(c: &mut Criterion) {
             .into(),
     ];
     assert_ne!(sources[0], sources[1]);
-    let textures = &cache_data(&db, workspace, "block".into(), None, None).values["texturePath"];
+    let textures = &cache_data(&db, workspace, "block", None, None).values["texturePath"];
     assert!(
         textures.len() >= key_count * paths_per_key,
         "expected many resolved texture paths, got {}",
@@ -111,14 +103,14 @@ fn texture_path_resolve(c: &mut Criterion) {
     group.bench_function("cache_data_body_edit/500-blocks-shared-terrain", |b| {
         b.iter(|| {
             edit ^= 1;
-            edited.set_content(&mut db).to(sources[edit].clone());
-            black_box(cache_data(&db, workspace, "block".into(), None, None));
+            edited.set_revision(&mut db, sources[edit].clone());
+            black_box(cache_data(&db, workspace, "block", None, None));
         })
     });
     group.bench_function("feature_groups_body_edit/500-blocks-shared-terrain", |b| {
         b.iter(|| {
             edit ^= 1;
-            edited.set_content(&mut db).to(sources[edit].clone());
+            edited.set_revision(&mut db, sources[edit].clone());
             black_box(pack_feature_groups(&db, workspace));
         })
     });

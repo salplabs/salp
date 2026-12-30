@@ -1,67 +1,13 @@
-//! Proves that Salsa can compose build and language query groups into one
-//! host-owned database.
-//!
-//! These tests pin observed Salsa 0.28.5 behaviour the design depends on:
-//! one source input feeds both groups, clones share storage instead of pinning
-//! a snapshot, setters wait for every other handle, and query bodies can run
-//! more than once per published result. Counts come from `WillExecute` events.
+//! Build, index and language consumers must see the same source revision.
+//! An edit can publish a fresh snapshot while a worker still reads the old one.
 #![cfg(all(feature = "build", feature = "language", feature = "world"))]
 
 use salp_analysis::queries::json_diagnostics;
-use salp_bedrock::index_queries::{file_contribution_query, parsed_document};
-use salp_project::queries::{loaded_module, module_content_to_pipeline, SourceFile};
-use salp_project::ModuleContent;
-use salp_project_config::{builtins::BuiltinLoader, BuildMode};
-use salsa::{Cancelled, Database, EventKind, IngredientIndex, Setter};
-use std::collections::BTreeMap;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::{mpsc, Arc, Mutex};
-use std::time::Duration;
-
-#[salsa::db]
-#[derive(Clone)]
-struct WorkspaceDb {
-    storage: salsa::Storage<Self>,
-}
-#[salsa::db]
-impl salsa::Database for WorkspaceDb {}
-#[salsa::db]
-impl salp_project::queries::Db for WorkspaceDb {}
-#[salsa::db]
-impl salp_bedrock::index_queries::IndexDb for WorkspaceDb {}
-#[salsa::db]
-impl salp_analysis::queries::Db for WorkspaceDb {}
-
-/// Query executions in event order; names resolve through the database.
-#[derive(Clone, Default)]
-struct Executions(Arc<Mutex<Vec<IngredientIndex>>>);
-
-impl Executions {
-    fn take(&self, db: &dyn Database) -> BTreeMap<String, usize> {
-        let mut counts = BTreeMap::new();
-        for index in std::mem::take(&mut *self.0.lock().unwrap()) {
-            *counts
-                .entry(db.ingredient_debug_name(index).into_owned())
-                .or_default() += 1;
-        }
-        counts
-    }
-}
-
-fn database() -> (WorkspaceDb, Executions) {
-    let executions = Executions::default();
-    let sink = executions.clone();
-    let db = WorkspaceDb {
-        storage: salsa::Storage::new(Some(Box::new(move |event| {
-            if let EventKind::WillExecute { database_key } = event.kind {
-                sink.0.lock().unwrap().push(database_key.ingredient_index());
-            }
-        }))),
-    };
-    // An editor is attached: each parse also records the token stream.
-    salp_bedrock::index_queries::ParseOptions::new(&db, true);
-    (db, executions)
-}
+use salp_bedrock::index_queries::{parsed_document, IndexDatabase};
+use salp_pipeline::{load_json_document, BuiltinLoadError, LoadOutput, ModuleContent};
+use salp_project_config::BuildMode;
+use salp_source::{json_document, Database, SourceFile};
+use std::sync::Arc;
 
 fn entity(identifier: &str) -> Arc<str> {
     format!(
@@ -70,274 +16,97 @@ fn entity(identifier: &str) -> Arc<str> {
     .into()
 }
 
-/// Every consumer an editor plus incremental build reads for one JSON file.
-fn read_all(db: &WorkspaceDb, file: SourceFile) {
-    loaded_module(
-        db,
-        file,
-        BuiltinLoader::Json,
+fn load(db: &Database, file: SourceFile) -> Result<LoadOutput, BuiltinLoadError> {
+    load_json_document(
+        file.path(db).as_str().into(),
+        json_document(db, file),
         BuildMode::Production,
-        Default::default(),
+        &Default::default(),
     )
-    .as_ref()
-    .unwrap();
-    json_diagnostics(db, file);
-    file_contribution_query(db, file);
-    parsed_document(db, file);
 }
 
-fn count(counts: &BTreeMap<String, usize>, name: &str) -> usize {
-    counts.get(name).copied().unwrap_or(0)
-}
-
-#[test]
-fn both_query_groups_read_one_source_input() {
-    let (mut db, executions) = database();
-    let path = "BP/entities/demo.json";
-    let file = SourceFile::new(&db, path.into(), entity("demo:a"), false);
-    let other = SourceFile::new(
-        &db,
-        "BP/entities/other.json".into(),
-        entity("demo:b"),
-        false,
-    );
-    read_all(&db, file);
-    read_all(&db, other);
-    let cold = executions.take(&db);
-    // Build, index and language consumers read one parse per revision.
-    assert_eq!(count(&cold, "json_parse"), 2);
-    assert_eq!(count(&cold, "parsed_document"), 2);
-    assert_eq!(count(&cold, "loaded_module"), 2);
-
-    read_all(&db, file);
-    assert!(
-        executions.take(&db).is_empty(),
-        "warm reads execute nothing"
-    );
-
-    // Every consumer reads the input's own text allocation and one document.
-    let source = file.content(&db).as_ptr();
-    assert_eq!(
-        parsed_document(&db, file).document.source().as_ptr(),
-        source
-    );
-    let loaded = loaded_module(
-        &db,
-        file,
-        BuiltinLoader::Json,
-        BuildMode::Production,
-        Default::default(),
-    )
-    .as_ref()
-    .unwrap();
-    let ModuleContent::Document { document, .. } = module_content_to_pipeline(&loaded.content)
-    else {
+fn read_all(db: &IndexDatabase, file: SourceFile) -> Arc<salp_json::JsonDocument> {
+    let loaded = load(db, file).unwrap();
+    let ModuleContent::Document { document, .. } = loaded.content else {
         panic!("an untransformed JSON load stays a document");
     };
-    assert_eq!(document.source().as_ptr(), source);
-    assert!(std::sync::Arc::ptr_eq(
-        &document,
-        &parsed_document(&db, file).document
-    ));
-
-    file.set_content(&mut db).to(entity("demo:changed"));
-    read_all(&db, file);
-    read_all(&db, other);
-    let edit = executions.take(&db);
-    // One edited file re-executes each of its producers once; the other file's
-    // memos are reused without re-execution.
-    assert_eq!(count(&edit, "json_parse"), 1);
-    assert_eq!(count(&edit, "parsed_document"), 1);
-    assert_eq!(count(&edit, "loaded_module"), 1);
-    assert_eq!(count(&edit, "json_analysis"), 1);
+    assert!(json_diagnostics(db, file).is_empty());
+    assert!(Arc::ptr_eq(&document, &parsed_document(db, file).document));
+    assert_eq!(document.source().as_ptr(), file.revision(db).as_ptr());
+    document
 }
 
 #[test]
-fn a_clone_shares_memos_instead_of_pinning_a_snapshot() {
-    let (db, executions) = database();
-    let file = SourceFile::new(&db, "BP/entities/demo.json".into(), entity("demo:a"), false);
-    // A handle is `Send` but not `Sync`: each worker owns its own clone.
-    let clone = db.clone();
-    std::thread::spawn(move || read_all(&clone, file))
-        .join()
-        .unwrap();
-    assert!(executions.take(&db).contains_key("parsed_document"));
-    read_all(&db, file);
-    assert!(
-        executions.take(&db).is_empty(),
-        "work done on a clone is memoized in the shared storage"
+fn edits_replace_only_the_changed_parse() {
+    let mut db = IndexDatabase::new().with_editor_tokens();
+    let file = SourceFile::new(
+        &mut db,
+        "BP/entities/demo.json".into(),
+        entity("demo:a").into(),
+        false,
     );
+    let other = SourceFile::new(
+        &mut db,
+        "BP/entities/other.json".into(),
+        entity("demo:b").into(),
+        false,
+    );
+    let before = read_all(&db, file);
+    let untouched = read_all(&db, other);
+    assert!(Arc::ptr_eq(&before, &read_all(&db, file)));
+    file.set_revision(&mut db, entity("demo:c").into());
+    let after = read_all(&db, file);
+    assert_eq!(after.source(), entity("demo:c").as_ref());
+    assert!(!Arc::ptr_eq(&before, &after));
+    assert!(Arc::ptr_eq(&untouched, &read_all(&db, other)));
 }
 
 #[test]
-fn a_setter_waits_until_every_idle_clone_is_dropped() {
-    let (mut db, _) = database();
-    let file = SourceFile::new(&db, "BP/entities/demo.json".into(), entity("demo:a"), false);
-    let clone = db.clone();
-    let released = Arc::new(AtomicBool::new(false));
-    let worker = {
-        let released = Arc::clone(&released);
-        std::thread::spawn(move || {
-            // The clone runs no query; holding it alone blocks the write.
-            std::thread::sleep(Duration::from_millis(100));
-            released.store(true, Ordering::Release);
-            drop(clone);
-        })
-    };
-    file.set_content(&mut db).to(entity("demo:b"));
-    assert!(released.load(Ordering::Acquire), "setter returned early");
+fn held_reader_shares_the_parse_and_never_blocks_an_edit() {
+    let mut db = IndexDatabase::new().with_editor_tokens();
+    let file = SourceFile::new(
+        &mut db,
+        "BP/entities/demo.json".into(),
+        entity("demo:a").into(),
+        false,
+    );
+    let reader = db.clone();
+    let (release, resume) = std::sync::mpsc::channel();
+    let (ready, parsed) = std::sync::mpsc::channel();
+    let worker = std::thread::spawn(move || {
+        let before = read_all(&reader, file);
+        ready.send(before.clone()).unwrap();
+        resume
+            .recv_timeout(std::time::Duration::from_secs(10))
+            .expect("writer waited for a reader");
+        assert!(Arc::ptr_eq(&before, &read_all(&reader, file)));
+        assert_eq!(before.source(), entity("demo:a").as_ref());
+    });
+    let shared = parsed.recv().unwrap();
+    assert!(Arc::ptr_eq(&shared, &read_all(&db, file)));
+    file.set_revision(&mut db, entity("demo:b").into());
+    assert_eq!(read_all(&db, file).source(), entity("demo:b").as_ref());
+    release.send(()).unwrap();
     worker.join().unwrap();
 }
 
-static ARMED: AtomicBool = AtomicBool::new(false);
-static BODY_RUNS: AtomicUsize = AtomicUsize::new(0);
-static SPIN_MS: AtomicUsize = AtomicUsize::new(0);
-static OPAQUE_STARTED: AtomicBool = AtomicBool::new(false);
-static OPAQUE_DONE: AtomicBool = AtomicBool::new(false);
-
-/// Stands in for an expensive language/build stage after the shared parse.
-#[salsa::tracked]
-fn checkpointed_stage(db: &dyn salp_analysis::queries::Db, file: SourceFile) -> usize {
-    let tokens = parsed_document(db, file).json_index.tokens().len();
-    // Counted after the shared parse returned, so tests cancel only the stage.
-    BODY_RUNS.fetch_add(1, Ordering::SeqCst);
-    while ARMED.load(Ordering::SeqCst) {
-        db.unwind_if_revision_cancelled();
-        std::thread::sleep(Duration::from_millis(1));
-    }
-    tokens
-}
-
-/// The same stage without cancellation checkpoints (opaque domain algorithm).
-#[salsa::tracked]
-fn opaque_stage(db: &dyn salp_analysis::queries::Db, file: SourceFile) -> usize {
-    let length = file.content(db).len();
-    OPAQUE_STARTED.store(true, Ordering::SeqCst);
-    std::thread::sleep(Duration::from_millis(SPIN_MS.load(Ordering::SeqCst) as u64));
-    OPAQUE_DONE.store(true, Ordering::SeqCst);
-    length
-}
-
-/// The cancellation tests share the statics above, so they run in sequence.
-#[test]
-fn cancellation_and_effect_boundaries() {
-    a_write_cancels_outstanding_work_and_reruns_its_body();
-    a_write_waits_for_work_without_checkpoints();
-    a_local_token_cancels_without_a_new_revision();
-}
-
-fn spawn_stage(
-    clone: WorkspaceDb,
-    file: SourceFile,
-    stage: fn(&dyn salp_analysis::queries::Db, SourceFile) -> usize,
-) -> (
-    mpsc::Receiver<salsa::CancellationToken>,
-    std::thread::JoinHandle<Result<usize, Cancelled>>,
-) {
-    let (sender, started) = mpsc::channel();
-    let worker = std::thread::spawn(move || {
-        sender.send(clone.cancellation_token()).unwrap();
-        Cancelled::catch(|| stage(&clone, file))
-    });
-    (started, worker)
-}
-
-fn a_write_cancels_outstanding_work_and_reruns_its_body() {
-    let (mut db, executions) = database();
-    let file = SourceFile::new(&db, "BP/entities/demo.json".into(), entity("demo:a"), false);
-    let unrelated = SourceFile::new(
-        &db,
-        "BP/entities/other.json".into(),
-        entity("demo:b"),
-        false,
-    );
-    BODY_RUNS.store(0, Ordering::SeqCst);
-    ARMED.store(true, Ordering::SeqCst);
-    let (started, worker) = spawn_stage(db.clone(), file, |db, file| *checkpointed_stage(db, file));
-    started.recv().unwrap();
-    while BODY_RUNS.load(Ordering::SeqCst) == 0 {
-        std::thread::yield_now();
-    }
-    // Editing a different file still cancels this worker: the cancellation
-    // flag is revision-wide, not per dependency.
-    unrelated.set_content(&mut db).to(entity("demo:c"));
-    ARMED.store(false, Ordering::SeqCst);
-    assert!(matches!(
-        worker.join().unwrap(),
-        Err(Cancelled::PendingWrite)
-    ));
-    executions.take(&db);
-
-    checkpointed_stage(&db, file);
-    let rerun = executions.take(&db);
-    // The completed parse survives the cancellation; the cancelled body runs
-    // again, so any effect it performed would happen twice for one result.
-    assert_eq!(count(&rerun, "parsed_document"), 0);
-    assert_eq!(count(&rerun, "checkpointed_stage"), 1);
-    assert_eq!(BODY_RUNS.load(Ordering::SeqCst), 2);
-}
-
-fn a_write_waits_for_work_without_checkpoints() {
-    let (mut db, _) = database();
-    let file = SourceFile::new(&db, "BP/entities/demo.json".into(), entity("demo:a"), false);
-    SPIN_MS.store(150, Ordering::SeqCst);
-    let (started, worker) = spawn_stage(db.clone(), file, |db, file| *opaque_stage(db, file));
-    started.recv().unwrap();
-    while !OPAQUE_STARTED.load(Ordering::SeqCst) {
-        std::thread::yield_now();
-    }
-    file.set_content(&mut db).to(entity("demo:changed"));
-    assert!(
-        OPAQUE_DONE.load(Ordering::SeqCst),
-        "setter returned before the stage"
-    );
-    // The stage finished with a value for the superseded revision; the host
-    // must compare revisions before publishing it.
-    assert_eq!(worker.join().unwrap().ok(), Some(entity("demo:a").len()));
-}
-
-fn a_local_token_cancels_without_a_new_revision() {
-    let (db, executions) = database();
-    let file = SourceFile::new(&db, "BP/entities/demo.json".into(), entity("demo:a"), false);
-    BODY_RUNS.store(0, Ordering::SeqCst);
-    ARMED.store(true, Ordering::SeqCst);
-    let (started, worker) = spawn_stage(db.clone(), file, |db, file| *checkpointed_stage(db, file));
-    let token = started.recv().unwrap();
-    while BODY_RUNS.load(Ordering::SeqCst) == 0 {
-        std::thread::yield_now();
-    }
-    token.cancel();
-    assert!(matches!(worker.join().unwrap(), Err(Cancelled::Local)));
-    ARMED.store(false, Ordering::SeqCst);
-    executions.take(&db);
-    checkpointed_stage(&db, file);
-    let rerun = executions.take(&db);
-    assert_eq!(count(&rerun, "parsed_document"), 0);
-    assert_eq!(count(&rerun, "checkpointed_stage"), 1);
-}
-
-/// One recovered parse serves the editor while the build rejects it: a
-/// malformed revision mid-typing is parsed once, diagnosed, kept out of build
-/// output and index facts, and its repair restores every consumer.
 #[test]
 fn a_malformed_revision_is_parsed_once_and_rejected_only_by_strict_consumers() {
-    let (mut db, executions) = database();
-    let file = SourceFile::new(&db, "BP/entities/demo.json".into(), entity("demo:a"), false);
+    let mut db = IndexDatabase::new().with_editor_tokens();
+    let file = SourceFile::new(
+        &mut db,
+        "BP/entities/demo.json".into(),
+        entity("demo:a").into(),
+        false,
+    );
     read_all(&db, file);
-    executions.take(&db);
 
     let broken: Arc<str> =
         r#"{"format_version":"1.21.0","minecraft:entity":{"description":{"identifier":"demo:b""#
             .into();
-    file.set_content(&mut db).to(Arc::clone(&broken));
-    let load = loaded_module(
-        &db,
-        file,
-        BuiltinLoader::Json,
-        BuildMode::Production,
-        Default::default(),
-    );
-    assert!(load.is_err(), "the build accepts strict JSON only");
+    file.set_revision(&mut db, Arc::clone(&broken).into());
+    let broken_load = load(&db, file);
+    assert!(broken_load.is_err(), "the build accepts strict JSON only");
     assert!(!json_diagnostics(&db, file).is_empty());
     let parsed = parsed_document(&db, file);
     assert!(
@@ -349,22 +118,16 @@ fn a_malformed_revision_is_parsed_once_and_rejected_only_by_strict_consumers() {
         "the editor reads the recovered tree"
     );
     assert!(std::ptr::eq(parsed.document.source(), broken.as_ref()));
-    file_contribution_query(&db, file);
-    let counts = executions.take(&db);
-    assert_eq!(count(&counts, "json_parse"), 1);
+    assert!(Arc::ptr_eq(
+        &parsed.document,
+        &parsed_document(&db, file).document
+    ));
 
-    file.set_content(&mut db).to(entity("demo:b"));
-    assert!(loaded_module(
-        &db,
-        file,
-        BuiltinLoader::Json,
-        BuildMode::Production,
-        Default::default()
-    )
-    .is_ok());
+    file.set_revision(&mut db, entity("demo:b").into());
+    assert!(load(&db, file).is_ok());
     assert!(json_diagnostics(&db, file).is_empty());
     assert!(parsed_document(&db, file).tolerant().is_some());
-    assert_eq!(count(&executions.take(&db), "json_parse"), 1);
+    read_all(&db, file);
 }
 
 /// The build and language engines of one root run on separate databases but
@@ -384,7 +147,7 @@ fn build_and_language_engines_of_one_root_parse_a_revision_once() {
             files: vec![salp_analysis::WorkspaceFileEntry {
                 bytes: None,
                 path: "BP/entities/demo.json".into(),
-                source: Arc::clone(&text),
+                source: Arc::clone(&text).into(),
             }],
             revision: 0,
         })
@@ -396,21 +159,12 @@ fn build_and_language_engines_of_one_root_parse_a_revision_once() {
     capture.share_artifacts(std::sync::Arc::clone(&store));
     let upsert = |text: Arc<str>| salp_workspace::ProjectChange::Upsert {
         path: "BP/entities/demo.json".into(),
-        source: salp_workspace::SourceContent::Text(text),
+        source: salp_workspace::SourceContent::Text(text.into()),
     };
     capture.apply_source_changes([upsert(Arc::clone(&text))]);
     let file = capture.file("BP/entities/demo.json").unwrap();
-    let loaded = loaded_module(
-        capture.db(),
-        file,
-        BuiltinLoader::Json,
-        BuildMode::Production,
-        Default::default(),
-    )
-    .as_ref()
-    .unwrap();
-    let ModuleContent::Document { document, .. } = module_content_to_pipeline(&loaded.content)
-    else {
+    let loaded = load(capture.db(), file).unwrap();
+    let ModuleContent::Document { document, .. } = loaded.content else {
         panic!("an untransformed JSON load stays a document");
     };
     assert_eq!(
@@ -424,16 +178,9 @@ fn build_and_language_engines_of_one_root_parse_a_revision_once() {
     // nothing runs again and the store is not consulted.
     let copy: Arc<str> = Arc::from(text.as_ref());
     capture.apply_source_changes([upsert(copy)]);
-    let file = capture.file("BP/entities/demo.json").unwrap();
-    loaded_module(
-        capture.db(),
-        file,
-        BuiltinLoader::Json,
-        BuildMode::Production,
-        Default::default(),
-    )
-    .as_ref()
-    .unwrap();
+    let after = capture.file("BP/entities/demo.json").unwrap();
+    assert_eq!(file, after);
+    assert_eq!(after.revision(capture.db()).as_ptr(), text.as_ptr());
     assert_eq!(store.hits(), 1);
 }
 
@@ -455,7 +202,7 @@ fn the_index_reads_fresh_build_outputs_instead_of_authored_files() {
             files: vec![salp_analysis::WorkspaceFileEntry {
                 bytes: None,
                 path: "BP/entities/a.json".into(),
-                source: Arc::clone(&authored),
+                source: Arc::clone(&authored).into(),
             }],
             revision: 0,
         })
@@ -483,14 +230,14 @@ fn the_index_reads_fresh_build_outputs_instead_of_authored_files() {
         vec![
             salp_analysis::EffectiveOutput {
                 path: "BP/entities/a.json".into(),
-                text: entity("demo:built"),
-                authored: Some(Arc::clone(&authored)),
+                text: entity("demo:built").into(),
+                authored: Some(Arc::clone(&authored).into()),
                 inputs: Vec::new(),
                 global: false,
             },
             salp_analysis::EffectiveOutput {
                 path: "BP/entities/generated.json".into(),
-                text: Arc::clone(generated.shared_source()),
+                text: generated.revision().clone(),
                 authored: None,
                 inputs: Vec::new(),
                 global: false,
@@ -530,7 +277,7 @@ fn unused_translation_keys_read_generated_content() {
     let file = |path: &str, source: Arc<str>| salp_analysis::WorkspaceFileEntry {
         bytes: None,
         path: path.into(),
-        source,
+        source: source.into(),
     };
     let mut analysis = salp_analysis::Analysis::try_new().unwrap();
     analysis.share_artifacts(std::sync::Arc::clone(&store), None);
@@ -556,7 +303,7 @@ fn unused_translation_keys_read_generated_content() {
     assert!(unused(&analysis).is_empty());
 
     let publish = |generator: Arc<str>, data: bool| {
-        let mut inputs = vec![(GENERATOR.into(), generator)];
+        let mut inputs = vec![(GENERATOR.into(), generator.into())];
         if data {
             inputs.push(("data/mobs.json".into(), "[]".into()));
         }
@@ -568,7 +315,7 @@ fn unused_translation_keys_read_generated_content() {
             },
             vec![salp_analysis::EffectiveOutput {
                 path: "BP/entities/big_cow.json".into(),
-                text: entity("demo:big_cow"),
+                text: entity("demo:big_cow").into(),
                 authored: None,
                 inputs,
                 global: false,
@@ -634,7 +381,7 @@ fn outputs_are_up_to_date_for_the_editor_that_holds_them() {
         let file = |path: &str, source: Arc<str>| salp_analysis::WorkspaceFileEntry {
             bytes: None,
             path: path.into(),
-            source,
+            source: source.into(),
         };
         analysis
             .install_project(salp_analysis::WorkspaceSnapshot {
@@ -658,7 +405,7 @@ fn outputs_are_up_to_date_for_the_editor_that_holds_them() {
             },
             vec![salp_analysis::EffectiveOutput {
                 path: "BP/entities/cow.json".into(),
-                text: entity("demo:cow"),
+                text: entity("demo:cow").into(),
                 authored: None,
                 inputs: vec![
                     ("BP/mobs.gen.ts".into(), "mobs()".into()),
@@ -746,7 +493,7 @@ fn files_a_build_changed_without_a_mark_wait_for_the_next_one() {
             files: vec![salp_analysis::WorkspaceFileEntry {
                 bytes: None,
                 path: COW.into(),
-                source: Arc::clone(&cow),
+                source: Arc::clone(&cow).into(),
             }],
             revision: 0,
         })
@@ -772,7 +519,7 @@ fn files_a_build_changed_without_a_mark_wait_for_the_next_one() {
         vec![salp_analysis::EffectiveOutput {
             path: COW.into(),
             text: hooked.into(),
-            authored: Some(Arc::clone(&cow)),
+            authored: Some(Arc::clone(&cow).into()),
             inputs: Vec::new(),
             global: false,
         }],
@@ -799,7 +546,7 @@ fn unused_files_wait_for_the_build_of_what_may_name_them() {
     let file = |path: &str, source: Arc<str>| salp_analysis::WorkspaceFileEntry {
         bytes: None,
         path: path.into(),
-        source,
+        source: source.into(),
     };
     let table: Arc<str> = r#"{"pools":[]}"#.into();
     analysis
@@ -817,8 +564,8 @@ fn unused_files_wait_for_the_build_of_what_may_name_them() {
 
     let copied = |path: &str, text: &Arc<str>| salp_analysis::EffectiveOutput {
         path: path.into(),
-        text: Arc::clone(text),
-        authored: Some(Arc::clone(text)),
+        text: Arc::clone(text).into(),
+        authored: Some(Arc::clone(text).into()),
         inputs: Vec::new(),
         global: false,
     };
@@ -843,7 +590,7 @@ fn unused_files_wait_for_the_build_of_what_may_name_them() {
     let base: Arc<str> = r#"{"note":1}"#.into();
     analysis.apply_workspace_file_change("BP/base.json", Some(&base), None);
     let mut reading = copied(ITEM, &item);
-    reading.inputs = vec![("BP/base.json".into(), Arc::clone(&base))];
+    reading.inputs = vec![("BP/base.json".into(), Arc::clone(&base).into())];
     store.publish_outputs(
         store.begin_outputs(),
         salp_analysis::OutputProvenance::Development {
@@ -882,7 +629,7 @@ fn an_output_spelled_in_other_case_replaces_its_authored_file() {
             files: vec![salp_analysis::WorkspaceFileEntry {
                 bytes: None,
                 path: "BP/entities/Cow.json".into(),
-                source: Arc::clone(&authored),
+                source: Arc::clone(&authored).into(),
             }],
             revision: 0,
         })
@@ -895,8 +642,8 @@ fn an_output_spelled_in_other_case_replaces_its_authored_file() {
         },
         vec![salp_analysis::EffectiveOutput {
             path: "BP/entities/cow.json".into(),
-            text: entity("demo:built"),
-            authored: Some(Arc::clone(&authored)),
+            text: entity("demo:built").into(),
+            authored: Some(Arc::clone(&authored).into()),
             inputs: Vec::new(),
             global: false,
         }],
@@ -931,12 +678,12 @@ fn a_stale_output_still_declares_its_properties() {
                 salp_analysis::WorkspaceFileEntry {
                     bytes: None,
                     path: "BP/entities/merged.json".into(),
-                    source: Arc::clone(&authored),
+                    source: Arc::clone(&authored).into(),
                 },
                 salp_analysis::WorkspaceFileEntry {
                     bytes: None,
                     path: "BP/entities/reader.json".into(),
-                    source: reader,
+                    source: reader.into(),
                 },
             ],
             revision: 0,
@@ -950,8 +697,8 @@ fn a_stale_output_still_declares_its_properties() {
         },
         vec![salp_analysis::EffectiveOutput {
             path: "BP/entities/merged.json".into(),
-            text: built,
-            authored: Some(authored),
+            text: built.into(),
+            authored: Some(authored.into()),
             inputs: Vec::new(),
             global: false,
         }],
@@ -998,12 +745,12 @@ fn an_output_is_stale_once_a_source_it_read_changes() {
                 salp_analysis::WorkspaceFileEntry {
                     bytes: None,
                     path: "BP/entities/child.json".into(),
-                    source: Arc::clone(&child),
+                    source: Arc::clone(&child).into(),
                 },
                 salp_analysis::WorkspaceFileEntry {
                     bytes: None,
                     path: "BP/other/base.json".into(),
-                    source: Arc::clone(&base),
+                    source: Arc::clone(&base).into(),
                 },
             ],
             revision: 0,
@@ -1017,9 +764,9 @@ fn an_output_is_stale_once_a_source_it_read_changes() {
         },
         vec![salp_analysis::EffectiveOutput {
             path: "BP/entities/child.json".into(),
-            text: entity("demo:merged"),
-            authored: Some(Arc::clone(&child)),
-            inputs: vec![("BP/other/base.json".into(), Arc::clone(&base))],
+            text: entity("demo:merged").into(),
+            authored: Some(Arc::clone(&child).into()),
+            inputs: vec![("BP/other/base.json".into(), Arc::clone(&base).into())],
             global: false,
         }],
         &[],
@@ -1065,12 +812,12 @@ fn generated_outputs_keep_last_good_facts_and_coarse_outputs_yield() {
                 salp_analysis::WorkspaceFileEntry {
                     bytes: None,
                     path: "BP/generators/demo.gen.ts".into(),
-                    source: Arc::clone(&generator),
+                    source: Arc::clone(&generator).into(),
                 },
                 salp_analysis::WorkspaceFileEntry {
                     bytes: None,
                     path: "BP/entities/listing.json".into(),
-                    source: Arc::clone(&listing),
+                    source: Arc::clone(&listing).into(),
                 },
             ],
             revision: 0,
@@ -1085,15 +832,18 @@ fn generated_outputs_keep_last_good_facts_and_coarse_outputs_yield() {
         vec![
             salp_analysis::EffectiveOutput {
                 path: "BP/entities/generated.json".into(),
-                text: entity("demo:generated"),
+                text: entity("demo:generated").into(),
                 authored: None,
-                inputs: vec![("BP/generators/demo.gen.ts".into(), Arc::clone(&generator))],
+                inputs: vec![(
+                    "BP/generators/demo.gen.ts".into(),
+                    Arc::clone(&generator).into(),
+                )],
                 global: false,
             },
             salp_analysis::EffectiveOutput {
                 path: "BP/entities/listing.json".into(),
-                text: entity("demo:listing_built"),
-                authored: Some(Arc::clone(&listing)),
+                text: entity("demo:listing_built").into(),
+                authored: Some(Arc::clone(&listing).into()),
                 inputs: Vec::new(),
                 global: true,
             },
@@ -1153,7 +903,7 @@ fn outputs_of_sources_the_project_never_holds_are_indexed() {
     analysis.open_document(GEMS.into(), "json".into(), 1, "source".into(), false);
     let output = |name: &str, source: &str| salp_analysis::EffectiveOutput {
         path: format!("BP/entities/{name}.json"),
-        text: entity(&format!("demo:{name}")),
+        text: entity(&format!("demo:{name}")).into(),
         authored: None,
         inputs: vec![(source.into(), "source".into())],
         global: false,
@@ -1201,7 +951,7 @@ fn stale_outputs_still_use_translation_keys() {
     let file = |path: &str, source: Arc<str>| salp_analysis::WorkspaceFileEntry {
         bytes: None,
         path: path.into(),
-        source,
+        source: source.into(),
     };
     let mut analysis = salp_analysis::Analysis::try_new().unwrap();
     analysis.share_artifacts(Arc::clone(&store), None);
@@ -1230,7 +980,7 @@ fn stale_outputs_still_use_translation_keys() {
         vec![salp_analysis::EffectiveOutput {
             path: PATH.into(),
             text: r#"{"minecraft:entity":{"description":{"identifier":"demo:cow"},"tip":"demo.tip.cow"}}"#.into(),
-            authored: Some(authored),
+            authored: Some(authored.into()),
             inputs: Vec::new(),
             global: false,
         }],
@@ -1371,7 +1121,7 @@ fn the_index_adopts_only_its_editor_lane_and_matching_configuration() {
             },
             vec![EffectiveOutput {
                 path: "BP/entities/generated.json".into(),
-                text: entity("demo:generated"),
+                text: entity("demo:generated").into(),
                 authored: None,
                 inputs: Vec::new(),
                 global: false,

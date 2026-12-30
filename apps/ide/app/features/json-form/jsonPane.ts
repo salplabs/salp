@@ -1,9 +1,10 @@
 import type { FormCommand } from '@salpland/editor-json-form/view'
 import { canRun, run } from '@salpland/editor-json-form/view'
-import type { FormIssue } from '@salpland/editor-json-form'
+import { COMMENT, type FormIssue } from '@salpland/editor-json-form'
 import { NONE } from '@salpland/json-source/tape'
 import { Text } from '@salpland/pegea/document'
 import { Cell } from '~/utils/cell'
+import { fileRow } from '~/workbench/codeEditor/fileRow'
 import type { CodeEditorInput } from '~/workbench/codeEditor/types'
 import type { EditorPaneHandle, SourcePosition } from '~/workbench/editor/editorRegistry'
 import type { DocumentResource } from '~/workbench/resources/editorResources'
@@ -35,15 +36,32 @@ interface Shown {
   readonly showsKeys: boolean
 }
 
+export interface DefinitionChoice {
+  readonly label: string
+  readonly description?: string
+  open(): void
+}
+
 /** Below this width, names and values have no room next to a tree. */
 const NARROW = 600
 
+const UNAVAILABLE = 'Definition lookup is unavailable.'
+
 /** One open Visual Editor: the form of a file, and what the bars around it show and do. */
 export class JsonPane {
+  /** Where the active value may be defined, for the user to choose from. */
+  readonly definitions = new Cell<readonly DefinitionChoice[]>([])
+  /** The question or choice that is open, and the version of the text that it is about. */
+  private lookup: AbortController | undefined
+  private lookupVersion = 0
   readonly json: JsonForm
   readonly transformers: TransformerFile
   readonly page = new Cell<JsonPage>({ title: '', isAtTop: true })
   readonly shown: Cell<Shown>
+  readonly searchMode = new Cell<'find' | 'replace' | null>(null)
+  readonly replacement = new Cell('')
+  /** The search comes back with its tab or its file. Only somebody who opens it wants to type there. */
+  isSearchRestored = true
   readonly isBroken = new Cell(false)
   /** The line that cannot be read, counted from 1. */
   readonly brokenLine = new Cell(0)
@@ -65,6 +83,7 @@ export class JsonPane {
     const { source, filePath, identity } = options
     const state = jsonFormViewState(options.viewState)
     this.json = new JsonForm(source.document, {
+      comments: true,
       filePath,
       identity,
       codeOptions: () => this.options.codeOptions?.() ?? {},
@@ -81,10 +100,14 @@ export class JsonPane {
       showsKeys: state.showKeys
     })
     view.showsKeys = state.showKeys
-    if (state.query) form.setQuery(state.query)
+    if (state.query) {
+      this.searchMode.set('find')
+      form.setQuery(state.query)
+    }
     if (state.active !== null) form.activate(form.rows.of(form.tape.find(state.active)))
     view.element.setAttribute('aria-label', 'Settings')
 
+    this.json.goToDefinition = () => void this.goToDefinition()
     this.json.onMoved = this.onMoved
     schemas.onIssues = this.readProblems
     schemas.onWaiting = isWaiting => this.isWaiting.set(isWaiting)
@@ -109,13 +132,14 @@ export class JsonPane {
   pause(): void {
     if (this.isPaused) return
     this.save()
-    this.isPaused = true
+    this.isPaused = this.isSearchRestored = true
     const { form, view, schemas } = this.json
     view.field.finish(true)
     schemas.disconnect()
     this.transformers.pause()
     form.pause()
     view.element.remove()
+    this.closeDefinitions()
   }
 
   /** Its tab is visible again, maybe in another group. Returns whether this is still its file. */
@@ -130,13 +154,19 @@ export class JsonPane {
   }
 
   connect(server: FormServer): void {
-    this.json.schemas.connect(server)
+    const { schemas } = this.json
+    const { server: previous } = schemas
+    schemas.connect(server)
+    if (previous !== schemas.server) this.closeDefinitions()
     this.transformers.connect(server.connection, server.uri)
   }
 
   setReadonly(isReadonly: boolean): void {
     this.isReadonly.set(isReadonly)
     this.json.setReadonly(isReadonly)
+    if (!isReadonly || this.searchMode.now !== 'replace') return
+    this.setSearch('find')
+    this.isSearchRestored = true
   }
 
   private readonly layOut = (): void => {
@@ -152,9 +182,13 @@ export class JsonPane {
   private readonly onForm = (): void => {
     const { form } = this.json
     const { document } = form
+    if (document.version !== this.lookupVersion) this.closeDefinitions()
     this.isBroken.set(form.isBroken)
     this.isEmpty.set(!document.text.length)
-    if (form.isBroken) this.brokenLine.set(document.text.lineAt(form.tape.problem) + 1)
+    if (form.isBroken) {
+      this.brokenLine.set(document.text.lineAt(form.tape.problem) + 1)
+      this.isSearchRestored = true
+    }
     const { source } = this.options
     this.canUndo.set(source.transactionEntries('undo').length > 0)
     this.canRedo.set(source.transactionEntries('redo').length > 0)
@@ -184,15 +218,82 @@ export class JsonPane {
 
   // Commands
 
+  closeDefinitions(): void {
+    this.lookup?.abort()
+    this.lookup = undefined
+    if (this.definitions.now.length) this.definitions.set([])
+  }
+
+  /** Goes to where the active value is defined, or lets the user choose among several places. */
+  private async goToDefinition(): Promise<void> {
+    const { form, schemas, view } = this.json
+    // What was typed belongs to the question.
+    view.field.finish(true)
+    this.closeDefinitions()
+    if (this.isPaused || !canRun(view, 'goToDefinition')) return
+    const { client, uri } = schemas.server
+    const file = uri && client?.documents.get(uri)
+    const { document, selectionVersion, active, tape, rows } = form
+    if (
+      !client ||
+      !file ||
+      file.document !== document ||
+      !client.connection.capabilities?.definitionProvider
+    )
+      return this.json.warn('Definition', UNAVAILABLE)
+    const entry = rows.entry[active]!
+    const { signal } = (this.lookup = new AbortController())
+    const version = (this.lookupVersion = document.version)
+    const isCurrent = () =>
+      !signal.aborted && version === document.version && selectionVersion === form.selectionVersion
+    try {
+      client.documents.flush()
+      // The first character inside the quotes.
+      const locations = await client.findDefinition(file, tape.start(entry) + 1, signal)
+      if (!isCurrent()) return
+      if (!locations.length) return this.json.warn('Definition', 'No definition found.')
+      const root = client.project.rootUri.replace(/\/?$/, '/')
+      const choices = locations.map(({ uri, range }): DefinitionChoice => {
+        const { title, location, detail } = fileRow(uri, root, range.start)
+        return {
+          label: `${title} · ${location}`,
+          description: detail,
+          open: () => {
+            if (!isCurrent()) return
+            this.closeDefinitions()
+            if (uri === file.uri) this.options.openSource?.(range.start)
+            else client.openFile(uri, range.start)
+          }
+        }
+      })
+      if (choices.length === 1) choices[0]!.open()
+      else this.definitions.set(choices)
+    } catch {
+      if (isCurrent()) this.json.warn('Definition', UNAVAILABLE)
+    }
+  }
+
   run(command: FormCommand): void {
     run(this.json.view, command)
+  }
+
+  setSearch(mode: 'find' | 'replace' | null): void {
+    const { form, view } = this.json
+    view.field.finish(true)
+    if (mode === 'replace' && (this.isReadonly.now || this.isBroken.now)) mode = 'find'
+    this.isSearchRestored = false
+    this.searchMode.set(mode)
+    if (!mode) {
+      this.setQuery('')
+      view.focus()
+    } else form.setQuery(mode === 'find' ? this.shown.now.query : '')
   }
 
   setQuery(query: string): void {
     if (query === this.shown.now.query) return
     const { form, view } = this.json
     view.field.finish(true)
-    form.setQuery(query)
+    if (this.searchMode.now !== 'replace') form.setQuery(query)
     this.shown.set({ ...this.shown.now, query })
     if (!query) view.show(form.active, true)
   }
@@ -227,7 +328,7 @@ export class JsonPane {
   }
 
   leave(): void {
-    if (this.shown.now.query) this.setQuery('')
+    if (this.searchMode.now) this.setSearch(null)
     else this.json.view.leave()
   }
 
@@ -255,7 +356,11 @@ export class JsonPane {
     const { text } = form.document
     let offset = 0
     if (form.isBroken) offset = tape.problem
-    else if (active !== NONE) offset = tape.start(rows.entry[active]!)
+    else if (active !== NONE)
+      offset =
+        rows.kind[active] === COMMENT
+          ? tape.comments.start(form.commentIndex(active))
+          : tape.start(rows.entry[active]!)
     const line = text.lineAt(offset)
     this.options.openSource?.({ line, character: offset - text.lineStart(line) })
   }
@@ -294,8 +399,9 @@ export class JsonPane {
       jsonForm: {
         runRowCommand: command => this.run(command),
         canRunRowCommand: command => canRun(this.json.view, command),
-        query: () => this.shown.value.query,
-        setQuery: query => this.setQuery(query),
+        searchMode: () => this.searchMode.value,
+        setSearch: mode => this.setSearch(mode),
+        canReplace: () => !this.isReadonly.value && !this.isBroken.value,
         problemCount: () => this.problems.value.length,
         hasErrors: () => this.problems.value.some(({ severity }) => severity !== 'warning'),
         problems: count =>

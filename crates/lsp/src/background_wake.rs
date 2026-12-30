@@ -1,37 +1,38 @@
 //! Coalesced worker notifications for hosts that drive deferred analysis.
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::task::{Poll, Waker};
 
 #[derive(Debug, Default)]
 struct State {
-    epoch: AtomicU64,
-    wakers: Mutex<Vec<Waker>>,
+    epoch: u64,
+    wakers: Vec<Option<Waker>>,
 }
 
-/// Worker completions bump an epoch that every [`WakeCursor`] compares with
-/// the last one it observed, so a notification survives the gap between
-/// polling analysis and waiting for workers, and any number of consumers
-/// each see it.
+/// One event can wake every subscriber. An epoch change also survives the gap
+/// between polling analysis and registering the task that will wait for it.
 #[derive(Debug, Clone, Default)]
-pub struct BackgroundWake(Arc<State>);
+pub struct BackgroundWake(Arc<Mutex<State>>);
 
 impl BackgroundWake {
-    #[cfg(any(test, not(target_arch = "wasm32")))]
-    pub(crate) fn notify(&self) {
-        self.0.epoch.fetch_add(1, Ordering::AcqRel);
-        let wakers = std::mem::take(&mut *self.0.wakers.lock().unwrap_or_else(|e| e.into_inner()));
-        for waker in wakers {
+    /// Worker results, progress and changes to scheduler deadlines all invalidate
+    /// the host's previous decision about how long it may sleep.
+    pub fn notify(&self) {
+        let wakers = {
+            let mut state = self.0.lock().unwrap_or_else(|e| e.into_inner());
+            state.epoch = state.epoch.wrapping_add(1);
+            std::mem::take(&mut state.wakers)
+        };
+        for waker in wakers.into_iter().flatten() {
             waker.wake();
         }
     }
 
-    /// Observe notifications from now on. Subscribe before polling analysis
-    /// so completions during that turn are not lost.
+    /// Subscribe before polling analysis so completions during that turn survive.
     pub fn subscribe(&self) -> WakeCursor {
         WakeCursor {
             state: self.0.clone(),
-            seen: self.0.epoch.load(Ordering::Acquire),
+            seen: self.0.lock().unwrap_or_else(|e| e.into_inner()).epoch,
+            registration: None,
         }
     }
 }
@@ -39,32 +40,40 @@ impl BackgroundWake {
 /// One consumer's position in the notification stream.
 #[derive(Debug)]
 pub struct WakeCursor {
-    state: Arc<State>,
+    state: Arc<Mutex<State>>,
     seen: u64,
+    registration: Option<usize>,
 }
 
 impl WakeCursor {
-    fn advance(&mut self) -> bool {
-        let epoch = self.state.epoch.load(Ordering::Acquire);
-        std::mem::replace(&mut self.seen, epoch) != epoch
-    }
-
     pub fn poll(&mut self, waker: &Waker) -> Poll<()> {
-        if self.advance() {
+        // Check and subscribe under the same lock. A concurrent notify either
+        // changes the epoch first or takes this registration and wakes it.
+        let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        if self.seen != state.epoch {
+            self.seen = state.epoch;
+            self.registration = None;
             return Poll::Ready(());
         }
+        let slot = *self.registration.get_or_insert_with(|| {
+            state
+                .wakers
+                .iter()
+                .position(Option::is_none)
+                .unwrap_or_else(|| {
+                    state.wakers.push(None);
+                    state.wakers.len() - 1
+                })
+        });
+        if !state.wakers[slot]
+            .as_ref()
+            .is_some_and(|old| old.will_wake(waker))
         {
-            let mut wakers = self.state.wakers.lock().unwrap_or_else(|e| e.into_inner());
-            if !wakers.iter().any(|queued| queued.will_wake(waker)) {
-                wakers.push(waker.clone());
-            }
+            let replaced = state.wakers[slot].replace(waker.clone());
+            drop(state);
+            drop(replaced);
         }
-        // A notification between the check and the registration found no waker.
-        if self.advance() {
-            Poll::Ready(())
-        } else {
-            Poll::Pending
-        }
+        Poll::Pending
     }
 
     pub async fn wait(&mut self) {
@@ -72,10 +81,26 @@ impl WakeCursor {
     }
 }
 
+impl Drop for WakeCursor {
+    fn drop(&mut self) {
+        let Some(slot) = self.registration else {
+            return;
+        };
+        let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        // Notify already detached the entire previous generation, so even a
+        // new cursor using the same slot must be left alone.
+        if self.seen == state.epoch {
+            let removed = state.wakers[slot].take();
+            drop(state);
+            drop(removed);
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::sync::atomic::AtomicUsize;
+    use std::sync::atomic::{AtomicUsize, Ordering};
     use std::task::Wake;
 
     #[derive(Default)]
@@ -100,6 +125,70 @@ mod tests {
         assert_eq!(counter.0.load(Ordering::Relaxed), 1);
         assert!(cursor.poll(&waker).is_ready());
         assert!(cursor.poll(&waker).is_pending());
+    }
+
+    #[test]
+    fn cancelled_and_replaced_waiters_release_their_tasks() {
+        let signal = BackgroundWake::default();
+        let old = Arc::new(Counter::default());
+        let current = Arc::new(Counter::default());
+        for _ in 0..1000 {
+            let mut cursor = signal.subscribe();
+            assert!(cursor.poll(&Waker::from(old.clone())).is_pending());
+            assert!(cursor.poll(&Waker::from(current.clone())).is_pending());
+            assert_eq!(Arc::strong_count(&old), 1);
+        }
+        assert_eq!(Arc::strong_count(&current), 1);
+        assert_eq!(signal.0.lock().unwrap().wakers.len(), 1);
+        signal.notify();
+        assert_eq!(current.0.load(Ordering::Relaxed), 0);
+    }
+
+    #[test]
+    fn dropping_a_notified_cursor_cannot_remove_a_reused_slot() {
+        let signal = BackgroundWake::default();
+        let mut first = signal.subscribe();
+        let counter = Arc::new(Counter::default());
+        let waker = Waker::from(counter.clone());
+        assert!(first.poll(&waker).is_pending());
+        signal.notify();
+        let mut second = signal.subscribe();
+        assert!(second.poll(&waker).is_pending());
+        drop(first);
+        for _ in 0..1000 {
+            signal.notify();
+        }
+        assert_eq!(counter.0.load(Ordering::Relaxed), 2);
+        assert!(second.poll(&waker).is_ready());
+        assert!(second.poll(&waker).is_pending());
+    }
+
+    #[test]
+    fn registration_racing_notification_always_observes_the_event() {
+        let signal = BackgroundWake::default();
+        let barrier = Arc::new(std::sync::Barrier::new(2));
+        let worker = {
+            let signal = signal.clone();
+            let barrier = barrier.clone();
+            std::thread::spawn(move || {
+                for _ in 0..100 {
+                    barrier.wait();
+                    signal.notify();
+                    barrier.wait();
+                }
+            })
+        };
+        for _ in 0..100 {
+            let mut cursor = signal.subscribe();
+            let counter = Arc::new(Counter::default());
+            let waker = Waker::from(counter.clone());
+            barrier.wait();
+            let pending = cursor.poll(&waker).is_pending();
+            barrier.wait();
+            assert_eq!(counter.0.load(Ordering::Relaxed), usize::from(pending));
+            assert_eq!(cursor.poll(&waker).is_ready(), pending);
+        }
+        worker.join().unwrap();
     }
 
     #[test]

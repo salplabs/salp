@@ -48,8 +48,8 @@ impl JsonDocument {
                 let mut key = id.0 + 1;
                 while key < node.data {
                     let value = key + 1;
-                    let key_node = self.nodes[key as usize];
-                    if self.nodes[value as usize].kind() != JsonKind::Missing {
+                    let key_node = self.raw(NodeId(key));
+                    if self.arena.nodes[value as usize].kind() != JsonKind::Missing {
                         let name = self.text_of(key_node);
                         // A shadowed key reserves the position its last
                         // occurrence's value later fills.

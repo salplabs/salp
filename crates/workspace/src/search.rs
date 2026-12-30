@@ -115,8 +115,7 @@ impl crate::SourceSnapshot {
     pub fn find(&self, query: &SearchQuery) -> Result<Vec<SearchMatch>> {
         assert_search_revision(query, self.revision)?;
         find_in_sources(
-            self.sources()
-                .iter()
+            self.entries()
                 .filter_map(|(path, source)| source.text().map(|text| (path.as_str(), text))),
             query,
         )
@@ -171,14 +170,15 @@ impl SearchMatcher {
         {
             use rayon::prelude::*;
             let found = sources
-                .par_iter()
-                .with_min_len(16)
+                .par_chunks(64)
                 // Threads that share a regex wait for each other's scratch space.
                 .map_init(
                     || self.pattern.clone(),
-                    |pattern, (path, source)| {
+                    |pattern, chunk| {
                         let mut matches = Vec::new();
-                        self.find_in_source(pattern, path, source, &check, &mut matches)?;
+                        for &(path, source) in chunk {
+                            self.find_in_source(pattern, path, source, &check, &mut matches)?;
+                        }
                         Ok(matches)
                     },
                 )
@@ -321,8 +321,7 @@ impl crate::SourceSnapshot {
     ) -> Result<Vec<SourceReplacement>> {
         assert_search_revision(query, self.revision)?;
         plan_replacements_in_sources(
-            self.sources()
-                .iter()
+            self.entries()
                 .filter_map(|(path, source)| source.text().map(|text| (path.as_str(), text))),
             query,
             replacement,

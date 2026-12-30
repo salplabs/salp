@@ -13,8 +13,8 @@
  * Edits replace values in place, so comments and formatting stay as written.
  */
 import {
+  Jsonc,
   appendJsoncObjectProperty,
-  blankJsoncComments,
   childPointer,
   decodePointerSegment,
   hasJsoncValue,
@@ -104,11 +104,6 @@ function expandScope(root: unknown, scope: FeatureSettingScope): ScopeMatch[] {
     }))
 }
 
-/** JSONC parsed once with its comments blanked, so offsets and values agree. */
-function parse(text: string): unknown {
-  return jsoncNodeValue(blankJsoncComments(text), '')
-}
-
 /** Every scope of a parsed definition; ids repeated by two scopes get `#2`. */
 function scopesOf(root: unknown, kind: FeatureKindSettings): ScopeMatch[] {
   const seen = new Map<string, number>()
@@ -195,7 +190,7 @@ function addableScopes(
 export function scanFeatureSettings(text: string, kind: string, member = ''): FeatureSetting[] {
   const data = featureKindSettings(kind)
   if (!data) return []
-  const root = parse(text)
+  const root = jsoncNodeValue(new Jsonc(text), '')
   const scopes = scopesOf(root, data)
   return data.settings.flatMap(definition => {
     const occurrences = occurrencesOf(root, scopes, definition, member).map(
@@ -334,11 +329,11 @@ export function applyFeatureSettings(
 ): string {
   const data = featureKindSettings(kind)
   if (!data || !Object.keys(edits).length) return text
-  let result = text
+  let result = new Jsonc(text)
   for (const definition of data.settings) {
     const everywhere = edits[definition.id]
     // Rescan per setting: an earlier one may have added a shared component.
-    const root = parse(result)
+    const root = jsoncNodeValue(result, '')
     const scopes = scopesOf(root, data)
     const found = occurrencesOf(root, scopes, definition, '')
     for (const occurrence of found) {
@@ -380,5 +375,5 @@ export function applyFeatureSettings(
       options.written?.push(childPointer(scope.pointer, key))
     }
   }
-  return result
+  return result.source
 }

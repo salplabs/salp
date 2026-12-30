@@ -30,7 +30,7 @@ impl Files {
                 // Hosts load the bytes of binaries the index reads, as here.
                 let (source, bytes) =
                     if self.index_binaries && salp_analysis::indexes_binary_contents(&rel) {
-                        (Arc::from(""), Some(Arc::from(bytes)))
+                        (Default::default(), Some(Arc::from(bytes)))
                     } else {
                         (String::from_utf8(bytes).unwrap_or_default().into(), None)
                     };

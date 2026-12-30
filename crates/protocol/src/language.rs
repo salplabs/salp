@@ -2,8 +2,8 @@
 
 use super::*;
 
-/// JSON-RPC messages from the language server. Each blob is one message's
-/// UTF-8 JSON, so frames carry it without escaping and each side parses it once.
+/// One blob per message. UTF-8 JSON-RPC except for an explicit binary
+/// range request's answer (0xff, width, little-endian u32 id, words aligned to width).
 #[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -76,7 +76,9 @@ pub struct SessionIdRequest {
 #[serde(rename_all = "camelCase")]
 pub struct LspSendRequest {
     pub session_id: String,
-    /// JSON-RPC messages for the server, one UTF-8 JSON blob each.
+    /// UTF-8 JSON-RPC or 0xff, kind (1 edit or 2 range), six LE u32s
+    /// (version/request ID, start and end line/column, URI length),
+    /// UTF-8 URI and, only for edits, UTF-8 replacement text.
     #[cfg_attr(feature = "typescript", ts(type = "Array<Uint8Array>"))]
     pub messages: Vec<Blob>,
 }

@@ -116,21 +116,27 @@ impl TransformerBinding {
             .is_some()
     }
 
-    /// Whether a loader's request for this transformer applies to `source`.
-    pub fn matches_source(&self, source: &[u8]) -> bool {
-        self.contains.as_ref().is_none_or(|needles| {
-            needles
-                .iter()
-                .any(|needle| memchr::memmem::find(source, needle.as_bytes()).is_some())
-        })
-    }
-
     pub fn to_applied(&self) -> crate::AppliedTransformer {
         crate::AppliedTransformer {
             name: self.name.clone(),
             arguments: Vec::new(),
             argument_values: None,
             options: Default::default(),
+        }
+    }
+}
+
+/// Authored input to the manifest's optional `contains` filter.
+pub enum TransformerSource<'a> {
+    Bytes(&'a [u8]),
+    Text(&'a salp_json::Revision),
+}
+
+impl TransformerSource<'_> {
+    fn contains(&self, marker: &str) -> bool {
+        match self {
+            Self::Bytes(bytes) => memchr::memmem::find(bytes, marker.as_bytes()).is_some(),
+            Self::Text(text) => text.contains_str(marker),
         }
     }
 }
@@ -152,12 +158,13 @@ impl TransformerReads<'_> {
         &self,
         transformers: &mut Vec<crate::AppliedTransformer>,
         path: &str,
-        source: &[u8],
+        source: TransformerSource<'_>,
     ) {
         transformers.retain(|transformer| {
             self.registry
                 .transformer_binding(&transformer.name)
-                .is_none_or(|binding| binding.matches_source(source))
+                .and_then(|binding| binding.contains.as_ref())
+                .is_none_or(|markers| markers.iter().any(|marker| source.contains(marker)))
         });
         for transformer in transformers.iter_mut() {
             let Some(binding) = self.registry.transformer_binding(&transformer.name) else {
@@ -849,21 +856,31 @@ mod tests {
         let files = ["shared/b.json", "main.json", "shared/a.json"].map(Utf8PathBuf::from);
         let reads = registry.prepare_reads(&files);
         let mut applied = vec![request.clone()];
-        reads.resolve_requested(&mut applied, "main.json", b"no marker");
+        reads.resolve_requested(
+            &mut applied,
+            "main.json",
+            TransformerSource::Bytes(b"no marker"),
+        );
         assert!(applied.is_empty());
         applied.push(request.clone());
-        reads.resolve_requested(&mut applied, "shared/a.json", b"@use");
+        reads.resolve_requested(
+            &mut applied,
+            "shared/a.json",
+            TransformerSource::Bytes(b"@use"),
+        );
         assert!(applied[0].arguments.is_empty());
         assert!(reads.matches["reader"].get().is_none());
         for path in ["main.json", "other.json"] {
             let mut applied = vec![request.clone()];
-            reads.resolve_requested(&mut applied, path, b"@use");
+            reads.resolve_requested(&mut applied, path, TransformerSource::Bytes(b"@use"));
             assert_eq!(applied[0].arguments, ["shared/b.json", "shared/a.json"]);
         }
         let mut applied = vec![request];
-        registry
-            .prepare_reads(&files[1..])
-            .resolve_requested(&mut applied, "main.json", b"@use");
+        registry.prepare_reads(&files[1..]).resolve_requested(
+            &mut applied,
+            "main.json",
+            TransformerSource::Bytes(b"@use"),
+        );
         assert_eq!(applied[0].arguments, ["shared/a.json"]);
     }
 }

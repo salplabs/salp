@@ -28,16 +28,6 @@ const MAX_EXPANDED_BYTES: u64 = 1024 * 1024 * 1024;
 const MAX_ARCHIVE_ENTRIES: usize = 50_000;
 const ARCHIVE_KEY: &str = "full-release-v1.zip";
 const SOURCE_KEY: &str = "release-source-v1";
-type Index = Arc<VanillaIndex>;
-
-/// A release's index: its session for the feature catalog, and the same
-/// packs as a layer every layered language query reads (definitions read
-/// its indexed text).
-struct VanillaIndex {
-    session: Mutex<ProjectIndexSession>,
-    layer: Arc<VanillaLayer>,
-}
-
 struct Recent<T> {
     limit: usize,
     entries: VecDeque<(String, T)>,
@@ -261,7 +251,7 @@ impl PackReader {
 pub(crate) struct VanillaState {
     store: CacheStore,
     packs: Mutex<Recent<Arc<Pack>>>,
-    indexes: Mutex<Recent<Index>>,
+    indexes: Mutex<Recent<Arc<VanillaLayer>>>,
     progress: Arc<Mutex<Option<salp_protocol::VanillaDownloadProgress>>>,
     downloading: futures_util::lock::Mutex<()>,
     building: futures_util::lock::Mutex<()>,
@@ -526,7 +516,7 @@ pub(crate) async fn handle<H: Host + ?Sized>(
             let pack = trusted(host, state, &request.version).await?;
             let index = index(host, state, pack).await?;
             let entries = host
-                .spawn_blocking(move || Ok(lock(&index.session).feature_catalog(&request.kind)))
+                .spawn_blocking(move || Ok(index.feature_catalog(&request.kind)))
                 .await?;
             Ok(VanillaResponse::FeatureCatalog { entries })
         }
@@ -801,7 +791,7 @@ pub(crate) async fn layer<H: Host + ?Sized>(
     version: &VanillaVersion,
 ) -> Result<Arc<VanillaLayer>, HostError> {
     let pack = trusted(host, state, version).await?;
-    Ok(Arc::clone(&index(host, state, pack).await?.layer))
+    index(host, state, pack).await
 }
 
 /// An installed release's layer with the pack its answer paths read from.
@@ -812,7 +802,7 @@ pub(crate) async fn files<H: Host + ?Sized>(
     version: &VanillaVersion,
 ) -> Result<(Arc<Pack>, Arc<VanillaLayer>), HostError> {
     let pack = trusted(host, state, version).await?;
-    let layer = Arc::clone(&index(host, state, Arc::clone(&pack)).await?.layer);
+    let layer = index(host, state, Arc::clone(&pack)).await?;
     Ok((pack, layer))
 }
 
@@ -820,7 +810,7 @@ async fn index<H: Host + ?Sized>(
     host: &H,
     state: &VanillaState,
     pack: Arc<Pack>,
-) -> Result<Index, HostError> {
+) -> Result<Arc<VanillaLayer>, HostError> {
     let name = partition_of(&pack.catalog.version);
     if let Some(index) = lock(&state.indexes).get(&name) {
         return Ok(index);
@@ -831,7 +821,7 @@ async fn index<H: Host + ?Sized>(
     }
     let index = host
         .spawn_blocking(move || {
-            let mut files = Vec::new();
+            let mut files = Vec::with_capacity(pack.catalog.files.len());
             for file in &pack.catalog.files {
                 let extension = file.path.rsplit_once('.').map(|(_, extension)| extension);
                 // JSON is indexed; the base locale names features.
@@ -839,23 +829,18 @@ async fn index<H: Host + ?Sized>(
                     .is_some_and(|extension| matches!(extension, "json" | "jsonc"))
                     || file.path == "resource_pack/texts/en_US.lang"
                 {
-                    Arc::from(
-                        String::from_utf8(pack.read(&file.path)?)
-                            .map_err(crate::error::internal)?,
-                    )
+                    let text: Arc<str> = String::from_utf8(pack.read(&file.path)?)
+                        .map_err(crate::error::internal)?
+                        .into();
+                    text.into()
                 } else {
-                    Arc::from("")
+                    "".into()
                 };
                 files.push(BedrockProjectFile {
                     path: file.path.clone(),
                     source,
                 });
             }
-            let sources: Vec<(String, Arc<str>)> = files
-                .iter()
-                .filter(|file| !file.source.is_empty())
-                .map(|file| (file.path.clone(), Arc::clone(&file.source)))
-                .collect();
             let session = ProjectIndexSession::from_files(
                 BedrockProjectSettings::default(),
                 files,
@@ -865,14 +850,10 @@ async fn index<H: Host + ?Sized>(
                     ..PackRoots::default()
                 },
             );
-            let layer = Arc::new(
-                VanillaLayer::new(pack.catalog.version.clone(), session.pack_layer())
-                    .with_sources(sources),
-            );
-            Ok(Arc::new(VanillaIndex {
-                session: Mutex::new(session),
-                layer,
-            }))
+            Ok(Arc::new(VanillaLayer::new(
+                pack.catalog.version.clone(),
+                session,
+            )))
         })
         .await?;
     lock(&state.indexes).put(name, Arc::clone(&index));

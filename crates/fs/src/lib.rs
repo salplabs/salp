@@ -15,6 +15,9 @@ mod native;
 mod path_key;
 mod path_table;
 mod path_util;
+mod shared_source;
+pub use salp_syntax::Revision;
+pub use shared_source::SharedSource;
 mod subtree;
 #[cfg(any(test, feature = "test-support"))]
 mod test_support;
@@ -31,7 +34,7 @@ pub use path_util::{
     has_root_or_prefix, normalize_lexical_path, normalize_pack_path, normalize_path_separators,
     normalize_slashes, project_child, project_path,
 };
-pub use subtree::{any_within_sorted, is_below, is_within, PathSubtreeExt};
+pub use subtree::{any_within_sorted, is_below, is_within, remove_subtree, PathSubtreeExt};
 #[cfg(any(test, feature = "test-support"))]
 pub use test_support::CaselessFs;
 
@@ -498,13 +501,6 @@ pub trait ProjectFs: Send + Sync {
 pub struct WalkFile {
     pub path: Utf8PathBuf,
     pub physical: Option<Utf8PathBuf>,
-}
-
-/// File contents shared by every reader: UTF-8 text, or other bytes.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum SharedSource {
-    Text(std::sync::Arc<str>),
-    Binary(std::sync::Arc<[u8]>),
 }
 
 /// Portable subset of filesystem metadata used by incremental callers.

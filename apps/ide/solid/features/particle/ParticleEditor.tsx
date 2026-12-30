@@ -103,7 +103,8 @@ function ParticleContent(props: { model: CanonicalFeatureModel<ParticleProps> })
               }
             }
           },
-          reload: preview.exposed.reload
+          reload: preview.exposed.reload,
+          persistTransientState: preview.saveCamera
         },
     studio?.layout
   )

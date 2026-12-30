@@ -73,32 +73,47 @@ impl PathTable {
     }
 
     /// Table of `paths` with ids in the order given. Canonical, strictly
-    /// increasing input (a sorted discovery list) is taken as the sorted
-    /// order directly; anything else is interned path by path.
+    /// monotone input (a discovery list in either direction) builds the sorted
+    /// run in linear time; anything else is interned path by path.
     pub fn from_paths<I>(paths: I) -> (Self, Vec<FileId>)
     where
         I: IntoIterator,
         I::Item: AsRef<str>,
     {
         let mut table = Self::default();
-        let mut ids = Vec::new();
-        let mut ordered = true;
-        for path in paths {
+        let mut paths = paths.into_iter();
+        let count = paths.size_hint().0;
+        table.spans.reserve_exact(count);
+        table.sorted.reserve_exact(count);
+        let mut ids = Vec::with_capacity(count);
+        // How each path compares to the next one, once two are known.
+        let mut direction = Ordering::Equal;
+        while let Some(path) = paths.next() {
             let path = path.as_ref();
-            if ordered {
-                let follows = is_canonical(path)
-                    && table.sorted.last().is_none_or(|&last| {
-                        PathStr::new_unchecked(table.str(last)) < PathStr::new_unchecked(path)
-                    });
-                if follows {
-                    let id = table.push_text(path);
-                    table.sorted.push(id);
-                    ids.push(id);
-                    continue;
+            let follows = is_canonical(path)
+                && table.sorted.last().is_none_or(|&last| {
+                    let order = table.cmp_to(last, PathStr::new_unchecked(path));
+                    if direction == Ordering::Equal {
+                        direction = order;
+                    }
+                    order != Ordering::Equal && order == direction
+                });
+            if !follows {
+                // A duplicate, alias or change of direction needs a lookup
+                // among the paths so far. Their ids stay as assigned.
+                if direction == Ordering::Greater {
+                    table.sorted.reverse();
                 }
-                ordered = false;
+                ids.push(table.intern(path));
+                ids.extend(paths.map(|path| table.intern(path)));
+                return (table, ids);
             }
-            ids.push(table.intern(path));
+            let id = table.push_text(path);
+            table.sorted.push(id);
+            ids.push(id);
+        }
+        if direction == Ordering::Greater {
+            table.sorted.reverse();
         }
         (table, ids)
     }
@@ -140,6 +155,19 @@ impl PathTable {
     /// Id of `path`, adding it when new.
     pub fn intern(&mut self, path: impl AsRef<str>) -> FileId {
         let path = canonical_path_str(path.as_ref());
+        // Discovery usually feeds a sorted stream. A few paths out of order
+        // (config.json, say) can stay in the recent run meanwhile.
+        let key = PathStr::new_unchecked(&path);
+        let follows = |run: Option<&FileId>, order: Ordering| {
+            run.is_none_or(|&id| self.cmp_to(id, key) == order)
+        };
+        if follows(self.sorted.last(), Ordering::Less)
+            && follows(self.recent.first(), Ordering::Greater)
+        {
+            let id = self.push_text(&path);
+            self.sorted.push(id);
+            return id;
+        }
         let position = match self.find(&path) {
             Ok(id) => return id,
             Err(position) => position,
@@ -318,6 +346,20 @@ mod tests {
     }
 
     #[test]
+    fn descending_discovery_keeps_input_ids_even_when_the_order_breaks() {
+        let (table, ids) = PathTable::from_paths(["b", "a-b", "a/b", "a"]);
+        assert_eq!(ids, [FileId(0), FileId(1), FileId(2), FileId(3)]);
+        assert_eq!(table.sorted, [ids[3], ids[2], ids[1], ids[0]]);
+        assert!(table.recent.is_empty());
+        for tail in ["a/b", "a/./b", "c"] {
+            let (table, ids) = PathTable::from_paths(["b", "a-b", "a/b", tail, "b"]);
+            assert_eq!(ids[3], if tail == "c" { FileId(3) } else { ids[2] });
+            assert_eq!(table.get("b"), Some(ids[0]));
+            assert_eq!(ids[4], ids[0]);
+        }
+    }
+
+    #[test]
     fn a_path_that_is_not_canonical_ends_the_sorted_input() {
         let (table, ids) = PathTable::from_paths(["a", "b\\c", "b//d", "c/"]);
         assert_eq!(ids, [FileId(0), FileId(1), FileId(2), FileId(3)]);
@@ -334,6 +376,28 @@ mod tests {
         table.merge_recent();
         let order: Vec<_> = table.sorted.iter().map(|&id| table.str(id)).collect();
         assert_eq!(order, ["a", "a/b/c", "a/c", "a-b"]);
+    }
+
+    #[test]
+    fn bulk_ids_match_incremental_interning_and_recycling_is_owner_local() {
+        let paths = (0..4096)
+            .map(|i| format!("BP/{:03}/./é-{}.json", i % 19, i % 97))
+            .collect::<Vec<_>>();
+        let mut reference = PathTable::new();
+        let expected = paths
+            .iter()
+            .map(|p| reference.intern(p))
+            .collect::<Vec<_>>();
+        let (mut table, ids) = PathTable::from_paths(&paths);
+        assert_eq!(ids, expected);
+        let reader = table.clone();
+        let old = ids[0];
+        table.release(&[old]);
+        let reused = table.intern("BP/new.json");
+        assert_eq!(reused, old);
+        assert_eq!(reader.path(old), "BP/000/é-0.json");
+        assert_eq!(table.path(reused), "BP/new.json");
+        assert_eq!(table.get(&paths[0]), None);
     }
 
     #[test]

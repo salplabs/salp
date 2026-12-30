@@ -15,6 +15,8 @@ For people who work on Salp itself. If you make add-ons, read <https://salp.app/
 | [Solid rules](solid-frontend.md) | State, components and styling |
 | [UI performance plan](ui-performance.md) | Speed targets for the interface, and the steps to get there |
 | [Language server](lsp.md) | Editor features, completion and speed |
+| [CLI and IDE backend performance](backend-performance.md) | Source snapshots, cache lifetimes, measurement and size checks |
+| [Language server performance](lsp-performance.md) | Revision storage, cache inventory and local measurements |
 | [Salp Agent](agent.md) | Drafts, tools and testing |
 | [Browser host](browser-host.md) | Run Salp's WebAssembly in another web page |
 

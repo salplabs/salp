@@ -1,6 +1,6 @@
-//! Source identity shared by build, index and language query groups.
+//! Source identity shared by the build, index and language engines.
 //!
-//! [`SourceFile`] is the one Salsa input per resource identity in a database.
+//! [`SourceFile`] is the one handle per resource identity in a [`Database`].
 //! [`SourceInputs`] owns those identities for one host: the saved (disk) and
 //! overlay lanes of every path, resolved into the input's effective text
 //! through one update path; [`GeneratedInputs`] owns those of generated
@@ -10,67 +10,19 @@
 //! can compose it.
 
 mod artifacts;
+pub use salp_json::Revision;
 mod database;
 mod json;
 
 pub use artifacts::{
     ArtifactStore, EffectiveOutput, EffectiveOutputs, ExpectedOutputs, OutputProvenance,
-    OutputState, SharedArtifacts, SourceChanges,
+    OutputState, SourceChanges,
 };
-pub use database::Database;
-pub use json::{json_document, json_parse, JsonParse, ParseBase, ParseOptions};
+pub use database::{set_parse_base, Database, SourceFile};
+pub use json::{json_document, json_parse, JsonParse, ParseBase};
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
-
-use salsa::{Durability, Setter};
-
-/// Durability of text an editor types into: every keystroke changes it.
-pub const EDITOR_DURABILITY: Durability = Durability::LOW;
-
-/// Durability of every other input in a host's database: saved text, project
-/// configuration, catalogs and options. They change on saves, file events
-/// and reloads, so a keystroke leaves results that read only these shallowly
-/// valid, and Salsa skips re-checking every other file's queries.
-pub const PROJECT_DURABILITY: Durability = Durability::MEDIUM;
-
-/// Durability of an input holding these lanes.
-fn lane_durability(overlay: &Option<Arc<str>>) -> Durability {
-    if overlay.is_some() {
-        EDITOR_DURABILITY
-    } else {
-        PROJECT_DURABILITY
-    }
-}
-
-/// A new input holding saved or generated text.
-fn project_file<Db>(db: &Db, path: String, text: Arc<str>, overlay: bool) -> SourceFile
-where
-    Db: ?Sized + salsa::Database,
-{
-    SourceFile::builder(path, text, overlay)
-        .durability(PROJECT_DURABILITY)
-        .new(db)
-}
-
-/// Effective text for a source path in one database.
-#[salsa::input(debug)]
-pub struct SourceFile {
-    pub path: String,
-    pub content: std::sync::Arc<str>,
-    /// The text is unsaved: an overlay that differs from the saved text.
-    pub overlay: bool,
-    /// The previous revision's parse, set by an editor writing a change, so
-    /// [`json_parse`] can splice the change instead of parsing in full.
-    /// Cleared by any other content change; at most one revision is kept.
-    #[default]
-    pub parse_base: Option<ParseBase>,
-    /// Saved bytes of a binary file whose contents are indexed (a
-    /// `.mcstructure`); `None` for text and for path-only assets. Binary
-    /// files have no overlay: editors write them to disk.
-    #[default]
-    pub bytes: Option<Arc<[u8]>>,
-}
 
 /// How one update changed the inputs of a [`SourceInputs`] owner.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -99,20 +51,28 @@ impl SourceUpdate {
 #[derive(Debug)]
 struct Entry {
     file: SourceFile,
-    disk: Option<Arc<str>>,
-    overlay: Option<Arc<str>>,
+    disk: Option<Revision>,
+    overlay: Option<Revision>,
     /// The effective text is published into `file` (overlay, else disk).
     member: bool,
 }
 
 impl Entry {
-    fn effective(&self) -> Option<&Arc<str>> {
+    fn effective(&self) -> Option<&Revision> {
         self.overlay.as_ref().or(self.disk.as_ref())
     }
 
     fn unsaved(&self) -> bool {
         unsaved(&self.disk, &self.overlay)
     }
+}
+
+/// The inputs of one file in a complete snapshot.
+#[derive(Default)]
+pub struct SourceLanes {
+    pub disk: Option<Revision>,
+    pub overlay: Option<Revision>,
+    pub bytes: Option<Arc<[u8]>>,
 }
 
 /// One [`SourceFile`] per path, with its disk and overlay lanes.
@@ -123,7 +83,7 @@ impl Entry {
 /// still holds the handle, reuses the same input. Text is shared by `Arc`;
 /// a lane update equal to the current text keeps the existing allocation, so
 /// unchanged sources keep one backing per heap. Setters run only for an
-/// actual change, so equal updates never start a Salsa revision.
+/// actual change, so equal updates never start a generation.
 #[derive(Debug, Default)]
 pub struct SourceInputs {
     entries: BTreeMap<String, Entry>,
@@ -163,15 +123,15 @@ impl SourceInputs {
     }
 
     /// Effective text: the overlay, else the disk text.
-    pub fn effective(&self, path: &str) -> Option<&Arc<str>> {
+    pub fn effective(&self, path: &str) -> Option<&Revision> {
         self.entries.get(path)?.effective()
     }
 
-    pub fn disk(&self, path: &str) -> Option<&Arc<str>> {
+    pub fn disk(&self, path: &str) -> Option<&Revision> {
         self.entries.get(path)?.disk.as_ref()
     }
 
-    pub fn overlay(&self, path: &str) -> Option<&Arc<str>> {
+    pub fn overlay(&self, path: &str) -> Option<&Revision> {
         self.entries.get(path)?.overlay.as_ref()
     }
 
@@ -191,32 +151,38 @@ impl SourceInputs {
             .map(|(path, entry)| (path.as_str(), entry.file))
     }
 
-    /// Member inputs in path order, for a membership input.
-    pub fn member_files(&self) -> Vec<SourceFile> {
-        let mut files = Vec::with_capacity(self.members);
-        files.extend(self.members().map(|(_, file)| file));
-        files
+    /// Seek directly to a directory's descendants, including nested files.
+    pub fn members_under(&self, directory: &str) -> Vec<String> {
+        let prefix = format!("{directory}/");
+        self.entries
+            .range::<str, _>((
+                std::ops::Bound::Included(prefix.as_str()),
+                std::ops::Bound::Unbounded,
+            ))
+            .take_while(|(path, _)| path.starts_with(&prefix))
+            .filter(|(_, entry)| entry.member)
+            .map(|(path, _)| path.clone())
+            .collect()
     }
 
     /// Set the saved text of `path`; `None` removes it from disk.
-    pub fn set_disk<Db>(&mut self, db: &mut Db, path: &str, text: Option<Arc<str>>) -> SourceUpdate
-    where
-        Db: ?Sized + salsa::Database,
-    {
+    pub fn set_disk(
+        &mut self,
+        db: &mut Database,
+        path: &str,
+        text: Option<Revision>,
+    ) -> SourceUpdate {
         self.update(db, path, |disk, _| *disk = text)
     }
 
-    /// Set the saved bytes of member `path`; equal bytes start no revision.
+    /// Set the saved bytes of member `path`; equal bytes start no generation.
     /// A path that is not a member keeps none.
-    pub fn set_bytes<Db>(
+    pub fn set_bytes(
         &mut self,
-        db: &mut Db,
+        db: &mut Database,
         path: &str,
         bytes: Option<Arc<[u8]>>,
-    ) -> SourceUpdate
-    where
-        Db: ?Sized + salsa::Database,
-    {
+    ) -> SourceUpdate {
         let Some(file) = self.file(path) else {
             return SourceUpdate::default();
         };
@@ -230,16 +196,13 @@ impl SourceInputs {
     }
 
     /// Set both lanes of `path` at once.
-    pub fn set_lanes<Db>(
+    pub fn set_lanes(
         &mut self,
-        db: &mut Db,
+        db: &mut Database,
         path: &str,
-        disk: Option<Arc<str>>,
-        overlay: Option<Arc<str>>,
-    ) -> SourceUpdate
-    where
-        Db: ?Sized + salsa::Database,
-    {
+        disk: Option<Revision>,
+        overlay: Option<Revision>,
+    ) -> SourceUpdate {
         if disk.is_none() && overlay.is_none() {
             return self.remove(db, path);
         }
@@ -251,7 +214,7 @@ impl SourceInputs {
 
     /// Every path with text in either lane, as `(path, disk, overlay)`, in
     /// path order.
-    pub fn lanes(&self) -> impl Iterator<Item = (&str, Option<&Arc<str>>, Option<&Arc<str>>)> + '_ {
+    pub fn lanes(&self) -> impl Iterator<Item = (&str, Option<&Revision>, Option<&Revision>)> + '_ {
         self.entries
             .iter()
             .filter(|(_, entry)| entry.member)
@@ -259,44 +222,46 @@ impl SourceInputs {
     }
 
     /// Set or clear the editor overlay of `path`.
-    pub fn set_overlay<Db>(
+    pub fn set_overlay(
         &mut self,
-        db: &mut Db,
+        db: &mut Database,
         path: &str,
-        text: Option<Arc<str>>,
-    ) -> SourceUpdate
-    where
-        Db: ?Sized + salsa::Database,
-    {
+        text: Option<Revision>,
+    ) -> SourceUpdate {
         self.update(db, path, |_, overlay| *overlay = text)
+    }
+
+    /// Closing the last editor of an unsaved file ends its lifetime. Unlike
+    /// removal by a watcher, no reader needs the previous bytes in its slot.
+    pub fn close_editor(&mut self, db: &mut Database, path: &str) -> SourceUpdate {
+        let update = self.set_overlay(db, path, None);
+        if update.membership {
+            let file = self.retained(path).expect("retained editor input");
+            file.set_revision(db, Revision::default());
+        }
+        update
     }
 
     /// [`Self::set_overlay`] for an editor change, with the parse of the
     /// text it replaces so the new revision's parse can splice the change.
-    pub fn set_overlay_after<Db>(
+    pub fn set_revision_after(
         &mut self,
-        db: &mut Db,
+        db: &mut Database,
         path: &str,
-        text: Arc<str>,
+        text: Revision,
         base: Option<ParseBase>,
-    ) -> SourceUpdate
-    where
-        Db: ?Sized + salsa::Database,
-    {
+    ) -> SourceUpdate {
         let update = self.update(db, path, |_, overlay| *overlay = Some(text));
         if update.content {
             if let Some(file) = self.retained(path) {
-                write_parse_base(db, file, base, Some(EDITOR_DURABILITY));
+                set_parse_base(db, file, base);
             }
         }
         update
     }
 
     /// Drop both lanes of `path`; its input stays retained for reuse.
-    pub fn remove<Db>(&mut self, db: &mut Db, path: &str) -> SourceUpdate
-    where
-        Db: ?Sized + salsa::Database,
-    {
+    pub fn remove(&mut self, db: &mut Database, path: &str) -> SourceUpdate {
         if !self.entries.contains_key(path) {
             return SourceUpdate::default();
         }
@@ -310,69 +275,19 @@ impl SourceInputs {
     ///
     /// Rows are merged with the path-ordered entries in one walk; a repeated
     /// path keeps its last row. Build outputs have no reader holding their
-    /// identity, and Salsa never drops an input, so an absent member's input
+    /// identity, and a database never drops a file, so an absent member's input
     /// is emptied and taken by the next new path instead of being retained:
     /// the inputs stay bounded by the outputs published per pass (about twice
-    /// that when every path changes). Emptying frees the text; memoized
-    /// results stay until the input is reused.
-    pub fn sync_effective<Db>(
+    /// that when every path changes). Emptying frees the text and its
+    /// parse.
+    pub fn sync_effective(
         &mut self,
-        db: &mut Db,
-        rows: impl IntoIterator<Item = (String, Arc<str>, bool)>,
-    ) -> SourceUpdate
-    where
-        Db: ?Sized + salsa::Database,
-    {
+        db: &mut Database,
+        rows: impl IntoIterator<Item = (String, Revision, bool)>,
+    ) -> SourceUpdate {
         let rows = rows
             .into_iter()
             .map(|(path, text, overlay)| (path, (text, overlay)));
-        let update = self.merge(db, rows, |disk, row| match row {
-            Some((text, true)) => (disk.cloned(), Some(text)),
-            Some((text, false)) => (Some(text), None),
-            None => (None, None),
-        });
-        let free = &mut self.free;
-        self.entries.retain(|_, entry| {
-            if entry.member {
-                return true;
-            }
-            entry
-                .file
-                .set_content(db)
-                .with_durability(PROJECT_DURABILITY)
-                .to(Arc::from(""));
-            set_parse_base(db, entry.file, None);
-            free.push(entry.file);
-            false
-        });
-        update
-    }
-
-    /// Make the members exactly these `(path, disk, overlay)` lanes, in one
-    /// ordered walk. Absent paths lose both lanes and stay retained.
-    pub fn sync_lanes<Db>(
-        &mut self,
-        db: &mut Db,
-        rows: impl IntoIterator<Item = (String, Option<Arc<str>>, Option<Arc<str>>)>,
-    ) -> SourceUpdate
-    where
-        Db: ?Sized + salsa::Database,
-    {
-        let rows = rows
-            .into_iter()
-            .map(|(path, disk, overlay)| (path, (disk, overlay)));
-        self.merge(db, rows, |_, row| row.unwrap_or((None, None)))
-    }
-
-    fn merge<Db, R>(
-        &mut self,
-        db: &mut Db,
-        rows: impl IntoIterator<Item = (String, R)>,
-        resolve: impl Fn(Option<&Arc<str>>, Option<R>) -> (Option<Arc<str>>, Option<Arc<str>>),
-    ) -> SourceUpdate
-    where
-        Db: ?Sized + salsa::Database,
-    {
         let mut rows = rows.into_iter().collect::<Vec<_>>();
         // The sort is stable; dedup keeps the last row of a repeated path.
         rows.sort_by(|left, right| left.0.cmp(&right.0));
@@ -383,6 +298,47 @@ impl SourceInputs {
             }
             same
         });
+        let update = self.merge(db, rows, false, |disk, row| {
+            let (disk, overlay) = match row {
+                Some((text, true)) => (disk.cloned(), Some(text)),
+                Some((text, false)) => (Some(text), None),
+                None => (None, None),
+            };
+            SourceLanes {
+                disk,
+                overlay,
+                bytes: None,
+            }
+        });
+        let free = &mut self.free;
+        self.entries.retain(|_, entry| {
+            if entry.member {
+                return true;
+            }
+            entry.file.set_revision(db, Revision::default());
+            free.push(entry.file);
+            false
+        });
+        update
+    }
+
+    /// Install unique, path-ordered snapshot rows. Absent paths lose both
+    /// lanes but retain their identity. Binary data follows the same merge.
+    pub fn sync_lanes(
+        &mut self,
+        db: &mut Database,
+        rows: impl IntoIterator<Item = (String, SourceLanes)>,
+    ) -> SourceUpdate {
+        self.merge(db, rows, true, |_, row| row.unwrap_or_default())
+    }
+
+    fn merge<R>(
+        &mut self,
+        db: &mut Database,
+        rows: impl IntoIterator<Item = (String, R)>,
+        sync_bytes: bool,
+        resolve: impl Fn(Option<&Revision>, Option<R>) -> SourceLanes,
+    ) -> SourceUpdate {
         let mut update = SourceUpdate::default();
         let mut rows = rows.into_iter().peekable();
         let mut added = Vec::new();
@@ -391,107 +347,112 @@ impl SourceInputs {
                 added.push(row);
             }
             let row = rows.next_if(|row| row.0 == *path).map(|(_, row)| row);
-            let (disk, overlay) = resolve(entry.disk.as_ref(), row);
-            update.merge(apply(db, &mut self.members, entry, disk, overlay));
+            let lanes = resolve(entry.disk.as_ref(), row);
+            update.merge(apply(
+                db,
+                &mut self.members,
+                entry,
+                lanes.disk,
+                lanes.overlay,
+            ));
+            if sync_bytes && entry.member {
+                update.content |= write_bytes(db, entry.file, lanes.bytes);
+            }
         }
-        added.extend(rows);
-        for (path, row) in added {
-            let (disk, overlay) = resolve(None, Some(row));
-            update.merge(self.update(db, &path, |lane_disk, lane_overlay| {
-                *lane_disk = disk;
-                *lane_overlay = overlay;
-            }));
+        // Cold installation can bulk-load the ordered map, consuming each
+        // path once without looking it up in a tree that starts empty.
+        let new = added.into_iter().chain(rows).filter_map(|(path, row)| {
+            let lanes = resolve(None, Some(row));
+            let entry = Self::new_entry(db, &mut self.free, &path, lanes)?;
+            Some((path, entry))
+        });
+        if self.entries.is_empty() {
+            self.entries = new.collect();
+            self.members = self.entries.len();
+            update.membership = self.members != 0;
+        } else {
+            for (path, entry) in new {
+                self.entries.insert(path, entry);
+                self.members += 1;
+                update.membership = true;
+            }
         }
         update
     }
 
-    /// The input for `path`, retained without membership when it is new.
-    /// Hosts that read sources outside the member set (script imports) reuse
-    /// it, and a later lane update makes it a member without a new identity.
-    pub fn retain<Db>(&mut self, db: &mut Db, path: &str, text: &str) -> SourceFile
-    where
-        Db: ?Sized + salsa::Database,
-    {
-        if let Some(entry) = self.entries.get(path) {
-            if entry.file.content(db).as_ref() != text {
-                entry
-                    .file
-                    .set_content(db)
-                    .with_durability(lane_durability(&entry.overlay))
-                    .to(text.into());
-            }
-            return entry.file;
-        }
-        let file = project_file(db, path.to_owned(), text.into(), false);
-        self.entries.insert(
-            path.to_owned(),
-            Entry {
-                file,
-                disk: None,
-                overlay: None,
-                member: false,
-            },
-        );
-        file
-    }
-
-    fn update<Db>(
+    fn update(
         &mut self,
-        db: &mut Db,
+        db: &mut Database,
         path: &str,
-        change: impl FnOnce(&mut Option<Arc<str>>, &mut Option<Arc<str>>),
-    ) -> SourceUpdate
-    where
-        Db: ?Sized + salsa::Database,
-    {
+        change: impl FnOnce(&mut Option<Revision>, &mut Option<Revision>),
+    ) -> SourceUpdate {
         if let Some(entry) = self.entries.get_mut(path) {
-            let (mut disk, mut overlay) = (entry.disk.clone(), entry.overlay.clone());
+            let (mut disk, mut overlay) = (entry.disk.take(), entry.overlay.take());
             change(&mut disk, &mut overlay);
             return apply(db, &mut self.members, entry, disk, overlay);
         }
         let (mut disk, mut overlay) = (None, None);
         change(&mut disk, &mut overlay);
-        let Some(text) = overlay.as_ref().or(disk.as_ref()) else {
-            return SourceUpdate::default();
-        };
-        let durability = lane_durability(&overlay);
-        let file = match self.free.pop() {
-            Some(file) => {
-                reuse(db, file, path, Arc::clone(text), durability);
-                let unsaved = unsaved(&disk, &overlay);
-                if *file.overlay(db) != unsaved {
-                    file.set_overlay(db).with_durability(durability).to(unsaved);
-                }
-                file
-            }
-            None => {
-                SourceFile::builder(path.to_owned(), Arc::clone(text), unsaved(&disk, &overlay))
-                    .durability(durability)
-                    .new(db)
-            }
-        };
-        self.entries.insert(
-            path.to_owned(),
-            Entry {
-                file,
+        let Some(entry) = Self::new_entry(
+            db,
+            &mut self.free,
+            path,
+            SourceLanes {
                 disk,
                 overlay,
-                member: true,
+                bytes: None,
             },
-        );
+        ) else {
+            return SourceUpdate::default();
+        };
+        self.entries.insert(path.to_owned(), entry);
         self.members += 1;
         SourceUpdate {
             membership: true,
             ..SourceUpdate::default()
         }
     }
+
+    fn new_entry(
+        db: &mut Database,
+        free: &mut Vec<SourceFile>,
+        path: &str,
+        lanes: SourceLanes,
+    ) -> Option<Entry> {
+        let SourceLanes {
+            disk,
+            overlay,
+            bytes,
+        } = lanes;
+        let text = overlay.as_ref().or(disk.as_ref())?;
+        let file = match free.pop() {
+            Some(file) => {
+                reuse(db, file, path, text.clone());
+                file.set_overlay(db, unsaved(&disk, &overlay));
+                write_bytes(db, file, bytes);
+                file
+            }
+            None => {
+                let unsaved = unsaved(&disk, &overlay);
+                let file = SourceFile::new(db, path.to_owned(), text.clone(), unsaved);
+                file.set_bytes(db, bytes);
+                file
+            }
+        };
+        Some(Entry {
+            file,
+            disk,
+            overlay,
+            member: true,
+        })
+    }
 }
 
 /// One input per path a hook currently generates, kept across builds so an
-/// unchanged file keeps its identity and loaded result. Salsa never drops an
-/// input, so one released by a path no hook emits any more is emptied and
-/// taken by the next new path. Emptying frees the text; the input's memoized
-/// results stay until it is reused. Release runs after a pass, so a set that
+/// unchanged file keeps its identity and loaded result. A database never
+/// drops a file, so one released by a path no hook emits any more is emptied and
+/// taken by the next new path. Emptying frees the text and its parse.
+/// Release runs after a pass, so a set that
 /// renames every file each pass holds about twice its size.
 #[derive(Default)]
 pub struct GeneratedInputs {
@@ -501,44 +462,34 @@ pub struct GeneratedInputs {
 
 impl GeneratedInputs {
     /// The input holding `text` at `path`; the same text again keeps its
-    /// identity and starts no revision.
-    pub fn source<Db>(&mut self, db: &mut Db, path: &str, text: &str) -> SourceFile
-    where
-        Db: ?Sized + salsa::Database,
-    {
+    /// identity and starts no generation.
+    pub fn source(&mut self, db: &mut Database, path: &str, text: &str) -> SourceFile {
         if let Some(&file) = self.live.get(path) {
-            if file.content(db).as_ref() != text {
-                file.set_content(db)
-                    .with_durability(PROJECT_DURABILITY)
-                    .to(text.into());
+            if !file.revision(db).equals(text) {
+                file.set_revision(db, text.into());
             }
             return file;
         }
         let file = match self.free.pop() {
             Some(file) => {
-                reuse(db, file, path, text.into(), PROJECT_DURABILITY);
+                reuse(db, file, path, text.into());
                 file
             }
-            None => project_file(db, path.to_owned(), text.into(), false),
+            None => SourceFile::new(db, path.to_owned(), text.into(), false),
         };
         self.live.insert(path.to_owned(), file);
         file
     }
 
     /// Free the inputs of paths `live` rejects for the next new paths.
-    pub fn release<Db>(&mut self, db: &mut Db, live: impl Fn(&str) -> bool)
-    where
-        Db: ?Sized + salsa::Database,
-    {
+    pub fn release(&mut self, db: &mut Database, live: impl Fn(&str) -> bool) {
         let free = &mut self.free;
         self.live.retain(|path, file| {
             if live(path) {
                 return true;
             }
             // Drop the text; the next path sets its own.
-            file.set_content(db)
-                .with_durability(PROJECT_DURABILITY)
-                .to(Arc::from(""));
+            file.set_revision(db, Revision::default());
             free.push(*file);
             false
         });
@@ -546,100 +497,64 @@ impl GeneratedInputs {
 }
 
 /// Give a released input `path` and `text`, setting only what changed.
-fn reuse<Db>(db: &mut Db, file: SourceFile, path: &str, text: Arc<str>, durability: Durability)
-where
-    Db: ?Sized + salsa::Database,
-{
+fn reuse(db: &mut Database, file: SourceFile, path: &str, text: Revision) {
     if file.path(db) != path {
-        file.set_path(db)
-            .with_durability(durability)
-            .to(path.to_owned());
+        file.set_path(db, path.to_owned());
     }
-    if *file.content(db) != text {
-        file.set_content(db).with_durability(durability).to(text);
+    if *file.revision(db) != text {
+        file.set_revision(db, text);
     }
     write_bytes(db, file, None);
 }
 
 /// Set an input's bytes only when they differ (pointer first, then bytes).
-fn write_bytes<Db>(db: &mut Db, file: SourceFile, bytes: Option<Arc<[u8]>>) -> bool
-where
-    Db: ?Sized + salsa::Database,
-{
+fn write_bytes(db: &mut Database, file: SourceFile, bytes: Option<Arc<[u8]>>) -> bool {
     let same = match (file.bytes(db), &bytes) {
         (None, None) => true,
         (Some(held), Some(next)) => Arc::ptr_eq(held, next) || held == next,
         _ => false,
     };
     if !same {
-        file.set_bytes(db)
-            .with_durability(PROJECT_DURABILITY)
-            .to(bytes);
+        file.set_bytes(db, bytes);
     }
     !same
 }
 
-/// Set the parse base only when it changes, so clearing an empty base
-/// starts no revision. The base keeps the durability it was written with.
-pub fn set_parse_base<Db>(db: &mut Db, file: SourceFile, base: Option<ParseBase>)
-where
-    Db: ?Sized + salsa::Database,
-{
-    write_parse_base(db, file, base, None);
-}
-
-fn write_parse_base<Db>(
-    db: &mut Db,
-    file: SourceFile,
-    base: Option<ParseBase>,
-    durability: Option<Durability>,
-) where
-    Db: ?Sized + salsa::Database,
-{
-    if file.parse_base(db).is_some() || base.is_some() {
-        let setter = file.set_parse_base(db);
-        match durability {
-            Some(durability) => setter.with_durability(durability).to(base),
-            None => setter.to(base),
-        };
-    }
-}
-
 /// An overlay equal to the saved text is not unsaved, so opening a document
 /// on its saved text writes nothing.
-fn unsaved(disk: &Option<Arc<str>>, overlay: &Option<Arc<str>>) -> bool {
+fn unsaved(disk: &Option<Revision>, overlay: &Option<Revision>) -> bool {
     match (overlay, disk) {
-        (Some(overlay), Some(disk)) => !Arc::ptr_eq(overlay, disk) && overlay != disk,
+        (Some(overlay), Some(disk)) => overlay != disk,
         (overlay, _) => overlay.is_some(),
     }
 }
 
 /// The one place lanes resolve into the input. Equal text keeps the existing
 /// allocation (pointer first, then bytes), so neither a setter nor a copy runs.
-fn apply<Db>(
-    db: &mut Db,
+fn apply(
+    db: &mut Database,
     members: &mut usize,
     entry: &mut Entry,
-    mut disk: Option<Arc<str>>,
-    mut overlay: Option<Arc<str>>,
-) -> SourceUpdate
-where
-    Db: ?Sized + salsa::Database,
-{
-    let current = Arc::clone(entry.file.content(db));
-    let keep = |lane: &mut Option<Arc<str>>| {
-        if let Some(text) = lane {
-            if !Arc::ptr_eq(text, &current) && **text == *current {
-                *text = Arc::clone(&current);
-            }
-        }
-    };
-    keep(&mut disk);
-    keep(&mut overlay);
+    mut disk: Option<Revision>,
+    mut overlay: Option<Revision>,
+) -> SourceUpdate {
+    let current = entry.file.revision(db);
+    if disk
+        .as_ref()
+        .is_some_and(|text| !text.same(current) && text == current)
+    {
+        disk = Some(current.clone());
+    }
+    if overlay
+        .as_ref()
+        .is_some_and(|text| !text.same(current) && text == current)
+    {
+        overlay = Some(current.clone());
+    }
     entry.disk = disk;
     entry.overlay = overlay;
     let mut update = SourceUpdate::default();
-    let member = entry.effective().is_some();
+    let member = entry.overlay.is_some() || entry.disk.is_some();
     if member != entry.member {
         entry.member = member;
         if member {
@@ -650,29 +565,19 @@ where
         update.membership = true;
     }
     let Some(text) = entry.effective() else {
-        // A removed file's bytes must not reappear when its path returns.
+        // A removed file's bytes must not reappear when its path returns, and
+        // nothing reads its parse meanwhile.
         write_bytes(db, entry.file, None);
+        entry.file.release_parse(db);
         return update;
     };
-    let durability = lane_durability(&entry.overlay);
-    if !Arc::ptr_eq(text, &current) {
-        entry
-            .file
-            .set_content(db)
-            .with_durability(durability)
-            .to(Arc::clone(text));
-        // A base parse belongs to the text it parsed; an editor change sets
-        // the new one right after this.
-        set_parse_base(db, entry.file, None);
+    if !text.same(current) {
+        entry.file.set_revision(db, text.clone());
         update.content = true;
     }
     let overlay = entry.unsaved();
     if *entry.file.overlay(db) != overlay {
-        entry
-            .file
-            .set_overlay(db)
-            .with_durability(durability)
-            .to(overlay);
+        entry.file.set_overlay(db, overlay);
         update.unsaved = true;
     }
     update
@@ -682,21 +587,41 @@ where
 mod tests {
     use super::*;
 
-    #[salsa::db]
-    #[derive(Clone, Default)]
-    struct Db {
-        storage: salsa::Storage<Self>,
+    fn text(value: &str) -> Option<Revision> {
+        Some(value.into())
     }
-    #[salsa::db]
-    impl salsa::Database for Db {}
 
-    fn text(value: &str) -> Option<Arc<str>> {
-        Some(Arc::from(value))
+    #[test]
+    fn snapshot_reseed_updates_bytes_without_crossing_directory_boundaries() {
+        let mut db = Database::new();
+        let mut inputs = SourceInputs::new();
+        let rows = |bytes: Option<Arc<[u8]>>| {
+            ["BP/a", "BP/a/b", "BP/a/b/c", "BP/aa/d"].map(|p| {
+                (
+                    p.to_string(),
+                    SourceLanes {
+                        disk: text(""),
+                        overlay: None,
+                        bytes: bytes.clone(),
+                    },
+                )
+            })
+        };
+        inputs.sync_lanes(&mut db, rows(Some(Arc::from([1u8]))));
+        assert_eq!(inputs.members_under("BP/a"), ["BP/a/b", "BP/a/b/c"]);
+        let file = inputs.file("BP/a/b").unwrap();
+        assert_eq!(file.bytes(&db).as_deref(), Some(&[1u8][..]));
+        assert!(!inputs
+            .sync_lanes(&mut db, rows(Some(Arc::from([1u8]))))
+            .changed());
+        assert!(inputs.sync_lanes(&mut db, rows(None)).content);
+        assert!(file.bytes(&db).is_none());
+        assert_eq!(inputs.file("BP/a/b"), Some(file));
     }
 
     #[test]
     fn binary_bytes_belong_to_members_and_clear_with_their_path() {
-        let mut db = Db::default();
+        let mut db = Database::new();
         let mut inputs = SourceInputs::new();
         let path = "BP/structures/house.mcstructure";
         let bytes: Arc<[u8]> = Arc::from(&[1u8, 2, 3][..]);
@@ -725,12 +650,12 @@ mod tests {
 
     #[test]
     fn overlays_resolve_over_disk_and_revert_through_one_input() {
-        let mut db = Db::default();
+        let mut db = Database::new();
         let mut inputs = SourceInputs::new();
         let added = inputs.set_disk(&mut db, "BP/a.json", text("disk"));
         assert!(added.membership);
         let file = inputs.file("BP/a.json").unwrap();
-        let disk = Arc::clone(file.content(&db));
+        let disk = file.revision(&db).clone();
 
         assert!(
             inputs
@@ -738,12 +663,12 @@ mod tests {
                 .content
         );
         assert_eq!(inputs.file("BP/a.json"), Some(file));
-        assert_eq!(file.content(&db).as_ref(), "draft");
+        assert_eq!(file.revision(&db).as_ref(), "draft");
         assert!(*file.overlay(&db));
 
         // Saving the draft moves the disk lane and clears only the flag.
-        let saved = Arc::clone(file.content(&db));
-        let update = inputs.set_disk(&mut db, "BP/a.json", Some(Arc::clone(&saved)));
+        let saved = file.revision(&db).clone();
+        let update = inputs.set_disk(&mut db, "BP/a.json", Some(saved));
         assert!(!update.changed() && update.unsaved);
         assert!(!*file.overlay(&db));
 
@@ -752,27 +677,40 @@ mod tests {
         assert!(*file.overlay(&db));
         let reverted = inputs.set_overlay(&mut db, "BP/a.json", None);
         assert!(reverted.content && !reverted.membership);
-        assert_eq!(file.content(&db).as_ref(), "disk");
+        assert_eq!(file.revision(&db).as_ref(), "disk");
         assert!(!*file.overlay(&db));
     }
 
     #[test]
     fn equal_text_keeps_the_existing_allocation_without_a_setter() {
-        let mut db = Db::default();
+        let mut db = Database::new();
         let mut inputs = SourceInputs::new();
         inputs.set_disk(&mut db, "a", text("{}"));
         let file = inputs.file("a").unwrap();
-        let backing = file.content(&db).as_ptr();
-        let revision = salsa::plumbing::current_revision(&db);
+        let backing = file.revision(&db).as_ptr();
+        let generation = db.generation();
         assert!(!inputs.set_disk(&mut db, "a", text("{}")).changed());
-        assert_eq!(salsa::plumbing::current_revision(&db), revision);
+        assert_eq!(db.generation(), generation);
         assert_eq!(inputs.disk("a").unwrap().as_ptr(), backing);
-        assert_eq!(file.content(&db).as_ptr(), backing);
+        assert_eq!(file.revision(&db).as_ptr(), backing);
+    }
+
+    #[test]
+    fn closing_an_unsaved_file_releases_its_backing() {
+        let mut db = Database::new();
+        let mut inputs = SourceInputs::new();
+        let source: Arc<str> = "a".repeat(8192).into();
+        let held = Arc::downgrade(&source);
+        inputs.set_overlay(&mut db, "new", Some(source.into()));
+        let file = inputs.file("new").unwrap();
+        inputs.close_editor(&mut db, "new");
+        assert!(held.upgrade().is_none());
+        assert_eq!(inputs.retained("new"), Some(file));
     }
 
     #[test]
     fn removal_retains_identity_for_readers_and_readdition() {
-        let mut db = Db::default();
+        let mut db = Database::new();
         let mut inputs = SourceInputs::new();
         inputs.set_disk(&mut db, "a", text("one"));
         inputs.set_overlay(&mut db, "a", text("draft"));
@@ -782,72 +720,60 @@ mod tests {
         assert!(inputs.file("a").is_none());
         assert!(inputs.is_empty());
         assert_eq!(inputs.retained("a"), Some(file));
-        assert_eq!(file.content(&db).as_ref(), "draft");
+        assert_eq!(file.revision(&db).as_ref(), "draft");
 
         let readded = inputs.set_disk(&mut db, "a", text("two"));
         assert!(readded.membership && readded.content);
         assert_eq!(inputs.file("a"), Some(file));
-        assert_eq!(file.content(&db).as_ref(), "two");
+        assert_eq!(file.revision(&db).as_ref(), "two");
         assert!(!*file.overlay(&db));
         assert_eq!(inputs.len(), 1);
     }
 
     #[test]
     fn sync_merges_in_one_walk_and_keeps_untouched_identities() {
-        let mut db = Db::default();
+        let mut db = Database::new();
         let mut inputs = SourceInputs::new();
-        let rows = |n: usize| (0..n).map(|i| (format!("{i:04}"), Arc::<str>::from("{}"), false));
+        let rows = |n: usize| (0..n).map(|i| (format!("{i:04}"), Revision::from("{}"), false));
         inputs.sync_effective(&mut db, rows(100));
         let peer = inputs.file("0099").unwrap();
-        let backing = peer.content(&db).as_ptr();
+        let backing = peer.revision(&db).as_ptr();
         let update = inputs.sync_effective(
             &mut db,
             rows(99)
-                .chain([("0099".to_owned(), Arc::from("{}"), false)])
-                .chain([("0050".to_owned(), Arc::from("{\"x\":1}"), true)])
-                .chain([("new".to_owned(), Arc::from("{}"), false)]),
+                .chain([("0099".to_owned(), Revision::from("{}"), false)])
+                .chain([("0050".to_owned(), Revision::from("{\"x\":1}"), true)])
+                .chain([("new".to_owned(), Revision::from("{}"), false)]),
         );
         assert!(update.content && update.membership);
         assert_eq!(inputs.len(), 101);
         assert_eq!(inputs.file("0099"), Some(peer));
-        assert_eq!(peer.content(&db).as_ptr(), backing);
+        assert_eq!(peer.revision(&db).as_ptr(), backing);
         assert!(*inputs.file("0050").unwrap().overlay(&db));
 
         let shrink = inputs.sync_effective(&mut db, rows(1));
         assert!(shrink.membership);
-        assert_eq!(inputs.member_files(), vec![inputs.file("0000").unwrap()]);
+        assert!(inputs
+            .members()
+            .eq([("0000", inputs.file("0000").unwrap())]));
         // Released outputs are emptied and reused instead of retained.
         assert_eq!(inputs.retained("0099"), None);
         assert_eq!(inputs.len(), 1);
-        assert_eq!(peer.content(&db).as_ref(), "");
+        assert_eq!(peer.revision(&db).as_ref(), "");
         inputs.sync_effective(
             &mut db,
-            rows(1).chain([("later".to_owned(), Arc::from("[]"), false)]),
+            rows(1).chain([("later".to_owned(), Revision::from("[]"), false)]),
         );
         let later = inputs.file("later").unwrap();
         // The 100 released inputs, less the one `later` took.
         assert_eq!(inputs.free.len(), 99);
         assert_eq!(later.path(&db), "later");
-        assert_eq!(later.content(&db).as_ref(), "[]");
-    }
-
-    #[test]
-    fn retained_inputs_join_membership_without_a_new_identity() {
-        let mut db = Db::default();
-        let mut inputs = SourceInputs::new();
-        let script = inputs.retain(&mut db, "lib.ts", "export {}");
-        assert!(inputs.file("lib.ts").is_none());
-        assert!(
-            inputs
-                .set_disk(&mut db, "lib.ts", text("export {}"))
-                .membership
-        );
-        assert_eq!(inputs.file("lib.ts"), Some(script));
+        assert_eq!(later.revision(&db).as_ref(), "[]");
     }
 
     #[test]
     fn generated_inputs_grow_with_the_files_generated_at_once() {
-        let mut db = Db::default();
+        let mut db = Database::new();
         let mut inputs = GeneratedInputs::default();
         let first = inputs.source(&mut db, "BP/a.json", "{}");
         assert_eq!(inputs.source(&mut db, "BP/a.json", "{}"), first);
@@ -861,57 +787,37 @@ mod tests {
         }
         let reused = inputs.source(&mut db, "BP/b.json", "[]");
         assert_eq!(reused.path(&db), "BP/b.json");
-        assert_eq!(reused.content(&db).as_ref(), "[]");
+        assert_eq!(reused.revision(&db).as_ref(), "[]");
         assert_eq!((inputs.live.len(), inputs.free.len()), (2, 0));
     }
 
-    #[salsa::tracked]
-    fn text_len(db: &dyn salsa::Database, file: SourceFile) -> usize {
-        file.content(db).len()
-    }
-
-    /// Reads `text_len`, so a deep check also validates that memo.
-    #[salsa::tracked]
-    fn text_len_twice(db: &dyn salsa::Database, file: SourceFile) -> usize {
-        2 * *text_len(db, file)
-    }
-
     #[test]
-    fn typing_leaves_other_files_shallowly_valid() {
-        use std::sync::atomic::{AtomicUsize, Ordering};
-
-        let checks = Arc::new(AtomicUsize::new(0));
-        let observed = Arc::clone(&checks);
-        let mut db = Database::with_events(Box::new(move |event| {
-            if matches!(
-                event.kind,
-                salsa::EventKind::DidValidateMemoizedValue { .. }
-                    | salsa::EventKind::WillExecute { .. }
-            ) {
-                observed.fetch_add(1, Ordering::Relaxed);
-            }
-        }));
+    fn typing_changes_only_the_edited_file() {
+        let mut db = Database::new();
         let mut inputs = SourceInputs::new();
         inputs.set_disk(&mut db, "BP/a.json", text("a"));
         inputs.set_disk(&mut db, "BP/b.json", text("b"));
+        let edited = inputs.file("BP/a.json").unwrap();
         let other = inputs.file("BP/b.json").unwrap();
-        let read = |db: &Database| {
-            checks.store(0, Ordering::Relaxed);
-            assert_eq!(*text_len_twice(db, other), 2);
-            checks.load(Ordering::Relaxed)
-        };
-        read(&db);
-        // The first keystroke moves the file from saved to editor text; the
-        // ones after it change editor text only.
-        inputs.set_overlay(&mut db, "BP/a.json", text("draft"));
-        read(&db);
-        for draft in ["draft 2", "draft 3"] {
+        let before = other.generation(&db);
+        for draft in ["draft", "draft 2"] {
+            let seen = db.generation();
             inputs.set_overlay(&mut db, "BP/a.json", text(draft));
-            assert_eq!(read(&db), 1, "only the memo read is checked");
+            assert!(db.changed_since(seen).eq([edited]));
+            assert_eq!(edited.generation(&db), db.generation());
         }
-        // Saved text changing elsewhere still re-checks every file.
-        inputs.set_overlay(&mut db, "BP/a.json", None);
-        inputs.set_disk(&mut db, "BP/a.json", text("saved"));
-        assert_eq!(read(&db), 2, "its dependency is checked too");
+        assert_eq!(other.generation(&db), before);
+    }
+
+    #[test]
+    fn removing_a_file_releases_its_parse() {
+        let mut db = Database::new().with_editor_tokens();
+        let mut inputs = SourceInputs::new();
+        inputs.set_disk(&mut db, "a.json", text("{}"));
+        let file = inputs.file("a.json").unwrap();
+        let parse = Arc::downgrade(json_parse(&db, file).document());
+        inputs.remove(&mut db, "a.json");
+        assert!(parse.upgrade().is_none());
+        assert_eq!(file.revision(&db).as_ref(), "{}");
     }
 }

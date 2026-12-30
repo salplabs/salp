@@ -37,7 +37,7 @@ struct IndexSchemaNode {
     items: u32,
     /// Tuple `items` children in `edges`.
     tuple: Span,
-    /// `(name, child)` pairs in `properties`, sorted by name.
+    /// `(name, child)` pairs in `properties`, sorted by [`name_hash`].
     properties: Span,
     /// `(regex, child)` pairs in `patterns`; invalid patterns never match.
     patterns: Span,
@@ -67,10 +67,42 @@ impl IndexSchemaNode {
     };
 }
 
+/// Names of one object mostly share a namespace prefix and differ in length
+/// or at the end, so their last eight bytes and length tell most apart. Names
+/// with equal hashes are compared in full.
+#[inline]
+pub(super) fn name_hash(name: &str) -> u32 {
+    let bytes = name.as_bytes();
+    let tail = match bytes.last_chunk() {
+        Some(tail) => u64::from_le_bytes(*tail),
+        None => bytes
+            .iter()
+            .fold(0, |tail, byte| tail << 8 | u64::from(*byte)),
+    };
+    let mixed = (tail ^ bytes.len() as u64).wrapping_mul(0x9e37_79b9_7f4a_7c15);
+    ((mixed ^ mixed >> 32).wrapping_mul(0x9e37_79b9_7f4a_7c15) >> 32) as u32
+}
+
+/// The first of the sorted `hashes` that is not below `hash`. They spread
+/// evenly, so it is near where it would be if they did so perfectly.
+#[inline]
+fn hash_position(hashes: &[u32], hash: u32) -> usize {
+    let mut at = ((u64::from(hash) * hashes.len() as u64) >> 32) as usize;
+    while at > 0 && hashes[at - 1] >= hash {
+        at -= 1;
+    }
+    while hashes.get(at).is_some_and(|known| *known < hash) {
+        at += 1;
+    }
+    at
+}
+
 /// The compiled graph for one definition. Node 0 is the definition's root.
 #[derive(Debug)]
 pub(super) struct IndexSchemaGraph {
     storage: GraphStorage<IndexSchemaNode>,
+    /// The [`name_hash`] of each of the storage's `properties`.
+    hashes: Box<[u32]>,
     conditions: Vec<SchemaArc>,
     declarations: Vec<Box<str>>,
 }
@@ -101,6 +133,7 @@ impl IndexSchemaGraph {
             kind,
             graph: Self {
                 storage: GraphStorage::new(),
+                hashes: Box::default(),
                 conditions: Vec::new(),
                 declarations: Vec::new(),
             },
@@ -182,6 +215,12 @@ impl IndexSchemaGraph {
                 }
             }
         }
+        drop(parents);
+        // Keep only edges the instance walk can visit. An unreachable name
+        // still excludes additionalProperties when that branch indexes.
+        let properties = std::mem::take(&mut self.storage.properties);
+        let names = std::mem::take(&mut self.storage.names);
+        let mut hashes = Vec::new();
         for id in 0..self.storage.nodes.len() {
             let node = &self.storage.nodes[id];
             if node.flags & MAY_INDEX == 0 {
@@ -198,22 +237,25 @@ impl IndexSchemaGraph {
             {
                 flags |= DESCENDS_OBJECT;
             }
-            // A schema may describe many properties while indexing just an
-            // identifier. A direct lookup is safe only when no other rule
-            // needs to see each name, including additionalProperties.
-            let mut single = None;
-            if flags & DESCENDS_OBJECT == 0 {
-                let mut live = node
-                    .properties
-                    .range()
-                    .filter(|&i| self.may_index(self.storage.properties[i].1));
-                if let Some(first) = live.next() {
-                    flags |= DESCENDS_OBJECT;
-                    if live.next().is_none() {
-                        flags |= SINGLE_PROPERTY;
-                        single = Some(Span::new(first, first + 1));
-                    }
+            let start = hashes.len();
+            for &(name, child) in &properties[node.properties.range()] {
+                if flags & NEEDS_MATCHED != 0 || self.may_index(child) {
+                    let offset = self.storage.names.len();
+                    self.storage.names.push_str(&names[name.range()]);
+                    let name = Span::new(offset, self.storage.names.len());
+                    self.storage.properties.push((name, child));
                 }
+            }
+            let properties = start..self.storage.properties.len();
+            let keys = &self.storage.names;
+            let edges = &mut self.storage.properties[properties.clone()];
+            edges.sort_unstable_by_key(|(name, _)| name_hash(&keys[name.range()]));
+            hashes.extend(edges.iter().map(|(name, _)| name_hash(&keys[name.range()])));
+            if !properties.is_empty() {
+                if flags & DESCENDS_OBJECT == 0 && properties.len() == 1 {
+                    flags |= SINGLE_PROPERTY;
+                }
+                flags |= DESCENDS_OBJECT;
             }
             if self.may_index(node.items)
                 || self.storage.edges[node.tuple.range()]
@@ -222,11 +264,12 @@ impl IndexSchemaGraph {
             {
                 flags |= DESCENDS_ARRAY;
             }
-            if let Some(property) = single {
-                self.storage.nodes[id].properties = property;
-            }
+            self.storage.nodes[id].properties = Span::new(properties.start, properties.end);
             self.storage.nodes[id].flags |= flags;
         }
+        self.hashes = hashes.into_boxed_slice();
+        self.storage.properties.shrink_to_fit();
+        self.storage.names.shrink_to_fit();
     }
 }
 
@@ -600,12 +643,15 @@ impl Walk<'_> {
         let patterns = &graph.storage.patterns[node.patterns.range()];
         let needs_matched = node.flags & NEEDS_MATCHED != 0;
         let names = graph.may_index(node.property_names);
+        let hashes = &graph.hashes[node.properties.range()];
         for member in object.members() {
             let (name, value) = (member.key.as_str(), member.value);
-            let property = properties
-                .binary_search_by(|(key, _)| graph.storage.names[key.range()].cmp(name))
-                .ok()
-                .map(|index| properties[index].1);
+            let hash = name_hash(name);
+            let property = (hash_position(hashes, hash)..hashes.len())
+                .take_while(|at| hashes[*at] == hash)
+                .map(|at| properties[at])
+                .find(|(known, _)| graph.storage.names[known.range()] == *name)
+                .map(|(_, child)| child);
             let mut matched = property.is_some();
             // Skip keys no child can index before building their pointer.
             let children_start = self.pattern_children.len();

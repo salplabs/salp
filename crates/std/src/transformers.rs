@@ -135,8 +135,8 @@ mod tests {
         };
         let segments = text.segments();
         assert_eq!(segments.len(), 2);
-        assert!(Arc::ptr_eq(&segments[0], &file));
-        assert!(Arc::ptr_eq(&segments[1], &base));
+        assert!(std::ptr::eq(segments[0].as_ref(), file.as_ref()));
+        assert!(std::ptr::eq(segments[1].as_ref(), base.as_ref()));
         assert_eq!(*text, *"demo.self=Self\ndemo.base=Base\n");
     }
 

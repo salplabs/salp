@@ -33,8 +33,7 @@ pub const BEDROCK_BUNDLE_NAME: &str = concat!("salp-bedrock-", env!("CARGO_PKG_V
 pub const BUNDLE_FORMAT: u32 = 12;
 /// Where compiled artifacts live in a bundle, beside the sources.
 const COMPILED: &str = "compiled/";
-/// Upper bound on the JSON head; real heads are about 100 bytes. Discovery
-/// and decoding share it, so both accept the same files.
+/// Upper bound on the JSON head. Real heads are about 100 bytes.
 const MAX_BUNDLE_HEAD: usize = 64 * 1024;
 /// Upper bound on the zstd window, which sizes the decoder's buffer. The
 /// compiler writes 4 MB windows.
@@ -1117,43 +1116,8 @@ fn prefer_path_while_store_empty(
     false
 }
 
-/// True when `path` is a readable bundle whose compatibility fields this build accepts.
-#[cfg(not(target_arch = "wasm32"))]
-fn is_compatible_bundle_file(path: &Path) -> bool {
-    let Ok(mut file) = std::fs::File::open(path) else {
-        return false;
-    };
-    let mut header = [0u8; 48];
-    if file.read_exact(&mut header).is_err() || &header[..8] != b"SALPDATA" {
-        return false;
-    }
-    let index_len = match usize::try_from(u64::from_le_bytes(header[8..16].try_into().unwrap())) {
-        Ok(len) if (1..=MAX_BUNDLE_HEAD).contains(&len) => len,
-        _ => return false,
-    };
-    let mut index = vec![0u8; index_len];
-    if file.read_exact(&mut index).is_err() {
-        return false;
-    }
-    serde_json::from_slice::<BundleHeader>(&index)
-        .is_ok_and(|header| incompatibility(&header, env!("CARGO_PKG_VERSION")).is_none())
-}
-
-/// First compatible bundle among `primary` and `extras`. Without one, the
-/// first that exists, so its load reports why it is unusable; else `primary`.
-#[cfg(not(target_arch = "wasm32"))]
-fn select_bundle_path(primary: PathBuf, extras: impl IntoIterator<Item = PathBuf>) -> PathBuf {
-    let candidates: Vec<PathBuf> = std::iter::once(primary).chain(extras).collect();
-    candidates
-        .iter()
-        .find(|candidate| is_compatible_bundle_file(candidate))
-        .or_else(|| candidates.iter().find(|candidate| candidate.is_file()))
-        .unwrap_or(&candidates[0])
-        .clone()
-}
-
-/// Resolve which bundle `bedrock_data()` loads: the environment override,
-/// then a host's pinned path, then the first compatible of `bundles`.
+/// Installed binaries must report missing or corrupt resources even on the
+/// machine that built them. Only Cargo outputs can use the checkout bundle.
 #[cfg(not(target_arch = "wasm32"))]
 fn resolve_bedrock_data_path(
     env: Option<PathBuf>,
@@ -1167,7 +1131,12 @@ fn resolve_bedrock_data_path(
         return path;
     }
     let [adjacent, workspace] = bundles;
-    select_bundle_path(adjacent, [workspace])
+    let cargo_output = workspace.parent().and_then(Path::parent);
+    if cargo_output.is_some_and(|target| adjacent.starts_with(target)) && !adjacent.exists() {
+        workspace
+    } else {
+        adjacent
+    }
 }
 
 pub fn bedrock_data() -> Result<Arc<BedrockData>, BedrockDataError> {
@@ -1643,27 +1612,32 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let current = dir.path().join("current.bin");
         std::fs::write(&current, source().encode(env!("CARGO_PKG_VERSION"))).unwrap();
-        assert!(is_compatible_bundle_file(&current));
+        BedrockData::read_file(&current, None).unwrap();
         let other = dir.path().join("other.bin");
         std::fs::write(&other, source().encode("999.0.0")).unwrap();
-        assert!(!is_compatible_bundle_file(&other));
-        assert!(!is_compatible_bundle_file(&dir.path().join("missing.bin")));
+        assert!(BedrockData::read_file(&other, None).is_err());
     }
 
     #[cfg(not(target_arch = "wasm32"))]
     #[test]
-    fn select_bundle_path_prefers_primary_then_workspace_candidate() {
+    fn only_a_cargo_output_can_use_the_workspace_bundle() {
         let dir = tempfile::tempdir().unwrap();
-        let missing = dir.path().join("missing.bin");
-        let packaged = dir.path().join("packaged.bin");
-        let bytes = source().encode(env!("CARGO_PKG_VERSION"));
-        std::fs::write(&packaged, &bytes).unwrap();
-        assert_eq!(
-            select_bundle_path(missing.clone(), [packaged.clone()]),
-            packaged
-        );
-        std::fs::write(&missing, &bytes).unwrap();
-        assert_eq!(select_bundle_path(missing.clone(), [packaged]), missing);
+        let workspace = dir.path().join("target/bedrock-data/data.bin");
+        let installed = dir.path().join("bin/data.bin");
+        let local = dir.path().join("target/release/data.bin");
+        let resolve = |path: &Path| {
+            resolve_bedrock_data_path(None, None, [path.to_owned(), workspace.clone()])
+        };
+        std::fs::create_dir_all(workspace.parent().unwrap()).unwrap();
+        std::fs::write(&workspace, source().encode(env!("CARGO_PKG_VERSION"))).unwrap();
+        assert_eq!(resolve(&local), workspace);
+        assert_eq!(resolve(&installed), installed);
+        for path in [&local, &installed] {
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, "corrupt").unwrap();
+            assert_eq!(resolve(path), *path);
+            assert!(BedrockData::read_file(path, None).is_err());
+        }
     }
 
     #[cfg(not(target_arch = "wasm32"))]

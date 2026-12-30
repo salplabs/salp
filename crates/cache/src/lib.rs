@@ -272,13 +272,38 @@ impl<T> CacheEnvelope<T> {
 /// guard against an adversary, and it runs about ten times faster than
 /// SHA-256 over large assets.
 pub fn fingerprint(parts: impl IntoIterator<Item = impl AsRef<[u8]>>) -> String {
-    let mut hasher = xxhash_rust::xxh3::Xxh3::new();
+    let mut fingerprint = Fingerprint::default();
     for part in parts {
-        let part = part.as_ref();
-        hasher.update(&(part.len() as u64).to_le_bytes());
-        hasher.update(part);
+        fingerprint.bytes(part.as_ref());
     }
-    digest_hex(hasher.digest128().to_be_bytes())
+    fingerprint.finish()
+}
+
+/// Streaming version of [`fingerprint`]. A revision is one part regardless
+/// of how many fragments the editor used to represent it.
+#[derive(Default)]
+pub struct Fingerprint(xxhash_rust::xxh3::Xxh3);
+
+impl Fingerprint {
+    pub fn bytes(&mut self, part: &[u8]) {
+        self.0.update(&(part.len() as u64).to_le_bytes());
+        self.0.update(part);
+    }
+
+    pub fn revision(&mut self, text: &salp_fs::Revision) {
+        self.0.update(&(text.len() as u64).to_le_bytes());
+        text.for_each_chunk(|chunk| self.0.update(chunk.as_bytes()));
+    }
+
+    pub fn finish(self) -> String {
+        digest_hex(self.0.digest128().to_be_bytes())
+    }
+}
+
+pub fn hash_revision(text: &salp_fs::Revision) -> String {
+    let mut fingerprint = Fingerprint::default();
+    fingerprint.revision(text);
+    fingerprint.finish()
 }
 
 /// [`fingerprint`] of one part.
@@ -301,6 +326,20 @@ pub fn digest_hex(digest: impl AsRef<[u8]>) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn one_revision_hashes_as_one_part_across_edits() {
+        let original = salp_fs::Revision::editable("雪😀\r\n".repeat(9000));
+        let split = original.replace(3..7, "こんにちは").unwrap();
+        let mut hasher = Fingerprint::default();
+        hasher.bytes(b"before");
+        hasher.revision(&split);
+        hasher.bytes(b"after");
+        let text = original.replacen('😀', "こんにちは", 1);
+        assert_eq!(hasher.finish(), fingerprint(["before", &text, "after"]));
+        assert_eq!(hash_revision(&split), hash(text.as_bytes()));
+        assert!(split.contiguous().is_none());
+    }
 
     struct RenameFs {
         inner: salp_fs::MemFs,

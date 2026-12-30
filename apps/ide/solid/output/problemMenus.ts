@@ -11,7 +11,7 @@ export function problemMenu(
   copy: (text: string) => void
 ): MenuItem[][] {
   if (!row) return []
-  const path = row.group.path
+  const path = row.group.otherPack ? '' : row.group.path
   if (row.kind === 'group')
     return path
       ? [

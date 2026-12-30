@@ -10,6 +10,10 @@
 //! issues and editor tokens are spliced the same way. Parse work is
 //! proportional to the container; whole-document work is one linear copy.
 //!
+//! Plain string values take a shorter path. Only inserted bytes can
+//! introduce a delimiter. One suffix shift lets repeated
+//! edits inside that value share the entire syntax arena.
+//!
 //! Every condition the argument needs is checked, and any failure returns
 //! `None` so the caller parses in full: the new container text must parse to
 //! one closed container of the same kind ending exactly where the old closer
@@ -24,7 +28,7 @@ use salp_syntax::{Span, Trivia};
 
 use super::parse::Parser;
 use super::{JsonDocument, JsonKind, Node, DUPLICATES, ESCAPED, INCOMPLETE, MAX_NESTING};
-use crate::source::JsonSourceToken;
+use crate::source::{JsonSourceIndex, JsonSourceToken};
 
 /// A spliced document and what it cost.
 #[derive(Debug)]
@@ -32,9 +36,9 @@ pub struct Reparsed {
     pub document: JsonDocument,
     /// Present when the previous tokens were given.
     pub tokens: Option<Vec<JsonSourceToken>>,
-    /// Bytes of the container that was parsed again.
+    /// Bytes examined by the parser, excluding change detection.
     pub reparsed_bytes: usize,
-    /// Nodes the container's new parse produced.
+    /// Nodes reparsed or directly edited.
     pub reparsed_nodes: usize,
 }
 
@@ -72,152 +76,262 @@ impl JsonDocument {
         {
             return None;
         }
+        let source = crate::Revision::from(source);
+        if let Some(result) = self.edit_plain_string(tokens, &source, change) {
+            return Some(result);
+        }
+        self.splice_change(tokens, &source, change)
+    }
+
+    /// Derive the changed range once for a source revision, preserving the
+    /// editor's lazy token stream. The optional index belongs to this parse.
+    /// Returns the new document, its index and the number of bytes parsed.
+    pub fn reparse_revision(
+        &self,
+        source: crate::Revision,
+        index: Option<&JsonSourceIndex>,
+    ) -> Option<(Self, Option<JsonSourceIndex>, usize)> {
+        if self.projected {
+            return None;
+        }
+        u32::try_from(source.len()).ok()?;
+        let change = self.source.change_to(&source)?;
+        let ready = index.and_then(JsonSourceIndex::ready_tokens);
+        if let Some(result) = self.edit_plain_string(None, &source, change) {
+            let updated = match (index, ready) {
+                (Some(old), Some(tokens)) => {
+                    let at = tokens
+                        .partition_point(|t| t.range.start < change.start as usize)
+                        .checked_sub(1)?;
+                    let token = tokens.at(at);
+                    if token.kind != crate::JsonSourceTokenKind::String
+                        || token.range.end <= change.old_end as usize
+                    {
+                        return None;
+                    }
+                    Some(old.resized(
+                        at,
+                        (change.new_end as usize).wrapping_sub(change.old_end as usize),
+                    ))
+                }
+                (Some(_), None) => Some(JsonSourceIndex::lazy(source)),
+                _ => None,
+            };
+            return Some((result.document, updated, result.reparsed_bytes));
+        }
+        let absolute = ready.map(crate::JsonTokens::absolute);
+        let result = self.splice_change(absolute.as_deref(), &source, change)?;
+        let updated = index.map(|_| match result.tokens {
+            None => JsonSourceIndex::lazy(source),
+            Some(tokens) => JsonSourceIndex::from_tokens(tokens),
+        });
+        Some((result.document, updated, result.reparsed_bytes))
+    }
+
+    fn splice_change(
+        &self,
+        tokens: Option<&[JsonSourceToken]>,
+        source: &crate::Revision,
+        change: TextChange,
+    ) -> Option<Reparsed> {
+        // A structural edit, or typing in a different token, ends the
+        // run. Resolve the one pending shift before the normal splice.
+        if !self.shift.is_identity() {
+            let mut absolute = self.clone();
+            let arena = Arc::make_mut(&mut absolute.arena);
+            for node in &mut arena.nodes {
+                *node = node.shifted(self.shift);
+            }
+            absolute.shift = Default::default();
+            return absolute.splice_change(tokens, source, change);
+        }
         let (scalar, container) = self.innermost(change);
         if let Some(result) = scalar
-            .and_then(|(target, depth)| self.splice_node(tokens, &source, change, target, depth))
+            .and_then(|(target, depth)| self.splice_node(tokens, source, change, target, depth))
         {
             return Some(result);
         }
         let (target, depth) = container?;
-        self.splice_node(tokens, &source, change, target, depth)
+        self.splice_node(tokens, source, change, target, depth)
+    }
+
+    /// On clean input a plain string's contents have no effect on any
+    /// parser state. Only the inserted bytes can introduce an escape,
+    /// control or quote. Keys are excluded because they can change shadowing.
+    fn edit_plain_string(
+        &self,
+        tokens: Option<&[JsonSourceToken]>,
+        source: &crate::Revision,
+        change: TextChange,
+    ) -> Option<Reparsed> {
+        if !self.issues().is_empty() {
+            return None;
+        }
+        let nodes = &self.arena.nodes;
+        let id = nodes
+            .partition_point(|node| self.shift.offset(node.start) < change.start)
+            .checked_sub(1)?;
+        let old = nodes[id].shifted(self.shift);
+        if old.kind() != JsonKind::String
+            || old.has(ESCAPED | INCOMPLETE)
+            || change.old_end >= old.end
+        {
+            return None;
+        }
+        let inserted = change.start as usize..change.new_end as usize;
+        if !source.read(inserted.clone(), |text| {
+            super::parse::skip_string_body(text.as_bytes(), 0) == text.len()
+        })? {
+            return None;
+        }
+
+        let offsets = if change.old_end == change.new_end {
+            self.shift
+        } else {
+            // Comments have their own public absolute ranges. If a later
+            // comment moves, let the ordinary splice update those as well.
+            if self
+                .trivia()
+                .comments()
+                .last()
+                .is_some_and(|c| c.span.start >= old.end)
+            {
+                return None;
+            }
+            self.shift
+                .within(nodes[id].span(), change, self.source.len(), source.len())?
+        };
+        let mut tokens = tokens.map(<[_]>::to_vec);
+        if let Some(tokens) = tokens.as_mut().filter(|_| change.old_end != change.new_end) {
+            let at = tokens
+                .binary_search_by_key(&(old.start as usize), |t| t.range.start)
+                .ok()?;
+            let shift = change.suffix_shift(self.source.len(), source.len())?;
+            tokens[at].range.end = shift.offset(old.end) as usize;
+            for token in &mut tokens[at + 1..] {
+                token.range = shift
+                    .suffix(Span::from_usize(token.range.start, token.range.end))
+                    .range();
+            }
+        }
+        Some(Reparsed {
+            document: JsonDocument {
+                source: source.clone(),
+                projected: false,
+                shift: offsets,
+                arena: self.arena.clone(),
+            },
+            tokens,
+            reparsed_bytes: inserted.len(),
+            reparsed_nodes: 1,
+        })
     }
 
     fn splice_node(
         &self,
         tokens: Option<&[JsonSourceToken]>,
-        source: &Arc<str>,
+        source: &crate::Revision,
         change: TextChange,
         target: u32,
         depth: usize,
     ) -> Option<Reparsed> {
         let delta = i64::from(change.new_end) - i64::from(change.old_end);
-        let old = self.nodes[target as usize];
+        let old = self.arena.nodes[target as usize];
         // Issues are kept in the order the parser reports them, which is
         // source order except for duplicate keys, reported when their object
         // closes: one before the node may belong to an enclosing object and
         // be reported after it, so such documents parse in full.
-        if self.issues.iter().any(|issue| {
+        if self.arena.issues.iter().any(|issue| {
             issue.kind == super::JsonIssueKind::DuplicateKey && issue.span.start < old.start
         }) {
             return None;
         }
         let new_end = shift(old.end, delta) as usize;
-        let text = source.get(old.start as usize..new_end)?;
-        let text_len = text.len();
+        let range = old.start as usize..new_end;
+        let text_len = range.len();
+        if old.is_container() && text_len > self.source.len() / 2 {
+            return None;
+        }
 
         let mut sub_tokens = Vec::new();
         let record = tokens.is_some().then_some(&mut sub_tokens);
-        // A container is parsed as a document of its own. A string or
-        // number is parsed as the only element of an array, and a key as the
-        // only key of an object, so its node, decoded text and tokens come
-        // from the parser's own rules.
-        let scalar = !old.is_container();
-        let key = old.kind() == JsonKind::Key;
-        // Splicing a container copies and shifts the whole arena besides
-        // parsing it; past half the document a full parse is cheaper.
-        if !scalar && text_len * 2 > self.source.len() {
-            return None;
-        }
-        let sub = if key {
-            Parser::parse(Arc::from(format!("{{{text}:0}}")), record)
-        } else if scalar {
-            Parser::parse(Arc::from(format!("[{text}]")), record)
-        } else {
-            Parser::parse(Arc::from(text), record)
-        };
-        let (sub_first, offset) = if scalar {
-            (1usize, i64::from(old.start) - 1)
-        } else {
-            (0usize, i64::from(old.start))
-        };
-        let root = *sub.nodes.get(sub_first)?;
-        let valid = if key {
-            // One complete key with the placeholder value, no issue, and a
-            // name no other member of its object has.
-            sub.nodes.len() == 3
-                && sub.issues.is_empty()
-                && !root.has(INCOMPLETE)
-                && root.start == 1
-                && root.end as usize == text_len + 1
-                && !self
-                    .issues
+        let sub = source.read(range, |text| {
+            let sub = if old.is_container() {
+                // A stray closer can depend on recovery outside this subtree.
+                let sub = Parser::parse_arena(text, record);
+                if depth - 1 + sub.max_depth() > MAX_NESTING
+                    || sub.issues.iter().any(|issue| {
+                        matches!(
+                            text.as_bytes().get(issue.span.start as usize),
+                            Some(b'}' | b']')
+                        )
+                    })
+                {
+                    return None;
+                }
+                sub
+            } else {
+                if self
+                    .issues()
                     .iter()
                     .any(|issue| issue.span.start >= old.start && issue.span.start <= old.end)
-                && !self.names_sibling(target, sub.text_of(root))
-        } else if scalar {
-            // One complete token of the same kind, nothing else, no issue.
-            sub.nodes.len() == 2
-                && sub.issues.is_empty()
-                && !root.has(INCOMPLETE)
-                && root.start == 1
-                && root.end as usize == text_len + 1
-                && !self
-                    .issues
-                    .iter()
-                    .any(|issue| issue.span.start >= old.start && issue.span.start <= old.end)
-        } else {
-            !root.has(INCOMPLETE)
-                && root.start == 0
-                && root.end as usize == text_len
-                && depth - 1 + sub.max_depth() <= MAX_NESTING
-        };
-        if root.kind() != old.kind() || !valid {
-            return None;
-        }
-        // A stray closer is recovered by looking at the parent frame and up
-        // to three tokens ahead, both outside the container: not local.
-        let bytes = text.as_bytes();
-        if !scalar
-            && sub
-                .issues
-                .iter()
-                .any(|issue| matches!(bytes.get(issue.span.start as usize), Some(b'}' | b']')))
+                {
+                    return None;
+                }
+                let sub = Parser::parse_scalar(text, old.kind(), record)?;
+                if old.kind() == JsonKind::Key
+                    && self.names_sibling(
+                        target,
+                        super::node_text(text, &sub.strings, &sub.escapes, sub.nodes[0]),
+                    )
+                {
+                    return None;
+                }
+                sub
+            };
+            Some(sub)
+        })??;
+        let sub_nodes = &sub.nodes;
+        let root = *sub_nodes.first()?;
+        if root.kind() != old.kind()
+            || root.has(INCOMPLETE)
+            || root.start != 0
+            || root.end as usize != text_len
         {
             return None;
         }
-        // The wrapper's `[` and `]` (or `{`, `:0` and `}`) are not part of
-        // the document.
-        let (sub_nodes, sub_tokens) = if key {
-            if tokens.is_some() && sub_tokens.len() != 5 {
-                return None;
-            }
-            (&sub.nodes[1..2], sub_tokens.get(1..2).unwrap_or_default())
-        } else if scalar && sub_tokens.len() >= 2 {
-            (
-                &sub.nodes[sub_first..],
-                &sub_tokens[1..sub_tokens.len() - 1],
-            )
-        } else {
-            (&sub.nodes[sub_first..], &sub_tokens[..])
-        };
-        let container = target;
-
-        let (first, last) = (container, self.subtree_end(container));
+        let offset = i64::from(old.start);
+        let (first, last) = (target, self.subtree_end(target));
         let node_delta = sub_nodes.len() as i64 - i64::from(last - first);
         // Escape slots and decoded strings of the replaced subtree.
-        let replaced_escapes = self.nodes[first as usize..last as usize]
+        let replaced_escapes = self.arena.nodes[first as usize..last as usize]
             .iter()
             .filter(|node| is_escaped_text(**node))
             .count();
-        let escape_start = self.nodes[first as usize..]
-            .iter()
-            .find(|node| is_escaped_text(**node))
-            .map_or(self.escapes.len(), |node| node.data as usize);
+        let escape_start = if self.arena.escapes.is_empty() {
+            0
+        } else {
+            self.arena.nodes[first as usize..]
+                .iter()
+                .find(|node| is_escaped_text(**node))
+                .map_or(self.arena.escapes.len(), |node| node.data as usize)
+        };
         let string_start = self
+            .arena
             .escapes
             .get(escape_start)
-            .map_or(self.strings.len() as u32, |span| span.start);
+            .map_or(self.arena.strings.len() as u32, |span| span.start);
         let string_end = if replaced_escapes == 0 {
             string_start
         } else {
-            self.escapes[escape_start + replaced_escapes - 1].end
+            self.arena.escapes[escape_start + replaced_escapes - 1].end
         };
         let escape_delta = sub.escapes.len() as i64 - replaced_escapes as i64;
         let string_delta = sub.strings.len() as i64 - i64::from(string_end - string_start);
 
-        let mut nodes = Vec::with_capacity((self.nodes.len() as i64 + node_delta) as usize);
+        let mut nodes = Vec::with_capacity((self.arena.nodes.len() as i64 + node_delta) as usize);
         // The prefix is copied as is; only the ancestors grow or shrink.
-        nodes.extend_from_slice(&self.nodes[..first as usize]);
+        nodes.extend_from_slice(&self.arena.nodes[..first as usize]);
         for ancestor in self.ancestors(first) {
             let node = &mut nodes[ancestor as usize];
             node.end = shift(node.end, delta);
@@ -228,38 +342,43 @@ impl JsonDocument {
             node.start = shift(node.start, offset);
             node.end = shift(node.end, offset);
             if node.is_container() {
-                node.data = node.data - sub_first as u32 + first;
+                node.data += first;
             } else if is_escaped_text(node) {
                 node.data += escape_start as u32;
             }
             node
         }));
-        nodes.extend(self.nodes[last as usize..].iter().map(|node| {
-            let mut node = *node;
-            node.start = shift(node.start, delta);
-            node.end = shift(node.end, delta);
-            if node.is_container() {
-                node.data = shift(node.data, node_delta);
-            } else if is_escaped_text(node) {
-                node.data = shift(node.data, escape_delta);
-            }
-            node
-        }));
+        if delta == 0 && node_delta == 0 && escape_delta == 0 {
+            nodes.extend_from_slice(&self.arena.nodes[last as usize..]);
+        } else {
+            nodes.extend(self.arena.nodes[last as usize..].iter().map(|node| {
+                let mut node = *node;
+                node.start = shift(node.start, delta);
+                node.end = shift(node.end, delta);
+                if node.is_container() {
+                    node.data = shift(node.data, node_delta);
+                } else if is_escaped_text(node) {
+                    node.data = shift(node.data, escape_delta);
+                }
+                node
+            }));
+        }
 
         let mut strings =
-            String::with_capacity((self.strings.len() as i64 + string_delta).max(0) as usize);
-        strings.push_str(&self.strings[..string_start as usize]);
+            String::with_capacity((self.arena.strings.len() as i64 + string_delta).max(0) as usize);
+        strings.push_str(&self.arena.strings[..string_start as usize]);
         strings.push_str(&sub.strings);
-        strings.push_str(&self.strings[string_end as usize..]);
-        let mut escapes = Vec::with_capacity((self.escapes.len() as i64 + escape_delta) as usize);
-        escapes.extend_from_slice(&self.escapes[..escape_start]);
+        strings.push_str(&self.arena.strings[string_end as usize..]);
+        let mut escapes =
+            Vec::with_capacity((self.arena.escapes.len() as i64 + escape_delta) as usize);
+        escapes.extend_from_slice(&self.arena.escapes[..escape_start]);
         escapes.extend(
             sub.escapes
                 .iter()
                 .map(|span| Span::new(span.start + string_start, span.end + string_start)),
         );
         escapes.extend(
-            self.escapes[escape_start + replaced_escapes..]
+            self.arena.escapes[escape_start + replaced_escapes..]
                 .iter()
                 .map(|span| {
                     Span::new(
@@ -284,7 +403,7 @@ impl JsonDocument {
         };
         let inside = |span: Span| Span::new(shift(span.start, offset), shift(span.end, offset));
         let comments = splice_sorted(
-            self.trivia.comments(),
+            self.arena.trivia.comments(),
             sub.trivia.comments(),
             |comment| comment.span.start < start,
             |comment| {
@@ -296,7 +415,7 @@ impl JsonDocument {
             },
         );
         let issues = splice(
-            &self.issues,
+            &self.arena.issues,
             &sub.issues,
             |issue| issue.span.start <= start,
             |issue| place(issue.span, true).map(|span| super::JsonIssue { span, ..*issue }),
@@ -311,7 +430,7 @@ impl JsonDocument {
             };
             splice_sorted(
                 tokens,
-                sub_tokens,
+                &sub_tokens,
                 |token| (token.range.start as u32) < start,
                 |token| {
                     place(to_span(token), false).map(|span| JsonSourceToken {
@@ -333,12 +452,15 @@ impl JsonDocument {
         Some(Reparsed {
             document: JsonDocument {
                 projected: false,
-                source: Arc::clone(source),
-                nodes,
-                strings,
-                escapes,
-                trivia: Trivia::from_comments(comments),
-                issues,
+                shift: Default::default(),
+                source: source.clone(),
+                arena: Arc::new(super::Arena {
+                    nodes,
+                    strings,
+                    escapes,
+                    trivia: Trivia::from_comments(comments),
+                    issues,
+                }),
             },
             tokens,
             reparsed_bytes: text_len,
@@ -353,7 +475,7 @@ impl JsonDocument {
     #[allow(clippy::type_complexity)]
     fn innermost(&self, change: TextChange) -> (Option<(u32, usize)>, Option<(u32, usize)>) {
         let inside = |node: Node| node.start < change.start && change.old_end < node.end;
-        let Some(root) = self.nodes.first().copied() else {
+        let Some(root) = self.arena.nodes.first().copied() else {
             return (None, None);
         };
         if !(root.is_container() && !root.has(INCOMPLETE) && inside(root)) {
@@ -363,9 +485,9 @@ impl JsonDocument {
         let mut scalar = None;
         'descend: loop {
             let mut child = current + 1;
-            let end = self.nodes[current as usize].data;
+            let end = self.arena.nodes[current as usize].data;
             while child < end {
-                let node = self.nodes[child as usize];
+                let node = self.arena.nodes[child as usize];
                 if node.start >= change.old_end {
                     break;
                 }
@@ -380,7 +502,7 @@ impl JsonDocument {
                         // A key splices like a string while its object has
                         // no duplicate keys; the splice checks the new name
                         // duplicates none either, so shadowing is unchanged.
-                        JsonKind::Key if !self.nodes[current as usize].has(DUPLICATES) => {
+                        JsonKind::Key if !self.arena.nodes[current as usize].has(DUPLICATES) => {
                             scalar = Some((child, depth))
                         }
                         _ => {}
@@ -396,12 +518,12 @@ impl JsonDocument {
 
     /// Whether another key of the object holding key `target` is `name`.
     fn names_sibling(&self, target: u32, name: &str) -> bool {
-        let Some(object) = self.ancestors(target).last().copied() else {
+        let Some(object) = self.ancestors(target).last() else {
             return true;
         };
-        let (mut child, end) = (object + 1, self.nodes[object as usize].data);
+        let (mut child, end) = (object + 1, self.arena.nodes[object as usize].data);
         while child < end {
-            if child != target && self.text_of(self.nodes[child as usize]) == name {
+            if child != target && self.text_of(self.arena.nodes[child as usize]) == name {
                 return true;
             }
             child = self.subtree_end(child + 1);
@@ -410,27 +532,27 @@ impl JsonDocument {
     }
 
     /// Containers enclosing node `target`, outermost first.
-    fn ancestors(&self, target: u32) -> Vec<u32> {
-        let mut path = Vec::new();
-        let mut current = 0u32;
-        while current < target {
-            path.push(current);
-            let mut child = current + 1;
-            loop {
-                let end = self.subtree_end(child);
+    fn ancestors(&self, target: u32) -> impl Iterator<Item = u32> + '_ {
+        let mut current = 0;
+        std::iter::from_fn(move || {
+            if current >= target {
+                return None;
+            }
+            let parent = current;
+            current += 1;
+            while current < target {
+                let end = self.subtree_end(current);
                 if target < end {
                     break;
                 }
-                child = end;
+                current = end;
             }
-            if child == target {
-                break;
-            }
-            current = child;
-        }
-        path
+            Some(parent)
+        })
     }
+}
 
+impl super::Arena {
     /// Deepest container nesting (a lone root container is 1).
     fn max_depth(&self) -> usize {
         let mut open: Vec<u32> = Vec::new();
@@ -491,13 +613,29 @@ mod tests {
     /// Field-by-field equality with a full parse of the same source.
     fn assert_same(spliced: &Reparsed, source: &str, context: &str) {
         let mut tokens = Vec::new();
-        let full = Parser::parse(Arc::from(source), Some(&mut tokens));
+        let full = Parser::parse(crate::Revision::from(source), Some(&mut tokens));
         let document = &spliced.document;
-        assert_eq!(document.nodes, full.nodes, "nodes: {context}");
-        assert_eq!(document.strings, full.strings, "strings: {context}");
-        assert_eq!(document.escapes, full.escapes, "escapes: {context}");
-        assert_eq!(document.trivia, full.trivia, "comments: {context}");
-        assert_eq!(document.issues, full.issues, "issues: {context}");
+        assert_eq!(
+            document.records().collect::<Vec<_>>(),
+            full.arena.nodes,
+            "nodes: {context}"
+        );
+        assert_eq!(
+            document.arena.strings, full.arena.strings,
+            "strings: {context}"
+        );
+        assert_eq!(
+            document.arena.escapes, full.arena.escapes,
+            "escapes: {context}"
+        );
+        assert_eq!(
+            document.arena.trivia, full.arena.trivia,
+            "comments: {context}"
+        );
+        assert_eq!(
+            document.arena.issues, full.arena.issues,
+            "issues: {context}"
+        );
         assert_eq!(
             spliced.tokens.as_deref(),
             Some(tokens.as_slice()),
@@ -559,7 +697,7 @@ mod tests {
         for seed in SEEDS {
             for _ in 0..40 {
                 let mut tokens = Vec::new();
-                let mut document = Parser::parse(Arc::from(*seed), Some(&mut tokens));
+                let mut document = Parser::parse(crate::Revision::from(*seed), Some(&mut tokens));
                 for step in 0..25 {
                     let source = document.source().to_owned();
                     let mut at = random.below(source.len() + 1);
@@ -591,7 +729,10 @@ mod tests {
                         }
                         None => {
                             tokens.clear();
-                            document = Parser::parse(Arc::from(next.as_str()), Some(&mut tokens));
+                            document = Parser::parse(
+                                crate::Revision::from(next.as_str()),
+                                Some(&mut tokens),
+                            );
                         }
                     }
                 }
@@ -611,7 +752,7 @@ mod tests {
         // The second seed holds duplicate keys, after which edits parse in full.
         for seed in [SEEDS[0], SEEDS[2]] {
             let mut tokens = Vec::new();
-            let mut document = Parser::parse(Arc::from(seed), Some(&mut tokens));
+            let mut document = Parser::parse(crate::Revision::from(seed), Some(&mut tokens));
             for _ in 0..300 {
                 let source = document.source().to_owned();
                 // A position inside a string or number token, keys included.
@@ -655,7 +796,8 @@ mod tests {
                     }
                     None => {
                         tokens.clear();
-                        document = Parser::parse(Arc::from(next.as_str()), Some(&mut tokens));
+                        document =
+                            Parser::parse(crate::Revision::from(next.as_str()), Some(&mut tokens));
                     }
                 }
             }
@@ -684,6 +826,70 @@ mod tests {
 
     /// A key edit reparses only the key, even in the root object, unless the
     /// object has duplicate keys or the new name is a sibling's.
+    #[test]
+    fn comparing_keys_allows_a_later_read_to_reuse_the_editor_buffer() {
+        let source = crate::Revision::editable(format!(r#"{{"key":"{}"}}"#, "x".repeat(90_000)));
+        let end = source.as_bytes().as_ptr_range().end;
+        let next = source.replace(30_000..30_000, "é").unwrap();
+        let base = JsonDocument::parse(source);
+        let (doc, _, _) = base.reparse_revision(next, None).unwrap();
+        drop(base);
+        let object = doc.root().unwrap().as_object().unwrap();
+        assert!(object.contains_key("key"));
+        assert!(!object.contains_key("bad"));
+        assert!(doc.revision().contiguous().is_none());
+        assert_eq!(doc.source().as_bytes().as_ptr_range().end, end);
+    }
+
+    #[test]
+    fn split_key_search_crosses_chunks_and_respects_duplicate_names() {
+        let text = format!(
+            r#"{{"first":1,"abc":2,"another":{{"last":3,"last":4}},"pad":"{}"}}"#,
+            "x".repeat(8192)
+        );
+        let base = JsonDocument::parse(text.as_str());
+        let at = text.find("abc").unwrap() + 1;
+        let next = base.revision().replace(at..at, "雪").unwrap();
+        let (doc, _, _) = base.reparse_revision(next, None).unwrap();
+        let object = doc.root().unwrap().as_object().unwrap();
+        for (key, value) in [("first", "1"), ("a雪bc", "2")] {
+            assert_eq!(object.get(key).unwrap().number_text(), Some(value));
+        }
+        let nested = object.get("another").unwrap().as_object().unwrap();
+        assert_eq!(nested.get("last").unwrap().number_text(), Some("4"));
+        assert!(!object.contains_key("abc"));
+        assert!(!object.contains_key("a雨bc"));
+        assert!(doc.revision().contiguous().is_none());
+    }
+
+    #[test]
+    fn retained_key_and_value_edits_keep_the_new_revision_split() {
+        let text = format!(r#"{{"alpha":"snow","other":"{}"}}"#, "x".repeat(8192));
+        let base = JsonDocument::parse(text.as_str());
+        for warm in [false, true] {
+            let index = JsonSourceIndex::lazy(base.revision().clone());
+            if warm {
+                index.tokens();
+            }
+            for word in ["alpha", "snow"] {
+                let at = text.find(word).unwrap() + 1;
+                let next = base.revision().replace(at..at, "雪").unwrap();
+                let (doc, updated, bytes) =
+                    base.reparse_revision(next.clone(), Some(&index)).unwrap();
+                assert!(bytes < 16);
+                assert!(doc.revision().same(&next));
+                assert!(next.contiguous().is_none());
+                let mut expected = text.clone();
+                expected.insert(at, '雪');
+                let (fresh, tokens) = JsonDocument::parse_with_tokens(expected.as_str());
+                assert_eq!(doc, fresh);
+                assert_eq!(updated.unwrap().tokens(), tokens);
+                assert_eq!(doc.source(), expected);
+                assert_eq!(base.source(), text);
+            }
+        }
+    }
+
     #[test]
     fn a_key_edit_reparses_only_the_key_unless_names_collide() {
         let source = r#"{"alpha": 1, "beta": {"gamma": 2, "delta": 3}}"#;
@@ -748,8 +954,8 @@ mod tests {
             Some(1001)
         );
         assert_eq!(
-            result.document.nodes,
-            JsonDocument::parse(next.as_str()).nodes
+            result.document.arena.nodes,
+            JsonDocument::parse(next.as_str()).arena.nodes
         );
     }
 

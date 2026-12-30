@@ -9,7 +9,7 @@
 use std::sync::Arc;
 
 use indexmap::IndexMap;
-use salp_json::JsonNode;
+use salp_json::{JsonDocument, JsonNode};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use thiserror::Error;
@@ -191,17 +191,49 @@ impl std::ops::DerefMut for WorldBlockLibrary {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct WorldBlockSources {
     /// Resource pack `blocks.json` documents.
-    pub client_blocks: Vec<(String, Arc<str>)>,
+    pub client_blocks: Vec<(String, Arc<JsonDocument>)>,
     /// Behavior pack block definitions.
-    pub blocks: Vec<(String, Arc<str>)>,
-    pub terrain: Vec<(String, Arc<str>)>,
-    pub geometries: Vec<(String, Arc<str>)>,
+    pub blocks: Vec<(String, Arc<JsonDocument>)>,
+    pub terrain: Vec<(String, Arc<JsonDocument>)>,
+    pub geometries: Vec<(String, Arc<JsonDocument>)>,
+}
+
+impl WorldBlockSources {
+    pub(crate) fn push(
+        &mut self,
+        kind: Option<&str>,
+        path: &str,
+        document: impl FnOnce() -> Arc<JsonDocument>,
+    ) {
+        let documents = match kind {
+            Some("clientBlock") => &mut self.client_blocks,
+            Some("block") => &mut self.blocks,
+            Some("terrainTexture") => &mut self.terrain,
+            Some("geometry") => &mut self.geometries,
+            _ => return,
+        };
+        documents.push((path.to_owned(), document()));
+    }
 }
 
 #[derive(Debug, Clone, Error)]
 pub enum WorldBlockError {
     #[error("could not parse {origin}: {message}")]
     Parse { origin: String, message: String },
+}
+
+// Strict previews and tolerant index rows share a single recovered arena.
+fn strict_document<'a>(
+    source: &str,
+    document: &'a JsonDocument,
+) -> Result<&'a JsonDocument, WorldBlockError> {
+    if let Some(error) = salp_json::JsonParseError::from_document(document, None) {
+        return Err(WorldBlockError::Parse {
+            origin: source.into(),
+            message: error.to_string(),
+        });
+    }
+    Ok(document)
 }
 
 impl WorldBlockLibrary {
@@ -211,15 +243,14 @@ impl WorldBlockLibrary {
     }
 
     /// One geometry document; returns the identifiers it declares.
-    fn merge_geometry(&mut self, source: &str, raw: &str) -> Result<Vec<String>, WorldBlockError> {
+    fn merge_geometry(
+        &mut self,
+        source: &str,
+        raw: &JsonDocument,
+    ) -> Result<Vec<String>, WorldBlockError> {
         let mut declared = Vec::new();
         {
-            let parsed = salp_json::JsonDocument::parse_strict(raw, None).map_err(|error| {
-                WorldBlockError::Parse {
-                    origin: source.into(),
-                    message: error.to_string(),
-                }
-            })?;
+            let parsed = strict_document(source, raw)?;
             let Some(value) = parsed.root() else {
                 return Ok(declared);
             };
@@ -427,16 +458,11 @@ impl WorldBlockLibrary {
     fn merge_blocks(
         &mut self,
         source: &str,
-        raw: &str,
+        raw: &JsonDocument,
         source_kind: WorldBlockSource,
     ) -> Result<Vec<String>, WorldBlockError> {
         let mut declared = Vec::new();
-        let parsed = salp_json::JsonDocument::parse_strict(raw, None).map_err(|error| {
-            WorldBlockError::Parse {
-                origin: source.into(),
-                message: error.to_string(),
-            }
-        })?;
+        let parsed = strict_document(source, raw)?;
         let Some(value) = parsed.root() else {
             return Ok(declared);
         };
@@ -554,14 +580,13 @@ impl WorldBlockLibrary {
     }
 
     /// One terrain atlas; returns the keys it declares.
-    fn merge_terrain(&mut self, source: &str, raw: &str) -> Result<Vec<String>, WorldBlockError> {
+    fn merge_terrain(
+        &mut self,
+        source: &str,
+        raw: &JsonDocument,
+    ) -> Result<Vec<String>, WorldBlockError> {
         let mut declared = Vec::new();
-        let parsed = salp_json::JsonDocument::parse_strict(raw, None).map_err(|error| {
-            WorldBlockError::Parse {
-                origin: source.into(),
-                message: error.to_string(),
-            }
-        })?;
+        let parsed = strict_document(source, raw)?;
         let Some(texture_data) = parsed
             .root()
             .and_then(|root| root.get("texture_data"))
@@ -739,9 +764,9 @@ mod tests {
         terrain: &[(&str, &str)],
         geometries: &[(&str, &str)],
     ) -> WorldBlockSources {
-        fn documents(list: &[(&str, &str)]) -> Vec<(String, Arc<str>)> {
+        fn documents(list: &[(&str, &str)]) -> Vec<(String, Arc<JsonDocument>)> {
             list.iter()
-                .map(|(path, raw)| ((*path).to_owned(), Arc::from(*raw)))
+                .map(|(path, raw)| ((*path).to_owned(), Arc::new(JsonDocument::parse(*raw))))
                 .collect()
         }
         WorldBlockSources {
@@ -1132,7 +1157,7 @@ mod layered_tests {
                 version: "1.21.0".into(),
                 revision: "0123456789abcdef0123456789abcdef01234567".into(),
             },
-            session.pack_layer(),
+            session,
         )
     }
 

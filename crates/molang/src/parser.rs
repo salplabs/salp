@@ -93,10 +93,11 @@ pub struct MolangError {
 
 /// Parse source and recover enough AST to report all local errors.
 pub fn parse(source: &str) -> Parsed {
-    parse_shared(std::sync::Arc::from(source))
+    parse_shared(salp_syntax::Revision::from(source))
 }
 
-pub fn parse_shared(source: std::sync::Arc<str>) -> Parsed {
+pub fn parse_shared(source: impl Into<salp_syntax::Revision>) -> Parsed {
+    let source = source.into();
     if let Some((dot, uppercase)) = simple_path_dot(&source) {
         let tokens = smallvec::SmallVec::from_buf(lexer::path_pair_tokens(dot, source.len()));
         return Parsed {
@@ -108,7 +109,7 @@ pub fn parse_shared(source: std::sync::Arc<str>) -> Parsed {
             paths: std::sync::OnceLock::new(),
         };
     }
-    let parser = Parser::<false>::new(&source, std::sync::Arc::clone(&source));
+    let parser = Parser::<false>::new(&source, source.clone());
     let (expression, tokens, redirect_scopes) = parser.parse_document_with_tokens();
     let tokens = smallvec::SmallVec::from_vec(tokens);
     Parsed {
@@ -124,16 +125,16 @@ pub fn parse_shared(source: std::sync::Arc<str>) -> Parsed {
 /// Use [`parse`] for language-service requests.
 pub fn parse_expression(source: &str) -> MolangDocument {
     if let Some((dot, uppercase)) = simple_path_dot(source) {
-        return path_document(std::sync::Arc::from(source), dot, uppercase);
+        return path_document(salp_syntax::Revision::from(source), dot, uppercase);
     }
-    Parser::<true>::new(source, std::sync::Arc::from(source)).parse_document()
+    Parser::<true>::new(source, salp_syntax::Revision::from(source)).parse_document()
 }
 
 fn simple_path_dot(source: &str) -> Option<(usize, bool)> {
     lexer::path_pair(source).filter(|&(dot, _)| !lexer::is_keyword(&source[..dot]))
 }
 
-fn path_document(source: std::sync::Arc<str>, dot: usize, uppercase: bool) -> MolangDocument {
+fn path_document(source: salp_syntax::Revision, dot: usize, uppercase: bool) -> MolangDocument {
     if !uppercase {
         return MolangDocument::lowercase_pair(source, dot);
     }
@@ -162,9 +163,9 @@ pub fn parse_strict(source: &str, name: impl Into<String>) -> Result<MolangDocum
 
 pub(crate) fn parse_preview_expression<const HOST_NUMBERS: bool>(source: &str) -> MolangDocument {
     if let Some((dot, uppercase)) = simple_path_dot(source) {
-        return path_document(std::sync::Arc::from(source), dot, uppercase);
+        return path_document(salp_syntax::Revision::from(source), dot, uppercase);
     }
-    Parser::<false, HOST_NUMBERS>::new(source, std::sync::Arc::from(source))
+    Parser::<false, HOST_NUMBERS>::new(source, salp_syntax::Revision::from(source))
         .with_preview()
         .parse_document()
 }
@@ -265,7 +266,7 @@ impl ExpressionFormatter {
         if !self.diagnostics.is_empty() || !crate::format::write_tokens(source, &self.tokens, out) {
             return false;
         }
-        let owner = std::sync::Arc::from(source);
+        let owner = salp_syntax::Revision::from(source);
         let ast = match self.arena.take() {
             Some(mut ast) => {
                 ast.reset_parse(owner);
@@ -306,7 +307,7 @@ struct Parser<'a, const STREAM: bool, const HOST_NUMBERS: bool = false> {
     scratch: smallvec::SmallVec<[NodeId; 16]>,
 }
 impl<'a, const STREAM: bool, const HOST_NUMBERS: bool> Parser<'a, STREAM, HOST_NUMBERS> {
-    fn new(source: &'a str, owner: std::sync::Arc<str>) -> Self {
+    fn new(source: &'a str, owner: salp_syntax::Revision) -> Self {
         let mut diagnostics = Vec::new();
         let mut text_count = 0;
         let mut separators = 0;
@@ -1074,7 +1075,7 @@ mod tests {
             let shared: std::sync::Arc<str> = source.into();
             let parsed = parse_shared(shared.clone());
             assert!(std::sync::Arc::ptr_eq(
-                parsed.expression.source_arc(),
+                parsed.expression.revision().materialize_arc(),
                 &shared
             ));
             assert!(!parsed.tokens.spilled());
@@ -1085,6 +1086,22 @@ mod tests {
                 assert_eq!((actual.kind, actual.span), (expected.kind, expected.span));
             }
         }
+    }
+
+    #[test]
+    fn edited_source_stays_readable_after_parsing() {
+        let text = format!("Q.life_time + 1{}", " ".repeat(5000));
+        let original = salp_syntax::Revision::from(text.as_str());
+        let edited = original.replace(2..11, "HEALTH").unwrap();
+        assert!(edited.contiguous().is_none());
+        let parsed = parse_shared(edited);
+        assert!(parsed.diagnostics().is_empty());
+        assert_eq!(
+            parsed.expression.source(),
+            text.replace("life_time", "HEALTH")
+        );
+        assert_eq!(parsed.expression.to_string(), "q.health+1");
+        assert_eq!(original.as_ref(), text);
     }
 
     #[test]

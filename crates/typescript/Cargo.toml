@@ -41,5 +41,6 @@ tsrs_tsoptions = { git = "https://github.com/oxc-project/tsrs", rev = "a4d405584
 tsrs_vfs = { git = "https://github.com/oxc-project/tsrs", rev = "a4d40558433b227e46cd036814cb5d3ea891f815" }
 
 [dev-dependencies]
+salp_fs = { workspace = true, features = ["test-support"] }
 tempfile = "3.27.0"
 tokio.workspace = true

@@ -1,5 +1,6 @@
 import { afterAll, test } from 'vite-plus/test'
 import { Strings } from '@salpland/columns'
+import { Snapshot } from './snapshot'
 import { Tape } from './tape'
 
 // Keep string construction out of both measurements. Changing one offset
@@ -27,12 +28,14 @@ test('2,000 bones, parse complete JSON', async ({ bench }) => {
 })
 test('2,000 bones, update Tape and publish a snapshot', async ({ bench }) => {
   const tape = new Tape<string>(source, new Strings())
-  result = tape.snapshot()
+  const snapshot = new Snapshot(tape)
+  result = snapshot.read()
   await bench('Tape.update + snapshot', () => {
     const shrink = tape.text === source
     const change = { from, to: from + (shrink ? 4 : 1), insert: shrink ? '9' : '1000' }
     tape.update(shrink ? revised : source, [change])
-    result = tape.snapshot(result)
+    snapshot.outdate()
+    result = snapshot.read()
   }).run(options)
 })
 afterAll(() => {

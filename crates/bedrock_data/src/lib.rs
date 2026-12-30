@@ -11,7 +11,7 @@ pub use data::{
 pub use data::{prefer_bedrock_data_path, prefer_trusted_bedrock_data_path};
 pub use project_catalog::{
     default_pack_folder, default_pack_folders, default_pack_path,
-    experimental_gameplay_definitions, format_versions, pack_definitions,
+    experimental_gameplay_definitions, format_version_slice, format_versions, pack_definitions,
     pack_type_for_default_path, ExperimentalGameplayDefinition, PackDefinition,
 };
 

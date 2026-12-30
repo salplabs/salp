@@ -17,6 +17,8 @@ export type CameraSnapshot = {
   target: [number, number, number]
   view: PreviewCameraView
   up: [number, number, number]
+  projection: 'perspective' | 'orthographic'
+  /** Of a camera whose height fits its distance, which is how a new one starts. */
   zoom: number
 }
 

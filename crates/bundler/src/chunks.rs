@@ -8,7 +8,7 @@ use camino::{Utf8Path, Utf8PathBuf};
 use oxc::{
     allocator::Allocator,
     ast::ast::*,
-    ast_visit::{walk, Visit},
+    ast_visit::{walk_js, VisitJs},
     parser::Parser,
     span::{GetSpan, SourceType},
 };
@@ -131,26 +131,20 @@ fn digest(value: &str) -> String {
         .map(|byte| format!("{byte:02x}"))
         .collect()
 }
-#[allow(clippy::too_many_arguments)]
 pub(super) fn bundle(
-    modules: &[link::Module],
-    entry: usize,
-    output: &Utf8Path,
-    options: &BundleOptions,
+    input: &super::BundleInput,
     prefix: &str,
-    dependencies: BTreeSet<Utf8PathBuf>,
-    source_entry: &Utf8Path,
-    chunk: &dyn Fn(&super::ChunkInput) -> Result<super::BundleChunk, BundleError>,
+    chunk: Option<&super::ChunkQuery<'_>>,
     queries: &dyn super::LinkQueries,
 ) -> Result<Bundle, BundleError> {
-    let outputs = output_paths(modules.iter().map(|module| &*module.path), entry, output);
+    let modules = &input.modules;
     // Preserve native export-star resolution where runtime exports are unknown.
     // For fully known interfaces, retain the same build-time diagnostics as the
     // flat linker (missing/ambiguous bindings and writes to imports).
     let normalized = modules
         .iter()
         .enumerate()
-        .map(|(id, module)| module.normalized(options, id, prefix, queries))
+        .map(|(id, module)| module.normalized(&input.options, id, prefix, queries))
         .collect::<Result<Vec<_>, _>>()?;
     let plan = super::exports::resolve(&normalized, prefix, queries)?;
     if !plan.unknown_stars {
@@ -160,13 +154,26 @@ pub(super) fn bundle(
     }
     let mut chunks = BTreeMap::new();
     let mut root = None;
-    let inputs = chunk_inputs(modules, entry, output, options);
-    for (id, input) in inputs.iter().enumerate() {
-        let compiled = chunk(input)?;
-        if id == entry {
+    // Direct builds prepare their own routes only after validation.
+    // In a local route table, slot zero always belongs to the module itself.
+    let direct;
+    let chunk = match chunk {
+        Some(query) => query,
+        None => {
+            let inputs = super::native_chunk_inputs(input);
+            direct = move |id: usize| {
+                let request = &inputs[id];
+                Ok((request.outputs[0].clone(), emit_chunk(request)?))
+            };
+            &direct
+        }
+    };
+    for id in 0..modules.len() {
+        let (output, compiled) = chunk(id)?;
+        if id == input.entry {
             root = Some(compiled);
         } else {
-            chunks.insert(outputs[id].clone(), compiled);
+            chunks.insert(output, compiled);
         }
     }
     let root = root.expect("entry chunk");
@@ -174,11 +181,11 @@ pub(super) fn bundle(
         code: root.code,
         map: root.map,
         chunks,
-        dependencies,
+        dependencies: input.imports.clone(),
         bundled_sources: modules
             .iter()
             .map(|module| Utf8PathBuf::from(module.path.as_ref()))
-            .filter(|path| path != source_entry)
+            .filter(|path| path != &input.source_entry)
             .collect(),
     })
 }
@@ -429,7 +436,7 @@ impl Rewrite<'_> {
         }
     }
 }
-impl<'a> Visit<'a> for Rewrite<'_> {
+impl<'a> VisitJs<'a> for Rewrite<'_> {
     fn visit_import_declaration(&mut self, node: &ImportDeclaration<'a>) {
         self.attributes(&node.source, node.with_clause.as_deref());
     }
@@ -470,7 +477,7 @@ impl<'a> Visit<'a> for Rewrite<'_> {
         if let Err(error) = result {
             self.error = Some(error);
         }
-        walk::walk_export_named_declaration(self, node);
+        walk_js::walk_export_named_declaration(self, node);
     }
     fn visit_export_all_declaration(&mut self, node: &ExportAllDeclaration<'a>) {
         self.attributes(&node.source, node.with_clause.as_deref());
@@ -502,6 +509,6 @@ impl<'a> Visit<'a> for Rewrite<'_> {
                 ));
             }
         }
-        walk::walk_import_expression(self, node);
+        walk_js::walk_import_expression(self, node);
     }
 }

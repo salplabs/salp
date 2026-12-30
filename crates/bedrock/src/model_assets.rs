@@ -567,7 +567,7 @@ mod tests {
                 version: "1.21.0".into(),
                 revision: "0123456789abcdef0123456789abcdef01234567".into(),
             },
-            release.pack_layer(),
+            release,
         );
         let pack = project.pack_layer();
         let layers = Layers::new(Some(&pack), Some(&vanilla));

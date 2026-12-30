@@ -1,10 +1,12 @@
 //! Cross-file navigation for references and rename.
 //!
-//! Lookups are search-first: a cold lookup scans the committed sources for
-//! the needle and computes LSP ranges only in files that contain it. Matches
-//! are memoized per needle as compact per-file ranges; `Location`s are built
-//! when results are returned.
+//! Lookups are search-first: a new lookup scans the committed sources for the
+//! needle and computes LSP ranges only in files that contain it. The searches
+//! asked last keep their compact per-file ranges, and repeating one scans only
+//! the files that changed since. `Location`s are built when results are
+//! returned.
 
+use std::collections::{HashMap, VecDeque};
 use std::sync::Arc;
 
 use lsp_types::{Location, Range, Uri};
@@ -12,126 +14,206 @@ use memchr::memmem::Finder;
 use salp_text::LinePositions;
 
 use crate::documents::{is_word_byte, word_starts_at, Language};
-use crate::queries::ProjectWorkspaceInput;
+use crate::queries::{ProjectWorkspaceInput, SalpDatabase, SourceFile};
 
-/// Files per memoized scan, so an edit rescans one chunk, not the project.
-const CHUNK_FILES: usize = 64;
+/// Searches kept for a repeat: finding references, preparing a rename and
+/// renaming ask for the same names in turn.
+const KEPT_SEARCHES: usize = 64;
 
-/// Memoized matches for one needle in project file order, by chunk.
-#[derive(Debug, Clone, PartialEq, Eq, Hash, salsa::SalsaValue)]
-pub(crate) struct NavigationMatchesView {
-    #[salsa_value(unsafe(prove_safe_to_retain_manually))]
-    chunks: Arc<[Arc<[FileMatches]>]>,
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Needle {
+    /// A whole word.
+    Word,
+    /// `.lang` keys and JSON string values.
+    Translation,
 }
 
-/// Matches in one chunk of project files.
-#[derive(Debug, Clone, PartialEq, Eq, Hash, salsa::SalsaValue)]
-pub(crate) struct ChunkMatchesView {
-    #[salsa_value(unsafe(prove_safe_to_retain_manually))]
-    matches: Arc<[FileMatches]>,
-}
-
-#[derive(Debug, PartialEq, Eq, Hash)]
+#[derive(Debug)]
 struct FileMatches {
-    uri: String,
+    /// The file's place in the project's list.
+    at: usize,
+    uri: Uri,
     ranges: Box<[Range]>,
 }
 
-/// Every project location of `word` as a whole word.
-pub(crate) fn word_locations(
-    db: &dyn crate::queries::Db,
-    workspace: ProjectWorkspaceInput,
-    word: &str,
-) -> Vec<Location> {
-    locations(word_matches(db, workspace, word.to_owned()))
+/// One needle's matches in project file order.
+#[derive(Debug)]
+struct Search {
+    kind: Needle,
+    text: String,
+    /// The files searched, shared with the other searches of that list.
+    files: Arc<[SourceFile]>,
+    /// The database generation they were searched at.
+    seen: u64,
+    matches: Vec<FileMatches>,
 }
 
-/// `.lang` keys and JSON string values equal to `key`.
-pub(crate) fn translation_locations(
-    db: &dyn crate::queries::Db,
-    workspace: ProjectWorkspaceInput,
-    key: &str,
-) -> Vec<Location> {
-    locations(translation_matches(db, workspace, key.to_owned()))
+/// The searches of one project.
+#[derive(Debug, Default)]
+pub(crate) struct Searches {
+    root_uri: String,
+    files: Arc<[SourceFile]>,
+    /// The latest first.
+    kept: VecDeque<Search>,
 }
 
-fn locations(view: &NavigationMatchesView) -> Vec<Location> {
-    let mut locations = Vec::new();
-    for file in view.chunks.iter().flat_map(|chunk| chunk.iter()) {
-        let Ok(uri) = file.uri.parse::<Uri>() else {
-            continue;
+impl Searches {
+    /// Every project location of `word` as a whole word.
+    pub(crate) fn word_locations(
+        &mut self,
+        db: &SalpDatabase,
+        workspace: ProjectWorkspaceInput,
+        word: &str,
+    ) -> Vec<Location> {
+        let matcher = WordMatcher::new(word);
+        if matcher.finder.is_none() {
+            return Vec::new();
+        }
+        self.locations(db, workspace, Needle::Word, word, &matcher)
+    }
+
+    /// `.lang` keys and JSON string values equal to `key`.
+    pub(crate) fn translation_locations(
+        &mut self,
+        db: &SalpDatabase,
+        workspace: ProjectWorkspaceInput,
+        key: &str,
+    ) -> Vec<Location> {
+        let matcher = TranslationMatcher::new(key);
+        self.locations(db, workspace, Needle::Translation, key, &matcher)
+    }
+
+    fn locations<M: FileMatcher>(
+        &mut self,
+        db: &SalpDatabase,
+        workspace: ProjectWorkspaceInput,
+        kind: Needle,
+        text: &str,
+        matcher: &M,
+    ) -> Vec<Location> {
+        let root = workspace.root_uri(db);
+        if self.root_uri != *root {
+            self.root_uri.clone_from(root);
+            self.kept.clear();
+        }
+        let files = workspace.files(db);
+        if self.files[..] != files[..] {
+            self.files = files.as_slice().into();
+        }
+        let held = self
+            .kept
+            .iter()
+            .position(|search| search.kind == kind && search.text == text)
+            .and_then(|at| self.kept.remove(at));
+        let scan = |at: usize| scan_file(db, root, at, self.files[at], matcher);
+        let search = match held {
+            Some(mut search) => {
+                search.refresh(db, &self.files, scan);
+                search
+            }
+            None => Search {
+                kind,
+                text: text.to_owned(),
+                files: Arc::clone(&self.files),
+                seen: db.generation(),
+                matches: (0..self.files.len()).filter_map(scan).collect(),
+            },
         };
-        locations.extend(
-            file.ranges
+        let locations = search
+            .matches
+            .iter()
+            .flat_map(|file| {
+                file.ranges
+                    .iter()
+                    .map(|range| Location::new(file.uri.clone(), *range))
+            })
+            .collect();
+        self.kept.truncate(KEPT_SEARCHES - 1);
+        self.kept.push_front(search);
+        locations
+    }
+}
+
+impl Search {
+    /// Search what changed since the last time: files with another text or
+    /// path, and those that were not in the list.
+    fn refresh(
+        &mut self,
+        db: &SalpDatabase,
+        files: &Arc<[SourceFile]>,
+        scan: impl Fn(usize) -> Option<FileMatches>,
+    ) {
+        if !Arc::ptr_eq(&self.files, files) {
+            let mut searched = vec![false; db.len()];
+            for file in self.files.iter() {
+                searched[file.index()] = true;
+            }
+            let mut held = std::mem::take(&mut self.matches)
+                .into_iter()
+                .map(|matches| (self.files[matches.at], matches))
+                .collect::<HashMap<_, _>>();
+            self.matches = files
                 .iter()
-                .map(|range| Location::new(uri.clone(), *range)),
-        );
+                .enumerate()
+                .filter_map(|(at, file)| {
+                    if searched[file.index()] && file.generation(db) <= self.seen {
+                        let matches = held.remove(file)?;
+                        return Some(FileMatches { at, ..matches });
+                    }
+                    scan(at)
+                })
+                .collect();
+            self.files = Arc::clone(files);
+        } else if self.seen != db.generation() {
+            let mut changed = db.changed_since(self.seen).collect::<Vec<_>>();
+            changed.sort_unstable();
+            // Finding the places of a few files walks the list once.
+            let places = files.iter().enumerate();
+            for (at, _) in places.filter(|(_, file)| changed.binary_search(file).is_ok()) {
+                let held = self.matches.binary_search_by_key(&at, |matches| matches.at);
+                match (held, scan(at)) {
+                    (Ok(held), Some(matches)) => self.matches[held] = matches,
+                    (Ok(held), None) => drop(self.matches.remove(held)),
+                    (Err(held), Some(matches)) => self.matches.insert(held, matches),
+                    (Err(_), None) => {}
+                }
+            }
+        }
+        self.seen = db.generation();
     }
-    locations
 }
 
-#[salsa::tracked(lru = 256)]
-fn word_matches(
-    db: &dyn crate::queries::Db,
-    workspace: ProjectWorkspaceInput,
-    word: String,
-) -> NavigationMatchesView {
-    if WordMatcher::new(&word).finder.is_none() {
-        return NavigationMatchesView {
-            chunks: Arc::new([]),
-        };
+fn scan_file<M: FileMatcher>(
+    db: &SalpDatabase,
+    root: &str,
+    at: usize,
+    file: SourceFile,
+    matcher: &M,
+) -> Option<FileMatches> {
+    let source = file.revision(db);
+    if !matcher.may_match(source) {
+        return None;
     }
-    collect_chunks(db, workspace, |chunk| {
-        word_chunk_matches(db, workspace, chunk, word.clone())
-            .matches
-            .clone()
+    let uri = crate::workspace::join_workspace_uri(root, file.path(db));
+    let language = Language::detect(&uri, "");
+    if !language.is_supported() {
+        return None;
+    }
+    let parsed = (M::READS_JSON && language == Language::Json)
+        .then(|| crate::queries::parsed_document(db, file));
+    let ranges = matcher.ranges(
+        language,
+        source,
+        parsed.map(|parsed| parsed.document.as_ref()),
+    );
+    if ranges.is_empty() {
+        return None;
+    }
+    Some(FileMatches {
+        at,
+        uri: uri.parse().ok()?,
+        ranges: ranges.into(),
     })
-}
-
-#[salsa::tracked(lru = 256)]
-fn translation_matches(
-    db: &dyn crate::queries::Db,
-    workspace: ProjectWorkspaceInput,
-    key: String,
-) -> NavigationMatchesView {
-    collect_chunks(db, workspace, |chunk| {
-        translation_chunk_matches(db, workspace, chunk, key.clone())
-            .matches
-            .clone()
-    })
-}
-
-#[salsa::tracked(lru = 16384)]
-fn word_chunk_matches(
-    db: &dyn crate::queries::Db,
-    workspace: ProjectWorkspaceInput,
-    chunk: u32,
-    word: String,
-) -> ChunkMatchesView {
-    scan_chunk(db, workspace, chunk, &WordMatcher::new(&word))
-}
-
-#[salsa::tracked(lru = 16384)]
-fn translation_chunk_matches(
-    db: &dyn crate::queries::Db,
-    workspace: ProjectWorkspaceInput,
-    chunk: u32,
-    key: String,
-) -> ChunkMatchesView {
-    scan_chunk(db, workspace, chunk, &TranslationMatcher::new(&key))
-}
-
-fn collect_chunks(
-    db: &dyn crate::queries::Db,
-    workspace: ProjectWorkspaceInput,
-    chunk_matches: impl Fn(u32) -> Arc<[FileMatches]>,
-) -> NavigationMatchesView {
-    let chunk_count = workspace.files(db).len().div_ceil(CHUNK_FILES);
-    let chunks = (0..chunk_count)
-        .map(|chunk| chunk_matches(u32::try_from(chunk).unwrap_or(u32::MAX)))
-        .filter(|matches| !matches.is_empty())
-        .collect();
-    NavigationMatchesView { chunks }
 }
 
 /// Ranges of a needle in one supported file; empty when it does not occur.
@@ -148,46 +230,6 @@ trait FileMatcher {
         source: &str,
         document: Option<&salp_json::JsonDocument>,
     ) -> Vec<Range>;
-}
-
-fn scan_chunk<M: FileMatcher>(
-    db: &dyn crate::queries::Db,
-    workspace: ProjectWorkspaceInput,
-    chunk: u32,
-    matcher: &M,
-) -> ChunkMatchesView {
-    let files = workspace.files(db);
-    let start = (chunk as usize)
-        .saturating_mul(CHUNK_FILES)
-        .min(files.len());
-    let end = start.saturating_add(CHUNK_FILES).min(files.len());
-    let root = workspace.root_uri(db);
-    let matches = files[start..end]
-        .iter()
-        .filter_map(|file| {
-            let source = file.content(db);
-            if !matcher.may_match(source) {
-                return None;
-            }
-            let uri = crate::workspace::join_workspace_uri(root, file.path(db));
-            let language = Language::detect(&uri, "");
-            if !language.is_supported() {
-                return None;
-            }
-            let parsed = (M::READS_JSON && language == Language::Json)
-                .then(|| salp_bedrock::index_queries::parsed_document(db, *file));
-            let ranges = matcher.ranges(
-                language,
-                source,
-                parsed.as_ref().map(|parsed| parsed.document.as_ref()),
-            );
-            (!ranges.is_empty()).then(|| FileMatches {
-                uri,
-                ranges: ranges.into(),
-            })
-        })
-        .collect();
-    ChunkMatchesView { matches }
 }
 
 /// Occurrences of a word as a maximal run of word bytes.

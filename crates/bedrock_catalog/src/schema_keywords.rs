@@ -92,7 +92,7 @@ pub(crate) fn record_reads(reads: &[ContextRead]) {
 
 /// Run `f` and return every context read it made, directly or through caches.
 pub(crate) fn recording_reads<T>(f: impl FnOnce() -> T) -> (T, Vec<ContextRead>) {
-    // Salsa cancellation unwinds through projection; always pop this frame.
+    // Pop this frame even if projection unwinds.
     struct Frame;
     impl Drop for Frame {
         fn drop(&mut self) {
@@ -535,13 +535,19 @@ impl UnbuiltSources {
     }
 
     fn note(&mut self, path: &str) {
-        let Some((stem, extension)) = path.rsplit_once('.') else {
-            return;
-        };
-        match extension {
-            "js" | "mjs" | "ts" | "mts" => self.generators |= stem.ends_with(".gen"),
-            "bbmodel" => self.models = true,
-            _ => self.yaml |= is_yaml(extension),
+        // A project context visits every path. Reject common pack files
+        // (.json, .mcfunction, .png, ...) before looking for a separator.
+        match path.as_bytes().last() {
+            Some(b's') => {
+                self.generators |= [".gen.js", ".gen.mjs", ".gen.ts", ".gen.mts"]
+                    .iter()
+                    .any(|suffix| path.ends_with(suffix))
+            }
+            Some(b'l' | b'L') => {
+                self.models |= path.ends_with(".bbmodel");
+                self.yaml |= path.rsplit_once('.').is_some_and(|(_, ext)| is_yaml(ext));
+            }
+            _ => {}
         }
     }
 
@@ -572,24 +578,109 @@ fn is_yaml(extension: &str) -> bool {
 /// [`is_transformed`].
 pub const TRANSFORMED_KEY: &str = "$transformed";
 
+// A completion checks the entire buffer, usually with no '$' anywhere.
+// Search for that byte first, and inspect only candidates after a quote.
+fn dollar_names(source: &str) -> impl Iterator<Item = &str> {
+    memchr::memchr_iter(b'$', source.as_bytes())
+        .filter(|&i| i > 0 && source.as_bytes()[i - 1] == b'"')
+        .map(|i| &source[i..])
+}
+
 /// Whether a build may add members to the JSON in `source`: it has transformer
 /// statements (`@extend`), or a member a plugin replaces (`$component:…`).
 pub fn is_transformed(source: &str) -> bool {
-    source
-        .match_indices("\"$")
-        .any(|(at, _)| !source[at..].starts_with("\"$schema\""))
+    dollar_names(source).any(|name| !name.starts_with("$schema\""))
         || salp_json::parse_top_level_comment(source)
+            .map_or(true, |statements| !statements.is_empty())
+}
+
+/// Detect directives in a revision without joining the document. Only
+/// a quote immediately before a dollar and the schema exception can
+/// straddle a boundary. Both are ASCII, so an invalid end offset cannot
+/// be the end of the exception.
+pub fn is_transformed_revision(source: &salp_json::Revision) -> bool {
+    if let Some(text) = source.contiguous() {
+        return is_transformed(text);
+    }
+    let mut offset = 0;
+    let mut quoted = false;
+    let mut found = false;
+    source.for_each_chunk(|chunk| {
+        if found {
+            return;
+        }
+        let bytes = chunk.as_bytes();
+        for i in memchr::memchr_iter(b'$', bytes) {
+            if !(if i == 0 { quoted } else { bytes[i - 1] == b'"' }) {
+                continue;
+            }
+            let schema = "$schema\"";
+            let at = offset + i;
+            if !chunk[i..].starts_with(schema)
+                && (bytes.len() - i >= schema.len()
+                    || source.read(at..at + schema.len(), |s| s == schema) != Some(true))
+            {
+                found = true;
+                return;
+            }
+        }
+        quoted = bytes.last() == Some(&b'"');
+        offset += bytes.len();
+    });
+    found
+        || salp_json::parse_revision_comment(source)
             .map_or(true, |statements| !statements.is_empty())
 }
 
 /// [`is_transformed`] for JSON UI, where `$name` members are variables: only
 /// statements and members a plugin can replace (`$component:…`) count.
 pub fn is_transformed_ui(source: &str) -> bool {
-    source.match_indices("\"$").any(|(at, _)| {
-        let name = source[at + 1..].split('"').next().unwrap_or_default();
+    dollar_names(source).any(|name| {
+        let name = name.split('"').next().unwrap_or_default();
         name.contains(':') || name == "$component_definition"
     }) || salp_json::parse_top_level_comment(source)
         .map_or(true, |statements| !statements.is_empty())
+}
+
+#[test]
+fn split_directives_match_contiguous_detection() {
+    for input in [
+        " // salp-ignore-file a/b\r\n/* @import(./雪) */ {}",
+        "/* salp-ignore-file a/b */\r\n/* @omit */ {}",
+        "/* @import(",
+        r#"{"$schema":"é","雪":"😀$name"}"#,
+        r#"{"$schema":"é","$name":"😀"}"#,
+        r#"{"$schem雪":"é"}"#,
+    ] {
+        let text = format!("{input}{}", " ".repeat(8192));
+        let original = salp_json::Revision::from(text.as_str());
+        for (at, ch) in input.char_indices() {
+            let split = original
+                .replace(at..at + ch.len_utf8(), &ch.to_string())
+                .unwrap();
+            assert_eq!(
+                is_transformed_revision(&split),
+                is_transformed(&text),
+                "{input} at {at}"
+            );
+            assert!(split.contiguous().is_none());
+        }
+    }
+}
+
+#[test]
+fn dollar_candidates_preserve_schema_and_ui_rules() {
+    for (text, transformed, ui) in [
+        (r#"{"$schema":"é","$schema":"雪"}"#, false, false),
+        (r#"{"雪":"a$b"}"#, false, false),
+        (r#"{"$schemaExtra":true}"#, true, false),
+        (r#"{"$label":"text"}"#, true, false),
+        (r#"{"$schema":"a","$component:demo":{}}"#, true, true),
+        (r#"{"$component_definition":{}}"#, true, true),
+    ] {
+        assert_eq!(is_transformed(text), transformed, "{text}");
+        assert_eq!(is_transformed_ui(text), ui, "{text}");
+    }
 }
 
 /// `relative` below its subpack (`subpacks/<name>/…`), which mirrors its pack.
@@ -1304,31 +1395,33 @@ impl BedrockSchemaContext {
         empty: bool,
         document: Option<&salp_json::JsonDocument>,
     ) -> bool {
+        // Open files can supply names even before the project index is ready.
+        if !self.indexed {
+            return true;
+        }
         if let Some(path) = &query.path {
-            return !self.indexed
-                || (self.build != BuildState::Complete && self.unbuilt.may_write(path));
+            return self.build != BuildState::Complete && self.unbuilt.may_write(path);
         }
         // Without a finished build, names other files define are not all the
         // names there are. Nor are those of one owner its file may extend.
         if !empty && query.owned_by.is_none() && self.build != BuildState::Failed {
             return false;
         }
-        !self.indexed
-            || match query.scope {
-                QueryScope::Project => {
-                    let users = query.used_by.iter().flat_map(|used_by| &used_by.kinds);
-                    std::iter::once(&query.kind)
-                        .chain(users)
-                        .any(|kind| self.may_change(kind))
-                }
-                QueryScope::Document => {
-                    !self.recorded_document_kind(&query.kind)
-                        || self.template
-                        || (self.build != BuildState::Complete
-                            && document.is_none_or(|document| is_transformed(document.source())))
-                }
-                _ => self.active.is_none(),
+        match query.scope {
+            QueryScope::Project => {
+                let users = query.used_by.iter().flat_map(|used_by| &used_by.kinds);
+                std::iter::once(&query.kind)
+                    .chain(users)
+                    .any(|kind| self.may_change(kind))
             }
+            QueryScope::Document => {
+                !self.recorded_document_kind(&query.kind)
+                    || self.template
+                    || (self.build != BuildState::Complete
+                        && document.is_none_or(|document| is_transformed(document.source())))
+            }
+            _ => self.active.is_none(),
+        }
     }
 
     /// Whether the files hold every output of a finished build.
@@ -3405,6 +3498,29 @@ mod tests {
     fn project(context: &BedrockSchemaContext, mut schema: Value, validation: bool) -> Value {
         project_schema(&mut schema, context, validation).unwrap();
         schema
+    }
+
+    #[test]
+    fn unbuilt_paths_preserve_extension_case_and_generator_boundaries() {
+        for extension in ["js", "ts", "mjs", "mts"] {
+            assert!(is_unbuilt_source(&format!("BP/name.gen.{extension}")));
+            assert!(!is_unbuilt_source(&format!(
+                "BP/name.gen/other.{extension}"
+            )));
+        }
+        for path in ["a.bbmodel", "a.YaMl", ".yml", "dir.b/b.YML"] {
+            assert!(is_unbuilt_source(path), "{path}");
+        }
+        for path in [
+            "",
+            "a.BBMODEL",
+            "name.gen.TS",
+            "yml",
+            "a.json",
+            "a.mcfunction",
+        ] {
+            assert!(!is_unbuilt_source(path), "{path}");
+        }
     }
 
     #[test]

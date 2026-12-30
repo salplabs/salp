@@ -14,6 +14,7 @@ import type { ParticlePreviewContext } from '~/shared/preview/previewContext'
 import { assetPathsMatch } from '~/shared/preview/assetStore'
 import { resolveParticleDocument } from '../../shared/particleDocuments'
 import type { LinkedFiles } from '~/workbench/editor/linkedFiles'
+import { createQuietRevision } from './quietRevision'
 import { createParticleStageRun, type FiredEffect, type LocatorTrack } from './particleStageScene'
 import { TRACE_LIMIT_SECONDS, particleTraceInput } from './particleTraces'
 
@@ -79,6 +80,9 @@ export function createParticleParts(options: {
   const covered = createSignal<ParticleBounds | null>(null)
   /** When the last linked effect is over; looping ones do not count. */
   const lastEnd = createSignal(0)
+  /** Whether the bounds cover all linked effects that could be found. */
+  const settled = createSignal(false)
+  const revision = createQuietRevision(options.context)
   let generation = 0
   let timer: ReturnType<typeof setTimeout> | null = null
 
@@ -96,16 +100,29 @@ export function createParticleParts(options: {
     const links: Link[] = []
     async function visit(parent: Node) {
       const effect = readParticleEffect(parent.source)
+      const references = new Set<string>()
+      for (const event of effect.events)
+        for (const action of event.actions)
+          if (action.kind === 'particle' && action.effect.trim()) references.add(action.effect)
+      if (!references.size || found.length >= PART_LIMIT) return
+      const documents = new Map(
+        await Promise.all(
+          Array.from(references, async reference => {
+            const document = await resolveParticleDocument(
+              { ...context, ...context.entities },
+              reference,
+              parent.path ?? undefined
+            )
+            return [reference, document] as const
+          })
+        )
+      )
       for (const event of effect.events)
         for (const action of event.actions) {
           if (action.kind !== 'particle' || found.length >= PART_LIMIT) continue
           const reference = action.effect
           if (!reference.trim()) continue
-          const document = await resolveParticleDocument(
-            { ...context, ...context.entities },
-            reference,
-            parent.path ?? undefined
-          )
+          const document = documents.get(reference)
           const id = document?.path ?? reference
           if (!links.some(link => link.from === parent.id && link.reference === reference))
             links.push({ from: parent.id, to: id, reference })
@@ -179,7 +196,8 @@ export function createParticleParts(options: {
           run: createParticleStageRun(settings, locator),
           anchor: new Group(),
           fired,
-          duration: Math.min(TRACE_LIMIT_SECONDS, duration + 1)
+          duration: Math.min(TRACE_LIMIT_SECONDS, duration + 1),
+          isCurrent: current
         })
       )
       if (!current()) return null
@@ -239,17 +257,18 @@ export function createParticleParts(options: {
       runs[1](timed?.runs ?? {})
       covered[1](timed?.bounds ?? null)
       lastEnd[1](timed?.end ?? 0)
+      settled[1](!!source && (found.length === 1 || !!trace))
     } catch {
+      if (current()) settled[1](true)
       // The stage reports what is wrong with the effect; keep the last list.
     }
   }
 
   createEffect(
     () => {
-      const context = options.context()
       return [
-        context,
-        context?.revision?.(),
+        options.context(),
+        revision(),
         options.path(),
         options.source(),
         options.trace(),
@@ -261,6 +280,7 @@ export function createParticleParts(options: {
     },
     () => {
       if (timer) clearTimeout(timer)
+      settled[1](false)
       timer = setTimeout(() => {
         timer = null
         void untrack(update)
@@ -279,6 +299,7 @@ export function createParticleParts(options: {
     linked: () => parts[0]().length > 1,
     run: (id: string): ParticlePartRun | null => runs[0]()[id] ?? null,
     bounds: covered[0],
+    settled: settled[0],
     lastEnd: lastEnd[0]
   }
 }

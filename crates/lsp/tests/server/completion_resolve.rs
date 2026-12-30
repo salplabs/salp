@@ -250,3 +250,120 @@ fn script_items_carry_a_handle_and_stay_resolvable_while_typing() {
     let forgotten = server.handle_deferred(request(4, "completionItem/resolve", item.clone()));
     assert_eq!(forgotten[0]["result"], item);
 }
+
+fn property_menu(defaults: Value, source: &str, encoded: bool) -> (Dispatcher, Value) {
+    let mut server = Dispatcher::try_new().unwrap();
+    server.handle(request(1, "initialize", json!({
+        "capabilities":{"textDocument":{"completion":{"completionList":{"itemDefaults":defaults}}}}
+    })));
+    server.handle_deferred(notification(
+        "textDocument/didOpen",
+        json!({
+            "textDocument":{"uri":MANIFEST_JSON_URI,"languageId":"jsonc","version":1,"text":source}
+        }),
+    ));
+    let request = request(
+        2,
+        "textDocument/completion",
+        json!({
+            "textDocument":{"uri":MANIFEST_JSON_URI},"position":{"line":1,"character":2}
+        }),
+    );
+    let response = if encoded {
+        server
+            .handle_deferred_encoded(request)
+            .remove(0)
+            .into_value()
+    } else {
+        server.handle_deferred(request).remove(0)
+    };
+    (server, response["result"].clone())
+}
+
+#[test]
+fn completion_defaults_preserve_every_edit_and_command() {
+    for (source, format) in [("{\n  \n}", 2), ("{\n  \"\": 1\n}", 1)] {
+        let (_, legacy) = property_menu(json!(["commitCharacters"]), source, false);
+        let expected = legacy.as_array().unwrap();
+        assert!(!expected.is_empty());
+        for (range, insert) in [(true, false), (false, true), (true, true)] {
+            let mut fields = Vec::new();
+            if range {
+                fields.push("editRange");
+            }
+            if insert {
+                fields.push("insertTextFormat");
+            }
+            let (_, result) = property_menu(json!(fields), source, true);
+            assert_eq!(result, property_menu(json!(fields), source, false).1);
+            let defaults = &result["itemDefaults"];
+            assert_eq!(result["isIncomplete"], false);
+            assert_eq!(defaults.get("editRange").is_some(), range);
+            assert_eq!(defaults.get("insertTextFormat").is_some(), insert);
+            let mut items = result["items"].as_array().unwrap().clone();
+            for item in &mut items {
+                assert_eq!(item.get("insertTextFormat").is_none(), insert);
+                assert_eq!(item.get("textEdit").is_none(), range);
+                assert_eq!(item.get("textEditText").is_some(), range);
+                if range {
+                    let text = item
+                        .as_object_mut()
+                        .unwrap()
+                        .remove("textEditText")
+                        .unwrap();
+                    item["textEdit"] = json!({"range":defaults["editRange"],"newText":text});
+                }
+                if insert {
+                    item["insertTextFormat"] = defaults["insertTextFormat"].clone();
+                }
+                assert_eq!(item["insertTextFormat"], format);
+            }
+            assert_eq!(&items, expected);
+        }
+    }
+}
+
+#[test]
+fn unexpanded_completion_resolves_and_survives_stale_requests() {
+    let (mut server, list) =
+        property_menu(json!(["editRange", "insertTextFormat"]), "{\n  \n}", true);
+    let item = list["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|i| i["label"] == "format_version")
+        .unwrap();
+    assert_eq!(item["command"]["command"], "editor.action.triggerSuggest");
+    let resolve = request(3, "completionItem/resolve", item.clone());
+    let resolved = server
+        .handle_deferred_encoded(resolve.clone())
+        .remove(0)
+        .into_value();
+    let result = &resolved["result"];
+    assert_eq!(
+        result["textEdit"]["range"],
+        list["itemDefaults"]["editRange"]
+    );
+    assert_eq!(result["textEdit"]["newText"], item["textEditText"]);
+    assert_eq!(result["insertTextFormat"], 2);
+    assert_eq!(result["command"], item["command"]);
+    assert_eq!(result["documentation"]["kind"], "markdown");
+    server.handle_deferred(notification(
+        "textDocument/didChange",
+        json!({
+            "textDocument":{"uri":MANIFEST_JSON_URI,"version":2},"contentChanges":[{"text":"{}"}]
+        }),
+    ));
+    assert_eq!(&server.handle_deferred(resolve.clone())[0]["result"], item);
+    server.handle_deferred(notification(
+        "textDocument/didClose",
+        json!({"textDocument":{"uri":MANIFEST_JSON_URI}}),
+    ));
+    assert_eq!(
+        &server
+            .handle_deferred_encoded(resolve)
+            .remove(0)
+            .into_value()["result"],
+        item
+    );
+}

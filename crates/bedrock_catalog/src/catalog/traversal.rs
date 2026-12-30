@@ -1106,7 +1106,10 @@ impl BedrockCatalog {
         if !self.admits_format(schema) {
             return;
         }
-        properties.checkpoint();
+        if properties.stopped() {
+            *budget = 0;
+            return;
+        }
         if !consume_schema_property_traversal_budget(budget, depth) {
             return;
         }
@@ -1595,7 +1598,10 @@ impl BedrockCatalog {
         if !self.admits_format(schema) {
             return;
         }
-        properties.checkpoint();
+        if properties.stopped() {
+            *budget = 0;
+            return;
+        }
         if !consume_schema_property_traversal_budget(budget, depth) {
             return;
         }

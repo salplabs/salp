@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import type { ProjectCatalogEntry } from '@salpland/ide-runtime/protocol'
 import { BUILT_IN_PROFILES } from '~/shared/buildProfiles'
 import { whenSettled } from '~/runtime/settled'
 import { createTestProjectWorkspace } from '../../test/projectWorkspace'
@@ -8,11 +9,13 @@ import { afterEach, describe, expect, it, vi } from 'vite-plus/test'
 import { openDocumentationUrl } from '@salpland/ide-runtime/browser/shell'
 import { DOCUMENTATION_LINKS } from '~/utils/documentationLinks'
 import {
+  keybindsConflict,
   resolveAction,
   type ActionContext,
   type IdeAction,
   type IdeActionGroup
 } from '~/utils/actions'
+import { configurableEditorCommandMetadata } from '~/workbench/codeEditor/editorKeymapMetadata'
 import { createLifetime } from '~/runtime/owner'
 import { menuSectionsFromEntries } from '~/utils/contextMenu'
 import { launchMinecraft, openMinecraftWorld } from '@salpland/ide-runtime/browser/shell'
@@ -94,6 +97,9 @@ function setup(
   > = {},
   runtimeKind: 'tauri' | 'web' = 'web'
 ) {
+  const [catalogProjects, setCatalog] = createSignal<ProjectCatalogEntry[]>([])
+  const openRecentProject = vi.fn()
+  const showLibrary = vi.fn()
   const project = createTestProjectWorkspace<{ id: string } | null>({ id: 'project' })
   const editor = createSignal<IdeEditorActionsHandle | null>(null)
   const build = { runBuild: vi.fn(async () => {}), rebuild: vi.fn(async () => {}) }
@@ -104,7 +110,7 @@ function setup(
       ...fileActions,
       workspace: {
         ...project,
-        catalogProjects: () => [],
+        catalogProjects,
         openFolder: vi.fn(async () => {}),
         runtimeKind: () => runtimeKind
       } as unknown as IdeAppActionsOptions['workspace'],
@@ -117,9 +123,9 @@ function setup(
       openProjectCreation: vi.fn(),
       toggleSidebarPane: vi.fn(),
       sidebarContent: createSignal(null)[0],
-      openRecentProject: vi.fn(),
+      openRecentProject,
       toggleConsole: vi.fn(),
-      showLibrary: vi.fn(),
+      showLibrary,
       openCommandBar: vi.fn(),
       openConsole: vi.fn(),
       findInFiles: vi.fn(),
@@ -136,7 +142,7 @@ function setup(
     })
   )
   flush()
-  return { ...result, project, editor, build }
+  return { ...result, project, editor, build, setCatalog, openRecentProject, showLibrary }
 }
 
 /** The actions read the focus and the selection once for all events of a task. */
@@ -347,6 +353,23 @@ describe('tab menu application action', () => {
       primary: true,
       alt: true
     })
+  })
+})
+
+describe('shortcuts shared with the code editor', () => {
+  it('has no editor default on the keys of an application command', () => {
+    const conflicts = setup()
+      .ideActions.registry.list()
+      .flatMap(({ id, defaultKeybind }) =>
+        configurableEditorCommandMetadata
+          .filter(command =>
+            [command.defaultKeybind, ...(command.aliases ?? [])].some(
+              bind => defaultKeybind && keybindsConflict(bind, defaultKeybind)
+            )
+          )
+          .map(command => `${command.id} takes the keys of ${id}`)
+      )
+    expect(conflicts).toEqual([])
   })
 })
 
@@ -750,6 +773,122 @@ function menuLabels(f: ReturnType<typeof setup>, label: string) {
         .map(item => item.label)
     : []
 }
+
+it.each(['web', 'tauri'] as const)(
+  'keeps favorite and recent project commands live on %s',
+  async runtime => {
+    const f = setup({}, {}, runtime)
+    const { registry } = f.ideActions
+    const project = (id: number, favorite = false): ProjectCatalogEntry => ({
+      id: String(id),
+      name: `Project ${id}`,
+      favorite,
+      lastOpenedAt: id,
+      createdAt: 0,
+      locationKey: `/projects/${id}`,
+      origin: runtime === 'tauri' ? 'native' : 'fsa-direct',
+      permission: id === 1 ? 'prompt' : id === 8 ? 'missing' : 'granted'
+    })
+    const menu = (label: string) => {
+      const context = f.actionContext()
+      const groups = registry.menuGroups(context)
+      const web =
+        menuSectionsFromEntries(groups.find(group => group.label === 'File')!.entries, context)
+          .flat()
+          .find(item => item.label === label)
+          ?.children?.flat() ?? []
+      const native = nativeMenuGroups(groups, context, true)
+        .find(group => group.label === 'File')!
+        .entries.find(entry => entry.type === 'submenu' && entry.label === label)
+      const nativeItems =
+        native?.type === 'submenu' ? native.entries.filter(entry => entry.type === 'action') : []
+      expect(nativeItems.map(item => [item.id, item.title])).toEqual(
+        web.map(item => [item.actionId, item.label])
+      )
+      return web
+    }
+    const names = (label: string) => menu(label).map(item => item.label)
+    expect(names('Favorites')).toEqual([])
+    expect(names('Open Recent')).toEqual(['Project Library'])
+    f.setCatalog([
+      project(1, true),
+      project(2),
+      project(3),
+      project(4),
+      project(5),
+      project(6),
+      project(7),
+      project(8, true)
+    ])
+    await whenSettled()
+    expect(names('Favorites')).toEqual(['Project 8', 'Project 1'])
+    expect(names('Open Recent')).toEqual([
+      'Project 7',
+      'Project 6',
+      'Project 5',
+      'Project 4',
+      'Project 3',
+      'Project Library'
+    ])
+    expect(menu('Favorites').map(item => item.description)).toEqual(['Missing', 'Needs access'])
+    await menu('Favorites')[1]!.onSelect?.()
+    expect(f.openRecentProject).toHaveBeenLastCalledWith('1')
+    expect(await f.ideActions.run('file.openRecent:8')).toBe(true)
+    expect(f.openRecentProject).toHaveBeenLastCalledWith('8')
+    expect(registry.get('file.openRecent:1')?.keywords).toContain('favorite')
+    f.setCatalog(previous =>
+      previous.map(entry =>
+        entry.id === '7'
+          ? { ...entry, favorite: true, name: 'Renamed' }
+          : { ...entry, favorite: false }
+      )
+    )
+    await whenSettled()
+    expect(names('Favorites')).toEqual(['Renamed'])
+    expect(names('Open Recent')).toEqual([
+      'Project 8',
+      'Project 6',
+      'Project 5',
+      'Project 4',
+      'Project 3',
+      'Project Library'
+    ])
+    expect(await f.ideActions.run('file.openRecent:1')).toBe(false)
+    expect(registry.get('file.openRecent:7')?.title).toBe('Renamed')
+    f.setCatalog(previous => previous.filter(entry => entry.id !== '7'))
+    await whenSettled()
+    expect(names('Favorites')).toEqual([])
+    expect(await f.ideActions.run('file.openRecent:7')).toBe(false)
+    await menu('Open Recent').at(-1)?.onSelect?.()
+    expect(f.showLibrary).toHaveBeenCalledOnce()
+  }
+)
+
+it('leads Open World with project worlds and keeps other commands reachable', async () => {
+  const f = setup(
+    { buildProfiles: () => [BUILT_IN_PROFILES[0]!] },
+    {
+      discoveredWorlds: () => [
+        { name: 'A', path: '/A', edition: 'stable', belongsToProject: false },
+        { name: 'Z', path: '/Z', edition: 'stable', belongsToProject: true }
+      ]
+    }
+  )
+  const entry = f.ideActions.registry
+    .menuGroups(f.actionContext())
+    .find(group => group.label === 'Run')
+    ?.entries.find(entry => entry.type === 'submenu' && entry.label === 'Open World')
+  expect(entry?.type === 'submenu' && entry.entries.slice(-2)).toMatchObject([
+    { type: 'action', action: { id: 'work.launchWorld:/Z' } },
+    {
+      type: 'submenu',
+      label: 'Show all worlds',
+      entries: [{ type: 'action', action: { id: 'work.launchWorld:/A' } }]
+    }
+  ])
+  expect(await f.ideActions.run('work.launchWorld:/A')).toBe(true)
+  expect(openMinecraftWorld).toHaveBeenLastCalledWith('A', 'stable')
+})
 
 it('opens the Minecraft and the worlds that the profile builds for', async () => {
   const targets = createSignal<string[]>(['minecraftPreview'])

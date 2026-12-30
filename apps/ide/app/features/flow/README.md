@@ -20,8 +20,8 @@ Solid doesn't take part in moving, zooming or typing. The pane has a `Cell` for 
 
 1. Pegea's document tells `FlowDocument` which part of the text changed.
 2. `Tape.update` reads the smallest object around it again and shifts everything behind it.
-3. `FlowDocument` updates the rows and wires of that object only.
-4. Catena uploads the slots that changed, in the next frame.
+3. `FlowDocument` updates the rows and wires of that object only. It makes no texts for them.
+4. Catena uploads the slots that changed, in the next frame. It asks `FlowDocument` what the cards on the screen say, which comes straight from the text.
 
 In an entity of 776 KB with 5,100 cards, that takes 0.03 ms for a value and 0.2 ms for a name.
 

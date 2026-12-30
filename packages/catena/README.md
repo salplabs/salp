@@ -80,12 +80,14 @@ A few lines put a graph on a page of your own in this repository:
 import { Graph, GraphView, heightOf, leftPin, rightPin, rowBits } from '@salpland/catena'
 
 const graph = new Graph()
+const names: string[] = []
 const EVENT = 1 // A type of pin
 
 function addCard(name: string, x: number, y: number) {
   const card = graph.addNode(0)
   graph.setRowCount(card, 1)
-  graph.setRow(graph.firstRow[card]!, graph.strings.id(name), 0, rowBits(EVENT, EVENT))
+  names[card] = name
+  graph.setRow(graph.firstRow[card]!, rowBits(EVENT, EVENT))
   graph.sizeNode(card, 240, heightOf(1))
   graph.moveNode(card, x, y)
   return graph.firstRow[card]!
@@ -95,7 +97,9 @@ const ageable = addCard('minecraft:ageable', 40, 40)
 const growUp = addCard('minecraft:ageable_grow_up', 380, 120)
 graph.connect(rightPin(ageable), leftPin(growUp))
 
-const view = new GraphView(graph, {
+// Only asked for rows on the screen. Call `graph.rewrite(card)` when a text changes.
+const texts = { label: (row: number) => names[graph.nodeOfRow(row)]!, detail: () => '' }
+const view = new GraphView(graph, texts, {
   legalTypes: () => 1 << EVENT,
   connect: (from, to) => graph.connect(from, to)
 })

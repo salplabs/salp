@@ -36,10 +36,12 @@ const ROLES = new Map<string, TokenRole>([
 /** Asks for the colors of what is visible, and keeps those of what was. */
 export class SemanticColors {
   readonly colors = new MarkSet()
-  private readonly roles: Uint8Array
-  private readonly found = new MarkBuffer()
-  private readonly refreshWindow: AfterPause<{ data: number[] } | null>
-  private readonly hide: () => void
+  readonly #roles: Uint8Array
+  readonly #found = new MarkBuffer()
+  readonly #refreshWindow: AfterPause<
+    import('./protocol').Result<'textDocument/semanticTokens/range'>
+  >
+  readonly #hide: () => void
 
   constructor(
     view: EditorView,
@@ -47,9 +49,9 @@ export class SemanticColors {
     connection: LspConnection,
     types: readonly string[]
   ) {
-    this.roles = Uint8Array.from(types, type => TOKEN_ROLES.indexOf(ROLES.get(type) ?? 'plain'))
-    this.hide = view.showColors(this.colors)
-    this.refreshWindow = new AfterPause(
+    this.#roles = Uint8Array.from(types, type => TOKEN_ROLES.indexOf(ROLES.get(type) ?? 'plain'))
+    this.#hide = view.showColors(this.colors)
+    this.#refreshWindow = new AfterPause(
       file,
       150,
       (text, from, to) =>
@@ -58,8 +60,10 @@ export class SemanticColors {
           range: rangeOf(text, from, to)
         }),
       (text, answer, from, to, first) => {
-        const { colors, found } = this
-        this.decode(text, answer?.data ?? [])
+        const colors = this.colors
+        const found = this.#found
+        found.clear()
+        if (answer?.data) this.#decode(text, answer.data, found)
         // The windows of one request belong together, so only the first makes room.
         if (first && colors.length + found.length >= MOST_COLORS) colors.clear()
         colors.replace(from, to + 1, found)
@@ -68,16 +72,15 @@ export class SemanticColors {
     )
   }
   refresh(): void {
-    this.refreshWindow.schedule(0)
+    this.#refreshWindow.schedule(0)
   }
   dispose(): void {
-    this.refreshWindow.dispose()
-    this.hide()
+    this.#refreshWindow.dispose()
+    this.#hide()
   }
 
-  private decode(text: Text, data: readonly number[]): void {
-    const { found, roles } = this
-    found.clear()
+  #decode(text: Text, data: ArrayLike<number>, found: MarkBuffer): void {
+    const roles = this.#roles
     let line = 0
     let start = 0
     let end = text.lineEnd(0)

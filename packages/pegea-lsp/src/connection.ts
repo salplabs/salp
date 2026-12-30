@@ -27,6 +27,12 @@ export interface ServerMessage {
 
 /** Carries messages to a language server and back, in order. */
 export interface Transport {
+  /** Optional in-process commands. False requests the ordinary JSON-RPC path. */
+  commands?: {
+    [M in keyof Notifications]?: (params: Notifications[M]) => boolean
+  } & {
+    [M in Method]?: (params: Params<M>, id: number) => boolean
+  }
   send(message: string, info: MessageInfo): void
   /**
    * Gets every message as an object, because everyone who listens then shares the work of parsing
@@ -215,11 +221,13 @@ export class LspConnection {
     this.#send(method, params, id)
   }
 
-  #send(method: string, params: object | { textDocument?: { uri: string } }, id?: number): void {
-    this.#transport!.send(JSON.stringify({ jsonrpc: '2.0', id, method, params }), {
+  #send(method: Method | keyof Notifications, params: any, id?: number): void {
+    const transport = this.#transport!
+    if (transport.commands?.[method]?.(params, id!)) return
+    transport.send(JSON.stringify({ jsonrpc: '2.0', id, method, params }), {
       method,
-      id: method === '$/cancelRequest' ? (params as { id: number }).id : id,
-      uri: 'textDocument' in params ? params.textDocument?.uri : undefined
+      id: method === '$/cancelRequest' ? params.id : id,
+      uri: params.textDocument?.uri
     })
   }
 

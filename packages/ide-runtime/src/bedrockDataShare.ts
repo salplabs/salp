@@ -3,24 +3,14 @@ import {
   BEDROCK_ASSET_CACHE,
   canUseCacheStorage,
   deleteDurableCache,
-  loadDurableAsset,
-  matchDurableAsset
+  loadDurableAsset
 } from './durableAssetCache'
 
 /**
- * Cross-worker Bedrock catalog bytes (~6.6MB).
- *
- * Dedicated workers each get their own module heap, so a per-worker
- * `fetch()` would download the catalog twice on build+LSP open. This module
- * coordinates a single network fetch via Cache Storage + Web Locks, and the
- * main thread can also push a transferable copy into each worker.
- *
- * Durable Cache Storage (`salp-bedrock-data-v1`) also survives page reloads;
- * see `durableAssetCache` and the PWA SW preserve list.
- *
- * WASM initialization stays worker-only; this path only moves bytes.
+ * In production, workers read the hashed catalog directly from Cache Storage.
+ * A Web Lock coalesces misses across workers. Without those APIs, the page
+ * still offers each worker a transferable copy from its own fetch.
  */
-
 export const BEDROCK_DATA_MESSAGE = 'salp/bedrock-data' as const
 export const BEDROCK_CACHE_NAME = BEDROCK_ASSET_CACHE
 const BEDROCK_FETCH_LOCK = 'salp-bedrock-data-fetch'
@@ -30,16 +20,8 @@ type BedrockDataMessage = {
   buffer: ArrayBuffer
 }
 
-let memoryBytes: Uint8Array | undefined
-let memoryPromise: Promise<Uint8Array> | undefined
-/**
- * Load state machine: `loadSharedBedrockBytes()` memoizes one in-flight attempt
- * (`memoryPromise`) that settles into `memoryBytes`. `shareGeneration` is bumped
- * by provide / invalidate / reset; an attempt that started under an older
- * generation was superseded, so it must neither overwrite provided bytes nor
- * clear them from its `.catch`.
- */
-let shareGeneration = 0
+// The promise itself owns the result and identifies the current attempt.
+let shared: Promise<Uint8Array> | undefined
 let receiverInstalled = false
 
 export function isBedrockDataMessage(data: unknown): data is BedrockDataMessage {
@@ -53,12 +35,10 @@ export function isBedrockDataMessage(data: unknown): data is BedrockDataMessage 
 
 /** Inject bytes from a transferable main-thread delivery (or tests). */
 export function provideSharedBedrockBytes(bytes: Uint8Array): void {
-  shareGeneration += 1
-  memoryBytes = bytes
-  memoryPromise = Promise.resolve(bytes)
+  shared = Promise.resolve(bytes)
 }
 
-async function networkOrCacheFetch(): Promise<Uint8Array> {
+async function fetchUnderLock(): Promise<Uint8Array> {
   // Production web + Vitest stubs use Cache Storage. Vite development bypasses
   // stable asset keys after rebuilds; Tauri uses its native asset / HTTP cache.
   if (canUseCacheStorage()) {
@@ -70,20 +50,13 @@ async function networkOrCacheFetch(): Promise<Uint8Array> {
     })
     return bytes
   }
-  const response = await fetch(bedrockDataUrl)
-  if (!response.ok) {
-    throw new Error(`Bedrock resource fetch failed (${response.status}): ${bedrockDataUrl}`)
+  const run = async () => {
+    const response = await fetch(bedrockDataUrl)
+    if (!response.ok) {
+      throw new Error(`Bedrock resource fetch failed (${response.status}): ${bedrockDataUrl}`)
+    }
+    return new Uint8Array(await response.arrayBuffer())
   }
-  return new Uint8Array(await response.arrayBuffer())
-}
-
-async function fetchUnderLock(): Promise<Uint8Array> {
-  // loadDurableAsset already locks when Cache Storage is active; keep a
-  // lock around the plain-fetch fallback for concurrent callers.
-  if (canUseCacheStorage()) {
-    return networkOrCacheFetch()
-  }
-  const run = () => networkOrCacheFetch()
   const locks = typeof navigator !== 'undefined' ? navigator.locks : undefined
   if (locks && typeof locks.request === 'function') {
     return locks.request(BEDROCK_FETCH_LOCK, run)
@@ -91,58 +64,34 @@ async function fetchUnderLock(): Promise<Uint8Array> {
   return run()
 }
 
-/**
- * Resolve Bedrock catalog bytes once per browsing context.
- * Prefer memory → Cache Storage → coordinated network fetch.
- */
+/** Share concurrent initialization. A delivery or reset supersedes an older read. */
 export function loadSharedBedrockBytes(): Promise<Uint8Array> {
-  if (memoryBytes) return Promise.resolve(memoryBytes)
-  if (memoryPromise) return memoryPromise
-  const startedAt = shareGeneration
-  const attempt = (async () => {
-    try {
-      if (canUseCacheStorage()) {
-        const cached = await matchDurableAsset(BEDROCK_CACHE_NAME, bedrockDataUrl)
-        if (cached) {
-          if (shareGeneration !== startedAt) {
-            // provide / invalidate won while we were reading Cache Storage
-            return memoryBytes ?? loadSharedBedrockBytes()
-          }
-          memoryBytes = cached
-          return cached
-        }
-      }
-      const bytes = await fetchUnderLock()
-      if (shareGeneration !== startedAt) {
-        return memoryBytes ?? loadSharedBedrockBytes()
-      }
-      memoryBytes = bytes
+  if (shared) return shared
+  const attempt: Promise<Uint8Array> = fetchUnderLock().then(
+    bytes => {
+      if (shared !== attempt) return loadSharedBedrockBytes()
+      // The loader holds the bytes until Rust takes ownership. Later artifacts
+      // can read the durable copy without pinning a second copy in every heap.
+      if (workersShareStorage()) shared = undefined
       return bytes
-    } catch (error) {
-      if (shareGeneration !== startedAt) {
-        // Ignore late failure once provide/invalidate superseded this attempt.
-        return memoryBytes ?? loadSharedBedrockBytes()
-      }
+    },
+    error => {
+      if (shared !== attempt) return loadSharedBedrockBytes()
+      shared = undefined
       throw error
     }
-  })()
-  memoryPromise = attempt
-  void attempt.catch(() => {
-    // Only clear when this attempt still owns the slot and provide/invalidate
-    // did not bump the generation (would leave provided bytes intact).
-    if (memoryPromise === attempt && shareGeneration === startedAt) {
-      memoryPromise = undefined
-      memoryBytes = undefined
-    }
-  })
+  )
+  shared = attempt
   return attempt
+}
+
+function workersShareStorage(): boolean {
+  return canUseCacheStorage() && typeof navigator !== 'undefined' && !!navigator.locks?.request
 }
 
 /** Drop memoized / cached bytes so the next load retries (e.g. bad checksum). */
 export async function invalidateSharedBedrockBytes(): Promise<void> {
-  shareGeneration += 1
-  memoryBytes = undefined
-  memoryPromise = undefined
+  shared = undefined
   await deleteDurableCache(BEDROCK_CACHE_NAME)
 }
 
@@ -156,6 +105,7 @@ export async function cloneBedrockBufferForTransfer(): Promise<ArrayBuffer> {
 
 /** Main thread: push a transferable catalog copy into a newly spawned worker. */
 export function deliverBedrockDataToWorker(worker: Worker): void {
+  if (workersShareStorage()) return
   void cloneBedrockBufferForTransfer()
     .then(buffer => {
       try {
@@ -194,9 +144,7 @@ export function installWorkerBedrockDataReceiver(): void {
 
 /** Clear in-memory memos (and optionally Cache Storage), e.g. between tests. */
 export async function resetBedrockDataShare(options?: { clearCache?: boolean }): Promise<void> {
-  shareGeneration += 1
-  memoryBytes = undefined
-  memoryPromise = undefined
+  shared = undefined
   if (options?.clearCache) {
     await deleteDurableCache(BEDROCK_CACHE_NAME)
   }

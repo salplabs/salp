@@ -23,11 +23,7 @@ export function resolveEditorActionEntries(group: EditorActionGroup): EditorActi
   const result: EditorActionEntry[] = []
   for (const entry of entries) {
     if ('type' in entry) {
-      if (entry.type === 'search') {
-        result.push(entry)
-      } else if (result.length > 0 && isContentEntry(result[result.length - 1]!)) {
-        result.push(entry)
-      }
+      if (result.length && !('type' in result[result.length - 1]!)) result.push(entry)
       continue
     }
     if (entry.surfaces?.tabBar === false) continue
@@ -36,11 +32,6 @@ export function resolveEditorActionEntries(group: EditorActionGroup): EditorActi
   const last = result.at(-1)
   if (last && 'type' in last && last.type === 'divider') result.pop()
   return result
-}
-
-/** Actions and search fields; dividers only separate them. */
-function isContentEntry(entry: EditorActionEntry): boolean {
-  return !('type' in entry) || entry.type === 'search'
 }
 
 export {

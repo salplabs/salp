@@ -42,7 +42,7 @@ impl InputFile {
 
     pub(crate) fn into_content(self) -> salp_workspace::SourceContent {
         match self.shared {
-            Some(source) => source.into(),
+            Some(source) => source,
             None => salp_workspace::SourceContent::from(self.owned),
         }
     }
@@ -273,7 +273,7 @@ pub(crate) async fn capture_build_snapshot(
     let inventory = sources.shared_file_states();
     let inventory = inventory.as_map();
     let mut previous = inventory.iter().peekable();
-    let mut effective = snapshot.sources().iter().peekable();
+    let mut effective = snapshot.entries().peekable();
     let mut states = Vec::with_capacity(kept.len());
     for (path, modified_ns) in &kept {
         let Some(content) = advance_to(&mut effective, path) else {
@@ -287,10 +287,11 @@ pub(crate) async fn capture_build_snapshot(
         // Only attach filesystem metadata here; do not hash the same bytes twice.
         let mut file_state = advance_to(&mut previous, path)
             .cloned()
-            .unwrap_or_else(|| source_state_from_bytes(content.bytes(), *modified_ns, None));
+            .unwrap_or_else(|| super::fingerprint::source_state_from_source(content, *modified_ns));
         file_state.modified_ns = *modified_ns;
         states.push((path.clone(), file_state));
     }
+    drop(effective);
     // Overlay entries outside the build keep their state; other stale
     // entries drop out.
     for path in overlays.keys() {
@@ -418,7 +419,7 @@ pub(crate) fn load_inputs_parallel(
                         pipeline.registry(),
                         loader,
                         &input.path,
-                        input.bytes,
+                        salp_pipeline::TransformerSource::Bytes(input.bytes),
                         files,
                         &mut loaded,
                     )?;
@@ -431,7 +432,7 @@ pub(crate) fn load_inputs_parallel(
 
 /// Provenance is checked before selecting a pure query, including builtin-name overrides.
 pub(crate) fn query_load(
-    capture: &SourceCapture,
+    capture: &mut SourceCapture,
     registry: &salp_pipeline::PluginRegistry,
     loader: Option<&LoaderConfig>,
     path: &Utf8Path,
@@ -457,11 +458,11 @@ pub(crate) fn query_builtin(
     .filter(|builtin| builtin.capabilities().query_owned)
 }
 
-/// Load `file`, authored or generated, through the memoized query of its
-/// pure builtin loader; `None` for a loader that runs on the host. `files` are
-/// the project files reading transformers get as arguments.
+/// Load `file`, authored or generated, through its pure builtin loader;
+/// `None` for a loader that runs on the host. `files` are the project files
+/// reading transformers get as arguments.
 pub(crate) fn query_load_file(
-    capture: &SourceCapture,
+    capture: &mut SourceCapture,
     registry: &salp_pipeline::PluginRegistry,
     loader: Option<&LoaderConfig>,
     path: &Utf8Path,
@@ -473,13 +474,13 @@ pub(crate) fn query_load_file(
         return Ok(None);
     };
     let options = capture.loader_options(loader);
-    let mut output = super::salsa_slice::query_file(capture, file, builtin, mode, options)?;
+    let mut output = capture.load(file, builtin, mode, options)?;
     if let Some(loader) = loader {
         finish_load(
             registry,
             loader,
             path,
-            file.content(capture.db()).as_bytes(),
+            salp_pipeline::TransformerSource::Text(file.revision(capture.db())),
             files,
             &mut output,
         )?;
@@ -494,7 +495,7 @@ pub(crate) fn finish_load(
     registry: &salp_pipeline::PluginRegistry,
     loader: &LoaderConfig,
     path: &Utf8Path,
-    source: &[u8],
+    source: salp_pipeline::TransformerSource<'_>,
     files: &salp_pipeline::TransformerReads<'_>,
     output: &mut LoadOutput,
 ) -> Result<(), BuildError> {
@@ -709,9 +710,9 @@ pub(crate) async fn process_virtual_inputs(
             )));
         }
 
-        // Generated text loads like authored text: through the memoized
-        // query of a pure builtin, from an input that keeps its identity,
-        // so an unchanged file reuses its parse and loaded result.
+        // Generated text loads like authored text: through a pure builtin,
+        // from an input that keeps its identity, so an unchanged file reuses
+        // its parse and loaded result.
         let text = std::str::from_utf8(&work.bytes)
             .ok()
             .filter(|_| query_builtin(pipeline.registry(), Some(loader)).is_some());
@@ -766,7 +767,7 @@ pub(crate) async fn process_virtual_inputs(
             pipeline.registry(),
             loader,
             &path,
-            &work.bytes,
+            salp_pipeline::TransformerSource::Bytes(&work.bytes),
             files,
             &mut loaded,
         )?;
@@ -933,7 +934,7 @@ pub(crate) fn insert_virtual_node(
 /// Whether `loaded` is what `prior` was loaded from, by `root` and `loader`.
 fn emits_same(prior: &ModuleNode, root: &Utf8Path, loader: &str, loaded: &LoadOutput) -> bool {
     let same_content = match (&prior.source_content, &loaded.content) {
-        // A memoized load hands back the same document.
+        // A retained load hands back the same document.
         (
             ModuleContent::Document { document: a, .. },
             ModuleContent::Document { document: b, .. },
@@ -1249,14 +1250,10 @@ mod tests {
                     .iter()
                     .map(|(path, state)| (path.as_str(), state))));
             let (capture, actual) = disk.materialize();
-            assert_eq!(actual.snapshot.sources(), expected.snapshot.sources());
+            assert!(actual.snapshot.entries().eq(expected.snapshot.entries()));
             assert_eq!(
                 capture.file_states().as_map(),
                 retained.file_states().as_map()
-            );
-            assert_eq!(
-                capture.inventory().is_some(),
-                retained.inventory().is_some()
             );
             assert!(capture
                 .files()

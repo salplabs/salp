@@ -33,6 +33,7 @@ fn unknown_in(analysis: &Analysis, uri: &str, open: bool) -> Vec<String> {
         .into_iter()
         .filter(|finding| finding.rule == "std/schema/unknown-reference")
         .map(|finding| {
+            assert_eq!(finding.severity, crate::Severity::Error);
             // `Expected …; found "name"…` or `"name" is not defined…`.
             let message = &finding.message;
             let from = message.find("found \"").map_or(1, |at| at + 7);
@@ -191,9 +192,10 @@ fn captured_projects_keep_the_sources_only_a_build_reads() {
 
 #[test]
 fn nothing_is_reported_without_a_project_index() {
+    // The open file already supplies one group, but the project isn't loaded.
     let source = looted("loot_tables/entities/nope.json").replace(
         r#""components""#,
-        r#""events":{"demo:grow":{"add":{"component_groups":["demo:missing"]}}},"components""#,
+        r#""component_groups":{"demo:other":{}},"events":{"demo:grow":{"add":{"component_groups":["demo:missing"]}}},"components""#,
     );
     let uri = format!("{ROOT}/{GOBLIN}");
     let open = |analysis: &mut Analysis| {
@@ -1000,9 +1002,11 @@ fn names_in_server_controllers_belong_to_the_entities_that_run_them() {
 /// an animation spells it.
 #[test]
 fn declaring_a_reported_name_accepts_it() {
+    let rule = spawned("other:zombie");
     let run = "BP/functions/run.mcfunction";
     let animation = r#"{"format_version":"1.10.0","animations":{"animation.goblin.hit":{"animation_length":1,"timeline":{"0.0":["@s other:hit"]}}}}"#;
     for (run, source, expected) in [
+        (RULE, rule.as_str(), ("entities", "other:zombie")),
         (run, "function other:run", ("functions", "other/run")),
         (
             run,

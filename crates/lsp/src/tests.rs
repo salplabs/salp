@@ -1,6 +1,5 @@
 //! Protocol scheduling and integration tests over the public analysis boundary.
 use crate::dispatcher::Dispatcher;
-use crate::rpc::request_key;
 use crate::{WorkspaceFileEntry, WorkspaceSnapshot};
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
@@ -52,14 +51,14 @@ fn exhausted_budget_still_delivers_completed_semantic_requests() {
         None,
         web_time::Instant::now() + crate::schedulers::DIAGNOSTIC_DEBOUNCE,
     );
-    server
-        .semantic_tokens
-        .inject(salp_analysis::SemanticResult {
-            key: request_key(&json!(123)),
+    server.semantic_tokens.inject(
+        json!(123),
+        salp_analysis::SemanticResult {
             version: 1,
             tokens: Some(Box::new([0, 0, 1, 0, 0])),
             cancelled: Default::default(),
-        });
+        },
+    );
     let responses = server.poll_diagnostics_with_budget(false, Some(Duration::ZERO));
     assert_eq!(responses.len(), 1);
     assert_eq!(responses[0]["id"], 123);
@@ -103,7 +102,7 @@ fn queued_diagnostics_are_checked_against_project_generation_on_delivery() {
         version: 1,
         revision: stale_revision,
         findings: Some(Vec::new()),
-        source: std::sync::Arc::from(""),
+        source: "".into(),
         cancelled: Default::default(),
         lines: None,
     });
@@ -125,7 +124,7 @@ fn pending_project_updates_retain_completed_diagnostics() {
         version: 1,
         revision: server.analysis.project_revision(),
         findings: Some(Vec::new()),
-        source: std::sync::Arc::from(""),
+        source: "".into(),
         cancelled: Default::default(),
         lines: None,
     });
@@ -366,8 +365,7 @@ fn workspace_update_queues_index_changes_without_blocking() {
     };
     let mut server = Dispatcher::with_workspace(snapshot).unwrap();
     server.apply_workspace_file_change(relative, Some(new_source), None);
-    // apply_workspace_file_change syncs salsa immediately in the new model;
-    // pending host changes are drained.
+    // The change is visible to the next index read.
     let project = server.analysis.project_index().unwrap();
     let values = project
         .schema_context()
@@ -585,8 +583,7 @@ fn prepared_lint_never_blocks_an_edit_and_is_cancelled_by_it() {
     // Prepared jobs wait for a worker while the editor keeps typing.
     let stale = server.prepare_lint(&paths);
 
-    // A salsa write waits for every database handle; it must not wait for
-    // jobs that are only queued.
+    // Leave the jobs queued until the write completes.
     let (done, edited) = std::sync::mpsc::channel();
     let editor = std::thread::spawn(move || {
         server.apply_workspace_file_change(
@@ -964,6 +961,8 @@ fn closed_file_analysis_yields_to_typing() {
     assert_eq!(server.workspace_diagnostics.queued_and_in_flight().1, 0);
 
     // Once idle, jobs start; the next edit cancels them and requeues the files.
+    // Fast workers could finish every job within the poll that starts them.
+    server.workspace_diagnostics.hold_jobs();
     server.last_edit = None;
     let deadline = std::time::Instant::now() + Duration::from_secs(10);
     let mut in_flight = 0;
@@ -981,6 +980,7 @@ fn closed_file_analysis_yields_to_typing() {
     assert_eq!(in_flight_after, 0);
     assert!(queued >= in_flight);
     // Nothing is lost: once idle again, every file is analyzed.
+    server.workspace_diagnostics.release_jobs();
     server.last_edit = None;
     drain_published(&mut server);
     assert_eq!(server.workspace_diagnostics.queued_and_in_flight(), (0, 0));
@@ -1978,7 +1978,7 @@ fn json_editor_model_exposes_event_references_for_wiring() {
 
 #[cfg(not(target_arch = "wasm32"))]
 #[test]
-fn closing_cancels_jobs_before_committing_the_disk_version() {
+fn closing_cancels_overlay_jobs_and_restores_the_disk_version() {
     use std::sync::{
         atomic::{AtomicBool, Ordering},
         Arc,
@@ -2001,26 +2001,13 @@ fn closing_cancels_jobs_before_committing_the_disk_version() {
         version: 1,
         revision: server.analysis.project_revision(),
         findings: None,
-        source: std::sync::Arc::from(""),
+        source: "".into(),
         cancelled: Arc::clone(&cancelled),
         lines: None,
     });
-    // Simulate a queued job retaining a Salsa handle. A close must signal it
-    // before its input write, otherwise it waits until this bounded timeout.
-    let worker = std::thread::spawn(move || {
-        let deadline = std::time::Instant::now() + Duration::from_secs(5);
-        while !cancelled.load(Ordering::Acquire) && std::time::Instant::now() < deadline {
-            std::thread::sleep(Duration::from_millis(1));
-        }
-        let signalled = cancelled.load(Ordering::Acquire);
-        drop(job);
-        signalled
-    });
     server.handle(json!({"method":"textDocument/didClose", "params":{"textDocument":{"uri":uri}}}));
-    assert!(
-        worker.join().unwrap(),
-        "close must cancel before writing project inputs"
-    );
+    assert!(cancelled.load(Ordering::Acquire));
+    assert!(salp_analysis::run_diagnostics(job).findings.is_none());
     assert!(!server.analysis.is_open(uri));
     assert_eq!(
         server
@@ -2050,27 +2037,27 @@ fn cancelled_token_completion_does_not_consume_a_same_id_replacement() {
         None,
         web_time::Instant::now() + crate::schedulers::DIAGNOSTIC_DEBOUNCE,
     );
-    server
-        .semantic_tokens
-        .inject(salp_analysis::SemanticResult {
-            key: request_key(&json!(777)),
+    server.semantic_tokens.inject(
+        json!(777),
+        salp_analysis::SemanticResult {
             version: 1,
             tokens: Some(Box::new([0, 0, 1, 0, 0])),
             cancelled: Arc::new(AtomicBool::new(true)),
-        });
+        },
+    );
     let responses = server.poll_diagnostics_with_budget(false, Some(Duration::ZERO));
     assert!(responses
         .iter()
         .all(|response| response.get("id") != Some(&json!(777))));
     assert!(server.semantic_tokens.has_work());
-    server
-        .semantic_tokens
-        .inject(salp_analysis::SemanticResult {
-            key: request_key(&json!(777)),
+    server.semantic_tokens.inject(
+        json!(777),
+        salp_analysis::SemanticResult {
             version: 1,
             tokens: Some(Box::new([0, 0, 1, 5, 0])),
             cancelled: Default::default(),
-        });
+        },
+    );
     let responses = server.poll_diagnostics_with_budget(false, Some(Duration::ZERO));
     let response = responses
         .iter()

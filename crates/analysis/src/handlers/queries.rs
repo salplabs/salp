@@ -1,7 +1,7 @@
 //! Focused project computations shared by editor and service consumers.
 
 use crate::{
-    analysis::Analysis, documents::Language, jobs::JobContext, transformer::TransformerInfo,
+    analysis::Analysis, documents::Language, transformer::TransformerInfo,
 };
 use salp_editor_types::SchemaReferencePlace;
 use salp_json::{TextRange, TransformerArgument, TransformerComment as ParsedTransformerComment};
@@ -11,7 +11,7 @@ use std::{ops::Range, sync::Arc};
 /// Parsed source directives retain byte spans; adapters choose their position encoding.
 #[derive(Debug, Clone)]
 pub struct SourceTransformerComment {
-    pub source: Arc<str>,
+    pub source: salp_source::Revision,
     pub range: Range<usize>,
     pub error: Option<String>,
     pub statements: Vec<SourceTransformerStatement>,
@@ -100,19 +100,20 @@ impl Analysis {
         kind: &str,
         key: &str,
     ) -> Vec<SchemaReferencePlace> {
-        let context = JobContext::new(self, Some(uri), false);
-        let (Some(_), Some(file), Some(catalog)) = (
-            self.document_info(uri),
-            self.source_file(uri),
-            context.catalog,
-        ) else {
+        let workspace = self.project_input(uri);
+        let Some((document, input)) = self
+            .documents
+            .get(uri)
+            .and_then(|document| Some((document, document.input?)))
+        else {
             return Vec::new();
         };
+        let schema = crate::queries::active_schema(&self.db, workspace, input.file);
         crate::queries::schema_reference_places(
-            &context.db,
-            catalog,
-            context.workspace,
-            file,
+            &self.db,
+            input.file,
+            crate::queries::file_definition(&self.db, workspace, input.file),
+            &document.lineage.validation_context(schema),
             pointer,
             (kind, key),
         )
@@ -171,7 +172,7 @@ fn argument_text(value: &TransformerArgument) -> String {
 }
 
 /// The leading `/* … */` comment and its parsed transformer statements.
-fn transformer_comment(source: &Arc<str>) -> Option<SourceTransformerComment> {
+fn transformer_comment(source: &salp_source::Revision) -> Option<SourceTransformerComment> {
     let comment = ParsedTransformerComment::discover(source)?;
     let start = comment.range.start;
     let end = comment.range.end;
@@ -179,7 +180,7 @@ fn transformer_comment(source: &Arc<str>) -> Option<SourceTransformerComment> {
     let statements = syntax.statements;
     let error = syntax.errors.first().map(ToString::to_string);
     Some(SourceTransformerComment {
-        source: Arc::clone(source),
+        source: source.clone(),
         range: start..end,
         error,
         statements: statements

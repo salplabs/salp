@@ -100,7 +100,7 @@ async fn the_yaml_guest_loads_with_its_standalone_manifest() {
     let language = languages.detect("example.YML", "").unwrap();
     let projection = language
         .module
-        .project("num: 9007199254740993".into(), None)
+        .project("num: 9007199254740993", None)
         .unwrap();
     assert_eq!(
         projection

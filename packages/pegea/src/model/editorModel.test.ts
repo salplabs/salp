@@ -1,7 +1,7 @@
 import { expect, it } from 'vite-plus/test'
 import { json } from '../language/json'
 import { MarkSet } from '../marks/markSet'
-import { applyChanges, changesTo, mapPosition, type Changes } from './changes'
+import { changesTo, mapPosition, type Changes } from './changes'
 import { EditorDocument, UndoHistory } from './document'
 import { EditorModel } from './editorModel'
 import { createSelection, mapSelection, singleSelection, type Selection } from './selection'
@@ -274,7 +274,7 @@ it('finds the change between a text and a string', () => {
   for (const [before, after] of cases) {
     const text = Text.of(before)
     const changes = changesTo(text, after)
-    expect(applyChanges(text, changes).toString()).toBe(after)
+    expect(text.edit(changes).toString()).toBe(after)
     expect(changes.length).toBe(before === after ? 0 : 1)
   }
   const [change] = changesTo(Text.of(long), `${long.slice(0, 70_000)}TYPED${long.slice(70_000)}`)

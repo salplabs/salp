@@ -928,7 +928,10 @@ fn translation_lookups_match_a_merged_key_map() {
     let mut merged = BTreeMap::<String, Vec<BedrockTranslation>>::new();
     for file in &files {
         if file.path.to_ascii_lowercase().ends_with(".lang") {
-            let contribution = file_contribution(file, None);
+            let contribution = file_contribution(
+                &file.path,
+                std::sync::Arc::new(crate::LangDocument::parse(file.source.clone())),
+            );
             for entry in contribution
                 .translations
                 .iter()
@@ -1285,7 +1288,7 @@ fn serialized_sources_restore_the_existing_lightning_index_and_pack_roots() {
 }
 
 #[test]
-fn salsa_input_changes_match_a_fresh_snapshot() {
+fn session_changes_match_a_fresh_snapshot() {
     let settings = BedrockProjectSettings {
         namespace: Some("demo".into()),
         target_version: Some("1.21.0".into()),

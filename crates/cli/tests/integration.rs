@@ -176,38 +176,36 @@ fn builds_copy_files_without_a_loader() {
 }
 
 #[test]
-fn check_and_legacy_lint_preserve_reports_and_exit_status() {
-    let cwd = unique_test_dir("check-compatibility");
+fn check_preserves_reports_and_exit_status() {
+    let cwd = unique_test_dir("check-reports");
     copy_tree(
         &PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/testdata/builtins"),
         &cwd,
     );
-    for name in ["check", "lint"] {
-        let output = isolated(Command::new(binary_path()))
-            .args([name, "--category", "project", "--json", "--no-cache"])
-            .current_dir(&cwd)
-            .output()
-            .unwrap();
-        assert!(
-            output.status.success(),
-            "{name}: {}",
-            String::from_utf8_lossy(&output.stderr)
-        );
-        let report: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
-        assert_eq!(report["errors"], 0);
-        assert!(report["diagnostics"].is_array());
+    let output = isolated(Command::new(binary_path()))
+        .args(["check", "--category", "project", "--json", "--no-cache"])
+        .current_dir(&cwd)
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let report: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(report["errors"], 0);
+    assert!(report["diagnostics"].is_array());
 
-        let output = isolated(Command::new(binary_path()))
-            .args([name, "--config", "missing.json", "--json"])
-            .current_dir(&cwd)
-            .output()
-            .unwrap();
-        assert!(!output.status.success());
-        let report: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
-        assert_eq!(report["version"], 1);
-        assert_eq!(report["command"], name);
-        assert_eq!(report["success"], false);
-    }
+    let output = isolated(Command::new(binary_path()))
+        .args(["check", "--config", "missing.json", "--json"])
+        .current_dir(&cwd)
+        .output()
+        .unwrap();
+    assert!(!output.status.success());
+    let report: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(report["version"], 1);
+    assert_eq!(report["command"], "check");
+    assert_eq!(report["success"], false);
     fs::remove_dir_all(cwd).unwrap();
 }
 
@@ -1277,7 +1275,7 @@ fn ci_compares_a_pull_request_with_its_base() {
 }
 
 #[test]
-fn build_and_bundle_preserve_crlf_passthrough_bytes() {
+fn build_and_export_preserve_crlf_passthrough_bytes() {
     let cwd = unique_test_dir("crlf-passthrough");
     copy_tree(
         &PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/testdata/no_salp"),
@@ -2362,6 +2360,77 @@ fn world_project() -> tempfile::TempDir {
         .unwrap();
     }
     dir
+}
+
+#[test]
+fn world_list_marks_only_project_and_copied_worlds_and_preserves_every_entry() {
+    let dir = world_project();
+    let cwd = dir.path();
+    let write = |path, text| support::write(cwd, path, text);
+    write(
+        "custom.json",
+        r#"{"name":"test","packs":{"behaviorPack":"BP","resourcePack":"RP"},"worlds":["two/*"]}"#,
+    );
+    write(
+        "BP/manifest.json",
+        r#"{"header":{"uuid":"aaaaaaaa-0000-0000-0000-000000000001"},"dependencies":[{"uuid":"cccccccc-0000-0000-0000-000000000001"}]}"#,
+    );
+    write(
+        "RP/manifest.json",
+        r#"{"header":{"uuid":"bbbbbbbb-0000-0000-0000-000000000001"}}"#,
+    );
+    write(
+        "minecraftWorlds/b/world_behavior_packs.json",
+        r#"[{"pack_id":"AAAAAAAA-0000-0000-0000-000000000001"}]"#,
+    );
+    write(
+        "minecraftWorlds/c/world_resource_packs.json",
+        r#"[{"pack_id":"bbbbbbbb-0000-0000-0000-000000000001"}]"#,
+    );
+    write(
+        "minecraftWorlds/a/world_behavior_packs.json",
+        r#"[{"pack_id":"cccccccc-0000-0000-0000-000000000001"}]"#,
+    );
+    write("minecraftWorlds/a/world_resource_packs.json", "{");
+    let run = |args: &[&str]| {
+        let output = isolated(Command::new(binary_path()))
+            .current_dir(cwd)
+            .env("SALP_DATA_HOME", cwd.join("state"))
+            .env("SALP_COM_MOJANG_PATH", cwd.join("minecraftWorlds"))
+            .arg("world")
+            .args(args)
+            .args(["--config", "custom.json", "--json"])
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        serde_json::from_slice::<serde_json::Value>(&output.stdout).unwrap()
+    };
+    let list = || {
+        run(&["list"])["result"]["worlds"]["minecraftWorlds"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|world| {
+                (
+                    world["name"].as_str().unwrap().to_string(),
+                    world["belongsToProject"].as_bool().unwrap(),
+                )
+            })
+            .collect::<Vec<_>>()
+    };
+    run(&["pull", "--world", "lobby", "--dry-run"]);
+    assert_eq!(
+        list(),
+        [
+            ("b".into(), true),
+            ("c".into(), true),
+            ("a".into(), false),
+            ("lobby".into(), false)
+        ]
+    );
+    run(&["pull", "--world", "lobby", "--force"]);
+    write("minecraftWorlds/lobby/levelname.txt", "Renamed");
+    assert_eq!(list()[2], ("lobby".into(), true));
 }
 
 #[test]
