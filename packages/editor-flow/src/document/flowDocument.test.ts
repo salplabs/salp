@@ -261,6 +261,11 @@ it.each([3, 17, 99, 2024])(
         if (random(4)) edit(from, from, removed)
       }
       if (flow.isBroken) {
+        // Another edit elsewhere makes the broken part larger.
+        const at = random(document.text.length)
+        edit(at, at, '{')
+        // Cards that come to the screen now still say what they did before.
+        if (flow.isBroken) for (const [node, texts] of screen) expect(textsOf(node)).toBe(texts)
         document.edit({
           changes: [{ from: 0, to: document.text.length, insert: document.text.create(ENTITY) }]
         })

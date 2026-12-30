@@ -112,6 +112,9 @@ const NAMES: FlowNames = {
   property: readableName
 }
 
+/** The first bit of a row that Catena leaves to us. Steps have their number there. */
+const STEP_SHIFT = 14
+
 /**
  * The graph of an entity file, which follows every edit of its text, whoever made it. An edit reads
  * and builds again only the component, group or event it is in, and every card stays the same one
@@ -235,7 +238,7 @@ export class FlowDocument implements Texts {
 
   private entityName(): string | null {
     const { tape } = this
-    return tape.string(tape.named(tape.named(this.entity, 'description'), 'identifier'))
+    return tape.string(tape.named(tape.named(this.entity, 'description'), 'identifier'), true)
   }
 
   private projectAll(): void {
@@ -456,7 +459,7 @@ export class FlowDocument implements Texts {
     const field = component === 'minecraft:addrider' ? 'entity_type' : 'spawn_entity'
     const owner =
       typeof parent === 'number'
-        ? this.tape.string(this.tape.named(parent, field))
+        ? this.tape.string(this.tape.named(parent, field), true)
         : (parent as Record<string, unknown>)[field]
     return typeof owner === 'string' && owner && owner !== 'self' && owner !== this.entityName()
       ? owner
@@ -508,7 +511,7 @@ export class FlowDocument implements Texts {
     const target =
       tape.kind(definition) === STRING
         ? this.scalarOwner(tape.keyText(owner), tape.keyText(definition), tape.parent(definition))
-        : tape.string(tape.named(definition, 'target'))
+        : tape.string(tape.named(definition, 'target'), true)
     return target === 'self' ? null : target
   }
 
@@ -578,8 +581,9 @@ export class FlowDocument implements Texts {
     this.release(node)
     this.begin()
     this.row(list, rowBits(STEPS_IN, 0))
+    let step = 0
     for (let at = list + 1; at < tape.after(list); at = tape.after(at)) {
-      this.row(at, rowBits(0, RESPOND, at > list + 1 ? DIVIDED : 0))
+      this.row(at, rowBits(0, RESPOND, (step ? DIVIDED : 0) | (++step << STEP_SHIFT)))
       this.projectResponses(node, at)
     }
     this.end(node)
@@ -613,7 +617,7 @@ export class FlowDocument implements Texts {
       this.mention(node, row, this.tape.strings.id(name) * 2 + GROUPS, style, entry)
   }
 
-  // What rows say
+  // What rows say. While the text is broken, that is what they said before.
 
   label(row: number): string {
     const { graph, tape, names } = this
@@ -637,7 +641,7 @@ export class FlowDocument implements Texts {
       const isWhole = owner === own && tape.kind(entry) !== STRING
       return isWhole ? 'Triggers' : names.property(tape.keyText(owner))
     }
-    if (graph.pinType(rightPin(row)) === RESPOND) return `${tape.indexOf(entry) + 1}`
+    if (graph.pinType(rightPin(row)) === RESPOND) return `${graph.row[row * 2 + 1]! >>> STEP_SHIFT}`
     const key = tape.keyText(entry)
     return key === 'filters' ? 'Only if' : readableName(key)
   }
@@ -655,7 +659,7 @@ export class FlowDocument implements Texts {
       return kind === COMPONENT && tape.kind(entry) !== OBJECT ? this.summary(entry) : ''
     const type = graph.pinType(rightPin(row))
     if (type === EVENT_LINK) {
-      const name = tape.string(this.eventOf(entry)) ?? ''
+      const name = tape.string(this.eventOf(entry), true) ?? ''
       const target = this.targetOf(graph.tag[node]!, entry)
       const condition = target === null ? this.condition(tape.named(entry, 'filters')) : ''
       return target !== null ? `${name} · ${target}` : condition ? `if ${condition}` : name
@@ -664,13 +668,13 @@ export class FlowDocument implements Texts {
       const list = this.groupList(entry)
       const isList = tape.kind(list) === ARRAY
       const count = isList ? tape.childCount(list) : 1
-      const only = count === 1 ? tape.string(isList ? list + 1 : list) : null
+      const only = count === 1 ? tape.string(isList ? list + 1 : list, true) : null
       return only ?? `${count} groups`
     }
     if (type === STEPS_LINK) return countOf(tape.childCount(entry), 'step')
     if (type === RESPOND) {
       const weight = tape.named(entry, 'weight')
-      return weight === NONE ? '' : `weight ${tape.source(weight)}`
+      return weight === NONE ? '' : `weight ${tape.source(weight, true)}`
     }
     if (kind === COMPONENT) return (graph.rowTag[row]! >= 0 && this.summary(entry)) || '…'
     const key = tape.keyText(entry)
@@ -696,8 +700,8 @@ export class FlowDocument implements Texts {
   private summary(entry: number): string {
     const { tape } = this
     const kind = tape.kind(entry)
-    if (kind === STRING) return tape.string(entry)!
-    if (kind === LITERAL) return tape.source(entry)
+    if (kind === STRING) return tape.string(entry, true)!
+    if (kind === LITERAL) return tape.source(entry, true)
     if (kind === ARRAY)
       return tape.after(entry) === entry + 1 ? '' : countOf(tape.childCount(entry), 'item')
     const value = tape.named(entry, 'value')
@@ -717,10 +721,10 @@ export class FlowDocument implements Texts {
       const count = tape.childCount(entry)
       return count === 1 ? this.condition(entry + 1) : count ? `all of ${count}` : ''
     }
-    const test = tape.string(tape.named(entry, 'test'))
+    const test = tape.string(tape.named(entry, 'test'), true)
     if (test !== null) {
       const value = tape.named(entry, 'value')
-      const operator = tape.string(tape.named(entry, 'operator')) ?? '='
+      const operator = tape.string(tape.named(entry, 'operator'), true) ?? '='
       return value === NONE || tape.kind(value) <= ARRAY
         ? test
         : `${test} ${operator === '==' || operator === 'equals' ? '=' : operator} ${this.summary(value)}`

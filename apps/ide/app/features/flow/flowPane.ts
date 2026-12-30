@@ -262,12 +262,8 @@ export class FlowPane implements Host {
     this.stats.set(`${graph.nodeCount} cards · ${graph.wireCount} wires`)
     // Pins, rows and wires can be others now.
     if (view.scene.wirePin !== NONE) view.cancel()
-    // In broken text nothing moved, and names can be half of what the marks know.
-    const { isBroken: isTorn } = flow.tape
-    if (!isTorn) {
-      view.scene.selectedWire = this.markedWire()
-      view.scene.selectedRow = this.rowOf(this.rowMark)
-    }
+    view.scene.selectedWire = this.markedWire()
+    view.scene.selectedRow = this.rowOf(this.rowMark)
     const overlay = this.overlay.now
     if (overlay?.kind === 'palette') this.close()
     else if (overlay && !isBroken) {
@@ -286,7 +282,7 @@ export class FlowPane implements Host {
       }
     }
     const { count, wire } = this.selection.now
-    if (!isTorn && (count || wire !== NONE)) this.selected()
+    if (count || wire !== NONE) this.selected()
     view.invalidate()
   }
 

@@ -55,7 +55,7 @@ export const LEFT_WIRED = 1 << 10
 export const RIGHT_WIRED = 1 << 11
 /** Starts a block of rows, for example a step. */
 export const DIVIDED = 1 << 12
-/** So many wires end at the left pin that only their ends are drawn. */
+/** So many wires end at the left pin that only their ends are drawn. Higher bits are for the owner. */
 export const BUSY = 1 << 13
 /** Up to this many wires at a pin are drawn as a whole. */
 export const MOST_WIRES_SHOWN = 8
