@@ -363,6 +363,11 @@ pub fn query_boundaries() -> Vec<QueryBoundary> {
             set(&[BUILD_DEPS, LANGUAGE_DEPS, WASM_NATIVE_DEPS]),
         ),
     ]);
+    // Check transitive dependencies too. A host or feature must not pull
+    // the retired query runtime back into either shipped engine.
+    for boundary in &mut boundaries {
+        boundary.forbidden.insert("salsa");
+    }
     boundaries
 }
 

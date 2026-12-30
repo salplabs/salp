@@ -1,6 +1,6 @@
-//! The seeded project: one salsa input per workspace file, overlays included.
+//! The seeded project: one source input per workspace file, overlays included.
 //!
-//! Workspace files are salsa [`SourceFile`] inputs keyed by project-relative
+//! Workspace files are [`SourceFile`] inputs keyed by project-relative
 //! path in one [`SourceInputs`] owner. An open editor buffer is the overlay
 //! lane of the same input, so the open view and the project index read one
 //! input (and one parse) per revision. Editing one file sets only that input;
@@ -13,7 +13,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 use std::time::Duration;
 
-use crate::queries::{ProjectWorkspaceInput, SalpDatabase, SourceFile};
+use crate::queries::{ProjectWorkspaceInput, ProjectWorkspaceInputs, SalpDatabase, SourceFile};
 use salp_bedrock::{bedrock_pack_roots, bedrock_project_settings};
 use salp_bedrock_catalog::{BedrockProjectSettings, PackRoots};
 use salp_fs::normalize_slashes;
@@ -25,7 +25,6 @@ use salp_source::{
 use salp_workspace::{
     classify_workspace_path_in, ExtensionFiles, ProjectLoaders, WorkspacePathKind,
 };
-use salsa::Setter;
 use web_time::Instant;
 
 use crate::workspace::{join_workspace_uri, relative_path_in, WorkspaceSnapshot};
@@ -292,8 +291,8 @@ struct BuiltFrom {
 
 impl Project {
     /// Install `snapshot` with the overlays of open buffers, reusing the
-    /// inputs of `previous` so a re-seed does not allocate a second salsa
-    /// input per file. Unchanged text keeps its existing allocation.
+    /// inputs of `previous` so a re-seed does not allocate a second input
+    /// per file, and what the index holds of it when most files stay. Unchanged text keeps its existing allocation.
     pub(crate) fn new<'a>(
         db: &mut SalpDatabase,
         snapshot: WorkspaceSnapshot,
@@ -303,9 +302,24 @@ impl Project {
         overlays: impl IntoIterator<Item = (String, &'a str, Revision)>,
         fold_case: bool,
     ) -> Self {
-        let (mut sources, config_source, effective) = previous
-            .map(|project| (project.sources, project.config_source, project.effective))
-            .unwrap_or_default();
+        let input = previous.as_ref().map(|project| project.input);
+        let (mut sources, config_source, effective) = match previous {
+            Some(project) if project.root_uri == snapshot.root_uri => {
+                (project.sources, project.config_source, project.effective)
+            }
+            // The database drops no file, so another project takes over the
+            // emptied inputs of the last one.
+            Some(mut project) => {
+                project.sources.sync_effective(db, []);
+                project.effective.inputs.sync_effective(db, []);
+                let effective = EffectiveView {
+                    inputs: project.effective.inputs,
+                    ..Default::default()
+                };
+                (project.sources, Default::default(), effective)
+            }
+            None => Default::default(),
+        };
         // Snapshot paths already arrive in order. Only noncanonical host
         // paths can change that order. Keep the last spelling's text and
         // the last available binary for duplicate paths.
@@ -401,27 +415,33 @@ impl Project {
             script_members += usize::from(salp_typescript::is_script(path));
             files.push(file);
         }
-        let input = ProjectWorkspaceInput::builder(
-            snapshot.root_uri.clone(),
-            settings.namespace.clone(),
-            settings.target_version.clone(),
-            settings
-                .experimental_gameplay
-                .iter()
-                .map(|(name, enabled)| (name.clone(), *enabled))
-                .collect(),
-            settings.bds_project,
-            settings.declared.clone(),
-            pack_roots.behavior_pack,
-            pack_roots.resource_pack,
-            pack_roots.skin_pack,
-            pack_roots.world_template,
-            files,
-        )
-        .config_only(config_only)
-        .keep(config.keep.clone())
-        .durability(salp_source::PROJECT_DURABILITY)
-        .new(db);
+        let inputs = ProjectWorkspaceInputs {
+                root_uri: snapshot.root_uri.clone(),
+                namespace: settings.namespace.clone(),
+                target_version: settings.target_version.clone(),
+                experimental_gameplay: settings
+                    .experimental_gameplay
+                    .iter()
+                    .map(|(name, enabled)| (name.clone(), *enabled))
+                    .collect(),
+                bds_project: settings.bds_project,
+                declared: settings.declared.clone(),
+                behavior_pack: pack_roots.behavior_pack,
+                resource_pack: pack_roots.resource_pack,
+                skin_pack: pack_roots.skin_pack,
+                world_template: pack_roots.world_template,
+                files,
+                config_only,
+                keep: config.keep.clone(),
+                ..Default::default()
+        };
+        let input = match input {
+            Some(input) => {
+                input.replace(db, inputs);
+                input
+            }
+            None => ProjectWorkspaceInput::new(db, inputs),
+        };
         let mut project = Self {
             root_uri: snapshot.root_uri,
             fold_case,
@@ -674,12 +694,12 @@ impl Project {
             None => Vec::new(),
         };
         if *self.input.fragments(db) != fragments {
-            self.input.set_fragments(db).to(fragments);
+            self.input.set_fragments(db, fragments);
         }
         if *self.input.built(db) == built {
             return false;
         }
-        self.input.set_built(db).to(built);
+        self.input.set_built(db, built);
         true
     }
 
@@ -703,7 +723,7 @@ impl Project {
     fn publish_custom_sources(&mut self, db: &mut SalpDatabase) {
         let custom = self.custom_sources().next().is_some();
         if *self.input.custom_sources(db) != custom {
-            self.input.set_custom_sources(db).to(custom);
+            self.input.set_custom_sources(db, custom);
         }
     }
 
@@ -737,12 +757,12 @@ impl Project {
         let state_changed = !self.effective.current && self.publish_build(db);
         let (files, built) = self.published_files(db);
         if *self.input.built_outputs(db) != built {
-            self.input.set_built_outputs(db).to(built);
+            self.input.set_built_outputs(db, built);
         }
         if *self.input.files(db) == files {
             return state_changed;
         }
-        self.input.set_files(db).to(files);
+        self.input.set_files(db, files);
         true
     }
 
@@ -983,7 +1003,7 @@ impl Project {
         db: &mut SalpDatabase,
         outputs: Option<&[salp_source::EffectiveOutput]>,
     ) {
-        self.input.set_built(db).to(Some(outputs.is_some()));
+        self.input.set_built(db, Some(outputs.is_some()));
         let Some(outputs) = outputs else {
             return;
         };
@@ -1009,7 +1029,7 @@ impl Project {
             },
         );
         let fragments = self.fragments(db);
-        self.input.set_fragments(db).to(fragments);
+        self.input.set_fragments(db, fragments);
     }
 
     /// Apply a changed `config.json` to the existing inputs.
@@ -1021,24 +1041,22 @@ impl Project {
         let settings = &config.settings;
         let roots = &config.pack_roots;
         let input = self.input;
-        input.set_namespace(db).to(settings.namespace.clone());
+        input.set_namespace(db, settings.namespace.clone());
         input
-            .set_target_version(db)
-            .to(settings.target_version.clone());
-        input.set_experimental_gameplay(db).to(settings
+            .set_target_version(db, settings.target_version.clone());
+        input.set_experimental_gameplay(db, settings
             .experimental_gameplay
             .iter()
             .map(|(name, enabled)| (name.clone(), *enabled))
             .collect());
-        input.set_bds_project(db).to(settings.bds_project);
-        input.set_declared(db).to(settings.declared.clone());
-        input.set_keep(db).to(config.keep.clone());
-        input.set_behavior_pack(db).to(roots.behavior_pack.clone());
-        input.set_resource_pack(db).to(roots.resource_pack.clone());
-        input.set_skin_pack(db).to(roots.skin_pack.clone());
+        input.set_bds_project(db, settings.bds_project);
+        input.set_declared(db, settings.declared.clone());
+        input.set_keep(db, config.keep.clone());
+        input.set_behavior_pack(db, roots.behavior_pack.clone());
+        input.set_resource_pack(db, roots.resource_pack.clone());
+        input.set_skin_pack(db, roots.skin_pack.clone());
         input
-            .set_world_template(db)
-            .to(roots.world_template.clone());
+            .set_world_template(db, roots.world_template.clone());
     }
 
     pub(crate) fn root_uri(&self) -> &str {

@@ -110,8 +110,8 @@ impl Outcome {
 }
 
 impl<'c> Walk<'c> {
-    fn visit(&mut self, schema: Schema<'c>, base: &str, checkpoint: &dyn Fn()) -> Outcome {
-        self.visit_parts(schema, &Parts::of(schema), base, checkpoint)
+    fn visit(&mut self, schema: Schema<'c>, base: &str, stopped: Stopped<'_>) -> Outcome {
+        self.visit_parts(schema, &Parts::of(schema), base, stopped)
     }
 
     fn visit_parts(
@@ -119,7 +119,7 @@ impl<'c> Walk<'c> {
         schema: Schema<'c>,
         parts: &Parts<'c>,
         base: &str,
-        checkpoint: &dyn Fn(),
+        stopped: Stopped<'_>,
     ) -> Outcome {
         if parts.versioned && !self.catalog.admits_format(schema) {
             return NOTHING;
@@ -132,7 +132,7 @@ impl<'c> Walk<'c> {
             return FOUND;
         }
         let mut outcome = match parts.target {
-            Some(reference) => self.follow(reference, base, checkpoint),
+            Some(reference) => self.follow(reference, base, stopped),
             None => NOTHING,
         };
         for (name, member) in parts
@@ -141,14 +141,14 @@ impl<'c> Walk<'c> {
             .into_iter()
             .flatten()
         {
-            outcome.add(self.enter(name, member, base, checkpoint));
+            outcome.add(self.enter(name, member, base, stopped));
         }
         let item = parts.items.and_then(|items| match items.as_array() {
             Some(tuple) => tuple.first(),
             None => Some(items),
         });
         if let Some(item) = item {
-            outcome.add(self.enter("*", item, base, checkpoint));
+            outcome.add(self.enter("*", item, base, stopped));
         }
         for part in parts
             .combined
@@ -157,7 +157,7 @@ impl<'c> Walk<'c> {
             .filter_map(Schema::as_array)
             .flatten()
         {
-            outcome.add(self.visit(part, base, checkpoint));
+            outcome.add(self.visit(part, base, stopped));
         }
         // Both ways of a condition are places, unless the format version decides it.
         let ways = match parts
@@ -169,7 +169,7 @@ impl<'c> Walk<'c> {
             None => parts.ways,
         };
         for way in ways.into_iter().flatten() {
-            outcome.add(self.visit(way, base, checkpoint));
+            outcome.add(self.visit(way, base, stopped));
         }
         outcome
     }
@@ -180,7 +180,7 @@ impl<'c> Walk<'c> {
         name: &'c str,
         schema: Schema<'c>,
         base: &str,
-        checkpoint: &dyn Fn(),
+        stopped: Stopped<'_>,
     ) -> Outcome {
         let parts = Parts::of(schema);
         if parts.deprecated {
@@ -198,13 +198,13 @@ impl<'c> Walk<'c> {
         };
         self.path.push(name);
         self.titles.push(title);
-        let outcome = self.visit_parts(schema, &parts, base, checkpoint);
+        let outcome = self.visit_parts(schema, &parts, base, stopped);
         self.path.pop();
         self.titles.pop();
         outcome
     }
 
-    fn follow(&mut self, reference: &str, base: &str, checkpoint: &dyn Fn()) -> Outcome {
+    fn follow(&mut self, reference: &str, base: &str, stopped: Stopped<'_>) -> Outcome {
         let catalog = self.catalog;
         let Some((base, id, target)) = catalog.resolve_schema_ref(base, reference) else {
             return NOTHING;
@@ -224,11 +224,13 @@ impl<'c> Walk<'c> {
                 outermost: *outermost,
             };
         }
-        checkpoint();
+        if stopped() {
+            return NOTHING;
+        }
         let depth = self.open.len();
         let undecided = self.undecided.len();
         self.open.push(id);
-        let mut outcome = self.visit(target, base, checkpoint);
+        let mut outcome = self.visit(target, base, stopped);
         self.open.pop();
         if outcome.found {
             // What was undecided may contain this part, which does lead somewhere.
@@ -273,14 +275,15 @@ impl<'c> Walk<'c> {
 
 impl BedrockResolvedSchema<'_> {
     /// Every place below `path` that refers to a kind of name, whether the document has it or not.
+    /// `None` once `stopped` says so.
     pub fn reference_places<'c, 'v, I: JsonRead<'v>>(
         &'c self,
         path: &[JsonPathSegment],
         instance: Option<I>,
         kind: &'c str,
         key: &'c str,
-        checkpoint: &dyn Fn(),
-    ) -> Result<Vec<SchemaReferencePlace>, BedrockSchemaError> {
+        stopped: Stopped<'_>,
+    ) -> Result<Option<Vec<SchemaReferencePlace>>, BedrockSchemaError> {
         let catalog = &self.catalog;
         let mut roots = Roots(BTreeMap::new());
         catalog.collect_properties_at_location(
@@ -307,9 +310,12 @@ impl BedrockResolvedSchema<'_> {
             first: 0,
         };
         for (name, (base, schema)) in roots.0 {
+            if stopped() {
+                return Ok(None);
+            }
             walk.first = walk.places.len();
-            walk.enter(name, schema, &base, checkpoint);
+            walk.enter(name, schema, &base, stopped);
         }
-        Ok(walk.places)
+        Ok((!stopped()).then_some(walk.places))
     }
 }

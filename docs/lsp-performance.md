@@ -1,5 +1,7 @@
 # Language server performance
 
+This report describes the earlier Salsa implementation. See [CLI and IDE backend performance](backend-performance.md) for the current design and benchmarks.
+
 ## Where work happens
 
 A single ranged edit validates its UTF-16 boundaries against the current snapshot,

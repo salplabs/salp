@@ -526,8 +526,8 @@ impl LanguageSessions {
     }
 
     #[cfg(feature = "lint")]
-    /// An open session analyzing `root_uri`, so lint reuses its salsa
-    /// database and editor overlays instead of indexing the project again.
+    /// An open session analyzing `root_uri`, so lint reuses its source
+    /// snapshot and editor overlays instead of indexing the project again.
     /// Multiple sessions for the same project are ambiguous.
     pub(crate) async fn lint_session(&self, source_id: &str, root_uri: &str) -> Option<String> {
         let root = root_uri.trim_end_matches('/');

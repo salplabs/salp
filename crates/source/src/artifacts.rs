@@ -5,7 +5,7 @@
 //! hands both the same `Revision`). The store maps a source allocation to
 //! the live parse of it, so whichever engine parses a revision first, the
 //! other reuses that document instead of parsing again. Entries are weak:
-//! the store keeps nothing alive; a parse lives as long as a memo or a
+//! the store keeps nothing alive; a parse lives as long as a database or a
 //! module holds it. Keys are allocation addresses validated against the
 //! document's own source, so equal text in another allocation is a miss,
 //! never a wrong hit.
@@ -352,13 +352,6 @@ impl ArtifactStore {
     pub fn hits(&self) -> usize {
         self.hits.load(Ordering::Relaxed)
     }
-}
-
-/// The store a database shares with the other engines of its root.
-#[salsa::input(singleton)]
-pub struct SharedArtifacts {
-    #[returns(ref)]
-    pub store: Arc<ArtifactStore>,
 }
 
 #[cfg(test)]

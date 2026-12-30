@@ -554,14 +554,12 @@ impl JsonDocument {
         }
     }
 
-    // A comparison must not pin the directory and prevent an in-place join.
-    fn with_text<T>(&self, node: Node, f: impl FnOnce(&str) -> T) -> T {
-        if node.has(ESCAPED) || self.source.contiguous().is_some() {
-            return f(self.text_of(node));
+    fn matches_text(&self, node: Node, text: &str) -> bool {
+        if node.has(ESCAPED) {
+            return self.text_of(node) == text;
         }
-        self.source
-            .read(string_range(node), f)
-            .expect("parsed string range")
+        let range = string_range(node);
+        range.len() == text.len() && self.source.matches_at(range.start, text)
     }
 
     /// Decoded text of a string or key node.
@@ -586,7 +584,7 @@ pub(crate) fn same_text(left: &JsonDocument, a: Node, right: &JsonDocument, b: N
         || left.source.contiguous().is_none()
         || right.source.contiguous().is_none()
     {
-        return left.with_text(a, |text| right.with_text(b, |other| text == other));
+        return compare_decoded(left, a, right, b);
     }
     let len = a.end - a.start;
     len == b.end - b.start
@@ -597,6 +595,21 @@ pub(crate) fn same_text(left: &JsonDocument, a: Node, right: &JsonDocument, b: N
             b.start as usize,
             len as usize,
         )
+}
+
+// Keep the split and escaped cases out of each inlined comparison. Borrow
+// whichever side already has a contiguous string, even across a piece boundary.
+#[inline(never)]
+fn compare_decoded(left: &JsonDocument, a: Node, right: &JsonDocument, b: Node) -> bool {
+    if a.has(ESCAPED) || left.source.contiguous().is_some() {
+        return right.matches_text(b, left.text_of(a));
+    }
+    if b.has(ESCAPED) || right.source.contiguous().is_some() {
+        return left.matches_text(a, right.text_of(b));
+    }
+    left.source
+        .read(string_range(a), |text| right.matches_text(b, text))
+        .expect("parsed string range")
 }
 
 /// Whether `len` bytes of `a` from `i` on and of `b` from `j` on are equal.

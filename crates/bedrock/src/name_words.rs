@@ -4,6 +4,7 @@
 
 use crate::SortedNames;
 use std::collections::BTreeMap;
+use std::sync::Arc;
 
 /// Split per file, so an edit splits one file again.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -17,52 +18,79 @@ pub(crate) struct NameWords {
     prefixes: SortedNames,
 }
 
-/// A standalone session has both sides of each change. Retain one count
-/// per distinct word instead of every file's words plus merged copies.
-#[derive(Default)]
+/// How many files write each word. Retain one count per distinct word
+/// instead of every file's words plus merged copies. A copy shares every
+/// shard, and an edit copies only those of the words it adds or removes.
+#[derive(Clone)]
 pub(crate) struct WordCounts {
-    words: BTreeMap<Box<str>, usize>,
-    prefixes: BTreeMap<Box<str>, usize>,
+    words: Box<[Arc<BTreeMap<Box<str>, usize>>; WORD_SHARDS]>,
+    prefixes: Arc<BTreeMap<Box<str>, usize>>,
+}
+
+const WORD_SHARDS: usize = 64;
+
+impl Default for WordCounts {
+    fn default() -> Self {
+        let empty = Arc::default();
+        Self {
+            words: Box::new(std::array::from_fn(|_| Arc::clone(&empty))),
+            prefixes: Arc::default(),
+        }
+    }
+}
+
+/// FNV-1a, folded to a shard.
+fn shard(word: &str) -> usize {
+    let hash = word.bytes().fold(0xcbf2_9ce4_8422_2325_u64, |hash, byte| {
+        (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3)
+    });
+    ((hash >> 32) ^ hash) as usize % WORD_SHARDS
+}
+
+/// Count one more or one less file for `word`; whether that made it appear
+/// or disappear.
+fn count(counts: &mut Arc<BTreeMap<Box<str>, usize>>, word: &str, added: bool) -> bool {
+    let counts = Arc::make_mut(counts);
+    if added {
+        if let Some(count) = counts.get_mut(word) {
+            *count += 1;
+            return false;
+        }
+        counts.insert(word.into(), 1);
+        return true;
+    }
+    let count = counts.get_mut(word).expect("word in previous revision");
+    *count -= 1;
+    if *count == 0 {
+        counts.remove(word);
+        return true;
+    }
+    false
 }
 
 impl WordCounts {
     pub(crate) fn change(&mut self, before: Option<&str>, after: Option<&str>) -> bool {
-        let before = before
-            .map(|text| NameWords::of(text, false))
-            .unwrap_or_default();
-        let after = after
-            .map(|text| NameWords::of(text, false))
-            .unwrap_or_default();
+        let words = |text: Option<&str>| text.map(|text| NameWords::of(text, false));
+        let before = words(before).unwrap_or_default();
+        let after = words(after).unwrap_or_default();
         if before == after {
             return false;
         }
         let mut changed = false;
-        for (counts, old, new) in [
-            (&mut self.words, &before.dotted, &after.dotted),
-            (&mut self.prefixes, &before.prefixes, &after.prefixes),
-        ] {
-            for word in old.iter().filter(|word| !new.contains(word)) {
-                let count = counts.get_mut(word).expect("word in previous revision");
-                *count -= 1;
-                if *count == 0 {
-                    counts.remove(word);
-                    changed = true;
-                }
+        for (old, new, added) in [(&before, &after, false), (&after, &before, true)] {
+            for word in old.dotted.iter().filter(|word| !new.dotted.contains(word)) {
+                changed |= count(&mut self.words[shard(word)], word, added);
             }
-            for word in new.iter().filter(|word| !old.contains(word)) {
-                if let Some(count) = counts.get_mut(word) {
-                    *count += 1;
-                } else {
-                    counts.insert(word.into(), 1);
-                    changed = true;
-                }
+            for word in old.prefixes.iter().filter(|word| !new.prefixes.contains(word)) {
+                changed |= count(&mut self.prefixes, word, added);
             }
         }
         changed
     }
 
     pub(crate) fn writes(&self, name: &str) -> bool {
-        self.words.contains_key(trim(name))
+        let name = trim(name);
+        self.words[shard(name)].contains_key(name)
     }
     pub(crate) fn has_prefixes(&self) -> bool {
         !self.prefixes.is_empty()
@@ -100,15 +128,6 @@ impl NameWords {
         }
     }
 
-    /// The dotted words and prefixes of `files`.
-    pub(crate) fn merge<'a>(files: impl Iterator<Item = &'a Self> + Clone) -> Self {
-        Self {
-            dotted: SortedNames::new(files.clone().flat_map(|file| file.dotted.iter())),
-            plain: SortedNames::default(),
-            prefixes: SortedNames::new(files.flat_map(|file| file.prefixes.iter())),
-        }
-    }
-
     /// Every word, without `.` and `/` around it.
     pub(crate) fn words(&self) -> impl Iterator<Item = &str> {
         self.dotted.iter().chain(self.plain.iter())
@@ -127,11 +146,6 @@ impl NameWords {
     /// Whether the text has any appended-to prefixes.
     pub(crate) fn has_prefixes(&self) -> bool {
         !self.prefixes.is_empty()
-    }
-
-    /// Every appended-to prefix this text records.
-    pub(crate) fn prefixes(&self) -> impl ExactSizeIterator<Item = &str> + '_ {
-        self.prefixes.iter()
     }
 }
 
@@ -154,7 +168,7 @@ fn trim(word: &str) -> &str {
 
 #[cfg(test)]
 mod tests {
-    use super::NameWords;
+    use super::*;
 
     #[test]
     fn plain_words_are_kept_only_for_files_that_name_assets() {
@@ -166,5 +180,28 @@ mod tests {
         );
         let dotted = NameWords::of(source, false);
         assert_eq!(dotted.words().collect::<Vec<_>>(), ["demo:cow"]);
+    }
+
+    #[test]
+    fn an_edit_copies_only_the_shards_of_its_words() {
+        let mut counts = WordCounts::default();
+        let text = |i: usize| format!("\"demo.word_{i}\"");
+        for i in 0..1000 {
+            assert!(counts.change(None, Some(&text(i))));
+        }
+        let held = counts.clone();
+        let shared = |counts: &WordCounts| {
+            let pairs = held.words.iter().zip(counts.words.iter());
+            pairs.filter(|(a, b)| Arc::ptr_eq(a, b)).count()
+        };
+        // A second use changes a count, not which words there are.
+        assert!(!counts.change(None, Some(&text(7))));
+        assert_eq!(shared(&counts), WORD_SHARDS - 1);
+        assert!(!counts.change(Some(&text(7)), None));
+        assert!(counts.change(Some(&text(7)), None));
+        assert!(!counts.change(None, None));
+        assert_eq!(shared(&counts), WORD_SHARDS - 1);
+        assert!(held.words[shard("demo.word_7")].contains_key("demo.word_7"));
+        assert!(!counts.words[shard("demo.word_7")].contains_key("demo.word_7"));
     }
 }

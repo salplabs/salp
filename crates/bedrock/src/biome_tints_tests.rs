@@ -65,7 +65,7 @@ fn vanilla() -> VanillaLayer {
             version: "1.21.0".into(),
             revision: "0123456789abcdef0123456789abcdef01234567".into(),
         },
-        session.pack_layer(),
+        session,
     )
 }
 

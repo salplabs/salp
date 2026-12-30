@@ -470,8 +470,8 @@ async fn discover_and_load_modules(
             prepared: Default::default(),
         });
     }
-    // Nothing reads these loads again, so they skip the memoized queries,
-    // which run one at a time.
+    // Nothing reads these loads again, so they are not retained and can run
+    // on all cores.
     let mode = options.mode;
     let load_pure = |(_, path, _, _, builtin, options, text): &OneShotLoad<'_>| {
         registry.check_cancelled()?;

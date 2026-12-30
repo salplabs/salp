@@ -31,7 +31,6 @@ salp_mcfunction = { workspace = true }
 salp_workspace = { workspace = true }
 salp_project_config = { workspace = true }
 salp_bedrock_data.workspace = true
-salsa = { workspace = true }
 camino = { workspace = true }
 memchr = { workspace = true }
 futures-util = { workspace = true }

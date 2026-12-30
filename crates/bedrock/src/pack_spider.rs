@@ -301,7 +301,7 @@ impl PartialEq for KindTable {
 impl Eq for KindTable {}
 
 impl KindTable {
-    pub(crate) fn from_sorted_entries(
+    fn from_sorted_entries(
         file_type: String,
         paths: Arc<Vec<String>>,
         entries: Vec<SharedLightningEntry>,
@@ -401,14 +401,14 @@ impl KindTable {
         )
     }
 
-    pub(crate) fn key_values(&self, cache_key: &str) -> Arc<Vec<String>> {
+    fn key_values(&self, cache_key: &str) -> Arc<Vec<String>> {
         if cache_key == "texturePath" {
             return self.texture_paths();
         }
         self.key_table(cache_key).owned_values()
     }
 
-    pub(crate) fn sorted_key_values(&self, cache_key: &str) -> Arc<Vec<String>> {
+    fn sorted_key_values(&self, cache_key: &str) -> Arc<Vec<String>> {
         if cache_key == "texturePath" {
             return Arc::clone(self.sorted_texture_paths.get_or_init(|| {
                 let mut values = self.texture_paths().as_ref().clone();
@@ -535,13 +535,6 @@ impl FlatEntries {
 }
 
 impl LightningStore {
-    pub(crate) fn from_kind_tables(by_kind: BTreeMap<String, Arc<KindTable>>) -> Self {
-        Self {
-            by_kind,
-            flat: OnceLock::new(),
-        }
-    }
-
     fn flat(&self) -> &FlatEntries {
         self.flat
             .get_or_init(|| Arc::new(FlatEntries::build(&self.by_kind)))
@@ -663,7 +656,7 @@ impl LightningStore {
             .flat_map(|table| table.entries_iter())
     }
 
-    fn shared(&self, path: &str) -> Option<&SharedLightningEntry> {
+    pub(crate) fn shared(&self, path: &str) -> Option<&SharedLightningEntry> {
         if let Some(flat) = self.flat.get() {
             return Some(flat.shared(flat.slot(path)?));
         }
@@ -995,9 +988,8 @@ pub(crate) fn resolves_textures(file_type: &str) -> bool {
 }
 
 /// Resolve one entry's derived texture paths using caller-supplied catalog,
-/// direct-path, and sidecar lookups (shared by eager `TextureCatalogs` and
-/// fine-grained Salsa queries).
-pub(crate) fn resolve_entry_textures(
+/// direct-path, and sidecar lookups.
+fn resolve_entry_textures(
     entry: &SharedLightningEntry,
     mut catalog_lookup: impl FnMut(&str, &IncludeResolvedFile, &str, Option<&str>) -> Vec<String>,
     mut direct_lookup: impl FnMut(&str) -> Option<String>,
@@ -1248,7 +1240,7 @@ impl TextureCatalogs {
         catalogs
     }
 
-    pub(crate) fn catalog_paths(
+    fn catalog_paths(
         &self,
         catalog_type: &str,
         where_key: &str,
@@ -1669,7 +1661,7 @@ pub(crate) fn instructions_by_type(
     instructions().into_iter().flatten()
 }
 
-pub(crate) fn short_texture_key(value: &str) -> &str {
+fn short_texture_key(value: &str) -> &str {
     value.rsplit_once(':').map_or(value, |(_, short)| short)
 }
 

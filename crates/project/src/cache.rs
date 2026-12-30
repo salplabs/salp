@@ -1,5 +1,5 @@
 //! Persistent ownership and fingerprints of successfully published outputs.
-//! Transform memoization belongs to the query database.
+//! Loads and compiled scripts stay with the build session's sources.
 
 use std::borrow::Cow;
 use std::collections::{btree_map::Entry, BTreeMap, BTreeSet};
@@ -71,7 +71,7 @@ fn entry_key(output: &Utf8Path) -> Cow<'_, str> {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, salsa::SalsaValue)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct CachedOutput {
     pub(crate) length: u64,
     pub(crate) fingerprint: String,

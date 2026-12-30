@@ -719,7 +719,7 @@ impl<'d> JsonObject<'d> {
                 if range.end <= start + chunk.len() {
                     &chunk.as_bytes()[range.start - start..range.end - start] == key.as_bytes()
                 } else {
-                    revision.read(range, |text| text == key) == Some(true)
+                    revision.matches_at(range.start, key)
                 }
             })
         })

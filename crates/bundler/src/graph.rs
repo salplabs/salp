@@ -148,7 +148,7 @@ async fn read_source_shared(
 
 fn compile_modules<'a>(
     compiler: Option<&dyn crate::Compiler>,
-    items: impl ExactSizeIterator<Item = (&'a Utf8Path, &'a Arc<str>, bool)>,
+    items: impl ExactSizeIterator<Item = (&'a Utf8Path, &'a Arc<str>)>,
     external: &BTreeSet<String>,
     options: ModuleOptions,
 ) -> CompiledBatch {
@@ -161,7 +161,7 @@ fn compile_modules<'a>(
             host.compile_batch(&inputs, external, options)
         }
         None => items
-            .map(|(path, source, _)| options.compile(path, source, external).map(Arc::new))
+            .map(|(path, source)| options.compile(path, source, external).map(Arc::new))
             .collect(),
     }
 }
@@ -372,7 +372,7 @@ async fn build_node(
     let options = ModuleOptions::bundle(ctx.mapped);
     let raw = match ctx.compiler {
         Some(host) => host
-            .compile_batch(&[(path, &source, from_host)], external, options)
+            .compile_batch(&[(path, &source)], external, options)
             .pop()
             .expect("one module")?,
         None => Arc::new(options.compile(path, &source, external)?),
@@ -650,13 +650,9 @@ impl EntryGraph {
             .collect();
         let compiled = compile_modules(
             compiler,
-            missing.iter().map(|node| {
-                (
-                    Utf8Path::new(node.path.as_ref()),
-                    &node.source_text,
-                    node.from_host,
-                )
-            }),
+            missing
+                .iter()
+                .map(|node| (Utf8Path::new(node.path.as_ref()), &node.source_text)),
             &self.topology.external,
             ModuleOptions::standard(self.topology.mapped),
         );
@@ -923,9 +919,9 @@ impl EntryGraph {
 
         let compiled_results = compile_modules(
             ctx.compiler,
-            to_compile.iter().map(|(id, source, from_host)| {
+            to_compile.iter().map(|(id, source, _)| {
                 let path = Utf8Path::new(prev.payloads[*id].path.as_ref());
-                (path, source, *from_host)
+                (path, source)
             }),
             &topo.external,
             ModuleOptions::bundle(ctx.mapped),
@@ -1174,9 +1170,9 @@ async fn precompile_wavefront(
         }
         let compiled_list = compile_modules(
             Some(compiler),
-            loaded.iter().map(|(path, source, from_host)| {
-                (Utf8Path::new(path.as_ref()), source, *from_host)
-            }),
+            loaded
+                .iter()
+                .map(|(path, source, _)| (Utf8Path::new(path.as_ref()), source)),
             external,
             ModuleOptions::bundle(ctx.mapped),
         );

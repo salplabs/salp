@@ -1,21 +1,19 @@
 //! A standalone pack owns its sources and cross-file facts, independently of
 //! the build and analysis database. Edits replace one source revision. Only
 //! externally held views require copy-on-write of the touched kind table.
-mod facts;
-
-use crate::index_facts::{feature_catalog_for, indexing_catalog};
+use crate::facts::{Change, Facts, Files, Input, Outputs, Pack};
+use crate::index_facts::indexing_catalog;
 use crate::{
     BedrockProjectFile, BedrockProjectIndex, BedrockProjectSettings, DefinitionTargetPath,
     PackRoots,
 };
-use facts::Facts;
 use salp_json::{JsonDocument, JsonSourceIndex, Revision};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::sync::{Arc, OnceLock};
 
 #[derive(Default)]
-struct Source {
+pub(crate) struct Source {
     text: Revision,
     document: OnceLock<Arc<JsonDocument>>,
     tokens: OnceLock<Arc<JsonSourceIndex>>,
@@ -42,16 +40,13 @@ impl Source {
         }
     }
 
-    fn json(&self) -> &Arc<JsonDocument> {
-        self.document
-            .get_or_init(|| Arc::new(JsonDocument::parse(self.text.clone())))
+    pub(crate) fn text(&self) -> &Revision {
+        &self.text
     }
 
-    fn kind(&self, path: &str, roots: &PackRoots) -> Option<&'static str> {
-        let catalog = indexing_catalog()?;
-        catalog.classify_with_content(catalog.classify_pack_path(path, roots), || {
-            Some(self.json().as_ref())
-        })
+    pub(crate) fn json(&self) -> &Arc<JsonDocument> {
+        self.document
+            .get_or_init(|| Arc::new(JsonDocument::parse(self.text.clone())))
     }
 }
 
@@ -101,18 +96,41 @@ impl ProjectIndexSession {
         }
     }
 
-    fn facts(&self) -> &Facts {
-        self.facts.get_or_init(|| Facts::build(self))
+    pub(crate) fn into_sources(self) -> impl Iterator<Item = (String, Arc<str>)> {
+        self.files.into_iter().filter_map(|(path, file)| {
+            (!file.text.is_empty()).then(|| (path, file.text.materialize_arc().clone()))
+        })
+    }
+
+    pub(crate) fn facts(&self) -> &Facts {
+        self.facts.get_or_init(|| {
+            let paths = Arc::new(self.files.keys().cloned().collect());
+            Facts::build(
+                &self.pack(),
+                Arc::clone(&paths),
+                |_, path, file, languages| file.extract(path, &self.roots, &paths, languages),
+            )
+        })
+    }
+
+    fn pack(&self) -> Pack<'_> {
+        Pack {
+            settings: &self.settings,
+            roots: &self.roots,
+            files: Files::Session(&self.files),
+            build: None,
+        }
     }
 
     pub fn index(&self) -> &BedrockProjectIndex {
-        let facts = self.facts();
-        facts.index.get_or_init(|| facts.snapshot(self))
+        self.facts()
+            .index(&self.pack(), &Arc::default(), &Outputs::default())
     }
 
     pub fn into_index(self) -> BedrockProjectIndex {
         self.index();
-        self.facts.into_inner().unwrap().index.into_inner().unwrap()
+        let mut facts = self.facts.into_inner().unwrap();
+        Arc::unwrap_or_clone(facts.index.take().unwrap())
     }
 
     pub fn file(&self, path: &str) -> Option<BedrockProjectFile> {
@@ -147,7 +165,7 @@ impl ProjectIndexSession {
         let typed = self
             .files
             .iter()
-            .map(|(path, file)| (path.clone(), file.kind(path, &self.roots)));
+            .map(|(path, file)| (path.clone(), Input::Session(file).kind(path, &self.roots)));
         let pack = crate::JigsawPackIndex::from_typed_files(
             &self.roots,
             self.roots.behavior_pack.as_deref().unwrap_or_default(),
@@ -172,36 +190,17 @@ impl ProjectIndexSession {
         source_pointer: &str,
     ) -> Vec<DefinitionTargetPath> {
         let path = salp_fs::normalize_slashes(source_path);
-        let instance = self
-            .files
-            .get(&path)
-            .map(Source::json)
-            .filter(|doc| doc.is_tolerant())
-            .and_then(|doc| doc.root())
-            .map(salp_json::JsonNode::to_value);
-        let facts = self.facts();
-        let store = &facts.store;
-        crate::project_index::definition_paths(
-            store,
-            instance.as_ref(),
-            &path,
-            source_pointer,
-            &|kind, key, values, all| store.find(kind, key, values, all),
-            &|kind, key| {
-                store
-                    .cache_data_for(kind, None, Some(key))
-                    .remove(key)
-                    .unwrap_or_default()
-            },
-            &self.roots,
-            &facts.paths,
-        )
+        self.facts()
+            .definition_paths(&self.pack(), &path, source_pointer)
     }
 
     fn member_kind(&self, path: &str) -> String {
         self.files.get(path).map_or_else(
             || crate::pack_spider::classify_member_kind(path),
-            |file| file.kind(path, &self.roots).unwrap_or("file").to_owned(),
+            |file| {
+                let kind = Input::Session(file).kind(path, &self.roots);
+                kind.unwrap_or("file").to_owned()
+            },
         )
     }
     pub fn feature_groups(&self) -> Vec<crate::FeatureGroup> {
@@ -230,28 +229,14 @@ impl ProjectIndexSession {
     }
 
     fn layer(&self) -> &crate::PackLayer {
-        let facts = self.facts();
-        facts.layer.get_or_init(|| {
-            let mut sources = crate::WorldBlockSources::default();
-            for (path, file) in &self.files {
-                sources.push(file.kind(path, &self.roots), path, || file.json().clone());
-            }
-            crate::PackLayer::new(
-                facts.store.clone(),
-                facts.paths.clone(),
-                self.roots.clone(),
-                Arc::new(crate::AtlasIndex::build(&facts.store)),
-                Arc::new(sources),
-            )
-        })
+        self.facts().layer(&self.pack())
     }
 
     pub fn pack_layer(&self) -> crate::PackLayer {
         self.layer().clone()
     }
     pub fn feature_catalog(&self, kind: &str) -> Vec<crate::FeatureCatalogEntry> {
-        let facts = self.facts();
-        feature_catalog_for(&self.roots, &facts.store, &facts.translations, kind)
+        self.facts().feature_catalog(&self.roots, kind)
     }
     pub fn rebuild_from_files(
         &mut self,
@@ -278,14 +263,15 @@ impl ProjectIndexSession {
             (Some(_), None) => self.files.remove(&path).map(|file| file.text),
             (None, None) => return,
         };
-        if let Some(facts) = self.facts.get_mut() {
-            facts.change(
-                &self.files,
-                &self.roots,
-                self.settings.namespace.as_deref(),
-                &path,
-                previous.as_ref(),
-            );
+        if let Some(mut facts) = self.facts.take() {
+            let change = Change {
+                path,
+                existed: previous.is_some(),
+                previous: previous.as_ref(),
+                file: None,
+            };
+            facts.apply(&self.pack(), &[change]);
+            self.facts = OnceLock::from(facts);
         }
     }
     pub fn set_pack_roots(&mut self, roots: PackRoots) {
@@ -368,4 +354,4 @@ mod arena_tests {
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

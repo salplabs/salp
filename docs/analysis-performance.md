@@ -1,5 +1,7 @@
 # Analysis performance
 
+This report describes the earlier Salsa implementation. See [CLI and IDE backend performance](backend-performance.md) for the current design and benchmarks.
+
 ## What an edit touches
 
 The workspace already sorts each file kind by path. While partitioning it into stable hash buckets, the index records one byte per path identifying the bucket. A bucket has one optional entry per source, including empty slots. Texture and sound inventories keep empty stubs for path resolution. The index removes those stubs before copying paths into buckets. Only those asset partitions depend on content and bytes. Reading the buckets in that byte order reconstructs a kind in linear time with no sorting. Dense tables share the inventory's path vector. A mix of present and absent entries needs a compact path vector. A declaration change still copies one shared pointer per entry of the affected kind. Additions and deletions can also change the bucket count.

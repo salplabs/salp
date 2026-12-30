@@ -2,6 +2,8 @@
 
 use salp_source::SourceFile;
 
+use super::SalpDatabase;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AnalysisFileKind {
     Json,
@@ -12,7 +14,7 @@ pub enum AnalysisFileKind {
 }
 
 /// Classify a source path for language analysis routing.
-pub fn analysis_file_kind(db: &dyn crate::queries::Db, file: SourceFile) -> AnalysisFileKind {
+pub fn analysis_file_kind(db: &SalpDatabase, file: SourceFile) -> AnalysisFileKind {
     let path = file.path(db);
     let ends_with = |suffix: &str| {
         path.as_bytes()[path.len().saturating_sub(suffix.len())..]
@@ -37,18 +39,17 @@ pub fn analysis_file_kind(db: &dyn crate::queries::Db, file: SourceFile) -> Anal
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::queries::{semantic_token_data, SalpDatabase};
-    use salsa::Setter;
 
     #[test]
-    fn semantic_tokens_follow_path_changes_without_a_text_edit() {
+    fn a_new_path_changes_the_kind_without_a_text_edit() {
         let mut db = SalpDatabase::default();
-        let file = SourceFile::new(&db, "😀.MoLaNg.Js".into(), "v.x = 1;".into(), false);
-        assert!(!semantic_token_data(&db, file, None, None).data.is_empty());
-        file.set_path(&mut db).to("a😀x".into());
+        let file = SourceFile::new(&mut db, "😀.MoLaNg.Js".into(), "v.x = 1;".into(), false);
+        let before = db.clone();
+        assert_eq!(analysis_file_kind(&db, file), AnalysisFileKind::Molang);
+        file.set_path(&mut db, "a😀x".into());
         assert_eq!(analysis_file_kind(&db, file), AnalysisFileKind::Other);
-        assert!(semantic_token_data(&db, file, None, None).data.is_empty());
-        file.set_path(&mut db).to("😀.MaTeRiAl".into());
+        file.set_path(&mut db, "😀.MaTeRiAl".into());
         assert_eq!(analysis_file_kind(&db, file), AnalysisFileKind::Json);
+        assert_eq!(analysis_file_kind(&before, file), AnalysisFileKind::Molang);
     }
 }

@@ -10,7 +10,7 @@ project module. The shared source crate keeps input definitions independent.
 | `protocol` | `salp_protocol` | Versioned wire contracts, typed requests and generated TypeScript |
 | `service` | `salp_service` | Typed request routing and retained host sessions |
 | `host` | `salp_host` | Shared native/browser HTTP, bounded cache storage and blocking effects |
-| `source` | `salp_source` | Shared Salsa source inputs with immutable text allocations |
+| `source` | `salp_source` | Paged source snapshots, shared revisions and JSON parses |
 | `fs` | `salp_fs` | Filesystem abstraction: native disk, in memory, and the trait browser hosts implement |
 | `workspace` | `salp_workspace` | Authored sources, overlays, revisions, discovery and search |
 | `project` | `salp_project` | Project utilities, build scheduling, retained build queries and transactional output |
@@ -33,7 +33,7 @@ project module. The shared source crate keeps input definitions independent.
 | `extension` | `salp_extension` | Dependency-free SDK for Rust language extensions and their byte protocol; published for extension authors |
 | `extension_host` | `salp_extension_host` | Runs extension languages: linked Rust, wasmtime guests natively, `WebAssembly` in the browser; compiled-module cache |
 | `bundled_extensions` | `salp_bundled_extensions` | The extensions Salp ships: manifests, build hook files and linked languages |
-| `language_analysis` | `salp_language_analysis` | Domain-neutral syntax analysis and every language's `salp-ignore` comments, without Salsa, schemas or LSP types |
+| `language_analysis` | `salp_language_analysis` | Domain-neutral syntax analysis and every language's `salp-ignore` comments, without project state, schemas or LSP types |
 | `analysis` | `salp_analysis` | Documents, project language queries, editor features and neutral findings |
 | `lsp` | `salp_lsp` | JSON-RPC lifecycle, scheduling, cancellation and analysis publication |
 | `lint` | `salp_lint` | Shared project, language and plugin lint rules, fixes and caching |

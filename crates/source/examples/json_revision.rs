@@ -1,4 +1,4 @@
-//! Time a complete edit through source inputs and the tracked JSON query.
+//! Time a complete edit through source inputs and the shared JSON parse.
 use salp_source::{json_parse, Database, ParseBase, SourceInputs};
 use std::{hint::black_box, sync::Arc, time::Instant};
 

@@ -83,7 +83,7 @@ impl Analysis {
                 .and_then(|source| salp_language_analysis::ignores(&unused.path, source, None))
                 .is_some_and(|mut ignores| ignores.silence("std/asset/unreferenced", None))
         });
-        let scripts = *salp_bedrock::index_queries::project_has_scripts(&self.db, project.input);
+        let scripts = salp_bedrock::index_queries::project_has_scripts(&self.db, project.input);
         (files, scripts)
     }
 
@@ -288,29 +288,28 @@ pub struct LensRequest {
     pub rows: Vec<u32>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Hash, salsa::SalsaValue)]
+#[derive(Debug)]
 struct LensSites {
     value: String,
     files: Vec<LensFile>,
     spans_only: bool,
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Eq, Hash, salsa::SalsaValue)]
+#[derive(Debug, Default)]
 struct LensFile {
     path: String,
     pointers: Vec<String>,
     span: Option<(usize, usize)>,
 }
 
-#[salsa::tracked(lru = 1024)]
 fn lens_sites(
-    db: &dyn crate::queries::Db,
+    db: &crate::queries::SalpDatabase,
     workspace: crate::queries::ProjectWorkspaceInput,
-    path: String,
+    path: &str,
     row: u32,
 ) -> Option<LensSites> {
     let index = &crate::queries::project_index(db, workspace).index;
-    let refs = index.lens_references(&path, row)?;
+    let refs = index.lens_references(path, row)?;
     let mut files = std::collections::BTreeMap::<&str, LensFile>::new();
     let spans_only = refs.sites.is_empty();
     for (file, pointer) in refs.sites {
@@ -453,8 +452,8 @@ impl Analysis {
             return Vec::new();
         };
         let mut locations = Vec::new();
-        if let Some(sites) = lens_sites(&self.db, workspace, path, row) {
-            self.resolve_lens(sites, Some(&mut locations));
+        if let Some(sites) = lens_sites(&self.db, workspace, &path, row) {
+            self.resolve_lens(&sites, Some(&mut locations));
         }
         locations
     }
@@ -472,8 +471,8 @@ impl Analysis {
             .iter()
             .take(512)
             .map(|&row| {
-                let sites = lens_sites(&self.db, workspace, path.clone(), row).as_ref()?;
-                self.resolve_lens(sites, None)
+                let sites = lens_sites(&self.db, workspace, &path, row)?;
+                self.resolve_lens(&sites, None)
             })
             .collect()
     }

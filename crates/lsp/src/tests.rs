@@ -365,8 +365,7 @@ fn workspace_update_queues_index_changes_without_blocking() {
     };
     let mut server = Dispatcher::with_workspace(snapshot).unwrap();
     server.apply_workspace_file_change(relative, Some(new_source), None);
-    // apply_workspace_file_change syncs salsa immediately in the new model;
-    // pending host changes are drained.
+    // The change is visible to the next index read.
     let project = server.analysis.project_index().unwrap();
     let values = project
         .schema_context()
@@ -584,8 +583,7 @@ fn prepared_lint_never_blocks_an_edit_and_is_cancelled_by_it() {
     // Prepared jobs wait for a worker while the editor keeps typing.
     let stale = server.prepare_lint(&paths);
 
-    // A salsa write waits for every database handle; it must not wait for
-    // jobs that are only queued.
+    // Leave the jobs queued until the write completes.
     let (done, edited) = std::sync::mpsc::channel();
     let editor = std::thread::spawn(move || {
         server.apply_workspace_file_change(
@@ -1977,7 +1975,7 @@ fn json_editor_model_exposes_event_references_for_wiring() {
 
 #[cfg(not(target_arch = "wasm32"))]
 #[test]
-fn closing_cancels_jobs_before_committing_the_disk_version() {
+fn closing_cancels_overlay_jobs_and_restores_the_disk_version() {
     use std::sync::{
         atomic::{AtomicBool, Ordering},
         Arc,
@@ -2004,22 +2002,9 @@ fn closing_cancels_jobs_before_committing_the_disk_version() {
         cancelled: Arc::clone(&cancelled),
         lines: None,
     });
-    // Simulate a queued job retaining a Salsa handle. A close must signal it
-    // before its input write, otherwise it waits until this bounded timeout.
-    let worker = std::thread::spawn(move || {
-        let deadline = std::time::Instant::now() + Duration::from_secs(5);
-        while !cancelled.load(Ordering::Acquire) && std::time::Instant::now() < deadline {
-            std::thread::sleep(Duration::from_millis(1));
-        }
-        let signalled = cancelled.load(Ordering::Acquire);
-        drop(job);
-        signalled
-    });
     server.handle(json!({"method":"textDocument/didClose", "params":{"textDocument":{"uri":uri}}}));
-    assert!(
-        worker.join().unwrap(),
-        "close must cancel before writing project inputs"
-    );
+    assert!(cancelled.load(Ordering::Acquire));
+    assert!(salp_analysis::run_diagnostics(job).findings.is_none());
     assert!(!server.analysis.is_open(uri));
     assert_eq!(
         server

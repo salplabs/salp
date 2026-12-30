@@ -1,32 +1,30 @@
-//! The build's source store and long-lived [`SalpDatabase`].
+//! The build's source store and long-lived source [`Database`].
 //!
 //! Hosts keep one [`SourceCapture`] across overlay and disk updates. Its
 //! [`SourceInputs`] holds the saved and overlay text of every source and one
-//! [`SourceFile`] per path (members of the build inventory and retained script
-//! imports alike), so the queries read the store itself and keep identity.
+//! [`SourceFile`] per path, so loads read the store itself and keep identity.
 
 use std::sync::Arc;
 
-use salsa::Setter;
+use super::modules::{LoaderOptions, Loads};
+use salp_source::{Database, SourceFile, SourceInputs};
 
-use crate::queries::SalpDatabase;
-use salp_source::{SourceFile, SourceInputs};
-
-/// Long-lived salsa database plus the build's source store: the
+/// Long-lived source database plus the build's source store: the
 /// [`SourceInputs`] lanes, binary sources, file states and revision.
 #[derive(Default)]
 pub struct SourceCapture {
     pub(crate) scripts: crate::queries::script::ScriptInputs,
-    db: SalpDatabase,
+    db: Database,
+    /// The retained load of each source.
+    loads: Loads,
     /// Text lanes of every source: the only copy the build holds.
     inputs: SourceInputs,
     /// The text of files hooks generate. A keyspace of its own: a generated
     /// file never writes an authored file's lanes.
     generated: salp_source::GeneratedInputs,
-    /// Each loader's options as the load query's key, built once per loader
-    /// and reused while its options stay equal.
-    loader_options:
-        std::sync::Mutex<std::collections::HashMap<String, crate::queries::LoaderOptions>>,
+    /// Each loader's options, built once per loader and shared by the loads
+    /// of its files while they stay equal.
+    loader_options: std::collections::HashMap<String, LoaderOptions>,
     /// Lanes of paths with binary content, which are not query inputs.
     others: std::collections::BTreeMap<salp_fs::PathKey, sources::Lanes>,
     /// Shared so a script session can read it while it holds the store.
@@ -46,29 +44,17 @@ impl std::fmt::Debug for SourceCapture {
 }
 
 impl SourceCapture {
-    #[cfg(test)]
-    pub(crate) fn with_database(db: SalpDatabase) -> Self {
-        Self {
-            db,
-            ..Self::default()
-        }
-    }
-
     pub fn new() -> Self {
         Self::default()
     }
 
-    pub fn db(&self) -> &SalpDatabase {
+    pub fn db(&self) -> &Database {
         &self.db
     }
 
     /// Share JSON parses with the other engines of this workspace root.
     pub fn share_artifacts(&mut self, store: Arc<salp_source::ArtifactStore>) {
-        share_artifacts(&mut self.db, store);
-    }
-
-    pub(crate) fn db_mut(&mut self) -> &mut SalpDatabase {
-        &mut self.db
+        self.db.set_artifacts(store);
     }
 
     /// Inventory members in path order.
@@ -80,25 +66,36 @@ impl SourceCapture {
         self.inputs.file(path)
     }
 
-    /// The options of `loader` as the load query's key.
+    /// The options of `loader`, shared by its files.
     pub(crate) fn loader_options(
-        &self,
+        &mut self,
         loader: Option<&salp_project_config::LoaderConfig>,
-    ) -> crate::queries::LoaderOptions {
+    ) -> LoaderOptions {
         let Some(loader) = loader else {
-            return crate::queries::LoaderOptions::default();
+            return LoaderOptions::default();
         };
-        let Ok(mut cache) = self.loader_options.lock() else {
-            return crate::queries::LoaderOptions::new(loader.options.as_ref());
-        };
-        if let Some(cached) = cache.get(&loader.name) {
-            if cached.matches(loader.options.as_ref()) {
+        let options = loader.options.as_ref();
+        if let Some(cached) = self.loader_options.get(&loader.name) {
+            if cached.matches(options) {
                 return cached.clone();
             }
         }
-        let options = crate::queries::LoaderOptions::new(loader.options.as_ref());
-        cache.insert(loader.name.clone(), options.clone());
+        let options = LoaderOptions::new(options);
+        self.loader_options
+            .insert(loader.name.clone(), options.clone());
         options
+    }
+
+    /// Load `file`, authored or generated, with a pure builtin; an unchanged
+    /// source shares its retained load.
+    pub(crate) fn load(
+        &mut self,
+        file: SourceFile,
+        loader: salp_project_config::builtins::BuiltinLoader,
+        mode: salp_project_config::BuildMode,
+        options: LoaderOptions,
+    ) -> Result<salp_pipeline::LoadOutput, super::BuildQueryError> {
+        self.loads.load(&self.db, file, loader, mode, options)
     }
 
     /// The input holding the text a hook generated at `path`; setting the
@@ -107,27 +104,13 @@ impl SourceCapture {
         self.generated.source(&mut self.db, path, text)
     }
 
-    /// Free the generated inputs of paths `live` rejects for reuse.
+    /// Free the generated inputs of paths `live` rejects for reuse, with
+    /// their loads.
     pub(crate) fn release_generated(&mut self, live: impl Fn(&str) -> bool) {
+        let before = self.db.generation();
         self.generated.release(&mut self.db, live);
-    }
-
-    /// The input for a source read outside the inventory (a script import).
-    /// It shares the inventory's identity for the path, so a later member
-    /// reuses it, and it is retained across failed builds.
-    pub(crate) fn retain_source(&mut self, path: &str, text: &str) -> SourceFile {
-        self.inputs.retain(&mut self.db, path, text)
-    }
-}
-
-/// Attach `store` to `db`, replacing an earlier one.
-fn share_artifacts(db: &mut SalpDatabase, store: Arc<salp_source::ArtifactStore>) {
-    match salp_source::SharedArtifacts::try_get(db) {
-        Some(shared) => {
-            shared.set_store(db).to(store);
-        }
-        None => {
-            salp_source::SharedArtifacts::new(db, store);
+        for released in self.db.changed_since(before) {
+            self.loads.forget(released);
         }
     }
 }

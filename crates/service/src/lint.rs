@@ -1,7 +1,7 @@
 //! Lint domain: one engine for the CLI, desktop and browser hosts.
 //!
 //! When a language session is open for the project, language rules run on its
-//! salsa database (open editor buffers included) instead of indexing the
+//! snapshot (open editor buffers included) instead of indexing the
 //! project a second time.
 
 use salp_lint::{LanguageBackend, LintEnvironment};

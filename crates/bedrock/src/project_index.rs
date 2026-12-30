@@ -163,11 +163,6 @@ impl TranslationFile {
     pub(crate) fn iter(&self) -> impl Iterator<Item = BedrockTranslationView<'_>> {
         (0..self.entries.len()).map(|index| self.entry(index))
     }
-    pub(crate) fn keys(&self) -> impl Iterator<Item = &str> {
-        self.entries
-            .iter()
-            .map(|&id| self.document.entry(id as usize).key())
-    }
 }
 impl PartialEq for TranslationFile {
     fn eq(&self, other: &Self) -> bool {
@@ -630,8 +625,7 @@ impl BedrockProjectIndex {
         Self::build_with_roots(settings, files, PackRoots::default())
     }
 
-    /// Materialize an immutable index using the same Salsa queries as live
-    /// sessions. Use [`crate::ProjectIndexSession`] when file bodies, feature
+    /// Materialize an immutable index, by the same rules as live sessions. Use [`crate::ProjectIndexSession`] when file bodies, feature
     /// groups or jigsaw packs are needed as well.
     pub fn build_with_roots(
         settings: BedrockProjectSettings,
@@ -974,13 +968,13 @@ impl BedrockProjectIndex {
 
     /// Share an immutable snapshot of the existing project and lightning index.
     /// No schemas are generated. Validators and completion share a semantic
-    /// context retained by Salsa while its indexed facts remain unchanged.
+    /// context kept while its indexed facts remain unchanged.
     pub fn schema_context(&self) -> Arc<crate::BedrockSchemaContext> {
         Arc::clone(&self.context)
     }
 
     /// Overlay an already-indexed project document using its stored lightning
-    /// entry, avoiding per-file Salsa memoization and re-extraction during
+    /// entry, avoiding per-file memoization and re-extraction during
     /// parallel workspace sweeps.
     pub fn schema_context_for_indexed(
         &self,

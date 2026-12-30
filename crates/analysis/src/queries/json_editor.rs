@@ -1,26 +1,25 @@
-//! JSON editor model + schema diagnostics queries (replaces `json_editor_cache`).
+//! JSON editor model + schema diagnostics.
 
 use salp_json::JsonRead;
 use std::sync::Arc;
 
 use salp_bedrock::BedrockProjectFile;
-use salp_bedrock_catalog::{BedrockCatalog, BedrockSchemaProperty, BedrockValidationContext};
+use salp_bedrock_catalog::{
+    BedrockCatalog, BedrockSchemaProperty, BedrockValidationContext, Stopped,
+};
 use salp_json::JsonPathSegment;
 
 pub use salp_editor_types::{JsonEditorDiagnostic, JsonEditorModel};
 
-use crate::queries::project::{BedrockCatalogInput, ProjectWorkspaceInput};
-use crate::queries::validation::{validation_context, validation_context_unscoped};
+use crate::queries::{parsed_document, SalpDatabase};
 use salp_source::SourceFile;
 
-/// Immutable native projection retained by Salsa; serialization belongs to the host adapter.
-#[derive(Debug, Clone, PartialEq, Eq, salsa::SalsaValue)]
-pub struct JsonEditorModelView {
-    pub model: Result<Arc<JsonEditorModel>, JsonEditorModelLimit>,
+/// Why a model has no answer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum NoModel {
+    TooLarge,
+    Stopped,
 }
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, salsa::SalsaValue)]
-pub struct JsonEditorModelLimit;
 
 /// Count encoded bytes without allocating a serialized copy of a retained model.
 struct ByteBudget(usize);
@@ -48,9 +47,9 @@ struct MeasuredProperty {
 fn encoded_bytes(
     value: &impl serde::Serialize,
     limit: usize,
-) -> Result<usize, JsonEditorModelLimit> {
+) -> Result<usize, NoModel> {
     let mut budget = ByteBudget(limit);
-    serde_json::to_writer(&mut budget, value).map_err(|_| JsonEditorModelLimit)?;
+    serde_json::to_writer(&mut budget, value).map_err(|_| NoModel::TooLarge)?;
     Ok(limit - budget.0)
 }
 impl MeasuredProperty {
@@ -58,16 +57,18 @@ impl MeasuredProperty {
         mut property: BedrockSchemaProperty,
         limit: usize,
         truncated: &mut bool,
-        checkpoint: &dyn Fn(),
-    ) -> Result<Self, JsonEditorModelLimit> {
-        checkpoint();
+        stopped: Stopped<'_>,
+    ) -> Result<Self, NoModel> {
+        if stopped() {
+            return Err(NoModel::Stopped);
+        }
         let children = std::mem::take(&mut property.properties);
         let item = property.items.take();
         let bytes = encoded_bytes(&property, limit)?;
         let children = children
             .into_iter()
             .filter_map(
-                |child| match Self::measure(child, limit, truncated, checkpoint) {
+                |child| match Self::measure(child, limit, truncated, stopped) {
                     Ok(child) => Some(child),
                     Err(_) => {
                         *truncated = true;
@@ -77,7 +78,7 @@ impl MeasuredProperty {
             )
             .collect();
         let item = item.and_then(
-            |item| match Self::measure(*item, limit, truncated, checkpoint) {
+            |item| match Self::measure(*item, limit, truncated, stopped) {
                 Ok(item) => Some(Box::new(item)),
                 Err(_) => {
                     *truncated = true;
@@ -144,15 +145,15 @@ impl MeasuredProperty {
 fn bound_model(
     mut model: JsonEditorModel,
     limit: usize,
-    checkpoint: &dyn Fn(),
-) -> Result<Arc<JsonEditorModel>, JsonEditorModelLimit> {
+    stopped: Stopped<'_>,
+) -> Result<Arc<JsonEditorModel>, NoModel> {
     let properties = std::mem::take(&mut model.properties);
     let mut truncated = model.truncated;
     model.truncated = true; // Reserve the optional flag even when no pruning is necessary.
     let mut used = encoded_bytes(&model, limit)?;
     let measured = properties
         .into_iter()
-        .map(|property| MeasuredProperty::measure(property, limit, &mut truncated, checkpoint))
+        .map(|property| MeasuredProperty::measure(property, limit, &mut truncated, stopped))
         .collect::<Result<Vec<_>, _>>()?;
     let roots = measured
         .iter()
@@ -160,10 +161,12 @@ fn bound_model(
         .sum::<usize>();
     let extra = limit
         .checked_sub(used + roots)
-        .ok_or(JsonEditorModelLimit)?;
+        .ok_or(NoModel::TooLarge)?;
     let count = measured.len().max(1);
     for property in measured {
-        checkpoint();
+        if stopped() {
+            return Err(NoModel::Stopped);
+        }
         let budget = property.bytes + extra / count;
         let (property, bytes) = property.materialize(budget, &mut truncated);
         used += bytes + 1;
@@ -195,21 +198,9 @@ pub(crate) fn pointer_path<'v>(
     path
 }
 
-fn schema_context_for(
-    db: &dyn crate::queries::Db,
-    catalog_input: BedrockCatalogInput,
-    workspace: Option<ProjectWorkspaceInput>,
-    file: SourceFile,
-) -> BedrockValidationContext {
-    match workspace {
-        Some(workspace) => validation_context(db, catalog_input, workspace, file).cloned_context(),
-        None => validation_context_unscoped(db, catalog_input, file).cloned_context(),
-    }
-}
-
-/// Schema shape and validation mode, both part of the Salsa query key.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, salsa::SalsaValue)]
-pub struct JsonEditorModelOptions {
+/// Schema shape and validation mode.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct JsonEditorModelOptions {
     pub recursive: bool,
     pub skip_validation: bool,
     pub max_nodes: usize,
@@ -217,48 +208,43 @@ pub struct JsonEditorModelOptions {
 }
 
 /// Schema-aware JSON editor model at an optional JSON Pointer.
-#[salsa::tracked]
-pub fn json_editor_model(
-    db: &dyn crate::queries::Db,
-    catalog_input: BedrockCatalogInput,
-    workspace: Option<ProjectWorkspaceInput>,
+pub(crate) fn json_editor_model(
+    db: &SalpDatabase,
     file: SourceFile,
-    pointer: String,
+    definition: Option<&str>,
+    context: &BedrockValidationContext,
+    pointer: &str,
     options: JsonEditorModelOptions,
-) -> JsonEditorModelView {
+    stopped: Stopped<'_>,
+) -> Result<Arc<JsonEditorModel>, NoModel> {
     let JsonEditorModelOptions {
         recursive,
         skip_validation,
         max_nodes,
         max_bytes,
     } = options;
-    let _ = catalog_input.preview(db);
     let catalog = BedrockCatalog::bundled().expect("bundled Bedrock catalog");
-    let document = salp_bedrock::index_queries::parsed_document(db, file)
+    let root = parsed_document(db, file)
         .strict()
-        .cloned();
-    let root = document.as_deref().and_then(salp_json::JsonDocument::root);
-    let file_type = super::project::file_definition(db, workspace, file).map(str::to_owned);
-    let schema_context = schema_context_for(db, catalog_input, workspace, file);
-    let json_path = pointer_path(&pointer, root);
-    let checkpoint = || salsa::Database::unwind_if_revision_cancelled(db);
-    let schema = file_type.as_deref().and_then(|definition| {
-        catalog
-            .resolve_schema(definition, Some(&schema_context))
-            .ok()
-    });
-    let projection = schema.as_ref().and_then(|schema| {
-        schema
-            .project_properties(&json_path, root, recursive, max_nodes, &checkpoint)
-            .ok()
-    });
+        .and_then(|document| document.root());
+    let json_path = pointer_path(pointer, root);
+    let schema =
+        definition.and_then(|definition| catalog.resolve_schema(definition, Some(context)).ok());
+    let projection = match &schema {
+        Some(schema) => {
+            match schema.project_properties(&json_path, root, recursive, max_nodes, stopped) {
+                Ok(None) => return Err(NoModel::Stopped),
+                Ok(projection) => projection,
+                Err(_) => None,
+            }
+        }
+        None => None,
+    };
     if projection
         .as_ref()
         .is_some_and(|projection| projection.root_limit_exceeded)
     {
-        return JsonEditorModelView {
-            model: Err(JsonEditorModelLimit),
-        };
+        return Err(NoModel::TooLarge);
     }
     let (properties, truncated) = projection
         .map(|projection| (projection.properties, projection.truncated))
@@ -289,8 +275,8 @@ pub fn json_editor_model(
         Vec::new()
     };
     let model = JsonEditorModel {
-        file_type,
-        pointer,
+        file_type: definition.map(str::to_owned),
+        pointer: pointer.to_owned(),
         allows_dynamic_properties: dynamic_properties.is_some(),
         properties,
         dynamic_properties,
@@ -298,34 +284,33 @@ pub fn json_editor_model(
         diagnostics: schema_diagnostics,
         truncated,
     };
-    checkpoint();
-    let model = bound_model(model, max_bytes, &checkpoint);
-    JsonEditorModelView { model }
+    let model = bound_model(model, max_bytes, stopped);
+    // A stop within a member looks like one that did not fit.
+    if stopped() {
+        return Err(NoModel::Stopped);
+    }
+    model
 }
 
 /// Every place below a pointer whose schema refers to a kind and key of names.
-pub fn schema_reference_places(
-    db: &dyn crate::queries::Db,
-    catalog_input: BedrockCatalogInput,
-    workspace: Option<ProjectWorkspaceInput>,
+pub(crate) fn schema_reference_places(
+    db: &SalpDatabase,
     file: SourceFile,
+    definition: Option<&str>,
+    context: &BedrockValidationContext,
     pointer: &str,
     (kind, key): (&str, &str),
 ) -> Vec<salp_editor_types::SchemaReferencePlace> {
     let catalog = BedrockCatalog::bundled().expect("bundled Bedrock catalog");
-    let document = salp_bedrock::index_queries::parsed_document(db, file)
+    let root = parsed_document(db, file)
         .strict()
-        .cloned();
-    let root = document.as_deref().and_then(salp_json::JsonDocument::root);
-    let context = schema_context_for(db, catalog_input, workspace, file);
-    super::project::file_definition(db, workspace, file)
-        .and_then(|definition| catalog.resolve_schema(definition, Some(&context)).ok())
+        .and_then(|document| document.root());
+    definition
+        .and_then(|definition| catalog.resolve_schema(definition, Some(context)).ok())
         .and_then(|schema| {
             schema
-                .reference_places(&pointer_path(pointer, root), root, kind, key, &|| {
-                    salsa::Database::unwind_if_revision_cancelled(db)
-                })
-                .ok()
+                .reference_places(&pointer_path(pointer, root), root, kind, key, &|| false)
+                .ok()?
         })
         .unwrap_or_default()
 }

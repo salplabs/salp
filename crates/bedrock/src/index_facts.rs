@@ -1,5 +1,5 @@
 //! Catalog and extraction rules shared by standalone pack sessions and the
-//! database bridge. Inputs are immutable views of the current revision.
+//! workspace database. Inputs are immutable views of the current revision.
 use crate::lightning_cache::InventoryNeed;
 use crate::pack_spider::SharedLightningEntry;
 use crate::project_index::{ends_with_ignore_ascii_case, is_script_path, ProjectTranslations};
@@ -45,7 +45,7 @@ pub(crate) fn indexes_json(path: &str, source: &salp_json::Revision) -> bool {
 }
 
 // Inventory need is a property of the compiled rule set, already a
-// constant-time field read. Do not retain a Salsa memo for each file.
+// constant-time field read, so nothing is retained for each file.
 pub(crate) fn inventory_need(kind: Option<&str>) -> InventoryNeed {
     kind.and_then(|kind| crate::project_index::compiled_lightning(indexing_catalog()?, kind))
         .map_or(InventoryNeed::None, |instructions| {

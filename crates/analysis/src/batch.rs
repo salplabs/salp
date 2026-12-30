@@ -5,15 +5,15 @@
 //! code path as the closed-file workspace sweep, so `salp check` and the editor
 //! report identical language findings with identical rule ids.
 
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
-use crate::queries::{SalpDatabase, SourceFile};
+use crate::queries::SourceFile;
 
 use crate::analysis::Analysis;
 use crate::documents::uri_path_string;
 use crate::findings::FileFindings;
-use crate::jobs::{run_project_batch_file, run_script_batch, JobContext, JobServices};
+use crate::jobs::{run_project_batch_file, run_script_batch, JobContext};
 use crate::workspace::WorkspaceSnapshot;
 use crate::AnalysisError;
 
@@ -31,7 +31,7 @@ impl std::fmt::Debug for ProjectDiagnostics {
 impl ProjectDiagnostics {
     /// A standalone analysis of `snapshot` for one-shot hosts such as the CLI.
     /// Retained language sessions lint through
-    /// [`crate::Analysis::prepare_lint`] instead, sharing their salsa
+    /// [`crate::Analysis::prepare_lint`] instead, sharing their
     /// database and open-buffer overlays.
     pub fn new(snapshot: WorkspaceSnapshot) -> Result<Self, AnalysisError> {
         let mut analysis = Analysis::try_new()?;
@@ -69,7 +69,7 @@ impl ProjectDiagnostics {
     }
 
     /// Diagnostics for `paths`, in order. Native hosts spread files across
-    /// threads; each worker reads through its own database handle.
+    /// threads, which read one snapshot.
     pub fn analyze(&self, paths: &[String]) -> Vec<FileFindings> {
         analyze_paths(&self.analysis, paths)
     }
@@ -110,71 +110,10 @@ pub(crate) fn project_sources(analysis: &Analysis) -> Vec<(String, salp_source::
 /// Analyze project files as committed in `analysis` (open-document overlays
 /// included), on the calling thread's pool.
 pub(crate) fn analyze_paths(analysis: &Analysis, paths: &[String]) -> Vec<FileFindings> {
-    // A standalone analysis is never written while this runs, so its lease
-    // is never revoked.
+    // The caller's borrow keeps writes out while this runs.
     prepare(analysis, paths)
         .run()
-        .expect("an unshared analysis is never revoked")
-}
-
-/// A queued read releases its handle before a write. Salsa only has to
-/// cancel workers that have actually started.
-pub(crate) struct ReadLease {
-    db: Mutex<Option<SalpDatabase>>,
-    revoked: Arc<AtomicBool>,
-}
-
-impl ReadLease {
-    pub(crate) fn new(db: SalpDatabase) -> Self {
-        Self {
-            db: Mutex::new(Some(db)),
-            revoked: Arc::new(AtomicBool::new(false)),
-        }
-    }
-
-    pub(crate) fn revoke(&self) {
-        self.revoked
-            .store(true, std::sync::atomic::Ordering::Release);
-        self.take();
-    }
-
-    pub(crate) fn take(&self) -> Option<SalpDatabase> {
-        self.lock_db().take()
-    }
-
-    fn lock_db(&self) -> std::sync::MutexGuard<'_, Option<SalpDatabase>> {
-        self.db
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-    }
-}
-
-/// Multi-file workers also need the language services. An index build
-/// consumes its handle once and never needs to capture these services.
-pub(crate) struct JobLease {
-    pub(crate) read: Arc<ReadLease>,
-    pub(crate) services: Arc<JobServices>,
-}
-
-impl JobLease {
-    pub(crate) fn is_revoked(&self) -> bool {
-        self.read.revoked.load(std::sync::atomic::Ordering::Acquire)
-    }
-
-    pub(crate) fn revoked_flag(&self) -> Arc<AtomicBool> {
-        Arc::clone(&self.read.revoked)
-    }
-
-    pub(crate) fn checkout_db(&self) -> Option<SalpDatabase> {
-        self.read.lock_db().clone()
-    }
-
-    pub(crate) fn checkout(&self) -> Option<JobContext> {
-        Some(JobContext {
-            db: self.checkout_db()?,
-            services: Arc::clone(&self.services),
-        })
-    }
+        .expect("nothing supersedes a borrowed analysis")
 }
 
 struct PendingFile {
@@ -190,7 +129,8 @@ struct PendingFile {
 /// [`LintJobs::run`] returns `None` when the analysis was edited meanwhile;
 /// prepare again against the new revision.
 pub struct LintJobs {
-    lease: JobLease,
+    context: JobContext,
+    superseded: Arc<AtomicBool>,
     files: Vec<PendingFile>,
 }
 
@@ -204,7 +144,6 @@ impl std::fmt::Debug for LintJobs {
 
 /// Collect the files to analyze; cheap, so it can run on a session actor.
 pub(crate) fn prepare(analysis: &Analysis, paths: &[String]) -> LintJobs {
-    let lease = analysis.lease_for_lint();
     let files = paths
         .iter()
         .filter_map(|path| {
@@ -224,7 +163,11 @@ pub(crate) fn prepare(analysis: &Analysis, paths: &[String]) -> LintJobs {
             })
         })
         .collect();
-    LintJobs { lease, files }
+    LintJobs {
+        context: JobContext::new(analysis, None, true),
+        superseded: analysis.superseded(),
+        files,
+    }
 }
 
 impl LintJobs {
@@ -236,23 +179,33 @@ impl LintJobs {
         self.files.is_empty()
     }
 
+    fn is_superseded(&self) -> bool {
+        self.superseded.load(Ordering::Acquire)
+    }
+
     /// Analyze every file, spreading them across threads on native hosts.
-    /// `None` when the lease was revoked before all files finished.
-    pub fn run(self) -> Option<Vec<FileFindings>> {
-        let LintJobs { lease, files } = self;
-        run_files(&lease, files)
+    /// `None` when an edit superseded the run before all files finished.
+    pub fn run(mut self) -> Option<Vec<FileFindings>> {
+        let project_index = self
+            .context
+            .workspace
+            .filter(|_| !self.is_superseded())
+            .map(|workspace| {
+                Arc::clone(&crate::queries::project_index(&self.context.db, workspace).index)
+            });
+        let files = std::mem::take(&mut self.files);
+        run_files(&self, project_index.as_ref(), files)
     }
 }
 
-/// One file's diagnostics using shared services and a pre-fetched project index,
-/// checking out `SalpDatabase` only for the short Salsa snapshot step.
+/// One file's diagnostics using shared services and a pre-fetched project index.
 fn finish_with(
-    lease: &JobLease,
+    jobs: &LintJobs,
     project_index: Option<&Arc<salp_bedrock::BedrockProjectIndex>>,
     mcfunction_schema: &crate::mcfunction::McfunctionSchemaTable,
     pending: PendingFile,
 ) -> Option<FileFindings> {
-    if lease.is_revoked() {
+    if jobs.is_superseded() {
         return None;
     }
     let PendingFile {
@@ -263,9 +216,8 @@ fn finish_with(
         file,
     } = pending;
     let findings = run_project_batch_file(
-        &lease.services,
-        || lease.checkout_db(),
-        lease.revoked_flag(),
+        &jobs.context,
+        &jobs.superseded,
         project_index,
         Some(mcfunction_schema),
         &uri,
@@ -280,25 +232,12 @@ fn finish_with(
     })
 }
 
-fn fetch_project_index(lease: &JobLease) -> Option<Option<Arc<salp_bedrock::BedrockProjectIndex>>> {
-    let Some(workspace) = lease.services.workspace else {
-        return Some(None);
-    };
-    let db = lease.checkout_db()?;
-    let result = salsa::Cancelled::catch(std::panic::AssertUnwindSafe(|| {
-        Arc::clone(&crate::queries::project_index(&db, workspace).index)
-    }))
-    .ok()?;
-    drop(db);
-    Some(Some(result))
-}
-
 type IndexedPendingFile = (usize, PendingFile);
 
 /// Batch script files in one TypeScript worker round trip so pack
 /// workers never stall waiting behind the single-threaded script checker.
 fn finish_scripts(
-    lease: &JobLease,
+    jobs: &LintJobs,
     project_index: Option<&Arc<salp_bedrock::BedrockProjectIndex>>,
     scripts: Vec<IndexedPendingFile>,
     abort: Option<Arc<AtomicBool>>,
@@ -306,7 +245,7 @@ fn finish_scripts(
     if scripts.is_empty() {
         return Some(Vec::new());
     }
-    if lease.is_revoked() {
+    if jobs.is_superseded() {
         return None;
     }
     let refs: Vec<(&str, &str)> = scripts
@@ -314,10 +253,10 @@ fn finish_scripts(
         .map(|(_, pending)| (pending.uri.as_str(), pending.source.as_ref()))
         .collect();
     let findings_batch = run_script_batch(
-        &lease.services,
+        &jobs.context,
         project_index,
         &refs,
-        lease.revoked_flag(),
+        Arc::clone(&jobs.superseded),
         abort,
     )?;
     Some(
@@ -354,17 +293,18 @@ fn partition_scripts(
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-fn run_files(lease: &JobLease, files: Vec<PendingFile>) -> Option<Vec<FileFindings>> {
-    use std::sync::atomic::Ordering;
-
+fn run_files(
+    jobs: &LintJobs,
+    project_index: Option<&Arc<salp_bedrock::BedrockProjectIndex>>,
+    files: Vec<PendingFile>,
+) -> Option<Vec<FileFindings>> {
     let total = files.len();
-    let project_index = fetch_project_index(lease)?;
     let mcfunction_schema =
-        crate::mcfunction::McfunctionSchemaTable::for_catalog(lease.services.mcfunction.catalog());
+        crate::mcfunction::McfunctionSchemaTable::for_catalog(jobs.context.mcfunction.catalog());
     let (script_files, other_files) = partition_scripts(files);
     if other_files.is_empty() {
-        let mut results = finish_scripts(lease, project_index.as_ref(), script_files, None)?;
-        if lease.is_revoked() {
+        let mut results = finish_scripts(jobs, project_index, script_files, None)?;
+        if jobs.is_superseded() {
             return None;
         }
         results.sort_by_key(|(index, _)| *index);
@@ -374,14 +314,14 @@ fn run_files(lease: &JobLease, files: Vec<PendingFile>) -> Option<Vec<FileFindin
         .map_or(1, |count| count.get())
         .min(total.max(1));
     if threads <= 1 {
-        let mut results = finish_scripts(lease, project_index.as_ref(), script_files, None)?;
+        let mut results = finish_scripts(jobs, project_index, script_files, None)?;
         for (index, file) in other_files {
             results.push((
                 index,
-                finish_with(lease, project_index.as_ref(), &mcfunction_schema, file)?,
+                finish_with(jobs, project_index, &mcfunction_schema, file)?,
             ));
         }
-        if lease.is_revoked() {
+        if jobs.is_superseded() {
             return None;
         }
         results.sort_by_key(|(index, _)| *index);
@@ -394,7 +334,6 @@ fn run_files(lease: &JobLease, files: Vec<PendingFile>) -> Option<Vec<FileFindin
     std::thread::scope(|scope| {
         let queue_ref = &queue;
         let results_ref = &results;
-        let project_index_ref = project_index.as_ref();
         let mcfunction_schema_ref = &mcfunction_schema;
         for worker in 0..threads {
             let worker_scripts = if worker == 0 {
@@ -406,8 +345,8 @@ fn run_files(lease: &JobLease, files: Vec<PendingFile>) -> Option<Vec<FileFindin
             scope.spawn(move || {
                 if let Some(scripts) = worker_scripts {
                     match finish_scripts(
-                        lease,
-                        project_index_ref,
+                        jobs,
+                        project_index,
                         scripts,
                         Some(Arc::clone(&cancelled)),
                     ) {
@@ -419,7 +358,7 @@ fn run_files(lease: &JobLease, files: Vec<PendingFile>) -> Option<Vec<FileFindin
                     }
                 }
                 loop {
-                    if cancelled.load(Ordering::Acquire) || lease.is_revoked() {
+                    if cancelled.load(Ordering::Acquire) || jobs.is_superseded() {
                         cancelled.store(true, Ordering::Release);
                         break;
                     }
@@ -427,7 +366,7 @@ fn run_files(lease: &JobLease, files: Vec<PendingFile>) -> Option<Vec<FileFindin
                     let Some((index, file)) = next else {
                         break;
                     };
-                    match finish_with(lease, project_index_ref, mcfunction_schema_ref, file) {
+                    match finish_with(jobs, project_index, mcfunction_schema_ref, file) {
                         Some(result) => results_ref
                             .lock()
                             .expect("lint results")
@@ -441,7 +380,7 @@ fn run_files(lease: &JobLease, files: Vec<PendingFile>) -> Option<Vec<FileFindin
             });
         }
     });
-    if cancelled.load(Ordering::Acquire) || lease.is_revoked() {
+    if cancelled.load(Ordering::Acquire) || jobs.is_superseded() {
         return None;
     }
     let mut results = results.into_inner().expect("lint results");
@@ -450,19 +389,22 @@ fn run_files(lease: &JobLease, files: Vec<PendingFile>) -> Option<Vec<FileFindin
 }
 
 #[cfg(target_arch = "wasm32")]
-fn run_files(lease: &JobLease, files: Vec<PendingFile>) -> Option<Vec<FileFindings>> {
-    let project_index = fetch_project_index(lease)?;
+fn run_files(
+    jobs: &LintJobs,
+    project_index: Option<&Arc<salp_bedrock::BedrockProjectIndex>>,
+    files: Vec<PendingFile>,
+) -> Option<Vec<FileFindings>> {
     let mcfunction_schema =
-        crate::mcfunction::McfunctionSchemaTable::for_catalog(lease.services.mcfunction.catalog());
+        crate::mcfunction::McfunctionSchemaTable::for_catalog(jobs.context.mcfunction.catalog());
     let (script_files, other_files) = partition_scripts(files);
-    let mut results = finish_scripts(lease, project_index.as_ref(), script_files, None)?;
+    let mut results = finish_scripts(jobs, project_index, script_files, None)?;
     for (index, file) in other_files {
         results.push((
             index,
-            finish_with(lease, project_index.as_ref(), &mcfunction_schema, file)?,
+            finish_with(jobs, project_index, &mcfunction_schema, file)?,
         ));
     }
-    if lease.is_revoked() {
+    if jobs.is_superseded() {
         return None;
     }
     results.sort_by_key(|(index, _)| *index);
@@ -596,7 +538,7 @@ mod minecraft_samples_tests {
     }
 
     #[test]
-    fn revoking_lint_lease_mid_run_cancels_lint_and_unblocks_database_writes() {
+    fn an_edit_during_a_lint_supersedes_it_without_waiting_for_it() {
         let mut analysis = Analysis::try_new().unwrap();
         let files: Vec<WorkspaceFileEntry> = (0..64)
             .map(|i| WorkspaceFileEntry { bytes: None,
@@ -617,7 +559,7 @@ mod minecraft_samples_tests {
             .unwrap();
         let jobs = analysis.prepare_lint(&paths);
         let handle = std::thread::spawn(move || jobs.run());
-        // Writing to an open document revokes active lint leases and performs a Salsa write.
+        // The run reads a snapshot, so this write does not wait for it.
         analysis.open_document(
             "file:///revoke/BP/entities/e000.json".into(),
             "json".into(),
@@ -626,10 +568,10 @@ mod minecraft_samples_tests {
             true,
         );
         analysis.commit_project_now();
-        // The worker run either saw revocation and returned None, or completed before the write.
+        // It either noticed the write and returned None, or completed before.
         let _ = handle.join().expect("lint thread must not panic");
 
-        // Explicitly revoking before running must always return None.
+        // A write before the run always supersedes it.
         let jobs = analysis.prepare_lint(&paths);
         analysis.apply_workspace_file_change(
             "BP/entities/e001.json",

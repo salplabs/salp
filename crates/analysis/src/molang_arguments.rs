@@ -10,6 +10,7 @@ use salp_molang::{EmbeddedMolang, MolangArgumentCompletion, ParsedEmbeddedMolang
 use crate::analysis::Analysis;
 use crate::documents::{byte_range_with_index, Document};
 use crate::features::Symbol;
+use crate::LineIndex;
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) struct DeclarationId {
@@ -1060,6 +1061,8 @@ impl Analysis {
     }
 
     pub(crate) fn molang_argument_definitions(&self, symbol: &ArgumentSymbol) -> Vec<Location> {
+        // Declarations of one file follow each other.
+        let mut closed: Option<(&str, LineIndex)> = None;
         symbol
             .declarations
             .iter()
@@ -1091,13 +1094,13 @@ impl Analysis {
                         })
                         .unwrap_or_else(|| content_range(node))
                 };
-                let retained;
                 let lines = if let Some(document) = self.document(&uri) {
                     &document.effective_snapshot().line_index
                 } else {
-                    retained =
-                        crate::queries::json_navigation(&self.db, self.project_source_file(&uri)?);
-                    retained.positions()
+                    if closed.as_ref().is_none_or(|(path, _)| *path != id.path) {
+                        closed = Some((&id.path, LineIndex::new(json.source())));
+                    }
+                    &closed.as_ref()?.1
                 };
                 Some(Location {
                     uri: uri.parse().ok()?,
@@ -1266,13 +1269,12 @@ impl Analysis {
                             .and_then(|path| self.project_json(&path))
                             .map(|parsed| parsed.document)
                     })?;
-                let retained;
+                let closed;
                 let lines = if let Some(document) = document {
                     &document.effective_snapshot().line_index
                 } else {
-                    retained =
-                        crate::queries::json_navigation(&self.db, self.project_source_file(uri)?);
-                    retained.positions()
+                    closed = LineIndex::new(json.source());
+                    &closed
                 };
                 let render = symbol.role == "bone"
                     && self.relative_path(uri).is_some_and(|path| {

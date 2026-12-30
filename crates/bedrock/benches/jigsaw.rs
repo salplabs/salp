@@ -1,9 +1,9 @@
 //! Assembling a jigsaw structure for the next seed, as dragging the seed does.
-use std::{collections::BTreeMap, hint::black_box, sync::Arc};
+use std::{hint::black_box, sync::Arc};
 
 use criterion::{criterion_group, criterion_main, BenchmarkId, Criterion};
 use salp_bedrock::index_queries::{
-    jigsaw_preview_sources, IndexDatabase, IndexWorkspace, JigsawPreviewSources, SourceFile,
+    jigsaw_preview_sources, IndexDatabase, IndexWorkspace, IndexWorkspaceInputs, JigsawPreviewSources, SourceFile,
 };
 use salp_bedrock_formats::structure::{McStructureBlock, McStructureDocument, McStructureSize};
 use salp_bedrock_formats::{NbtCompound, NbtTag};
@@ -66,7 +66,7 @@ fn building(variant: u32) -> Arc<[u8]> {
 }
 
 fn sources(processors: bool) -> JigsawPreviewSources {
-    let db = IndexDatabase::default();
+    let mut db = IndexDatabase::default();
     let elements = (0..6)
         .map(|index| {
             let mut element = json!({"element_type": "minecraft:single_pool_element", "location": format!("demo/building_{index}")});
@@ -90,30 +90,21 @@ fn sources(processors: bool) -> JigsawPreviewSources {
             json!({"minecraft:processor_list": {"description": {"identifier": "demo:aging"}, "processors": [{"processor_type": "minecraft:rule", "rules": [{"input_predicate": {"predicate_type": "minecraft:random_block_match", "block": "minecraft:furnace", "probability": 0.3}, "output_state": {"name": "minecraft:cobblestone"}}]}]}}),
         ),
     ]
-    .map(|(path, value)| SourceFile::new(&db, path.into(), value.to_string().into(), false))
+    .map(|(path, value)| SourceFile::new(&mut db, path.into(), value.to_string().into(), false))
     .to_vec();
     files.extend((0..6).map(|index| {
-        SourceFile::builder(
-            format!("BP/structures/demo/building_{index}.mcstructure"),
-            "".into(),
-            false,
-        )
-        .bytes(Some(building(index)))
-        .new(&db)
+        let path = format!("BP/structures/demo/building_{index}.mcstructure");
+        let file = SourceFile::new(&mut db, path, "".into(), false);
+        file.set_bytes(&mut db, Some(building(index)));
+        file
     }));
     let workspace = IndexWorkspace::new(
-        &db,
-        String::new(),
-        None,
-        None,
-        Vec::new(),
-        None,
-        BTreeMap::new(),
-        Some("BP".into()),
-        None,
-        None,
-        None,
-        files,
+        &mut db,
+        IndexWorkspaceInputs {
+            behavior_pack: Some("BP".into()),
+            files,
+            ..Default::default()
+        },
     );
     jigsaw_preview_sources(&db, workspace, SOURCE).unwrap()
 }

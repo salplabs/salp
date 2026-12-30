@@ -1,67 +1,13 @@
-//! Proves that Salsa can compose build and language query groups into one
-//! host-owned database.
-//!
-//! These tests pin observed Salsa 0.28.5 behaviour the design depends on:
-//! one source input feeds both groups, clones share storage instead of pinning
-//! a snapshot, setters wait for every other handle, and query bodies can run
-//! more than once per published result. Counts come from `WillExecute` events.
+//! Build, index and language consumers must see the same source revision.
+//! An edit can publish a fresh snapshot while a worker still reads the old one.
 #![cfg(all(feature = "build", feature = "language", feature = "world"))]
 
 use salp_analysis::queries::json_diagnostics;
-use salp_bedrock::index_queries::{file_contribution_query, parsed_document};
-use salp_project::queries::{loaded_module, module_content_to_pipeline, SourceFile};
-use salp_project::ModuleContent;
-use salp_project_config::{builtins::BuiltinLoader, BuildMode};
-use salsa::{Cancelled, Database, EventKind, IngredientIndex, Setter};
-use std::collections::BTreeMap;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::{mpsc, Arc, Mutex};
-use std::time::Duration;
-
-#[salsa::db]
-#[derive(Clone)]
-struct WorkspaceDb {
-    storage: salsa::Storage<Self>,
-}
-#[salsa::db]
-impl salsa::Database for WorkspaceDb {}
-#[salsa::db]
-impl salp_project::queries::Db for WorkspaceDb {}
-#[salsa::db]
-impl salp_bedrock::index_queries::IndexDb for WorkspaceDb {}
-#[salsa::db]
-impl salp_analysis::queries::Db for WorkspaceDb {}
-
-/// Query executions in event order; names resolve through the database.
-#[derive(Clone, Default)]
-struct Executions(Arc<Mutex<Vec<IngredientIndex>>>);
-
-impl Executions {
-    fn take(&self, db: &dyn Database) -> BTreeMap<String, usize> {
-        let mut counts = BTreeMap::new();
-        for index in std::mem::take(&mut *self.0.lock().unwrap()) {
-            *counts
-                .entry(db.ingredient_debug_name(index).into_owned())
-                .or_default() += 1;
-        }
-        counts
-    }
-}
-
-fn database() -> (WorkspaceDb, Executions) {
-    let executions = Executions::default();
-    let sink = executions.clone();
-    let db = WorkspaceDb {
-        storage: salsa::Storage::new(Some(Box::new(move |event| {
-            if let EventKind::WillExecute { database_key } = event.kind {
-                sink.0.lock().unwrap().push(database_key.ingredient_index());
-            }
-        }))),
-    };
-    // An editor is attached: each parse also records the token stream.
-    salp_bedrock::index_queries::ParseOptions::new(&db, true);
-    (db, executions)
-}
+use salp_bedrock::index_queries::{parsed_document, IndexDatabase};
+use salp_pipeline::{load_json_document, BuiltinLoadError, LoadOutput, ModuleContent};
+use salp_project_config::BuildMode;
+use salp_source::{json_document, Database, SourceFile};
+use std::sync::Arc;
 
 fn entity(identifier: &str) -> Arc<str> {
     format!(
@@ -70,306 +16,97 @@ fn entity(identifier: &str) -> Arc<str> {
     .into()
 }
 
-/// Every consumer an editor plus incremental build reads for one JSON file.
-fn read_all(db: &WorkspaceDb, file: SourceFile) {
-    loaded_module(
-        db,
-        file,
-        BuiltinLoader::Json,
+fn load(db: &Database, file: SourceFile) -> Result<LoadOutput, BuiltinLoadError> {
+    load_json_document(
+        file.path(db).as_str().into(),
+        json_document(db, file),
         BuildMode::Production,
-        Default::default(),
+        &Default::default(),
     )
-    .as_ref()
-    .unwrap();
-    json_diagnostics(db, file);
-    file_contribution_query(db, file);
-    parsed_document(db, file);
 }
 
-fn count(counts: &BTreeMap<String, usize>, name: &str) -> usize {
-    counts.get(name).copied().unwrap_or(0)
+fn read_all(db: &IndexDatabase, file: SourceFile) -> Arc<salp_json::JsonDocument> {
+    let loaded = load(db, file).unwrap();
+    let ModuleContent::Document { document, .. } = loaded.content else {
+        panic!("an untransformed JSON load stays a document");
+    };
+    assert!(json_diagnostics(db, file).is_empty());
+    assert!(Arc::ptr_eq(&document, &parsed_document(db, file).document));
+    assert_eq!(document.source().as_ptr(), file.revision(db).as_ptr());
+    document
 }
 
 #[test]
-fn both_query_groups_read_one_source_input() {
-    let (mut db, executions) = database();
-    let path = "BP/entities/demo.json";
-    let file = SourceFile::new(&db, path.into(), entity("demo:a").into(), false);
+fn edits_replace_only_the_changed_parse() {
+    let mut db = IndexDatabase::new().with_editor_tokens();
+    let file = SourceFile::new(
+        &mut db,
+        "BP/entities/demo.json".into(),
+        entity("demo:a").into(),
+        false,
+    );
     let other = SourceFile::new(
-        &db,
+        &mut db,
         "BP/entities/other.json".into(),
         entity("demo:b").into(),
         false,
     );
-    read_all(&db, file);
-    read_all(&db, other);
-    let cold = executions.take(&db);
-    // Build, index and language consumers read one parse per revision.
-    assert_eq!(count(&cold, "json_parse"), 2);
-    assert_eq!(count(&cold, "parsed_document"), 2);
-    assert_eq!(count(&cold, "loaded_module"), 2);
-
-    read_all(&db, file);
-    assert!(
-        executions.take(&db).is_empty(),
-        "warm reads execute nothing"
-    );
-
-    // Every consumer reads the input's own text allocation and one document.
-    let source = file.revision(&db).as_ptr();
-    assert_eq!(
-        parsed_document(&db, file).document.source().as_ptr(),
-        source
-    );
-    let loaded = loaded_module(
-        &db,
-        file,
-        BuiltinLoader::Json,
-        BuildMode::Production,
-        Default::default(),
-    )
-    .as_ref()
-    .unwrap();
-    let ModuleContent::Document { document, .. } = module_content_to_pipeline(&loaded.content)
-    else {
-        panic!("an untransformed JSON load stays a document");
-    };
-    assert_eq!(document.source().as_ptr(), source);
-    assert!(std::sync::Arc::ptr_eq(
-        &document,
-        &parsed_document(&db, file).document
-    ));
-
-    file.set_revision(&mut db).to(entity("demo:changed").into());
-    read_all(&db, file);
-    read_all(&db, other);
-    let edit = executions.take(&db);
-    // One edited file re-executes each of its producers once; the other file's
-    // memos are reused without re-execution.
-    assert_eq!(count(&edit, "json_parse"), 1);
-    assert_eq!(count(&edit, "parsed_document"), 1);
-    assert_eq!(count(&edit, "loaded_module"), 1);
-    // Syntax projections borrow the parsed document without copying diagnostics.
-    assert_eq!(count(&edit, "json_analysis"), 0);
-    assert_eq!(count(&edit, "json_diagnostics"), 0);
+    let before = read_all(&db, file);
+    let untouched = read_all(&db, other);
+    assert!(Arc::ptr_eq(&before, &read_all(&db, file)));
+    file.set_revision(&mut db, entity("demo:c").into());
+    let after = read_all(&db, file);
+    assert_eq!(after.source(), entity("demo:c").as_ref());
+    assert!(!Arc::ptr_eq(&before, &after));
+    assert!(Arc::ptr_eq(&untouched, &read_all(&db, other)));
 }
 
 #[test]
-fn a_clone_shares_memos_instead_of_pinning_a_snapshot() {
-    let (db, executions) = database();
+fn held_reader_shares_the_parse_and_never_blocks_an_edit() {
+    let mut db = IndexDatabase::new().with_editor_tokens();
     let file = SourceFile::new(
-        &db,
+        &mut db,
         "BP/entities/demo.json".into(),
         entity("demo:a").into(),
         false,
     );
-    // A handle is `Send` but not `Sync`: each worker owns its own clone.
-    let clone = db.clone();
-    std::thread::spawn(move || read_all(&clone, file))
-        .join()
-        .unwrap();
-    assert!(executions.take(&db).contains_key("parsed_document"));
-    read_all(&db, file);
-    assert!(
-        executions.take(&db).is_empty(),
-        "work done on a clone is memoized in the shared storage"
-    );
-}
-
-#[test]
-fn a_setter_waits_until_every_idle_clone_is_dropped() {
-    let (mut db, _) = database();
-    let file = SourceFile::new(
-        &db,
-        "BP/entities/demo.json".into(),
-        entity("demo:a").into(),
-        false,
-    );
-    let clone = db.clone();
-    let released = Arc::new(AtomicBool::new(false));
-    let worker = {
-        let released = Arc::clone(&released);
-        std::thread::spawn(move || {
-            // The clone runs no query; holding it alone blocks the write.
-            std::thread::sleep(Duration::from_millis(100));
-            released.store(true, Ordering::Release);
-            drop(clone);
-        })
-    };
-    file.set_revision(&mut db).to(entity("demo:b").into());
-    assert!(released.load(Ordering::Acquire), "setter returned early");
+    let reader = db.clone();
+    let (release, resume) = std::sync::mpsc::channel();
+    let (ready, parsed) = std::sync::mpsc::channel();
+    let worker = std::thread::spawn(move || {
+        let before = read_all(&reader, file);
+        ready.send(before.clone()).unwrap();
+        resume
+            .recv_timeout(std::time::Duration::from_secs(10))
+            .expect("writer waited for a reader");
+        assert!(Arc::ptr_eq(&before, &read_all(&reader, file)));
+        assert_eq!(before.source(), entity("demo:a").as_ref());
+    });
+    let shared = parsed.recv().unwrap();
+    assert!(Arc::ptr_eq(&shared, &read_all(&db, file)));
+    file.set_revision(&mut db, entity("demo:b").into());
+    assert_eq!(read_all(&db, file).source(), entity("demo:b").as_ref());
+    release.send(()).unwrap();
     worker.join().unwrap();
 }
 
-static ARMED: AtomicBool = AtomicBool::new(false);
-static BODY_RUNS: AtomicUsize = AtomicUsize::new(0);
-static SPIN_MS: AtomicUsize = AtomicUsize::new(0);
-static OPAQUE_STARTED: AtomicBool = AtomicBool::new(false);
-static OPAQUE_DONE: AtomicBool = AtomicBool::new(false);
-
-/// Stands in for an expensive language/build stage after the shared parse.
-#[salsa::tracked]
-fn checkpointed_stage(db: &dyn salp_analysis::queries::Db, file: SourceFile) -> usize {
-    let tokens = parsed_document(db, file).json_index.tokens().len();
-    // Counted after the shared parse returned, so tests cancel only the stage.
-    BODY_RUNS.fetch_add(1, Ordering::SeqCst);
-    while ARMED.load(Ordering::SeqCst) {
-        db.unwind_if_revision_cancelled();
-        std::thread::sleep(Duration::from_millis(1));
-    }
-    tokens
-}
-
-/// The same stage without cancellation checkpoints (opaque domain algorithm).
-#[salsa::tracked]
-fn opaque_stage(db: &dyn salp_analysis::queries::Db, file: SourceFile) -> usize {
-    let length = file.revision(db).len();
-    OPAQUE_STARTED.store(true, Ordering::SeqCst);
-    std::thread::sleep(Duration::from_millis(SPIN_MS.load(Ordering::SeqCst) as u64));
-    OPAQUE_DONE.store(true, Ordering::SeqCst);
-    length
-}
-
-/// The cancellation tests share the statics above, so they run in sequence.
-#[test]
-fn cancellation_and_effect_boundaries() {
-    a_write_cancels_outstanding_work_and_reruns_its_body();
-    a_write_waits_for_work_without_checkpoints();
-    a_local_token_cancels_without_a_new_revision();
-}
-
-fn spawn_stage(
-    clone: WorkspaceDb,
-    file: SourceFile,
-    stage: fn(&dyn salp_analysis::queries::Db, SourceFile) -> usize,
-) -> (
-    mpsc::Receiver<salsa::CancellationToken>,
-    std::thread::JoinHandle<Result<usize, Cancelled>>,
-) {
-    let (sender, started) = mpsc::channel();
-    let worker = std::thread::spawn(move || {
-        sender.send(clone.cancellation_token()).unwrap();
-        Cancelled::catch(|| stage(&clone, file))
-    });
-    (started, worker)
-}
-
-fn a_write_cancels_outstanding_work_and_reruns_its_body() {
-    let (mut db, executions) = database();
-    let file = SourceFile::new(
-        &db,
-        "BP/entities/demo.json".into(),
-        entity("demo:a").into(),
-        false,
-    );
-    let unrelated = SourceFile::new(
-        &db,
-        "BP/entities/other.json".into(),
-        entity("demo:b").into(),
-        false,
-    );
-    BODY_RUNS.store(0, Ordering::SeqCst);
-    ARMED.store(true, Ordering::SeqCst);
-    let (started, worker) = spawn_stage(db.clone(), file, |db, file| *checkpointed_stage(db, file));
-    started.recv().unwrap();
-    while BODY_RUNS.load(Ordering::SeqCst) == 0 {
-        std::thread::yield_now();
-    }
-    // Editing a different file still cancels this worker: the cancellation
-    // flag is revision-wide, not per dependency.
-    unrelated.set_revision(&mut db).to(entity("demo:c").into());
-    ARMED.store(false, Ordering::SeqCst);
-    assert!(matches!(
-        worker.join().unwrap(),
-        Err(Cancelled::PendingWrite)
-    ));
-    executions.take(&db);
-
-    checkpointed_stage(&db, file);
-    let rerun = executions.take(&db);
-    // The completed parse survives the cancellation; the cancelled body runs
-    // again, so any effect it performed would happen twice for one result.
-    assert_eq!(count(&rerun, "parsed_document"), 0);
-    assert_eq!(count(&rerun, "checkpointed_stage"), 1);
-    assert_eq!(BODY_RUNS.load(Ordering::SeqCst), 2);
-}
-
-fn a_write_waits_for_work_without_checkpoints() {
-    let (mut db, _) = database();
-    let file = SourceFile::new(
-        &db,
-        "BP/entities/demo.json".into(),
-        entity("demo:a").into(),
-        false,
-    );
-    SPIN_MS.store(150, Ordering::SeqCst);
-    let (started, worker) = spawn_stage(db.clone(), file, |db, file| *opaque_stage(db, file));
-    started.recv().unwrap();
-    while !OPAQUE_STARTED.load(Ordering::SeqCst) {
-        std::thread::yield_now();
-    }
-    file.set_revision(&mut db).to(entity("demo:changed").into());
-    assert!(
-        OPAQUE_DONE.load(Ordering::SeqCst),
-        "setter returned before the stage"
-    );
-    // The stage finished with a value for the superseded revision; the host
-    // must compare revisions before publishing it.
-    assert_eq!(worker.join().unwrap().ok(), Some(entity("demo:a").len()));
-}
-
-fn a_local_token_cancels_without_a_new_revision() {
-    let (db, executions) = database();
-    let file = SourceFile::new(
-        &db,
-        "BP/entities/demo.json".into(),
-        entity("demo:a").into(),
-        false,
-    );
-    BODY_RUNS.store(0, Ordering::SeqCst);
-    ARMED.store(true, Ordering::SeqCst);
-    let (started, worker) = spawn_stage(db.clone(), file, |db, file| *checkpointed_stage(db, file));
-    let token = started.recv().unwrap();
-    while BODY_RUNS.load(Ordering::SeqCst) == 0 {
-        std::thread::yield_now();
-    }
-    token.cancel();
-    assert!(matches!(worker.join().unwrap(), Err(Cancelled::Local)));
-    ARMED.store(false, Ordering::SeqCst);
-    executions.take(&db);
-    checkpointed_stage(&db, file);
-    let rerun = executions.take(&db);
-    assert_eq!(count(&rerun, "parsed_document"), 0);
-    assert_eq!(count(&rerun, "checkpointed_stage"), 1);
-}
-
-/// One recovered parse serves the editor while the build rejects it: a
-/// malformed revision mid-typing is parsed once, diagnosed, kept out of build
-/// output and index facts, and its repair restores every consumer.
 #[test]
 fn a_malformed_revision_is_parsed_once_and_rejected_only_by_strict_consumers() {
-    let (mut db, executions) = database();
+    let mut db = IndexDatabase::new().with_editor_tokens();
     let file = SourceFile::new(
-        &db,
+        &mut db,
         "BP/entities/demo.json".into(),
         entity("demo:a").into(),
         false,
     );
     read_all(&db, file);
-    executions.take(&db);
 
     let broken: Arc<str> =
         r#"{"format_version":"1.21.0","minecraft:entity":{"description":{"identifier":"demo:b""#
             .into();
-    file.set_revision(&mut db).to(Arc::clone(&broken).into());
-    let load = loaded_module(
-        &db,
-        file,
-        BuiltinLoader::Json,
-        BuildMode::Production,
-        Default::default(),
-    );
-    assert!(load.is_err(), "the build accepts strict JSON only");
+    file.set_revision(&mut db, Arc::clone(&broken).into());
+    let broken_load = load(&db, file);
+    assert!(broken_load.is_err(), "the build accepts strict JSON only");
     assert!(!json_diagnostics(&db, file).is_empty());
     let parsed = parsed_document(&db, file);
     assert!(
@@ -381,22 +118,16 @@ fn a_malformed_revision_is_parsed_once_and_rejected_only_by_strict_consumers() {
         "the editor reads the recovered tree"
     );
     assert!(std::ptr::eq(parsed.document.source(), broken.as_ref()));
-    file_contribution_query(&db, file);
-    let counts = executions.take(&db);
-    assert_eq!(count(&counts, "json_parse"), 1);
+    assert!(Arc::ptr_eq(
+        &parsed.document,
+        &parsed_document(&db, file).document
+    ));
 
-    file.set_revision(&mut db).to(entity("demo:b").into());
-    assert!(loaded_module(
-        &db,
-        file,
-        BuiltinLoader::Json,
-        BuildMode::Production,
-        Default::default()
-    )
-    .is_ok());
+    file.set_revision(&mut db, entity("demo:b").into());
+    assert!(load(&db, file).is_ok());
     assert!(json_diagnostics(&db, file).is_empty());
     assert!(parsed_document(&db, file).tolerant().is_some());
-    assert_eq!(count(&executions.take(&db), "json_parse"), 1);
+    read_all(&db, file);
 }
 
 /// The build and language engines of one root run on separate databases but
@@ -432,17 +163,8 @@ fn build_and_language_engines_of_one_root_parse_a_revision_once() {
     };
     capture.apply_source_changes([upsert(Arc::clone(&text))]);
     let file = capture.file("BP/entities/demo.json").unwrap();
-    let loaded = loaded_module(
-        capture.db(),
-        file,
-        BuiltinLoader::Json,
-        BuildMode::Production,
-        Default::default(),
-    )
-    .as_ref()
-    .unwrap();
-    let ModuleContent::Document { document, .. } = module_content_to_pipeline(&loaded.content)
-    else {
+    let loaded = load(capture.db(), file).unwrap();
+    let ModuleContent::Document { document, .. } = loaded.content else {
         panic!("an untransformed JSON load stays a document");
     };
     assert_eq!(
@@ -456,16 +178,9 @@ fn build_and_language_engines_of_one_root_parse_a_revision_once() {
     // nothing runs again and the store is not consulted.
     let copy: Arc<str> = Arc::from(text.as_ref());
     capture.apply_source_changes([upsert(copy)]);
-    let file = capture.file("BP/entities/demo.json").unwrap();
-    loaded_module(
-        capture.db(),
-        file,
-        BuiltinLoader::Json,
-        BuildMode::Production,
-        Default::default(),
-    )
-    .as_ref()
-    .unwrap();
+    let after = capture.file("BP/entities/demo.json").unwrap();
+    assert_eq!(file, after);
+    assert_eq!(after.revision(capture.db()).as_ptr(), text.as_ptr());
     assert_eq!(store.hits(), 1);
 }
 

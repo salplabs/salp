@@ -636,6 +636,32 @@ impl Revision {
 }
 
 impl Revision {
+    /// Compare a temporary byte range without joining pieces or pinning them.
+    pub fn matches_at(&self, start: usize, text: &str) -> bool {
+        if start > self.len() || text.len() > self.len() - start {
+            return false;
+        }
+        if let Some(flat) = self.contiguous() {
+            return &flat.as_bytes()[start..start + text.len()] == text.as_bytes();
+        }
+        self.with_pieces(|pieces| {
+            let first = pieces.partition_point(|p| p.start + p.bytes.len() <= start);
+            let mut rest = text.as_bytes();
+            for p in &pieces[first..] {
+                let bytes = &p.text().as_bytes()[start.saturating_sub(p.start)..];
+                let n = rest.len().min(bytes.len());
+                if rest[..n] != bytes[..n] {
+                    return false;
+                }
+                rest = &rest[n..];
+                if rest.is_empty() {
+                    break;
+                }
+            }
+            rest.is_empty()
+        })
+    }
+
     pub fn equals(&self, text: &str) -> bool {
         if let Storage::Flat(current) = &self.0 {
             return std::ptr::eq(current.as_ref(), text) || current.as_ref() == text;
@@ -697,6 +723,20 @@ impl PartialEq<Arc<str>> for Revision {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn compare_across_pieces_without_materializing() {
+        let r = Revision::from("a".repeat(8192))
+            .replace(4000..4001, "é🌿")
+            .unwrap();
+        assert!(r.matches_at(3999, "aé🌿a"));
+        assert!(!r.matches_at(3999, "aé🌿b"));
+        assert!(!r.matches_at(4001, "é"));
+        assert!(r.matches_at(r.len(), ""));
+        assert!(!r.matches_at(r.len(), "a"));
+        assert!(!r.matches_at(usize::MAX, ""));
+        assert!(r.contiguous().is_none());
+    }
+
     #[test]
     fn borrowed_ranges_survive_a_concurrent_flat_read() {
         let original = Revision::editable("a雪\r\n😀".repeat(9000));

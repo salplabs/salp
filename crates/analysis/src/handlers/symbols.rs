@@ -3,7 +3,6 @@
 
 use std::collections::BTreeMap;
 
-use crate::queries::function_workspace_index;
 use lsp_types::{Location, OneOf, SymbolKind, Uri, WorkspaceSymbol, WorkspaceSymbolParams};
 
 use crate::analysis::Analysis;
@@ -19,7 +18,7 @@ impl Analysis {
         };
         let query = params.query.trim().to_lowercase();
         let index = self.project_index();
-        let functions = function_workspace_index(&self.db, project.input);
+        let functions = self.project_functions(project.input);
 
         // Rank by name alone, and look up where a symbol is written only for
         // the few that are returned.
@@ -39,7 +38,7 @@ impl Analysis {
                 consider(identifier, path, Declared::Identifier(symbol_kind(kind)));
             });
         }
-        for definition in functions.index.definitions() {
+        for definition in functions.definitions() {
             let kind = Declared::Function(definition.range);
             consider(&definition.name, &definition.path, kind);
         }

@@ -399,7 +399,7 @@ impl BuildHost {
     /// manifest; watch loops and WASM hosts should call this after a quiet
     /// rebuild batch.
     pub async fn flush_cache(&mut self) {
-        // Persist output ownership even when result/memo reuse is disabled.
+        // Persist output ownership even when result reuse is disabled.
         self.cache.save(self.source_fs.as_ref()).await;
     }
 

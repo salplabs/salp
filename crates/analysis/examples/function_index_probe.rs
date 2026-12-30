@@ -1,9 +1,8 @@
 //! Measure workspace symbol/navigation index construction after changing
 //! one of 4096 functions, alongside 8192 unrelated project files.
 use salp_analysis::queries::{
-    function_workspace_index, ProjectWorkspaceInput, SalpDatabase, SourceFile,
+    FunctionIndex, ProjectWorkspaceInput, ProjectWorkspaceInputs, SalpDatabase, SourceFile,
 };
-use salsa::Setter;
 use std::time::Instant;
 
 #[path = "support/heap.rs"]
@@ -21,34 +20,28 @@ fn main() {
             } else {
                 (format!("BP/entities/e{i:04}.json"), "{}".to_owned())
             };
-            SourceFile::new(&db, path, text.into(), false)
+            SourceFile::new(&mut db, path, text.into(), false)
         })
         .collect();
     let edited = files[2048];
     let input = ProjectWorkspaceInput::new(
-        &db,
-        "file:///probe".into(),
-        None,
-        None,
-        Vec::new(),
-        None,
-        Default::default(),
-        Some("BP".into()),
-        None,
-        None,
-        None,
-        files,
+        &mut db,
+        ProjectWorkspaceInputs {
+            root_uri: "file:///probe".into(),
+            behavior_pack: Some("BP".into()),
+            files,
+            ..Default::default()
+        },
     );
+    let mut functions = FunctionIndex::default();
     for round in 0..=50 {
         let name = format!("f{:04}", (2049 + round) % 4096);
         let before = heap::sample();
         let start = Instant::now();
         if round != 0 {
-            edited
-                .set_revision(&mut db)
-                .to(format!("function {name}\n").into());
+            edited.set_revision(&mut db, format!("function {name}\n").into());
         }
-        let index = &function_workspace_index(&db, input).index;
+        let index = functions.update(&db, input);
         assert_eq!(index.file_count(), 4096);
         assert!(index
             .references(&name)

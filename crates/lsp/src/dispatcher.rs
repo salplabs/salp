@@ -148,7 +148,7 @@ impl Dispatcher {
 
     /// Replace the active workspace snapshot (project settings + pack files).
     ///
-    /// Only salsa inputs are written here; the project index is derived lazily
+    /// Only project inputs are written here; the project index is derived lazily
     /// (and warmed by the diagnostics worker), never built twice.
     pub fn set_workspace_snapshot(
         &mut self,
@@ -388,13 +388,12 @@ impl Dispatcher {
         self.analysis.project_sweep_fingerprint()
     }
 
-    /// Prepare language diagnostics for `paths` against this session's salsa
-    /// database. Pending editor overlays are committed first, so unsaved
+    /// Prepare language diagnostics for `paths` against this session's
+    /// snapshot. Pending editor overlays are committed first, so unsaved
     /// buffers are linted as the editor shows them.
     ///
     /// Preparing is cheap; run the returned jobs off the session's thread.
-    /// They hold no database handle while queued, and any later edit to this
-    /// session cancels them instead of waiting ([`salp_analysis::LintJobs::run`]
+    /// A later edit to the session cancels queued jobs ([`salp_analysis::LintJobs::run`]
     /// returns `None`).
     pub fn prepare_lint(&mut self, paths: &[String]) -> salp_analysis::LintJobs {
         if self.analysis.has_pending_project_changes() {

@@ -92,7 +92,7 @@ pub(crate) fn record_reads(reads: &[ContextRead]) {
 
 /// Run `f` and return every context read it made, directly or through caches.
 pub(crate) fn recording_reads<T>(f: impl FnOnce() -> T) -> (T, Vec<ContextRead>) {
-    // Salsa cancellation unwinds through projection; always pop this frame.
+    // Pop this frame even if projection unwinds.
     struct Frame;
     impl Drop for Frame {
         fn drop(&mut self) {
@@ -1395,31 +1395,33 @@ impl BedrockSchemaContext {
         empty: bool,
         document: Option<&salp_json::JsonDocument>,
     ) -> bool {
+        // Open files can supply names even before the project index is ready.
+        if !self.indexed {
+            return true;
+        }
         if let Some(path) = &query.path {
-            return !self.indexed
-                || (self.build != BuildState::Complete && self.unbuilt.may_write(path));
+            return self.build != BuildState::Complete && self.unbuilt.may_write(path);
         }
         // Without a finished build, names other files define are not all the
         // names there are. Nor are those of one owner its file may extend.
         if !empty && query.owned_by.is_none() && self.build != BuildState::Failed {
             return false;
         }
-        !self.indexed
-            || match query.scope {
-                QueryScope::Project => {
-                    let users = query.used_by.iter().flat_map(|used_by| &used_by.kinds);
-                    std::iter::once(&query.kind)
-                        .chain(users)
-                        .any(|kind| self.may_change(kind))
-                }
-                QueryScope::Document => {
-                    !self.recorded_document_kind(&query.kind)
-                        || self.template
-                        || (self.build != BuildState::Complete
-                            && document.is_none_or(|document| is_transformed(document.source())))
-                }
-                _ => self.active.is_none(),
+        match query.scope {
+            QueryScope::Project => {
+                let users = query.used_by.iter().flat_map(|used_by| &used_by.kinds);
+                std::iter::once(&query.kind)
+                    .chain(users)
+                    .any(|kind| self.may_change(kind))
             }
+            QueryScope::Document => {
+                !self.recorded_document_kind(&query.kind)
+                    || self.template
+                    || (self.build != BuildState::Complete
+                        && document.is_none_or(|document| is_transformed(document.source())))
+            }
+            _ => self.active.is_none(),
+        }
     }
 
     /// Whether the files hold every output of a finished build.

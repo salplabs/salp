@@ -1217,7 +1217,7 @@ impl CountingCompiler {
 impl Compiler for CountingCompiler {
     fn compile_batch(
         &self,
-        items: &[(&Utf8Path, &Arc<str>, bool)],
+        items: &[(&Utf8Path, &Arc<str>)],
         external: &BTreeSet<String>,
         options: ModuleOptions,
     ) -> CompiledBatch {
@@ -1229,7 +1229,7 @@ impl Compiler for CountingCompiler {
             .fetch_add(items.len(), std::sync::atomic::Ordering::Relaxed);
         items
             .iter()
-            .map(|(path, source, _)| options.compile(path, source, external).map(Arc::new))
+            .map(|(path, source)| options.compile(path, source, external).map(Arc::new))
             .collect()
     }
 
@@ -1275,7 +1275,7 @@ struct ScopedCompiler<'a> {
 impl Compiler for ScopedCompiler<'_> {
     fn compile_batch(
         &self,
-        items: &[(&Utf8Path, &Arc<str>, bool)],
+        items: &[(&Utf8Path, &Arc<str>)],
         external: &BTreeSet<String>,
         options: ModuleOptions,
     ) -> CompiledBatch {
@@ -1367,7 +1367,7 @@ async fn unmapped_bundles_keep_code_and_skip_module_maps() {
             let mut input = graph.to_bundle_input(&options, None).unwrap();
             let mapped = emit_bundle(&input).unwrap();
             input.options.source_map = SourceMapMode::Off;
-            assert!(link_inputs(&input).iter().all(|i| i.module.map.is_empty()));
+            assert!(input.modules.iter().all(|m| m.for_output(&input.options).map.is_empty()));
             assert!(native_chunk_inputs(&input).iter().all(|i| i.module.map.is_empty()));
             assert_eq!(emit_bundle(&input).unwrap(), off);
             fn body(code: &str) -> &str {
@@ -1750,7 +1750,7 @@ async fn flat_link_cache_relinks_only_edited_module_and_revalidates_exports() {
     impl Compiler for ScopedFlat<'_> {
         fn compile_batch(
             &self,
-            items: &[(&Utf8Path, &Arc<str>, bool)],
+            items: &[(&Utf8Path, &Arc<str>)],
             external: &BTreeSet<String>,
             options: ModuleOptions,
         ) -> CompiledBatch {

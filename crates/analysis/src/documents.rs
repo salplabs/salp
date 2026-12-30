@@ -1,15 +1,16 @@
 //! Open document store, snapshots, and line-index helpers.
 
 use std::borrow::Cow;
+use std::cell::LazyCell;
 use std::path::Path;
 use std::sync::{
     atomic::{AtomicBool, Ordering},
-    Arc, LazyLock, Mutex, OnceLock,
+    Arc, LazyLock, Mutex, OnceLock, PoisonError,
 };
 
 use lsp_types::{CompletionItem, DocumentLink, DocumentSymbol, FoldingRange, Position, Range};
 use salp_bedrock::LangDocument;
-use salp_bedrock_catalog::{BedrockCatalog, EmbeddedRule};
+use salp_bedrock_catalog::{BedrockCatalog, BedrockValidationContext, EmbeddedRule};
 use salp_extension_host::{ExtensionError, LanguageDefinition, ProjectedDocument};
 use salp_json::JsonRead;
 use salp_json::{JsonDocument, JsonNode, JsonParseError, JsonSourceIndex};
@@ -45,6 +46,45 @@ pub(crate) struct Document {
     pub(crate) analysis: Arc<OnceLock<DocumentSnapshot>>,
     /// The document's one source input, set when it is installed.
     pub(crate) input: Option<DocumentInput>,
+    pub(crate) lineage: Arc<DocumentLineage>,
+}
+
+/// What each version of an open document hands to the next, so an edit
+/// recomputes only what it changed. Closing the document drops it.
+#[derive(Debug, Default)]
+pub(crate) struct DocumentLineage {
+    /// The embedded Molang the last completed analysis found.
+    molang: Mutex<Arc<[ParsedEmbeddedMolang]>>,
+    /// The validation context with what its checks have worked out so far,
+    /// for as long as the project's facts it reads stay the same.
+    validation: Mutex<Option<ValidationState>>,
+    pub(crate) models: Mutex<crate::editor_models::HeldModels>,
+}
+
+#[derive(Debug)]
+struct ValidationState {
+    schema: Arc<salp_bedrock_catalog::BedrockSchemaContext>,
+    context: BedrockValidationContext,
+}
+
+impl DocumentLineage {
+    pub(crate) fn validation_context(
+        &self,
+        schema: Arc<salp_bedrock_catalog::BedrockSchemaContext>,
+    ) -> BedrockValidationContext {
+        let mut held = self.validation.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(held) = held.as_ref().filter(|held| Arc::ptr_eq(&held.schema, &schema)) {
+            return held.context.clone();
+        }
+        let context = BedrockCatalog::bundled()
+            .expect("bundled Bedrock catalog")
+            .validation_context(Arc::clone(&schema));
+        *held = Some(ValidationState {
+            schema,
+            context: context.clone(),
+        });
+        context
+    }
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -70,6 +110,7 @@ impl Clone for Document {
             snapshot: self.snapshot.clone(),
             analysis: Arc::clone(&self.analysis),
             input: self.input,
+            lineage: Arc::clone(&self.lineage),
         }
     }
 }
@@ -108,6 +149,7 @@ impl Document {
             snapshot,
             analysis: Arc::new(OnceLock::new()),
             input: None,
+            lineage: Arc::default(),
         }
     }
 
@@ -122,7 +164,7 @@ impl Document {
     }
 
     /// Queued workers can hold a different source revision. Query only the
-    /// matching view, and fall back to local analysis when Salsa cancels it.
+    /// matching view; others fall back to local analysis.
     fn query_matching_source<T>(
         &self,
         db: Option<&crate::queries::SalpDatabase>,
@@ -130,18 +172,13 @@ impl Document {
         query: impl FnOnce(&crate::queries::SalpDatabase, crate::queries::SourceFile) -> Option<T>,
     ) -> Option<T> {
         let (db, file) = db.zip(file)?;
-        salsa::Cancelled::catch(std::panic::AssertUnwindSafe(|| {
-            let content = file.revision(db);
-            if !self.matches_content(content) {
-                return None;
-            }
-            query(db, file)
-        }))
-        .ok()
-        .flatten()
+        if !self.matches_content(file.revision(db)) {
+            return None;
+        }
+        query(db, file)
     }
 
-    /// Schema validation has already asked Salsa for this revision's parse.
+    /// Schema validation has already asked for this revision's parse.
     /// A deferred editor view can use it without waiting for diagnostics or
     /// parsing the same text again. Standalone snapshots still parse on demand.
     pub(crate) fn share_json_parse(&self, db: &crate::queries::SalpDatabase) {
@@ -177,20 +214,23 @@ impl Document {
             let parsed = self.query_matching_source(db, file, |db, file| {
                 shared_analysis(db, file, self.language)
             });
-            let analyze = |node: salp_json::NodeId, source: &str| {
+            let workspace = self.input.and_then(|input| input.workspace);
+            // The file's commands, found when the first one is asked for.
+            let commands = LazyCell::new(|| {
                 self.query_matching_source(db, file, |db, file| {
-                    let workspace = self.input.and_then(|input| input.workspace);
-                    embedded_command(db, workspace, file, node, source)
+                    file_commands(db, workspace, file)
                 })
-                .unwrap_or_else(|| Arc::new(CommandDocument::new(source)))
+            });
+            let analyze = |node: salp_json::NodeId, source: &str| {
+                command_at(commands.as_ref(), node, source)
             };
-            let molang = |decoded: &str| match db {
-                Some(db) => crate::queries::embedded_molang(db, decoded),
-                None => Arc::new(parse_molang(decoded)),
-            };
+            let previous = Arc::clone(
+                &self.lineage.molang.lock().unwrap_or_else(PoisonError::into_inner),
+            );
+            let parses = crate::queries::EmbeddedParses::after(&previous);
+            let molang = |decoded: &str| parses.parse(decoded);
             let definition = |catalog: &BedrockCatalog, snapshot: &DocumentSnapshot| {
                 self.query_matching_source(db, file, |db, file| {
-                    let workspace = self.input.and_then(|input| input.workspace);
                     Some(crate::queries::file_definition(db, workspace, file).map(Cow::Borrowed))
                 })
                 .unwrap_or_else(|| {
@@ -204,7 +244,7 @@ impl Document {
                         .map(|id| Cow::Owned(id.to_owned()))
                 })
             };
-            complete_snapshot(
+            let snapshot = complete_snapshot(
                 self.version,
                 &self.language_id,
                 &self.uri,
@@ -215,7 +255,14 @@ impl Document {
                 definition,
                 &analyze,
                 &molang,
-            )
+            );
+            // Text that broke mid-edit was not scanned; what was found
+            // before it still helps once it parses again.
+            if let Some(json) = snapshot.json().filter(|json| json.embedded_molang_scanned) {
+                *self.lineage.molang.lock().unwrap_or_else(PoisonError::into_inner) =
+                    Arc::clone(&json.embedded_molang);
+            }
+            snapshot
         })
     }
 }
@@ -896,7 +943,6 @@ impl Language {
 
 enum SharedAnalysis {
     Json(crate::queries::ParsedDocument),
-    Molang(Arc<MolangParsed>),
     Lang(Arc<LangDocument>),
     Mcfunction(Arc<CommandDocument>),
 }
@@ -947,10 +993,9 @@ impl DocumentSnapshot {
             }
             // Extension languages are chosen by the analysis' registry.
             Language::Extension => DocumentPayload::Other,
-            Language::Molang => DocumentPayload::Molang(ParsedState::Complete(match parsed {
-                Some(SharedAnalysis::Molang(parsed)) => parsed,
-                _ => Arc::new(salp_molang::parse_shared(source.clone())),
-            })),
+            Language::Molang => DocumentPayload::Molang(ParsedState::Complete(Arc::new(
+                salp_molang::parse_shared(source.clone()),
+            ))),
             Language::Lang => DocumentPayload::Lang(ParsedState::Complete(match parsed {
                 Some(SharedAnalysis::Lang(parsed)) => parsed,
                 _ => Arc::new(salp_bedrock::LangDocument::parse(source.clone())),
@@ -1809,33 +1854,39 @@ fn shared_analysis(
         Language::Json => Some(SharedAnalysis::Json(
             crate::queries::parsed_document(db, file).clone(),
         )),
-        Language::Molang => Some(SharedAnalysis::Molang(Arc::clone(
-            &crate::queries::molang_analysis(db, file).parsed,
-        ))),
         Language::Lang => Some(SharedAnalysis::Lang(Arc::clone(
             &crate::queries::lang_analysis(db, file).document,
         ))),
         Language::Mcfunction => Some(SharedAnalysis::Mcfunction(Arc::clone(
             &crate::queries::mcfunction_analysis(db, file).document,
         ))),
-        Language::Extension | Language::Script | Language::Other => None,
+        // An open document's versions share their own parse, and nothing else
+        // reads one.
+        Language::Molang | Language::Extension | Language::Script | Language::Other => None,
     }
 }
 
-/// The shared parse of the embedded command in string `node` of the file's
-/// shared parse, when it is `source`.
-fn embedded_command(
+/// The shared parses of the commands embedded in the file's shared parse.
+fn file_commands(
     db: &crate::queries::SalpDatabase,
     workspace: Option<crate::queries::ProjectWorkspaceInput>,
     file: crate::queries::SourceFile,
+) -> Option<salp_bedrock::index_queries::EmbeddedCommands> {
+    let definition = crate::queries::file_definition(db, workspace, file)?;
+    Some(crate::queries::embedded_commands(db, file, definition))
+}
+
+/// The shared parse of the command in string `node`, when it is `source`.
+fn command_at(
+    commands: Option<&salp_bedrock::index_queries::EmbeddedCommands>,
     node: salp_json::NodeId,
     source: &str,
-) -> Option<Arc<CommandDocument>> {
-    let definition = crate::queries::file_definition(db, workspace, file)?;
-    crate::queries::embedded_commands(db, file, definition.to_owned())
-        .at_node(node)
+) -> Arc<CommandDocument> {
+    commands
+        .and_then(|commands| commands.at_node(node))
         .filter(|document| document.source() == source)
         .cloned()
+        .unwrap_or_else(|| Arc::new(CommandDocument::new(source)))
 }
 
 /// Closed files need one completed snapshot, without an edit-time scan or a
@@ -1849,11 +1900,12 @@ pub(crate) fn project_diagnostic_snapshot(
 ) -> DocumentSnapshot {
     let file = input.file;
     let parsed = shared_analysis(db, file, Language::detect(uri, ""));
+    let commands = LazyCell::new(|| file_commands(db, input.workspace, file));
     let analyze = |node: salp_json::NodeId, source: &str| {
-        embedded_command(db, input.workspace, file, node, source)
-            .unwrap_or_else(|| Arc::new(CommandDocument::new(source)))
+        command_at(commands.as_ref(), node, source)
     };
-    let molang = |decoded: &str| crate::queries::embedded_molang(db, decoded);
+    let parses = crate::queries::EmbeddedParses::after(&[]);
+    let molang = |decoded: &str| parses.parse(decoded);
     complete_snapshot(
         0,
         "",
@@ -1879,25 +1931,26 @@ pub(crate) fn project_molang_navigation_snapshot(
     let file = input.file;
     let parsed = crate::queries::parsed_document(db, file).clone();
     let source = parsed.document.revision().clone();
-    let retained = crate::queries::json_navigation(db, file);
     let mut snapshot = DocumentSnapshot::new_with_parsed(
         0,
         "json",
         uri,
         &source,
-        retained.positions().clone(),
-        Some(SharedAnalysis::Json(parsed)),
+        LineIndex::new(&source),
+        Some(SharedAnalysis::Json(parsed.clone())),
     );
-    if let Some((definition, entries)) = bedrock.as_ref().and_then(|catalog| {
+    if let Some((definition, languages)) = bedrock.as_ref().and_then(|catalog| {
         let definition = input.definition(db)?;
-        retained
-            .embedded(db, catalog, definition)
-            .ok()
-            .map(|entries| (Cow::Borrowed(definition), entries))
+        let languages = catalog.embedded_languages(definition).ok()?;
+        Some((Cow::Borrowed(definition), languages))
     }) {
+        let parses = crate::queries::EmbeddedParses::after(&[]);
+        let entries = scan_embedded_molang(&parsed.document, &languages, &|decoded| {
+            parses.parse(decoded)
+        });
         let json = snapshot.json_mut().expect("JSON navigation snapshot");
         json.schema_context = Some(definition);
-        json.embedded_molang = entries;
+        json.embedded_molang = entries.into();
         json.embedded_molang_scanned = true;
     }
     snapshot
@@ -2327,14 +2380,13 @@ mod document_cache_tests {
 
     #[test]
     fn text_worker_snapshots_share_analysis_and_reject_a_different_source_version() {
-        use salsa::Setter;
         let mut db = crate::queries::SalpDatabase::default();
         for (language, path, source) in [
             ("mcfunction", "main.mcfunction", "function demo/start\n"),
             ("lang", "en_US.lang", "action.real=Use\n"),
         ] {
             let uri = format!("file:///{path}");
-            let file = crate::queries::SourceFile::new(&db, path.into(), source.into(), false);
+            let file = crate::queries::SourceFile::new(&mut db, path.into(), source.into(), false);
             let document = Document::new(
                 uri.clone(),
                 language.into(),
@@ -2357,7 +2409,7 @@ mod document_cache_tests {
                     &crate::queries::mcfunction_analysis(&db, file).document
                 ));
             }
-            file.set_revision(&mut db).to("# newer version".into());
+            file.set_revision(&mut db, "# newer version".into());
             let queued = Document::new(
                 uri.clone(),
                 language.into(),
@@ -2388,12 +2440,11 @@ mod document_cache_tests {
 
     #[test]
     fn embedded_worker_snapshots_share_normalized_command_analysis() {
-        use salsa::Setter;
         let mut db = crate::queries::SalpDatabase::default();
         let source = r#"{"minecraft:entity":{"description":{"identifier":"demo:test"},"events":{"go":{"queue_command":{"command":" /function demo/start"}}}}}"#;
         let uri = "file:///BP/entities/demo.json";
         let file = crate::queries::SourceFile::new(
-            &db,
+            &mut db,
             "BP/entities/demo.json".into(),
             source.into(),
             false,
@@ -2410,7 +2461,7 @@ mod document_cache_tests {
                 .unwrap()
                 .id();
             Arc::clone(
-                crate::queries::embedded_commands(db, file, "entity".into())
+                crate::queries::embedded_commands(db, file, "entity")
                     .at_node(node)
                     .unwrap(),
             )
@@ -2428,8 +2479,10 @@ mod document_cache_tests {
         assert!(Arc::ptr_eq(&parsed, &embedded.index));
         assert_eq!(embedded.embedded.command_offset, 2);
         assert_eq!(embedded.embedded.command(), "function demo/start");
-        file.set_revision(&mut db)
-            .to(source.replace("demo/start", "demo/changed").into());
+        file.set_revision(
+            &mut db,
+            source.replace("demo/start", "demo/changed").into(),
+        );
         let queued = Document::new(
             uri.into(),
             "json".into(),
@@ -2455,35 +2508,37 @@ mod document_cache_tests {
 #[cfg(test)]
 mod molang_analysis_tests {
     use super::*;
-    use salsa::Setter;
     #[test]
-    fn worker_snapshot_shares_database_parse_and_checks_source_version() {
+fn a_worker_shares_its_version_parse_and_ignores_a_newer_input() {
         let uri = "file:///test.molang";
         let source = "query.life_time+1";
         let mut db = crate::queries::SalpDatabase::default();
-        let file = crate::queries::SourceFile::new(&db, "test.molang".into(), source.into(), false);
-        let parsed = Arc::clone(&crate::queries::molang_analysis(&db, file).parsed);
-        let document = Document::new(
-            uri.into(),
-            "molang".into(),
-            1,
-            DocumentSnapshot::lightweight(1, "molang", uri, source),
+        let file =
+            crate::queries::SourceFile::new(&mut db, "test.molang".into(), source.into(), false);
+        let document = |text: &str| {
+            Document::new(
+                uri.into(),
+                "molang".into(),
+                1,
+                DocumentSnapshot::lightweight(1, "molang", uri, text),
+            )
+        };
+        let open = document(source);
+        let worker = open.clone();
+        let parsed = Arc::clone(
+            worker
+                .ensure_analysis_with_db(&None, Some(&db), Some(file))
+                .molang()
+                .unwrap(),
         );
-        let snapshot = document.ensure_analysis_with_db(&None, Some(&db), Some(file));
-        assert!(Arc::ptr_eq(&parsed, snapshot.molang().unwrap()));
-        file.set_revision(&mut db).to("2".into());
-        let queued = Document::new(
-            uri.into(),
-            "molang".into(),
-            1,
-            DocumentSnapshot::lightweight(1, "molang", uri, source),
-        );
+        assert!(Arc::ptr_eq(
+            &parsed,
+            open.effective_snapshot().molang().unwrap()
+        ));
+        file.set_revision(&mut db, "2".into());
+        let queued = document(source);
         let snapshot = queued.ensure_analysis_with_db(&None, Some(&db), Some(file));
         assert_eq!(snapshot.molang().unwrap().expression, parsed.expression);
-        assert!(!Arc::ptr_eq(
-            &crate::queries::molang_analysis(&db, file).parsed,
-            snapshot.molang().unwrap()
-        ));
     }
 }
 

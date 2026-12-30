@@ -1,5 +1,5 @@
 //! Immutable computations submitted by host schedulers.
-use crate::queries::{BedrockCatalogInput, ProjectWorkspaceInput, SalpDatabase, SourceFile};
+use crate::queries::{ProjectWorkspaceInput, SalpDatabase, SourceFile};
 use crate::{
     analysis::Analysis,
     diagnostics::{document_findings, script_findings, DiagnosticsContext, ScriptContext},
@@ -15,8 +15,8 @@ use std::sync::{
     Arc,
 };
 /// Cheaply shared immutable services for background jobs, kept separate from
-/// the Salsa database handle so workers can drop `SalpDatabase` before slow
-/// non-Salsa work (schema validation, projections, TypeScript).
+/// the database so jobs can release the sources of their revision before slow
+/// work that reads none (schema validation, projections, TypeScript).
 pub(crate) struct JobServices {
     pub(crate) bedrock: Option<BedrockCatalog>,
     pub(crate) molang: MolangLanguageService,
@@ -24,13 +24,12 @@ pub(crate) struct JobServices {
     pub(crate) transformers: Arc<[TransformerInfo]>,
     pub(crate) rules: Arc<salp_project_config::RuleSet>,
     pub(crate) workspace: Option<ProjectWorkspaceInput>,
-    pub(crate) catalog: Option<BedrockCatalogInput>,
     pub(crate) scripts: Option<crate::typescript::ScriptSnapshot>,
     pub(crate) languages: crate::Languages,
 }
 
 /// What a background job reads besides its document. Cloning is cheap: the
-/// database is a handle and the services and catalog share their data.
+/// database is a snapshot and the services and catalog share their data.
 #[derive(Clone)]
 pub(crate) struct JobContext {
     pub(crate) db: SalpDatabase,
@@ -63,7 +62,6 @@ impl JobContext {
                 languages: analysis.languages.clone(),
                 rules: Arc::clone(&analysis.rules),
                 workspace,
-                catalog: Some(configured.catalog),
                 scripts: include_scripts
                     .then(|| analysis.script_snapshot(None))
                     .flatten(),
@@ -138,7 +136,7 @@ pub struct DiagnosticResult {
     pub version: i32,
     /// Project revision the diagnostics were computed against.
     pub revision: u64,
-    /// `None` when the job was cancelled or its database view went stale.
+    /// `None` when the job was cancelled.
     pub findings: Option<Vec<crate::Finding>>,
     /// Exact source revision used by the findings.
     pub source: salp_source::Revision,
@@ -210,7 +208,6 @@ pub fn run_diagnostics(job: DiagnosticJob) -> DiagnosticResult {
         transformers,
         rules,
         workspace,
-        catalog,
         scripts,
         languages,
     } = services.as_ref();
@@ -227,18 +224,13 @@ pub fn run_diagnostics(job: DiagnosticJob) -> DiagnosticResult {
             )
             .into(),
         };
-        // Command arguments resolve against the project index, read before
-        // the database handle is released; a script without commands needs
-        // none.
+        // Command arguments resolve against the project index; a script
+        // without commands needs none.
         let project_index = (!commands.is_empty())
             .then(|| {
-                salsa::Cancelled::catch(std::panic::AssertUnwindSafe(|| {
-                    workspace.map(|workspace| {
-                        Arc::clone(&crate::queries::project_index(&db, workspace).index)
-                    })
-                }))
-                .ok()
-                .flatten()
+                workspace.map(|workspace| {
+                    Arc::clone(&crate::queries::project_index(&db, workspace).index)
+                })
             })
             .flatten();
         drop(db);
@@ -268,10 +260,9 @@ pub fn run_diagnostics(job: DiagnosticJob) -> DiagnosticResult {
         }
         return result;
     }
-    // Parse and fetch the project index through salsa, then release the
-    // database handle: input writes on the actor wait for every handle, and
-    // schema validation below does not need one.
-    let prepared = salsa::Cancelled::catch(std::panic::AssertUnwindSafe(|| {
+    // Schema validation below reads no sources. Release this revision's when
+    // they are parsed, so an edit meanwhile leaves no second copy of them.
+    let (snapshot, project_index, validation, active_path, built) = {
         let snapshot = match &document {
             DiagnosticDocument::Open(document) => {
                 if language != crate::Language::Extension {
@@ -314,13 +305,16 @@ pub fn run_diagnostics(job: DiagnosticJob) -> DiagnosticResult {
                     (None, file.map(|file| file.path(&db).clone()))
                 }
                 _ => (
-                    file.zip(*catalog).map(|(file, catalog)| match *workspace {
-                        Some(workspace) => {
-                            crate::queries::validation_context(&db, catalog, workspace, file)
-                                .cloned_context()
+                    file.map(|file| {
+                        let schema = crate::queries::active_schema(&db, *workspace, file);
+                        match &document {
+                            DiagnosticDocument::Open(document) => {
+                                document.lineage.validation_context(schema)
+                            }
+                            DiagnosticDocument::Project(_) => {
+                                crate::queries::validation_context_of(schema)
+                            }
                         }
-                        None => crate::queries::validation_context_unscoped(&db, catalog, file)
-                            .cloned_context(),
                     }),
                     None,
                 ),
@@ -329,18 +323,14 @@ pub fn run_diagnostics(job: DiagnosticJob) -> DiagnosticResult {
             (None, None)
         };
         (snapshot, project_index, validation, active_path, built)
-    }));
-    drop(db);
-    let Ok((snapshot, project_index, validation, active_path, built)) = prepared else {
-        return result;
     };
+    drop(db);
     #[cfg(test)]
     if CANCEL_AFTER_PREPARATION.with(std::cell::Cell::get) {
         result.cancelled.store(true, Ordering::Release);
     }
     // Parsing/index preparation can outlive the request that queued this job.
-    // After releasing its database view, skip schema validation if a newer
-    // request has already superseded this job.
+    // Skip schema validation if a newer request has already superseded it.
     if result.cancelled.load(Ordering::Acquire) {
         return result;
     }
@@ -411,15 +401,11 @@ pub fn run_diagnostics(job: DiagnosticJob) -> DiagnosticResult {
 }
 
 /// Analyze one project file on a lint worker using shared services and a
-/// pre-fetched project index. Acquires a short-lived `SalpDatabase` handle only
-/// for Salsa snapshot preparation and drops it before projection, schema
-/// validation, or TypeScript checking so editor writes never block behind
-/// non-Salsa work.
+/// pre-fetched project index. Stops between its stages once `cancelled`.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn run_project_batch_file(
-    services: &JobServices,
-    checkout_db: impl FnOnce() -> Option<SalpDatabase>,
-    cancelled: Arc<AtomicBool>,
+    context: &JobContext,
+    cancelled: &Arc<AtomicBool>,
     project_index: Option<&Arc<salp_bedrock::BedrockProjectIndex>>,
     mcfunction_schema: Option<&crate::mcfunction::McfunctionSchemaTable>,
     uri: &str,
@@ -427,6 +413,7 @@ pub(crate) fn run_project_batch_file(
     source: &salp_source::Revision,
     file: SourceFile,
 ) -> Option<Vec<crate::Finding>> {
+    let JobContext { db, services } = context;
     if cancelled.load(Ordering::Acquire) {
         return None;
     }
@@ -444,7 +431,7 @@ pub(crate) fn run_project_batch_file(
             crate::documents::script_commands(&crate::documents::uri_path_string(uri), source)
                 .into();
         let checked = services.scripts.as_ref().and_then(|scripts| {
-            scripts.findings_cancellable(uri, source, Arc::clone(&cancelled), true)
+            scripts.findings_cancellable(uri, source, Arc::clone(cancelled), true)
         });
         if cancelled.load(Ordering::Acquire) {
             return None;
@@ -471,43 +458,35 @@ pub(crate) fn run_project_batch_file(
             None,
         )
     } else {
-        let db = checkout_db()?;
-        let prepared = salsa::Cancelled::catch(std::panic::AssertUnwindSafe(|| {
             let snapshot = crate::documents::project_diagnostic_snapshot(
                 uri,
                 source,
                 &services.bedrock,
-                &db,
+                db,
                 crate::documents::DocumentInput {
                     file,
                     workspace: services.workspace,
                 },
             );
             let built = (language == crate::Language::Json)
-                .then(|| crate::queries::built_document(&db, services.workspace, Some(file)))
+                .then(|| crate::queries::built_document(db, services.workspace, Some(file)))
                 .flatten();
             // A file with a transformed build output validates against its
             // merged facts, like its editor; the rest read the index.
             let fallback_validation = if language == crate::Language::Json
                 && (project_index.is_none() || services.bedrock.is_none() || built.is_some())
             {
-                services.catalog.map(|catalog| match services.workspace {
-                    Some(workspace) => {
-                        crate::queries::validation_context(&db, catalog, workspace, file)
-                            .cloned_context()
-                    }
-                    None => crate::queries::validation_context_unscoped(&db, catalog, file)
-                        .cloned_context(),
-                })
+                Some(crate::queries::validation_context(
+                    db,
+                    services.workspace,
+                    file,
+                ))
             } else {
                 None
             };
             (snapshot, fallback_validation, built)
-        }));
-        drop(db);
-        prepared.ok()?
     };
-    if cancelled.load(Ordering::Acquire) || !snapshot.prepare_projection(&cancelled) {
+    if cancelled.load(Ordering::Acquire) || !snapshot.prepare_projection(cancelled) {
         return None;
     }
     let validation = if language == crate::Language::Json {
@@ -530,7 +509,7 @@ pub(crate) fn run_project_batch_file(
         .as_ref()
         .filter(|scripts| language == crate::Language::Json && scripts.is_relevant_path(uri))
         .map_or(Some(Vec::new()), |scripts| {
-            scripts.findings_cancellable(uri, source, Arc::clone(&cancelled), true)
+            scripts.findings_cancellable(uri, source, Arc::clone(cancelled), true)
         });
     let findings = document_findings(
         &DiagnosticsContext {
@@ -568,8 +547,7 @@ fn script_context<'a>(
 }
 
 /// Analyze a batch of project script files in a single TypeScript worker
-/// round-trip using shared services and a pre-fetched project index (no
-/// `SalpDatabase` handle held).
+/// round-trip using shared services and a pre-fetched project index.
 pub(crate) fn run_script_batch(
     services: &JobServices,
     project_index: Option<&Arc<salp_bedrock::BedrockProjectIndex>>,
@@ -619,42 +597,41 @@ pub(crate) fn run_script_batch(
 }
 
 /// Builds the project index for one revision on a worker, so the actor's
-/// next [`Analysis::sweep_inputs`] reads it from the memo instead of folding
-/// every file's facts while requests wait.
-///
-/// Until it starts, the job holds only a lease on the database. A write
-/// revokes the lease instead of waiting for the job, which then reports an
-/// incomplete build.
+/// next [`Analysis::sweep_inputs`] finds it built instead of building it
+/// while requests wait. The job reads a snapshot, which shares what it builds
+/// with the analysis until a write; a write waits for nothing and leaves the
+/// job incomplete.
 pub struct IndexJob {
-    lease: Arc<crate::batch::ReadLease>,
+    db: SalpDatabase,
     input: ProjectWorkspaceInput,
     revision: u64,
+    superseded: Arc<AtomicBool>,
 }
 
 pub struct IndexResult {
     /// Project revision the index was built for.
     pub revision: u64,
-    /// False when an input write revoked or cancelled the build.
+    /// False when a write superseded the build.
     pub complete: bool,
 }
 
 pub fn run_index(job: IndexJob) -> IndexResult {
     let IndexJob {
-        lease,
+        db,
         input,
         revision,
+        superseded,
     } = job;
-    // A write that finds the lease empty waits for this handle alone, which
-    // Salsa cancels.
-    let db = lease.take();
-    drop(lease);
-    let complete = db.is_some_and(|db| {
-        salsa::Cancelled::catch(std::panic::AssertUnwindSafe(|| {
-            salp_bedrock::index_queries::project_declarations(&db, input);
-        }))
-        .is_ok()
-    });
-    IndexResult { revision, complete }
+    if !superseded.load(Ordering::Acquire) {
+        salp_bedrock::index_queries::project_declarations(&db, input);
+    }
+    // Before the result is seen: a snapshot left behind would make the next
+    // write copy what it changes.
+    drop(db);
+    IndexResult {
+        revision,
+        complete: !superseded.load(Ordering::Acquire),
+    }
 }
 
 pub struct SemanticJob {
@@ -697,22 +674,15 @@ pub fn run_semantic_tokens(job: SemanticJob) -> SemanticResult {
             cancelled: job.cancelled,
         };
     }
-    // A write can cancel any query, including embedded languages while
-    // building a cold snapshot. Return a terminal result for every waiter.
-    let tokens = if job.cancelled.load(Ordering::Acquire) {
-        None
-    } else {
-        salsa::Cancelled::catch(std::panic::AssertUnwindSafe(|| {
-            document_tokens(
-                job.db,
-                &job.services,
-                &job.bedrock,
-                &job.document,
-                job.range.map(crate::lsp_range),
-            )
-        }))
-        .ok()
-    };
+    let tokens = (!job.cancelled.load(Ordering::Acquire)).then(|| {
+        document_tokens(
+            job.db.as_ref(),
+            &job.services,
+            &job.bedrock,
+            &job.document,
+            job.range.map(crate::lsp_range),
+        )
+    });
     SemanticResult {
         version,
         tokens: tokens.filter(|_| !job.cancelled.load(Ordering::Acquire)),
@@ -724,9 +694,10 @@ impl Analysis {
     pub fn prepare_index(&self) -> Option<IndexJob> {
         let input = self.project.as_ref()?.input;
         Some(IndexJob {
-            lease: self.register_read(self.db.clone()),
+            db: self.db.clone(),
             input,
             revision: self.project_revision(),
+            superseded: self.superseded(),
         })
     }
 
@@ -797,7 +768,7 @@ impl Analysis {
         cancelled: Arc<AtomicBool>,
     ) -> Option<SemanticJob> {
         let document = self.documents.get(uri)?;
-        // A queued snapshot must not pin the database behind unrelated work.
+        // A queued job must not keep old sources for work that reads none.
         let needs_db = match document.language {
             crate::Language::Script | crate::Language::Extension => false,
             crate::Language::Json | crate::Language::Mcfunction => {
@@ -816,12 +787,11 @@ impl Analysis {
     }
 }
 #[cfg(test)]
-mod read_lease_tests {
+mod snapshot_job_tests {
     use super::*;
 
     #[test]
-    fn cancelled_database_reads_never_kill_the_token_worker_or_publish_empty_data() {
-        use salsa::Database;
+    fn token_jobs_answer_for_their_own_version_while_edits_go_on() {
         for (uri, language, text) in [
             ("file:///workspace/a.molang", "molang", "return 1"),
             ("file:///workspace/texts/en_US.lang", "lang", "demo=hello"),
@@ -831,32 +801,28 @@ mod read_lease_tests {
                 r#"{"format_version":"1.8.0","animations":{"animation.demo":{"timeline":{"0.0":["v.x + 1"]}}}}"#,
             ),
         ] {
-            let (send, receive) = std::sync::mpsc::channel();
-            let mut analysis = Analysis::try_new_observed(Box::new(move |event| {
-                if matches!(event.kind, salsa::EventKind::DidSetCancellationFlag) {
-                    let _ = send.send(());
-                }
-            }))
-            .unwrap();
+            let mut analysis = Analysis::try_new().unwrap();
             analysis.open_document(uri.into(), language.into(), 1, text.into(), true);
-            let job = analysis
-                .prepare_semantic_tokens(uri, None, Default::default())
-                .unwrap();
-            // Start the reader only once the writer has cancelled its view.
-            receive.try_iter().for_each(drop);
-            let worker = std::thread::spawn(move || {
-                receive
-                    .recv_timeout(std::time::Duration::from_secs(5))
-                    .unwrap();
-                run_semantic_tokens(job)
-            });
-            analysis.db.trigger_cancellation();
-            let result = worker.join().expect("token worker survived cancellation");
+            let prepare = |analysis: &Analysis| {
+                analysis
+                    .prepare_semantic_tokens(uri, None, Default::default())
+                    .unwrap()
+            };
+            let (queued, cold) = (prepare(&analysis), prepare(&analysis));
+            // Nothing this job reads was computed when the text changes.
+            let worker = std::thread::spawn(move || run_semantic_tokens(queued));
+            for version in 2..20 {
+                let text = " ".repeat(version as usize);
+                analysis.open_document(uri.into(), language.into(), version, text, true);
+            }
+            let raced = worker.join().expect("token worker survived the edits");
+            let late = run_semantic_tokens(cold);
+            analysis.open_document(uri.into(), language.into(), 20, text.into(), true);
             let fresh = analysis.semantic_token_data(uri, None);
             assert!(!fresh.is_empty(), "{uri}");
-            if let Some(data) = result.tokens {
-                assert_eq!(data, fresh, "{uri}");
-            }
+            assert_eq!(raced.version, 1);
+            assert_eq!(raced.tokens.as_ref(), Some(&fresh), "{uri}");
+            assert_eq!(late.tokens.as_ref(), Some(&fresh), "{uri}");
         }
     }
 
@@ -873,7 +839,7 @@ mod read_lease_tests {
             let job = analysis
                 .prepare_semantic_tokens(uri, None, Default::default())
                 .unwrap();
-            assert!(job.db.is_none(), "queued {language} holds a read handle");
+            assert!(job.db.is_none(), "queued {language} keeps old sources");
             analysis.open_document(uri.into(), language.into(), 2, String::new(), true);
             let result = run_semantic_tokens(job);
             assert_eq!(result.version, 1);
@@ -882,7 +848,26 @@ mod read_lease_tests {
     }
 
     #[test]
-    fn model_read_leases_omit_script_inputs_while_lint_retains_them() {
+    fn an_edit_elsewhere_does_not_lose_a_running_jobs_findings() {
+        let mut analysis = Analysis::try_new().unwrap();
+        let uri = "file:///workspace/BP/functions/a.mcfunction";
+        analysis.open_document(uri.into(), "mcfunction".into(), 1, "not_a_command".into(), true);
+        let job = analysis
+            .prepare_document_diagnostics(uri, Default::default())
+            .unwrap();
+        analysis.open_document(
+            "file:///workspace/b.json".into(),
+            "json".into(),
+            1,
+            "{}".into(),
+            true,
+        );
+        let findings = run_diagnostics(job).findings.expect("still the open version");
+        assert!(!findings.is_empty());
+    }
+
+    #[test]
+    fn model_jobs_omit_script_inputs_while_lint_retains_them() {
         let mut analysis = Analysis::try_new().unwrap();
         analysis.open_document(
             "file:///workspace/scripts/main.ts".into(),
@@ -891,14 +876,12 @@ mod read_lease_tests {
             "const value: number = 'wrong';".into(),
             true,
         );
-        let model_read = analysis.lease_for_read(None, false).checkout().unwrap();
-        let lint_read = analysis.lease_for_lint().checkout().unwrap();
         assert!(
-            model_read.scripts.is_none(),
+            JobContext::new(&analysis, None, false).scripts.is_none(),
             "JSON model preparation must not clone TypeScript workspace sources"
         );
         assert!(
-            lint_read.scripts.is_some(),
+            JobContext::new(&analysis, None, true).scripts.is_some(),
             "lint must retain TypeScript findings input"
         );
     }

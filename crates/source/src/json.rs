@@ -5,24 +5,19 @@
 //! input's own allocation. The parser always recovers; strict and tolerant
 //! consumers decide acceptance from the recorded issues instead of parsing
 //! again. The editor token stream is scanned on first use, and only in a
-//! database whose [`ParseOptions`] asks for it, so a build-only database never
-//! pays for tokens. A database without [`ParseOptions`] has one parse consumer
-//! (the build loader), so [`json_document`] parses inline there instead of
-//! memoizing a second entry per file.
+//! database made [`Database::with_editor_tokens`], so a build-only database
+//! never pays for tokens. Such a database has one parse consumer (the build
+//! loader), so [`json_document`] parses inline there and the file keeps
+//! nothing.
+//!
+//! A file holds at most the parse of its current text, shared by every
+//! snapshot of that revision and dropped with the last of them.
 
 use std::sync::{Arc, OnceLock};
 
 use salp_json::{JsonDocument, JsonSourceIndex};
 
-use crate::SourceFile;
-
-/// Per-database parse settings. Present when more than one query group reads
-/// parses; absent in a build-only database.
-#[salsa::input(singleton, debug)]
-pub struct ParseOptions {
-    /// Record the editor token stream with each parse.
-    pub editor_tokens: bool,
-}
+use crate::{Database, SourceFile};
 
 /// A previous revision's parse an editor change starts from, exactly as one
 /// parse produced it: a JSON document with its tokens, or another
@@ -72,11 +67,9 @@ impl PartialEq for ParseBase {
 impl Eq for ParseBase {}
 
 /// One recovered parse of a JSON source revision.
-#[derive(Debug, Clone, salsa::SalsaValue)]
+#[derive(Debug, Clone)]
 pub struct JsonParse {
-    #[salsa_value(unsafe(prove_safe_to_retain_manually))]
     document: Arc<JsonDocument>,
-    #[salsa_value(unsafe(prove_safe_to_retain_manually))]
     tokens: Option<OnceLock<JsonSourceIndex>>,
     /// Bytes parsed for this revision when it was spliced into the previous
     /// parse; `None` for a full parse.
@@ -108,8 +101,8 @@ impl JsonParse {
     }
 }
 
-/// Equal text parses equally, so a revision with unchanged text backdates
-/// every consumer. Pointer equality answers the common case without a scan.
+/// Equal text parses equally, so a consumer comparing parses can keep what it
+/// derived from unchanged text. Pointer equality answers the common case without a scan.
 impl PartialEq for JsonParse {
     fn eq(&self, other: &Self) -> bool {
         self.tokens.is_some() == other.tokens.is_some()
@@ -119,42 +112,44 @@ impl PartialEq for JsonParse {
 }
 impl Eq for JsonParse {}
 
-/// Parse `file` once for every consumer in this database.
-#[salsa::tracked(returns(ref))]
-pub fn json_parse(db: &dyn salsa::Database, file: SourceFile) -> JsonParse {
-    let source = file.revision(db);
-    let tokens = ParseOptions::try_get(db).is_some_and(|options| *options.editor_tokens(db));
-    let store = crate::SharedArtifacts::try_get(db).map(|shared| Arc::clone(shared.store(db)));
-    let parse = file
-        .parse_base(db)
-        .as_ref()
-        .and_then(|base| splice(base, source, tokens))
-        .unwrap_or_else(|| {
-            let document = store
-                .as_ref()
-                .and_then(|store| store.json(source))
-                .unwrap_or_else(|| Arc::new(JsonDocument::parse(source.clone())));
-            JsonParse {
-                document,
-                tokens: tokens.then(OnceLock::new),
-                reparsed_bytes: None,
+/// Parse `file` once for every consumer of this revision, in this database and
+/// its snapshots. Readers of the same file wait for one parse; writers do not.
+pub fn json_parse(db: &Database, file: SourceFile) -> &JsonParse {
+    file.parse(db, || {
+        let source = file.revision(db);
+        let tokens = db.editor_tokens();
+        let spliced = file
+            .parse_base(db)
+            .as_ref()
+            .and_then(|base| splice(base, source, tokens));
+        if let Some(parse) = spliced {
+            if let Some(store) = db.artifacts() {
+                store.insert_json(&parse.document);
             }
-        });
-    if let Some(store) = store {
-        store.insert_json(&parse.document);
-    }
-    parse
+            return parse;
+        }
+        JsonParse {
+            document: parse_shared(db, source),
+            tokens: tokens.then(OnceLock::new),
+            reparsed_bytes: None,
+        }
+    })
 }
 
 /// The document of `file` for a single consumer: the shared [`json_parse`]
-/// when other query groups read it too, else an inline parse that keeps the
-/// input's allocation without a second memo.
-pub fn json_document(db: &dyn salsa::Database, file: SourceFile) -> Arc<JsonDocument> {
-    if ParseOptions::try_get(db).is_some() {
+/// when other engines read it too, else an inline parse that keeps the
+/// input's allocation and leaves nothing in the database.
+pub fn json_document(db: &Database, file: SourceFile) -> Arc<JsonDocument> {
+    if db.editor_tokens() {
         return Arc::clone(json_parse(db, file).document());
     }
-    let source = file.revision(db);
-    let store = crate::SharedArtifacts::try_get(db).map(|shared| shared.store(db));
+    parse_shared(db, file.revision(db))
+}
+
+/// The parse another engine of this root already holds, else a new one it can
+/// find in turn.
+fn parse_shared(db: &Database, source: &crate::Revision) -> Arc<JsonDocument> {
+    let store = db.artifacts();
     if let Some(document) = store.and_then(|store| store.json(source)) {
         return document;
     }
@@ -210,8 +205,8 @@ mod tests {
 
     #[test]
     fn reading_an_arena_does_not_allocate_editor_indexes() {
-        let db = crate::Database::new().with_editor_tokens();
-        let file = SourceFile::new(&db, "a.json".into(), "[42]".into(), false);
+        let mut db = crate::Database::new().with_editor_tokens();
+        let file = SourceFile::new(&mut db, "a.json".into(), "[42]".into(), false);
         let document = json_document(&db, file);
         let parsed = json_parse(&db, file);
         assert!(Arc::ptr_eq(&document, parsed.document()));

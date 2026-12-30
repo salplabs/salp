@@ -1,6 +1,6 @@
 //! Index builds that writes overtake, before and after they start.
 use super::*;
-use std::sync::{atomic::AtomicUsize, mpsc};
+use std::sync::mpsc;
 use std::time::Duration;
 
 const PATH: &str = "BP/entities/e0.json";
@@ -123,66 +123,94 @@ fn install_named(first: &str, files: usize) -> Analysis {
 }
 
 #[test]
-fn a_finished_build_is_the_live_analysis_memo() {
-    let executions = Arc::new(AtomicUsize::new(0));
-    let observed = Arc::clone(&executions);
-    let analysis = install(
-        Analysis::try_new_observed(Box::new(move |event| {
-            if matches!(event.kind, salsa::EventKind::WillExecute { .. }) {
-                observed.fetch_add(1, Ordering::Relaxed);
-            }
-        }))
-        .unwrap(),
-        4,
-    );
+fn a_finished_build_is_what_the_live_analysis_reads() {
+    let analysis = install(Analysis::try_new().unwrap(), 4);
     let job = analysis.prepare_index().unwrap();
-    let before = executions.load(Ordering::Relaxed);
+    let (snapshot, input) = (job.db.clone(), job.input);
     let result = std::thread::spawn(move || run_index(job)).join().unwrap();
     assert!(result.complete);
-    let built = executions.load(Ordering::Relaxed);
-    assert!(built > before, "the worker built the index");
-    assert!(analysis.sweep_inputs().is_some());
-    assert_eq!(executions.load(Ordering::Relaxed), built);
+    let built = Arc::clone(&crate::queries::project_index(&snapshot, input).index);
+    assert!(Arc::ptr_eq(&built, &analysis.project_index().unwrap()));
 }
 
 #[test]
-fn a_write_cancels_a_build_that_started() {
-    let armed = Arc::new(AtomicBool::new(false));
-    let writing = Arc::new(AtomicBool::new(false));
-    let (started, has_started) = mpsc::channel();
-    let (arm, flag) = (Arc::clone(&armed), Arc::clone(&writing));
-    let mut analysis = install(
-        Analysis::try_new_observed(Box::new(move |event| match event.kind {
-            // Stay inside the build's first query until a write cancels it.
-            salsa::EventKind::WillExecute { .. } if arm.swap(false, Ordering::AcqRel) => {
-                let _ = started.send(());
-                let start = std::time::Instant::now();
-                while !flag.load(Ordering::Acquire) && start.elapsed() < LIMIT {
-                    std::thread::yield_now();
-                }
-            }
-            salsa::EventKind::DidSetCancellationFlag => flag.store(true, Ordering::Release),
-            _ => {}
-        }))
-        .unwrap(),
-        4,
-    );
-    let job = analysis.prepare_index().unwrap();
-    writing.store(false, Ordering::Release);
-    armed.store(true, Ordering::Release);
-    let worker = std::thread::spawn(move || run_index(job));
-    has_started.recv_timeout(LIMIT).unwrap();
-    assert!(analysis.apply_workspace_file_change(PATH, Some(&entity("edited")), None));
-    assert!(!worker.join().unwrap().complete);
+fn a_write_during_builds_waits_for_none_and_leaves_no_stale_index() {
+    let mut analysis = install(Analysis::try_new().unwrap(), 64);
+    let mut workers = Vec::new();
+    for round in 0..20 {
+        let job = analysis.prepare_index().unwrap();
+        workers.push(std::thread::spawn(move || {
+            let expected = job.superseded.clone();
+            let result = run_index(job);
+            // A build that a write overtook never claims to be complete.
+            result.complete && !expected.load(Ordering::Acquire)
+        }));
+        assert!(analysis.apply_workspace_file_change(
+            PATH,
+            Some(&entity(&format!("edited{round}"))),
+            None
+        ));
+    }
+    for worker in workers {
+        worker.join().unwrap();
+    }
     assert!(run_index(analysis.prepare_index().unwrap()).complete);
     assert_eq!(
         analysis.sweep_inputs(),
-        install_named("edited", 4).sweep_inputs()
+        install_named("edited19", 64).sweep_inputs()
     );
 }
 
+/// Reinstalling keeps one project's worth of files, text and index, whether
+/// it is the same project again or another one.
+#[test]
+fn reinstalled_projects_leave_nothing_of_the_last_one() {
+    let other = |round: usize| {
+        let mut other = snapshot("e0", 40);
+        other.root_uri = format!("file:///project{round}");
+        for (index, file) in other.files.iter_mut().enumerate() {
+            file.path = format!("BP/entities/r{round}_{index}.json");
+        }
+        other
+    };
+    let mut analysis = install(Analysis::try_new().unwrap(), 40);
+    let uri = "file:///project/BP/entities/e0.json";
+    analysis.open_document(uri.into(), "json".into(), 1, entity("open"), true);
+    analysis.commit_project_now();
+    let first = Arc::downgrade(&analysis.project_index().unwrap());
+    let old = analysis.project_source("BP/entities/e1.json").unwrap();
+    let mut indexes = vec![first];
+    for round in 0..4 {
+        let mut config = other(round);
+        config.files.clear();
+        analysis.install_project_config(config).unwrap();
+        analysis.install_project(other(round)).unwrap();
+        indexes.push(Arc::downgrade(&analysis.project_index().unwrap()));
+        let mut fresh = Analysis::try_new().unwrap();
+        fresh.install_project(other(round)).unwrap();
+        assert_eq!(analysis.sweep_inputs(), fresh.sweep_inputs());
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    if let Some(warmup) = analysis.background_warmup.take() {
+        warmup.join();
+    }
+    // The open document moved out of the project it was opened in.
+    assert!(analysis.db.len() <= 41, "{} inputs", analysis.db.len());
+    let live = indexes.iter().filter(|index| index.strong_count() > 0);
+    assert_eq!(live.count(), 1, "only the installed project's index is held");
+    let held = analysis
+        .db
+        .changed_since(0)
+        .filter(|file| file.revision(&analysis.db).same(&old));
+    assert_eq!(held.count(), 0, "the old project's text is freed");
+    // The same project again keeps every input.
+    let handles = analysis.db.len();
+    analysis.install_project(other(3)).unwrap();
+    assert_eq!(analysis.db.len(), handles);
+}
+
 /// Both arms hold one unstarted build for 5 ms while an edit arrives. The
-/// control holds a plain database handle, as index builds used to.
+/// control holds a plain database snapshot.
 #[test]
 #[ignore = "manual performance probe; no timing assertions"]
 fn measure_edit_past_an_unstarted_build() {

@@ -700,8 +700,8 @@ pub fn emit_bundle_with_queries(
         )?
     } else {
         // Each linked module was already codegenned and source-map-composed in
-        // its own memoized link query; non-minified bundles splice pre-encoded
-        // VLQ/JSON fragments directly.
+        // its own link stage; non-minified bundles splice pre-encoded VLQ/JSON
+        // fragments directly.
         emit_spliced(&output, code, header_lines, &segments, options)
     };
     let bundled_sources = input
@@ -964,7 +964,7 @@ pub trait Compiler: Sync {
     /// on both the template and source map settings.
     fn compile_batch(
         &self,
-        items: &[(&Utf8Path, &Arc<str>, bool)],
+        items: &[(&Utf8Path, &Arc<str>)],
         external: &BTreeSet<String>,
         options: ModuleOptions,
     ) -> CompiledBatch;
@@ -1428,18 +1428,4 @@ pub fn link_module_scoped(
         code: linked.code,
         map: linked.map,
     })
-}
-
-pub fn link_inputs(input: &BundleInput) -> Vec<NormalizeInput> {
-    let prefix = bundle_prefix(&input.modules);
-    input
-        .modules
-        .iter()
-        .enumerate()
-        .map(|(id, module)| NormalizeInput {
-            module: module.for_output(&input.options),
-            id,
-            prefix: prefix.clone(),
-        })
-        .collect()
 }

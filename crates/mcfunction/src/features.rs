@@ -76,8 +76,8 @@ pub struct IndexedFunctionReference {
     pub range: Range,
 }
 
-/// Immutable function names, paths, and reference ranges. Salsa memoizes each
-/// file's extraction and combines those results for workspace navigation.
+/// Immutable function names, paths, and reference ranges. Workspace navigation
+/// combines these per-file results in path order.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Hash)]
 pub struct FunctionWorkspaceIndex {
     definitions: Vec<FunctionDefinition>,

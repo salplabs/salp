@@ -62,7 +62,6 @@ salp_syntax = { path = "crates/syntax" }
 salp_source = { path = "crates/source" }
 
 camino = "1.2.6"
-salsa = "0.29.0"
 globset = "0.4.22"
 icu_normalizer = { version = "=2.3.0", default-features = false, features = ["compiled_data"] }
 ignore = "0.4.35"
@@ -194,9 +193,6 @@ opt-level = 3
 opt-level = 3
 
 [profile.wasm-release.package.ruzstd]
-opt-level = 3
-
-[profile.wasm-release.package.salsa]
 opt-level = 3
 
 [profile.wasm-release.package.serde_json]

@@ -1,156 +1,40 @@
-//! Pure loading queries. The host selects registered builtins; prepared plugin
-//! values stay in the module graph and enter the actual transform/encode inputs.
+//! Pure loads of builtin loaders, and the one load retained per source.
+//! The host selects registered builtins; prepared plugin values stay in the
+//! module graph and enter the actual transform/encode inputs.
 
 use std::collections::BTreeMap;
-use std::hash::{Hash, Hasher};
-use std::sync::{Arc, OnceLock};
+use std::sync::Arc;
 
 use camino::Utf8Path;
-use salp_pipeline::{AppliedTransformer, ModuleContent};
+use salp_pipeline::{LoadOutput, ModuleContent};
 use salp_project_config::builtins::BuiltinLoader;
 use salp_project_config::BuildMode;
 
 use super::error::BuildQueryError;
-use salp_source::SourceFile;
+use salp_source::{Database, SourceFile};
 
-/// Content kind for salsa-memoized module payloads.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, salsa::SalsaValue)]
-pub enum ModuleContentKind {
-    Lang,
-    JavaScript,
-    Bytes,
-    JsonPassthrough,
-    /// Loaded JSON no transformer has written to yet.
-    JsonDocument,
-    /// JSON a transform edited or produced.
-    JsonEdited,
-}
-
-/// Retain typed pipeline content across queries; materialize bytes only for hashing/persistence.
-/// Equality remains byte-sensitive, including JSON object insertion order.
-#[derive(Debug, Clone, salsa::SalsaValue)]
-pub struct ModuleContentView {
-    pub kind: ModuleContentKind,
-    content: Arc<ModuleContent>,
-    encoded: Arc<OnceLock<Arc<[u8]>>>,
-}
-
-impl ModuleContentView {
-    pub fn bytes(&self) -> &[u8] {
-        self.encoded
-            .get_or_init(|| Arc::from(self.content.raw_bytes().as_ref()))
-    }
-
-    fn shares_payload(&self, other: &Self) -> bool {
-        match (self.content.as_ref(), other.content.as_ref()) {
-            (ModuleContent::Lang(a), ModuleContent::Lang(b)) => Arc::ptr_eq(a, b),
-            (ModuleContent::JavaScript(a), ModuleContent::JavaScript(b)) => Arc::ptr_eq(a, b),
-            (ModuleContent::Bytes(a), ModuleContent::Bytes(b)) => Arc::ptr_eq(a, b),
-            (
-                ModuleContent::Document { document: a, .. },
-                ModuleContent::Document { document: b, .. },
-            ) => Arc::ptr_eq(a, b),
-            (ModuleContent::Edited(a), ModuleContent::Edited(b)) => Arc::ptr_eq(a, b),
-            _ => false,
-        }
-    }
-}
-
-impl PartialEq for ModuleContentView {
-    fn eq(&self, other: &Self) -> bool {
-        self.kind == other.kind
-            && (Arc::ptr_eq(&self.content, &other.content)
-                || self.shares_payload(other)
-                || self.bytes() == other.bytes())
-    }
-}
-impl Eq for ModuleContentView {}
-impl Hash for ModuleContentView {
-    fn hash<H: Hasher>(&self, state: &mut H) {
-        self.kind.hash(state);
-        self.bytes().hash(state);
-    }
-}
-
-/// The `options` of a file's loader, which a builtin's load may read. Keys the
-/// memoized load by value, so files of loaders with equal options share it.
-#[derive(Debug, Clone, Default)]
-pub struct LoaderOptions(Option<Arc<(String, BTreeMap<String, serde_json::Value>)>>);
+/// The `options` of a file's loader, which a builtin's load may read. Files of
+/// one loader share them.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct LoaderOptions(Option<Arc<BTreeMap<String, serde_json::Value>>>);
 
 impl LoaderOptions {
-    pub fn new(options: Option<&BTreeMap<String, serde_json::Value>>) -> Self {
+    pub(crate) fn new(options: Option<&BTreeMap<String, serde_json::Value>>) -> Self {
         Self(
             options
                 .filter(|options| !options.is_empty())
-                .map(|options| {
-                    let text = serde_json::to_string(options).unwrap_or_default();
-                    Arc::new((text, options.clone()))
-                }),
+                .map(|options| Arc::new(options.clone())),
         )
     }
 
-    /// Whether these are `options`, compared without serializing them.
+    /// Whether these are `options`.
     pub(crate) fn matches(&self, options: Option<&BTreeMap<String, serde_json::Value>>) -> bool {
-        match (&self.0, options.filter(|options| !options.is_empty())) {
-            (None, None) => true,
-            (Some(own), Some(options)) => own.1 == *options,
-            _ => false,
-        }
+        self.0.as_deref() == options.filter(|options| !options.is_empty())
     }
 
     fn get(&self) -> &BTreeMap<String, serde_json::Value> {
         static EMPTY: BTreeMap<String, serde_json::Value> = BTreeMap::new();
-        self.0.as_ref().map_or(&EMPTY, |options| &options.1)
-    }
-
-    fn text(&self) -> &str {
-        self.0.as_ref().map_or("", |options| &options.0)
-    }
-}
-
-impl PartialEq for LoaderOptions {
-    fn eq(&self, other: &Self) -> bool {
-        self.text() == other.text()
-    }
-}
-impl Eq for LoaderOptions {}
-impl Hash for LoaderOptions {
-    fn hash<H: Hasher>(&self, state: &mut H) {
-        self.text().hash(state);
-    }
-}
-
-/// Result of loading one source file through the salsa builtin slice.
-#[derive(Debug, Clone, PartialEq, Eq, Hash, salsa::SalsaValue)]
-pub struct LoadedModuleView {
-    pub path: String,
-    pub loader: String,
-    pub output_path: String,
-    pub passthrough: bool,
-    pub omit: bool,
-    pub content: ModuleContentView,
-    pub transformers: Arc<[AppliedTransformer]>,
-}
-
-/// Convert a salsa content view into a pipeline [`ModuleContent`].
-pub fn module_content_to_pipeline(view: &ModuleContentView) -> ModuleContent {
-    view.content.as_ref().clone()
-}
-
-pub(crate) fn content_from_pipeline(content: &ModuleContent) -> ModuleContentView {
-    ModuleContentView {
-        kind: match content {
-            ModuleContent::Lang(_) => ModuleContentKind::Lang,
-            ModuleContent::JavaScript(_) => ModuleContentKind::JavaScript,
-            ModuleContent::Bytes(_) => ModuleContentKind::Bytes,
-            ModuleContent::Document {
-                passthrough: true, ..
-            } => ModuleContentKind::JsonPassthrough,
-            ModuleContent::Document { .. } => ModuleContentKind::JsonDocument,
-            ModuleContent::Edited(_) => ModuleContentKind::JsonEdited,
-        },
-        content: Arc::new(content.clone()),
-        encoded: Arc::default(),
+        self.0.as_deref().unwrap_or(&EMPTY)
     }
 }
 
@@ -163,14 +47,14 @@ pub(crate) fn load_text(
     loader: BuiltinLoader,
     mode: BuildMode,
     options: &LoaderOptions,
-) -> Result<salp_pipeline::LoadOutput, BuildQueryError> {
+) -> Result<LoadOutput, BuildQueryError> {
     match loader {
         BuiltinLoader::Json => {
             salp_pipeline::load_json_document(path, document(), mode, options.get())
         }
         // The module shares the input's text allocation.
         BuiltinLoader::Lang => salp_pipeline::load_lang_shared(path, source.clone()),
-        BuiltinLoader::Bytes | BuiltinLoader::Passthrough => Ok(salp_pipeline::LoadOutput::plain(
+        BuiltinLoader::Bytes | BuiltinLoader::Passthrough => Ok(LoadOutput::plain(
             ModuleContent::bytes(source.as_bytes()),
             Vec::new(),
             path.to_path_buf(),
@@ -181,245 +65,299 @@ pub(crate) fn load_text(
     .map_err(|error| BuildQueryError::load(path.as_str(), loader.name(), error))
 }
 
-/// Load a source with the builtin implementation selected by the host registry,
-/// given its loader's options. Plugin overrides and side-effecting loaders
-/// never enter this query.
-#[salsa::tracked]
-pub fn loaded_module(
-    db: &dyn crate::queries::Db,
-    file: SourceFile,
+/// The last successful load of one source, with everything it read.
+struct Load {
+    generation: u64,
     loader: BuiltinLoader,
     mode: BuildMode,
     options: LoaderOptions,
-) -> Result<LoadedModuleView, BuildQueryError> {
-    let path = file.path(db);
-    let loaded = load_text(
-        Utf8Path::new(path),
-        file.revision(db),
-        // The revision's one parse, shared with index and editor queries in
-        // the same database; the loader only decides strict acceptance.
-        || salp_source::json_document(db, file),
-        loader,
-        mode,
-        &options,
-    )?;
-    Ok(LoadedModuleView {
-        path: path.to_owned(),
-        loader: loader.name().to_owned(),
-        output_path: loaded.output_path.into_string(),
-        passthrough: loaded.passthrough,
-        omit: loaded.omit,
-        content: content_from_pipeline(&loaded.content),
-        transformers: loaded.transformers.into(),
-    })
+    output: LoadOutput,
+}
+
+/// The current load of every source that has one, by dense source index. A
+/// build that reaches an unchanged source again shares its loaded content.
+/// Failed loads are not kept: they end the build and are read again.
+#[derive(Default)]
+pub(crate) struct Loads(Vec<Option<Box<Load>>>);
+
+impl Loads {
+    /// Load `file` with the builtin implementation the host registry
+    /// selected. Plugin overrides and side-effecting loaders never enter here.
+    pub(crate) fn load(
+        &mut self,
+        db: &Database,
+        file: SourceFile,
+        loader: BuiltinLoader,
+        mode: BuildMode,
+        options: LoaderOptions,
+    ) -> Result<LoadOutput, BuildQueryError> {
+        let generation = file.generation(db);
+        let revision = file.revision(db);
+        let index = file.index();
+        let last = self.0.get(index).and_then(Option::as_deref);
+        if let Some(load) = last {
+            if load.generation == generation
+                && load.loader == loader
+                && load.mode == mode
+                && load.options == options
+            {
+                return Ok(load.output.clone());
+            }
+        }
+        let output = load_text(
+            Utf8Path::new(file.path(db)),
+            revision,
+            // The same text in another mode, or once saved, keeps its parse,
+            // and engines that share artifacts share it too; the loader only
+            // decides strict acceptance.
+            || match last.map(|load| &load.output.content) {
+                Some(ModuleContent::Document { document, .. })
+                    if document.revision().same(revision) =>
+                {
+                    Arc::clone(document)
+                }
+                _ => salp_source::json_document(db, file),
+            },
+            loader,
+            mode,
+            &options,
+        )?;
+        if self.0.len() <= index {
+            self.0.resize_with(index + 1, || None);
+        }
+        let load = Load {
+            generation,
+            loader,
+            mode,
+            options,
+            output: output.clone(),
+        };
+        // Changing build mode reloads every file. Reuse the occupied slots.
+        match &mut self.0[index] {
+            Some(held) => **held = load,
+            slot => *slot = Some(Box::new(load)),
+        }
+        Ok(output)
+    }
+
+    /// Drop the load of a source nothing builds any more.
+    pub(crate) fn forget(&mut self, file: SourceFile) {
+        if let Some(load) = self.0.get_mut(file.index()) {
+            *load = None;
+        }
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::queries::SalpDatabase;
+
+    fn source(path: &str, text: &str) -> (Database, SourceFile) {
+        let mut db = Database::new();
+        let file = SourceFile::new(&mut db, path.into(), text.into(), false);
+        (db, file)
+    }
+
+    fn load(
+        loads: &mut Loads,
+        db: &Database,
+        file: SourceFile,
+        loader: BuiltinLoader,
+        mode: BuildMode,
+    ) -> Result<LoadOutput, BuildQueryError> {
+        loads.load(db, file, loader, mode, LoaderOptions::default())
+    }
+
+    fn document(output: &LoadOutput) -> &Arc<salp_json::JsonDocument> {
+        match &output.content {
+            ModuleContent::Document { document, .. } => document,
+            _ => panic!("an untransformed JSON load stays a document"),
+        }
+    }
 
     #[test]
-    fn retained_failures_keep_native_diagnostics() {
+    fn failures_keep_native_diagnostics_and_never_go_stale() {
         use miette::Diagnostic;
-        use salsa::Setter;
-        let mut db = SalpDatabase::default();
         let first_source = "{\"😀\":1,}";
-        let file = SourceFile::new(&db, "BP/bad.json".into(), first_source.into(), false);
-        let Err(first) = loaded_module(
-            &db,
-            file,
-            BuiltinLoader::Json,
-            BuildMode::Production,
-            LoaderOptions::default(),
-        ) else {
-            panic!("expected failure");
+        let (mut db, file) = source("BP/bad.json", first_source);
+        let mut loads = Loads::default();
+        let captured = |error: &BuildQueryError| {
+            let span = error
+                .source_code()
+                .unwrap()
+                .read_span(&(0, 0).into(), 0, usize::MAX)
+                .unwrap();
+            (span.name().map(str::to_owned), span.data().to_vec())
         };
-        let first = first.clone();
-        let Err(cached) = loaded_module(
-            &db,
-            file,
-            BuiltinLoader::Json,
-            BuildMode::Production,
-            LoaderOptions::default(),
-        ) else {
-            panic!("expected cached failure");
-        };
-        assert_eq!(&first, cached);
+        let json = BuiltinLoader::Json;
+        let first = load(&mut loads, &db, file, json, BuildMode::Production).unwrap_err();
         assert!(first.labels().unwrap().next().is_some());
         assert!(first.help().is_some());
-        let captured = first
-            .source_code()
-            .unwrap()
-            .read_span(&(0, 0).into(), 0, usize::MAX)
-            .unwrap();
-        assert_eq!(captured.name(), Some("BP/bad.json"));
-        assert_eq!(captured.data(), first_source.as_bytes());
-        file.set_revision(&mut db).to("{\"moved\":1,}".into());
-        let Err(changed) = loaded_module(
-            &db,
-            file,
-            BuiltinLoader::Json,
-            BuildMode::Production,
-            LoaderOptions::default(),
-        ) else {
-            panic!("expected updated failure");
-        };
-        assert_ne!(
-            &first, changed,
-            "same display error must not retain stale spans/source"
+        assert_eq!(
+            captured(&first),
+            (Some("BP/bad.json".into()), first_source.as_bytes().to_vec())
         );
-        let captured = changed
-            .source_code()
-            .unwrap()
-            .read_span(&(0, 0).into(), 0, usize::MAX)
-            .unwrap();
-        assert_eq!(captured.data(), b"{\"moved\":1,}");
-        drop(captured);
+        file.set_revision(&mut db, "{\"moved\":1,}".into());
+        let moved = load(&mut loads, &db, file, json, BuildMode::Production).unwrap_err();
+        assert_eq!(captured(&moved).1, b"{\"moved\":1,}");
+        file.set_revision(&mut db, "{\"moved\":1}".into());
+        load(&mut loads, &db, file, json, BuildMode::Production).unwrap();
+        file.set_revision(&mut db, "{".into());
+        assert!(load(&mut loads, &db, file, json, BuildMode::Production).is_err());
     }
 
     #[test]
-    fn loaded_module_json_dev_passthrough() {
-        let db = SalpDatabase::default();
-        let file = SourceFile::new(
-            &db,
-            "BP/a.json".into(),
-            "{ /* c */ \"a\": 1 }".into(),
-            false,
-        );
-        let loaded = loaded_module(
-            &db,
-            file,
-            BuiltinLoader::Json,
-            BuildMode::Debug,
-            LoaderOptions::default(),
-        )
-        .as_ref()
-        .expect("loaded");
+    fn json_dev_passthrough_accepts_comments_and_rejects_malformed_json() {
+        let (mut db, file) = source("BP/a.json", "{ /* c */ \"a\": 1 }");
+        let mut loads = Loads::default();
+        let json = BuiltinLoader::Json;
+        let loaded = load(&mut loads, &db, file, json, BuildMode::Debug).unwrap();
         assert!(loaded.passthrough);
-        assert_eq!(loaded.content.kind, ModuleContentKind::JsonPassthrough);
+        assert!(matches!(
+            loaded.content,
+            ModuleContent::Document {
+                passthrough: true,
+                ..
+            }
+        ));
+        file.set_revision(&mut db, "{".into());
+        assert!(load(&mut loads, &db, file, json, BuildMode::Debug).is_err());
     }
 
     #[test]
-    fn json_dev_passthrough_rejects_malformed_json() {
-        let db = SalpDatabase::default();
-        let file = SourceFile::new(&db, "BP/a.json".into(), "{".into(), false);
-        assert!(loaded_module(
-            &db,
-            file,
-            BuiltinLoader::Json,
-            BuildMode::Debug,
-            LoaderOptions::default()
-        )
-        .is_err());
+    fn unchanged_sources_share_one_load_and_edits_replace_only_their_own() {
+        let mut db = Database::new();
+        let a = SourceFile::new(&mut db, "BP/a.json".into(), "{\"a\":1}".into(), false);
+        let b = SourceFile::new(&mut db, "BP/b.json".into(), "{\"b\":1}".into(), false);
+        let mut loads = Loads::default();
+        let json = BuiltinLoader::Json;
+        let mode = BuildMode::Production;
+        let first = load(&mut loads, &db, a, json, mode).unwrap();
+        let peer = load(&mut loads, &db, b, json, mode).unwrap();
+        // The document keeps the input's allocation.
+        assert!(document(&first).revision().same(a.revision(&db)));
+        let again = load(&mut loads, &db, a, json, mode).unwrap();
+        assert!(Arc::ptr_eq(document(&first), document(&again)));
+
+        a.set_revision(&mut db, "{\"a\":2}".into());
+        let edited = load(&mut loads, &db, a, json, mode).unwrap();
+        assert!(document(&edited).revision().same(a.revision(&db)));
+        // The replaced load stays valid for who holds it.
+        assert_eq!(first.content.to_json().unwrap()["a"], 1);
+        let kept = load(&mut loads, &db, b, json, mode).unwrap();
+        assert!(Arc::ptr_eq(document(&peer), document(&kept)));
     }
 
     #[test]
-    fn a_json_load_shares_the_parse_and_the_input_allocation() {
-        let db = SalpDatabase::default();
-        let file = SourceFile::new(&db, "BP/a.json".into(), "{\"a\":1}".into(), false);
-        let loaded = loaded_module(
-            &db,
-            file,
-            BuiltinLoader::Json,
-            BuildMode::Production,
-            LoaderOptions::default(),
-        )
-        .as_ref()
-        .expect("loaded");
-        let ModuleContent::Document { document, .. } = module_content_to_pipeline(&loaded.content)
-        else {
-            panic!("an untransformed JSON load stays a document");
-        };
-        // A build-only database parses inline: no token stream, no second
-        // memo, and the document keeps the input's allocation.
-        assert!(document.revision().same(file.revision(&db)));
+    fn only_a_live_text_source_keeps_its_document() {
+        use salp_workspace::{ProjectChange, SourceContent};
+        let path = "BP/a.json";
+        let mut capture = crate::queries::SourceCapture::new();
+        for change in [
+            ProjectChange::Remove(path.into()),
+            ProjectChange::Upsert {
+                path: path.into(),
+                source: SourceContent::Binary(Default::default()),
+            },
+        ] {
+            capture.apply_source_changes([ProjectChange::Upsert {
+                path: path.into(),
+                source: "{}".into(),
+            }]);
+            let file = capture.file(path).unwrap();
+            let output = capture
+                .load(
+                    file,
+                    BuiltinLoader::Json,
+                    BuildMode::Debug,
+                    LoaderOptions::default(),
+                )
+                .unwrap();
+            let weak = Arc::downgrade(document(&output));
+            drop(output);
+            assert!(weak.upgrade().is_some());
+            capture.apply_source_changes([change]);
+            assert!(weak.upgrade().is_none());
+        }
+    }
+
+    #[test]
+    fn loader_and_options_changes_reselect_an_unchanged_source() {
+        let (db, file) = source("BP/a.json", "{}");
+        let mut loads = Loads::default();
+        let mode = BuildMode::Production;
+        let options = BTreeMap::from([("transformers".into(), serde_json::json!(["@loop"]))]);
+        for enabled in [false, true, false] {
+            let loaded = loads
+                .load(
+                    &db,
+                    file,
+                    BuiltinLoader::Json,
+                    mode,
+                    LoaderOptions::new(enabled.then_some(&options)),
+                )
+                .unwrap();
+            assert_eq!(loaded.transformers.len(), usize::from(enabled));
+            assert!(matches!(loaded.content, ModuleContent::Document { .. }));
+        }
+        let bytes = load(&mut loads, &db, file, BuiltinLoader::Bytes, mode).unwrap();
+        assert!(matches!(bytes.content, ModuleContent::Bytes(_)));
+    }
+
+    #[test]
+    fn another_mode_loads_again_from_the_same_parse() {
+        let (db, file) = source("BP/a.json", "{ /* c */ \"a\": 1 }");
+        let mut loads = Loads::default();
+        let json = BuiltinLoader::Json;
+        let debug = load(&mut loads, &db, file, json, BuildMode::Debug).unwrap();
+        let production = load(&mut loads, &db, file, json, BuildMode::Production).unwrap();
+        assert!(debug.passthrough);
+        assert!(!production.passthrough);
+        assert!(Arc::ptr_eq(document(&debug), document(&production)));
     }
 
     #[test]
     fn a_lang_load_shares_the_input_allocation() {
-        let db = SalpDatabase::default();
-        let file = SourceFile::new(
-            &db,
-            "RP/texts/en_US.lang".into(),
-            "demo.a=A\n".into(),
-            false,
-        );
-        let loaded = loaded_module(
-            &db,
-            file,
-            BuiltinLoader::Lang,
-            BuildMode::Production,
-            LoaderOptions::default(),
-        )
-        .as_ref()
-        .expect("loaded");
-        let ModuleContent::Lang(text) = module_content_to_pipeline(&loaded.content) else {
+        let (db, file) = source("RP/texts/en_US.lang", "demo.a=A\n");
+        let mut loads = Loads::default();
+        let lang = BuiltinLoader::Lang;
+        let loaded = load(&mut loads, &db, file, lang, BuildMode::Production).unwrap();
+        let ModuleContent::Lang(text) = &loaded.content else {
             panic!("lang stays lang");
         };
         assert!(text.segments()[0].same(file.revision(&db)));
     }
 
     #[test]
-    fn typed_views_share_json_and_preserve_copy_on_write() {
-        let original = ModuleContent::json(serde_json::json!({"value": 1}));
-        let view = content_from_pipeline(&original);
-        assert!(view.encoded.get().is_none());
-        let mut next = module_content_to_pipeline(&view);
-        if let (ModuleContent::Edited(a), ModuleContent::Edited(b)) = (&original, &next) {
-            assert!(Arc::ptr_eq(a, b));
-        } else {
-            panic!("expected JSON");
-        }
-        assert!(
-            view.encoded.get().is_none(),
-            "conversion must not serialize"
-        );
-        next.make_json_mut().unwrap()["value"] = serde_json::json!(2);
-        assert_eq!(view.bytes(), br#"{"value":1}"#);
-        assert_eq!(next.to_json().unwrap()["value"], 2);
+    fn changing_a_loaded_module_leaves_the_retained_load() {
+        let (db, file) = source("BP/a.json", "{\"value\":1}");
+        let mut loads = Loads::default();
+        let json = BuiltinLoader::Json;
+        let mode = BuildMode::Production;
+        let mut first = load(&mut loads, &db, file, json, mode).unwrap();
+        first.content.make_json_mut().unwrap()["value"] = serde_json::json!(2);
+        let again = load(&mut loads, &db, file, json, mode).unwrap();
+        assert_eq!(again.content.to_json().unwrap()["value"], 1);
     }
 
     #[test]
-    fn typed_view_equality_preserves_json_key_order() {
-        let a = content_from_pipeline(&ModuleContent::json(
-            serde_json::from_str(r#"{"a":1,"b":2}"#).unwrap(),
-        ));
-        let b = content_from_pipeline(&ModuleContent::json(
-            serde_json::from_str(r#"{"b":2,"a":1}"#).unwrap(),
-        ));
-        assert_ne!(a, b);
-        assert_eq!(a, a.clone());
-    }
-
-    #[test]
-    fn separately_wrapped_shared_payloads_compare_without_serialization() {
-        let content = ModuleContent::json(serde_json::json!({"payload": "x".repeat(4096)}));
-        let first = content_from_pipeline(&content);
-        let second = content_from_pipeline(&content);
-        assert_eq!(first, second);
-        assert!(first.encoded.get().is_none());
-        assert!(second.encoded.get().is_none());
-        let mut changed = content.clone();
-        changed.make_json_mut().unwrap()["payload"] = serde_json::json!("different");
-        assert_ne!(first, content_from_pipeline(&changed));
-    }
-
-    #[test]
-    fn document_views_retain_the_shared_document() {
-        let original = ModuleContent::document(
-            salp_json::JsonDocument::parse(r#"{ /* comment */ "a": 1 }"#),
-            true,
-        );
-        let converted = module_content_to_pipeline(&content_from_pipeline(&original));
-        let (
-            ModuleContent::Document { document: a, .. },
-            ModuleContent::Document { document: b, .. },
-        ) = (&original, &converted)
-        else {
-            panic!("expected documents");
-        };
-        assert!(Arc::ptr_eq(a, b));
-        assert_eq!(converted.to_json().unwrap()["a"], 1);
+    fn a_reused_identity_never_answers_with_its_previous_path() {
+        let mut capture = crate::queries::SourceCapture::new();
+        let json = BuiltinLoader::Json;
+        let mode = BuildMode::Production;
+        let options = LoaderOptions::default();
+        let old = capture.generated_source("BP/old.json", "");
+        // Empty text equals the text a released input is left with.
+        capture
+            .load(old, BuiltinLoader::Bytes, mode, options.clone())
+            .unwrap();
+        capture.release_generated(|_| false);
+        let new = capture.generated_source("BP/new.json", "");
+        let loaded = capture
+            .load(new, BuiltinLoader::Bytes, mode, options.clone())
+            .unwrap();
+        assert_eq!(loaded.output_path, "BP/new.json");
+        let error = capture.load(new, json, mode, options).unwrap_err();
+        assert!(matches!(error, BuildQueryError::Load { path, .. } if path == "BP/new.json"));
     }
 }

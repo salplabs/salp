@@ -1,44 +1,140 @@
-//! Retained language queries owned by the analysis engine.
+//! What language features read of the project: Bedrock's index and the views
+//! this engine derives from it.
 //!
-//! The language database has no build pipeline, script or output dependencies.
+//! These functions keep nothing. State that outlives a request has one owner:
+//! the index database, [`crate::Analysis`] or an open document.
 
-mod database;
 mod file_kind;
+mod functions;
 mod json;
 mod json_editor;
-mod mcfunction;
 mod molang;
-mod project;
 mod semantic_tokens;
 mod validation;
 
-pub use database::{Db, SalpDatabase};
 pub use file_kind::{analysis_file_kind, AnalysisFileKind};
-pub(crate) use json::json_navigation;
+pub use functions::{FunctionIndex, FunctionPages, FunctionReferences};
 pub use json::{
     json_analysis, json_diagnostics, json_index, json_parse, JsonAnalysisView, JsonDiagnosticEntry,
     JsonIndexView, JsonParseView,
 };
 #[cfg(test)]
 pub(crate) use json_editor::pointer_path;
-pub use json_editor::{
-    json_editor_model, schema_reference_places, validation_context_for_parsed,
-    JsonEditorDiagnostic, JsonEditorModel, JsonEditorModelLimit, JsonEditorModelOptions,
-    JsonEditorModelView,
+pub use json_editor::{validation_context_for_parsed, JsonEditorDiagnostic, JsonEditorModel};
+pub(crate) use json_editor::{
+    json_editor_model, schema_reference_places, JsonEditorModelOptions, NoModel,
 };
-pub use mcfunction::{mcfunction_service, modern_requires_input, McfunctionServiceView};
-pub use molang::{embedded_molang, molang_analysis, MolangAnalysisView};
-pub(crate) use project::file_definition;
-pub use project::{
-    function_workspace_index, project_index, BedrockCatalogInput, FunctionPages,
-    FunctionWorkspaceIndexView, ProjectIndexView, ProjectWorkspaceInput, RequiresInput,
-};
+pub(crate) use molang::EmbeddedParses;
 pub use salp_bedrock::index_queries::{
-    embedded_commands, lang_analysis, mcfunction_analysis, parsed_document, ParsedDocument,
+    embedded_commands, index_snapshot as project_index, lang_analysis, mcfunction_analysis,
+    parsed_document, IndexDatabase as SalpDatabase, IndexSnapshot as ProjectIndexView,
+    IndexWorkspace as ProjectWorkspaceInput, IndexWorkspaceInputs as ProjectWorkspaceInputs,
+    ParsedDocument,
 };
 pub use salp_source::SourceFile;
 pub(crate) use semantic_tokens::lang_tokens;
-pub use semantic_tokens::{semantic_token_data, SemanticTokensView};
-pub use validation::{
-    built_document, validation_context, validation_context_unscoped, ValidationContextView,
-};
+pub(crate) use validation::{active_schema, validation_context_of};
+pub use validation::{built_document, validation_context};
+
+/// The file type of `file` by its place in the project's packs.
+pub(crate) fn file_definition(
+    db: &SalpDatabase,
+    workspace: Option<ProjectWorkspaceInput>,
+    file: SourceFile,
+) -> Option<&'static str> {
+    let unscoped;
+    let roots = match workspace {
+        Some(workspace) => workspace.pack_roots(db),
+        None => {
+            unscoped = salp_bedrock_catalog::PackRoots::default();
+            &unscoped
+        }
+    };
+    salp_bedrock::index_queries::file_definition(db, file, roots)
+}
+
+/// A project with packs in `BP` and `RP` for tests of single queries.
+#[cfg(test)]
+pub(crate) fn test_workspace(
+    db: &mut SalpDatabase,
+    files: Vec<SourceFile>,
+) -> ProjectWorkspaceInput {
+    ProjectWorkspaceInput::new(
+        db,
+        ProjectWorkspaceInputs {
+            root_uri: "file:///workspace".into(),
+            namespace: Some("demo".into()),
+            target_version: Some("1.21.0".into()),
+            behavior_pack: Some("BP".into()),
+            resource_pack: Some("RP".into()),
+            files,
+            ..Default::default()
+        },
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::Arc;
+
+    fn file(db: &mut SalpDatabase, path: &str, text: impl Into<salp_source::Revision>) -> SourceFile {
+        SourceFile::new(db, path.into(), text.into(), false)
+    }
+
+    fn entity(identifier: &str) -> String {
+        format!(r#"{{"minecraft:entity":{{"description":{{"identifier":"{identifier}"}}}}}}"#)
+    }
+
+    #[test]
+    fn project_index_tracks_file_edits() {
+        let mut db = SalpDatabase::default();
+        let file = file(&mut db, "BP/functions/demo.mcfunction", "say hi\n");
+        let workspace = test_workspace(&mut db, vec![file]);
+        let first = Arc::clone(&project_index(&db, workspace).index);
+        assert_eq!(first.paths().count(), 1);
+        // Command text that declares nothing other files read keeps the index.
+        file.set_revision(&mut db, "say bye\n".into());
+        assert!(Arc::ptr_eq(&first, &project_index(&db, workspace).index));
+        file.set_revision(&mut db, "tag @s add visible\n".into());
+        assert_ne!(first, project_index(&db, workspace).index);
+    }
+
+    #[test]
+    fn an_edited_index_equals_a_fresh_one_and_old_snapshots_keep_theirs() {
+        let identifiers = |db: &SalpDatabase, workspace| {
+            project_index(db, workspace)
+                .index
+                .schema_context()
+                .reference_values(&salp_bedrock_catalog::IndexQuery {
+                    kind: "entity".into(),
+                    key: "identifier".into(),
+                    ..Default::default()
+                })
+        };
+        let project = |first: &str| {
+            let mut db = SalpDatabase::default();
+            let edited = file(&mut db, "BP/entities/a.json", entity(first));
+            let untouched = file(&mut db, "BP/entities/b.json", entity("demo:b"));
+            let workspace = test_workspace(&mut db, vec![edited, untouched]);
+            (db, workspace, edited, untouched)
+        };
+        let (mut db, workspace, edited, untouched) = project("demo:a");
+        let untouched_before = untouched.revision(&db).clone();
+        // One snapshot has read the index before the edit; the other has not.
+        let (read, unread) = (db.clone(), db.clone());
+        identifiers(&read, workspace);
+        edited.set_revision(&mut db, entity("demo:c").into());
+        assert!(untouched_before.same(untouched.revision(&db)));
+        let (fresh, fresh_workspace, ..) = project("demo:c");
+        assert_eq!(
+            identifiers(&db, workspace),
+            identifiers(&fresh, fresh_workspace)
+        );
+        for snapshot in [read, unread] {
+            let before = identifiers(&snapshot, workspace);
+            assert!(before.iter().any(|value| value == "demo:a"));
+            assert!(!before.iter().any(|value| value == "demo:c"));
+        }
+    }
+}

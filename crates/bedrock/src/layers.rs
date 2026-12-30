@@ -220,6 +220,7 @@ pub struct VanillaLayer {
     version: VanillaVersion,
     prefix: String,
     pack: PackLayer,
+    translations: Arc<crate::project_index::ProjectTranslations>,
     /// The release's block library, resolved on first use.
     blocks: OnceLock<WorldBlockLibrary>,
     /// Indexed file text by canonical path, for ranges inside vanilla files.
@@ -236,20 +237,26 @@ impl PartialEq for VanillaLayer {
 impl Eq for VanillaLayer {}
 
 impl VanillaLayer {
-    pub fn new(version: VanillaVersion, pack: PackLayer) -> Self {
+    /// Freeze a release. Keep its lookup tables and source text, and let
+    /// the change-tracking state and unneeded parse trees drop here.
+    pub fn new(version: VanillaVersion, session: crate::ProjectIndexSession) -> Self {
         Self {
             prefix: vanilla_prefix(&version),
             version,
-            pack,
+            pack: session.pack_layer(),
+            translations: session.facts().translations.clone(),
             blocks: OnceLock::new(),
-            sources: Arc::default(),
+            sources: Arc::new(session.into_sources().collect()),
         }
     }
 
-    /// This layer with the text of its indexed files, by canonical path.
-    pub fn with_sources(mut self, sources: impl IntoIterator<Item = (String, Arc<str>)>) -> Self {
-        self.sources = Arc::new(sources.into_iter().collect());
-        self
+    pub fn feature_catalog(&self, kind: &str) -> Vec<crate::FeatureCatalogEntry> {
+        crate::index_facts::feature_catalog_for(
+            &self.pack.roots,
+            &self.pack.store,
+            &self.translations,
+            kind,
+        )
     }
 
     /// The text of an indexed release file at its answer path
@@ -368,7 +375,7 @@ pub(crate) enum Source {
     Vanilla,
 }
 
-/// Index answers a project layer memoizes itself (salsa-tracked queries),
+/// Index answers a project layer gives itself,
 /// used when no vanilla layer changes them.
 pub trait TrackedQueries {
     fn feature_group(&self, path: &str) -> FeatureGroup;

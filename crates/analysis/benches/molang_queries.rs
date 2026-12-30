@@ -1,45 +1,45 @@
 use std::hint::black_box;
 
 use criterion::{criterion_group, criterion_main, BatchSize, Criterion};
-use salp_analysis::queries::{molang_analysis, semantic_token_data, SalpDatabase, SourceFile};
-use salsa::Setter;
+use salp_analysis::Analysis;
 
-fn features(db: &SalpDatabase, file: SourceFile) {
-    let diagnostics = molang_analysis(db, file).parsed.diagnostics();
-    black_box(diagnostics);
-    black_box(diagnostics.is_empty());
-    black_box(semantic_token_data(db, file, None, None));
+const URI: &str = "file:///bench.molang";
+
+fn open(source: &str) -> Analysis {
+    let mut analysis = Analysis::try_new().unwrap();
+    analysis.open_document(URI.into(), "molang".into(), 1, source.into(), true);
+    analysis
+}
+fn features(analysis: &Analysis) {
+    black_box(analysis.findings_at(URI, None));
+    black_box(analysis.semantic_token_data(URI, None));
 }
 fn benchmarks(c: &mut Criterion) {
     let source = "variable.x=math.sin(query.life_time)+1;".repeat(128);
     let mut group = c.benchmark_group("Molang queries");
     group.bench_function("cold", |b| {
         b.iter_batched(
-            || {
-                let db = SalpDatabase::default();
-                let file =
-                    SourceFile::new(&db, "bench.molang".into(), source.clone().into(), false);
-                (db, file)
+            || open(&source),
+            |analysis| {
+                features(&analysis);
+                analysis
             },
-            |(db, file)| features(&db, file),
             BatchSize::SmallInput,
         )
     });
-    let mut db = SalpDatabase::default();
-    let file = SourceFile::new(&db, "bench.molang".into(), source.clone().into(), false);
-    features(&db, file);
-    group.bench_function("warm", |b| b.iter(|| features(&db, file)));
+    let mut analysis = open(&source);
+    features(&analysis);
+    group.bench_function("warm", |b| b.iter(|| features(&analysis)));
     let edited = format!("{source}variable.y=2;");
     let mut alternate = false;
+    let mut version = 1;
     group.bench_function("edit", |b| {
         b.iter(|| {
             alternate = !alternate;
-            file.set_revision(&mut db).to(if alternate {
-                edited.clone().into()
-            } else {
-                source.clone().into()
-            });
-            features(&db, file)
+            version += 1;
+            let text = if alternate { &edited } else { &source };
+            analysis.open_document(URI.into(), "molang".into(), version, text.clone(), true);
+            features(&analysis)
         })
     });
     group.finish();

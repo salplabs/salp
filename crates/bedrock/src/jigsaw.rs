@@ -293,6 +293,11 @@ pub struct JigsawPackIndex {
 /// The catalog file type of structure templates.
 const STRUCTURE_TEMPLATE_TYPE: &str = "mcstructure";
 
+/// Whether a [`JigsawPackIndex`] reads files of this type.
+pub(crate) fn reads_file_type(file_type: &str) -> bool {
+    file_type == STRUCTURE_TEMPLATE_TYPE || JigsawSourceKind::from_file_type(file_type).is_some()
+}
+
 /// What a catalog file type contributes to the jigsaw view. The catalog
 /// decides which files have these types; this only names the parser.
 #[derive(Debug, Clone, Copy)]

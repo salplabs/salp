@@ -1,5 +1,7 @@
 use super::*;
-use crate::index_queries::{self as bridge, IndexDatabase, IndexWorkspace, SourceFile};
+use crate::index_queries::{
+    self as bridge, IndexDatabase, IndexWorkspace, IndexWorkspaceInputs, SourceFile,
+};
 
 fn project() -> ProjectIndexSession {
     let mut session = ProjectIndexSession::new(BedrockProjectSettings {
@@ -19,28 +21,24 @@ const ATLAS: &str = "RP/textures/terrain_texture.json";
 const POINTER: &str = "/minecraft:block/components/minecraft:material_instances/*/texture";
 
 fn compare(session: &ProjectIndexSession) {
-    // Use the independently invalidated database as an oracle, including
+    // A database that never held anything else is the oracle, including for
     // projections that BedrockProjectIndex equality deliberately skips.
-    let db = IndexDatabase::new().with_editor_tokens();
+    let mut db = IndexDatabase::new().with_editor_tokens();
     let roots = &session.roots;
     let files = session
         .files()
         .into_iter()
-        .map(|file| SourceFile::new(&db, file.path, file.source, false))
+        .map(|file| SourceFile::new(&mut db, file.path, file.source, false))
         .collect();
     let workspace = IndexWorkspace::new(
-        &db,
-        String::new(),
-        session.settings.namespace.clone(),
-        None,
-        Vec::new(),
-        None,
-        Default::default(),
-        roots.behavior_pack.clone(),
-        roots.resource_pack.clone(),
-        None,
-        None,
-        files,
+        &mut db,
+        IndexWorkspaceInputs {
+            namespace: session.settings.namespace.clone(),
+            behavior_pack: roots.behavior_pack.clone(),
+            resource_pack: roots.resource_pack.clone(),
+            files,
+            ..Default::default()
+        },
     );
     let expected = &bridge::index_snapshot(&db, workspace).index;
     assert_eq!(session.index(), expected.as_ref());
@@ -67,7 +65,7 @@ fn compare(session: &ProjectIndexSession) {
     );
     assert_eq!(
         session.definition_paths_for(BLOCK, POINTER),
-        bridge::definition_targets(&db, workspace, BLOCK.into(), POINTER.into()).targets
+        bridge::definition_targets(&db, workspace, BLOCK, POINTER).targets
     );
 }
 
@@ -144,7 +142,7 @@ fn held_views_are_immutable_and_deleted_sources_are_released() {
     assert!(parsed.revision().same(&original));
     assert!(Arc::ptr_eq(
         &parsed,
-        session.files[path].document.get().unwrap()
+        session.files[path].json()
     ));
     let released = Arc::downgrade(&parsed);
     drop(parsed);
@@ -175,72 +173,61 @@ fn held_views_are_immutable_and_deleted_sources_are_released() {
 }
 
 #[test]
-fn cancelled_reader_cannot_publish_stale_generated_rows() {
-    use salsa::{Database, Setter};
+fn a_reader_of_an_old_build_output_cannot_publish_its_rows() {
     let mut db = IndexDatabase::new();
     let path = "BP/entities/generated.json";
-    let authored = SourceFile::new(&db, path.into(), "{}".into(), false);
-    let output = SourceFile::new(&db, path.into(),
-        r#"{"minecraft:entity":{"description":{"identifier":"demo:generated","properties":{"demo:old":{"type":"bool","default":false}}}}}"#.into(), false);
-    let workspace = IndexWorkspace::new(
-        &db,
-        String::new(),
-        Some("demo".into()),
-        None,
-        Vec::new(),
-        None,
-        Default::default(),
-        Some("BP".into()),
-        Some("RP".into()),
-        None,
-        None,
-        vec![output],
+    let authored = SourceFile::new(&mut db, path.into(), "{}".into(), false);
+    let output = SourceFile::new(
+        &mut db,
+        path.into(),
+        r#"{"minecraft:entity":{"description":{"identifier":"demo:generated","properties":{"demo:old":{"type":"bool","default":false}}}}}"#.into(),
+        false,
     );
-    workspace.set_built_outputs(&mut db).to(vec![output]);
-    let first = bridge::index_snapshot(&db, workspace).index.clone();
+    let workspace = IndexWorkspace::new(
+        &mut db,
+        IndexWorkspaceInputs {
+            namespace: Some("demo".into()),
+            behavior_pack: Some("BP".into()),
+            resource_pack: Some("RP".into()),
+            files: vec![output],
+            built_outputs: vec![output],
+            ..Default::default()
+        },
+    );
+    let index = |db: &IndexDatabase| Arc::clone(&bridge::index_snapshot(db, workspace).index);
+    let declares = |index: &BedrockProjectIndex| index.declares_entity_property("demo:old");
+    let first = index(&db);
     let mut session = project();
     session.apply_file_change(path, Some(output.revision(&db).clone()));
     assert_eq!(session.index().lightning, first.lightning);
-    assert_eq!(
-        first.declares_entity_property("demo:old"),
-        crate::Lookup::Found
-    );
+    assert_eq!(declares(&first), crate::Lookup::Found);
 
-    workspace.set_files(&mut db).to(vec![authored]);
+    // The output is stale: its names count, its rows do not.
+    workspace.set_files(&mut db, vec![authored]);
     let reader = db.clone();
-    reader.cancellation_token().cancel();
-    let result = salsa::Cancelled::catch(std::panic::AssertUnwindSafe(|| {
-        bridge::index_snapshot(&reader, workspace)
-    }));
-    assert!(matches!(result, Err(salsa::Cancelled::Local)));
-    drop(reader);
     session.apply_file_change(path, Some(authored.revision(&db).clone()));
-    let stale = bridge::index_snapshot(&db, workspace).index.clone();
+    let stale = index(&db);
     assert_eq!(session.index().lightning, stale.lightning);
-    assert_eq!(
-        stale.declares_entity_property("demo:old"),
-        crate::Lookup::Found
-    );
+    assert_eq!(declares(&stale), crate::Lookup::Found);
 
-    output
-        .set_revision(&mut db)
-        .to(r#"{"minecraft:entity":{"description":{"identifier":"demo:replacement"}}}"#.into());
-    workspace.set_files(&mut db).to(vec![output]);
+    // The reader derives the stale output after the next one is written.
+    output.set_revision(
+        &mut db,
+        r#"{"minecraft:entity":{"description":{"identifier":"demo:replacement"}}}"#.into(),
+    );
+    let late = reader.clone();
+    assert!(Arc::ptr_eq(&stale, &index(&reader)));
+    workspace.set_files(&mut db, vec![output]);
+    assert_eq!(declares(&index(&late)), crate::Lookup::Found);
     session.apply_file_change(path, Some(output.revision(&db).clone()));
-    let fresh = &bridge::index_snapshot(&db, workspace).index;
+    let fresh = index(&db);
     assert_eq!(session.index().lightning, fresh.lightning);
-    assert_ne!(
-        fresh.declares_entity_property("demo:old"),
-        crate::Lookup::Found
-    );
-    assert_eq!(
-        first.declares_entity_property("demo:old"),
-        crate::Lookup::Found
-    );
+    assert_ne!(declares(&fresh), crate::Lookup::Found);
+    assert_eq!(declares(&first), crate::Lookup::Found);
 }
 
-#[test]
-fn random_edits_match_the_database() {
+/// Paths with texts whose edits affect each other.
+pub(crate) fn edit_pool() -> Vec<(&'static str, Vec<String>)> {
     let block = |id: &str, tex: &str| {
         format!(
             r#"{{"minecraft:block":{{"description":{{"identifier":"{id}"}},"components":{{"minecraft:material_instances":{{"*":{{"texture":"{tex}"}}}}}}}}}}"#
@@ -266,7 +253,7 @@ fn random_edits_match_the_database() {
     };
     let atlas = |k: &str, t: &str| format!(r#"{{"texture_data":{{"{k}":{{"textures":"{t}"}}}}}}"#);
     let s = |x: &str| x.to_owned();
-    let pool: Vec<(&str, Vec<String>)> = vec![
+    vec![
         (BLOCK, vec![block("demo:lamp", "glow"), block("demo:lamp", "other"), block("demo:lamp2", "glow"), s(""), s("{broken"), s("{broken2"), s("{}")]),
         ("BP/blocks/two.json", vec![block("demo:two", "glow"), s("")]),
         (ATLAS, vec![atlas("glow", "textures/blocks/gold"), atlas("other", "textures/blocks/gold"), atlas("glow", "textures/blocks/readme.txt"), atlas("glow", "RP/textures/blocks/data.json"), s("{}"), s(""), s("{bad"), s("{bad2")]),
@@ -304,7 +291,12 @@ fn random_edits_match_the_database() {
         ("BP/loot_tables/a.json", vec![s(r#"{"pools":[{"entries":[{"type":"item","name":"demo:hat"}]}]}"#)]),
         ("RP/ui/hud.json", vec![s(r#"{"a":{"texture":"textures/blocks/gold","text":"demo.quest.text"}}"#), s("{}")]),
         ("RP/particles/p.json", vec![s(r#"{"particle_effect":{"description":{"identifier":"demo:p","basic_render_parameters":{"material":"x","texture":"textures/blocks/gold"}}}}"#), s(r#"{"particle_effect":{"description":{"identifier":"demo:p","basic_render_parameters":{"material":"x","texture":"textures/blocks/data.json"}}}}"#)]),
-    ];
+    ]
+}
+
+#[test]
+fn random_edits_match_the_database() {
+    let pool = edit_pool();
     for seed in 1u64..=4 {
         let mut x = seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1;
         let mut random = |n: usize| {

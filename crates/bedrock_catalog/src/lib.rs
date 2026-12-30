@@ -40,6 +40,6 @@ pub use texture_set::{
     TextureSetDiagnostic, TextureSetDocument, TextureSetLayer, TextureSetLayerKind,
 };
 
-pub use catalog::BedrockPropertyProjection;
+pub use catalog::{BedrockPropertyProjection, Stopped};
 
 pub use catalog::InlineSchema;

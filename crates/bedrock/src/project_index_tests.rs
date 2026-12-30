@@ -1288,7 +1288,7 @@ fn serialized_sources_restore_the_existing_lightning_index_and_pack_roots() {
 }
 
 #[test]
-fn salsa_input_changes_match_a_fresh_snapshot() {
+fn session_changes_match_a_fresh_snapshot() {
     let settings = BedrockProjectSettings {
         namespace: Some("demo".into()),
         target_version: Some("1.21.0".into()),

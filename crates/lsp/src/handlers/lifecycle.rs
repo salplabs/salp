@@ -150,8 +150,7 @@ impl Dispatcher {
         if !self.analysis.is_open(&uri) {
             return Vec::new();
         }
-        // Closing commits the disk version back into Salsa. Cancel queued
-        // jobs before that write waits for their database handles.
+        // Cancel work for the overlay before publishing the disk version.
         self.diagnostics.cancel_document(&uri);
         let mut responses = self.semantic_tokens.cancel_document(&uri);
         // The file an editor shares can have another spelling than its URI.

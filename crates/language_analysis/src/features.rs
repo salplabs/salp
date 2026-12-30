@@ -43,7 +43,7 @@ pub struct CommandDocument {
 }
 
 // Lazy projections are derived from source and must not change document
-// equality after a feature request initializes a cache (including in Salsa).
+// equality after a feature request initializes a cache.
 impl PartialEq for CommandDocument {
     fn eq(&self, other: &Self) -> bool {
         self.ast.revision() == other.ast.revision()

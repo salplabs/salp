@@ -135,21 +135,53 @@ impl SourcePages {
     }
 }
 
+/// File metadata without the padding an aligned `u128` needs: 26 bytes per
+/// file instead of 48, with every timestamp bit.
+#[derive(Clone, Debug)]
+struct Stamp {
+    len: [u8; 8],
+    modified_ns: Option<[u8; 16]>,
+    is_dir: bool,
+}
+
+impl From<FsMetadata> for Stamp {
+    fn from(metadata: FsMetadata) -> Self {
+        Self {
+            len: metadata.len.to_ne_bytes(),
+            modified_ns: metadata.modified_ns.map(u128::to_ne_bytes),
+            is_dir: metadata.is_dir,
+        }
+    }
+}
+
+impl From<&Stamp> for FsMetadata {
+    fn from(stamp: &Stamp) -> Self {
+        Self {
+            len: u64::from_ne_bytes(stamp.len),
+            modified_ns: stamp.modified_ns.map(u128::from_ne_bytes),
+            is_dir: stamp.is_dir,
+        }
+    }
+}
+
 /// Only the live owner needs filesystem stamps. Their indices follow the
 /// source pages, so a stamp has no second path and invalidating it leaves
 /// snapshots alone. An empty column means no file on that page has a stamp.
 #[derive(Default)]
 pub(crate) struct SavedSources {
     pub view: Arc<SourcePages>,
-    stamps: Vec<Vec<Option<FsMetadata>>>,
+    stamps: Vec<Vec<Option<Stamp>>>,
 }
 
 impl SavedSources {
-    pub fn get(&self, key: &PathStr) -> Option<(&SourceContent, Option<&FsMetadata>)> {
+    pub fn get(&self, key: &PathStr) -> Option<(&SourceContent, Option<FsMetadata>)> {
         let (i, j) = self.view.find(key)?;
         Some((
             &self.view.pages[i].values[j],
-            self.stamps[i].get(j).and_then(Option::as_ref),
+            self.stamps[i]
+                .get(j)
+                .and_then(Option::as_ref)
+                .map(FsMetadata::from),
         ))
     }
 
@@ -159,6 +191,7 @@ impl SavedSources {
         value: SourceContent,
         stamp: Option<FsMetadata>,
     ) -> bool {
+        let stamp = stamp.map(Stamp::from);
         let (mut i, place) = self.view.search(key.as_path_str());
         let mut j = match place {
             Ok(j) => {
@@ -406,7 +439,7 @@ fn insert_row<T>(column: &mut Vec<T>, at: usize, row: T) {
     column.insert(at, row);
 }
 
-fn host_prefix(path: &PathKey) -> bool {
+pub(crate) fn host_prefix(path: &PathKey) -> bool {
     path.as_str().starts_with('/') || path.as_str().as_bytes().get(1) == Some(&b':')
 }
 
@@ -425,6 +458,20 @@ fn subtree(root: &PathKey) -> impl Fn(&PathKey) -> bool + '_ {
 mod tests {
     use super::*;
     use std::collections::BTreeMap;
+
+    #[test]
+    fn stamps_keep_every_bit_without_padding() {
+        for modified_ns in [None, Some(0), Some(u128::MAX)] {
+            let metadata = FsMetadata {
+                is_dir: true,
+                len: u64::MAX,
+                modified_ns,
+            };
+            assert_eq!(FsMetadata::from(&Stamp::from(metadata.clone())), metadata);
+        }
+        assert_eq!(size_of::<Option<Stamp>>(), 26);
+    }
+
     #[test]
     fn subtree_changes_keep_siblings_stamps_and_old_snapshots() {
         let mut files = SavedSources::default();
@@ -548,7 +595,7 @@ mod tests {
                     .eq(expected.iter().map(|(key, (value, _))| (key, value))));
                 for (path, (source, stamp)) in &expected {
                     let found = files.get(path.as_path_str());
-                    assert_eq!(found, Some((source, stamp.as_ref())));
+                    assert_eq!(found, Some((source, stamp.clone())));
                 }
                 held.push_back((files.view.clone(), expected.clone()));
                 if held.len() > 3 {
@@ -627,10 +674,7 @@ mod tests {
                 .iter()
                 .eq(expected.iter().map(|(key, (value, _))| (key, value))));
             for (path, (source, stamp)) in &expected {
-                assert_eq!(
-                    files.get(path.as_path_str()),
-                    Some((source, stamp.as_ref()))
-                );
+                assert_eq!(files.get(path.as_path_str()), Some((source, stamp.clone())));
             }
         }
     }

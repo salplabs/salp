@@ -1,11 +1,11 @@
 //! Retained document and project analysis shared by editor features and lint.
 
 use std::collections::BTreeMap;
-use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
 
 use crate::queries::{
-    function_workspace_index, modern_requires_input, project_index, validation_context,
-    validation_context_for_parsed, validation_context_unscoped, BedrockCatalogInput, RequiresInput,
+    active_schema, project_index, validation_context_for_parsed, FunctionIndex,
     SalpDatabase, SourceFile,
 };
 use salp_bedrock::BedrockProjectIndex;
@@ -15,13 +15,10 @@ use salp_json::JsonSourceIndex;
 use salp_mcfunction::McfunctionLanguageService;
 use salp_molang::MolangLanguageService;
 use salp_project_config::RuleSet;
-use salsa::Setter;
 use web_time::Instant;
 
-use crate::batch::{JobLease, ReadLease};
 use crate::diagnostics::{document_findings, DiagnosticsContext};
 use crate::documents::{uri_path_string, Document, DocumentInput, DocumentSnapshot, Language};
-use crate::jobs::JobContext;
 use crate::languages::Languages;
 use crate::project::{Project, ProjectConfig, PROJECT_UPDATE_DEBOUNCE};
 use crate::transformer::{load_transformers, load_transformers_from_sources, TransformerInfo};
@@ -39,13 +36,11 @@ pub(crate) struct IncrementalSnapshotState {
 /// as the target version.
 #[derive(Clone)]
 pub(crate) struct Services {
-    pub(crate) requires: Option<RequiresInput>,
-    pub(crate) catalog: BedrockCatalogInput,
     pub(crate) molang: MolangLanguageService,
     pub(crate) mcfunction: McfunctionLanguageService,
 }
 
-/// Language analysis state: open documents, salsa DB, and feature helpers.
+/// Language analysis state: open documents, the index database, and feature helpers.
 pub struct Analysis {
     pub(crate) db: SalpDatabase,
     /// Inputs of documents outside the project, by URI. A document inside it
@@ -67,9 +62,11 @@ pub struct Analysis {
     pub(crate) transformers: Arc<[TransformerInfo]>,
     /// `salp.check.rules` severity overrides applied to every published diagnostic.
     pub(crate) rules: Arc<RuleSet>,
-    /// Database leases of prepared lint runs, model reads and index builds,
-    /// revoked before every write.
-    read_leases: std::sync::Mutex<Vec<std::sync::Weak<ReadLease>>>,
+    /// Shared with the jobs prepared since the last write, which sets it: what
+    /// they would answer is out of date, so they stop.
+    superseded: Arc<AtomicBool>,
+    functions: Mutex<FunctionIndex>,
+    searches: Mutex<crate::navigation::Searches>,
     pub(crate) documents: BTreeMap<String, Document>,
     pub(crate) scripts: crate::typescript::ScriptCache,
     /// Index warmup left for idle polls on threadless hosts.
@@ -96,20 +93,6 @@ impl Analysis {
         Self::try_with_database(SalpDatabase::new().with_editor_tokens())
     }
 
-    /// Analysis whose database reports Salsa events to `callback` (probes).
-    #[doc(hidden)]
-    pub fn try_new_observed(
-        callback: Box<dyn Fn(salsa::Event) + Send + Sync>,
-    ) -> Result<Self, AnalysisError> {
-        Self::try_with_database(SalpDatabase::with_events(callback).with_editor_tokens())
-    }
-
-    /// Debug name of a query or input ingredient reported by an observed database.
-    #[doc(hidden)]
-    pub fn ingredient_debug_name(&self, index: salsa::IngredientIndex) -> String {
-        salsa::Database::ingredient_debug_name(&self.db, index).into_owned()
-    }
-
     /// Tell the engine the project's filesystem ignores path case, so an
     /// editor URI spelled differently from the file on disk names the same
     /// input. Applies from the next installed project.
@@ -123,29 +106,14 @@ impl Analysis {
         store: Arc<salp_source::ArtifactStore>,
         editor: Option<String>,
     ) {
-        self.revoke_read_leases();
+        self.supersede_jobs();
         self.artifact_editor = editor;
-        match salp_source::SharedArtifacts::try_get(&self.db) {
-            Some(shared) => {
-                use salsa::Setter;
-                shared.set_store(&mut self.db).to(store);
-            }
-            None => {
-                let _ = salp_source::SharedArtifacts::builder(store)
-                    .durability(salp_source::PROJECT_DURABILITY)
-                    .new(&self.db);
-            }
-        }
+        self.db.set_artifacts(store);
     }
 
-    fn try_with_database(mut db: SalpDatabase) -> Result<Self, AnalysisError> {
+    fn try_with_database(db: SalpDatabase) -> Result<Self, AnalysisError> {
         let bedrock = BedrockCatalog::bundled()?;
-        let catalog_input = BedrockCatalogInput::builder(None, false, "bundled".into())
-            .durability(salp_source::PROJECT_DURABILITY)
-            .new(&db);
         let services = Services {
-            requires: Some(modern_requires_input(&mut db)),
-            catalog: catalog_input,
             molang: MolangLanguageService::default(),
             mcfunction: McfunctionLanguageService::default(),
         };
@@ -161,7 +129,9 @@ impl Analysis {
             transformers: load_transformers().into(),
             languages: Languages::bundled(),
             rules: Arc::default(),
-            read_leases: Default::default(),
+            superseded: Arc::default(),
+            functions: Mutex::default(),
+            searches: Mutex::default(),
             documents: BTreeMap::new(),
             scripts: Default::default(),
             index_warmup: None,
@@ -172,43 +142,17 @@ impl Analysis {
         })
     }
 
-    /// A revocable database handle for a lint prepared on this analysis.
-    pub(crate) fn lease_for_lint(&self) -> JobLease {
-        self.lease_for_read(None, true)
+    /// Set once a write made this revision's answers out of date.
+    pub(crate) fn superseded(&self) -> Arc<AtomicBool> {
+        Arc::clone(&self.superseded)
     }
 
-    /// For the document at `uri`, or for any files of the project. Model jobs
-    /// omit unrelated script sources; lint retains its script snapshot.
-    pub(crate) fn lease_for_read(&self, uri: Option<&str>, include_scripts: bool) -> JobLease {
-        let JobContext { db, services } = JobContext::new(self, uri, include_scripts);
-        JobLease {
-            read: self.register_read(db),
-            services,
-        }
-    }
-
-    pub(crate) fn register_read(&self, db: SalpDatabase) -> Arc<ReadLease> {
-        let lease = Arc::new(ReadLease::new(db));
-        let mut leases = self
-            .read_leases
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        leases.retain(|lease| lease.strong_count() > 0);
-        leases.push(Arc::downgrade(&lease));
-        lease
-    }
-
-    /// A database write waits for every handle. Revoke queued reads first so
-    /// it only waits for files being analyzed, which salsa then cancels.
-    fn revoke_read_leases(&self) {
-        let leases = std::mem::take(
-            &mut *self
-                .read_leases
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner()),
-        );
-        for lease in leases.iter().filter_map(std::sync::Weak::upgrade) {
-            lease.revoke();
+    /// Call before every write. Jobs read snapshots, so the write waits for
+    /// none of them; those whose answer it outdates stop early.
+    fn supersede_jobs(&mut self) {
+        if Arc::strong_count(&self.superseded) > 1 {
+            self.superseded.store(true, Ordering::Release);
+            self.superseded = Arc::default();
         }
     }
 
@@ -223,11 +167,11 @@ impl Analysis {
         due: Instant,
         opening: bool,
     ) -> DocumentInput {
-        self.revoke_read_leases();
+        self.supersede_jobs();
         if let Some(project) = self.project.as_mut() {
             if let Some(path) = project.editor_path(uri).filter(|path| !path.is_empty()) {
                 if let Some(file) = self.detached.remove(uri) {
-                    file.set_revision(&mut self.db).to("".into());
+                    file.set_revision(&mut self.db, "".into());
                     salp_source::set_parse_base(&mut self.db, file, None);
                 }
                 if opening {
@@ -244,13 +188,13 @@ impl Analysis {
         let file = match self.detached.get(uri) {
             Some(&file) => {
                 if !file.revision(&self.db).same(&content) {
-                    file.set_revision(&mut self.db).to(content);
+                    file.set_revision(&mut self.db, content);
                     salp_source::set_parse_base(&mut self.db, file, base);
                 }
                 file
             }
             None => {
-                let file = SourceFile::new(&self.db, uri_path_string(uri), content, true);
+                let file = SourceFile::new(&mut self.db, uri_path_string(uri), content, true);
                 self.detached.insert(uri.to_owned(), file);
                 file
             }
@@ -261,12 +205,12 @@ impl Analysis {
         }
     }
 
-    /// Salsa keeps input identities. Empty detached buffers on close or
+    /// The database keeps file handles. Empty detached buffers on close or
     /// promotion so the identity doesn't keep obsolete source bytes.
     pub(crate) fn release_detached(&mut self, uri: &str) {
         if let Some(&file) = self.detached.get(uri) {
-            self.revoke_read_leases();
-            file.set_revision(&mut self.db).to("".into());
+            self.supersede_jobs();
+            file.set_revision(&mut self.db, "".into());
             salp_source::set_parse_base(&mut self.db, file, None);
         }
     }
@@ -312,7 +256,7 @@ impl Analysis {
         snapshot: WorkspaceSnapshot,
         config_only: bool,
     ) -> Result<(), AnalysisError> {
-        self.revoke_read_leases();
+        self.supersede_jobs();
 
         let snapshot = snapshot.normalized();
         let config = {
@@ -322,10 +266,8 @@ impl Analysis {
             );
             ProjectConfig::parse(&snapshot.config_source, &extensions)?
         };
-        let previous = self
-            .project
-            .take()
-            .filter(|project| project.root_uri() == snapshot.root_uri);
+        let previous = self.project.take();
+        *self.searches.get_mut().unwrap_or_else(PoisonError::into_inner) = Default::default();
         let root_uri = snapshot.root_uri.clone();
         // Editors of one file bind in turn: the one that wrote it goes last.
         let mut uris = self.documents.keys().cloned().collect::<Vec<_>>();
@@ -370,8 +312,8 @@ impl Analysis {
         self.refresh_transformers();
         self.apply_project_config(&config);
         self.bump_project_revision(source_revision);
-        // Warm after the install's last write, which would cancel it, and
-        // without waiting: a fold or job that needs a file first computes it.
+        // Warm without waiting: an index build or job that needs a file first
+        // computes it.
         #[cfg(not(target_arch = "wasm32"))]
         {
             self.background_warmup = crate::index_warmup::warm_index_facts(&self.db, input);
@@ -390,7 +332,7 @@ impl Analysis {
         if self.languages == languages {
             return false;
         }
-        self.revoke_read_leases();
+        self.supersede_jobs();
         let redetect = !self.languages.same_languages(&languages);
         self.languages = languages;
         let uris = if redetect {
@@ -436,24 +378,12 @@ impl Analysis {
         };
     }
 
-    /// Point the requires/catalog inputs and the language services at `config`.
+    /// Point the catalog and the language services at `config`.
     fn apply_project_config(&mut self, config: &ProjectConfig) {
-        self.revoke_read_leases();
+        self.supersede_jobs();
         if *self.rules != config.rules {
             self.rules = Arc::new(config.rules.clone());
         }
-        let requires_input = RequiresInput::from_context(&mut self.db, &config.requires);
-        let fingerprint = self.project.as_ref().map_or_else(
-            || "bundled".into(),
-            |project| format!("workspace:{}", project.root_uri()),
-        );
-        let catalog = BedrockCatalogInput::builder(
-            config.requires.target_version.clone(),
-            false,
-            fingerprint,
-        )
-        .durability(salp_source::PROJECT_DURABILITY)
-        .new(&self.db);
         if let (Some(catalog), Some(project)) = (&self.bedrock, &self.project) {
             self.bedrock = Some(catalog.with_pack_roots(
                 uri_path_string(project.root_uri()),
@@ -477,13 +407,9 @@ impl Analysis {
         // Foreground requests and background jobs share these configured
         // services, so both honour the project's target version and toggles.
         self.project_services = Services {
-            requires: Some(requires_input),
-            catalog,
             molang: MolangLanguageService::default()
                 .with_target_version(config.requires.target_version.clone()),
-            mcfunction: crate::queries::mcfunction_service(&self.db, requires_input)
-                .service()
-                .clone(),
+            mcfunction: McfunctionLanguageService::with_context(config.requires.clone()),
         };
     }
 
@@ -515,7 +441,7 @@ impl Analysis {
                 let text = document.text.clone();
                 let path = path.to_owned();
                 // Saving can clear the input's unsaved flag: a write.
-                self.revoke_read_leases();
+                self.supersede_jobs();
                 let project = self.project.as_mut().expect("checked above");
                 project.set_saved(&mut self.db, path, text);
                 false
@@ -541,7 +467,7 @@ impl Analysis {
             return false;
         }
         let path = path.clone();
-        self.revoke_read_leases();
+        self.supersede_jobs();
         let project = self.project.as_mut().expect("checked above");
         if let Some(other) = surviving.and_then(|uri| self.documents.get(&uri)) {
             project.set_overlay(&mut self.db, path, other.text.clone(), None, Instant::now());
@@ -551,17 +477,17 @@ impl Analysis {
         self.commit_project(None)
     }
 
-    /// Commit due project changes into salsa. Returns whether inputs changed.
+    /// Commit due project changes. Returns whether inputs changed.
     pub fn commit_project(&mut self, deadline: Option<Instant>) -> bool {
         let Some(project) = self.project.as_mut() else {
             return false;
         };
-        // A debounce may expire between the lease check and publication.
-        // Never publish unless this poll already revoked the readers.
+        // A debounce may expire between this check and publication. Never
+        // publish unless this poll already superseded the jobs.
         let mut changed = project.has_due();
         let extensions_changed = changed && project.has_transformer_changes();
         if changed {
-            self.revoke_read_leases();
+            self.supersede_jobs();
             let project = self.project.as_mut().expect("checked above");
             changed = project.commit_due(&mut self.db, deadline);
         }
@@ -585,17 +511,17 @@ impl Analysis {
         changed
     }
 
-    /// Restart a warmup that a write interrupted, once edits have settled.
-    /// Warm files are memoized, so the threads redo only what was left.
+    /// Forget a finished warmup, and restart one whose project has other files
+    /// or pack roots by now. Edits leave it running.
     #[cfg(not(target_arch = "wasm32"))]
     fn resume_background_warmup(&mut self) {
         let Some(warmup) = &self.background_warmup else {
             return;
         };
+        let input = self.project.as_ref().map(|project| project.input);
         if warmup.finished() {
             self.background_warmup = None;
-        } else if warmup.interrupted() {
-            let input = self.project.as_ref().map(|project| project.input);
+        } else if input.is_none_or(|input| !warmup.covers(&self.db, input)) {
             self.background_warmup =
                 input.and_then(|input| crate::index_warmup::warm_index_facts(&self.db, input));
         }
@@ -603,11 +529,10 @@ impl Analysis {
 
     /// See [`Project::set_build`].
     pub(crate) fn set_build(&mut self, outputs: Option<&[salp_source::EffectiveOutput]>) {
-        self.revoke_read_leases();
+        self.supersede_jobs();
         if let Some(project) = self.project.as_mut() {
             project.set_build(&mut self.db, outputs);
             self.bump_project_revision(0);
-            // The write stopped the warmup the project's install started.
             #[cfg(not(target_arch = "wasm32"))]
             self.resume_background_warmup();
         }
@@ -630,21 +555,20 @@ impl Analysis {
         }
         let state = store.output_state(self.artifact_editor.as_deref());
         if project.accept_effective(&state.latest, self.artifact_editor.as_deref()) {
-            self.revoke_read_leases();
+            self.supersede_jobs();
             let project = self.project.as_mut().expect("checked above");
             return project.replace_effective(&mut self.db, &state);
         }
         if !project.follow_outputs(&state) {
             return false;
         }
-        self.revoke_read_leases();
+        self.supersede_jobs();
         let project = self.project.as_mut().expect("checked above");
         project.publish_build(&mut self.db)
     }
 
     fn artifacts(&self) -> Option<Arc<salp_source::ArtifactStore>> {
-        let shared = salp_source::SharedArtifacts::try_get(&self.db)?;
-        Some(shared.store(&self.db).clone())
+        self.db.artifacts().cloned()
     }
 
     /// Whether a running build may change what the index reads, or did since
@@ -734,10 +658,8 @@ impl Analysis {
 
     pub fn pack_feature_group(&self, path: &str) -> Option<salp_bedrock::FeatureGroup> {
         let input = self.project.as_ref()?.input;
-        salp_bedrock::index_queries::pack_feature_group(&self.db, input, path.to_owned())
-            .groups
-            .first()
-            .cloned()
+        salp_bedrock::index_queries::pack_feature_group(&self.db, input, path)
+            .groups.into_iter().next()
     }
 
     /// What a jigsaw preview reads from the retained index (the jigsaw view,
@@ -763,18 +685,14 @@ impl Analysis {
         let Some(project) = self.project.as_ref() else {
             return salp_bedrock::ModelAssets::default();
         };
-        salp_bedrock::index_queries::pack_model_assets(&self.db, project.input, path.to_owned())
-            .assets
-            .clone()
+        salp_bedrock::index_queries::pack_model_assets(&self.db, project.input, path).assets
     }
 
     pub fn pack_feature_visual(&self, path: &str) -> salp_bedrock::FeatureVisual {
         let Some(project) = self.project.as_ref() else {
             return salp_bedrock::FeatureVisual::None;
         };
-        salp_bedrock::index_queries::pack_feature_visual(&self.db, project.input, path.to_owned())
-            .visual
-            .clone()
+        salp_bedrock::index_queries::pack_feature_visual(&self.db, project.input, path).visual
     }
 
     /// The project index as a layer, unsaved buffers included, to layer
@@ -783,8 +701,7 @@ impl Analysis {
         let project = self.project.as_ref()?;
         Some(
             salp_bedrock::index_queries::pack_layer(&self.db, project.input)
-                .layer
-                .clone(),
+                .layer,
         )
     }
 
@@ -792,9 +709,7 @@ impl Analysis {
         let Some(project) = self.project.as_ref() else {
             return Vec::new();
         };
-        salp_bedrock::index_queries::pack_feature_catalog(&self.db, project.input, kind.to_owned())
-            .entries
-            .clone()
+        salp_bedrock::index_queries::pack_feature_catalog(&self.db, project.input, kind).entries
     }
 
     pub(crate) fn definition_targets(
@@ -809,11 +724,10 @@ impl Analysis {
         salp_bedrock::index_queries::definition_targets(
             &self.db,
             input,
-            path.into(),
-            pointer.into(),
+            path,
+            pointer,
         )
         .targets
-        .clone()
     }
     pub fn lightning_paths(
         &self,
@@ -825,9 +739,10 @@ impl Analysis {
         let Some(input) = self.project.as_ref().map(|project| project.input) else {
             return Vec::new();
         };
-        salp_bedrock::index_queries::lightning_paths(&self.db, input, kinds, key, matches, all)
+        salp_bedrock::index_queries::lightning_paths(
+            &self.db, input, &kinds, &key, &matches, all,
+        )
             .paths
-            .clone()
     }
     /// The values the schema location `reference` allows, as completion
     /// offers them: its enums and vanilla catalogs, and what the project's
@@ -837,7 +752,7 @@ impl Analysis {
             return Vec::new();
         };
         let context = match self.project.as_ref() {
-            Some(project) => std::sync::Arc::clone(
+            Some(project) => Arc::clone(
                 &salp_bedrock::index_queries::schema_context(&self.db, project.input).context,
             ),
             None => Default::default(),
@@ -867,24 +782,19 @@ impl Analysis {
         let Some(input) = self.project.as_ref().map(|project| project.input) else {
             return BTreeMap::new();
         };
-        if path.is_none() {
-            if let Some(key) = &key {
-                return BTreeMap::from([(
-                    key.clone(),
-                    salp_bedrock::index_queries::reference_values(
-                        &self.db,
-                        input,
-                        kind,
-                        key.clone(),
-                    )
-                    .values
-                    .clone(),
-                )]);
-            }
+        let mut values = salp_bedrock::index_queries::cache_data(
+            &self.db,
+            input,
+            &kind,
+            path.as_deref(),
+            key.as_deref(),
+        )
+        .values;
+        // A key asked of the whole project is answered, too, when nothing has it.
+        if let (None, Some(key)) = (path, key) {
+            values.entry(key).or_default();
         }
-        salp_bedrock::index_queries::cache_data(&self.db, input, kind, path, key)
-            .values
-            .clone()
+        values
     }
 
     pub fn project_index(&self) -> Option<ProjectIndexHandle> {
@@ -907,12 +817,22 @@ impl Analysis {
         Some(Arc::clone(&project_index(&self.db, input).index))
     }
 
+    pub(crate) fn project_functions(
+        &self,
+        input: crate::queries::ProjectWorkspaceInput,
+    ) -> Arc<crate::queries::FunctionPages> {
+        self.functions
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .update(&self.db, input)
+    }
+
     pub(crate) fn function_workspace_index_for(
         &self,
         uri: &str,
     ) -> Option<Arc<crate::queries::FunctionPages>> {
         let input = self.project_input(uri)?;
-        Some(Arc::clone(&function_workspace_index(&self.db, input).index))
+        Some(self.project_functions(input))
     }
 
     /// Whole-word locations across the project, when `uri` belongs to it.
@@ -922,7 +842,8 @@ impl Analysis {
         word: &str,
     ) -> Option<Vec<lsp_types::Location>> {
         let input = self.project_input(uri)?;
-        Some(crate::navigation::word_locations(&self.db, input, word))
+        let mut searches = self.searches.lock().unwrap_or_else(PoisonError::into_inner);
+        Some(searches.word_locations(&self.db, input, word))
     }
 
     /// `.lang` keys and JSON string values equal to `key` across the project.
@@ -932,7 +853,10 @@ impl Analysis {
         key: &str,
     ) -> Vec<lsp_types::Location> {
         self.project_input(uri)
-            .map(|input| crate::navigation::translation_locations(&self.db, input, key))
+            .map(|input| {
+                let mut searches = self.searches.lock().unwrap_or_else(PoisonError::into_inner);
+                searches.translation_locations(&self.db, input, key)
+            })
             .unwrap_or_default()
     }
 
@@ -1010,7 +934,7 @@ impl Analysis {
     pub fn sweep_inputs(&self) -> Option<SweepInputs> {
         let project = self.project.as_ref()?;
         let declarations =
-            salp_bedrock::index_queries::project_declarations(&self.db, project.input).clone();
+            salp_bedrock::index_queries::project_declarations(&self.db, project.input);
         // Script findings depend on imported code, declaration packages, and
         // compiler configs, including changes that do not affect Bedrock IDs.
         let scripts = (project.script_members != 0).then(|| {
@@ -1151,7 +1075,7 @@ impl Analysis {
         source: Option<salp_json::Revision>,
         revision: Option<u64>,
     ) -> bool {
-        self.revoke_read_leases();
+        self.supersede_jobs();
         let relative = normalize_slashes(relative_path.trim_start_matches('/'));
         if relative.is_empty() {
             return false;
@@ -1174,7 +1098,7 @@ impl Analysis {
         let mut changed = false;
         if relative == "config.json" {
             let source = source.as_deref();
-            // Config edits retarget the requires/catalog inputs.
+            // Config edits retarget the language services.
             changed = project.observe_config_source(&mut self.db, source);
             let extensions = project.extension_files(&self.db);
             config = source.and_then(|source| ProjectConfig::parse(source, &extensions).ok());
@@ -1228,7 +1152,7 @@ impl Analysis {
         bytes: Option<Arc<[u8]>>,
         revision: Option<u64>,
     ) -> bool {
-        self.revoke_read_leases();
+        self.supersede_jobs();
         let Some(project) = self.project.as_mut() else {
             return false;
         };
@@ -1271,16 +1195,11 @@ impl Analysis {
         snapshot: &DocumentSnapshot,
     ) -> Option<BedrockValidationContext> {
         let catalog = self.bedrock.as_ref()?;
-        if let Some(file) = self.source_file(uri) {
-            let services = self.services(uri);
-            return Some(match self.project_input(uri) {
-                Some(workspace) => {
-                    validation_context(&self.db, services.catalog, workspace, file).cloned_context()
-                }
-                None => {
-                    validation_context_unscoped(&self.db, services.catalog, file).cloned_context()
-                }
-            });
+        if let Some(document) = self.documents.get(uri) {
+            if let Some(input) = document.input {
+                let schema = active_schema(&self.db, self.project_input(uri), input.file);
+                return Some(document.lineage.validation_context(schema));
+            }
         }
         // Local references come from the strict document, or while typing
         // from the recovered tree the snapshot keeps for the incomplete one.
@@ -1352,6 +1271,9 @@ impl Analysis {
         }
         let mut document = Document::new(uri.to_owned(), language_id, version, editor);
         document.input = input;
+        if let Some(previous) = self.documents.get(uri) {
+            document.lineage = Arc::clone(&previous.lineage);
+        }
         document
     }
 

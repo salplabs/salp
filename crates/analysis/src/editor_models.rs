@@ -1,12 +1,16 @@
-//! Bounded, revocable editor-model computations. Pending jobs hold no Salsa reader.
+//! Bounded editor-model computations that stop once an edit outdates them.
 use std::sync::{
     atomic::{AtomicBool, Ordering},
-    Arc,
+    Arc, PoisonError,
 };
 
-use crate::queries::{json_editor_model, JsonEditorModel, JsonEditorModelOptions, SourceFile};
+use salp_bedrock_catalog::BedrockSchemaContext;
 
-use crate::{analysis::Analysis, batch::JobLease, Language};
+use crate::queries::{
+    json_editor_model, JsonEditorModel, JsonEditorModelOptions, NoModel, ProjectWorkspaceInput,
+    SalpDatabase, SourceFile,
+};
+use crate::{analysis::Analysis, documents::DocumentLineage, Language};
 
 pub const MAX_MODEL_POINTERS: usize = 64;
 pub const MAX_MODEL_NODES: usize = 8192;
@@ -25,12 +29,79 @@ pub enum JsonEditorModelError {
     Cancelled,
 }
 
+/// The models last asked for of one open document, for as long as nothing they
+/// read changes. Owned by the document's [`DocumentLineage`].
+#[derive(Debug, Default)]
+pub(crate) struct HeldModels {
+    basis: Option<ModelBasis>,
+    /// Oldest first, at most [`MAX_MODEL_POINTERS`].
+    models: std::collections::VecDeque<HeldModel>,
+}
+
+/// All that a document's models read.
+#[derive(Debug)]
+struct ModelBasis {
+    source: salp_source::Revision,
+    definition: Option<&'static str>,
+    schema: Arc<BedrockSchemaContext>,
+}
+
+#[derive(Debug)]
+struct HeldModel {
+    pointer: String,
+    options: JsonEditorModelOptions,
+    model: Arc<JsonEditorModel>,
+}
+
+impl ModelBasis {
+    fn same(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.schema, &other.schema)
+            && self.definition == other.definition
+            && self.source == other.source
+    }
+}
+
+impl HeldModels {
+    fn find(
+        &self,
+        basis: &ModelBasis,
+        pointer: &str,
+        options: JsonEditorModelOptions,
+    ) -> Option<Arc<JsonEditorModel>> {
+        self.basis.as_ref().filter(|held| held.same(basis))?;
+        let held = self
+            .models
+            .iter()
+            .find(|held| held.options == options && held.pointer == pointer)?;
+        Some(Arc::clone(&held.model))
+    }
+
+    fn hold(&mut self, basis: ModelBasis, model: HeldModel) {
+        if !self.basis.as_ref().is_some_and(|held| held.same(&basis)) {
+            self.models.clear();
+            self.basis = Some(basis);
+        }
+        if self.models.len() == MAX_MODEL_POINTERS {
+            self.models.pop_front();
+        }
+        self.models.push_back(model);
+    }
+}
+
+/// The open JSON document a job reads.
+struct ModelSource {
+    stamp: crate::documents::DocumentStamp,
+    file: SourceFile,
+    lineage: Arc<DocumentLineage>,
+}
+
 pub struct JsonEditorModelJob {
-    lease: JobLease,
+    db: SalpDatabase,
+    workspace: Option<ProjectWorkspaceInput>,
+    superseded: Arc<AtomicBool>,
     uri: String,
-    source: Option<crate::documents::DocumentStamp>,
+    source: Option<ModelSource>,
     revision: u64,
-    file: Option<SourceFile>,
     pointers: Vec<String>,
     options: JsonEditorModelOptions,
     models: Vec<Option<Arc<JsonEditorModel>>>,
@@ -111,12 +182,19 @@ impl Analysis {
         let source = self
             .document(uri)
             .filter(|document| document.language == Language::Json)
-            .map(|document| document.stamp());
+            .and_then(|document| {
+                Some(ModelSource {
+                    stamp: document.stamp(),
+                    file: document.input?.file,
+                    lineage: Arc::clone(&document.lineage),
+                })
+            });
         Ok(JsonEditorModelJob {
-            lease: self.lease_for_read(Some(uri), false),
+            db: self.db.clone(),
+            workspace: self.project_input(uri),
+            superseded: self.superseded(),
             uri: uri.into(),
             revision: self.project_revision(),
-            file: source.as_ref().and_then(|_| self.source_file(uri)),
             source,
             pointers,
             options: JsonEditorModelOptions {
@@ -145,41 +223,20 @@ impl JsonEditorModelJob {
         Arc::clone(&self.cancelled)
     }
 
-    /// Compute at most one bounded pointer, releasing the reader before the host yields.
+    /// Compute at most one bounded pointer, so the host can yield between them.
     /// Returns false when all pointers have been computed.
     pub fn run_next(&mut self) -> Result<bool, JsonEditorModelError> {
-        if self.cancelled.load(Ordering::Acquire) {
+        if self.is_stopped() {
             return Err(JsonEditorModelError::Cancelled);
         }
         if self.models.len() == self.pointers.len() {
             return Ok(false);
         }
-        let context = self
-            .lease
-            .checkout()
-            .ok_or(JsonEditorModelError::Cancelled)?;
-        let model = match (self.file, &self.source, context.catalog) {
-            (Some(file), Some(_), Some(catalog)) => {
-                let pointer = self.pointers[self.models.len()].clone();
-                salsa::Cancelled::catch(std::panic::AssertUnwindSafe(|| {
-                    json_editor_model(
-                        &context.db,
-                        catalog,
-                        context.workspace,
-                        file,
-                        pointer,
-                        self.options,
-                    )
-                    .model
-                    .clone()
-                }))
-                .map_err(|_| JsonEditorModelError::Cancelled)?
-                .map(Some)
-                .map_err(|_| JsonEditorModelError::ModelTooLarge)?
-            }
-            _ => None,
+        let model = match &self.source {
+            Some(source) => Some(self.model(source, &self.pointers[self.models.len()])?),
+            None => None,
         };
-        if self.cancelled.load(Ordering::Acquire) {
+        if self.is_stopped() {
             return Err(JsonEditorModelError::Cancelled);
         }
         let Some(known) = &mut self.known else {
@@ -196,13 +253,57 @@ impl JsonEditorModelJob {
         Ok(true)
     }
 
+    fn is_stopped(&self) -> bool {
+        self.cancelled.load(Ordering::Acquire) || self.superseded.load(Ordering::Acquire)
+    }
+
+    fn model(
+        &self,
+        source: &ModelSource,
+        pointer: &str,
+    ) -> Result<Arc<JsonEditorModel>, JsonEditorModelError> {
+        let ModelSource { file, lineage, .. } = source;
+        let definition = crate::queries::file_definition(&self.db, self.workspace, *file);
+        let basis = ModelBasis {
+            source: file.revision(&self.db).clone(),
+            definition,
+            schema: crate::queries::active_schema(&self.db, self.workspace, *file),
+        };
+        let held = || lineage.models.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(model) = held().find(&basis, pointer, self.options) {
+            return Ok(model);
+        }
+        let model = json_editor_model(
+            &self.db,
+            *file,
+            definition,
+            &lineage.validation_context(Arc::clone(&basis.schema)),
+            pointer,
+            self.options,
+            &|| self.is_stopped(),
+        )
+        .map_err(|reason| match reason {
+            NoModel::TooLarge => JsonEditorModelError::ModelTooLarge,
+            NoModel::Stopped => JsonEditorModelError::Cancelled,
+        })?;
+        held().hold(
+            basis,
+            HeldModel {
+                pointer: pointer.to_owned(),
+                options: self.options,
+                model: Arc::clone(&model),
+            },
+        );
+        Ok(model)
+    }
+
     /// Check the exact captured buffer, including close/reopen with a reused version.
     pub fn is_current(&self, analysis: &Analysis) -> bool {
         if self.cancelled.load(Ordering::Acquire) || self.revision != analysis.project_revision() {
             return false;
         }
         match (&self.source, analysis.document(&self.uri)) {
-            (Some(stamp), Some(current)) => stamp.matches(current),
+            (Some(source), Some(current)) => source.stamp.matches(current),
             (None, None) => true,
             (None, Some(current)) => current.language != Language::Json,
             _ => false,
@@ -350,7 +451,7 @@ mod tests {
     }
 
     #[test]
-    fn typed_memo_shares_models_and_retains_selected_component_metadata() {
+    fn repeated_requests_share_models_that_retain_selected_component_metadata() {
         let analysis = analysis();
         let prepare = || {
             analysis

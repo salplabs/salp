@@ -1702,8 +1702,7 @@ async fn layered_visuals_follow_unsaved_buffers_over_project_and_vanilla() {
                 resource_pack: Some("resource_pack".into()),
                 ..Default::default()
             },
-        )
-        .pack_layer(),
+        ),
     ));
     let host = NativeTempHost {
         root: root.to_path_buf(),
@@ -1966,8 +1965,7 @@ async fn layered_biome_tints_follow_buffers_over_project_and_vanilla() {
                 resource_pack: Some("resource_pack".into()),
                 ..Default::default()
             },
-        )
-        .pack_layer(),
+        ),
     ));
     let host = NativeTempHost {
         root: root.to_path_buf(),
@@ -2088,26 +2086,18 @@ async fn layered_definitions_follow_buffers_over_project_and_vanilla() {
             geometry("geometry.own"),
         ),
     ];
-    let sources: Vec<_> = files
-        .iter()
-        .map(|file| (file.path.clone(), Arc::clone(file.source.materialize_arc())))
-        .collect();
-    let vanilla = Arc::new(
-        VanillaLayer::new(
-            version.clone(),
-            ProjectIndexSession::from_files(
-                Default::default(),
-                files,
-                salp_bedrock_catalog::PackRoots {
-                    behavior_pack: Some("behavior_pack".into()),
-                    resource_pack: Some("resource_pack".into()),
-                    ..Default::default()
-                },
-            )
-            .pack_layer(),
-        )
-        .with_sources(sources),
-    );
+    let vanilla = Arc::new(VanillaLayer::new(
+        version.clone(),
+        ProjectIndexSession::from_files(
+            Default::default(),
+            files,
+            salp_bedrock_catalog::PackRoots {
+                behavior_pack: Some("behavior_pack".into()),
+                resource_pack: Some("resource_pack".into()),
+                ..Default::default()
+            },
+        ),
+    ));
     let host = NativeTempHost {
         root: root.to_path_buf(),
         inner: MemHost::new(&[]),

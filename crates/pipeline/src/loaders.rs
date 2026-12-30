@@ -1,4 +1,4 @@
-//! Pure text loaders shared by the registry and Salsa queries.
+//! Pure text loaders shared by the registry and incremental builds.
 
 #![allow(clippy::result_large_err)] // diagnostics retain source spans by value
 

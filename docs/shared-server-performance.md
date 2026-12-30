@@ -1,5 +1,7 @@
 # Editing a shared source
 
+This report describes the earlier Salsa implementation. See [CLI and IDE backend performance](backend-performance.md) for the current design and benchmarks.
+
 Typing in one tab updates that file in the workspace. Opening or closing a tab, changing several files or losing the active path still updates the full set of unsaved files. If two tabs point at the same file, the workspace uses the revision selected by the project.
 
 ## What changed since `6884da97`

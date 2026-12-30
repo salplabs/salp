@@ -1,7 +1,7 @@
 //! Focused project computations shared by editor and service consumers.
 
 use crate::{
-    analysis::Analysis, documents::Language, jobs::JobContext, transformer::TransformerInfo,
+    analysis::Analysis, documents::Language, transformer::TransformerInfo,
 };
 use salp_editor_types::SchemaReferencePlace;
 use salp_json::{TextRange, TransformerArgument, TransformerComment as ParsedTransformerComment};
@@ -100,19 +100,20 @@ impl Analysis {
         kind: &str,
         key: &str,
     ) -> Vec<SchemaReferencePlace> {
-        let context = JobContext::new(self, Some(uri), false);
-        let (Some(_), Some(file), Some(catalog)) = (
-            self.document_info(uri),
-            self.source_file(uri),
-            context.catalog,
-        ) else {
+        let workspace = self.project_input(uri);
+        let Some((document, input)) = self
+            .documents
+            .get(uri)
+            .and_then(|document| Some((document, document.input?)))
+        else {
             return Vec::new();
         };
+        let schema = crate::queries::active_schema(&self.db, workspace, input.file);
         crate::queries::schema_reference_places(
-            &context.db,
-            catalog,
-            context.workspace,
-            file,
+            &self.db,
+            input.file,
+            crate::queries::file_definition(&self.db, workspace, input.file),
+            &document.lineage.validation_context(schema),
             pointer,
             (kind, key),
         )

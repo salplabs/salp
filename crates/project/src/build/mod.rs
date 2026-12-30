@@ -10,7 +10,6 @@ pub(crate) mod fingerprint;
 mod identity;
 mod load;
 pub(crate) mod partial;
-mod salsa_slice;
 mod session;
 pub(crate) mod stamp;
 mod transaction;

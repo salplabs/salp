@@ -404,6 +404,59 @@ fn compiled_index_walk_matches_the_original_walker_on_override_schemas() {
 }
 
 #[test]
+fn properties_with_equal_name_hashes_keep_their_own_children() {
+    // Equal lengths and last eight bytes, which is all the hash reads.
+    let same = ["on:first_targets", "on:other_targets", "my:third_targets"];
+    let unknown = "no:known_targets";
+    let hash = index_graph::name_hash(unknown);
+    assert!(same.iter().all(|name| index_graph::name_hash(name) == hash));
+    let index = |key: &str| json!({"x-salp-index": {"key": key}});
+    let mut properties = serde_json::Map::new();
+    for (at, name) in same.iter().enumerate() {
+        properties.insert((*name).into(), index(&format!("same{at}")));
+    }
+    // Neighbors on both sides of the group, short and empty names included.
+    for at in 0..200 {
+        properties.insert(format!("demo:name_{at}"), index(&format!("n{at}")));
+    }
+    for name in ["", "a", "b", "ab", "ba", "é"] {
+        properties.insert(name.into(), index("short"));
+    }
+    // Known but not indexed, so it must not count as additional.
+    properties.insert("is:plain_targets".into(), json!({}));
+    let mut document: serde_json::Map<_, _> = properties
+        .keys()
+        .map(|name| (name.clone(), format!("value of {name}").into()))
+        .collect();
+    document.insert(unknown.into(), "additional".into());
+    document.insert("demo:name_200".into(), "additional".into());
+    for additional in [json!({}), index("extra")] {
+        let mut catalog = BedrockCatalog::bundled().unwrap();
+        catalog.schemas = catalog.schemas.with_overrides(BTreeMap::from([(
+            "entity/main.json".into(),
+            json!({"properties": properties, "additionalProperties": additional}),
+        )]));
+        // Whatever order the document has them in.
+        let mut members: Vec<_> = document.iter().collect();
+        for _ in 0..2 {
+            members.reverse();
+            let text: Vec<_> = members
+                .iter()
+                .map(|(name, value)| format!("{}:{value}", json!(name)))
+                .collect();
+            let parsed = salp_json::JsonDocument::parse(format!("{{{}}}", text.join(",")));
+            let expected = Legacy::values(&catalog, "entity", &document.clone().into());
+            let extra = if additional == json!({}) { 0 } else { 2 };
+            assert_eq!(expected.len(), 209 + extra);
+            assert_eq!(
+                catalog.schema_index_values("entity", parsed.root().unwrap()),
+                expected
+            );
+        }
+    }
+}
+
+#[test]
 fn pruning_unreachable_properties_preserves_patterns_and_additional_exclusions() {
     for additional in [json!({}), json!({"x-salp-index": {"key": "other"}})] {
         let mut catalog = BedrockCatalog::bundled().unwrap();

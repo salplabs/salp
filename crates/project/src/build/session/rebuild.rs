@@ -351,7 +351,7 @@ impl BuildHost {
             }
             // A queried load already applied the manifest rules.
             let queried = super::super::load::query_load(
-                &self.capture,
+                &mut self.capture,
                 pipeline.registry(),
                 Some(&loader),
                 path,

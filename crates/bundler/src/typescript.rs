@@ -184,8 +184,7 @@ fn output_with_map(
 /// Final bundle codegen/minification on already-transpiled ESM JavaScript.
 ///
 /// Skips TypeScript transformation (already stripped per module), skips the
-/// shared module cache (whole-bundle text changes on every edit and is already
-/// memoized by Salsa), and returns the source map structured directly.
+/// shared module cache (whole-bundle text changes on each edit), and returns the source map structured directly.
 pub(super) fn transpile_bundle(
     path: &str,
     source: &str,

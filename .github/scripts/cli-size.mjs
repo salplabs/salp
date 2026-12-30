@@ -7,16 +7,19 @@ import { isMain, run } from './commands.mjs'
 // Apple Silicon, pinned Rust release profile. Thin LTO attributes inlined code
 // to the caller. The file and section caps cover code moved between crates.
 export const limits = {
-  executable: 56_000_000,
-  text: 39_400_000,
+  executable: 53_000_000,
+  text: 37_400_000,
   salp_cli: 2_220_000,
   salp_service: 1_100_000,
-  salp_bedrock: 2_780_000,
-  salp_analysis: 2_490_000,
-  salp_project: 1_205_000,
+  salp_bedrock: 1_450_000,
+  salp_bedrock_catalog: 1_345_000,
+  salp_analysis: 2_140_000,
+  salp_project: 1_010_000,
   salp_workspace: 915_000,
   salp_lsp: 780_000,
   salp_json: 375_000,
+  salp_source: 60_000,
+  salp_syntax: 50_000,
   salp_typescript: 495_000,
   salp_bundler: 630_000
 }
