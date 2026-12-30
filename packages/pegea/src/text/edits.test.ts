@@ -67,6 +67,22 @@ const splice = (source: string, changes: readonly Change[]) => {
 const PIECES = ['', 'a', '\n', '"', '/*', '*/', '//', '\\', '{', ']', '`', '${', 'é🙂', '\n\n']
 
 describe('Many edits at once', () => {
+  it('shares the left chunk when overwriting at a boundary and keeps forward edits together', () => {
+    const source = 'a'.repeat(CHUNK_SIZE * 2)
+    const before = Text.of(source, json)
+    const insert = before.create('b')
+    const left = leavesOf(before)[0]
+    let text = before
+    for (let i = 0; i < 2 * MERGE_SIZE; i++) {
+      const from = CHUNK_SIZE + i
+      text = text.replace(from, from + 1, insert)
+      if (!i) expect(leavesOf(text)[0]).toBe(left)
+    }
+    expect(leavesOf(text).length).toBeLessThan(8)
+    expect(text.slice(CHUNK_SIZE, CHUNK_SIZE + 2 * MERGE_SIZE)).toBe('b'.repeat(2 * MERGE_SIZE))
+    expect(before.toString()).toBe(source)
+  })
+
   it.each([
     ['json', json],
     ['javascript', javascript],

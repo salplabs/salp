@@ -13,40 +13,35 @@ export interface Chunk {
   /** Offsets of the newlines in `text`. */
   readonly breaks: Uint16Array
   /** Made when the chunk is first read. */
-  index: ChunkIndex | undefined
+  index?: ChunkIndex
 }
 
-export interface Leaf {
-  readonly height: 0
+/** Optional lexer and bracket fields are filled only when that information is read. */
+interface NodeData {
   readonly length: number
   readonly breaks: number
   readonly flow: Flow
   /** For lexers without `scan`: the last state this was read in, and the state after it. */
-  entered: number
-  leaves: number
+  entered?: number
+  leaves?: number
+  /** The state that the brackets were last added up for. See `brackets.ts`. */
+  summed?: number
+  /** How much deeper the text ends than it starts. */
+  rise?: number
+  /** The least depth in it, at most 0. */
+  lowest?: number
+}
+
+export interface Leaf extends NodeData {
+  readonly height: 0
   readonly chunk: Chunk
   readonly from: number
-  /** The state that the brackets were last added up for. See `brackets.ts`. */
-  summed: number
-  /** How much deeper the text ends than it starts. */
-  rise: number
-  /** The least depth in it, at most 0. */
-  lowest: number
 }
 
-export interface Branch {
+export interface Branch extends NodeData {
   readonly height: number
-  readonly length: number
-  readonly breaks: number
-  readonly flow: Flow
-  /** For lexers without `scan`: the last state this was read in, and the state after it. */
-  entered: number
-  leaves: number
   readonly left: Tree
   readonly right: Tree
-  summed: number
-  rise: number
-  lowest: number
 }
 
 export type Tree = Leaf | Branch
@@ -102,18 +97,13 @@ export function cutLeaf(chunk: Chunk, from: number, length: number, lexer: Lexer
     breaks: breaksBefore(chunk, from + length) - breaksBefore(chunk, from),
     flow,
     chunk,
-    from,
-    entered: -1,
-    leaves: -1,
-    summed: -1,
-    rise: 0,
-    lowest: 0
+    from
   }
 }
 
 /** A leaf with a chunk of its own. */
 export const createLeaf = (text: string, breaks: Uint16Array, lexer: Lexer, flow?: Flow): Leaf =>
-  cutLeaf({ text, breaks, index: undefined }, 0, text.length, lexer, flow)
+  cutLeaf({ text, breaks }, 0, text.length, lexer, flow)
 
 /** `old` may be any branch. If its parts move the lexer the same way, so does it. */
 function branch(left: Tree, right: Tree, old?: Branch): Branch {
@@ -126,12 +116,7 @@ function branch(left: Tree, right: Tree, old?: Branch): Branch {
         ? old.flow
         : composeFlow(left.flow, right.flow),
     left,
-    right,
-    entered: -1,
-    leaves: -1,
-    summed: -1,
-    rise: 0,
-    lowest: 0
+    right
   }
 }
 
@@ -242,7 +227,7 @@ export function leafOfLine(tree: Tree, line: number): Leaf {
 /** The state of the lexer after a tree that starts in `state`. */
 export function stateBehind(tree: Tree, state: number, lexer: Lexer): number {
   if (lexer.scan) return stateAfter(tree.flow, state)
-  if (tree.entered === state) return tree.leaves
+  if (tree.entered === state) return tree.leaves!
   const after = isLeaf(tree)
     ? stateInLeaf(tree, tree.length, state, lexer)
     : stateBehind(tree.right, stateBehind(tree.left, state, lexer), lexer)

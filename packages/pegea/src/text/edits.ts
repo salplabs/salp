@@ -27,7 +27,8 @@ export interface TextEdit {
 const NEARBY = 1024
 
 // The state of the walk. Typing goes through here as well, so this makes no objects for it.
-let edits: readonly TextEdit[] = []
+const empty: readonly TextEdit[] = []
+let edits = empty
 let index = 0
 let lexer = noLexer
 /** Everything before this place in the old text is either taken over or deleted. */
@@ -67,8 +68,8 @@ function add(leaf: Leaf, start: number, length: number, line: number): number {
 
 function insertNext(): void {
   const { to, insert } = edits[index++]!
-  const root = insert.rescan(lexer)['root']
   done = to
+  const root = insert.rescan(lexer)['root']
   if (!root) return
   if (root.length <= NEARBY && isLeaf(root))
     add(root, root.from, root.length, breaksBefore(root.chunk, root.from))
@@ -91,7 +92,11 @@ const startOf = () => edits[index]?.from ?? Infinity
 function walk(tree: Tree, start: number): MaybeTree {
   const end = start + tree.length
   if (done >= end) return null
-  if (!run && done <= start && startOf() > end) return tree
+  // An overwrite at the boundary belongs to the right subtree. Let small pieces
+  // on the left absorb it so that typing forward does not create a leaf per key.
+  if (!run && done <= start && startOf() >= end) {
+    if (startOf() > end || (tree.length > MERGE_SIZE && edits[index]!.to > end)) return tree
+  }
   if (!isLeaf(tree)) {
     const left = walk(tree.left, start)
     return join(left, walk(tree.right, start + tree.left.length), tree)
@@ -140,7 +145,7 @@ export function editTree(tree: MaybeTree, all: readonly TextEdit[], by: Lexer): 
   const edited = tree && walk(tree, 0)
   while (edits[index]) insertNext()
   flush()
-  edits = []
+  edits = empty
   breaks = undefined
   return join(edited, takeParts())
 }
