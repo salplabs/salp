@@ -738,8 +738,9 @@ export class FormDocument {
       }
     }
     if (needle.length > 1024) scan(text.toString(), 0, text.length)
-    else
-      text.forEachPiece((piece, offset) => {
+    else {
+      let offset = 0
+      for (const piece of text.chunks()) {
         // The first character of this run must occur after the first character
         // of a crossing match. Most boundaries after bulk edits fail this test.
         if (
@@ -751,7 +752,9 @@ export class FormDocument {
           scan(text.slice(from, Math.min(text.length, offset + needle.length - 1)), from, offset)
         }
         scan(piece, offset, text.length)
-      })
+        offset += piece.length
+      }
+    }
     this.namePattern = new RegExp(literal.replaceAll(' ', '_'), 'i')
     this.titlePattern = new RegExp(literal, 'i')
     const held = this.entryOf(this.held)

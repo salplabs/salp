@@ -121,19 +121,6 @@ export class Text {
     return new Text(split(rest, to - from, this.lexer)[0], this.lexer, this.#empty)
   }
 
-  /** Visit contiguous runs in document order without joining the text after edits. */
-  forEachPiece(visit: (piece: string, offset: number) => void): void {
-    if (this.#source !== undefined) return visit(this.#source, 0)
-    function walk(tree: Tree, offset: number): void {
-      if (isLeaf(tree)) visit(tree.chunk.text.slice(tree.from, tree.from + tree.length), offset)
-      else {
-        walk(tree.left, offset)
-        walk(tree.right, offset + tree.left.length)
-      }
-    }
-    if (this.root) walk(this.root, 0)
-  }
-
   slice(from: number, to: number): string {
     this.#checkRange(from, to)
     if (this.#source !== undefined) return this.#source.slice(from, to)
