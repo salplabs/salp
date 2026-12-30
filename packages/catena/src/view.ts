@@ -100,7 +100,8 @@ export class GraphView {
   shouldFit = false
   /** The smallest scale to start with. If not everything fits then, the view starts at the top left. */
   startScale = 0
-  #surface: Surface
+  /** Made when there is something to show, so that the DOM does nothing if the GPU is ready by then. */
+  #surface: Surface | undefined
   #wantsGpu = false
   #densityQuery: MediaQueryList | undefined
   #theme: Theme | undefined
@@ -147,12 +148,10 @@ export class GraphView {
     private readonly host: Host
   ) {
     this.scene = new Scene(graph)
-    this.#surface = new DomSurface(graph, texts)
     const { element } = this
     element.style.cssText =
       'position:relative;width:100%;height:100%;overflow:hidden;touch-action:none;user-select:none;outline:none'
     element.tabIndex = 0
-    element.append(this.#surface.element)
     element.addEventListener('pointerdown', this.#onDown)
     element.addEventListener('pointermove', this.#onMove)
     element.addEventListener('pointerup', this.#onUp)
@@ -181,7 +180,7 @@ export class GraphView {
   }
 
   readonly #onFonts = (): void => {
-    this.#surface.readFont?.()
+    this.#surface?.readFont?.()
     this.invalidate()
   }
 
@@ -190,12 +189,13 @@ export class GraphView {
     this.#wantsGpu = isWanted
     if (isWanted === this.isGpu) return isWanted
     if (!isWanted) {
-      this.#setSurface()
+      if (this.#surface) this.#setSurface()
       return false
     }
     let surface: GpuSurface | null = null
     try {
-      surface = await createGpuSurface(this.graph, this.texts)
+      const made = createGpuSurface(this.graph, this.texts)
+      surface = made instanceof Promise ? await made : made
       if (!surface) return false
       if (this.#isDisposed || !this.#wantsGpu || this.isGpu) {
         surface.dispose()
@@ -216,27 +216,29 @@ export class GraphView {
   }
 
   #setSurface(surface: Surface = new DomSurface(this.graph, this.texts)): void {
-    this.#surface.dispose()
+    const old = this.#surface
+    old?.dispose()
     this.#surface = surface
     this.element.append(surface.element)
     if (this.#theme) surface.setTheme(this.#theme)
     this.scene.width = -1
-    this.measure()
+    this.measure(!old)
   }
 
   get isGpu(): boolean {
-    return !(this.#surface instanceof DomSurface)
+    return !!this.#surface && !(this.#surface instanceof DomSurface)
   }
 
   setTheme(theme: Theme): void {
     this.#theme = theme
+    if (!this.#surface) return this.invalidate()
     this.#surface.setTheme(theme)
     // In the next frame, a view transition would already fade to the old colors.
     this.#drawNow()
   }
 
   /** Reads the size of the element. Has to be called when the density of the screen changes. */
-  measure(): void {
+  measure(isFirst = !this.#surface): void {
     const { scene, element } = this
     const width = element.clientWidth
     const height = element.clientHeight
@@ -245,9 +247,11 @@ export class GraphView {
     scene.width = width
     scene.height = height
     this.#density = density
-    this.#surface.resize(scene.width, scene.height, this.#density)
+    this.#surface?.resize(width, height, density)
+    // Nothing is on the screen yet, and whoever opened this has used up the current frame.
+    if (isFirst) this.invalidate()
     // Resizing a canvas empties it, so waiting for the next frame would flicker.
-    this.#drawNow()
+    else this.#drawNow()
   }
 
   /** Draws in place of the frame that may be pending. */
@@ -277,6 +281,7 @@ export class GraphView {
   /** Does everything a frame does, now. */
   draw(isRepeat = false): void {
     if (!this.scene.width || !this.scene.height) return
+    if (!this.#surface) this.#setSurface()
     if (this.shouldFit && this.graph.nodeCount) {
       this.shouldFit = false
       this.fit(false, false, this.startScale)
@@ -293,7 +298,7 @@ export class GraphView {
         ? 'crosshair'
         : ''
     if (cursor !== this.#cursor) this.element.style.cursor = this.#cursor = cursor
-    if (this.#surface.draw(scene, isRepeat) && !this.#frame) {
+    if (this.#surface!.draw(scene, isRepeat) && !this.#frame) {
       this.#isRepeat = true
       this.#request()
     }
@@ -955,7 +960,7 @@ export class GraphView {
     this.#resizes?.disconnect()
     this.#watchDensity()
     document.fonts?.removeEventListener('loadingdone', this.#onFonts)
-    this.#surface.dispose()
+    this.#surface?.dispose()
     this.element.remove()
   }
 }

@@ -2,7 +2,7 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vite-plus/test'
 import { DomSurface } from './dom/domSurface'
 import { Scene, type Theme } from './scene'
-import { Graph } from './graph'
+import { FRAME, Graph, SELECTED } from './graph'
 import { createGpuSurface, type GpuSurface } from './gpu/gpuSurface'
 import { GraphView } from './view'
 
@@ -89,11 +89,86 @@ it('moves the canvas with a stationary camera change inside the same visible lis
   scene.width = scene.height = 400
   const surface = new DomSurface(scene.graph, NO_TEXTS)
   surface.resize(400, 400, 1)
-  surface.setTheme({} as Theme)
+  surface.setTheme({ kinds: [] } as unknown as Theme)
   surface.draw(scene)
   scene.x = 20
   surface.draw(scene)
   surface.draw(scene)
+  // Once per picture: the first, and the one at the new place.
   expect(clearRect).toHaveBeenCalledTimes(2)
   surface.dispose()
+})
+
+it('does not make a DOM surface when the GPU is ready at once', async () => {
+  const surface = { element: document.createElement('i'), resize() {}, dispose() {} }
+  vi.mocked(createGpuSurface).mockReturnValueOnce(surface as unknown as GpuSurface)
+  const started = view.useGpu()
+  expect(view.isGpu).toBe(true)
+  expect([...view.element.children]).toEqual([surface.element])
+  expect(await started).toBe(true)
+})
+
+it('draws far cards on the canvas in the colors of their state, and tells screen readers the names', () => {
+  class Path {
+    count = 0
+    rect() {
+      this.count++
+    }
+  }
+  vi.stubGlobal('Path2D', Path)
+  const filled: [string, number][] = []
+  const context = {
+    canvas: { width: 400, height: 400 },
+    fillStyle: '',
+    measureText: () => ({ width: 10 }),
+    fill(path: Path) {
+      filled.push([context.fillStyle, path.count])
+    },
+    ...Object.fromEntries(
+      ['setTransform', 'clearRect', 'fillRect', 'fillText', 'setLineDash', 'stroke'].map(name => [
+        name,
+        vi.fn()
+      ])
+    ),
+    createPattern: () => null
+  }
+  vi.mocked(HTMLCanvasElement.prototype.getContext).mockReturnValue(
+    context as unknown as CanvasRenderingContext2D
+  )
+  const graph = new Graph()
+  const add = (flags: number) => {
+    const node = graph.addNode(0, flags)
+    graph.setRowCount(node, 1)
+    graph.sizeNode(node, 200, 100)
+    return node
+  }
+  add(FRAME)
+  add(0)
+  const found = add(0)
+  const scene = new Scene(graph)
+  scene.width = scene.height = 400
+  scene.scale = 0.1
+  const texts = { label: (row: number) => `name ${row}`, detail: () => '' }
+  const surface = new DomSurface(graph, texts)
+  surface.resize(400, 400, 1)
+  const colors = { border: 'line', accent: 'found', card: 'card', header: 'head' }
+  surface.setTheme({
+    ...colors,
+    kinds: ['kind'],
+    wires: [],
+    pins: [],
+    dashed: []
+  } as unknown as Theme)
+  surface.draw(scene)
+  expect(filled).toContainEqual(['line', 2])
+  expect(filled.some(([color]) => color === 'found')).toBe(false)
+  filled.length = 0
+  graph.setFlag(found, SELECTED, true)
+  surface.draw(scene)
+  const order = filled.map(([color]) => color)
+  expect(order.indexOf('found')).toBeGreaterThan(order.indexOf('line'))
+  expect(surface.element.querySelectorAll('.catena-card')).toHaveLength(0)
+  expect(surface.element.querySelector('canvas')!.innerText.trim()).toBe('name 0')
+  surface.dispose()
+  vi.unstubAllGlobals()
 })

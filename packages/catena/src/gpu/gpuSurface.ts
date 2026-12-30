@@ -7,10 +7,10 @@ import {
   type Screen
 } from '@salpland/gpu'
 import { type Changes, FRAME, type Graph, NONE, PIN_MASK, type Texts } from '../graph'
-import { FONT_SIZE, HEADERS_SCALE, type Scene, type Surface, type Theme } from '../scene'
+import { FONT_SIZE, gridStep, HEADERS_SCALE, type Scene, type Surface, type Theme } from '../scene'
 import type { SlotSet } from '../slots'
-import { Glyphs } from '../text'
-import { Atlas, readback } from './atlas'
+import { BOLD, type Glyphs, glyphsOf } from '../text'
+import { type Atlas, Font, readback, sizeAt } from './atlas'
 import { Letters } from './letters'
 import {
   CARD,
@@ -26,8 +26,6 @@ import {
 } from './shader'
 
 const DEPTH_FORMAT = 'depth32float'
-/** Sizes of the text that are kept, so that zooming back and forth is free. */
-const MOST_ATLASES = 4
 /** Glyphs that are out of sight cost the GPU less than another call to draw. */
 const LARGEST_GAP = 3000
 /** The same for pins, which are worth less: a card far from all others must not cost much. */
@@ -47,19 +45,58 @@ const enum Pipeline {
 }
 type Programs = Awaited<ReturnType<typeof compile>>
 
-const programs = new WeakMap<GPUDevice, Promise<Programs>>()
+const compiling = new WeakMap<Gpu, Promise<Programs>>()
+let ready: Programs | undefined
 
-/** A surface that the GPU draws, or null where that is not possible. */
-export async function createGpuSurface(graph: Graph, texts: Texts): Promise<GpuSurface | null> {
+async function load(): Promise<Programs | null> {
   const gpu = await connectGpu()
   if (!gpu) return null
-  let ready = programs.get(gpu.device)
-  if (!ready) programs.set(gpu.device, (ready = compile(gpu)))
-  const compiled = await ready
-  return connected === gpu ? new GpuSurface(gpu, compiled, graph, texts) : null
+  let programs = compiling.get(gpu)
+  if (!programs) compiling.set(gpu, (programs = compile(gpu)))
+  const compiled = await programs
+  return connected === gpu ? (ready = compiled) : null
 }
 
-async function compile({ device, format }: Gpu) {
+/**
+ * A surface that the GPU draws, or null where that is not possible. At once if the GPU is ready, so
+ * that the DOM has nothing to do.
+ */
+export function createGpuSurface(
+  graph: Graph,
+  texts: Texts
+): GpuSurface | Promise<GpuSurface | null> {
+  if (ready && ready.gpu === connected) return new GpuSurface(ready, graph, texts)
+  return load().then(programs => programs && new GpuSurface(programs, graph, texts))
+}
+
+/** Compiles the programs, and measures and draws the letters of English, a few per frame. */
+export async function prepareGpu(family: string): Promise<void> {
+  const programs = await load()
+  if (!programs) return
+  const font = fontOf(programs, glyphsOf(family))
+  const size = sizeAt(1, devicePixelRatio)
+  const atlas = font.find(size) ?? font.add(size)
+  for (let code = 32; code < 127; code++) {
+    const letter = String.fromCharCode(code)
+    font.glyphs.glyph(letter, 0)
+    font.glyphs.glyph(letter, BOLD)
+    if (code % 16) continue
+    await new Promise(requestAnimationFrame)
+    atlas.fill(false)
+  }
+  atlas.fill(false)
+}
+
+function fontOf(programs: Programs, glyphs: Glyphs): Font {
+  if (programs.font?.glyphs !== glyphs) {
+    programs.font?.clear()
+    programs.font = new Font(programs.gpu.device, glyphs)
+  }
+  return programs.font
+}
+
+async function compile(gpu: Gpu) {
+  const { device, format } = gpu
   const module = device.createShaderModule({ code: SHADER })
   const { VERTEX, FRAGMENT } = GPUShaderStage
   const storage = (binding: number): GPUBindGroupLayoutEntry => ({
@@ -131,6 +168,8 @@ async function compile({ device, format }: Gpu) {
     for (const surface of surfaces) surface.onLost?.()
   })
   return {
+    gpu,
+    font: undefined as Font | undefined,
     sceneLayout,
     glyphLayout,
     pipelines,
@@ -220,8 +259,7 @@ export class GpuSurface implements Surface {
   readonly #letters: Mirror
   #sceneGroup: GPUBindGroup | undefined
 
-  #glyphs: Glyphs | undefined
-  #atlases: Atlas[] = []
+  #font: Font | undefined
   #atlas: Atlas | undefined
   #glyphGroup: GPUBindGroup | undefined
   #glyphRevision = -1
@@ -246,12 +284,11 @@ export class GpuSurface implements Surface {
   readonly #commands: GPUCommandBuffer[] = []
 
   constructor(
-    private readonly gpu: Gpu,
     private readonly programs: Programs,
     private readonly graph: Graph,
     texts: Texts
   ) {
-    const { device } = gpu
+    const { device } = programs.gpu
     this.#device = device
     programs.surfaces.add(this)
     this.#changes = graph.watch()
@@ -291,21 +328,29 @@ export class GpuSurface implements Surface {
       0
     )
     this.#device.queue.writeBuffer(this.#uniform, SETTINGS * 4, this.#floats, SETTINGS)
-    if (this.#glyphs?.family === theme.font) return
-    this.readFont(theme.font)
+    if (this.#font?.glyphs.family !== theme.font) this.#useFont(glyphsOf(theme.font))
+  }
+
+  readFont(): void {
+    const old = this.#font?.glyphs
+    if (old) this.#useFont(glyphsOf(old.family, old))
   }
 
   /** Lays out all texts again, because the font changed. */
-  readFont(family = this.#glyphs?.family): void {
-    if (!family) return
-    const first = !this.#glyphs
-    this.#glyphs = new Glyphs(family)
-    if (first) return
-    for (const atlas of this.#atlases) atlas.dispose()
-    this.#atlases = []
-    this.#atlas = undefined
+  #useFont(glyphs: Glyphs): void {
+    const isFirst = !this.#font
+    this.#leaveFont()
+    this.#font = fontOf(this.programs, glyphs)
+    if (isFirst) return
     const { order, nodeCount } = this.graph
     for (let at = 0; at < nodeCount; at++) this.#changes.contents.add(order[at]!)
+  }
+
+  #leaveFont(): void {
+    if (this.#atlas) this.#atlas.users--
+    this.#atlas = undefined
+    // The next graph starts with the letters of this one, unless the font is another one by now.
+    if (this.#font !== this.programs.font) this.#font?.clear()
   }
 
   resize(width: number, height: number, density: number): void {
@@ -318,7 +363,7 @@ export class GpuSurface implements Surface {
     }
     if (this.#lastScreen) this.#screen?.dispose()
     else this.#lastScreen = this.#screen
-    const screen = (this.#screen = takeScreen(this.gpu, this.#width, this.#height))
+    const screen = (this.#screen = takeScreen(this.programs.gpu, this.#width, this.#height))
     const { canvas } = screen
     this.#sizeCanvas()
     this.element.append(canvas)
@@ -341,16 +386,16 @@ export class GpuSurface implements Surface {
   draw(scene: Scene, isRepeat: boolean): boolean {
     const { pipelines } = this.programs
     const screen = this.#screen
-    const glyphs = this.#glyphs
+    const font = this.#font
     const device = this.#device
-    if (!screen || !glyphs) return false
+    if (!screen || !font) return false
     const list = scene.visible
     const count = this.#cull(scene)
     const labels = scene.scale < HEADERS_SCALE ? this.#shownFrames : count
     this.#texts.change(this.#changes.contents)
-    this.#texts.layout(list.data, labels, glyphs)
+    this.#texts.layout(list.data, labels, font.glyphs)
     if (!this.#sceneGroup || !this.#changes.isEmpty || this.#texts.changed.length) this.#upload()
-    const isSharp = this.#pickAtlas(scene, glyphs)
+    const isSharp = this.#pickAtlas(scene, font)
     this.#writeSettings(scene, isSharp)
 
     const encoder = device.createCommandEncoder()
@@ -408,12 +453,12 @@ export class GpuSurface implements Surface {
   dispose(): void {
     this.programs.surfaces.delete(this)
     this.graph.unwatch(this.#changes)
-    if (this.#screen) returnScreen(this.gpu, this.#screen)
+    if (this.#screen) returnScreen(this.programs.gpu, this.#screen)
     this.#lastScreen?.dispose()
     this.#depth?.destroy()
     this.#uniform.destroy()
     for (const mirror of [...this.#tables, this.#visible, this.#letters]) mirror.buffer?.destroy()
-    for (const atlas of this.#atlases) atlas.dispose()
+    this.#leaveFont()
     this.element.remove()
   }
 
@@ -502,25 +547,21 @@ export class GpuSurface implements Surface {
   }
 
   /** Returns whether the glyphs are in the size that they are shown in. */
-  #pickAtlas(scene: Scene, glyphs: Glyphs): boolean {
-    const wanted = Math.round(Math.max(scene.scale, 0.5) * this.#density * FONT_SIZE * 2) / 2
-    const size = Math.min(wanted, 128)
+  #pickAtlas(scene: Scene, font: Font): boolean {
+    const size = sizeAt(scene.scale, this.#density)
     const current = this.#atlas
-    let next = current?.size === size ? current : this.#atlases.find(atlas => atlas.size === size)
+    let next = current?.size === size ? current : font.find(size)
     // While the camera moves, glyphs in a similar size are good enough.
     const isUsable = current && size < current.size * 1.6 && size > current.size * 0.45
-    if (!next && !(scene.isMoving && isUsable)) {
-      next = new Atlas(this.#device, glyphs, size)
-      this.#atlases.push(next)
-    }
+    if (!next && !(scene.isMoving && isUsable)) next = font.add(size)
     next?.fill(!current)
     if (current && current !== next && !current.isComplete) current.fill(true)
     if (next?.isComplete) this.#atlas = next
     this.#atlas ??= next!
     const atlas = this.#atlas
-    if (this.#atlases.length > MOST_ATLASES) {
-      const old = this.#atlases.findIndex(other => other !== atlas && other !== next)
-      this.#atlases.splice(old, 1)[0]!.dispose()
+    if (atlas !== current) {
+      atlas.users++
+      if (current) current.users--
     }
     if (atlas !== current || atlas.revision !== this.#glyphRevision) {
       this.#glyphRevision = atlas.revision
@@ -571,7 +612,7 @@ export class GpuSurface implements Surface {
     ints[24] = selectedRow === NONE ? NONE : graph.nodeOfRow(selectedRow)
     ints[25] = selectedRow === NONE ? NONE : graph.indexOfRow(selectedRow)
     ints[26] = scene.movedWire
-    floats[27] = scene.gridStep(density)
+    floats[27] = gridStep(scene.scale) * density
     this.#device.queue.writeBuffer(this.#uniform, 0, this.#settings, 0, SETTINGS * 4)
   }
 

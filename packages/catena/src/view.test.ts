@@ -279,13 +279,17 @@ it('adds to a selection with Shift, but not what is in a selected frame', () => 
 
 it('stacks elements as the graph does, also those that come into view later', () => {
   const { graph, card, view } = open()
-  const frame = card(100, 100, FRAME)
-  const inside = card(1300, 200, 0, frame)
+  const first = card(100, 100)
+  const inside = card(1300, 200)
   const other = card(1350, 210)
   view.setTheme({ kinds: [], pins: [], wires: [], dashed: [] } as unknown as Theme)
-  graph.sizeNode(frame, 1600, 400)
+  graph.raise(first)
+  view.draw()
   view.draw()
   view.lookAt(600, 0)
+  view.draw()
+  graph.moveNode(first, 1360, 220)
+  view.draw()
   view.draw()
   const level = (node: number) => {
     const { box } = graph
@@ -295,8 +299,8 @@ it('stacks elements as the graph does, also those that come into view later', ()
       cards.find(({ style }) => style.transform.replace(' ', '') === place)!.style.zIndex
     )
   }
-  expect(level(frame)).toBeLessThan(level(inside))
   expect(level(inside)).toBeLessThan(level(other))
+  expect(level(other)).toBeLessThan(level(first))
 })
 
 it('shows on the small map how much of the graph is visible', () => {
@@ -351,6 +355,7 @@ it('says where it is after the canvas was dragged, and undoes a rectangle with i
 it('has the colors of a new theme at once, so that a view transition fades to them', () => {
   const drawn = vi.fn()
   const { view } = open({ drawn })
+  view.draw()
   drawn.mockClear()
   view.setTheme({ kinds: [], wires: [], pins: [], dashed: [] } as unknown as Theme)
   expect(drawn).toHaveBeenCalledOnce()
@@ -387,27 +392,54 @@ it('repeats the last frame as long as the surface asks, and says what is a chang
   expect(frame).toBeUndefined()
 })
 
-it('builds only visible DOM rows and restores changed labels after zooming in', () => {
+it('has no elements for cards that are far away and writes their labels again after zooming in', () => {
   const { view, card, graph, texts } = open()
   const node = card(0, 0)
   card(50_000, 50_000)
   view.setTheme({ kinds: [], wires: [], pins: [], dashed: [] } as unknown as Theme)
-  const rows = () => view.element.querySelectorAll('.catena-card > div')
+  const shown = () =>
+    [...view.element.querySelectorAll<HTMLElement>('.catena-card')].filter(
+      ({ style }) => style.display !== 'none'
+    )
+  view.lookAt(0, 0, 1)
+  view.draw()
+  view.draw()
+  expect(shown()).toHaveLength(1)
   view.lookAt(0, 0, 0.1)
   view.draw()
-  expect(rows()).toHaveLength(1)
-  expect(rows()[0]!.childElementCount).toBe(0)
+  expect(shown()).toHaveLength(0)
   texts.label.mockReturnValue('updated')
   graph.rewrite(node)
   view.draw()
   view.lookAt(0, 0, 1)
   view.draw()
-  expect(rows()).toHaveLength(2)
-  expect(rows()[1]!.textContent).toBe('updated')
+  expect(shown()).toHaveLength(1)
+  expect(shown()[0]!.childElementCount).toBe(2)
+  expect(shown()[0]!.lastElementChild!.textContent).toBe('updated')
   // Nobody asks what is on a card that nobody sees.
   expect(new Set(texts.label.mock.calls.map(([row]) => graph.nodeOfRow(row)))).toEqual(
     new Set([node])
   )
+})
+
+it('gives cards their elements over several frames, first those in the view', () => {
+  const { view, card } = open()
+  view.setTheme({ kinds: [], wires: [], pins: [], dashed: [] } as unknown as Theme)
+  // Beside the view, but close enough to be drawn.
+  for (let at = 0; at < 30; at++) card(-250, at * 20)
+  for (let at = 0; at < 30; at++) card(200, at * 20)
+  view.lookAt(0, 0, 1)
+  view.draw()
+  const shown = () => [...view.element.querySelectorAll<HTMLElement>('.catena-card')]
+  const counts: number[] = []
+  for (let frame = 0; frame < 8; frame++) {
+    view.draw()
+    counts.push(shown().length)
+    if (shown().length <= 30)
+      expect(shown().every(({ style }) => style.transform.includes('200px'))).toBe(true)
+  }
+  expect(counts[0]).toBeLessThan(30)
+  expect(counts.at(-1)).toBe(60)
 })
 
 it('keeps the DOM camera aligned through fractional pans, zoom and layer boundaries', () => {

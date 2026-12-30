@@ -11,11 +11,50 @@ const PER_FRAME = 48
 /** 32-bit numbers per glyph: left and top, width and height, all in pixels of the texture. */
 const PLACE = 2
 
+/** Sizes of the text that are kept, so that zooming back and forth is free. */
+const MOST_ATLASES = 4
+
+/** The size of the text on the screen in device pixels, in halves. */
+export const sizeAt = (scale: number, density: number): number =>
+  Math.min(Math.round(Math.max(scale, 0.5) * density * FONT_SIZE * 2) / 2, 128)
+
+/** A font in all its sizes, which the graphs that a device draws have in common. */
+export class Font {
+  #atlases: Atlas[] = []
+
+  constructor(
+    private readonly device: GPUDevice,
+    readonly glyphs: Glyphs
+  ) {}
+
+  find(size: number): Atlas | undefined {
+    return this.#atlases.find(atlas => atlas.size === size)
+  }
+
+  add(size: number): Atlas {
+    const atlases = this.#atlases
+    if (atlases.length >= MOST_ATLASES) {
+      const old = atlases.findIndex(({ users }) => !users)
+      if (old >= 0) atlases.splice(old, 1)[0]!.dispose()
+    }
+    const atlas = new Atlas(this.device, this.glyphs, size)
+    atlases.push(atlas)
+    return atlas
+  }
+
+  /** Lets go of everything that nothing draws with. */
+  clear(): void {
+    this.#atlases = this.#atlases.filter(atlas => atlas.users || atlas.dispose())
+  }
+}
+
 /** The glyphs in one size. Another zoom gets another atlas, and this one is scaled until it is ready. */
 export class Atlas {
   texture: GPUTexture
   /** Where every glyph is, for the shader. */
   places: GPUBuffer
+  /** How many graphs draw with it. */
+  users = 0
   /** Changes whenever the texture or the buffer is another one. */
   revision = 0
   /** Glyphs up to this one are drawn. */

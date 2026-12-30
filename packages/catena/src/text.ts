@@ -11,6 +11,17 @@ export const BOLD = 1
 export const fontOf = (family: string, weight: number, size: number): string =>
   `${weight ? 600 : 400} ${size}px ${family}`
 
+let shared: Glyphs | undefined
+
+/**
+ * The glyphs of a font, which all graphs share: measuring each letter takes longer than laying out
+ * the whole screen. Whoever passes `old` wants others, because a font finished loading.
+ */
+export function glyphsOf(family: string, old?: Glyphs): Glyphs {
+  if (!shared || shared === old || shared.family !== family) shared = new Glyphs(family)
+  return shared
+}
+
 /**
  * Numbers for characters and their widths. The numbers do not depend on the zoom, so the text of a
  * card is laid out once.
@@ -24,6 +35,8 @@ export class Glyphs {
   readonly #others = new Map<string, number>()
   readonly #context: CanvasRenderingContext2D | null
   #segmenter: Intl.Segmenter | undefined
+  /** The weight that the context measures. Setting a font takes longer than measuring a letter. */
+  #weight = -1
 
   constructor(readonly family: string) {
     this.#context = document.createElement('canvas').getContext('2d')
@@ -56,7 +69,8 @@ export class Glyphs {
     let width = cluster.length * FONT_SIZE * 0.55
     if (this.#context) {
       // System fonts are wider in small sizes, so a large text would tell a wrong width.
-      this.#context.font = fontOf(this.family, weight, FONT_SIZE)
+      if (weight !== this.#weight) this.#context.font = fontOf(this.family, weight, FONT_SIZE)
+      this.#weight = weight
       width = this.#context.measureText(cluster).width
     }
     this.advances[glyph] = width

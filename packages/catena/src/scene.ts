@@ -38,13 +38,6 @@ export class Scene {
 
   constructor(readonly graph: Graph) {}
 
-  /** Physical distance between grid dots, shared by both renderers. */
-  gridStep(density: number): number {
-    let step = 20 * this.scale
-    while (step > 0 && step < 10) step *= 2
-    return step * density
-  }
-
   /** Whether a wire stands out: it or one of its ends is selected or below the pointer. */
   isActive(wire: number): boolean {
     const { graph, hoveredPin, hoveredNode } = this
@@ -60,6 +53,13 @@ export class Scene {
       hoveredNode !== NONE && graph.isBusy(wire) && (start === hoveredNode || end === hoveredNode)
     )
   }
+}
+
+/** CSS pixels between the dots of the background, shared by both renderers. */
+export function gridStep(scale: number): number {
+  let step = 20 * scale
+  while (step > 0 && step < 10) step *= 2
+  return step
 }
 
 /** Colors that kinds, pin types and wires refer to with a number. */
