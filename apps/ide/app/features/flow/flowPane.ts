@@ -226,6 +226,8 @@ export class FlowPane implements Host {
       },
       { capture: true }
     )
+    // The view can put another surface on top of what is there, for example that of the GPU.
+    this.buttonLayer.style.cssText = 'position:absolute;left:0;top:0;z-index:1'
     element.append(this.buttonLayer)
     // A click on a button must not move its card or select anything, and leaves the focus where it is.
     this.buttonLayer.addEventListener('pointerdown', event => {
