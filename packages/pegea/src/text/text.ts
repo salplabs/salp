@@ -1,4 +1,4 @@
-import { closerAfter, depthAt, openerBefore, readBrackets } from './brackets'
+import { depthAt, findBracket, readBrackets } from './brackets'
 import { noLexer, type Lexer } from './lexer'
 import { stateInLeaf } from './reading'
 import {
@@ -17,8 +17,7 @@ import {
   stateBehind,
   treeOf,
   type Leaf,
-  type MaybeTree,
-  type Tree
+  type MaybeTree
 } from './tree'
 
 export { CHUNK_SIZE }
@@ -178,21 +177,22 @@ export class Text {
   /** The characters between two positions, in pieces of at most {@link CHUNK_SIZE}. */
   *chunks(from = 0, to = this.length): Generator<string> {
     this.#checkRange(from, to)
-    if (!this.root || from === to) return
-    const pending: { tree: Tree; start: number }[] = [{ tree: this.root, start: 0 }]
-    for (let next = pending.pop(); next; next = pending.pop()) {
-      const { tree, start } = next
-      if (start >= to || start + tree.length <= from) continue
-      if (isLeaf(tree)) {
+    const pending = [this.root]
+    let start = 0
+    for (let tree; from < to && start < to && (tree = pending.pop());) {
+      const end = start + tree.length
+      if (end > from) {
+        if (!isLeaf(tree)) {
+          pending.push(tree.right, tree.left)
+          continue
+        }
         const { chunk } = tree
         yield chunk.text.slice(
           tree.from + Math.max(0, from - start),
           tree.from + Math.min(tree.length, to - start)
         )
-      } else {
-        pending.push({ tree: tree.right, start: start + tree.left.length })
-        pending.push({ tree: tree.left, start })
       }
+      start = end
     }
   }
 
@@ -278,7 +278,7 @@ export class Text {
    */
   openerBefore(position: number, all?: number[]): number {
     this.#checkRange(position, position)
-    return this.root ? openerBefore(this.root, position, this.lexer, all) : -1
+    return this.root ? findBracket(this.root, 0, position, true, this.lexer, all) : -1
   }
 
   /**
@@ -287,7 +287,7 @@ export class Text {
    */
   closerAfter(position: number, end = this.length, all?: number[]): number {
     this.#checkRange(position, end)
-    return this.root ? closerAfter(this.root, position, end, this.lexer, all) : -1
+    return this.root ? findBracket(this.root, position, end, false, this.lexer, all) : -1
   }
 
   /** The whole text. Fails in browsers whose strings cannot hold it; prefer {@link chunks}. */

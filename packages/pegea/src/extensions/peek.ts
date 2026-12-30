@@ -2,7 +2,7 @@ import type { Text } from '../text/text'
 import type { Language } from '../language/language'
 import { EditorDocument } from '../model/document'
 import { EditorModel } from '../model/editorModel'
-import { isCaret, mainRange, singleSelection } from '../model/selection'
+import { clampSelection, isCaret, mainRange, singleSelection } from '../model/selection'
 import { EditorView } from '../view/editorView'
 import { inheritRenderer } from '../features/inheritRenderer'
 import { MarkSet } from '../marks/markSet'
@@ -103,8 +103,8 @@ export function peek(
     version = lease.document.version
     const { model: preview, scrollPosition, scrollLeft } = view
     const model = new EditorModel(lease.document)
-    // A click has already put the caret there.
-    model.select(preview.selection)
+    // A click has already put the caret there. The document may be shorter than what was shown.
+    model.select(clampSelection(preview.selection, model.text.length))
     view.open(model, { ...view.options, readOnly: false }, { ...scrollPosition, left: scrollLeft })
     view.input.element.setAttribute('aria-label', 'Edit preview')
     preview.dispose()

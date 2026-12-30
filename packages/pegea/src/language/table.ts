@@ -1,7 +1,7 @@
 import { STATES, packFlow, type Flow } from '../text/flow'
 import type { Lexer } from '../text/lexer'
-import { BLOCK_SIZE, setSum, type BracketList } from '../text/reading'
-import { bytes, encode, readBytes } from './bytes'
+import { BLOCK_SIZE, type BracketList } from '../text/reading'
+import { bytes, readBytes } from './bytes'
 
 /**
  * Tables have an entry for each byte. The bytes of characters that take several are all of class 0,
@@ -81,23 +81,6 @@ export function createTableLexer({
         base = (event >> 2) * CODES
       }
     }
-    return base / CODES
-  }
-
-  function sumBrackets(block: string, state: number): number {
-    const written = encode(block)
-    let base = state * CODES
-    let rise = 0
-    let lowest = 0
-    for (let at = 0; at < written; at++) {
-      const place = base + bytes[at]!
-      const event = events[place]!
-      if (event === 0) continue
-      base = (event >> 2) * CODES
-      if ((event & 3) === 2) rise++
-      else if ((event & 3) === 3 && --rise < lowest) lowest = rise
-    }
-    setSum(rise, lowest)
     return base / CODES
   }
 
@@ -200,5 +183,5 @@ export function createTableLexer({
       findBrackets(text, from, to, state),
     scan
   }
-  return brackets ? { ...lexer, findBrackets, sumBrackets } : lexer
+  return brackets ? { ...lexer, findBrackets } : lexer
 }

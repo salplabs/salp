@@ -11,6 +11,10 @@ import {
 } from 'vite-plus/test'
 import { mainRange, singleSelection, type Selection } from '../model/selection'
 import { createEditor, lineNumbers, stubPage } from '../testPage'
+import { EditorDocument } from '../model/document'
+import { EditorModel } from '../model/editorModel'
+import { json } from '../language/json'
+import { EditorView } from './editorView'
 import { BoxList, drawFrame, SurfacePainter } from './drawn'
 import type { Canvas, Surface } from './surface'
 
@@ -68,6 +72,18 @@ it('takes over from the DOM and gives back, without losing the place', () => {
   model.edit({ changes: [{ from: 0, to: 1, insert: model.text.create('[') }] })
   view.flush()
   expect(rows()[0]).toBe('[')
+  view.dispose()
+})
+
+it('sets a surface up once the view is on the page, where it has a font', () => {
+  const parent = document.createElement('div')
+  const view = new EditorView(parent, new EditorModel(new EditorDocument(TEXT, json)))
+  const { surface } = createSurface()
+  view.setSurface(surface)
+  expect(surface.configure).not.toHaveBeenCalled()
+  document.body.append(parent)
+  view.measure()
+  expect(surface.configure).toHaveBeenCalledOnce()
   view.dispose()
 })
 

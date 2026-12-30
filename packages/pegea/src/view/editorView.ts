@@ -372,6 +372,8 @@ export class EditorView {
   }
 
   #configureSurface(): void {
+    // It is measured again once it can be seen.
+    if (!this.height) return
     this.#knownColors = PALETTE.length
     this.#surface?.configure(this.dom, this)
   }
@@ -509,6 +511,8 @@ export class EditorView {
 
   /** Reads the font and viewport size again, for example after the font or, with a surface, the colors changed. */
   measure(): void {
+    // Before it is on the page, it has no font.
+    if (!this.height && !this.dom.isConnected) return
     const probe = part('row', this.content)
     probe.style.cssText = 'position:absolute;visibility:hidden;width:auto;contain:none'
     probe.textContent = '0'.repeat(200)

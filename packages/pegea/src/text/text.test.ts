@@ -96,6 +96,18 @@ describe('Text', () => {
     expect([...text.chunks()].length).toBeLessThan(24)
   })
 
+  it('reads any range in pieces', () => {
+    const plain = 'one line\n'.repeat(12_000)
+    const text = Text.of(plain).replace(50_000, 50_001, Text.of('typed'))
+    const all = text.toString()
+    const ends = [0, 1, 32_768, 49_999, 50_003, 80_000, text.length]
+    for (const from of ends)
+      for (const to of ends)
+        if (from <= to) expect([...text.chunks(from, to)].join('')).toBe(all.slice(from, to))
+    expect([...text.chunks(5, 5)]).toEqual([])
+    expect([...Text.of('').chunks()]).toEqual([])
+  })
+
   it('rejects positions outside the text', () => {
     expect(() => Text.of('ab').slice(1, 3)).toThrow(RangeError)
     expect(() => Text.of('ab').lineStart(1)).toThrow(RangeError)
