@@ -1,5 +1,4 @@
-import { wg } from './shader'
-import { tryGpu } from './fallback'
+import { tryGpu, wg } from './fallback'
 import { glslFaceUv } from './blockUv'
 import type { Primitive, PrimitiveDraw } from './primitive'
 export const PAGE_WIDTH = 2048

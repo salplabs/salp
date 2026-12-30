@@ -2,17 +2,23 @@ import { Vector3 } from './transform'
 import { Group, type Object3D } from './nodes'
 import { Box3 } from './query'
 import {
-  BufferAttribute,
   BufferGeometry,
   Color,
+  Float32BufferAttribute,
   LineBasicMaterial,
   LineSegments,
   Mesh,
   MeshBasicMaterial
 } from './geometry'
 
-function shape(geometry: BufferGeometry, points: number[] | Float32Array, indices?: number[]) {
-  geometry.setAttribute('position', new BufferAttribute(new Float32Array(points), 3))
+function shape(
+  geometry: BufferGeometry,
+  points: number[] | Float32Array,
+  indices?: number[],
+  colors?: number[]
+) {
+  geometry.setAttribute('position', new Float32BufferAttribute(points, 3))
+  if (colors) geometry.setAttribute('color', new Float32BufferAttribute(colors, 3))
   if (indices) geometry.setIndex(indices)
 }
 export class PlaneGeometry extends BufferGeometry {
@@ -58,7 +64,7 @@ export class EdgesGeometry extends BufferGeometry {
           for (let j = 0; j < 3; j++) out[at++] = a[i * 3 + j]!
           for (let j = 0; j < 3; j++) out[at++] = a[(i | bit) * 3 + j]!
         }
-    this.setAttribute('position', new BufferAttribute(out, 3))
+    shape(this, out)
   }
 }
 export class CylinderGeometry extends BufferGeometry {
@@ -142,21 +148,18 @@ export class GridHelper extends LineSegments<BufferGeometry, LineBasicMaterial> 
       for (let j = 0; j < 4; j++) colors.push(c.r, c.g, c.b)
     }
     const g = new BufferGeometry()
-    shape(g, points)
-    g.setAttribute('color', new BufferAttribute(new Float32Array(colors), 3))
+    shape(g, points, undefined, colors)
     super(g, new LineBasicMaterial({ vertexColors: true }))
   }
 }
 export class AxesHelper extends LineSegments<BufferGeometry, LineBasicMaterial> {
   constructor(size = 1) {
     const g = new BufferGeometry()
-    shape(g, [0, 0, 0, size, 0, 0, 0, 0, 0, 0, size, 0, 0, 0, 0, 0, 0, size])
-    g.setAttribute(
-      'color',
-      new BufferAttribute(
-        new Float32Array([1, 0, 0, 1, 0.6, 0, 0, 1, 0, 0.6, 1, 0, 0, 0, 1, 0, 0.6, 1]),
-        3
-      )
+    shape(
+      g,
+      [0, 0, 0, size, 0, 0, 0, 0, 0, 0, size, 0, 0, 0, 0, 0, 0, size],
+      undefined,
+      [1, 0, 0, 1, 0.6, 0, 0, 1, 0, 0.6, 1, 0, 0, 0, 1, 0, 0.6, 1]
     )
     super(g, new LineBasicMaterial({ vertexColors: true }))
   }

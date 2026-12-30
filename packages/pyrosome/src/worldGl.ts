@@ -1,4 +1,5 @@
 import {
+  clearFrame,
   uploadRows,
   watchContext,
   atlasTexture,
@@ -326,9 +327,7 @@ export function glWorld(
       sync(a)
       bind(1, origin)
       gl.enable(gl.CULL_FACE)
-      gl.depthMask(true)
-      gl.viewport(0, 0, canvas.width, canvas.height)
-      gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT)
+      clearFrame(gl, canvas)
     },
     draw(page, bucket, mode) {
       use(mode)

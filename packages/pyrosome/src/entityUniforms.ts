@@ -1,4 +1,4 @@
-import { wg } from './shader'
+import { wg } from './fallback'
 import type { EntityDraw, EntityMesh } from './entity'
 
 /** One queue write per pass. Single draws borrow the source directly.

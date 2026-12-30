@@ -14,7 +14,14 @@ import {
 import { tryGpu } from './fallback'
 import { perDevice } from './device'
 import { createTarget } from './target'
-import { watchContext, atlasTexture, glSurface, tileAttributes, linkProgram } from './program'
+import {
+  clearFrame,
+  watchContext,
+  atlasTexture,
+  glSurface,
+  tileAttributes,
+  linkProgram
+} from './program'
 
 /** One indexed stream in clip coordinates. Vertex payload is xyz, uv,
  * linear RGB multiplier and a byte with two alpha bits and six tile bits. */
@@ -108,10 +115,8 @@ export function glTiles(canvas: HTMLCanvasElement, lost: () => void): TilePass {
       }
       gl.bufferSubData(gl.ARRAY_BUFFER, 0, vertices, 0, count * 6)
       gl.bufferSubData(gl.ELEMENT_ARRAY_BUFFER, 0, indices)
-      gl.viewport(0, 0, canvas.width, canvas.height)
-      gl.depthMask(true)
       gl.disable(gl.BLEND)
-      gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT)
+      clearFrame(gl, canvas)
       if (solid) gl.drawElements(gl.TRIANGLES, solid, gl.UNSIGNED_INT, 0)
       if (indices.length > solid) {
         gl.enable(gl.BLEND)

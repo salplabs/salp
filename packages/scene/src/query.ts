@@ -1,4 +1,4 @@
-import { Vector3, Vector2, Matrix4 } from './transform'
+import { MathUtils, Vector3, Vector2, Matrix4 } from './transform'
 import { Camera, Object3D, OrthographicCamera } from './nodes'
 import type { Mesh } from './geometry'
 const p = new Vector3(),
@@ -188,8 +188,8 @@ export class Ray {
       offset = v.dot(this.direction),
       projected = v.dot(u),
       den = length - along * along
-    let s = den > 0 ? Math.max(0, Math.min(1, (projected - offset * along) / den)) : 0
-    if (s * along < offset || den <= 0) s = Math.max(0, Math.min(1, projected / (length || 1)))
+    let s = den > 0 ? MathUtils.clamp((projected - offset * along) / den, 0, 1) : 0
+    if (s * along < offset || den <= 0) s = MathUtils.clamp(projected / (length || 1), 0, 1)
     this.at(Math.max(0, s * along - offset), out)
     return w.copy(a).addScaledVector(u, s).distanceToSquared(out)
   }

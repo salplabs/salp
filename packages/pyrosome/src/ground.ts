@@ -1,4 +1,4 @@
-import { wg } from './shader'
+import { wg } from './fallback'
 import {
   varyings,
   fragmentEntry,

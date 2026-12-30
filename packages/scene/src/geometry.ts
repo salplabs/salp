@@ -25,9 +25,6 @@ export class Color {
     this.b = b
     return this
   }
-  setScalar(v: number) {
-    return this.setRGB(v, v, v)
-  }
   setHex(v: number) {
     return this.setRGB(
       linear(((v >> 16) & 255) / 255),
@@ -260,12 +257,11 @@ export class BufferGeometry extends Resource {
   clone() {
     return new BufferGeometry().copy(this)
   }
-  private transform(x: number, y: number, z: number, scale: boolean, q?: Quaternion) {
+  private transform(x: number, y: number, z: number, q?: Quaternion) {
     const a = this.getAttribute('position')
     for (let i = 0; i < a.count; i++) {
       p.fromBufferAttribute(a, i)
       if (q) p.applyQuaternion(q)
-      else if (scale) p.set(p.x * x, p.y * y, p.z * z)
       else p.set(p.x + x, p.y + y, p.z + z)
       a.array[i * 3] = p.x
       a.array[i * 3 + 1] = p.y
@@ -276,13 +272,10 @@ export class BufferGeometry extends Resource {
     return this
   }
   applyQuaternion(q: Quaternion) {
-    return this.transform(0, 0, 0, false, q)
+    return this.transform(0, 0, 0, q)
   }
   translate(x: number, y: number, z: number) {
-    return this.transform(x, y, z, false)
-  }
-  scale(x: number, y: number, z: number) {
-    return this.transform(x, y, z, true)
+    return this.transform(x, y, z)
   }
 }
 const a = new Vector3(),

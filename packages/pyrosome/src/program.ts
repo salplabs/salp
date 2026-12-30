@@ -140,6 +140,13 @@ export function tileAttributes(gl: WebGL2RenderingContext, model = false) {
   for (let i = 0; i < (model ? 4 : 3); i++) gl.enableVertexAttribArray(i)
 }
 
+/** Starts a frame on the whole canvas. */
+export function clearFrame(gl: WebGL2RenderingContext, canvas: HTMLCanvasElement) {
+  gl.viewport(0, 0, canvas.width, canvas.height)
+  gl.depthMask(true)
+  gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT)
+}
+
 // A shared canvas can outlive an individual pass.
 export function watchContext(
   canvas: HTMLCanvasElement,

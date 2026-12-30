@@ -1,5 +1,4 @@
-import { wg } from './shader'
-import { tryGpu } from './fallback'
+import { tryGpu, wg } from './fallback'
 import type { Primitive, PrimitiveDraw } from './primitive'
 /** Float offsets in the shared vertex stream. Keep HDR color, signed UVs and arbitrary rotations. */
 export const BILLBOARD_FIELDS = [
