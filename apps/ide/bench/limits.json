@@ -1,15 +1,15 @@
 {
   "switch tab": {
-    "response": 2,
+    "response": 8.3,
     "frame": 8,
     "work": 24.5,
-    "memory": 1550
+    "memory": 1300
   },
   "switch tab in one folder": {
-    "response": 2,
-    "frame": 7,
+    "response": 8,
+    "frame": 4,
     "work": 22.5,
-    "memory": 700
+    "memory": 450
   },
   "type in the editor": {
     "response": 2,
@@ -24,10 +24,10 @@
     "memory": 10
   },
   "open the palette": {
-    "response": 7,
+    "response": 6,
     "frame": 2.5,
     "work": 26,
-    "memory": 250
+    "memory": 200
   },
   "close the palette": {
     "response": 5,
@@ -39,7 +39,7 @@
     "response": 3.5,
     "frame": 1,
     "work": 3.5,
-    "memory": 195
+    "memory": 150
   },
   "arrow key in the palette": {
     "response": 2.5,
@@ -48,16 +48,16 @@
     "memory": 30
   },
   "switch sidebar view": {
-    "response": 7.5,
-    "frame": 1.5,
-    "work": 14.5,
-    "memory": 150
-  },
-  "toggle the sidebar": {
-    "response": 8.5,
+    "response": 4.5,
     "frame": 1.5,
     "work": 13.5,
-    "memory": 150
+    "memory": 60
+  },
+  "toggle the sidebar": {
+    "response": 8.3,
+    "frame": 1.5,
+    "work": 13.5,
+    "memory": 60
   },
   "toggle the bottom panel": {
     "response": 4.5,
@@ -68,8 +68,32 @@
   "open a menu": {
     "response": 3,
     "frame": 1.5,
+    "work": 12.5,
+    "memory": 500
+  },
+  "open the menu of a file": {
+    "response": 7,
+    "frame": 1.5,
     "work": 15,
+    "memory": 420
+  },
+  "open the menu of a tab": {
+    "response": 8.3,
+    "frame": 3,
+    "work": 28,
     "memory": 900
+  },
+  "open the settings": {
+    "response": 8.3,
+    "frame": 2.5,
+    "work": 28,
+    "memory": 1350
+  },
+  "split the editor": {
+    "response": 11.5,
+    "frame": 17,
+    "work": 35,
+    "memory": 1500
   },
   "scroll the explorer": {
     "response": 2.5,
@@ -95,7 +119,7 @@
     "work": 18,
     "memory": 950
   },
-  "download": 920,
-  "heap": 34,
+  "download": 780,
+  "heap": 29,
   "idle": 1
 }
