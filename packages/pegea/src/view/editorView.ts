@@ -816,6 +816,8 @@ export class EditorView {
       return opener < 0 ? -1 : text.lineAt(opener)
     }
     const indent = indentOf(text, line)
+    // Nothing is around a line without indentation, so there is no need to read those above it.
+    if (indent <= 0) return -1
     for (let above = line - 1; above >= Math.max(0, line - mostLines); above--) {
       const outer = indentOf(text, above)
       if (outer >= 0 && outer < indent) return above
@@ -1042,8 +1044,14 @@ export class EditorView {
     const { pinned } = this.rows
     pinned.first = pinned.last = -1
     let line = layout.lineAt(from)
+    // An edit can leave a line with far fewer rows than it had. Then another one is here, and all
+    // rows between the two would be planned.
+    if (this.#columns)
+      for (let last = -1; line !== last; line = layout.lineAt(from)) {
+        last = line
+        layout.setRows(line, this.#rowCount(line))
+      }
     let top = layout.topOf(line)
-    if (this.#columns) layout.setRows(line, this.#rowCount(line))
     const firstSegment = Math.max(
       0,
       Math.min(Math.floor((from - top) / lineHeight), layout.rowsOf(line) - 1)

@@ -76,7 +76,10 @@ export function clampSelection(selection: Selection, length: number): Selection 
 }
 
 /** Map positions in ascending order, including within backwards ranges. */
-function mapOrdered({ ranges, main }: Selection, map: (position: number) => number): Selection {
+export function mapOrdered(
+  { ranges, main }: Selection,
+  map: (position: number) => number
+): Selection {
   return createSelection(
     ranges.map(range => oriented(range, map(rangeFrom(range)), map(rangeTo(range)))),
     main

@@ -4,7 +4,7 @@ import { json } from '../language/json'
 import { MarkBuffer, MarkSet } from '../marks/markSet'
 import { CHUNK_SIZE, Text } from '../text/text'
 import { applyChanges, invertChanges, type Change } from './changes'
-import { deleteBackward, insertText, replaceSelections, typeText } from './commands'
+import { deleteBackward, deleteTo, insertText, replaceSelections, typeText } from './commands'
 import { EditorDocument, type Update } from './document'
 import { EditorModel } from './editorModel'
 import { singleSelection } from './selection'
@@ -174,9 +174,9 @@ it.each([json, javascript])(
       return (seed >>> 8) % limit
     }
     const pieces = ['', '/*', '*/', '//\n', '\\', '"', '🙂', '`', '${', '}', '[]']
-    const lengths = [0, 0, 1, 2, 63, 64, 65]
+    const lengths = [0, 0, 1, 2, 65, 1024, 1025]
     const nextLength = () => lengths[next(lengths.length)]!
-    const document = new EditorDocument('{"a": [1, "🙂"]} /*x*/\n'.repeat(4000), language)
+    const document = new EditorDocument('{"a": [1, "🙂"]} /*x*/\n'.repeat(12000), language)
     const model = new EditorModel(document)
     const updates: Update[] = []
     document.subscribe(update => updates.push(update))
@@ -227,6 +227,39 @@ it.each([json, javascript])(
     model.dispose()
   }
 )
+
+it('undoes what several carets typed or deleted in a row as one change each', () => {
+  // Next to each other, one character apart, and at both ends.
+  const source = 'abcdefghijklmnopqrstuvwxyz'
+  const places = [0, 5, 6, 8, 15, 26]
+  const ranges = places.map(at => ({ anchor: at, head: at }))
+  const bursts: Record<string, (model: EditorModel) => void> = {
+    type: model => insertText(model, 'é'),
+    'delete backward': model => deleteBackward(model),
+    'delete forward': model => deleteTo(model, at => Math.min(at + 1, model.text.length))
+  }
+  for (const [name, run] of Object.entries(bursts)) {
+    const model = new EditorModel(new EditorDocument(source))
+    const updates: Update[] = []
+    model.select({ ranges, main: 2 })
+    const { selection } = model
+    for (let count = 0; count < 4; count++) run(model)
+    const after = model.text.toString()
+    const unsubscribe = model.document.subscribe(update => updates.push(update))
+    while (model.undo());
+    expect(model.text.toString(), name).toBe(source)
+    expect(model.selection, name).toEqual(selection)
+    if (name === 'type') {
+      expect(updates).toHaveLength(1)
+      expect(updates[0]!.changes).toHaveLength(places.length)
+    }
+    while (model.redo());
+    expect(model.text.toString(), name).toBe(after)
+    for (const update of updates) expect(replay(update).toString()).toBe(update.after.toString())
+    unsubscribe()
+    model.dispose()
+  }
+})
 
 it('restores a single caret inside a JSON brace pair after deleting and undoing', () => {
   const model = new EditorModel(new EditorDocument('🙂 ', json))
