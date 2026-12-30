@@ -82,8 +82,8 @@ without a JavaScript module scheduler inside Salp.
 The standalone API remains usable without a database. `bundle_with_compiler`
 accepts a host query adapter: the retained Salp session supplies its existing
 `SourceCapture`, while filesystem observations stay in the asynchronous prepare
-phase. `ModuleOptions::compile`, `emit_bundle_with_chunks`, `native_chunk_inputs` and
-`emit_chunk` operate on owned values. The database retains module/entry/chunk
+phase. `emit_bundle_with_queries` borrows the prepared input and takes an optional
+`ChunkQuery` for native chunks. The database retains module/entry/chunk
 input identities and updates them through Salsa setters, so watch edits reuse
 unchanged compilation and native emission without accumulating a new interned
 chunk key for every source revision. Native emission requests use local route

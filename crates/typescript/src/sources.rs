@@ -820,17 +820,34 @@ fn string_literals<'a>(
         struct Regexps<'s>(&'s mut Vec<Span>);
         impl<'a> Visit<'a> for Regexps<'_> {
             fn visit_expression(&mut self, mut expr: &Expression<'a>) {
-                // A flat operator chain can have an arbitrarily deep left
-                // spine. Walk it iteratively, visiting right operands first.
-                // All skipped spans are sorted together below.
+                // A flat chain of operators, lookups or calls can have an
+                // arbitrarily deep left spine. Spans are sorted at the end.
                 loop {
-                    let (left, right) = match expr {
-                        Expression::BinaryExpression(e) => (&e.left, &e.right),
-                        Expression::LogicalExpression(e) => (&e.left, &e.right),
+                    expr = match expr {
+                        Expression::BinaryExpression(e) => {
+                            self.visit_expression(&e.right);
+                            &e.left
+                        }
+                        Expression::LogicalExpression(e) => {
+                            self.visit_expression(&e.right);
+                            &e.left
+                        }
+                        Expression::CallExpression(e) => {
+                            if let Some(types) = &e.type_arguments {
+                                self.visit_ts_type_parameter_instantiation(types);
+                            }
+                            self.visit_arguments(&e.arguments);
+                            &e.callee
+                        }
+                        Expression::ComputedMemberExpression(e) => {
+                            self.visit_expression(&e.expression);
+                            &e.object
+                        }
+                        Expression::StaticMemberExpression(e) => &e.object,
+                        Expression::PrivateFieldExpression(e) => &e.object,
+                        Expression::TSNonNullExpression(e) => &e.expression,
                         _ => return walk::walk_expression(self, expr),
                     };
-                    self.visit_expression(right);
-                    expr = left;
                 }
             }
 
@@ -1089,6 +1106,22 @@ mod tests {
 import data from "./real.json";"#,
             " + x".repeat(30_000),
             " || y".repeat(30_000),
+        );
+        let names = string_literals("main.ts", &source)
+            .map(|(_, literal)| literal)
+            .collect::<Vec<_>>();
+        assert_eq!(names, ["./real.json"]);
+    }
+
+    #[test]
+    fn regexp_scan_handles_long_call_and_member_chains() {
+        let source = format!(
+            r#"// "
+const a = obj{}[/\"/.source](/\"/);
+import data from "./real.json";"#,
+            // Oxc's debug-only pointer checker walks every node recursively
+            // before returning the AST. Exercise the full chain in release.
+            ".prop[key]()".repeat(if cfg!(debug_assertions) { 2_000 } else { 30_000 }),
         );
         let names = string_literals("main.ts", &source)
             .map(|(_, literal)| literal)
