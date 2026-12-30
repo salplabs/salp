@@ -1819,6 +1819,58 @@ mod tests {
         assert_eq!(scheduler.take_submitted().len(), 1, "the sweep still ran");
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn an_edit_overtakes_an_index_build_that_has_not_started() {
+        use std::sync::{mpsc, Mutex, OnceLock};
+        static GATE: OnceLock<(mpsc::Sender<()>, Mutex<mpsc::Receiver<()>>)> = OnceLock::new();
+        fn delayed(job: IndexJob) -> IndexResult {
+            let (taken, go) = GATE.get().unwrap();
+            let _ = taken.send(());
+            // A closed gate lets every later build through.
+            let _ = go.lock().unwrap().recv();
+            run_index(job)
+        }
+        let limit = Duration::from_secs(60);
+        let (taken, is_taken) = mpsc::channel();
+        let (go, wait) = mpsc::channel();
+        assert!(GATE.set((taken, Mutex::new(wait))).is_ok());
+        let mut analysis = entity_project();
+        let mut scheduler = WorkspaceDiagnosticScheduler::default();
+        scheduler.enable_with_workers(1);
+        scheduler.index = Some(Worker::spawn(
+            "salp-lsp-test-index",
+            delayed,
+            scheduler.wake.clone(),
+        ));
+        scheduler.poll(&analysis, true, true, None, Encoding::Value);
+        is_taken.recv_timeout(limit).unwrap();
+        let stale = scheduler.indexing.expect("a build is waiting");
+        let (done, finished) = mpsc::channel();
+        std::thread::spawn(move || {
+            redeclare(&mut analysis, &mut scheduler, "b");
+            let _ = done.send((analysis, scheduler));
+        });
+        let (analysis, mut scheduler) = finished
+            .recv_timeout(limit)
+            .expect("the edit waited for a build that had not started");
+        assert_ne!(stale, analysis.project_revision());
+        // The overtaken build answers without marking any revision as built.
+        go.send(()).unwrap();
+        is_taken.try_iter().for_each(drop);
+        let start = Instant::now();
+        while scheduler.indexing == Some(stale) && start.elapsed() < limit {
+            scheduler.poll(&analysis, true, true, None, Encoding::Value);
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        assert_eq!(scheduler.indexed, None);
+        assert_eq!(scheduler.indexing, Some(analysis.project_revision()));
+        drop(go);
+        drain(&mut scheduler, &analysis);
+        assert_eq!(scheduler.indexed, Some(analysis.project_revision()));
+        assert_eq!(scheduler.take_submitted().len(), 1, "the sweep ran");
+    }
+
     #[test]
     fn sweeps_stop_waiting_for_an_index_worker_that_never_answers() {
         fn die(_: IndexJob) -> IndexResult {

@@ -117,24 +117,17 @@ pub(crate) fn analyze_paths(analysis: &Analysis, paths: &[String]) -> Vec<FileFi
         .expect("an unshared analysis is never revoked")
 }
 
-/// Revocable access to an analysis' database for a pending lint.
-///
-/// Prepared lint jobs hold no database handle; a worker checks one out per
-/// file. Before the analysis writes its database it revokes every lease, so
-/// the write only waits for files already being analyzed, and salsa cancels
-/// those.
-pub(crate) struct LintLease {
+/// A queued read releases its handle before a write. Salsa only has to
+/// cancel workers that have actually started.
+pub(crate) struct ReadLease {
     db: Mutex<Option<SalpDatabase>>,
-    services: Arc<JobServices>,
     revoked: Arc<AtomicBool>,
 }
 
-impl LintLease {
-    pub(crate) fn new(context: JobContext) -> Self {
-        let JobContext { db, services } = context;
+impl ReadLease {
+    pub(crate) fn new(db: SalpDatabase) -> Self {
         Self {
             db: Mutex::new(Some(db)),
-            services,
             revoked: Arc::new(AtomicBool::new(false)),
         }
     }
@@ -142,23 +135,38 @@ impl LintLease {
     pub(crate) fn revoke(&self) {
         self.revoked
             .store(true, std::sync::atomic::Ordering::Release);
-        self.lock_db().take();
+        self.take();
     }
 
+    pub(crate) fn take(&self) -> Option<SalpDatabase> {
+        self.lock_db().take()
+    }
+
+    fn lock_db(&self) -> std::sync::MutexGuard<'_, Option<SalpDatabase>> {
+        self.db
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+}
+
+/// Multi-file workers also need the language services. An index build
+/// consumes its handle once and never needs to capture these services.
+pub(crate) struct JobLease {
+    pub(crate) read: Arc<ReadLease>,
+    pub(crate) services: Arc<JobServices>,
+}
+
+impl JobLease {
     pub(crate) fn is_revoked(&self) -> bool {
-        self.revoked.load(std::sync::atomic::Ordering::Acquire)
+        self.read.revoked.load(std::sync::atomic::Ordering::Acquire)
     }
 
     pub(crate) fn revoked_flag(&self) -> Arc<AtomicBool> {
-        Arc::clone(&self.revoked)
-    }
-
-    pub(crate) fn services(&self) -> &Arc<JobServices> {
-        &self.services
+        Arc::clone(&self.read.revoked)
     }
 
     pub(crate) fn checkout_db(&self) -> Option<SalpDatabase> {
-        self.lock_db().clone()
+        self.read.lock_db().clone()
     }
 
     pub(crate) fn checkout(&self) -> Option<JobContext> {
@@ -166,12 +174,6 @@ impl LintLease {
             db: self.checkout_db()?,
             services: Arc::clone(&self.services),
         })
-    }
-
-    fn lock_db(&self) -> std::sync::MutexGuard<'_, Option<SalpDatabase>> {
-        self.db
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 }
 
@@ -188,7 +190,7 @@ struct PendingFile {
 /// [`LintJobs::run`] returns `None` when the analysis was edited meanwhile;
 /// prepare again against the new revision.
 pub struct LintJobs {
-    lease: Arc<LintLease>,
+    lease: JobLease,
     files: Vec<PendingFile>,
 }
 
@@ -245,7 +247,7 @@ impl LintJobs {
 /// One file's diagnostics using shared services and a pre-fetched project index,
 /// checking out `SalpDatabase` only for the short Salsa snapshot step.
 fn finish_with(
-    lease: &LintLease,
+    lease: &JobLease,
     project_index: Option<&Arc<salp_bedrock::BedrockProjectIndex>>,
     mcfunction_schema: &crate::mcfunction::McfunctionSchemaTable,
     pending: PendingFile,
@@ -261,7 +263,7 @@ fn finish_with(
         file,
     } = pending;
     let findings = run_project_batch_file(
-        lease.services(),
+        &lease.services,
         || lease.checkout_db(),
         lease.revoked_flag(),
         project_index,
@@ -278,10 +280,8 @@ fn finish_with(
     })
 }
 
-fn fetch_project_index(
-    lease: &LintLease,
-) -> Option<Option<Arc<salp_bedrock::BedrockProjectIndex>>> {
-    let Some(workspace) = lease.services().workspace else {
+fn fetch_project_index(lease: &JobLease) -> Option<Option<Arc<salp_bedrock::BedrockProjectIndex>>> {
+    let Some(workspace) = lease.services.workspace else {
         return Some(None);
     };
     let db = lease.checkout_db()?;
@@ -298,7 +298,7 @@ type IndexedPendingFile = (usize, PendingFile);
 /// Batch script files in one TypeScript worker round trip so pack
 /// workers never stall waiting behind the single-threaded script checker.
 fn finish_scripts(
-    lease: &LintLease,
+    lease: &JobLease,
     project_index: Option<&Arc<salp_bedrock::BedrockProjectIndex>>,
     scripts: Vec<IndexedPendingFile>,
     abort: Option<Arc<AtomicBool>>,
@@ -314,7 +314,7 @@ fn finish_scripts(
         .map(|(_, pending)| (pending.uri.as_str(), pending.source.as_ref()))
         .collect();
     let findings_batch = run_script_batch(
-        lease.services(),
+        &lease.services,
         project_index,
         &refs,
         lease.revoked_flag(),
@@ -354,14 +354,13 @@ fn partition_scripts(
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-fn run_files(lease: &LintLease, files: Vec<PendingFile>) -> Option<Vec<FileFindings>> {
+fn run_files(lease: &JobLease, files: Vec<PendingFile>) -> Option<Vec<FileFindings>> {
     use std::sync::atomic::Ordering;
 
     let total = files.len();
     let project_index = fetch_project_index(lease)?;
-    let mcfunction_schema = crate::mcfunction::McfunctionSchemaTable::for_catalog(
-        lease.services().mcfunction.catalog(),
-    );
+    let mcfunction_schema =
+        crate::mcfunction::McfunctionSchemaTable::for_catalog(lease.services.mcfunction.catalog());
     let (script_files, other_files) = partition_scripts(files);
     if other_files.is_empty() {
         let mut results = finish_scripts(lease, project_index.as_ref(), script_files, None)?;
@@ -451,11 +450,10 @@ fn run_files(lease: &LintLease, files: Vec<PendingFile>) -> Option<Vec<FileFindi
 }
 
 #[cfg(target_arch = "wasm32")]
-fn run_files(lease: &LintLease, files: Vec<PendingFile>) -> Option<Vec<FileFindings>> {
+fn run_files(lease: &JobLease, files: Vec<PendingFile>) -> Option<Vec<FileFindings>> {
     let project_index = fetch_project_index(lease)?;
-    let mcfunction_schema = crate::mcfunction::McfunctionSchemaTable::for_catalog(
-        lease.services().mcfunction.catalog(),
-    );
+    let mcfunction_schema =
+        crate::mcfunction::McfunctionSchemaTable::for_catalog(lease.services.mcfunction.catalog());
     let (script_files, other_files) = partition_scripts(files);
     let mut results = finish_scripts(lease, project_index.as_ref(), script_files, None)?;
     for (index, file) in other_files {

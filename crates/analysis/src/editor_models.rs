@@ -6,7 +6,7 @@ use std::sync::{
 
 use crate::queries::{json_editor_model, JsonEditorModel, JsonEditorModelOptions, SourceFile};
 
-use crate::{analysis::Analysis, batch::LintLease, Language};
+use crate::{analysis::Analysis, batch::JobLease, Language};
 
 pub const MAX_MODEL_POINTERS: usize = 64;
 pub const MAX_MODEL_NODES: usize = 8192;
@@ -26,7 +26,7 @@ pub enum JsonEditorModelError {
 }
 
 pub struct JsonEditorModelJob {
-    lease: Arc<LintLease>,
+    lease: JobLease,
     uri: String,
     source: Option<crate::documents::DocumentStamp>,
     revision: u64,

@@ -621,8 +621,12 @@ pub(crate) fn run_script_batch(
 /// Builds the project index for one revision on a worker, so the actor's
 /// next [`Analysis::sweep_inputs`] reads it from the memo instead of folding
 /// every file's facts while requests wait.
+///
+/// Until it starts, the job holds only a lease on the database. A write
+/// revokes the lease instead of waiting for the job, which then reports an
+/// incomplete build.
 pub struct IndexJob {
-    db: SalpDatabase,
+    lease: Arc<crate::batch::ReadLease>,
     input: ProjectWorkspaceInput,
     revision: u64,
 }
@@ -630,20 +634,26 @@ pub struct IndexJob {
 pub struct IndexResult {
     /// Project revision the index was built for.
     pub revision: u64,
-    /// False when an input write cancelled the build.
+    /// False when an input write revoked or cancelled the build.
     pub complete: bool,
 }
 
 pub fn run_index(job: IndexJob) -> IndexResult {
     let IndexJob {
-        db,
+        lease,
         input,
         revision,
     } = job;
-    let complete = salsa::Cancelled::catch(std::panic::AssertUnwindSafe(|| {
-        salp_bedrock::index_queries::project_declarations(&db, input);
-    }))
-    .is_ok();
+    // A write that finds the lease empty waits for this handle alone, which
+    // Salsa cancels.
+    let db = lease.take();
+    drop(lease);
+    let complete = db.is_some_and(|db| {
+        salsa::Cancelled::catch(std::panic::AssertUnwindSafe(|| {
+            salp_bedrock::index_queries::project_declarations(&db, input);
+        }))
+        .is_ok()
+    });
     IndexResult { revision, complete }
 }
 
@@ -712,9 +722,10 @@ pub fn run_semantic_tokens(job: SemanticJob) -> SemanticResult {
 
 impl Analysis {
     pub fn prepare_index(&self) -> Option<IndexJob> {
+        let input = self.project.as_ref()?.input;
         Some(IndexJob {
-            db: self.db.clone(),
-            input: self.project.as_ref()?.input,
+            lease: self.register_read(self.db.clone()),
+            input,
             revision: self.project_revision(),
         })
     }
@@ -892,6 +903,10 @@ mod read_lease_tests {
         );
     }
 }
+
+#[cfg(test)]
+#[path = "index_job_tests.rs"]
+mod index_job_tests;
 
 #[cfg(test)]
 #[path = "cancellation_probe.rs"]

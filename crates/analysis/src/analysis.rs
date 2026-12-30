@@ -18,7 +18,7 @@ use salp_project_config::RuleSet;
 use salsa::Setter;
 use web_time::Instant;
 
-use crate::batch::LintLease;
+use crate::batch::{JobLease, ReadLease};
 use crate::diagnostics::{document_findings, DiagnosticsContext};
 use crate::documents::{uri_path_string, Document, DocumentInput, DocumentSnapshot, Language};
 use crate::jobs::JobContext;
@@ -67,8 +67,9 @@ pub struct Analysis {
     pub(crate) transformers: Arc<[TransformerInfo]>,
     /// `salp.check.rules` severity overrides applied to every published diagnostic.
     pub(crate) rules: Arc<RuleSet>,
-    /// Database leases of prepared lint runs, revoked before every write.
-    lint_leases: std::sync::Mutex<Vec<std::sync::Weak<LintLease>>>,
+    /// Database leases of prepared lint runs, model reads and index builds,
+    /// revoked before every write.
+    read_leases: std::sync::Mutex<Vec<std::sync::Weak<ReadLease>>>,
     pub(crate) documents: BTreeMap<String, Document>,
     pub(crate) scripts: crate::typescript::ScriptCache,
     /// Index warmup left for idle polls on threadless hosts.
@@ -122,7 +123,7 @@ impl Analysis {
         store: Arc<salp_source::ArtifactStore>,
         editor: Option<String>,
     ) {
-        self.revoke_lint_leases();
+        self.revoke_read_leases();
         self.artifact_editor = editor;
         match salp_source::SharedArtifacts::try_get(&self.db) {
             Some(shared) => {
@@ -160,7 +161,7 @@ impl Analysis {
             transformers: load_transformers().into(),
             languages: Languages::bundled(),
             rules: Arc::default(),
-            lint_leases: Default::default(),
+            read_leases: Default::default(),
             documents: BTreeMap::new(),
             scripts: Default::default(),
             index_warmup: None,
@@ -172,20 +173,24 @@ impl Analysis {
     }
 
     /// A revocable database handle for a lint prepared on this analysis.
-    pub(crate) fn lease_for_lint(&self) -> Arc<LintLease> {
+    pub(crate) fn lease_for_lint(&self) -> JobLease {
         self.lease_for_read(None, true)
     }
 
     /// For the document at `uri`, or for any files of the project. Model jobs
     /// omit unrelated script sources; lint retains its script snapshot.
-    pub(crate) fn lease_for_read(
-        &self,
-        uri: Option<&str>,
-        include_scripts: bool,
-    ) -> Arc<LintLease> {
-        let lease = Arc::new(LintLease::new(JobContext::new(self, uri, include_scripts)));
+    pub(crate) fn lease_for_read(&self, uri: Option<&str>, include_scripts: bool) -> JobLease {
+        let JobContext { db, services } = JobContext::new(self, uri, include_scripts);
+        JobLease {
+            read: self.register_read(db),
+            services,
+        }
+    }
+
+    pub(crate) fn register_read(&self, db: SalpDatabase) -> Arc<ReadLease> {
+        let lease = Arc::new(ReadLease::new(db));
         let mut leases = self
-            .lint_leases
+            .read_leases
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
         leases.retain(|lease| lease.strong_count() > 0);
@@ -193,12 +198,12 @@ impl Analysis {
         lease
     }
 
-    /// A database write waits for every handle. Revoke lint leases first so
+    /// A database write waits for every handle. Revoke queued reads first so
     /// it only waits for files being analyzed, which salsa then cancels.
-    fn revoke_lint_leases(&self) {
+    fn revoke_read_leases(&self) {
         let leases = std::mem::take(
             &mut *self
-                .lint_leases
+                .read_leases
                 .lock()
                 .unwrap_or_else(|poisoned| poisoned.into_inner()),
         );
@@ -218,7 +223,7 @@ impl Analysis {
         due: Instant,
         opening: bool,
     ) -> DocumentInput {
-        self.revoke_lint_leases();
+        self.revoke_read_leases();
         if let Some(project) = self.project.as_mut() {
             if let Some(path) = project.editor_path(uri).filter(|path| !path.is_empty()) {
                 if let Some(file) = self.detached.remove(uri) {
@@ -260,7 +265,7 @@ impl Analysis {
     /// promotion so the identity doesn't keep obsolete source bytes.
     pub(crate) fn release_detached(&mut self, uri: &str) {
         if let Some(&file) = self.detached.get(uri) {
-            self.revoke_lint_leases();
+            self.revoke_read_leases();
             file.set_revision(&mut self.db).to("".into());
             salp_source::set_parse_base(&mut self.db, file, None);
         }
@@ -307,7 +312,7 @@ impl Analysis {
         snapshot: WorkspaceSnapshot,
         config_only: bool,
     ) -> Result<(), AnalysisError> {
-        self.revoke_lint_leases();
+        self.revoke_read_leases();
 
         let snapshot = snapshot.normalized();
         let config = {
@@ -385,7 +390,7 @@ impl Analysis {
         if self.languages == languages {
             return false;
         }
-        self.revoke_lint_leases();
+        self.revoke_read_leases();
         let redetect = !self.languages.same_languages(&languages);
         self.languages = languages;
         let uris = if redetect {
@@ -433,7 +438,7 @@ impl Analysis {
 
     /// Point the requires/catalog inputs and the language services at `config`.
     fn apply_project_config(&mut self, config: &ProjectConfig) {
-        self.revoke_lint_leases();
+        self.revoke_read_leases();
         if *self.rules != config.rules {
             self.rules = Arc::new(config.rules.clone());
         }
@@ -510,7 +515,7 @@ impl Analysis {
                 let text = document.text.clone();
                 let path = path.to_owned();
                 // Saving can clear the input's unsaved flag: a write.
-                self.revoke_lint_leases();
+                self.revoke_read_leases();
                 let project = self.project.as_mut().expect("checked above");
                 project.set_saved(&mut self.db, path, text);
                 false
@@ -536,7 +541,7 @@ impl Analysis {
             return false;
         }
         let path = path.clone();
-        self.revoke_lint_leases();
+        self.revoke_read_leases();
         let project = self.project.as_mut().expect("checked above");
         if let Some(other) = surviving.and_then(|uri| self.documents.get(&uri)) {
             project.set_overlay(&mut self.db, path, other.text.clone(), None, Instant::now());
@@ -556,7 +561,7 @@ impl Analysis {
         let mut changed = project.has_due();
         let extensions_changed = changed && project.has_transformer_changes();
         if changed {
-            self.revoke_lint_leases();
+            self.revoke_read_leases();
             let project = self.project.as_mut().expect("checked above");
             changed = project.commit_due(&mut self.db, deadline);
         }
@@ -598,6 +603,7 @@ impl Analysis {
 
     /// See [`Project::set_build`].
     pub(crate) fn set_build(&mut self, outputs: Option<&[salp_source::EffectiveOutput]>) {
+        self.revoke_read_leases();
         if let Some(project) = self.project.as_mut() {
             project.set_build(&mut self.db, outputs);
             self.bump_project_revision(0);
@@ -624,14 +630,14 @@ impl Analysis {
         }
         let state = store.output_state(self.artifact_editor.as_deref());
         if project.accept_effective(&state.latest, self.artifact_editor.as_deref()) {
-            self.revoke_lint_leases();
+            self.revoke_read_leases();
             let project = self.project.as_mut().expect("checked above");
             return project.replace_effective(&mut self.db, &state);
         }
         if !project.follow_outputs(&state) {
             return false;
         }
-        self.revoke_lint_leases();
+        self.revoke_read_leases();
         let project = self.project.as_mut().expect("checked above");
         project.publish_build(&mut self.db)
     }
@@ -1145,7 +1151,7 @@ impl Analysis {
         source: Option<salp_json::Revision>,
         revision: Option<u64>,
     ) -> bool {
-        self.revoke_lint_leases();
+        self.revoke_read_leases();
         let relative = normalize_slashes(relative_path.trim_start_matches('/'));
         if relative.is_empty() {
             return false;
@@ -1222,7 +1228,7 @@ impl Analysis {
         bytes: Option<Arc<[u8]>>,
         revision: Option<u64>,
     ) -> bool {
-        self.revoke_lint_leases();
+        self.revoke_read_leases();
         let Some(project) = self.project.as_mut() else {
             return false;
         };
