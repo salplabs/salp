@@ -1,3 +1,4 @@
+import { gzipSync } from 'node:zlib'
 import { describe, expect, it, beforeEach, afterEach, vi } from 'vite-plus/test'
 import { PROTOCOL_VERSION } from '@salpland/protocol'
 import {
@@ -67,6 +68,26 @@ describe('wasmArtifacts', () => {
     expect(artifacts.world).toHaveBeenCalledTimes(1)
     expect(fetch).toHaveBeenCalledTimes(1)
     expect(artifacts.data).toHaveBeenCalledTimes(2)
+  })
+
+  it('streams the compressed engine directly in a worker without a page or Cache Storage', async () => {
+    const urls = await import('@salpland/salp-wasm/wasm-urls')
+    const url = WORKSPACE_WASM_URL + '.gz'
+    vi.spyOn(urls, 'workspaceWasmUrl', 'get').mockReturnValue(url)
+    try {
+      const bytes = new Uint8Array([0, 97, 115, 109, 1, 0, 0, 0])
+      vi.stubGlobal(
+        'fetch',
+        vi.fn(async input => new Response(input === url ? new Uint8Array(gzipSync(bytes)) : bytes))
+      )
+      artifacts.workspace.mockImplementationOnce(async response => {
+        await WebAssembly.compileStreaming(response)
+      })
+      await loadWorkspaceWasm()
+      expect(fetch).toHaveBeenCalledWith(url)
+    } finally {
+      vi.restoreAllMocks()
+    }
   })
 
   it('uses the shared engine without making a second workspace request', async () => {

@@ -48,6 +48,9 @@ const FEATURES = [
 // shrinks the module. Keep hot Rust code and its inlining decisions intact.
 export const OPTIMIZE = [
   ...FEATURES,
+  // Remove redundant jumps and the empty blocks they leave before comparing functions.
+  '--remove-unused-brs',
+  '--vacuum',
   '--duplicate-function-elimination',
   '--remove-unused-module-elements',
   '--converge'

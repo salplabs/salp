@@ -49,4 +49,4 @@ On macOS, `/usr/bin/time -l` reports peak RSS in bytes. Run fresh processes in a
 
 `node .github/scripts/cli-size.mjs` measures the linked executable and its code section on Apple Silicon. The linker map attributes inlined code to the caller. Check the whole executable as well as each crate. Rust archives include metadata and unused functions, so their file sizes are a poor estimate of shipped code.
 
-`node packages/salp-wasm/scripts/build.mjs build --release` checks the startup and deferred engines, their combined size, the world engine and the standalone Molang compiler. Raw WebAssembly and compressed transfer size answer different questions. Keep both visible when evaluating changes to embedded data.
+`node packages/salp-wasm/scripts/build.mjs build --release` checks the single workspace engine, the world engine and the standalone Molang compiler. Raw WebAssembly and compressed transfer size answer different questions. Keep both visible when evaluating changes to embedded data.

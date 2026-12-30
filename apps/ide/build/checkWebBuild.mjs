@@ -171,7 +171,9 @@ function checkWebBuild(ide, site) {
     'site build must not own world-preview textures'
   )
   assert.equal(
-    files(site).some(path => /(?:salp_wasm_[\w.-]+\.wasm|salp-bedrock-[\w.-]+\.bin)$/.test(path)),
+    files(site).some(path =>
+      /(?:salp_wasm_[\w.-]+\.wasm(?:\.gz)?|salp-bedrock-[\w.-]+\.bin)$/.test(path)
+    ),
     false,
     'site must not ship IDE engines or Bedrock bundles'
   )

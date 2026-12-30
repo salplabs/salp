@@ -11,7 +11,12 @@ import {
   shouldUseDurableAssetCache,
   WASM_ASSET_CACHE
 } from './durableAssetCache'
-import { installWasmShareReceiver, requestWorkspaceModule, wasmFetchLock } from './wasmModuleShare'
+import {
+  installWasmShareReceiver,
+  requestWorkspaceModule,
+  wasmFetchLock,
+  wasmResponse
+} from './wasmModuleShare'
 import { assertProtocol, HostFailure, hostErrorFromUnknown, type HostCapability } from './protocol'
 /**
  * Lazy WASM artifact loaders (architecture Step 7 / Phase 2).
@@ -98,18 +103,19 @@ async function instantiateArtifact(kind: ArtifactKind, wasm: WasmArtifactModule)
 }
 
 async function loadOwnArtifact(kind: ArtifactKind, wasm: WasmArtifactModule): Promise<void> {
+  const url = await resolveWasmAssetUrl(kind)
   if (!shouldUseDurableAssetCache()) {
-    await wasm.default()
+    if (url.endsWith('.wasm.gz')) await wasm.default(wasmResponse(url, await fetch(url)))
+    else await wasm.default()
     return
   }
-  const url = await resolveWasmAssetUrl(kind)
   const lockName = wasmFetchLock(kind)
 
   const instantiateFromCache = async (forceNetwork: boolean): Promise<void> => {
     await consumeDurableAssetResponse({
       waitForPersistence: true,
       consume: async response => {
-        await wasm.default(response)
+        await wasm.default(wasmResponse(url, response))
       },
       cacheName: WASM_ASSET_CACHE,
       url,

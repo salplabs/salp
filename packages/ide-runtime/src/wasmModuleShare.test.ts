@@ -1,3 +1,4 @@
+import { gzipSync } from 'node:zlib'
 import { afterEach, beforeEach, expect, it, vi } from 'vite-plus/test'
 
 const MAIN = 'https://example.test/assets/salp_wasm_workspace_bg.wasm'
@@ -85,4 +86,33 @@ it('allows a new worker to retry after an invalid module', async () => {
   expect(await (await spawn(page)).requestWorkspaceModule()).toBeNull()
   expect(await (await spawn(page)).requestWorkspaceModule()).toBeInstanceOf(WebAssembly.Module)
   expect(fetchMock).toHaveBeenCalledTimes(2)
+})
+
+it('compiles a gzip workspace stream from the web build and keeps the compressed bytes offline', async () => {
+  const url = MAIN + '.gz'
+  vi.doMock('@salpland/salp-wasm/wasm-urls', () => ({ workspaceWasmUrl: url }))
+  const { installMemoryCaches } = await import('./test/cacheStorage')
+  const cache = await import('./durableAssetCache')
+  installMemoryCaches('withDelete')
+  cache.setDurableAssetCacheTestOverride(true)
+  const bytes = new Uint8Array(gzipSync(EMPTY_WASM))
+  const fetchMock = vi.fn(async () => new Response(bytes))
+  vi.stubGlobal('fetch', fetchMock)
+  try {
+    const page = await import('./wasmModuleShare')
+    expect(await (await spawn(page)).requestWorkspaceModule()).toBeInstanceOf(WebAssembly.Module)
+    await vi.waitFor(async () => {
+      expect(await cache.matchDurableAsset(cache.WASM_ASSET_CACHE, url)).toEqual(bytes)
+    })
+    const reopened = await import('./wasmModuleShare')
+    const nextCache = await import('./durableAssetCache')
+    nextCache.setDurableAssetCacheTestOverride(true)
+    expect(await (await spawn(reopened)).requestWorkspaceModule()).toBeInstanceOf(
+      WebAssembly.Module
+    )
+    expect(fetchMock).toHaveBeenCalledOnce()
+  } finally {
+    vi.doUnmock('@salpland/salp-wasm/wasm-urls')
+    cache.setDurableAssetCacheTestOverride(undefined)
+  }
 })

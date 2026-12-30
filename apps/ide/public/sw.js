@@ -10,7 +10,7 @@ function isPreservedCache(key) {
 function isHashedSalpAsset(url) {
   const path = url.pathname
   // Only content-hashed Salp artifacts — never bare `.wasm` (third-party / unhashed).
-  return /salp-bedrock-[\w.-]+\.bin$/.test(path) || /salp_wasm_[\w.-]+\.wasm$/.test(path)
+  return /salp-bedrock-[\w.-]+\.bin$/.test(path) || /salp_wasm_[\w.-]+\.wasm(?:\.gz)?$/.test(path)
 }
 
 /** Cache population is opportunistic, but must outlive the response handler. */

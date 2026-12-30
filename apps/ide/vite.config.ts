@@ -10,6 +10,7 @@ import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { agentServer } from './build/agentServer.ts'
 import { checkPegeaRegistrations, startupPreloads } from './build/pegeaChunks.ts'
+import { webAssetName, webWasm } from './build/webWasm.ts'
 import { solidIcons } from './build/solidIcons.mjs'
 import { inlineStartupScripts } from './build/inlineStartupAssets.mjs'
 
@@ -72,6 +73,7 @@ const desktopBuild = process.env.SALP_DESKTOP_BUILD === '1'
 export default defineConfig(({ mode, command }) => ({
   plugins: [
     deviceLiterals,
+    !desktopBuild && webWasm(),
     // Icon literals must be owned before the Solid compiler lowers their JSX props.
     solidIcons({ root }),
     bundledNotices({ root: join(root, '../..') }),
@@ -182,6 +184,7 @@ export default defineConfig(({ mode, command }) => ({
         sidecar: join(root, 'sidecar/index.html')
       },
       output: {
+        ...(!desktopBuild && { assetFileNames: webAssetName }),
         codeSplitting: {
           groups: [
             // Capture the phone page first, so merging small workbench chunks
@@ -247,7 +250,10 @@ export default defineConfig(({ mode, command }) => ({
       }
     }
   },
-  worker: { format: 'es' },
+  worker: {
+    format: 'es',
+    ...(!desktopBuild && { rollupOptions: { output: { assetFileNames: webAssetName } } })
+  },
   optimizeDeps: {
     noDiscovery: true,
     exclude: ['@tauri-apps/plugin-opener', '@ui-sdk/core', ...workspacePackages],

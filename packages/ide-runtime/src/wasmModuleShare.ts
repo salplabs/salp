@@ -20,13 +20,25 @@ type WasmShareMessage = { type: typeof WASM_SHARE_MESSAGE; port: MessagePort }
 let compiled: Promise<WebAssembly.Module> | undefined
 let pagePort: MessagePort | undefined
 
+// The web build ships one gzip file. Feed decompressed chunks straight to
+// the compiler while Cache Storage keeps only the compressed response.
+export function wasmResponse(url: string, response: Response): Response {
+  if (!url.endsWith('.wasm.gz')) return response
+  if (!response.ok || !response.body)
+    throw new Error(`WASM fetch failed (${response.status}): ${url}`)
+  return new Response(response.body.pipeThrough(new DecompressionStream('gzip')), {
+    headers: { 'Content-Type': 'application/wasm' }
+  })
+}
+
 async function compileWorkspaceModule(): Promise<WebAssembly.Module> {
   const { workspaceWasmUrl: url } = await import('@salpland/salp-wasm/wasm-urls')
-  if (!shouldUseDurableAssetCache()) return WebAssembly.compileStreaming(fetch(url))
+  if (!shouldUseDurableAssetCache())
+    return WebAssembly.compileStreaming(wasmResponse(url, await fetch(url)))
   let module: WebAssembly.Module | undefined
   await consumeDurableAssetResponse({
     consume: async response => {
-      module = await WebAssembly.compileStreaming(response)
+      module = await WebAssembly.compileStreaming(wasmResponse(url, response))
     },
     cacheName: WASM_ASSET_CACHE,
     url,
