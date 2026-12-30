@@ -1,4 +1,4 @@
-import { Strings } from '@salpland/catena/graph'
+import { Strings } from '@salpland/columns'
 import type { Changes, EditorDocument, Update } from '@salpland/pegea/document'
 import type { FlowPositions } from './flowDocument'
 import { ARRAY, Edits, NONE, OBJECT, Tape } from '@salpland/json-source/tape'

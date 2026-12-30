@@ -119,7 +119,10 @@ export class Field {
     this.commentEdit = isBlock ? 'block' : 'line'
     this.control = TEXT
     this.before = withoutReturns(body)
-    this.hasReturns = body !== this.before
+    // A comment of one line ends its new lines the way the file does.
+    const { text } = form.document
+    const end = text.lineEnd(0)
+    this.hasReturns = body !== this.before || text.slice(Math.max(0, end - 1), end) === '\r'
     this.input.setAttribute('aria-label', 'Edit comment')
     this.input.inputMode = 'text'
     this.input.placeholder = 'Comment'

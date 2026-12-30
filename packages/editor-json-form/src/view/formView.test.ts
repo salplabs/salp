@@ -365,6 +365,23 @@ describe('the pointer', () => {
     expect(line('loot').textContent).toContain('Table cow')
   })
 
+  it('still says what a row is about after its value has changed', () => {
+    vi.useFakeTimers()
+    try {
+      open(ENTITY, { shape: { is_baby: { description: 'Whether it is small' } } })
+      const title = () => line('is_baby').querySelector<HTMLElement>('.form-name')!.title
+      pointer(line('is_baby'), 'pointerover', 0, 0)
+      vi.advanceTimersByTime(200)
+      expect(title()).toContain('Whether it is small')
+      view.form.commit(row('is_baby'), true)
+      view.flush()
+      vi.advanceTimersByTime(200)
+      expect(title()).toContain('Whether it is small')
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it('does nothing on a row that is somewhere else by now', () => {
     const menu = vi.fn()
     open(ENTITY, { host: { menu } })
@@ -747,6 +764,15 @@ it('rejects broken delimiters, stale drafts and readonly comment edits', () => {
   view.focus()
   press('Enter')
   expect(view.field.isOpen).toBe(false)
+})
+
+it('ends new lines of a comment the way the file does', () => {
+  openComments('{\r\n/* note */\r\n"a":1}')
+  view.go(0)
+  press('Enter')
+  type(' one\ntwo ')
+  view.field.finish(true)
+  expect(document_.text.toString()).toBe('{\r\n/* one\r\ntwo */\r\n"a":1}')
 })
 
 it('keeps the draft of a comment that edits elsewhere move, and gives the focus back', () => {

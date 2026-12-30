@@ -290,6 +290,14 @@ describe('keys', () => {
     expect(text()).toBe('say')
   })
 
+  it('leaves the keys of Go Back and Go Forward to the application', () => {
+    const { press, select, selection } = openEditor({ modelValue: 'oneTwo three' })
+    select(3)
+    expect(press('ArrowLeft', { ctrlKey: true, altKey: true })).toBe(false)
+    expect(press('ArrowRight', { ctrlKey: true, altKey: true })).toBe(false)
+    expect(selection()).toEqual([3])
+  })
+
   it('formats with a key that would type a character otherwise', () => {
     const { press, editor } = openEditor({ modelValue: 'a' })
     const format = vi.spyOn(editor, 'format').mockResolvedValue(true)

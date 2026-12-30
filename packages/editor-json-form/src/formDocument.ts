@@ -272,8 +272,8 @@ export class FormDocument {
       if (tape.kind(at) !== ARRAY || tape.after(at) - at > 5) continue
       const row = rows.of(at)
       if (row === NONE || !this.isOpen(at) || tape.after(at) === at + 1) continue
-      const isListed = rows.parent[row + 1] === row && row + 1 < rows.count
-      if (!this.isPaged && isListed === this.isVector(at, rows.schema[row]!)) return true
+      if (!this.isPaged && this.listsMembers(row) === this.isVector(at, rows.schema[row]!))
+        return true
     }
     return false
   }
@@ -1297,12 +1297,20 @@ export class FormDocument {
 
   // What rows say
 
+  /** Whether anything in a row is listed below it, and below what is wrong with it. */
+  private listsMembers(row: number): boolean {
+    const { kind, parent, count } = this.rows
+    let next = row + 1
+    while (next < count && kind[next] === PROBLEM) next++
+    return next < count && parent[next] === row
+  }
+
   /** Whether the members of a row are listed below it. */
   showsMembers(row: number): boolean {
-    const { rows } = this
-    return rows.parent[row + 1] === row && row + 1 < rows.count
-      ? true
-      : !this.isPaged && this.hasMembers(row) && this.isOpen(rows.entry[row]!)
+    return (
+      this.listsMembers(row) ||
+      (!this.isPaged && this.hasMembers(row) && this.isOpen(this.rows.entry[row]!))
+    )
   }
 
   hasMembers(row: number): boolean {

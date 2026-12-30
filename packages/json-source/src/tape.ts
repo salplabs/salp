@@ -296,6 +296,8 @@ export class Tape<T extends Source = Text> {
   /** Where the text is broken, or {@link NONE}. The entries are those from before. */
   brokenFrom = NONE
   brokenTo = NONE
+  /** The last text that could be read, and where its entries were, while the text is broken. */
+  private last: { text: T; start: Int32Array; length: Int32Array } | undefined
   /** The first thing that is wrong with a text that cannot be read. */
   problem = 0
   /** The container that is being read. */
@@ -445,18 +447,24 @@ export class Tape<T extends Source = Text> {
     return index
   }
 
-  source(entry: number): string {
-    return this.text.slice(this.start(entry), this.end(entry))
+  /** With `isIntact`, what it was in the last text that could be read. */
+  source(entry: number, isIntact = false): string {
+    return this.within(entry, isIntact, 0)
   }
 
-  /** The text of a string, or null for anything else. */
-  string(entry: number): string | null {
-    if (entry === NONE || this.entries.kind[entry] !== STRING) return null
-    const from = this.start(entry) + 1
-    const to = this.end(entry) - 1
+  private within(entry: number, isIntact: boolean, inset: number): string {
+    const { last } = this
+    const { start, length } = (isIntact && last) || this.entries
+    const from = start[entry]! + inset
+    const to = start[entry]! + length[entry]! - inset
     // Where the text is broken, there may be nothing left of it.
-    if (to <= from) return ''
-    const inner = this.text.slice(from, to)
+    return to <= from ? '' : ((isIntact && last) || this).text.slice(from, to)
+  }
+
+  /** The text of a string, or null for anything else. `isIntact` is that of {@link source}. */
+  string(entry: number, isIntact = false): string | null {
+    if (entry === NONE || this.entries.kind[entry] !== STRING) return null
+    const inner = this.within(entry, isIntact, 1)
     if (!inner.includes('\\')) return inner
     try {
       return unescapeString(inner)
@@ -610,7 +618,8 @@ export class Tape<T extends Source = Text> {
 
   private read(text: T, changes: readonly Span[]): boolean {
     this.commentsChanged = false
-    const delta = text.length - this.text.length
+    const { text: before } = this
+    const delta = text.length - before.length
     this.text = text
     if (!changes.length) return !this.isBroken
     if (!this.isBroken && this.count && this.updateLeaves(changes)) return true
@@ -628,6 +637,7 @@ export class Tape<T extends Source = Text> {
       while (container !== NONE) {
         if (this.readMembers(container, first, last, delta)) {
           this.brokenFrom = this.brokenTo = NONE
+          this.last = undefined
           return true
         }
         // Its brackets do not match any more, so whatever is around it has to be read.
@@ -637,6 +647,10 @@ export class Tape<T extends Source = Text> {
       }
     }
     if (this.readAll()) return true
+    if (!this.isBroken) {
+      const { start, length, count } = this.entries
+      this.last = { text: before, start: start.slice(0, count), length: length.slice(0, count) }
+    }
     this.shift(from, to, delta)
     this.comments.shiftAround(from, to, delta)
     this.brokenFrom = from
@@ -952,6 +966,7 @@ export class Tape<T extends Source = Text> {
     this.entries = fresh
     this.members.fill(0)
     this.brokenFrom = this.brokenTo = NONE
+    this.last = undefined
     this.damage.container = NONE
     this.damage.first = 0
     this.damage.end = this.entries.count

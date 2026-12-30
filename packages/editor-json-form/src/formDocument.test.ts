@@ -839,3 +839,22 @@ it('updates issue text in place and keeps missing and escaped paths attached to 
       .filter(line => line.startsWith('!'))
   ).toEqual(['! second'])
 })
+
+it('lists numbers in one row again although something is wrong with them', () => {
+  const { document, form: view } = form('{"a":[1,2,true],"b":0}', { open: ['', '/a'] })
+  setModel(view, '', schema({ a: { constraints: { min_items: 3, max_items: 3 } } }))
+  view.setIssues(new Map([['/a', [{ message: 'odd', severity: 'error' as const }]]]))
+  const write = (from: string, to: string) => {
+    const at = document.text.toString().indexOf(from)
+    document.edit({
+      changes: [{ from: at, to: at + from.length, insert: document.text.create(to) }]
+    })
+    const shown = lines(view)
+    view.relist()
+    expect(shown).toEqual(lines(view))
+    return shown.length
+  }
+  expect(lines(view)).toHaveLength(6)
+  expect(write('true', '3')).toBe(3)
+  expect(write('3', 'true')).toBe(6)
+})
