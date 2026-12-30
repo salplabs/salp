@@ -1,3 +1,4 @@
+import { ControllerFlow } from '../../../solid/features/flow/ControllerFlow'
 import {
   nativeRenderer,
   type NativeEditorContribution
@@ -9,7 +10,7 @@ import { flowEditorDefinition } from './flowEditorDefinition'
 
 const flowNativeEditors: NativeEditorContribution = {
   adapters: { flow: useNativeFlowPane },
-  renderers: { flow: nativeRenderer(FlowEditor) }
+  renderers: { 'controller-flow': nativeRenderer(ControllerFlow), flow: nativeRenderer(FlowEditor) }
 }
 
 /** Full Flow contribution — editor definition pulls `@salpland/editor-flow` models. */

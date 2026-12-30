@@ -158,3 +158,72 @@ describe('controller graphs', () => {
     expect(edits.setTransitionTarget(source, 'walking', 0, 'swim')).toBeNull()
   })
 })
+
+it('keeps unresolved names, typed weights, comments and other controllers when editing animations', () => {
+  const original = `{"animation_controllers":{"controller.animation.pig.move":{"states":{"default":{"animations":["unknown", /* keep */ {"walk":0.50,"idle":true},"run"],"blend_transition":{"0.0":0.5},"sound_effects":[{"effect":"oink"}]}}},"other":{"states":{}}}}`
+  const rows = edits.read(original).states[0]!.animations
+  expect(
+    edits.setStateAnimations(original, 'default', [
+      ...rows.slice(0, 3),
+      { name: 'rest', weight: null }
+    ])
+  ).toBe(original.replace('"run"', '"rest"'))
+  expect(edits.setStateAnimations(original, 'default', [{ name: '', weight: '1' }])).toBeNull()
+})
+
+it('round trips server commands, events and aliases through state renames', () => {
+  const original = `{"animation_controllers":{"controller.animation.pig.move":{"initial_state":"waiting","states":{"waiting":{"animations":["tick"],"on_entry":["/say hello","@s start"],"on_exit":["/say bye"],"transitions":[{"waiting":"q.is_alive"}]},"other":{"transitions":[{"waiting":true}]}}}}}`
+  expect(edits.problem(original)).toBeNull()
+  expect(edits.renameState(original, 'waiting', 'ready')).toBe(
+    original.replaceAll('"waiting"', '"ready"')
+  )
+  for (const invalid of [
+    '{"animations":123}',
+    '{"transitions":[null]}',
+    '{"on_exit":[{}]}',
+    'false'
+  ]) {
+    expect(
+      edits.problem(original.replace('{"transitions":[{"waiting":true}]}', invalid))
+    ).toBeTruthy()
+  }
+})
+
+it('changes grouped weights without flattening siblings or normalizing their literals', () => {
+  const original = source.replace('["idle"]', '[{"idle":0.50, /* stay */ "walk":"q.speed"},"rest"]')
+  const rows = edits.read(original).states[0]!.animations
+  rows[1]!.weight = 'q.speed * 2'
+  expect(edits.setStateAnimations(original, 'default', rows)).toBe(
+    original.replace('"q.speed"', '"q.speed * 2"')
+  )
+  rows[1]!.name = 'idle'
+  expect(edits.setStateAnimations(original, 'default', rows)).toBeNull()
+})
+
+it('round trips a blend curve, protects occupied keys and removes points', () => {
+  const original = source.replace(
+    '"blend_transition": 0.2',
+    '"blend_transition": {"0.0": 1, /* preserve */ "0.20": 0.6, "0.4": 0}'
+  )
+  const next = edits.editBlendPoint(original, 'walking', {
+    kind: 'edit',
+    from: '0.20',
+    time: '0.3',
+    value: 0.4
+  })!
+  expect(next).toBe(original.replace('"0.20": 0.6', '"0.3": 0.4'))
+  expect(
+    edits.editBlendPoint(original, 'walking', { kind: 'edit', from: '0.20', time: '0.40' })
+  ).toBeNull()
+  expect(
+    edits.editBlendPoint(original, 'walking', { kind: 'add', time: '0.2', value: 1 })
+  ).toBeNull()
+  expect(
+    edits.read(edits.editBlendPoint(next, 'walking', { kind: 'remove', from: '0.3' })!).states[1]!
+      .blend
+  ).toEqual({ '0.0': 1, '0.4': 0 })
+  expect(edits.read(edits.startBlendCurve(source, 'walking')!).states[1]!.blend).toEqual({
+    '0.0': 1,
+    '0.2': 0
+  })
+})

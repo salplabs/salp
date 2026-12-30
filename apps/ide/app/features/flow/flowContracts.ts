@@ -1,15 +1,22 @@
+import type { ControllerSide } from './controllerFiles'
 import type { FlowAlignment } from '@salpland/editor-flow'
 import { createTabId, titleFromPath, type IdeTabBase } from '~/workbench/editor/ideTabs'
 
 export interface IdeFlowTab extends IdeTabBase {
   kind: 'flow'
   path: string
+  serverTimeline?: boolean
+  controllerSide?: ControllerSide
+  controllerFocus?: { id: string }
   documentId: string
 }
 
 type IdeFlowTabInput = {
   id?: string
   path: string
+  serverTimeline?: boolean
+  controllerSide?: ControllerSide
+  controllerFocus?: { id: string }
   documentId: string
   title?: string
   preview?: boolean
@@ -22,6 +29,9 @@ export function createFlowTab(input: IdeFlowTabInput): IdeFlowTab {
     presentation: { icon: 'i-lucide-git-branch', primary: true, titlePrefix: 'Flow' },
     path: input.path,
     documentId: input.documentId,
+    ...(input.serverTimeline ? { serverTimeline: true } : {}),
+    ...(input.controllerFocus ? { controllerFocus: input.controllerFocus } : {}),
+    ...(input.controllerSide ? { controllerSide: input.controllerSide } : {}),
     title: input.title ?? `Flow · ${titleFromPath(input.path)}`,
     preview: input.preview ?? false
   }

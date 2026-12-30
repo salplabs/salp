@@ -642,6 +642,13 @@ export function ModelParts(props: {
         [
           rename(props.heading.controllerName(value), pick),
           {
+            id: 'flow',
+            label: 'Open in Flow',
+            iconName: 'git-branch',
+            onSelect: () =>
+              void props.heading.openController(value, 'clientAnimationController', 'flow')
+          },
+          {
             id: 'open',
             label: 'Open file',
             iconName: 'external-link',

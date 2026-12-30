@@ -1,3 +1,4 @@
+import type { ContributedFileOpenOptions } from '@salpland/ide-core'
 import { createEffect, createMemo, createSignal, For, Match, Show, Switch } from 'solid-js'
 import {
   TooltipArea,
@@ -81,7 +82,7 @@ export function createInspectorHeading(props: {
   api: ModelController
   preview: ModelPreviewController
   selection: PartsSelection
-  openFile: (path: string, openerId: string) => void
+  openFile: (path: string, openerId: string, options?: ContributedFileOpenOptions) => void
 }) {
   const exposed = () => props.preview.exposed
   const description = () => {
@@ -96,10 +97,13 @@ export function createInspectorHeading(props: {
       .find(path => path.replace(/\.(?:png|tga|jpe?g)$/i, '').endsWith(reference)) ?? null
   const openController = async (
     id: string,
-    kind: 'renderController' | 'clientAnimationController'
+    kind: 'renderController' | 'clientAnimationController',
+    opener = 'text'
   ) => {
     const file = await exposed().controllerFile(id, kind)
-    if (file) props.openFile(file, 'text')
+    if (file && opener === 'flow')
+      props.openFile(file, opener, { focusPart: { id, kind: 'controller' } })
+    else if (file) props.openFile(file, opener)
     else props.selection.setNotice(`No file in this project declares ${id}.`)
   }
   const pickClip = createClipPicker({
