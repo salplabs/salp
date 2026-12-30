@@ -96,7 +96,7 @@ wasm-bindgen = "0.2.131"
 js-sys = "0.3.108"
 
 [dev-dependencies]
-png.workspace = true
+salp_image_codec.workspace = true
 salp_bundler = { workspace = true }
 salsa = { workspace = true }
 tokio = { workspace = true, features = ["macros", "rt-multi-thread", "time"] }

@@ -11,7 +11,13 @@ const config = {
   base: './',
   configFile: false,
   logLevel: 'error',
-  resolve: { alias: { '~': resolve(root, '../../app') } },
+  resolve: {
+    alias: {
+      '~': resolve(root, '../../app'),
+      // As in the IDE's own configuration.
+      './codecModule': resolve(root, '../../../../packages/image-codec/src/streamModule.ts')
+    }
+  },
   worker: { format: 'es' },
   build: { outDir }
 }
@@ -68,7 +74,7 @@ else {
           const cold = !!process.env.COLD
           if (!cold)
             for (const threaded of [false, true])
-              await browser.evaluate(`measure(256,"${extension}",${threaded})`)
+              await browser.evaluate(`measure(512,"${extension}",${threaded})`)
           for (let i = 0; i < Number(process.env.PAIRS ?? 5); i++)
             for (const threaded of [false, true]) {
               if (cold) {

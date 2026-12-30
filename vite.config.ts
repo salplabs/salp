@@ -181,6 +181,7 @@ export default defineConfig({
       '**/.vite/**',
       '**/node_modules/**',
       'packages/salp-wasm/generated/**',
+      'packages/image-codec/src/generated/**',
       'packages/molang/src/generated/**',
       'packages/ide-runtime/src/generated/**',
       'packages/protocol/src/generated/**',

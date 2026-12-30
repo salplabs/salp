@@ -1,5 +1,5 @@
 /** The files of a comparison, as the viewers need them. */
-import { decodeTga } from '@lunapaint/tga-codec'
+import { decodeImage, encodeImage } from '@salpland/image-codec'
 import type { CiVisuals } from '@salpland/protocol'
 
 const TYPES: Record<string, string> = {
@@ -48,12 +48,7 @@ export class Files {
     const bytes = this.bytes(index)
     if (extension(path) !== 'tga')
       return URL.createObjectURL(new Blob([bytes], { type: TYPES[extension(path)] }))
-    const { image } = await decodeTga(bytes)
-    const canvas = document.createElement('canvas')
-    canvas.width = image.width
-    canvas.height = image.height
-    const pixels = new ImageData(new Uint8ClampedArray(image.data), image.width, image.height)
-    canvas.getContext('2d')!.putImageData(pixels, 0, 0)
-    return canvas.toDataURL()
+    const png = encodeImage('png', decodeImage('tga', bytes))
+    return URL.createObjectURL(new Blob([png], { type: TYPES.png }))
   }
 }

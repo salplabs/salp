@@ -11,9 +11,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use salp_bedrock::{Layers, PackLayer, VanillaLayer};
-use salp_bedrock_formats::texture_tiles::{
-    decode_tile, TileError, TileFormat, TileMode, TileScratch,
-};
+use salp_bedrock_formats::texture_tiles::{decode_tile, TileFormat, TileMode, TileScratch};
 use salp_protocol::{
     BlockTextureArray, HostError, TextureOverlay, VanillaVersion, BLOCK_TEXTURE_MISSING,
     BLOCK_TEXTURE_UNDECODED,
@@ -301,10 +299,8 @@ impl Worker {
         };
         match decode_tile(format, bytes, job.mode, tile, out, &mut self.scratch) {
             Ok(color) => color,
-            // Variants this decoder skips (color-mapped or 16-bit TGA) go to
-            // the client's codecs, like JPEG and WebP; corrupt or oversized
-            // images are missing for every decoder.
-            Err(TileError::Unsupported(_)) => BLOCK_TEXTURE_UNDECODED,
+            // The client reads PNG and TGA with the same codec, so an image that
+            // fails here is missing there too.
             Err(_) => BLOCK_TEXTURE_MISSING,
         }
     }
@@ -315,13 +311,7 @@ mod tests {
     use super::*;
 
     fn png(rgba: [u8; 4]) -> Vec<u8> {
-        let mut bytes = Vec::new();
-        let mut encoder = png::Encoder::new(&mut bytes, 1, 1);
-        encoder.set_color(png::ColorType::Rgba);
-        let mut writer = encoder.write_header().unwrap();
-        writer.write_image_data(&rgba).unwrap();
-        writer.finish().unwrap();
-        bytes
+        salp_image_codec::png::encode(1, &rgba)
     }
 
     fn project(files: &[&str]) -> PackLayer {
@@ -481,14 +471,16 @@ mod tests {
     }
 
     #[test]
-    fn tga_variants_this_decoder_skips_go_to_the_client() {
-        // A 1×1 color-mapped TGA (type 1) is valid but not decoded here.
+    fn color_mapped_tgas_decode_and_oversized_ones_are_missing() {
         let mut mapped = vec![0; 18];
         mapped[1] = 1;
         mapped[2] = 1;
         mapped[12] = 1;
         mapped[14] = 1;
+        mapped[5] = 1;
+        mapped[7] = 24;
         mapped[16] = 8;
+        mapped.extend_from_slice(&[30, 20, 10, 0]);
         // A header claiming 65535×65535 is too large for anyone.
         let mut huge = vec![0; 18];
         huge[2] = 2;
@@ -519,6 +511,6 @@ mod tests {
         );
         let array = plan.decode(None, 1).unwrap();
         assert_eq!(le(&array.indices), [0, BLOCK_TEXTURE_MISSING]);
-        assert_eq!(le(&array.colors)[0], BLOCK_TEXTURE_UNDECODED);
+        assert_eq!(le(&array.colors)[0], 0x0a_14_1e);
     }
 }

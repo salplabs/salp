@@ -713,9 +713,6 @@ export function createStudioDocument(options: StudioDocumentOptions) {
         ready && bytes && value.contentRevision === revision && extensionOf(path) === 'png'
           ? bytes
           : await encodeTextureFile('preview.png', value, job.signal).catch(() => null)
-      // The idle encoder still listens to this signal. A later edit must not
-      // abort a finished job and terminate the worker it wants to reuse.
-      if (previewJob === job) previewJob = undefined
       if (!png || job.signal.aborted) return
       const url = await imageBytesToPreviewUrl('preview.png', png)
       if (disposed || timer !== previewTimer || bound !== resource) return URL.revokeObjectURL(url)

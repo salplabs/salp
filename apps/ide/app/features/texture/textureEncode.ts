@@ -5,39 +5,6 @@ import type { TextureResourceState } from './textureEditorResource'
 
 type Encoded = { bytes: Uint8Array; pixels?: Uint8ClampedArray }
 
-// A burst reuses one codec instance. A concurrent save owns a separate
-// worker so cancellation and responses never cross resources.
-let idle: { worker: Worker; release: () => void } | undefined
-
-function acquire(format: string) {
-  const available = idle
-  if (available) {
-    available.release()
-    return available.worker
-  }
-  return new Worker(new URL('./textureEncode.worker.ts', import.meta.url), {
-    type: 'module',
-    name: format
-  })
-}
-
-function rest(worker: Worker, signal: AbortSignal) {
-  worker.onmessage = worker.onerror = worker.onmessageerror = null
-  if (idle || signal.aborted) return worker.terminate()
-  function release() {
-    clearTimeout(timer)
-    signal.removeEventListener('abort', stop)
-    idle = undefined
-  }
-  function stop() {
-    release()
-    worker.terminate()
-  }
-  const timer = setTimeout(stop, 2000)
-  signal.addEventListener('abort', stop, { once: true })
-  idle = { worker, release }
-}
-
 // Copy in short tasks. Structured-cloning a full 2048² buffer in postMessage
 // alone can block a throttled renderer for more than a frame.
 async function copyForTransfer(state: TextureResourceState, signal: AbortSignal) {
@@ -72,7 +39,8 @@ export async function encodeTextureFile(
   const extension = extensionOf(path)
   if (
     typeof Worker !== 'undefined' &&
-    source.width * source.height >= 256 * 256 &&
+    // Below this, encoding takes less time than starting a worker.
+    source.width * source.height >= 512 * 512 &&
     (extension === 'png' || extension === 'tga')
   ) {
     let worker: Worker | undefined
@@ -80,7 +48,10 @@ export async function encodeTextureFile(
     const stop = () => resolve(null)
     signal.throwIfAborted()
     try {
-      worker = acquire(extension)
+      worker = new Worker(new URL('./textureEncode.worker.ts', import.meta.url), {
+        type: 'module',
+        name: extension
+      })
       worker.onmessage = event => resolve(event.data)
       worker.onmessageerror = stop
       worker.onerror = event => {
@@ -95,8 +66,6 @@ export async function encodeTextureFile(
       ])
       const result = await promise
       if (result) {
-        rest(worker, signal)
-        worker = undefined
         if (result.pixels) delta?.settle(makeImageData(width, height, result.pixels))
         return result.bytes
       }

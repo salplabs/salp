@@ -406,3 +406,20 @@ describe('deferred binary overlays', () => {
     }
   )
 })
+
+it('ends an edit quietly when disposal cancels its encoder', async () => {
+  const encoder = Promise.withResolvers<Uint8Array>()
+  const encode = vi.fn((_value: number) => encoder.promise)
+  const resource = createBinaryResource<number>({
+    identity: 'test:cancelled-encoder',
+    decode: input => input[0]!,
+    encode,
+    clone: value => value
+  })
+  await resource.load(bytes(1))
+  const committed = resource.commit(2)
+  await vi.waitFor(() => expect(encode).toHaveBeenCalledOnce())
+  resource.dispose()
+  encoder.reject(new DOMException('Disposed', 'AbortError'))
+  await expect(committed).resolves.toBe(false)
+})

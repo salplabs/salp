@@ -1,7 +1,4 @@
-import { readFileSync } from 'node:fs'
-import { initSync } from '@jsquash/png/codec/pkg/squoosh_png.js'
-import { encodeTga } from '@lunapaint/tga-codec'
-import { beforeAll, describe, expect, it, vi } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import {
   decodeImageBytes,
   encodeImageBytes,
@@ -60,10 +57,6 @@ describe('imageCodec helpers', () => {
 })
 
 describe('PNG samples', () => {
-  beforeAll(() => {
-    initSync(readFileSync('node_modules/@jsquash/png/codec/pkg/squoosh_png_bg.wasm'))
-  })
-
   const path = 'RP/textures/entity/wolf.png'
   const pixels = new Uint8ClampedArray([123, 45, 67, 0, 234, 121, 13, 64, 140, 75, 31, 255])
   it('decodes packed grayscale rows with the Average filter', async () => {
@@ -105,16 +98,14 @@ describe('TGA round-trip', () => {
   it('preserves RGBA through decode and encode', async () => {
     const width = 2
     const height = 2
-    const rgba = new Uint8Array([255, 0, 0, 128, 0, 255, 0, 1, 0, 0, 255, 255, 10, 20, 30, 0])
-    const encoded = await encodeTga({ data: rgba, width, height })
+    const rgba = new Uint8ClampedArray([
+      255, 0, 0, 128, 0, 255, 0, 1, 0, 0, 255, 255, 10, 20, 30, 0
+    ])
     const path = 'RP/textures/entity/test.tga'
-    const decoded = await decodeImageBytes(path, new Uint8Array(encoded.data))
+    const encoded = await encodeImageBytes(path, { data: rgba, width, height } as ImageData)
+    const decoded = await decodeImageBytes(path, encoded)
     expect(decoded.width).toBe(width)
     expect(decoded.height).toBe(height)
     expect([...decoded.data]).toEqual([...rgba])
-
-    const reencoded = await encodeImageBytes(path, decoded)
-    const decodedAgain = await decodeImageBytes(path, reencoded)
-    expect([...decodedAgain.data]).toEqual([...rgba])
   })
 })

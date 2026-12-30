@@ -16,7 +16,7 @@ it('recovers original pixels when a host blocks worker construction', async () =
       }
     }
   )
-  const imageData = makeImageData(256, 256)
+  const imageData = makeImageData(512, 512)
   imageData.data.set([121, 34, 56, 0])
   const bytes = await encodeTextureFile('test.tga', { imageData }, new AbortController().signal)
   expect((await decodeImageBytes('test.tga', bytes)).data.slice(0, 4)).toEqual(
@@ -27,7 +27,7 @@ it('recovers original pixels when a host blocks worker construction', async () =
 it('terminates an interrupted encode without detaching the history cursor', async () => {
   const controller = new AbortController()
   const terminate = vi.fn()
-  const start = { imageData: makeImageData(256, 256) }
+  const start = { imageData: makeImageData(512, 512) }
   const history = createPixelPatchHistory()
   const delta = new StudioDelta(
     start,
@@ -58,8 +58,7 @@ it('terminates an interrupted encode without detaching the history cursor', asyn
   expect(delta.readPixels().data[4]).toBe(42)
 })
 
-it('reuses one encoder between edits, isolates concurrent saves and releases it on idle or abort', async () => {
-  vi.useFakeTimers()
+it('gives each save its own worker and releases it', async () => {
   const workers: Encoder[] = []
   class Encoder {
     terminate = vi.fn()
@@ -72,34 +71,16 @@ it('reuses one encoder between edits, isolates concurrent saves and releases it 
     }
   }
   vi.stubGlobal('Worker', Encoder)
-  const first = new AbortController(),
-    second = new AbortController()
-  const run = (n: number, controller: AbortController) => {
-    const imageData = makeImageData(256, 256)
+  const save = (n: number, size: number) => {
+    const imageData = makeImageData(size, size)
     imageData.data[0] = n
-    return encodeTextureFile('sample.png', { imageData }, controller.signal)
+    return encodeTextureFile('sample.png', { imageData }, new AbortController().signal)
   }
-  try {
-    expect((await run(1, first))[0]).toBe(1)
-    expect((await run(2, second))[0]).toBe(2)
-    expect(workers).toHaveLength(1)
-    first.abort()
-    expect(workers[0]!.terminate).not.toHaveBeenCalled()
-    const result = await Promise.all([run(3, second), run(4, second)])
-    expect(result.map(bytes => bytes[0])).toEqual([3, 4])
-    expect(workers).toHaveLength(2)
-    expect(workers[1]!.terminate).toHaveBeenCalledOnce()
-    expect(workers[0]!.onmessage).toBeNull()
-    await vi.advanceTimersByTimeAsync(2000)
-    expect(workers[0]!.terminate).toHaveBeenCalledOnce()
-    expect((await run(5, second))[0]).toBe(5)
-    expect(workers).toHaveLength(3)
-    second.abort()
-    expect(workers[2]!.terminate).toHaveBeenCalledOnce()
-    expect(vi.getTimerCount()).toBe(0)
-  } finally {
-    first.abort()
-    second.abort()
-    vi.useRealTimers()
-  }
+  const saved = await Promise.all([save(3, 512), save(4, 512)])
+  expect(saved.map(bytes => bytes[0])).toEqual([3, 4])
+  expect(workers).toHaveLength(2)
+  for (const worker of workers) expect(worker.terminate).toHaveBeenCalledOnce()
+  // A small texture is encoded before a worker would have started.
+  expect((await decodeImageBytes('sample.png', await save(5, 256))).data[0]).toBe(5)
+  expect(workers).toHaveLength(2)
 })

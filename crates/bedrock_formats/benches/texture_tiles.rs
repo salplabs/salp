@@ -23,13 +23,7 @@ fn png(width: u32, height: u32) -> Vec<u8> {
             ]
         })
         .collect();
-    let mut bytes = Vec::new();
-    let mut encoder = png::Encoder::new(&mut bytes, width, height);
-    encoder.set_color(png::ColorType::Rgba);
-    let mut writer = encoder.write_header().unwrap();
-    writer.write_image_data(&rgba).unwrap();
-    writer.finish().unwrap();
-    bytes
+    salp_image_codec::png::encode(width, &rgba)
 }
 
 fn tiles(c: &mut Criterion) {

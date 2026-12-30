@@ -25,6 +25,8 @@ project module. The shared source crate keeps input definitions independent.
 | `bedrock_catalog` | `salp_bedrock_catalog` | Stateless classification, schemas and completion over semantic projections |
 | `bedrock` | `salp_bedrock` | Project index, compiled lightning declarations and pack graphs |
 | `bedrock_formats` | `salp_bedrock_formats` | Portable NBT, mcstructure documents, edit sessions and meshing |
+| `image_codec` | `salp_image_codec` | PNG and TGA to and from RGBA, without dependencies or `unsafe` |
+| `image_codec_wasm` | `salp_image_codec_wasm` | Import-free WASM build of the image codec, for `packages/image-codec` |
 | `world` | `salp_world` | World discovery, LevelDB storage/editing, preview and Minecraft sync |
 | `bds` | `salp_bds` | Bedrock Dedicated Server installs, test worlds, dev-pack deploys and native/VM runtimes |
 | `json` | `salp_json` | Logos JSONC parsing, source operations and transformer-comment syntax |
