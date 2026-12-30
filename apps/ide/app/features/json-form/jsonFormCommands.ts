@@ -12,6 +12,7 @@ const commands = [
   ['collapse', 'Close setting or go outside', { key: 'ArrowLeft' }],
   ['edit', 'Edit selected setting', { key: 'Enter' }],
   ['add', 'Add a setting', { key: 'Enter', primary: true }],
+  ['goToDefinition', 'Go to definition', { key: 'F12' }],
   ['rename', 'Rename setting', { key: 'F2' }],
   ['selectAlike', 'Select all settings alike', { key: 'l', primary: true }],
   ['moveDown', 'Move setting down', { key: 'ArrowDown', alt: true }],

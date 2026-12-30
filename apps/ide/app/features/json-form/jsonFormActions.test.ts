@@ -17,6 +17,7 @@ describe('Visual Editor local actions', () => {
         'jsonForm.expand',
         'jsonForm.add',
         'jsonForm.rename',
+        'jsonForm.goToDefinition',
         'jsonForm.moveDown',
         'jsonForm.duplicate',
         'jsonForm.toggleComment',

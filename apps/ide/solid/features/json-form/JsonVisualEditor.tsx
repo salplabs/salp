@@ -1,10 +1,15 @@
-import { createSignal, Show, untrack } from 'solid-js'
+import { createSignal, lazy, Loading, Show, untrack } from 'solid-js'
 import { Button, classes, Empty, IconButton } from '@salpland/ui'
 import type { JsonPane } from '../../../app/features/json-form/jsonPane'
 import type { NativeFeatureModel } from '../../editor/nativePane'
 import { JsonFormSurface } from './JsonFormSurface'
 import { JsonSearch } from './JsonSearch'
 import { JsonTransformers } from './JsonTransformers'
+
+// Few values have several definitions, so opening a form does not wait for the dialog.
+const DefinitionPicker = lazy(() =>
+  import('./DefinitionPicker').then(m => ({ default: m.DefinitionPicker }))
+)
 
 /** The form draws itself. Solid only owns the bars around it, so scrolling and typing run none of it. */
 export function JsonVisualEditor(props: { model: NativeFeatureModel<JsonPane, unknown> }) {
@@ -15,6 +20,11 @@ export function JsonVisualEditor(props: { model: NativeFeatureModel<JsonPane, un
       class="flex h-full min-h-0 min-w-0 flex-col bg-[var(--salp-surface)] text-[var(--salp-text)]"
       data-json-visual-editor
     >
+      <Show when={pane.definitions.value.length}>
+        <Loading>
+          <DefinitionPicker pane={pane} />
+        </Loading>
+      </Show>
       <Show when={pane.isPhone.value && !pane.isBroken.value}>
         <PhoneHeader pane={pane} />
       </Show>

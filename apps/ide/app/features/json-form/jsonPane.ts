@@ -4,6 +4,7 @@ import { COMMENT, type FormIssue } from '@salpland/editor-json-form'
 import { NONE } from '@salpland/json-source/tape'
 import { Text } from '@salpland/pegea/document'
 import { Cell } from '~/utils/cell'
+import { fileRow } from '~/workbench/codeEditor/fileRow'
 import type { CodeEditorInput } from '~/workbench/codeEditor/types'
 import type { EditorPaneHandle, SourcePosition } from '~/workbench/editor/editorRegistry'
 import type { DocumentResource } from '~/workbench/resources/editorResources'
@@ -35,11 +36,24 @@ interface Shown {
   readonly showsKeys: boolean
 }
 
+export interface DefinitionChoice {
+  readonly label: string
+  readonly description?: string
+  open(): void
+}
+
 /** Below this width, names and values have no room next to a tree. */
 const NARROW = 600
 
+const UNAVAILABLE = 'Definition lookup is unavailable.'
+
 /** One open Visual Editor: the form of a file, and what the bars around it show and do. */
 export class JsonPane {
+  /** Where the active value may be defined, for the user to choose from. */
+  readonly definitions = new Cell<readonly DefinitionChoice[]>([])
+  /** The question or choice that is open, and the version of the text that it is about. */
+  private lookup: AbortController | undefined
+  private lookupVersion = 0
   readonly json: JsonForm
   readonly transformers: TransformerFile
   readonly page = new Cell<JsonPage>({ title: '', isAtTop: true })
@@ -93,6 +107,7 @@ export class JsonPane {
     if (state.active !== null) form.activate(form.rows.of(form.tape.find(state.active)))
     view.element.setAttribute('aria-label', 'Settings')
 
+    this.json.goToDefinition = () => void this.goToDefinition()
     this.json.onMoved = this.onMoved
     schemas.onIssues = this.readProblems
     schemas.onWaiting = isWaiting => this.isWaiting.set(isWaiting)
@@ -124,6 +139,7 @@ export class JsonPane {
     this.transformers.pause()
     form.pause()
     view.element.remove()
+    this.closeDefinitions()
   }
 
   /** Its tab is visible again, maybe in another group. Returns whether this is still its file. */
@@ -138,7 +154,10 @@ export class JsonPane {
   }
 
   connect(server: FormServer): void {
-    this.json.schemas.connect(server)
+    const { schemas } = this.json
+    const { server: previous } = schemas
+    schemas.connect(server)
+    if (previous !== schemas.server) this.closeDefinitions()
     this.transformers.connect(server.connection, server.uri)
   }
 
@@ -163,6 +182,7 @@ export class JsonPane {
   private readonly onForm = (): void => {
     const { form } = this.json
     const { document } = form
+    if (document.version !== this.lookupVersion) this.closeDefinitions()
     this.isBroken.set(form.isBroken)
     this.isEmpty.set(!document.text.length)
     if (form.isBroken) {
@@ -197,6 +217,61 @@ export class JsonPane {
   }
 
   // Commands
+
+  closeDefinitions(): void {
+    this.lookup?.abort()
+    this.lookup = undefined
+    if (this.definitions.now.length) this.definitions.set([])
+  }
+
+  /** Goes to where the active value is defined, or lets the user choose among several places. */
+  private async goToDefinition(): Promise<void> {
+    const { form, schemas, view } = this.json
+    // What was typed belongs to the question.
+    view.field.finish(true)
+    this.closeDefinitions()
+    if (this.isPaused || !canRun(view, 'goToDefinition')) return
+    const { client, uri } = schemas.server
+    const file = uri && client?.documents.get(uri)
+    const { document, selectionVersion, active, tape, rows } = form
+    if (
+      !client ||
+      !file ||
+      file.document !== document ||
+      !client.connection.capabilities?.definitionProvider
+    )
+      return this.json.warn('Definition', UNAVAILABLE)
+    const entry = rows.entry[active]!
+    const { signal } = (this.lookup = new AbortController())
+    const version = (this.lookupVersion = document.version)
+    const isCurrent = () =>
+      !signal.aborted && version === document.version && selectionVersion === form.selectionVersion
+    try {
+      client.documents.flush()
+      // The first character inside the quotes.
+      const locations = await client.findDefinition(file, tape.start(entry) + 1, signal)
+      if (!isCurrent()) return
+      if (!locations.length) return this.json.warn('Definition', 'No definition found.')
+      const root = client.project.rootUri.replace(/\/?$/, '/')
+      const choices = locations.map(({ uri, range }): DefinitionChoice => {
+        const { title, location, detail } = fileRow(uri, root, range.start)
+        return {
+          label: `${title} · ${location}`,
+          description: detail,
+          open: () => {
+            if (!isCurrent()) return
+            this.closeDefinitions()
+            if (uri === file.uri) this.options.openSource?.(range.start)
+            else client.openFile(uri, range.start)
+          }
+        }
+      })
+      if (choices.length === 1) choices[0]!.open()
+      else this.definitions.set(choices)
+    } catch {
+      if (isCurrent()) this.json.warn('Definition', UNAVAILABLE)
+    }
+  }
 
   run(command: FormCommand): void {
     run(this.json.view, command)

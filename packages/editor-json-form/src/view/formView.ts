@@ -13,6 +13,8 @@ import { addStyle, make, mark } from './style'
 
 /** What a form needs from the app around it. It works without any of it. */
 export interface FormHost {
+  /** Shows where the value of the active row is defined. */
+  goToDefinition?(): void
   commandForKey?(event: KeyboardEvent): FormCommand | undefined
   /** Values that only the project knows, such as the names of its blocks. */
   options?(entry: number): Promise<readonly FormOption[]>

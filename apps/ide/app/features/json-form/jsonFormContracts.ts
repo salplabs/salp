@@ -43,6 +43,7 @@ export const JSON_FORM_COMMANDS = [
   'collapse',
   'edit',
   'add',
+  'goToDefinition',
   'rename',
   'selectAlike',
   'moveDown',

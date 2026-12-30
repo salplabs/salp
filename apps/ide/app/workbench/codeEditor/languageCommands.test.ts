@@ -4,7 +4,7 @@ import type * as lsp from 'vscode-languageserver-protocol'
 import { closeEditors, connectProject, openEditor, uriOf } from '../../../test/codeEditor'
 import { EditorDocument } from '@salpland/pegea'
 import { retainReadonlyResourcePath } from '../resources/resourceAccess'
-import { fileParts } from './languageCommands'
+import { fileParts } from './fileRow'
 
 const speak = vi.hoisted(() => vi.fn())
 vi.mock('@salpland/ui', async original => ({
