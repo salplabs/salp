@@ -58,5 +58,6 @@ together. Mixed-direction rows use the browser's text ranges for caret positions
 and selection rectangles. Run `node bench/geometry.mjs` from this package to check
 both renderers at 390 px.
 
-File views allow extra scroll space past the last line to keep it above a software
-keyboard. Short input fields keep their usual height and scroll range.
+On touch screens, file views allow extra scroll space past the last line to keep
+it above a software keyboard. Desktop files and short input fields stop at the
+end of the content.

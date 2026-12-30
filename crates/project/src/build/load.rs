@@ -18,7 +18,7 @@ use super::types::{
 use crate::graph::{resolve_relative, ModuleContent, ModuleGraph, ModuleNode};
 use salp_project_config::builtins::BuiltinLoader;
 use salp_project_config::{parse_project_config, BuildMode, LoaderConfig, ProjectConfig};
-use salp_workspace::{compile_globs, discover_pack_files_with_ignore};
+use salp_workspace::{compile_globs, discover_pack_files_with_exclusions};
 
 mod inner;
 
@@ -70,6 +70,15 @@ pub(crate) struct VirtualWork {
     pub(crate) bytes: Vec<u8>,
 }
 
+pub(super) async fn build_exclusions(
+    fs: &dyn ProjectFs,
+    config: &ProjectConfig,
+    options: &BuildOptions,
+) -> salp_workspace::SourceExclusions {
+    let roots = options.targets.resolve(config, |_| None).owned_roots();
+    salp_workspace::SourceExclusions::with_outputs(fs, Some(config), roots).await
+}
+
 pub async fn build_project(
     source_fs: Arc<dyn ProjectFs>,
     output_fs: Arc<dyn ProjectFs>,
@@ -88,7 +97,7 @@ pub async fn build_with_config(
     options: BuildOptions,
     pipeline: &dyn BuildPipeline,
 ) -> Result<BuildStats, BuildError> {
-    let disk = inner::read_one_shot(source_fs.clone(), config, options.profile, pipeline).await?;
+    let disk = inner::read_one_shot(source_fs.clone(), config, &options, pipeline).await?;
     let stamped = super::stamp::applies(&options, pipeline);
     let targets = if stamped {
         Some(
@@ -162,7 +171,7 @@ pub(crate) async fn capture_build_snapshot(
     source_fs: Arc<dyn ProjectFs>,
     config: &ProjectConfig,
     sources: &mut SourceCapture,
-    ignore: &salp_workspace::ProjectIgnore,
+    exclusions: &salp_workspace::SourceExclusions,
     scope: Option<&super::partial::ColdScope>,
     unread: impl Fn(&Utf8Path) -> bool,
 ) -> Result<
@@ -175,12 +184,16 @@ pub(crate) async fn capture_build_snapshot(
 > {
     // Admitted overlays join discovery; most builds have none.
     let overlays = sources.overlays();
-    let overlay_paths = overlays
-        .keys()
-        .filter(|path| ignore.is_pack_source_path(path))
-        .cloned()
-        .collect::<Vec<_>>();
-    let mut files = discover_pack_files_with_ignore(source_fs.as_ref(), config, ignore).await?;
+    let mut overlay_paths = Vec::new();
+    for path in overlays.keys() {
+        if exclusions.ignore().is_pack_source_path(path)
+            && !exclusions.contains_overlay(source_fs.as_ref(), path).await
+        {
+            overlay_paths.push(path.clone());
+        }
+    }
+    let mut files =
+        discover_pack_files_with_exclusions(source_fs.as_ref(), config, exclusions).await?;
     if let Some(scope) = scope {
         files.retain(|path| salp_fs::PathSetExt::contains_path(&scope.load, path));
     }
@@ -1204,9 +1217,10 @@ mod tests {
                 combined: AtomicUsize::new(0),
                 separate: AtomicUsize::new(0),
             });
-            let disk = inner::read_one_shot(fs.clone(), &config, false, &pipeline)
-                .await
-                .unwrap();
+            let disk =
+                inner::read_one_shot(fs.clone(), &config, &BuildOptions::default(), &pipeline)
+                    .await
+                    .unwrap();
             let mut retained = SourceCapture::new();
             let expected = inner::capture_sources(
                 fs,

@@ -253,15 +253,13 @@ export function useIdeIndexPage() {
   /** Bound once the file openers exist; they depend on the language service. */
   let openDocumentationLocation: (
     path: string,
-    position?: { line: number; character: number }
+    position?: { line: number; character: number },
+    inTab?: boolean
   ) => Promise<unknown> = async () => undefined
   const languageService = useLanguageService({
     project: workspace.project,
-    flowFor: path =>
-      fileOpeners.fileEditorChoices(path).some(choice => choice.id === 'flow')
-        ? () => void fileOpeners.openWith('flow', path)
-        : undefined,
-    openLocation: (path, position) => openDocumentationLocation(path, position),
+    openLocation: (path, position, _owner, inTab) =>
+      openDocumentationLocation(path, position, inTab),
     currentProject: workspace.currentProject,
     subscribeProjectChange: workspace.subscribeProjectChange,
     ...createProjectLanguageOperations({
@@ -570,11 +568,13 @@ export function useIdeIndexPage() {
     }
     await fileOpeners.openExplorerFile(licensesPath, { preview: false })
   }
-  openDocumentationLocation = (path, position) =>
+  openDocumentationLocation = (path, position, inTab) =>
     fileOpeners.openFileLocation(
       path,
       position && position.line + 1,
-      position && position.character + 1
+      position && position.character + 1,
+      undefined,
+      { inTab }
     )
   const commandBarOpen = createSignal(false)
   const commandBarMode = createSignal<'quickOpen' | 'commands'>('quickOpen')
@@ -721,6 +721,7 @@ export function useIdeIndexPage() {
     // Later refreshes (menu open, focus) keep the last result instead of flickering to searching.
     if (worldDiscoveryScope?.project !== opened || worldDiscoveryScope.runtime !== runtime) {
       worldDiscoveryScope = { project: opened, runtime }
+      discoveredWorlds[1](() => [])
       templateWorlds[1](() => [])
       worldDiscovery[1](() => 'searching')
     }
@@ -1708,7 +1709,11 @@ export function useIdeIndexPage() {
     notifyWorkspaceFileChange,
     captureFileChangeNotifications,
     emitAssetChange,
-    scheduleWatchBuild: path => build.scheduleWatchBuild(path),
+    scheduleWatchBuild(path) {
+      if (path === '.gitignore' || path?.endsWith('/.gitignore'))
+        explorerRevision[1](previous => previous + 1)
+      build.scheduleWatchBuild(path)
+    },
     refreshGitStatus: refreshGitStatusQuietly,
     markProjectIndexDirty,
     refreshProjectContext,
@@ -2078,7 +2083,10 @@ export function useIdeIndexPage() {
     if (!position || !tab) return
     const { line, character } = position
     // In that tab, because the file may open somewhere else by default.
-    await fileOpeners.openFileLocation(path, line + 1, character + 1, undefined, false, tab.id)
+    await fileOpeners.openFileLocation(path, line + 1, character + 1, undefined, {
+      record: false,
+      tabId: tab.id
+    })
   }
   async function openExplorerFile(
     path: string,

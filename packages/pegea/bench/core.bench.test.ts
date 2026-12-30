@@ -1,6 +1,11 @@
 import { it } from 'vite-plus/test'
 import { diffLines } from '../src/extensions/diff/lines'
 import { changesTo } from '../src/model/changes'
+import { deleteBackward, insertText } from '../src/model/commands'
+import { EditorDocument } from '../src/model/document'
+import { EditorModel } from '../src/model/editorModel'
+import { commentLines } from '../src/model/lineCommands'
+import { singleSelection } from '../src/model/selection'
 import { json } from '../src/language/json'
 import { LineLayout } from '../src/layout/lineLayout'
 import { MarkBuffer, MarkSet } from '../src/marks/markSet'
@@ -169,3 +174,38 @@ it.runIf(isEnabled)('overlapping delimiters and replacement snapshots', () => {
     1
   )
 })
+
+it.runIf(isEnabled)(
+  'edits at many places',
+  () => {
+    const line = '    "minecraft:thing": { "value": 1, "name": "entry", "on": true },\n'
+    const count = 10_000
+    const model = new EditorModel(new EditorDocument(line.repeat(count), json))
+    const time = (name: string, run: () => void) => {
+      const start = performance.now()
+      run()
+      const took = (performance.now() - start).toFixed(1)
+      console.log(`${`10,000 lines: ${name}`.padEnd(56)}${took.padStart(9)} ms`)
+    }
+    // The first round warms up.
+    for (let round = 0; round < 3; round++) {
+      model.select(singleSelection(0, model.text.length))
+      time('comment all', () => commentLines(model, 'toggle'))
+      time('undo', () => model.undo())
+      const ranges = Array.from({ length: count }, (_, index) => {
+        const at = index * line.length + 5
+        return { anchor: at, head: at }
+      })
+      model.select({ ranges, main: 0 })
+      time('50 keys with a caret on each', () => {
+        for (let key = 0; key < 50; key++) insertText(model, 'x')
+      })
+      time('undo', () => model.undo())
+      time('redo', () => model.redo())
+      time('delete backward', () => deleteBackward(model))
+      while (model.undo());
+    }
+    model.dispose()
+  },
+  60_000
+)

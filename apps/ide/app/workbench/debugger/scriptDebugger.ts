@@ -1052,12 +1052,15 @@ export function createScriptDebugger(send: Send, openFile: OpenFile, context: Se
     if (anyPack) return [draft.target]
     return draft.modules.flatMap(module => module.moduleUuids)
   }
-  const joinRequest = (sessionId: string | null): DebuggerRequest => ({
+  const joinRequest = (
+    sessionId: string | null,
+    rejoin: string | null = null
+  ): DebuggerRequest => ({
     type: 'join',
     sessionId,
     targetModuleUuids: targetUuids(),
     remote: draft.bindHost === '0.0.0.0',
-    rejoin: false
+    rejoin
   })
   /** Follow the same session once Minecraft connects again; breakpoints and watches stay. */
   function waitAgain() {
@@ -1086,17 +1089,18 @@ export function createScriptDebugger(send: Send, openFile: OpenFile, context: Se
     })
   }
   /** The user lets the world be joined again, so its next connection debugs this pack. */
-  let rejoin = false
+  let offer: string | null = null
+  let rejoin: string | null = null
   function rejoinWorld() {
     if (!read.needsRejoin()) return
-    rejoin = true
+    rejoin = offer
     commit(state => {
       state.needsRejoin = false
     })
   }
   async function waitForMinecraft(epoch: number) {
-    const request = { ...joinRequest(currentSessionId()), rejoin }
-    rejoin = false
+    const request = joinRequest(currentSessionId(), rejoin)
+    rejoin = null
     try {
       const response = (await send(request)) as Attached | Waiting
       if (!isCurrent(epoch)) return
@@ -1117,10 +1121,11 @@ export function createScriptDebugger(send: Send, openFile: OpenFile, context: Se
       await onAttached(response, epoch)
       return
     }
+    offer = response.rejoinOffer
     commitSession(state => {
       state.link = response.link
       state.loadedPacks = response.loadedPacks
-      state.needsRejoin = response.needsRejoin && !rejoin
+      state.needsRejoin = !!response.rejoinOffer && !rejoin
     })
     timer = setTimeout(() => void waitForMinecraft(epoch), 50)
   }
@@ -1210,7 +1215,8 @@ export function createScriptDebugger(send: Send, openFile: OpenFile, context: Se
     const id = currentSessionId()
     session = resetDebuggerSession(session)
     // Consent is for the session that asked, not the next one.
-    rejoin = false
+    rejoin = null
+    offer = null
     anyPack = false
     execution++
     clearTimeout(timer)

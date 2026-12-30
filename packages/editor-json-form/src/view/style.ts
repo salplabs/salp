@@ -1,14 +1,14 @@
 /** Everything that rows show is drawn by few elements: switches, swatches and bars are backgrounds. */
 const STYLE = `
 .form{--form-row:28px;--form-name:44%;position:relative;overflow:auto;height:100%;outline:none;background:var(--salp-surface);
- overscroll-behavior:contain;overflow-anchor:none;font-size:12px;color:var(--salp-text);
+ will-change:scroll-position;overscroll-behavior:contain;overflow-anchor:none;font-size:12px;color:var(--salp-text);
  user-select:none;-webkit-user-select:none;-webkit-tap-highlight-color:transparent}
 .form-fitted{background:none;height:auto;max-height:100%;flex:0 1 auto}
 .form-touch{--form-row:52px;font-size:15px;touch-action:pan-y}
 .form-rows{position:relative;contain:layout style;touch-action:pan-y}
 .form-pins{position:sticky;top:0;height:0;z-index:2}
 .form-row{position:absolute;top:0;left:0;right:0;height:var(--form-row);line-height:var(--form-row);
- contain:size layout style;white-space:nowrap;cursor:default}
+ contain:strict;white-space:nowrap;cursor:default}
 .form-pins .form-row{background:var(--salp-surface);box-shadow:0 1px var(--salp-border)}
 .form-row>span{position:absolute;top:0;bottom:0;overflow:clip;text-overflow:ellipsis;box-sizing:border-box}
 .form-name{left:0;width:var(--form-name);padding:0 8px 0 calc(22px + var(--depth,0)*14px);
@@ -55,13 +55,22 @@ const STYLE = `
 .form-problem{color:var(--salp-danger);font-size:.92em}
 .form-problem>.form-name{right:0;width:auto}
 .form-warning{color:var(--salp-warning)}
-.form-problem>.form-value{left:auto;right:8px;max-width:45%;color:var(--salp-accent);background:var(--salp-surface);cursor:pointer}
+.form-restore>.form-value,.form-problem>.form-value{left:auto;right:8px;max-width:45%;color:var(--salp-accent);background:var(--salp-surface);cursor:pointer}
+.form-comment>.form-name{width:auto;right:8px;white-space:pre}
+.form-restore>.form-name{right:120px}
+.form-restore>.form-value{right:56px}
+.form-annotation,.form-comment>.form-name{font-style:italic;color:var(--salp-text-muted)}
+.form-edits .form-annotation,.form-edits .form-comment{cursor:text}
+.form-annotated>.form-value{right:32%}
+.form-annotation{left:68%;right:56px;padding:0 6px}
 .form-alone>.form-value{display:none}
-.form-tools{position:absolute;top:0;right:4px;height:var(--form-row);display:flex;align-items:center;gap:2px;z-index:1}
-.form-touch .form-tools,.form-tools[hidden]{display:none}
+.form-tools{contain:strict;width:46px;will-change:transform,opacity;position:absolute;top:0;right:4px;height:var(--form-row);display:flex;align-items:center;gap:2px;z-index:1}
+.form-touch .form-tools{display:none}
+.form-tools[hidden]{display:flex;opacity:0;pointer-events:none;visibility:hidden}
 .form-tools button{all:unset;width:22px;height:22px;border-radius:5px;text-align:center;font-size:15px;line-height:21px;color:var(--salp-text-muted)}
+.form-tools button:last-child{background:radial-gradient(circle,currentColor 1.1px,transparent 1.6px) 50%/5px 5px no-repeat}
 .form-tools button:hover{background:var(--salp-state-hover);color:var(--salp-text)}
-.form-tools button[hidden]{display:none}
+.form-tools button[hidden]{display:block;visibility:hidden}
 .form-divider{position:absolute;top:0;bottom:0;left:var(--form-name);width:7px;margin-left:-4px;cursor:col-resize;touch-action:none}
 .form-divider:hover{background:linear-gradient(var(--salp-border-accented,var(--salp-border)) 0 0) center/1px 100% no-repeat}
 .form-touch .form-divider{display:none}
@@ -88,7 +97,6 @@ const STYLE = `
 .form-paged .form-problem>.form-name{right:16px;bottom:50%;height:20px;line-height:20px;padding-top:7px;box-sizing:content-box}
 .form-paged .form-problem>.form-value{left:8px;right:auto;top:25px;bottom:1px;max-width:none;line-height:20px;background:none}
 .form-paged .form-alone>.form-name{bottom:0;height:auto;padding-top:0;line-height:inherit}
-.form-paged .form-group>.form-name::before,.form-paged .form-list>.form-name::before{left:auto;right:14px}
 .form-paged .form-group,.form-paged .form-list{--depth:0}
 .form-paged .form-group::before,.form-paged .form-list::before{content:"";position:absolute;right:18px;top:50%;width:7px;height:7px;
  margin-top:-4px;border:solid var(--salp-text-dimmed);border-width:0 2px 2px 0;transform:rotate(-45deg)}
@@ -124,4 +132,21 @@ export function addStyle(owner: Document): void {
   if (styled.has(owner)) return
   styled.add(owner)
   owner.head.append(Object.assign(owner.createElement('style'), { textContent: STYLE }))
+}
+
+/** An element of a form, which looks as the rules above say. */
+export function make<K extends keyof HTMLElementTagNameMap>(
+  owner: Document,
+  tag: K,
+  className = ''
+): HTMLElementTagNameMap[K] {
+  const element = owner.createElement(tag)
+  element.className = className
+  return element
+}
+
+/** Takes an attribute away for null. */
+export function mark(element: Element, name: string, value: string | null): void {
+  if (value === null) element.removeAttribute(name)
+  else element.setAttribute(name, value)
 }

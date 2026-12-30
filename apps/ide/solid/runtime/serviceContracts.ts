@@ -333,7 +333,7 @@ export type EditorWorkspaceDependencies = {
     }
     readonly idePrefs: Pick<
       ReturnType<typeof useIdePrefs>,
-      'formatOnSaveJson' | 'formatOnSaveJsonc' | 'formatOnSaveMcfunction'
+      'formatOnSaveJson' | 'formatOnSaveJsonc' | 'formatOnSaveMcfunction' | 'formatOnSaveScript'
     >
     readonly language: Pick<ReturnType<typeof useLanguageService>, 'client' | 'connection'>
     readonly toFileUri: Exclude<SalpEditorWorkspaceInput['toFileUri'], undefined>

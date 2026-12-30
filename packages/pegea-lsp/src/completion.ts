@@ -235,14 +235,14 @@ export class Completion {
     const at = this.file.offsetAt(about, positionOf(text, start), -1)
     if (at < 0) return this.close()
     this.from = at
-    const key = (i: number) => items[i]!.sortText ?? items[i]!.label
+    const keys = items.map(item => item.sortText ?? item.label)
     const order = new Int32Array(items.length)
     let sorted = true
     for (let i = 0; i < items.length; i++) {
       order[i] = i
-      if (sorted && i && key(i - 1) > key(i)) sorted = false
+      if (sorted && i && keys[i - 1]! > keys[i]!) sorted = false
     }
-    if (!sorted) order.sort((a, b) => (key(a) < key(b) ? -1 : key(a) > key(b) ? 1 : a - b))
+    if (!sorted) order.sort((a, b) => (keys[a]! < keys[b]! ? -1 : keys[a]! > keys[b]! ? 1 : a - b))
     this.list = {
       items,
       defaults,

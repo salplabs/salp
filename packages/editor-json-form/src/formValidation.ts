@@ -92,21 +92,13 @@ export function formIssuesFromLsp(
   return { issues, transformers }
 }
 
-const MAX_PATTERN_CACHE = 512
-const patternCache = new Map<string, RegExp | null>()
-
 function compilePattern(pattern: string): RegExp | null {
-  if (patternCache.has(pattern)) return patternCache.get(pattern)!
-  let compiled: RegExp | null
   try {
-    compiled = new RegExp(pattern, 'u')
+    return new RegExp(pattern, 'u')
   } catch {
-    // Schema regex dialects (e.g. ECMA-262 vs. PCRE) differ; skip what JS cannot compile.
-    compiled = null
+    // The schema may use a regex dialect that JavaScript cannot compile.
+    return null
   }
-  if (patternCache.size >= MAX_PATTERN_CACHE) patternCache.clear()
-  patternCache.set(pattern, compiled)
-  return compiled
 }
 
 /** Whether `key` is accepted as a new dynamic object key. Returns an error message or null. */
@@ -116,11 +108,14 @@ export function validateDynamicKey(
     FormDynamicProperties,
     'keyPatterns' | 'keyPatternRequired' | 'namePatterns'
   > | null,
-  existing: Iterable<string>
+  existing: Iterable<string> | ((name: string) => boolean)
 ): string | null {
   const name = key.trim()
   if (!name) return 'Enter a name.'
-  for (const entry of existing) if (entry === name) return 'An entry with that name already exists.'
+  const duplicate = 'An entry with that name already exists.'
+  if (typeof existing === 'function') {
+    if (existing(name)) return duplicate
+  } else for (const entry of existing) if (entry === name) return duplicate
   if (!dynamic) return null
   const matches = (pattern: string) => compilePattern(pattern)?.test(name) ?? true
   const broken = dynamic.namePatterns.find(entry => !matches(entry.pattern))

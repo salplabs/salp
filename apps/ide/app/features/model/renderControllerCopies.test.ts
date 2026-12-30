@@ -1,10 +1,13 @@
+import { onTexts } from '@salpland/json-source/testing'
 import { describe, expect, it } from 'vitest'
 import {
   placeRenderControllerCopy,
   renderControllerCopyId,
-  renderControllerCopyPath,
-  switchRenderControllerEdit
+  renderControllerCopyPath
 } from './renderControllerCopies'
+import * as controllerCopies from './renderControllerCopies'
+
+const { switchRenderControllerEdit } = onTexts(controllerCopies)
 
 const entity = `{
   "format_version": "1.10.0",

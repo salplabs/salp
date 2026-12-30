@@ -13,7 +13,7 @@ use uuid::Uuid;
 
 use crate::ci_workflows::{install_ci_workflows, CiWorkflowOptions};
 
-pub(crate) const DEFAULT_GITIGNORE: &str = concat!("# Salp\n", "target/\n");
+pub(crate) const DEFAULT_GITIGNORE: &str = "# Salp\n/target/\n";
 
 const MIN_ENGINE_VERSION: [u32; 3] = [1, 21, 90];
 const DEFAULT_PACK_ICON_BASE64: &str =
@@ -909,11 +909,12 @@ async fn ensure_gitignore(fs: &dyn ProjectFs) -> Result<(), ScaffoldError> {
 
     // `salp/.local` ignores itself; only build output needs an entry here.
     let mut next = fs.read_to_string(gitignore).await?;
-    if !next.lines().any(|line| line.trim() == "target/") {
+    if !salp_project_config::output::ignores_target(&next) {
         if !next.ends_with('\n') && !next.is_empty() {
             next.push('\n');
         }
-        next.push_str("target/\n");
+        next.push_str(salp_project_config::output::TARGET_IGNORE);
+        next.push('\n');
         rewrite(fs, gitignore, &next).await?;
     }
     Ok(())
@@ -1091,6 +1092,13 @@ mod tests {
             .await
             .unwrap();
         let config = salp_project_config::parse_project_config(&config).unwrap();
+        let nested = Utf8Path::new("BP/loot_tables/target/a.json");
+        fs.write(nested, b"{}").await.unwrap();
+        assert!(salp_workspace::discover_pack_files(&fs, &config)
+            .await
+            .unwrap()
+            .iter()
+            .any(|path| path == nested));
         let loaders = config.salp.build.loaders.unwrap();
         let names = loaders.iter().map(|loader| loader.name.as_str());
         assert_eq!(

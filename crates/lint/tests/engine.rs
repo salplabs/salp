@@ -543,7 +543,7 @@ async fn safe_fixes_are_applied_and_suggestions_are_reported() {
     assert_eq!(report.fixed_files, vec![".gitignore".to_owned()]);
     assert_eq!(
         fs::read_to_string(dir.path().join(".gitignore")).unwrap(),
-        "node_modules/\ntarget/\n"
+        "node_modules/\n/target/\n"
     );
     assert!(!rules(&report).contains(&"std/doctor/gitignore"));
     let comma = find(&report, "std/json/syntax");

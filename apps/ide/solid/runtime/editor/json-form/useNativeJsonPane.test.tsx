@@ -371,3 +371,126 @@ it('uses one search field for settings and string replacement and clears the fil
   expect(pane.json.form.query).toBe('')
   expect(view.querySelector('[name="search"]')).toBeNull()
 })
+
+describe('replacing strings', () => {
+  const button = (view: HTMLElement, label: string) =>
+    view.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`)!
+  const type = (view: HTMLElement, name: string, value: string) => {
+    fireEvent.input(view.querySelector(`[name="${name}"]`)!, { target: { value } })
+    flush()
+  }
+  const press = (view: HTMLElement, label: string) => {
+    fireEvent.click(button(view, label))
+    flush()
+  }
+
+  async function replacing(source: string) {
+    const f = await open(await resourceOf(source))
+    const view = f.show()
+    const pane = f.model().getSnapshot()
+    pane.setSearch('replace')
+    flush()
+    return { f, view, pane }
+  }
+
+  it('offers what undo brought back without typing the search again', async () => {
+    const { f, view } = await replacing('["Bee","Bee"]')
+    type(view, 'search', 'Bee')
+    type(view, 'replace', 'Fox')
+    press(view, 'Replace all')
+    expect(view.textContent).toContain('No results')
+    await f.resource.undo()
+    await waitFor(() => expect(view.textContent).toContain('1 of 2'))
+    press(view, 'Replace all')
+    expect(f.resource.document.text.toString()).toBe('["Fox","Fox"]')
+  })
+
+  it('goes on to the next value after it replaced one', async () => {
+    const { f, view } = await replacing('["a","a","a"]')
+    type(view, 'search', 'a')
+    type(view, 'replace', 'aa')
+    press(view, 'Replace value')
+    expect(view.textContent).toContain('2 of 3')
+    press(view, 'Replace value')
+    expect(f.resource.document.text.toString()).toBe('["aa","aa","a"]')
+    type(view, 'replace', 'b')
+    press(view, 'Next match')
+    press(view, 'Replace value')
+    expect(f.resource.document.text.toString()).toBe('["bb","aa","a"]')
+    expect(view.textContent).toContain('1 of 2')
+  })
+
+  it('never goes through the matches of an older file', async () => {
+    const { f, view } = await replacing('["Bee","Bee"]')
+    type(view, 'search', 'Bee')
+    await f.resource.commitSource('["a","Bee"]')
+    press(view, 'Next match')
+    expect(view.textContent).toContain('The file changed')
+    expect(view.textContent).toContain('/1')
+    expect(view.textContent).toContain('1 of 1')
+  })
+
+  it('goes back to finding settings when the file becomes read-only', async () => {
+    const { f, view, pane } = await replacing('{"name":"Bee"}')
+    pane.setSearch(null)
+    f.setReadonly(true)
+    flush()
+    pane.setSearch('replace')
+    flush()
+    expect(pane.searchMode.now).toBe('find')
+    expect(view.querySelector('[name="replace"]')).toBeNull()
+    expect(button(view, 'Show replace')).toBeNull()
+    f.setReadonly(false)
+    flush()
+    pane.setSearch('replace')
+    f.setReadonly(true)
+    flush()
+    expect(pane.searchMode.now).toBe('find')
+  })
+
+  it('leaves the focus alone when it comes back with its file', async () => {
+    const { f, view, pane } = await replacing('{"name":"Bee"}')
+    type(view, 'search', 'Bee')
+    type(view, 'replace', 'Fox')
+    const outside = document.createElement('input')
+    document.body.append(outside)
+    cleanups.push(() => outside.remove())
+    outside.focus()
+    await f.resource.commitSource('{"name":')
+    await whenSettled()
+    expect(pane.isBroken.now).toBe(true)
+    expect(view.querySelector('[name="search"]')).toBeNull()
+    await f.resource.commitSource('{"name":"Bee"}')
+    await whenSettled()
+    expect(view.querySelector<HTMLTextAreaElement>('[name="replace"]')!.value).toBe('Fox')
+    expect(document.activeElement).toBe(outside)
+    pane.setSearch('find')
+    flush()
+    await waitFor(() => expect(document.activeElement).toBe(view.querySelector('[name="search"]')))
+  })
+})
+
+it('toggles a property through the shared document history', async () => {
+  const f = await open()
+  f.show()
+  const { form, view } = f.model().getSnapshot().json
+  view.go(form.rows.of(form.tape.find('/name')))
+  fireEvent.keyDown(view.element, { key: '/', code: 'Slash', ctrlKey: true })
+  const disabled = SOURCE.replace('"name":"Bee",', '/*"name":"Bee",*/')
+  expect(f.resource.document.text.toString()).toBe(disabled)
+  await f.resource.undo()
+  expect(f.resource.document.text.toString()).toBe(SOURCE)
+  await f.resource.redo()
+  expect(f.resource.document.text.toString()).toBe(disabled)
+})
+
+it('opens the text at the comment that is active', async () => {
+  const f = await open(await resourceOf('{\n  "name": "Bee",\n  /* a */\n  "enabled": false\n}'))
+  f.show()
+  const pane = f.model().getSnapshot()
+  const openSource = vi.fn()
+  pane['options'] = { ...pane['options'], openSource }
+  pane.json.view.go(1)
+  pane.openSource()
+  expect(openSource).toHaveBeenCalledWith({ line: 2, character: 2 })
+})

@@ -53,6 +53,19 @@ pub fn plan_sync(
     world_name: Option<&str>,
     backup: bool,
 ) -> Result<SyncPlan> {
+    plan_selected_sync(project_root, config, direction, world_name, backup, None)
+}
+
+/// Plan a pull from a specific installed world, even where multiple editions
+/// have a world with the same folder name.
+pub fn plan_selected_sync(
+    project_root: &Path,
+    config: Option<&ProjectConfig>,
+    direction: SyncDirection,
+    world_name: Option<&str>,
+    backup: bool,
+    installed_path: Option<&Path>,
+) -> Result<SyncPlan> {
     let default;
     let config = match config {
         Some(config) => config,
@@ -66,7 +79,23 @@ pub fn plan_sync(
         .first()
         .cloned()
         .ok_or(WorldError::ProjectWorldsMissing)?;
-    let minecraft_root = select_minecraft_root()?;
+    let minecraft_root = match (direction, installed_path) {
+        (SyncDirection::Pull, Some(path)) => {
+            let roots = crate::detect_com_mojang_paths();
+            let root = roots
+                .iter()
+                .find(|root| {
+                    path.parent() == Some(root.as_path())
+                        && path.file_name().and_then(|name| name.to_str()) == world_name
+                })
+                .ok_or_else(|| WorldError::PathConfinement {
+                    path: path.to_owned(),
+                })?;
+            crate::confine_world_path(path, &roots)?;
+            root.clone()
+        }
+        _ => select_minecraft_root()?,
+    };
 
     let (worlds, to_root, location) = match direction {
         SyncDirection::Push => (
@@ -138,12 +167,13 @@ fn pull_destination_exists(project: &Path, destination: &Path) -> Result<bool> {
 /// Minecraft's folder changed since, so that it would copy between other
 /// folders. A world that appeared at the destination since isn't replaced.
 pub fn execute_sync(project_root: &Path, approved: &SyncPlan) -> Result<SyncPlan> {
-    let plan = plan_sync(
+    let plan = plan_selected_sync(
         project_root,
         None,
         approved.direction,
         Some(&approved.world_name),
         approved.backup,
+        Some(&approved.source),
     )?;
     if plan.source != approved.source || plan.destination != approved.destination {
         return Err(WorldError::PlanChanged {
@@ -151,13 +181,15 @@ pub fn execute_sync(project_root: &Path, approved: &SyncPlan) -> Result<SyncPlan
             destination: plan.destination,
         });
     }
-    replace_world_directory(
-        &plan.source,
-        &plan.destination,
-        approved.destination_exists,
-        approved.backup,
-    )?;
+    copy_planned_world(project_root, &plan, approved.destination_exists)?;
     Ok(plan)
+}
+
+/// Copy the exact paths selected and approved by the caller.
+pub fn copy_planned_world(project_root: &Path, plan: &SyncPlan, overwrite: bool) -> Result<()> {
+    replace_world_directory(&plan.source, &plan.destination, overwrite, plan.backup)?;
+    crate::membership::remember(project_root, plan);
+    Ok(())
 }
 
 fn select_world(
@@ -405,6 +437,7 @@ mod tests {
         let status = std::process::Command::new(std::env::current_exe().unwrap())
             .arg("--exact")
             .arg(std::thread::current().name().unwrap())
+            .env("SALP_DATA_HOME", project.path().join("state"))
             .env("SALP_TEST_ISOLATED_MINECRAFT", &installed)
             .env("SALP_COM_MOJANG_PATH", installed)
             .status()
@@ -428,6 +461,50 @@ mod tests {
                 .filter(|name| push(name).is_ok())
                 .collect();
             assert!(accepted.is_empty(), "planned non-world names: {accepted:?}");
+        });
+    }
+
+    #[test]
+    fn only_successful_copies_belong_to_their_project_after_renaming() {
+        with_project_worlds(|root| {
+            let installed = select_minecraft_root().unwrap();
+            let other = tempfile::tempdir().unwrap();
+            let belongs = |project: &Path, name: &str| {
+                let mut worlds = crate::list::list_world_dirs(&installed);
+                crate::mark_project_worlds(project, &mut worlds, &[]);
+                worlds
+                    .iter()
+                    .any(|world| world.name == name && world.belongs_to_project == Some(true))
+            };
+            for (name, direction) in [
+                ("pushed", SyncDirection::Push),
+                ("pulled", SyncDirection::Pull),
+            ] {
+                let source = if direction == SyncDirection::Push {
+                    root.join("one")
+                } else {
+                    installed.clone()
+                };
+                fs::create_dir(source.join(name)).unwrap();
+                let plan = plan_sync(root, None, direction, Some(name), false).unwrap();
+                assert!(!belongs(root, name));
+                execute_sync(root, &plan).unwrap();
+                fs::write(installed.join(name).join("levelname.txt"), "Renamed").unwrap();
+                assert!(belongs(root, name));
+                assert!(!belongs(other.path(), name));
+                fs::rename(installed.join(name), installed.join(format!("{name}-old"))).unwrap();
+                fs::create_dir(installed.join(name)).unwrap();
+                assert!(!belongs(root, name));
+            }
+            assert!(plan_selected_sync(
+                root,
+                None,
+                SyncDirection::Pull,
+                Some("pulled"),
+                false,
+                Some(&root.join("one/pulled"))
+            )
+            .is_err());
         });
     }
 
@@ -627,6 +704,7 @@ mod tests {
                     name: path.file_name().unwrap().to_string_lossy().into_owned(),
                     path: path.clone(),
                     display_name: None,
+                    belongs_to_project: None,
                     edition: None,
                 })
                 .collect();

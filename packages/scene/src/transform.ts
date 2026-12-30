@@ -186,15 +186,18 @@ export class Euler {
     if (!this.stale) return
     this.stale = false
     const { x, y, z, w } = this.linked!
-    const xx = 1 - 2 * (y * y + z * z),
-      yy = 1 - 2 * (x * x + z * z),
-      zz = 1 - 2 * (x * x + y * y)
-    const xy = 2 * (x * y - z * w),
-      yx = 2 * (x * y + z * w),
-      xz = 2 * (x * z + y * w),
-      zx = 2 * (x * z - y * w),
-      yz = 2 * (y * z - x * w),
-      zy = 2 * (y * z + x * w)
+    const [xx, yx, zx, , xy, yy, zy, , xz, yz, zz] = rotation.composeValues(
+      0,
+      0,
+      0,
+      1,
+      1,
+      1,
+      x,
+      y,
+      z,
+      w
+    ).elements
     if (this.sequence === 'ZXY') {
       this.a = Math.asin(MathUtils.clamp(zy, -1, 1))
       this.b = Math.abs(zy) < 0.9999999 ? Math.atan2(-zx, zz) : 0
@@ -427,3 +430,5 @@ export class Matrix3 {
     return this
   }
 }
+
+const rotation = new Matrix4()

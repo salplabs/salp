@@ -11,7 +11,8 @@ interface SearchToolbarProps {
   readonly?: boolean
   invalid?: boolean
   error?: boolean
-  focus?: 'search' | 'replace'
+  /** Which field gets the focus with every new `request`. */
+  focus?: 'search' | 'replace' | 'none'
   request?: number
   multiline?: boolean
   expanded?: boolean
@@ -100,7 +101,6 @@ export function SearchToolbar(props: SearchToolbarProps) {
             ariaLabel={props.findLabel ?? 'Find in file'}
             placeholder={props.findLabel ?? 'Find'}
             invalid={props.invalid}
-
             trailing={props.findOptions}
           />
           <Show when={props.onFind}>

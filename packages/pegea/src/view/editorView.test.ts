@@ -5,6 +5,7 @@ import { json } from '../language/json'
 import { MarkSet } from '../marks/markSet'
 import { EditorDocument } from '../model/document'
 import { EditorModel } from '../model/editorModel'
+import { insertNewline } from '../model/newline'
 import { mainRange, singleSelection } from '../model/selection'
 import { createEditor, lineNumbers, rowTokens, stubPage } from '../testPage'
 import { EditorView } from './editorView'
@@ -660,6 +661,23 @@ it('keeps long wrapped lines indexed without splitting surrogate pairs', () => {
     expect(row.text).toMatch(/^ *😀*$/u)
     expect(view.segmentOf(0, row.from)).toBe(row.segment)
     if (row.segment) expect(row.firstColumn).toBe(2)
+  }
+  view.dispose()
+})
+
+it('plans only the rows on the screen after a long wrapped line is split', () => {
+  const { model, view } = create('word '.repeat(200_000), { wraps: true })
+  const middle = model.text.length >> 1
+  model.select(singleSelection(middle))
+  view.reveal()
+  view.flush()
+  const placed = vi.spyOn(view, 'segmentStart')
+  for (let count = 0; count < 3; count++) {
+    placed.mockClear()
+    insertNewline(model, view.indentation)
+    view.reveal()
+    view.flush()
+    expect(placed.mock.calls.length).toBeLessThan(1000)
   }
   view.dispose()
 })

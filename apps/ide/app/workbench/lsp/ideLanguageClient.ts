@@ -1,3 +1,4 @@
+import type { PeekLease } from '@salpland/pegea/extensions/peek'
 import type { EditorDocument } from '@salpland/pegea'
 import { openExternalUri } from '@salpland/ide-runtime/browser/shell'
 import { parseVanillaResourcePath } from '@salpland/ide-runtime/vanilla-resource'
@@ -25,8 +26,8 @@ export interface LanguageClientOptions extends WorkspaceFiles {
     position: lsp.Position
   ): Promise<readonly { path: string; range: lsp.Range }[]>
   /** Shows a file in whichever editor fits it. */
-  flowFor?: (path: string) => (() => void) | undefined
-  openLocation(path: string, position?: lsp.Position): unknown
+  openLocation(path: string, position?: lsp.Position, inTab?: boolean): unknown
+  acquirePeek?(path: string, content: string | undefined): PeekLease | null
   onServerLog?(level: 'info' | 'warning' | 'error', message: string): void
   /** Gets the problems of every file, also of those that are not open. */
   onDiagnostics?(uri: string, diagnostics: readonly lsp.Diagnostic[]): void
@@ -178,17 +179,18 @@ export class IdeLanguageClient extends LanguageClient {
 
   override async findDefinition(
     file: OpenDocument,
-    position: number
+    position: number,
+    signal?: AbortSignal
   ): Promise<readonly lsp.Location[]> {
     const path = this.project.toProjectPath(file.uri)
     // The server indexes the project only.
     if (path && parseVanillaResourcePath(path)) {
       const layered = await this.findLayered(file, path, position)
       if (layered.length) return layered
-      return super.findDefinition(file, position)
+      return super.findDefinition(file, position, signal)
     }
-    const found = await super.findDefinition(file, position)
-    return found.length || !path ? found : this.findLayered(file, path, position)
+    const found = await super.findDefinition(file, position, signal)
+    return signal?.aborted || found.length || !path ? found : this.findLayered(file, path, position)
   }
 
   private async findLayered(

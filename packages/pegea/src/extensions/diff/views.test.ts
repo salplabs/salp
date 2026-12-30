@@ -128,6 +128,25 @@ it('compares two texts in one', () => {
   diff.dispose()
 })
 
+it('compares the words of only those lines that are close to the screen', () => {
+  const lines = Array.from({ length: 4000 }, (_, at) => `line ${at} ends`)
+  const next = lines.map((line, at) => (at % 2 ? line : `${line} here`))
+  const read = vi.spyOn(Text.prototype, 'slice')
+  const { diff } = compare(lines.join('\n'), next.join('\n'))
+  const { view } = diff
+  const words = () => {
+    view.flush()
+    return view.dom.querySelectorAll('[style*="inserted-text"]').length
+  }
+  expect(words()).toBeGreaterThan(5)
+  expect(read.mock.calls.length).toBeLessThan(1000)
+  read.mockRestore()
+  view.scrollToLine(3000)
+  view.flush()
+  expect(words()).toBeGreaterThan(5)
+  diff.dispose()
+})
+
 it('takes comments on lines', () => {
   const onComment = vi.fn()
   const { diff } = compare('a\nb', 'a\nc', onComment)

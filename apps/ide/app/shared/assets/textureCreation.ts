@@ -5,7 +5,7 @@ import {
   parentProjectPath
 } from '@salpland/ide-runtime/browser'
 import { normalizeDocumentPath } from '~/workbench/editor/documentIdentity'
-import { appendJsoncObjectProperty } from '@salpland/json-source'
+import { Jsonc, appendJsoncObjectProperty } from '@salpland/json-source'
 import { encodeImageBytes } from '~/shared/image/imageCodec'
 import { makeImageData } from '@salpland/asset-source/imageData'
 
@@ -454,7 +454,7 @@ export async function appendAtlasTextureSource(
     throw new Error(`Texture atlas entry already exists: ${key}`)
   }
 
-  let result = source
+  let result = new Jsonc(source)
   if (textureData === undefined) {
     result =
       appendJsoncObjectProperty(result, '', 'texture_data', {}) ??
@@ -467,5 +467,5 @@ export async function appendAtlasTextureSource(
     (() => {
       throw new Error('Could not add the texture atlas entry.')
     })()
-  )
+  ).source
 }

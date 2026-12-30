@@ -9,10 +9,13 @@ import { positionOf } from './positions'
 import { FileCommands, requestFormat, type FormatOptions } from './edits'
 import { Hover, ServerHover, type HoverHost } from './hover'
 import type { Local } from './local'
-import { Links } from './links'
+import { attachLinks } from './links'
 import { SemanticColors } from './semanticColors'
 import { SignatureHelp } from './signature'
 import { Snippets } from './snippet'
+
+/** Where a name comes from, and which part of the text the name is, if the server says so. */
+export type FoundLocation = lsp.Location & Pick<lsp.LocationLink, 'originSelectionRange'>
 
 /** What the application does for the features. */
 export interface LanguageHost
@@ -25,6 +28,7 @@ export interface AttachOptions
   extends
     Pick<CompletionOptions, 'extra'>,
     Pick<HoverHost, 'sections' | 'quickFix' | 'openLocations'> {
+  goToDefinition?(position: number): Promise<void>
   linkedEditing?: boolean
   onStarted?: () => () => void
 }
@@ -34,7 +38,7 @@ export class LanguageClient {
   readonly connection: LspConnection
   readonly documents: LspDocuments
   readonly diagnostics: Diagnostics
-  private readonly editors = new Set<LanguageFeatures>()
+  readonly #editors = new Set<LanguageFeatures>()
 
   constructor(
     options: ConnectionOptions,
@@ -50,7 +54,7 @@ export class LanguageClient {
       onRequest: (method, params) => {
         if (method !== 'workspace/semanticTokens/refresh')
           return options.onRequest?.(method, params)
-        for (const editor of this.editors) editor.refreshColors()
+        for (const editor of this.#editors) editor.refreshColors()
         return null
       }
     })
@@ -60,11 +64,11 @@ export class LanguageClient {
 
   async connect(transport: Transport): Promise<void> {
     await this.connection.connect(transport)
-    for (const editor of this.editors) editor.start()
+    for (const editor of this.#editors) editor.start()
   }
 
   disconnect(): void {
-    for (const editor of this.editors) editor.stop()
+    for (const editor of this.#editors) editor.stop()
     this.connection.disconnect()
     this.diagnostics.clear()
   }
@@ -78,10 +82,10 @@ export class LanguageClient {
   ): LanguageFeatures {
     const file = this.documents.acquire(uri, languageId, view.model.document)
     const features = new LanguageFeatures(this, view, file, options, () => {
-      this.editors.delete(features)
+      this.#editors.delete(features)
       this.documents.release(file)
     })
-    this.editors.add(features)
+    this.#editors.add(features)
     if (this.connection.isReady) features.start()
     return features
   }
@@ -97,16 +101,22 @@ export class LanguageClient {
   }
 
   /** Where the name at a position comes from. */
-  async findDefinition(file: OpenDocument, position: number): Promise<readonly lsp.Location[]> {
-    const answer = await this.connection
-      .request('textDocument/definition', {
-        textDocument: { uri: file.uri },
-        position: positionOf(file.document.text, position)
-      })
-      .orUndefined()
+  async findDefinition(
+    file: OpenDocument,
+    position: number,
+    signal?: AbortSignal
+  ): Promise<readonly FoundLocation[]> {
+    if (signal?.aborted) return []
+    const call = this.connection.request('textDocument/definition', {
+      textDocument: { uri: file.uri },
+      position: positionOf(file.document.text, position)
+    })
+    const answer = await call.orUndefined(signal)
     const list = answer ? (Array.isArray(answer) ? answer : [answer]) : []
     return list.map(found =>
-      'targetUri' in found ? { uri: found.targetUri, range: found.targetSelectionRange } : found
+      'targetUri' in found
+        ? { ...found, uri: found.targetUri, range: found.targetSelectionRange }
+        : found
     )
   }
 
@@ -124,12 +134,12 @@ export class LanguageFeatures {
   readonly completion: Completion
   readonly signature: SignatureHelp
   readonly hover: Hover
-  readonly links: Links
-  private readonly hideProblems: () => void
+  readonly links: ReturnType<typeof attachLinks>
+  readonly #hideProblems: () => void
   /** Only there while the server is. */
   private colors: SemanticColors | undefined
   local?: Local
-  private generation = 0
+  #generation = 0
 
   constructor(
     private readonly client: LanguageClient,
@@ -169,15 +179,11 @@ export class LanguageFeatures {
       () => this.hover.hide()
     )
     this.hover = new Hover(view, explanations)
-    this.links = new Links(view, file, connection, {
-      openLink: target => host.openLink(target),
-      openLocations: options.openLocations,
-      findDefinition: position => client.findDefinition(file, position)
-    })
-    this.hideProblems = diagnostics.show(view, file)
-    view.keyHandlers.push(this.onKey)
-    view.textHandlers.push(this.onText)
-    view.onTyped = this.onTyped
+    this.links = attachLinks(view, file, client, options)
+    this.#hideProblems = diagnostics.show(view, file)
+    view.keyHandlers.push(this.#onKey)
+    view.textHandlers.push(this.#onText)
+    view.onTyped = this.#onTyped
   }
 
   /** @internal */
@@ -192,9 +198,9 @@ export class LanguageFeatures {
         connection,
         semanticTokensProvider.legend.tokenTypes
       )
-    const n = this.generation
+    const n = this.#generation
     void import('./local').then(({ Local }) => {
-      if (n === this.generation) this.local = new Local(this, this.client)
+      if (n === this.#generation) this.local = new Local(this, this.client)
     })
     this.links.refresh()
   }
@@ -202,7 +208,7 @@ export class LanguageFeatures {
   /** @internal */
   stop(): void {
     this.colors?.dispose()
-    this.generation++
+    this.#generation++
     this.local?.dispose()
     this.colors = this.local = undefined
     this.completion.close()
@@ -217,16 +223,16 @@ export class LanguageFeatures {
   dispose(): void {
     this.stop()
     const { keyHandlers, textHandlers } = this.view
-    keyHandlers.splice(keyHandlers.indexOf(this.onKey), 1)
-    textHandlers.splice(textHandlers.indexOf(this.onText), 1)
+    keyHandlers.splice(keyHandlers.indexOf(this.#onKey), 1)
+    textHandlers.splice(textHandlers.indexOf(this.#onText), 1)
     this.view.onTyped = undefined
     for (const part of [this.completion, this.signature, this.hover, this.links, this.snippets])
       part.dispose()
-    this.hideProblems()
+    this.#hideProblems()
     this.onDispose()
   }
 
-  private readonly onKey = (event: KeyboardEvent): boolean => {
+  readonly #onKey = (event: KeyboardEvent): boolean => {
     const { key } = event
     if (this.completion.onKey(event)) return true
     if (this.signature.onKey(event)) return true
@@ -241,9 +247,9 @@ export class LanguageFeatures {
     return key === 'Escape' && this.snippets.leave()
   }
 
-  private readonly onText = (text: string): boolean => this.completion.onText(text)
+  readonly #onText = (text: string): boolean => this.completion.onText(text)
 
-  private readonly onTyped = (text: string): void => {
+  readonly #onTyped = (text: string): void => {
     this.completion.onTyped(text)
     this.signature.onTyped(text)
   }

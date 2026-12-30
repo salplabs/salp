@@ -41,11 +41,7 @@ export {
 export { identifierSlug, isNamespacedIdentifier } from './identifiers'
 export { langValues, parseLangEntries, upsertLangEntries, type LangEntry } from './langFile'
 
-export {
-  EXPLORER_IGNORED_DIR_NAMES,
-  EXPLORER_IGNORED_FILE_NAMES,
-  shouldShowExplorerEntry
-} from './explorerIgnore'
+export { EXPLORER_IGNORED_FILE_NAMES, shouldShowExplorerEntry } from './explorerIgnore'
 
 export {
   resolveFileIcon,

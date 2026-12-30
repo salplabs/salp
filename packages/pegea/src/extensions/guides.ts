@@ -1,20 +1,14 @@
 import { FADED } from '../language/tokens'
-import { mapPosition } from '../model/changes'
 import { mainRange } from '../model/selection'
 import { columnAt } from '../text/columns'
-import { INDENT_SAMPLE, indentStep, linePrefix } from '../text/indent'
+import { INDENT_SAMPLE, indentStep, LineReader, linePrefix } from '../text/indent'
 import type { Text } from '../text/text'
-import { indentedBelow, SOUGHT_AHEAD, type EditorView } from '../view/editorView'
+import { SOUGHT_AHEAD, type EditorView } from '../view/editorView'
 import { GUIDE, GUIDE_ACTIVE } from '../view/palette'
 
 export function guides(view: EditorView) {
   const layers = new Guides(view)
-  const unsubscribe = view.model.subscribe(({ before, after, changes }) => {
-    if (before === after) return
-    if (layers.structure === view.structure && layers.scopedText === before) {
-      layers.scopedText = after
-      layers.scopedAt = mapPosition(layers.scopedAt, changes, 1)
-    }
+  const unsubscribe = view.model.subscribe(({ changes }) => {
     for (const { from, insert } of changes)
       if (
         from < INDENT_SAMPLE &&
@@ -33,7 +27,6 @@ export function guides(view: EditorView) {
 
 class Guides {
   constructor(private readonly view: EditorView) {}
-  structure = -1
   #tabSize = 0
   readonly paint = () => {
     const { view } = this
@@ -41,7 +34,6 @@ class Guides {
       this.indentStep = -1
       this.#tabSize = view.tabSize
     }
-    this.structure = view.structure
     if (view.options.indentGuides !== false) this.#placeGuides()
     if (view.options.whitespace) this.#placeWhitespace()
   }
@@ -126,8 +118,8 @@ class Guides {
       Math.round(Math.ceil(indent / step) * step * this.view.charWidth) - this.view.horizontal.base
     this.view.under.place(GUIDE_ACTIVE, x, this.view.onCanvas(top), 1, bottom - top)
   }
-  scopedAt = -1
-  scopedText: Text | undefined
+  private scopedAt = -1
+  private scopedText: Text | undefined
   /** First and last line of the block around the caret, if there is more than one between them. */
   private scopedLine = -1
   private scopeEnd = -1
@@ -154,9 +146,10 @@ class Guides {
       return
     }
     const line = text.lineAt(head)
-    const header = this.view.lineAround(line, MOST_GUIDED_LINES)
+    const reader = new LineReader(text)
+    const header = reader.around(line, MOST_GUIDED_LINES)
     if (header < 0) return
-    const end = header + 1 + indentedBelow(text, header, line - header + MOST_GUIDED_LINES)
+    const end = header + 1 + reader.below(header, line - header + MOST_GUIDED_LINES)
     if (end - header < 2) return
     this.scopedLine = header
     this.scopeEnd = Math.min(end, text.lines - 1)

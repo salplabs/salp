@@ -1,6 +1,9 @@
+import { onTexts } from '@salpland/json-source/testing'
 import { afterEach, expect, it, vi } from 'vitest'
-import { replaceJsoncValue } from '@salpland/json-source'
+import * as jsonSource from '@salpland/json-source'
 import { createDocumentResource } from './documentResource'
+
+const { replaceJsoncValue } = onTexts(jsonSource)
 
 const resources: Array<{ dispose(): void }> = []
 afterEach(() => {

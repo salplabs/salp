@@ -1,6 +1,9 @@
+import { onTexts } from '@salpland/json-source/testing'
 import { describe, expect, it } from 'vite-plus/test'
-import { jsoncNodeValue } from '@salpland/json-source'
+import * as jsonSource from '@salpland/json-source'
 import { editParticleSource } from './sourceCommands'
+
+const { jsoncNodeValue } = onTexts(jsonSource)
 
 const C = '/particle_effect/components/minecraft:'
 const source = `{

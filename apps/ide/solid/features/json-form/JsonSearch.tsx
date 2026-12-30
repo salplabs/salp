@@ -1,39 +1,67 @@
-import { createMemo, createSignal, Show } from 'solid-js'
+import { createEffect, createMemo, createSignal, Show } from 'solid-js'
+import { replaceText, StringMatches } from '@salpland/editor-json-form'
 import type { JsonPane } from '../../../app/features/json-form/jsonPane'
 import { SearchToolbar } from '../../editor/SearchToolbar'
+
+const CHANGED = 'The file changed. Review the updated preview before replacing.'
+/** How long the file has to rest before it is searched again. Typing in it never waits for that. */
+const REST = 150
 
 export function JsonSearch(props: { pane: JsonPane }) {
   const replacing = () => props.pane.searchMode.value === 'replace'
   const find = () => props.pane.shown.value.query
-  const [replacement, setReplacement] = createSignal('')
+  const replacement = () => props.pane.replacement.value
   const [selected, setIndex] = createSignal(0)
   const [message, setMessage] = createSignal('')
-  const [revision, refresh] = createSignal(0)
-  // Keep the preview bound to the text the user reviewed until they change the query or apply it.
-  const preview = createMemo(() => {
+  const [revision, setRevision] = createSignal(0)
+  const refresh = () => setRevision(n => n + 1)
+  const matches = createMemo(() => {
     revision()
-    return replacing() ? props.pane.json.form.previewReplacement(find(), replacement()) : undefined
+    return replacing() ? new StringMatches(props.pane.json.form, find()) : undefined
   })
-  const count = () => preview()?.matches.length ?? 0
-
+  const count = () => matches()?.count ?? 0
   const index = () => (selected() < count() ? selected() : 0)
+  // Read once while the file is as it was searched. A new replacement only changes how it is shown.
+  const match = createMemo(() => matches()?.at(index()))
+
+  createEffect(replacing, isReplacing => {
+    if (!isReplacing) return
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const stop = props.pane.json.form.subscribe(() => {
+      clearTimeout(timer)
+      timer = setTimeout(() => {
+        if (matches()?.isStale) refresh()
+      }, REST)
+    })
+    return () => {
+      stop()
+      clearTimeout(timer)
+    }
+  })
 
   function reset(message = '') {
     setIndex(0)
     setMessage(message)
   }
 
+  function go(step: number) {
+    if (matches()?.isStale) {
+      refresh()
+      return reset(CHANGED)
+    }
+    setMessage('')
+    setIndex((index() + step + count()) % count())
+  }
+
   function apply(all: boolean) {
     props.pane.json.view.field.finish(true)
-    const applied = preview()?.apply(all ? undefined : index())
-    reset(
-      applied
-        ? all
-          ? 'Replaced all matching values'
-          : 'Replaced one value'
-        : 'The file changed. Review the updated preview before replacing.'
-    )
-    refresh(n => n + 1)
+    const at = index()
+    const isReplaced = !!matches()?.replace(replacement(), all ? undefined : at)
+    refresh()
+    if (!isReplaced) return reset(CHANGED)
+    // The next one takes its place, unless the new text has the old one in it.
+    setIndex(all ? 0 : at + (replacement().includes(find()) ? 1 : 0))
+    setMessage(all ? 'Replaced all matching values' : 'Replaced one value')
   }
 
   return (
@@ -42,6 +70,9 @@ export function JsonSearch(props: { pane: JsonPane }) {
       class="max-h-[50%] shrink-0 overflow-auto border-b border-[var(--salp-border)] text-sm"
     >
       <SearchToolbar
+        focus={props.pane.isSearchRestored ? 'none' : 'search'}
+        // The other mode has another field.
+        request={replacing() ? 1 : 0}
         expanded={replacing()}
         onExpandedChange={open => {
           props.pane.setSearch(open ? 'replace' : 'find')
@@ -61,10 +92,10 @@ export function JsonSearch(props: { pane: JsonPane }) {
           reset()
         }}
         onReplacement={value => {
-          setReplacement(value)
+          props.pane.replacement.set(value)
           setMessage('')
         }}
-        onFind={replacing() ? step => setIndex((index() + step + count()) % count()) : undefined}
+        onFind={replacing() ? go : undefined}
         onReplace={() => apply(false)}
         onReplaceAll={() => apply(true)}
         onClose={() => props.pane.setSearch(null)}
@@ -78,15 +109,15 @@ export function JsonSearch(props: { pane: JsonPane }) {
           <Show when={message()}>
             <p role="status">{message()}</p>
           </Show>
-          <Show when={preview()?.matches[index()]}>
+          <Show when={match()}>
             {match => (
               <div class="break-all font-mono whitespace-pre-wrap">
                 <div>
-                  {match().pointer || '(root)'} · {preview()?.occurrences}{' '}
-                  {preview()?.occurrences === 1 ? 'match' : 'matches'} in file
+                  {match().pointer || '(root)'} · {matches()?.occurrences}{' '}
+                  {matches()?.occurrences === 1 ? 'match' : 'matches'} in file
                 </div>
-                <del>{JSON.stringify(match().before)}</del> →{' '}
-                <ins>{JSON.stringify(match().after)}</ins>
+                <del>{JSON.stringify(match().value)}</del> →{' '}
+                <ins>{JSON.stringify(replaceText(match().value, find(), replacement()))}</ins>
               </div>
             )}
           </Show>

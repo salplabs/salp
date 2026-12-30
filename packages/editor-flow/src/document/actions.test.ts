@@ -19,7 +19,7 @@ function open(entity: string) {
           : flow.cardOf(card, false)
     return graph.firstRow[node]! + row
   }
-  const nodeAt = (pointer: string) => flow.tape.node(flow.tape.find(pointer))
+  const nodeAt = (pointer: string) => flow.cards.of(flow.tape.find(pointer))
   /** Applies changes, checks that undoing them restores every character, and returns the new text. */
   const apply = (changes: Changes | Question | null) => {
     if (!changes || !Array.isArray(changes)) throw new Error('There are no changes')

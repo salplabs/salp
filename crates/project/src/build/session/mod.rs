@@ -88,9 +88,9 @@ pub(crate) struct BuildHost {
     pub(crate) pending_output: Option<super::encode::PendingOutputCommit>,
     /// The source store and the long-lived database of the build queries.
     pub(crate) capture: SourceCapture,
-    /// Project-wide ignore policy loaded with `config`; incremental admission
+    /// Source exclusions loaded with `config`; incremental admission
     /// must match full discovery.
-    pub(crate) ignore: salp_workspace::ProjectIgnore,
+    pub(crate) exclusions: salp_workspace::SourceExclusions,
     /// True after a failed rebuild rolled back `capture`, so the next rebuild
     /// re-hydrates synthetic `affected_entries` from disk.
     pub(crate) rolled_back_sources: bool,
@@ -121,7 +121,7 @@ impl BuildHost {
         // cold host. Reading them here would duplicate I/O on project open.
         let cache = BuildCache::empty(options.mode);
         // `.gitignore` loads with the first full build, which replaces this host.
-        let ignore = salp_workspace::ProjectIgnore::from_config(Some(config));
+        let exclusions = salp_workspace::SourceExclusions::from_config(Some(config));
         // Pack kinds come from manifests the first full build reads.
         let targets = Arc::new(
             options
@@ -150,7 +150,7 @@ impl BuildHost {
             output_session_id: "local".into(),
             pending_output: None,
             capture: SourceCapture::new(),
-            ignore,
+            exclusions,
             rolled_back_sources: false,
         })
     }
@@ -542,7 +542,7 @@ impl BuildHost {
     }
 
     fn is_pack_path(&self, path: &Utf8Path) -> bool {
-        self.ignore.is_pack_source_path(path)
+        self.exclusions.ignore().is_pack_source_path(path)
     }
 
     pub async fn directory_changes(
@@ -564,11 +564,18 @@ impl BuildHost {
         directory: &Utf8Path,
         trust_metadata: bool,
     ) -> Result<Vec<Utf8PathBuf>, BuildError> {
-        let pruned = self.ignore.prune(salp_workspace::IGNORED_ROOT_NAMES);
+        let pruned = self.exclusions.ignore().prune_rules();
+        if salp_fs::is_pruned_directory(directory, &pruned) {
+            return Ok(Vec::new());
+        }
         let paths = self
             .source_fs
-            .walk_files_filtered(directory, &pruned)
-            .await?;
+            .walk_files_with_identity(directory, &pruned)
+            .await?
+            .into_iter()
+            .filter(|file| !self.exclusions.contains_file(file))
+            .map(|file| file.path)
+            .collect::<Vec<_>>();
         let current_paths: BTreeSet<PathKey> = paths.iter().map(PathKey::from).collect();
         let mut changed = BTreeSet::new();
         let state = &self.capture;
@@ -955,7 +962,7 @@ mod pending_and_hydrate_tests {
                 session: "s1".into(),
             }),
             capture: SourceCapture::new(),
-            ignore: Default::default(),
+            exclusions: Default::default(),
             rolled_back_sources: false,
         };
         let bad = OutputCommitPermit::for_revision("s1", 1, || Ok(()));
@@ -1007,7 +1014,7 @@ mod pending_and_hydrate_tests {
                 session: "s1".into(),
             }),
             capture: SourceCapture::new(),
-            ignore: Default::default(),
+            exclusions: Default::default(),
             rolled_back_sources: false,
         };
         let cancelled = OutputCommitPermit::for_revision("s1", 2, || Err(BuildError::Cancelled));
@@ -1334,7 +1341,7 @@ mod pending_and_hydrate_tests {
             output_session_id: "s1".into(),
             pending_output: None,
             capture,
-            ignore: Default::default(),
+            exclusions: Default::default(),
             rolled_back_sources: false,
         };
         let added = Utf8PathBuf::from("BP/new.json");
@@ -1399,6 +1406,155 @@ mod pending_and_hydrate_tests {
             files.insert(path.to_string(), fs.read(&path).await.unwrap());
         }
         files
+    }
+
+    #[cfg(all(unix, feature = "native"))]
+    #[tokio::test]
+    async fn generated_aliases_are_excluded_from_directory_and_direct_changes() {
+        let project = tempfile::tempdir().unwrap();
+        let fs = Arc::new(salp_fs::NativeFs::new(project.path()));
+        fs.write("BP/a.json".into(), b"{}").await.unwrap();
+        let config = salp_project_config::parse_project_config(
+            r#"{"name":"test","packs":{"behaviorPack":"BP"}}"#,
+        )
+        .unwrap();
+        let pipeline = salp_std::BuiltinPipeline::new();
+        let (_, mut host) = BuildHost::start(
+            fs.clone(),
+            fs.clone(),
+            &config,
+            BuildOptions {
+                targets: salp_project_config::TargetPlan::folder("target"),
+                ..Default::default()
+            },
+            &pipeline,
+        )
+        .await
+        .unwrap();
+        std::os::unix::fs::symlink("../target", project.path().join("BP/compiled")).unwrap();
+        let alias = Utf8Path::new("BP/compiled/BP/a.json");
+        assert!(fs.exists(alias).await.unwrap());
+        assert!(host
+            .directory_changes("BP".into())
+            .await
+            .unwrap()
+            .is_empty());
+        host.rebuild(&[alias.to_owned()], &pipeline).await.unwrap();
+        assert!(host.graph.get(alias).is_none());
+        // Retarget an existing input. A directory event must retire its module
+        // even though the same logical file still exists.
+        let original = Utf8Path::new("BP/old.json");
+        fs.write(original, b"{}").await.unwrap();
+        host.rebuild(&[original.to_owned()], &pipeline)
+            .await
+            .unwrap();
+        assert!(host.graph.get(original).is_some());
+        fs.remove_file(original).await.unwrap();
+        std::os::unix::fs::symlink("../target/BP/a.json", project.path().join(original)).unwrap();
+        host.rebuild(&["BP".into()], &pipeline).await.unwrap();
+        assert!(host.graph.get(original).is_none());
+        assert!(!fs
+            .exists("target/BP/compiled/BP/a.json".into())
+            .await
+            .unwrap());
+    }
+
+    #[tokio::test]
+    async fn overridden_nested_target_never_becomes_a_source() {
+        let config = salp_project_config::parse_project_config(
+            r#"{"name":"test","packs":{"behaviorPack":"BP"}}"#,
+        )
+        .unwrap();
+        let pipeline = salp_std::BuiltinPipeline::new();
+        let fs = Arc::new(MemFs::with_files([("BP/a.json", "{}")]));
+        let options = BuildOptions {
+            targets: salp_project_config::TargetPlan::folder("BP/target"),
+            ..Default::default()
+        };
+        let generated = Utf8Path::new("BP/target/BP/a.json");
+        for _ in 0..2 {
+            let stats = crate::build::load::build_with_config(
+                fs.clone(),
+                fs.clone(),
+                &config,
+                options.clone(),
+                &pipeline,
+            )
+            .await
+            .unwrap();
+            assert_eq!(stats.files_discovered, 1);
+            assert!(fs.exists(generated).await.unwrap());
+        }
+        let (stats, mut host) =
+            BuildHost::start(fs.clone(), fs.clone(), &config, options, &pipeline)
+                .await
+                .unwrap();
+        assert_eq!(stats.files_discovered, 1);
+        assert!(host
+            .directory_changes("BP".into())
+            .await
+            .unwrap()
+            .is_empty());
+        host.rebuild(&[generated.to_owned()], &pipeline)
+            .await
+            .unwrap();
+        assert!(!fs
+            .exists("BP/target/BP/target/BP/a.json".into())
+            .await
+            .unwrap());
+    }
+
+    #[tokio::test]
+    async fn build_and_rescan_keep_nested_tool_names() {
+        let config = salp_project_config::parse_project_config(
+            r#"{"name":"test","packs":{"behaviorPack":"BP"},"salp":{"build":{"loaders":["json"]},"profiles":{"release":{"target":"BP/target"}}}}"#,
+        ).unwrap();
+        let pipeline = salp_std::BuiltinPipeline::new();
+        let source = Arc::new(MemFs::with_files([
+            ("BP/loot_tables/salp/a.json", "{}"),
+            ("BP/loot_tables/other/a.json", "{}"),
+            ("BP/target/BP/previous.json", "{}"),
+        ]));
+        let output = Arc::new(MemFs::new());
+        let (stats, mut host) = BuildHost::start(
+            source.clone(),
+            output.clone(),
+            &config,
+            BuildOptions {
+                targets: salp_project_config::TargetPlan::folder("out"),
+                ..Default::default()
+            },
+            &pipeline,
+        )
+        .await
+        .unwrap();
+        assert_eq!(stats.files_discovered, 2);
+        for namespace in ["salp", "other"] {
+            let path = format!("out/BP/loot_tables/{namespace}/a.json");
+            assert!(output.exists(Utf8Path::new(&path)).await.unwrap(), "{path}");
+        }
+        let added = Utf8Path::new("BP/loot_tables/salp/target/b.json");
+        source.write(added, b"{}").await.unwrap();
+        for path in [
+            "BP/loot_tables/salp/.git/a.json",
+            "BP/loot_tables/salp/node_modules/a.json",
+            "target/BP/a.json",
+            "BP/target/BP/a.json",
+            "salp/a.json",
+        ] {
+            source.write(Utf8Path::new(path), b"{}").await.unwrap();
+        }
+        for root in ["", "BP", "BP/loot_tables/salp"] {
+            assert_eq!(
+                host.directory_changes(Utf8Path::new(root)).await.unwrap(),
+                [added]
+            );
+        }
+        host.rebuild(&[added.to_owned()], &pipeline).await.unwrap();
+        assert!(output
+            .exists(&Utf8Path::new("out").join(added))
+            .await
+            .unwrap());
     }
 
     #[tokio::test]

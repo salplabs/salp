@@ -48,6 +48,7 @@ export const JSON_FORM_COMMANDS = [
   'moveDown',
   'moveUp',
   'duplicate',
+  'toggleComment',
   'delete',
   'deleteBackward'
 ] as const

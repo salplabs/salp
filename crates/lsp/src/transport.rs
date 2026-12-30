@@ -134,16 +134,8 @@ pub async fn run_stdio() -> Result<(), ServerError> {
                     .await;
                 written?;
                 // Deliver foreground responses before starting background work.
-                let method = message["method"].as_str().unwrap_or_default().to_owned();
-                let saved_uri = (method == "textDocument/didSave")
-                    .then(|| {
-                        message["params"]["textDocument"]["uri"]
-                            .as_str()
-                            .map(str::to_owned)
-                    })
-                    .flatten();
-                let responses = server.handle_deferred_encoded(message);
-                workspace.record_documents(&server, &method, saved_uri.as_deref());
+                let responses =
+                    workspace.dispatch(&mut server, message, Dispatcher::handle_deferred_encoded);
                 for response in responses {
                     write_outbound(&mut output, response)?;
                 }

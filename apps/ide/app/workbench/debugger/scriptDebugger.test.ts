@@ -319,7 +319,7 @@ describe('the shared connection', () => {
       sessionId: null,
       targetModuleUuids: ['script'],
       remote: false,
-      rejoin: false
+      rejoin: null
     })
     expect(kinds(mc.requests)).not.toContain('configure')
     await debug.dispose()
@@ -338,7 +338,7 @@ describe('the shared connection', () => {
               sessionId: 'session',
               link: 'connected',
               loadedPacks: null,
-              needsRejoin: false
+              rejoinOffer: null
             }
           : { ...attached, configured: false, targetModuleUuid: null },
       poll: async () => {
@@ -377,7 +377,7 @@ describe('the shared connection', () => {
         sessionId: 'session',
         link: 'connected',
         loadedPacks: null,
-        needsRejoin: !agreed
+        rejoinOffer: agreed ? null : 'world'
       })
     })
     const debug = createScriptDebugger(mc.send, vi.fn(), context())
@@ -391,6 +391,7 @@ describe('the shared connection', () => {
     await vi.advanceTimersByTimeAsync(200)
     expect(debug.snapshot().needsRejoin).toBe(false)
     expect(rejoins()).toBe(1)
+    expect(mc.requests).toContainEqual(expect.objectContaining({ type: 'join', rejoin: 'world' }))
     await debug.dispose()
   })
 
@@ -402,7 +403,7 @@ describe('the shared connection', () => {
         sessionId: 'session',
         link: 'connected',
         loadedPacks: null,
-        needsRejoin: true
+        rejoinOffer: 'world'
       })
     })
     const debug = createScriptDebugger(mc.send, vi.fn(), context())
@@ -452,7 +453,7 @@ describe('the shared connection', () => {
               sessionId: 'session',
               link: 'connected',
               loadedPacks: plugins,
-              needsRejoin: false
+              rejoinOffer: null
             }
     })
     const debug = createScriptDebugger(mc.send, vi.fn(), context())
@@ -474,7 +475,7 @@ describe('the shared connection', () => {
         sessionId: 'session',
         link: 'portInUse',
         loadedPacks: [{ name: 'Other', moduleUuid: 'other' }],
-        needsRejoin: false
+        rejoinOffer: null
       })
     })
     const debug = createScriptDebugger(mc.send, vi.fn(), context())

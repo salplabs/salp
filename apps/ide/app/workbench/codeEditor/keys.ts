@@ -119,6 +119,8 @@ function runEditorKey(editor: CodeEditor, event: KeyboardEvent, mac: boolean): b
     return true
   }
   switch (key) {
+    case 'Escape':
+      return commands.closeDefinition()
     case 'F2':
       if (shiftKey || !commands.canRename) return false
       void commands.rename()

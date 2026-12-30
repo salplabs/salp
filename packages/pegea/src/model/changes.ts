@@ -1,4 +1,4 @@
-import type { Text } from '../text/text'
+import { CHUNK_SIZE, type Text } from '../text/text'
 
 /** Mapping positions needs only the length of the inserted text. */
 export interface ChangeRange {
@@ -25,10 +25,25 @@ export function sortChanges(changes: Changes): Changes {
   return sorted
 }
 
+/** Copying and lexing this much text takes less time than another edit of the tree. */
+const NEARBY = 1024
+
 export function applyChanges(text: Text, changes: Changes): Text {
   for (let index = changes.length - 1; index >= 0; index--) {
-    const { from, to, insert } = changes[index]!
-    text = text.replace(from, to, insert)
+    let { from, to, insert } = changes[index]!
+    // Limit both the gap copied per edit and the string built per batch.
+    // Large pastes keep their own trees. Reversed ranges go to replace for validation.
+    let tail = ''
+    while (index && tail.length < CHUNK_SIZE) {
+      const { from: start, to: end, insert: value } = changes[index - 1]!
+      if (from > to || start > end || Math.max(from - end, insert.length, value.length) > NEARBY)
+        break
+      tail = text.slice(end, from) + insert.toString() + tail
+      from = start
+      insert = value
+      index--
+    }
+    text = text.replace(from, to, tail ? text.create(insert.toString() + tail) : insert)
   }
   return text
 }
@@ -92,23 +107,31 @@ export function changesTo(text: Text, next: string): Changes {
  * deleted in a row reverts as one change, however long it gets.
  */
 export function addInverse(steps: Changes[], inverse: Changes): void {
-  const previous = steps.at(-1)
-  if (previous?.length === 1 && inverse.length === 1) {
-    const [earlier] = previous as [Change]
-    const [later] = inverse as [Change]
-    let merged: Change | undefined
-    if (!later.insert.length && !earlier.insert.length && later.from === earlier.to)
-      merged = { from: earlier.from, to: later.to, insert: later.insert }
-    else if (later.from === later.to && earlier.from === earlier.to) {
-      if (later.from === earlier.from - later.insert.length)
-        merged = { from: later.from, to: later.from, insert: later.insert.append(earlier.insert) }
-      else if (later.from === earlier.from)
-        merged = { from: later.from, to: later.from, insert: earlier.insert.append(later.insert) }
-    }
-    if (merged) {
-      steps[steps.length - 1] = [merged]
-      return
-    }
+  const merged = mergeInverse(steps.at(-1), inverse)
+  if (merged) steps[steps.length - 1] = merged
+  else steps.push(inverse)
+}
+
+/** Every caret has to go on where it was, or else nothing is merged. */
+function mergeInverse(previous: Changes | undefined, inverse: Changes): Changes | undefined {
+  if (previous?.length !== inverse.length) return undefined
+  const merged: Change[] = []
+  // How far the carets in front moved this one with the later edit.
+  let shift = 0
+  for (let index = 0; index < inverse.length; index++) {
+    const earlier = previous[index]!
+    const later = inverse[index]!
+    const { from, to, insert } = later
+    const start = earlier.from + shift
+    const end = earlier.to + shift
+    if (!insert.length && !earlier.insert.length && from === end)
+      merged.push({ from: start, to, insert })
+    else if (from !== to || start !== end) return undefined
+    else if (from === start - insert.length)
+      merged.push({ from, to, insert: insert.append(earlier.insert) })
+    else if (from === start) merged.push({ from, to, insert: earlier.insert.append(insert) })
+    else return undefined
+    shift += to - from - insert.length
   }
-  steps.push(inverse)
+  return merged
 }

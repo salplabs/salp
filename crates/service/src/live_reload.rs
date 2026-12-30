@@ -304,12 +304,7 @@ fn script_modules(manifests: &[String]) -> Vec<String> {
 fn pack_ids(manifests: &[String]) -> Vec<String> {
     manifests
         .iter()
-        .filter_map(|manifest| salp_export::parse_manifest_value(manifest.as_bytes()).ok())
-        .filter_map(|manifest| {
-            let id = manifest.pointer("/header/uuid")?.as_str()?;
-            uuid::Uuid::parse_str(id).ok()
-        })
-        .map(|id| id.to_string())
+        .filter_map(|manifest| crate::pack_identity::header_id(manifest.as_bytes()))
         .collect()
 }
 

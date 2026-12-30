@@ -105,8 +105,7 @@ export class Edits<T extends Lines = Text> {
       else this.write(open + 1, close, block)
       return
     }
-    let last = container + 1
-    for (let at = last; at < tape.after(container); at = tape.after(at)) last = at
+    const last = tape.lastOf(container)
     const comma = commaAfter(tape, container, last)
     const end = this.valueEnd(last, comma)
     const line = text.lineAt(open)
@@ -312,8 +311,7 @@ export class Edits<T extends Lines = Text> {
     const first = entries[tail]!
     const from = tape.memberStart(first)
     const to = this.valueEnd(entries[entries.length - 1]!, NONE)
-    let previous = NONE
-    for (let at = container + 1; at < first; at = tape.after(at)) previous = at
+    const previous = tape.lastOf(container, first)
     if (previous === NONE) {
       const isEmpty = !text.slice(open, from).trim() && !text.slice(to, close).trim()
       this.write(isEmpty ? open : from, isEmpty ? close : to, '')
@@ -399,15 +397,19 @@ export function keyLength(tape: Tape<Source>, entry: number): number {
 }
 
 /** Where the comma behind an entry of a container is, or -1. Those in comments do not count. */
-function commaAfter(tape: Tape<Source>, container: number, entry: number): number {
-  const start = tape.end(entry)
+export function commaAfter(tape: Tape<Source>, container: number, entry: number): number {
   const next = tape.after(entry)
   const end = next < tape.after(container) ? tape.memberStart(next) : tape.end(container) - 1
-  for (const { 0: part, index } of tape.text
-    .slice(start, end)
-    .matchAll(/\/\/[^\n]*|\/\*[^]*?\*\/|,/g))
-    if (part === ',') return start + index
-  return -1
+  const { text, comments } = tape
+  let at = tape.end(entry)
+  // Only the gaps between comments can have one.
+  for (let i = comments.lowerBound(at); ; i++) {
+    const stop = i < comments.count ? Math.min(end, comments.start(i)) : end
+    const comma = text.slice(at, stop).indexOf(',')
+    if (comma >= 0) return at + comma
+    if (stop === end) return NONE
+    at = comments.end(i)
+  }
 }
 
 /** How the file indents: as its first member that is on a line of its own. */

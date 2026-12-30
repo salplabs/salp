@@ -99,6 +99,7 @@ function changeMenu(
   }
   return {
     id: 'editor-git',
+    submenu: { title: 'Changes', icon: 'i-lucide-git-compare' },
     actions: [
       {
         id: 'editor.nextChange',

@@ -75,7 +75,10 @@ export class FlowLayoutFile {
     const { version } = this
     if (version > VERSION) return 'The Flow layout file is from a newer version of Salp.'
     const layouts = tape.kind(0) === OBJECT ? tape.named(0, 'layouts') : NONE
-    return version >= 1 && layouts !== NONE && tape.kind(layouts) === OBJECT
+    return Number.isInteger(version) &&
+      version >= 1 &&
+      layouts !== NONE &&
+      tape.kind(layouts) === OBJECT
       ? null
       : 'The Flow layout file has an unknown format.'
   }
@@ -142,7 +145,7 @@ export class FlowLayoutFile {
       return edits.finish()
     }
     if (isEmpty || this.version < VERSION) {
-      const layouts: Record<string, unknown> = {}
+      const layouts: Record<string, unknown> = Object.create(null)
       if (!isEmpty) {
         const all = tape.named(0, 'layouts')
         for (let at = all + 1; at < tape.after(all); at = tape.after(at))

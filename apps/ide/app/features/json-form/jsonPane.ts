@@ -1,6 +1,6 @@
 import type { FormCommand } from '@salpland/editor-json-form/view'
 import { canRun, run } from '@salpland/editor-json-form/view'
-import type { FormIssue } from '@salpland/editor-json-form'
+import { COMMENT, type FormIssue } from '@salpland/editor-json-form'
 import { NONE } from '@salpland/json-source/tape'
 import { Text } from '@salpland/pegea/document'
 import { Cell } from '~/utils/cell'
@@ -45,6 +45,9 @@ export class JsonPane {
   readonly page = new Cell<JsonPage>({ title: '', isAtTop: true })
   readonly shown: Cell<Shown>
   readonly searchMode = new Cell<'find' | 'replace' | null>(null)
+  readonly replacement = new Cell('')
+  /** The search comes back with its tab or its file. Only somebody who opens it wants to type there. */
+  isSearchRestored = true
   readonly isBroken = new Cell(false)
   /** The line that cannot be read, counted from 1. */
   readonly brokenLine = new Cell(0)
@@ -66,6 +69,7 @@ export class JsonPane {
     const { source, filePath, identity } = options
     const state = jsonFormViewState(options.viewState)
     this.json = new JsonForm(source.document, {
+      comments: true,
       filePath,
       identity,
       codeOptions: () => this.options.codeOptions?.() ?? {},
@@ -113,7 +117,7 @@ export class JsonPane {
   pause(): void {
     if (this.isPaused) return
     this.save()
-    this.isPaused = true
+    this.isPaused = this.isSearchRestored = true
     const { form, view, schemas } = this.json
     view.field.finish(true)
     schemas.disconnect()
@@ -141,7 +145,9 @@ export class JsonPane {
   setReadonly(isReadonly: boolean): void {
     this.isReadonly.set(isReadonly)
     this.json.setReadonly(isReadonly)
-    if (isReadonly && this.searchMode.now === 'replace') this.setSearch('find')
+    if (!isReadonly || this.searchMode.now !== 'replace') return
+    this.setSearch('find')
+    this.isSearchRestored = true
   }
 
   private readonly layOut = (): void => {
@@ -159,7 +165,10 @@ export class JsonPane {
     const { document } = form
     this.isBroken.set(form.isBroken)
     this.isEmpty.set(!document.text.length)
-    if (form.isBroken) this.brokenLine.set(document.text.lineAt(form.tape.problem) + 1)
+    if (form.isBroken) {
+      this.brokenLine.set(document.text.lineAt(form.tape.problem) + 1)
+      this.isSearchRestored = true
+    }
     const { source } = this.options
     this.canUndo.set(source.transactionEntries('undo').length > 0)
     this.canRedo.set(source.transactionEntries('redo').length > 0)
@@ -196,6 +205,8 @@ export class JsonPane {
   setSearch(mode: 'find' | 'replace' | null): void {
     const { form, view } = this.json
     view.field.finish(true)
+    if (mode === 'replace' && (this.isReadonly.now || this.isBroken.now)) mode = 'find'
+    this.isSearchRestored = false
     this.searchMode.set(mode)
     if (!mode) {
       this.setQuery('')
@@ -270,7 +281,11 @@ export class JsonPane {
     const { text } = form.document
     let offset = 0
     if (form.isBroken) offset = tape.problem
-    else if (active !== NONE) offset = tape.start(rows.entry[active]!)
+    else if (active !== NONE)
+      offset =
+        rows.kind[active] === COMMENT
+          ? tape.comments.start(form.commentIndex(active))
+          : tape.start(rows.entry[active]!)
     const line = text.lineAt(offset)
     this.options.openSource?.({ line, character: offset - text.lineStart(line) })
   }

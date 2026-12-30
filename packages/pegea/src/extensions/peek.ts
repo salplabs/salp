@@ -1,11 +1,14 @@
 import type { Text } from '../text/text'
 import type { Language } from '../language/language'
-import type { EditorDocument } from '../model/document'
+import { EditorDocument } from '../model/document'
 import { EditorModel } from '../model/editorModel'
-import { singleSelection } from '../model/selection'
+import { clampSelection, isCaret, mainRange, singleSelection } from '../model/selection'
 import { EditorView } from '../view/editorView'
 import { inheritRenderer } from '../features/inheritRenderer'
-import { renderLine } from '../features/staticCode'
+import { MarkSet } from '../marks/markSet'
+import { defineMark, markValue, SELECTION } from '../view/palette'
+
+const TARGET = markValue(defineMark({ place: 'line', paint: SELECTION }), 0)
 
 /** The owner must pin unsaved documents before releasing the peek's reference. */
 export interface PeekLease {
@@ -16,7 +19,7 @@ export interface PeekLease {
 let active: (() => void) | undefined
 // The last request owns focus, even if an earlier document loads later.
 let latest = 0
-/** Lines are zero based. Only activation acquires a document and mounts an editor. */
+/** Lines are zero based. Scrolls through all of the text, but only activation acquires a document. */
 export function peek(
   outer: EditorView,
   text: Text,
@@ -24,37 +27,38 @@ export function peek(
   first: number,
   target: number,
   count: number,
-  acquire: (signal: AbortSignal) => Promise<PeekLease | null>
+  /** Null where nothing can be edited. */
+  acquire: ((signal: AbortSignal) => Promise<PeekLease | null>) | null,
+  onClose?: () => void
 ) {
   if (outer.dom.closest('[data-peek]')) throw new Error('Nested peek')
   const element = document.createElement('div')
   element.dataset.peek = ''
   element.className = 'salp-code'
-  element.tabIndex = 0
+  element.tabIndex = -1
   element.setAttribute('role', 'region')
-  element.setAttribute('aria-label', 'Code preview, Enter to edit')
+  const label = acquire ? 'Code preview, Enter to edit' : 'Read-only code preview'
+  element.setAttribute('aria-label', label)
   first = Math.max(0, Math.min(first, text.lines - 1))
   const end = Math.min(text.lines, first + Math.max(1, Math.min(12, count)))
   target = Math.max(first, Math.min(target, end - 1))
-  element.style.cssText =
-    '--salp-code-width:100%;white-space:pre;overscroll-behavior:contain;height:' +
-    (end - first) +
-    'lh;tab-size:' +
-    outer.tabSize
-  let state = text.stateAt(text.lineStart(first))
-  for (let i = first; i < end; i++) {
-    const row = document.createElement('div')
-    row.style.height = '1lh'
-    if (i === target) row.style.background = 'var(--salp-code-selection)'
-    const start = text.lineStart(i),
-      to = text.lineEnd(i)
-    state = renderLine(row, text.slice(start, Math.min(start + 512, to)), language, state)
-    if (to - start > 512 && i + 1 < end) state = text.stateAt(text.lineStart(i + 1))
-    element.append(row)
-  }
+  element.style.cssText = '--salp-code-width:100%;height:' + (end - first) + 'lh'
+  // It reads the text it was given and shares that tree, so nothing is copied or scanned.
+  const view = new EditorView(element, new EditorModel(new EditorDocument(text, language)), {
+    label,
+    gutter: false,
+    readOnly: true,
+    tabSize: outer.tabSize
+  })
+  const start = text.lineStart(target)
+  const marks = new MarkSet()
+  marks.set([start], [start], [TARGET])
+  view.showMarks(marks)
+  view.model.select(singleSelection(start))
+  view.scrollToLine(first)
+  inheritRenderer(outer, view)
   const controller = new AbortController()
-  let inner: EditorView | undefined,
-    lease: PeekLease | null = null,
+  let lease: PeekLease | null = null,
     version = 0,
     pending = false
   const close = () => {
@@ -63,9 +67,8 @@ export function peek(
     unregister()
     if (active === close) active = undefined
     const focused = element.contains(document.activeElement)
-    inner?.dispose()
-    inner?.model.dispose()
-    inner = undefined
+    view.dispose()
+    view.model.dispose()
     if (lease) {
       if (lease.document.version !== version) lease.retainUnsaved()
       lease.release()
@@ -73,11 +76,12 @@ export function peek(
     }
     element.replaceChildren()
     element.remove()
+    onClose?.()
     if (focused) outer.focus()
   }
   const unregister = outer.use(() => close)
-  async function edit(event?: MouseEvent) {
-    if (inner || pending || controller.signal.aborted) return
+  async function edit() {
+    if (!acquire || lease || pending || controller.signal.aborted) return
     const request = ++latest
     pending = true
     let opened: PeekLease | null
@@ -97,34 +101,28 @@ export function peek(
     active = close
     lease = opened
     version = lease.document.version
-    const left = element.scrollLeft
-    element.replaceChildren()
-    element.tabIndex = -1
+    const { model: preview, scrollPosition, scrollLeft } = view
     const model = new EditorModel(lease.document)
-    inner = new EditorView(element, model, {
-      label: 'Edit preview',
-      gutter: false,
-      tabSize: outer.tabSize
-    })
-    inheritRenderer(outer, inner)
-    inner.scrollToLine(Math.min(first, model.text.lines - 1), 0, left)
-    inner.flush()
-    const pos = event
-      ? inner.positionAt(event.clientX, event.clientY)
-      : model.text.lineStart(Math.min(target, model.text.lines - 1))
-    model.select(singleSelection(pos))
-    inner.focus()
-    inner.reveal()
-    inner.flush()
+    // A click has already put the caret there. The document may be shorter than what was shown.
+    model.select(clampSelection(preview.selection, model.text.length))
+    view.open(model, { ...view.options, readOnly: false }, { ...scrollPosition, left: scrollLeft })
+    view.input.element.setAttribute('aria-label', 'Edit preview')
+    preview.dispose()
+    view.focus()
+    view.flush()
   }
-  element.onclick = e => void edit(e)
+  // Text can be selected and copied without editing.
+  element.onclick = () => {
+    if (isCaret(mainRange(view.model.selection))) void edit()
+  }
+  element.onfocus = () => view.focus()
   element.onkeydown = e => {
     e.stopPropagation()
     if (e.isComposing) return
     if (e.key === 'Escape') {
       e.preventDefault()
       close()
-    } else if (!inner && e.key === 'Enter') {
+    } else if (!lease && e.key === 'Enter') {
       e.preventDefault()
       void edit()
     }
@@ -134,8 +132,9 @@ export function peek(
     element,
     edit,
     close,
+    /** The editor while it edits. */
     get view() {
-      return inner
+      return lease ? view : undefined
     }
   }
 }

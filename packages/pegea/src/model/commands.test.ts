@@ -134,6 +134,8 @@ it('comments lines and blocks, and takes it back', () => {
   expect(after('  // a|b', toggle)).toBe('  a|b')
   expect(after('a|\n\n  b|', toggle)).toBe('// a|\n\n//   b|')
   expect(after('|a', model => commentLines(model, 'remove'))).toBe('|a')
+  // Several carets on a line, and one where the comment starts.
+  expect(after('|a|b|\n|  c|d', toggle)).toBe('// |a|b|\n// |  c|d')
   expect(after(' a|', commentBlocks)).toBe(' /* a| */')
   expect(after(' /* a| */', commentBlocks)).toBe(' a|')
   expect(after(' a| b|\nc|', commentBlocks)).toBe(' /* a| b| */\n/* c| */')
