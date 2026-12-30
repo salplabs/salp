@@ -34,7 +34,7 @@ window.Worker = class extends NativeWorker {
   }
 }
 const frame = () => new Promise(resolve => requestAnimationFrame(() => resolve(performance.now())))
-window.measure = async function (size, extension, threaded, noise = false) {
+window.measure = async function (size, extension, threaded, noise = false, tiled = false) {
   const path = 'blocks/bench.' + extension
   const imageData = new ImageData(size, size)
   const data = imageData.data
@@ -43,6 +43,18 @@ window.measure = async function (size, extension, threaded, noise = false) {
     data[i + 1] = i >>> 10
     data[i + 2] = i >>> 18
     data[i + 3] = i >>> 8
+  }
+  if (tiled) {
+    // Repeated 64 × 8 blocks with changing colors and opacity.
+    for (let y = 0; y < size; y++)
+      for (let x = 0; x < size; x++) {
+        const tile = (y >>> 3) * Math.ceil(size / 64) + (x >>> 6)
+        const offset = (y * size + x) * 4
+        data[offset] = tile & 255
+        data[offset + 1] = (tile >>> 3) & 255
+        data[offset + 2] = (tile * 71) & 255
+        data[offset + 3] = tile % 3 ? 255 : 0
+      }
   }
   if (noise) {
     let n = 1234567
@@ -102,7 +114,7 @@ window.measure = async function (size, extension, threaded, noise = false) {
     if (decoded.data[i] !== expected[i]) throw Error('Changed sample ' + i)
   if (expected[4] !== 34 || expected[expected.length - size * 4 + 4] !== 34 || expected[7] !== 0)
     throw Error('Lost linked pixels')
-  const { spawn, send, sent, receive, arrival, ready, encoded, wasm } = stages
+  const { spawn, send, sent, receive, arrival, scanned, ready, encoded, wasm } = stages
   const profile = threaded
     ? {
         spawn: spawn ? spawn - start : 0,
@@ -110,8 +122,8 @@ window.measure = async function (size, extension, threaded, noise = false) {
         yieldMs: stages.yieldMs,
         transfer: sent - send,
         queue: Math.max(0, arrival - performance.timeOrigin - sent),
-        init: ready - arrival,
-        codec: encoded - ready,
+        init: ready - scanned,
+        codec: encoded - ready + (scanned - arrival),
         wasm,
         back: Math.max(0, receive + performance.timeOrigin - encoded),
         finish: start + elapsed - receive

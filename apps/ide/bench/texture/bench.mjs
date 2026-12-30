@@ -64,6 +64,7 @@ else {
       } else
         for (const extension of (process.env.FORMATS ?? 'png tga').split(' ')) {
           const noise = !!process.env.NOISE
+          const tiled = !!process.env.TILED
           const cold = !!process.env.COLD
           if (!cold)
             for (const threaded of [false, true])
@@ -79,10 +80,10 @@ else {
               }
               const size = Number(process.env.SIZE ?? 1024)
               const sample = await browser.evaluate(
-                `measure(${size},"${extension}",${threaded},${noise})`
+                `measure(${size},"${extension}",${threaded},${noise},${tiled})`
               )
               console.log(
-                JSON.stringify({ rate, size, extension, threaded, noise, cold, ...sample })
+                JSON.stringify({ rate, size, extension, threaded, noise, tiled, cold, ...sample })
               )
             }
         }
