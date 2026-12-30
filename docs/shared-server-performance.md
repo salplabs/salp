@@ -2,9 +2,87 @@
 
 Typing in one tab updates that file in the workspace. Opening or closing a tab, changing several files or losing the active path still updates the full set of unsaved files. If two tabs point at the same file, the workspace uses the revision selected by the project.
 
-## Large files and autocomplete
+## Sharing text across the server
 
-This follow-up compares the previous PR head (`655de457`) with the changes to document reads, repeated opens and JSON suggestions. Earlier measurements below use a different baseline and machine load.
+Taking a build snapshot used to copy the entire saved-file map whenever one tab had unsaved changes. It also joined the pieces of each edited file into a single string. Now the editor, saved files, build inputs, JSON parser, token index and diagnostics pass the same `Revision` handle. A snapshot holds references to two maps. A lookup checks the editor's map first. Iteration merges the maps in path order, with the editor's entry winning ties.
+
+### What happens when a build is running
+
+I measured 31 snapshots of 100,000 saved files with one unsaved edit. After each capture I saved another file and checked that the build still saw the old contents. These are median times and average bytes requested per operation in a standalone release test. The control used the earlier workspace implementation with the new text representation.
+
+| Implementation | Capture | Save with snapshot held |
+| --- | ---: | ---: |
+| Copy the combined map | 1,032 µs, 10,004,380 B | 0.67 µs, 590 B |
+| Share both maps, copy on first write | 0.04 µs, 0 B | 1,076 µs, 10,004,912 B |
+| Share both maps and split saved files into pages | Below timer resolution, 0 B | 2.83 µs, 22,726 B |
+
+The middle version just moved the cost to the next save. The final version copies the directory of page handles and the one affected page, which holds at most 256 saved files. The first change to an editor map held by a build can still copy that editor's map of open buffers. Run `cargo bench --locked -p salp_workspace --bench snapshot -- capture_` for the capture and capture-plus-save timings.
+
+### Reading a whole document after an edit
+
+For a plain text or JSON document of at least 64 KiB opened for deferred analysis, the editor reserves 64 bytes at each end. After a small edit the server can hand a parser one continuous slice by shifting the shorter side into the spare space. This requires exclusive access to the original allocation. A midpoint insertion can still move half the file.
+
+The following release measurements compare `5d3efceb` with this change on Apple Silicon. Each process opened the same 100,000-line file five times, made 100 alternating edits and then inserted one character near the start. Both reads after that insertion checked every byte. The table shows medians across 12 alternating pairs. Allocations cover the dispatcher and its workers. Peak RSS covers the entire process.
+
+| Operation | Before | After |
+| --- | ---: | ---: |
+| Open | 153.73 µs | 154.31 µs |
+| One ranged edit | 1.25 µs, 3,634 B | 1.29 µs, 3,777 B |
+| Scan all pieces | 92.90 µs, 73 B | 92.50 µs, 73 B |
+| Then read a single string | 158.54 µs, 5,700,033 B | 97.96 µs, 9 B |
+| Both reads together | 250.88 µs | 190.38 µs |
+| Process peak RSS | 69.83 MB | 66.86 MB |
+
+The contiguous read improved in all 12 pairs. In a separate stress test I inserted one ASCII byte at offset four of a 5.7 MB string 150 times. After each edit I read the entire string and compared it with a Rust `String`. Requested bytes for all edits and reads fell from 855.06 MB to 11.46 MB. Two edits exhausted the spare room and needed a new buffer.
+
+When a reader kept the previous revision alive through every read, both implementations requested about 855 MB. Overwriting the old bytes would change the reader's document. Several unrelated edits can also require a join. Use `for_each_chunk` for scans that can process pieces independently.
+
+Some consumers still require an owned `Arc<str>`, including the filesystem interface, TypeScript inputs, extension projections, Molang, command parsing and some build loaders. `Revision::materialize_arc` makes this requirement explicit. A string that fills the allocation can share it. A slice of a padded buffer needs an exact copy, which can live alongside the borrowed view until that revision drops.
+
+### Memory and autocomplete
+
+Workspace files now allocate editor token metadata only when a consumer asks for it. Only inputs that carry a previous parse pay for its fields. In 12 alternating pairs, median peak RSS fell from 39.93 to 39.23 MB for valid JSON and from 41.93 to 41.36 MB for incomplete properties. With diagnostics enabled it went from 46.31 to 46.29 MB in two pairs.
+
+Each cell shows median / p95 in microseconds across all keystrokes, including the first request. The workspace holds 3,000 background files and an open entity with 400 components. Each burst case has 720 keystrokes across 12 paired runs. The paced case has 120 across two pairs with workspace diagnostics and 80 ms between keystrokes. All 1,560 completion and resolve pairs matched the previous version in the JSON trace.
+
+| Input | Completion before | Completion after | Edit through resolve before | Edit through resolve after |
+| --- | ---: | ---: | ---: | ---: |
+| Valid JSON | 107.25 / 132.79 | 109.08 / 135.50 | 122.25 / 147.79 | 123.96 / 150.17 |
+| Incomplete property | 115.69 / 147.33 | 116.17 / 172.17 | 135.44 / 174.71 | 136.00 / 210.04 |
+| Incomplete, paced | 1,031.98 / 1,253.46 | 1,039.27 / 1,278.12 | 1,235.71 / 1,541.67 | 1,285.54 / 1,615.21 |
+
+I repeated both burst tests for 40 more alternating pairs because the incomplete case had a slower p95. All 4,800 additional replies matched. The slower tail switched to valid JSON. The table distinguishes the p95 across all keystrokes from the median of the 40 individual p95s. Valid JSON took about 2 µs longer at the median in both sets of runs.
+
+| Edit through resolve | Pooled median | Pooled p95 | Median run p95 | Median peak RSS |
+| --- | ---: | ---: | ---: | ---: |
+| Valid JSON | 123.17 → 124.87 µs | 150.17 → 179.21 µs | 146.38 → 146.10 µs | 39.86 → 39.22 MB |
+| Incomplete property | 135.71 → 135.42 µs | 185.42 → 178.62 µs | 168.96 → 169.31 µs | 42.08 → 41.55 MB |
+
+### Release binary
+
+The Apple Silicon `salp` executable, which includes the language server, shrank from 65,917,632 to 62,397,408 bytes (5.34%). Only the CLI crate uses the size optimization. Library crates retain their release settings. The standalone benchmark executables exclude the CLI. They grew by about 182 KB each. Both WebAssembly configurations compiled. The packaged WebAssembly sizes later in this report predate these changes.
+
+For the actual executable, I timed `salp lsp` over standard input and output. Launch through initialization took 6.062 → 6.023 ms at the median. Editing through completion took 124.21 → 124.48 µs at the median and 194.96 → 186.96 µs at p95. All 800 measured replies matched byte for byte.
+
+To isolate the size change I also rebuilt this same source with `cargo build --config 'profile.release.package.salp_cli.opt-level=3' --locked --release -p salp_cli`. This produced a 66,148,976-byte executable. Each pair below launched both versions, alternating order. The first request includes opening the file. All 30,400 measured responses matched.
+
+| Session length | Launch median | Edit through completion median | Pooled p95 |
+| --- | ---: | ---: | ---: |
+| 60 pairs × 40 edits | 6.62 → 6.49 ms | 126.52 → 126.44 µs | 232.17 → 247.54 µs |
+| 200 pairs × 40 edits | 6.39 → 6.64 ms | 126.19 → 126.33 µs | 220.50 → 249.63 µs |
+| 50 pairs × 400 edits | 7.47 → 7.75 ms | 120.85 → 121.42 µs | 132.54 → 133.04 µs |
+
+The smaller CLI had a higher pooled p95 in short sessions. In the 200-pair run, the median of the individual sessions' p95s went from 169.65 to 168.54 µs. In longer sessions the median and p95 differed by less than 1 µs. This checks the language server only. It doesn't establish the speed of every CLI command.
+
+### Repeating the measurements
+
+Build each revision with `cargo build --locked --release -p salp_cli`. Measure the complete `target/release/salp` file, including the language server. Only the CLI crate uses the size optimization. All library crates retain their existing optimization levels.
+
+Use each revision’s own server examples with the tracing flags under “How to repeat the follow-up” below. In the new example both the scan and the contiguous read must request less than 1 KiB. For the CLI test, run `salp lsp` over standard input and output. Time launch through the initialize response. Open an incomplete entity, alternate inserting and deleting a letter after the component prefix `minecraft:`, and request completion after each edit. Compare every response byte for byte. Alternate launch order, discard the first pair and measure 20 pairs of 40 requests.
+
+## Earlier measurements at `5d3efceb`
+
+This section compares `655de457` with `5d3efceb` for repeated opens, file reads and autocomplete. Earlier measurements below use a different baseline and machine load.
 
 ### Reading a 100,000-line file
 
@@ -23,7 +101,7 @@ Medians from 12 alternating pairs of release builds on Apple Silicon. Each proce
 | Both checks together | 260.56 µs | 254.92 µs |
 | Process peak RSS | 76.32 MB | 69.84 MB |
 
-Both versions check every byte after inserting one character. The new reader uses `Revision::for_each_chunk`. The next operation explicitly requests one contiguous string. That still costs a full copy on a split revision, and subsequent readers share the string. The old reader already paid for this copy during the first check. Peak memory includes both reads on both versions. Peak RSS fell in all 12 pairs. The edit itself requested 3,634 bytes on both versions. Its median stayed flat and its p95 rose from 1.46 to 1.63 µs.
+Both versions check every byte after inserting one character. The new reader uses `Revision::for_each_chunk`. The next operation explicitly requests one contiguous string. At `5d3efceb` that cost a full copy on a split revision. Subsequent readers shared the string. The old reader already paid for this copy during the first check. Peak memory includes both reads on both versions. Peak RSS fell in all 12 pairs. The edit itself requested 3,634 bytes on both versions. Its median stayed flat and its p95 rose from 1.46 to 1.63 µs.
 
 ### Getting suggestions while typing
 
@@ -41,7 +119,7 @@ In every paired run, both the median and p95 fell for completion alone and for t
 
 ### How to repeat the follow-up
 
-Use the release build and native commands below with the same Bedrock data on both revisions. Copy the updated `revision_cost` example to the old revision. There, replace the chunk loop with `rest = rest.strip_prefix(current.text.as_ref()).unwrap();` and omit the two new allocation limits on reads and opens. Keep the second read. Alternate which executable runs first in each pair.
+Use the release build and native commands below with the same Bedrock data on both revisions. Copy the `revision_cost` example from `5d3efceb` to `655de457`. There, replace the chunk loop with `rest = rest.strip_prefix(current.text.as_ref()).unwrap();` and omit the two new allocation limits on reads and opens. Keep the second read. Alternate which executable runs first in each pair.
 
 For `typing_latency 1500 400`, enable `TRACE=1 RESOLVE=1 OBS=1` on all runs. Set `BURST=1` for the two burst cases and add `VALID=1` for the valid case only. For paced typing set only `WORKSPACE_DIAGNOSTICS=1` in addition to the three tracing flags. Compare the JSON lines on stdout. Sum the last three nanosecond fields of each `OBS` line on stderr to measure edit, completion and first-item resolution together. This excludes the time the test client spends decoding the reply. For p95 use the zero-based index `floor(0.95 × (count − 1))` in the sorted samples. The table pools the keystrokes, while the paired comparisons calculate each statistic per run.
 
@@ -49,7 +127,7 @@ For `typing_latency 1500 400`, enable `TRACE=1 RESOLVE=1 OBS=1` on all runs. Set
 
 - Small sources up to 4 KiB keep the flat representation. A larger revision copies a directory of byte ranges and shares immutable UTF-8 allocations. Adjacent small inserts coalesce up to 512 bytes. Undo can rejoin adjacent slices of the original allocation. A deletion that would leave a backing more than twice the size of the document compacts the remaining pieces. A revision never links to its parent.
 - Typing inside an ASCII row records one byte displacement at the next line boundary. Forward and reverse lookups account for it directly. Undo can cancel it. A resize on a different row or a structural edit applies the displacement to the packed line ends and the directory. With a live older snapshot this copies the directory and the affected page. Other splices rescan touched rows, joining those rows if necessary. Cost still grows with page count (512 lines per full page), fragmentation and the length of a touched Unicode line.
-- A parser, save, extension projection or whole-file snapshot that needs contiguous text joins the pieces once into a shared string. The directory is consumed on conversion. The first such request pays for the join and both representations briefly coexist. A reader of an old revision may still own the previous allocation. Requesting contiguous text after **each** edit can still copy the file each time.
+- Saves and build snapshots share revisions. A contiguous read consumes the directory of pieces. It can reuse a uniquely owned buffer, otherwise it joins the pieces once. A borrowed slice can point into a larger allocation. Callers that need a separate exact string can trigger an additional copy.
 - Warm JSON scalar edits share the token vector. Each distinct resized token adds a boundary with a cumulative displacement. The start of that token uses the previous displacement, the end uses the new one. Undo removes redundant boundaries. Updating the sorted directory costs O(changed tokens), locating an offset costs O(log boundaries) per token. This favors typing runs over scattered edits. Formatting, symbols and structural reparses can request a complete absolute array. Syntax arena reuse still uses #147's checked shift and fresh parsing fallback. A cold token stream stays cold.
 - The worker pools leave waiting requests in the scheduler. Only free workers get input snapshots. Results wake the actor and free capacity when collected. Cancellation removes a waiter or cancels the last one's job. A running Salsa query can still delay a write until it checks cancellation or drops its handle. Open diagnostics choose the oldest due document on native. The threadless engine still runs analysis inline.
 
@@ -65,9 +143,9 @@ A binary color reply has `ff`, the smallest lossless integer width (1, 2 or 4), 
 
 | Existing state | Key, lifetime and costs |
 | --- | --- |
-| Source inputs, saved text, overlays | Per project path and session owner. Authoritative saved and unsaved bytes may differ. A single edit replaces one B-tree entry. A build copies the overlay handles to a temporary vector, then releases the workspace lock before copying the saved map and joining edited text. Close restores disk or empties the editor-only input. Watcher removal retains the prior identity and content for existing readers. |
+| Source inputs, saved text, overlays | Per project path and session owner. Authoritative saved and unsaved bytes may differ. A single edit replaces one B-tree entry. A build keeps handles to the saved pages and the active editor map. The next write copies shared handles and the affected page or editor map. Close restores disk or empties the editor-only input. Watcher removal retains the prior identity and content for existing readers. |
 | Line and token positions | Owned by the revision. Unchanged pages and token allocations are shared. Changed rows invalidate local column mappings. Structural changes discard incompatible token metadata. |
-| Contiguous conversion | A one-way ownership change shared by all holders of the revision. The old directory is released. Keeping a second flat copy alongside editable pieces would hide the cost of the parser's contiguous API. |
+| Contiguous conversion | The revision releases its piece directory on conversion. If a reader needs an exact allocation after borrowing a padded slice, the revision keeps that copy until the last handle drops. |
 | Salsa parse and prior parse input | The file input invalidates dependent queries. An editor change may carry one previous parse as the splice base. Dormant Salsa memos can outlive a close, so clearing input bytes does not guarantee immediate RSS reclamation. |
 | JSON paths, keys, validation and projections | Lazy per syntax or editor snapshot. Scalar resizes share compatible token IDs, keys and paths. New structure requires rebuilding them. These hide traversal and schema work on repeated queries. |
 | Completion lists, origins and semantic history | Snapshot-local menus avoid schema work. On clean input, completion can use existing JSON path checkpoints. A short backwards scan checks nearby delimiters, with the original full traversal for ambiguous cases. Origins support later resolution. External full-token delta history retains up to four revisions per URI. Range answers add no history. |

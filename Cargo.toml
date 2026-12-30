@@ -125,6 +125,11 @@ strip = "symbols"
 [profile.release.package.brotli]
 opt-level = 3
 
+# The command tree and CLI glue ship in the same executable as the LSP.
+# Keep the server, parsers and type checker at the release defaults.
+[profile.release.package.salp_cli]
+opt-level = "s"
+
 # Optimized builds for iterating on performance work, never for shipping.
 # Release's thin LTO, single codegen unit and non-incremental builds make a
 # one-line CLI change cost ~100 s to rebuild; this profile takes ~2 s and keeps
