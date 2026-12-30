@@ -17,7 +17,7 @@ use crate::rpc::{encoded_response, error_response, invalid_params, response, typ
 use crate::schedulers::{DiagnosticScheduler, SemanticScheduler, WorkspaceDiagnosticScheduler};
 use crate::AnalysisError;
 use salp_analysis::WorkspaceSnapshot;
-use salp_analysis::{Analysis, CompletionOrigin};
+use salp_analysis::{Analysis, CompletionOrigin, WorkspaceChanges};
 
 pub(crate) const MAX_COMPLETION_RESOLVE_REQUESTS: usize = 128;
 
@@ -300,16 +300,40 @@ impl Dispatcher {
         source: Option<salp_fs::Revision>,
         revision: Option<u64>,
     ) {
-        let mut changed = match source {
-            None => self.analysis.project_files_under(relative_path),
-            Some(_) => Vec::new(),
-        };
-        changed.push(relative_path.to_owned());
-        if self
-            .analysis
-            .apply_workspace_file_revision(relative_path, source, revision)
-        {
-            for path in &changed {
+        let mut changes = WorkspaceChanges::default();
+        self.write_workspace_file(&mut changes, relative_path, source, revision);
+        self.commit_workspace_changes(changes);
+    }
+
+    /// See [`Analysis::write_workspace_file`].
+    pub fn write_workspace_file(
+        &mut self,
+        changes: &mut WorkspaceChanges,
+        relative_path: &str,
+        source: Option<salp_fs::Revision>,
+        revision: Option<u64>,
+    ) {
+        self.analysis
+            .write_workspace_file(changes, relative_path, source, revision);
+    }
+
+    /// See [`Analysis::write_workspace_binary`].
+    pub fn write_workspace_binary(
+        &mut self,
+        changes: &mut WorkspaceChanges,
+        relative_path: &str,
+        bytes: Option<std::sync::Arc<[u8]>>,
+        revision: Option<u64>,
+    ) {
+        self.analysis
+            .write_workspace_binary(changes, relative_path, bytes, revision);
+    }
+
+    /// Publish a batch of writes: one file list, one project revision and
+    /// one round of open-document diagnostics, however many files changed.
+    pub fn commit_workspace_changes(&mut self, changes: WorkspaceChanges) {
+        if let Some(files) = self.analysis.commit_workspace_changes(changes) {
+            for path in &files {
                 if let Some(uri) = self.analysis.project_file_uri(path) {
                     if !self.analysis.is_open(&uri) {
                         self.workspace_diagnostics.file_changed(path);

@@ -1,6 +1,8 @@
 //! LSP protocol adapter over the shared `salp_analysis` engine.
 mod background_wake;
 mod capabilities;
+#[cfg(test)]
+mod change_batch_tests;
 mod completion;
 #[cfg(test)]
 mod diagnostic_probe;

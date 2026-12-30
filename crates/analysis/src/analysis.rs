@@ -40,6 +40,34 @@ pub(crate) struct Services {
     pub(crate) mcfunction: McfunctionLanguageService,
 }
 
+/// Host file changes written to the project but not published to it yet: pass
+/// them to [`Analysis::commit_workspace_changes`].
+#[derive(Debug, Default)]
+#[must_use]
+pub struct WorkspaceChanges {
+    /// Project inputs or the host revision changed.
+    changed: bool,
+    /// An extension's manifest changed.
+    extensions: bool,
+    /// The last `config.json` that parsed.
+    config: Option<ProjectConfig>,
+    /// The highest host revision.
+    revision: u64,
+    /// Changed text files, possibly repeated.
+    files: Vec<String>,
+}
+
+impl WorkspaceChanges {
+    /// Returns whether the host gave a revision.
+    fn note_revision(&mut self, project: &mut Project, revision: Option<u64>) -> bool {
+        if let Some(revision) = revision {
+            project.note_source_revision(revision);
+            self.revision = self.revision.max(revision);
+        }
+        revision.is_some()
+    }
+}
+
 /// Language analysis state: open documents, the index database, and feature helpers.
 pub struct Analysis {
     pub(crate) db: SalpDatabase,
@@ -1059,40 +1087,49 @@ impl Analysis {
         source: Option<salp_json::Revision>,
         revision: Option<u64>,
     ) -> bool {
+        let mut changes = WorkspaceChanges::default();
+        self.write_workspace_file(&mut changes, relative_path, source, revision);
+        self.commit_workspace_changes(changes).is_some()
+    }
+
+    /// Write one file of a batch: `None` deletes it, or the files in the
+    /// folder it names. Project-wide answers follow once
+    /// [`Self::commit_workspace_changes`] publishes the whole batch.
+    pub fn write_workspace_file(
+        &mut self,
+        changes: &mut WorkspaceChanges,
+        relative_path: &str,
+        source: Option<salp_json::Revision>,
+        revision: Option<u64>,
+    ) {
         self.supersede_jobs();
         let relative = normalize_slashes(relative_path.trim_start_matches('/'));
         if relative.is_empty() {
-            return false;
+            return;
         }
         let removed = match source {
             None => self.project_files_under(&relative),
             Some(_) => Vec::new(),
         };
         let Some(project) = self.project.as_mut() else {
-            return false;
+            return;
         };
-        if let Some(revision) = revision {
-            project.note_source_revision(revision);
-        }
-        let extensions_changed = removed
-            .iter()
-            .chain([&relative])
-            .any(|path| salp_project_config::extension::is_manifest_path(path));
-        let mut config = None;
-        let mut changed = false;
+        let before = project.journal_cursor();
+        let mut changed = changes.note_revision(project, revision);
         if relative == "config.json" {
             let source = source.as_deref();
             // Config edits retarget the language services.
-            changed = project.observe_config_source(&mut self.db, source);
+            changed |= project.observe_config_source(&mut self.db, source);
             let extensions = project.extension_files(&self.db);
-            config = source.and_then(|source| ProjectConfig::parse(source, &extensions).ok());
-            if let Some(config) = &config {
-                project.set_config(&mut self.db, config);
+            let config = source.and_then(|source| ProjectConfig::parse(source, &extensions).ok());
+            if let Some(config) = config {
+                project.set_config(&mut self.db, &config);
+                changes.config = Some(config);
                 changed = true;
             }
         } else {
-            for path in removed {
-                project.set_disk(&mut self.db, path, None);
+            for path in &removed {
+                project.set_disk(&mut self.db, path.clone(), None);
             }
             // A document that spells the path in another case was reopened for
             // a rename, and only its new file is to hold its text.
@@ -1109,50 +1146,77 @@ impl Analysis {
         }
         // `config.json` is a file with problems of its own, too, also while
         // its text does not parse.
-        project.set_disk(&mut self.db, relative, source);
-        // This can commit an edited manifest as well.
-        let extensions_changed = extensions_changed || project.has_transformer_changes();
-        changed |= project.commit_due(&mut self.db, None);
-        if let Some(config) = config {
-            self.apply_project_config(&config);
+        project.set_disk(&mut self.db, relative.clone(), source);
+        if changed || project.journal_cursor() != before {
+            changes.changed = true;
+            let first = changes.files.len();
+            changes.files.extend(removed);
+            changes.files.push(relative);
+            changes.extensions |= changes.files[first..]
+                .iter()
+                .any(|path| salp_project_config::extension::is_manifest_path(path));
         }
-        let changed = changed || revision.is_some();
-        if changed && extensions_changed {
-            self.refresh_transformers();
-        }
-        if changed {
-            self.bump_project_revision(revision.unwrap_or(0));
-        }
-        changed
     }
 
-    /// Apply a host change to a binary file the index reads
-    /// ([`salp_bedrock::indexes_binary_contents`]): its saved bytes, or
-    /// `None` when it was deleted. Returns whether project inputs (or the
-    /// host revision) changed.
+    /// Write one binary file the index reads
+    /// ([`salp_bedrock::indexes_binary_contents`]) of a batch: its saved
+    /// bytes, or `None` when it was deleted.
+    pub fn write_workspace_binary(
+        &mut self,
+        changes: &mut WorkspaceChanges,
+        relative_path: &str,
+        bytes: Option<Arc<[u8]>>,
+        revision: Option<u64>,
+    ) {
+        self.supersede_jobs();
+        let relative = normalize_slashes(relative_path.trim_start_matches('/'));
+        if relative.is_empty() {
+            return;
+        }
+        if let Some(project) = self.project.as_mut() {
+            changes.changed |= changes.note_revision(project, revision);
+            project.set_disk_bytes(&mut self.db, relative, bytes);
+        }
+    }
+
+    /// Publish a batch of writes as one change of the project. Returns the
+    /// text files it changed, or `None` when neither project inputs nor the
+    /// host revision changed.
+    pub fn commit_workspace_changes(&mut self, changes: WorkspaceChanges) -> Option<Vec<String>> {
+        let project = self.project.as_ref()?;
+        if !changes.changed && !project.has_due() {
+            return None;
+        }
+        self.supersede_jobs();
+        let project = self.project.as_mut()?;
+        // This can commit an edited manifest as well.
+        let extensions = changes.extensions || project.has_transformer_changes();
+        let changed = project.commit_due(&mut self.db, None) || changes.changed;
+        if let Some(config) = &changes.config {
+            self.apply_project_config(config);
+        }
+        if !changed {
+            return None;
+        }
+        if extensions {
+            self.refresh_transformers();
+        }
+        self.bump_project_revision(changes.revision);
+        Some(changes.files)
+    }
+
+    /// Apply a host change to a binary file; see
+    /// [`Self::write_workspace_binary`]. Returns whether project inputs (or
+    /// the host revision) changed.
     pub fn apply_workspace_binary_change(
         &mut self,
         relative_path: &str,
         bytes: Option<Arc<[u8]>>,
         revision: Option<u64>,
     ) -> bool {
-        self.supersede_jobs();
-        let Some(project) = self.project.as_mut() else {
-            return false;
-        };
-        let relative = normalize_slashes(relative_path.trim_start_matches('/'));
-        if relative.is_empty() {
-            return false;
-        }
-        if let Some(revision) = revision {
-            project.note_source_revision(revision);
-        }
-        project.set_disk_bytes(&mut self.db, relative, bytes);
-        let changed = project.commit_due(&mut self.db, None) || revision.is_some();
-        if changed {
-            self.bump_project_revision(revision.unwrap_or(0));
-        }
-        changed
+        let mut changes = WorkspaceChanges::default();
+        self.write_workspace_binary(&mut changes, relative_path, bytes, revision);
+        self.commit_workspace_changes(changes).is_some()
     }
 
     pub fn workspace_root_uri(&self) -> Option<String> {

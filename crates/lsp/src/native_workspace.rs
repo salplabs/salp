@@ -277,22 +277,26 @@ impl NativeWorkspace {
                     true,
                 )
                 .await;
+                let mut changes = salp_analysis::WorkspaceChanges::default();
                 for (path, source) in loaded {
                     self.sources.set_saved(path.clone(), source.clone());
                     if salp_analysis::indexes_binary_contents(path.as_str()) {
-                        server.apply_workspace_binary_change(
+                        server.write_workspace_binary(
+                            &mut changes,
                             path.as_str(),
                             source.as_ref().map(SourceContent::shared_bytes),
                             None,
                         );
                         continue;
                     }
-                    server.apply_workspace_file_revision(
+                    server.write_workspace_file(
+                        &mut changes,
                         path.as_str(),
                         source.as_ref().and_then(SourceContent::revision).cloned(),
                         None,
                     );
                 }
+                server.commit_workspace_changes(changes);
                 if self.outdated && config.is_some() {
                     let policy = CapturePolicy::packs(config_path, true);
                     match capture(

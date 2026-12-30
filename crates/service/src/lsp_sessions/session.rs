@@ -793,13 +793,14 @@ impl LspSessionState {
         &mut self,
         change: WorkspaceFileChangeDto,
     ) -> Result<LspMessageBatch, HostError> {
-        self.ensure_open()?;
-        self.update_saved_file(change);
-        self.server.background_wake().notify();
-        Ok(self.batch(Vec::new()))
+        self.apply_file_changes(vec![change])
     }
 
-    fn update_saved_file(&mut self, change: WorkspaceFileChangeDto) {
+    fn update_saved_file(
+        &mut self,
+        changes: &mut salp_analysis::WorkspaceChanges,
+        change: WorkspaceFileChangeDto,
+    ) {
         self.invalidate_startup_snapshot();
         let path = salp_fs::normalize_slashes(change.path.trim_start_matches('/'));
         let installed = path.split('/').any(|part| part == "node_modules");
@@ -814,8 +815,11 @@ impl LspSessionState {
         {
             return;
         }
+        let analysis = self.server.analysis();
+        let source = change.source.as_deref();
+        let source = source.map(|text| analysis.reuse_saved_text(&path, text));
         self.server
-            .apply_workspace_file_change(&path, change.source.as_deref(), change.revision);
+            .write_workspace_file(changes, &path, source, change.revision);
         // Installs and removals on disk change what is already present. A
         // project without scripts has nothing to acquire for; its first
         // script re-plans through `compare_type_input`.
@@ -852,6 +856,7 @@ impl LspSessionState {
         changes: Vec<BinaryChange>,
     ) -> Result<LspMessageBatch, HostError> {
         self.ensure_open()?;
+        let mut batch = salp_analysis::WorkspaceChanges::default();
         for (path, bytes, revision) in changes {
             self.invalidate_startup_snapshot();
             let path = salp_fs::normalize_slashes(path.trim_start_matches('/'));
@@ -861,13 +866,14 @@ impl LspSessionState {
                 continue;
             }
             self.server
-                .apply_workspace_binary_change(&path, bytes.clone(), revision);
+                .write_workspace_binary(&mut batch, &path, bytes.clone(), revision);
             let content = bytes.map(salp_workspace::SourceContent::Binary);
             if let Some((sources, _)) = &self.sources {
                 sources.set_saved(path.clone().into(), content.clone());
             }
             self.journal_file_change(path, content);
         }
+        self.server.commit_workspace_changes(batch);
         self.server.background_wake().notify();
         Ok(self.batch(Vec::new()))
     }
@@ -899,9 +905,11 @@ impl LspSessionState {
     ) -> Result<LspMessageBatch, HostError> {
         self.ensure_open()?;
         validate_change_count(changes.len())?;
+        let mut batch = salp_analysis::WorkspaceChanges::default();
         for change in changes {
-            self.update_saved_file(change);
+            self.update_saved_file(&mut batch, change);
         }
+        self.server.commit_workspace_changes(batch);
         self.server.background_wake().notify();
         Ok(self.batch(Vec::new()))
     }
@@ -1071,11 +1079,13 @@ impl LspSessionState {
         if self.closed || generation != self.type_inputs_generation {
             return;
         }
+        let mut batch = salp_analysis::WorkspaceChanges::default();
         for (path, source) in changes {
             self.server
-                .apply_workspace_file_revision(&path, source.clone(), None);
+                .write_workspace_file(&mut batch, &path, source.clone(), None);
             self.journal_file_change(path, source.map(salp_workspace::SourceContent::Text));
         }
+        self.server.commit_workspace_changes(batch);
         self.outbox.extend(diagnostics.into_iter().map(|diagnostic| {
             serde_json::json!({"jsonrpc":"2.0", "method":"window/logMessage", "params":{
                 "type":if diagnostic.warning { 2 } else { 1 }, "message":format!("TypeScript declarations: {}", diagnostic.message)
@@ -1313,8 +1323,9 @@ impl LspSessionState {
     }
 
     fn replay_file_changes(&mut self, journal: &FileJournal) {
+        let mut batch = salp_analysis::WorkspaceChanges::default();
         for (path, source) in &journal.changes {
-            self.replay_file_change(path, source);
+            self.replay_file_change(&mut batch, path, source);
         }
         for (path, source) in journal.folded_saves.values() {
             // The editor saved before the scan knew the file's own spelling.
@@ -1325,19 +1336,27 @@ impl LspSessionState {
                     sources.set_saved(live.clone().into(), source.clone());
                 }
             }
-            self.replay_file_change(&live, source);
+            self.replay_file_change(&mut batch, &live, source);
         }
+        self.server.commit_workspace_changes(batch);
     }
 
-    fn replay_file_change(&mut self, path: &str, source: &Journaled) {
+    fn replay_file_change(
+        &mut self,
+        changes: &mut salp_analysis::WorkspaceChanges,
+        path: &str,
+        source: &Journaled,
+    ) {
         if salp_analysis::indexes_binary_contents(path) {
             let bytes = source
                 .as_ref()
                 .map(salp_workspace::SourceContent::shared_bytes);
-            self.server.apply_workspace_binary_change(path, bytes, None);
+            self.server
+                .write_workspace_binary(changes, path, bytes, None);
             return;
         }
-        self.server.apply_workspace_file_revision(
+        self.server.write_workspace_file(
+            changes,
             path,
             source
                 .as_ref()
