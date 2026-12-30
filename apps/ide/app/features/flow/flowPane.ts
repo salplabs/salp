@@ -875,13 +875,19 @@ export class FlowPane implements Host {
     return kindOf(this.flow.graph.look[node * 2]!) === EVENT
   }
 
+  /** What a button does. A new card can have the number of one that is gone, so this can change. */
+  buttonAction(button: number): string {
+    const { value: version } = this.named
+    if (button & 1) return 'Edit component'
+    return version >= 0 && this.isEvent(button >> 1) ? 'Add response' : 'Add component'
+  }
+
   /** What a button does and to which card, for those who can't see where it is. */
   buttonLabel(button: number): string {
-    const { value: version } = this.named
+    const action = this.buttonAction(button)
     const node = button >> 1
-    const name = version >= 0 && this.flow.graph.isLive(node) ? this.title(node) : ''
-    if (button & 1) return `Edit component ${name}`
-    return this.isEvent(node) ? `Add response to ${name}` : `Add component to ${name}`
+    const name = this.flow.graph.isLive(node) ? this.title(node) : ''
+    return button & 1 ? `${action} ${name}` : `${action} to ${name}`
   }
 
   private buttonY(node: number): number {
