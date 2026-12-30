@@ -18,7 +18,8 @@ import { stripTypeScriptTypes } from 'node:module'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
-import { BINARYEN, ensureWasmOpt, OPTIMIZE } from './binaryen.mjs'
+import { BINARYEN, ensureWasmOpt, FEATURES, OPTIMIZE } from './binaryen.mjs'
+import { nameBySimilarity, ORDER } from './order.mjs'
 import { gzipSync } from 'node:zlib'
 
 const PACKAGE = resolve(dirname(fileURLToPath(import.meta.url)), '..')
@@ -207,7 +208,7 @@ async function build(options, staging) {
         bindgen,
         bindings,
         licenses,
-        optimize: optimize ? [BINARYEN, OPTIMIZE] : null,
+        optimize: optimize ? [BINARYEN, OPTIMIZE, ORDER] : null,
         format: 3
       })
     )
@@ -224,13 +225,13 @@ async function build(options, staging) {
     run('wasm-bindgen', [binary, ...bindings, '--out-dir', output, '--out-name', name])
     if (optimize) {
       const file = join(output, `${name}_bg.wasm`)
-      run(await ensureWasmOpt(options.offline), [
-        ...OPTIMIZE,
-        ...(options.release ? [] : ['-g']),
-        file,
-        '-o',
-        file
-      ])
+      const wasmOpt = await ensureWasmOpt(options.offline)
+      run(wasmOpt, [...OPTIMIZE, ...(options.release ? [] : ['-g']), file, '-o', file])
+      // Development builds keep the names this would overwrite.
+      if (options.release) {
+        writeFileSync(file, nameBySimilarity(readFileSync(file)))
+        run(wasmOpt, [...FEATURES, '--reorder-functions-by-name', file, '-o', file])
+      }
     }
     if (options.release) checkReleaseSize(output, artifact)
     for (const license of Object.keys(licenses))
@@ -244,7 +245,7 @@ async function build(options, staging) {
 // build might introduce. Compress files separately as a web server does.
 export function checkReleaseSize(directory, artifact) {
   const [maxRaw, maxGzip] =
-    artifact === 'workspace' ? [32_000_000, 10_500_000] : [6_300_000, 2_155_000]
+    artifact === 'workspace' ? [32_000_000, 8_900_000] : [6_300_000, 1_975_000]
   let raw = 0
   let gzip = 0
   for (const name of readdirSync(directory)) {

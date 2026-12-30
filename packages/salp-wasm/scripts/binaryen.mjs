@@ -34,7 +34,7 @@ const ARCHIVES = {
 }
 
 /** What rustc and wasm-bindgen emit; `--all-features` output does not load in V8. */
-const FEATURES = [
+export const FEATURES = [
   'bulk-memory',
   'bulk-memory-opt',
   'nontrapping-float-to-int',
