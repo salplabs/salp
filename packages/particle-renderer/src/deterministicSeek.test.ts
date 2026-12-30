@@ -228,6 +228,44 @@ describe('replaying steps that nobody sees', () => {
         'minecraft:particle_appearance_billboard': billboard(['variable.sum', 0.2])
       }
     },
+    'a size variable named after random': {
+      components: {
+        'minecraft:emitter_initialization': { creation_expression: 'variable.random_size = 0.3;' },
+        'minecraft:particle_appearance_billboard': billboard([
+          'variable.random_size * variable.particle_random_1',
+          0.2
+        ])
+      }
+    },
+    'a motion variable named after random': {
+      components: {
+        'minecraft:emitter_initialization': { creation_expression: 'v.random_pull = 3;' },
+        'minecraft:particle_motion_dynamic': { linear_acceleration: ['v.random_pull * 2', 0, 0] }
+      }
+    },
+    'curves with odd names': {
+      curves: {
+        'variable.grow(': { input: 'variable.particle_age', horizontal_range: 1, nodes: [0, 1] },
+        'variable.*': { input: 'variable.particle_age', horizontal_range: 1, nodes: [0, 1] }
+      }
+    },
+    'a curve that the texture position adds up': {
+      curves: {
+        'variable.grow': { input: 'variable.particle_age', horizontal_range: 1, nodes: [0, 1, 0] }
+      },
+      components: {
+        'minecraft:particle_motion_dynamic': { linear_acceleration: [0, 'variable.sum ?? 0', 0] },
+        'minecraft:particle_appearance_billboard': {
+          ...billboard([0.1, 0.2]),
+          uv: {
+            texture_width: 16,
+            texture_height: 16,
+            uv: ['variable.sum = (variable.sum ?? 0) + variable.grow; return variable.sum;', 0],
+            uv_size: [8, 8]
+          }
+        }
+      }
+    },
     'a kill plane': { components: { 'minecraft:particle_kill_plane': [0, 1, 0, 1] } },
     'events of particles': {
       events: { grow: { expression: 'variable.speed = (variable.speed ?? 1) + 0.1;' } },
@@ -278,5 +316,48 @@ describe('replaying steps that nobody sees', () => {
     expect(state(sought)).toEqual(state(played))
     expect(state(replaced)).toEqual(state(played))
     for (const { runtime } of [played, sought, replaced]) runtime.dispose()
+  })
+
+  it('shows the look of the step in which an event paused', async () => {
+    const { particle_effect: effect } = EFFECT.source
+    const document = {
+      ...EFFECT,
+      source: {
+        particle_effect: {
+          ...effect,
+          events: { ping: { sound_effect: { event_name: 'ping' } } },
+          components: {
+            ...base,
+            'minecraft:emitter_lifetime_events': { timeline: { '0.5': 'ping' } },
+            'minecraft:particle_appearance_billboard': billboard(['math.random(0.1, 0.3)', 0.2])
+          }
+        }
+      }
+    }
+    const fixedStep = 1 / 60
+    const start = async () => {
+      let paused = 0
+      const runtime: ParticleRuntime = new ParticleRuntime({
+        seed: 11,
+        fixedStep,
+        onSoundEvent: () => {
+          paused++
+          for (const effect of runtime.effects) effect.pause()
+        }
+      })
+      const instance = await runtime.loadEffect(document, { retainOnCompletion: true })
+      return { runtime, instance, paused: () => paused }
+    }
+    const played = await start()
+    const sought = await start()
+    for (let step = 0; step < 60; step++) played.instance.advance(fixedStep)
+    await sought.runtime.seek(1)
+    const sizes = ({ instance }: typeof played) =>
+      instance.arena.activeParticles.map(({ size }) => size.x)
+    expect(played.paused()).toBe(1)
+    expect(sought.paused()).toBe(1)
+    expect(sizes(played).length).toBeGreaterThan(5)
+    expect(sizes(sought)).toEqual(sizes(played))
+    for (const { runtime } of [played, sought]) runtime.dispose()
   })
 })

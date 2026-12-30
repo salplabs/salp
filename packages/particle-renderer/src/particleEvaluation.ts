@@ -170,12 +170,17 @@ export function skippedDraws(expression: CachedExpression, keepsWrites: boolean)
 function countDraws(source: string, hasAssignments: boolean): number | null {
   // Temporary values, structs of the game and the emitter's own variables are shared by all particles.
   if (hasAssignments && /\b(?:t|temp|q|query|c|context)\s*[.[]|emitter/i.test(source)) return null
-  const draws = source.match(/(?:^|[^a-z_])(?:random|die_roll)/gi)?.length ?? 0
+  let draws = 0
+  const rest = source
+    .replace(/\b(?:v|variable)\s*\.\s*\w+/gi, '')
+    .replace(/\bmath\s*\.\s*random(?:_integer)?\s*\(/gi, () => {
+      draws++
+      return '('
+    })
+  if (/random|die_roll/i.test(rest)) return null
   if (draws === 0) return 0
   // Only `math.random` in plain arithmetic always runs, and always draws one number.
-  return /[?{&|]|->|\breturn\b|\bloop\b|for_each|die_roll|\b(?:q|query|c|context)\s*\./i.test(
-    source
-  )
+  return /[?{&|]|->|\breturn\b|\bloop\b|for_each|\b(?:q|query|c|context)\s*\./i.test(source)
     ? null
     : draws
 }

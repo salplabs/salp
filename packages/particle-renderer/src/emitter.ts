@@ -698,7 +698,11 @@ export class ParticleEffectInstance {
           : config.directionMode === 'derive_from_velocity'
             ? [this.compiledDirectionMinSpeed]
             : []
+    // Events can pause the replay, or read a particle.
+    const hasEvents = Object.keys(config.events).length > 0
     this.#skippedLook = none(color, true) ? sum([...size, ...facing], true) : null
+    // A pause shows the look of its step, which needs the numbers drawn for it.
+    if (hasEvents && this.#skippedLook !== 0) this.#skippedLook = null
 
     const rotation = this.compiledParametricRotation ? [this.compiledParametricRotation] : []
     const path = this.parametricMotionEnabled
@@ -718,14 +722,18 @@ export class ParticleEffectInstance {
         : this.parametricMotionEnabled
           ? [...path, ...rotation]
           : []
-    // Events can pause the replay, or read a particle.
-    const hasEvents = Object.keys(config.events).length > 0
 
-    const curveNames = new RegExp(this.resolvedCurves.map(curve => curve.key).join('|'), 'i')
+    const curveNames = this.resolvedCurves.map(curve => curve.key.toLowerCase())
+    const readsCurve = ({ program }: CachedExpression) => {
+      const source = program?.source.toLowerCase()
+      return source !== undefined && curveNames.some(name => source.includes(name))
+    }
     this.#skipsCurves =
       this.resolvedCurves.length > 0 &&
       this.#skippedLook !== null &&
       !hasEvents &&
+      // These run in every step, and may read a curve.
+      !this.#uvHasAssignments &&
       !this.hasParticleWorldInteractions &&
       none(curves, true) &&
       this.resolvedCurves.every(curve => curve.slot < 0) &&
@@ -735,7 +743,7 @@ export class ParticleEffectInstance {
         ...this.#compiledParticleUpdateExpressions,
         ...this.#compiledParticleRenderExpressions,
         this.#compiledParticleExpiration
-      ].some(({ program }) => program && curveNames.test(program.source))
+      ].some(readsCurve)
 
     this.#skippedBirth = this.#skippedStep = null
     this.#skippedRender = 0
@@ -1653,7 +1661,7 @@ export class ParticleEffectInstance {
         if (!this.#unseen) this.#replay = null
         this.advance(step, true)
         // A host can pause from an event, and then sees the particles as they are now.
-        if (this.#unseen && !this.#enabled) this.#updateLooks()
+        if (this.#unseen && !this.#enabled && this.#skippedLook !== null) this.#updateLooks()
         current += step
         replayChildren?.(current)
       }
