@@ -6,7 +6,7 @@ use crate::index_facts::{
     add_components, component_groups, event_names, indexes_json, inventory_need, is_lang_path,
     is_language_catalog_path, is_pack_script_path, EVENT_USE_KEYS,
 };
-use crate::lightning_cache::{InventoryNeed, IMAGE_SUFFIXES, SOUND_SUFFIXES};
+use crate::lightning_cache::{path_has_file_extension, IMAGE_SUFFIXES, TEXTURE_SET_SUFFIX};
 use crate::pack_spider::{
     is_resolution_catalog_type, resolves_textures, SharedLightningEntry, TextureCatalogs,
 };
@@ -15,7 +15,8 @@ use crate::project_index::{
     BedrockLanguageInputs, BedrockProjectIndexParts, ProjectTranslations,
 };
 use crate::translation_uses::{AuthoredKey, ContentIdentifiers, ContentKind, KeyUses};
-use crate::{BedrockSchemaContext, LightningStore, SortedNames};
+use crate::{BedrockSchemaContext, LightningFileEntry, LightningStore, SortedNames};
+use salp_bedrock_catalog::TRANSFORMED_KEY;
 use std::collections::BTreeSet;
 
 #[derive(Default)]
@@ -27,7 +28,7 @@ pub(super) struct Facts {
     pub translations: Arc<ProjectTranslations>,
     scripts: usize,
     // Only projects with authored translation keys need this relationship.
-    words: OnceLock<crate::name_words::WordCounts>,
+    pub words: OnceLock<crate::name_words::WordCounts>,
     // These are also the immutable snapshot's tables. Only keys their
     // respective folds read can make them change.
     events: Arc<SortedNames>,
@@ -81,16 +82,41 @@ fn runtime_script(path: &str, roots: &PackRoots) -> bool {
     crate::is_runtime_script(path) && is_pack_script_path(&roots.classification_path(path))
 }
 
-fn reads_path(kind: &str, path: &str) -> bool {
-    let suffixes = match inventory_need(Some(kind)) {
-        InventoryNeed::None => return false,
-        InventoryNeed::All => return true,
-        InventoryNeed::Images => IMAGE_SUFFIXES,
-        InventoryNeed::Sounds => SOUND_SUFFIXES,
+/// Whether adding or removing `path` can change a texture lookup: as an
+/// image, as a sidecar, or as the exact file a reference names. A reference
+/// with another extension resolves to itself either way, unless an image
+/// is named after it (`a.json.png`).
+fn affects_textures(path: &str, known: &BTreeSet<String>) -> bool {
+    !path_has_file_extension(path)
+        || ends_with_ignore_ascii_case(path, TEXTURE_SET_SUFFIX)
+        || IMAGE_SUFFIXES.iter().any(|suffix| {
+            ends_with_ignore_ascii_case(path, suffix) || known.contains(&format!("{path}{suffix}"))
+        })
+}
+
+/// Whether the project-wide folds read something else from `next`. They keep
+/// names, not positions, so typing above a call changes none of them.
+fn uses_differ(old: Option<&LightningFileEntry>, next: Option<&LightningFileEntry>) -> bool {
+    let moved = old.map(|entry| &entry.file_type) != next.map(|entry| &entry.file_type);
+    let differs = |key: &&str| {
+        let [old, next] = [old, next].map(|entry| entry.and_then(|entry| entry.data(key)));
+        (moved && old.or(next).is_some())
+            || !old.into_iter().flatten().eq(next.into_iter().flatten())
+            || old.is_some() != next.is_some()
     };
-    suffixes
-        .iter()
-        .any(|suffix| ends_with_ignore_ascii_case(path, suffix))
+    // Component groups also read which entity a row's pointer belongs to.
+    [old, next]
+        .into_iter()
+        .flatten()
+        .any(|entry| entry.data("transformationGroup").is_some())
+        || EVENT_USE_KEYS
+            .iter()
+            .chain(&[
+                TRANSFORMED_KEY,
+                "blockCustomComponent",
+                "itemCustomComponent",
+            ])
+            .any(differs)
 }
 
 impl Facts {
@@ -116,7 +142,23 @@ impl Facts {
         facts
     }
 
-    fn set_language(&mut self, path: &str, source: Option<&Source>) -> bool {
+    /// Give a freshly extracted entry the textures its catalogs name.
+    fn resolve(&self, entry: &mut SharedLightningEntry, roots: &PackRoots) {
+        if resolves_textures(&entry.file_type) {
+            *entry = self.catalogs.resolve(entry, roots, &self.paths);
+        }
+    }
+
+    fn authored_keys<'a>(
+        &'a self,
+        namespace: Option<&'a str>,
+    ) -> impl Iterator<Item = (&'a str, AuthoredKey<'a>)> {
+        self.translations
+            .entries()
+            .filter_map(move |entry| Some((entry.key, AuthoredKey::new(entry.key, namespace)?)))
+    }
+
+    fn set_language(&mut self, path: &str, source: Option<&Source>) {
         if is_lang_path(path) {
             let docs = &mut Arc::make_mut(&mut self.languages).documents;
             let old = docs.remove(path);
@@ -135,10 +177,7 @@ impl Facts {
             } else {
                 catalogs.remove(path);
             }
-        } else {
-            return false;
         }
-        true
     }
 
     fn collect_translations(&mut self) {
@@ -157,7 +196,7 @@ impl Facts {
             if entry.file_type == "script" {
                 add_components(&mut components, entry);
             }
-            if entry.data(salp_bedrock_catalog::TRANSFORMED_KEY).is_some() {
+            if entry.data(TRANSFORMED_KEY).is_some() {
                 self.marked.push((path.to_owned(), entry.file_type.clone()));
             }
         }
@@ -175,6 +214,7 @@ impl Facts {
         &mut self,
         files: &BTreeMap<String, Source>,
         roots: &PackRoots,
+        namespace: Option<&str>,
         path: &str,
         previous: Option<&Revision>,
     ) {
@@ -193,11 +233,13 @@ impl Facts {
                 self.scripts -= script;
             }
         }
-        if self.set_language(path, file) {
+        if is_lang_path(path) || is_language_catalog_path(path) {
+            // Release our own snapshot first, so its tables are edited in place.
             self.index.take();
+            self.set_language(path, file);
             if is_lang_path(path) {
                 self.collect_translations();
-                if self.languages.documents.is_empty() {
+                if self.authored_keys(namespace).next().is_none() {
                     self.words.take();
                 }
             }
@@ -218,9 +260,7 @@ impl Facts {
         let mut next =
             file.and_then(|file| file.extract(path, roots, &self.paths, &self.languages));
         if let Some(entry) = &mut next {
-            if resolves_textures(&entry.file_type) {
-                *entry = self.catalogs.resolve(entry, roots, &self.paths);
-            }
+            self.resolve(entry, roots);
         }
         let affected = || old.into_iter().chain(next.as_deref());
         if affected().any(|e| {
@@ -234,13 +274,8 @@ impl Facts {
         if !membership && old == next.as_deref() {
             return;
         }
-        let catalog = affected().any(|e| is_resolution_catalog_type(&e.file_type));
-        let uses = affected().any(|e| {
-            e.file_type == "script"
-                || e.data(salp_bedrock_catalog::TRANSFORMED_KEY).is_some()
-                || e.data("transformationGroup").is_some()
-                || EVENT_USE_KEYS.iter().any(|key| e.data(key).is_some())
-        });
+        let mut catalog = affected().any(|e| is_resolution_catalog_type(&e.file_type));
+        let uses = uses_differ(old, next.as_deref());
         let removed = old.filter(|_| next.is_none()).map(|e| e.file_type.clone());
         self.index.take();
         self.layer.take();
@@ -254,28 +289,39 @@ impl Facts {
             // Only kinds whose rules consult this inventory can gain or
             // lose rows. Reuse the existing parses even for those files.
             let mut updates = Vec::new();
-            for kind in store.kinds().filter(|kind| reads_path(kind, path)) {
-                for (other, old) in store.entries_of_type(kind) {
+            for kind in self
+                .store
+                .kinds()
+                .filter(|kind| inventory_need(Some(kind)).reads(path))
+            {
+                for (other, old) in self.store.entries_of_type(kind) {
                     if other == path {
                         continue;
                     }
-                    let Some(entry) =
+                    let Some(mut entry) =
                         files[other].extract(other, roots, &self.paths, &self.languages)
                     else {
                         continue;
                     };
+                    self.resolve(&mut entry, roots);
                     if entry.value() != old {
+                        catalog |= is_resolution_catalog_type(&entry.file_type);
                         updates.push((other.clone(), entry));
                     }
                 }
             }
-            for (path, entry) in updates {
-                store.insert_shared(path, entry);
+            if !updates.is_empty() {
+                let store = Arc::make_mut(&mut self.store);
+                for (path, entry) in updates {
+                    store.insert_shared(path, entry);
+                }
             }
         }
-        if catalog || membership {
-            self.catalogs = store.texture_catalogs();
-            store.refresh_textures(&self.catalogs, roots, &self.paths);
+        if catalog {
+            self.catalogs = self.store.texture_catalogs();
+        }
+        if catalog || (membership && affects_textures(path, &self.paths)) {
+            Arc::make_mut(&mut self.store).refresh_textures(&self.catalogs, roots, &self.paths);
         }
         if uses {
             self.collect_uses();
@@ -323,13 +369,9 @@ impl Facts {
         context: &BedrockSchemaContext,
         unbuilt: &crate::unbuilt::UnbuiltFiles,
     ) -> SortedNames {
-        let keys = self.translations.entries().filter_map(|entry| {
-            Some((
-                entry.key,
-                AuthoredKey::new(entry.key, session.settings.namespace.as_deref())?,
-            ))
-        });
-        let mut keys = keys.peekable();
+        let mut keys = self
+            .authored_keys(session.settings.namespace.as_deref())
+            .peekable();
         if keys.peek().is_none() || unbuilt.may_use(None) {
             return SortedNames::default();
         }

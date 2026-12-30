@@ -318,23 +318,7 @@ impl LightningRule {
         let mut need = InventoryNeed::None;
         for transform in &self.transform {
             let step = match transform {
-                Transform::WithExtension { extensions, .. } => {
-                    if extensions.is_empty() {
-                        InventoryNeed::None
-                    } else if extensions
-                        .iter()
-                        .all(|ext| IMAGE_SUFFIXES.contains(&ext.as_ref()))
-                    {
-                        InventoryNeed::Images
-                    } else if extensions
-                        .iter()
-                        .all(|ext| SOUND_SUFFIXES.contains(&ext.as_ref()))
-                    {
-                        InventoryNeed::Sounds
-                    } else {
-                        InventoryNeed::All
-                    }
-                }
+                Transform::WithExtension { extensions, .. } => extension_need(extensions),
                 // Relative imports can name arbitrary files outside scripts/.
                 Transform::ResolveScriptImport => InventoryNeed::All,
                 Transform::ResolveRelativeToFile { .. } => InventoryNeed::All,
@@ -363,7 +347,38 @@ pub(crate) enum InventoryNeed {
     All,
 }
 
+/// What a rule appending one of `extensions` probes.
+fn extension_need(extensions: &[String]) -> InventoryNeed {
+    let all = |suffixes: &[&str]| {
+        extensions
+            .iter()
+            .all(|ext| suffixes.contains(&ext.as_str()))
+    };
+    if extensions.is_empty() {
+        InventoryNeed::None
+    } else if all(IMAGE_SUFFIXES) {
+        InventoryNeed::Images
+    } else if all(SOUND_SUFFIXES) {
+        InventoryNeed::Sounds
+    } else {
+        InventoryNeed::All
+    }
+}
+
 impl InventoryNeed {
+    /// Whether the presence of `path` can matter.
+    pub(crate) fn reads(self, path: &str) -> bool {
+        let suffixes = match self {
+            Self::None => return false,
+            Self::All => return true,
+            Self::Images => IMAGE_SUFFIXES,
+            Self::Sounds => SOUND_SUFFIXES,
+        };
+        suffixes
+            .iter()
+            .any(|suffix| crate::project_index::ends_with_ignore_ascii_case(path, suffix))
+    }
+
     fn union(self, other: Self) -> Self {
         match (self, other) {
             (Self::None, x) | (x, Self::None) => x,
@@ -1457,7 +1472,10 @@ fn apply_transform(
         Transform::WithExtension {
             extensions,
             fallback,
-        } => append_extension(value, extensions, fallback, files),
+        } => append_extension(value, extensions, fallback, files, |path| {
+            // Callers may pass more of the inventory than the rule declares.
+            extension_need(extensions).reads(path) && files.contains(path)
+        }),
         Transform::ResolveScriptImport => {
             *value = crate::script_query::resolve_script_import(file_path, value, files)?;
         }
@@ -1999,23 +2017,27 @@ pub(crate) fn with_extension(
     known_files: &BTreeSet<String>,
 ) -> Option<String> {
     let mut path = path.to_owned();
-    append_extension(&mut path, extensions, fallback, known_files);
+    append_extension(&mut path, extensions, fallback, known_files, |path| {
+        known_files.contains(path)
+    });
     Some(path)
 }
 
-/// Append the first extension naming a known file, else `fallback`.
+/// Append the first extension naming a known file, else `fallback`. `exact`
+/// is whether a dotted path already names one.
 fn append_extension(
     path: &mut String,
     extensions: &[String],
     fallback: &str,
     known_files: &BTreeSet<String>,
+    exact: impl Fn(&str) -> bool,
 ) {
     path.truncate(path.trim_end_matches('/').len());
     // A dotted stem may still require an image suffix. Prefer an explicit
     // file and only extend a dotted name when the result actually exists.
     let dotted = path_has_file_extension(path);
     if dotted
-        && (known_files.contains(path.as_str())
+        && (exact(path)
             // The image inventory omits explicit texture set sidecars.
             || crate::project_index::ends_with_ignore_ascii_case(path, TEXTURE_SET_SUFFIX)
             || crate::project_index::ends_with_ignore_ascii_case(path, ".texture_set.jsonc")
@@ -2076,7 +2098,7 @@ pub fn resolve_resource_texture_path(
     )
 }
 
-fn path_has_file_extension(path: &str) -> bool {
+pub(crate) fn path_has_file_extension(path: &str) -> bool {
     let basename = path.rsplit('/').next().unwrap_or(path);
     match basename.rsplit_once('.') {
         Some((stem, ext)) => !stem.is_empty() && !ext.is_empty(),

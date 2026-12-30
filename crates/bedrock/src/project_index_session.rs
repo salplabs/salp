@@ -279,7 +279,13 @@ impl ProjectIndexSession {
             (None, None) => return,
         };
         if let Some(facts) = self.facts.get_mut() {
-            facts.change(&self.files, &self.roots, &path, previous.as_ref());
+            facts.change(
+                &self.files,
+                &self.roots,
+                self.settings.namespace.as_deref(),
+                &path,
+                previous.as_ref(),
+            );
         }
     }
     pub fn set_pack_roots(&mut self, roots: PackRoots) {

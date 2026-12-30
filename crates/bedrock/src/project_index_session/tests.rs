@@ -54,6 +54,10 @@ fn compare(session: &ProjectIndexSession) {
         expected.entity_event_use("demo:wake")
     );
     assert_eq!(
+        session.transformation_adds_group("demo:cow", "g1"),
+        expected.transformation_adds_group("demo:cow", "g1")
+    );
+    assert_eq!(
         session.pack_layer(),
         bridge::pack_layer(&db, workspace).layer
     );
@@ -233,4 +237,134 @@ fn cancelled_reader_cannot_publish_stale_generated_rows() {
         first.declares_entity_property("demo:old"),
         crate::Lookup::Found
     );
+}
+
+#[test]
+fn random_edits_match_the_database() {
+    let block = |id: &str, tex: &str| {
+        format!(
+            r#"{{"minecraft:block":{{"description":{{"identifier":"{id}"}},"components":{{"minecraft:material_instances":{{"*":{{"texture":"{tex}"}}}}}}}}}}"#
+        )
+    };
+    let entity = |id: &str, extra: &str| {
+        format!(r#"{{"minecraft:entity":{{"description":{{"identifier":"{id}"}}{extra}}}}}"#)
+    };
+    let client = |tex: &str| {
+        format!(
+            r#"{{"minecraft:client_entity":{{"description":{{"identifier":"demo:bee","textures":{{"default":"{tex}"}},"geometry":{{"default":"geometry.bee"}}}}}}}}"#
+        )
+    };
+    let att = |tex: &str| {
+        format!(
+            r#"{{"minecraft:attachable":{{"description":{{"identifier":"demo:hat","textures":{{"default":"{tex}"}}}}}}}}"#
+        )
+    };
+    let item = |tex: &str| {
+        format!(
+            r#"{{"minecraft:item":{{"description":{{"identifier":"demo:hat"}},"components":{{"minecraft:icon":"{tex}"}}}}}}"#
+        )
+    };
+    let atlas = |k: &str, t: &str| format!(r#"{{"texture_data":{{"{k}":{{"textures":"{t}"}}}}}}"#);
+    let s = |x: &str| x.to_owned();
+    let pool: Vec<(&str, Vec<String>)> = vec![
+        (BLOCK, vec![block("demo:lamp", "glow"), block("demo:lamp", "other"), block("demo:lamp2", "glow"), s(""), s("{broken"), s("{broken2"), s("{}")]),
+        ("BP/blocks/two.json", vec![block("demo:two", "glow"), s("")]),
+        (ATLAS, vec![atlas("glow", "textures/blocks/gold"), atlas("other", "textures/blocks/gold"), atlas("glow", "textures/blocks/readme.txt"), atlas("glow", "RP/textures/blocks/data.json"), s("{}"), s(""), s("{bad"), s("{bad2")]),
+        ("RP/subpacks/a/textures/terrain_texture.json", vec![atlas("glow", "textures/blocks/iron")]),
+        ("RP/textures/item_texture.json", vec![atlas("hat", "textures/items/hat"), atlas("hat", "textures/items/data.json"), s("{}")]),
+        ("RP/textures/flipbook_textures.json", vec![s(r#"[{"flipbook_texture":"textures/blocks/gold","atlas_tile":"glow"}]"#), s("[]")]),
+        ("RP/blocks.json", vec![s(r#"{"demo:lamp":{"textures":"glow","sound":"stone"}}"#), s("{}"), s("{bad"), s("")]),
+        ("RP/textures/blocks/gold.png", vec![s(""), s("x")]),
+        ("RP/textures/blocks/gold.TGA", vec![s("")]),
+        ("RP/textures/blocks/gold.tga", vec![s("")]),
+        ("RP/textures/blocks/iron.png", vec![s("")]),
+        ("RP/textures/blocks/readme.txt", vec![s("hi")]),
+        ("RP/textures/blocks/data.json", vec![s("{}")]),
+        ("RP/textures/blocks/gold", vec![s("")]),
+        ("RP/textures/blocks/data.json.png", vec![s("")]),
+        ("RP/textures/items/data.json", vec![s("{}")]),
+        ("RP/textures/items/hat.jpg", vec![s("")]),
+        ("RP/textures/blocks/gold.texture_set.json", vec![s("{}"), s(r#"{"minecraft:texture_set":{"color":"gold"}}"#)]),
+        ("RP/textures/items/hat.texture_set.json", vec![s("{}")]),
+        ("RP/entity/bee.json", vec![client("textures/items/hat"), client("textures/blocks/data.json"), client("RP/textures/blocks/data.json"), client("glow"), s("")]),
+        ("RP/attachables/hat.json", vec![att("textures/items/hat"), att("RP/textures/items/data.json")]),
+        ("BP/items/hat.json", vec![item("hat"), item("nope"), entity("demo:odd", ""), s("{x")]),
+        ("RP/models/entity/bee.geo.json", vec![s(r#"{"format_version":"1.12.0","minecraft:geometry":[{"description":{"identifier":"geometry.bee"}}]}"#), s("{bad"), s("")]),
+        ("BP/entities/bee.json", vec![entity("demo:bee", ""), entity("demo:bee", r#","@import":"./x.json""#), s(r#"{"@import":"./x.json"}"#),
+            entity("demo:bee", r#","component_groups":{"g":{"minecraft:transformation":{"into":"demo:cow<demo:wake>","add":{"component_groups":["g1"]}}}},"events":{"demo:wake":{"queue_command":{"command":"function demo/start"}}}"#), s("")]),
+        ("BP/functions/demo/start.mcfunction", vec![s("event entity @s demo:wake\nplaysound demo.ping @a"), s("say hi"), s("")]),
+        ("RP/sounds/sound_definitions.json", vec![s(r#"{"sound_definitions":{"demo.ping":{"sounds":["sounds/ping",{"name":"sounds/pong"}]}}}"#), s("{}")]),
+        ("RP/sounds/ping.ogg", vec![s("")]),
+        ("RP/sounds/pong.wav", vec![s("")]),
+        ("RP/texts/en_US.lang", vec![s("demo.quest.text=Fly\ntile.demo:lamp.name=L\nentity.demo:bee.name=B\nitem.demo:hat=H\n"), s("demo.quest.text=Fly2\n"), s("## none"), s("")]),
+        ("RP/texts/de_DE.lang", vec![s("demo.other.a=x"), s("")]),
+        ("RP/texts/languages.json", vec![s(r#"["en_US"]"#), s(r#"["demo.quest.text"]"#), s("")]),
+        ("BP/scripts/main.ts", vec![s("const x='demo.quest.' + y; blockComponentRegistry.registerCustomComponent('demo:light', {});"), s("itemComponentRegistry.registerCustomComponent('demo:it', {}); // demo.other.a"), s("")]),
+        ("tools/x.js", vec![s("'demo.quest.text'")]),
+        ("BP/loot_tables/a.json", vec![s(r#"{"pools":[{"entries":[{"type":"item","name":"demo:hat"}]}]}"#)]),
+        ("RP/ui/hud.json", vec![s(r#"{"a":{"texture":"textures/blocks/gold","text":"demo.quest.text"}}"#), s("{}")]),
+        ("RP/particles/p.json", vec![s(r#"{"particle_effect":{"description":{"identifier":"demo:p","basic_render_parameters":{"material":"x","texture":"textures/blocks/gold"}}}}"#), s(r#"{"particle_effect":{"description":{"identifier":"demo:p","basic_render_parameters":{"material":"x","texture":"textures/blocks/data.json"}}}}"#)]),
+    ];
+    for seed in 1u64..=4 {
+        let mut x = seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1;
+        let mut random = |n: usize| {
+            x ^= x << 13;
+            x ^= x >> 7;
+            x ^= x << 17;
+            (x >> 20) as usize % n
+        };
+        let mut session = project();
+        for step in 0..60 {
+            if random(25) == 0 {
+                let mut roots = project().roots;
+                match random(3) {
+                    0 => roots.behavior_pack = None,
+                    1 => roots.resource_pack = None,
+                    _ => {}
+                }
+                session.set_pack_roots(roots);
+            } else {
+                let (path, texts) = &pool[random(pool.len())];
+                let text = (random(4) != 0).then(|| texts[random(texts.len())].clone());
+                eprintln!("seed {seed} step {step}: {path} {text:?}");
+                session.apply_file_change(*path, text.map(Revision::from));
+            }
+            // Some edits land before anything reads the previous one.
+            if random(3) != 0 {
+                compare(&session);
+            }
+        }
+    }
+}
+
+#[test]
+fn image_rules_ignore_other_files_of_the_exact_name() {
+    let mut session = project();
+    let particle = "RP/particles/p.json";
+    session.apply_file_change(particle, Some(r#"{"particle_effect":{"description":{"identifier":"demo:p","basic_render_parameters":{"material":"x","texture":"textures/blocks/data.json"}}}}"#.into()));
+    session.apply_file_change("RP/textures/blocks/data.json.png", Some("".into()));
+    for text in [Some("{}"), None] {
+        session.apply_file_change("RP/textures/blocks/data.json", text.map(Revision::from));
+        let entry = session.index().lightning.get(particle).unwrap();
+        assert_eq!(
+            entry.data("texturePath").unwrap().to_vec(),
+            ["RP/textures/blocks/data.json.png"]
+        );
+        compare(&session);
+    }
+}
+
+#[test]
+fn words_are_released_with_the_last_authored_key() {
+    let mut session = project();
+    let lang = "RP/texts/en_US.lang";
+    session.apply_file_change("RP/ui/hud.json", Some(r#"{"a":"demo.quest.used"}"#.into()));
+    for text in [Some("## none"), None] {
+        session.apply_file_change(lang, Some("demo.quest.used=A\ndemo.quest.free=B".into()));
+        compare(&session);
+        assert!(session.facts().words.get().is_some());
+        session.apply_file_change(lang, text.map(Revision::from));
+        compare(&session);
+        assert!(session.facts().words.get().is_none());
+    }
 }
