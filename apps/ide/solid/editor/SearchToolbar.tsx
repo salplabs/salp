@@ -207,14 +207,12 @@ function SearchField(props: {
       <Textarea
         {...props}
         rows={1}
-        maxRows={4}
-        autoResize
         size="sm"
         class="min-w-0 flex-1"
         // As high as an input until there is more than one line.
         inputProps={{
           spellcheck: false,
-          class: 'min-h-[var(--control-height)]! resize-none! py-1!'
+          class: 'field-sizing-content max-h-20 min-h-[var(--control-height)]! resize-none! py-1!'
         }}
       />
     </Show>
