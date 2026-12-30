@@ -828,3 +828,32 @@ describe('saving places', () => {
     expect(place()).toEqual([100, 200])
   })
 })
+
+describe('the menu of a group', () => {
+  it('lists only the components that the group does not have yet', async () => {
+    const { pane, card, json } = await openFlowPane()
+    pane.catalogs.catalog.set({
+      ...pane.catalogs.catalog.now,
+      components: ['minecraft:ageable', 'minecraft:scale'].map(name => ({ name, value: {} }))
+    } as typeof pane.catalogs.catalog.now)
+    flush()
+    const node = card('demo:baby', GROUP)
+    pane.select([node])
+    const items = flowMenu(pane, { node, pin: NONE, wire: NONE, ...here }).flat()
+    items.find(({ id }) => id === 'component')!.onSelect!()
+    expect(pane.overlay.now).toMatchObject(here)
+    expect(listed(pane).map(({ id }) => id)).toEqual(['component minecraft:scale'])
+    pick(pane, 'scale')
+    expect(json().component_groups['demo:baby']).toHaveProperty('minecraft:scale')
+  })
+  it('says why a group that is a list cannot have any', async () => {
+    const source = ENTITY.replace(
+      '{\n        "minecraft:ageable": { "duration": 1200 }\n      }',
+      '[]'
+    )
+    const { pane, card, entity } = await openFlowPane(source)
+    pane.addComponent('minecraft:scale', {}, here, card('demo:baby', GROUP))
+    expect(pane.notice.now).toContain('not an object')
+    expect(entity.document.text.toString()).toBe(source)
+  })
+})

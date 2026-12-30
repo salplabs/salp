@@ -12,6 +12,7 @@ import {
 } from '@salpland/ui'
 import type { FlowOverlay, FlowPane } from '../../../app/features/flow/flowPane'
 import type { NativeFeatureModel } from '../../editor/nativePane'
+import { FlowCardButtons } from './FlowCardButtons'
 import { FlowCardEditor } from './FlowCardEditor'
 import { FlowPalette } from './FlowPalette'
 import { FlowValueEditor } from './FlowValueEditor'
@@ -76,6 +77,7 @@ export function FlowEditor(props: { model: NativeFeatureModel<FlowPane, FlowServ
           class="relative min-h-0 min-w-0 flex-1 overflow-hidden bg-[var(--salp-graph-canvas)]"
           data-flow-canvas
         >
+          <FlowCardButtons pane={pane} />
           <ViewportSlot position="top-start">
             <CanvasBar pane={pane} />
           </ViewportSlot>

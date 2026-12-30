@@ -8,6 +8,8 @@ export function JsonFormSurface(props: {
   label?: string
   /** As high as its rows, up to what there is room for. */
   isFitted?: boolean
+  /** Has the keyboard as soon as it is on the page. */
+  takesFocus?: boolean
   class?: string
 }) {
   const { json } = props
@@ -18,6 +20,7 @@ export function JsonFormSurface(props: {
     element.classList.toggle('form-fitted', !!props.isFitted)
     if (element.parentElement !== parent) parent.append(element)
     json.view.restoreScroll()
+    if (props.takesFocus) json.view.focus()
   })
   return (
     <ContextMenu

@@ -65,10 +65,8 @@ export function FlowCardEditor(props: {
       name()
     }
   )
-  onSettled(() => {
-    view.go(0)
-    view.focus()
-  })
+  // The first row is what it was opened for, so commands are about that right away.
+  onSettled(() => view.go(0))
   onCleanup(() => json.dispose())
   return (
     <FlowOverlay
@@ -100,7 +98,7 @@ export function FlowCardEditor(props: {
         />
         <ToolbarButton size="xs" icon="x" label="Close" onClick={() => pane.close()} />
       </div>
-      <JsonFormSurface json={json} label={title} isFitted class="flex-1 py-1" />
+      <JsonFormSurface json={json} label={title} isFitted takesFocus class="flex-1 py-1" />
     </FlowOverlay>
   )
 }
