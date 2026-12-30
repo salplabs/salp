@@ -1,4 +1,5 @@
-import { createEffect, createSignal, onCleanup, untrack } from '@solidjs/signals'
+import { createEffect, createMemo, createSignal, onCleanup, untrack } from '@solidjs/signals'
+import { createQuietRevision } from './quietRevision'
 import type { ParticlePreviewContext } from '~/shared/preview/previewContext'
 import { findParticleUsers, type ParticleUser } from '../../shared/effectFirings'
 
@@ -8,12 +9,12 @@ export function createParticleUsers(options: {
   identifier(): string | null
 }) {
   const users = createSignal<readonly ParticleUser[] | null>(null)
+  const revision = createQuietRevision(options.context)
+  // An effect runs again for every new effect, even with the same name.
+  const identifier = createMemo(options.identifier)
   let generation = 0
   createEffect(
-    () => {
-      const context = options.context()
-      return [context, context?.revision?.(), options.identifier()] as const
-    },
+    () => [options.context(), revision(), identifier()] as const,
     ([context, , identifier]) => {
       const token = ++generation
       const entities = context?.entities
