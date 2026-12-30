@@ -23,6 +23,8 @@ const playback = vi.hoisted(() => ({
   texturePath: null as string | null,
   seek: null as ((time: number) => Promise<void>) | null
 }))
+// jsdom calls itself WebKit, where the last frame is drawn more than once.
+vi.hoisted(() => Object.defineProperty(navigator, 'userAgent', { value: 'jsdom' }))
 vi.mock('~/features/particle/runtime/particleViewport', async () => {
   const { mockParticleRenderer } = await import('../../../test/particleRenderer')
   const Renderer = mockParticleRenderer(counts, 'rendererDispose')
