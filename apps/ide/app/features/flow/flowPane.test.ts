@@ -462,9 +462,9 @@ describe('lists', () => {
   })
 
   describe('what components are called', () => {
-    const rowsOf = ({ flow: { graph } }: FlowPane, node: number) =>
-      Array.from({ length: graph.rowCount[node]! }, (_, index) =>
-        graph.strings.text(graph.label[graph.firstRow[node]! + index]!)
+    const rowsOf = ({ flow }: FlowPane, node: number) =>
+      Array.from({ length: flow.graph.rowCount[node]! }, (_, index) =>
+        flow.label(flow.graph.firstRow[node]! + index)
       )
     const titled = async (viewState = {}) => {
       const opened = await openFlowPane(
@@ -623,10 +623,31 @@ describe('what happens around an edit', () => {
       if (!graph.isWire(wire)) continue
       const from = pane.title(graph.nodeOfRow(graph.wireFrom(wire) >> 1))
       if (from !== 'demo:grown') continue
-      if (graph.strings.text(graph.label[graph.wireTo(wire) >> 1]!) === name) return wire
+      if (pane.flow.label(graph.wireTo(wire) >> 1) === name) return wire
     }
     return NONE
   }
+
+  it('keeps a wire selected while the name of its goal is typed in broken text', async () => {
+    const { pane, entity } = await openFlowPane(TWO)
+    const { document } = entity
+    pane.select([])
+    const wire = wireTo(pane, 'demo:baby')
+    pane.view.scene.selectedWire = wire
+    pane.selected()
+    const edit = (find: string, insert: string) => {
+      const from = document.text.toString().indexOf(find)
+      document.edit({
+        changes: [{ from, to: from + find.length, insert: document.text.create(insert) }]
+      })
+    }
+    edit('"demo:baby": {', '"demo:ba: {')
+    expect(pane.flow.isBroken).toBe(true)
+    expect(pane.view.scene.selectedWire).toBe(wire)
+    edit('"demo:ba: {', '"demo:baby": {')
+    expect(pane.flow.isBroken).toBe(false)
+    expect(pane.view.scene.selectedWire).toBe(wireTo(pane, 'demo:baby'))
+  })
 
   it('keeps the same wire selected when its card is read again', async () => {
     const { pane, entity } = await openFlowPane(TWO)

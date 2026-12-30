@@ -1,4 +1,4 @@
-import { expect, it } from 'vite-plus/test'
+import { beforeEach, expect, it } from 'vite-plus/test'
 import { Graph, SLOT_BITS } from '../graph'
 import { Letters } from './letters'
 import { GLYPH } from './shader'
@@ -14,9 +14,27 @@ const glyphs = {
   }
 }
 
+/** The only text of each node. */
+let labels: string[] = []
+/** Rows whose texts were asked for. */
+let read: number[] = []
+beforeEach(() => {
+  labels = []
+  read = []
+})
+const open = (graph: Graph) =>
+  new Letters(graph, {
+    label: row => {
+      read.push(row)
+      return labels[graph.nodeOfRow(row)]!
+    },
+    detail: () => ''
+  })
+
 function write(graph: Graph, node: number, label: string) {
   graph.setRowCount(node, 1)
-  graph.setRow(graph.firstRow[node]!, graph.strings.id(label), 0, 0)
+  labels[node] = label
+  graph.rewrite(node)
   graph.sizeNode(node, 200, 40)
 }
 
@@ -34,7 +52,7 @@ function shown({ data }: Letters): Record<number, string> {
 it('keeps the text of other nodes when a node goes away', () => {
   const graph = new Graph()
   const changes = graph.watch()
-  const letters = new Letters(graph)
+  const letters = open(graph)
   const update = () => {
     letters.change(changes.contents)
     letters.layout(graph.order, graph.nodeCount, glyphs)
@@ -55,7 +73,7 @@ it('keeps the text of other nodes when a node goes away', () => {
 it('leaves nothing behind when a text needs more room, and uploads only what changed', () => {
   const graph = new Graph()
   const changes = graph.watch()
-  const letters = new Letters(graph)
+  const letters = open(graph)
   const nodes = Array.from({ length: 200 }, () => graph.addNode(1))
   for (const node of nodes) write(graph, node, 'a short name')
   letters.change(changes.contents)
@@ -79,7 +97,7 @@ it('leaves nothing behind when a text needs more room, and uploads only what cha
 it('lays out a text when it becomes visible, and again after it changed', () => {
   const graph = new Graph()
   const changes = graph.watch()
-  const letters = new Letters(graph)
+  const letters = open(graph)
   const [near, far] = [graph.addNode(1), graph.addNode(1)]
   write(graph, near, 'near')
   write(graph, far, 'far')
@@ -87,6 +105,7 @@ it('lays out a text when it becomes visible, and again after it changed', () => 
   changes.clear()
   letters.layout(Int32Array.of(near), 1, glyphs)
   expect(shown(letters)).toEqual({ [near]: 'near' })
+  expect(read).toEqual([graph.firstRow[near]])
   letters.layout(Int32Array.of(near, far), 2, glyphs)
   expect(shown(letters)).toEqual({ [near]: 'near', [far]: 'far' })
   write(graph, far, 'gone')
@@ -98,7 +117,7 @@ it('lays out a text when it becomes visible, and again after it changed', () => 
 it('reserves only the glyphs returned by layout and keeps the slot on clipped edits', () => {
   const graph = new Graph()
   const changes = graph.watch()
-  const letters = new Letters(graph)
+  const letters = open(graph)
   const clipped = {
     ...glyphs,
     layout(text: string, weight: number, width: number, into: Int32Array) {
