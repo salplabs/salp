@@ -406,15 +406,14 @@ fn memory_options() -> BuildOptions {
 }
 
 /// Whether `path` is JSON that no build can read.
-fn is_broken_json(
-    artifacts: &salp_source::ArtifactStore,
-    path: &PathKey,
-    text: &salp_source::Revision,
-) -> bool {
+fn is_broken_json(path: &PathKey, text: &salp_source::Revision) -> bool {
     matches!(path.extension(), Some("json" | "jsonc"))
-        && match artifacts.json(text) {
-            Some(document) => !document.is_strict(),
-            None => salp_json::JsonDocument::parse_strict(text.clone(), None).is_err(),
+        && match text.json_syntax() {
+            salp_json::JsonSyntax::Clean => false,
+            salp_json::JsonSyntax::HasIssues => true,
+            salp_json::JsonSyntax::Unknown => {
+                !salp_json::JsonDocument::parse(text.clone()).is_strict()
+            }
         }
 }
 
@@ -572,7 +571,7 @@ impl SpeculativeBuild {
             && closed.is_empty()
             && open
                 .iter()
-                .all(|path| is_broken_json(&self.artifacts, path, &overlays[path]))
+                .all(|path| is_broken_json(path, &overlays[path]))
         {
             for path in &open {
                 match self.applied.get(path) {
@@ -589,7 +588,7 @@ impl SpeculativeBuild {
                 && self
                     .sources
                     .saved_revision(path)
-                    .is_some_and(|text| is_broken_json(&self.artifacts, path, &text))
+                    .is_some_and(|text| is_broken_json(path, &text))
         };
         changes.extend(
             self.saved
@@ -677,7 +676,7 @@ impl SpeculativeBuild {
         let broken = self
             .applied
             .iter()
-            .filter(|(path, text)| is_broken_json(&self.artifacts, path, text))
+            .filter(|(path, text)| is_broken_json(path, text))
             .map(|(path, _)| path.clone())
             .collect::<Vec<_>>();
         if broken.is_empty() {

@@ -969,7 +969,7 @@ fn bom_pack_definitions_use_indexed_text_for_navigation() {
     assert_eq!(host.calls(), calls);
     let source = layer.source(path).unwrap();
     let again = layer_of(&host, &state).source(path).unwrap();
-    assert!(Arc::ptr_eq(&source, &again));
+    assert!(source.same(&again));
     let first = salp_json::JsonDocument::parse(source.clone());
     assert_eq!(first.source().as_ptr(), source.as_ptr());
     assert!(first.is_strict());
