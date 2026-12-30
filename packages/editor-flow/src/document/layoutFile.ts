@@ -8,20 +8,6 @@ const VERSION = 3
 /** Each of them is looked for among all cards. */
 const MOST_MOVED = 16
 
-/** A response that an earlier version of the editor kept because it was not connected yet. */
-export interface FlowDraft {
-  readonly id: string
-  readonly name: string
-  readonly label: string
-  readonly value: unknown
-}
-
-export interface FlowLayout extends FlowPositions {
-  readonly drafts: readonly FlowDraft[]
-  /** From a version that had smaller cards, so that some may cover others now. */
-  readonly isOld: boolean
-}
-
 /**
  * The file with the places of all cards, one entry per entity file. All open editors share it. It is
  * read and written entry by entry, so moving a card changes a few characters.
@@ -73,9 +59,10 @@ export class FlowLayoutFile {
     const { tape } = this
     if (tape.isBroken || !tape.count) return 'The Flow layout file is not valid JSON.'
     const { version } = this
-    if (version > VERSION) return 'The Flow layout file is from a newer version of Salp.'
+    if (version && version !== VERSION)
+      return 'The Flow layout file is from another version of Salp.'
     const layouts = tape.kind(0) === OBJECT ? tape.named(0, 'layouts') : NONE
-    return version >= 1 && layouts !== NONE && tape.kind(layouts) === OBJECT
+    return version && layouts !== NONE && tape.kind(layouts) === OBJECT
       ? null
       : 'The Flow layout file has an unknown format.'
   }
@@ -92,15 +79,14 @@ export class FlowLayoutFile {
     return entry === NONE ? '' : this.tape.source(entry)
   }
 
-  read(key: string): FlowLayout | null {
+  read(key: string): FlowPositions | null {
     if (this.isEmpty || this.error) return null
     const entry = this.entry(key)
     return entry === NONE ? null : this.layoutOf(entry)
   }
 
-  private layoutOf(entry: number): FlowLayout {
-    const { tape, version } = this
-    if (version < VERSION) return migrated(tape.value(entry), version)
+  private layoutOf(entry: number): FlowPositions {
+    const { tape } = this
     const places = new Map<string, readonly [number, number]>()
     const cards = tape.named(entry, 'cards')
     if (cards !== NONE && tape.kind(cards) === OBJECT)
@@ -109,12 +95,13 @@ export class FlowLayoutFile {
         if (place) places.set(tape.keyText(at), place)
       }
     const collapsed = tape.named(entry, 'collapsed')
-    const drafts = tape.named(entry, 'drafts')
     return {
       places,
-      collapsed: new Set(collapsed === NONE ? [] : stringsIn(tape.value(collapsed))),
-      drafts: drafts === NONE ? [] : draftsIn(tape.value(drafts)),
-      isOld: false
+      collapsed: new Set(
+        collapsed !== NONE && tape.kind(collapsed) === ARRAY
+          ? (tape.value(collapsed) as string[])
+          : []
+      )
     }
   }
 
@@ -130,7 +117,7 @@ export class FlowLayoutFile {
    * What has to change for an entry to say this, or to be gone. There are no changes if it is so
    * already.
    */
-  write(key: string, layout: Omit<FlowLayout, 'isOld'> | null): Changes {
+  write(key: string, layout: FlowPositions | null): Changes {
     const { tape, document } = this
     if (this.error) return []
     const { isEmpty } = this
@@ -141,18 +128,12 @@ export class FlowLayoutFile {
       edits.remove(entry)
       return edits.finish()
     }
-    if (isEmpty || this.version < VERSION) {
-      const layouts: Record<string, unknown> = {}
-      if (!isEmpty) {
-        const all = tape.named(0, 'layouts')
-        for (let at = all + 1; at < tape.after(all); at = tape.after(at))
-          layouts[tape.keyText(at)] = printed(this.layoutOf(at))
-      }
-      layouts[key] = printed(layout)
+    if (isEmpty) {
       // Written by the same code as everything that comes later.
       const { text } = document
       // A broken tape still points into the previous layout, even for indentation.
-      const source = isEmpty && tape.count ? new Tape(text, new Strings()) : tape
+      const source = tape.count ? new Tape(text, new Strings()) : tape
+      const layouts = { [key]: printed(layout) }
       const whole = new Edits(source).print({ version: VERSION, layouts }, '')
       return [{ from: 0, to: text.length, insert: text.create(`${whole}\n`) }]
     }
@@ -163,24 +144,20 @@ export class FlowLayoutFile {
       else edits.replace(entry, printed(layout))
       return edits.finish()
     }
-    const parts = printed(layout)
     this.writeCards(edits, entry, layout)
-    for (const name of ['collapsed', 'drafts'] as const) {
-      const part = tape.named(entry, name)
-      const value = parts[name]
-      if (part === NONE) {
-        if (value) edits.append(entry, name, value)
-      } else if (JSON.stringify(tape.value(part)) !== JSON.stringify(value ?? []))
-        edits.replace(part, value ?? [])
-    }
+    const part = tape.named(entry, 'collapsed')
+    const collapsed = [...layout.collapsed]
+    if (part === NONE) {
+      if (collapsed.length) edits.append(entry, 'collapsed', collapsed)
+    } else if (JSON.stringify(tape.value(part)) !== JSON.stringify(collapsed))
+      edits.replace(part, collapsed)
     return edits.finish()
   }
 
   /** The same for a few cards that have only moved, or null if there is more to write. */
   move(key: string, places: ReadonlyMap<string, readonly [number, number]>): Changes | null {
     const { tape } = this
-    if (places.size > MOST_MOVED || this.isEmpty || this.error || this.version < VERSION)
-      return null
+    if (places.size > MOST_MOVED || this.isEmpty || this.error) return null
     const entry = this.entry(key)
     const cards = entry === NONE ? NONE : tape.named(entry, 'cards')
     if (cards === NONE || tape.kind(cards) !== OBJECT) return null
@@ -225,52 +202,7 @@ export class FlowLayoutFile {
   }
 }
 
-function printed({ places, collapsed, drafts }: Omit<FlowLayout, 'isOld'>): {
-  cards: Record<string, unknown>
-  collapsed?: string[]
-  drafts?: readonly FlowDraft[]
-} {
-  return {
-    cards: Object.fromEntries(places),
-    ...(collapsed.size ? { collapsed: [...collapsed] } : {}),
-    ...(drafts.length ? { drafts } : {})
-  }
+function printed({ places, collapsed }: FlowPositions): Record<string, unknown> {
+  const cards = Object.fromEntries(places)
+  return collapsed.size ? { cards, collapsed: [...collapsed] } : { cards }
 }
-
-/** Reads an entry of version 1 or 2, whose names were pointers behind a kind: `event:/events/a`. */
-function migrated(value: unknown, version: number): FlowLayout {
-  const places = new Map<string, readonly [number, number]>()
-  const collapsed = new Set<string>()
-  const entry = isRecord(value) ? value : {}
-  for (const section of [entry.nodes, entry.groups]) {
-    // The first version had cards of other sizes, so its places are of no use.
-    if (version < 2 || !isRecord(section)) continue
-    for (const [name, place] of Object.entries(section)) {
-      const pointer = name.slice(name.indexOf(':/') + 1)
-      if (!pointer.startsWith('/') || !isRecord(place)) continue
-      const { x, y } = place
-      if (Number.isFinite(x) && Number.isFinite(y))
-        places.set(pointer, [Math.round(x as number), Math.round(y as number)])
-      if (place.collapsed === true) collapsed.add(pointer)
-    }
-  }
-  return { places, collapsed, drafts: draftsIn(entry.draftNodes), isOld: true }
-}
-
-function draftsIn(value: unknown): FlowDraft[] {
-  if (!Array.isArray(value)) return []
-  return value.filter(
-    (draft): draft is FlowDraft =>
-      isRecord(draft) &&
-      typeof draft.id === 'string' &&
-      typeof draft.name === 'string' &&
-      typeof draft.label === 'string' &&
-      'value' in draft
-  )
-}
-
-const stringsIn = (value: unknown): string[] =>
-  Array.isArray(value) ? value.filter(item => typeof item === 'string') : []
-
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  !!value && typeof value === 'object' && !Array.isArray(value)

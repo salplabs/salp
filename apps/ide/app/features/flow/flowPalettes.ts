@@ -238,17 +238,6 @@ function responses(pane: FlowPane, row: number): PaletteSection[] {
         icon: 'filter',
         run: () => pane.addResponse(row, entry.name, entry.value)
       }))
-    },
-    {
-      id: 'drafts',
-      label: 'Unused drafts',
-      items: pane.unplaced.map(draft => ({
-        id: `draft ${draft.id}`,
-        label: draft.label,
-        detail: draft.name,
-        icon: 'archive',
-        run: () => pane.placeDraft(row, draft)
-      }))
     }
   ]
 }
