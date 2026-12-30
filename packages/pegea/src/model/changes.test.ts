@@ -1,4 +1,4 @@
-import { expect, it } from 'vite-plus/test'
+import { expect, it, vi } from 'vite-plus/test'
 import { javascript } from '../language/javascript'
 import { json } from '../language/json'
 import { MarkBuffer, MarkSet } from '../marks/markSet'
@@ -292,5 +292,19 @@ it('keeps a word that is replaced everywhere only once for undoing', () => {
   ])
   const same = invertChanges(text, [changes[0]!, changes[2]!, changes[4]!])
   expect(new Set(same.map(change => change.insert)).size).toBe(1)
+  expect(applyChanges(applyChanges(text, changes), inverse).toString()).toBe(text.toString())
+})
+
+it('reads no large text that is taken out', () => {
+  const size = 100_000
+  const text = Text.of('x'.repeat(2 * size))
+  const slice = vi.spyOn(text, 'slice')
+  const insert = Text.of('y')
+  const changes = [
+    { from: 0, to: size, insert },
+    { from: size, to: 2 * size, insert }
+  ]
+  const inverse = invertChanges(text, changes)
+  expect(slice).not.toHaveBeenCalled()
   expect(applyChanges(applyChanges(text, changes), inverse).toString()).toBe(text.toString())
 })

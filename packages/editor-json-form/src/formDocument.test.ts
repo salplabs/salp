@@ -810,6 +810,28 @@ describe('replacing literal text in authored strings', () => {
       }
     }
   })
+
+  it('makes one change for a value where the text and escapes cross the pieces of a file', () => {
+    // A new text comes in pieces of this size.
+    const size = 32_768
+    for (const inner of ['abababa', String.raw`ab\u0061bab`, String.raw`abab\n`, 'éab😀ab'])
+      for (let shift = 0; shift <= inner.length; shift++) {
+        const source = `["${'-'.repeat(size - shift - 2)}${inner}", /* ab */ "ab", {"ab": "ba"}]`
+        const { form: view, document } = form(source)
+        const values = view.tape.value(0) as [string, string, object]
+        const matches = new StringMatches(view, 'ab')
+        expect(matches.count).toBe(2)
+        expect(matches.occurrences).toBe(values[0].split('ab').length)
+        let count = 0
+        document.subscribe(({ changes }) => (count = changes.length))
+        expect(matches.replace('é"')).toBe(true)
+        expect(count).toBe(2)
+        expect(view.tape.value(0)).toEqual([values[0].replaceAll('ab', 'é"'), 'é"', { ab: 'ba' }])
+        expect(document.text.toString()).toContain('/* ab */')
+        undo(document)
+        expect(document.text.toString()).toBe(source)
+      }
+  })
 })
 
 it('finds literal punctuation across split text pieces after an edit', () => {

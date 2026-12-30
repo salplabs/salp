@@ -705,10 +705,12 @@ export class Tape<T extends Source = Text> {
         added += insert.length - (to - from)
       }
       const begin = start[at]! + delta
-      reader.open(this.text, begin, begin + length[at]! + added)
+      const close = begin + length[at]! + added
+      // A number ends with what comes behind it.
+      reader.open(this.text, begin, Math.min(close + 1, this.text.length))
       const isString = kind[at] === STRING
       const stop = isString ? this.readString(begin) : this.readLiteral(begin)
-      if (stop !== begin + length[at]! + added) return false
+      if (stop !== close) return false
       if (leaves === this.leaves.length) {
         this.leaves = grown(this.leaves, leaves * 2)
         this.growth = grown(this.growth, leaves * 2)

@@ -54,10 +54,11 @@ export class StringMatches {
   count = 0
   occurrences = 0
   private entries = new Int32Array(16)
-  /** Where the text is in the file, and the first such place of each value. */
-  private places = new Int32Array(16)
-  private firsts = new Int32Array(16)
-  private placeCount = 0
+  /** From the first place with the text to the end of the last one, or to 0 in a decoded value. */
+  private starts = new Int32Array(16)
+  private ends = new Int32Array(16)
+  /** What {@link occurrences} was before the last value. */
+  private before = 0
   private readonly version: number
 
   constructor(
@@ -86,12 +87,16 @@ export class StringMatches {
         else if (tape.kind(entry) !== STRING || tape.start(entry) > last)
           next = Math.max(last + 1, tape.start(entry))
         else if (isPlain) {
-          this.add(entry)
-          if (this.placeCount === this.places.length)
-            this.places = grown(this.places, this.placeCount * 2)
-          this.places[this.placeCount++] = at
-          this.occurrences++
-          next = last + 1
+          this.add(entry, at)
+          // Everything up to an escape or the end of the value is in it as well.
+          let stop = Math.min(tape.end(entry), before) - offset
+          if (slash >= 0 && slash < stop) stop = slash
+          do {
+            this.occurrences++
+            from = hit + find.length
+            hit = piece.indexOf(find, from)
+          } while (hit >= 0 && hit < stop)
+          next = this.ends[this.count - 1] = offset + from
         } else {
           this.addDecoded(entry)
           next = tape.end(entry)
@@ -104,30 +109,31 @@ export class StringMatches {
     })
   }
 
-  private add(entry: number): void {
+  /** Adds a value, unless it is the last one already. */
+  private add(entry: number, start: number): void {
     const { count } = this
     if (count && this.entries[count - 1] === entry) return
-    if (count === this.entries.length) {
-      this.entries = grown(this.entries, count * 2)
-      this.firsts = grown(this.firsts, count * 2)
-    }
+    if (count === this.entries.length)
+      for (const name of ['entries', 'starts', 'ends'] as const)
+        this[name] = grown(this[name], count * 2)
     this.entries[count] = entry
-    this.firsts[count] = this.placeCount
+    this.starts[count] = start
+    this.ends[count] = 0
+    this.before = this.occurrences
     this.count++
   }
 
   /** Something in the file stands for another character, so the text has no places in there. */
   private addDecoded(entry: number): void {
     if (this.count && this.entries[this.count - 1] === entry) {
-      const first = this.firsts[--this.count]!
-      this.occurrences -= this.placeCount - first
-      this.placeCount = first
+      this.count--
+      this.occurrences = this.before
     }
     const { find } = this
     const value = this.form.tape.string(entry)!
     let at = value.indexOf(find)
     if (at < 0) return
-    this.add(entry)
+    this.add(entry, 0)
     for (; at >= 0; at = value.indexOf(find, at + find.length)) this.occurrences++
   }
 
@@ -153,27 +159,26 @@ export class StringMatches {
     )
   }
 
+  /** One for each value, because a long one can have the text in it any number of times. */
   private changes(replacement: string, first: number, end: number): Change[] {
-    const { tape } = this.form
+    const { form, find } = this
+    const { tape } = form
     const { text } = tape
-    // All of them share it, however many there are.
-    const insert = text.create(JSON.stringify(replacement).slice(1, -1))
+    const written = JSON.stringify(replacement).slice(1, -1)
+    // Values that have the text once share it, however many there are.
+    const insert = text.create(written)
     const changes: Change[] = []
     for (let index = first; index < Math.min(end, this.count); index++) {
-      let place = this.firsts[index]!
-      const last = index + 1 < this.count ? this.firsts[index + 1]! : this.placeCount
-      if (place === last) {
+      const from = this.starts[index]!
+      const to = this.ends[index]!
+      if (!to) {
         const entry = this.entries[index]!
-        const value = replaceText(tape.string(entry)!, this.find, replacement)
-        changes.push({
-          from: tape.start(entry),
-          to: tape.end(entry),
-          insert: text.create(JSON.stringify(value))
-        })
-      }
-      for (; place < last; place++) {
-        const from = this.places[place]!
-        changes.push({ from, to: from + this.find.length, insert })
+        const value = JSON.stringify(replaceText(tape.string(entry)!, find, replacement))
+        changes.push({ from: tape.start(entry), to: tape.end(entry), insert: text.create(value) })
+      } else if (to - from === find.length) changes.push({ from, to, insert })
+      else {
+        const value = replaceText(text.slice(from, to), find, written)
+        changes.push({ from, to, insert: text.create(value) })
       }
     }
     return changes

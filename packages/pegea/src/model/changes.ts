@@ -53,10 +53,11 @@ export function invertChanges(before: Text, changes: Changes): Changes {
   let shift = 0
   let cut: Text | undefined
   return changes.map(({ from, to, insert }) => {
+    // Replacing a word everywhere takes the same one out each time, so all of them share it. Longer
+    // texts share their chunks with the one before, and are not worth reading.
+    if (to - from > NEARBY || cut?.toString() !== before.slice(from, to)) cut = before.cut(from, to)
     const start = from + shift
-    shift += insert.length - (to - from)
-    // Replacing a word everywhere takes the same one out each time, so all of them share it.
-    if (cut?.toString() !== before.slice(from, to)) cut = before.cut(from, to)
+    shift -= cut.length - insert.length
     return { from: start, to: start + insert.length, insert: cut }
   })
 }
