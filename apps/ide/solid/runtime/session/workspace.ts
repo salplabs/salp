@@ -54,6 +54,9 @@ export function createWorkbenchWorkspace(page: EditorWorkspaceDependencies): Edi
     get formatOnSaveMcfunction() {
       return editor.idePrefs.formatOnSaveMcfunction()
     },
+    get formatOnSaveScript() {
+      return editor.idePrefs.formatOnSaveScript()
+    },
     get lspClient() {
       return editor.language.client[0]()
     },
