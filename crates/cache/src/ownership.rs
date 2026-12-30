@@ -213,9 +213,11 @@ mod tests {
         }
     }
 
-    /// A file with a base and a log, and what it holds after each record with
-    /// the offset where that record ends.
-    fn history() -> (Vec<u8>, Vec<(usize, BTreeMap<String, Owned>)>) {
+    /// Where a record ends, and what a file holds up to there.
+    type State = (usize, BTreeMap<String, Owned>);
+
+    /// A file with a base and a log, and its state after each record.
+    fn history() -> (Vec<u8>, Vec<State>) {
         let mut entries: BTreeMap<String, Owned> = ["", "out/BP/a.json", "out/BP/é🦀.json"]
             .into_iter()
             .zip(0..)

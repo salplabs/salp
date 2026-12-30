@@ -5429,7 +5429,6 @@ dependencies = [
  "memchr",
  "miette",
  "salp_bundler",
- "salp_cache",
  "salp_fs",
  "salp_json",
  "salp_project_config",

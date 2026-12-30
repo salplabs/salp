@@ -544,8 +544,8 @@ mod tests {
 
     #[test]
     fn standalone_adapter_shares_source_without_a_byte_map() {
-        let source: Arc<str> = Arc::from("# 😀\n".repeat(10_000));
-        let index = Arc::new(CommandDocument::parse(Arc::clone(&source)));
+        let source = salp_json::Revision::from("# 😀\n".repeat(10_000));
+        let index = Arc::new(CommandDocument::parse(source.clone()));
         let entry = ParsedEmbeddedMcfunction::standalone_with_index(Arc::clone(&index));
         assert!(std::ptr::eq(
             source.as_ref(),

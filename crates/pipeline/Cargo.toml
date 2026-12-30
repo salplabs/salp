@@ -11,7 +11,6 @@ globset = { workspace = true }
 memchr = { workspace = true }
 salp_bundler = { workspace = true }
 salp_project_config = { workspace = true }
-salp_cache = { workspace = true }
 salp_fs = { workspace = true }
 salp_json = { workspace = true }
 camino = { workspace = true }

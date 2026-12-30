@@ -10,9 +10,9 @@ use salp_project_config::RequiresContext;
 fn retained_ast_shares_source_and_lazy_queries_do_not_change_equality() {
     fn send_sync<T: Send + Sync>() {}
     send_sync::<CommandDocument>();
-    let source: Arc<str> = Arc::from("execute positioned 1 2 3 run function demo:tick\r\n");
-    let document = CommandDocument::parse(Arc::clone(&source));
-    let other = CommandDocument::parse(Arc::clone(&source));
+    let source = salp_json::Revision::from("execute positioned 1 2 3 run function demo:tick\r\n");
+    let document = CommandDocument::parse(source.clone());
+    let other = CommandDocument::parse(source.clone());
     assert!(std::ptr::eq(source.as_ref(), document.ast().source()));
     assert_eq!(document.function_references()[0].name.as_ref(), "demo/tick");
     assert_eq!(document.symbol_spans().len(), 1);

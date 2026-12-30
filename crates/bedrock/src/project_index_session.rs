@@ -97,9 +97,8 @@ impl ProjectIndexSession {
     }
 
     pub(crate) fn into_sources(self) -> impl Iterator<Item = (String, salp_source::Revision)> {
-        self.files
-            .into_iter()
-            .filter_map(|(path, file)| (!file.text.is_empty()).then(|| (path, file.text)))
+        let files = self.files.into_iter().map(|(path, file)| (path, file.text));
+        files.filter(|(_, text)| !text.is_empty())
     }
 
     pub(crate) fn facts(&self) -> &Facts {

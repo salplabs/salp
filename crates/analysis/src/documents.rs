@@ -688,7 +688,7 @@ struct JsonFeatureCache {
 pub(crate) struct EmbeddedJsonDocument {
     pub(crate) host: ParsedEmbeddedMcfunction,
     pub(crate) command_range: std::ops::Range<usize>,
-    pub(crate) source: Arc<str>,
+    pub(crate) source: salp_source::Revision,
     pub(crate) line_index: LineIndex,
     pub(crate) json_index: Arc<JsonSourceIndex>,
     /// The parse, recovering when the JSON is malformed.
@@ -707,7 +707,7 @@ impl EmbeddedJsonDocument {
         json.schema_context = Some(Cow::Owned(self.schema_reference.clone()));
         DocumentSnapshot::with_payload(
             0,
-            Arc::clone(&self.source),
+            self.source.clone(),
             self.line_index.clone(),
             DocumentPayload::Json(Arc::new(json)),
         )
@@ -854,9 +854,9 @@ fn push_embedded_json(
         let Some(inner_source) = entry.embedded.command().get(range.clone()) else {
             continue;
         };
-        let inner_source: Arc<str> = Arc::from(inner_source);
+        let inner_source = salp_source::Revision::from(inner_source);
         // The parse records the whole token stream, also for malformed input.
-        let (document, tokens) = JsonDocument::parse_with_tokens(Arc::clone(&inner_source));
+        let (document, tokens) = JsonDocument::parse_with_tokens(inner_source.clone());
         result.push(EmbeddedJsonDocument {
             host: entry.clone(),
             command_range: range,

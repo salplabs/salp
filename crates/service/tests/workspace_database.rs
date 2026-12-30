@@ -101,10 +101,10 @@ fn a_malformed_revision_is_parsed_once_and_rejected_only_by_strict_consumers() {
     );
     read_all(&db, file);
 
-    let broken: Arc<str> =
-        r#"{"format_version":"1.21.0","minecraft:entity":{"description":{"identifier":"demo:b""#
-            .into();
-    file.set_revision(&mut db, Arc::clone(&broken).into());
+    let broken = salp_source::Revision::from(
+        r#"{"format_version":"1.21.0","minecraft:entity":{"description":{"identifier":"demo:b""#,
+    );
+    file.set_revision(&mut db, broken.clone());
     let broken_load = load(&db, file);
     assert!(broken_load.is_err(), "the build accepts strict JSON only");
     assert!(!json_diagnostics(&db, file).is_empty());

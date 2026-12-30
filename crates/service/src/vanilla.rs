@@ -829,10 +829,9 @@ async fn index<H: Host + ?Sized>(
                     .is_some_and(|extension| matches!(extension, "json" | "jsonc"))
                     || file.path == "resource_pack/texts/en_US.lang"
                 {
-                    let text: Arc<str> = String::from_utf8(pack.read(&file.path)?)
+                    String::from_utf8(pack.read(&file.path)?)
                         .map_err(crate::error::internal)?
-                        .into();
-                    text.into()
+                        .into()
                 } else {
                     "".into()
                 };
