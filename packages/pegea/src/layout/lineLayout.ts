@@ -117,6 +117,9 @@ export class LineLayout {
   /** Fixed-height blocks share the gap buffer with wraps and folds. Only a
    * changed height moves the gap. A reset or unfold asks for just that range. */
   refreshFixed?: (from: number, to: number) => void
+  fixedHeight(line: number): number {
+    return this.#valueOf(line, FIXED)
+  }
   setFixedHeight(line: number, height: number) {
     this.#set(line, FIXED, height)
   }

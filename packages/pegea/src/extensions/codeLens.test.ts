@@ -285,7 +285,10 @@ it('retains unresolved heights and the overlapping labels while scrolling throug
     view.flush()
     await vi.advanceTimersByTimeAsync(120)
     const shown = () =>
-      [...view.blockLayer.querySelectorAll('button')].map(b => b.textContent).filter(Boolean)
+      [...view.blockLayer.querySelectorAll('button')]
+        .map(b => b.textContent)
+        .filter(Boolean)
+        .toSorted()
     const labels = shown()
     expect(labels.length).toBeGreaterThan(3)
     model.edit({ changes: [{ from: 1, to: 1, insert: model.text.create('!') }] })
@@ -341,7 +344,7 @@ it.each([true, false])('keeps the labels in view when scrolling far, edited: %s'
     await vi.advanceTimersByTimeAsync(700)
     for (const by of [3, -3, 2, -1]) {
       await scrollTo(20)
-      const before = [...buttons()]
+      const before = [...buttons()].sort(([a], [b]) => parseInt(a!) - parseInt(b!))
       expect(before.length).toBeGreaterThan(4)
       if (edited) model.edit({ changes: [{ from: 0, to: 0, insert: model.text.create('!') }] })
       view.scrollToLine(20 + by)
@@ -357,4 +360,138 @@ it.each([true, false])('keeps the labels in view when scrolling far, edited: %s'
     model.dispose()
     vi.useRealTimers()
   }
+})
+
+/** Lenses at some lines of 100, whose places follow the text like those of a server. */
+function placed(at: number[], count: (id: number) => number | null = id => id + 1) {
+  stubPage()
+  vi.useFakeTimers()
+  vi.stubGlobal(
+    'IntersectionObserver',
+    class {
+      observe() {}
+      disconnect() {}
+    }
+  )
+  const { model, view } = createEditor(
+    Array.from({ length: 100 }, (_, i) => `line ${i}\n`).join('')
+  )
+  const state = { online: true, firstId: 0 }
+  const lens = codeLens(view, {
+    places: async () => {
+      if (!state.online) return undefined
+      const ids: number[] = []
+      const lines: number[] = []
+      for (const line of at) {
+        const position = model.text.toString().indexOf(`line ${line}\n`)
+        if (position < 0) continue
+        ids.push(state.firstId + line)
+        lines.push(model.text.lineAt(position))
+      }
+      return {
+        ids: Int32Array.from(ids),
+        lines: Int32Array.from(lines),
+        positions: Int32Array.from(lines, line => model.text.lineStart(line))
+      }
+    },
+    counts: async ids => ids.map(id => count(id - state.firstId)),
+    label: n => n + ' files',
+    open: vi.fn()
+  })
+  return {
+    model,
+    view,
+    lens,
+    state,
+    insert(from: number, text: string, to = from) {
+      model.edit({ changes: [{ from, to, insert: model.text.create(text) }] })
+      view.flush()
+    },
+    /** The space above the text of a line. */
+    space: (line: number) => view.layout.topOf(line) - view.layout.outerTopOf(line),
+    labels: () =>
+      [...view.blockLayer.querySelectorAll('button')].map(b => b.textContent).filter(Boolean),
+    async wait(time = 700) {
+      await vi.advanceTimersByTimeAsync(time)
+      view.flush()
+    },
+    [Symbol.dispose]() {
+      lens.dispose()
+      view.dispose()
+      model.dispose()
+      vi.useRealTimers()
+    }
+  }
+}
+
+it('reserves space above the right lines when an edit opens a fold', async () => {
+  for (const [line, text, added] of [
+    [6, 'a much longer text than before', 0],
+    [5, '\n', 1]
+  ] as const) {
+    using editor = placed([2, 7, 9, 12])
+    const { view, model } = editor
+    await editor.wait()
+    view.layout.fold(5, 10)
+    view.requestRender()
+    await editor.wait()
+    editor.insert(added ? model.text.lineEnd(line) : model.text.lineStart(line), text)
+    expect(view.layout.isFolded).toBe(false)
+    const reserved = Array.from({ length: 20 }, (_, i) => i).filter(i => editor.space(i))
+    expect(reserved).toEqual([2, 7 + added, 9 + added, 12 + added])
+  }
+})
+
+it('opens no gap for a lens without space whose count is not known', async () => {
+  using editor = placed([0], () => null)
+  await editor.wait(50)
+  expect(editor.view.blockLayer.querySelectorAll('button')).toHaveLength(1)
+  expect(editor.space(0)).toBe(0)
+  editor.insert(0, '\n')
+  expect([editor.space(0), editor.space(1)]).toEqual([0, 0])
+})
+
+it('keeps the labels around one that comes or goes', async () => {
+  using editor = placed([1, 2, 3, 4])
+  const { model } = editor
+  await editor.wait()
+  await editor.wait()
+  const all = ['2 files', '3 files', '4 files', '5 files']
+  const kept = ['2 files', '4 files', '5 files']
+  expect(editor.labels().toSorted()).toEqual(all)
+  editor.insert(model.text.lineEnd(1), '', model.text.lineEnd(2))
+  expect(editor.labels().toSorted()).toEqual(kept)
+  await editor.wait()
+  // The line comes back, and its lens once the places are known.
+  editor.insert(model.text.lineStart(2), 'line 2\n')
+  await editor.wait(545)
+  expect(editor.labels().toSorted()).toEqual(kept)
+  await editor.wait()
+  expect(editor.labels().toSorted()).toEqual(all)
+})
+
+it('asks for the places again when the first request failed', async () => {
+  using editor = placed([1, 3])
+  editor.state.online = false
+  await editor.wait()
+  editor.state.online = true
+  editor.lens.refresh()
+  await editor.wait()
+  await editor.wait()
+  expect(editor.labels()).toEqual(['2 files', '4 files'])
+})
+
+it('keeps counts at their lines when an edit follows new places before a frame', async () => {
+  using editor = placed([1, 2, 3, 4])
+  const { model } = editor
+  await editor.wait()
+  await editor.wait()
+  const all = editor.labels()
+  expect(all).toHaveLength(4)
+  // The server numbers its rows anew.
+  editor.state.firstId = 1
+  editor.insert(model.text.length, '!')
+  await vi.advanceTimersByTimeAsync(500)
+  editor.insert(model.text.length, '!')
+  expect(editor.labels()).toEqual(all)
 })
