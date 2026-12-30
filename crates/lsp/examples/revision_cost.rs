@@ -102,11 +102,16 @@ fn main() {
         assert!(rest.is_empty());
     });
     assert!(read < 1024, "reading shared text allocated {read} bytes");
-    // A caller demanding one contiguous string still pays for joining it.
-    sample("contiguous_after_insert", 1, |_| {
+    // The old revision is gone. Check a single contiguous UTF-8 view,
+    // including the unchanged suffix, without a document-sized allocation.
+    let contiguous = sample("contiguous_after_insert", 1, |_| {
         let current = s.analysis().document_info(uri).unwrap();
         assert_eq!(current.text.as_ref(), text);
     });
+    assert!(
+        contiguous < 1024,
+        "contiguous read allocated {contiguous} bytes"
+    );
     s.handle_deferred(
         json!({"method":"textDocument/didClose","params":{"textDocument":{"uri":uri}}}),
     );

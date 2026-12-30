@@ -272,7 +272,7 @@ fn open_sources(documents: &[CapturedDocument]) -> BTreeMap<&str, Option<&Arc<st
             open.entry(path).or_insert(None);
         }
         if let Some(path) = document.path.as_deref().filter(|_| document.active) {
-            open.insert(path, Some(&document.text));
+            open.insert(path, Some(document.text.materialize_arc()));
         }
     }
     open

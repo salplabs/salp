@@ -140,7 +140,7 @@ fn both_query_groups_read_one_source_input() {
         &parsed_document(&db, file).document
     ));
 
-    file.set_content(&mut db).to(entity("demo:changed"));
+    file.set_revision(&mut db).to(entity("demo:changed").into());
     read_all(&db, file);
     read_all(&db, other);
     let edit = executions.take(&db);
@@ -186,7 +186,7 @@ fn a_setter_waits_until_every_idle_clone_is_dropped() {
             drop(clone);
         })
     };
-    file.set_content(&mut db).to(entity("demo:b"));
+    file.set_revision(&mut db).to(entity("demo:b").into());
     assert!(released.load(Ordering::Acquire), "setter returned early");
     worker.join().unwrap();
 }
@@ -262,7 +262,7 @@ fn a_write_cancels_outstanding_work_and_reruns_its_body() {
     }
     // Editing a different file still cancels this worker: the cancellation
     // flag is revision-wide, not per dependency.
-    unrelated.set_content(&mut db).to(entity("demo:c"));
+    unrelated.set_revision(&mut db).to(entity("demo:c").into());
     ARMED.store(false, Ordering::SeqCst);
     assert!(matches!(
         worker.join().unwrap(),
@@ -288,7 +288,7 @@ fn a_write_waits_for_work_without_checkpoints() {
     while !OPAQUE_STARTED.load(Ordering::SeqCst) {
         std::thread::yield_now();
     }
-    file.set_content(&mut db).to(entity("demo:changed"));
+    file.set_revision(&mut db).to(entity("demo:changed").into());
     assert!(
         OPAQUE_DONE.load(Ordering::SeqCst),
         "setter returned before the stage"
@@ -331,7 +331,7 @@ fn a_malformed_revision_is_parsed_once_and_rejected_only_by_strict_consumers() {
     let broken: Arc<str> =
         r#"{"format_version":"1.21.0","minecraft:entity":{"description":{"identifier":"demo:b""#
             .into();
-    file.set_content(&mut db).to(Arc::clone(&broken));
+    file.set_revision(&mut db).to(Arc::clone(&broken).into());
     let load = loaded_module(
         &db,
         file,
@@ -355,7 +355,7 @@ fn a_malformed_revision_is_parsed_once_and_rejected_only_by_strict_consumers() {
     let counts = executions.take(&db);
     assert_eq!(count(&counts, "json_parse"), 1);
 
-    file.set_content(&mut db).to(entity("demo:b"));
+    file.set_revision(&mut db).to(entity("demo:b").into());
     assert!(loaded_module(
         &db,
         file,
@@ -398,7 +398,7 @@ fn build_and_language_engines_of_one_root_parse_a_revision_once() {
     capture.share_artifacts(std::sync::Arc::clone(&store));
     let upsert = |text: Arc<str>| salp_workspace::ProjectChange::Upsert {
         path: "BP/entities/demo.json".into(),
-        source: salp_workspace::SourceContent::Text(text),
+        source: salp_workspace::SourceContent::Text(text.into()),
     };
     capture.apply_source_changes([upsert(Arc::clone(&text))]);
     let file = capture.file("BP/entities/demo.json").unwrap();

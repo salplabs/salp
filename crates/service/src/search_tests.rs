@@ -912,5 +912,5 @@ async fn media_is_neither_read_nor_held() {
     // A Blockbench model is an asset, but its text is searched.
     assert_eq!(paths, ["BP/a.json", "RP/model.bbmodel"]);
     assert_eq!(fs.reads.load(Ordering::SeqCst), 2);
-    assert_eq!(sources.snapshot(None).sources().len(), 2);
+    assert_eq!(sources.snapshot(None).len(), 2);
 }

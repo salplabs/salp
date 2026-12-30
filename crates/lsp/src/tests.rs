@@ -102,7 +102,7 @@ fn queued_diagnostics_are_checked_against_project_generation_on_delivery() {
         version: 1,
         revision: stale_revision,
         findings: Some(Vec::new()),
-        source: std::sync::Arc::from(""),
+        source: "".into(),
         cancelled: Default::default(),
         lines: None,
     });
@@ -124,7 +124,7 @@ fn pending_project_updates_retain_completed_diagnostics() {
         version: 1,
         revision: server.analysis.project_revision(),
         findings: Some(Vec::new()),
-        source: std::sync::Arc::from(""),
+        source: "".into(),
         cancelled: Default::default(),
         lines: None,
     });
@@ -2000,7 +2000,7 @@ fn closing_cancels_jobs_before_committing_the_disk_version() {
         version: 1,
         revision: server.analysis.project_revision(),
         findings: None,
-        source: std::sync::Arc::from(""),
+        source: "".into(),
         cancelled: Arc::clone(&cancelled),
         lines: None,
     });

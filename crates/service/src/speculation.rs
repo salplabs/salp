@@ -157,11 +157,11 @@ struct SpeculativeBuild {
     artifacts: Arc<salp_source::ArtifactStore>,
     graph: Graph,
     /// Overlays applied to the session, so each run applies only changes.
-    applied: BTreeMap<PathKey, Arc<str>>,
+    applied: BTreeMap<PathKey, salp_source::Revision>,
     /// The editor they are from.
     applied_for: Option<String>,
     /// The overlays of each editor's last build that succeeded.
-    good: BTreeMap<String, BTreeMap<PathKey, Arc<str>>>,
+    good: BTreeMap<String, BTreeMap<PathKey, salp_source::Revision>>,
     /// Broken overlays the session does not have. `applied` holds what it has
     /// instead, or nothing for the saved file.
     held: BTreeSet<PathKey>,
@@ -407,11 +407,15 @@ fn memory_options() -> BuildOptions {
 }
 
 /// Whether `path` is JSON that no build can read.
-fn is_broken_json(artifacts: &salp_source::ArtifactStore, path: &PathKey, text: &Arc<str>) -> bool {
+fn is_broken_json(
+    artifacts: &salp_source::ArtifactStore,
+    path: &PathKey,
+    text: &salp_source::Revision,
+) -> bool {
     matches!(path.extension(), Some("json" | "jsonc"))
         && match artifacts.json(text) {
             Some(document) => !document.is_strict(),
-            None => salp_json::JsonDocument::parse_strict(Arc::clone(text), None).is_err(),
+            None => salp_json::JsonDocument::parse_strict(text.clone(), None).is_err(),
         }
 }
 
@@ -575,7 +579,7 @@ impl SpeculativeBuild {
         {
             for path in &open {
                 match self.applied.get(path) {
-                    Some(older) => overlays.insert(path.clone(), Arc::clone(older)),
+                    Some(older) => overlays.insert(path.clone(), older.clone()),
                     None => overlays.remove(path),
                 };
             }
@@ -587,7 +591,7 @@ impl SpeculativeBuild {
             self.held.contains(path)
                 && self
                     .sources
-                    .saved_text(path)
+                    .saved_revision(path)
                     .is_some_and(|text| is_broken_json(&self.artifacts, path, &text))
         };
         changes.extend(
@@ -602,11 +606,11 @@ impl SpeculativeBuild {
             if self
                 .applied
                 .get(path)
-                .is_none_or(|applied| !Arc::ptr_eq(applied, text))
+                .is_none_or(|applied| !applied.same(text))
             {
                 changes.push(BuildChange::SharedOverlay {
                     path: path.to_path_buf(),
-                    source: Arc::clone(text),
+                    source: text.clone(),
                 });
             }
         }
@@ -687,7 +691,7 @@ impl SpeculativeBuild {
             let good = self.good.get(owner);
             changes.push(match good.and_then(|good| good.get(&path)).cloned() {
                 Some(source) => {
-                    self.applied.insert(path.clone(), Arc::clone(&source));
+                    self.applied.insert(path.clone(), source.clone());
                     BuildChange::SharedOverlay {
                         path: path.to_path_buf(),
                         source,

@@ -227,7 +227,7 @@ impl DocumentBuilder {
             return Err(ProjectionError("unfinished semantic document".into()));
         }
         Ok(JsonDocument {
-            source: self.source,
+            source: self.source.into(),
             projected: true,
             shift: Default::default(),
             arena: Arc::new(self.arena),
@@ -339,7 +339,7 @@ impl JsonDocument {
             arena.escapes = escapes;
         }
         Some(Self {
-            source,
+            source: source.into(),
             projected: true,
             shift: Default::default(),
             arena: Arc::new(arena),

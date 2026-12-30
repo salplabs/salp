@@ -6,9 +6,9 @@
 //! values are spans into those. An entry is a handful of allocations however
 //! many rows it has, and lends out borrowed views instead of owned strings.
 
+use salp_syntax::Revision;
 use std::collections::BTreeMap;
 use std::ops::Range;
-use std::sync::Arc;
 
 use salp_bedrock_catalog::SchemaIndexValue;
 use salp_syntax::Span;
@@ -22,7 +22,7 @@ pub struct LightningFileEntry {
     pub file_type: String,
     text: Box<str>,
     /// The file's source, shared with it, when a value's span is into it.
-    source: Option<Arc<str>>,
+    source: Option<Revision>,
     /// Emitted rows in extraction order, stored as parallel arrays (SoA) so
     /// key-filtered scans touch only the dense `row_keys` array.
     row_keys: Box<[u32]>,
@@ -468,7 +468,7 @@ pub(crate) struct EntryBuilder {
     text: String,
     /// The file's source: a value that is exactly its text at the row's
     /// range is a span into it instead of a copy.
-    source: Option<Arc<str>>,
+    source: Option<Revision>,
     /// Whether a span is into `source`, so the entry keeps it.
     uses_source: bool,
     row_keys: Vec<u32>,
@@ -519,8 +519,8 @@ impl EntryBuilder {
     }
 
     /// The file's source, which rows with a range may point into.
-    pub(crate) fn with_source(&mut self, source: &Arc<str>) {
-        self.source = Some(Arc::clone(source));
+    pub(crate) fn with_source(&mut self, source: &Revision) {
+        self.source = Some(source.clone());
     }
 
     /// `value` as a span: into the source when it is the source's text at
@@ -747,7 +747,7 @@ mod tests {
     #[test]
     fn values_that_are_their_source_text_share_the_source() {
         let entry = |source: &str| {
-            let source: Arc<str> = source.into();
+            let source: Revision = source.into();
             let mut builder = EntryBuilder::default();
             builder.with_source(&source);
             // The source's text at the range: shared.

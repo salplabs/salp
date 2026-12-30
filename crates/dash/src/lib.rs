@@ -252,7 +252,7 @@ fn collect(
     {
         let content = match (value, source) {
             (Some(index), _) => match emitted.get_mut(index).and_then(Option::take) {
-                Some(ProgramValue::Text(text)) => SourceContent::Text(text),
+                Some(ProgramValue::Text(text)) => SourceContent::Text(text.into()),
                 Some(ProgramValue::Bytes(bytes)) => SourceContent::from(bytes),
                 None => return Err(format!("`{path}` was compiled without contents")),
             },

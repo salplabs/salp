@@ -173,7 +173,7 @@ impl ProjectIndexSession {
         match (self.files.get(&path).copied(), source) {
             (Some(file), Some(source)) => {
                 if file.content(&self.db).as_ref() != source.as_ref() {
-                    file.set_content(&mut self.db).to(source);
+                    file.set_revision(&mut self.db).to(source.into());
                 }
             }
             (None, Some(source)) => {

@@ -1203,8 +1203,9 @@ fn revisions_preserve_lazy_indexes_and_release_old_sources() {
                 .contains("zed"));
         }
         let next: Arc<str> = doc.source().replace("😀", "abcd").into();
-        let (updated, Some(updated_index), _) =
-            doc.reparse_revision(next.clone(), Some(&index)).unwrap()
+        let (updated, Some(updated_index), _) = doc
+            .reparse_revision(next.clone().into(), Some(&index))
+            .unwrap()
         else {
             panic!()
         };
@@ -1231,7 +1232,7 @@ fn revisions_preserve_lazy_indexes_and_release_old_sources() {
         ] {
             let new: Arc<str> = current.source().replace(from, to).into();
             let (document, Some(tokens), _) = current
-                .reparse_revision(new.clone(), Some(&indexed))
+                .reparse_revision(new.clone().into(), Some(&indexed))
                 .unwrap()
             else {
                 panic!()
@@ -1352,7 +1353,9 @@ fn one_shift_covers_typing_and_deletion_then_rebases_for_a_new_leaf() {
         ("abc", "new", false),
     ] {
         let new: Arc<str> = doc.source().replacen(from, to, 1).into();
-        let (updated, Some(tokens), _) = doc.reparse_revision(new.clone(), Some(&index)).unwrap()
+        let (updated, Some(tokens), _) = doc
+            .reparse_revision(new.clone().into(), Some(&index))
+            .unwrap()
         else {
             panic!()
         };

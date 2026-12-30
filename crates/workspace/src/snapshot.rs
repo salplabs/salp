@@ -3,11 +3,12 @@ use std::sync::Arc;
 
 use camino::{Utf8Path, Utf8PathBuf};
 use salp_fs::{PathKey, PathMapExt};
+use salp_syntax::Revision;
 
 /// Immutable authored contents shared by snapshot consumers.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum SourceContent<T = Arc<str>> {
-    Text(T),
+pub enum SourceContent {
+    Text(Revision),
     Binary(Arc<[u8]>),
 }
 
@@ -22,7 +23,7 @@ impl SourceContent {
     /// Clone the shared text allocation for retained query inputs.
     pub fn shared_text(&self) -> Option<Arc<str>> {
         match self {
-            Self::Text(source) => Some(Arc::clone(source)),
+            Self::Text(source) => Some(source.materialize_arc().clone()),
             Self::Binary(_) => None,
         }
     }
@@ -34,11 +35,10 @@ impl SourceContent {
         }
     }
 
-    /// The bytes as a shared allocation: binary content is shared, text that
-    /// happened to decode is copied.
+    /// An exact shared byte allocation for binary consumers.
     pub fn shared_bytes(&self) -> Arc<[u8]> {
         match self {
-            Self::Text(source) => Arc::from(source.as_bytes()),
+            Self::Text(source) => source.materialize_arc().clone().into(),
             Self::Binary(bytes) => Arc::clone(bytes),
         }
     }
@@ -47,7 +47,7 @@ impl SourceContent {
 impl From<SourceContent> for salp_fs::SharedSource {
     fn from(source: SourceContent) -> Self {
         match source {
-            SourceContent::Text(text) => Self::Text(text),
+            SourceContent::Text(text) => Self::Text(text.materialize_arc().clone()),
             SourceContent::Binary(bytes) => Self::Binary(bytes),
         }
     }
@@ -56,7 +56,7 @@ impl From<SourceContent> for salp_fs::SharedSource {
 impl From<salp_fs::SharedSource> for SourceContent {
     fn from(source: salp_fs::SharedSource) -> Self {
         match source {
-            salp_fs::SharedSource::Text(text) => Self::Text(text),
+            salp_fs::SharedSource::Text(text) => Self::Text(text.into()),
             salp_fs::SharedSource::Binary(bytes) => Self::Binary(bytes),
         }
     }
@@ -129,44 +129,67 @@ impl ProjectChange {
 #[derive(Debug, Clone)]
 pub struct SourceSnapshot {
     pub revision: u64,
-    sources: Arc<BTreeMap<PathKey, SourceContent>>,
+    pub(crate) saved: Arc<crate::saved_sources::SavedSources>,
+    pub(crate) overlays: Option<Arc<BTreeMap<PathKey, SourceContent>>>,
 }
 
 impl SourceSnapshot {
     pub fn new(revision: u64, sources: BTreeMap<PathKey, SourceContent>) -> Self {
         Self {
             revision,
-            sources: Arc::new(sources),
+            saved: Arc::new(crate::saved_sources::SavedSources::frozen(sources)),
+            overlays: None,
         }
     }
 
-    pub(crate) fn from_shared(
-        revision: u64,
-        sources: Arc<BTreeMap<PathKey, SourceContent>>,
-    ) -> Self {
-        Self { revision, sources }
-    }
-
     pub fn source(&self, path: &Utf8Path) -> Option<&str> {
-        self.sources.get_path(path).and_then(SourceContent::text)
+        self.content(path)?.text()
     }
 
     pub fn content(&self, path: &Utf8Path) -> Option<&SourceContent> {
-        self.sources.get_path(path)
+        self.overlays
+            .as_ref()
+            .and_then(|lane| lane.get_path(path))
+            .or_else(|| self.saved.get_path(path))
     }
 
     pub fn bytes(&self, path: &Utf8Path) -> Option<&[u8]> {
-        self.sources.get_path(path).map(SourceContent::bytes)
+        self.content(path).map(SourceContent::bytes)
     }
 
-    pub fn sources(&self) -> &BTreeMap<PathKey, SourceContent> {
-        &self.sources
+    pub fn is_empty(&self) -> bool {
+        self.saved.is_empty() && self.overlays.as_ref().is_none_or(|o| o.is_empty())
+    }
+
+    pub fn len(&self) -> usize {
+        self.saved.len()
+            + self.overlays.as_ref().map_or(0, |lane| {
+                lane.keys()
+                    .filter(|key| !self.saved.contains_path(key))
+                    .count()
+            })
+    }
+
+    /// Merge the sorted lanes while walking them. An overlay wins on equal
+    /// paths. Point lookups never walk or copy either map.
+    pub fn entries(&self) -> impl Iterator<Item = (&PathKey, &SourceContent)> {
+        let mut saved = self.saved.iter().peekable();
+        let mut edits = self.overlays.iter().flat_map(|lane| lane.iter()).peekable();
+        std::iter::from_fn(move || match (saved.peek(), edits.peek()) {
+            (Some((a, _)), Some((b, _))) if a == b => {
+                saved.next();
+                edits.next()
+            }
+            (Some((a, _)), Some((b, _))) if a > b => edits.next(),
+            (Some(_), _) => saved.next(),
+            _ => edits.next(),
+        })
     }
 }
 
 impl salp_fs::SourceLookup for SourceSnapshot {
     fn paths(&self) -> Vec<Utf8PathBuf> {
-        self.sources.keys().map(|key| key.to_path_buf()).collect()
+        self.entries().map(|(key, _)| key.to_path_buf()).collect()
     }
 
     fn bytes(&self, path: &Utf8Path) -> Option<&[u8]> {

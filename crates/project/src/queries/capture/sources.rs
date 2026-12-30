@@ -51,8 +51,11 @@ fn state_of(source: &SourceContent) -> ProjectFileState {
     }
 }
 
-fn text(source: Option<&SourceContent>) -> Option<Arc<str>> {
-    source.and_then(SourceContent::shared_text)
+fn text(source: Option<&SourceContent>) -> Option<salp_source::Revision> {
+    match source? {
+        SourceContent::Text(text) => Some(text.clone()),
+        SourceContent::Binary(_) => None,
+    }
 }
 
 impl SourceCapture {
@@ -135,7 +138,7 @@ impl SourceCapture {
         if let Some(lanes) = self.others.get(path) {
             return lanes.clone();
         }
-        let text = |lane: Option<&Arc<str>>| lane.cloned().map(SourceContent::Text);
+        let text = |lane: Option<&salp_source::Revision>| lane.cloned().map(SourceContent::Text);
         Lanes {
             disk: text(self.inputs.disk(path.as_str())),
             overlay: text(self.inputs.overlay(path.as_str())),
@@ -149,7 +152,7 @@ impl SourceCapture {
         let binary = |lane: &Option<SourceContent>| matches!(lane, Some(SourceContent::Binary(_)));
         if binary(&lanes.disk) || binary(&lanes.overlay) {
             let overlay = match lanes.effective() {
-                Some(SourceContent::Text(text)) => Some(Arc::clone(text)),
+                Some(SourceContent::Text(text)) => Some(text.clone()),
                 _ => None,
             };
             self.others.insert(path.clone(), lanes);
@@ -179,7 +182,8 @@ impl SourceCapture {
             .inputs
             .lanes()
             .map(|(path, disk, overlay)| {
-                let text = |lane: Option<&Arc<str>>| lane.cloned().map(SourceContent::Text);
+                let text =
+                    |lane: Option<&salp_source::Revision>| lane.cloned().map(SourceContent::Text);
                 (
                     PathKey::new(path),
                     Lanes {
@@ -232,13 +236,15 @@ impl SourceCapture {
         let path = salp_fs::canonical_path_str(path.as_str());
         if let Some(lanes) = self.others.get(salp_fs::PathStr::new(&path)) {
             return lanes.effective().map(|content| match content {
-                SourceContent::Text(text) => salp_fs::SharedSource::Text(Arc::clone(text)),
+                SourceContent::Text(text) => {
+                    salp_fs::SharedSource::Text(text.materialize_arc().clone())
+                }
                 SourceContent::Binary(bytes) => salp_fs::SharedSource::Binary(Arc::clone(bytes)),
             });
         }
         self.inputs
             .effective(&path)
-            .map(|text| salp_fs::SharedSource::Text(Arc::clone(text)))
+            .map(|text| salp_fs::SharedSource::Text(text.materialize_arc().clone()))
     }
 
     /// All captured effective source paths under `root`.
@@ -524,7 +530,10 @@ mod tests {
     fn query_inputs_share_the_stored_allocation() {
         let mut sources = SourceCapture::new();
         let text: Arc<str> = Arc::from("{}");
-        sources.apply_source_changes([upsert("BP/a.json", SourceContent::Text(text.clone()))]);
+        sources.apply_source_changes([upsert(
+            "BP/a.json",
+            SourceContent::Text(text.clone().into()),
+        )]);
         let file = sources.file("BP/a.json").unwrap();
         assert!(Arc::ptr_eq(file.content(sources.db()), &text));
         // An equal saved text keeps the allocation and the input.
@@ -661,7 +670,7 @@ mod tests {
         let paths = [PathKey::from("BP/a.json"), PathKey::from("missing.json")];
         let partial = sources.snapshot_paths(&paths);
         assert_eq!(partial.revision, sources.revision());
-        assert_eq!(partial.sources().len(), 1);
+        assert_eq!(partial.len(), 1);
         assert_eq!(partial.source(Utf8Path::new("BP/a.json")), Some("overlay"));
     }
 

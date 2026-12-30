@@ -8,6 +8,7 @@ pub use draft::{
 };
 pub use merge::unified_diff;
 
+mod saved_sources;
 mod sources;
 pub use sources::WorkspaceSources;
 

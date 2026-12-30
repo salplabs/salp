@@ -72,13 +72,13 @@ impl FileJournal {
         self.changes.is_empty() && self.folded_saves.is_empty()
     }
 
-    fn save(&mut self, path: &str, text: &Arc<str>) {
+    fn save(&mut self, path: &str, text: &salp_source::Revision) {
         // The save replaces a previous write at this spelling. Retain
         // tombstones in case a later save uses a different spelling.
         if self.changes.get(path).is_some_and(Option::is_some) {
             self.changes.remove(path);
         }
-        let source = salp_workspace::SourceContent::Text(Arc::clone(text));
+        let source = salp_workspace::SourceContent::Text(text.clone());
         self.folded_saves
             .insert(path.to_ascii_lowercase(), (path.to_owned(), Some(source)));
     }
@@ -307,7 +307,7 @@ impl LspSessionState {
                     })
                     .or_insert(salp_workspace::SourceContent::Text(document.clone()));
             }
-            sources.set_editor_overlays(owner, overlays);
+            sources.set_overlays(owner, overlays);
             self.server.share_edits();
         }
     }
@@ -642,9 +642,7 @@ impl LspSessionState {
                         } else {
                             self.journal_file_change(
                                 path.clone(),
-                                Some(salp_workspace::SourceContent::Text(Arc::clone(
-                                    &document.text,
-                                ))),
+                                Some(salp_workspace::SourceContent::Text(document.text.clone())),
                             );
                         }
                     }
@@ -653,9 +651,7 @@ impl LspSessionState {
                             .unwrap_or(path);
                         sources.set_saved(
                             path.into(),
-                            Some(salp_workspace::SourceContent::Text(Arc::clone(
-                                &document.text,
-                            ))),
+                            Some(salp_workspace::SourceContent::Text(document.text.clone())),
                         );
                     }
                 }
@@ -899,12 +895,17 @@ impl LspSessionState {
             return;
         }
         let text = match self.server.analysis().document_info(uri) {
-            Some(document) => Some(Arc::clone(&document.text)),
-            None if path == "config.json" => self.server.analysis().project_config_source(),
+            Some(document) => Some(document.text),
+            None if path == "config.json" => self
+                .server
+                .analysis()
+                .project_config_source()
+                .map(Into::into),
             None => self
                 .server
                 .typescript_sources()
-                .and_then(|sources| sources.files.get(path.as_str()).cloned()),
+                .and_then(|sources| sources.files.get(path.as_str()).cloned())
+                .map(Into::into),
         };
         self.compare_type_input(&path, text.as_deref());
     }
@@ -1350,7 +1351,7 @@ impl LspSessionState {
                 {
                     sources.set_saved(
                         file.path.into(),
-                        Some(salp_workspace::SourceContent::Text(file.source)),
+                        Some(salp_workspace::SourceContent::Text(file.source.into())),
                     );
                 }
             }

@@ -40,7 +40,7 @@ pub enum BuildChange {
     /// An editor overlay whose text another consumer of the root already holds.
     SharedOverlay {
         path: Utf8PathBuf,
-        source: Arc<str>,
+        source: salp_source::Revision,
     },
     BinaryOverlay {
         path: Utf8PathBuf,
@@ -279,7 +279,7 @@ impl ProjectBuildHost {
                 BuildChange::SharedOverlay { path, source } => {
                     ordered.push((
                         path.clone(),
-                        PathOp::Overlay(SourceContent::Text(Arc::clone(source))),
+                        PathOp::Overlay(SourceContent::Text(source.clone())),
                     ));
                     changed.insert(path.clone());
                 }

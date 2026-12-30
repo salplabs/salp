@@ -66,14 +66,14 @@ impl WorkspaceSnapshot {
         config_source: &str,
         snapshot: &SourceSnapshot,
     ) -> Self {
-        let mut files = Vec::with_capacity(snapshot.sources().len());
-        for (path, content) in snapshot.sources() {
+        let mut files = Vec::with_capacity(snapshot.len());
+        for (path, content) in snapshot.entries() {
             match classify_workspace_path(path) {
                 WorkspacePathKind::Text => files.push(WorkspaceFileEntry {
                     bytes: None,
                     path: path.to_string(),
                     source: match content {
-                        SourceContent::Text(source) => Arc::clone(source),
+                        SourceContent::Text(source) => source.materialize_arc().clone(),
                         SourceContent::Binary(_) => Arc::from(""),
                     },
                 }),
@@ -209,7 +209,7 @@ pub async fn capture(
     let config_path = policy.config_path;
     let best_effort = policy.best_effort;
     let config_text = match sources.read_shared(fs, config_path).await {
-        Ok(SourceContent::Text(config)) => Some(config),
+        Ok(SourceContent::Text(config)) => Some(config.materialize_arc().clone()),
         Ok(SourceContent::Binary(_)) => {
             return Err(WorkspaceError::Fs("config is not valid UTF-8".into()))
         }
@@ -319,7 +319,7 @@ pub async fn capture(
     while let Some((path, result)) = reads.next().await {
         match result {
             Ok(SourceContent::Text(source)) => {
-                files.insert(path.to_string(), source);
+                files.insert(path.to_string(), source.materialize_arc().clone());
             }
             Ok(SourceContent::Binary(_)) if loaders.reads(path) => {
                 files.insert(path.to_string(), Arc::from(""));
@@ -844,7 +844,7 @@ mod tests {
             1,
             [(
                 salp_fs::PathKey::from("BP/entities/example.json"),
-                SourceContent::Text(Arc::clone(&text)),
+                SourceContent::Text(text.clone().into()),
             )]
             .into(),
         );
@@ -955,9 +955,7 @@ mod tests {
         let saved = sources.snapshot(None);
         assert!(Arc::ptr_eq(
             &entry.source,
-            &saved.sources()[&salp_fs::PathKey::from(manifest)]
-                .shared_text()
-                .unwrap()
+            &saved.content(manifest).unwrap().shared_text().unwrap()
         ));
         let script = snapshot
             .files
@@ -967,7 +965,9 @@ mod tests {
         assert!(
             Arc::ptr_eq(
                 &script.source,
-                &saved.sources()[&salp_fs::PathKey::from("BP/scripts/main.ts")]
+                &saved
+                    .content(Utf8Path::new("BP/scripts/main.ts"))
+                    .unwrap()
                     .shared_text()
                     .unwrap()
             ),

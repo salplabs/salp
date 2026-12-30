@@ -400,7 +400,7 @@ async fn read_watched_source(
     }
     Ok(match kind {
         WorkspacePathKind::Text => match sources.read_shared(fs, path).await?.shared_text() {
-            Some(text) => Some(SourceContent::Text(text)),
+            Some(text) => Some(SourceContent::Text(text.into())),
             // A project loader may read types the built-in capture doesn't know.
             None if salp_workspace::classify_workspace_path(path) == WorkspacePathKind::Skip => {
                 Some(SourceContent::from(""))
@@ -445,7 +445,7 @@ impl NativeWorkspace {
                 if save {
                     self.sources.set_saved(
                         path.clone().into(),
-                        Some(SourceContent::Text(Arc::clone(document))),
+                        Some(SourceContent::Text(document.clone())),
                     );
                 }
                 if !self.aliased_overlays
@@ -471,7 +471,7 @@ impl NativeWorkspace {
                     .is_some();
             }
         }
-        self.sources.set_editor_overlays("stdio", overlays);
+        self.sources.set_overlays("stdio", overlays);
         responses
     }
 }
@@ -479,7 +479,6 @@ impl NativeWorkspace {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use salp_fs::PathMapExt;
     use serde_json::json;
 
     struct Fixture(std::path::PathBuf);
@@ -538,8 +537,7 @@ mod tests {
     fn source(host: &NativeWorkspace, owner: Option<&str>, path: &str) -> Option<String> {
         host.sources
             .snapshot(owner)
-            .sources()
-            .get_path(Utf8Path::new(path))
+            .content(Utf8Path::new(path))
             .and_then(SourceContent::text)
             .map(str::to_owned)
     }
@@ -672,8 +670,7 @@ mod tests {
         let saved = host.sources.snapshot(None);
         assert_eq!(
             saved
-                .sources()
-                .get_path(Utf8Path::new("BP/nested/example.molang"))
+                .content(Utf8Path::new("BP/nested/example.molang"))
                 .unwrap()
                 .text(),
             Some("0")
@@ -682,12 +679,11 @@ mod tests {
         let document = server.analysis().document_info(&uri).unwrap();
         assert!(Arc::ptr_eq(
             &overlay
-                .sources()
-                .get_path(Utf8Path::new("BP/nested/example.molang"))
+                .content(Utf8Path::new("BP/nested/example.molang"))
                 .unwrap()
                 .shared_text()
                 .unwrap(),
-            &document.text
+            document.text.materialize_arc()
         ));
     }
 

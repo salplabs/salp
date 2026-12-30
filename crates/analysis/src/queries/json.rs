@@ -64,7 +64,6 @@ pub fn json_diagnostics(db: &dyn crate::queries::Db, file: SourceFile) -> &[Json
 /// scripts are deterministic projections of this retained source version.
 #[derive(Debug, Clone, salsa::SalsaValue)]
 pub(crate) struct JsonNavigationView {
-    source: Arc<str>,
     /// The revision's shared parse; embedded scripts are found in it.
     #[salsa_value(unsafe(prove_safe_to_retain_manually))]
     document: Arc<salp_json::JsonDocument>,
@@ -82,14 +81,15 @@ struct EmbeddedNavigation {
 
 impl PartialEq for JsonNavigationView {
     fn eq(&self, other: &Self) -> bool {
-        self.source == other.source
+        self.document.revision() == other.document.revision()
     }
 }
 impl Eq for JsonNavigationView {}
 
 impl JsonNavigationView {
     pub(crate) fn positions(&self) -> &LineIndex {
-        self.positions.get_or_init(|| LineIndex::new(&self.source))
+        self.positions
+            .get_or_init(|| LineIndex::new(self.document.source()))
     }
 
     pub(crate) fn embedded(
@@ -125,7 +125,6 @@ impl JsonNavigationView {
 #[salsa::tracked]
 pub(crate) fn json_navigation(db: &dyn crate::queries::Db, file: SourceFile) -> JsonNavigationView {
     JsonNavigationView {
-        source: Arc::clone(file.content(db)),
         document: Arc::clone(&crate::queries::parsed_document(db, file).document),
         positions: Default::default(),
         embedded: Default::default(),

@@ -1901,7 +1901,7 @@ mod tests {
             version: 1,
             revision: server.analysis.project_revision(),
             findings: Some(Vec::new()),
-            source: Arc::from(""),
+            source: "".into(),
             cancelled: stale,
             lines: None,
         });

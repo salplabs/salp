@@ -196,7 +196,7 @@ impl<'s, 't> Parser<'s, 't> {
     }
 
     pub(super) fn parse(
-        source: Arc<str>,
+        source: crate::Revision,
         tokens: Option<&'t mut Vec<JsonSourceToken>>,
     ) -> JsonDocument {
         if u32::try_from(source.len()).is_err() {

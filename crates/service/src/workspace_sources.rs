@@ -89,8 +89,8 @@ mod tests {
         )
         .unwrap();
         first.set_config(config.clone());
-        assert!(second.snapshot(None).sources().is_empty());
-        assert!(second.snapshot(Some("editor")).sources().is_empty());
+        assert!(second.snapshot(None).is_empty());
+        assert!(second.snapshot(Some("editor")).is_empty());
         assert!(second.config().is_none());
 
         second.set_saved(path.into(), Some(SourceContent::from("second saved")));
@@ -128,8 +128,8 @@ mod tests {
         drop(retained);
         assert!(weak.upgrade().is_none());
         let reopened = roots.get("browser-project").unwrap();
-        assert!(reopened.snapshot(None).sources().is_empty());
-        assert!(reopened.snapshot(Some("editor")).sources().is_empty());
+        assert!(reopened.snapshot(None).is_empty());
+        assert!(reopened.snapshot(Some("editor")).is_empty());
         assert!(reopened.config().is_none());
     }
 }

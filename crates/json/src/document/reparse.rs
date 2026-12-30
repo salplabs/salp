@@ -76,6 +76,7 @@ impl JsonDocument {
         {
             return None;
         }
+        let source = crate::Revision::from(source);
         if let Some(result) = self.edit_plain_string(tokens, &source, change) {
             return Some(result);
         }
@@ -87,7 +88,7 @@ impl JsonDocument {
     /// Returns the new document, its index and the number of bytes parsed.
     pub fn reparse_revision(
         &self,
-        source: Arc<str>,
+        source: crate::Revision,
         index: Option<&JsonSourceIndex>,
     ) -> Option<(Self, Option<JsonSourceIndex>, usize)> {
         if self.projected {
@@ -130,7 +131,7 @@ impl JsonDocument {
     fn splice_change(
         &self,
         tokens: Option<&[JsonSourceToken]>,
-        source: &Arc<str>,
+        source: &crate::Revision,
         change: TextChange,
     ) -> Option<Reparsed> {
         // A structural edit, or typing in a different token, ends the
@@ -160,7 +161,7 @@ impl JsonDocument {
     fn edit_plain_string(
         &self,
         tokens: Option<&[JsonSourceToken]>,
-        source: &Arc<str>,
+        source: &crate::Revision,
         change: TextChange,
     ) -> Option<Reparsed> {
         if !self.issues().is_empty() {
@@ -227,7 +228,7 @@ impl JsonDocument {
     fn splice_node(
         &self,
         tokens: Option<&[JsonSourceToken]>,
-        source: &Arc<str>,
+        source: &crate::Revision,
         change: TextChange,
         target: u32,
         depth: usize,
@@ -448,7 +449,7 @@ impl JsonDocument {
             document: JsonDocument {
                 projected: false,
                 shift: Default::default(),
-                source: Arc::clone(source),
+                source: source.clone(),
                 arena: Arc::new(super::Arena {
                     nodes,
                     strings,
@@ -608,7 +609,7 @@ mod tests {
     /// Field-by-field equality with a full parse of the same source.
     fn assert_same(spliced: &Reparsed, source: &str, context: &str) {
         let mut tokens = Vec::new();
-        let full = Parser::parse(Arc::from(source), Some(&mut tokens));
+        let full = Parser::parse(crate::Revision::from(source), Some(&mut tokens));
         let document = &spliced.document;
         assert_eq!(
             document.records().collect::<Vec<_>>(),
@@ -692,7 +693,7 @@ mod tests {
         for seed in SEEDS {
             for _ in 0..40 {
                 let mut tokens = Vec::new();
-                let mut document = Parser::parse(Arc::from(*seed), Some(&mut tokens));
+                let mut document = Parser::parse(crate::Revision::from(*seed), Some(&mut tokens));
                 for step in 0..25 {
                     let source = document.source().to_owned();
                     let mut at = random.below(source.len() + 1);
@@ -724,7 +725,10 @@ mod tests {
                         }
                         None => {
                             tokens.clear();
-                            document = Parser::parse(Arc::from(next.as_str()), Some(&mut tokens));
+                            document = Parser::parse(
+                                crate::Revision::from(next.as_str()),
+                                Some(&mut tokens),
+                            );
                         }
                     }
                 }
@@ -744,7 +748,7 @@ mod tests {
         // The second seed holds duplicate keys, after which edits parse in full.
         for seed in [SEEDS[0], SEEDS[2]] {
             let mut tokens = Vec::new();
-            let mut document = Parser::parse(Arc::from(seed), Some(&mut tokens));
+            let mut document = Parser::parse(crate::Revision::from(seed), Some(&mut tokens));
             for _ in 0..300 {
                 let source = document.source().to_owned();
                 // A position inside a string or number token, keys included.
@@ -788,7 +792,8 @@ mod tests {
                     }
                     None => {
                         tokens.clear();
-                        document = Parser::parse(Arc::from(next.as_str()), Some(&mut tokens));
+                        document =
+                            Parser::parse(crate::Revision::from(next.as_str()), Some(&mut tokens));
                     }
                 }
             }

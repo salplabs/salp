@@ -115,8 +115,7 @@ impl crate::SourceSnapshot {
     pub fn find(&self, query: &SearchQuery) -> Result<Vec<SearchMatch>> {
         assert_search_revision(query, self.revision)?;
         find_in_sources(
-            self.sources()
-                .iter()
+            self.entries()
                 .filter_map(|(path, source)| source.text().map(|text| (path.as_str(), text))),
             query,
         )
@@ -321,8 +320,7 @@ impl crate::SourceSnapshot {
     ) -> Result<Vec<SourceReplacement>> {
         assert_search_revision(query, self.revision)?;
         plan_replacements_in_sources(
-            self.sources()
-                .iter()
+            self.entries()
                 .filter_map(|(path, source)| source.text().map(|text| (path.as_str(), text))),
             query,
             replacement,

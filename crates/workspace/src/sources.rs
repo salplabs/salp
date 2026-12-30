@@ -11,34 +11,16 @@ use crate::{SourceContent, SourceExclusions, SourceSnapshot};
 use salp_project_config::ProjectConfig;
 use salp_syntax::Revision;
 
-type Overlay = SourceContent<Revision>;
-impl Overlay {
-    fn materialize(self) -> SourceContent {
-        match self {
-            Self::Text(text) => SourceContent::Text(Arc::clone(&text)),
-            Self::Binary(bytes) => SourceContent::Binary(bytes),
-        }
-    }
-}
-impl From<SourceContent> for Overlay {
-    fn from(source: SourceContent) -> Self {
-        match source {
-            SourceContent::Text(text) => Self::Text(text.into()),
-            SourceContent::Binary(bytes) => Self::Binary(bytes),
-        }
-    }
-}
-
 #[derive(Default)]
 struct Sources {
     /// Shared saved-source map so `snapshot(None)` is O(1) and edits mutate in
     /// place via `Arc::make_mut` whenever no external snapshot retains it.
-    saved_sources: Arc<BTreeMap<PathKey, SourceContent>>,
+    saved_sources: Arc<crate::saved_sources::SavedSources>,
     /// Filesystem metadata observed with the current `saved_sources` entry.
     /// Kept separate so metadata invalidation never triggers copy-on-write on
     /// `saved_sources`.
     saved_meta: BTreeMap<PathKey, FsMetadata>,
-    overlays: BTreeMap<String, BTreeMap<PathKey, Overlay>>,
+    overlays: BTreeMap<String, Arc<BTreeMap<PathKey, SourceContent>>>,
     revision: u64,
     generation: u64,
     reads: BTreeMap<PathKey, u64>,
@@ -61,25 +43,17 @@ impl WorkspaceSources {
     /// An allocation another lane of this root holds for `path` with exactly
     /// `text` (an editor's overlay, or the saved text), so a second consumer
     /// of the same edit shares it instead of copying.
-    pub fn equal_text(&self, path: &Utf8Path, text: &str) -> Option<Arc<str>> {
+    pub fn equal_text(&self, path: &Utf8Path, text: &str) -> Option<Revision> {
         let state = self.lock();
-        let matched = state
+        state
             .overlays
             .values()
             .filter_map(|lane| lane.get_path(path))
+            .chain(state.saved_sources.get_path(path))
             .find_map(|source| match source {
-                Overlay::Text(s) if s.equals(text) => Some(s.clone()),
+                SourceContent::Text(s) if s.equals(text) => Some(s.clone()),
                 _ => None,
-            });
-        if let Some(revision) = matched {
-            drop(state);
-            return Some(Arc::clone(&revision));
-        }
-        state
-            .saved_sources
-            .get_path(path)?
-            .shared_text()
-            .filter(|s| s.as_ref() == text)
+            })
     }
 
     pub fn set_saved(&self, path: Utf8PathBuf, source: Option<SourceContent>) {
@@ -109,13 +83,20 @@ impl WorkspaceSources {
 
     /// Update one existing document without rebuilding this owner's other
     /// overlays. A missing entry asks the host to reconcile membership.
-    pub fn replace_overlay(&self, owner: &str, path: &Utf8Path, content: Overlay) -> bool {
+    pub fn replace_overlay(&self, owner: &str, path: &Utf8Path, content: SourceContent) -> bool {
         let mut state = self.lock();
-        let Some(previous) = state
-            .overlays
-            .get_mut(owner)
-            .and_then(|lane| lane.get_path_mut(path))
-        else {
+        let Some(lane) = state.overlays.get_mut(owner) else {
+            return false;
+        };
+        // Avoid cloning a held snapshot for a missing or unchanged path.
+        if Arc::strong_count(lane) > 1 {
+            match lane.get_path(path) {
+                None => return false,
+                Some(previous) if *previous == content => return true,
+                _ => {}
+            }
+        }
+        let Some(previous) = Arc::make_mut(lane).get_path_mut(path) else {
             return false;
         };
         if *previous != content {
@@ -126,18 +107,11 @@ impl WorkspaceSources {
     }
 
     pub fn set_overlays(&self, owner: &str, sources: BTreeMap<PathKey, SourceContent>) {
-        self.set_editor_overlays(
-            owner,
-            sources.into_iter().map(|(p, s)| (p, s.into())).collect(),
-        )
-    }
-
-    pub fn set_editor_overlays(&self, owner: &str, sources: BTreeMap<PathKey, Overlay>) {
         let mut state = self.lock();
         if state
             .overlays
             .get(owner)
-            .map_or(sources.is_empty(), |current| *current == sources)
+            .map_or(sources.is_empty(), |current| **current == sources)
         {
             return;
         }
@@ -145,7 +119,7 @@ impl WorkspaceSources {
         if sources.is_empty() {
             state.overlays.remove(owner);
         } else {
-            state.overlays.insert(owner.to_owned(), sources);
+            state.overlays.insert(owner.to_owned(), Arc::new(sources));
         }
     }
 
@@ -156,7 +130,14 @@ impl WorkspaceSources {
 
     /// The current saved text at a path, when the workspace has observed it.
     pub fn saved_text(&self, path: &Utf8Path) -> Option<Arc<str>> {
-        self.lock().saved_sources.get_path(path)?.shared_text()
+        Some(self.saved_revision(path)?.materialize_arc().clone())
+    }
+
+    pub fn saved_revision(&self, path: &Utf8Path) -> Option<Revision> {
+        match self.lock().saved_sources.get_path(path)? {
+            SourceContent::Text(text) => Some(text.clone()),
+            SourceContent::Binary(_) => None,
+        }
     }
 
     /// Metadata observed with exactly this saved text, in whichever allocation:
@@ -169,44 +150,25 @@ impl WorkspaceSources {
             return None;
         };
         // Pointer first, then length, then bytes.
-        if !Arc::ptr_eq(saved, text) && saved != text {
+        if saved != text {
             return None;
         }
         state.saved_meta.get_path(path).cloned()
     }
 
-    // Copy only the handles under the lock. Joining large edited documents
-    // must not hold up an unrelated editor publishing its next change.
-    fn capture_overlays(lane: &BTreeMap<PathKey, Overlay>) -> Vec<(PathKey, Overlay)> {
-        lane.iter().map(|(p, s)| (p.clone(), s.clone())).collect()
-    }
-
     /// The editor overlays `owner` published, without saved text.
     pub fn overlays_of(&self, owner: &str) -> BTreeMap<PathKey, SourceContent> {
-        let captured = self
-            .lock()
-            .overlays
-            .get(owner)
-            .map(Self::capture_overlays)
-            .unwrap_or_default();
-        captured
-            .into_iter()
-            .map(|(p, s)| (p, s.materialize()))
-            .collect()
+        let lane = self.lock().overlays.get(owner).cloned();
+        lane.map(|lane| (*lane).clone()).unwrap_or_default()
     }
 
     pub fn snapshot(&self, owner: Option<&str>) -> SourceSnapshot {
         let state = self.lock();
-        let revision = state.revision;
-        let saved = Arc::clone(&state.saved_sources);
-        let Some(overlays) = owner.and_then(|owner| state.overlays.get(owner)) else {
-            return SourceSnapshot::from_shared(revision, saved);
-        };
-        let captured = Self::capture_overlays(overlays);
-        drop(state);
-        let mut sources = (*saved).clone();
-        sources.extend(captured.into_iter().map(|(p, s)| (p, s.materialize())));
-        SourceSnapshot::new(revision, sources)
+        SourceSnapshot {
+            revision: state.revision,
+            saved: state.saved_sources.clone(),
+            overlays: owner.and_then(|owner| state.overlays.get(owner)).cloned(),
+        }
     }
 
     /// Explicit watch events invalidate even same-length edits with unchanged
@@ -237,7 +199,7 @@ impl WorkspaceSources {
             .any(|candidate| candidate.starts_with(&*scope))
         {
             Arc::make_mut(&mut state.saved_sources)
-                .retain(|candidate, _| !candidate.starts_with(&*scope));
+                .retain(|candidate| !candidate.starts_with(&*scope));
             state.revision += 1;
         }
     }
@@ -248,7 +210,7 @@ impl WorkspaceSources {
         state.reads.retain(|path, _| keep(path));
         state.saved_meta.retain(|path, _| keep(path));
         if state.saved_sources.keys().any(|path| !keep(path)) {
-            Arc::make_mut(&mut state.saved_sources).retain(|path, _| keep(path));
+            Arc::make_mut(&mut state.saved_sources).retain(|path| keep(path));
             state.revision += 1;
         }
     }
@@ -266,8 +228,7 @@ impl WorkspaceSources {
             .keys()
             .any(|path| exclusions.contains_path(path))
         {
-            Arc::make_mut(&mut state.saved_sources)
-                .retain(|path, _| !exclusions.contains_path(path));
+            Arc::make_mut(&mut state.saved_sources).retain(|path| !exclusions.contains_path(path));
         }
         state.reads.clear();
         state.config = Some(config);
@@ -931,15 +892,18 @@ mod tests {
         let draft: Arc<str> = Arc::from("{\"draft\":1}");
         sources.set_overlays(
             "editor",
-            BTreeMap::from([(path.into(), SourceContent::Text(Arc::clone(&draft)))]),
+            BTreeMap::from([(path.into(), SourceContent::Text(draft.clone().into()))]),
         );
         assert!(Arc::ptr_eq(
-            &sources.equal_text(path, "{\"draft\":1}").unwrap(),
+            sources
+                .equal_text(path, "{\"draft\":1}")
+                .unwrap()
+                .materialize_arc(),
             &draft
         ));
         assert!(sources.equal_text(path, "{\"other\":1}").is_none());
         assert!(Arc::ptr_eq(
-            &sources.equal_text(path, "{}").unwrap(),
+            sources.equal_text(path, "{}").unwrap().materialize_arc(),
             &first
         ));
     }
@@ -978,7 +942,7 @@ mod tests {
             let sources = Arc::new(WorkspaceSources::default());
             let fs = sources.filesystem(Arc::new(MemFs::with_files([("BP/a.json", "{}")])));
             fs.read(Utf8Path::new("BP/a.json")).await.unwrap();
-            assert_eq!(sources.snapshot(None).sources().len(), 1);
+            assert_eq!(sources.snapshot(None).len(), 1);
             sources.invalidate(Utf8Path::new(path));
             assert!(sources.lock().saved_meta.is_empty(), "{path}");
             if folder {
@@ -986,7 +950,7 @@ mod tests {
             } else {
                 fs.remove_file(Utf8Path::new(path)).await.unwrap();
             }
-            assert!(sources.snapshot(None).sources().is_empty(), "{path}");
+            assert!(sources.snapshot(None).is_empty(), "{path}");
         }
     }
 
@@ -1277,6 +1241,51 @@ mod tests {
     }
 
     #[test]
+    fn capturing_an_edit_shares_both_maps_and_keeps_split_text() {
+        let sources = WorkspaceSources::default();
+        for path in ["b", "c"] {
+            sources.set_saved(path.into(), Some(SourceContent::from("on disk")));
+        }
+        let rev = Revision::from("a".repeat(9000))
+            .replace(3..3, "雪")
+            .unwrap();
+        sources.set_overlays(
+            "editor",
+            [
+                ("a".into(), SourceContent::from("first")),
+                ("b".into(), SourceContent::Text(rev.clone())),
+                ("d".into(), SourceContent::from("last")),
+            ]
+            .into(),
+        );
+        let snapshot = sources.snapshot(Some("editor"));
+        let next = sources.snapshot(Some("editor"));
+        assert!(Arc::ptr_eq(&snapshot.saved, &sources.snapshot(None).saved));
+        assert!(Arc::ptr_eq(
+            snapshot.overlays.as_ref().unwrap(),
+            next.overlays.as_ref().unwrap()
+        ));
+        assert_eq!(snapshot.len(), 4);
+        assert!(snapshot
+            .entries()
+            .map(|(p, _)| p.as_str())
+            .eq(["a", "b", "c", "d"]));
+        let path = Utf8Path::new("b");
+        assert!(sources.replace_overlay("editor", path, SourceContent::from("new")));
+        sources.set_saved("b".into(), Some(SourceContent::Text(rev.clone())));
+        for view in [&snapshot, &sources.snapshot(None)] {
+            let Some(SourceContent::Text(text)) = view.content(path) else {
+                panic!()
+            };
+            assert!(rev.same(text));
+            let mut chunks = 0;
+            text.for_each_chunk(|_| chunks += 1);
+            assert_eq!(chunks, 3);
+        }
+        assert_eq!(sources.snapshot(Some("editor")).source(path), Some("new"));
+    }
+
+    #[test]
     fn snapshots_share_saved_map_and_copy_on_write_only_when_held() {
         let sources = WorkspaceSources::default();
         sources.set_saved("BP/a.json".into(), Some(SourceContent::from("v1")));
@@ -1285,18 +1294,24 @@ mod tests {
         let first = sources.snapshot(None);
         let second = sources.snapshot(None);
         let unoverlaid = sources.snapshot(Some("editor"));
-        assert!(std::ptr::eq(first.sources(), second.sources()));
-        assert!(std::ptr::eq(first.sources(), unoverlaid.sources()));
+        assert!(std::ptr::eq(first.saved.as_ref(), second.saved.as_ref()));
+        assert!(std::ptr::eq(
+            first.saved.as_ref(),
+            unoverlaid.saved.as_ref()
+        ));
 
         // Editing while `first` is held copies on write so `first` stays immutable.
         sources.set_saved("BP/a.json".into(), Some(SourceContent::from("v2")));
         assert_eq!(first.source(Utf8Path::new("BP/a.json")), Some("v1"));
         let after_cow = sources.snapshot(None);
         assert_eq!(after_cow.source(Utf8Path::new("BP/a.json")), Some("v2"));
-        assert!(!std::ptr::eq(first.sources(), after_cow.sources()));
+        assert!(!std::ptr::eq(
+            first.saved.as_ref(),
+            after_cow.saved.as_ref()
+        ));
 
         // Dropping all snapshots lets subsequent edits mutate in place.
-        let addr_before = std::ptr::from_ref(after_cow.sources());
+        let addr_before = std::ptr::from_ref(after_cow.saved.as_ref());
         drop(first);
         drop(second);
         drop(unoverlaid);
@@ -1307,6 +1322,9 @@ mod tests {
             after_in_place.source(Utf8Path::new("BP/a.json")),
             Some("v3")
         );
-        assert_eq!(std::ptr::from_ref(after_in_place.sources()), addr_before);
+        assert_eq!(
+            std::ptr::from_ref(after_in_place.saved.as_ref()),
+            addr_before
+        );
     }
 }

@@ -141,7 +141,7 @@ pub struct DiagnosticResult {
     /// `None` when the job was cancelled or its database view went stale.
     pub findings: Option<Vec<crate::Finding>>,
     /// Exact source revision used by the findings.
-    pub source: Arc<str>,
+    pub source: salp_source::Revision,
     pub cancelled: Arc<AtomicBool>,
     /// The analysis's line index of exactly `source`, when it built one.
     pub lines: Option<salp_text::LineIndex>,
@@ -174,14 +174,14 @@ pub fn run_diagnostics(job: DiagnosticJob) -> DiagnosticResult {
         cancelled,
     } = job;
     let (version, language, source) = match &document {
-        DiagnosticDocument::Open(document) => (
-            document.version,
-            document.language,
-            Arc::clone(&document.text),
-        ),
-        DiagnosticDocument::Project(source) => {
-            (0, crate::Language::detect(&uri, ""), Arc::clone(source))
+        DiagnosticDocument::Open(document) => {
+            (document.version, document.language, document.text.clone())
         }
+        DiagnosticDocument::Project(source) => (
+            0,
+            crate::Language::detect(&uri, ""),
+            Arc::clone(source).into(),
+        ),
     };
     let extension = (matches!(document, DiagnosticDocument::Project(_))
         && language == crate::Language::Other)
@@ -369,7 +369,9 @@ pub fn run_diagnostics(job: DiagnosticJob) -> DiagnosticResult {
         Some(catalog.validation_context(schema))
     });
     // A projected snapshot indexes its own text, not the document's.
-    if Arc::ptr_eq(&snapshot.source, &result.source) {
+    if snapshot.source.same(&result.source)
+        || std::ptr::eq(snapshot.source.as_ref(), result.source.as_ref())
+    {
         result.lines = Some(snapshot.line_index.clone());
     }
     let configuration = scripts
@@ -960,7 +962,10 @@ mod project_diagnostic_tests {
                 .unwrap();
             let expected_source = Arc::clone(job.file.unwrap().content(&analysis.db));
             let closed = run_diagnostics(job);
-            assert!(Arc::ptr_eq(&closed.source, &expected_source));
+            assert!(Arc::ptr_eq(
+                closed.source.materialize_arc(),
+                &expected_source
+            ));
             let lint = analysis.prepare_lint(&[path.into()]).run().unwrap();
             assert_eq!(
                 closed.findings.as_ref().unwrap(),

@@ -249,7 +249,9 @@ fn resolved_cache_edits(c: &mut Criterion) {
     c.bench_function("project_index/all-key-cache-body-edit/500-blocks", |b| {
         b.iter(|| {
             edit ^= 1;
-            edited.set_content(&mut db).to(sources[edit].clone());
+            edited
+                .set_revision(&mut db)
+                .to(sources[edit].clone().into());
             black_box(cache_data(&db, workspace, "block".into(), None, None));
         })
     });
@@ -258,7 +260,9 @@ fn resolved_cache_edits(c: &mut Criterion) {
     c.bench_function("project_index/pack-groups-body-edit/500-blocks", |b| {
         b.iter(|| {
             edit ^= 1;
-            edited.set_content(&mut db).to(sources[edit].clone());
+            edited
+                .set_revision(&mut db)
+                .to(sources[edit].clone().into());
             black_box(pack_feature_groups(&db, workspace));
         });
     });

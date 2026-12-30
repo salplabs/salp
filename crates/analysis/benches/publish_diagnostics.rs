@@ -168,7 +168,7 @@ fn bench_publish(c: &mut Criterion) {
             version: 0,
             revision: 0,
             findings: Some(findings(&source, count)),
-            source: Arc::clone(&source),
+            source: Arc::clone(&source).into(),
             cancelled: Default::default(),
             lines: Some(LineIndex::new(&source)),
         };

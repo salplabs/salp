@@ -1,6 +1,6 @@
-//! An editor revision owns either one string or a directory of immutable
-//! UTF-8 pieces. A contiguous consumer converts the directory once, dropping
-//! its pieces. There is no parent link or second retained representation.
+//! Editor revisions share immutable byte ranges. A contiguous read consumes
+//! the directory. When no snapshot still sees the old bytes, a short edit
+//! can reuse the allocation by moving the shorter side into spare space.
 use std::{
     ops::{Deref, Range},
     sync::{Arc, Mutex, OnceLock},
@@ -16,8 +16,10 @@ enum Storage {
 #[derive(Debug)]
 struct Split {
     len: usize,
+    editable: bool,
     pieces: Mutex<Option<Arc<Vec<Piece>>>>,
-    contiguous: OnceLock<Arc<str>>,
+    contiguous: OnceLock<Piece>,
+    exact: OnceLock<Arc<str>>,
 }
 #[derive(Clone, Debug)]
 struct Piece {
@@ -26,6 +28,19 @@ struct Piece {
     bytes: Range<usize>,
 }
 impl Piece {
+    fn padded<'a>(len: usize, parts: impl Iterator<Item = &'a str>) -> Self {
+        const PAD: &str = match str::from_utf8(&[b' '; 64]) {
+            Ok(pad) => pad,
+            Err(_) => unreachable!(),
+        };
+        let padded = std::iter::once(PAD).chain(parts).chain([PAD]);
+        Self {
+            start: 0,
+            data: join(len + 2 * PAD.len(), padded),
+            bytes: PAD.len()..PAD.len() + len,
+        }
+    }
+
     fn text(&self) -> &str {
         &self.data[self.bytes.clone()]
     }
@@ -46,16 +61,125 @@ impl From<String> for Revision {
         Self::from(Arc::<str>::from(s))
     }
 }
-impl Deref for Revision {
-    type Target = Arc<str>;
-    fn deref(&self) -> &Self::Target {
+fn extend(piece: &mut Piece, text: &str, bytes: Range<usize>, at: usize) -> Option<Piece> {
+    let dst = Arc::get_mut(&mut piece.data)?.get_mut(at..at + text.len())?;
+    // SAFETY: dst covers complete characters and is replaced by valid
+    // UTF-8 of exactly the same byte length.
+    unsafe { dst.as_bytes_mut().copy_from_slice(text.as_bytes()) };
+    Some(Piece {
+        start: 0,
+        data: piece.data.clone(),
+        bytes,
+    })
+}
+
+/// Recognize a single splice. The unchanged pieces refer to the same
+/// allocation. An older reader, even a weak handle, rules out mutation.
+fn reuse(pieces: &mut [Piece], len: usize) -> Option<Piece> {
+    // An insertion exactly at an end has only one unchanged piece.
+    if let [a, b] = pieces {
+        if !Arc::ptr_eq(&a.data, &b.data) && a.bytes.end.checked_add(b.bytes.len())? <= a.data.len()
+        {
+            return extend(
+                a,
+                b.text(),
+                a.bytes.start..a.bytes.end + b.bytes.len(),
+                a.bytes.end,
+            );
+        }
+        if !Arc::ptr_eq(&a.data, &b.data) && b.bytes.start >= a.bytes.len() {
+            let start = b.bytes.start - a.bytes.len();
+            return extend(b, a.text(), start..b.bytes.end, start);
+        }
+    }
+    let (left, inserted, right) = match pieces {
+        [one] => return Some(one.clone()),
+        [l, r] if Arc::ptr_eq(&l.data, &r.data) => (l, "", r),
+        [l, mid, r] if Arc::ptr_eq(&l.data, &r.data) => (l, mid.text(), r),
+        _ => return None,
+    };
+    let a = left.bytes.clone();
+    let b = right.bytes.clone();
+    let start = if a.len() < b.len() {
+        b.end.checked_sub(len)?
+    } else {
+        a.start
+    };
+    let end = start.checked_add(len)?;
+    if end > left.data.len()
+        || Arc::strong_count(&left.data) != 2
+        || Arc::weak_count(&left.data) != 0
+    {
+        return None;
+    }
+    // Leave the directory readable on failure: a weak upgrade can race the
+    // count checks. The right reference must be restored in that case.
+    right.data = Arc::default();
+    let Some(data) = Arc::get_mut(&mut left.data) else {
+        right.data = Arc::clone(&left.data);
+        return None;
+    };
+    let middle = start + a.len();
+    let tail = middle + inserted.len();
+    // SAFETY: the ranges are valid UTF-8 fragments of one backing. One of
+    // the two stays put. The other moves intact, followed by a whole UTF-8
+    // insertion. Clear unused boundary bytes to preserve UTF-8 outside the
+    // window too. All bounds follow from the checked span above.
+    unsafe {
+        let bytes = data.as_bytes_mut();
+        if start != a.start {
+            bytes.copy_within(a, start);
+        } else if tail != b.start {
+            bytes.copy_within(b, tail);
+        }
+        bytes[middle..tail].copy_from_slice(inserted.as_bytes());
+        bytes[..start].fill(b' ');
+        bytes[end..].fill(b' ');
+    }
+    Some(Piece {
+        start: 0,
+        data: Arc::clone(&left.data),
+        bytes: start..end,
+    })
+}
+
+impl Split {
+    fn flat(&self, borrow: bool) -> &Piece {
+        self.contiguous.get_or_init(|| {
+            let mut pieces = self.pieces.lock().unwrap().take().unwrap();
+            if borrow || (pieces.len() == 3 && pieces[0].data.len() == self.len) {
+                if let Some(piece) = Arc::get_mut(&mut pieces).and_then(|v| reuse(v, self.len)) {
+                    return piece;
+                }
+            }
+            let parts = pieces.iter().map(Piece::text);
+            // After a long typing run or a concurrent reader, pay for one
+            // join and leave room for the next run of edits.
+            if borrow && self.editable {
+                return Piece::padded(self.len, parts);
+            }
+            Piece {
+                start: 0,
+                data: join(self.len, parts),
+                bytes: 0..self.len,
+            }
+        })
+    }
+}
+
+impl AsRef<str> for Revision {
+    fn as_ref(&self) -> &str {
         match &self.0 {
             Storage::Flat(text) => text,
-            Storage::Split(s) => s.contiguous.get_or_init(|| {
-                let pieces = s.pieces.lock().unwrap().take().unwrap();
-                join(s.len, pieces.iter().map(Piece::text))
-            }),
+            Storage::Split(s) => s.flat(true).text(),
         }
+    }
+}
+
+impl Deref for Revision {
+    type Target = str;
+    fn deref(&self) -> &str {
+        self.as_ref()
     }
 }
 
@@ -74,6 +198,39 @@ fn join<'a>(len: usize, parts: impl Iterator<Item = &'a str>) -> Arc<str> {
 }
 
 impl Revision {
+    /// Reserve room at both ends of a large editor-owned buffer. A small
+    /// insertion near either end can keep the longer side at its address.
+    pub fn editable(text: String) -> Self {
+        let len = text.len();
+        if len < 64 * 1024 {
+            return text.into();
+        }
+        let piece = Piece::padded(len, std::iter::once(text.as_str()));
+        Self(Storage::Split(Arc::new(Split {
+            len,
+            editable: true,
+            pieces: Mutex::new(None),
+            contiguous: OnceLock::from(piece),
+            exact: OnceLock::new(),
+        })))
+    }
+
+    /// The few ownership boundaries that need exactly an Arc<str> cannot
+    /// represent a subrange. Prefer borrowing this revision for queries.
+    pub fn materialize_arc(&self) -> &Arc<str> {
+        match &self.0 {
+            Storage::Flat(s) => s,
+            Storage::Split(s) => {
+                let piece = s.flat(false);
+                if piece.data.len() == s.len {
+                    &piece.data
+                } else {
+                    s.exact.get_or_init(|| Arc::from(piece.text()))
+                }
+            }
+        }
+    }
+
     pub fn len(&self) -> usize {
         match &self.0 {
             Storage::Flat(s) => s.len(),
@@ -99,10 +256,11 @@ impl Revision {
             } {
                 return f(&pieces);
             }
+            return f(std::slice::from_ref(s.flat(true)));
         }
         f(&[Piece {
             start: 0,
-            data: Arc::clone(self),
+            data: Arc::clone(self.materialize_arc()),
             bytes: 0..self.len(),
         }])
     }
@@ -122,6 +280,9 @@ impl Revision {
     pub fn read<T>(&self, range: Range<usize>, f: impl FnOnce(&str) -> T) -> Option<T> {
         if range.start > range.end || range.end > self.len() {
             return None;
+        }
+        if range.start == 0 && range.end == self.len() {
+            return Some(f(self.as_ref()));
         }
         self.with_pieces(|pieces| {
             let first = pieces.partition_point(|p| p.start <= range.start) - 1;
@@ -221,8 +382,10 @@ impl Revision {
             }
             Some(Self(Storage::Split(Arc::new(Split {
                 len,
+                editable: matches!(&self.0, Storage::Split(s) if s.editable),
                 pieces: Mutex::new(Some(Arc::new(next))),
                 contiguous: OnceLock::new(),
+                exact: OnceLock::new(),
             }))))
         })
     }
@@ -305,6 +468,71 @@ mod tests {
         drop((source, undo));
         assert_eq!(short.len(), 6576);
         assert!(weak.upgrade().is_none());
+    }
+
+    #[test]
+    fn contiguous_reads_keep_the_long_side_in_place() {
+        let mut expected = "😀a雪".repeat(12_000);
+        let mut revision = Revision::editable(expected.clone());
+        for i in 0..40 {
+            let at = if i % 2 == 0 { 4 } else { expected.len() - 3 };
+            let old = revision.as_ptr() as usize;
+            let edit = if i % 4 < 2 { "é" } else { "" };
+            let start = if i % 4 == 3 { at - 2 } else { at };
+            let end = if i % 4 == 2 { start + 2 } else { at };
+            revision = revision.replace(start..end, edit).unwrap();
+            expected.replace_range(start..end, edit);
+            assert_eq!(revision.as_ref(), expected);
+            let delta = if i % 2 == 0 {
+                end as isize - start as isize - edit.len() as isize
+            } else {
+                0
+            };
+            assert_eq!(revision.as_ptr() as usize, old.wrapping_add_signed(delta));
+        }
+        let previous = revision.clone();
+        revision = revision.replace(4..5, "λ").unwrap();
+        assert_eq!(previous.as_ref(), expected);
+        expected.replace_range(4..5, "λ");
+        assert_eq!(revision.as_ref(), expected);
+        assert_eq!(previous.as_ref(), "😀a雪".repeat(12_000));
+        assert_eq!(revision.materialize_arc().as_ref(), expected);
+    }
+
+    #[test]
+    fn consecutive_whole_reads_renew_space_after_exhaustion() {
+        let mut expected = "雪".repeat(32_000);
+        let mut rev = Revision::editable(expected.clone());
+        let mut moves = 0;
+        for _ in 0..150 {
+            let old = rev.as_ptr();
+            rev = rev.replace(3..3, "a").unwrap();
+            expected.insert(3, 'a');
+            rev.read(0..rev.len(), |text| {
+                assert_eq!(text, expected);
+                moves += usize::from(text.as_ptr().wrapping_add(1) != old);
+            })
+            .unwrap();
+        }
+        assert_eq!(moves, 2);
+    }
+
+    #[test]
+    fn insertions_at_both_ends_and_same_size_shared_reads_reuse_storage() {
+        let input = "雪".repeat(32_000);
+        let mut rev = Revision::editable(input.clone());
+        let addr = rev.as_ptr();
+        rev = rev.replace(0..0, "α").unwrap();
+        assert_eq!(rev.as_ptr().wrapping_add(2), addr);
+        rev = rev.replace(rev.len()..rev.len(), "β").unwrap();
+        assert_eq!(rev.as_ptr().wrapping_add(2), addr);
+        assert_eq!(rev.as_ref(), format!("α{input}β"));
+        assert_eq!(rev.materialize_arc().as_ref(), rev.as_ref());
+        let mut exact = Revision::from(input);
+        let ptr = exact.as_ptr();
+        exact = exact.replace(6..9, "abc").unwrap();
+        assert_eq!(exact.materialize_arc().as_ptr(), ptr);
+        assert_eq!(&exact[6..9], "abc");
     }
 
     #[test]

@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use criterion::{criterion_group, criterion_main, Criterion};
 use salp_fs::PathKey;
-use salp_workspace::{SearchQuery, SourceContent, SourceSnapshot};
+use salp_workspace::{SearchQuery, SourceContent, SourceSnapshot, WorkspaceSources};
 
 fn seeded_snapshot(files: usize) -> SourceSnapshot {
     let sources = (0..files)
@@ -27,7 +27,30 @@ fn bench_snapshot_clone(c: &mut Criterion) {
         b.iter(|| {
             let cloned = snapshot.clone();
             std::hint::black_box(cloned.revision);
-            std::hint::black_box(cloned.sources().len());
+            std::hint::black_box(cloned.len());
+        });
+    });
+}
+
+// A build can be reading the previous snapshot when the user saves.
+// Measure the pair too, so moving a full map copy to the write is visible.
+fn bench_live_snapshot(c: &mut Criterion) {
+    let store = WorkspaceSources::default();
+    for i in 0..100_000 {
+        store.set_saved(format!("BP/f{i}.json").into(), Some("{}".into()));
+    }
+    store.set_overlays("editor", [("BP/f7.json".into(), "[7]".into())].into());
+    c.bench_function("capture_one_edit_100k", |b| {
+        b.iter(|| std::hint::black_box(store.snapshot(Some("editor"))));
+    });
+    let mut toggle = false;
+    c.bench_function("capture_and_save_100k", |b| {
+        b.iter(|| {
+            let snapshot = store.snapshot(Some("editor"));
+            toggle = !toggle;
+            let source = if toggle { "[]" } else { "{}" };
+            store.set_saved("BP/f20.json".into(), Some(source.into()));
+            std::hint::black_box(snapshot)
         });
     });
 }
@@ -55,7 +78,7 @@ fn bench_arc_share(c: &mut Criterion) {
     let shared: Arc<str> = Arc::from("shared-payload");
     c.bench_function("source_content_text_arc_clone", |b| {
         b.iter(|| {
-            let content = SourceContent::Text(Arc::clone(&shared));
+            let content = SourceContent::Text(Arc::clone(&shared).into());
             std::hint::black_box(content.text().map(|s| s.len()));
         });
     });
@@ -87,6 +110,7 @@ criterion_group!(
     benches,
     bench_pack_sources,
     bench_snapshot_clone,
+    bench_live_snapshot,
     bench_search,
     bench_arc_share
 );

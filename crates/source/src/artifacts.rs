@@ -152,8 +152,8 @@ impl PartialEq for ArtifactStore {
 }
 impl Eq for ArtifactStore {}
 
-fn key(source: &Arc<str>) -> (usize, usize) {
-    (Arc::as_ptr(source).cast::<u8>() as usize, source.len())
+fn key(source: &str) -> (usize, usize) {
+    (source.as_ptr() as usize, source.len())
 }
 
 impl ArtifactStore {
@@ -162,9 +162,9 @@ impl ArtifactStore {
     }
 
     /// The live parse of exactly this allocation.
-    pub fn json(&self, source: &Arc<str>) -> Option<Arc<JsonDocument>> {
+    pub fn json(&self, source: &str) -> Option<Arc<JsonDocument>> {
         let document = self.json.lock().ok()?.get(&key(source))?.upgrade()?;
-        if !Arc::ptr_eq(document.shared_source(), source) {
+        if !std::ptr::eq(document.source(), source) {
             return None;
         }
         self.hits.fetch_add(1, Ordering::Relaxed);
@@ -175,7 +175,7 @@ impl ArtifactStore {
         let Ok(mut json) = self.json.lock() else {
             return;
         };
-        json.insert(key(document.shared_source()), Arc::downgrade(document));
+        json.insert(key(document.source()), Arc::downgrade(document));
         // Drop dead entries now and then, so the map tracks live parses.
         if self.inserted.fetch_add(1, Ordering::Relaxed) % 256 == 255 {
             json.retain(|_, document| document.strong_count() > 0);

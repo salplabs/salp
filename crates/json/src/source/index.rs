@@ -77,7 +77,7 @@ impl JsonSourceIndex {
     }
 
     /// An index whose tokens are scanned from `source` when first read.
-    pub fn lazy(source: Arc<str>) -> Self {
+    pub fn lazy(source: impl Into<crate::Revision>) -> Self {
         Self {
             tokens: TokenStream {
                 tokens: Arc::default(),

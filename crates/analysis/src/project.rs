@@ -19,7 +19,9 @@ use salp_bedrock_catalog::{BedrockProjectSettings, PackRoots};
 use salp_fs::normalize_slashes;
 use salp_json::Indent;
 use salp_project_config::{parse_project_config, RequiresContext, RuleSet, StandardProjectConfig};
-use salp_source::{OutputProvenance, OutputState, SourceChanges, SourceInputs, SourceLanes};
+use salp_source::{
+    OutputProvenance, OutputState, Revision, SourceChanges, SourceInputs, SourceLanes,
+};
 use salp_workspace::{
     classify_workspace_path_in, ExtensionFiles, ProjectLoaders, WorkspacePathKind,
 };
@@ -298,7 +300,7 @@ impl Project {
         config_only: bool,
         config: &ProjectConfig,
         previous: Option<Project>,
-        overlays: impl IntoIterator<Item = (String, &'a str, Arc<str>)>,
+        overlays: impl IntoIterator<Item = (String, &'a str, Revision)>,
         fold_case: bool,
     ) -> Self {
         let (mut sources, config_source, effective) = previous
@@ -384,7 +386,7 @@ impl Project {
                 Some((
                     file.path,
                     SourceLanes {
-                        disk: Some(file.source),
+                        disk: Some(file.source.into()),
                         overlay,
                         bytes: file.bytes,
                     },
@@ -461,9 +463,8 @@ impl Project {
     /// it, its source or an input is deleted, or an authored file claims its
     /// path.
     fn fresh(&self, path: &str, built: &BuiltFrom) -> bool {
-        let same = |built: &Arc<str>, held: Option<&Arc<str>>| {
-            held.is_some_and(|held| Arc::ptr_eq(built, held) || built == held)
-        };
+        let same =
+            |built: &Arc<str>, held: Option<&Revision>| held.is_some_and(|held| built == held);
         match &built.authored {
             Some(_) if self.effective.current => true,
             None if self.effective.current => self.sources.effective(path).is_none(),
@@ -495,7 +496,7 @@ impl Project {
         let held = |path: &str, text: &Arc<str>| {
             self.sources
                 .effective(path)
-                .is_some_and(|held| Arc::ptr_eq(text, held) || text == held)
+                .is_some_and(|held| text == held)
         };
         let mut read = BTreeSet::new();
         let mut built = !self.effective.custom.is_empty();
@@ -607,7 +608,7 @@ impl Project {
                     true => self.sources.effective(path),
                     false => self.sources.disk(path),
                 };
-                Some((path.to_owned(), Arc::clone(text?)))
+                Some((path.to_owned(), Arc::clone(text?.materialize_arc())))
             })
             .collect::<Vec<_>>();
         self.effective.custom.extend(read);
@@ -1167,7 +1168,7 @@ impl Project {
         &mut self,
         db: &mut SalpDatabase,
         relative_path: String,
-        source: Arc<str>,
+        source: Revision,
     ) {
         let transformed = self.is_unbuilt_transformed(&relative_path);
         let update = self.sources.set_disk(db, &relative_path, Some(source));
@@ -1186,9 +1187,7 @@ impl Project {
             Some(_) if self.sources.disk(&relative_path).is_some() => {
                 salp_source::SourceUpdate::default()
             }
-            Some(_) => self
-                .sources
-                .set_disk(db, &relative_path, Some(Arc::from(""))),
+            Some(_) => self.sources.set_disk(db, &relative_path, Some("".into())),
             None => return self.set_disk(db, relative_path, None),
         };
         let written = self.sources.set_bytes(db, &relative_path, bytes);
@@ -1217,7 +1216,7 @@ impl Project {
             }
             Some(source) => self
                 .sources
-                .set_disk(db, &relative_path, Some(Arc::from(source))),
+                .set_disk(db, &relative_path, Some(source.into())),
             None => self.sources.set_disk(db, &relative_path, None),
         };
         if source.is_none() {
@@ -1307,12 +1306,16 @@ impl Project {
 
     /// Effective immutable text, sharing storage with disk/overlay owners.
     pub(crate) fn shared_source(&self, relative_path: &str) -> Option<Arc<str>> {
-        self.sources.effective(relative_path).cloned()
+        self.sources
+            .effective(relative_path)
+            .map(|r| r.materialize_arc().clone())
     }
 
     /// Saved text the project holds, so a host can reuse it instead of a copy.
     pub(crate) fn saved_source(&self, relative_path: &str) -> Option<&Arc<str>> {
-        self.sources.disk(relative_path)
+        self.sources
+            .disk(relative_path)
+            .map(Revision::materialize_arc)
     }
 
     /// Without build outputs every indexed span already points into an

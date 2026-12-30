@@ -16,7 +16,7 @@ fn main() {
             for i in 0..6 {
                 let mut db = Database::new().with_editor_tokens();
                 let mut inputs = SourceInputs::new();
-                inputs.set_disk(&mut db, "bench.json", Some(old.clone()));
+                inputs.set_disk(&mut db, "bench.json", Some(old.clone().into()));
                 let file = inputs.file("bench.json").unwrap();
 
                 let parse = json_parse(&db, file);
@@ -26,7 +26,7 @@ fn main() {
                 let next = &new;
                 let start = Instant::now();
                 let base = ParseBase::json(parse.document().clone(), parse.tokens().cloned());
-                inputs.set_overlay_after(&mut db, "bench.json", next.clone(), Some(base));
+                inputs.set_revision_after(&mut db, "bench.json", next.clone().into(), Some(base));
                 let result = json_parse(&db, file);
                 black_box(result.reparsed_bytes().unwrap());
                 if warm {

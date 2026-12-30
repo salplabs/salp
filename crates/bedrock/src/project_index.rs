@@ -1008,7 +1008,7 @@ impl BedrockProjectIndex {
                 catalog.classify_with_pack_roots(&active.path, &active.source, &self.pack_roots)?;
             lightning_entry_for_file(
                 &active.path,
-                &active.source,
+                &active.source.clone().into(),
                 &catalog,
                 file_type,
                 &self.pack_roots,
@@ -1148,7 +1148,7 @@ pub fn indexes_binary_contents(path: &str) -> bool {
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn lightning_entry_for_file(
     path: &str,
-    source: &Arc<str>,
+    source: &salp_syntax::Revision,
     catalog: &BedrockCatalog,
     file_type: &str,
     pack_roots: &PackRoots,

@@ -260,7 +260,7 @@ pub(crate) async fn capture_build_snapshot(
     let inventory = sources.shared_file_states();
     let inventory = inventory.as_map();
     let mut previous = inventory.iter().peekable();
-    let mut effective = snapshot.sources().iter().peekable();
+    let mut effective = snapshot.entries().peekable();
     let mut states = Vec::with_capacity(kept.len());
     for (path, modified_ns) in &kept {
         let Some(content) = advance_to(&mut effective, path) else {
@@ -278,6 +278,7 @@ pub(crate) async fn capture_build_snapshot(
         file_state.modified_ns = *modified_ns;
         states.push((path.clone(), file_state));
     }
+    drop(effective);
     // Overlay entries outside the build keep their state; other stale
     // entries drop out.
     for path in overlays.keys() {
@@ -1235,7 +1236,7 @@ mod tests {
                     .iter()
                     .map(|(path, state)| (path.as_str(), state))));
             let (capture, actual) = disk.materialize();
-            assert_eq!(actual.snapshot.sources(), expected.snapshot.sources());
+            assert!(actual.snapshot.entries().eq(expected.snapshot.entries()));
             assert_eq!(
                 capture.file_states().as_map(),
                 retained.file_states().as_map()

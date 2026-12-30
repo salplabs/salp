@@ -171,7 +171,7 @@ impl Document {
                 return self.snapshot.clone();
             }
             // A script's analysis is its commands, which the snapshot holds.
-            if self.language == Language::Script {
+            if matches!(self.language, Language::Script | Language::Other) {
                 return self.snapshot.clone();
             }
             let parsed = self.query_matching_source(db, file, |db, file| {
@@ -907,7 +907,7 @@ impl DocumentSnapshot {
             version,
             language_id,
             uri,
-            &Arc::from(source),
+            &source.into(),
             LineIndex::new(source),
             None,
         )
@@ -917,7 +917,7 @@ impl DocumentSnapshot {
         version: i32,
         language_id: &str,
         uri: &str,
-        source: &Arc<str>,
+        source: &salp_source::Revision,
         line_index: LineIndex,
         parsed: Option<SharedAnalysis>,
     ) -> Self {
@@ -934,8 +934,7 @@ impl DocumentSnapshot {
                             .then(|| json.error().expect("a non-strict document has an error")),
                     ),
                     _ => {
-                        let (document, tokens) =
-                            JsonDocument::parse_with_tokens(Arc::clone(source));
+                        let (document, tokens) = JsonDocument::parse_with_tokens(source.clone());
                         let error = JsonParseError::from_document(&document, None);
                         JsonSnapshot::completed(
                             Arc::new(JsonSourceIndex::from_tokens_with_source(source, tokens)),
@@ -950,16 +949,18 @@ impl DocumentSnapshot {
             Language::Extension => DocumentPayload::Other,
             Language::Molang => DocumentPayload::Molang(ParsedState::Complete(match parsed {
                 Some(SharedAnalysis::Molang(parsed)) => parsed,
-                _ => Arc::new(salp_molang::parse_shared(Arc::clone(source))),
+                _ => Arc::new(salp_molang::parse_shared(source.materialize_arc().clone())),
             })),
             Language::Lang => DocumentPayload::Lang(ParsedState::Complete(match parsed {
                 Some(SharedAnalysis::Lang(parsed)) => parsed,
-                _ => Arc::new(salp_bedrock::LangDocument::parse(Arc::clone(source))),
+                _ => Arc::new(salp_bedrock::LangDocument::parse(
+                    source.materialize_arc().clone(),
+                )),
             })),
             Language::Mcfunction => {
                 DocumentPayload::Mcfunction(ParsedState::Complete(match parsed {
                     Some(SharedAnalysis::Mcfunction(parsed)) => parsed,
-                    _ => Arc::new(CommandDocument::parse(Arc::clone(source))),
+                    _ => Arc::new(CommandDocument::parse(source.materialize_arc().clone())),
                 }))
             }
             Language::Script => {
@@ -967,7 +968,7 @@ impl DocumentSnapshot {
             }
             Language::Other => DocumentPayload::Other,
         };
-        Self::with_payload(version, Arc::clone(source), line_index, payload)
+        Self::with_payload(version, source.clone(), line_index, payload)
     }
 
     /// Build only immediate position/classification and tolerant JSON indexing.
@@ -994,7 +995,7 @@ impl DocumentSnapshot {
         let source = source.into();
         let payload = match Language::detect(uri, language_id) {
             Language::Json => DocumentPayload::Json(Arc::new(JsonSnapshot::new(
-                Arc::new(json_index.unwrap_or_else(|| JsonSourceIndex::lazy(Arc::clone(&source)))),
+                Arc::new(json_index.unwrap_or_else(|| JsonSourceIndex::lazy(source.clone()))),
                 JsonAnalysis::Deferred,
             ))),
             // Extension languages are chosen by the analysis' registry.
@@ -1321,9 +1322,11 @@ impl DocumentSnapshot {
     pub(crate) fn standalone_command(&self) -> &ParsedEmbeddedMcfunction {
         self.feature_cache.standalone_command.get_or_init(|| {
             ParsedEmbeddedMcfunction::standalone_with_index(
-                self.mcfunction_index()
-                    .cloned()
-                    .unwrap_or_else(|| Arc::new(CommandDocument::parse(Arc::clone(&self.source)))),
+                self.mcfunction_index().cloned().unwrap_or_else(|| {
+                    Arc::new(CommandDocument::parse(Arc::clone(
+                        self.source.materialize_arc(),
+                    )))
+                }),
             )
         })
     }
@@ -1524,7 +1527,7 @@ impl DocumentSnapshot {
         json.cache
             .value
             .get_or_init(|| {
-                let document = JsonDocument::parse(Arc::clone(&self.source));
+                let document = JsonDocument::parse(self.source.clone());
                 Some(JsonContext::new(Arc::new(document)))
             })
             .as_ref()
@@ -1859,7 +1862,7 @@ pub(crate) fn project_diagnostic_snapshot(
         0,
         "",
         uri,
-        source,
+        &source.clone().into(),
         LineIndex::new(source),
         bedrock,
         parsed,
@@ -1879,7 +1882,7 @@ pub(crate) fn project_molang_navigation_snapshot(
 ) -> DocumentSnapshot {
     let file = input.file;
     let parsed = crate::queries::parsed_document(db, file).clone();
-    let source = Arc::clone(parsed.source());
+    let source = parsed.document.revision().clone();
     let retained = crate::queries::json_navigation(db, file);
     let mut snapshot = DocumentSnapshot::new_with_parsed(
         0,
@@ -1909,7 +1912,7 @@ fn complete_snapshot(
     version: i32,
     language_id: &str,
     uri: &str,
-    source: &Arc<str>,
+    source: &salp_source::Revision,
     line_index: LineIndex,
     bedrock: &Option<BedrockCatalog>,
     parsed: Option<SharedAnalysis>,

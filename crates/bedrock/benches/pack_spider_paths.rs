@@ -111,14 +111,18 @@ fn texture_path_resolve(c: &mut Criterion) {
     group.bench_function("cache_data_body_edit/500-blocks-shared-terrain", |b| {
         b.iter(|| {
             edit ^= 1;
-            edited.set_content(&mut db).to(sources[edit].clone());
+            edited
+                .set_revision(&mut db)
+                .to(sources[edit].clone().into());
             black_box(cache_data(&db, workspace, "block".into(), None, None));
         })
     });
     group.bench_function("feature_groups_body_edit/500-blocks-shared-terrain", |b| {
         b.iter(|| {
             edit ^= 1;
-            edited.set_content(&mut db).to(sources[edit].clone());
+            edited
+                .set_revision(&mut db)
+                .to(sources[edit].clone().into());
             black_box(pack_feature_groups(&db, workspace));
         })
     });

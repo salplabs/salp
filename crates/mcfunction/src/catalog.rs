@@ -188,7 +188,8 @@ fn bundled_document() -> Result<JsonNode<'static>, CatalogError> {
 }
 
 fn parse_catalog(source: impl Into<Arc<str>>) -> Result<JsonDocument, CatalogError> {
-    JsonDocument::parse_strict(source, None).map_err(|error| CatalogError::Parse(error.to_string()))
+    JsonDocument::parse_strict(source.into(), None)
+        .map_err(|error| CatalogError::Parse(error.to_string()))
 }
 
 fn document_root(document: &JsonDocument) -> Result<JsonNode<'_>, CatalogError> {

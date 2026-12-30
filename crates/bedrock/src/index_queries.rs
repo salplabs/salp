@@ -532,7 +532,7 @@ pub fn parsed_document(db: &dyn IndexDb, file: SourceFile) -> ParsedDocument {
     let index = parse
         .tokens()
         .cloned()
-        .unwrap_or_else(|| salp_json::JsonSourceIndex::lazy(Arc::clone(document.shared_source())));
+        .unwrap_or_else(|| salp_json::JsonSourceIndex::lazy(document.revision().clone()));
     let diagnostics = document
         .first_error()
         .map(|issue| JsonDiagnosticEntry {
@@ -711,7 +711,7 @@ pub fn file_facts<'db>(
 
 fn index_json(db: &dyn IndexDb, file: SourceFile) -> Option<&Arc<salp_json::JsonDocument>> {
     let path = file.path(db);
-    if file.content(db).is_empty()
+    if file.revision(db).is_empty()
         || is_lang_path(path)
         || ends_with_ignore_ascii_case(path, ".mcfunction")
         || is_script_path(path)
@@ -723,7 +723,7 @@ fn index_json(db: &dyn IndexDb, file: SourceFile) -> Option<&Arc<salp_json::Json
 }
 
 fn empty_stub(db: &dyn IndexDb, file: SourceFile) -> bool {
-    file.content(db).is_empty() && file.bytes(db).is_none()
+    file.revision(db).is_empty() && file.bytes(db).is_none()
 }
 
 /// Warm one file's facts and contributions using the workspace's filtered
@@ -792,7 +792,7 @@ fn file_facts_query<'db>(
     inventory: FileInventory<'db>,
 ) -> FileLightning {
     let path = file.path(db);
-    let source = file.content(db);
+    let source = file.revision(db);
     let lightning = indexing_catalog()
         .zip(file_definition(db, file, roots))
         .and_then(|(catalog, file_type)| {
@@ -1597,7 +1597,7 @@ fn file_name_words<'db>(
     let path = roots.roots(db).classification_path(file.path(db));
     NameWordsView {
         words: Arc::new(crate::name_words::NameWords::of(
-            file.content(db),
+            file.revision(db),
             crate::unused_files::mentions_names(&path),
         )),
     }

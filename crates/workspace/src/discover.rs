@@ -1247,7 +1247,7 @@ impl ExtensionManifests {
                     None => fs.read(&path).await.map(SourceContent::from),
                 }
                 .and_then(|source| match source {
-                    SourceContent::Text(text) => Ok(text),
+                    SourceContent::Text(text) => Ok(text.materialize_arc().clone()),
                     SourceContent::Binary(bytes) => std::str::from_utf8(&bytes)
                         .map(std::sync::Arc::from)
                         .map_err(|source| salp_fs::FsError::InvalidUtf8 {

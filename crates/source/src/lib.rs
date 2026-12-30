@@ -84,23 +84,13 @@ impl SourceFile {
     }
     /// Contiguous access for parsers and consumers of complete files.
     pub fn content<Db: ?Sized + salsa::Database>(self, db: &Db) -> &Arc<str> {
-        self.revision(db)
+        self.revision(db).materialize_arc()
     }
     pub fn set_content<Db: ?Sized + salsa::Database>(
         self,
         db: &mut Db,
-    ) -> impl Setter<FieldTy = Arc<str>> + '_ {
-        ContentSetter(self.set_revision(db))
-    }
-}
-struct ContentSetter<S>(S);
-impl<S: Setter<FieldTy = Revision>> Setter for ContentSetter<S> {
-    type FieldTy = Arc<str>;
-    fn with_durability(self, d: Durability) -> Self {
-        Self(self.0.with_durability(d))
-    }
-    fn to(self, value: Self::FieldTy) -> Self::FieldTy {
-        Arc::clone(&self.0.to(value.into()))
+    ) -> impl Setter<FieldTy = Revision> + '_ {
+        self.set_revision(db)
     }
 }
 
@@ -131,29 +121,27 @@ impl SourceUpdate {
 #[derive(Debug)]
 struct Entry {
     file: SourceFile,
-    disk: Option<Arc<str>>,
+    disk: Option<Revision>,
     overlay: Option<Revision>,
     /// The effective text is published into `file` (overlay, else disk).
     member: bool,
 }
 
 impl Entry {
-    fn effective(&self) -> Option<&Arc<str>> {
-        self.overlay.as_deref().or(self.disk.as_ref())
+    fn effective(&self) -> Option<&Revision> {
+        self.overlay.as_ref().or(self.disk.as_ref())
     }
 
     fn unsaved(&self) -> bool {
-        self.overlay
-            .as_ref()
-            .is_some_and(|text| self.disk.as_ref().is_none_or(|disk| text != disk))
+        unsaved(&self.disk, &self.overlay)
     }
 }
 
 /// The inputs of one file in a complete snapshot.
 #[derive(Default)]
 pub struct SourceLanes {
-    pub disk: Option<Arc<str>>,
-    pub overlay: Option<Arc<str>>,
+    pub disk: Option<Revision>,
+    pub overlay: Option<Revision>,
     pub bytes: Option<Arc<[u8]>>,
 }
 
@@ -205,16 +193,16 @@ impl SourceInputs {
     }
 
     /// Effective text: the overlay, else the disk text.
-    pub fn effective(&self, path: &str) -> Option<&Arc<str>> {
+    pub fn effective(&self, path: &str) -> Option<&Revision> {
         self.entries.get(path)?.effective()
     }
 
-    pub fn disk(&self, path: &str) -> Option<&Arc<str>> {
+    pub fn disk(&self, path: &str) -> Option<&Revision> {
         self.entries.get(path)?.disk.as_ref()
     }
 
-    pub fn overlay(&self, path: &str) -> Option<&Arc<str>> {
-        self.entries.get(path)?.overlay.as_deref()
+    pub fn overlay(&self, path: &str) -> Option<&Revision> {
+        self.entries.get(path)?.overlay.as_ref()
     }
 
     pub fn len(&self) -> usize {
@@ -255,7 +243,7 @@ impl SourceInputs {
     }
 
     /// Set the saved text of `path`; `None` removes it from disk.
-    pub fn set_disk<Db>(&mut self, db: &mut Db, path: &str, text: Option<Arc<str>>) -> SourceUpdate
+    pub fn set_disk<Db>(&mut self, db: &mut Db, path: &str, text: Option<Revision>) -> SourceUpdate
     where
         Db: ?Sized + salsa::Database,
     {
@@ -290,8 +278,8 @@ impl SourceInputs {
         &mut self,
         db: &mut Db,
         path: &str,
-        disk: Option<Arc<str>>,
-        overlay: Option<Arc<str>>,
+        disk: Option<Revision>,
+        overlay: Option<Revision>,
     ) -> SourceUpdate
     where
         Db: ?Sized + salsa::Database,
@@ -301,17 +289,17 @@ impl SourceInputs {
         }
         self.update(db, path, |lane_disk, lane_overlay| {
             *lane_disk = disk;
-            *lane_overlay = overlay.map(Revision::from);
+            *lane_overlay = overlay;
         })
     }
 
     /// Every path with text in either lane, as `(path, disk, overlay)`, in
     /// path order.
-    pub fn lanes(&self) -> impl Iterator<Item = (&str, Option<&Arc<str>>, Option<&Arc<str>>)> + '_ {
+    pub fn lanes(&self) -> impl Iterator<Item = (&str, Option<&Revision>, Option<&Revision>)> + '_ {
         self.entries
             .iter()
             .filter(|(_, entry)| entry.member)
-            .map(|(path, entry)| (path.as_str(), entry.disk.as_ref(), entry.overlay.as_deref()))
+            .map(|(path, entry)| (path.as_str(), entry.disk.as_ref(), entry.overlay.as_ref()))
     }
 
     /// Set or clear the editor overlay of `path`.
@@ -319,12 +307,12 @@ impl SourceInputs {
         &mut self,
         db: &mut Db,
         path: &str,
-        text: Option<Arc<str>>,
+        text: Option<Revision>,
     ) -> SourceUpdate
     where
         Db: ?Sized + salsa::Database,
     {
-        self.update(db, path, |_, overlay| *overlay = text.map(Revision::from))
+        self.update(db, path, |_, overlay| *overlay = text)
     }
 
     /// Closing the last editor of an unsaved file ends its lifetime. Unlike
@@ -345,19 +333,6 @@ impl SourceInputs {
 
     /// [`Self::set_overlay`] for an editor change, with the parse of the
     /// text it replaces so the new revision's parse can splice the change.
-    pub fn set_overlay_after<Db>(
-        &mut self,
-        db: &mut Db,
-        path: &str,
-        text: Arc<str>,
-        base: Option<ParseBase>,
-    ) -> SourceUpdate
-    where
-        Db: ?Sized + salsa::Database,
-    {
-        self.set_revision_after(db, path, text.into(), base)
-    }
-
     pub fn set_revision_after<Db: ?Sized + salsa::Database>(
         &mut self,
         db: &mut Db,
@@ -420,8 +395,8 @@ impl SourceInputs {
         });
         let update = self.merge(db, rows, false, |disk, row| {
             let (disk, overlay) = match row {
-                Some((text, true)) => (disk.cloned(), Some(text)),
-                Some((text, false)) => (Some(text), None),
+                Some((text, true)) => (disk.cloned(), Some(text.into())),
+                Some((text, false)) => (Some(text.into()), None),
                 None => (None, None),
             };
             SourceLanes {
@@ -437,9 +412,9 @@ impl SourceInputs {
             }
             entry
                 .file
-                .set_content(db)
+                .set_revision(db)
                 .with_durability(PROJECT_DURABILITY)
-                .to(Arc::from(""));
+                .to("".into());
             set_parse_base(db, entry.file, None);
             free.push(entry.file);
             false
@@ -465,7 +440,7 @@ impl SourceInputs {
         db: &mut Db,
         rows: impl IntoIterator<Item = (String, R)>,
         sync_bytes: bool,
-        resolve: impl Fn(Option<&Arc<str>>, Option<R>) -> SourceLanes,
+        resolve: impl Fn(Option<&Revision>, Option<R>) -> SourceLanes,
     ) -> SourceUpdate
     where
         Db: ?Sized + salsa::Database,
@@ -484,7 +459,7 @@ impl SourceInputs {
                 &mut self.members,
                 entry,
                 lanes.disk,
-                lanes.overlay.map(Revision::from),
+                lanes.overlay,
             ));
             if sync_bytes && entry.member {
                 update.content |= write_bytes(db, entry.file, lanes.bytes);
@@ -519,10 +494,10 @@ impl SourceInputs {
         Db: ?Sized + salsa::Database,
     {
         if let Some(entry) = self.entries.get(path) {
-            if entry.file.content(db).as_ref() != text {
+            if !entry.file.revision(db).equals(text) {
                 entry
                     .file
-                    .set_content(db)
+                    .set_revision(db)
                     .with_durability(lane_durability(&entry.overlay))
                     .to(text.into());
             }
@@ -545,7 +520,7 @@ impl SourceInputs {
         &mut self,
         db: &mut Db,
         path: &str,
-        change: impl FnOnce(&mut Option<Arc<str>>, &mut Option<Revision>),
+        change: impl FnOnce(&mut Option<Revision>, &mut Option<Revision>),
     ) -> SourceUpdate
     where
         Db: ?Sized + salsa::Database,
@@ -563,7 +538,7 @@ impl SourceInputs {
             path,
             SourceLanes {
                 disk,
-                overlay: overlay.map(|r| Arc::clone(&r)),
+                overlay,
                 bytes: None,
             },
         ) else {
@@ -592,7 +567,7 @@ impl SourceInputs {
         let durability = lane_durability(&overlay);
         let file = match free.pop() {
             Some(file) => {
-                reuse(db, file, path, Arc::clone(text), durability);
+                reuse(db, file, path, text.clone(), durability);
                 let unsaved = unsaved(&disk, &overlay);
                 if *file.overlay(db) != unsaved {
                     file.set_overlay(db).with_durability(durability).to(unsaved);
@@ -600,19 +575,15 @@ impl SourceInputs {
                 write_bytes(db, file, bytes);
                 file
             }
-            None => SourceFile::builder(
-                path.to_owned(),
-                Arc::clone(text).into(),
-                unsaved(&disk, &overlay),
-            )
-            .bytes(bytes)
-            .durability(durability)
-            .new(db),
+            None => SourceFile::builder(path.to_owned(), text.clone(), unsaved(&disk, &overlay))
+                .bytes(bytes)
+                .durability(durability)
+                .new(db),
         };
         Some(Entry {
             file,
             disk,
-            overlay: overlay.map(Revision::from),
+            overlay,
             member: true,
         })
     }
@@ -638,8 +609,8 @@ impl GeneratedInputs {
         Db: ?Sized + salsa::Database,
     {
         if let Some(&file) = self.live.get(path) {
-            if file.content(db).as_ref() != text {
-                file.set_content(db)
+            if !file.revision(db).equals(text) {
+                file.set_revision(db)
                     .with_durability(PROJECT_DURABILITY)
                     .to(text.into());
             }
@@ -667,9 +638,9 @@ impl GeneratedInputs {
                 return true;
             }
             // Drop the text; the next path sets its own.
-            file.set_content(db)
+            file.set_revision(db)
                 .with_durability(PROJECT_DURABILITY)
-                .to(Arc::from(""));
+                .to("".into());
             free.push(*file);
             false
         });
@@ -677,7 +648,7 @@ impl GeneratedInputs {
 }
 
 /// Give a released input `path` and `text`, setting only what changed.
-fn reuse<Db>(db: &mut Db, file: SourceFile, path: &str, text: Arc<str>, durability: Durability)
+fn reuse<Db>(db: &mut Db, file: SourceFile, path: &str, text: Revision, durability: Durability)
 where
     Db: ?Sized + salsa::Database,
 {
@@ -686,8 +657,8 @@ where
             .with_durability(durability)
             .to(path.to_owned());
     }
-    if *file.content(db) != text {
-        file.set_content(db).with_durability(durability).to(text);
+    if *file.revision(db) != text {
+        file.set_revision(db).with_durability(durability).to(text);
     }
     write_bytes(db, file, None);
 }
@@ -738,9 +709,9 @@ fn write_parse_base<Db>(
 
 /// An overlay equal to the saved text is not unsaved, so opening a document
 /// on its saved text writes nothing.
-fn unsaved(disk: &Option<Arc<str>>, overlay: &Option<Arc<str>>) -> bool {
+fn unsaved(disk: &Option<Revision>, overlay: &Option<Revision>) -> bool {
     match (overlay, disk) {
-        (Some(overlay), Some(disk)) => !Arc::ptr_eq(overlay, disk) && overlay != disk,
+        (Some(overlay), Some(disk)) => overlay != disk,
         (overlay, _) => overlay.is_some(),
     }
 }
@@ -751,15 +722,15 @@ fn apply<Db>(
     db: &mut Db,
     members: &mut usize,
     entry: &mut Entry,
-    mut disk: Option<Arc<str>>,
+    mut disk: Option<Revision>,
     mut overlay: Option<Revision>,
 ) -> SourceUpdate
 where
     Db: ?Sized + salsa::Database,
 {
     let current = entry.file.revision(db);
-    if disk.as_ref().is_some_and(|text| current == text) {
-        disk = Some(Arc::clone(current));
+    if disk.as_ref() == Some(current) {
+        disk = Some(current.clone());
     }
     if overlay.as_ref() == Some(current) {
         overlay = Some(current.clone());
@@ -777,11 +748,7 @@ where
         }
         update.membership = true;
     }
-    let Some(text) = entry
-        .overlay
-        .clone()
-        .or_else(|| entry.disk.clone().map(Revision::from))
-    else {
+    let Some(text) = entry.overlay.clone().or_else(|| entry.disk.clone()) else {
         // A removed file's bytes must not reappear when its path returns.
         write_bytes(db, entry.file, None);
         return update;
@@ -822,8 +789,8 @@ mod tests {
     #[salsa::db]
     impl salsa::Database for Db {}
 
-    fn text(value: &str) -> Option<Arc<str>> {
-        Some(Arc::from(value))
+    fn text(value: &str) -> Option<Revision> {
+        Some(value.into())
     }
 
     #[test]
@@ -903,12 +870,12 @@ mod tests {
 
         // Saving the draft moves the disk lane and clears only the flag.
         let saved = Arc::clone(file.content(&db));
-        let update = inputs.set_disk(&mut db, "BP/a.json", Some(Arc::clone(&saved)));
+        let update = inputs.set_disk(&mut db, "BP/a.json", Some(saved.into()));
         assert!(!update.changed() && update.unsaved);
         assert!(!*file.overlay(&db));
 
         // Closing without saving reverts to the disk allocation.
-        inputs.set_disk(&mut db, "BP/a.json", Some(disk));
+        inputs.set_disk(&mut db, "BP/a.json", Some(disk.into()));
         assert!(*file.overlay(&db));
         let reverted = inputs.set_overlay(&mut db, "BP/a.json", None);
         assert!(reverted.content && !reverted.membership);
@@ -936,7 +903,7 @@ mod tests {
         let mut inputs = SourceInputs::new();
         let source: Arc<str> = "a".repeat(8192).into();
         let held = Arc::downgrade(&source);
-        inputs.set_overlay(&mut db, "new", Some(source));
+        inputs.set_overlay(&mut db, "new", Some(source.into()));
         let file = inputs.file("new").unwrap();
         inputs.close_editor(&mut db, "new");
         assert!(held.upgrade().is_none());

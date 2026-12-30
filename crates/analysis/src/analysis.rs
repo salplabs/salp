@@ -334,8 +334,7 @@ impl Analysis {
             .iter()
             .filter_map(|uri| {
                 let path = relative_path_in(&root_uri, uri, self.case_insensitive_paths)?;
-                (!path.is_empty())
-                    .then(|| (path, uri.as_str(), Arc::clone(&self.documents[uri].text)))
+                (!path.is_empty()).then(|| (path, uri.as_str(), self.documents[uri].text.clone()))
             })
             .collect::<Vec<_>>();
         let project = Project::new(
@@ -351,8 +350,8 @@ impl Analysis {
         // Rebind every open document to its one input under the new project.
         let now = Instant::now();
         for uri in uris {
-            let text = Arc::clone(&self.documents[&uri].text);
-            let input = self.write_document_input(&uri, text.into(), None, now, false);
+            let text = self.documents[&uri].text.clone();
+            let input = self.write_document_input(&uri, text, None, now, false);
             if let Some(document) = self.documents.get_mut(&uri) {
                 document.input = Some(input);
             }
@@ -400,7 +399,7 @@ impl Analysis {
                 &uri,
                 previous.language_id.clone(),
                 previous.version,
-                Arc::clone(&previous.text),
+                previous.text.clone(),
                 None,
                 previous.input,
             );
@@ -504,11 +503,11 @@ impl Analysis {
         };
         match project.editor_path(uri).as_deref() {
             Some("config.json") => {
-                let text = Arc::clone(&document.text);
+                let text = document.text.clone();
                 self.apply_workspace_file_change("config.json", Some(&text), None)
             }
             Some(path) if !path.is_empty() => {
-                let text = Arc::clone(&document.text);
+                let text = document.text.clone();
                 let path = path.to_owned();
                 // Saving can clear the input's unsaved flag: a write.
                 self.revoke_lint_leases();
@@ -968,16 +967,12 @@ impl Analysis {
         self.case_insensitive_paths
     }
 
-    /// The path and effective text of the live project input bound to this
-    /// editor. Two editor URIs can share one input.
-    pub fn project_document_input(&self, uri: &str) -> Option<(&str, &Arc<str>)> {
-        self.project_document_revision(uri).map(|(p, r)| (p, &**r))
-    }
-
     pub fn document_revision(&self, uri: &str) -> Option<&salp_source::Revision> {
         Some(&self.documents.get(uri)?.text)
     }
 
+    /// The path and effective text of the live project input bound to this
+    /// editor. Two editor URIs can share one input.
     pub fn project_document_revision(&self, uri: &str) -> Option<(&str, &salp_source::Revision)> {
         let input = self.documents.get(uri)?.input?;
         input.workspace?;
@@ -1246,7 +1241,7 @@ impl Analysis {
     pub(crate) fn completion_validation_context(
         &self,
         uri: &str,
-        source: &Arc<str>,
+        source: &str,
         _version: i32,
         snapshot: &DocumentSnapshot,
     ) -> Option<BedrockValidationContext> {
@@ -1308,7 +1303,7 @@ impl Analysis {
                     .and_then(|document| document.effective_snapshot().cached_projection(language));
                 DocumentSnapshot::extension(
                     version,
-                    Arc::clone(&text),
+                    Arc::clone(text.materialize_arc()),
                     line_index,
                     Arc::clone(language),
                     previous,
@@ -1387,7 +1382,7 @@ impl Analysis {
                 document.version,
                 crate::FileFindings {
                     path: uri.to_owned(),
-                    source: Arc::clone(&document.text),
+                    source: Arc::clone(document.text.materialize_arc()),
                     findings,
                 },
             ));
@@ -1416,7 +1411,7 @@ impl Analysis {
             document.version,
             crate::FileFindings {
                 path: uri.to_owned(),
-                source: Arc::clone(&document.text),
+                source: Arc::clone(document.text.materialize_arc()),
                 findings,
             },
         ))
