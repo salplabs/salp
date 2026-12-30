@@ -214,6 +214,30 @@ describe('Many edits at once', () => {
     expect(text.edit([]).toString()).toBe('a\na\n')
   })
 
+  it('keeps edits and pending newlines separate when the lexer edits other text', () => {
+    let nested = false
+    const lexer: Lexer = {
+      ...json,
+      scan(part) {
+        if (nested) {
+          const other = Text.of('abcdef\n')
+          expect(other.replace(1, 2, other.create('X')).toString()).toBe('aXcdef\n')
+        }
+        return json.scan!(part)
+      }
+    }
+    const before = Text.of('1\n2\n3', lexer)
+    const insert = Text.of('42')
+    nested = true
+    const result = before.edit([
+      { from: 2, to: 3, insert },
+      { from: 4, to: 5, insert }
+    ])
+    expect(result.toString()).toBe('1\n42\n42')
+    expect(result.lineStart(1)).toBe(2)
+    expect(result.lineStart(2)).toBe(5)
+  })
+
   it('works again after a lexer has thrown', () => {
     let fails = false
     const lexer: Lexer = {

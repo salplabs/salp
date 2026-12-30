@@ -52,13 +52,15 @@ export const isLeaf = (tree: Tree): tree is Leaf => tree.height === 0
 export const none: Uint16Array = new Uint16Array(0)
 // Holds the newlines of any chunk. A weak reference lets neighbouring chunks and repeated opens
 // share it within a job without keeping it alive across collections.
-let shared: WeakRef<Uint16Array> | undefined
-
-export function lineScratch(): Uint16Array {
-  let scratch = shared?.deref()
-  if (!scratch) shared = new WeakRef((scratch = new Uint16Array(CHUNK_SIZE)))
-  return scratch
+export function scratchBuffer() {
+  let shared: WeakRef<Uint16Array> | undefined
+  return () => {
+    let scratch = shared?.deref()
+    if (!scratch) shared = new WeakRef((scratch = new Uint16Array(CHUNK_SIZE)))
+    return scratch
+  }
 }
+const lineScratch = scratchBuffer()
 
 function newlineOffsets(text: string, previous = none): Uint16Array {
   let at = text.indexOf('\n')

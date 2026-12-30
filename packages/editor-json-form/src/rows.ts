@@ -25,7 +25,7 @@ export class Rows {
   parent = new Int32Array(64)
   /** Its place among its siblings, the place of an absent setting in the schema, or the number of the problem. */
   detail = new Int32Array(64)
-  /** What the value itself has to look like, if anybody knows. May be longer than there are rows. */
+  /** What the value itself has to look like, if anybody knows. Only live rows retain shapes. */
   readonly shape: (Shape | null)[] = []
 
   clear(): void {
@@ -76,6 +76,7 @@ export class Rows {
     for (const name of COLUMNS) this[name].set(from[name].subarray(0, from.count), first)
     for (let row = 0; row < from.count; row++) shape[first + row] = from.shape[row]!
     this.count = count + grown
+    if (grown < 0) shape.length = this.count
   }
 
   /** The first row behind a row and everything that is listed in it. */

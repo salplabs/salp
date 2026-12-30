@@ -69,8 +69,8 @@ export async function requestJsonEditorViews<T>(
   return shapes.map(shape => {
     if (!shape) return null
     if (shape.read !== read) {
-      shape.read = read
       shape.view = read(shape.model)
+      shape.read = read
     }
     return { view: shape.view as T, diagnostics: shape.model.diagnostics }
   })

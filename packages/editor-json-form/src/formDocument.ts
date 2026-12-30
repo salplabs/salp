@@ -899,6 +899,7 @@ export class FormDocument {
       }
       rows.splice(first, end, part)
       end = first + part.count
+      part.shape.fill(null, 0, part.count)
     }
     if (addedComments) {
       const after = tape.end(group)
@@ -926,6 +927,7 @@ export class FormDocument {
     const { isPaged, query } = this
     this.root = this.findBase()
     if (this.root === NONE) {
+      rows.shape.length = 0
       this.active = NONE
       return
     }
@@ -944,6 +946,7 @@ export class FormDocument {
       else this.listMembers(this.root, this.shapeOf(this.root, declared), 0, NONE, false)
     }
     if (!query && !this.root) this.commentsBefore(Infinity, 0, 0, NONE)
+    rows.shape.length = rows.count
     this.active = this.findPlace()
   }
 

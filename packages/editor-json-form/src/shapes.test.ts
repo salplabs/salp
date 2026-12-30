@@ -47,6 +47,17 @@ describe('kinds of groups', () => {
     expect(at(form, '/b')).toBeNull()
   })
 
+  it('releases hidden row shapes after partial and full relists', () => {
+    const form = open({ a: { x: 1, y: 2 } })
+    set(form, { '/a': group({ x: {}, y: {} }) })
+    form.setOpen(form.tape.find('/a'), false)
+    expect(form.rows.shape).toHaveLength(form.rows.count)
+    form.setOpen(form.tape.find('/a'), true)
+    form.setOpen(0, false)
+    expect(form.rows.shape).toHaveLength(form.rows.count)
+    expect(form['part'].shape.some(Boolean)).toBe(false)
+  })
+
   it('does not list anything again for an answer that says the same', () => {
     const form = open({ a: { x: 1 }, list: [{ x: 1 }] })
     const schema = group({ x: {} })

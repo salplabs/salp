@@ -216,6 +216,22 @@ describe('shapes of editor models', () => {
     expect(late).not.toBe(a)
   })
 
+  it('retries a failed reader without returning the previous reader’s view', async () => {
+    const connection: LanguageQueryConnection = {
+      ready: Promise.resolve(),
+      query: async () => ({ type: 'jsonEditorModels', models: [{} as never], shapes: ['a'] })
+    }
+    const ask = (read: () => string) => requestJsonEditorViews(connection, 'file:///a', [''], read)
+    await ask(() => 'previous')
+    const read = vi
+      .fn(() => 'current')
+      .mockImplementationOnce(() => {
+        throw new Error('failed')
+      })
+    await expect(ask(read)).rejects.toThrow('failed')
+    expect((await ask(read))[0]?.view).toBe('current')
+  })
+
   it('does not ask again for a place that has no model', async () => {
     const connection: LanguageQueryConnection = {
       ready: Promise.resolve(),
