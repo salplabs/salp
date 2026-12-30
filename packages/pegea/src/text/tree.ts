@@ -302,21 +302,33 @@ export function treeOf(text: string, lexer: Lexer): MaybeTree {
   return buildTree(leaves, 0, leaves.length)
 }
 
-/** A new lexer reuses characters. A same-size reload instead reuses
- * summaries, binding them to the new source so no old slices survive.
- * Only original, uncut snapshots can be reloaded this way. */
-export function rescanTree(tree: Tree, lexer: Lexer, source?: string, at = 0): Tree {
-  if (!isLeaf(tree))
-    return branch(
-      rescanTree(tree.left, lexer, source, at),
-      rescanTree(tree.right, lexer, source, at + tree.left.length)
-    )
-  const { chunk, length } = tree
-  if (!source) return cutLeaf(chunk, tree.from, length, lexer)
-  const text = source.slice(at, at + length)
-  return text === chunk.text
-    ? { ...tree, chunk: { ...chunk, text } }
-    : cutLeaf(createChunk(text, chunk.breaks), 0, length, lexer)
+/** Reads the same characters with another lexer. */
+export function rescanTree(tree: Tree, lexer: Lexer): Tree {
+  return isLeaf(tree)
+    ? cutLeaf(tree.chunk, tree.from, tree.length, lexer)
+    : branch(rescanTree(tree.left, lexer), rescanTree(tree.right, lexer))
+}
+
+/** Where the leaf starts that {@link leafOfLine} found, and how many newlines are before it. */
+export let leafStart = 0
+export let linesBefore = 0
+
+/** The leaf with the newline that a line starts behind, or the first one. */
+export function leafOfLine(tree: Tree, line: number): Leaf {
+  let start = 0
+  let before = 0
+  while (!isLeaf(tree)) {
+    const { left } = tree
+    if (line - before <= left.breaks) tree = left
+    else {
+      before += left.breaks
+      start += left.length
+      tree = tree.right
+    }
+  }
+  leafStart = start
+  linesBefore = before
+  return tree
 }
 
 /** The state of the lexer after a tree that starts in `state`. */

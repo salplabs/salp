@@ -33,6 +33,7 @@ async function check(gpu: boolean) {
     document.body.append(preview.element)
     try {
       const stop = gpu ? drawWithGpu(outer) : undefined
+      outer.flush()
       await preview.edit()
       const inner = preview.view!
       if (!!inner.renderer !== gpu || (gpu && inner.renderer === outer.renderer))
@@ -377,7 +378,65 @@ async function checkSuggestion(gpu?: boolean) {
   }
   return errors
 }
-Object.assign(window, { check, checkSuggestion })
+let peeked: { outer: EditorView; block: HTMLElement; preview: ReturnType<typeof peek> }
+
+/** Opens a preview between two lines, for the browser to scroll with a real wheel. */
+async function startPeek(gpu: boolean) {
+  const model = new EditorModel(new EditorDocument('[1, 2]\n'.repeat(1000), json))
+  const outer = new EditorView(document.getElementById('editor')!, model)
+  if (gpu) drawWithGpu(outer)
+  const preview = peek(outer, model.text, json, 500, 502, 7, async () => ({
+    document: model.document,
+    release() {},
+    retainUnsaved() {}
+  }))
+  const block = document.createElement('div')
+  block.append(preview.element)
+  outer.addBlocks([{ line: 3, isAbove: false, height: 140, render: () => block }])
+  outer.flush()
+  preview.element.focus()
+  await new Promise(requestAnimationFrame)
+  await new Promise(requestAnimationFrame)
+  peeked = { outer, block, preview }
+  const { x, y } = preview.element.getBoundingClientRect()
+  return { x: x + 100, y: y + 70 }
+}
+const peekedLine = (y: number) => {
+  const { outer, preview } = peeked
+  const { left } = preview.element.getBoundingClientRect()
+  const text = document.elementFromPoint(left + 100, y)?.closest('[data-peek]')
+  return {
+    outer: outer.scrollTop,
+    inside: !!text,
+    top: preview.element.querySelector('.salp-code')!.scrollTop
+  }
+}
+async function endPeek() {
+  const { outer, preview } = peeked
+  const errors: string[] = []
+  const scroller = preview.element.querySelector('.salp-code')!
+  const top = scroller.scrollTop
+  // It leaves the page while it is far away, and comes back as it was.
+  outer.scrollToLine(900)
+  outer.focus()
+  outer.flush()
+  if (preview.element.isConnected) errors.push('peek stays')
+  await new Promise(requestAnimationFrame)
+  await new Promise(requestAnimationFrame)
+  outer.scrollToLine(0)
+  outer.flush()
+  await new Promise(requestAnimationFrame)
+  await new Promise(requestAnimationFrame)
+  if (scroller.scrollTop !== top) errors.push('peek lost its place ' + scroller.scrollTop)
+  await preview.edit()
+  const inner = preview.view!
+  if (scroller.scrollTop !== top || inner.options.readOnly) errors.push('peek moved to edit')
+  preview.close()
+  outer.dispose()
+  outer.model.dispose()
+  return errors
+}
+Object.assign(window, { check, checkSuggestion, startPeek, peekedLine, endPeek })
 
 function startDrag(gpu: boolean) {
   const model = new EditorModel(new EditorDocument('one two'))

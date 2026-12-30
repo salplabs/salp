@@ -1,7 +1,7 @@
 import type { Language } from '../language/language'
 import { TokenRuns, runEnd, runRole, TOKEN_ROLES } from '../language/tokens'
 import { composeFlow, stateAfter } from '../text/flow'
-import { BracketList, rise, lowest } from '../text/reading'
+import { BracketList } from '../text/reading'
 import { Text } from '../text/text'
 
 export interface LexerExample {
@@ -22,7 +22,7 @@ export function verifyLanguage(
   examples: readonly LexerExample[],
   rounds = 6000
 ) {
-  const { scan, advance, findBrackets, sumBrackets, stateCount } = language
+  const { scan, advance, findBrackets, stateCount } = language
   check(scan && stateCount, 'Expected scan and stateCount')
   check(examples.length, 'Supply at least one independent example')
   const runs = new TokenRuns()
@@ -133,11 +133,6 @@ export function verifyLanguage(
         min = Math.min(min, depth)
       }
       if (!state && example) check(active === example.brackets, 'Wrong brackets ' + active)
-      if (sumBrackets)
-        check(
-          sumBrackets(source, state) === end && rise === depth && lowest === min,
-          'Wrong bracket summary'
-        )
     }
     const tokens: string[] = []
     let position = 0

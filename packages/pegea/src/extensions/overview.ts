@@ -38,7 +38,7 @@ function mount(view: EditorView, map?: MapModule) {
   const parent = dom.parentElement!
   const width = map?.width ?? 0
   const strip = document.createElement('div')
-  strip.setAttribute('aria-hidden', 'true')
+  strip.ariaHidden = 'true'
   strip.style.cssText =
     'display:flex;position:absolute;inset:0 0 0 auto;contain:strict;cursor:pointer;width:' +
     (width + 9) +
@@ -65,23 +65,26 @@ function mount(view: EditorView, map?: MapModule) {
     dirty = true
   let git = gitChanges.get(view)
   let gitVersion: number | undefined
-  const versions = new Map<MarkSet, number>()
+  let versions = new Map<MarkSet, number>()
   let needle = ''
   let timer: ReturnType<typeof setTimeout> | undefined
   let scale = 1,
     thumb = 0,
     offset = 0,
     first = 0
-  function pixel(line: number, at?: number) {
+  /** Text before this is not lower than what was looked up last. */
+  let limit = 0
+  function pixel(line: number, at = 0) {
     const visible = layout.visibleLine(line)
     const segment =
-      at !== undefined && line === visible && layout.rowsOf(line) > 1
-        ? view.segmentOf(line, at - model.text.lineStart(line))
-        : 0
-    return Math.min(
+      at && layout.rowsOf(line) > 1 ? view.segmentOf(line, at - model.text.lineStart(line)) : 0
+    const y = Math.min(
       view.height - 1,
       Math.floor((layout.topOf(visible) + segment * view.lineHeight) * scale)
     )
+    const next = layout.lineAt((y + 1) / scale)
+    limit = next > line ? model.text.lineStart(next) : 0
+    return y
   }
   function paint() {
     ctx!.clearRect(0, 0, 9, view.height)
@@ -94,15 +97,22 @@ function mount(view: EditorView, map?: MapModule) {
   }
   function* collect() {
     const { text, selection } = model
+    let value = -1,
+      color = 0,
+      y = 0
     for (const set of versions.keys()) {
-      const chunks = set.chunkFrom(Infinity)
-      for (let chunk = 0; chunk < chunks; chunk++) {
+      limit = 0
+      for (let chunk = 0; chunk < set.chunkFrom(Infinity); chunk++) {
         const base = set.startOf(chunk)
-        for (let i = chunk * 768, end = i + set.counts[chunk]! * 3; i < end; i += 3) {
-          const color = lanes.indexOf(PALETTE[paintColor(markStyle(set.marks[i + 2]!).paint)]!)
+        for (let i = chunk * 768, last = i + set.counts[chunk]! * 3; i < last; i += 3) {
+          if (value !== set.marks[i + 2]) {
+            value = set.marks[i + 2]!
+            color = lanes.indexOf(PALETTE[paintColor(markStyle(value).paint)]!)
+          }
           if (color < 1) continue
           const at = base + set.marks[i]!
-          const index = pixel(text.lineAt(at), at) * 3 + (color >= 4 ? 2 : 1)
+          if (at >= limit) y = pixel(text.lineAt(at), at)
+          const index = y * 3 + (color >= 4 ? 2 : 1)
           if (color > pixels[index]!) pixels[index] = color
         }
         yield
@@ -110,15 +120,12 @@ function mount(view: EditorView, map?: MapModule) {
     }
     if (git)
       for (let i = 0; i < git.length; i++) {
-        const data = git.positions
-        const at = i * 4,
-          from = data[at + 2]!,
-          to = data[at + 3]!
+        const [oldFrom, oldTo, from = 0, to = 0] = git.positions.subarray(i * 4)
         const start = pixel(Math.min(text.lines - 1, from))
         const last = to > from ? pixel(to - 1) : start
-        const kind = from === to ? 10 : data[at] === data[at + 1] ? 8 : 9
+        const kind = from === to ? 10 : oldFrom === oldTo ? 8 : 9
         for (let y = start; y <= last; y++) pixels[y * 3] = kind
-        if (i % 128 === 127) yield
+        yield
       }
     if (needle) {
       const selected = rangeFrom(mainRange(selection))
@@ -126,17 +133,13 @@ function mount(view: EditorView, map?: MapModule) {
         const chunk = text.slice(i, Math.min(text.length, i + 32768 + needle.length - 1))
         for (let at = chunk.indexOf(needle); at >= 0;) {
           const pos = i + at
+          at += needle.length
           if (pos !== selected) {
-            const y = pixel(text.lineAt(pos), pos)
-            pixels[y * 3 + 1] ||= 1
+            pixels[pixel(text.lineAt(pos), pos) * 3 + 1] ||= 1
             // One hit per pixel is enough.
-            const next = layout.lineAt((y + 1) / scale)
-            if (next > text.lineAt(pos)) {
-              at = chunk.indexOf(needle, text.lineStart(next) - i)
-              continue
-            }
+            if (limit) at = limit - i
           }
-          at = chunk.indexOf(needle, at + needle.length)
+          at = chunk.indexOf(needle, at)
         }
         yield
       }
@@ -167,11 +170,9 @@ function mount(view: EditorView, map?: MapModule) {
       gitVersion = git?.geometry
     }
     const wanted = selectedText.get(view) ?? ''
-    let count = 0,
-      total = 0
-    for (const set of view.shownMarks) {
-      if (viewportOnly.has(set)) continue
-      count++
+    const sets = view.shownMarks.filter(set => !viewportOnly.has(set))
+    let total = 0
+    for (const set of sets) {
       total += set.length
       if (versions.get(set) !== set.version) dirty = true
     }
@@ -181,15 +182,14 @@ function mount(view: EditorView, map?: MapModule) {
       geometry !== layout.version ||
       ((total || needle) && stamp !== model.document.version) ||
       wanted !== needle ||
-      count !== versions.size
+      sets.length !== versions.size
     ) {
       dirty = false
       stamp = model.document.version
       geometry = layout.version
       needle = wanted
       scale = height / layout.height
-      versions.clear()
-      for (const set of view.shownMarks) if (!viewportOnly.has(set)) versions.set(set, set.version)
+      versions = new Map(sets.map(set => [set, set.version]))
       clearTimeout(timer)
       if (!total && !needle && !git?.length) ctx.clearRect(0, 0, 9, height)
       else {

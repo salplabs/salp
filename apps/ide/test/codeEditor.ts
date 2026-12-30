@@ -8,6 +8,20 @@ import { IdeLanguageClient, type LanguageClientOptions } from '~/workbench/lsp/i
 
 const cleanups: (() => void)[] = []
 
+/** Tells an editor when it is on the page, like a browser does. Only editors have a size in tests. */
+class PageObserver {
+  #timer: ReturnType<typeof setTimeout> | undefined
+  constructor(private readonly report: () => void) {}
+  observe(element: Element): void {
+    if (!element.classList.contains('salp-code')) return
+    this.#timer = setTimeout(() => (element.isConnected ? this.report() : this.observe(element)))
+  }
+  unobserve(): void {}
+  disconnect(): void {
+    clearTimeout(this.#timer)
+  }
+}
+
 /** Call it after each test. */
 export function closeEditors(): void {
   for (const cleanup of cleanups.splice(0).reverse()) cleanup()
@@ -21,6 +35,7 @@ export function openEditor(
   options: Partial<Omit<CodeEditorOptions, 'input'>> = {}
 ) {
   let current = input
+  vi.stubGlobal('ResizeObserver', PageObserver)
   const host = createCodeEditor({ ...options, input: () => current })
   const parent = document.body.appendChild(document.createElement('div'))
   host.mount(parent)

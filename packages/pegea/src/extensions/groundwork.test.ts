@@ -73,6 +73,20 @@ it('shares unsaved edits immediately and retains them before releasing the peek'
   model.dispose()
 })
 
+it('edits a document that is shorter than what the preview showed', async () => {
+  const { view } = createEditor('outer')
+  const { model } = createEditor('ab')
+  const lease = { document: model.document, release: vi.fn(), retainUnsaved: vi.fn() }
+  const old = model.text.create('one\ntwo\nthree\nfour')
+  const preview = peek(view, old, model.language, 1, 3, 3, async () => lease)
+  document.body.append(preview.element)
+  await preview.edit()
+  insertText(preview.view!.model, 'c')
+  expect(model.text.toString()).toBe('abc')
+  preview.close()
+  view.dispose()
+})
+
 it('keeps the most recently requested preview when document loads finish out of order', async () => {
   const { view, model } = createEditor('shared')
   const lease = { document: model.document, release: vi.fn(), retainUnsaved: vi.fn() }

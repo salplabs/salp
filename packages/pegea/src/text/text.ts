@@ -1,4 +1,4 @@
-import { closerAfter, depthAt, openerBefore, readBrackets } from './brackets'
+import { depthAt, findBracket, readBrackets } from './brackets'
 import { noLexer, type Lexer } from './lexer'
 import { stateInLeaf } from './reading'
 import {
@@ -7,14 +7,17 @@ import {
   editLeaf,
   isLeaf,
   joinMerging,
+  leafOfLine,
+  leafStart,
+  linesBefore,
   MERGE_SIZE,
   rescanTree,
   sliceTree,
   split,
   stateBehind,
   treeOf,
-  type MaybeTree,
-  type Tree
+  type Leaf,
+  type MaybeTree
 } from './tree'
 
 export { CHUNK_SIZE }
@@ -51,20 +54,12 @@ export class Text {
   }
 
   static of(text: string, lexer: Lexer = noLexer): Text {
-    const large = text.length > CHUNK_SIZE
-    const known = large ? recent?.deref() : undefined
-    const same = known?.lexer === lexer && known.length === text.length
-    if (same && known.#source === text) return known
+    const known = recent?.deref()
+    if (known?.lexer === lexer && known.#source === text) return known
     const empty = new Text(null, lexer)
     if (!text) return empty
-    // Unrelated loads also have equal sizes. Prefer fresh line-aligned
-    // chunks (including deduplication) if neither edge looks familiar.
-    const reuse =
-      same &&
-      (text.startsWith(known.#source!.slice(0, 512)) || text.endsWith(known.#source!.slice(-512)))
-    const root = reuse ? rescanTree(known.root!, lexer, text) : treeOf(text, lexer)
-    const result = new Text(root, lexer, empty)
-    if (large) {
+    const result = new Text(treeOf(text, lexer), lexer, empty)
+    if (text.length > CHUNK_SIZE) {
       result.#source = text
       recent = new WeakRef(result)
     }
@@ -182,21 +177,22 @@ export class Text {
   /** The characters between two positions, in pieces of at most {@link CHUNK_SIZE}. */
   *chunks(from = 0, to = this.length): Generator<string> {
     this.#checkRange(from, to)
-    if (!this.root || from === to) return
-    const pending: { tree: Tree; start: number }[] = [{ tree: this.root, start: 0 }]
-    for (let next = pending.pop(); next; next = pending.pop()) {
-      const { tree, start } = next
-      if (start >= to || start + tree.length <= from) continue
-      if (isLeaf(tree)) {
+    const pending = [this.root]
+    let start = 0
+    for (let tree; from < to && start < to && (tree = pending.pop());) {
+      const end = start + tree.length
+      if (end > from) {
+        if (!isLeaf(tree)) {
+          pending.push(tree.right, tree.left)
+          continue
+        }
         const { chunk } = tree
         yield chunk.text.slice(
           tree.from + Math.max(0, from - start),
           tree.from + Math.min(tree.length, to - start)
         )
-      } else {
-        pending.push({ tree: tree.right, start: start + tree.left.length })
-        pending.push({ tree: tree.left, start })
       }
+      start = end
     }
   }
 
@@ -223,20 +219,10 @@ export class Text {
   lineStart(number: number): number {
     if (number < 0 || number >= this.lines) throw new RangeError(`No line ${number}`)
     if (number === 0) return 0
-    // The line starts after its preceding newline, which is newline `index` of the tree.
-    let index = number - 1
-    let start = 0
-    let tree = this.root!
-    while (!isLeaf(tree)) {
-      if (index < tree.left.breaks) tree = tree.left
-      else {
-        index -= tree.left.breaks
-        start += tree.left.length
-        tree = tree.right
-      }
-    }
-    const { chunk, from } = tree
-    return start + chunk.breaks[breaksBefore(chunk, from) + index]! - from + 1
+    // The line starts after its preceding newline.
+    const { chunk, from } = leafOfLine(this.root!, number)
+    const index = breaksBefore(chunk, from) + number - 1 - linesBefore
+    return leafStart + chunk.breaks[index]! - from + 1
   }
 
   /** End of a line, before its newline. */
@@ -246,6 +232,11 @@ export class Text {
 
   line(number: number): Line {
     return { number, from: this.lineStart(number), to: this.lineEnd(number) }
+  }
+
+  /** The part of a text in which a line starts, unless the text is empty. */
+  leafOf(line: number): Leaf {
+    return leafOfLine(this.root!, line)
   }
 
   /** The state of the language's lexer at `position`, starting the text in state 0. */
@@ -281,19 +272,22 @@ export class Text {
     return this.root ? depthAt(this.root, position, this.lexer) : 0
   }
 
-  /** The last bracket before a position that is still open there, or -1. */
-  openerBefore(position: number): number {
+  /**
+   * The last bracket before a position that is still open there, or -1. With `all`, every one that is
+   * open is added to it instead, from the inside out. That reads the text only once.
+   */
+  openerBefore(position: number, all?: number[]): number {
     this.#checkRange(position, position)
-    return this.root ? openerBefore(this.root, position, this.lexer) : -1
+    return this.root ? findBracket(this.root, 0, position, true, this.lexer, all) : -1
   }
 
   /**
    * The first bracket at or after a position that closes what is open there, or -1. Without `end`,
-   * that can be the whole rest of the text to read.
+   * that can be the whole rest of the text to read. With `all`, every one is added to it instead.
    */
-  closerAfter(position: number, end = this.length): number {
+  closerAfter(position: number, end = this.length, all?: number[]): number {
     this.#checkRange(position, end)
-    return this.root ? closerAfter(this.root, position, end, this.lexer) : -1
+    return this.root ? findBracket(this.root, position, end, false, this.lexer, all) : -1
   }
 
   /** The whole text. Fails in browsers whose strings cannot hold it; prefer {@link chunks}. */
