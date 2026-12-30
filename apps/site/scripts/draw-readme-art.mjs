@@ -523,8 +523,8 @@ async function drawPegea() {
             letterSpacing: '-0.052em',
             lineHeight: 0.98
           },
-          box({}, 'Where the'),
-          box({}, 'typing happens')
+          box({}, 'Just a fancy'),
+          box({}, 'text box, really')
         )
       ),
       { width, height, fonts }

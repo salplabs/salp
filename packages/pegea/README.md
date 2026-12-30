@@ -1,6 +1,6 @@
 <p>
   <a href="#try-it">
-    <img src="images/hero.webp" width="100%" alt="Pegea: Where the typing happens. A glowing chain of salps rises from a sea of code that reaches to the horizon.">
+    <img src="images/hero.webp" width="100%" alt="Pegea: Just a fancy text box, really. A glowing chain of salps rises from a sea of code that reaches to the horizon.">
   </a>
 </p>
 
