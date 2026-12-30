@@ -120,16 +120,14 @@ export function replaceSelections(
   const changes: Change[] = []
   let shift = 0
   let end = 0
-  // Most carets insert the same, so they share one text.
-  let last: string | undefined
-  let text: Text
   const carets = ranges.map((range, index) => {
     const { from = rangeFrom(range), to = rangeTo(range), insert, caret } = replace(range, index)
     // Two carets that delete towards each other must not delete the same text twice.
     const start = Math.max(from, end)
     end = Math.max(to, start)
-    if (insert !== last) text = model.text.create((last = insert))
-    if (start !== end || insert) changes.push({ from: start, to: end, insert: text })
+    // Each change needs a text of its own, because its tree keeps bracket sums for one place.
+    if (start !== end || insert)
+      changes.push({ from: start, to: end, insert: model.text.create(insert) })
     const head = start + shift + (caret ?? insert.length)
     shift += start + insert.length - end
     return { anchor: head, head }

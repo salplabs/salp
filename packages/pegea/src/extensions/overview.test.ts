@@ -29,11 +29,12 @@ beforeAll(() => {
 const wait = (ms: number) => new Promise(resolve => setTimeout(resolve, ms))
 const LINE = 'some words here\n'
 
+const value = markValue(defineMark({ paint: paintOf(defineColor('error')), place: 'under' }), 0)
+
 async function open() {
   const { view, model } = createEditor(LINE.repeat(300))
   const marks = new MarkSet()
-  view.showMarks(marks)
-  const value = markValue(defineMark({ paint: paintOf(defineColor('error')), place: 'under' }), 0)
+  const hide = view.showMarks(marks)
   const set = (lines: number[]) => {
     const from = lines.map(line => model.text.lineStart(line) + 5)
     marks.set(
@@ -60,7 +61,7 @@ async function open() {
     view.flush()
     await wait(5)
   }
-  return { view, model, set, mount, edit }
+  return { view, model, marks, hide, set, mount, edit }
 }
 
 it('is not drawn again while typing in a line', async () => {
@@ -113,5 +114,27 @@ it('stays when the language changes, which is an update without changes', async 
   model.document.language = { ...model.language }
   await wait(250)
   expect(pixels()).toHaveLength(2)
+  stop()
+})
+
+it('is drawn again when one set of marks takes the place of another', async () => {
+  const { view, model, set, marks, hide, mount } = await open()
+  set([10])
+  const other = new MarkSet()
+  const at = model.text.lineStart(200) + 5
+  other.set([at], [at + 5], [value])
+  const { pixels, stop } = await mount()
+  const first = pixels()
+  hide()
+  const hideOther = view.showMarks(other)
+  view.flush()
+  await wait(50)
+  expect(pixels()).toHaveLength(1)
+  expect(pixels()).not.toEqual(first)
+  hideOther()
+  view.showMarks(marks)
+  view.flush()
+  await wait(50)
+  expect(pixels()).toEqual(first)
   stop()
 })

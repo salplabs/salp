@@ -65,7 +65,7 @@ function mount(view: EditorView, map?: MapModule) {
     dirty: unknown = true
   let git = gitChanges.get(view)
   let gitVersion: number | undefined
-  const versions = new WeakMap<MarkSet, number>()
+  let versions = new Map<MarkSet, number>()
   let needle = ''
   let timer: ReturnType<typeof setTimeout> | undefined
   let scale = 1,
@@ -175,21 +175,26 @@ function mount(view: EditorView, map?: MapModule) {
     let total = 0
     for (const set of sets) {
       total += set.length
-      if (versions.get(set) !== set.version) {
-        versions.set(set, set.version)
-        dirty = true
-      }
+      dirty ||= versions.get(set) !== set.version
     }
-    if (reset || dirty || geometry !== layout.version || total !== known || wanted !== needle) {
+    if (
+      reset ||
+      dirty ||
+      geometry !== layout.version ||
+      total !== known ||
+      wanted !== needle ||
+      sets.length !== versions.size
+    ) {
       dirty = false
       known = total
+      versions = new Map(sets.map(set => [set, set.version]))
       geometry = layout.version
       needle = wanted
       scale = height / layout.height
       clearTimeout(timer)
-      if (!total && !needle && !git?.length) ctx.clearRect(0, 0, 9, height)
+      pixels.fill(0)
+      if (!total && !needle && !git?.length) paint()
       else {
-        pixels.fill(0)
         const work = collect(sets)
         const step = () => {
           // New marks and changes ask for a render, which starts again.
@@ -251,6 +256,7 @@ function mount(view: EditorView, map?: MapModule) {
   const stop = view.onRendered(render)
   const theme = new MutationObserver(() => {
     colors.length = 0
+    dirty = true
     view.requestRender()
   })
   theme.observe(document.documentElement, {
