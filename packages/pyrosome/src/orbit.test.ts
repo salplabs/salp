@@ -81,6 +81,7 @@ it('never draws again once disposed, not even from within a frame', () => {
 
 // The deltas are what the web view of the Mac app sends.
 it('orbits, pans and zooms with two fingers on a trackpad, and zooms with a wheel', () => {
+  vi.stubGlobal('GestureEvent', class {})
   const canvas = Object.assign(new EventTarget(), { style: { touchAction: '' }, clientHeight: 100 })
   const actions = { enabled: true, rotate: vi.fn(), pan: vi.fn(), zoom: vi.fn() }
   const { dispose } = bindOrbit(canvas as unknown as HTMLCanvasElement, actions)
@@ -111,8 +112,8 @@ it('orbits, pans and zooms with two fingers on a trackpad, and zooms with a whee
   scroll(0, 40, -120, {}, 16)
   expect(actions.pan).toHaveBeenLastCalledWith(-0, -0.4)
   expect(actions.zoom).not.toHaveBeenCalled()
-  scroll(0, -10, 30, { ctrlKey: true })
-  expect(actions.zoom).toHaveBeenLastCalledWith(Math.exp(-0.1))
+  scroll(0, -2.370000123977661, 7, { ctrlKey: true })
+  expect(actions.zoom).toHaveBeenLastCalledWith(Math.exp(-0.02370000123977661))
   // A scroll right after a pinch no longer zooms.
   scroll(0, 5, -15, {}, 50)
   expect(actions.zoom).toHaveBeenCalledOnce()
@@ -121,17 +122,21 @@ it('orbits, pans and zooms with two fingers on a trackpad, and zooms with a whee
   expect(actions.rotate).toHaveBeenCalledTimes(3)
   dispose()
 })
-it('knows the accelerated notches of a mouse in WebKit on a Mac', () => {
-  vi.stubGlobal('GestureEvent', class {})
-  const notch = {
-    deltaX: 0,
-    deltaY: -3.9996337890625,
-    deltaMode: 0,
-    ctrlKey: false,
-    wheelDeltaY: 11
-  }
-  expect(scrollGestures()({ ...notch, timeStamp: 0 }).source).toBe('wheel')
-  expect(scrollGestures()({ ...notch, deltaY: -4, wheelDeltaY: 12, timeStamp: 0 }).source).toBe(
-    'touch'
-  )
+it.each([
+  // Measured in the web view of the Mac app.
+  ['a trackpad', 'touch', { deltaY: 1, wheelDeltaY: -3 }, 'WebKit'],
+  ['an accelerated notch', 'wheel', { deltaY: -3.9996337890625, wheelDeltaY: 11 }, 'WebKit'],
+  ['a pinch', 'touch', { deltaY: -1.2300000190734863, wheelDeltaY: 3, ctrlKey: true }, 'WebKit'],
+  // As in Chromium's source.
+  ['a pinch', 'touch', { deltaY: -2.37, wheelDeltaY: 120, ctrlKey: true }],
+  ['a touchpad on Windows', 'touch', { deltaY: 7.5, wheelDeltaY: -7 }],
+  ['a notch', 'wheel', { deltaY: 100, wheelDeltaY: -120 }],
+  ['a notch with Ctrl', 'wheel', { deltaY: 100, wheelDeltaY: -120, ctrlKey: true }],
+  ['a notch on a page at 110%', 'wheel', { deltaY: 90.9, wheelDeltaY: -109 }],
+  ['a notch on a Mac at 110%', 'wheel', { deltaY: 3.64, wheelDeltaY: -109 }],
+  ['a quarter of a notch', 'wheel', { deltaY: 25, wheelDeltaY: -30 }]
+] as const)('takes %s for a %s', (_, source, event, engine?: string) => {
+  if (engine) vi.stubGlobal('GestureEvent', class {})
+  const rest = { deltaX: 0, deltaMode: 0, ctrlKey: false, timeStamp: 0 }
+  expect(scrollGestures()({ ...rest, ...event }).source).toBe(source)
 })

@@ -175,14 +175,23 @@ export type ScrollSource = 'wheel' | 'touch'
 /** Without a scroll event for this many milliseconds, the next one starts a new gesture. */
 const SCROLL_GAP = 180
 
+/** Browsers do not name the device, but `wheelDelta` gives it away. One notch counts as 120 there,
+ * whatever distance it scrolls, and as less on a zoomed page or with a wheel of finer steps. */
 function sourceOf(e: ScrollSample): ScrollSource {
   if (e.deltaMode) return 'wheel'
   if (e.deltaX && e.deltaY) return 'touch'
-  // A notch counts as 120, whatever distance it scrolls.
-  const notch = e.wheelDeltaY || e.wheelDeltaX
-  if (notch === undefined || (notch && notch % 120 === 0)) return 'wheel'
+  const delta = Math.abs(e.deltaY || e.deltaX)
+  const wheelDelta = Math.abs((e.wheelDeltaY || e.wheelDeltaX) ?? NaN)
+  // A pinch: Chromium counts each of its small steps as a notch, and WebKit triples it. The half
+  // makes up for `wheelDelta` being cut to a whole number. A real notch scrolls about 100.
+  if (e.ctrlKey) return delta <= wheelDelta / 2 + 0.5 ? 'touch' : 'wheel'
+  if (wheelDelta && wheelDelta % 120 === 0) return 'wheel'
   // WebKit on a Mac accelerates notches to fractions, and sends whole pixels for a trackpad.
-  return 'GestureEvent' in globalThis && !Number.isInteger(e.deltaY || e.deltaX) ? 'wheel' : 'touch'
+  if ('GestureEvent' in globalThis && !Number.isInteger(delta)) return 'wheel'
+  // Trackpads scroll a third of it on a Mac and in WebKit, and all of it elsewhere.
+  return Math.abs(delta * 3 - wheelDelta) < 1 || Math.abs(delta - wheelDelta) < 1
+    ? 'touch'
+    : 'wheel'
 }
 
 /** Tells a notched wheel from a trackpad or Magic Mouse, and where a gesture starts. The source
@@ -193,9 +202,8 @@ export function scrollGestures() {
     end = -Infinity,
     ctrl = false
   return (e: ScrollSample) => {
-    const rested = e.timeStamp > end
-    if (rested) source = sourceOf(e)
-    const started = rested || e.ctrlKey !== ctrl
+    const started = e.timeStamp > end || e.ctrlKey !== ctrl
+    if (started) source = sourceOf(e)
     end = e.timeStamp + SCROLL_GAP
     ctrl = e.ctrlKey
     return { source, started }

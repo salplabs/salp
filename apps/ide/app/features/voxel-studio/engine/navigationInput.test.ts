@@ -59,9 +59,13 @@ describe('wheel classification', () => {
   })
 
   it('goes from a pinch straight into a scroll', () => {
-    const { classify } = createWheelClassifier(prefs({ device: 'touch' }))
-    expect(classify(sample({ ctrlKey: true, timeStamp: 0 })).intent).toBe('zoom')
-    expect(classify(sample({ timeStamp: 50 }))).toMatchObject({ intent: 'orbit', started: true })
+    const { classify } = createWheelClassifier(prefs())
+    const pinch = sample({ ctrlKey: true, deltaY: -2.37, wheelDeltaY: 120 })
+    expect(classify(pinch).intent).toBe('zoom')
+    expect(classify(sample({ deltaY: 5, wheelDeltaY: -15, timeStamp: 50 }))).toMatchObject({
+      intent: 'orbit',
+      started: true
+    })
   })
 
   it('honours the configured two-finger scroll action', () => {
