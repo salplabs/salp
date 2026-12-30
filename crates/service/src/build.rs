@@ -134,6 +134,12 @@ impl BuildSession {
             ));
         }
         let owner = self.session.output_session_id().to_owned();
+        #[cfg(not(target_arch = "wasm32"))]
+        let folders = changes
+            .iter()
+            .filter(|change| matches!(change, BuildChange::Directory(_)))
+            .map(|change| salp_fs::PathKey::from(change.path()))
+            .collect::<Vec<_>>();
         let (changes, compiled_later) = match &mut self.dash {
             Some(dash) => dash.apply(changes, self.sources.as_ref()),
             None => (changes, Vec::new()),
@@ -143,6 +149,10 @@ impl BuildSession {
             .apply_workspace_changes(&changes, self.sources.as_ref(), &owner)
             .await
             .map_err(error::build)?;
+        #[cfg(not(target_arch = "wasm32"))]
+        for folder in &folders {
+            self.keep_held_reports(folder);
+        }
         if self.dash.is_some() {
             self.sources.set_overlays(&owner, self.overlays());
             delta.changed.extend(compiled_later);
@@ -153,6 +163,27 @@ impl BuildSession {
         Ok(SourceDelta::from(delta))
     }
 
+    /// Forget the reports of files in `folder` that the session, which just
+    /// read them again, holds other contents of.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn keep_held_reports(&mut self, folder: &salp_fs::PathKey) {
+        if let Some(reported) = &mut self.reported {
+            // The packs of a bridge. project are read by its compiler instead.
+            let session = self.dash.is_none().then_some(&self.session);
+            reported.keep_held(folder, |path| session?.saved_source(path));
+        }
+    }
+
+    /// [`Self::keep_held_reports`] of all files if a build read them since.
+    /// Done late, as a session that starts over reads them while it builds.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn check_reports(&mut self) {
+        let reported = self.reported.as_mut();
+        if reported.is_some_and(|reported| std::mem::take(&mut reported.unchecked)) {
+            self.keep_held_reports(&salp_fs::PathKey::from(""));
+        }
+    }
+
     /// Tell the session what the watcher saw, except what it knows already.
     #[cfg(not(target_arch = "wasm32"))]
     async fn take_in(
@@ -160,6 +191,7 @@ impl BuildSession {
         paths: Vec<crate::WatchedPath>,
         fs: &dyn salp_fs::ProjectFs,
     ) -> Result<SourceDelta, HostError> {
+        self.check_reports();
         // The root stands for lost events, which the next build makes
         // up for. A large build into the project causes them too, so
         // they are no reason to build by themselves.
@@ -770,7 +802,7 @@ impl BuildSessions {
                     }
                     #[cfg(not(target_arch = "wasm32"))]
                     if let Some(reported) = entry.reported.as_mut().filter(|_| reread) {
-                        *reported = watch::Reported::default();
+                        reported.unchecked = true;
                     }
                     // Loaded first, so extensions that don't load leave the session as it was.
                     let pipeline = if full {
@@ -898,6 +930,8 @@ impl BuildSessions {
                         .map(BuildChange::try_from)
                         .collect::<Result<Vec<_>, _>>()
                         .map_err(invalid)?;
+                    #[cfg(not(target_arch = "wasm32"))]
+                    entry.check_reports();
                     #[cfg(not(target_arch = "wasm32"))]
                     if let Some(reported) = &mut entry.reported {
                         for change in &changes {

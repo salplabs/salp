@@ -6,7 +6,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use camino::{Utf8Path, Utf8PathBuf};
 use futures_channel::mpsc;
 use futures_util::StreamExt;
-use salp_fs::{remove_subtree, FsError, PathKey, PathMapExt, ProjectFs};
+use salp_fs::{is_within, remove_subtree, FsError, PathKey, PathMapExt, ProjectFs};
 use salp_project::BuildChange;
 use salp_project_config::ProjectConfig;
 use salp_protocol::HostError;
@@ -100,7 +100,11 @@ pub(super) fn excluded_roots(
 /// The saved contents a watched session was told about, `None` for a removed
 /// file. The IDE reports its own saves right away, so their events are no news.
 #[derive(Default)]
-pub(super) struct Reported(BTreeMap<PathKey, Option<SourceContent>>);
+pub(super) struct Reported {
+    saved: BTreeMap<PathKey, Option<SourceContent>>,
+    /// Whether the session read all files since, maybe with other contents.
+    pub(super) unchecked: bool,
+}
 
 impl Reported {
     /// Whether the file on disk still has the contents the session was told
@@ -110,7 +114,7 @@ impl Reported {
         if event.rescan {
             return false;
         }
-        let Some(Some(saved)) = self.0.get_path(&event.path) else {
+        let Some(Some(saved)) = self.saved.get_path(&event.path) else {
             return false;
         };
         let Ok(bytes) = fs.read(&event.path).await else {
@@ -136,7 +140,7 @@ impl Reported {
                 self.note_ancestors(path);
                 sources.invalidate(path);
                 let Ok(saved) = sources.read_shared(fs, path).await else {
-                    self.0.remove_path(path);
+                    self.saved.remove_path(path);
                     return true;
                 };
                 (path, Some(saved))
@@ -146,30 +150,58 @@ impl Reported {
             BuildChange::Directory(path) => {
                 let key = PathKey::from(path);
                 let gone = gone(fs, path).await;
-                if gone && self.0.get(&key) == Some(&None) {
+                if gone && self.saved.get(&key) == Some(&None) {
                     return false;
                 }
-                // What was told about files in there no longer holds: one
-                // that comes back with the same contents is news.
-                remove_subtree(&mut self.0, &key);
+                // A file that comes back with the same contents is news.
                 if gone {
-                    self.0.insert(key, None);
+                    remove_subtree(&mut self.saved, &key);
+                    self.saved.insert(key, None);
                 } else {
+                    // Its files stay as told until the session has looked at
+                    // them: a new folder is reported with the save in it.
+                    self.forget(&key, |_, saved| saved.is_none());
                     self.note_ancestors(path);
                 }
                 return true;
             }
             _ => return true,
         };
-        self.0.insert(PathKey::from(path), saved.clone()) != Some(saved)
+        self.saved.insert(PathKey::from(path), saved.clone()) != Some(saved)
+    }
+
+    /// After the session read the files in `folder` again, forget those it now
+    /// holds other contents of, or none: their next event is news.
+    pub(super) fn keep_held(
+        &mut self,
+        folder: &PathKey,
+        held: impl Fn(&Utf8Path) -> Option<SourceContent>,
+    ) {
+        self.forget(folder, |path, saved| {
+            saved.is_none() || held(path) != *saved
+        });
+    }
+
+    fn forget(
+        &mut self,
+        folder: &PathKey,
+        unknown: impl Fn(&Utf8Path, &Option<SourceContent>) -> bool,
+    ) {
+        let within = self.saved.range::<PathKey, _>(folder..);
+        let within = within.take_while(|(path, _)| is_within(path.as_str(), folder.as_str()));
+        let unknown = within.filter(|(path, saved)| unknown(path, saved));
+        let unknown = unknown.map(|(path, _)| path.clone()).collect::<Vec<_>>();
+        for path in unknown {
+            self.saved.remove(&path);
+        }
     }
 
     // A child save or directory rescan may be the only event for a
     // recreated tree. Its parents can be removed again.
     fn note_ancestors(&mut self, path: &Utf8Path) {
         for directory in path.ancestors().skip(1) {
-            if self.0.get_path(directory) == Some(&None) {
-                self.0.remove_path(directory);
+            if self.saved.get_path(directory) == Some(&None) {
+                self.saved.remove_path(directory);
             }
         }
     }
@@ -293,14 +325,20 @@ mod tests {
         }
 
         async fn lost_events(&self, paths: &[&str]) -> SourceDelta {
-            let mut batch = vec![WatchedPath {
-                path: Utf8PathBuf::new(),
-                rescan: true,
-            }];
-            batch.extend(paths.iter().map(|path| WatchedPath {
-                path: (*path).into(),
-                rescan: false,
-            }));
+            let files = paths.iter().map(|path| (*path, false));
+            self.take_in([("", true)].into_iter().chain(files)).await
+        }
+
+        /// Tell the session of a batch of paths, each with whether to rescan it.
+        async fn take_in<'a>(
+            &self,
+            batch: impl IntoIterator<Item = (&'a str, bool)>,
+        ) -> SourceDelta {
+            let batch = batch.into_iter().map(|(path, rescan)| WatchedPath {
+                path: path.into(),
+                rescan,
+            });
+            let batch = batch.collect::<Vec<_>>();
             let handles = self.service.state.builds.lookup(&self.id).unwrap();
             let fs = Arc::clone(&handles.admitted.source_fs);
             handles
@@ -309,6 +347,23 @@ mod tests {
                 .await
                 .unwrap()
                 .unwrap()
+        }
+
+        /// Open a project that hears only of the batches a test hands it.
+        async fn open_unwatched() -> Self {
+            let project = Self::open().await;
+            project.build(false).await;
+            let handles = project.service.state.builds.lookup(&project.id).unwrap();
+            handles.watch().take();
+            project
+        }
+
+        /// Save a file as the editor does, which reports it right away.
+        async fn save(&self, path: &str, text: &str) {
+            self.write(path, text);
+            let saved = vec![SessionChange::Path(path.into())];
+            let told = self.service.apply_build_changes(&self.id, saved);
+            assert_eq!(told.await.unwrap().changed, [path]);
         }
 
         fn write(&self, path: &str, text: &str) {
@@ -375,6 +430,57 @@ mod tests {
         let seen = project.next_until("BP/b.txt").await;
         assert!(!seen.iter().any(|path| path == "BP/a.txt"), "{seen:?}");
         assert!(!seen.iter().any(|path| path.starts_with("out")), "{seen:?}");
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn the_event_of_a_folder_keeps_the_saves_reported_in_it() {
+        let project = Project::open_unwatched().await;
+        std::fs::create_dir(project.folder.path().join("BP/new")).unwrap();
+        project.save("BP/new/c.txt", "here").await;
+        assert_eq!(project.build(true).await.files_written, 1);
+
+        // The system reports a new folder together with the file saved in it.
+        let both = [("BP/new", true), ("BP/new/c.txt", false)];
+        assert!(project.take_in(both).await.changed.is_empty());
+        assert!(project.take_in([both[0]]).await.changed.is_empty());
+        assert!(project.take_in([both[1]]).await.changed.is_empty());
+
+        // Every save elsewhere is news, right after ours too.
+        project.write("BP/new/c.txt", "elsewhere");
+        assert_eq!(project.take_in(both).await.changed, ["BP/new/c.txt"]);
+        assert!(project.take_in(both).await.changed.is_empty());
+        // Only the folder's event told of this one, so ours is news again.
+        project.save("BP/new/c.txt", "here").await;
+        project.write("BP/new/c.txt", "replaced");
+        assert_eq!(project.take_in([both[0]]).await.changed, ["BP/new/c.txt"]);
+        project.write("BP/new/c.txt", "here");
+        assert_eq!(project.take_in([both[1]]).await.changed, ["BP/new/c.txt"]);
+        project.build(true).await;
+        assert_eq!(project.output("BP/new/c.txt").as_deref(), Some("here"));
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_build_that_reads_everything_keeps_the_saves_it_read() {
+        let project = Project::open_unwatched().await;
+        for full in [false, true] {
+            let ours = if full { "ours, full" } else { "ours" };
+            project.save("BP/a.txt", ours).await;
+            project.run(false, full).await;
+            let event = [("BP/a.txt", false)];
+            assert!(project.take_in(event).await.changed.is_empty(), "{full}");
+            project.write("BP/a.txt", "elsewhere");
+            assert_eq!(project.take_in(event).await.changed, ["BP/a.txt"]);
+
+            // The build read other contents than those reported before it.
+            project.save("BP/a.txt", ours).await;
+            project.write("BP/a.txt", "unseen");
+            project.run(false, full).await;
+            assert_eq!(project.output("BP/a.txt").as_deref(), Some("unseen"));
+            project.write("BP/a.txt", ours);
+            assert_eq!(project.take_in(event).await.changed, ["BP/a.txt"]);
+            project.build(true).await;
+            assert_eq!(project.output("BP/a.txt").as_deref(), Some(ours));
+        }
     }
 
     #[tokio::test(flavor = "multi_thread")]

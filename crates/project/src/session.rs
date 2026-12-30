@@ -1099,6 +1099,11 @@ impl ProjectBuildHost {
         self.inner.capture.source_text(path)
     }
 
+    /// The saved contents the session holds for `path`, whatever its overlay.
+    pub fn saved_source(&self, path: &Utf8Path) -> Option<SourceContent> {
+        self.inner.capture.disk_source(path)
+    }
+
     /// Whether `path` currently has an editor overlay.
     pub fn has_overlay(&self, path: &Utf8Path) -> bool {
         self.inner.capture.has_overlay(path)
