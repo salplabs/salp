@@ -48,6 +48,6 @@ it('tells what to do with unused drafts before deleting the Flow layout file', (
     'utf8'
   )
   const storage = guide.slice(guide.indexOf('salp/flow-layouts.json'))
-  assert.match(storage, /responses that weren't connected/)
-  assert.match(storage, /add them back before you delete it/)
+  assert.match(storage, /Before deleting the file, .*\*\*Unused drafts\*\*/)
+  assert.match(storage, /Add any responses you want to keep\./)
 })
