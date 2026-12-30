@@ -91,6 +91,10 @@ export function createTableLexer({
   rows.forEach((row, i) => next.set(row, i * STATES))
   const resets = newline.every(state => state === newline[0])
   const positions = new Int32Array(lineCrossing.length)
+  /** What every marker contains, like the slash and star of comments. */
+  const shared = [...new Set(lineCrossing.join(''))].filter(char =>
+    lineCrossing.every(marker => marker.includes(char))
+  )
   // One bit per reachable state. A character can be skipped for every path
   // together when none of those states has a transition on it.
   function run(text: string, from: number, to: number): void {
@@ -134,7 +138,8 @@ export function createTableLexer({
     if (last && resets) ends.set(newline)
     else if (last) {
       let from = 0
-      positions.fill(-1)
+      // Every slash of a path looks like a comment at first. A text without a star has none at all.
+      positions.fill(shared.some(char => !text.includes(char)) ? last : -1)
       while (from < last) {
         // Keep the next occurrence of each marker, including absence, so that
         // many starts with no terminator cannot cause quadratic searches.

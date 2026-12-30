@@ -30,6 +30,7 @@ it('preserves transient states and overlapping markers at every split', () => {
       '*/\n"\\"/*"\n\\\n𝄞\n/*/\n/\n*//**/\n*/',
       '*\n漢\n//"\n [ "/* \\"\n} ]\n\\"\n*/\n\\',
       '/*/\n'.repeat(48) + '*/\n"\n//\n',
+      '/\n"a/b\\/c": "d/e//f"\n// g/h\n/i\n/',
       '\n'.repeat(80) + '/*\\\n///\n\n*/"\n'
     ]) {
       const flow = scan(text)
@@ -72,6 +73,18 @@ it('visits only the boundary and marker lines in a sparse chunk', () => {
   })
   expect(json.scan!(text as unknown as string)).toBe(json.scan!('x\n/*\n*/\ny'))
   expect(reads).toBeLessThan(64)
+})
+
+it('does not stop at the slashes of paths', () => {
+  let searches = 0
+  const text = Object.assign(new String('"textures/blocks/stone"\n'.repeat(1000)), {
+    indexOf(part: string, from?: number) {
+      searches++
+      return String.prototype.indexOf.call(this, part, from)
+    }
+  })
+  json.scan!(text as unknown as string)
+  expect(searches).toBeLessThan(4)
 })
 
 it('skips repeated complete spans only after all entry states return', () => {
