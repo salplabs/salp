@@ -1,3 +1,5 @@
+import { GenerationPane } from '../../../app/features/flow/generationPane'
+import { GenerationEditor } from './GenerationEditor'
 import { onSettled, Show, untrack } from 'solid-js'
 import {
   Button,
@@ -18,8 +20,12 @@ import { FlowValueEditor } from './FlowValueEditor'
 import type { FlowServices } from './contracts'
 
 /** The canvas draws itself. Solid only owns what floats over it, so moving things runs none of it. */
-export function FlowEditor(props: { model: NativeFeatureModel<FlowPane, FlowServices> }) {
+export function FlowEditor(props: {
+  model: NativeFeatureModel<FlowPane | GenerationPane, FlowServices>
+}) {
   const pane = untrack(() => props.model.getSnapshot())
+  if (pane instanceof GenerationPane)
+    return <GenerationEditor pane={pane} services={props.model.commands} />
   let canvas!: HTMLDivElement
   let map!: HTMLDivElement
   onSettled(() => {

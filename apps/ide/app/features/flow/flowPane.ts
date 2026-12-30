@@ -34,7 +34,7 @@ import {
   type RowValue
 } from '@salpland/editor-flow'
 import { EditorDocument, type Changes } from '@salpland/pegea/document'
-import type { ResourceTransaction } from '@salpland/ide-core/workspace'
+import { layoutOwners, latestFlowEdit } from './flowHistory'
 import { writeClipboardText } from '@salpland/ui'
 import type { EditorPaneHandle } from '~/workbench/editor/editorRegistry'
 import { normalizeDocumentPath } from '~/workbench/editor/documentIdentity'
@@ -115,8 +115,6 @@ export interface FlowSelection {
 const NOTHING: FlowSelection = { count: 0, node: NONE, row: NONE, wire: NONE, summary: '' }
 const NOTICE_MS = 5000
 
-/** Undo must not take back what was moved in another file, whose cards share the layout file. */
-const layoutOwners = new WeakMap<ResourceTransaction, string>()
 /** Copies between files. The clipboard of the system has the same as text. */
 let clipboard: FlowClip | null = null
 let actionCount = 0
@@ -391,23 +389,12 @@ export class FlowPane implements Host {
     return `flow-${++actionCount}`
   }
 
-  private latest(direction: 'undo' | 'redo'): DocumentResource<unknown> | null {
-    const { source, layout } = this.options
-    const at = direction === 'undo' ? -1 : 0
-    const mine = source.transactionEntries(direction).at(at)
-    const other = layout.transactionEntries(direction).at(at)
-    if (!other || layoutOwners.get(other) !== this.key) return mine ? source : null
-    if (!mine) return layout
-    const isLayout = direction === 'undo' ? other.order > mine.order : other.order < mine.order
-    return isLayout ? layout : source
-  }
-
   private canMoveHistory(direction: 'undo' | 'redo'): boolean {
-    return !this.isReadonly.now && !!this.latest(direction)
+    return !this.isReadonly.now && !!latestFlowEdit(this.options, this.key, direction)
   }
 
   private async moveHistory(direction: 'undo' | 'redo'): Promise<boolean> {
-    const resource = this.latest(direction)
+    const resource = latestFlowEdit(this.options, this.key, direction)
     if (!resource || this.isReadonly.now || this.isClosing) return false
     this.close()
     return resource[direction]()
