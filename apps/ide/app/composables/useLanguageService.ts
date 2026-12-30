@@ -13,6 +13,7 @@ import type { Diagnostic as LspDiagnostic } from 'vscode-languageserver-protocol
 import type { PeekLease } from '@salpland/pegea/extensions/peek'
 import type { EditorDocument } from '@salpland/pegea/document'
 import type { IdeLanguageClient, LspWorkDoneProgress } from '~/workbench/lsp/ideLanguageClient'
+import { isLspScratchUri } from '~/workbench/lsp/lspScratch'
 import {
   openLanguageServer,
   type LanguageServerConnection,
@@ -561,7 +562,8 @@ export function useLanguageService(options: UseLanguageServiceOptions) {
           }),
         onServerLog: (level, message) => appendLog(level, message),
         onDiagnostics: (uri, diagnostics) => {
-          if (connectGate.isCurrent(generation))
+          // The user has no such file: visual editors ask questions with it.
+          if (connectGate.isCurrent(generation) && !isLspScratchUri(uri))
             recordProblems(lsp.toProjectPath(uri) ?? uri, diagnostics)
         },
         onProgress: (token, value) => {

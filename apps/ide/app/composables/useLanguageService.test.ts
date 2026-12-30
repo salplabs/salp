@@ -500,6 +500,7 @@ describe('useLanguageService problems and indexing', () => {
 
     options.onDiagnostics('file:///workspace/BP/a.json', [diagnostic(1), diagnostic(2)])
     options.onDiagnostics('file:///workspace/BP/b.json', [diagnostic(3)])
+    options.onDiagnostics('file:///workspace/BP/.salp-scratch/flow.json', [diagnostic(3)])
     expect(lsp.problemTable.size).toBe(0)
     await vi.advanceTimersByTimeAsync(50)
     expect([...problemsOf(lsp.problemTable).keys()]).toEqual(['BP/a.json', 'BP/b.json'])
