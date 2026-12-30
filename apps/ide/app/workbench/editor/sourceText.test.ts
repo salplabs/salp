@@ -1,4 +1,4 @@
-import { applyChanges, EditorDocument, plainText } from '@salpland/pegea/document'
+import { EditorDocument, plainText } from '@salpland/pegea/document'
 import { expect, it, vi } from 'vite-plus/test'
 import { readSource, SourceText } from './sourceText'
 
@@ -8,7 +8,7 @@ const open = (source: string) => {
 }
 const edited = (old: SourceText, from: number, to: number, insert: string) => {
   const { text, ending } = old
-  return new SourceText(applyChanges(text, [{ from, to, insert: text.create(insert) }]), ending)
+  return new SourceText(text.replace(from, to, text.create(insert)), ending)
 }
 const splice = (old: string, { from, to, insert }: { from: number; to: number; insert: string }) =>
   old.slice(0, from) + insert + old.slice(to)
