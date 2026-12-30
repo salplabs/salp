@@ -24,6 +24,7 @@ it('keeps ghost lines out of the model, shortens locally and leaves Tab alone wh
     expect(provide).toHaveBeenCalledTimes(1)
     blocked = true
     expect(s.accept()).toBe(false)
+    expect(view.keyHandlers.at(-1)!(new KeyboardEvent('keydown', { key: 'Escape' }))).toBe(false)
     blocked = false
     s.accept()
     expect(model.text.toString()).toBe('word two\nthree')
@@ -97,5 +98,45 @@ it('keeps the most recently requested preview when document loads finish out of 
     second.close()
     view.dispose()
     model.dispose()
+  }
+})
+
+it('scrolls the whole multiline suggestion with its row on touch screens', async () => {
+  stubPage(400, 200, true)
+  vi.useFakeTimers()
+  const { view, model } = createEditor(('word '.repeat(24) + '\n').repeat(100))
+  const s = suggestions(
+    view,
+    async () => 'first\nsecond\nthird',
+    () => false
+  )
+  try {
+    view.focus()
+    await vi.advanceTimersByTimeAsync(300)
+    view.flush()
+    expect(view.layout.topOf(1)).toBe(3 * view.lineHeight)
+    for (const [left, top] of [
+      [112, 7],
+      [0, 1000],
+      [32, 0]
+    ] as const) {
+      view.dom.scrollLeft = left
+      view.dom.scrollTop = top
+      view.dom.dispatchEvent(new Event('scroll'))
+      view.flush()
+      const block = view.blockLayer.querySelector<HTMLElement>('.salp-code-block')
+      if (top === 1000) expect(block).toBeNull()
+      else {
+        expect(block?.style.left).toBe('0px')
+        expect(block?.style.top).toBe(view.lineHeight + 'px')
+        expect(view.content.querySelector('[data-label]')?.getAttribute('data-label')).toBe('first')
+      }
+    }
+  } finally {
+    s.dispose()
+    view.dispose()
+    model.dispose()
+    vi.useRealTimers()
+    stubPage()
   }
 })

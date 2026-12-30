@@ -120,8 +120,9 @@ export class LineLayout {
   setFixedHeight(line: number, height: number) {
     this.#set(line, FIXED, height)
   }
-  fixedBlocks(from: number, to: number, lines: Int32Array, height: number) {
-    if (!this.count && lines.length) {
+  fixedBlocks(from: number, to: number, lines: Int32Array, height?: number) {
+    // When revalidating, keep current heights for surviving lines, including zero.
+    if (!this.count && lines.length && height) {
       // Initial placement in one pass, no binary searches or interim gap moves.
       if (this.data.length < lines.length * FIELDS)
         this.data = new Int32Array((lines.length + 16) * FIELDS)
@@ -147,7 +148,9 @@ export class LineLayout {
       if (line >= to) break
       const amount = next === line ? height : 0
       if (next === line) j++
-      if (old !== line || this.#get(i, FIXED) !== amount) {
+      if (amount === undefined) {
+        if (old === line) i++
+      } else if (old !== line || this.#get(i, FIXED) !== amount) {
         this.#set(line, FIXED, amount)
         i = this.#indexOf(line + 1)
       } else i++

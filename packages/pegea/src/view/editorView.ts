@@ -240,8 +240,7 @@ export class EditorView {
     this.content = part('content', this.canvas)
     this.#overLayer = this.#createLayer()
     this.#caretLayer = this.#createLayer()
-    this.blockLayer = this.#createLayer()
-    this.blockLayer.className = 'salp-code-blocks'
+    this.blockLayer = this.#createLayer('blocks')
     this.#blocks = new Blocks(this.blockLayer, this.layout, isUrgent => {
       this.requestRender()
       if (isUrgent) this.flush()
@@ -318,8 +317,8 @@ export class EditorView {
     if (this.gutterHint || line < 0 !== hoveredLine < 0) this.requestRender()
   }
 
-  #createLayer(): HTMLElement {
-    const layer = part('layer', this.canvas)
+  #createLayer(name = 'layer'): HTMLElement {
+    const layer = part(name, this.canvas)
     this.#layers.push(layer)
     return layer
   }
@@ -358,7 +357,7 @@ export class EditorView {
    * Touch devices do not use it, because their selection handles need the text in the DOM.
    */
   setSurface(surface?: Surface): void {
-    if (this.#isDisposed || (surface && this.nativeSelection)) return surface?.dispose()
+    if (this.#isDisposed || this.nativeSelection) return surface?.dispose()
     if (!surface && !this.#surface) return
     this.#surface?.dispose()
     this.#surface = surface
@@ -433,15 +432,13 @@ export class EditorView {
     this.layout.reset(this.lineHeight)
     this.rows.widestColumn = 0
     for (const row of this.rows.all) row.stale = true
-    this.#numbers?.clear()
     this.measure()
   }
 
   #applyOptions(options: EditorViewOptions): void {
-    const { tabSize, options: old } = this
+    const { tabSize } = this
     this.options = options
-    if (old.lineNumbers !== options.lineNumbers || old.gutter !== options.gutter)
-      this.#numbers?.clear()
+    this.#numbers?.clear()
     this.tabSize = options.tabSize ?? 4
     this.indentUnit = options.indentUnit ?? '  '
     if (this.tabSize !== tabSize) this.dom.style.tabSize = String(this.tabSize)
@@ -480,11 +477,8 @@ export class EditorView {
     marks.listeners.push(this.requestRender)
     this.rows.isOutdated = true
     this.requestRender()
-    let isShown = true
     const hide = () => {
-      if (!isShown) return
-      isShown = false
-      this.#documentCleanups.delete(hide)
+      if (!this.#documentCleanups.delete(hide)) return
       untrack()
       list.splice(list.indexOf(marks), 1)
       marks.listeners.splice(marks.listeners.indexOf(this.requestRender), 1)
@@ -941,9 +935,6 @@ export class EditorView {
 
   readonly #updated = (update: Update): void => {
     const { before, after, changes } = update
-    if (before !== after) {
-      if (!keepsBlocks(update, this.model.language)) this.structure++
-    }
     if (changes.length) {
       const [first] = changes
       const isAbove = before.lineAt(first!.from) < this.#anchorLine
@@ -958,6 +949,7 @@ export class EditorView {
         )
     } else if (before !== after) this.rows.isOutdated = true
     if (before !== after) {
+      if (!keepsBlocks(update, this.model.language)) this.structure++
       this.#textChanged = true
       this.#isTyping = this.input.focused
     }
@@ -1236,8 +1228,9 @@ export class EditorView {
       Math.min(this.preparedFrom, this.vertical.offset - this.height / 2),
       Math.max(this.preparedTo, this.vertical.offset + this.height * 1.5),
       this.vertical.base,
-      this.horizontal.offset - this.horizontal.base,
-      this.width - this.gutterWidth
+      this.width - this.gutterWidth,
+      this.horizontal,
+      !!this.#surface
     )
     if (this.#caretMoved || !this.input.focused) this.#blink()
     this.#drawSurface()

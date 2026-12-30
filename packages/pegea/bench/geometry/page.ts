@@ -1,3 +1,4 @@
+import { suggestions } from '../../src/extensions/suggestions'
 import { codeLens } from '../../src/extensions/codeLens'
 import { checkTransfer } from './transfer'
 import { DiffView } from '../../src/extensions/diff'
@@ -311,7 +312,72 @@ async function check(gpu: boolean) {
   }
   return errors
 }
-Object.assign(window, { check })
+/** Touch keeps the focused row in the page even when it is far outside the viewport. */
+async function checkSuggestion(gpu?: boolean) {
+  const errors: string[] = []
+  const line = 'text '.repeat(24) + '\n'
+  const model = new EditorModel(new EditorDocument(line.repeat(2000)))
+  const view = new EditorView(document.getElementById('editor')!, model)
+  const ghost = suggestions(
+    view,
+    async () => 'first\n' + 'second '.repeat(30),
+    () => false
+  )
+  try {
+    if (view.nativeSelection === (gpu !== undefined)) throw new Error('Unexpected pointer')
+    if (gpu) drawWithGpu(view)
+    view.flush()
+    if (!!view.renderer !== !!gpu) errors.push('suggestion renderer')
+    const at = line.length * 10
+    model.select(singleSelection(at))
+    view.focus()
+    await new Promise(resolve => setTimeout(resolve, 350))
+    for (const [left, top] of [
+      [0, 0],
+      [112, 90],
+      [40, 9120],
+      [144, 16450],
+      [0, 39]
+    ] as const) {
+      view.dom.scrollTo(left, top)
+      await new Promise(requestAnimationFrame)
+      view.flush()
+      const first = view.rows.all[view.plan.firstVisible]!
+      // A surface draws the numbers itself.
+      if (!gpu) {
+        const numbers = view.canvas.querySelector(
+          '.salp-code-line-numbers > :not(.salp-code-line-number-active)'
+        )!
+        const gap = numbers.getBoundingClientRect().top - first.element.getBoundingClientRect().top
+        if (parseInt(numbers.textContent!) !== first.line + 1 || Math.abs(gap) > 1)
+          errors.push('gutter at ' + top)
+      }
+      const block = view.blockLayer.querySelector('.salp-code-block')
+      if (top > 1000) {
+        if (block) errors.push('offscreen suggestion at ' + top)
+        continue
+      }
+      const anchor = view.boxOf(at)
+      if (!block || !anchor) {
+        errors.push('missing suggestion at ' + top)
+        continue
+      }
+      const rect = block.getBoundingClientRect()
+      if (Math.abs(rect.x - anchor.left) > 1 || Math.abs(rect.y - anchor.bottom) > 1)
+        errors.push('detached suggestion at ' + top)
+      if (left && document.elementFromPoint(16, rect.y + 5)?.closest('.salp-code-block'))
+        errors.push('suggestion covers gutter')
+      if (!document.elementFromPoint(370, rect.y + 10)?.closest('.salp-code-block'))
+        errors.push('suggestion is cut off')
+    }
+  } finally {
+    ghost.dispose()
+    view.dispose()
+    model.dispose()
+  }
+  return errors
+}
+Object.assign(window, { check, checkSuggestion })
 
 function startDrag(gpu: boolean) {
   const model = new EditorModel(new EditorDocument('one two'))

@@ -146,3 +146,82 @@ it('keeps the first-line lens visible when a long file opens at the top', async 
     vi.useRealTimers()
   }
 })
+
+it('keeps visible and collapsed lenses stable until the new counts arrive', async () => {
+  stubPage()
+  vi.useFakeTimers()
+  vi.stubGlobal(
+    'IntersectionObserver',
+    class {
+      observe() {}
+      disconnect() {}
+    }
+  )
+  const { model, view } = createEditor('first\nsecond\nthird')
+  const lines = Int32Array.of(0, 1)
+  let generation = 0
+  let fails = false
+  const open = vi.fn()
+  const lens = codeLens(view, {
+    places: async () => {
+      if (fails) return
+      generation += 2
+      return {
+        lines,
+        positions: lines.map(line => model.text.lineStart(line)),
+        ids: lines.map(line => line + generation)
+      }
+    },
+    counts: async () => [generation, 0],
+    label: n => n + ' files',
+    open
+  })
+  try {
+    await vi.advanceTimersByTimeAsync(200)
+    view.flush()
+    const first = view.blockLayer.querySelector('button')!
+    expect(first.textContent).toBe('2 files')
+    const top = view.layout.topOf(2)
+    model.edit({ changes: [{ from: 14, to: 14, insert: model.text.create('!') }] })
+    view.flush()
+    first.click()
+    expect(open).not.toHaveBeenCalled()
+    await vi.advanceTimersByTimeAsync(540)
+    view.flush()
+    expect(view.layout.topOf(2)).toBe(top)
+    expect(first.textContent).toBe('2 files')
+    await vi.advanceTimersByTimeAsync(110)
+    expect(view.layout.topOf(2)).toBe(top)
+    expect(first.textContent).toBe('4 files')
+    first.click()
+    expect(open).toHaveBeenCalledWith(0, 4)
+    // Splitting the line with no connections must add only the typed newline.
+    const before = view.layout.height
+    model.edit({ changes: [{ from: 6, to: 6, insert: model.text.create('\n') }] })
+    view.flush()
+    expect(view.layout.height).toBe(before + view.lineHeight)
+    expect(first.textContent).toBe('4 files')
+    lines[1] = 2
+    await vi.advanceTimersByTimeAsync(630)
+    view.flush()
+    expect(view.layout.height).toBe(before + view.lineHeight)
+    expect(first.textContent).toBe('6 files')
+    // After a failed request, the next change in the project asks again.
+    fails = true
+    model.edit({ changes: [{ from: 0, to: 0, insert: model.text.create('x') }] })
+    await vi.advanceTimersByTimeAsync(1000)
+    fails = false
+    lens.refresh()
+    await vi.advanceTimersByTimeAsync(500)
+    view.flush()
+    await vi.advanceTimersByTimeAsync(100)
+    expect(first.textContent).toBe('8 files')
+    first.click()
+    expect(open).toHaveBeenCalledTimes(2)
+  } finally {
+    lens.dispose()
+    view.dispose()
+    model.dispose()
+    vi.useRealTimers()
+  }
+})
