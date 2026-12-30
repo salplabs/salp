@@ -29,6 +29,7 @@ import {
   PINS,
   WIRES,
   HEADERS_SCALE,
+  MOST_DETAIL,
   ROWS_SCALE,
   type Scene,
   type Surface,
@@ -464,7 +465,7 @@ export class DomSurface implements Surface {
       const left = box[node * 4]! + TEXT_INSET
       const room = box[node * 4 + 2]! - TEXT_INSET * 2
       const middle = graph.pinY(leftPin(row))
-      const used = write(detail, left + room, middle, room * 0.55, 0, 1)
+      const used = write(detail, left + room, middle, room * MOST_DETAIL, 0, 1)
       // The names of frames stay readable for longer.
       write(label, left, middle, room - used, BOLD, isFrame ? clamp(0.75 / scale, 1, 2.4) : 1)
       spoken += `${label} ${detail}\n`

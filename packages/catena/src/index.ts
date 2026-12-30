@@ -22,7 +22,7 @@ export {
   type Texts,
   WARNING
 } from './graph'
-export { neighbour } from './geometry'
+export { neighbour, nodeAt } from './geometry'
 export type { Scene, Surface, Theme } from './scene'
 export { GRID_STEP, GraphView, type Host } from './view'
 export { Minimap } from './minimap'

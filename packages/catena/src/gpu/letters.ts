@@ -1,5 +1,5 @@
 import { FRAME, type Graph, leftPin, SLOT_BITS, type Texts } from '../graph'
-import { FONT_SIZE, MUTED, TEXT, TEXT_INSET } from '../scene'
+import { FONT_SIZE, MOST_DETAIL, MUTED, TEXT, TEXT_INSET } from '../scene'
 import { grown } from '@salpland/columns'
 import { Ranges, type SlotSet } from '../slots'
 import { BOLD, type Glyphs } from '../text'
@@ -76,7 +76,7 @@ export class Letters {
       const label = texts.label(row)
       const room = width - TEXT_INSET * 2
       // Both get what they need, but the detail at most half of the row.
-      const most = room * (label ? 0.55 : 1)
+      const most = room * (label ? MOST_DETAIL : 1)
       const right = width - TEXT_INSET
       const used = this.#write(node, glyphs, texts.detail(row), 0, most, top, MUTED | small, right)
       const paint = (index ? MUTED : TEXT) | small
