@@ -73,18 +73,26 @@ export function codeLens(view: EditorView, source: LensSource) {
       view.flush()
     }
   })
-  /** Finds the first mark of each line. The ends of the marks become their lines. */
-  function collect(from: number, to: number) {
+  /**
+   * Finds the mark of each line, and turns the ends of the marks into their lines. Without
+   * hidden lines, it goes from line to line, so it is for the few lines on the screen.
+   */
+  function collect(from: number, to: number, withHidden = true) {
     const { text } = model
+    if (found.from.length > 1024) found = new MarkBuffer()
     found.clear()
-    if (layout.isFolded)
+    if (withHidden || !layout.isFolded) marks.collect(text.lineStart(from), text.lineEnd(to), found)
+    else
       for (let line = from; line <= to; line = layout.moveBy(line, 1))
         marks.collect(text.lineStart(line), text.lineEnd(line), found)
-    else marks.collect(text.lineStart(from), text.lineEnd(to), found)
     let n = 0
     for (let i = 0; i < found.length; i++) {
       const line = text.lineAt(found.from[i]!)
-      if (n && found.to[n - 1] === line) continue
+      if (n && found.to[n - 1] === line) {
+        if (found.from[n - 1] !== found.from[i]) continue
+        // The text between two marks is gone, and the last one belongs to what is left.
+        n--
+      }
       found.from[n] = found.from[i]!
       found.value[n] = found.value[i]!
       found.to[n++] = line
@@ -107,7 +115,7 @@ export function codeLens(view: EditorView, source: LensSource) {
     const reposition =
       lastLeft !== horizontal.offset || lastBase !== vertical.base || lastLayout !== layout.version
     if (!reposition && start === lastFirst && end === lastEnd) return
-    const n = collect(start, end)
+    const n = collect(start, end, false)
     let changed = n !== pool.length || lastLayout < 0
     lastFirst = start
     lastEnd = end
@@ -148,13 +156,14 @@ export function codeLens(view: EditorView, source: LensSource) {
     let n = 0
     for (let i = 0; i < found.length; i++) if (!bare[found.value[i]!]) found.to[n++] = found.to[i]!
     layout.fixedBlocks(from, to, found.to.subarray(0, n), height())
-    if (found.length > 1024) found = new MarkBuffer()
   }
   // An edit can open folds before the marks have moved. It reserves everything again below.
   let { text } = model,
     { unfolded } = layout
   layout.refreshFixed = (from, to) => {
-    if (text === model.text) reserve(from, to)
+    if (text !== model.text) return
+    ;({ unfolded } = layout)
+    reserve(from, to)
   }
   const load = pause(async signal => {
     const result = await source.places(signal)
@@ -165,16 +174,17 @@ export function codeLens(view: EditorView, source: LensSource) {
     // Only the first dense result needs speculative space to anchor jumps.
     const isFirst = !marks.length && lines.length > 1
     layout.fixedBlocks(0, layout.lineCount, lines, isFirst ? height() : undefined)
-    // The server may number its rows anew, so marks are the same if they are at the same place.
-    found.clear()
-    marks.collect(0, model.text.length, found)
+    // The server may number its rows anew, and typing in front of a lens moves its mark, so
+    // lenses are the same if they are at the same line.
+    collect(0, model.text.lines - 1)
     const next = new Uint8Array(lines.length).fill(isFirst ? 0 : 1)
     for (let i = 0, j = 0; i < found.length; i++) {
-      while (positions[j]! < found.from[i]!) j++
-      if (positions[j] === found.from[i]) next[j] = bare[found.value[i]!]!
+      while (lines[j]! < found.to[i]!) j++
+      if (lines[j] === found.to[i]) next[j] = bare[found.value[i]!]!
     }
     // Without a frame since the last edit, the places of the buttons are outdated.
-    for (const slot of pool) slot.mark = lastLayout < 0 ? -1 : positions.indexOf(slot.position)
+    for (const slot of pool)
+      slot.mark = lastLayout < 0 ? -1 : lines.indexOf(model.text.lineAt(slot.position))
     lastLayout = -1
     ids = result.ids
     bare = next

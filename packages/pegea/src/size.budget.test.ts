@@ -38,7 +38,7 @@ const limits = {
   split: 1400,
   suggestions: 1250,
   peek: 1600,
-  codeLens: 2310,
+  codeLens: 2350,
   linkedEditing: 1200,
   minimap: 1300,
   overview: 2700,

@@ -552,3 +552,50 @@ it('shows no count at another line after edits in a hidden editor', async () => 
   await editor.wait()
   expect(editor.labels().toSorted()).toEqual(['2 files', '3 files', '4 files', '5 files'])
 })
+
+it('shows the count of the line that is left after deleting up to its lens', async () => {
+  using editor = placed([1, 2, 3], id => (id === 1 ? 0 : id + 1))
+  await editor.wait()
+  await editor.wait()
+  const { text } = editor.model
+  editor.insert(text.lineStart(1), '', text.lineStart(2))
+  expect(editor.labels().toSorted()).toEqual(['3 files', '4 files'])
+  expect(editor.space(1)).toBe(editor.view.lineHeight)
+})
+
+it('keeps labels and space when text is typed in front of a lens', async () => {
+  using editor = placed([1, 40, 41])
+  const { model, view } = editor
+  await editor.wait()
+  await editor.wait()
+  model.edit({
+    changes: [1, 40, 41].map(line => {
+      const from = model.text.lineStart(line)
+      return { from, to: from, insert: model.text.create('my ') }
+    })
+  })
+  view.flush()
+  await editor.wait(520)
+  expect(editor.labels()).toEqual(['2 files'])
+  model.edit({
+    changes: [2, 80].map(line => {
+      const from = model.text.lineEnd(line)
+      return { from, to: from, insert: model.text.create('\n') }
+    })
+  })
+  view.flush()
+  expect([1, 41, 42].map(editor.space)).toEqual([1, 1, 1].map(() => view.lineHeight))
+})
+
+it('does not walk the lines of a long file for an edit after unfolding', async () => {
+  using editor = placed([1, 3])
+  const { model, view } = editor
+  await editor.wait()
+  view.layout.fold(5, 3)
+  view.layout.fold(20, 3)
+  view.layout.unfold(5)
+  view.flush()
+  const walk = vi.spyOn(view.layout, 'moveBy')
+  model.edit({ changes: [{ from: 0, to: 0, insert: model.text.create('!') }] })
+  expect(walk).not.toHaveBeenCalled()
+})
