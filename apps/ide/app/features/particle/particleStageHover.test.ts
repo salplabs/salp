@@ -22,8 +22,8 @@ const guides: ParticleStageGuides = {
   editable: ['offset', 'radius', 'acceleration']
 }
 
-it('lights up a handle once when the pointer reaches it, and again when it leaves', () => {
-  const group = createParticleGuides(three, guides, 'dark')
+it.each(['mouse', 'finger'] as const)('lights up a handle once when a %s reaches it', pointer => {
+  const group = createParticleGuides(three, guides, 'dark', pointer)
   const scene = new three.Scene()
   scene.add(group)
   scene.updateMatrixWorld()
