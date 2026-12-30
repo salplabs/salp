@@ -10,7 +10,10 @@ Catena keeps card data separate from the list of things to draw.
 - **Events only write down where the pointer is.** The next frame does the work once.
 - **The graph has no texts.** Its owner answers `label(row)` and `detail(row)`, and is only asked for cards on the screen. `graph.rewrite(node)` says that the texts of a card are others now.
 - **Text is laid out when a card is seen for the first time.** Glyphs are drawn once per size, and a zoom scales the last size until the next one is ready.
-- **The DOM reuses its elements.** It builds rows only at zoom levels that display them and retains up to 64 spare cards. A clipped camera layer has 120 CSS pixels of slack on each side. Translate and scale it while it still covers the screen, then rebase at the boundary, above 1.25× or at rest. The two canvases reuse world-space paths until geometry or highlighting changes.
+- **The DOM only has elements for cards that can be read.** They are used again for other cards, and up to 64 are kept in reserve. Below a scale of 0.42, where rows are hidden, there are none: the canvas below draws the cards, with one path per color, because thousands of single rectangles cost several times as much. Selected cards are drawn last. Two other cards that overlap from far away can show the wrong header on top.
+- **Elements arrive in slices.** At most about 40 rows get theirs in one frame, those in the view first. Until then, the canvas draws the card. Frames are always on the canvas. When the camera rests, their names and those of far cards are put inside of the canvas element, where screen readers find them.
+- **Moving the camera moves one layer.** Both canvases and all elements are in it, with 120 CSS pixels of slack on each side. It is drawn again when the view leaves it, above 1.25× or at rest.
+- **The GPU gets ready before there is a graph.** `prepareGraph(font, usesGpu)` belongs where the code of an editor loads. It compiles the programs and draws the letters, 32 per frame. A graph that opens afterwards starts on the GPU at once, and the DOM does nothing. All graphs share the letters of a font. Without it, the DOM draws until the GPU is ready.
 - **Hit testing reuses the draw list.** Nodes, pins and wires outside its guaranteed bounds or awaiting a geometry edit use a full scan. A connection edit records the lowest dirty wire ID. Only the suffix starting there needs rebuilding.
 
 | File           | What it does                                                               |
@@ -28,9 +31,64 @@ Catena keeps card data separate from the list of things to draw.
 pnpm -C packages/catena test                       # tests, with a limit of 25 KiB for the engine
 pnpm -C packages/catena bench:browser --rounds=3
 pnpm -C packages/catena bench:browser --rounds=3 --dom
+node packages/catena/bench/frames.mjs [--dom]      # every single frame, from a trace
 ```
 
 The benchmark opens a browser without a window. It fails if something is slower than in `bench/limits.json`, or if a closed graph leaves memory behind. Only raise a limit as a decision of its own.
+
+## Every frame on the 4,800-card graph
+
+A 120 Hz screen leaves 8.33 ms per frame. `bench/frames.mjs` traces Chrome and
+adds up the CPU time of the main thread in each frame, so an average can't hide
+a slow one. The graph has 4,800 cards and 7,680 wires. "Before" is commit
+`3f2cc302^`. Each cell is median / p95 / worst in ms, with the number of frames
+over 8.33 ms in brackets.
+
+DOM, four browsers per version, machine load around 35:
+
+| Step             | Before                      | After                   |
+| ---------------- | --------------------------- | ----------------------- |
+| Cold open        | 2.14 / 11.22 / 11.22 (6)    | 2.32 / 6.21 / 7.33 (0)  |
+| Pan              | 0.64 / 1.38 / 3.65 (0)      | 0.54 / 1.36 / 3.10 (0)  |
+| Zoom             | 0.65 / 1.48 / 2.55 (0)      | 0.46 / 1.51 / 2.73 (0)  |
+| Drag one card    | 0.27 / 1.19 / 1.72 (0)      | 0.28 / 1.27 / 1.59 (0)  |
+| Enter overview   | 2.16 / 96.60 / 106.19 (4)   | 2.67 / 5.16 / 5.16 (0)  |
+| Pan in overview  | 4.34 / 13.29 / 26.90 (68)   | 0.45 / 1.71 / 3.96 (0)  |
+| Zoom in overview | 2.13 / 10.10 / 22.07 (33)   | 0.52 / 1.60 / 2.75 (0)  |
+| Drag in overview | 13.35 / 18.90 / 23.43 (290) | 2.53 / 3.82 / 13.59 (4) |
+| Leave overview   | 0.09 / 64.28 / 64.98 (4)    | 1.64 / 8.01 / 10.43 (1) |
+
+WebGPU, two runs of two browsers per version, load 25 to 28. Ranges span the runs:
+
+| Step           | Before               | After                           |
+| -------------- | -------------------- | ------------------------------- |
+| Cold open      | worst 10.76 to 11.87 | worst 6.54 to 7.40              |
+| Pan            | 0.38 / 0.60 / 1.29   | 0.30–0.41 / 0.50–0.62 / 1.0–1.3 |
+| Zoom           | 0.39 / 3.13 / 4.91   | 0.33–0.43 / 3.0 / 5.4–5.7       |
+| Drag one card  | 0.43 / 0.62 / 1.04   | 0.33–0.46 / 0.5–0.7 / 1.0       |
+| Enter overview | worst 5.01 to 6.74   | worst 4.17 to 6.78              |
+
+These opens call `prepareGraph` first, whose own worst frame was 7.06 ms with
+WebGPU and 4.63 ms with the DOM. Without it, the worst cold frame was 11.76 and
+9.30 ms.
+
+Not every frame fits yet:
+
+- A second set of DOM runs had a cold open of 12.60 ms, 10.01 and 14.63 ms
+  while dragging in the overview, and 20.23 and 26.42 ms when leaving it.
+- In a trace of leaving the overview, the longest tasks, up to 12.9 ms, were
+  Chrome freeing removed elements (`CppGC.SweepFinalizeEmptyPages`). The slow
+  drag frames didn't come back in seven traced drags, so their cause is unknown.
+- A WebGPU run at load 47 had single frames of 8.56 ms in a cold open, 14.58 ms
+  entering the overview and 16.68 ms zooming.
+- The engine is 26.1 KiB gzip, above its 24.9 KiB limit, so the size test fails.
+- Under load around 28, `bench/browser.mjs` exceeded five WebGPU and five DOM
+  limits. The old code wasn't run beside it, so load may be the reason. The DOM's
+  first open took 12.60 ms against 9 (16.26 against 13 in the stress graph),
+  added up over several frames.
+- Safari wasn't measured.
+
+The sections below describe the earlier passes, which measured averages.
 
 ## What changed on the 4,800-card graph
 

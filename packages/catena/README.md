@@ -25,14 +25,15 @@ _One graph with 4,788 cards, drawn with WebGPU. The blue frame on the small map 
 ## Fast, however large it gets
 
 A 120 Hz screen gives the whole application 8.33 ms per frame. With 4,800 cards
-and 7,680 wires, the graph uses **1.81 MB of JS heap and backing storage** with
-WebGPU and 1.55 MB with the DOM. Both renderers together download in **24.7 KiB gzip**.
+and 7,680 wires, the graph uses **1.42 MB of JS heap and backing storage** with
+WebGPU and 1.32 MB with the DOM. Both renderers together download in **26.1 KiB gzip**.
 
-On one Mac, a pan took 0.33 ms of main-thread work and 0.66 ms of GPU work at
-normal zoom. With every card and the minimap on screen, the GPU took 3.21 ms.
-The DOM fallback took 4.28 ms of main-thread work per frame in that overview.
-Cold opens, entering the overview and some longer pan steps still exceed a frame.
-See the [measurements and limitations](docs/how-it-works.md#what-changed-on-the-4800-card-graph)
+On one busy Mac, the main thread worked for 0.3 to 0.4 ms on a typical frame of
+a pan with WebGPU and 0.54 ms with the DOM. With every card on screen, a pan
+took the DOM 0.45 ms per frame, and entering that overview 5.2 ms at worst
+instead of 106 ms. A few frames still take longer than 8.33 ms: some cold opens,
+and about one frame per run when dragging in the DOM overview or leaving it.
+See the [measurements and limitations](docs/how-it-works.md#every-frame-on-the-4800-card-graph)
 for the fixtures, run counts and before/after results.
 
 ## It only works on what changed
@@ -43,7 +44,7 @@ for the fixtures, run counts and before/after results.
 
 The GPU keeps the card data and a list of nearby cards and wires. Moving one card inside the current margin updates 24 bytes of card data. The shader looks up the wire ends. Panning or dragging beyond the margin rebuilds the list.
 
-Without WebGPU, the DOM draws the same graph. It only has elements for the cards you see, and reuses them for others. [How Catena works](docs/how-it-works.md) walks through the parts.
+Without WebGPU, the DOM draws the same graph. It only has elements for the cards you can read, and reuses them for others. From further away, a canvas draws all cards. [How Catena works](docs/how-it-works.md) walks through the parts.
 
 ## Small, but all there
 
@@ -52,7 +53,7 @@ Without WebGPU, the DOM draws the same graph. It only has elements for the cards
 - **Everything for getting around.** Select with a rectangle, snap to the grid, pinch to zoom and jump with the small map.
 - **Your rules.** Catena knows nothing about Minecraft. What a pin means and what a new wire does is up to you.
 
-A few things are missing: you can't put comments on the canvas or bend a wire with extra points. Screen readers can't read the graph. And nobody has tried it on a real touch screen yet.
+A few things are missing: you can't put comments on the canvas or bend a wire with extra points. Screen readers find the names on the screen when the DOM draws, but can't move from card to card. And nobody has tried it on a real touch screen yet.
 
 ## Try it
 
@@ -124,5 +125,7 @@ document.body.append(view.element)
 view.measure()
 await view.useGpu() // Leave this out to draw with the DOM.
 ```
+
+Call `prepareGraph(font, true)` when your code has loaded, long before the first graph opens. It has the GPU compile its programs and draw the letters, so that opening a graph fits in a frame.
 
 Later, change the graph and call `view.invalidate()`. The next frame draws whatever changed, however many changes there were.

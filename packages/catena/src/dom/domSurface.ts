@@ -450,7 +450,7 @@ export class DomSurface implements Surface {
         (isPlain || layer === Layer.FrameBorder ? plain : kinds)[at % COLORS] ?? ''
       context.globalAlpha = OPACITY[layer]!
       // From far away, nobody can tell dashes from a line.
-      context.setLineDash(layer === Layer.Dashed && scale >= ROWS_SCALE ? DASHED : SOLID)
+      context.setLineDash(layer === Layer.Dashed && scale > 0.15 ? DASHED : SOLID)
       if (isLine) context.stroke(path)
       else context.fill(path)
     })

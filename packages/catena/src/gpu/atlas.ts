@@ -63,7 +63,7 @@ export class Atlas {
   #data = new Int32Array(512 * PLACE)
   #left = 0
   #top = 0
-  readonly #context: CanvasRenderingContext2D
+  readonly #context: OffscreenCanvasRenderingContext2D
   readonly baseline: number
   #weight = -1
 
@@ -185,10 +185,10 @@ export class Atlas {
   }
 }
 
-/** A CPU canvas for pixels that will be read back and uploaded. */
-export function readback(width: number, height: number): CanvasRenderingContext2D {
-  const canvas = document.createElement('canvas')
-  canvas.width = width
-  canvas.height = height
-  return canvas.getContext('2d', { willReadFrequently: true })!
+/**
+ * A CPU canvas for pixels that will be read back and uploaded. It is not an element, because the
+ * first one of those keeps the page busy for a whole frame.
+ */
+export function readback(width: number, height: number): OffscreenCanvasRenderingContext2D {
+  return new OffscreenCanvas(width, height).getContext('2d', { willReadFrequently: true })!
 }
