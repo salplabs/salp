@@ -17,6 +17,7 @@ import type { FormOption } from '../formSchema'
 import { ABSENT, FIELD } from '../rows'
 import type { FormView } from './formView'
 import type { PickerItem } from './picker'
+import { make } from './style'
 
 /** An editor for code that takes the place of the input. */
 export interface CodeField {
@@ -45,7 +46,8 @@ export class Field {
   private isStepping = false
   private code: CodeField | null = null
   private readonly codeSlot: HTMLElement
-  private readonly color: HTMLInputElement
+  /** Only there once somebody picks a color, because it takes the browser milliseconds. */
+  private color?: HTMLInputElement
   private group = Symbol()
   private before = ''
   /** Its lines end the way they do on Windows, which no input keeps. */
@@ -54,21 +56,14 @@ export class Field {
 
   constructor(private readonly view: FormView) {
     const owner = view.element.ownerDocument
-    this.input = owner.createElement('textarea')
-    this.input.className = 'form-field'
+    this.input = make(owner, 'textarea', 'form-field')
     this.input.rows = 1
     this.input.hidden = true
     this.input.spellcheck = false
     this.input.autocapitalize = 'off'
     this.input.setAttribute('autocomplete', 'off')
-    this.codeSlot = owner.createElement('div')
-    this.codeSlot.className = 'form-field'
+    this.codeSlot = make(owner, 'div', 'form-field')
     this.codeSlot.hidden = true
-    this.color = owner.createElement('input')
-    this.color.type = 'color'
-    this.color.className = 'form-color-input'
-    this.color.tabIndex = -1
-    this.color.setAttribute('aria-hidden', 'true')
     this.input.addEventListener('input', () => {
       this.input.removeAttribute('aria-invalid')
       if (view.picker.isOpen) view.picker.search(this.input.value)
@@ -96,7 +91,7 @@ export class Field {
   }
 
   get elements(): HTMLElement[] {
-    return [this.input, this.codeSlot, this.color]
+    return [this.input, this.codeSlot]
   }
 
   /** Edit just the body, leaving delimiters and the line ending outside the transaction. */
@@ -175,9 +170,17 @@ export class Field {
 
   /** The picker of the system changes the color while it is open, as one step for undo. */
   pickColor(row: number): void {
-    const { view, color } = this
+    const { view } = this
     const { form } = view
     this.finish(true)
+    if (!this.color) {
+      this.color = make(view.element.ownerDocument, 'input', 'form-color-input')
+      this.color.type = 'color'
+      this.color.tabIndex = -1
+      this.color.setAttribute('aria-hidden', 'true')
+      view.rowsElement.append(this.color)
+    }
+    const { color } = this
     view.activate(row, true)
     view.show(row)
     const text = String(form.value(row) ?? '')
@@ -199,7 +202,7 @@ export class Field {
   rename(row: number): void {
     const { form } = this.view
     this.finish(true)
-    if (row === NONE || form.rows.kind[row] !== FIELD || form.isItem(row)) return
+    if (!form.hasName(row)) return
     if (!form.isRemovable(form.rows.entry[row]!)) return
     this.open(row, true)
     this.before = form.nameOf(row)

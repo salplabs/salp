@@ -1,4 +1,3 @@
-import type { Tape } from '@salpland/json-source/tape'
 import type { Strings } from '@salpland/columns'
 import { isSuggested, titleOf, type FormProperty, type FormSchema } from './formSchema'
 
@@ -13,20 +12,20 @@ export class Shape {
   /** Both of them, for those who want to see everything. */
   readonly shown: number[] = []
   /** The names of the members, as the numbers that the tape has for them. */
-  private readonly keys: Int32Array
+  readonly keys: Int32Array
   /** The same numbers in their order, to find one in a few steps, and the places of these. */
   private readonly sorted: Int32Array
   private readonly places: Uint16Array
 
   constructor(
     readonly schema: FormSchema,
-    private readonly shapes: Shapes
+    names: Strings
   ) {
     const { properties } = schema
     this.keys = new Int32Array(properties.length)
     for (let index = 0; index < properties.length; index++) {
       const property = properties[index]!
-      this.keys[index] = shapes.names.id(property.name)
+      this.keys[index] = names.id(property.name)
       const isOffered = isSuggested(property)
       if (isOffered) this.suggested.push(index)
       if (property.required) this.required.push(index)
@@ -55,16 +54,6 @@ export class Shape {
     return this.property(key)?.schema ?? this.schema.dynamic?.schema ?? null
   }
 
-  /** Remembers which members a group has, for {@link has}. */
-  visit(tape: Tape, group: number): void {
-    this.shapes.visit(tape, group)
-  }
-
-  /** Whether the group that was visited last has a member. */
-  has(place: number): boolean {
-    return this.shapes.has(this.keys[place]!)
-  }
-
   matches(index: number, name: RegExp, title: RegExp): boolean {
     const property = this.schema.properties[index]!
     if (name.test(property.name)) return true
@@ -76,28 +65,12 @@ export class Shape {
 /** The kinds of groups that a form has met. */
 export class Shapes {
   private readonly shapes = new WeakMap<FormSchema, Shape>()
-  /** For each name, the last group that was looked at with such a member. */
-  private seen = new Int32Array(0)
-  private look = 0
 
-  constructor(readonly names: Strings) {}
+  constructor(private readonly names: Strings) {}
 
   of(schema: FormSchema): Shape {
     let shape = this.shapes.get(schema)
-    if (!shape) this.shapes.set(schema, (shape = new Shape(schema, this)))
+    if (!shape) this.shapes.set(schema, (shape = new Shape(schema, this.names)))
     return shape
-  }
-
-  visit(tape: Tape, group: number): void {
-    const { size } = this.names
-    if (size > this.seen.length) this.seen = new Int32Array(size + (size >> 1))
-    const { seen } = this
-    const look = ++this.look
-    const end = tape.after(group)
-    for (let at = group + 1; at < end; at = tape.after(at)) seen[tape.key(at)] = look
-  }
-
-  has(key: number): boolean {
-    return this.seen[key] === this.look
   }
 }

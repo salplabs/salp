@@ -17,6 +17,7 @@ import type { FormSchema } from '../formSchema'
 import { lineOf, previewOf } from '../formText'
 import { ABSENT, COMMENT, FIELD, PROBLEM } from '../rows'
 import type { FormView } from './formView'
+import { make, mark } from './style'
 
 const CONTROLS: string[] = []
 CONTROLS[GROUP] = 'form-group form-stacked'
@@ -54,16 +55,13 @@ export class RowElement {
   private y = -1
 
   constructor(owner: Document, id: string) {
-    this.element = owner.createElement('div')
+    this.element = make(owner, 'div', 'form-row')
     this.element.formLine = this
     this.element.id = id
-    this.element.className = 'form-row'
     this.element.setAttribute('role', 'treeitem')
     this.element.setAttribute('aria-level', '1')
-    this.name = owner.createElement('span')
-    this.name.className = 'form-name'
-    this.value = owner.createElement('span')
-    this.value.className = 'form-value'
+    this.name = make(owner, 'span', 'form-name')
+    this.value = make(owner, 'span', 'form-value')
     // Text that stays only has to be measured again when it is different.
     this.nameText = owner.createTextNode('')
     this.valueText = owner.createTextNode('')
@@ -109,8 +107,7 @@ export class RowElement {
     let isVector = false
     if (kind === FIELD && rows.detail[row]! < 0) {
       if (!this.annotation) {
-        this.annotation = element.ownerDocument.createElement('span')
-        this.annotation.className = 'form-annotation'
+        this.annotation = make(element.ownerDocument, 'span', 'form-annotation')
         element.append(this.annotation)
       }
       this.annotation.hidden = false
@@ -191,8 +188,7 @@ export class RowElement {
     }
     if (checked !== this.checked) {
       this.checked = checked
-      if (checked === null) element.removeAttribute('aria-checked')
-      else element.setAttribute('aria-checked', checked)
+      mark(element, 'aria-checked', checked)
     }
     if (label !== this.label) this.nameText.data = this.label = label
     if (isVector) this.drawParts(form, entry)
@@ -215,13 +211,11 @@ export class RowElement {
     }
     if (isOpen !== this.isOpen) {
       this.isOpen = isOpen
-      if (isOpen === null) element.removeAttribute('aria-expanded')
-      else element.setAttribute('aria-expanded', String(isOpen))
+      mark(element, 'aria-expanded', isOpen === null ? null : String(isOpen))
     }
     if (count !== this.count) {
       this.count = count
-      if (count) element.dataset.count = String(count)
-      else delete element.dataset.count
+      mark(element, 'data-count', count ? String(count) : null)
     }
   }
 
@@ -230,7 +224,7 @@ export class RowElement {
     const { parts, value } = this
     const count = tape.childCount(entry)
     while (parts.length < count) {
-      const part = value.ownerDocument.createElement('span')
+      const part = make(value.ownerDocument, 'span')
       part.dataset.part = String(parts.length)
       parts.push(part)
     }

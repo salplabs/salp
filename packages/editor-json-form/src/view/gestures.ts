@@ -3,6 +3,7 @@ import { fitted, NUMBER, rangeOf, VECTOR } from '../control'
 import type { Place } from '../formDocument'
 import { FIELD } from '../rows'
 import type { FormView } from './formView'
+import { make } from './style'
 
 /** How far a pointer moves before it is more than a click. */
 const SLACK = 4
@@ -40,11 +41,9 @@ export class Gestures {
   constructor(private readonly view: FormView) {
     const { element, rowsElement } = view
     const owner = element.ownerDocument
-    this.drop = owner.createElement('div')
-    this.drop.className = 'form-drop'
+    this.drop = make(owner, 'div', 'form-drop')
     this.drop.hidden = true
-    this.divider = owner.createElement('div')
-    this.divider.className = 'form-divider'
+    this.divider = make(owner, 'div', 'form-divider')
     rowsElement.append(this.drop, this.divider)
     element.addEventListener('pointerdown', this.onDown)
     element.addEventListener('pointermove', this.onMove)

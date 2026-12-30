@@ -65,16 +65,23 @@ async function measure(browser, url, cpu) {
   await load(url)
   const empty = await heap()
   await send('Emulation.setCPUThrottlingRate', { rate: cpu })
-  const open = async () => {
-    const { max, parts } = await traceWork(browser, () =>
-      evaluate(`bench.open(${GROUPS}, true, ${comments}).then(bench.nextFrame)`)
+  const once = async step => {
+    const { max, worst } = await traceWork(browser, () =>
+      evaluate(`bench.${step}().then(bench.nextFrame)`)
     )
-    const [first, complete] = await evaluate('bench.opening()')
-    return { median: max, p95: max, max, garbage: 0, parts, first, complete }
+    return { median: max, p95: max, max, garbage: 0, parts: worst }
   }
-  results['open, first time'] = await open()
+  const open = groups =>
+    evaluate(
+      `bench.prepare(${groups}, ${comments}), bench.open().then(bench.learn).then(bench.nextFrame)`
+    )
+  await evaluate(`bench.prepare(${GROUPS}, ${comments})`)
+  results['open, first time'] = await once('open')
+  results['schemas, first time'] = await once('schemas')
   await evaluate('bench.close(), bench.nextFrame()')
-  results['open again'] = await open()
+  results['open again'] = await once('open')
+  results['schemas again'] = await once('schemas')
+  await evaluate('bench.learn().then(bench.nextFrame)')
   await evaluate('bench.look(900), bench.nextFrame()')
   await pause(300)
   for (const action of ACTIONS) {
@@ -96,13 +103,14 @@ async function measure(browser, url, cpu) {
   await send('Emulation.setCPUThrottlingRate', { rate: 1 })
   const sizes = {}
   if (cpu === 1 && !only) {
-    await evaluate(`bench.close(), bench.open(${GROUPS}, true, ${comments}).then(bench.nextFrame)`)
+    await evaluate('bench.close()')
+    await open(GROUPS)
     sizes['memory (MB)'] = (await heap()) - empty
     await evaluate('bench.close(), bench.nextFrame()')
     // What a closed form leaves behind adds up.
     const reopen = async times => {
       for (let time = 0; time < times; time++) {
-        await evaluate('bench.open(30, true).then(bench.nextFrame)')
+        await open(30)
         await evaluate('bench.close(), bench.nextFrame()')
       }
       return heap()
@@ -147,9 +155,6 @@ await servePage(root, async url => {
         cell(of('p95'), limit[name]?.[0]),
         cell(of('max')),
         cell(of('garbage'), limit[name]?.[1], 1),
-        runs[0].results[name].complete
-          ? `first DOM ${of('first').toFixed(2)} ms, ready ${of('complete').toFixed(2)} ms`
-          : '',
         showsParts ? parts.join(', ') : ''
       )
     }

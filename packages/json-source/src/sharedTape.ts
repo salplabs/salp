@@ -33,7 +33,7 @@ export class SharedTape {
   private stop: (() => void) | undefined
 
   private constructor(private readonly document: Owner) {
-    this.tape = new Tape(document.text, this.strings, true)
+    this.tape = new Tape(document.text, this.strings)
     this.version = document.version
   }
 

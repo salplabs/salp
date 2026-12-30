@@ -189,7 +189,7 @@ it('shows any broken text, and the same as new views once it is repaired', () =>
       }
       for (const form of forms) {
         const shown = show(form)
-        form.refresh()
+        form.relist()
         expect(shown).toEqual(show(form))
       }
     }

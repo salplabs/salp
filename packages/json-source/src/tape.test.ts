@@ -6,7 +6,7 @@ import { ARRAY, NONE, STRING, Tape } from './tape'
 
 function open(source: string) {
   const document = new EditorDocument(source)
-  const tape = new Tape(document.text, new Strings(), true)
+  const tape = new Tape(document.text, new Strings())
   const tags = tape.addTags()
   const snapshot = new Snapshot(tape)
   if (!tape.isBroken) snapshot.read()
@@ -111,7 +111,7 @@ it('keeps the last structure while the text is broken', () => {
   expect(document.text.slice(tape.start(b), tape.start(b) + 3)).toBe('{ "')
   edit(at + 12, at + 12, '{}, ')
   expect(tape.isBroken).toBe(false)
-  expect(dump(tape)).toEqual(dump(new Tape(document.text, new Strings(), true)))
+  expect(dump(tape)).toEqual(dump(new Tape(document.text, new Strings())))
 })
 
 it('is the same as reading the text again after thousands of random edits', () => {
@@ -170,7 +170,7 @@ it('is the same as reading the text again after thousands of random edits', () =
     wasRead++
     // Whoever reads it can skip some edits.
     if (random(2)) expect(snapshot.read(), message).toEqual(tape.value(0))
-    expect(dump(tape), message).toEqual(dump(new Tape(document.text, new Strings(), true)))
+    expect(dump(tape), message).toEqual(dump(new Tape(document.text, new Strings())))
     for (let entry = 0; entry < tape.count; entry++) {
       let parent = entry - 1
       while (parent >= 0 && tape.after(parent) <= entry) parent--
@@ -226,7 +226,7 @@ it('follows several changes at once, and reads only the values if nothing else c
       continue
     }
     if (random(2)) expect(snapshot.read(), source).toEqual(tape.value(0))
-    expect(dump(tape), source).toEqual(dump(new Tape(document.text, new Strings(), true)))
+    expect(dump(tape), source).toEqual(dump(new Tape(document.text, new Strings())))
     if (isSafe && changes.length) {
       inPlace++
       expect(tape.damage).toMatchObject({ isSameShape: true, grown: 0 })
@@ -287,7 +287,7 @@ it('keeps the owners of many members in another order, and of the one with anoth
 
 it('indexes only real comments and follows scalar growth, structural edits and recovery', () => {
   const document = new EditorDocument('// top\n{"a":"//", /* b */ "b":[2, /*inner*/3], "c":4}//end')
-  const tape = new Tape(document.text, new Strings(), true)
+  const tape = new Tape(document.text, new Strings())
   const ranges = (t: Tape) => {
     const comments = t.comments!
     return Array.from({ length: comments.count }, (_, i) => [
@@ -299,7 +299,7 @@ it('indexes only real comments and follows scalar growth, structural edits and r
   expect(ranges(tape).map(r => r[2])).toEqual(['// top', '/* b */', '/*inner*/', '//end'])
   document.subscribe(({ after, changes }) => {
     tape.update(after, changes)
-    const fresh = new Tape(after, new Strings(), true)
+    const fresh = new Tape(after, new Strings())
     expect(tape.isBroken).toBe(fresh.isBroken)
     if (!fresh.isBroken) expect(ranges(tape)).toEqual(ranges(fresh))
   })
@@ -321,5 +321,80 @@ it('indexes only real comments and follows scalar growth, structural edits and r
   replace('// top', '/*doc*/')
   replace('//end', '')
   replace('/*nested*/', '// one\n// two\n')
-  expect(new Tape(document.text, new Strings()).comments).toBeUndefined()
+})
+
+it('finds many pointers at once like one after the other, in any order', () => {
+  const { tape, edit } = open(
+    '{"a":{"b":[1,{"c":2},3],"d/e":4,"f~g":5},"ab":6,"twice":7,"twice":[8],"":{"":9}}'
+  )
+  const pointers = [
+    '',
+    '/a',
+    '/a/b',
+    '/a/b/0',
+    '/a/b/1/c',
+    '/a/b/2',
+    '/a/b/1',
+    '/a/d~1e',
+    '/a/f~0g',
+    '/ab',
+    '/twice/0',
+    '/',
+    '/a/b/0',
+    '//'
+  ]
+  const read = (order: readonly string[]) => {
+    const values: Record<string, unknown> = {}
+    tape.findAll(order, (entry, isThere, pointer) => {
+      expect(isThere, pointer).toBe(true)
+      values[pointer] = tape.value(entry)
+    })
+    return values
+  }
+  const all = read(pointers)
+  expect(all).toMatchObject({ '/a/b/1/c': 2, '/a/b/2': 3, '/a/d~1e': 4, '/a/f~0g': 5 })
+  expect(all).toMatchObject({ '/ab': 6, '/twice/0': 8, '//': 9 })
+  expect(read(pointers.toReversed())).toEqual(all)
+  for (const pointer of pointers) expect(tape.value(tape.find(pointer))).toEqual(all[pointer])
+
+  edit(6, 6, '"new":[0],')
+  const inside = pointers.slice(2)
+  expect(read(inside)).toEqual(Object.fromEntries(inside.map(pointer => [pointer, all[pointer]])))
+})
+
+it('says how far a pointer leads that leads to nothing', () => {
+  const { tape } = open('{"a":{"b":[1,2]},"c":3}')
+  const ends: [string, string][] = []
+  const pointers = ['/a/x/y', '/a/b/2', '/a/b/-1', '/a/b/1/z', '/c/d', '/nothing', 'a', '/a/b/1']
+  tape.findAll(pointers, (entry, isThere, pointer) => {
+    expect(isThere).toBe(pointer === '/a/b/1')
+    ends.push([pointer, tape.pointer(entry)])
+  })
+  expect(ends).toEqual([
+    ['/a/x/y', '/a'],
+    ['/a/b/2', '/a/b'],
+    ['/a/b/-1', '/a/b'],
+    ['/a/b/1/z', '/a/b/1'],
+    ['/c/d', '/c'],
+    ['/nothing', ''],
+    ['a', ''],
+    ['/a/b/1', '/a/b/1']
+  ])
+  expect(tape.find('/a/b/2')).toBe(NONE)
+})
+
+it('knows the members of the object that was visited last, also after an edit', () => {
+  const { tape, edit } = open('{"a":{"x":1,"y":2},"b":{"y":3}}')
+  const key = (name: string) => tape.strings.find(name)
+  const a = tape.find('/a')
+  tape.visit(a)
+  expect([tape.has(key('x')), tape.has(key('y')), tape.has(key('b'))]).toEqual([true, true, false])
+  tape.visit(tape.find('/b'))
+  expect([tape.has(key('x')), tape.has(key('y'))]).toEqual([false, true])
+  edit(6, 12, '')
+  tape.visit(a)
+  expect([tape.has(key('x')), tape.has(key('y'))]).toEqual([false, true])
+  expect(tape.lastOf(a)).toBe(tape.find('/a/y'))
+  expect(tape.lastOf(tape.find('/a/y'))).toBe(NONE)
+  expect(tape.lastOf(0, tape.find('/b'))).toBe(tape.find('/a'))
 })

@@ -11,7 +11,7 @@ import {
   TapeReader,
   type Tags
 } from '@salpland/json-source/tape'
-import { Strings } from '@salpland/columns'
+import { grown, Strings } from '@salpland/columns'
 import { singleSelection, type Changes, type EditorDocument } from '@salpland/pegea/document'
 import { controlFor, GROUP, isVector, LIST, TEXT } from './control'
 import {
@@ -24,7 +24,6 @@ import {
 import { lineOf, typeOf, type ValueType } from './formText'
 import { humanizeKey, jsonValueType, schemaValueTypes, starterValue } from './formValues'
 import { validateDynamicKey, type FormFix, type FormIssue } from './formValidation'
-import { findIssues, type FoundIssue } from './issuePlaces'
 import { ABSENT, COMMENT, FIELD, PROBLEM, Rows } from './rows'
 import { Shapes } from './shapes'
 
@@ -91,7 +90,7 @@ export class FormDocument {
   /** Shared with everything else that shows the document. */
   readonly tape: Tape
   /** The comments of the file, if this form shows them. */
-  readonly comments: Tape['comments']
+  readonly comments: Tape['comments'] | undefined
   readonly rows = new Rows()
   /** The group whose members are listed, or the value itself if it is none. */
   root = NONE
@@ -182,9 +181,9 @@ export class FormDocument {
     this.comments = options.comments ? shared.tape.comments : undefined
     this.wasBroken = this.isBroken
     this.isFresh = !options.open
-    if (options.open) for (const pointer of options.open) this.openAt(pointer)
+    if (options.open) this.openAll(options.open)
     else this.openFirst()
-    if (this.hasRootRow) this.openAt(this.base)
+    if (this.hasRootRow) this.openAll([this.base])
     this.list()
   }
 
@@ -288,10 +287,9 @@ export class FormDocument {
     if (id !== NONE) return id
     id = this.spare.pop() ?? this.idCount++
     if (id === this.flags.length) {
-      this.flags = grownTo(this.flags, new Uint8Array(id * 2))
-      this.entries = grownTo(this.entries, new Int32Array(id * 2))
-      this.uses = grownTo(this.uses, new Int32Array(id * 2))
-      this.modelVersions = grownTo(this.modelVersions, new Int32Array(id * 2))
+      this.flags = grown(this.flags, id * 2)
+      for (const name of ['entries', 'uses', 'modelVersions'] as const)
+        this[name] = grown(this[name], id * 2)
     }
     this.flags[id] = 0
     this.models[id] = undefined
@@ -340,9 +338,10 @@ export class FormDocument {
     return this.hasFlag(entry, OPEN)
   }
 
-  private openAt(pointer: string): void {
-    const entry = this.tape.find(pointer)
-    if (entry !== NONE && this.tape.kind(entry) <= ARRAY) this.setFlag(entry, OPEN)
+  private openAll(pointers: readonly string[]): void {
+    this.tape.findAll(pointers, (entry, isThere) => {
+      if (isThere && this.tape.kind(entry) <= ARRAY) this.setFlag(entry, OPEN)
+    })
   }
 
   /** Opens groups level by level, as long as everything fits on a screen. */
@@ -625,10 +624,11 @@ export class FormDocument {
   private findProblems(): void {
     const found: Problem[] = []
     this.isUnplaced = this.isBroken
+    // Something that is missing is a problem of whatever should have it.
     if (!this.isBroken && this.issues.size)
-      findIssues(this.tape, this.issues, (entry, { issue, pointer }) =>
-        found.push({ entry, issue, pointer })
-      )
+      this.tape.findAll(this.issues.keys(), (entry, _, pointer) => {
+        for (const issue of this.issues.get(pointer)!) found.push({ entry, issue, pointer })
+      })
     this.placeProblems(found)
   }
 
@@ -821,11 +821,15 @@ export class FormDocument {
     const shape = this.shapes.of(model)
     const places = shape.suggested
     if (!places.length) return 0
-    shape.visit(tape, owner)
+    tape.visit(owner)
     let count = 0
     for (let i = 0; i < places.length; i++) {
       const place = places[i]!
-      if (!shape.has(place) && shape.matches(place, this.namePattern, this.titlePattern)) count++
+      if (
+        !tape.has(shape.keys[place]!) &&
+        shape.matches(place, this.namePattern, this.titlePattern)
+      )
+        count++
     }
     return count
   }
@@ -833,11 +837,7 @@ export class FormDocument {
   // Listing
 
   /** Lists everything again, for example after it has become read-only. */
-  refresh(): void {
-    this.relist()
-  }
-
-  private relist(): void {
+  relist(): void {
     this.list()
     this.changed(false)
   }
@@ -1069,11 +1069,11 @@ export class FormDocument {
     if (isSearch && !this.hasFlag(owner, OFFERS)) return
     const places = isSearch ? known.suggested : this.showsAll ? known.shown : known.required
     if (!places.length) return
-    known.visit(this.tape, owner)
+    this.tape.visit(owner)
     for (let i = 0; i < places.length; i++) {
       const place = places[i]!
       if (
-        !known.has(place) &&
+        !this.tape.has(known.keys[place]!) &&
         (!isSearch || known.matches(place, this.namePattern, this.titlePattern))
       )
         this.target.add(ABSENT, owner, depth, parent, place, shape)
@@ -1410,8 +1410,9 @@ export class FormDocument {
     if (!shape || tape.kind(owner) !== OBJECT) return []
     const found: Candidate[] = []
     const known = this.shapes.of(shape)
-    known.visit(tape, owner)
-    for (const place of known.suggested) if (!known.has(place)) found.push(shape.properties[place]!)
+    tape.visit(owner)
+    for (const place of known.suggested)
+      if (!tape.has(known.keys[place]!)) found.push(shape.properties[place]!)
     const { dynamic } = shape
     if (dynamic)
       for (const name of dynamic.keySuggestions)
@@ -1430,9 +1431,8 @@ export class FormDocument {
     if (!this.canEdit || owner === NONE || this.tape.kind(owner) > ARRAY) return false
     if (this.isRootFixed && owner === this.findBase()) return false
     const schema = row === undefined ? this.schemaAt(owner) : this.schemaOf(row)
-    const { maxItems } = schema?.constraints ?? {}
     if (this.tape.kind(owner) === ARRAY)
-      return maxItems === undefined || this.tape.childCount(owner) < maxItems
+      return this.tape.childCount(owner) < (schema?.constraints.max_items ?? Infinity)
     return !schema?.readOnly
   }
 
@@ -1449,19 +1449,30 @@ export class FormDocument {
     )
   }
 
+  /** Whether a row is a property with a name that is its own. */
+  hasName(row: number): boolean {
+    return row !== NONE && this.rows.kind[row] === FIELD && !this.isItem(row)
+  }
+
+  get canToggleComment(): boolean {
+    const { rows, active } = this
+    return (
+      !!this.comments &&
+      active !== NONE &&
+      this.selectedCount <= 1 &&
+      this.isEditable(active) &&
+      (rows.kind[active] === COMMENT ||
+        (this.hasName(active) && this.isRemovable(rows.entry[active]!)))
+    )
+  }
+
   /** The row to focus after toggling, or an explanation for an ambiguous comment. */
   toggleComment(): number | string {
     const { tape, rows, active } = this
-    if (!this.comments || active === NONE || this.selectedCount > 1 || !this.isEditable(active))
-      return NONE
+    if (!this.canToggleComment) return NONE
     const { text } = tape
     const entry = rows.entry[active]!
     const restore = rows.kind[active] === COMMENT
-    if (
-      !restore &&
-      (rows.kind[active] !== FIELD || this.isItem(active) || !this.isRemovable(entry))
-    )
-      return NONE
     const owner = restore ? entry : tape.parent(entry)
     const ambiguous = 'Use one complete quoted property per comment. Edit other forms in Source.'
     if (tape.kind(owner) !== OBJECT || !this.canAdd(owner))
@@ -1469,7 +1480,7 @@ export class FormDocument {
     if (this.query) return 'Clear the filter before toggling a comment.'
     // Split the wrapper between * and / so nested block terminators round trip.
     const SPLIT = '**//*/'
-    const ranges = this.comments
+    const ranges = this.comments!
     if (!restore) {
       const key = tape.key(entry)
       for (let i = owner + 1; i < tape.after(owner); i = tape.after(i))
@@ -1602,8 +1613,7 @@ export class FormDocument {
     const handle = this.handleOf(owner)
     if (!this.apply(edits.finish(), group)) return false
     const container = this.entryOf(handle)
-    let added = container + 1
-    for (let at = added; at < tape.after(container); at = tape.after(at)) added = at
+    const added = tape.lastOf(container)
     if (!this.isPaged) this.setOpen(added, true)
     this.reveal(added)
     return true
@@ -1615,8 +1625,7 @@ export class FormDocument {
     const items = this.shapeOf(list, this.schemaAt(list))?.items ?? null
     if (items) return starterValue(items)
     // Without a schema, it is of the same kind as the last one.
-    let last = NONE
-    for (let at = list + 1; at < tape.after(list); at = tape.after(at)) last = at
+    const last = tape.lastOf(list)
     if (last === NONE) return ''
     const type = typeOf(tape, last)
     return { object: {}, array: [], string: '', number: 0, boolean: false, null: null }[type]
@@ -1799,8 +1808,11 @@ export class FormDocument {
   }
 }
 
-interface Problem extends FoundIssue {
+interface Problem {
   readonly entry: number
+  readonly issue: FormIssue
+  /** Where it was reported. */
+  readonly pointer: string
 }
 
 const isWithin = (tape: Tape, entry: number, group: number) =>
@@ -1811,8 +1823,3 @@ const isSameIssue = (a: FormIssue, b: FormIssue) =>
   a.message === b.message &&
   a.severity === b.severity &&
   a.fixes?.[0]?.title === b.fixes?.[0]?.title
-
-function grownTo<T extends Uint8Array | Int32Array>(column: T, grown: T): T {
-  grown.set(column)
-  return grown
-}

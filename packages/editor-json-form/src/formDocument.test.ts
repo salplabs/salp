@@ -201,7 +201,7 @@ describe('schemas', () => {
 
   it('keeps small lists of numbers in one row', () => {
     const { form: view } = form({ size: [1, 2, 3] })
-    const three = { minItems: 3, maxItems: 3 }
+    const three = { min_items: 3, max_items: 3 }
     setModel(view, '', schema({ size: { types: ['array'], constraints: three } }))
     expect(lines(view)).toEqual(['Size'])
   })
@@ -210,7 +210,7 @@ describe('schemas', () => {
 describe('following an edit', () => {
   it('turns a list into numbers of one row, and back', () => {
     const { form: view, document } = form('{"size": [1, 2]}', { open: ['', '/size'] })
-    const pair = { minItems: 2, maxItems: 2 }
+    const pair = { min_items: 2, max_items: 2 }
     setModel(view, '', schema({ size: { types: ['array'], constraints: pair } }))
     expect(view.rows.count).toBe(1)
     const write = (from: number, to: number, insert: string) =>
@@ -531,7 +531,7 @@ const PART = {
 }
 
 describe('any order of edits', () => {
-  const pair = { types: ['array' as const], constraints: { minItems: 2, maxItems: 2 } }
+  const pair = { types: ['array' as const], constraints: { min_items: 2, max_items: 2 } }
   const inner = schema({ value: pair, max: { required: true }, a: pair, key_1: { required: true } })
   const outer = schema({ family: pair, key_2: { required: true }, key_3: {} })
   const kinds = [inner, outer, null]
@@ -609,7 +609,7 @@ describe('any order of edits', () => {
       }
       const { active } = view
       const changed = columns(view)
-      view.refresh()
+      view.relist()
       expect(changed).toEqual(columns(view))
       expect(view.active).toBe(active)
       if (!hasSchemas) {

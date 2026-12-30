@@ -34,6 +34,7 @@ type Column =
   | Int32Array<ArrayBuffer>
   | Uint32Array<ArrayBuffer>
   | Float32Array<ArrayBuffer>
+  | Uint16Array<ArrayBuffer>
   | Uint8Array<ArrayBuffer>
 
 /** A copy of a column with room for `size` entries. Doubles, so that growing is rare. */
