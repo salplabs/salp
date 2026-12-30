@@ -76,6 +76,12 @@ fn the_smallest_format_is_written() {
     check(&gray, [0, 11, 8], 18 + packets + 4096);
     let mask = |i| [mix(i, 251), mix(i, 251), mix(i, 251), (i / 64) as u8];
     check(&mask, [0, 11, 16], 18 + packets + 4096 * 2);
+    // A map with four bytes a color would be larger than two bytes a pixel.
+    let rgba: Vec<u8> = (0..256)
+        .flat_map(|i| [mix(i, 190), mix(i, 190), mix(i, 190), 128])
+        .collect();
+    let small = encode(16, &rgba);
+    assert_eq!((small[2], small.len()), (11, 18 + 16 + 512));
     // One run for each row does not pay for a map.
     let rows = |i| [(i / 64) as u8, 1, 2, 255];
     check(&rows, [0, 10, 24], 18 + 64 * 4);
@@ -101,6 +107,10 @@ fn every_pixel_format_becomes_rgba() {
         pixels(&file(3, 16, 8, &[1, 2, 3, 4])),
         [[1, 1, 1, 2], [3, 3, 3, 4]]
     );
+    // A color map that the image does not use, even an odd one, is skipped.
+    let mut unused = file(2, 24, 0, &[9, 0, 0, 255, 255, 0, 0]);
+    (unused[1], unused[5], unused[7]) = (1, 1, 7);
+    assert_eq!(pixels(&unused), [red, blue]);
     // A color map whose first color has index 5.
     let mut mapped = file(1, 8, 0, &[0, 0, 255, 255, 0, 0, 6, 5]);
     mapped[1] = 1;

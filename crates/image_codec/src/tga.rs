@@ -85,10 +85,18 @@ pub fn encode(width: u32, rgba: &[u8]) -> Vec<u8> {
     out.extend_from_slice(&(columns as u16).to_le_bytes());
     out.extend_from_slice(&(rows as u16).to_le_bytes());
     out.extend_from_slice(&[0; 2]);
+    // What a pixel takes without a color map.
+    let direct = match (gray, opaque) {
+        (true, true) => 1,
+        (true, false) => 2,
+        (false, true) if fine == 0 => 2,
+        (false, true) => 3,
+        (false, false) => 4,
+    };
     let (kind, depth) = if gray && opaque {
         packets(pixels, columns, &mut out, |[level, ..]| Some([level]));
         (11, 8)
-    } else if mapped(pixels, columns, opaque, &mut out) {
+    } else if mapped(pixels, columns, opaque, direct, &mut out) {
         (9, 8)
     } else if gray {
         packets(pixels, columns, &mut out, |[level, _, _, a]| {
@@ -118,9 +126,15 @@ pub fn encode(width: u32, rgba: &[u8]) -> Vec<u8> {
     out
 }
 
-/// Write a color map and an index for each pixel, if that is smaller than the
-/// colors themselves.
-fn mapped(pixels: &[[u8; 4]], columns: usize, opaque: bool, out: &mut Vec<u8>) -> bool {
+/// Write a color map and an index for each pixel, if that is smaller than
+/// `direct` bytes for each.
+fn mapped(
+    pixels: &[[u8; 4]],
+    columns: usize,
+    opaque: bool,
+    direct: usize,
+    out: &mut Vec<u8>,
+) -> bool {
     let size = if opaque { 3 } else { 4 };
     let mut palette = Palette {
         colors: [[0; 4]; 256],
@@ -133,7 +147,7 @@ fn mapped(pixels: &[[u8; 4]], columns: usize, opaque: bool, out: &mut Vec<u8>) -
     out.resize(start + 256 * size, 0);
     let uses = packets(pixels, columns, out, |pixel| Some([palette.place(pixel)?]));
     let count = palette.count;
-    if uses.is_none_or(|uses| count * size >= uses * (size - 1)) {
+    if uses.is_none_or(|uses| count * size >= uses * (direct - 1)) {
         out.truncate(start);
         return false;
     }
@@ -264,12 +278,12 @@ pub fn decode_into(bytes: &[u8], rgba: &mut Vec<u8>) -> Result<(u32, u32), Error
     let map_stride = usize::from(header[7]).div_ceil(8);
     let (kind, depth, descriptor) = (header[2], header[16], header[17]);
     let known = match kind & !8 {
-        1 => depth == 8 && mapped,
+        1 => depth == 8 && mapped && matches!(header[7], 15 | 16 | 24 | 32),
         2 => matches!(depth, 15 | 16 | 24 | 32),
         3 => matches!(depth, 8 | 16),
         _ => false,
     };
-    if !known || (mapped && !matches!(header[7], 15 | 16 | 24 | 32)) || width == 0 || height == 0 {
+    if !known || width == 0 || height == 0 {
         return Err(Error::Format);
     }
     let map = bytes.get(18 + usize::from(header[0])..);
