@@ -8,6 +8,7 @@ import type { EditorSessionFactoryContext, EditorSessionSetup } from './editorDe
 import { documentPathSuffix, normalizeDocumentPath } from './documentIdentity'
 import { isJsonDocumentPath } from '../lsp/documentPathKinds'
 import { materializeJson } from '@salpland/protocol'
+import { strictValueOf } from '@salpland/json-source/tape'
 
 let previewResourceSequence = 0
 
@@ -49,6 +50,7 @@ export function createSessionTools(context: EditorSessionFactoryContext) {
           identity,
           path: () => currentPath,
           parse: async source => await parse(source),
+          readValue: parser === 'json' ? strictValueOf : undefined,
           load: () => (load ?? readExternalText)(currentPath),
           revert: () => (revert ?? readExternalText)(currentPath),
           optional,

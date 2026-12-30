@@ -1,3 +1,4 @@
+import type { DraftSource } from '@salpland/ide-runtime/protocol'
 import { Accessor, createMemo, markRaw, onCleanup } from '@solidjs/signals'
 
 import { parseJsonc, parseTextureSet } from '@salpland/ide-runtime/browser'
@@ -77,8 +78,8 @@ export function useOpenedFileServices(
           if (operation.isCurrent() && bytes) listener(bytes)
         }),
       publishBinaryOverlay,
-      publishOverlay: (path: string, source: string, dirty: boolean) =>
-        publishBinaryOverlay(path, new TextEncoder().encode(source), dirty)
+      publishOverlay: (path: string, source: DraftSource, dirty: boolean) =>
+        publishBinaryOverlay(path, new TextEncoder().encode(source.toString()), dirty)
     }
   })
   const mixedReaders = createMemo(() => {
@@ -280,7 +281,7 @@ export function useOpenedFileServices(
     saveBytes: (path: string, bytes: Uint8Array) => readers().saveBytes(path, bytes),
     publishBinaryOverlay: (path: string, bytes: Uint8Array, dirty: boolean) =>
       readers().publishBinaryOverlay(path, bytes, dirty),
-    publishOverlay: (path: string, source: string, dirty: boolean) =>
+    publishOverlay: (path: string, source: DraftSource, dirty: boolean) =>
       readers().publishOverlay(path, source, dirty)
   }
 }

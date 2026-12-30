@@ -1,3 +1,4 @@
+import type { DraftSource } from '@salpland/ide-runtime/protocol'
 import { cloneJson } from '@salpland/json-source'
 import type { Changes } from '@salpland/pegea/document'
 import { replay, type FieldChange } from './runtime/geometryDraft'
@@ -178,7 +179,7 @@ export function acquireModelResource(
   animationPath: string | null,
   store: EditorResourceRegistry,
   acquireDocument: (path: string) => EditorResourceHandle<DocumentResource<unknown>>,
-  publishOverlay?: (path: string, source: string, dirty: boolean) => void | Promise<void>
+  publishOverlay?: (path: string, source: DraftSource, dirty: boolean) => void | Promise<void>
 ): EditorResourceHandle<ModelResource> {
   const moved = store
     .forPath(geometryPath)

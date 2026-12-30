@@ -1,3 +1,4 @@
+import type { DraftSource } from '@salpland/ide-runtime/protocol'
 import {
   createEffect,
   createMemo,
@@ -104,7 +105,7 @@ export function createWorkbenchWorkspace(page: EditorWorkspaceDependencies): Edi
     get webProjectRoot() {
       return editor.webRoot
     },
-    publishOverlay: (path: string, source: string, dirty: boolean) =>
+    publishOverlay: (path: string, source: DraftSource, dirty: boolean) =>
       editor.onOverlay({ path, source, dirty }),
     publishBinaryOverlay: (path: string, bytes: Uint8Array, dirty: boolean) =>
       editor.onImageOverlay({ path, bytes, dirty })

@@ -1,3 +1,4 @@
+import type { DraftSource } from '@salpland/ide-runtime/protocol'
 import { OperationRetiredError, type OperationRetirement } from '@salpland/ide-core/workspace'
 import type { OpenedProject, ProjectFileSystem } from '@salpland/ide-runtime/protocol'
 import type { IdeDocuments } from '~/composables/useIdeDocuments'
@@ -93,7 +94,7 @@ export type CaptureFileChangeNotifications = () => FileChangeNotifications
 export type FileChangeNotifications = {
   (
     path: string,
-    source: string | null,
+    source: DraftSource | null,
     options?: { emitAssetChange?: boolean; revision?: number; overlay?: boolean }
   ): Promise<void>
   batch?(

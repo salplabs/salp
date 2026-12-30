@@ -46,7 +46,9 @@ it('does not republish a pending canonical document after activation clear', asy
     const fresh = documents.getResource('fresh.json')!
     await fresh.flush()
     await fresh.commitSource('{"current":true}')
-    expect(publishOverlay).toHaveBeenCalledExactlyOnceWith('fresh.json', '{"current":true}', true)
+    expect(
+      publishOverlay.mock.calls.map(([path, source, dirty]) => [path, `${source}`, dirty])
+    ).toEqual([['fresh.json', '{"current":true}', true]])
   } finally {
     block = false
     finish?.({})

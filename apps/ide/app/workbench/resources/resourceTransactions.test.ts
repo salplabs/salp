@@ -22,7 +22,7 @@ async function fixture(limit = 100, reuse = false) {
         historyLimit: limit,
         parse: async source => source,
         onOverlay: ({ source }) => {
-          overlays.set(path, source)
+          overlays.set(path, source.toString())
         }
       })
     )

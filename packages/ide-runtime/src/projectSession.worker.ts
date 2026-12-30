@@ -31,7 +31,8 @@ import type { ServiceClient } from './serviceClient'
 import { loadWorkspaceWasm } from './wasmArtifacts'
 import { reportWorkerPanics } from './workerPanic'
 import { fromWorkerRoot, type WorkerRoot } from './workerRoots'
-import type { BuildStats, CommitPermit } from '@salpland/protocol'
+import { trackDrafts, type DraftEdit } from './sessionChanges'
+import type { BuildStats, CommitPermit, SessionChange } from '@salpland/protocol'
 
 reportWorkerPanics()
 
@@ -74,6 +75,8 @@ let serviceClient: ServiceClient | null = null
 let sessionId: string | null = null
 let rootPath: string | null = null
 let revision = 0
+/** The text of every draft that the session has, so that the page only sends what is new. */
+const drafts = new Map<string, SessionChange>()
 let phase: BuildWorkerPhase = 'idle'
 let closed = false
 let cancelled = false
@@ -118,6 +121,17 @@ function requireSession(): string {
   if (!sessionId || closed)
     throw Object.assign(new Error('Build session is not open'), { code: 'closed' })
   return sessionId
+}
+
+/** The change with the whole text, which is what the session reads. */
+function withWholeText(change: SessionChange | DraftEdit): SessionChange {
+  if (typeof change === 'string' || !('edit' in change)) return change
+  const { path, kind, edit } = change
+  const draft = drafts.get(path)
+  if (typeof draft !== 'object' || draft.source === undefined)
+    throw new Error(`There is no draft of ${path} to edit`)
+  const { source } = draft
+  return { path, kind, source: source.slice(0, edit.from) + edit.insert + source.slice(edit.to) }
 }
 
 function handleCancel(request: Extract<WorkerRequest, { type: 'cancel' }>): void {
@@ -240,6 +254,7 @@ async function dispatch(request: Incoming): Promise<void> {
         phase = 'idle'
         publicationInvalidated = false
         revision = 0
+        drafts.clear()
         rootPath = request.projectId || 'browser-project'
         registerBrowserProjectRoot(wasm, rootPath, root)
         const opened = await requireServiceClient().request({
@@ -279,14 +294,20 @@ async function dispatch(request: Incoming): Promise<void> {
           )
         }
         post({ type: 'progress', requestId, progress: { phase: 'changes-start' } })
+        const changes = request.changes.map(withWholeText)
         const result = await requireServiceClient().request({
           domain: 'build',
-          request: {
-            type: 'applyChanges',
-            sessionId: active,
-            changes: request.changes
-          }
+          request: { type: 'applyChanges', sessionId: active, changes }
         })
+        // The page does the same with the reply, so both always have the same drafts.
+        trackDrafts(
+          drafts,
+          changes.map(change =>
+            typeof change === 'string' || !change.bytes
+              ? change
+              : { path: change.path, kind: change.kind }
+          )
+        )
         revision = result.revision
         post({ type: 'progress', requestId, progress: { phase: 'changes-complete' } })
         post({ type: 'applied', requestId, delta: result })

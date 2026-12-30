@@ -991,7 +991,7 @@ describe('Texture Studio resource', () => {
       readText: async () => source,
       parseTextureSet: async value => textureSetFixture(value),
       publishOverlay: (_path, value) => {
-        overlays.push(value)
+        overlays.push(value.toString())
       },
       saveText,
       readBytes: async () => await bytes(1)

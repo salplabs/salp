@@ -1,3 +1,4 @@
+import type { DraftSource } from '@salpland/ide-runtime/protocol'
 import { whenSettled } from '~/runtime/settled'
 import {
   Context,
@@ -179,7 +180,7 @@ export function useSalpEditorWorkspace(
       subscribeProjectChanges: (listener: (path: string) => void) =>
         captured.projectResourceServices?.subscribeProjectChanges?.(listener) ?? (() => undefined),
       previewEdit: captured.projectResourceServices?.previewEdit,
-      publishOverlay: (path: string, source: string, dirty: boolean) => {
+      publishOverlay: (path: string, source: DraftSource, dirty: boolean) => {
         return publishSourceOverlay(owner, captured.publishOverlay, { path, source, dirty })
       },
       publishBinaryOverlay: (path: string, bytes: Uint8Array, dirty: boolean) =>
@@ -520,7 +521,7 @@ export function useSalpEditorWorkspace(
   async function publishSourceOverlay(
     owner: WorkspaceApi,
     publish: ProjectResourceServices['publishOverlay'],
-    payload: { path: string; source: string; dirty?: boolean }
+    payload: { path: string; source: DraftSource; dirty?: boolean }
   ) {
     const file = owner.getByPath(payload.path)
     if (file) {
@@ -532,7 +533,7 @@ export function useSalpEditorWorkspace(
       const overlayDirty = payload.dirty ?? true
       owner.openInBackground({
         path: payload.path,
-        content: payload.source,
+        content: payload.source.toString(),
         dirty: overlayDirty,
         preview: false
       })

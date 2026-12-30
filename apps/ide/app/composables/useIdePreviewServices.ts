@@ -396,11 +396,12 @@ export function useIdePreviewServices(options: IdePreviewServicesOptions) {
       }
       if (!operation.isCurrent() || notificationOptions.emitAssetChange === false) return
       if (draft) return
-      const kind = assetKindForPath(path, source)
+      const content = source?.toString()
+      const kind = assetKindForPath(path, content)
       emitAssetChange({
         path,
         kind,
-        ...(source != null && !(kind === 'texture' && source === '') ? { content: source } : {})
+        ...(content !== undefined && !(kind === 'texture' && !content) ? { content } : {})
       })
     }
     notify.batch = async (changes, notificationOptions = {}) => {

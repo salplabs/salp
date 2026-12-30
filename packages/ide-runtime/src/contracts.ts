@@ -58,13 +58,29 @@ import type {
   SourceDelta
 } from '@salpland/protocol'
 
+/** `insert` in place of the characters between two positions, in UTF-16 units. */
+export interface TextSplice {
+  readonly from: number
+  readonly to: number
+  readonly insert: string
+}
+
+/** One version of a text that is only put together as a string for those who need all of it. */
+export interface TextVersion {
+  toString(): string
+  /** What to change in an earlier version to get this one, if that is known without reading both. */
+  since(earlier: DraftSource): TextSplice | undefined
+}
+export type DraftSource = string | TextVersion
+
 /**
- * Host wire `SessionChange` plus in-process binary overlays that keep
- * `Uint8Array` payloads (no `Array.from` copies until a JSON-only boundary).
+ * Host wire `SessionChange` plus in-process overlays that keep `Uint8Array` payloads and texts as
+ * they are (no `Array.from` copies or joined strings until a boundary needs them).
  */
 export type BuildChange =
   | string
-  | (Omit<Exclude<GeneratedSessionChange, string>, 'bytes'> & {
+  | (Omit<Exclude<GeneratedSessionChange, string>, 'bytes' | 'source'> & {
+      source?: DraftSource
       kind?: ChangeKind
       bytes?: Array<number> | Uint8Array
     })

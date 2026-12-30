@@ -1,5 +1,5 @@
 import { Strings } from '@salpland/columns'
-import { changesTo, type EditorDocument, type Text, type Update } from '@salpland/pegea/document'
+import type { EditorDocument, Text, Update } from '@salpland/pegea/document'
 import type { Snapshot } from './snapshot'
 import { Tape, type Span, type Tags } from './tape'
 
@@ -101,7 +101,7 @@ export class SharedTape {
     const changes =
       edit?.base === this.version
         ? [{ from: edit.from, to: edit.to, insert: { length: edit.added } }]
-        : changesTo(tape.text, text.toString())
+        : differenceOf(tape.text, text)
     this.apply(text, changes, version)
   }
 
@@ -114,6 +114,16 @@ export class SharedTape {
     const { readers } = this
     for (let at = 0; at < readers.length; at++) readers[at]!.hear()
   }
+}
+
+/** The one place where two texts differ. Those that share chunks are told apart without a look. */
+function differenceOf(before: Text, after: Text): Span[] {
+  const shorter = Math.min(before.length, after.length)
+  const from = before.common(0, after, 0, shorter)
+  const same = before.common(before.length, after, after.length, shorter - from, true)
+  const to = before.length - same
+  const length = after.length - same - from
+  return from === to && !length ? [] : [{ from, to, insert: { length } }]
 }
 
 /** One view of a {@link SharedTape}, with numbers of its own for the entries. */

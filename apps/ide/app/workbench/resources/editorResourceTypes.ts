@@ -1,3 +1,4 @@
+import type { DraftSource } from '@salpland/ide-runtime/protocol'
 import type {
   ResourceTransaction,
   ResourceTransactions,
@@ -34,7 +35,7 @@ export type ProjectResourceServices = {
   /** Subscribe to project file changes, including live text overlays. */
   subscribeProjectChanges?: (listener: (path: string) => void) => () => void
   previewEdit?: (path: string, document: Pick<DocumentResource<unknown>, 'snapshot'>) => void
-  publishOverlay?: (path: string, source: string, dirty: boolean) => void | Promise<void>
+  publishOverlay?: (path: string, source: DraftSource, dirty: boolean) => void | Promise<void>
   publishBinaryOverlay?: (path: string, bytes: Uint8Array, dirty: boolean) => void | Promise<void>
   saveText?: (path: string, source: string) => undefined | boolean | Promise<unknown>
   saveBytes?: (path: string, bytes: Uint8Array) => undefined | boolean | Promise<unknown>
@@ -339,9 +340,11 @@ export type DocumentResourceOptions<T> = {
   identity: string
   sourcePath?: string | (() => string)
   parse: (source: string, signal?: AbortSignal) => Promise<T>
+  /** What `parse` makes of the latest text without reading all of it. Throws if it can't. */
+  readValue?: (document: EditorDocument) => T
   historyLimit?: number
   onOverlay?: (
-    overlay: { source: string; dirty: boolean },
+    overlay: { source: DraftSource; dirty: boolean },
     isCurrent?: () => boolean
   ) => void | Promise<void>
   initialSource?: string
@@ -363,6 +366,8 @@ export type ProjectDocumentResourceOptions<T> = {
   identity: string
   path: () => string
   parse: (source: string, signal?: AbortSignal) => Promise<T>
+  /** What `parse` makes of the latest text without reading all of it. Throws if it can't. */
+  readValue?: (document: EditorDocument) => T
   initialSource?: string
   initialDirty?: boolean
   /** Load the canonical project source once when this resource is created. */

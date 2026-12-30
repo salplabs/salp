@@ -1,3 +1,4 @@
+import type { DraftSource } from '@salpland/ide-runtime/protocol'
 import {
   changesTo,
   EditorDocument,
@@ -45,6 +46,7 @@ export function createProjectDocumentResource<T>(
     readonly: () => options.readonly?.() || isReadonlyResourcePath(options.path()),
     sourcePath: options.path,
     parse: options.parse,
+    readValue: options.readValue,
     initialSource: options.initialSource,
     initialDirty: options.initialDirty,
     initialRead: options.load,
@@ -367,9 +369,23 @@ function createOwnedDocumentResource<T>(
   let isParsedUsed = true
   let isParsedOutdated = false
 
+  /** The value as the structure of the document has it, which only reads what is new. */
+  function readValue(): T | undefined {
+    try {
+      const value = options.readValue?.(document)
+      if (value !== undefined) activeParse?.cancel()
+      return value
+    } catch {
+      // The parser says what is wrong.
+      return undefined
+    }
+  }
+
   async function parseDraft(): Promise<void> {
     const { revision, source } = draft
-    const result = await parseSource(source.toString())
+    const value = readValue()
+    const result =
+      value === undefined ? await parseSource(source.toString()) : { ok: true as const, value }
     if (lifecycle.isDisposed() || draft.revision !== revision || (!result.ok && result.aborted))
       return
     isParsedOutdated = false
@@ -415,7 +431,7 @@ function createOwnedDocumentResource<T>(
           if (isOverlayOutdated) {
             isOverlayOutdated = false
             // A failure stays visible as the error of the resource, and the file stays unsaved.
-            await emitOverlay(draft.source.toString(), snapshot().dirty).catch(() => undefined)
+            await emitOverlay(draft.source, snapshot().dirty).catch(() => undefined)
           }
           if (isParsedUsed) await parseDraft()
           else isParsedOutdated = true
@@ -440,9 +456,9 @@ function createOwnedDocumentResource<T>(
     }, TYPING_PAUSE_MS)
   }
 
-  async function emitOverlay(sourceValue: string, dirtyValue: boolean): Promise<void> {
+  async function emitOverlay(source: DraftSource, dirtyValue: boolean): Promise<void> {
     await lifecycle.publish(isCurrent =>
-      options.onOverlay?.({ source: sourceValue, dirty: dirtyValue }, isCurrent)
+      options.onOverlay?.({ source, dirty: dirtyValue }, isCurrent)
     )
   }
 
@@ -621,12 +637,12 @@ function createOwnedDocumentResource<T>(
   }
 
   function publishSource(): Promise<void> {
-    const sourceValue = draft.source.toString()
+    const { source } = draft
     const changed = snapshot().dirty
     const version = draft.revision
     return enqueue(
       async () => {
-        if (version === draft.revision) await emitOverlay(sourceValue, changed)
+        if (version === draft.revision) await emitOverlay(source, changed)
       },
       undefined,
       false,
@@ -662,7 +678,7 @@ function createOwnedDocumentResource<T>(
       return false
 
     writeSource(sourceValue, commitOptions, result, deferred)
-    await emitOverlay(sourceValue, snapshot().dirty)
+    await emitOverlay(draft.source, snapshot().dirty)
     return true
   }
 

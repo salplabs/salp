@@ -52,7 +52,7 @@ function documentFactory(
         initialSource: initial[path] ?? '',
         parse: async source => source,
         sourcePath: path,
-        onOverlay: ({ source, dirty }) => overlay?.(path, source, dirty),
+        onOverlay: ({ source, dirty }) => overlay?.(path, source.toString(), dirty),
         revert: async () => initial[path] ?? ''
       })
     ) as EditorResourceHandle<DocumentResource<unknown>>
@@ -114,7 +114,7 @@ describe('Model Studio resource', () => {
       store,
       factory,
       (path, source, dirty) => {
-        overlays.push({ path, source, dirty })
+        overlays.push({ path, source: source.toString(), dirty })
       }
     )
     const initial = emptyModelState(authored)
@@ -185,7 +185,7 @@ describe('Model Studio resource', () => {
       store,
       factory,
       (path, source, dirty) => {
-        overlays.push({ path, source, dirty })
+        overlays.push({ path, source: source.toString(), dirty })
       }
     )
     await handle.resource.load(

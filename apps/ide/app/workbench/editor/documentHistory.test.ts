@@ -15,7 +15,7 @@ async function open(source: string, options = {}) {
     identity: 'a.json',
     initialSource: source,
     parse,
-    onOverlay: overlay => void overlays.push(overlay),
+    onOverlay: overlay => void overlays.push({ ...overlay, source: overlay.source.toString() }),
     ...options
   })
   await resource.flush()

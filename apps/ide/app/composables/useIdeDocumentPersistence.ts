@@ -1,3 +1,4 @@
+import type { DraftSource } from '@salpland/ide-runtime/protocol'
 import {
   Accessor,
   createEffect,
@@ -88,9 +89,9 @@ export function useIdeDocumentPersistence(options: IdeDocumentPersistenceOptions
     generation: number
     operation: ProjectOperation
     notify: IdeDocumentPersistenceOptions['notifyWorkspaceFileChange']
-    notifyOverlay: (path: string, source: string) => Promise<void>
+    notifyOverlay: (path: string, source: DraftSource) => Promise<void>
   }
-  type PendingOverlay = { path: string; source: string; dirty?: boolean }
+  type PendingOverlay = { path: string; source: DraftSource; dirty?: boolean }
   type PendingImageOverlay = { path: string; bytes: Uint8Array; dirty: boolean }
   type QueuedOverlay = PendingOverlay & { scope: OverlayScope }
   type QueuedImageOverlay = PendingImageOverlay & { scope: OverlayScope }
@@ -170,7 +171,7 @@ export function useIdeDocumentPersistence(options: IdeDocumentPersistenceOptions
       notify: notify ?? options.notifyWorkspaceFileChange,
       notifyOverlay: notify
         ? (path, source) => notify(path, source, { overlay: true })
-        : options.notifyWorkspaceFileChange
+        : (path, source) => options.notifyWorkspaceFileChange(path, source.toString())
     }
   }
 

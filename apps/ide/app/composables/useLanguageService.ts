@@ -1,3 +1,4 @@
+import type { DraftSource } from '@salpland/ide-runtime/protocol'
 import {
   Accessor,
   onCleanup,
@@ -747,7 +748,7 @@ export function useLanguageService(options: UseLanguageServiceOptions) {
     await owned.client.edits.updateFileReferences(lsp.toFileUri(from), lsp.toFileUri(to))
   }
 
-  type FileChange = { path: string; source: string | null; revision?: number }
+  type FileChange = { path: string; source: DraftSource | null; revision?: number }
 
   /** Whether the server has to be told about a change that it does not follow already. */
   function needsText({ connection, client }: ReadyConnection, change: FileChange): boolean {
@@ -763,7 +764,7 @@ export function useLanguageService(options: UseLanguageServiceOptions) {
     const generation = connectGate.generation
     const ready = currentReady
     const isCurrent = () => currentProject() === project && connectGate.isCurrent(generation)
-    const notify = async (path: string, source: string | null, revision?: number) => {
+    const notify = async (path: string, source: DraftSource | null, revision?: number) => {
       if (!isCurrent()) return
       // An operation admitted during handshake may publish into that same
       // generation once it becomes ready, but never into a reconnect.
@@ -771,14 +772,18 @@ export function useLanguageService(options: UseLanguageServiceOptions) {
       const change = { path, source, revision }
       try {
         if (target && needsText(target, change))
-          await target.connection.applyWorkspaceFileChange(change)
+          await target.connection.applyWorkspaceFileChange({
+            path,
+            source: source?.toString() ?? null,
+            revision
+          })
       } catch (error) {
         if (isCurrent() && currentReady === target) throw error
       }
       if (isCurrent() && currentReady === target) indexRevision[1](++indexVersion)
     }
     return Object.assign(notify, {
-      async batch(changes: readonly FileChange[]) {
+      async batch(changes: readonly (FileChange & { source: string | null })[]) {
         if (!isCurrent()) return
         const target = ready ?? currentReady
         if (!target) return

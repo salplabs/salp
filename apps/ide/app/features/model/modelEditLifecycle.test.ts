@@ -79,7 +79,7 @@ async function setup(
         initialSource: texts[path] ?? '',
         readonly: options.readonly,
         parse: async source => source,
-        onOverlay: ({ source, dirty }) => overlay(path, source, dirty),
+        onOverlay: ({ source, dirty }) => overlay(path, source.toString(), dirty),
         save: async () => {
           await options.save?.(
             store.forPath(path).find(resource => resource.kind === 'document')!.value
@@ -88,7 +88,13 @@ async function setup(
         }
       })
     )
-  const handle = acquireModelResource(geometryPath, null, store, acquireDocument, overlay)
+  const handle = acquireModelResource(
+    geometryPath,
+    null,
+    store,
+    acquireDocument,
+    (path, source, dirty) => overlay(path, source.toString(), dirty)
+  )
   await handle.resource.load(
     createModelResourceState({
       geometry: parseGeometryDocument(geometryJson)!,

@@ -1,3 +1,4 @@
+import type { DraftSource } from '@salpland/ide-runtime/protocol'
 import type { SourcePosition } from '../../app/workbench/editor/editorRegistry'
 import type { ProfileSummary } from '~/shared/buildProfiles'
 import type { MinecraftSyncController } from '~/composables/useMinecraftSync'
@@ -347,7 +348,7 @@ export type EditorWorkspaceDependencies = {
     readonly webRoot: SalpEditorWorkspaceInput['webProjectRoot']
     onOverlay(payload: {
       path: string
-      source: string
+      source: DraftSource
       dirty: boolean
     }): ReturnType<NonNullable<SalpEditorWorkspaceInput['publishOverlay']>>
     onImageOverlay(payload: {

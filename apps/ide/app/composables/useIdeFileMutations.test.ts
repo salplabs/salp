@@ -52,7 +52,8 @@ function fixture() {
     workspace: project,
     documents,
     build: { scheduleWatchBuild: vi.fn() },
-    captureFileChangeNotifications: () => (path, source) => notifyWorkspaceFileChange(path, source),
+    captureFileChangeNotifications: () => (path, source) =>
+      notifyWorkspaceFileChange(path, source?.toString() ?? null),
     updateFileReferences,
     markProjectIndexDirty,
     refreshGitStatusQuietly: vi.fn(),
