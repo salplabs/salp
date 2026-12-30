@@ -663,7 +663,11 @@ mod tests {
         let missing = project_settings(&dir).unwrap_err().to_string();
         assert!(missing.contains("no config.json"), "{missing}");
         // One in a parent folder counts until the project has its own.
-        std::fs::write(parent.path().join("config.json"), r#"{"name":"parent","packs":{}}"#).unwrap();
+        std::fs::write(
+            parent.path().join("config.json"),
+            r#"{"name":"parent","packs":{}}"#,
+        )
+        .unwrap();
         assert_eq!(project_settings(&dir).unwrap().1.len(), 0);
         project(&dir);
         let (experiments, authored) = project_settings(&dir).unwrap();

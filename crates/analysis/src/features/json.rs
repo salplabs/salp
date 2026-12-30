@@ -633,7 +633,7 @@ impl TargetFile {
     /// A release file's text, parsed on demand: vanilla tabs are read-only,
     /// so the text the layer indexed is the text the editor shows.
     fn vanilla(vanilla: &salp_bedrock::VanillaLayer, path: &str) -> Option<Self> {
-        let source = salp_source::Revision::from(vanilla.source(path)?);
+        let source = vanilla.source(path)?;
         let document = Arc::new(salp_json::JsonDocument::parse(source.clone()));
         Some(Self {
             parsed: Some(salp_bedrock::index_queries::ParsedDocument {
