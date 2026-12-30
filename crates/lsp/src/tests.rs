@@ -963,6 +963,8 @@ fn closed_file_analysis_yields_to_typing() {
     assert_eq!(server.workspace_diagnostics.queued_and_in_flight().1, 0);
 
     // Once idle, jobs start; the next edit cancels them and requeues the files.
+    // Fast workers could finish every job within the poll that starts them.
+    server.workspace_diagnostics.hold_jobs();
     server.last_edit = None;
     let deadline = std::time::Instant::now() + Duration::from_secs(10);
     let mut in_flight = 0;
@@ -980,6 +982,7 @@ fn closed_file_analysis_yields_to_typing() {
     assert_eq!(in_flight_after, 0);
     assert!(queued >= in_flight);
     // Nothing is lost: once idle again, every file is analyzed.
+    server.workspace_diagnostics.release_jobs();
     server.last_edit = None;
     drain_published(&mut server);
     assert_eq!(server.workspace_diagnostics.queued_and_in_flight(), (0, 0));
