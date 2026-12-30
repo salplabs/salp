@@ -574,3 +574,54 @@ fn reachability_matches_the_original_search_on_bundled_schemas() {
     }
     assert!(reaching > 0);
 }
+
+/// Reads all a damaged table names, which must not panic.
+#[test]
+fn damaged_index_graphs_fail_to_load_or_stay_in_bounds() {
+    let mut catalog = BedrockCatalog::bundled().unwrap();
+    catalog.schemas = catalog.schemas.with_overrides(BTreeMap::from([(
+        "entity/main.json".into(),
+        json!({
+            "x-salp-index": {"key": "root"},
+            "definitions": {"tree": {"properties": {
+                "name": {"x-salp-index": {"key": "name"}},
+                "of": {"items": {"$ref": "#/definitions/tree"}}
+            }}},
+            "properties": {
+                "tree": {"$ref": "#/definitions/tree"},
+                "pair": {"items": [{}, {"x-salp-index": {"key": "second"}}]},
+                "keys": {"propertyNames": {"x-salp-index": {"key": "key"}}}
+            },
+            "patternProperties": {"^t": {"x-salp-index": {"key": "pattern"}}},
+            "additionalProperties": {"anyOf": [{"x-salp-index": {"key": "extra"}}]},
+            "if": {"properties": {"other": {"const": "g"}}},
+            "then": {"properties": {"other": {"x-salp-index": {"key": "then"}}}}
+        }),
+    )]));
+    let table = index_graph::compile(&catalog, [("entity", "entity/main.json")].into_iter());
+    let table = table.unwrap();
+    let document = json!({
+        "tree": {"name": "a", "of": [{"name": "b"}]}, "pair": ["c", "d"],
+        "keys": {"e": 1}, "tag": "f", "other": "g"
+    });
+    let document = salp_json::JsonDocument::parse(document.to_string());
+    let values = |table: &IndexGraphs| table.values("entity", document.root().unwrap());
+    let whole = values(&IndexGraphs::decode(&table).unwrap());
+    let keys: BTreeSet<_> = whole.iter().map(|value| &*value.cache_key).collect();
+    assert_eq!(keys.len(), 6, "{keys:?}");
+    for end in 0..table.len() {
+        assert!(IndexGraphs::decode(&table[..end]).is_err(), "{end}");
+    }
+    let mut rejected = 0;
+    for at in 0..table.len() {
+        for flip in [1, 2, 0x80, 0xff] {
+            let mut damaged = table.clone();
+            damaged[at] ^= flip;
+            match IndexGraphs::decode(&damaged) {
+                Ok(table) => drop(values(&table)),
+                Err(_) => rejected += 1,
+            }
+        }
+    }
+    assert!(rejected > table.len(), "{rejected} of {}", 4 * table.len());
+}

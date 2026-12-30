@@ -35,6 +35,8 @@ oxc = { workspace = true, features = ["ast_visit"] }
 thiserror = { workspace = true }
 
 [dev-dependencies]
+# The tests compile what the bundle compiler does.
+salp_bedrock_catalog = { workspace = true, features = ["compile"] }
 sha2.workspace = true
 criterion = { workspace = true }
 

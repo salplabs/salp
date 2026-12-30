@@ -332,7 +332,7 @@ impl<'b> Reader<'b> {
 
 impl Chunk {
     /// Whether `root` names a node of this chunk or its links.
-    pub(super) fn check_root(&self, root: Word) -> Result<(), String> {
+    pub(crate) fn check_root(&self, root: Word) -> Result<(), String> {
         let tag = Tag::of(root).ok_or("unknown root tag")?;
         match tag {
             // Inline roots have the same constraints as inline children.

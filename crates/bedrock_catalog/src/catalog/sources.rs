@@ -276,18 +276,17 @@ pub(crate) fn compile_ir(entries: &[(String, String)]) -> Result<Vec<(String, Ve
     })
 }
 
-/// What `cargo bedrock-data` records about the bundled documents, read
-/// after expansion: an expanded document no longer follows the `$ref`s it
-/// consumed.
-pub(crate) fn compile_inventory() -> crate::compiled::SchemaInventory {
-    crate::compiled::SchemaInventory {
-        reach: super::schema_reach::SchemaReach::build(
-            json_sources()
-                .iter()
-                .map(|(key, bytes)| (key.as_str(), &bytes[..])),
+/// Which of the bundled documents reach which, read after expansion: an
+/// expanded document no longer follows the `$ref`s it consumed.
+pub(super) fn reach() -> &'static super::schema_reach::SchemaReach {
+    static REACH: OnceLock<super::schema_reach::SchemaReach> = OnceLock::new();
+    REACH.get_or_init(|| {
+        let sources = json_sources().iter();
+        super::schema_reach::SchemaReach::build(
+            sources.map(|(key, bytes)| (key.as_str(), &bytes[..])),
             std::iter::empty(),
-        ),
-    }
+        )
+    })
 }
 
 #[test]

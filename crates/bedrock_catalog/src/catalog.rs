@@ -15,16 +15,19 @@ pub(crate) mod sources;
 
 pub(crate) use embedded_languages::EmbeddedLanguageSet;
 pub use embedded_languages::{EmbeddedLanguages, EmbeddedRule};
+#[cfg(any(test, feature = "compile"))]
 mod graph_storage;
 mod index_graph;
+pub(crate) use index_graph::IndexGraphs;
 #[cfg(test)]
 mod index_graph_tests;
 mod indexing;
+#[cfg(any(test, feature = "compile"))]
 mod reference_graph;
 #[cfg(any(test, feature = "compile"))]
 mod schema_graph;
+#[cfg(any(test, feature = "compile"))]
 mod schema_reach;
-pub(crate) use schema_reach::SchemaReach;
 
 mod validation;
 mod validator;
@@ -42,10 +45,6 @@ use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::hash::{Hash, Hasher};
 use std::sync::{Arc, Mutex, OnceLock};
-
-/// Each definition's compiled index graph by definition position, built by
-/// whichever caller asks first; `None` when its schema does not load.
-type IndexGraphs = Arc<OnceLock<Box<[OnceLock<Option<index_graph::IndexSchemaGraph>>]>>>;
 
 use crate::schema_ir::{self, bundle::SchemaBundle, Kind, Schema, SchemaArc};
 use crate::schema_keywords::{
@@ -1225,12 +1224,6 @@ struct EmbeddedSchemas {
     /// Projections by (document, validation), shared by every catalog
     /// instance so they outlive context changes such as an edit.
     shared: SharedCache<(usize, bool), SchemaArc>,
-    /// Compiled `x-salp-index` schema graphs, one slot per definition. They
-    /// read projected fragments, so only catalogs sharing a context share
-    /// them. Each slot compiles once: concurrent first uses wait for it
-    /// instead of compiling the same graph again.
-    index_graphs: IndexGraphs,
-    /// Which documents reach a declaration, for these sources and overrides.
     /// A test catalog's own reach over its overrides.
     #[cfg(test)]
     reach: Arc<OnceLock<schema_reach::SchemaReach>>,
@@ -1286,7 +1279,6 @@ impl EmbeddedSchemas {
             base: crate::BedrockSchemaContext::default().projection_base(),
             projected: Default::default(),
             shared: Default::default(),
-            index_graphs: Default::default(),
             #[cfg(test)]
             reach: Default::default(),
             shared_validators: Default::default(),
@@ -1311,7 +1303,6 @@ impl EmbeddedSchemas {
             base: crate::BedrockSchemaContext::default().projection_base(),
             projected: Default::default(),
             shared: Default::default(),
-            index_graphs: Default::default(),
             #[cfg(test)]
             reach: Default::default(),
             shared_validators: Default::default(),
@@ -1327,7 +1318,6 @@ impl EmbeddedSchemas {
             context,
             projected: Default::default(),
             shared: Arc::clone(&self.shared),
-            index_graphs: Default::default(),
             // This context drops overrides, which the answers count.
             #[cfg(test)]
             reach: if self.overrides.is_empty() {
@@ -1349,7 +1339,6 @@ impl EmbeddedSchemas {
             base: self.base,
             projected: Default::default(),
             shared: Arc::clone(&self.shared),
-            index_graphs: Arc::clone(&self.index_graphs),
             #[cfg(test)]
             reach: Arc::clone(&self.reach),
             shared_validators: Arc::clone(&self.shared_validators),
@@ -1479,12 +1468,13 @@ impl EmbeddedSchemas {
 
     /// Which documents reach a declaration: the bundle's, or a test
     /// catalog's over its overrides.
+    #[cfg(any(test, feature = "compile"))]
     fn reach(&self) -> &schema_reach::SchemaReach {
         #[cfg(test)]
         if !self.overrides.is_empty() {
             return self.reach.get_or_init(|| self.build_reach());
         }
-        &crate::compiled::inventory().reach
+        sources::reach()
     }
 
     #[cfg(test)]

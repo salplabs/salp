@@ -6,11 +6,14 @@
 //! so later passes in the same process read what this one compiled.
 
 use crate::schema_ir::bundle::{self, SchemaBundle};
-use serde::{de::DeserializeOwned, Deserialize, Serialize};
+use serde::de::DeserializeOwned;
+#[cfg(any(test, feature = "compile"))]
+use serde::Serialize;
 use std::sync::{Arc, OnceLock};
 
-/// Which documents reference which.
-pub const SCHEMA_INVENTORY: &str = "schema/inventory.json";
+/// Where each file definition's documents hold values to index: the graph of
+/// what leads to a declaration, copied out as it is small.
+pub const INDEX_GRAPHS: &str = "schema/indexGraphs.bin";
 /// Each file definition's embedded-language automaton and their rules, read
 /// in place.
 pub const EMBEDDED_LANGUAGES: &str = "embeddedLanguages.bin";
@@ -31,77 +34,17 @@ pub(crate) fn file_definitions(
 /// Bumped whenever an artifact's shape changes.
 const VERSION: u32 = 3;
 
-/// Facts about the bundled schema documents that only their text decides.
-#[derive(Debug, Serialize, Deserialize)]
-pub(crate) struct SchemaInventory {
-    pub(crate) reach: crate::catalog::SchemaReach,
-}
-
-/// An artifact whose tables index into themselves: decoding checks every
-/// offset and id before any query reads them.
-trait Validate {
-    fn validate(&self) -> Result<(), String> {
-        Ok(())
-    }
-}
-
-impl Validate for SchemaInventory {
-    fn validate(&self) -> Result<(), String> {
-        self.reach.validate()
-    }
-}
-
-impl Validate for crate::catalog::PreparedDefinitions {}
-
-/// Decode and validate artifact `name` of `data`.
-fn decode<T: DeserializeOwned + Validate>(
+/// Decode artifact `name` of `data`.
+fn decode<T: DeserializeOwned>(
     data: &salp_bedrock_data::BedrockData,
     name: &str,
 ) -> Result<T, String> {
-    let value: T = data
-        .decode_artifact(name, VERSION)
-        .map_err(|error| error.to_string())?;
-    value
-        .validate()
-        .map_err(|error| format!("compiled/{name}: {error}; rebuild with `cargo bedrock-data`"))?;
-    Ok(value)
+    data.decode_artifact(name, VERSION)
+        .map_err(|error| error.to_string())
 }
 
-/// One artifact, decoded from the installed bundle on first use.
-struct Slot<T> {
-    name: &'static str,
-    value: OnceLock<T>,
-}
-
-impl<T: DeserializeOwned + Validate> Slot<T> {
-    const fn new(name: &'static str) -> Self {
-        Self {
-            name,
-            value: OnceLock::new(),
-        }
-    }
-
-    /// Every bundle `cargo bedrock-data` writes carries this artifact, and
-    /// installers run [`check`] before a bundle is used, so a missing or
-    /// invalid one is a bundle built by other code and fails loudly.
-    fn get(&self) -> &T {
-        self.value.get_or_init(|| {
-            salp_bedrock_data::BedrockDataHandle::current()
-                .map_err(|error| error.to_string())
-                .and_then(|data| decode(&data, self.name))
-                .unwrap_or_else(|error| panic!("{error}"))
-        })
-    }
-
-    /// Install what the compiler just compiled. A slot a test already decoded
-    /// from the installed bundle keeps that value.
-    #[cfg(any(test, feature = "compile"))]
-    fn seed(&self, value: T) {
-        let _ = self.value.set(value);
-    }
-}
-
-static INVENTORY: Slot<SchemaInventory> = Slot::new(SCHEMA_INVENTORY);
+/// The index graphs, or seeded by the compiler.
+static INDEX: OnceLock<crate::catalog::IndexGraphs> = OnceLock::new();
 /// The embedded-language automata, in the bundle's bytes.
 static EMBEDDED: OnceLock<Arc<crate::catalog::EmbeddedLanguageSet>> = OnceLock::new();
 
@@ -156,8 +99,28 @@ fn load_schemas(
 #[cfg(test)]
 pub(crate) use crate::catalog::sources::json_sources;
 
-pub(crate) fn inventory() -> &'static SchemaInventory {
-    INVENTORY.get()
+/// Every bundle `cargo bedrock-data` writes carries this artifact, and
+/// installers run [`check`] before a bundle is used, so a missing or invalid
+/// one is a bundle built by other code and fails loudly.
+pub(crate) fn index_graphs() -> &'static crate::catalog::IndexGraphs {
+    INDEX.get_or_init(|| {
+        salp_bedrock_data::BedrockDataHandle::current()
+            .map_err(|error| error.to_string())
+            .and_then(|data| load_index_graphs(&data, crate::catalog::IndexGraphs::load))
+            .unwrap_or_else(|error| panic!("{error}"))
+    })
+}
+
+fn load_index_graphs(
+    data: &salp_bedrock_data::BedrockData,
+    read: fn(&[u8]) -> Result<crate::catalog::IndexGraphs, String>,
+) -> Result<crate::catalog::IndexGraphs, String> {
+    let bytes = data
+        .compiled(INDEX_GRAPHS)
+        .map_err(|error| error.to_string())?;
+    read(&bytes).map_err(|error| {
+        format!("compiled/{INDEX_GRAPHS}: {error}; rebuild with `cargo bedrock-data`")
+    })
 }
 
 pub(crate) fn embedded_languages(
@@ -265,9 +228,8 @@ pub fn compile() -> Result<Vec<(String, Vec<u8>)>, String> {
     }
     let catalog = crate::BedrockCatalog::seed_prepared_definitions(definitions)
         .map_err(|error| error.to_string())?;
-    let inventory = crate::catalog::sources::compile_inventory();
-    let inventory_bytes = encode(&inventory);
-    INVENTORY.seed(inventory);
+    let index_bytes = catalog.compile_index_graphs()?;
+    let _ = INDEX.set(crate::catalog::IndexGraphs::decode(&index_bytes)?);
     let embedded_bytes = catalog.compile_embedded_languages()?;
     let _ = EMBEDDED.set(Arc::new(crate::catalog::EmbeddedLanguageSet::decode(
         crate::schema_ir::Bytes::Owned(embedded_bytes.as_slice().into()),
@@ -284,10 +246,7 @@ pub fn compile() -> Result<Vec<(String, Vec<u8>)>, String> {
         .into_iter()
         .map(|(path, bytes)| (salp_bedrock_data::compiled_path(&path), bytes))
         .collect();
-    artifacts.push((
-        salp_bedrock_data::compiled_path(SCHEMA_INVENTORY),
-        inventory_bytes,
-    ));
+    artifacts.push((salp_bedrock_data::compiled_path(INDEX_GRAPHS), index_bytes));
     artifacts.push((
         salp_bedrock_data::compiled_path(EMBEDDED_LANGUAGES),
         embedded_bytes,
@@ -350,7 +309,7 @@ pub fn section(path: &str, len: usize) -> Option<String> {
 /// bundle is installed.
 pub fn check(data: &salp_bedrock_data::BedrockData) -> Result<(), String> {
     decode::<crate::catalog::PreparedDefinitions>(data, FILE_DEFINITIONS)?;
-    decode::<SchemaInventory>(data, SCHEMA_INVENTORY)?;
+    load_index_graphs(data, crate::catalog::IndexGraphs::decode)?;
     Arc::new(load_embedded(data)?).check()?;
     load_pointers(data, KNOWN_MEMBERS)?;
     load_pointers(data, NUMERIC_ORDER)?;

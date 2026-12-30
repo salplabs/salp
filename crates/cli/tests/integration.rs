@@ -886,6 +886,13 @@ fn check_data_rejects_invalid_artifacts_and_voxel_catalogs() {
         bytes.extend(automaton);
         bytes
     };
+    // Index graphs whose first definition starts in the middle of the header.
+    let unknown_root = {
+        let mut bytes = files["compiled/schema/indexGraphs.bin"].clone();
+        // Two lengths and four words come first, then its name and root.
+        bytes[20..22].copy_from_slice(&1_u16.to_le_bytes());
+        bytes
+    };
     for (path, replacement, expected) in [
         (
             "compiled/catalog/fileDefinitions.json",
@@ -898,9 +905,9 @@ fn check_data_rejects_invalid_artifacts_and_voxel_catalogs() {
             "an unknown embedded-language rule",
         ),
         (
-            "compiled/schema/inventory.json",
-            Some(r#"{"version":3,"value":{"reach":{"keys":"x","ends":[2],"reaches":[0],"edges":[],"kinds":[],"overrides":[]}}}"#.as_bytes()),
-            "key range out of bounds",
+            "compiled/schema/indexGraphs.bin",
+            Some(unknown_root.as_slice()),
+            "invalid node",
         ),
         (
             "compiled/schema/ir/index.bin",

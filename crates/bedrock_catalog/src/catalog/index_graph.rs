@@ -1,71 +1,61 @@
-//! The schema graph `x-salp-index` declarations are extracted from, compiled
-//! once per definition into flat nodes addressed by `u32` ids. References are
-//! resolved at compile time, and every node knows whether a declaration is
-//! reachable from it, so a walk never descends into instance values (such as
-//! hundreds of component groups) that cannot index anything.
-use super::graph_storage::{
-    GraphCompiler, GraphStorage, ParentEdges, ReferenceTargets, Span, NONE,
-};
+//! The declared values (`x-salp-index`) of a document. The bundle compiler
+//! follows each definition's schema and its references once, and writes only
+//! the nodes a declaration is reachable from; hosts walk that table. A walk
+//! never descends into instance values (such as hundreds of component groups)
+//! that cannot index anything.
+
+#[cfg(any(test, feature = "compile"))]
+mod compile;
+#[cfg(test)]
+pub(super) use compile::collect_document_references;
+#[cfg(any(test, feature = "compile"))]
+pub(crate) use compile::compile;
+
 use super::*;
-use crate::schema_keywords::IndexDeclaration;
+use crate::pattern::{self, Pattern};
+use crate::schema_ir::{Chunk, Word};
 use crate::SchemaIndexValue;
 use salp_json::{JsonNode, JsonObject};
-use serde::Deserialize;
 
-/// A declaration is reachable from this node.
-const MAY_INDEX: u8 = 1;
-/// Some per-key child (`propertyNames`, `properties`, `patternProperties`,
-/// `additionalProperties`) may index.
-const DESCENDS_OBJECT: u8 = 1 << 1;
-/// `additionalProperties` may index, so every key's match status matters.
-const NEEDS_MATCHED: u8 = 1 << 2;
-/// `items` (single or tuple) may index.
-const DESCENDS_ARRAY: u8 = 1 << 3;
-/// `items` is a tuple, stored in `tuple`.
-const TUPLE: u8 = 1 << 4;
-/// Only one named property can contribute an index value.
-const SINGLE_PROPERTY: u8 = 1 << 5;
+/// Bumped whenever the table's layout changes.
+const VERSION: u16 = 1;
 
-#[derive(Debug, Clone)]
-struct IndexSchemaNode {
-    flags: u8,
-    /// Cache key in `declarations`, already filtered to the walked kind.
-    declaration: u32,
-    reference: u32,
-    property_names: u32,
-    additional: u32,
-    items: u32,
-    /// Tuple `items` children in `edges`.
-    tuple: Span,
-    /// `(name, child)` pairs in `properties`, sorted by [`name_hash`].
-    properties: Span,
-    /// `(regex, child)` pairs in `patterns`; invalid patterns never match.
-    patterns: Span,
-    /// `allOf`, `anyOf` and `oneOf` children in `edges`, in that order.
-    applicators: Span,
-    /// The `if` schema in `conditions`, kept when `then` or `else` exists.
-    condition: u32,
-    then: u32,
-    otherwise: u32,
-}
+/// The parts a node has, in the order they follow its flags. A node is a
+/// place in the words, a text two words (start and length).
+///
+/// A string here is a value to index: its cache key.
+const DECLARATION: u16 = 1;
+/// The node of a `$ref`.
+const REFERENCE: u16 = 1 << 1;
+/// The node of `propertyNames`.
+const NAMES: u16 = 1 << 2;
+/// The node of `additionalProperties`. `properties` and `patternProperties`
+/// then include what cannot index, as they exclude names from this one.
+const ADDITIONAL: u16 = 1 << 3;
+/// `properties`: their count, their [`short_hash`]es in order, then each
+/// one's name and node.
+const PROPERTIES: u16 = 1 << 4;
+/// `patternProperties`: their count, then each one's pattern and node.
+const PATTERNS: u16 = 1 << 5;
+/// The node of a single `items`.
+const ITEMS: u16 = 1 << 6;
+/// The nodes of a tuple `items`: their count, then each.
+const TUPLE: u16 = 1 << 7;
+/// `allOf`, `anyOf` and `oneOf`, in that order: their count, then each node.
+const BRANCHES: u16 = 1 << 8;
+/// An `if`: its condition, then the nodes of `then` and `else`.
+const CONDITION: u16 = 1 << 9;
+const FLAGS: u16 = (1 << 10) - 1;
 
-impl IndexSchemaNode {
-    const EMPTY: Self = Self {
-        flags: 0,
-        declaration: NONE,
-        reference: NONE,
-        property_names: NONE,
-        additional: NONE,
-        items: NONE,
-        tuple: Span::EMPTY,
-        properties: Span::EMPTY,
-        patterns: Span::EMPTY,
-        applicators: Span::EMPTY,
-        condition: NONE,
-        then: NONE,
-        otherwise: NONE,
-    };
-}
+const OBJECT: u16 = NAMES | ADDITIONAL | PROPERTIES | PATTERNS;
+/// Words of a property: hash, name and node.
+const PROPERTY: usize = 4;
+
+/// A node that cannot index.
+const NONE: u16 = u16::MAX;
+/// The words before the lists of the header: the version and how many
+/// definitions, patterns and conditions there are.
+const HEADER: usize = 4;
 
 /// Names of one object mostly share a namespace prefix and differ in length
 /// or at the end, so their last eight bytes and length tell most apart. Names
@@ -83,11 +73,17 @@ pub(super) fn name_hash(name: &str) -> u32 {
     ((mixed ^ mixed >> 32).wrapping_mul(0x9e37_79b9_7f4a_7c15) >> 32) as u32
 }
 
+/// The part of a [`name_hash`] that tables keep.
+#[inline]
+fn short_hash(name: &str) -> u16 {
+    (name_hash(name) >> 16) as u16
+}
+
 /// The first of the sorted `hashes` that is not below `hash`. They spread
 /// evenly, so it is near where it would be if they did so perfectly.
 #[inline]
-fn hash_position(hashes: &[u32], hash: u32) -> usize {
-    let mut at = ((u64::from(hash) * hashes.len() as u64) >> 32) as usize;
+fn hash_position(hashes: &[u16], hash: u16) -> usize {
+    let mut at = (usize::from(hash) * hashes.len()) >> 16;
     while at > 0 && hashes[at - 1] >= hash {
         at -= 1;
     }
@@ -97,67 +93,232 @@ fn hash_position(hashes: &[u32], hash: u32) -> usize {
     at
 }
 
-/// The compiled graph for one definition. Node 0 is the definition's root.
+/// The index graphs of all definitions.
 #[derive(Debug)]
-pub(super) struct IndexSchemaGraph {
-    storage: GraphStorage<IndexSchemaNode>,
-    /// The [`name_hash`] of each of the storage's `properties`.
-    hashes: Box<[u32]>,
-    conditions: Vec<SchemaArc>,
-    declarations: Vec<Box<str>>,
+pub(crate) struct IndexGraphs {
+    /// The header, a name and root node per definition in name order, a text
+    /// per pattern, two halves of a word of `conditions` per condition, then
+    /// the nodes.
+    words: Box<[u16]>,
+    text: Box<str>,
+    patterns: Box<[Pattern]>,
+    /// The `if` schemas.
+    conditions: Chunk,
 }
 
-/// Graphs compiled in tests, by catalog address and definition.
-#[cfg(test)]
-pub(super) static COMPILED: std::sync::Mutex<Vec<(usize, String)>> =
-    std::sync::Mutex::new(Vec::new());
+/// Reads the parts of a node in order.
+#[derive(Clone, Copy)]
+struct Parts<'g> {
+    graphs: &'g IndexGraphs,
+    at: usize,
+}
 
-impl IndexSchemaGraph {
-    /// Compile the schema `root` (the raw document at `root_path`) for
-    /// declarations of `kind`. Referenced schemas use the catalog's projected
-    /// fragments, as the instance walk always has.
-    pub(super) fn compile(
-        catalog: &BedrockCatalog,
-        kind: &str,
-        root: Schema<'_>,
-        root_path: &str,
-    ) -> Self {
-        #[cfg(test)]
-        COMPILED
-            .lock()
-            .unwrap()
-            .push((std::ptr::from_ref(catalog) as usize, kind.to_owned()));
-        let reach = catalog.schemas.reach();
-        let mut compiler = Compiler {
-            catalog,
-            kind,
-            graph: Self {
-                storage: GraphStorage::new(),
-                hashes: Box::default(),
-                conditions: Vec::new(),
-                declarations: Vec::new(),
-            },
-            targets: ReferenceTargets::new(reach),
-        };
-        let document = reach
-            .id(root_path)
-            .expect("a schema that loaded is installed");
-        compiler.child(root, document);
-        while let Some((id, document, index, root)) = compiler.targets.next() {
-            let pointer = compiler.targets.pointer(document, index);
-            if let Some(schema) = root.get().pointer(pointer) {
-                compiler.fill(id, schema, document);
-            }
-        }
-        let mut graph = compiler.graph;
-        graph.mark_reachable_declarations();
-        graph
+impl<'g> Parts<'g> {
+    #[inline]
+    fn word(&mut self) -> u16 {
+        let word = self.graphs.words[self.at];
+        self.at += 1;
+        word
     }
 
-    /// Every declared value in `instance`, unsorted and possibly repeated.
-    pub(super) fn index_values(&self, instance: JsonNode<'_>) -> Vec<SchemaIndexValue> {
+    #[inline]
+    fn words(&mut self, count: usize) -> &'g [u16] {
+        let words = &self.graphs.words[self.at..self.at + count];
+        self.at += count;
+        words
+    }
+
+    /// A list of `width` words an item, after its count.
+    #[inline]
+    fn list(&mut self, width: usize) -> &'g [u16] {
+        let count = usize::from(self.word());
+        self.words(count * width)
+    }
+}
+
+impl IndexGraphs {
+    /// Read the table [`compile`] wrote, from a bundle that was checked.
+    pub(crate) fn load(bytes: &[u8]) -> Result<Self, String> {
+        Self::read(bytes, Chunk::load)
+    }
+
+    /// Read a table and check all of it.
+    pub(crate) fn decode(bytes: &[u8]) -> Result<Self, String> {
+        Self::read(bytes, Chunk::decode)
+    }
+
+    fn read(
+        bytes: &[u8],
+        chunk: fn(schema_ir::Bytes, Vec<Arc<Chunk>>) -> Result<Chunk, String>,
+    ) -> Result<Self, String> {
+        let ([count, length], rest) = bytes
+            .split_at_checked(8)
+            .map(|(head, rest)| {
+                let head = head.as_chunks().0;
+                ([0, 1].map(|at| u32::from_le_bytes(head[at]) as usize), rest)
+            })
+            .ok_or("truncated")?;
+        let (words, rest) = count
+            .checked_mul(2)
+            .and_then(|length| rest.split_at_checked(length))
+            .ok_or("truncated")?;
+        let (text, conditions) = rest.split_at_checked(length).ok_or("truncated")?;
+        let words = words.as_chunks().0.iter();
+        let mut graphs = Self {
+            words: words.map(|word| u16::from_le_bytes(*word)).collect(),
+            text: std::str::from_utf8(text)
+                .map_err(|error| error.to_string())?
+                .into(),
+            patterns: Box::default(),
+            conditions: chunk(schema_ir::Bytes::Owned(conditions.into()), Vec::new())?,
+        };
+        let nodes = graphs.nodes().ok_or("not a table of this version")?;
+        graphs.check(nodes).ok_or("invalid node")?;
+        for at in 0..graphs.count(3) {
+            graphs.conditions.check_root(graphs.condition(at))?;
+        }
+        let patterns = graphs.words[HEADER + 3 * graphs.count(1)..].as_chunks().0;
+        let compiled = patterns[..graphs.count(2)].iter().map(|text| {
+            let text = graphs.text(text);
+            pattern::compiled(text).ok_or_else(|| format!("invalid pattern {text}"))
+        });
+        graphs.patterns = compiled.collect::<Result<_, String>>()?;
+        Ok(graphs)
+    }
+
+    /// Condition `at`, a node of `conditions`.
+    fn condition(&self, at: usize) -> Word {
+        let at = HEADER + 3 * self.count(1) + 2 * (self.count(2) + at);
+        u32::from(self.words[at]) | u32::from(self.words[at + 1]) << 16
+    }
+
+    fn count(&self, field: usize) -> usize {
+        usize::from(self.words[field])
+    }
+
+    /// Where the nodes start, if this is a table of this version.
+    fn nodes(&self) -> Option<usize> {
+        if self.words.len() < HEADER || self.words[0] != VERSION {
+            return None;
+        }
+        let nodes = HEADER + 3 * self.count(1) + 2 * (self.count(2) + self.count(3));
+        (nodes <= self.words.len()).then_some(nodes)
+    }
+
+    #[inline]
+    fn text(&self, [start, length]: &[u16; 2]) -> &str {
+        let start = usize::from(*start);
+        &self.text[start..start + usize::from(*length)]
+    }
+
+    /// Whether every text lies in the text, and every node a node names is
+    /// one. All but references come after the node that names them, so walks
+    /// end.
+    fn check(&self, nodes: usize) -> Option<()> {
+        let text = |word: &[u16]| {
+            let start = usize::from(word[0]);
+            self.text.get(start..start + usize::from(word[1])).map(drop)
+        };
+        let ends = |count: usize| (count <= self.words.len()).then_some(());
+        let mut starts = vec![false; self.words.len()];
+        // `(node that names it, node)`, or no node for one that may come first.
+        let mut named = Vec::new();
+        let mut parts = Parts {
+            graphs: self,
+            at: nodes,
+        };
+        while parts.at < self.words.len() {
+            let at = parts.at;
+            starts[at] = true;
+            let flags = parts.word();
+            if flags & !FLAGS != 0 {
+                return None;
+            }
+            // The words each part has before its list, and those of an item.
+            for (part, fixed, item) in [
+                (DECLARATION, 2, 0),
+                (REFERENCE, 1, 0),
+                (NAMES, 1, 0),
+                (ADDITIONAL, 1, 0),
+                (PROPERTIES, 0, PROPERTY),
+                (PATTERNS, 0, 2),
+                (ITEMS, 1, 0),
+                (TUPLE, 0, 1),
+                (BRANCHES, 0, 1),
+                (CONDITION, 3, 0),
+            ] {
+                if flags & part == 0 {
+                    continue;
+                }
+                ends(parts.at + fixed.max(1))?;
+                let count = if item == 0 {
+                    0
+                } else {
+                    usize::from(self.words[parts.at])
+                };
+                ends(parts.at + fixed.max(1) + count * item)?;
+                let words = match item {
+                    0 => parts.words(fixed),
+                    _ => parts.list(item),
+                };
+                match part {
+                    DECLARATION => text(words)?,
+                    REFERENCE => named.push((0, words[0])),
+                    PROPERTIES => {
+                        let (hashes, properties) = words.split_at(count);
+                        if !hashes.is_sorted() {
+                            return None;
+                        }
+                        for property in properties.as_chunks::<3>().0 {
+                            text(property)?;
+                            named.push((at, property[2]));
+                        }
+                    }
+                    PATTERNS => {
+                        for [pattern, node] in words.as_chunks().0 {
+                            if usize::from(*pattern) >= self.count(2) {
+                                return None;
+                            }
+                            named.push((at, *node));
+                        }
+                    }
+                    CONDITION => {
+                        if usize::from(words[0]) >= self.count(3) {
+                            return None;
+                        }
+                        named.extend([(at, words[1]), (at, words[2])]);
+                    }
+                    _ => named.extend(words.iter().map(|node| (at, *node))),
+                }
+            }
+        }
+        let (definitions, texts) = self.words[HEADER..nodes].split_at(3 * self.count(1));
+        for definition in definitions.as_chunks::<3>().0 {
+            text(definition)?;
+            named.push((0, definition[2]));
+        }
+        let patterns = &texts.as_chunks::<2>().0[..self.count(2)];
+        patterns.iter().try_for_each(|word| text(word))?;
+        named
+            .iter()
+            .all(|&(from, node)| {
+                node == NONE
+                    || usize::from(node) > from && starts.get(usize::from(node)) == Some(&true)
+            })
+            .then_some(())
+    }
+
+    /// Every declared value in `instance`, a document of `definition`,
+    /// unsorted and possibly repeated.
+    pub(super) fn values(&self, definition: &str, instance: JsonNode<'_>) -> Vec<SchemaIndexValue> {
+        let definitions = self.words[HEADER..][..3 * self.count(1)].as_chunks().0;
+        let found = definitions
+            .binary_search_by(|[start, length, _]| self.text(&[*start, *length]).cmp(definition));
+        let Ok(found) = found else {
+            return Vec::new();
+        };
         let mut walk = Walk {
-            graph: self,
+            graphs: self,
             pointer: String::new(),
             depth: 1,
             visited: HashSet::default(),
@@ -165,238 +326,9 @@ impl IndexSchemaGraph {
             output: Vec::new(),
             pattern_children: Vec::new(),
         };
-        walk.walk(0, Instance::Value(instance));
+        let [_, _, root] = definitions[found];
+        walk.walk(root, Instance::Value(instance));
         walk.output
-    }
-
-    fn may_index(&self, id: u32) -> bool {
-        self.storage
-            .nodes
-            .get(id as usize)
-            .is_some_and(|node| node.flags & MAY_INDEX != 0)
-    }
-
-    /// Propagate from declarations to their parents, including cycles.
-    fn mark_reachable_declarations(&mut self) {
-        let parents = ParentEdges::new(self.storage.nodes.len(), |id| {
-            let node = &self.storage.nodes[id];
-            self.storage.children(
-                [
-                    node.reference,
-                    node.property_names,
-                    node.additional,
-                    node.items,
-                    node.then,
-                    node.otherwise,
-                ],
-                node.tuple,
-                node.applicators,
-                node.properties,
-                node.patterns,
-            )
-        });
-        let mut queue = self
-            .storage
-            .nodes
-            .iter()
-            .enumerate()
-            .filter(|(_, node)| node.declaration != NONE)
-            .map(|(id, _)| id as u32)
-            .collect::<Vec<_>>();
-        for id in &queue {
-            self.storage.nodes[*id as usize].flags |= MAY_INDEX;
-        }
-        while let Some(id) = queue.pop() {
-            for &parent in parents.of(id) {
-                let node = &mut self.storage.nodes[parent as usize];
-                if node.flags & MAY_INDEX == 0 {
-                    node.flags |= MAY_INDEX;
-                    queue.push(parent);
-                }
-            }
-        }
-        drop(parents);
-        // Keep only edges the instance walk can visit. An unreachable name
-        // still excludes additionalProperties when that branch indexes.
-        let properties = std::mem::take(&mut self.storage.properties);
-        let names = std::mem::take(&mut self.storage.names);
-        let mut hashes = Vec::new();
-        for id in 0..self.storage.nodes.len() {
-            let node = &self.storage.nodes[id];
-            if node.flags & MAY_INDEX == 0 {
-                continue;
-            }
-            let mut flags = 0;
-            if self.may_index(node.additional) {
-                flags |= NEEDS_MATCHED | DESCENDS_OBJECT;
-            }
-            if self.may_index(node.property_names)
-                || self.storage.patterns[node.patterns.range()]
-                    .iter()
-                    .any(|(_, child)| self.may_index(*child))
-            {
-                flags |= DESCENDS_OBJECT;
-            }
-            let start = hashes.len();
-            for &(name, child) in &properties[node.properties.range()] {
-                if flags & NEEDS_MATCHED != 0 || self.may_index(child) {
-                    let offset = self.storage.names.len();
-                    self.storage.names.push_str(&names[name.range()]);
-                    let name = Span::new(offset, self.storage.names.len());
-                    self.storage.properties.push((name, child));
-                }
-            }
-            let properties = start..self.storage.properties.len();
-            let keys = &self.storage.names;
-            let edges = &mut self.storage.properties[properties.clone()];
-            edges.sort_unstable_by_key(|(name, _)| name_hash(&keys[name.range()]));
-            hashes.extend(edges.iter().map(|(name, _)| name_hash(&keys[name.range()])));
-            if !properties.is_empty() {
-                if flags & DESCENDS_OBJECT == 0 && properties.len() == 1 {
-                    flags |= SINGLE_PROPERTY;
-                }
-                flags |= DESCENDS_OBJECT;
-            }
-            if self.may_index(node.items)
-                || self.storage.edges[node.tuple.range()]
-                    .iter()
-                    .any(|child| self.may_index(*child))
-            {
-                flags |= DESCENDS_ARRAY;
-            }
-            self.storage.nodes[id].properties = Span::new(properties.start, properties.end);
-            self.storage.nodes[id].flags |= flags;
-        }
-        self.hashes = hashes.into_boxed_slice();
-        self.storage.properties.shrink_to_fit();
-        self.storage.names.shrink_to_fit();
-    }
-}
-
-struct Compiler<'c> {
-    catalog: &'c BedrockCatalog,
-    kind: &'c str,
-    graph: IndexSchemaGraph,
-    targets: ReferenceTargets<'c>,
-}
-
-impl GraphCompiler for Compiler<'_> {
-    type Node = IndexSchemaNode;
-    const EMPTY: Self::Node = IndexSchemaNode::EMPTY;
-
-    fn storage(&mut self) -> &mut GraphStorage<Self::Node> {
-        &mut self.graph.storage
-    }
-
-    fn fill(&mut self, id: u32, schema: Schema<'_>, document: u32) {
-        let Some(object) = schema.as_object() else {
-            return;
-        };
-        let mut node = IndexSchemaNode::EMPTY;
-        if let Some(marker) = object.get("x-salp-index") {
-            if let Ok(declaration) = IndexDeclaration::deserialize(marker) {
-                // Document scope is retained by the existing per-file cache.
-                let _ = declaration.scope;
-                if declaration
-                    .kind
-                    .as_deref()
-                    .is_none_or(|declared| declared == self.kind)
-                {
-                    node.declaration = self.graph.declarations.len() as u32;
-                    self.graph.declarations.push(Box::from(&*declaration.key));
-                }
-            }
-        }
-        if let Some(reference) = object.get("$ref").and_then(Schema::as_str) {
-            node.reference = self.reference(document, reference);
-        }
-        if let Some(names) = object.get("propertyNames") {
-            node.property_names = self.child(names, document);
-        }
-        if let Some(properties) = object.get("properties").and_then(Schema::as_object) {
-            node.properties = self.property_children(properties, document);
-        }
-        if let Some(patterns) = object.get("patternProperties").and_then(Schema::as_object) {
-            node.patterns = self.pattern_children(patterns, document);
-        }
-        if let Some(child) = object.get("additionalProperties") {
-            node.additional = self.child(child, document);
-        }
-        match object.get("items").map(|items| (items, items.as_array())) {
-            Some((_, Some(items))) => {
-                node.tuple = self.array_children(items.len(), items.iter(), document);
-                node.flags |= TUPLE;
-            }
-            Some((items, None)) => node.items = self.child(items, document),
-            None => {}
-        }
-        let branches = || {
-            ["allOf", "anyOf", "oneOf"]
-                .into_iter()
-                .filter_map(|keyword| object.get(keyword).and_then(Schema::as_array))
-                .flatten()
-        };
-        node.applicators = self.array_children(branches().count(), branches(), document);
-        if let Some(condition) = object.get("if") {
-            if let Some(then) = object.get("then") {
-                node.then = self.child(then, document);
-            }
-            if let Some(otherwise) = object.get("else") {
-                node.otherwise = self.child(otherwise, document);
-            }
-            if node.then != NONE || node.otherwise != NONE {
-                node.condition = self.graph.conditions.len() as u32;
-                self.graph.conditions.push(
-                    self.catalog
-                        .schemas
-                        .own(condition)
-                        .unwrap_or_else(|| SchemaArc::from_value(&condition.to_value())),
-                );
-            }
-        }
-        self.graph.storage.nodes[id as usize] = node;
-    }
-}
-
-impl Compiler<'_> {
-    /// The node for `reference` from `document`, or [`NONE`] when it does
-    /// not resolve or its document cannot reach a declaration.
-    fn reference(&mut self, document: u32, reference: &str) -> u32 {
-        let catalog = self.catalog;
-        let storage = &mut self.graph.storage;
-        self.targets.resolve(
-            document,
-            reference,
-            |reach, target| reach.reaches(target),
-            |key| catalog.schemas.projected_arc(key, false).ok(),
-            || storage.reserve(1, IndexSchemaNode::EMPTY),
-        )
-    }
-}
-
-/// The document parts of every `$ref` in a schema; same-document references are skipped.
-#[cfg(test)]
-pub(super) fn collect_document_references<'a>(value: &'a Value, output: &mut Vec<&'a str>) {
-    match value {
-        Value::Object(object) => {
-            for (name, child) in object {
-                match (name.as_str(), child) {
-                    ("$ref", Value::String(reference)) => {
-                        let document = reference
-                            .split_once('#')
-                            .map_or(reference.as_str(), |(document, _)| document);
-                        if !document.is_empty() {
-                            output.push(document);
-                        }
-                    }
-                    _ => collect_document_references(child, output),
-                }
-            }
-        }
-        Value::Array(items) => items
-            .iter()
-            .for_each(|item| collect_document_references(item, output)),
-        _ => {}
     }
 }
 
@@ -504,20 +436,20 @@ impl<'v> super::JsonRead<'v> for Instance<'v> {
 }
 
 struct Walk<'g> {
-    graph: &'g IndexSchemaGraph,
+    graphs: &'g IndexGraphs,
     /// The current JSON pointer; segments are appended and truncated in place.
     pointer: String,
     /// Pointer segments plus one, as `pointer.split('/').count()` counts them.
     depth: usize,
     /// Reference targets entered per instance location, to stop cycles.
-    // These keys are compiler node ids and addresses in the borrowed value,
+    // These keys are places in the table and addresses in the borrowed value,
     // never authored strings. Equality still resolves hash collisions.
-    visited: salp_syntax::FastSet<(u32, (usize, bool))>,
+    visited: salp_syntax::FastSet<(u16, (usize, bool))>,
     budget: usize,
     output: Vec<SchemaIndexValue>,
     // Nested walks append beyond the parent's range, then truncate it. Reuse
     // one buffer instead of allocating for every matching object property.
-    pattern_children: Vec<u32>,
+    pattern_children: Vec<u16>,
 }
 
 impl Walk<'_> {
@@ -550,89 +482,87 @@ impl Walk<'_> {
         })
     }
 
-    fn walk(&mut self, id: u32, value: Instance<'_>) {
-        let graph = self.graph;
-        let Some(node) = graph.storage.nodes.get(id as usize) else {
-            return;
-        };
-        if node.flags & MAY_INDEX == 0 {
-            return;
-        }
-        if self.budget == 0 || self.depth > MAX_SCHEMA_PROPERTY_TRAVERSAL_DEPTH {
+    fn walk(&mut self, node: u16, value: Instance<'_>) {
+        if node == NONE || self.budget == 0 || self.depth > MAX_SCHEMA_PROPERTY_TRAVERSAL_DEPTH {
             return;
         }
         self.budget -= 1;
-        if node.declaration != NONE {
+        let graphs = self.graphs;
+        let mut parts = Parts {
+            graphs,
+            at: usize::from(node),
+        };
+        let flags = parts.word();
+        if flags & DECLARATION != 0 {
+            let key = [parts.word(), parts.word()];
             if let Some(text) = value.as_str() {
                 self.output.push(SchemaIndexValue {
                     range: None,
-                    cache_key: graph.declarations[node.declaration as usize].to_string(),
+                    cache_key: graphs.text(&key).to_owned(),
                     path: self.pointer.clone(),
                     value: text.into(),
                 });
             }
         }
-        if graph.may_index(node.reference)
-            && self.visited.insert((node.reference, value.identity()))
-        {
-            self.walk(node.reference, value);
-        }
-        if node.flags & DESCENDS_OBJECT != 0 {
-            if let Some(object) = match value {
-                Instance::Value(value) => value.as_object(),
-                Instance::Name(_) => None,
-            } {
-                self.walk_object(node, object);
+        if flags & REFERENCE != 0 {
+            let target = parts.word();
+            if self.visited.insert((target, value.identity())) {
+                self.walk(target, value);
             }
         }
-        if node.flags & DESCENDS_ARRAY != 0 {
-            if let Some(items) = match value {
-                Instance::Value(value) => value.as_array(),
-                Instance::Name(_) => None,
-            } {
-                for (index, item) in items.iter().enumerate() {
-                    let child = if node.flags & TUPLE != 0 {
-                        let tuple = &graph.storage.edges[node.tuple.range()];
-                        let Some(child) = tuple.get(index) else {
-                            break;
-                        };
-                        *child
-                    } else {
-                        node.items
-                    };
-                    if graph.may_index(child) {
-                        let len = self.enter(|pointer| {
-                            use std::fmt::Write;
-                            let _ = write!(pointer, "{index}");
-                        });
-                        self.walk(child, Instance::Value(item));
-                        self.leave(len);
-                    }
+        if flags & OBJECT != 0 {
+            let object = Object::read(flags, &mut parts);
+            if let Some(members) = value.value().and_then(JsonNode::as_object) {
+                self.walk_object(&object, members);
+            }
+        }
+        if flags & (ITEMS | TUPLE) != 0 {
+            let (tuple, item) = match flags & TUPLE {
+                0 => (None, parts.word()),
+                _ => (Some(parts.list(1)), NONE),
+            };
+            let items = value.value().and_then(JsonNode::as_array);
+            for (index, value) in items.into_iter().flatten().enumerate() {
+                let child = match tuple.map(|tuple| tuple.get(index)) {
+                    None => item,
+                    Some(Some(child)) => *child,
+                    Some(None) => break,
+                };
+                if child == NONE {
+                    continue;
                 }
+                let len = self.enter(|pointer| {
+                    use std::fmt::Write;
+                    let _ = write!(pointer, "{index}");
+                });
+                self.walk(child, Instance::Value(value));
+                self.leave(len);
             }
         }
-        for child in &graph.storage.edges[node.applicators.range()] {
-            self.walk(*child, value);
+        if flags & BRANCHES != 0 {
+            for child in parts.list(1) {
+                self.walk(*child, value);
+            }
         }
-        if node.condition != NONE && (graph.may_index(node.then) || graph.may_index(node.otherwise))
-        {
-            let condition = &graph.conditions[node.condition as usize];
-            let matches = schema_condition_matches(condition.get(), Some(value));
+        if flags & CONDITION != 0 {
+            let (condition, then, otherwise) = (parts.word(), parts.word(), parts.word());
+            let condition = graphs.condition(usize::from(condition));
+            let condition = graphs.conditions.node(condition);
+            let matches = schema_condition_matches(condition, Some(value));
             if matches != Some(false) {
-                self.walk(node.then, value);
+                self.walk(then, value);
             }
             if matches != Some(true) {
-                self.walk(node.otherwise, value);
+                self.walk(otherwise, value);
             }
         }
     }
 
-    fn walk_object(&mut self, node: &IndexSchemaNode, object: JsonObject<'_>) {
-        let graph = self.graph;
-        let properties = &graph.storage.properties[node.properties.range()];
-        if node.flags & SINGLE_PROPERTY != 0 {
-            let (key, child) = properties[0];
-            let name = &graph.storage.names[key.range()];
+    fn walk_object(&mut self, node: &Object<'_>, object: JsonObject<'_>) {
+        let graphs = self.graphs;
+        if let (&[[start, length, child]], true) = (node.properties, node.only_properties) {
+            // Only one named property can contribute a value.
+            let name = graphs.text(&[start, length]);
             if let Some(value) = object.get(name) {
                 let len = self.enter_name(name);
                 self.walk(child, Instance::Value(value));
@@ -640,56 +570,84 @@ impl Walk<'_> {
             }
             return;
         }
-        let patterns = &graph.storage.patterns[node.patterns.range()];
-        let needs_matched = node.flags & NEEDS_MATCHED != 0;
-        let names = graph.may_index(node.property_names);
-        let hashes = &graph.hashes[node.properties.range()];
+        let needs_matched = node.additional != NONE;
         for member in object.members() {
             let (name, value) = (member.key.as_str(), member.value);
-            let hash = name_hash(name);
-            let property = (hash_position(hashes, hash)..hashes.len())
-                .take_while(|at| hashes[*at] == hash)
-                .map(|at| properties[at])
-                .find(|(known, _)| graph.storage.names[known.range()] == *name)
-                .map(|(_, child)| child);
+            let hash = short_hash(name);
+            let property = (hash_position(node.hashes, hash)..node.hashes.len())
+                .take_while(|at| node.hashes[*at] == hash)
+                .map(|at| node.properties[at])
+                .find(|[start, length, _]| graphs.text(&[*start, *length]) == name)
+                .map(|[_, _, child]| child);
             let mut matched = property.is_some();
             // Skip keys no child can index before building their pointer.
             let children_start = self.pattern_children.len();
-            for (regex, child) in patterns {
-                let may = graph.may_index(*child);
-                if (may || (needs_matched && !matched)) && regex.is_match(name) {
+            for [pattern, child] in node.patterns {
+                let may = *child != NONE;
+                if (may || (needs_matched && !matched))
+                    && graphs.patterns[usize::from(*pattern)].is_match(name)
+                {
                     matched = true;
                     if may {
                         self.pattern_children.push(*child);
                     }
                 }
             }
-            let property = property.filter(|child| graph.may_index(*child));
-            let additional = (!matched && needs_matched).then_some(node.additional);
+            let property = property.unwrap_or(NONE);
+            let additional = if matched { NONE } else { node.additional };
             let children_end = self.pattern_children.len();
-            if !names
-                && property.is_none()
+            if node.names == NONE
+                && property == NONE
                 && children_start == children_end
-                && additional.is_none()
+                && additional == NONE
             {
                 continue;
             }
             let len = self.enter_name(name);
-            if names {
-                self.walk(node.property_names, Instance::Name(name));
-            }
-            if let Some(child) = property {
-                self.walk(child, Instance::Value(value));
-            }
+            self.walk(node.names, Instance::Name(name));
+            self.walk(property, Instance::Value(value));
             for index in children_start..children_end {
                 let child = self.pattern_children[index];
                 self.walk(child, Instance::Value(value));
             }
-            if let Some(child) = additional {
-                self.walk(child, Instance::Value(value));
-            }
+            self.walk(additional, Instance::Value(value));
             self.leave(len);
             self.pattern_children.truncate(children_start);
+        }
+    }
+}
+
+/// What a node says of an object's members.
+struct Object<'g> {
+    names: u16,
+    additional: u16,
+    hashes: &'g [u16],
+    properties: &'g [[u16; 3]],
+    patterns: &'g [[u16; 2]],
+    only_properties: bool,
+}
+
+impl<'g> Object<'g> {
+    fn read(flags: u16, parts: &mut Parts<'g>) -> Self {
+        let mut node = |part| match flags & part {
+            0 => NONE,
+            _ => parts.word(),
+        };
+        let (names, additional) = (node(NAMES), node(ADDITIONAL));
+        let mut list = |part, width| match flags & part {
+            0 => &[][..],
+            _ => parts.list(width),
+        };
+        let properties = list(PROPERTIES, PROPERTY);
+        let patterns = list(PATTERNS, 2).as_chunks().0;
+        let (hashes, properties) = properties.split_at(properties.len() / PROPERTY);
+        Self {
+            names,
+            additional,
+            hashes,
+            properties: properties.as_chunks().0,
+            patterns,
+            only_properties: flags & OBJECT == PROPERTIES,
         }
     }
 }

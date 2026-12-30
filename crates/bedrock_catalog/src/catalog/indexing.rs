@@ -3,10 +3,11 @@
 use super::*;
 use crate::SchemaIndexValue;
 
-use super::index_graph::IndexSchemaGraph;
+#[cfg(any(test, feature = "compile"))]
 use super::reference_graph::ReferenceSchemaGraph;
 
 /// An edge between two symbol-graph nodes.
+#[cfg(any(test, feature = "compile"))]
 type SymbolEdge = ((String, String), (String, String));
 
 impl BedrockCatalog {
@@ -15,10 +16,7 @@ impl BedrockCatalog {
         definition_id: &str,
         instance: salp_json::JsonNode<'_>,
     ) -> Vec<SchemaIndexValue> {
-        let Some(graph) = self.index_schema_graph(definition_id) else {
-            return Vec::new();
-        };
-        let mut output = graph.index_values(instance);
+        let mut output = self.declared_values(definition_id, instance);
         output.sort_by(|a, b| {
             (&a.cache_key, &a.path, &a.value).cmp(&(&b.cache_key, &b.path, &b.value))
         });
@@ -26,32 +24,29 @@ impl BedrockCatalog {
         output
     }
 
-    /// The compiled index schema graph of a definition, built on first use.
-    /// It depends on the projection context, so catalogs share it only while
-    /// they share a context.
-    fn index_schema_graph(&self, definition_id: &str) -> Option<&IndexSchemaGraph> {
-        let position = self
-            .definitions
-            .iter()
-            .position(|definition| definition.id == definition_id)?;
-        let slots = self.schemas.index_graphs.get_or_init(|| {
-            (0..self.definitions.len())
-                .map(|_| OnceLock::new())
-                .collect()
-        });
-        // The first caller loads the root and compiles; the others wait.
-        slots[position]
-            .get_or_init(|| {
-                let definition = &self.definitions[position];
-                let schema = self.schemas.raw(&definition.schema).ok()?;
-                Some(IndexSchemaGraph::compile(
-                    self,
-                    definition_id,
-                    schema,
-                    &definition.schema,
-                ))
-            })
-            .as_ref()
+    fn declared_values(
+        &self,
+        definition_id: &str,
+        instance: salp_json::JsonNode<'_>,
+    ) -> Vec<SchemaIndexValue> {
+        // Overrides have graphs of their own.
+        #[cfg(test)]
+        if !self.schemas.overrides.is_empty() {
+            let table = self.compile_index_graphs().unwrap();
+            let graphs = super::IndexGraphs::decode(&table).unwrap();
+            return graphs.values(definition_id, instance);
+        }
+        crate::compiled::index_graphs().values(definition_id, instance)
+    }
+
+    /// The table [`crate::compiled::INDEX_GRAPHS`] holds.
+    #[cfg(any(test, feature = "compile"))]
+    pub(crate) fn compile_index_graphs(&self) -> Result<Vec<u8>, String> {
+        let definitions = self.definitions.iter();
+        super::index_graph::compile(
+            self,
+            definitions.map(|definition| (&*definition.id, &*definition.schema)),
+        )
     }
 }
 
@@ -84,6 +79,7 @@ impl BedrockCatalog {
         reference_queries_from(schemas)
     }
 
+    #[cfg(any(test, feature = "compile"))]
     /// The `(kind, key)` of `kinds` each lightning-cache path of `file_type`
     /// names through a plain `x-salp-reference` (no provider or path),
     /// searched in every branch of its schema; distinct per path, with the
@@ -116,6 +112,7 @@ impl BedrockCatalog {
         ReferenceSchemaGraph::compile(self, schema, schema_path, kinds).named_at_paths(paths, kinds)
     }
 
+    #[cfg(any(test, feature = "compile"))]
     /// Edges that group a value with what it names. An `x-salp-index` key or
     /// `symbolKey` on the same schema location connects to each
     /// `x-salp-reference` target. Every target is also a node, so the defining
@@ -177,6 +174,7 @@ impl BedrockCatalog {
         edges
     }
 
+    #[cfg(any(test, feature = "compile"))]
     #[allow(clippy::too_many_arguments)]
     fn visit_symbol_node<'a>(
         &'a self,
@@ -447,39 +445,5 @@ mod tests {
             path: "/events/demo:tick".into(),
             value: "demo:tick".into()
         }));
-    }
-
-    #[test]
-    fn concurrent_first_uses_compile_a_definition_graph_once() {
-        let mut catalog = BedrockCatalog::bundled().unwrap();
-        // A fresh context starts with no compiled graphs.
-        catalog.schemas = catalog.schemas.with_overrides(BTreeMap::new());
-        // An earlier catalog may have lived at this address.
-        let address = std::ptr::from_ref(&catalog) as usize;
-        let compiled = || {
-            let log = super::super::index_graph::COMPILED.lock().unwrap();
-            log.iter()
-                .filter(|(catalog, kind)| *catalog == address && kind == "entity")
-                .count()
-        };
-        let before = compiled();
-        let threads = 8;
-        let start = std::sync::Barrier::new(threads);
-        let graphs = std::thread::scope(|scope| {
-            let handles = (0..threads)
-                .map(|_| {
-                    scope.spawn(|| {
-                        start.wait();
-                        catalog.index_schema_graph("entity").unwrap()
-                    })
-                })
-                .collect::<Vec<_>>();
-            handles
-                .into_iter()
-                .map(|handle| handle.join().unwrap())
-                .collect::<Vec<_>>()
-        });
-        assert!(graphs.iter().all(|graph| std::ptr::eq(*graph, graphs[0])));
-        assert_eq!(compiled() - before, 1);
     }
 }

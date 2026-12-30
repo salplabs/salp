@@ -1376,6 +1376,7 @@ impl<'a> Object<'a> {
         (0..self.len).map(move |member| self.key_at(member))
     }
 
+    #[cfg(any(test, feature = "compile"))]
     pub(crate) fn values(self) -> impl Iterator<Item = Schema<'a>> + Clone {
         (0..self.len).map(move |member| self.value_at(member))
     }

@@ -3138,6 +3138,7 @@ pub(crate) fn project_object<O: SchemaObject>(
                 "x-salp-index key must not be empty".into(),
             ));
         }
+        let _ = (declaration.kind, declaration.scope);
     }
     if let Some(spec) = object.value("x-salp-version").map(Cow::into_owned) {
         let range = VersionRange::deserialize(&spec).map_err(|e| error("x-salp-version", e))?;

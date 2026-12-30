@@ -9,16 +9,14 @@
 //! references are kept, so other markers (reference graphs ask for
 //! `x-salp-reference`s to some kinds) propagate the same way.
 
-#[cfg(any(test, feature = "compile"))]
 use std::ops::ControlFlow;
 
-#[cfg(any(test, feature = "compile"))]
 use salp_json::JsonSourceTokenKind;
 
 /// Documents by id (their position in key order) and whether each reaches a
 /// declaration.
-#[derive(Debug, serde::Serialize, serde::Deserialize)]
-pub(crate) struct SchemaReach {
+#[derive(Debug)]
+pub(super) struct SchemaReach {
     /// Every document key in byte order, concatenated; key `id` ends at
     /// `ends[id]` and starts where key `id - 1` ends.
     keys: String,
@@ -37,7 +35,6 @@ pub(crate) struct SchemaReach {
 impl SchemaReach {
     /// `sources` are the installed documents' texts. An override replaces a
     /// document and is assumed to declare, as test catalogs need no pruning.
-    #[cfg(any(test, feature = "compile"))]
     pub(super) fn build<'s>(
         sources: impl Iterator<Item = (&'s str, &'s [u8])>,
         overrides: impl Iterator<Item = &'s str>,
@@ -184,48 +181,6 @@ impl SchemaReach {
         reaches
     }
 
-    /// Whether every offset and id stays inside the tables, and keys and
-    /// edges are sorted as lookups assume.
-    pub(crate) fn validate(&self) -> Result<(), String> {
-        let len = self.ends.len();
-        let mut start = 0;
-        let mut previous: Option<&str> = None;
-        for &end in self.ends.iter() {
-            let end = end as usize;
-            let key = self
-                .keys
-                .get(start..end)
-                .ok_or("schema reach: key range out of bounds")?;
-            if previous.is_some_and(|previous| previous >= key) {
-                return Err("schema reach: keys out of order".into());
-            }
-            previous = Some(key);
-            start = end;
-        }
-        if start != self.keys.len() {
-            return Err("schema reach: keys do not cover their text".into());
-        }
-        if self.reaches.len() != len.div_ceil(64) {
-            return Err("schema reach: reach bits do not match the documents".into());
-        }
-        let id = |id: u32| (id as usize) < len;
-        if !self
-            .edges
-            .iter()
-            .all(|&(target, referrer)| id(target) && id(referrer))
-            || !self.edges.is_sorted()
-        {
-            return Err("schema reach: invalid edges".into());
-        }
-        if !self.kinds.iter().all(|(_, document)| id(*document)) || !self.kinds.is_sorted() {
-            return Err("schema reach: invalid kinds".into());
-        }
-        if !self.overrides.iter().all(|&document| id(document)) {
-            return Err("schema reach: invalid overrides".into());
-        }
-        Ok(())
-    }
-
     /// How many documents there are; ids are below this.
     pub(super) fn len(&self) -> usize {
         self.ends.len()
@@ -260,7 +215,6 @@ impl SchemaReach {
     }
 }
 
-#[cfg(any(test, feature = "compile"))]
 /// What scanning one share of the documents found.
 #[derive(Default)]
 struct Scanned {
@@ -270,7 +224,6 @@ struct Scanned {
     overrides: Vec<u32>,
 }
 
-#[cfg(any(test, feature = "compile"))]
 /// `scan(share, shares)` for every share of `count` documents, on one
 /// thread per share where the host has threads. Lexing every document is
 /// most of the build, and the warmup threads that asked for it wait meanwhile.
@@ -304,7 +257,6 @@ fn in_shares<T: Send>(count: usize, scan: &(impl Fn(usize, usize) -> T + Sync)) 
     vec![scan(0, 1)]
 }
 
-#[cfg(any(test, feature = "compile"))]
 /// The document part of every `$ref` member whose value is a string, read
 /// from `source`'s tokens; same-document references are skipped. Strings are
 /// decoded into `scratch` only when they hold an escape.
@@ -350,7 +302,6 @@ pub(super) fn for_each_document_reference(
     });
 }
 
-#[cfg(any(test, feature = "compile"))]
 /// The string value of every `kind` member, read from `source`'s tokens.
 /// A reference's kind is one; others only keep a document from being pruned.
 fn for_each_kind(source: &str, scratch: &mut String, mut visit: impl FnMut(&str)) {
@@ -377,7 +328,6 @@ fn for_each_kind(source: &str, scratch: &mut String, mut visit: impl FnMut(&str)
     });
 }
 
-#[cfg(any(test, feature = "compile"))]
 /// Whether the string token at `range` is `"$ref"`. Spelled with escapes it
 /// is longer than the six bytes of the plain spelling and starts with `$` or
 /// an escape, so only such a token is decoded.
@@ -390,7 +340,6 @@ fn names_reference(source: &str, range: std::ops::Range<usize>, scratch: &mut St
     }
 }
 
-#[cfg(any(test, feature = "compile"))]
 /// The text of the string token at `range`, decoded into `scratch` when it
 /// holds an escape.
 fn decoded<'a>(source: &'a str, range: std::ops::Range<usize>, scratch: &'a mut String) -> &'a str {
