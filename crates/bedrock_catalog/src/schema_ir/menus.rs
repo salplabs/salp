@@ -128,6 +128,9 @@ pub(crate) struct Table {
     /// miss before it reads the name; every letter where it has others.
     letters: Box<[u32]>,
     records: Box<[Row]>,
+    /// The place of each record's name among all names here and in the common
+    /// chunk, for this chunk's records and for the common one's.
+    ranks: [Box<[u32]>; 2],
     /// Markdown description and sort text of the records with [`RARE`].
     rare: Box<[(u32, [Word; 2])]>,
     /// Record, node and document of the records with [`LIVE`].
@@ -576,6 +579,7 @@ impl Table {
             list_ends: list_ends.into(),
             entries: Box::new([]),
             records,
+            ranks: Default::default(),
             rare,
             lives,
             masks: masks.into(),
@@ -584,14 +588,14 @@ impl Table {
             text_ends: text_ends.into(),
             texts: packed.at,
         };
-        table.sort(chunk, &mut entries);
+        table.ranks = table.rank_names(chunk);
+        table.sort(&mut entries);
         table.entries = entries.into();
         Ok(table)
     }
 
-    /// Puts each list of `entries` in the order of its names.
-    fn sort(&self, chunk: &Chunk, entries: &mut [u32]) {
-        // Sorted once, names compare as numbers after.
+    /// Sorts all names once, so that they compare as numbers after.
+    fn rank_names(&self, chunk: &Chunk) -> [Box<[u32]>; 2] {
         let common = chunk.links().first().and_then(|common| common.menus());
         let own = self
             .records
@@ -621,8 +625,13 @@ impl Table {
             last = name;
             ranks[usize::from(record & COMMON != 0)][(record & RECORD) as usize] = rank;
         }
+        ranks.map(Vec::into_boxed_slice)
+    }
+
+    /// Puts each list of `entries` in the order of its names.
+    fn sort(&self, entries: &mut [u32]) {
         let rank = |entry: u32| {
-            let ranks = &ranks[usize::from(entry & COMMON != 0)];
+            let ranks = &self.ranks[usize::from(entry & COMMON != 0)];
             ranks.get((entry & RECORD) as usize).copied().unwrap_or(0)
         };
         let mut start = 0;
@@ -740,6 +749,15 @@ impl<'a> Menus<'a> {
     pub(crate) fn mask_has(self, mask: u32, band: usize) -> bool {
         let row = mask as usize * self.table.mask_words;
         self.table.masks[row + band / 32] >> (band % 32) & 1 != 0
+    }
+
+    /// The place of a record's name among those of this chunk and the common
+    /// one; `record` has [`COMMON`] if it is of the latter.
+    #[inline]
+    pub(crate) fn rank(self, record: u32) -> u32 {
+        // The common chunk has no other one.
+        let is_linked = record & COMMON != 0 && !self.chunk.links().is_empty();
+        self.table.ranks[usize::from(is_linked)][(record & RECORD) as usize]
     }
 
     pub(crate) fn letters(self) -> &'a [u32] {

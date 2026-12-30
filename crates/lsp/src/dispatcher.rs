@@ -521,9 +521,9 @@ impl Dispatcher {
         }
     }
 
-    /// Completion handles point at one document version; a new version
-    /// invalidates them. Semantic-token results survive edits because the
-    /// next delta request names the previous version's result id.
+    /// Drop what resolves the items of earlier menus. An edit keeps it: a menu
+    /// of properties is filtered while its name is typed, and other items are
+    /// stale by their document version.
     pub(crate) fn forget_completions(&mut self, uri: &str) {
         self.completion_origins
             .retain(|_, (origin, _)| origin.uri != uri);

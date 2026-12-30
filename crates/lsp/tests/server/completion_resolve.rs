@@ -88,7 +88,7 @@ fn stale_completion_resolve_returns_the_original_item() {
         "textDocument/didChange",
         json!({
             "textDocument": { "uri": MANIFEST_JSON_URI, "version": 2 },
-            "contentChanges": [{ "text": "{\n  \"format_version\": \"1.21.0\"\n}" }]
+            "contentChanges": [{ "text": "{ \"format_version\": \"1.21.0\" }" }]
         }),
     ));
     let resolved = server.handle(request(21, "completionItem/resolve", item.clone()));
@@ -249,6 +249,29 @@ fn script_items_carry_a_handle_and_stay_resolvable_while_typing() {
     ));
     let forgotten = server.handle_deferred(request(4, "completionItem/resolve", item.clone()));
     assert_eq!(forgotten[0]["result"], item);
+}
+
+/// Clients filter a list of properties while its name gets longer, and still
+/// show what each does.
+#[test]
+fn properties_stay_resolvable_while_their_name_is_typed() {
+    let (mut server, list) = property_menu(json!([]), "{\n  \n}", true);
+    let items = list.as_array().unwrap();
+    let item = items.iter().find(|it| it["label"] == "format_version");
+    let item = item.unwrap().clone();
+    server.handle_deferred(notification(
+        "textDocument/didChange",
+        json!({
+            "textDocument":{"uri":MANIFEST_JSON_URI,"version":2},
+            "contentChanges":[{"text":"{\n  \"form\"\n}"}]
+        }),
+    ));
+    let resolved = server.handle_deferred(request(3, "completionItem/resolve", item));
+    let documentation = &resolved[0]["result"]["documentation"]["value"];
+    let text = documentation
+        .as_str()
+        .unwrap_or_else(|| panic!("{resolved:?}"));
+    assert!(text.contains("format_version"));
 }
 
 fn property_menu(defaults: Value, source: &str, encoded: bool) -> (Dispatcher, Value) {

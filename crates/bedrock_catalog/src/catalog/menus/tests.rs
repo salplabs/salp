@@ -243,7 +243,8 @@ fn compiled_menus_offer_what_the_walk_finds() {
     let catalog = BedrockCatalog::bundled().unwrap();
     let (places, versions) = catalog.menu_places();
     let contexts = contexts();
-    let (next, menus, compared) = (
+    let (next, menus, compared, longest) = (
+        AtomicUsize::new(0),
         AtomicUsize::new(0),
         AtomicUsize::new(0),
         AtomicUsize::new(0),
@@ -308,6 +309,7 @@ fn compiled_menus_offer_what_the_walk_finds() {
                     }
                 }
                 compared.fetch_add(1, Ordering::Relaxed);
+                longest.fetch_max(all.len(), Ordering::Relaxed);
                 if object.is_some() {
                     continue;
                 }
@@ -365,4 +367,6 @@ fn compiled_menus_offer_what_the_walk_finds() {
         catalogs.len(),
         compared.into_inner()
     );
+    // Editors get 512 at once, and ask again for each letter of a longer list.
+    assert!(longest.into_inner() <= 512);
 }

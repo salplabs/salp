@@ -46,7 +46,24 @@ impl Analysis {
         Some((items.into_vec(), is_incomplete))
     }
 
-    /// `item`, which the request `origin` offered, with documentation.
+    /// Whether `item` of the request `origin` can still get documentation.
+    pub fn can_resolve_completion_item(
+        &self,
+        origin: &CompletionOrigin,
+        item: &CompletionItem,
+    ) -> bool {
+        self.document(&origin.uri).is_some_and(|document| {
+            // Typing on narrows a list of properties without another request.
+            // The place it was made for is still in the name then.
+            document.version == origin.version
+                || document.language == Language::Json
+                    && item.kind == Some(lsp_types::CompletionItemKind::PROPERTY)
+                    && is_in_property_name(document, origin.position)
+        })
+    }
+
+    /// `item`, which the request `origin` offered, with documentation. Ask
+    /// [`Self::can_resolve_completion_item`] first.
     pub fn resolve_completion_item(
         &self,
         origin: &CompletionOrigin,
@@ -56,9 +73,6 @@ impl Analysis {
         let Some(document) = self.document(&origin.uri) else {
             return item;
         };
-        if document.version != origin.version {
-            return item;
-        }
         // The item is complete apart from its documentation, which the schema
         // has by name. Functions come from embedded providers and use the
         // documentation-aware path below.
@@ -151,6 +165,16 @@ impl Analysis {
         resolved.data = item.data;
         resolved
     }
+}
+
+/// Whether a menu at `position` completes the name of a property.
+fn is_in_property_name(document: &crate::documents::Document, position: Position) -> bool {
+    let snapshot = document.effective_snapshot();
+    let source = snapshot.source.as_ref();
+    let offset = snapshot.line_index.offset(source.len(), position);
+    snapshot.json_index().is_some_and(|index| {
+        crate::completion::schema_property_replace_range(source, offset, index).is_some()
+    })
 }
 
 /// The item in a regenerated list that `item` came from. A project change

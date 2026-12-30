@@ -269,6 +269,23 @@ it('narrows a complete list of names behind their namespace without asking', asy
   expect(requests()).toBe(1)
 })
 
+it('asks again when something else in the object changes, and not for the word', async () => {
+  const { type, answer, requests, shown, model } = await open('{ "": 1, "cow": 2 }', { caret: 3 })
+  type('c')
+  await answer([{ label: 'cat' }, { label: 'cap' }])
+  type('a')
+  expect(requests()).toBe(1)
+  // Someone else renames the other member.
+  const at = model.text.toString().indexOf('cow')
+  model.edit({ changes: [{ from: at, to: at + 3, insert: model.text.create('cat') }] })
+  expect(requests()).toBe(2)
+  expect(shown()).toEqual(['cap', 'cat'])
+  await answer([{ label: 'cap' }, { label: 'cow' }])
+  expect(shown()).toEqual(['cap'])
+  type('p')
+  expect(requests()).toBe(2)
+})
+
 it.each([
   ['the list is incomplete', 'm', 'inecraft:', { isIncomplete: true }, '{ "" }'],
   ['no name goes on like that', 'p', ':', {}, '{ "" }'],

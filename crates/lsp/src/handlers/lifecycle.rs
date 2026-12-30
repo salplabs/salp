@@ -96,7 +96,6 @@ impl Dispatcher {
     /// Stop what works on the text before the edit. The edit would wait for
     /// the database handles of running jobs. Answers their requests.
     fn before_edit(&mut self, uri: &str) -> Vec<Value> {
-        self.forget_completions(uri);
         self.last_edit = Some(web_time::Instant::now());
         self.diagnostics.cancel_in_flight(uri);
         self.workspace_diagnostics.yield_to_edit();
@@ -109,6 +108,8 @@ impl Dispatcher {
         version: i32,
         text: String,
     ) -> Vec<Value> {
+        // The text changes, but not its version.
+        self.forget_completions(&uri);
         let mut responses = self.before_edit(&uri);
         self.analysis.open_document(
             uri.clone(),

@@ -741,6 +741,57 @@ fn entity_components_offer_health() {
     );
 }
 
+/// A menu of properties has all that fit, so clients filter it while a name
+/// gets longer, and show what another request would have found, in its order.
+#[test]
+fn menus_of_properties_are_whole_and_narrow_like_new_requests() {
+    let uri = "file:///workspace/BP/entities/whole.json";
+    let mut analysis = crate::Analysis::try_new().unwrap();
+    let mut version = 0;
+    let mut menu = |typed: &str| {
+        let source = format!(
+            r#"{{"minecraft:entity":{{"description":{{"identifier":"demo:entity"}},"components":{{"minecraft:health":{{}},"{typed}"}}}}}}"#
+        );
+        version += 1;
+        analysis.open_document(uri.into(), "json".into(), version, source.clone(), false);
+        let offset = source.rfind('"').unwrap();
+        let position = LineIndex::new(&source).position(&source, offset);
+        let (items, is_incomplete) = analysis
+            .completion_items_at(uri, position, None, false)
+            .unwrap();
+        assert!(!is_incomplete, "{typed}");
+        let items = items.into_iter().map(|item| (item.sort_text, item.label));
+        items.collect::<Vec<_>>()
+    };
+    let all = menu("");
+    // Without a format version, there are the components of all.
+    assert!(all.len() > 400, "{}", all.len());
+    assert!(all.iter().all(|(_, name)| name != "minecraft:health"));
+    for word in [
+        "heal",
+        "minecraft:beh",
+        "beha",
+        "phys",
+        "nmr",
+        "rideable",
+        "zzz",
+    ] {
+        for length in 1..=word.len() {
+            let typed = &word[..length];
+            let mut kept: Vec<_> = (all.iter())
+                .filter_map(|(sort, name)| {
+                    let score = salp_json::fuzzy_completion_score(name, typed)?;
+                    Some((-score, sort.as_ref().unwrap_or(name), name))
+                })
+                .collect();
+            kept.sort();
+            let kept: Vec<_> = kept.into_iter().map(|(.., name)| name.clone()).collect();
+            let found: Vec<_> = menu(typed).into_iter().map(|(_, name)| name).collect();
+            assert_eq!(kept, found, "{typed}");
+        }
+    }
+}
+
 #[test]
 fn animation_format_version_uses_schema_completion_instead_of_molang() {
     for pack in ["BP", "RP"] {

@@ -272,7 +272,9 @@ impl Dispatcher {
             let CompletionResolveData {
                 salp: (handle, index),
             } = serde::Deserialize::deserialize(data).ok()?;
-            Some((self.completion_origins.get(&handle)?, index))
+            let made = self.completion_origins.get(&handle)?;
+            // A stale item goes back as it came.
+            (self.analysis.can_resolve_completion_item(&made.0, &item)).then_some((made, index))
         });
         if let Some(((origin, defaults), index)) = handle {
             // Put back what the list said once for all of its items.

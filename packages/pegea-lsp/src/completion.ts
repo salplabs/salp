@@ -196,9 +196,14 @@ export class Completion {
     const { from, to } = changes[0]!
     // Deleting beyond the start of the word ends it.
     if (from < this.#from && to >= this.#from) return this.close()
+    // Other carets type the same, but any other edit can add or remove what the list leaves out.
+    const [start, end] = [this.#from, this.#askedAt]
+    const isElsewhere =
+      selection.ranges.length === 1 && changes.some(({ from, to }) => to < start || from > end)
     this.#from = mapPosition(this.#from, changes, -1)
     this.#askedAt = head
     this.#filter()
+    if (isElsewhere && (this.#list || this.#call)) this.#ask({ triggerKind: INVOKED })
   }
 
   #ask(context: lsp.CompletionContext): void {

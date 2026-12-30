@@ -32,7 +32,8 @@ impl JsonCompletionResult {
     }
 }
 
-/// Completion lists are capped for clients that page with `isIncomplete`.
+/// Completion lists are capped for clients that page with `isIncomplete`. No
+/// menu of properties is that long, unless a project names more.
 pub(crate) const MAX_JSON_COMPLETION_ITEMS: usize = 512;
 
 pub(crate) struct JsonCompletionOptions<'a> {

@@ -222,9 +222,14 @@ impl PropertyMatches {
     /// Merges the sorted runs of several menus: the first has a name.
     fn merge(&mut self) {
         let mut found = std::mem::take(&mut self.found);
-        found.sort_by(|left, right| self.name(left.at).cmp(self.name(right.at)));
+        let menus = self.tables[0].or(self.tables[1]).and_then(Chunk::menus);
+        let order = |left: u32, right: u32| match menus {
+            Some(menus) if (left | right) & LIVE == 0 => menus.rank(left).cmp(&menus.rank(right)),
+            _ => self.name(left).cmp(self.name(right)),
+        };
+        found.sort_by(|left, right| order(left.at, right.at));
         found.dedup_by(|later, first| {
-            let same = self.name(later.at) == self.name(first.at);
+            let same = order(later.at, first.at).is_eq();
             // A later schema can only make the name required.
             first.at |= if same { later.at & table::REQUIRED } else { 0 };
             same
