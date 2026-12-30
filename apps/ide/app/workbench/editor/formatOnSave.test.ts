@@ -27,6 +27,11 @@ describe('format-on-save policy', () => {
       expect(formatOnSaveEnabled(path, { json: false, jsonc: false, script: true })).toBe(true)
       expect(formatOnSaveEnabled(path, { json: true, jsonc: true, script: false })).toBe(false)
     }
+    for (const path of ['node_modules/lib/index.js', 'target/dev/BP/scripts/main.js'])
+      expect(formatOnSaveEnabled(path, { json: true, jsonc: true, script: true })).toBe(false)
+    expect(
+      formatOnSaveEnabled('BP/scripts/target.ts', { json: true, jsonc: true, script: true })
+    ).toBe(true)
     expect(formatOnSaveEnabled('RP/texts/en_US.lang', { json: true, jsonc: true })).toBe(false)
   })
 })

@@ -907,7 +907,10 @@ export function createPreferenceStore(storage = browserStorage(), parent: Owner 
       }
     }
     function reset(id: PreferenceId) {
+      if (!lifetime.active) return
       update(id, IDE_PREFERENCES[id].default as never)
+      // Whoever goes back to the default also gets a later one.
+      removeStored(storage, IDE_PREFERENCES[id].key)
     }
     return {
       values,

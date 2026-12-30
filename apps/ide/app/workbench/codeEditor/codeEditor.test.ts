@@ -400,6 +400,11 @@ describe('the GPU', () => {
   })
 })
 
+it('wraps fields whatever the preference for files is', () => {
+  expect(openEditor({ isField: true }).editor.view.options.wraps).toBe(true)
+  expect(openEditor().editor.view.options.wraps).toBe(false)
+})
+
 it('enables reading before focus and keeps the GPU preference for later', () => {
   const stop = vi.fn()
   drawWithGpu.mockReturnValue(stop)
