@@ -1051,22 +1051,14 @@ export function useModelPreviewPanel(
     return next
   }
 
-  /** The next viewer of this model, in this pane or in the one its tab opens next, looks from here. */
-  function saveCamera() {
+  /** What the next viewer of this model needs to look from here. */
+  function cameraToKeep(): SavedCamera | undefined {
     const viewport = viewerSnapshot()?.getViewport?.()
     if (!viewport || !mountedPath) return
     const overlayOnly = drawnGeometry === EMPTY_GEOMETRY
     // What stands in for a model that loads again must not replace the camera of the model.
     if (overlayOnly && savedCamera()?.overlayOnly === false) return
-    const camera: SavedCamera = {
-      path: mountedPath,
-      seed: mountedSeedIdentifier,
-      overlayOnly,
-      viewport
-    }
-    runtime.updateViewState(draft => {
-      draft.modelCamera = camera
-    })
+    return { path: mountedPath, seed: mountedSeedIdentifier, overlayOnly, viewport }
   }
 
   function savedCamera() {
@@ -1076,20 +1068,22 @@ export function useModelPreviewPanel(
 
   /** Runs before the pane goes, while its tab still accepts what it leaves behind. */
   function persistSession() {
-    saveCamera()
-    if (!props.path || props.geometryOverride || !untrack(sessionViewState)) return
-    const session = {
-      path: props.path,
-      selectedGeometry: selectedGeometry[0](),
-      selectedTexture: selectedTexture[0]()
-    }
+    const camera = cameraToKeep()
+    const session = props.path &&
+      !props.geometryOverride && {
+        path: props.path,
+        selectedGeometry: selectedGeometry[0](),
+        selectedTexture: selectedTexture[0]()
+      }
+    if ((!camera && !session) || !untrack(sessionViewState)) return
+    // Every update copies the state of the tab, so this is a single one.
     runtime.updateViewState(draft => {
-      draft.modelPreviewSession = session
+      if (camera) draft.modelCamera = camera
+      if (session) draft.modelPreviewSession = session
     })
   }
 
   function disposeViewerOnly(options?: { replaceCanvas?: boolean }) {
-    saveCamera()
     resizeDebouncer?.cancel()
     releaseEntityEffects()
     const viewer = viewerSnapshot()
@@ -1527,6 +1521,11 @@ export function useModelPreviewPanel(
     textureDocumentUnsubscribe?.()
     textureDocumentUnsubscribe = null
     if (!keepViewer) {
+      const camera = cameraToKeep()
+      if (camera)
+        runtime.updateViewState(draft => {
+          draft.modelCamera = camera
+        })
       disposeViewerOnly({ replaceCanvas: true })
     }
     if (!sameSource) forgetBlock()

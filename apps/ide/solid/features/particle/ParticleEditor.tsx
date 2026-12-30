@@ -92,13 +92,7 @@ function ParticleContent(props: { model: CanonicalFeatureModel<ParticleProps> })
     })
   feature.connect(
     studio
-      ? {
-          ...studio.exposed,
-          persistTransientState: () => {
-            studio.exposed.persistTransientState()
-            preview.saveCamera()
-          }
-        }
+      ? studio.exposed
       : {
           capabilities: {
             playback: {

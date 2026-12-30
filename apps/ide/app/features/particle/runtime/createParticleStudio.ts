@@ -480,8 +480,11 @@ export function createParticleStudio(
 
   function saveSession() {
     if (undecided()) return
+    // Every update copies the state of the tab, so this is a single one.
+    const camera = transport.preview[0]()?.getCamera?.()
     features.updateViewState(draft =>
       Object.assign(draft, {
+        ...(camera && { camera }),
         view: view[0](),
         sections: { ...openSections },
         cameraView: transport.cameraView[0](),

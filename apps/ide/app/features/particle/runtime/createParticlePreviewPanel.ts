@@ -752,10 +752,13 @@ export function createParticlePreviewPanel(
     ],
     requestFrame
   )
+  const getCamera = () => {
+    captureCameraSnapshot()
+    return cameraSnapshot
+  }
   /** The tab's next pane looks from here. */
   function saveCamera() {
-    captureCameraSnapshot()
-    const camera = cameraSnapshot
+    const camera = getCamera()
     if (camera)
       features.updateViewState(draft => {
         draft.camera = camera
@@ -818,6 +821,7 @@ export function createParticlePreviewPanel(
     setProjection,
     toggleProjection,
     frameAll,
+    getCamera,
     getParticlePlaybackState: () => playbackState
   }
 
