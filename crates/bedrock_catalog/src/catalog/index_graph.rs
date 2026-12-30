@@ -37,7 +37,7 @@ struct IndexSchemaNode {
     items: u32,
     /// Tuple `items` children in `edges`.
     tuple: Span,
-    /// `(name, child)` pairs in `properties`, sorted by name.
+    /// `(name, child)` pairs in `properties`, sorted by byte length then name.
     properties: Span,
     /// `(regex, child)` pairs in `patterns`; invalid patterns never match.
     patterns: Span,
@@ -198,7 +198,7 @@ impl IndexSchemaGraph {
             {
                 flags |= DESCENDS_OBJECT;
             }
-            // Keep the declaration edges in key order. Unreachable names
+            // Unreachable names
             // still exclude additionalProperties when that branch indexes.
             let mut properties = node.properties.range();
             if flags & NEEDS_MATCHED == 0 {
@@ -212,6 +212,15 @@ impl IndexSchemaGraph {
                 }
                 properties.end = end;
             }
+            // Component names often share a long namespace prefix. Compare
+            // lengths in the edge array before reading any name bytes.
+            let names = &self.storage.names;
+            self.storage.properties[properties.clone()].sort_unstable_by(|(a, _), (b, _)| {
+                a.range()
+                    .len()
+                    .cmp(&b.range().len())
+                    .then_with(|| names[a.range()].cmp(&names[b.range()]))
+            });
             if !properties.is_empty() {
                 if flags & DESCENDS_OBJECT == 0 && properties.len() == 1 {
                     flags |= SINGLE_PROPERTY;
@@ -604,7 +613,12 @@ impl Walk<'_> {
         for member in object.members() {
             let (name, value) = (member.key.as_str(), member.value);
             let property = properties
-                .binary_search_by(|(key, _)| graph.storage.names[key.range()].cmp(name))
+                .binary_search_by(|(key, _)| {
+                    key.range()
+                        .len()
+                        .cmp(&name.len())
+                        .then_with(|| graph.storage.names[key.range()].cmp(name))
+                })
                 .ok()
                 .map(|index| properties[index].1);
             let mut matched = property.is_some();

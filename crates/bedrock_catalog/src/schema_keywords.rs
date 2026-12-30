@@ -578,12 +578,18 @@ fn is_yaml(extension: &str) -> bool {
 /// [`is_transformed`].
 pub const TRANSFORMED_KEY: &str = "$transformed";
 
+// A completion checks the entire buffer, usually with no '$' anywhere.
+// Search for that byte first, and inspect only candidates after a quote.
+fn dollar_names(source: &str) -> impl Iterator<Item = &str> {
+    memchr::memchr_iter(b'$', source.as_bytes())
+        .filter(|&i| i > 0 && source.as_bytes()[i - 1] == b'"')
+        .map(|i| &source[i..])
+}
+
 /// Whether a build may add members to the JSON in `source`: it has transformer
 /// statements (`@extend`), or a member a plugin replaces (`$component:…`).
 pub fn is_transformed(source: &str) -> bool {
-    source
-        .match_indices("\"$")
-        .any(|(at, _)| !source[at..].starts_with("\"$schema\""))
+    dollar_names(source).any(|name| !name.starts_with("$schema\""))
         || salp_json::parse_top_level_comment(source)
             .map_or(true, |statements| !statements.is_empty())
 }
@@ -591,11 +597,26 @@ pub fn is_transformed(source: &str) -> bool {
 /// [`is_transformed`] for JSON UI, where `$name` members are variables: only
 /// statements and members a plugin can replace (`$component:…`) count.
 pub fn is_transformed_ui(source: &str) -> bool {
-    source.match_indices("\"$").any(|(at, _)| {
-        let name = source[at + 1..].split('"').next().unwrap_or_default();
+    dollar_names(source).any(|name| {
+        let name = name.split('"').next().unwrap_or_default();
         name.contains(':') || name == "$component_definition"
     }) || salp_json::parse_top_level_comment(source)
         .map_or(true, |statements| !statements.is_empty())
+}
+
+#[test]
+fn dollar_candidates_preserve_schema_and_ui_rules() {
+    for (text, transformed, ui) in [
+        (r#"{"$schema":"é","$schema":"雪"}"#, false, false),
+        (r#"{"雪":"a$b"}"#, false, false),
+        (r#"{"$schemaExtra":true}"#, true, false),
+        (r#"{"$label":"text"}"#, true, false),
+        (r#"{"$schema":"a","$component:demo":{}}"#, true, true),
+        (r#"{"$component_definition":{}}"#, true, true),
+    ] {
+        assert_eq!(is_transformed(text), transformed, "{text}");
+        assert_eq!(is_transformed_ui(text), ui, "{text}");
+    }
 }
 
 /// `relative` below its subpack (`subpacks/<name>/…`), which mirrors its pack.
