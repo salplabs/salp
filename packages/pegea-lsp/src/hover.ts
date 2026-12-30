@@ -4,7 +4,7 @@ import type { Call, LspConnection } from './connection'
 import type { FileDiagnostics } from './diagnostics'
 import type { OpenDocument } from './documents'
 import { Popup } from './popup'
-import { offsetOf, positionOf } from './positions'
+import { offsetOf, positionOf, textAt } from './positions'
 
 /** How long the pointer has to rest. */
 const REST = 300
@@ -124,7 +124,7 @@ export class Hover {
     const distance = Math.hypot(Math.max(left - x, 0, x - right), Math.max(top - y, 0, y - bottom))
     const isCloser = distance < this.distance
     this.distance = distance
-    const position = this.textAt(event)
+    const position = textAt(this.view, event)
     const isOver = position !== null && position >= this.from && position <= this.to
     if (isOver || isCloser) {
       clearTimeout(this.leaving)
@@ -138,15 +138,6 @@ export class Hover {
     this.leaving = undefined
     this.question++
     this.popup.hide()
-  }
-
-  /** The position in the text at a point, or null where there is none. */
-  private textAt({ clientX, clientY }: PointerEvent): number | null {
-    const { view } = this
-    const position = view.positionAt(clientX, clientY)
-    const box = view.boxOf(position)
-    const isText = box && clientX <= box.left + view.charWidth && clientY <= box.bottom
-    return isText && !view.gutterPartAt(clientX) ? position : null
   }
 
   /** Whoever has reached the popup is done with the text that lies on the way to it. */
@@ -191,7 +182,7 @@ export class Hover {
       this.timer = setTimeout(this.rested, left)
       return
     }
-    const position = this.textAt(pointer)
+    const position = textAt(this.view, pointer)
     if (this.popup.isShown && position !== null && position >= this.from && position <= this.to)
       return
     this.hide()

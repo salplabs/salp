@@ -66,7 +66,7 @@ export async function showDefinition(
     const action = document.createElement('button')
     action.type = 'button'
     action.className =
-      'shrink-0 rounded-md px-2 py-1 outline-none hover:bg-[var(--salp-state-hover)] focus-visible:bg-[var(--salp-state-focus)]'
+      'shrink-0 cursor-pointer rounded-md px-2 py-1 outline-none hover:bg-[var(--salp-state-hover)] focus-visible:bg-[var(--salp-state-focus)]'
     action.textContent = name
     action.onclick = run
     return action
@@ -79,6 +79,7 @@ export async function showDefinition(
     commands.closeDefinition()
     view.focus()
   })
+  close.classList.add('text-lg', 'leading-none')
   close.setAttribute('aria-label', 'Close definition')
   header.append(label, open, close)
 

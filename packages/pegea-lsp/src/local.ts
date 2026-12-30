@@ -15,6 +15,7 @@ import { pause } from '@salpland/pegea/extensions/pause'
 import type * as lsp from 'vscode-languageserver-protocol'
 import type { LanguageClient, LanguageFeatures } from './client'
 import { AfterPause } from './afterPause'
+import { showDefinitions } from './definitionLinks'
 import { ServerLabels, LONGEST_EXAMINED } from './labels'
 import { offsetOf, positionOf, rangeOf } from './positions'
 import type { Call } from './connection'
@@ -44,6 +45,7 @@ export class Local {
     if (options.onStarted) this.cleanups.push(options.onStarted())
     const labels = new ServerLabels(view, file, connection)
     this.cleanups.push(() => labels.dispose())
+    if (caps.definitionProvider) this.cleanups.push(showDefinitions(editor, client))
     let folds: Map<number, number> | undefined
     if (caps.foldingRangeProvider && view.options.folding !== false) {
       const load = new AfterPause<lsp.FoldingRange[] | null>(
