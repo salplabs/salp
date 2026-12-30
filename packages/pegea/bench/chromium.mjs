@@ -94,6 +94,9 @@ export async function openBrowser({ size = '1400,1000', scale = 2 } = {}) {
     if (exceptionDetails) throw new Error(exceptionDetails.exception?.description)
     return result.value
   }
+  // Not into the downloads folder of whoever runs this. It goes away with the profile.
+  const downloads = { behavior: 'allow', downloadPath: join(profile, 'downloads') }
+  await send('Browser.setDownloadBehavior', downloads)
   await send('Performance.enable')
   /** Opens a page and waits until `ready`, an expression, holds there. */
   const load = async (url, ready = 'window.bench?.isReady') => {
