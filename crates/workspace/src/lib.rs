@@ -9,7 +9,10 @@ pub use draft::{
 };
 pub use merge::unified_diff;
 
+mod coverage;
+pub use coverage::{Found, SourceWatch, Trust, Unverified, WalkStart};
 mod saved_sources;
+pub use saved_sources::Searched;
 mod sources;
 pub use sources::WorkspaceSources;
 

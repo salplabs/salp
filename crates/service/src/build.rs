@@ -937,7 +937,8 @@ impl BuildSessions {
                     entry.reported = None;
                     if enabled {
                         let root = handles.admitted.root_path();
-                        let watch = watch::SessionWatch::start(root, entry.unwatched(root))?;
+                        let excluded = entry.unwatched(root);
+                        let watch = watch::SessionWatch::start(root, excluded, &entry.sources)?;
                         *handles.watch() = Some(watch);
                         entry.reported = Some(watch::Reported::default());
                         // Whatever happened before went unseen.

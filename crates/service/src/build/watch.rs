@@ -13,7 +13,7 @@ use salp_protocol::HostError;
 use salp_workspace::{SourceContent, WorkspaceSources};
 
 use crate::error;
-use crate::watch::{ProjectWatcher, WatchedPath};
+use crate::watch::{ProjectWatcher, WatchedPath, Watching};
 
 type Batches = mpsc::UnboundedReceiver<Vec<WatchedPath>>;
 
@@ -21,14 +21,18 @@ type Batches = mpsc::UnboundedReceiver<Vec<WatchedPath>>;
 pub(super) struct SessionWatch {
     excluded: Arc<Mutex<Vec<Utf8PathBuf>>>,
     batches: Arc<tokio::sync::Mutex<Batches>>,
-    _watcher: notify::RecommendedWatcher,
+    _watcher: Watching,
 }
 
 impl SessionWatch {
-    pub(super) fn start(root: &str, excluded: Vec<Utf8PathBuf>) -> Result<Self, HostError> {
+    pub(super) fn start(
+        root: &str,
+        excluded: Vec<Utf8PathBuf>,
+        sources: &Arc<WorkspaceSources>,
+    ) -> Result<Self, HostError> {
         // Events name files by their real path.
         let root = std::fs::canonicalize(root).map_err(error::internal)?;
-        let (watcher, events) = ProjectWatcher::new(root)?.split();
+        let (watcher, events) = ProjectWatcher::for_sources(root, sources)?.split();
         let excluded = Arc::new(Mutex::new(excluded));
         let (sender, batches) = mpsc::unbounded();
         let current = Arc::clone(&excluded);

@@ -233,41 +233,75 @@ impl SourcePages {
 }
 
 /// File metadata without the padding an aligned `u128` needs: 26 bytes per
-/// file instead of 48, with every timestamp bit.
-#[derive(Clone, Debug)]
+/// file instead of 48, with every timestamp bit. The spare bits of the last
+/// byte tell whether there is any, and whether searches look at the file.
+#[derive(Clone, Copy, Debug, Default)]
 struct Stamp {
     len: [u8; 8],
     modified_ns: Option<[u8; 16]>,
-    is_dir: bool,
+    flags: u8,
 }
 
-impl From<FsMetadata> for Stamp {
-    fn from(metadata: FsMetadata) -> Self {
-        Self {
+impl Stamp {
+    const KNOWN: u8 = 1;
+    const IS_DIR: u8 = 2;
+    const SEARCHED: u8 = 4;
+
+    fn new(metadata: Option<FsMetadata>) -> Self {
+        metadata.map_or_else(Self::default, |metadata| Self {
             len: metadata.len.to_ne_bytes(),
             modified_ns: metadata.modified_ns.map(u128::to_ne_bytes),
-            is_dir: metadata.is_dir,
-        }
+            flags: Self::KNOWN | if metadata.is_dir { Self::IS_DIR } else { 0 },
+        })
+    }
+
+    fn metadata(&self) -> Option<FsMetadata> {
+        (self.flags & Self::KNOWN != 0).then(|| FsMetadata {
+            len: u64::from_ne_bytes(self.len),
+            modified_ns: self.modified_ns.map(u128::from_ne_bytes),
+            is_dir: self.flags & Self::IS_DIR != 0,
+        })
+    }
+
+    fn is_empty(&self) -> bool {
+        self.flags == 0
+    }
+
+    /// Replace the metadata alone.
+    fn renew(&mut self, stamp: Self) {
+        let searched = self.flags & Self::SEARCHED;
+        *self = stamp;
+        self.flags |= searched;
     }
 }
 
-impl From<&Stamp> for FsMetadata {
-    fn from(stamp: &Stamp) -> Self {
-        Self {
-            len: u64::from_ne_bytes(stamp.len),
-            modified_ns: stamp.modified_ns.map(u128::from_ne_bytes),
-            is_dir: stamp.is_dir,
-        }
+/// The files searches look at, in path order, as they were when this was taken.
+pub struct Searched {
+    view: Arc<SourcePages>,
+    /// A bit for each file of a page.
+    marks: Vec<u128>,
+}
+
+impl Searched {
+    pub fn texts(&self) -> impl Iterator<Item = (&str, &salp_syntax::Revision)> {
+        let pages = self.view.pages.iter().zip(&self.marks);
+        pages.flat_map(|(page, marks)| {
+            let files = page.keys.iter().zip(&page.values).enumerate();
+            files.filter_map(move |(i, (path, source))| match source {
+                SourceContent::Text(text) if marks >> i & 1 == 1 => Some((path.as_str(), text)),
+                _ => None,
+            })
+        })
     }
 }
 
 /// Only the live owner needs filesystem stamps. Their indices follow the
 /// source pages, so a stamp has no second path and invalidating it leaves
-/// snapshots alone. An empty column means no file on that page has a stamp.
+/// snapshots alone. An empty column means no file on that page has one.
 #[derive(Default)]
 pub(crate) struct SavedSources {
     pub view: Arc<SourcePages>,
-    stamps: Vec<Vec<Option<Stamp>>>,
+    stamps: Vec<Vec<Stamp>>,
 }
 
 impl SavedSources {
@@ -275,10 +309,7 @@ impl SavedSources {
         let (i, j) = self.view.find(key)?;
         Some((
             &self.view.pages[i].values[j],
-            self.stamps[i]
-                .get(j)
-                .and_then(Option::as_ref)
-                .map(FsMetadata::from),
+            self.stamps[i].get(j).and_then(Stamp::metadata),
         ))
     }
 
@@ -288,16 +319,16 @@ impl SavedSources {
         value: SourceContent,
         stamp: Option<FsMetadata>,
     ) -> bool {
-        let stamp = stamp.map(Stamp::from);
+        let stamp = Stamp::new(stamp);
         let (mut i, place) = self.view.search(key.as_path_str());
         let mut j = match place {
             Ok(j) => {
                 let stamps = &mut self.stamps[i];
-                if stamps.is_empty() && stamp.is_some() {
-                    stamps.resize(self.view.pages[i].keys.len(), None);
+                if stamps.is_empty() && !stamp.is_empty() {
+                    stamps.resize(self.view.pages[i].keys.len(), Stamp::default());
                 }
                 if !stamps.is_empty() {
-                    stamps[j] = stamp;
+                    stamps[j].renew(stamp);
                 }
                 return SourcePages::replace_at(&mut self.view, i, j, value);
             }
@@ -316,8 +347,11 @@ impl SavedSources {
                 values: vec![value],
             };
             view.insert_page(i, page);
-            self.stamps
-                .push(stamp.map_or_else(Vec::new, |stamp| vec![Some(stamp)]));
+            self.stamps.push(if stamp.is_empty() {
+                Vec::new()
+            } else {
+                vec![stamp]
+            });
             return true;
         }
         if full {
@@ -338,9 +372,9 @@ impl SavedSources {
         }
         let page = Arc::make_mut(&mut view.pages[i]);
         let stamps = &mut self.stamps[i];
-        if !stamps.is_empty() || stamp.is_some() {
+        if !stamps.is_empty() || !stamp.is_empty() {
             if stamps.is_empty() {
-                stamps.resize(page.keys.len(), None);
+                stamps.resize(page.keys.len(), Stamp::default());
             }
             insert_row(stamps, j, stamp);
         }
@@ -393,8 +427,8 @@ impl SavedSources {
             let mut right = self.stamps.remove(i + 1);
             let stamps = &mut self.stamps[i];
             if !stamps.is_empty() || !right.is_empty() {
-                stamps.resize(keys.len(), None);
-                right.resize(next.keys.len(), None);
+                stamps.resize(keys.len(), Stamp::default());
+                right.resize(next.keys.len(), Stamp::default());
                 stamps.append(&mut right);
             }
             let next = Arc::unwrap_or_clone(next);
@@ -438,6 +472,7 @@ impl SavedSources {
 
     pub fn invalidate(&mut self, root: &PathKey) {
         if root.as_str().is_empty() {
+            // The owner stops trusting its marks when everything may differ.
             for stamps in &mut self.stamps {
                 *stamps = Vec::new();
             }
@@ -448,7 +483,7 @@ impl SavedSources {
             let keys = &self.view.pages[i].keys;
             for (key, stamp) in keys.iter().zip(&mut self.stamps[i]) {
                 if matches(key.as_str().into()) {
-                    *stamp = None;
+                    stamp.renew(Stamp::default());
                 }
             }
         }
@@ -464,6 +499,60 @@ impl SavedSources {
         }
         let matches = subtree(root);
         self.retain_pages(self.scope(root), |key| !matches(key))
+    }
+
+    /// Let searches look at a file while it holds `text`. Returns whether it does.
+    pub fn mark_searched(&mut self, key: &PathStr, text: &salp_syntax::Revision) -> bool {
+        let Some((i, j)) = self.view.find(key) else {
+            return false;
+        };
+        let page = &self.view.pages[i];
+        if page.values[j].revision() != Some(text) {
+            return false;
+        }
+        let stamps = &mut self.stamps[i];
+        if stamps.is_empty() {
+            stamps.resize(page.keys.len(), Stamp::default());
+        }
+        stamps[j].flags |= Stamp::SEARCHED;
+        true
+    }
+
+    fn stamp_mut(&mut self, key: &PathStr) -> Option<&mut Stamp> {
+        let (i, j) = self.view.find(key)?;
+        self.stamps[i].get_mut(j)
+    }
+
+    pub fn unmark_searched(&mut self, key: &PathStr) {
+        if let Some(stamp) = self.stamp_mut(key) {
+            stamp.flags &= !Stamp::SEARCHED;
+        }
+    }
+
+    pub fn clear_searched(&mut self) {
+        for stamp in self.stamps.iter_mut().flatten() {
+            stamp.flags &= !Stamp::SEARCHED;
+        }
+    }
+
+    pub fn is_searched(&self, key: &PathStr) -> bool {
+        self.view
+            .find(key)
+            .and_then(|(i, j)| self.stamps[i].get(j))
+            .is_some_and(|stamp| stamp.flags & Stamp::SEARCHED != 0)
+    }
+
+    pub fn searched(&self) -> Searched {
+        const { assert!(PAGE_SIZE <= u128::BITS as usize) };
+        let marks = |stamps: &Vec<Stamp>| {
+            stamps.iter().enumerate().fold(0, |marks, (i, stamp)| {
+                marks | u128::from(stamp.flags & Stamp::SEARCHED != 0) << i
+            })
+        };
+        Searched {
+            view: self.view.clone(),
+            marks: self.stamps.iter().map(marks).collect(),
+        }
     }
 
     pub fn retain(&mut self, keep: impl Fn(&Utf8Path) -> bool) -> bool {
@@ -632,9 +721,14 @@ mod tests {
                 len: u64::MAX,
                 modified_ns,
             };
-            assert_eq!(FsMetadata::from(&Stamp::from(metadata.clone())), metadata);
+            let mut stamp = Stamp::new(Some(metadata.clone()));
+            stamp.flags |= Stamp::SEARCHED;
+            assert_eq!(stamp.metadata(), Some(metadata));
+            stamp.renew(Stamp::default());
+            assert_eq!(stamp.metadata(), None);
+            assert_eq!(stamp.flags, Stamp::SEARCHED);
         }
-        assert_eq!(size_of::<Option<Stamp>>(), 26);
+        assert_eq!(size_of::<Stamp>(), 26);
     }
 
     #[test]

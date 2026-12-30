@@ -3,6 +3,7 @@
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 
+use crate::coverage::Coverage;
 use crate::saved_sources::{host_prefix, SavedSources, SourcePages};
 use camino::{Utf8Path, Utf8PathBuf};
 use salp_fs::{canonical_path_str, remove_subtree, PathKey, PathMapExt, PathStr};
@@ -13,15 +14,16 @@ use salp_project_config::ProjectConfig;
 use salp_syntax::Revision;
 
 #[derive(Default)]
-struct Sources {
-    saved: SavedSources,
+pub(crate) struct Sources {
+    pub(crate) saved: SavedSources,
     overlays: BTreeMap<String, Arc<SourcePages>>,
-    revision: u64,
+    pub(crate) revision: u64,
     generation: u64,
     reads: BTreeMap<PathKey, u64>,
     config: Option<ProjectConfig>,
     config_path: Option<Utf8PathBuf>,
     exclusions: Option<Arc<SourceExclusions>>,
+    pub(crate) coverage: Coverage,
 }
 
 /// Read tickets are consecutive within a batch. On cancellation or a host
@@ -79,6 +81,17 @@ impl Sources {
             remove_subtree(&mut self.reads, scope);
         }
     }
+
+    /// Have the next reads in `scope` take the files from the disk.
+    pub(crate) fn expire(&mut self, scope: &PathKey) {
+        self.revoke_reads(scope);
+        self.saved.invalidate(scope);
+    }
+
+    /// Have the next search look at `scope` again.
+    pub(crate) fn note_change(&mut self, scope: &PathKey) {
+        self.coverage.change(scope, self.config_path.as_deref());
+    }
 }
 
 /// One saved-source owner, with independent editor lanes. Search overlays remain
@@ -88,7 +101,7 @@ impl Sources {
 pub struct WorkspaceSources(Mutex<Sources>);
 
 impl WorkspaceSources {
-    fn lock(&self) -> std::sync::MutexGuard<'_, Sources> {
+    pub(crate) fn lock(&self) -> std::sync::MutexGuard<'_, Sources> {
         self.0.lock().expect("workspace source owner poisoned")
     }
 
@@ -123,6 +136,7 @@ impl WorkspaceSources {
         if excluded {
             return;
         }
+        state.note_change(&key);
         let changed = match source {
             Some(source) => state.saved.insert(key, source, None),
             None => state.saved.remove(key.as_path_str()),
@@ -256,8 +270,8 @@ impl WorkspaceSources {
     pub fn invalidate(&self, path: &Utf8Path) {
         let scope = scope_of(path);
         let mut state = self.lock();
-        state.revoke_reads(&scope);
-        state.saved.invalidate(&scope);
+        state.expire(&scope);
+        state.note_change(&scope);
     }
 
     pub fn forget(&self, path: &Utf8Path) {
@@ -267,6 +281,7 @@ impl WorkspaceSources {
         if state.saved.forget(&scope) {
             state.revision += 1;
         }
+        state.note_change(&scope);
     }
 
     /// Reconcile a discovered scope without copying retained source payloads or maps.
@@ -285,6 +300,7 @@ impl WorkspaceSources {
         let exclusions = SourceExclusions::from_config(Some(&config));
         state.saved.retain(|path| !exclusions.contains_path(path));
         state.reads.clear();
+        state.coverage.lose();
         state.config = Some(config);
         state.exclusions = None;
         state.revision += 1;
@@ -303,7 +319,10 @@ impl WorkspaceSources {
             .and_then(SourceContent::text)
             == Some(source)
         {
-            state.config_path = Some(path.to_owned());
+            if state.config_path.as_deref() != Some(path) {
+                state.config_path = Some(path.to_owned());
+                state.coverage.lose();
+            }
             Self::configure(&mut state, config);
         }
     }
@@ -615,7 +634,7 @@ fn reuse_source(held: Option<&SourceContent>, bytes: Vec<u8>) -> SourceContent {
 }
 
 /// `path` as the held sources spell theirs. The root holds all of them.
-fn scope_of(path: &Utf8Path) -> PathKey {
+pub(crate) fn scope_of(path: &Utf8Path) -> PathKey {
     match PathKey::from(path) {
         root if root.as_str() == "." => PathKey::from(Utf8PathBuf::new()),
         scope => scope,
@@ -1059,9 +1078,7 @@ mod tests {
         }
         // The filesystem's combined operation also retains the saved source.
         sources.invalidate(path);
-        assert!(sources
-            .saved_text_metadata(path, &first.clone().into())
-            .is_none());
+        assert!(sources.saved_text_metadata(path, &first).is_none());
         // An editor save has no stamp, even of the same text.
         sources.set_saved(path.to_owned(), Some(SourceContent::from("old")));
         assert!(sources.saved_text_metadata(path, &copy).is_none());
