@@ -36,3 +36,27 @@ export function webWasm(): Plugin {
     }
   }
 }
+
+/**
+ * The preview server takes the name of the compressed module for an encoding, which the browser
+ * then undoes before the app does. The host sends the file as it is, so the preview has to as well.
+ */
+export function webWasmPreview(): Plugin {
+  return {
+    name: 'salp-web-wasm-preview',
+    configurePreviewServer({ middlewares }) {
+      middlewares.use((request, response, next) => {
+        if (/\.wasm\.gz(\?|$)/.test(request.url ?? '')) {
+          // Otherwise the server would compress it once more.
+          request.headers['accept-encoding'] = 'identity'
+          const writeHead = response.writeHead.bind(response)
+          response.writeHead = (status: number, headers?: any) => {
+            const { 'Content-Encoding': _, ...plain } = headers ?? {}
+            return writeHead(status, plain)
+          }
+        }
+        next()
+      })
+    }
+  }
+}

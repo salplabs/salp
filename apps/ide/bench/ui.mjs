@@ -9,6 +9,7 @@ import { build, preview } from 'vite-plus'
 import { median, openBrowser, pause } from '../../../packages/pegea/bench/chromium.mjs'
 import { measureAllocations, measureHeap, traceFrames } from './frames.mjs'
 import { createProject } from './project.mjs'
+import { webWasmPreview } from '../build/webWasm.ts'
 
 /**
  * Measures the whole app in a real browser, for one click, key or scroll step:
@@ -282,6 +283,7 @@ const server = await preview({
   root,
   configFile: false,
   logLevel: 'error',
+  plugins: [webWasmPreview()],
   build: { outDir },
   preview: { host: '127.0.0.1', port: 0 }
 })

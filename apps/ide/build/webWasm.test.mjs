@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { gunzipSync } from 'node:zlib'
 import { onTestFinished, test } from 'vite-plus/test'
-import { webAssetName, webWasm } from './webWasm.ts'
+import { webAssetName, webWasm, webWasmPreview } from './webWasm.ts'
 
 test('only the web workspace module is gzip packaged', () => {
   const wasm = Buffer.from([0, 97, 115, 109, 1, 0, 0, 0])
@@ -23,6 +23,30 @@ test('only the web workspace module is gzip packaged', () => {
   assert.deepEqual(gunzipSync(workspace.source), wasm)
   assert.match(world.fileName, /\.wasm$/)
   assert.equal(world.source, wasm)
+})
+
+test('the preview sends the compressed module as a file, not as an encoding', () => {
+  let handle
+  const middlewares = { use: middleware => (handle = middleware) }
+  webWasmPreview().configurePreviewServer({ middlewares })
+  // The preview server names the encoding after the end of the file name.
+  const sent = url => {
+    const request = { url, headers: { 'accept-encoding': 'gzip, br' } }
+    let headers
+    const response = { writeHead: (_, given) => (headers = given) }
+    handle(request, response, () =>
+      response.writeHead(200, { 'Content-Encoding': 'gzip', 'Content-Length': 8 })
+    )
+    return [request.headers['accept-encoding'], headers]
+  }
+  assert.deepEqual(sent('/assets/salp_wasm_workspace_bg-HASH.wasm.gz'), [
+    'identity',
+    { 'Content-Length': 8 }
+  ])
+  assert.deepEqual(sent('/assets/main.js.gz'), [
+    'gzip, br',
+    { 'Content-Encoding': 'gzip', 'Content-Length': 8 }
+  ])
 })
 
 test('the Cloudflare limit applies to every file on disk, including copied public assets', () => {
