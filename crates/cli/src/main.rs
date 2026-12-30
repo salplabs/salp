@@ -11,9 +11,10 @@ use salp_protocol::ExportChannel;
 
 use cli::{Cli, Commands};
 
-#[tokio::main]
-async fn main() -> std::process::ExitCode {
+fn main() -> std::process::ExitCode {
+    // Help, version and argument errors need no worker threads.
     let cli = Cli::parse();
+    let runtime = tokio::runtime::Runtime::new().expect("failed to start the CLI runtime");
     let json_command = cli.json_command();
     // Later steps read the files that `salp ci` writes, not its output.
     let finishes = matches!(&cli.command, Commands::Ci(args) if args.action.is_none());
@@ -26,8 +27,11 @@ async fn main() -> std::process::ExitCode {
             );
         });
     }
-    if let Err(err) = output::until_closed(run(cli), finishes).await {
-        tools::server::stop_started().await;
+    // Keep the command on this stack. Passing it by value through the
+    // output watcher would make Tokio box the entire command future.
+    let result = runtime.block_on(output::until_closed(std::pin::pin!(run(cli)), finishes));
+    if let Err(err) = result {
+        runtime.block_on(tools::server::stop_started());
         if let Some(command) = json_command.filter(|_| {
             err.downcast_ref::<tools::report::ReportedFailure>()
                 .is_none()
