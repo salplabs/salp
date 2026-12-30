@@ -1,12 +1,15 @@
 import { GraphView, neighbour } from '@salpland/catena'
 import { NONE, SELECTED } from '@salpland/catena/graph'
 import { readGraphTheme, watchGraphTheme } from '@salpland/ui/graph-theme'
+import { prepareGraphs } from '~/utils/graphPreparation'
 import { watchGpuPreference } from '~/utils/idePreferences'
 import type {
   DialogueSource,
   SceneChange
 } from '../../../app/features/dialogue/runtime/dialogueSource'
 import { DialogueGraph } from './dialogueGraph'
+
+prepareGraphs()
 
 export class DialogueCanvas {
   readonly map: DialogueGraph

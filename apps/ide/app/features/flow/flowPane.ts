@@ -1,3 +1,4 @@
+import { prepareGraphs } from '~/utils/graphPreparation'
 import { watchGpuPreference } from '~/utils/idePreferences'
 import {
   kindOf,
@@ -50,6 +51,8 @@ import type { PaletteSection } from './flowPalette'
 import { addPalette, findPalette, questionPalette } from './flowPalettes'
 import { flowTheme } from './flowTheme'
 import { watchGraphTheme } from '@salpland/ui/graph-theme'
+
+prepareGraphs()
 
 export interface FlowPaneOptions {
   readonly filePath: string
