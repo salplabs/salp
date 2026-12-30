@@ -11,6 +11,13 @@ async function settled() {
   await Promise.resolve()
   flush()
 }
+/** The dialogs load once the tree has painted. */
+async function dialogsLoaded() {
+  await import('./ExplorerDialogs')
+  await new Promise(resolve => requestAnimationFrame(resolve))
+  await new Promise(resolve => setTimeout(resolve))
+  await settled()
+}
 import { SolidSidebarProvider } from '../sidebar/SidebarContext'
 import { SolidExplorer } from './SolidExplorer'
 import type { MenuItem } from '@salpland/ui'
@@ -178,7 +185,7 @@ beforeEach(() => localStorage.clear())
 afterEach(() => vi.unstubAllGlobals())
 
 describe('native Solid Explorer', () => {
-  it('shows persistent Trash entries, explicit restore paths and a separate permanent-delete confirmation', () => {
+  it('shows persistent Trash entries, explicit restore paths and a separate permanent-delete confirmation', async () => {
     const state = initialState()
     state.trash = {
       open: true,
@@ -195,6 +202,7 @@ describe('native Solid Explorer', () => {
       retentionDays: 0
     }
     const view = setup(state)
+    await dialogsLoaded()
     const dialog = within(within(document.body).getByRole('dialog', { name: 'Project Trash' }))
     fireEvent.click(dialog.getByRole('button', { name: 'Restore BP/old.json to another path' }))
     flush()
@@ -322,6 +330,7 @@ describe('native Solid Explorer', () => {
       }
     }
     let view = mount()
+    await dialogsLoaded()
     view.actions.requestDelete([{ path: 'BP/old', name: 'old', kind: 'directory' }])
     flush()
     fireEvent.click(
@@ -747,6 +756,7 @@ describe('native Solid Explorer', () => {
     } satisfies ReturnType<Explorer['deletion']['dialog']>
     state.deletion = { dialog: deletion }
     const view = setup(state)
+    await dialogsLoaded()
     const dialog = within(document.body).getByRole('dialog', { name: 'Move to Project Trash?' })
     fireEvent.click(
       within(dialog).getByRole('button', { name: 'Connected files, 0 of 2 selected' })
@@ -805,6 +815,7 @@ describe('native Solid Explorer', () => {
     } satisfies ReturnType<Explorer['deletion']['dialog']>
     state.deletion = { dialog: deletion }
     const view = setup(state)
+    await dialogsLoaded()
     const dialog = within(
       within(document.body).getByRole('dialog', { name: 'Move to Project Trash?' })
     )
@@ -1059,6 +1070,7 @@ it('does not show a chooser while a single feature is opening', async () => {
     choices: [{ key: 'cow', label: 'Cow', seedPath: 'cow.json', count: 2 }]
   }
   setup(state)
+  await dialogsLoaded()
   expect(within(document.body).queryByRole('dialog', { name: 'Open as Feature Group' })).toBeNull()
 })
 
