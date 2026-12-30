@@ -313,8 +313,11 @@ pub(crate) async fn handle<H: Host>(
         ),
         #[cfg(not(target_arch = "wasm32"))]
         WorldRequest::DeleteConfigured(req) => {
-            host.spawn_blocking(move || sync::delete_configured_world(req))
-                .await?;
+            let project = req.project_path.clone();
+            let deleted = host.spawn_blocking(move || sync::delete_configured_world(req));
+            let deleted = deleted.await;
+            host.project_changed(&project);
+            deleted?;
             WorldResponse::Empty
         }
         #[cfg(not(target_arch = "wasm32"))]
@@ -329,10 +332,13 @@ pub(crate) async fn handle<H: Host>(
                 .await?,
         ),
         #[cfg(not(target_arch = "wasm32"))]
-        WorldRequest::ExecuteSync(req) => WorldResponse::SyncPlan(
-            host.spawn_blocking(move || sync::execute_world_sync(req))
-                .await?,
-        ),
+        WorldRequest::ExecuteSync(req) => {
+            let project = req.project_path.clone();
+            let synced = host.spawn_blocking(move || sync::execute_world_sync(req));
+            let synced = synced.await;
+            host.project_changed(&project);
+            WorldResponse::SyncPlan(synced?)
+        }
         #[cfg(not(target_arch = "wasm32"))]
         WorldRequest::ListMinecraftInstalls => WorldResponse::MinecraftInstalls {
             installs: host

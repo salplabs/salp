@@ -39,6 +39,19 @@ impl WorkspaceRoots {
         roots.insert(key.to_owned(), Arc::downgrade(&sources));
         Ok(sources)
     }
+
+    /// The sources of a project something has open.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn find(&self, key: &str) -> Option<Arc<WorkspaceSources>> {
+        self.0.lock().ok()?.get(key)?.upgrade()
+    }
+}
+
+#[cfg(test)]
+impl WorkspaceRoots {
+    pub(crate) fn len(&self) -> usize {
+        self.0.lock().unwrap().len()
+    }
 }
 
 #[cfg(test)]

@@ -75,7 +75,7 @@ impl Coverage {
 }
 
 /// When a walk started: what changes later is not in it.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 pub struct WalkStart {
     epoch: u64,
     changes: u64,

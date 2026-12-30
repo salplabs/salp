@@ -125,6 +125,16 @@ impl SearchSessions {
     pub(crate) fn open_ids(&self) -> Vec<String> {
         self.sessions.ids()
     }
+
+    #[cfg(all(test, not(target_arch = "wasm32")))]
+    pub(crate) fn sources_of(&self, root: &str) -> Arc<WorkspaceSources> {
+        self.sources.get(root).unwrap()
+    }
+
+    #[cfg(all(test, not(target_arch = "wasm32")))]
+    pub(crate) fn owners(&self) -> usize {
+        self.sources.len()
+    }
 }
 
 struct SearchState {

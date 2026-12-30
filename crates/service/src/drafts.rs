@@ -35,6 +35,10 @@ pub(crate) struct DraftHost<H> {
     /// Open drafts by root. Requests share one, so each sees the others'
     /// changes.
     open: Mutex<HashMap<String, OpenDraft>>,
+    /// Who to tell what the service writes. Browsers have no watcher whose
+    /// events this would have to beat.
+    #[cfg(not(target_arch = "wasm32"))]
+    sources: Arc<crate::workspace_sources::WorkspaceRoots>,
 }
 
 struct OpenDraft {
@@ -49,10 +53,15 @@ struct OpenDraft {
 const IDLE_MS: u64 = 5 * 60_000;
 
 impl<H> DraftHost<H> {
-    pub(crate) fn new(host: H) -> Self {
+    pub(crate) fn new(
+        host: H,
+        #[cfg(not(target_arch = "wasm32"))] sources: Arc<crate::workspace_sources::WorkspaceRoots>,
+    ) -> Self {
         Self {
             host,
             open: Mutex::default(),
+            #[cfg(not(target_arch = "wasm32"))]
+            sources,
         }
     }
 
@@ -108,6 +117,23 @@ fn stored_roots(project: &str, drafts: &[DraftInfo]) -> HashMap<String, String> 
 }
 
 impl<H: Host> DraftHost<H> {
+    /// The project at `root`, which is no draft. Its sources learn of every
+    /// write through this file system.
+    fn project(&self, root: &str) -> Result<AdmittedProject, HostError> {
+        #[cfg_attr(target_arch = "wasm32", allow(unused_mut))]
+        let mut admitted = self.host.admit_project(root)?;
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            admitted.source_fs = self.reported(admitted.source_fs, &admitted.source_id);
+        }
+        Ok(admitted)
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn reported(&self, fs: Arc<dyn ProjectFs>, source_id: &str) -> Arc<dyn ProjectFs> {
+        crate::reported_fs::reported(fs, self.sources.clone(), source_id.to_owned())
+    }
+
     /// The draft at `root`, and what it lies over: the project, or a draft.
     fn draft(&self, root: &str) -> Result<(Arc<DraftFs>, AdmittedProject), HostError> {
         let root = draft_address(root);
@@ -167,7 +193,7 @@ impl<H: Host> DraftHost<H> {
 impl<H: Host> ProjectAdmit for DraftHost<H> {
     fn admit_project(&self, root_path: &str) -> Result<AdmittedProject, HostError> {
         if split_draft_root(root_path).is_none() {
-            return self.host.admit_project(root_path);
+            return self.project(root_path);
         }
         let (draft, base) = self.draft(root_path)?;
         Ok(AdmittedProject::retained(
@@ -192,12 +218,27 @@ impl<H: Host> HostFs for DraftHost<H> {
         emit_roots: &[Utf8PathBuf],
         source_fs: Arc<dyn ProjectFs>,
     ) -> Result<Arc<dyn ProjectFs>, HostError> {
-        if split_draft_root(root_path).is_none() {
-            return self.host.output_fs(root_path, emit_roots, source_fs);
-        }
         let project = project_root(root_path);
-        let source_fs = self.host.admit_project(project)?.source_fs;
-        self.host.output_fs(project, emit_roots, source_fs)
+        let admitted = self.host.admit_project(project)?;
+        let source_fs = match split_draft_root(root_path) {
+            None => source_fs,
+            Some(_) => admitted.source_fs,
+        };
+        let output = self.host.output_fs(project, emit_roots, source_fs)?;
+        // A build can be told to write where searches look.
+        #[cfg(not(target_arch = "wasm32"))]
+        let output = self.reported(output, &admitted.source_id);
+        Ok(output)
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn project_changed(&self, root_path: &str) {
+        let Ok(admitted) = self.host.admit_project(project_root(root_path)) else {
+            return;
+        };
+        if let Some(sources) = self.sources.find(&admitted.source_id) {
+            sources.watched_loss();
+        }
     }
 
     #[cfg(not(target_arch = "wasm32"))]
@@ -253,11 +294,50 @@ impl<H: Host> Host for DraftHost<H> {
     }
 
     fn git(&self, request: GitRequest) -> BoxFuture<'_, Result<GitResponse, HostError>> {
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some(root) = git_changes(&request).map(str::to_owned) {
+            return Box::pin(async move {
+                let result = self.host.git(request).await;
+                // One that failed can have changed some files.
+                self.project_changed(&root);
+                result
+            });
+        }
         self.host.git(request)
     }
 
     fn project_store(&self) -> Option<&dyn ProjectStore> {
         self.host.project_store()
+    }
+}
+
+/// The project whose files `request` can change, through hooks too.
+#[cfg(not(target_arch = "wasm32"))]
+fn git_changes(request: &GitRequest) -> Option<&str> {
+    match request {
+        GitRequest::ResolveConflict(request) => Some(&request.root_path),
+        GitRequest::Merge(request) | GitRequest::Rebase(request) => Some(&request.root_path),
+        GitRequest::Discard(request) => Some(&request.root_path),
+        GitRequest::Commit(request) => Some(&request.root_path),
+        GitRequest::CheckoutBranch(request) | GitRequest::CreateBranch(request) => {
+            Some(&request.root_path)
+        }
+        GitRequest::Pull(request) => Some(&request.root_path),
+        GitRequest::Status(_)
+        | GitRequest::Init(_)
+        | GitRequest::Diff(_)
+        | GitRequest::IndexText(_)
+        | GitRequest::Stage(_)
+        | GitRequest::Unstage(_)
+        | GitRequest::ApplySelection(_)
+        | GitRequest::Branches(_)
+        | GitRequest::DeleteBranch(_)
+        | GitRequest::History(_)
+        | GitRequest::Remotes(_)
+        | GitRequest::Fetch(_)
+        | GitRequest::Push(_)
+        | GitRequest::PublishPlan(_)
+        | GitRequest::Publish(_) => None,
     }
 }
 

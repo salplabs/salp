@@ -207,6 +207,13 @@ pub trait HostFs: MaybeSend + MaybeSync + 'static {
         Ok(source_fs)
     }
 
+    /// Files of a project changed other than through its file systems, and
+    /// nobody knows which. [`crate::Service`] tells its own sessions.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn project_changed(&self, root_path: &str) {
+        let _ = root_path;
+    }
+
     /// Disk cache for native world preview snapshots.
     #[cfg(not(target_arch = "wasm32"))]
     fn world_cache_dir(&self) -> Option<std::path::PathBuf> {

@@ -42,6 +42,8 @@ mod minecraft_link;
 mod pack_identity;
 mod paths;
 mod project;
+#[cfg(not(target_arch = "wasm32"))]
+mod reported_fs;
 mod runtime;
 mod search;
 mod session_registry;
@@ -236,8 +238,7 @@ impl State {
     ///
     /// Not `Default`: a naive default would create unshared search/build/language
     /// sessions and diverge from the production wiring.
-    fn shared() -> Self {
-        let sources = std::sync::Arc::new(workspace_sources::WorkspaceRoots::default());
+    fn shared(sources: std::sync::Arc<workspace_sources::WorkspaceRoots>) -> Self {
         #[cfg(any(feature = "build", feature = "language"))]
         let artifacts = std::sync::Arc::new(workspace_sources::ArtifactRoots::default());
         Self {
@@ -260,9 +261,14 @@ impl State {
 
 impl<H: Host> Service<H> {
     pub fn new(host: H) -> Self {
+        let sources = std::sync::Arc::new(workspace_sources::WorkspaceRoots::default());
         Self {
-            host: drafts::DraftHost::new(host),
-            state: State::shared(),
+            host: drafts::DraftHost::new(
+                host,
+                #[cfg(not(target_arch = "wasm32"))]
+                sources.clone(),
+            ),
+            state: State::shared(sources),
         }
     }
 
