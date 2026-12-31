@@ -2,14 +2,14 @@
 //! users opt out through the standard `NO_COLOR` environment variable.
 
 use std::io::IsTerminal;
+use std::sync::LazyLock;
 
-fn color_enabled() -> bool {
-    std::io::stdout().is_terminal() && std::env::var_os("NO_COLOR").is_none()
-}
+static COLOR: LazyLock<bool> =
+    LazyLock::new(|| std::io::stdout().is_terminal() && std::env::var_os("NO_COLOR").is_none());
 
 fn paint(code: &str, value: impl AsRef<str>) -> String {
     let value = value.as_ref();
-    if color_enabled() {
+    if *COLOR {
         format!("\x1b[{code}m{value}\x1b[0m")
     } else {
         value.to_owned()
