@@ -15,58 +15,8 @@ fn log_roots() -> Vec<PathBuf> {
     if let Some(path) = std::env::var_os("SALP_CONTENT_LOG_DIR") {
         roots.push(PathBuf::from(path));
     }
-    if let Some(path) = std::env::var_os("SALP_COM_MOJANG_PATH") {
-        let path = PathBuf::from(path);
-        roots.push(
-            if path
-                .file_name()
-                .is_some_and(|name| name == "minecraftWorlds")
-            {
-                path.parent().unwrap_or(&path).join("logs")
-            } else {
-                path.join("logs")
-            },
-        );
-    }
-    if let Some(home) = std::env::var_os("HOME") {
-        let home = PathBuf::from(home);
-        #[cfg(target_os = "macos")]
-        for relative in [
-            "Library/Application Support/mcpelauncher/games/com.mojang/logs",
-            "Library/Application Support/Minecraft/games/com.mojang/logs",
-        ] {
-            roots.push(home.join(relative));
-        }
-        #[cfg(target_os = "linux")]
-        for relative in [
-            ".var/app/io.mrarm.mcpelauncher/data/mcpelauncher/games/com.mojang/logs",
-            ".local/share/mcpelauncher/games/com.mojang/logs",
-        ] {
-            roots.push(home.join(relative));
-        }
-        let _ = home;
-    }
-    #[cfg(target_os = "windows")]
-    {
-        if let Some(path) = std::env::var_os("APPDATA") {
-            let path = PathBuf::from(path);
-            roots.push(path.join("Minecraft Bedrock/logs"));
-            roots.push(path.join("Minecraft Bedrock Preview/logs"));
-        }
-        if let Some(path) = std::env::var_os("LOCALAPPDATA") {
-            if let Ok(entries) = std::fs::read_dir(PathBuf::from(path).join("Packages")) {
-                for entry in entries.flatten() {
-                    if entry
-                        .file_name()
-                        .to_string_lossy()
-                        .starts_with("Microsoft.Minecraft")
-                    {
-                        roots.push(entry.path().join("LocalState/logs"));
-                    }
-                }
-            }
-        }
-    }
+    #[cfg(any(feature = "world", feature = "device"))]
+    roots.extend(salp_world::detect_log_folders());
     roots
 }
 

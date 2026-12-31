@@ -4,8 +4,10 @@
 use std::path::{Component, Path, PathBuf};
 
 use salp_project_config::ProjectConfig;
+use salp_protocol::MinecraftEdition;
 
 use crate::error::{Result, WorldError};
+use crate::installs::InstallEnvironment;
 
 /// Project world root directories derived from `config.worlds` globs.
 ///
@@ -47,70 +49,47 @@ pub(crate) struct WorldRoot {
     /// Set by `SALP_COM_MOJANG_PATH`, which names the folder to use.
     pub(crate) chosen: bool,
     pub(crate) preview: bool,
+    /// Its place in the order builds pick an install in, lowest first.
+    pub(crate) install: usize,
 }
 
 pub(crate) fn detect_world_roots() -> Vec<WorldRoot> {
-    let mut out = Vec::new();
-    if let Some(root) = std::env::var_os("SALP_COM_MOJANG_PATH").map(PathBuf::from) {
-        let worlds = if root
-            .file_name()
-            .is_some_and(|name| name == "minecraftWorlds")
-        {
-            root
-        } else {
-            root.join("minecraftWorlds")
-        };
-        if worlds.is_dir() {
-            out.push(WorldRoot {
-                path: worlds,
-                chosen: true,
-                preview: false,
-            });
-        }
-    }
-    let home = dirs_home();
-    let mut found = |path: PathBuf, preview: bool| {
-        if path.is_dir() && !out.iter().any(|root: &WorldRoot| root.path == path) {
-            out.push(WorldRoot {
-                path,
-                chosen: false,
-                preview,
-            });
+    world_roots_in(&InstallEnvironment::current())
+}
+
+pub(crate) fn world_roots_in(env: &InstallEnvironment) -> Vec<WorldRoot> {
+    let mut out: Vec<WorldRoot> = Vec::new();
+    let mut found = |root: WorldRoot| {
+        if root.path.is_dir() && !out.iter().any(|known| known.path == root.path) {
+            out.push(root);
         }
     };
-
-    #[cfg(target_os = "macos")]
-    if let Some(home) = &home {
-        for rel in [
-            "Library/Application Support/mcpelauncher/games/com.mojang/minecraftWorlds",
-            "Library/Application Support/Minecraft/games/com.mojang/minecraftWorlds",
-        ] {
-            found(home.join(rel), false);
+    if let Some(com_mojang) = env.chosen_com_mojang() {
+        found(WorldRoot {
+            path: com_mojang.join("minecraftWorlds"),
+            chosen: true,
+            preview: false,
+            install: 0,
+        });
+    }
+    for com_mojang in env.mcpelauncher_folders() {
+        found(WorldRoot {
+            path: com_mojang.join("minecraftWorlds"),
+            chosen: false,
+            preview: false,
+            install: 0,
+        });
+    }
+    for (index, app_data) in env.app_data().iter().enumerate() {
+        for (edition, path) in app_data.world_roots() {
+            found(WorldRoot {
+                path,
+                chosen: false,
+                preview: edition == MinecraftEdition::Preview,
+                install: index + 1,
+            });
         }
     }
-
-    #[cfg(target_os = "windows")]
-    {
-        let var = |name: &str| std::env::var_os(name).map(PathBuf::from);
-        let (app_data, local) = (var("APPDATA"), var("LOCALAPPDATA"));
-        for (edition, path) in
-            crate::installs::windows_world_roots(app_data.as_deref(), local.as_deref())
-        {
-            found(path, edition == salp_protocol::MinecraftEdition::Preview);
-        }
-    }
-
-    #[cfg(target_os = "linux")]
-    if let Some(home) = &home {
-        for rel in [
-            ".var/app/io.mrarm.mcpelauncher/data/mcpelauncher/games/com.mojang/minecraftWorlds",
-            ".local/share/mcpelauncher/games/com.mojang/minecraftWorlds",
-        ] {
-            found(home.join(rel), false);
-        }
-    }
-
-    let _ = (&home, &mut found);
     out
 }
 
@@ -127,12 +106,15 @@ pub fn detect_com_mojang_paths() -> Vec<PathBuf> {
 }
 
 /// The one root to sync with: `SALP_COM_MOJANG_PATH` when set, else the only root,
-/// else the only release root (Preview and old installs come second).
+/// else the only release root of the first install that has one (Preview comes
+/// second). Builds pick an install in the same order.
 pub(crate) fn pick_minecraft_root(roots: &[WorldRoot]) -> Result<PathBuf> {
     if let Some(chosen) = roots.iter().find(|root| root.chosen) {
         return Ok(chosen.path.clone());
     }
-    let release: Vec<&WorldRoot> = roots.iter().filter(|root| !root.preview).collect();
+    let mut release: Vec<&WorldRoot> = roots.iter().filter(|root| !root.preview).collect();
+    let first = release.iter().map(|root| root.install).min();
+    release.retain(|root| Some(root.install) == first);
     match (roots, release.as_slice()) {
         ([], _) => Err(WorldError::MinecraftNotFound),
         ([only], _) => Ok(only.path.clone()),
@@ -145,12 +127,6 @@ pub(crate) fn pick_minecraft_root(roots: &[WorldRoot]) -> Result<PathBuf> {
 /// when none is found or several are equally likely.
 pub(crate) fn select_minecraft_root() -> Result<PathBuf> {
     pick_minecraft_root(&detect_world_roots())
-}
-
-fn dirs_home() -> Option<PathBuf> {
-    std::env::var_os("HOME")
-        .or_else(|| std::env::var_os("USERPROFILE"))
-        .map(PathBuf::from)
 }
 
 /// Read and parse `config.json` at `project_root`, if present.
@@ -214,6 +190,7 @@ mod tests {
             path: PathBuf::from(path),
             chosen,
             preview,
+            install: 0,
         }
     }
 

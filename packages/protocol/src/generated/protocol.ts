@@ -1640,9 +1640,13 @@ export type MinecraftEdition = "stable" | "preview";
 
 export type MinecraftHandover = { "type": "busy" } | { "type": "unlockLocal" } | { "type": "updateRequired" } | { "type": "multiple" } | { "type": "rejoin", offer: string, } | { "type": "rejoining" };
 
-export type MinecraftInstall = { edition: MinecraftEdition, launcher: MinecraftLauncher, comMojang: string, };
+export type MinecraftInstall = { edition: MinecraftEdition, launcher: MinecraftLauncher,
+/**
+ * The name of the launcher's profile, where each has a Minecraft of its own.
+ */
+profile?: string, comMojang: string, };
 
-export type MinecraftLauncher = "gdk" | "uwp" | "mcpelauncher" | "environment";
+export type MinecraftLauncher = "gdk" | "uwp" | "mcpelauncher" | "blockintosh" | "environment";
 
 export type MinecraftLinkState = "waiting" | "connected" | "passcodeNeeded" | "passcodeWrong" | "confirmWorld" | "portInUse";
 

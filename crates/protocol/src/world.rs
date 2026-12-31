@@ -218,6 +218,8 @@ pub enum MinecraftLauncher {
     Uwp,
     /// macOS and Linux through mcpelauncher.
     Mcpelauncher,
+    /// macOS through Blockintosh, which runs the Windows version.
+    Blockintosh,
     /// `SALP_COM_MOJANG_PATH`.
     Environment,
 }
@@ -229,6 +231,10 @@ pub enum MinecraftLauncher {
 pub struct MinecraftInstall {
     pub edition: MinecraftEdition,
     pub launcher: MinecraftLauncher,
+    /// The name of the launcher's profile, where each has a Minecraft of its own.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "typescript", ts(optional))]
+    pub profile: Option<String>,
     pub com_mojang: std::path::PathBuf,
 }
 

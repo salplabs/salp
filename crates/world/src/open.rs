@@ -187,6 +187,7 @@ mod tests {
             path: root.path().join(preview.to_string()),
             chosen: false,
             preview,
+            install: 0,
         });
         let world = |root: &WorldRoot, name: &str, seconds: u64| {
             let db = root.path.join(name).join("db");
