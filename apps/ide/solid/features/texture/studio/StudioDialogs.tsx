@@ -72,6 +72,7 @@ export function StudioDialogs(props: { studio: TextureStudio; api(api: StudioDia
           if (!open) closeAdjustment(false)
         }}
         modal={false}
+        closesWithView
         title={kind() ? ADJUSTMENT_TITLES[kind()!] : ''}
         description="Previews on the canvas; applies to the selection or the whole layer."
         size="sm"
@@ -105,6 +106,7 @@ export function StudioDialogs(props: { studio: TextureStudio; api(api: StudioDia
       <Dialog
         open={resizing()}
         onOpenChange={setResizing}
+        closesWithView
         title="Resize canvas"
         description={
           studio.canResizeCanvas()

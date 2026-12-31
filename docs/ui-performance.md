@@ -60,7 +60,7 @@ The [Solid rules](solid-frontend.md) apply everywhere. These are about speed.
 - **Windowed lists reuse their rows.** Scrolling gives a row new data; it doesn't create a new row. Keep the memos and effects per row few, and let a change of selection reach only the row it leaves and the row it enters.
 - **One per list, not one per row.** Listeners, tooltips, menus and hover buttons belong to the list.
 - **Hidden views wait.** Read what changes often through `whileShown` where it enters a view. Only for what the view shows: a command reads the state itself. A hidden explorer updates only the number next to Open Editors and the marks of the file that changed.
-- **The last studio stays parked** while another tab shows (`createGroupPanes`), so one that plays or listens on the window has to read `ViewShown`.
+- **The last studio stays parked** while another tab shows (`createGroupPanes`), so one that plays or listens on the window has to read `ViewShown`. Popups close with their view. A dialog about it says `closesWithView`, and `onViewHidden` drops a request whose answer would open something.
 - **Draw when something changed.** A canvas asks for one frame when what it shows changes, and for the next one only while something moves. An outside object that changes with each frame reports the frame, and memos read it then. No polling.
 - **A portal's `mount` reads one memo.** The portal takes its content out of the page and puts it back whenever something that `mount` reads changes, even if the target is the same.
 - **Read layout once per frame, before writing.** Fixed-size rows and panels use `contain`, so the browser can skip the rest of the page.

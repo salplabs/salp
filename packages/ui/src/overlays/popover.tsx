@@ -18,6 +18,7 @@ import { firstTabStop, onTabOut, trackSurface } from './focus'
 import { openPopup, type PopupAnchor } from './place-popup'
 import { placementSide, usePopupContainer } from './placement'
 import type { OverlayPlacement, OverlayTrigger } from './types'
+import { onViewHidden } from '../view-shown'
 
 export type PopoverProps = {
   /** Bare content supports composed surfaces while retaining positioning and focus ownership. */
@@ -152,6 +153,7 @@ function PopoverLayer(own: {
     if (pressing || props.modal || props.preventOutsideClose) return
     if (!element.contains(target) && !opener()?.contains(target)) props.onOpenChange(false)
   }
+  onViewHidden(() => props.onOpenChange(false))
   // While it fades out it takes no keys or presses any more, and it can open again.
   createEffect(open, isOpen => {
     if (!isOpen) return

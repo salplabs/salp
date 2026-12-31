@@ -13,6 +13,7 @@ import { ControlMessages, describedBy, resolveControlSlots } from './shared'
 import { PickerToggle, pickerToggleLabel } from './picker-shared'
 import { PickerOptionLabel, pickerOptionName } from './picker-option-label'
 import type { SelectOption, SelectProps } from './picker-types'
+import { onViewHidden } from '../view-shown'
 
 type Start = 'selected' | 'last'
 
@@ -215,6 +216,7 @@ function SelectLayer(props: Parameters<typeof SelectPopup>[0]) {
     if (box.top < view.top) list.scrollTop -= view.top - box.top
     else if (box.bottom > view.bottom) list.scrollTop += box.bottom - view.bottom
   }
+  onViewHidden(() => props.onClose())
   onSettled(() => {
     const close = openPopup(
       popup,
