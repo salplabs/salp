@@ -1,6 +1,6 @@
 //! Splitting compiled documents into chunks, for `cargo bedrock-data`.
 
-use super::{chunk_path, COMMON, INDEX, INDEX_MAGIC, STANDALONE};
+use super::{chunk_path, COMMON, INDEX, INDEX_MAGIC, STANDALONE, VANILLA_NAMES};
 use crate::schema_ir::{index, word, Builder, Chunk, NodeId, Tag, Word};
 use std::{collections::HashMap, sync::Arc};
 
@@ -10,7 +10,7 @@ use std::{collections::HashMap, sync::Arc};
 const NAME_LISTS: [(&str, &str); 3] = [
     ("general/vanilla/paths.json", "vanillaPaths"),
     ("general/vanilla/identifiers.json", "vanillaIdentifiers"),
-    ("general/vanilla/", "vanillaNames"),
+    (VANILLA_NAMES, "vanillaNames"),
 ];
 
 /// The place of document `key`'s chunk in [`NAME_LISTS`].

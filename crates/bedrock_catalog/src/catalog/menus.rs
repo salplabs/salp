@@ -8,6 +8,7 @@
 //! here.
 
 use super::*;
+use crate::schema_ir::bundle::VANILLA_NAMES;
 use crate::schema_ir::menus::{GroupKind, Menus, Part, Record};
 use crate::schema_ir::{menus as table, Chunk};
 use salp_json::FuzzyQuery;
@@ -764,7 +765,22 @@ impl BedrockCatalog {
                 .expect("project values say where they are from");
             let document = self.schemas.bundle.key_at(document);
             let schema = self.in_context(schema, document)?;
-            let live = self.live_property(record.name(), schema, document);
+            let live = if record.snippet().is_empty() {
+                self.live_property(record.name(), schema, document)
+            } else if let Some(value) = self.project_value(schema, document) {
+                LiveProperty {
+                    name: record.name().to_owned(),
+                    title: record.title().map(str::to_owned),
+                    description: record.description().map(str::to_owned),
+                    markdown: record.markdown().map(str::to_owned),
+                    sort_text: record.sort_text().map(str::to_owned),
+                    deprecated: record.flags() & table::DEPRECATED != 0,
+                    ..value
+                }
+            } else {
+                // The record has the first of vanilla's names.
+                continue;
+            };
             matches.found[index].at = LIVE | matches.live.len() as u32 | at & table::REQUIRED;
             matches.live.push(live);
         }
@@ -775,6 +791,15 @@ impl BedrockCatalog {
         let mut metadata = CompletionPropertyMetadata::default();
         let objectish = self.completion_metadata(schema, path, &mut metadata);
         metadata.into_live(name, objectish)
+    }
+
+    /// What inserts the first name the project has for `schema`, without
+    /// loading vanilla's names.
+    fn project_value(&self, schema: Schema<'_>, path: &str) -> Option<LiveProperty> {
+        let mut found = ProjectValue::default();
+        self.collect_property_metadata(schema, path, &mut found)?;
+        found.metadata.first_value_option.as_ref()?;
+        Some(found.metadata.into_live("", Some(false)))
     }
 
     fn menu_documentation(
@@ -910,6 +935,46 @@ impl PropertyMatches {
             score.is_some()
         });
         self.found = found;
+    }
+}
+
+/// Reads the first value of a property up to the names vanilla has.
+#[derive(Default)]
+struct ProjectValue {
+    metadata: CompletionPropertyMetadata,
+    /// Vanilla's names come next: a value after them is not the first.
+    is_past: bool,
+}
+
+impl<'s> SchemaMetadataSink<'s> for ProjectValue {
+    fn request(&self) -> SchemaMetadataRequest {
+        SchemaMetadataSink::request(&self.metadata)
+    }
+
+    fn follows(&mut self, document: &str) -> bool {
+        let names = document.starts_with(VANILLA_NAMES);
+        self.is_past |= names;
+        !names
+    }
+
+    fn record_field(&mut self, field: SchemaMetadataField<'s>) {
+        self.metadata.record_field(field);
+    }
+
+    fn record_value(&mut self, value: Schema<'s>, description: Option<Schema<'s>>, is_const: bool) {
+        self.metadata.record_value(value, description, is_const);
+    }
+
+    fn record_value_set(&mut self, values: crate::Names, descriptions: ReferenceDescriptions) {
+        self.metadata.record_value_set(values, descriptions);
+    }
+
+    fn wants_values(&self) -> bool {
+        !self.is_past && self.metadata.wants_values()
+    }
+
+    fn wants_descriptions(&self) -> bool {
+        false
     }
 }
 

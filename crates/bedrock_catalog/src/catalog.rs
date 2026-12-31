@@ -850,6 +850,12 @@ trait SchemaMetadataSink<'s> {
         schema.get("doNotSuggest").and_then(Schema::as_bool) == Some(true)
     }
 
+    /// Whether to read what a schema refers to in `document`.
+    fn follows(&mut self, document: &str) -> bool {
+        let _ = document;
+        true
+    }
+
     /// An allowed value, read where it is stored; sinks copy what they keep.
     fn record_value(&mut self, value: Schema<'s>, description: Option<Schema<'s>>, is_const: bool);
 
@@ -2383,8 +2389,22 @@ impl BedrockCatalog {
     /// stored key, which later references resolve against, its identity and
     /// the node. Nothing here allocates.
     fn resolve_schema_ref(&self, base: &str, reference: &str) -> Option<(&str, RefId, Schema<'_>)> {
+        self.resolve_schema_ref_if(base, reference, |_| true)
+    }
+
+    /// [`Self::resolve_schema_ref`] if `follows` accepts the document, which
+    /// is not loaded for that.
+    fn resolve_schema_ref_if(
+        &self,
+        base: &str,
+        reference: &str,
+        follows: impl FnOnce(&str) -> bool,
+    ) -> Option<(&str, RefId, Schema<'_>)> {
         let (document, fragment) = reference.split_once('#').unwrap_or((reference, ""));
         let key = self.reference_document(base, document)?;
+        if !follows(key) {
+            return None;
+        }
         let referenced = self.schemas.fragment(key, fragment, false).ok()??;
         Some((key, (key.as_ptr() as usize, referenced.id()), referenced))
     }
@@ -2446,6 +2466,21 @@ impl BedrockCatalog {
         schema_path: &str,
         metadata: &mut S,
     ) -> Option<bool> {
+        let schema = self.collect_property_metadata(schema, schema_path, metadata)?;
+        if matches!(self.format_branch(schema), Some(None)) {
+            metadata.record_field(SchemaMetadataField::DoNotSuggest(true));
+        }
+        Some(self.schema_is_objectish(schema, schema_path, &mut HashSet::default()))
+    }
+
+    /// Hand `metadata` what the property `schema` says about itself. Returns
+    /// the schema it reads as, if its format version has it.
+    fn collect_property_metadata<'s, S: SchemaMetadataSink<'s>>(
+        &'s self,
+        schema: Schema<'s>,
+        schema_path: &str,
+        metadata: &mut S,
+    ) -> Option<Schema<'s>> {
         let schema = match self.bounded_member(schema) {
             // The bound can come with requirements on the project, which only
             // the compiler of menus knows to be there when they are met.
@@ -2454,10 +2489,7 @@ impl BedrockCatalog {
             _ => schema,
         };
         self.collect_schema_metadata(schema, schema_path, &mut HashSet::default(), metadata);
-        if matches!(self.format_branch(schema), Some(None)) {
-            metadata.record_field(SchemaMetadataField::DoNotSuggest(true));
-        }
-        Some(self.schema_is_objectish(schema, schema_path, &mut HashSet::default()))
+        Some(schema)
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -2875,7 +2907,9 @@ impl BedrockCatalog {
         }
         if let Some(reference) = schema.get("$ref").and_then(Schema::as_str) {
             if let Some((reference_path, reference_id, referenced)) =
-                self.resolve_schema_ref(schema_path, reference)
+                self.resolve_schema_ref_if(schema_path, reference, |document| {
+                    sink.follows(document)
+                })
             {
                 if self.admits_format(referenced) && visited.insert((reference_id, WHOLE)) {
                     self.collect_schema_metadata(referenced, reference_path, visited, sink);

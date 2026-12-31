@@ -104,6 +104,10 @@ struct Probe<'a> {
     settings: Vec<(String, Node, &'static str)>,
     /// A project value came before every known one.
     undecided: bool,
+    /// The schema at hand is in a list of vanilla's names.
+    in_names: bool,
+    /// The first value is one of vanilla's names.
+    has_name: bool,
 }
 
 impl Probe<'_> {
@@ -132,7 +136,8 @@ impl<'s> SchemaMetadataSink<'s> for Probe<'_> {
         SchemaMetadataSink::request(&self.metadata)
     }
 
-    fn enter(&mut self, _schema_path: &str, schema: Schema<'s>) -> bool {
+    fn enter(&mut self, schema_path: &str, schema: Schema<'s>) -> bool {
+        self.in_names = schema_path.starts_with(VANILLA_NAMES);
         let varies = |schema: Node| {
             schema.get("x-salp-reference").is_some()
                 || schema.get("x-salp-completion").is_some()
@@ -170,6 +175,7 @@ impl<'s> SchemaMetadataSink<'s> for Probe<'_> {
     }
 
     fn record_value(&mut self, value: Schema<'s>, description: Option<Schema<'s>>, is_const: bool) {
+        self.has_name |= self.in_names && self.metadata.first_value_option.is_none();
         self.metadata.record_value(value, description, is_const);
     }
 
@@ -536,11 +542,14 @@ impl<'c> Compiler<'c> {
                 failing,
                 settings: Vec::new(),
                 undecided: false,
+                in_names: false,
+                has_name: false,
             };
             let before = BOUNDS.replace(Some(std::mem::take(bounds)));
             let objectish = catalog.completion_metadata(live, document, &mut probe);
             *bounds = BOUNDS.replace(before).unwrap_or_default();
             let is_live = probe.undecided && probe.metadata.default.is_none();
+            let is_open = is_live && !probe.has_name;
             let property = probe.metadata.into_live("", objectish);
             let text = if property.hidden {
                 Text {
@@ -561,13 +570,14 @@ impl<'c> Compiler<'c> {
                         property.markdown,
                         property.sort_text,
                     ],
-                    // What the project has is not in the bundle.
-                    snippet: if is_live {
+                    // What the project has is not in the bundle, but what
+                    // vanilla has instead is.
+                    snippet: if is_open {
                         String::new()
                     } else {
                         property.snippet.into_owned()
                     },
-                    starter: if is_live {
+                    starter: if is_open {
                         String::new()
                     } else {
                         property.starter

@@ -42,7 +42,8 @@ pub(crate) const DEPRECATED: u8 = 1;
 pub(crate) const HIDDEN: u8 = 2;
 /// The name inserts as it is, without escapes.
 pub(crate) const PLAIN: u8 = 4;
-/// What the name inserts depends on the project: see [`Menus::live`].
+/// What the name inserts depends on the project: see [`Menus::live`]. A
+/// snippet here is for projects without a value, and one of vanilla's names.
 pub(crate) const LIVE: u8 = 8;
 /// The record has a Markdown description or a sort text, which few do.
 const RARE: u8 = 16;
