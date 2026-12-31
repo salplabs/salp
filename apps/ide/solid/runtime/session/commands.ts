@@ -35,7 +35,7 @@ export function attachSessionCommands(context: SessionContext) {
         }),
       stopTesting: () => safely(() => output.build.stopTesting()),
       cancelBuild: () => output.build.cancel(),
-      summonAgent: () => safely(async () => (await shell.agent.load()).requestSummon()),
+      summonAgent: () => safely(async () => (await context.agent.load()).agent.requestSummon()),
       openRecentProject: id => safely(() => library.openRecent(id)),
       toggleSidebarRegion: region => sidebar.toggleRegion(region),
       moveSidebarPane: (pane, region) => {

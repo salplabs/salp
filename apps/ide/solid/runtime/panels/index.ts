@@ -1,4 +1,4 @@
-import { createEffect, createMemo } from '@solidjs/signals'
+import { createEffect } from '@solidjs/signals'
 
 import { createLatePart, type LatePart } from '~/runtime/latePart'
 import type { AgentController } from '~/workbench/agent/useAgentSidebar'
@@ -27,23 +27,17 @@ export function createPanels(
       return threads
     }
   })
-  const agentSeen = createMemo<boolean>(seen => seen || options.visible().includes('agent'))
-  createEffect(agentSeen, seen => {
-    if (seen)
-      agent
-        .load()
-        .catch(() => options.toast.add({ title: 'Could not load the agent', color: 'error' }))
-  })
+  const showsAgent = () => options.visible().includes('agent')
   const showsWorlds = () => options.visible().includes('worlds')
   const worlds = createLatePart(async () => {
     const { createWorlds } = await import('./worlds')
     return () => createWorlds({ ...options, active: showsWorlds })
   })
+  createEffect(showsAgent, shows => {
+    if (shows) agent.show()
+  })
   createEffect(showsWorlds, shows => {
-    if (shows)
-      worlds
-        .load()
-        .catch(() => options.toast.add({ title: 'Could not load the worlds', color: 'error' }))
+    if (shows) worlds.show()
   })
   return {
     agent,

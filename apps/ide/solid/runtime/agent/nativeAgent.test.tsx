@@ -1,4 +1,5 @@
 import { followChanges } from '../../testState'
+import { createLatePart } from '~/runtime/latePart'
 import { createLifetime } from '~/runtime/owner'
 import { createMemo, createSignal, setContext } from '@solidjs/signals'
 import { render, fireEvent } from '@solidjs/testing-library'
@@ -540,7 +541,7 @@ it('opens an Agent pane from its session without reading the context, which depe
   const adapter = scope.run(() => {
     setContext(
       AgentViewKey,
-      Object.assign(() => f.model, { load: async () => f.model })
+      Object.assign(() => f.model, { error: () => null, load: async () => f.model, show() {} })
     )
     return useAgentPane({
       key: createMemo(() => 'agent-key'),
@@ -565,6 +566,30 @@ it('opens an Agent pane from its session without reading the context, which depe
   expect(adapter.pane()).toBeNull()
   expect(adapter.handle()).toBeNull()
   expect(context).not.toHaveBeenCalled()
+})
+
+it('says when the code of the agent did not load, and tries again', async () => {
+  const f = fixture()
+  await waitFor(() => expect(f.agent.snapshot().reviewLoading).toBe(false))
+  const load = vi.fn(async () => () => f.model)
+  load.mockRejectedValueOnce(new Error('offline'))
+  const scope = createLifetime()
+  cleanups.push(() => scope.dispose())
+  const adapter = scope.run(() => {
+    setContext(AgentViewKey, createLatePart(load))
+    return useAgentPane({
+      key: () => 'agent-key',
+      session: () => ({ tab: { kind: 'agent', id: 'agent-tab', threadId: f.id } }),
+      props: () => ({ threadId: f.id })
+    } as unknown as NativePaneAdapterInput)
+  })!
+  await waitFor(() =>
+    expect(adapter.pane()).toMatchObject({ type: 'error', key: 'agent-key', message: 'offline' })
+  )
+  expect(adapter.handle()).toBeNull()
+  const failed = adapter.pane()
+  if (failed?.type === 'error') failed.retry?.()
+  await waitFor(() => expect(adapter.pane()).toMatchObject({ type: 'feature', renderer: 'agent' }))
 })
 
 it('keeps queued follow-up controls stable while the current canonical turn streams', async () => {

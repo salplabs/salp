@@ -8,10 +8,31 @@ import {
   type Component
 } from 'solid-js'
 import { Button, Empty } from '@salplabs/ui'
+import type { LatePart } from '~/runtime/latePart'
 import type { Panels } from '../runtime/panels'
 import { agentSettled } from '../runtime/agent/agentSettled'
 import type { AgentThreads } from '../runtime/panels/agentThreads'
 import type { NativePanelId } from './contracts'
+
+function FailedPanel(props: { message: string; retry(): void }) {
+  return (
+    <Empty
+      tone="danger"
+      title="Could not load this panel"
+      description={props.message}
+      actions={<Button label="Try again" size="sm" onClick={() => props.retry()} />}
+    />
+  )
+}
+
+/** Stands in for a panel whose model is not there. */
+function MissingModel(props: { part: LatePart<object> }) {
+  return (
+    <Show when={props.part.error()}>
+      {message => <FailedPanel message={message()} retry={props.part.show} />}
+    </Show>
+  )
+}
 
 /** Loads a panel on first render; a failed chunk shows a retry instead of a blank pane. */
 export function lazyPanel<P extends object>(load: () => Promise<Component<P>>) {
@@ -47,20 +68,12 @@ export function lazyPanel<P extends object>(load: () => Promise<Component<P>>) {
         keyed
         fallback={
           <Show when={'error' in box()}>
-            <Empty
-              tone="danger"
-              title="Could not load this panel"
-              description={errorMessage(box().error)}
-              actions={
-                <Button
-                  label="Try again"
-                  size="sm"
-                  onClick={() => {
-                    setBox({})
-                    start()
-                  }}
-                />
-              }
+            <FailedPanel
+              message={errorMessage(box().error)}
+              retry={() => {
+                setBox({})
+                start()
+              }}
             />
           </Show>
         }
@@ -109,10 +122,14 @@ export function NativePanels(props: { pane: NativePanelId; panels: Panels }) {
         <SourceControlPanel scm={props.panels.sourceControl} />
       </Match>
       <Match when={props.pane === 'agent'}>
-        <Show when={settledAgent()}>{threads => <AgentPanel threads={threads()} />}</Show>
+        <Show when={settledAgent()} fallback={<MissingModel part={props.panels.agent} />}>
+          {threads => <AgentPanel threads={threads()} />}
+        </Show>
       </Match>
       <Match when={props.pane === 'worlds'}>
-        <Show when={props.panels.worlds()}>{worlds => <WorldsPanel worlds={worlds()} />}</Show>
+        <Show when={props.panels.worlds()} fallback={<MissingModel part={props.panels.worlds} />}>
+          {worlds => <WorldsPanel worlds={worlds()} />}
+        </Show>
       </Match>
       <Match when={props.pane === 'extensions'}>
         <ExtensionsPanel extensions={props.panels.extensions} />
