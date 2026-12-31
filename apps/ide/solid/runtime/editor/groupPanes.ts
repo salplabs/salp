@@ -1,4 +1,5 @@
 import { createEffect, createMemo, createSignal, mapArray, untrack } from '@solidjs/signals'
+import { whileShown } from '@salplabs/ui'
 import type { IdeTab } from '~/workbench/editor/ideTabs'
 import type { EditorPaneHandle } from '~/workbench/editor/editorRegistry'
 import type { TabHost } from '~/workbench/editor/tabHost'
@@ -77,12 +78,9 @@ export function createGroupPanes(input: GroupPanesInput) {
   })
   const studios = mapArray(kept, id => {
     const isShown = createMemo(() => studioTab()?.id === id)
-    /** What the group says is about the tab that shows. */
-    const whileShown = <T>(read: () => T) =>
-      createMemo<T>(held => (held === undefined || isShown() ? read() : held))
-    const tab = whileShown(() => input.tab)
-    const services = whileShown(() => input.services)
-    const actions = whileShown(() => input.actions)
+    const tab = whileShown(() => input.tab, isShown)
+    const services = whileShown(() => input.services, isShown)
+    const actions = whileShown(() => input.actions, isShown)
     const [pane, showPane] = createSignal<NativePane | null>(null, { ownedWrite: true })
     const handle = createWorkbenchPane({
       get tab() {

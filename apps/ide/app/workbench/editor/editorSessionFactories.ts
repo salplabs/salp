@@ -16,7 +16,7 @@ const readJsonDocument = (document: EditorDocument): unknown => valueOf(document
 export const readOptionalJsonDocument = (document: EditorDocument): unknown =>
   document.text.length ? valueOf(document, document) : null
 
-export type SourceResourceOptions = {
+type SourceResourceOptions = {
   load?: (path: string) => Promise<string | undefined>
   revert?: (path: string) => Promise<string | undefined>
   /** The file may not exist yet; saving it creates it. */

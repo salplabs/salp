@@ -11,8 +11,7 @@ export const ViewShown = createContext<Accessor<boolean>>(() => true)
  * something that changes often enters a view: the rows of a list, a transcript, a running clock.
  * Only for what the view shows. A command has to read the value itself.
  */
-export function whileShown<T>(read: () => T): Accessor<T> {
-  const shown = useContext(ViewShown)
+export function whileShown<T>(read: () => T, shown = useContext(ViewShown)): Accessor<T> {
   return createMemo<T>(held => (held === undefined || shown() ? read() : held))
 }
 

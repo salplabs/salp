@@ -63,7 +63,7 @@ function sameContent(left: CreatedContent, right: CreatedContent): boolean {
   return left.length === right.length && left.every((byte, index) => byte === right[index])
 }
 
-export type LinkedTextEdit =
+type LinkedTextEdit =
   | {
       path: string
       /** The new text for the file as it is now, unsaved edits included. */

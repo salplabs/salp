@@ -766,46 +766,26 @@ export class Tape<T extends Source = Text> {
     const { entries, reader } = this
     const rootStart = entries.start[0]!
     const rootEnd = rootStart + entries.length[0]!
-    if (to <= rootStart) {
-      const nextRoot = rootStart + delta
-      this.pending.count = 0
-      reader.open(this.text, 0, Math.min(this.text.length, nextRoot + 1))
-      if (this.skip(0) !== nextRoot) return false
-      if (delta) {
-        const { start, count } = entries
-        for (let at = 0; at < count; at++) start[at]! += delta
-      }
-      const commentsBefore = this.comments.count
-      this.commentsChanged = this.comments.splice(0, rootStart, delta, this.pending)
-      const grownComments = this.comments.count - commentsBefore
-      const { damage } = this
-      damage.container = grownComments ? NONE : 0
-      damage.first = 0
-      damage.end = 0
-      damage.isOneValue = false
-      damage.isSameShape = true
-      damage.grown = 0
-      damage.grownComments = grownComments
-      return true
+    const leading = to <= rootStart
+    if (!leading && from < rootEnd) return false
+    const start = leading ? 0 : rootEnd
+    const end = leading ? rootStart : beforeLength
+    const nextEnd = end + delta
+    this.pending.count = 0
+    reader.open(this.text, start, Math.min(this.text.length, nextEnd + 1))
+    if (this.skip(start) !== nextEnd) return false
+    if (leading && delta) {
+      for (let at = 0; at < entries.count; at++) entries.start[at]! += delta
     }
-    if (from >= rootEnd) {
-      this.pending.count = 0
-      reader.open(this.text, rootEnd, this.text.length)
-      if (this.skip(rootEnd) !== this.text.length) return false
-      const commentsBefore = this.comments.count
-      this.commentsChanged = this.comments.splice(rootEnd, beforeLength, delta, this.pending)
-      const grownComments = this.comments.count - commentsBefore
-      const { damage } = this
-      damage.container = grownComments ? NONE : 0
-      damage.first = 0
-      damage.end = 0
-      damage.isOneValue = false
-      damage.isSameShape = true
-      damage.grown = 0
-      damage.grownComments = grownComments
-      return true
-    }
-    return false
+    const { count } = this.comments
+    this.commentsChanged = this.comments.splice(start, end, delta, this.pending)
+    const { damage } = this
+    damage.grownComments = this.comments.count - count
+    damage.container = damage.grownComments ? NONE : 0
+    damage.first = damage.end = damage.grown = 0
+    damage.isOneValue = false
+    damage.isSameShape = true
+    return true
   }
 
   /** The smallest container whose brackets are both outside of a range. */

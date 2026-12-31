@@ -31,6 +31,7 @@ import {
   EDITOR_MENU_SORTED
 } from '@salplabs/protocol'
 import type { CompletionItems, ServerMessage } from '@salplabs/pegea-lsp'
+import type { Position, Range } from './lspLink'
 
 type CompletionItem = NonNullable<ReturnType<CompletionItems['at']>>
 
@@ -39,8 +40,6 @@ type CompletionItem = NonNullable<ReturnType<CompletionItems['at']>>
 const encoder = new TextEncoder()
 const decoder = new TextDecoder(undefined, { ignoreBOM: true, fatal: true })
 const littleEndian = new Uint8Array(new Uint16Array([1]).buffer)[0] === 1
-type Position = { line: number; character: number }
-type Range = { start: Position; end: Position }
 
 export function editorCommand(
   uri: string,
