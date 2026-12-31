@@ -1,5 +1,5 @@
 import { assertProtocol } from './protocol'
-import type { HostCapability } from '@salpland/protocol'
+import type { HostCapability } from '@salplabs/protocol'
 import { tauriServiceRequest } from './tauriServiceTransport'
 
 let ready: Promise<unknown> | undefined

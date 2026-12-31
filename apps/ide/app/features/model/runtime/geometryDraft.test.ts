@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest'
-import { createEditableGeometryPreview, parseGeometryDocument } from '@salpland/editor-model'
-import type { GeometryDocument } from '@salpland/editor-model'
+import { createEditableGeometryPreview, parseGeometryDocument } from '@salplabs/editor-model'
+import type { GeometryDocument } from '@salplabs/editor-model'
 import { geometryDraft, plainGeometry } from './geometryDraft'
 
 function model(bones = 3, cubes = 1): GeometryDocument {

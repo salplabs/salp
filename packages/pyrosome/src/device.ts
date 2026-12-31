@@ -1,6 +1,6 @@
 import type { Pixels } from './material'
 import type { EntityImage, PixelRect } from './entity'
-import { connectGpu } from '@salpland/gpu'
+import { connectGpu } from '@salplabs/gpu'
 
 // Catena, Pegea and Pyrosome share the adapter and device. Fan out loss once
 // per device so disposed previews don't stay attached to its pending promise.

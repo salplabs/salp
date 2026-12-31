@@ -5,7 +5,7 @@
  * project.
  */
 import type { StoredThumbnail, ThumbnailStore } from './featureThumbnails'
-import { STORAGE_AREAS } from '@salpland/ide-runtime/protocol'
+import { STORAGE_AREAS } from '@salplabs/ide-runtime/protocol'
 
 const DB_NAME = STORAGE_AREAS.thumbnails.path
 const STORE = 'thumbnails'

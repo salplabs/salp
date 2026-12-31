@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import { SALP_INSTRUCTIONS } from '@salpland/agent-host/instructions'
+import { SALP_INSTRUCTIONS } from '@salplabs/agent-host/instructions'
 import { clipContent, createMentionFiles, filterMentionPaths, turnContext } from './context'
 import { readNdjson } from './ndjson'
 import { defaultModel, effortsFor, modelsFor } from './models'

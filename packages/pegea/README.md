@@ -13,7 +13,7 @@ Files, language servers and everything else come from the app around it, like Sa
 [How fast](#faster-than-the-editors-you-know) ·
 [How it works](docs/how-it-works.md) ·
 [Performance measurements](docs/performance.md) ·
-[Salp](https://github.com/salpland/salp)
+[Salp](https://github.com/salplabs/salp)
 
 > [!NOTE]
 > Pegea is the editor inside Salp and isn't on npm. It's named after _Pegea_, a salp that drifts through warm seas in long, glowing chains.
@@ -78,9 +78,9 @@ Open <http://localhost:5199>, pick the 1 GB sample and scroll. It works on a pho
 A few lines put an editor on a page of your own in this repository:
 
 ```ts
-import { EditorDocument, EditorModel, EditorView } from '@salpland/pegea'
-import { drawWithGpu } from '@salpland/pegea/gpu'
-import { json } from '@salpland/pegea/languages'
+import { EditorDocument, EditorModel, EditorView } from '@salplabs/pegea'
+import { drawWithGpu } from '@salplabs/pegea/gpu'
+import { json } from '@salplabs/pegea/languages'
 
 const model = new EditorModel(new EditorDocument('{ "hello": "world" }', json))
 const view = new EditorView(document.body, model)
@@ -91,11 +91,11 @@ Want to make it even faster? [Speed and limits](docs/speed.md) shows how we meas
 
 ### Define a language
 
-Import `defineLanguage` from `@salpland/pegea/lexer`. Compile once, then reuse the
+Import `defineLanguage` from `@salplabs/pegea/lexer`. Compile once, then reuse the
 language across documents. The editor does not import the builder.
 
 ```ts
-import { defineLanguage, FUNCTION, PROPERTY } from '@salpland/pegea/lexer'
+import { defineLanguage, FUNCTION, PROPERTY } from '@salplabs/pegea/lexer'
 
 const shader = defineLanguage({
   name: 'Shader',
@@ -116,7 +116,7 @@ ASCII character, adds runs with `runs.add(from, end, role)` and returns the firs
 unconsumed UTF-16 offset. It must advance within the line and respect structural
 delimiters. See [the examples](src/lexer/examples.ts) and [the data fields](src/lexer/spec.ts).
 Use `verifyLanguage(language, [{ source, tokens, brackets }])` from
-`@salpland/pegea/lexer/test` with independent examples. It checks the table, tree,
+`@salplabs/pegea/lexer/test` with independent examples. It checks the table, tree,
 brackets and token cuts against each other and reports the first disagreement.
 
 The tree composes up to nine states in one integer. Over-budget grammars fail at
@@ -146,16 +146,16 @@ also detach the extension. Install the next document's features before its first
 flush. Import only the entries the host uses.
 
 ```ts
-import { guides } from '@salpland/pegea/extensions/guides'
-import { stickyLines } from '@salpland/pegea/extensions/stickyLines'
+import { guides } from '@salplabs/pegea/extensions/guides'
+import { stickyLines } from '@salplabs/pegea/extensions/stickyLines'
 view.use(guides) // indentation guides and the whitespace option
 const remove = view.use(stickyLines(3))
 remove()
 ```
 
 Search, selectionMatches and directives have separate entries. Git markers use
-`@salpland/pegea/extensions/git`. The comparison view loads from
-`@salpland/pegea/extensions/diff` only when requested.
+`@salplabs/pegea/extensions/git`. The comparison view loads from
+`@salplabs/pegea/extensions/diff` only when requested.
 
 ## Token faces
 
@@ -167,9 +167,9 @@ regular atlas texture and baseline. Only rows with styled runs need DOM spans.
 
 ### Document overview
 
-Use `view.use(overview())` from `@salpland/pegea/extensions/overview` for a clickable
+Use `view.use(overview())` from `@salplabs/pegea/extensions/overview` for a clickable
 ruler. Git, matches and diagnostics have independent lanes. Pass the
-`@salpland/pegea/extensions/minimap` module to `overview` to add the draggable token
+`@salplabs/pegea/extensions/minimap` module to `overview` to add the draggable token
 map. The ruler tracks the whole document, the adjacent map tracks a window around
 the slider. Both follow folds, wrapping and block heights. Use a dedicated parent
 for the view. In the IDE, enable Minimap in Editor settings on a wide desktop.

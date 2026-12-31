@@ -3,7 +3,7 @@
  * project window offers. Project types, pack shapes, experiments, starter
  * files, versions and reserved namespaces come from the Rust scaffold catalog.
  */
-import { isWindowsDeviceName } from '@salpland/ide-runtime/browser/shell'
+import { isWindowsDeviceName } from '@salplabs/ide-runtime/browser/shell'
 import type {
   LinkedLibraryEntry,
   ProjectCatalogEntry,
@@ -11,7 +11,7 @@ import type {
   ScaffoldCatalog,
   ScaffoldOptions,
   ScaffoldProjectType
-} from '@salpland/ide-runtime/protocol'
+} from '@salplabs/ide-runtime/protocol'
 import { browserStorage } from './persistentStorage'
 import type { LibraryCreateDestination } from './libraryTypes'
 import { isUserVisibleLocation } from './libraryCatalog'

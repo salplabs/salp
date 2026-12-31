@@ -1,4 +1,4 @@
-import { Group, PerspectiveCamera } from '@salpland/scene'
+import { Group, PerspectiveCamera } from '@salplabs/scene'
 import { describe, expect, it, vi } from 'vite-plus/test'
 import { traceParticleEffect, traceParticlePath } from './particleTrace'
 import { ParticleEffectInstance } from './emitter'

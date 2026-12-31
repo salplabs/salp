@@ -6,7 +6,7 @@ import {
   Icon,
   InspectorSection,
   ToolbarToggleButton
-} from '@salpland/ui'
+} from '@salplabs/ui'
 import { For, Show } from 'solid-js'
 import { FiredByList } from '../studio/FiredBy'
 import { useParticle } from './ParticleContext'

@@ -3,7 +3,7 @@ import { createSignal, onCleanup } from '@solidjs/signals'
 import { mountOwner, flushPromises } from '../../test/owner'
 
 import { expect, it, vi } from 'vitest'
-import type { OpenedProject } from '@salpland/ide-runtime/browser/shell'
+import type { OpenedProject } from '@salplabs/ide-runtime/browser/shell'
 import { createIdeDocuments } from './useIdeDocuments'
 import { useWorkspaceRecovery } from './useWorkspaceRecovery'
 import { configureIdeFeatureEditors } from '~/workbench/editor/ideComposition'

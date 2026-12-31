@@ -19,7 +19,7 @@ export {
   NATIVE_CLOSE_REQUESTED_EVENT,
   type Request,
   type Response
-} from '@salpland/protocol'
+} from '@salplabs/protocol'
 
 export { takeStartupCatalog } from './nativeStartup'
 

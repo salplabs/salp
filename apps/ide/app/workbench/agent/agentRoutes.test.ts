@@ -3,7 +3,7 @@ import type { AddressInfo } from 'node:net'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vite-plus/test'
 import { agentListener } from '../../../server/agent'
 import { agentClientToken } from '../../../server/utils/agentAccess'
-import type { AgentEvent, AgentTurnRequest } from '@salpland/agent-host/protocol'
+import type { AgentEvent, AgentTurnRequest } from '@salplabs/agent-host/protocol'
 
 const host = vi.hoisted(() => ({
   agentHostStatus: vi.fn(),

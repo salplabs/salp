@@ -1,5 +1,5 @@
-import type { EditorView } from '@salpland/pegea'
-import type { Text } from '@salpland/pegea/document'
+import type { EditorView } from '@salplabs/pegea'
+import type { Text } from '@salplabs/pegea/document'
 import type { Position, Range } from 'vscode-languageserver-protocol'
 
 /** Both count UTF-16 units, so no text has to be read for this. */

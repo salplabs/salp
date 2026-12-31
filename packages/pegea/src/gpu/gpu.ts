@@ -1,4 +1,4 @@
-import { connectGpu as connectShared, type Gpu } from '@salpland/gpu'
+import { connectGpu as connectShared, type Gpu } from '@salplabs/gpu'
 import { FONT_SMOOTHING, GlyphAtlas } from './atlas'
 import { installStyle } from '../view/style'
 import { BOX_SIZE, GLYPH_FIELDS, SHADER } from './shader'

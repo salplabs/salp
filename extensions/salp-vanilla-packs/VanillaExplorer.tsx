@@ -20,8 +20,8 @@ import {
   TreeContextMenu,
   type FileViewEntry,
   type MenuItem
-} from '@salpland/ui'
-import type { useResources, useSettings } from '@salpland/ide-extension-api'
+} from '@salplabs/ui'
+import type { useResources, useSettings } from '@salplabs/ide-extension-api'
 
 function entryAppearance(entry: FileViewEntry) {
   if (entry.path === 'behavior_pack') return { label: 'Behavior pack', icon: 'boxes' }

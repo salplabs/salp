@@ -1,15 +1,15 @@
 import { createSignal, For, Show } from 'solid-js'
-import { Input, Select, TagsInput, ToolbarButton } from '@salpland/ui'
+import { Input, Select, TagsInput, ToolbarButton } from '@salplabs/ui'
 import type {
   TransformerDescriptor,
   TransformerStatementInfo
-} from '@salpland/ide-runtime/protocol'
+} from '@salplabs/ide-runtime/protocol'
 import {
   humanizeKey,
   type FormIssue,
   type TransformerEdit,
   type TransformerStatementDraft
-} from '@salpland/editor-json-form'
+} from '@salplabs/editor-json-form'
 import { FormIssues } from './FormIssues'
 import { useObservedValue as useFormValue } from '../../utils/useObservedValue'
 

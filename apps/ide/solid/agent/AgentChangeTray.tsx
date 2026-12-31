@@ -10,7 +10,7 @@ import {
   ToolbarButton,
   TooltipArea,
   classes
-} from '@salpland/ui'
+} from '@salplabs/ui'
 import { browserStorage, readStored, writeStored } from '../../app/utils/persistentStorage'
 import { useAgent } from './AgentContext'
 

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { IllegalPhaseTransition } from '@salpland/task-queue'
+import { IllegalPhaseTransition } from '@salplabs/task-queue'
 import {
   beginWorldStream,
   clearWorldStreamFrame,

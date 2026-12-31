@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from 'vite-plus/test'
-import { Model } from '@salpland/model-viewer/scene'
+import { Model } from '@salplabs/model-viewer/scene'
 import { renderAgentModel } from './agentModelPreview'
 import { renderAgentFrames } from '~/shared/preview/agentPreviewRenderer'
 

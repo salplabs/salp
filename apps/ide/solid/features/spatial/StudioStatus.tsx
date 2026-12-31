@@ -1,6 +1,6 @@
-import { ViewportStatus } from '@salpland/ui'
+import { ViewportStatus } from '@salplabs/ui'
 import type { SpatialRuntime } from './useSpatialRuntime'
-import { readableName } from '@salpland/json-source'
+import { readableName } from '@salplabs/json-source'
 
 /** Readouts use the shared viewport status chips like every other studio: hover at the start, scene stats at the end. */
 export function StudioStatus(props: { runtime: SpatialRuntime }) {

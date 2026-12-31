@@ -8,7 +8,7 @@ import {
   Tooltip,
   TooltipArea,
   ToolbarButton
-} from '@salpland/ui'
+} from '@salplabs/ui'
 import type { SourceControl } from '../runtime/panels/sourceControl'
 
 export function ScmCommit(props: {

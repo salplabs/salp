@@ -1,13 +1,13 @@
 import { createEffect, createMemo, createSignal, createStore, onCleanup } from '@solidjs/signals'
-import { createGenerationGate } from '@salpland/task-queue'
-import { listConfiguredWorlds, openMinecraftWorld } from '@salpland/ide-runtime/browser'
+import { createGenerationGate } from '@salplabs/task-queue'
+import { listConfiguredWorlds, openMinecraftWorld } from '@salplabs/ide-runtime/browser'
 import type {
   BdsWorlds,
   WorldEntry,
   WorldsList,
   WorldSyncDirection
-} from '@salpland/ide-runtime/protocol'
-import { writeClipboardText } from '@salpland/ui'
+} from '@salplabs/ide-runtime/protocol'
+import { writeClipboardText } from '@salplabs/ui'
 import { useIdePrefs } from '~/composables/useIdePrefs'
 import type { SidebarHost } from '~/shared/sidebarHost'
 import { projectWorldOrder } from '~/utils/playableWorlds'
@@ -39,7 +39,7 @@ export type WorldAction =
 
 type Listing = WorldsList & { server: BdsWorlds | null }
 
-const desktop = () => import('@salpland/ide-runtime/desktop')
+const desktop = () => import('@salplabs/ide-runtime/desktop')
 const ICONS = [
   ['world_icon.jpeg', 'image/jpeg'],
   ['world_icon.png', 'image/png']

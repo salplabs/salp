@@ -9,7 +9,7 @@ import {
   Slider,
   Switch,
   TagsInput
-} from '@salpland/ui'
+} from '@salplabs/ui'
 import { useWorkbenchModel } from './model'
 
 export function PickerExample() {

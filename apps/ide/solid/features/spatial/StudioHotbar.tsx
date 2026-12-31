@@ -1,8 +1,8 @@
 import { For, Show } from 'solid-js'
-import { Icon, ToggleButton, Tooltip, VIEWPORT_GLASS } from '@salpland/ui'
+import { Icon, ToggleButton, Tooltip, VIEWPORT_GLASS } from '@salplabs/ui'
 import { BlockIcon } from './BlockBrowser'
 import type { SpatialRuntime } from './useSpatialRuntime'
-import { readableName } from '@salpland/json-source'
+import { readableName } from '@salplabs/json-source'
 
 export function StudioHotbar(props: { runtime: SpatialRuntime }) {
   const s = props.runtime.studio

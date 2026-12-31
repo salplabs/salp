@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest'
-import { parseGeometryDocument } from '@salpland/editor-model'
+import { parseGeometryDocument } from '@salplabs/editor-model'
 import { blankGeometrySource } from './runtime/useModelEditSession'
 
 it('starts an empty geometry file as a blank model named after it', () => {

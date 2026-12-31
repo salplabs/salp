@@ -1,6 +1,6 @@
 import { it, expect } from 'vite-plus/test'
-import { orbit, OrbitCamera } from '@salpland/pyrosome/orbit'
-import { Matrix4, OrthographicCamera, PerspectiveCamera } from '@salpland/scene'
+import { orbit, OrbitCamera } from '@salplabs/pyrosome/orbit'
+import { Matrix4, OrthographicCamera, PerspectiveCamera } from '@salplabs/scene'
 
 it('matches orbit projection and depth for perspective and orthographic previews', () => {
   const canvas = {

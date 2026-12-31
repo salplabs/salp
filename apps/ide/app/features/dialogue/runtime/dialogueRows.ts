@@ -1,4 +1,4 @@
-import { jsonEquals } from '@salpland/json-source/jsonEquals'
+import { jsonEquals } from '@salplabs/json-source/jsonEquals'
 import {
   parseStructuredCommand,
   updateStructuredCommandTarget,

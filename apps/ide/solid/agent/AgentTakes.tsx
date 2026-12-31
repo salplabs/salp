@@ -1,5 +1,5 @@
 import { createMemo, For, Show } from 'solid-js'
-import { AgentStatus, Button, Icon, classes } from '@salpland/ui'
+import { AgentStatus, Button, Icon, classes } from '@salplabs/ui'
 import { useAgent } from './AgentContext'
 import { crispWhenSmall } from './AgentOutcome'
 import { THREAD_TONES } from './threadTone'

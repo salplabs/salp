@@ -1,4 +1,4 @@
-import { ARRAY, LITERAL, type Tape } from '@salpland/json-source/tape'
+import { ARRAY, LITERAL, type Tape } from '@salplabs/json-source/tape'
 import type { FormSchema } from './formSchema'
 import { lineOf, type ValueType } from './formText'
 

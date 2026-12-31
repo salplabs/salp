@@ -1,5 +1,5 @@
 import { onSettled } from 'solid-js'
-import { ContextMenu } from '@salpland/ui'
+import { ContextMenu } from '@salplabs/ui'
 import type { JsonForm } from '../../../app/features/json-form/jsonForm'
 
 /** Puts a form on the page. It draws itself, and only its menu is a component. */

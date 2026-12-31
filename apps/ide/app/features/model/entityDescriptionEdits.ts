@@ -12,7 +12,7 @@ import {
   moveJsoncItem,
   removeJsoncNode,
   replaceJsoncValue
-} from '@salpland/json-source'
+} from '@salplabs/json-source'
 
 /** A place under `description`: object keys and array indices. */
 export type DescriptionPath = readonly (string | number)[]

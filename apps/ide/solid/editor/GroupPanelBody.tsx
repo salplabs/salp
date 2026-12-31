@@ -1,5 +1,5 @@
 import { createMemo, Show } from 'solid-js'
-import { TreeActionButton } from '@salpland/ui'
+import { TreeActionButton } from '@salplabs/ui'
 import { FeatureFileList, type FeatureFileListProps } from './FeatureFileList'
 import type { FeatureFileChoice } from './featureMenuModel'
 

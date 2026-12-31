@@ -1,7 +1,7 @@
 #!/bin/sh
 set -eu
 
-repo="salpland/salp"
+repo="salplabs/salp"
 base="${SALP_RELEASE_BASE_URL:-https://github.com/$repo/releases/latest/download}"
 case "$(uname -s)-$(uname -m)" in
   Darwin-arm64) platform="darwin-aarch64" ;;

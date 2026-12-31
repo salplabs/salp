@@ -1,4 +1,4 @@
-import { grown } from '@salpland/columns'
+import { grown } from '@salplabs/columns'
 import { FONT_SIZE } from './scene'
 
 /** Letters that change with their neighbors, so a text can only be drawn as a whole. */

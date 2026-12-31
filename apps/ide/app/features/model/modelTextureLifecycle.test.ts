@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
-import { AssetChangeBus } from '@salpland/asset-source'
-import { WorkspaceSources } from '@salpland/ide-core/workspace'
+import { AssetChangeBus } from '@salplabs/asset-source'
+import { WorkspaceSources } from '@salplabs/ide-core/workspace'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createSignal, createStore as createShallowMutable } from '@solidjs/signals'
 import { whenSettled as settledTick } from '~/runtime/settled'

@@ -10,9 +10,9 @@ import {
   Tape,
   TapeReader,
   type Tags
-} from '@salpland/json-source/tape'
-import { grown, Strings } from '@salpland/columns'
-import { singleSelection, type Changes, type EditorDocument } from '@salpland/pegea/document'
+} from '@salplabs/json-source/tape'
+import { grown, Strings } from '@salplabs/columns'
+import { singleSelection, type Changes, type EditorDocument } from '@salplabs/pegea/document'
 import { controlFor, GROUP, isVector, LIST, TEXT } from './control'
 import { propertyOf, type FormJsonType, type FormProperty, type FormSchema } from './formSchema'
 import { lineOf, typeOf, type ValueType } from './formText'

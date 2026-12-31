@@ -6,14 +6,14 @@ import {
   PropertyRow,
   Switch,
   ToolbarButton
-} from '@salpland/ui'
+} from '@salplabs/ui'
 import {
   RENDER_CONTROLLER_COLOR_KEYS,
   type RenderControllerColor,
   type RenderControllerColorKey,
   type RenderControllerFlag,
   type RenderControllerUvAnim
-} from '@salpland/editor-model'
+} from '@salplabs/editor-model'
 import { ModelExpressionField } from './ModelExpressionField'
 import type { LookController } from './ModelLookShared'
 

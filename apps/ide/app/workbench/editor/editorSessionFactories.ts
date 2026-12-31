@@ -7,7 +7,7 @@ import {
 import type { EditorSessionFactoryContext, EditorSessionSetup } from './editorDefinitions'
 import { documentPathSuffix, normalizeDocumentPath } from './documentIdentity'
 import { isJsonDocumentPath } from '../lsp/documentPathKinds'
-import { materializeJson } from '@salpland/protocol'
+import { materializeJson } from '@salplabs/protocol'
 
 let previewResourceSequence = 0
 

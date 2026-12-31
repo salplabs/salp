@@ -2,8 +2,8 @@ import { ModelUvs } from './modelUvs'
 import { Skeleton } from './skeleton'
 import type { ModelTexture as Texture } from './imageCache'
 import { entityTime, type EntityTextureMaterial } from '../entityTextureMaterial'
-import { DoubleSide, Matrix4, type Camera, type Object3D } from '@salpland/scene'
-import type { EntityDraw, EntityImage, EntityMesh } from '@salpland/pyrosome/entity'
+import { DoubleSide, Matrix4, type Camera, type Object3D } from '@salplabs/scene'
+import type { EntityDraw, EntityImage, EntityMesh } from '@salplabs/pyrosome/entity'
 import { RigidMesh } from './rig'
 
 type Draw = EntityDraw & {

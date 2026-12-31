@@ -1,5 +1,5 @@
 import { createSignal, lazy, Loading, Show, untrack } from 'solid-js'
-import { Button, classes, Empty, IconButton } from '@salpland/ui'
+import { Button, classes, Empty, IconButton } from '@salplabs/ui'
 import type { JsonPane } from '../../../app/features/json-form/jsonPane'
 import type { NativeFeatureModel } from '../../editor/nativePane'
 import { JsonFormSurface } from './JsonFormSurface'

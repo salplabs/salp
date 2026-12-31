@@ -19,7 +19,7 @@ import { MAX_OPERATION_CELLS, OperationTooLargeError } from './shapes'
 
 export type ReadCell = Cell & {
   block: StudioBlock
-  voxelData?: import('@salpland/ide-runtime/protocol').VoxelCellData
+  voxelData?: import('@salplabs/ide-runtime/protocol').VoxelCellData
 }
 
 function ensureOperationSize(box: Box) {

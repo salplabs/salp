@@ -1,5 +1,5 @@
 import { flush, For, Show } from 'solid-js'
-import { Button, Input } from '@salpland/ui'
+import { Button, Input } from '@salplabs/ui'
 import type { NamePlaceholder } from '~/shared/profileEdits'
 
 const LABELS: Record<NamePlaceholder, string> = {

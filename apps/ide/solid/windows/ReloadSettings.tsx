@@ -1,6 +1,6 @@
 import { Show } from 'solid-js'
-import type { ReloadPolicy } from '@salpland/protocol'
-import { Button, Select, SettingRow } from '@salpland/ui'
+import type { ReloadPolicy } from '@salplabs/protocol'
+import { Button, Select, SettingRow } from '@salplabs/ui'
 import { reloadPolicies, reloadPolicyLabel } from './reloadPolicies'
 import { RELOAD_SETTING } from './settingsIndex'
 

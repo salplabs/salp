@@ -24,7 +24,7 @@ export function checkImports(source, { generic = false } = {}) {
     if (specifier && ts.isStringLiteral(specifier)) {
       const name = specifier.text
       const forbidden = generic
-        ? /^(?:vue(?:\/|$)|@nuxt\/|@salpland\/(?:ide-|editor-)|~\/)|(?:^|\/)apps\//.test(name)
+        ? /^(?:vue(?:\/|$)|@nuxt\/|@salplabs\/(?:ide-|editor-)|~\/)|(?:^|\/)apps\//.test(name)
         : /^(?:vue(?:\/|$)|@nuxt\/|@ui-sdk\/)|\.vue$|(?:^|\/)packages\/ui\/src\//.test(name)
       if (forbidden)
         issues.push(

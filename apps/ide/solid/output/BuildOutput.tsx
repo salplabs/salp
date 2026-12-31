@@ -10,7 +10,7 @@ import {
   TreeRow,
   type MenuItem,
   type SidebarAction
-} from '@salpland/ui'
+} from '@salplabs/ui'
 import {
   BUILT_IN_PROFILES,
   DEFAULT_PROFILE,

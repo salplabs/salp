@@ -1,5 +1,5 @@
 import { expect, it, vi } from 'vite-plus/test'
-import { decodeFrame, encodeFrame, type Request } from '@salpland/protocol'
+import { decodeFrame, encodeFrame, type Request } from '@salplabs/protocol'
 import { createTauriServiceTransport } from './tauriServiceTransport'
 
 const invoke = vi.hoisted(() => vi.fn())

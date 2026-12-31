@@ -9,9 +9,9 @@ import {
   rangeTo,
   singleSelection,
   type Selection
-} from '@salpland/pegea'
-import { linkedEditing } from '@salpland/pegea/extensions/linkedEditing'
-import { pause } from '@salpland/pegea/extensions/pause'
+} from '@salplabs/pegea'
+import { linkedEditing } from '@salplabs/pegea/extensions/linkedEditing'
+import { pause } from '@salplabs/pegea/extensions/pause'
 import type * as lsp from 'vscode-languageserver-protocol'
 import type { LanguageClient, LanguageFeatures } from './client'
 import { AfterPause } from './afterPause'

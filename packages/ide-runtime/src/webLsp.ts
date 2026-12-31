@@ -1,7 +1,7 @@
 import { deliverBedrockDataToWorker } from './bedrockDataShare'
 import { shareWorkspaceWasmWithWorker } from './wasmModuleShare'
 import { registerActiveLanguageWorkerClient } from './languageOps'
-import { STORAGE_AREAS, type Request } from '@salpland/protocol'
+import { STORAGE_AREAS, type Request } from '@salplabs/protocol'
 import type { LanguageServerConnection, OpenLanguageServerOptions } from './languageServer'
 import { openLanguageSession, type LanguageSession } from './languageSession'
 import type { LspWorkerReply, LspWorkerRequest } from './lspWorker'

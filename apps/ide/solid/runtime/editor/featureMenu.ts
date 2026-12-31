@@ -1,5 +1,5 @@
 import { createMemo } from '@solidjs/signals'
-import type { MenuItem } from '@salpland/ui'
+import type { MenuItem } from '@salplabs/ui'
 import type {
   SalpEditorGroupInput,
   useSalpEditorGroup

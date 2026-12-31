@@ -1,5 +1,5 @@
 import { createStore, snapshot } from '@solidjs/signals'
-import type { GitNewRemote, GitPublishPlan, GitPublishRemote } from '@salpland/ide-runtime/protocol'
+import type { GitNewRemote, GitPublishPlan, GitPublishRemote } from '@salplabs/ide-runtime/protocol'
 import type { useSourceControl } from '~/components/sidebar/views/scm/useSourceControl'
 
 /** `remote` names a configured remote; an empty string adds `name`/`url` as a new one. */

@@ -1,4 +1,4 @@
-import { Alert, EditorPanelHost, Empty, LoadingState } from '@salpland/ui'
+import { Alert, EditorPanelHost, Empty, LoadingState } from '@salplabs/ui'
 import {
   Errored,
   For,

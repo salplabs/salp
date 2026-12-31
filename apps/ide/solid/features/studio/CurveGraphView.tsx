@@ -1,6 +1,6 @@
 import { For, Show, untrack } from 'solid-js'
 import type { JSX } from '@solidjs/web'
-import { formatModelNumber } from '@salpland/editor-model'
+import { formatModelNumber } from '@salplabs/editor-model'
 import type {
   CurveGraph,
   CurveGraphInput

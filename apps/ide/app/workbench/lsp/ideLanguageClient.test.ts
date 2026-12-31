@@ -1,4 +1,4 @@
-import { EditorDocument, Text } from '@salpland/pegea/document'
+import { EditorDocument, Text } from '@salplabs/pegea/document'
 import { afterEach, describe, expect, it } from 'vitest'
 import { closeEditors, connectProject, uriOf } from '../../../test/codeEditor'
 import { serverLanguageOf } from './ideLanguageClient'

@@ -1,4 +1,4 @@
-import type { VanillaVersion } from '@salpland/protocol'
+import type { VanillaVersion } from '@salplabs/protocol'
 
 const prefix = '__vanilla__/'
 const validPath = (path: string) =>

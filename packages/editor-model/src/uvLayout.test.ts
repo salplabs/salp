@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vite-plus/test'
-import { faceUvRegion } from '@salpland/model-viewer/core'
+import { faceUvRegion } from '@salplabs/model-viewer/core'
 import { FACE_NAMES, parseGeometryDocument, type EditableGeometry } from './geometryEditor'
 import {
   layoutUvTemplate,

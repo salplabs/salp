@@ -1,5 +1,5 @@
 import { For, Show } from 'solid-js'
-import { AgentQueuedMessage, Button, Icon, ToolbarButton, TooltipArea } from '@salpland/ui'
+import { AgentQueuedMessage, Button, Icon, ToolbarButton, TooltipArea } from '@salplabs/ui'
 import { useAgent } from './AgentContext'
 import { referenceLabel } from './referenceLabel'
 import { referencedThread } from '../../app/workbench/agent/references'

@@ -1,16 +1,16 @@
 import { packBlockModel, BLOCK_WORDS, type BlockBounds } from './voxelGpuBuffers'
-import { UV_AXES, UV_FACES } from '@salpland/pyrosome/blockUv'
+import { UV_AXES, UV_FACES } from '@salplabs/pyrosome/blockUv'
 import {
   FACE_DIRECTIONS,
   POLYGON_DIRECTION,
   type CompiledBedrockGeometry
-} from '@salpland/model-viewer/core'
+} from '@salplabs/model-viewer/core'
 import {
   VOXEL_CROSS_KIND,
   VOXEL_QUAD_WORDS,
   expandQuadRecord,
   type VoxelGpuMesh
-} from '@salpland/ide-runtime/protocol'
+} from '@salplabs/ide-runtime/protocol'
 import {
   blockModelMaterial,
   blockModelMatrix,

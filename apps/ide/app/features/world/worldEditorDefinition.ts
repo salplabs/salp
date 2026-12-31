@@ -1,5 +1,5 @@
 import { editorSessionContext } from '~/workbench/editor/editorDefinitions'
-import { worldDirectoryFromConfigValue } from '@salpland/ide-runtime/browser'
+import { worldDirectoryFromConfigValue } from '@salplabs/ide-runtime/browser'
 import type {
   EditorActionAdapter,
   EditorSessionFactoryContext,

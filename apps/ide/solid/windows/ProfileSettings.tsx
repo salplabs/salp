@@ -1,6 +1,6 @@
 import { type JSX } from '@solidjs/web'
 import { createEffect, createSignal, For, Show } from 'solid-js'
-import type { MinecraftEdition, ExportFormat, ProfileSummary } from '@salpland/protocol'
+import type { MinecraftEdition, ExportFormat, ProfileSummary } from '@salplabs/protocol'
 import {
   Button,
   Checkbox,
@@ -16,7 +16,7 @@ import {
   Switch,
   ToolbarButton,
   type ConfirmationTicket
-} from '@salpland/ui'
+} from '@salplabs/ui'
 import {
   offeredProfiles,
   profileDescription,

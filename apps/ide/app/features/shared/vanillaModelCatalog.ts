@@ -1,8 +1,8 @@
 import {
   requestVanillaBlockModels,
   type VanillaBlockModelCatalog
-} from '@salpland/ide-runtime/browser'
-import type { BedrockGeometry } from '@salpland/model-viewer/core'
+} from '@salplabs/ide-runtime/browser'
+import type { BedrockGeometry } from '@salplabs/model-viewer/core'
 
 type VanillaModelTemplate = { geometry: BedrockGeometry; textures: Record<string, string> }
 

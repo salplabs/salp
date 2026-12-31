@@ -1,6 +1,6 @@
 import { part } from '../view/element'
 import { grow } from '../buffers'
-import { returnScreen, takeScreen, type Screen } from '@salpland/gpu'
+import { returnScreen, takeScreen, type Screen } from '@salplabs/gpu'
 import { graphemes } from '../text/columns'
 import { AFTER_LABEL, runEnd, runRole } from '../language/tokens'
 import { BoxList, drawFrame, SurfacePainter } from '../view/drawn'

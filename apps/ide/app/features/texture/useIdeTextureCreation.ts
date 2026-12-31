@@ -13,14 +13,14 @@ import { isNotFound } from '~/shared/preview/layeredFiles'
 import { projectFormatter } from '~/utils/projectFormatting'
 import { useDialogTask } from '~/composables/useDialogTask'
 import type { NotificationSink } from '~/utils/notifications'
-import { parseJsonc } from '@salpland/ide-runtime/browser'
+import { parseJsonc } from '@salplabs/ide-runtime/browser'
 import {
   appendFlipbookFileEntry,
   normalizeTexturePath,
   parseFlipbookFileEntries,
   updateFlipbookFileEntry,
   type FlipbookEntry
-} from '@salpland/editor-texture/flipbook-file'
+} from '@salplabs/editor-texture/flipbook-file'
 import {
   appendAtlasTextureSource,
   createBlankTextureBytes,

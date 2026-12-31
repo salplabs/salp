@@ -1,4 +1,4 @@
-import { Button, Input, Select, ToolbarButton } from '@salpland/ui'
+import { Button, Input, Select, ToolbarButton } from '@salplabs/ui'
 import { createEffect, createSignal, Show, untrack } from 'solid-js'
 import {
   parseScenarioFile,

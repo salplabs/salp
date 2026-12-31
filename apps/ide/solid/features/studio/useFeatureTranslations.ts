@@ -1,7 +1,7 @@
 import {
   requestTranslationLookup,
   type TranslationLookupEntry
-} from '@salpland/ide-runtime/browser'
+} from '@salplabs/ide-runtime/browser'
 import { createMemo } from 'solid-js'
 import type { TranslationInputs } from '../../../app/features/studio/runtime/featureRuntime'
 import {

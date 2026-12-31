@@ -9,10 +9,10 @@ import type {
   ProjectCatalogEntry,
   ScaffoldCatalog,
   ScaffoldOptions
-} from '@salpland/ide-runtime/protocol'
-import { PROTOCOL_VERSION } from '@salpland/ide-runtime/protocol'
-import { decodeFrame, encodeFrame } from '@salpland/protocol'
-import { prebootNativeWorkspace } from '@salpland/ide-runtime/desktop/startup'
+} from '@salplabs/ide-runtime/protocol'
+import { PROTOCOL_VERSION } from '@salplabs/ide-runtime/protocol'
+import { decodeFrame, encodeFrame } from '@salplabs/protocol'
+import { prebootNativeWorkspace } from '@salplabs/ide-runtime/desktop/startup'
 import { useProjectWorkspace, type ProjectWorkspaceOptions } from './useProjectWorkspace'
 import { createIdeDocuments } from './useIdeDocuments'
 import { createProjectDocumentLifetime } from '~/utils/projectDocumentLifetime'
@@ -50,8 +50,8 @@ const ports = vi.hoisted(() => ({
   markStartup: vi.fn(),
   scheduleIdleBuildWasmPrefetch: vi.fn()
 }))
-vi.mock('@salpland/ide-runtime/browser/hub', async original => ({
-  ...(await original<typeof import('@salpland/ide-runtime/browser/hub')>()),
+vi.mock('@salplabs/ide-runtime/browser/hub', async original => ({
+  ...(await original<typeof import('@salplabs/ide-runtime/browser/hub')>()),
   detectRuntimeKind: () => ports.runtime,
   createHostRuntimePorts: () => ({
     kind: ports.runtime,
@@ -71,8 +71,8 @@ vi.mock('@salpland/ide-runtime/browser/hub', async original => ({
   scheduleIdleBuildWasmPrefetch: ports.scheduleIdleBuildWasmPrefetch
 }))
 
-vi.mock('@salpland/ide-runtime/browser', async original => ({
-  ...(await original<typeof import('@salpland/ide-runtime/browser')>()),
+vi.mock('@salplabs/ide-runtime/browser', async original => ({
+  ...(await original<typeof import('@salplabs/ide-runtime/browser')>()),
   importProjectMcaddon: ports.importMcaddon
 }))
 

@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vite-plus/test'
-import type { SymbolReferencePage } from '@salpland/ide-runtime/protocol'
+import type { SymbolReferencePage } from '@salplabs/ide-runtime/protocol'
 import { executeInspectionTool, type AgentInspectionHost } from './inspectionTools'
 import { executeIdeTool, scopeAgentWorkspace, type AgentWorkspace } from './tools'
 

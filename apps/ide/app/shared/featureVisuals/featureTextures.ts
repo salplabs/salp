@@ -2,9 +2,9 @@
  * Texture helpers for drawing a `FeatureVisual`: the region a sprite's frame
  * source (a particle's billboard) samples, and cropping to it.
  */
-import { makeImageData } from '@salpland/asset-source/imageData'
-import { Molang } from '@salpland/molang'
-import { parseParticleDocument, type ParticleExpression } from '@salpland/particle-renderer/core'
+import { makeImageData } from '@salplabs/asset-source/imageData'
+import { Molang } from '@salplabs/molang'
+import { parseParticleDocument, type ParticleExpression } from '@salplabs/particle-renderer/core'
 
 const isObject = (value: unknown): value is Record<string, unknown> =>
   !!value && typeof value === 'object' && !Array.isArray(value)

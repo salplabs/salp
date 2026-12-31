@@ -17,7 +17,7 @@ import {
   vanillaPackRelativePath,
   vanillaProjectPath
 } from '~/shared/vanillaPackPaths'
-import { writeClipboardText } from '@salpland/ui'
+import { writeClipboardText } from '@salplabs/ui'
 
 /** Thumbnails a session keeps as object URLs; older ones are revoked. */
 const THUMBNAIL_URLS = 400

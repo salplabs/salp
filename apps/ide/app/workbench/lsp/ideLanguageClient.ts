@@ -1,9 +1,9 @@
-import type { PeekLease } from '@salpland/pegea/extensions/peek'
-import type { EditorDocument } from '@salpland/pegea'
-import { openExternalUri } from '@salpland/ide-runtime/browser/shell'
-import { parseVanillaResourcePath } from '@salpland/ide-runtime/vanilla-resource'
-import { LanguageClient, type DocumentationHost, type OpenDocument } from '@salpland/pegea-lsp'
-import { documentCardTheme } from '@salpland/ui/document-card'
+import type { PeekLease } from '@salplabs/pegea/extensions/peek'
+import type { EditorDocument } from '@salplabs/pegea'
+import { openExternalUri } from '@salplabs/ide-runtime/browser/shell'
+import { parseVanillaResourcePath } from '@salplabs/ide-runtime/vanilla-resource'
+import { LanguageClient, type DocumentationHost, type OpenDocument } from '@salplabs/pegea-lsp'
+import { documentCardTheme } from '@salplabs/ui/document-card'
 import type * as lsp from 'vscode-languageserver-protocol'
 import {
   bundledLanguages,

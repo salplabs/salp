@@ -1,4 +1,4 @@
-import { WorkspaceController } from '@salpland/ide-core/workspace'
+import { WorkspaceController } from '@salplabs/ide-core/workspace'
 import type { IdeDocuments } from '~/composables/useIdeDocuments'
 
 export function createEmptyDocuments() {

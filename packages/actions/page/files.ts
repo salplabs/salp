@@ -1,6 +1,6 @@
 /** The files of a comparison, as the viewers need them. */
-import { decodeImage, encodeImage } from '@salpland/image-codec'
-import type { CiVisuals } from '@salpland/protocol'
+import { decodeImage, encodeImage } from '@salplabs/image-codec'
+import type { CiVisuals } from '@salplabs/protocol'
 
 const TYPES: Record<string, string> = {
   png: 'image/png',

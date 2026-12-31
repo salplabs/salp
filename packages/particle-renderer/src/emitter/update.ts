@@ -1,5 +1,5 @@
 /** @internal Per-particle update: curves, facing, kill plane, travel events, and collision. */
-import { Quaternion, Vector3 } from '@salpland/pyrosome/spatial'
+import { Quaternion, Vector3 } from '@salplabs/pyrosome/spatial'
 import { BEDROCK_MODEL_UNITS_PER_BLOCK } from '../units'
 import { type CachedExpression, PARTICLE_MOLANG_SLOTS, number } from '../particleEvaluation'
 import type { ParticleState } from '../arena'

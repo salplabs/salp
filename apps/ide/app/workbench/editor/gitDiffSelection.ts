@@ -1,4 +1,4 @@
-import type { ProjectGit } from '@salpland/ide-runtime/protocol'
+import type { ProjectGit } from '@salplabs/ide-runtime/protocol'
 
 /** Project-owned operations used by a diff session. */
 export type GitEditorContext = {

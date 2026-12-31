@@ -1,5 +1,5 @@
 import type { BuildState } from '../../app/composables/useBuildSession'
-import type { SalpDiagnostic } from '@salpland/ide-runtime/protocol'
+import type { SalpDiagnostic } from '@salplabs/ide-runtime/protocol'
 import { baseName } from '~/utils/fileTree'
 
 export type BuildRow = {

@@ -1,4 +1,4 @@
-import { wordAt, type EditorView, type Update } from '@salpland/pegea'
+import { wordAt, type EditorView, type Update } from '@salplabs/pegea'
 import type * as lsp from 'vscode-languageserver-protocol'
 import type { Call, LspConnection } from './connection'
 import type { FileDiagnostics } from './diagnostics'

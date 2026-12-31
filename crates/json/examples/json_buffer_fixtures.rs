@@ -1,4 +1,4 @@
-//! Regenerate the `@salpland/protocol` reader fixtures:
+//! Regenerate the `@salplabs/protocol` reader fixtures:
 //! `cargo run --locked -p salp_json --example json_buffer_fixtures`.
 //!
 //! The reader tests import `fixtures/jsonBufferFixtures.ts`: each fixture

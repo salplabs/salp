@@ -1,4 +1,4 @@
-import type { FeatureGroup, SymbolReferencePage } from '@salpland/ide-runtime/protocol'
+import type { FeatureGroup, SymbolReferencePage } from '@salplabs/ide-runtime/protocol'
 import type { ToolOutput } from './tools'
 import { projectPath } from './projectPaths'
 

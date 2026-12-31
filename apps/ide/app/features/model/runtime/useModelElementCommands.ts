@@ -16,8 +16,8 @@ import {
   type EditableGeometry,
   type EditableLocator,
   type Vec3
-} from '@salpland/editor-model'
-import type { GeometryChange } from '@salpland/model-viewer/editor'
+} from '@salplabs/editor-model'
+import type { GeometryChange } from '@salplabs/model-viewer/editor'
 import type { SelectedCube } from './useModelSelectionState'
 
 export type ModelElementCommandContext = {

@@ -1,4 +1,4 @@
-import { LoadingState, SkeletonRows } from '@salpland/ui'
+import { LoadingState, SkeletonRows } from '@salplabs/ui'
 
 export function PanelLoading(props: { label: string }) {
   return (

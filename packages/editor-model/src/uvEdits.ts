@@ -7,7 +7,7 @@ import {
   faceUvRegion,
   faceUvSize,
   type FaceUvRect
-} from '@salpland/model-viewer/core'
+} from '@salplabs/model-viewer/core'
 import { previewFace } from './editableGeometryPreview'
 import {
   FACE_NAMES,

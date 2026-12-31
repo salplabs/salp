@@ -7,7 +7,7 @@ import {
   ToolbarButton,
   ViewportToolbar,
   type CameraView
-} from '@salpland/ui'
+} from '@salplabs/ui'
 import type { JSX } from '@solidjs/web'
 import type { SpatialRuntime } from './useSpatialRuntime'
 

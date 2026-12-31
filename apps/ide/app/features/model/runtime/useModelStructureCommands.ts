@@ -7,8 +7,8 @@ import {
   type EditableGeometry,
   type ModelElementRef,
   type Vec3
-} from '@salpland/editor-model'
-import type { GeometryChange } from '@salpland/model-viewer/editor'
+} from '@salplabs/editor-model'
+import type { GeometryChange } from '@salplabs/model-viewer/editor'
 
 type ModelStructureCommandContext = {
   activeGeometry: Accessor<EditableGeometry | null>

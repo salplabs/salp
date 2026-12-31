@@ -5,7 +5,7 @@ import {
   type EditorView,
   type Text,
   type TokenRole
-} from '@salpland/pegea'
+} from '@salplabs/pegea'
 import { AfterPause } from './afterPause'
 import { rangeOf } from './positions'
 import type { LspConnection } from './connection'

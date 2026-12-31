@@ -1,4 +1,4 @@
-import { PARTICLE_SECTIONS, type ParticleSectionId } from '@salpland/editor-particle'
+import { PARTICLE_SECTIONS, type ParticleSectionId } from '@salplabs/editor-particle'
 
 /** What the right panel shows. The recipe is home; the others return to it. */
 export type ParticleView = 'recipe' | 'scenario' | 'problems' | 'start'

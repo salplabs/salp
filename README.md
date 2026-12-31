@@ -10,7 +10,7 @@ Shape a mob, paint it, animate it, give it a mind and meet it in Minecraft.\
 **Free, open source, and no account needed.**
 
 [**Open the web app**](https://edit.salp.app) ·
-[Download](https://github.com/salpland/salp/releases/latest) ·
+[Download](https://github.com/salplabs/salp/releases/latest) ·
 [Docs](https://salp.app/docs/getting-started/introduction) ·
 [Guides](https://salp.app/guides)
 
@@ -30,7 +30,7 @@ The web app doesn't send your project to a build server, and the CLI isn't a cut
 |                 | How to get it                                                                    | Best for                              |
 | --------------- | -------------------------------------------------------------------------------- | ------------------------------------- |
 | **Web app**     | [Open it](https://edit.salp.app), nothing to install                              | Trying Salp and quick edits           |
-| **Desktop app** | [Download an installer](https://github.com/salpland/salp/releases/latest)        | Daily work and testing in Minecraft   |
+| **Desktop app** | [Download an installer](https://github.com/salplabs/salp/releases/latest)        | Daily work and testing in Minecraft   |
 | **VS Code**     | [Package the extension](apps/vscode#development-and-packaging)                   | Building and playtesting in VS Code   |
 | **CLI**         | [Install it](https://salp.app/docs/getting-started/installation#install-the-cli) | Your own editor and scripts           |
 | **CI**          | [Add the GitHub Action](https://salp.app/docs/cli/ci), or run `salp ci` anywhere | Minecraft downloads in one updating pull request comment |

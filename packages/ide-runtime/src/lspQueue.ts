@@ -1,4 +1,4 @@
-import type { MessageInfo, ServerMessage } from '@salpland/pegea-lsp'
+import type { MessageInfo, ServerMessage } from '@salplabs/pegea-lsp'
 
 type LspSendQueueOptions = {
   /** Gets the answers to requests that were cancelled before they reached the host. */

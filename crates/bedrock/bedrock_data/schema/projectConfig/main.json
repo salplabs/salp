@@ -23,14 +23,26 @@
 				"null"
 			]
 		},
+		"author": {
+			"description": "bridge. writes this for an empty author. Salp reads `authors`.",
+			"doNotSuggest": true,
+			"if": {
+				"type": "array",
+				"items": {
+					"type": "null"
+				}
+			},
+			"else": {
+				"deprecationMessage": "Salp doesn't read `author`. Use `authors`."
+			}
+		},
 		"authors": {
-			"description": "Who made the project.",
+			"description": "Who made the project. Empty names are ignored.",
 			"type": "array",
 			"items": {
 				"anyOf": [
 					{
-						"type": "string",
-						"minLength": 1
+						"type": "string"
 					},
 					{
 						"type": "object",
@@ -40,8 +52,7 @@
 						"properties": {
 							"name": {
 								"description": "The author's name.",
-								"type": "string",
-								"minLength": 1
+								"type": "string"
 							},
 							"logo": {
 								"description": "Path to the author's logo.",

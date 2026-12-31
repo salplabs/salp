@@ -5,7 +5,7 @@ import type {
   AnimationKeyframeFormat,
   AnimationKeyframeSide,
   AnimationTransformChannel
-} from '@salpland/editor-model'
+} from '@salplabs/editor-model'
 import type { PendingKeyframeFormatConversion } from '../modelAnimationBindingTypes'
 
 /** Timeline and keyframe selection refs share one owner for each binding. */

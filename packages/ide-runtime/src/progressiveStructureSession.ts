@@ -1,4 +1,4 @@
-import { SerialQueue, assertPhase } from '@salpland/task-queue'
+import { SerialQueue, assertPhase } from '@salplabs/task-queue'
 import type { McStructureSession } from './mcstructure'
 import type {
   McStructureEdit,
@@ -7,7 +7,7 @@ import type {
   StructureScenePatch,
   StructureSceneSnapshot
 } from './contracts'
-import type { StructureRegionKey } from '@salpland/protocol'
+import type { StructureRegionKey } from '@salplabs/protocol'
 import { HostFailure } from './protocol'
 import {
   applyStructureScenePatch,

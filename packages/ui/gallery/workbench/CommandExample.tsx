@@ -10,7 +10,7 @@ import {
   MenuToolbar,
   TabGroupHeader,
   type ConfirmationTicket
-} from '@salpland/ui'
+} from '@salplabs/ui'
 
 export function CommandExample() {
   const [mode, setMode] = createSignal<'light' | 'dark'>('light')

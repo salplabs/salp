@@ -1,5 +1,5 @@
 import { detectRuntimeKind } from './runtimeKind'
-import type { KnowledgeRequest, KnowledgeResponse } from '@salpland/protocol'
+import type { KnowledgeRequest, KnowledgeResponse } from '@salplabs/protocol'
 export type {
   DocPage,
   DocResult,
@@ -9,7 +9,7 @@ export type {
   MinecraftEdition,
   VanillaFile,
   VanillaText
-} from '@salpland/protocol'
+} from '@salplabs/protocol'
 
 /**
  * Live Bedrock docs and vanilla samples, fetched by the Rust service: natively on

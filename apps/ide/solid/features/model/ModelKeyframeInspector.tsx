@@ -13,8 +13,8 @@ import {
   Textarea,
   ToolbarButton,
   classes
-} from '@salpland/ui'
-import { ANIMATION_EVENT_TRACK_NAMES } from '@salpland/editor-model'
+} from '@salplabs/ui'
+import { ANIMATION_EVENT_TRACK_NAMES } from '@salplabs/editor-model'
 import type { TimelinePoseDetail } from '../../../app/features/model/runtime/useAnimationTimeline'
 import type { ModelController, ModelPreviewController } from './useModelRuntime'
 import { IdentifierField } from './ModelIdentifierField'

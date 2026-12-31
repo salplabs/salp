@@ -1,4 +1,4 @@
-import type { CiReport } from '@salpland/ide-runtime/browser'
+import type { CiReport } from '@salplabs/ide-runtime/browser'
 import type { captureProjectOperation } from '~/utils/projectOperation'
 import type { useToast } from '~/composables/useToast'
 import { taskProgress } from '~/shared/taskProgress'

@@ -1,4 +1,4 @@
-import { onTexts } from '@salpland/json-source/testing'
+import { onTexts } from '@salplabs/json-source/testing'
 import {
   flushResourceWork,
   hasPendingResourceWork
@@ -11,7 +11,7 @@ import type {
   JigsawGraph,
   JigsawPlacedConnector,
   JigsawPlacedPiece
-} from '@salpland/ide-runtime/protocol'
+} from '@salplabs/ide-runtime/protocol'
 import { acquireStructureResource, type StructureResource } from '../structureResource'
 import { linkedFilesFixture } from '~/workbench/editor/linkedFilesTestFixtures'
 import { createJigsawEditor } from './createJigsawEditor'

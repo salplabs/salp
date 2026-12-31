@@ -1,6 +1,6 @@
 import { For, onCleanup } from 'solid-js'
 import { Portal } from '@solidjs/web'
-import { ToolbarButton } from '@salpland/ui'
+import { ToolbarButton } from '@salplabs/ui'
 import type { FlowPane } from '../../../app/features/flow/flowPane'
 
 /** Buttons in the headers of cards, which the pane moves without Solid. */

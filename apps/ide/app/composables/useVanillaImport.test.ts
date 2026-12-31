@@ -1,7 +1,7 @@
 import { createTestProjectWorkspace } from '../../test/projectWorkspace'
 import { createRoot, createSignal, flush } from '@solidjs/signals'
 import { describe, expect, it, vi } from 'vitest'
-import type { ProjectFileSystem } from '@salpland/ide-runtime/protocol'
+import type { ProjectFileSystem } from '@salplabs/ide-runtime/protocol'
 import { createIdeDocuments } from './useIdeDocuments'
 import { useVanillaImport, type VanillaImportSource } from './useVanillaImport'
 import type { VanillaPacksState } from '~/shared/vanillaPacks'

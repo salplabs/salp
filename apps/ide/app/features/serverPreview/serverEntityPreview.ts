@@ -1,4 +1,4 @@
-import { childPointer } from '@salpland/json-source'
+import { childPointer } from '@salplabs/json-source'
 import type { ServerCoordinateOverlay } from '~/features/serverPreview'
 
 type ServerEntityOverlay = ServerCoordinateOverlay & {

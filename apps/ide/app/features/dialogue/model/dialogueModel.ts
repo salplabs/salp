@@ -1,4 +1,4 @@
-import { parseLangEntries } from '@salpland/ide-runtime/browser/shell'
+import { parseLangEntries } from '@salplabs/ide-runtime/browser/shell'
 import type {
   DialogueButton,
   DialogueDiagnostic,

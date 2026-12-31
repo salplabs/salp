@@ -10,7 +10,7 @@ import {
   panelListStyles,
   Skeleton,
   ToggleButton
-} from '@salpland/ui'
+} from '@salplabs/ui'
 import { commandBarSearchText, highlightSegments } from '../app/components/commandBarText'
 import type { CommandBar } from './runtime/commandBar'
 import type { WorkbenchCommandBarItem } from './runtime/host'

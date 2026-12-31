@@ -1,13 +1,13 @@
 import { createMemo } from '@solidjs/signals'
-import { jsonEquals } from '@salpland/json-source/jsonEquals'
+import { jsonEquals } from '@salplabs/json-source/jsonEquals'
 import {
   particleComponentPointer,
   particleEmitterShapeOutline,
   type ParticleHandleKey,
   type ParticleStageGuides
-} from '@salpland/editor-particle'
-import { Molang } from '@salpland/molang'
-import type { ParticleExpression } from '@salpland/particle-renderer/core'
+} from '@salplabs/editor-particle'
+import { Molang } from '@salplabs/molang'
+import type { ParticleExpression } from '@salplabs/particle-renderer/core'
 import type { ParticleOpenSections } from '../particleViews'
 import type { ParticlePreviewSettings } from '../types'
 import type { ParticleDocument } from './particleDocument'

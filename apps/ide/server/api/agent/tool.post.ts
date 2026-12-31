@@ -1,7 +1,7 @@
 import { defineHandler, readBody } from 'h3'
 import { requireAgentAccess } from '../../utils/agentAccess'
 import { completeAgentTool } from '../../utils/agentHost'
-import { sanitizeToolResult } from '@salpland/agent-host/toolBroker'
+import { sanitizeToolResult } from '@salplabs/agent-host/toolBroker'
 
 export default defineHandler(async event => {
   requireAgentAccess(event)

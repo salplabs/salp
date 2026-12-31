@@ -1,12 +1,12 @@
-import type * as Three from '@salpland/scene'
+import type * as Three from '@salplabs/scene'
 import {
   WorldFrame,
   FADE_MS as TERRAIN_FADE_MS,
   CLOCK_MASK as FADE_CLOCK_MASK,
   type WorldPass,
   type DrawBucket
-} from '@salpland/pyrosome/world'
-import { VOXEL_QUAD_WORDS } from '@salpland/ide-runtime/protocol'
+} from '@salplabs/pyrosome/world'
+import { VOXEL_QUAD_WORDS } from '@salplabs/ide-runtime/protocol'
 import { createTerrainArena, type ArenaRange } from './terrainArena'
 import {
   ALL_FACES_CONNECTED,

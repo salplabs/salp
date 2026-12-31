@@ -4,7 +4,7 @@ import { testModel } from '../testState'
 import { screen, waitFor } from '@testing-library/dom'
 import { createSignal, flush, OBSERVE, onSettled, Show } from 'solid-js'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { IconButton } from '@salpland/ui'
+import { IconButton } from '@salplabs/ui'
 import { EditorFeatureMenu } from './EditorFeatureMenu'
 import type { FeatureMenu, FeatureMenuContent } from '../runtime/editor/featureMenu'
 

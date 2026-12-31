@@ -7,7 +7,7 @@ import {
   TreeRow,
   type MenuItem,
   type TreeHandle
-} from '@salpland/ui'
+} from '@salplabs/ui'
 import { parentPath } from '../../app/utils/fileTree'
 import { shallowEqual } from '../../app/utils/shallowEqual'
 import type { Explorer, OpenEditorRow } from '../runtime/explorer'

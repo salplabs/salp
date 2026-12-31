@@ -1,5 +1,5 @@
-import type { Vec3 } from '@salpland/model-viewer/core'
-import type { WorldBlockLibrary } from '@salpland/ide-runtime/protocol'
+import type { Vec3 } from '@salplabs/model-viewer/core'
+import type { WorldBlockLibrary } from '@salplabs/ide-runtime/protocol'
 import type { BlockModelDefinition, BlockModelMaterial } from './blockModels'
 import type { StudioBlock } from './studioTypes'
 import { vanillaModelCatalogLoaded, vanillaTemplates } from '~/features/shared/vanillaModelCatalog'

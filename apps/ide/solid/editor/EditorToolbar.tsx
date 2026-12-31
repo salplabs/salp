@@ -1,5 +1,5 @@
 import { createMemo, For, Show } from 'solid-js'
-import { Divider, Select, ToggleGroup, ToolbarRow, classes } from '@salpland/ui'
+import { Divider, Select, ToggleGroup, ToolbarRow, classes } from '@salplabs/ui'
 import { resolveEditorActionEntries } from '~/workbench/editor/editorActions'
 import type { EditorGroup } from '../runtime/editor/group'
 import { EditorToolbarAction } from './EditorToolbarAction'

@@ -1,11 +1,11 @@
-import type { ModelViewerAnimationState } from '@salpland/model-viewer/editor'
+import type { ModelViewerAnimationState } from '@salplabs/model-viewer/editor'
 import type { Accessor, Signal } from '@solidjs/signals'
 import type {
   AnimationDocument,
   AnimationKeyframeFormat,
   AnimationTransformChannel,
   EditableBone
-} from '@salpland/editor-model'
+} from '@salplabs/editor-model'
 import type { ModelResource } from './modelEditorResource'
 import type { ModelPreviewContext } from '~/shared/preview/previewContext'
 import type { EffectLayerViewer, EntityEffectSet } from './entityEffectSet'
@@ -60,7 +60,7 @@ export type ModelAnimationBindingOptions = {
   props: ModelAnimationBindingProps
   storedModelView: Record<string, unknown>
   modelResource: Accessor<ModelResource | null | undefined>
-  document: Signal<import('@salpland/editor-model').GeometryDocument | null>
+  document: Signal<import('@salplabs/editor-model').GeometryDocument | null>
   loading: Signal<boolean>
   sidePanel: Signal<ModelSidePanel>
   tool: Signal<ModelEditTool>

@@ -1,5 +1,5 @@
 import { Show } from 'solid-js'
-import { Alert, Button } from '@salpland/ui'
+import { Alert, Button } from '@salplabs/ui'
 
 export function CreationActions(props: {
   busy: boolean

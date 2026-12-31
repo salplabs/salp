@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { modelFileOpeners } from './model/modelFileOpeners'
 import { particleFileOpeners } from './particle/particleFileOpeners'
 import { serverPreviewFileOpeners } from './serverPreview/serverPreviewFileOpeners'
-import { WorkspaceSources } from '@salpland/ide-core/workspace'
+import { WorkspaceSources } from '@salplabs/ide-core/workspace'
 import type { FileOpenerHost } from '~/shared/fileOpeners'
 
 vi.mock('~/utils/bedrockFileTypes', () => ({

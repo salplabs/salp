@@ -7,7 +7,7 @@ import {
   type EditorPanelDescriptor as SharedEditorPanelDescriptor,
   type EditorPanelLayoutState,
   type EditorPanelActionState
-} from '@salpland/ui/editor-panel-model'
+} from '@salplabs/ui/editor-panel-model'
 
 export {
   validateEditorPanels,
@@ -24,13 +24,13 @@ export {
   setEditorPanelOpen,
   setEditorPanelCollapsed,
   editorPanelToggleIcon
-} from '@salpland/ui/editor-panel-model'
+} from '@salplabs/ui/editor-panel-model'
 export type {
   EditorPanelPlacement,
   EditorPanelControlLocation,
   EditorPanelLayoutState,
   EditorPanelActionState
-} from '@salpland/ui/editor-panel-model'
+} from '@salplabs/ui/editor-panel-model'
 
 export type EditorPanelDescriptor = SharedEditorPanelDescriptor & { defaultKeybind?: ActionKeybind }
 

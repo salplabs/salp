@@ -1,8 +1,8 @@
-import { type FrameLoop, frameLoop } from '@salpland/pyrosome/orbit'
+import { type FrameLoop, frameLoop } from '@salplabs/pyrosome/orbit'
 import { rgba } from './fixtures/rgba'
 import { EntityDrawList } from './scene/entityDrawList'
 import * as captureApi from './scene/entityCapture'
-import type { Camera, Object3D } from '@salpland/scene'
+import type { Camera, Object3D } from '@salplabs/scene'
 import { EditorMarkers } from './scene/editorMarkers'
 import {
   Group,
@@ -14,9 +14,9 @@ import {
   Raycaster,
   Vector3,
   type Mesh
-} from '@salpland/scene'
+} from '@salplabs/scene'
 import { describe, expect, it, vi } from 'vite-plus/test'
-import { ParticleRuntime } from '@salpland/particle-renderer'
+import { ParticleRuntime } from '@salplabs/particle-renderer'
 import { Animator } from './Animations/Animator'
 import type { Mat4 } from './core/types'
 import { ModelEditorViewport } from './main'

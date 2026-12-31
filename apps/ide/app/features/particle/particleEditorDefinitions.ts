@@ -1,5 +1,5 @@
-import type { ContributedFileOpenOptions } from '@salpland/ide-core'
-import { isVanillaResourcePath } from '@salpland/ide-runtime/vanilla-resource'
+import type { ContributedFileOpenOptions } from '@salplabs/ide-core'
+import { isVanillaResourcePath } from '@salplabs/ide-runtime/vanilla-resource'
 import { editorSessionContext } from '~/workbench/editor/editorDefinitions'
 import type { ParticlePreviewContext } from '~/shared/preview/previewContext'
 import type { EditorActionAdapter } from '~/workbench/editor/editorDefinitions'

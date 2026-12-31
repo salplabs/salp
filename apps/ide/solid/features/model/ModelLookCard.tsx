@@ -7,7 +7,7 @@ import {
   InspectorSection,
   PropertyRow,
   SidebarNotice
-} from '@salpland/ui'
+} from '@salplabs/ui'
 import { ModelExpressionField } from './ModelExpressionField'
 import type { LookCard } from './ModelLookShared'
 

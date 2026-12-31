@@ -1,5 +1,5 @@
 import { createMemo, createSignal, Show, untrack } from 'solid-js'
-import { Button } from '@salpland/ui'
+import { Button } from '@salplabs/ui'
 import {
   JigsawCombobox,
   JigsawNote,
@@ -8,7 +8,7 @@ import {
   TurnsIntoField
 } from './JigsawFields'
 import { connectorName, selectedPool, type InspectorScope } from './inspectorModel'
-import type { JigsawGraphTemplate } from '@salpland/ide-runtime/protocol'
+import type { JigsawGraphTemplate } from '@salplabs/ide-runtime/protocol'
 
 /**
  * All connectors of a piece at once. Most pieces join the same way on every

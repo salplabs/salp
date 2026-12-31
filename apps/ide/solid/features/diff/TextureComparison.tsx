@@ -1,6 +1,6 @@
 import { createEffect, createMemo, createSignal, onCleanup, onSettled, Show } from 'solid-js'
-import { Alert, Badge, Empty, ImageComparison, LoadingState, SegmentedControl } from '@salpland/ui'
-import type { GitTextureDiff } from '@salpland/ide-runtime/protocol'
+import { Alert, Badge, Empty, ImageComparison, LoadingState, SegmentedControl } from '@salplabs/ui'
+import type { GitTextureDiff } from '@salplabs/ide-runtime/protocol'
 import { imageBytesToPreviewUrl } from '../../../app/shared/image/imageCodec'
 
 type Images = {

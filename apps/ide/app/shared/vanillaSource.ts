@@ -3,17 +3,17 @@ import {
   requestVanillaCatalog,
   requestVanillaFile,
   vanillaQueries
-} from '@salpland/ide-runtime/browser'
+} from '@salplabs/ide-runtime/browser'
 import {
   parseVanillaResourcePath,
   vanillaResourcePath
-} from '@salpland/ide-runtime/vanilla-resource'
+} from '@salplabs/ide-runtime/vanilla-resource'
 import type {
   FeatureGroup,
   MinecraftEdition,
   VanillaCatalog,
   VanillaVersion
-} from '@salpland/ide-runtime/protocol'
+} from '@salplabs/ide-runtime/protocol'
 import { preferenceSnapshot } from '~/utils/idePreferences'
 import { isVanillaSourcePath } from './vanillaPackPaths'
 

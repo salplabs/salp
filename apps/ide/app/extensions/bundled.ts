@@ -1,4 +1,4 @@
-import type { ExtensionManifest } from '@salpland/ide-runtime/protocol'
+import type { ExtensionManifest } from '@salplabs/ide-runtime/protocol'
 
 const bundledManifests = import.meta.glob<ExtensionManifest>(
   '../../../../extensions/*/manifest.json',

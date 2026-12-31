@@ -1,5 +1,5 @@
-import { grown } from '@salpland/columns'
-import { NONE } from '@salpland/json-source/tape'
+import { grown } from '@salplabs/columns'
+import { NONE } from '@salplabs/json-source/tape'
 import type { Shape } from './shapes'
 
 /** A value of the file. */

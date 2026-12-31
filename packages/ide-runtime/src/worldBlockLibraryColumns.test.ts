@@ -1,5 +1,5 @@
 import { expect, it } from 'vite-plus/test'
-import type { WorldBlockLibrary } from '@salpland/protocol'
+import type { WorldBlockLibrary } from '@salplabs/protocol'
 import { worldBlockLibraryFromColumns } from './worldBlockLibraryColumns'
 import { worldBlockLibraryColumnsFromLibrary } from './worldBlockLibraryColumns.fixture'
 

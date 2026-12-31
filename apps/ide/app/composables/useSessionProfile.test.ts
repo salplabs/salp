@@ -1,6 +1,6 @@
 import { createSignal } from '@solidjs/signals'
 import { describe, expect, it, vi } from 'vitest'
-import type { SalpBuildMode } from '@salpland/ide-runtime/browser/hub'
+import type { SalpBuildMode } from '@salplabs/ide-runtime/browser/hub'
 import { trackLifetimes } from '../../test/lifetimes'
 import { settle } from '../../test/settle'
 import { BUILT_IN_PROFILES, type ProfileSummary } from '~/shared/buildProfiles'

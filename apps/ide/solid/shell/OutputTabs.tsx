@@ -1,5 +1,5 @@
 import { createMemo, createEffect, For, Show, onSettled } from 'solid-js'
-import { Icon, Spinner, TabsRoot, TabList, TabTrigger } from '@salpland/ui'
+import { Icon, Spinner, TabsRoot, TabList, TabTrigger } from '@salplabs/ui'
 import type { WorkbenchHost, WorkbenchPanelTab } from '../runtime/host'
 import { shellStyles as s } from './shell.styles'
 

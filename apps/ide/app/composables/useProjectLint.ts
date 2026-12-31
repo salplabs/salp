@@ -1,8 +1,8 @@
-import type { WorkspacePlanProgress } from '@salpland/ide-core/workspace'
+import type { WorkspacePlanProgress } from '@salplabs/ide-core/workspace'
 import { taskProgress, updateWorkspaceTask } from '~/shared/taskProgress'
 import { Accessor, createEffect, createMemo, createSignal, onCleanup } from '@solidjs/signals'
 
-import type { OpenedProject } from '@salpland/ide-runtime/browser/shell'
+import type { OpenedProject } from '@salplabs/ide-runtime/browser/shell'
 import type {
   LintCategory,
   LintDiagnostic,
@@ -11,7 +11,7 @@ import type {
   LintReport,
   LintSeverity,
   SourceReplacement
-} from '@salpland/ide-runtime/protocol'
+} from '@salplabs/ide-runtime/protocol'
 import { lineStartsOf } from '~/utils/lineStarts'
 import type { ProblemDiagnostic } from '~/utils/problems'
 

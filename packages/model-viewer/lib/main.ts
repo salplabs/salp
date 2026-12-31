@@ -27,8 +27,8 @@ import {
   SphereGeometry,
   Vector2,
   Vector3
-} from '@salpland/scene'
-import { frameLoop } from '@salpland/pyrosome/orbit'
+} from '@salplabs/scene'
+import { frameLoop } from '@salplabs/pyrosome/orbit'
 import { ViewportOrbit } from './viewportOrbit'
 import { BedrockTransformHandles } from './bedrockTransformHandles'
 import {
@@ -49,8 +49,8 @@ import { closestLineParameter, ResizeHandles, type ResizeHandle } from './scene/
 import {
   BEDROCK_MODEL_UNITS_PER_BLOCK,
   type ParticleDocument
-} from '@salpland/particle-renderer/core'
-import type { ParticleRuntime } from '@salpland/particle-renderer'
+} from '@salplabs/particle-renderer/core'
+import type { ParticleRuntime } from '@salplabs/particle-renderer'
 import type { AnimationEventCallbacks } from './Animations/Animator'
 
 export type { EntityTextureTintLayers } from './entityTextureMaterial'

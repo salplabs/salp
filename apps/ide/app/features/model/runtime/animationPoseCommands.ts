@@ -8,8 +8,8 @@ import {
   setPoseKeyframesWithResult,
   type AnimationDocument,
   type AnimationTransformChannel
-} from '@salpland/editor-model'
-import type { BoneRestPose } from '@salpland/model-viewer/editor'
+} from '@salplabs/editor-model'
+import type { BoneRestPose } from '@salplabs/model-viewer/editor'
 import type { ModelAnimationPreviewViewer } from '../modelAnimationBindingTypes'
 import type { ModelEditTool } from './useModelSelectionState'
 

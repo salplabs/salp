@@ -3,7 +3,7 @@ import type { McStructurePreview } from './contracts'
 import type {
   JigsawPackDiagnostic,
   JigsawPreviewResult as WireJigsawPreviewResult
-} from '@salpland/protocol'
+} from '@salplabs/protocol'
 
 /**
  * A jigsaw definition or structure set to preview. The language session

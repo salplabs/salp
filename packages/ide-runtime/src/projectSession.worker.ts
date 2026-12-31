@@ -25,13 +25,13 @@ import {
   registerBrowserProjectRoot,
   type WasmServiceModule
 } from './browserWasmService'
-import { assertPhase } from '@salpland/task-queue'
+import { assertPhase } from '@salplabs/task-queue'
 import { assertProtocol, hostErrorFromUnknown, type HostError } from './protocol'
 import type { ServiceClient } from './serviceClient'
 import { loadWorkspaceWasm } from './wasmArtifacts'
 import { reportWorkerPanics } from './workerPanic'
 import { fromWorkerRoot, type WorkerRoot } from './workerRoots'
-import type { BuildStats, CommitPermit } from '@salpland/protocol'
+import type { BuildStats, CommitPermit } from '@salplabs/protocol'
 
 reportWorkerPanics()
 

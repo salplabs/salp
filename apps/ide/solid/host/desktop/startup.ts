@@ -1,5 +1,5 @@
 import { invoke } from '@tauri-apps/api/core'
-import { prebootNativeWorkspace } from '@salpland/ide-runtime/desktop/startup'
+import { prebootNativeWorkspace } from '@salplabs/ide-runtime/desktop/startup'
 import { browserStorage, readStored } from '~/utils/persistentStorage'
 
 export const kind = 'tauri'

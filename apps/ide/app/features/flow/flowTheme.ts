@@ -1,5 +1,5 @@
-import type { Theme } from '@salpland/catena'
-import { readGraphTheme } from '@salpland/ui/graph-theme'
+import type { Theme } from '@salplabs/catena'
+import { readGraphTheme } from '@salplabs/ui/graph-theme'
 
 export const flowTheme = (parent: HTMLElement): Theme =>
   readGraphTheme(parent, ({ accent, danger, info, muted, success, warning }) => ({

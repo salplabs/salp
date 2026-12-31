@@ -1,5 +1,5 @@
 import { beforeEach, expect, it, vi } from 'vite-plus/test'
-import type { McpProtocolState } from '@salpland/agent-host/mcp'
+import type { McpProtocolState } from '@salplabs/agent-host/mcp'
 
 const ports = vi.hoisted(() => ({
   session: { mcp: {} as McpProtocolState },

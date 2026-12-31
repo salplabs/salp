@@ -1,5 +1,5 @@
-import { Box3, OrthographicCamera, Vector3, type Object3D } from '@salpland/scene'
-import { openEntityCapture, RigidMesh } from '@salpland/model-viewer/scene'
+import { Box3, OrthographicCamera, Vector3, type Object3D } from '@salplabs/scene'
+import { openEntityCapture, RigidMesh } from '@salplabs/model-viewer/scene'
 import {
   VisualPreviewError,
   type PreviewFrame,

@@ -3,7 +3,7 @@
  * to `createFeatureThumbnails`. Each loads its feature's renderer on first
  * use, so showing thumbnails never loads a studio session.
  */
-import type { VanillaVersion } from '@salpland/ide-runtime/protocol'
+import type { VanillaVersion } from '@salplabs/ide-runtime/protocol'
 import { decodeImageBytes } from '~/shared/image/imageCodec'
 import {
   baseThumbnailContext,

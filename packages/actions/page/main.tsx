@@ -3,8 +3,8 @@
  * and sounds were and are. The preview puts this script and the data in one
  * page that loads nothing.
  */
-import { createIconRegistry, IconProvider } from '@salpland/ui'
-import type { CiVisuals } from '@salpland/protocol'
+import { createIconRegistry, IconProvider } from '@salplabs/ui'
+import type { CiVisuals } from '@salplabs/protocol'
 import { render } from '@solidjs/web'
 import { App } from './App'
 import { Files } from './files'

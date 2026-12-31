@@ -3,7 +3,7 @@ import type {
   WorldBlockEditInput,
   WorldDimension,
   WorldPreviewSession
-} from '@salpland/ide-runtime/protocol'
+} from '@salplabs/ide-runtime/protocol'
 import {
   WorldDraftJournal,
   parseWorldDraft,

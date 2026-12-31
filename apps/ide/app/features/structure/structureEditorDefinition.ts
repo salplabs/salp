@@ -26,7 +26,7 @@ import {
 import { acquireLinkedFiles, linkedFilesOf } from '~/workbench/editor/linkedFiles'
 import { createStructureTab } from './structureContracts'
 import { recoveryTabInput } from '~/workbench/editor/editorTabRecovery'
-import { parseVanillaResourcePath } from '@salpland/ide-runtime/vanilla-resource'
+import { parseVanillaResourcePath } from '@salplabs/ide-runtime/vanilla-resource'
 
 function createStructureSession(context: EditorSessionFactoryContext): EditorSessionSetup {
   if (context.tab.kind !== 'structure')

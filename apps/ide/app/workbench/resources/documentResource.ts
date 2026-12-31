@@ -5,8 +5,8 @@ import {
   singleSelection,
   type Changes,
   type LineEnding
-} from '@salpland/pegea/document'
-import { ResourceTransactions, type ResourceTransaction } from '@salpland/ide-core/workspace'
+} from '@salplabs/pegea/document'
+import { ResourceTransactions, type ResourceTransaction } from '@salplabs/ide-core/workspace'
 import {
   createMemo,
   createSignal,

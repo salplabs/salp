@@ -11,7 +11,7 @@ import {
   jsoncNodeValue,
   removeJsoncNode,
   replaceJsoncValue
-} from '@salpland/json-source'
+} from '@salplabs/json-source'
 
 export type EntityTemplate = 'locomotion' | 'variant-skins'
 

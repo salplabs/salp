@@ -2,7 +2,7 @@
 import { build, preview } from 'vite-plus'
 import { fileURLToPath } from 'node:url'
 import { resolve } from 'node:path'
-import { openBrowser, pause } from '@salpland/pegea/bench'
+import { openBrowser, pause } from '@salplabs/pegea/bench'
 const root = fileURLToPath(new URL('.', import.meta.url))
 const outDir = resolve(process.argv[3])
 const config = {

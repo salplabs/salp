@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import { geometryEntryFromValue } from '@salpland/editor-model'
+import { geometryEntryFromValue } from '@salplabs/editor-model'
 import { loadGeometryParents } from './geometryParents'
 
 const files: Record<string, unknown> = {

@@ -1,5 +1,5 @@
-import type { SchemaReferencePlace } from '@salpland/protocol'
-import { readableName } from '@salpland/json-source'
+import type { SchemaReferencePlace } from '@salplabs/protocol'
+import { readableName } from '@salplabs/json-source'
 import type { EventSlot } from './actions'
 
 /**

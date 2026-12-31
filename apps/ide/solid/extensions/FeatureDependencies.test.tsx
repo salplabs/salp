@@ -6,8 +6,8 @@ import {
   createUiExtensionHost,
   type FileReferences,
   type TabContribution
-} from '@salpland/ide-extension-api'
-import { DependencyView } from '@salpland/extension-feature-dependencies/dependency-view'
+} from '@salplabs/ide-extension-api'
+import { DependencyView } from '@salplabs/extension-feature-dependencies/dependency-view'
 import { bundledUiExtensions } from '../../app/extensions/bundledUi'
 
 const extension = bundledUiExtensions.find(item => item.manifest.id === 'feature-dependencies')!

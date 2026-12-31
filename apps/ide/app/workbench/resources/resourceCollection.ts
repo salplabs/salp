@@ -1,4 +1,4 @@
-import type { Changes } from '@salpland/pegea/document'
+import type { Changes } from '@salplabs/pegea/document'
 import { createMemo, createSignal, onCleanup, runWithOwner } from '@solidjs/signals'
 import { createLifetime } from '~/runtime/owner'
 import {
@@ -6,7 +6,7 @@ import {
   resourceHistory,
   type ResourceTransaction,
   type TransactionResource
-} from '@salpland/ide-core/workspace'
+} from '@salplabs/ide-core/workspace'
 import type { DocumentResource, EditableEditorResource } from './editorResourceTypes'
 
 type Member = EditableEditorResource & Partial<TransactionResource>

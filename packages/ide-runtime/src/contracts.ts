@@ -1,14 +1,14 @@
-import type { StructureRegionKey } from '@salpland/protocol'
-import type { StructureEntityPreview as McStructureEntityPreview } from '@salpland/protocol'
-import type { StructureFace as McStructureFace } from '@salpland/protocol'
-import type { McStructureSize } from '@salpland/protocol'
+import type { StructureRegionKey } from '@salplabs/protocol'
+import type { StructureEntityPreview as McStructureEntityPreview } from '@salplabs/protocol'
+import type { StructureFace as McStructureFace } from '@salplabs/protocol'
+import type { McStructureSize } from '@salplabs/protocol'
 import type {
   SearchQuery,
   SearchMatch,
   SearchDocument,
   SourceReplacement
-} from '@salpland/protocol'
-export type { SearchDocument, SourceReplacement } from '@salpland/protocol'
+} from '@salplabs/protocol'
+export type { SearchDocument, SourceReplacement } from '@salplabs/protocol'
 
 export type {
   SalpCapabilities,
@@ -19,13 +19,13 @@ export type {
   CommitPermit,
   HostError,
   ErrorCode
-} from '@salpland/protocol'
+} from '@salplabs/protocol'
 import type {
   BuildMode as SalpBuildMode,
   BuildStats,
   LintReport,
   LintRunRequest
-} from '@salpland/protocol'
+} from '@salplabs/protocol'
 
 export type SalpDiagnostic = {
   kind: 'salpDiagnostic'
@@ -41,8 +41,8 @@ export type {
   NativeTerminalOpened,
   FsEntryKind,
   FsEntry
-} from '@salpland/protocol'
-import type { NativeTerminalOpened, FsEntry } from '@salpland/protocol'
+} from '@salplabs/protocol'
+import type { NativeTerminalOpened, FsEntry } from '@salplabs/protocol'
 
 export type NativeTerminalSession = NativeTerminalOpened & {
   write: (input: string) => Promise<void>
@@ -51,12 +51,12 @@ export type NativeTerminalSession = NativeTerminalOpened & {
   close: () => Promise<void>
 }
 
-export type { SourceDelta } from '@salpland/protocol'
+export type { SourceDelta } from '@salplabs/protocol'
 import type {
   ChangeKind,
   SessionChange as GeneratedSessionChange,
   SourceDelta
-} from '@salpland/protocol'
+} from '@salplabs/protocol'
 
 /**
  * Host wire `SessionChange` plus in-process binary overlays that keep
@@ -81,18 +81,18 @@ export type {
   LintReport,
   LintSeverity,
   LintTextEdit
-} from '@salpland/protocol'
+} from '@salplabs/protocol'
 
 export interface ProjectSession {
   /** Read the last committed saved build graph without starting a build. */
-  dependencyGraph?: () => Promise<import('@salpland/protocol').BuildDependencyGraph>
+  dependencyGraph?: () => Promise<import('@salplabs/protocol').BuildDependencyGraph>
   /**
    * Export what this session holds, unsaved edits included. Browser hosts pass
    * their version history in `exportLedger` and persist the returned one.
    */
   exportSession?: (
-    request: Omit<import('@salpland/protocol').ExportRequest, 'path' | 'sessionId'>
-  ) => Promise<import('@salpland/protocol').ExportResult>
+    request: Omit<import('@salplabs/protocol').ExportRequest, 'path' | 'sessionId'>
+  ) => Promise<import('@salplabs/protocol').ExportResult>
   /**
    * Build the saved project. A `tracked` build reads only what changed since the
    * last build of this session, as far as the session was told. A `full` one
@@ -172,11 +172,11 @@ export type {
   ScaffoldExperimentalInfo,
   ScaffoldPresetInfo,
   ScaffoldCatalog
-} from '@salpland/protocol'
+} from '@salplabs/protocol'
 import type {
   ScaffoldRequest,
   ScaffoldFileSelection as WireScaffoldFileSelection
-} from '@salpland/protocol'
+} from '@salplabs/protocol'
 
 /** Form selection may leave preset values unset until serialization. */
 export type ScaffoldFileSelection = Omit<WireScaffoldFileSelection, 'values'> &
@@ -215,19 +215,19 @@ export type ProjectFileSystem = {
   exists: (path: string) => Promise<boolean>
 }
 
-export type { McStructureSize } from '@salpland/protocol'
+export type { McStructureSize } from '@salplabs/protocol'
 
-export type McStructureBlock = Required<import('@salpland/protocol').BlockDefinition>
+export type McStructureBlock = Required<import('@salplabs/protocol').BlockDefinition>
 
-export type { StructureFace as McStructureFace } from '@salpland/protocol'
+export type { StructureFace as McStructureFace } from '@salplabs/protocol'
 
-export type { StructurePickBlock as McStructurePickBlock } from '@salpland/protocol'
+export type { StructurePickBlock as McStructurePickBlock } from '@salplabs/protocol'
 
-export type { StructureQuad as McStructureQuad } from '@salpland/protocol'
+export type { StructureQuad as McStructureQuad } from '@salplabs/protocol'
 
 /** Raw compact JSON; palette values retain the normalized block-state view. */
 export type CompactStructurePreview =
-  import('@salpland/protocol').StructurePreviewWire<McStructureBlock>
+  import('@salplabs/protocol').StructurePreviewWire<McStructureBlock>
 
 /** Renderer facade: retained scenes and binary layer views enrich the shared DTO. */
 export type McStructurePreview = Omit<
@@ -247,9 +247,9 @@ export type McStructurePreview = Omit<
       | Int32Array
   }
 
-export type { StructureEntityPreview as McStructureEntityPreview } from '@salpland/protocol'
+export type { StructureEntityPreview as McStructureEntityPreview } from '@salplabs/protocol'
 
-export type McStructureEdit = Omit<import('@salpland/protocol').StructureEditInput, 'block'> & {
+export type McStructureEdit = Omit<import('@salplabs/protocol').StructureEditInput, 'block'> & {
   block?: McStructureBlock | null
 }
 
@@ -260,17 +260,17 @@ export type AdaptiveVoxelBuffer =
   | { kind: 'u16'; data: number[] | Uint16Array }
   | { kind: 'u32'; data: number[] | Uint32Array }
 
-export type { StructureRegionKey } from '@salpland/protocol'
+export type { StructureRegionKey } from '@salplabs/protocol'
 
 /** One 32³ structure render region produced by the retained Rust session. */
 export type StructureRegionPreview = {
-  key: import('@salpland/protocol').StructureRegionKey
+  key: import('@salplabs/protocol').StructureRegionKey
   /** Effective layer (primary over secondary). */
   mesh: import('./worldPreview').VoxelGpuMesh
   /** Raw secondary layer, for inspecting co-located blocks. */
   secondaryMesh: import('./worldPreview').VoxelGpuMesh
-  pickBlocks: import('@salpland/protocol').StructurePickBlock[]
-  secondaryPickBlocks: import('@salpland/protocol').StructurePickBlock[]
+  pickBlocks: import('@salplabs/protocol').StructurePickBlock[]
+  secondaryPickBlocks: import('@salplabs/protocol').StructurePickBlock[]
 }
 
 export type StructureSceneSnapshot = {
@@ -283,7 +283,7 @@ export type StructureSceneSnapshot = {
   entities?: McStructureEntityPreview[]
 }
 
-export type { StructureVoxelChange } from '@salpland/protocol'
+export type { StructureVoxelChange } from '@salplabs/protocol'
 
 /** Packed voxel edits for retained structure patches (SoA, not object-per-voxel). */
 export type StructureVoxelChanges = {
@@ -329,7 +329,7 @@ export type {
   WorldBlockDiagnostic,
   WorldBlockFiles,
   WorldBlockLibrary
-} from '@salpland/protocol'
+} from '@salplabs/protocol'
 
 export type {
   GitFileStatus,
@@ -347,7 +347,7 @@ export type {
   GitConflict,
   GitConflictResolution,
   GitSequenceAction
-} from '@salpland/protocol'
+} from '@salplabs/protocol'
 import type {
   GitStatus,
   GitDiff,
@@ -361,7 +361,7 @@ import type {
   GitOperationResult,
   GitConflictResolution,
   GitSequenceAction
-} from '@salpland/protocol'
+} from '@salplabs/protocol'
 
 /** Desktop Git facade. Browser projects intentionally leave this undefined. */
 export type ProjectGit = {
@@ -439,12 +439,12 @@ export type ProjectHubCapabilities = {
 }
 
 /** World Sync is desktop-only; see `packages/ide-runtime/src/worldSync.ts`. */
-export type { SyncDirection as WorldSyncDirection } from '@salpland/protocol'
+export type { SyncDirection as WorldSyncDirection } from '@salplabs/protocol'
 
-export type { WorldEntry } from '@salpland/protocol'
+export type { WorldEntry } from '@salplabs/protocol'
 
-export type { WorldsList } from '@salpland/protocol'
+export type { WorldsList } from '@salplabs/protocol'
 
-export type { SyncPlan as WorldSyncPlan } from '@salpland/protocol'
+export type { SyncPlan as WorldSyncPlan } from '@salplabs/protocol'
 
-export type { WorldIconDto as WorldIcon } from '@salpland/protocol'
+export type { WorldIconDto as WorldIcon } from '@salplabs/protocol'

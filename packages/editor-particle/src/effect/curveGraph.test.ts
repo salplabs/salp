@@ -1,6 +1,6 @@
-import { onTexts } from '@salpland/json-source/testing'
+import { onTexts } from '@salplabs/json-source/testing'
 import { describe, expect, it } from 'vite-plus/test'
-import { readParticleCurveShape, sampleParticleCurve } from '@salpland/particle-renderer/core'
+import { readParticleCurveShape, sampleParticleCurve } from '@salplabs/particle-renderer/core'
 import {
   addParticleGraphKey,
   linkParticleGraphKey,

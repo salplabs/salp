@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vite-plus/test'
-import type { AgentHostEvent, AgentTurnRequest } from '@salpland/agent-host/protocol'
+import type { AgentHostEvent, AgentTurnRequest } from '@salplabs/agent-host/protocol'
 
 const ports = vi.hoisted(() => ({
   invoke: vi.fn(),

@@ -101,7 +101,7 @@ jobs:
 
   # Both stores trust this file and environment by name, so renaming either breaks it.
   stores:
-    if: ${{ !contains(github.ref_name, '-') && github.repository == 'salpland/salp' }}
+    if: ${{ !contains(github.ref_name, '-') && github.repository == 'salplabs/salp' }}
     needs: publish
     name: Publish the extension with ${{ matrix.tool }}
     runs-on: ubuntu-22.04
@@ -129,7 +129,7 @@ jobs:
 
   # The hosts show the latest stable release, so prereleases skip them.
   web:
-    if: ${{ !contains(github.ref_name, '-') && github.repository == 'salpland/salp' }}
+    if: ${{ !contains(github.ref_name, '-') && github.repository == 'salplabs/salp' }}
     needs: publish
     name: Deploy ${{ matrix.host }}
     runs-on: ubuntu-22.04
@@ -178,9 +178,9 @@ jobs:
   actions:
     if: >-
       ${{ !cancelled() && !failure() && needs.publish.result == 'success' &&
-      github.repository == 'salpland/salp' }}
+      github.repository == 'salplabs/salp' }}
     needs: [publish, web]
-    name: Update salpland/actions
+    name: Update salplabs/actions
     runs-on: ubuntu-22.04
     timeout-minutes: 30
     environment: Publish Actions
@@ -197,7 +197,7 @@ jobs:
       - run: pnpm -C packages/actions build
       - uses: actions/checkout@v7
         with:
-          repository: salpland/actions
+          repository: salplabs/actions
           # A deploy key that can only write to that repository.
           ssh-key: ${{ secrets.ACTIONS_DEPLOY_KEY }}
           path: target/actions

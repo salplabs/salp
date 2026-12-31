@@ -1,4 +1,4 @@
-import { mapConcurrent } from '@salpland/task-queue'
+import { mapConcurrent } from '@salplabs/task-queue'
 import { sameAuthoredBytes } from './authoredPreconditions'
 
 /** Files read or written at once; each path belongs to one write, so order never matters. */

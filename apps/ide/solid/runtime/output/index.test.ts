@@ -5,8 +5,8 @@ import { followChanges } from '../../testState'
 import { createOutput } from './index'
 
 const clipboard = vi.hoisted(() => vi.fn(async (_text: string) => {}))
-vi.mock('@salpland/ui', async original => ({
-  ...(await original<typeof import('@salpland/ui')>()),
+vi.mock('@salplabs/ui', async original => ({
+  ...(await original<typeof import('@salplabs/ui')>()),
   writeClipboardText: clipboard
 }))
 

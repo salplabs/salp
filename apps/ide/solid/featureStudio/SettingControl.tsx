@@ -1,5 +1,5 @@
 import { createSignal, Match, onSettled, Switch as SwitchCase, untrack } from 'solid-js'
-import { ColorField, Combobox, Input, NumberField, Switch, type SelectOption } from '@salpland/ui'
+import { ColorField, Combobox, Input, NumberField, Switch, type SelectOption } from '@salplabs/ui'
 import type { FeatureSettingDefinition, FeatureSettingValue } from '~/shared/featurePlanning'
 import type { FeatureResourceOption } from './featureStudioContracts'
 

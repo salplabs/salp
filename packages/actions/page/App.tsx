@@ -8,9 +8,9 @@ import {
   SegmentedControl,
   SidebarFilterInput,
   Surface
-} from '@salpland/ui'
-import { createThemeScope } from '@salpland/ui/theme'
-import type { CiVisual, CiVisuals } from '@salpland/protocol'
+} from '@salplabs/ui'
+import { createThemeScope } from '@salplabs/ui/theme'
+import type { CiVisual, CiVisuals } from '@salplabs/protocol'
 import { createEffect, createMemo, createSignal, For, onSettled, Show } from 'solid-js'
 import banner from '../src/images/banner.svg?inline'
 import { ChangeBadge, ChangeLetter, SIDES, type Change, type Mode, type Side } from './compare'

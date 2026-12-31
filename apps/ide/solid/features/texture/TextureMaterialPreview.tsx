@@ -1,6 +1,6 @@
 import { createEffect, createMemo, createSignal, onSettled, Show, untrack } from 'solid-js'
-import { Alert, ToolbarButton, Slider } from '@salpland/ui'
-import { advanceFlipbookPlayback, flipbookIntervalMs } from '@salpland/editor-texture'
+import { Alert, ToolbarButton, Slider } from '@salplabs/ui'
+import { advanceFlipbookPlayback, flipbookIntervalMs } from '@salplabs/editor-texture'
 import {
   createTextureSetRenderer,
   type MaterialOrbit,

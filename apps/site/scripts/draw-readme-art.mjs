@@ -71,7 +71,7 @@ async function traceBreath(period, frameCount) {
     optimizeDeps: { noDiscovery: true }
   })
   try {
-    const { ParticleRuntime } = await vite.ssrLoadModule('@salpland/particle-renderer')
+    const { ParticleRuntime } = await vite.ssrLoadModule('@salplabs/particle-renderer')
     const steps = 6
     const interval = period / frameCount
     const runtime = new ParticleRuntime({ seed: 7, fixedStep: interval / steps })

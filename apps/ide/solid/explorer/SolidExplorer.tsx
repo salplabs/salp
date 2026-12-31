@@ -1,5 +1,5 @@
 import { For, Show } from 'solid-js'
-import { Empty, SidebarSections, SidebarView, SidebarViewChip } from '@salpland/ui'
+import { Empty, SidebarSections, SidebarView, SidebarViewChip } from '@salplabs/ui'
 import { ProjectIcon } from '../library/ProjectCard'
 import type { Explorer } from '../runtime/explorer'
 import type { WorkbenchProject } from '../runtime/host'

@@ -1,8 +1,8 @@
 import { createEffect, createSignal, For } from 'solid-js'
-import { Alert, Button, Checkbox, Dialog, Input, NumberField, Select } from '@salpland/ui'
+import { Alert, Button, Checkbox, Dialog, Input, NumberField, Select } from '@salplabs/ui'
 import type { AnimationClipOptionsDraft } from '../../../app/features/model/modelAnimationBindingTypes'
 import type { ModelController } from './useModelRuntime'
-import { normalizeMolangExpressions } from '@salpland/molang/json'
+import { normalizeMolangExpressions } from '@salplabs/molang/json'
 
 const EXPRESSIONS = [
   ['anim_time_update', 'Animation time update'],

@@ -347,12 +347,29 @@ pub const DECLARED_NAMES: &[&str] = &[
 
 pub use salp_protocol::ProjectAuthor;
 
+/// `authors` without blank names, which other tools write for an empty field.
+fn named_authors(mut authors: Vec<ProjectAuthor>) -> Option<Vec<ProjectAuthor>> {
+    authors.retain(|author| !author.name().trim().is_empty());
+    (!authors.is_empty()).then_some(authors)
+}
+
+pub(crate) fn deserialize_authors<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<Vec<ProjectAuthor>>, D::Error> {
+    let authors = Option::<Vec<ProjectAuthor>>::deserialize(deserializer)?;
+    Ok(authors.and_then(named_authors))
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ProjectConfig {
     pub name: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        deserialize_with = "deserialize_authors",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub authors: Option<Vec<ProjectAuthor>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub r#type: Option<String>,
@@ -710,7 +727,8 @@ fn ide_project_config_from_root(root: Option<JsonNode<'_>>) -> IdeProjectConfigS
         .map(str::to_owned);
     let authors = obj
         .get("authors")
-        .and_then(|value| salp_json::from_node(value).ok());
+        .and_then(|value| salp_json::from_node(value).ok())
+        .and_then(named_authors);
     let bds_project = obj.get("bdsProject").and_then(|value| value.as_bool());
     let indent = root
         .and_then(|root| indent_setting(root).ok().flatten())
@@ -784,26 +802,20 @@ pub fn validate_project_config(root: JsonNode<'_>) -> Result<ProjectConfig, Proj
 
     if let Some(authors) = obj.get("authors") {
         let valid = authors.as_array().is_some_and(|authors| {
-            authors
-                .iter()
-                .all(|author| match (author.as_str(), author.as_object()) {
-                    (Some(name), _) => !name.trim().is_empty(),
-                    (_, Some(author)) => {
-                        author
-                            .get("name")
-                            .and_then(JsonNode::as_str)
-                            .is_some_and(|name| !name.trim().is_empty())
+            authors.iter().all(|author| {
+                author.is_string()
+                    || author.as_object().is_some_and(|author| {
+                        author.get("name").is_some_and(JsonNode::is_string)
                             && author
                                 .get("logo")
                                 .is_none_or(|logo| logo.is_null() || logo.is_string())
-                    }
-                    _ => false,
-                })
+                    })
+            })
         });
         if !valid {
             return Err(invalid(
                 authors,
-                "Invalid project config: \"authors\" must be an array of non-empty strings or author objects.".into(),
+                "Invalid project config: \"authors\" must be an array of names or objects with a \"name\".".into(),
             ));
         }
     }
@@ -1491,12 +1503,40 @@ mod tests {
     #[test]
     fn rejects_invalid_authors_and_bds_project() {
         for field in [
-            r#""authors": [""]"#,
-            r#""authors": [{"name": ""}]"#,
+            r#""authors": "Salp""#,
+            r#""authors": null"#,
+            r#""authors": [1]"#,
+            r#""authors": [null]"#,
+            r#""authors": [{}]"#,
+            r#""authors": [{"name": 1}]"#,
+            r#""authors": [{"name": "", "logo": 1}]"#,
             r#""bdsProject": "yes""#,
         ] {
             let src = format!(r#"{{ "name": "demo", {field}, "packs": {{}}, "salp": {{}} }}"#);
             assert!(parse_project_config(&src).is_err(), "{field}");
+        }
+    }
+
+    /// bridge. writes `[""]` when its author field is left empty.
+    #[test]
+    fn blank_authors_are_no_authors() {
+        let ada = || Some(vec![ProjectAuthor::Name("Ada".into())]);
+        for (fields, authors) in [
+            (r#""author": [null], "authors": [""]"#, None),
+            (r#""authors": [" ", {"name": ""}]"#, None),
+            (r#""authors": [{"name": "\t", "logo": "a.png"}]"#, None),
+            (r#""authors": ["", "Ada", {"name": " "}]"#, ada()),
+        ] {
+            let src = format!(r#"{{ "name": "demo", {fields}, "packs": {{}} }}"#);
+            assert_eq!(
+                parse_project_config(&src).unwrap().authors,
+                authors,
+                "{fields}"
+            );
+            let snapshot = parse_ide_project_config(&src).unwrap();
+            assert_eq!(snapshot.authors, authors, "{fields}");
+            let standard: crate::StandardProjectConfig = salp_json::from_str(&src).unwrap();
+            assert_eq!(standard.authors, authors, "{fields}");
         }
     }
 

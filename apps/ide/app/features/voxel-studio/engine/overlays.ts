@@ -1,4 +1,4 @@
-import type * as Three from '@salpland/scene'
+import type * as Three from '@salplabs/scene'
 import type { VoxelRenderer } from './voxelRenderer'
 import { boxSize, FACE_NORMALS, type Box, type Cell, type Face } from './studioTypes'
 

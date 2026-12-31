@@ -1,12 +1,12 @@
 import { createSignal } from '@solidjs/signals'
 import { expect, it, vi } from 'vitest'
 
-import type { OpenedProject } from '@salpland/ide-runtime/protocol'
+import type { OpenedProject } from '@salplabs/ide-runtime/protocol'
 import { createIdeDocuments } from './useIdeDocuments'
 import { useIdeVoxelCreation } from './useIdeVoxelCreation'
 
-vi.mock('@salpland/ide-runtime/browser', async importOriginal => ({
-  ...(await importOriginal<typeof import('@salpland/ide-runtime/browser')>()),
+vi.mock('@salplabs/ide-runtime/browser', async importOriginal => ({
+  ...(await importOriginal<typeof import('@salplabs/ide-runtime/browser')>()),
   parseJsonc: async (source: string) => JSON.parse(source),
   createMcstructure: async () => new Uint8Array([1]),
   createWorld: async (fs: OpenedProject['fs'], input: { directory: string; name: string }) => {

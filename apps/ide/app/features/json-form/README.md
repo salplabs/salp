@@ -2,7 +2,7 @@
 
 A form for any JSON file: the **Visual Editor** tab (`json-form`), the form next to a card in the flow editor, texture sets, and the structured values of Particle Studio.
 
-Rows, controls and edits are in [`@salpland/editor-json-form`](../../../../../packages/editor-json-form/README.md). This folder connects them to the IDE.
+Rows, controls and edits are in [`@salplabs/editor-json-form`](../../../../../packages/editor-json-form/README.md). This folder connects them to the IDE.
 
 | File                 | What it does                                                                   |
 | -------------------- | ------------------------------------------------------------------------------ |

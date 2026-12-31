@@ -8,7 +8,7 @@ import {
   SegmentedControl,
   Select,
   Switch
-} from '@salpland/ui'
+} from '@salplabs/ui'
 import {
   setDescriptionValue,
   type DescriptionPath

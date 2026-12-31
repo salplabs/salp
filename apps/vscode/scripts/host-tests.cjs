@@ -150,7 +150,7 @@ async function checkValue(folder) {
 
 exports.run = async () => {
   const [reef, bay] = v.workspace.workspaceFolders
-  await v.extensions.getExtension('salpland.salp-vscode').activate()
+  await v.extensions.getExtension('salplabs.salp-vscode').activate()
   const launchMs = Date.now() - Number(process.env.SALP_TEST_START)
   if (process.env.SALP_TEST_LARGE === '1') return measure(reef, launchMs)
   await withFocus(async () => {

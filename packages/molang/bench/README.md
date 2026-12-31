@@ -3,7 +3,7 @@
 The package microbenchmarks prepare the Rust compiler automatically:
 
 ```sh
-pnpm --filter @salpland/molang bench
+pnpm --filter @salplabs/molang bench
 ```
 
 Preparation uses Cargo incremental freshness and preserves the generated file when

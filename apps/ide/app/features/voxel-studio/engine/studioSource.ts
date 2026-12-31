@@ -61,7 +61,7 @@ export type VoxelStudioSource = {
     Array<
       Cell & {
         block: StudioBlock
-        voxelData?: import('@salpland/ide-runtime/protocol').VoxelCellData
+        voxelData?: import('@salplabs/ide-runtime/protocol').VoxelCellData
       }
     >
   >

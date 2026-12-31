@@ -1,10 +1,10 @@
 // @vitest-environment jsdom
 import { afterEach, expect, it, vi } from 'vite-plus/test'
-import { Group } from '@salpland/scene'
+import { Group } from '@salplabs/scene'
 import { renderAgentFrames } from './agentPreviewRenderer'
 
 const gpu = vi.hoisted(() => ({ dispose: vi.fn(), render: vi.fn(), fail: false }))
-vi.mock('@salpland/pyrosome/entity', () => ({
+vi.mock('@salplabs/pyrosome/entity', () => ({
   openEntity: async () => {
     if (gpu.fail) throw new Error('No GPU')
     return { draw: gpu.render, dispose: gpu.dispose }

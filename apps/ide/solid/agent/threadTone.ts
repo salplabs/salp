@@ -1,4 +1,4 @@
-import type { AgentStatusTone } from '@salpland/ui'
+import type { AgentStatusTone } from '@salplabs/ui'
 import type { ThreadStatus } from '../../app/workbench/agent/threadStatus'
 
 /** One color per status, in the thread list, its tab and the thread itself. */

@@ -1,5 +1,5 @@
 import { createMemo, createSignal, Show } from 'solid-js'
-import { Button, Input, Popover, Select, Slider } from '@salpland/ui'
+import { Button, Input, Popover, Select, Slider } from '@salplabs/ui'
 import { effortLabel, modelLabel } from '../../app/workbench/agent/models'
 import { useAgent } from './AgentContext'
 

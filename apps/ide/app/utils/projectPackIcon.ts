@@ -1,4 +1,4 @@
-import type { ProjectFileSystem } from '@salpland/ide-runtime/protocol'
+import type { ProjectFileSystem } from '@salplabs/ide-runtime/protocol'
 
 /** Pack kinds in the order their icon best represents a project. */
 const ICON_PACK_ORDER = ['resourcePack', 'behaviorPack', 'skinPack', 'worldTemplate']

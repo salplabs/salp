@@ -12,7 +12,7 @@ import type {
   VanillaStatus,
   VanillaVersion,
   VanillaDownloadProgress
-} from '@salpland/protocol'
+} from '@salplabs/protocol'
 export type {
   MinecraftEdition,
   StorageArea,
@@ -24,7 +24,7 @@ export type {
   VanillaStatus,
   VanillaVersion,
   VanillaDownloadProgress
-} from '@salpland/protocol'
+} from '@salplabs/protocol'
 
 type VanillaServiceRequest = Extract<Request, { domain: 'vanilla' | 'language' | 'storage' }>
 

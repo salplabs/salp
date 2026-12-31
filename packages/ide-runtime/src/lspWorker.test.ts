@@ -1,4 +1,4 @@
-import { decodeFrame, encodeFrame } from '@salpland/protocol'
+import { decodeFrame, encodeFrame } from '@salplabs/protocol'
 import { frameCall, replyResponse } from './test/serviceFixtures'
 import { afterEach, expect, it, vi } from 'vite-plus/test'
 

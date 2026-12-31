@@ -6,7 +6,7 @@ import { describe, expect, it, vi } from 'vitest'
 import type { CommandBarDependencies } from './serviceContracts'
 import type { FeatureGroupView } from '../../app/shared/featureGroups'
 import { createCommandBar, type CommandBar } from './commandBar'
-import { vanillaResourcePath } from '@salpland/ide-runtime/vanilla-resource'
+import { vanillaResourcePath } from '@salplabs/ide-runtime/vanilla-resource'
 import { vanillaPacks } from '~/shared/vanillaPacks'
 
 vi.mock('~/shared/vanillaPacks', () => ({

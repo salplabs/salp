@@ -4,8 +4,8 @@ import {
   finishOwnershipClose,
   initialOwnership,
   ownershipAcceptsWork
-} from '@salpland/task-queue'
-import { HostFailure } from '@salpland/ide-runtime/protocol'
+} from '@salplabs/task-queue'
+import { HostFailure } from '@salplabs/ide-runtime/protocol'
 import { isReadonlyResourcePath } from '~/workbench/resources/resourceAccess'
 import type {
   JigsawGraph,
@@ -16,7 +16,7 @@ import type {
   McStructurePreview,
   McStructureSize,
   McStructureSession
-} from '@salpland/ide-runtime/protocol'
+} from '@salplabs/ide-runtime/protocol'
 import {
   createProjectBinaryResource,
   type BinaryResource
@@ -33,15 +33,15 @@ import type { PreviewAssetStore } from '~/shared/preview/assetStore'
 export type StructurePreviewContext = {
   /** Project index revision: changes when the layered index becomes ready or reindexes. */
   revision?: () => number
-  vanillaVersion?: import('@salpland/protocol').VanillaVersion
+  vanillaVersion?: import('@salplabs/protocol').VanillaVersion
   readBytes: (path: string) => Promise<Uint8Array>
   assetStore?: PreviewAssetStore
   /** The namespace new identifiers of this project take. */
   projectNamespace?: () => string | null
   /** The layered index's world block library. */
-  requestWorldBlocks?: () => Promise<import('@salpland/ide-runtime/browser').WorldBlocks>
+  requestWorldBlocks?: () => Promise<import('@salplabs/ide-runtime/browser').WorldBlocks>
   /** Block texture tiles for a batch of references, decoded by the service. */
-  requestBlockTextures?: import('@salpland/ide-runtime/browser').RequestBlockTextures
+  requestBlockTextures?: import('@salplabs/ide-runtime/browser').RequestBlockTextures
 }
 
 type StructureResourceState = {

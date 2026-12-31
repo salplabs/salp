@@ -97,7 +97,7 @@ export type AgentVisualHost = {
   toolkit: AgentToolkit
   geometrySources?: GeometrySources
   /** The layered index's world block library, for structure tools. */
-  requestWorldBlocks?(): Promise<import('@salpland/ide-runtime/browser').WorldBlocks>
+  requestWorldBlocks?(): Promise<import('@salplabs/ide-runtime/browser').WorldBlocks>
   readBytes?(path: string): Promise<Uint8Array | null>
   revision?(path: string): string
   decode(path: string, bytes: Uint8Array): Promise<ImageData>

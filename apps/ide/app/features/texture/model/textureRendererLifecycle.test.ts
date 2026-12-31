@@ -2,11 +2,11 @@
 import { StudioDelta, StudioSnapshot } from './texturePixels'
 import { beforeEach, afterEach, it, expect, vi } from 'vitest'
 import { createTextureSetRenderer } from './textureSetRenderer'
-import { openMaterial } from '@salpland/pyrosome/material'
+import { openMaterial } from '@salplabs/pyrosome/material'
 
 // jsdom calls itself WebKit, where the last frame is drawn more than once.
 vi.hoisted(() => Object.defineProperty(navigator, 'userAgent', { value: 'jsdom' }))
-vi.mock('@salpland/pyrosome/material', () => ({ openMaterial: vi.fn() }))
+vi.mock('@salplabs/pyrosome/material', () => ({ openMaterial: vi.fn() }))
 const draw = vi.fn((_params: Float32Array) => {})
 const upload = vi.fn(),
   dispose = vi.fn(),

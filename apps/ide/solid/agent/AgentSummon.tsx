@@ -10,7 +10,7 @@ import {
   untrack
 } from 'solid-js'
 import { Portal } from '@solidjs/web'
-import { AgentPill, MorphDock, type MorphDockApi, ViewShown, classes } from '@salpland/ui'
+import { AgentPill, MorphDock, type MorphDockApi, ViewShown, classes } from '@salplabs/ui'
 import { threadActivity } from './AgentActivity'
 import { useAgent } from './AgentContext'
 

@@ -9,8 +9,8 @@ import {
   type LineEnding,
   type Selection,
   type Text
-} from '@salpland/pegea/document'
-import type { ResourceTransaction } from '@salpland/ide-core/workspace'
+} from '@salplabs/pegea/document'
+import type { ResourceTransaction } from '@salplabs/ide-core/workspace'
 import type { HistorySelections, RedoItem, ReversibleHistory, UndoItem } from './history'
 import { HistoryEntries } from './historyEntries'
 import { SourceText } from './sourceText'

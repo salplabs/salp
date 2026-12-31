@@ -1,4 +1,4 @@
-import { isNamespacedIdentifier as isIdentifier } from '@salpland/ide-runtime/browser/shell'
+import { isNamespacedIdentifier as isIdentifier } from '@salplabs/ide-runtime/browser/shell'
 import {
   type Jsonc,
   appendJsoncArrayItem,
@@ -6,7 +6,7 @@ import {
   pathPointer as pointer,
   removeJsoncNode,
   setJsoncPath
-} from '@salpland/json-source'
+} from '@salplabs/json-source'
 
 export { setJsoncPath }
 

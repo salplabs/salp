@@ -1,10 +1,10 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import type { VanillaVersion, WorldBlockLibrary } from '@salpland/ide-runtime/protocol'
+import type { VanillaVersion, WorldBlockLibrary } from '@salplabs/ide-runtime/protocol'
 import {
   requestBlockTextures as requestReleaseTextures,
   type BlockTextureBatch,
   type BlockTextureTiles
-} from '@salpland/ide-runtime/browser'
+} from '@salplabs/ide-runtime/browser'
 import {
   BLOCK_TEXTURE_TILE,
   createBlockTextureStore,
@@ -19,7 +19,7 @@ import { decodeImageBytes } from '~/shared/image/imageCodec'
 const MISSING = 0xffffffff
 const release: VanillaVersion = { edition: 'stable', version: '1.21.0', revision: 'a'.repeat(40) }
 
-vi.mock('@salpland/ide-runtime/browser', () => ({
+vi.mock('@salplabs/ide-runtime/browser', () => ({
   MISSING_BLOCK_TEXTURE: 0xffffffff,
   UNDECODED_BLOCK_TEXTURE: 0xfffffffe,
   vanillaQueries: { ready: Promise.resolve(), query: vi.fn() },

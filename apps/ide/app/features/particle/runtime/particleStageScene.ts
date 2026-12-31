@@ -1,15 +1,15 @@
-import type { ParticlePreviewMovement, ParticlePreviewSettings } from '@salpland/editor-particle'
+import type { ParticlePreviewMovement, ParticlePreviewSettings } from '@salplabs/editor-particle'
 import {
   BEDROCK_MODEL_UNITS_PER_BLOCK,
   type ParticleConfig,
   type Vec3
-} from '@salpland/particle-renderer/core'
+} from '@salplabs/particle-renderer/core'
 import type {
   ParticleEffectInstanceOptions,
   ParticleFiring,
   ParticleRuntimeOptions
-} from '@salpland/particle-renderer'
-import type { Matrix4, Object3D } from '@salpland/scene'
+} from '@salplabs/particle-renderer'
+import type { Matrix4, Object3D } from '@salplabs/scene'
 import {
   SCENARIO_PRESETS,
   queryValue,

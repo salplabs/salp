@@ -2,7 +2,7 @@ import { createLifetime } from '~/runtime/owner'
 import { whenSettled } from '~/runtime/settled'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
-import type { DebuggerRequest } from '@salpland/ide-runtime/protocol'
+import type { DebuggerRequest } from '@salplabs/ide-runtime/protocol'
 import {
   createScriptDebugger,
   debuggerPath,

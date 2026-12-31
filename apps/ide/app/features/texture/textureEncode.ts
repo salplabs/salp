@@ -1,4 +1,4 @@
-import { makeImageData } from '@salpland/asset-source/imageData'
+import { makeImageData } from '@salplabs/asset-source/imageData'
 import { encodeImageBytes, extensionOf } from '~/shared/image/imageCodec'
 import { StudioDelta } from './model/texturePixels'
 import type { TextureResourceState } from './textureEditorResource'

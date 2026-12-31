@@ -1,6 +1,6 @@
-import { onTexts } from '@salpland/json-source/testing'
+import { onTexts } from '@salplabs/json-source/testing'
 import { afterEach, expect, it, vi } from 'vitest'
-import * as jsonSource from '@salpland/json-source'
+import * as jsonSource from '@salplabs/json-source'
 import { createDocumentResource } from './documentResource'
 
 const { replaceJsoncValue } = onTexts(jsonSource)

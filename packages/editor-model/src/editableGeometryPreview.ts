@@ -1,4 +1,4 @@
-import type { GeometryChange } from '@salpland/model-viewer/editor'
+import type { GeometryChange } from '@salplabs/model-viewer/editor'
 import {
   FACE_NAMES,
   isFaceUv,

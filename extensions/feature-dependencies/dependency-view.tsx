@@ -1,6 +1,6 @@
 import { createEffect, createSignal, Match, Switch, untrack } from 'solid-js'
-import type { FeatureGroup, FileReferences, ProjectFiles } from '@salpland/ide-extension-api'
-import { Button, Empty, SegmentedControl, Spinner } from '@salpland/ui'
+import type { FeatureGroup, FileReferences, ProjectFiles } from '@salplabs/ide-extension-api'
+import { Button, Empty, SegmentedControl, Spinner } from '@salplabs/ui'
 import { DependencyGraph } from './dependency-graph'
 import { UsageView } from './usage-view'
 import type { Direction } from './usage-model'

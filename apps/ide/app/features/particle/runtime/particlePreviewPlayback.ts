@@ -1,6 +1,6 @@
 import type { Accessor } from '@solidjs/signals'
-import type { createParticleSeekController } from '@salpland/editor-particle'
-import type { ParticleRuntime } from '@salpland/particle-renderer'
+import type { createParticleSeekController } from '@salplabs/editor-particle'
+import type { ParticleRuntime } from '@salplabs/particle-renderer'
 import type { StudioCell } from '../../studio/runtime/types'
 
 type Context = {

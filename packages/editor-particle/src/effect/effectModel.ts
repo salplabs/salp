@@ -1,4 +1,4 @@
-import { normalizeMolangExpressions } from '@salpland/molang/json'
+import { normalizeMolangExpressions } from '@salplabs/molang/json'
 import { particleField } from './fields'
 import {
   PARTICLE_CHOICES,

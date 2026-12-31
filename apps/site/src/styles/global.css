@@ -1,5 +1,5 @@
 @import 'tailwindcss' theme(static);
-@import '@salpland/ui/tailwind.css';
+@import '@salplabs/ui/tailwind.css';
 /* The IDE's own shell tokens, so pages share one palette with the product. */
 @import '../../../ide/solid/app-shell.tokens.css';
 

@@ -1,17 +1,17 @@
-import { BILLBOARD_STRIDE } from '@salpland/pyrosome/billboards'
+import { BILLBOARD_STRIDE } from '@salplabs/pyrosome/billboards'
 import {
   type WorldTransform as Camera,
   worldMatrix,
   Affine,
   Quaternion,
   Vector3
-} from '@salpland/pyrosome/spatial'
+} from '@salplabs/pyrosome/spatial'
 import {
   Molang,
   molangRandomBuiltins,
   type MolangEnvironment,
   type MolangValue
-} from '@salpland/molang'
+} from '@salplabs/molang'
 import { parseParticleDocument, type ParticleConfig, visitEventRecords } from './config'
 import { ParticleArena, type ParticleState } from './arena'
 import { SeededRandom } from './prng'

@@ -11,7 +11,7 @@ import {
   type MenuItem,
   type OutlineNavAction,
   type OutlineNavGroup
-} from '@salpland/ui'
+} from '@salplabs/ui'
 import type { StudioFocus } from '../../../app/features/model/modelPanels'
 import type { EffectKind } from '../../../app/features/model/shortNameRename'
 import type { ModelController, ModelPreviewController } from './useModelRuntime'
@@ -27,7 +27,7 @@ import type { EffectTrack } from '../../../app/features/shared/effectFirings'
 import type { NewPartKind } from '../../../app/features/model/modelSetup'
 import { blockVisualLabel } from './ModelBlockLook'
 import { sameDocumentPath } from '../../../app/workbench/editor/documentIdentity'
-import { blockVisuals, moveBlockPermutation, type BlockVisual } from '@salpland/editor-model'
+import { blockVisuals, moveBlockPermutation, type BlockVisual } from '@salplabs/editor-model'
 import {
   moveDescriptionItem,
   setDescriptionValue

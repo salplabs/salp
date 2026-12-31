@@ -1,5 +1,5 @@
 import { createSignal } from 'solid-js'
-import { Tree, TreeContextMenu, type MenuItem, type TreeHandle, type TreeProps } from '@salpland/ui'
+import { Tree, TreeContextMenu, type MenuItem, type TreeHandle, type TreeProps } from '@salplabs/ui'
 /** Shared bottom-list selection, keyboard focus and deferred context-menu ownership. */
 export function OutputTree<T>(
   props: Pick<

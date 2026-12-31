@@ -3,7 +3,7 @@
  * the files the preview loader reads: unsaved buffers, then the project, then
  * vanilla. Model Studio's preview poses entities with it.
  */
-import { resolveEntityState, type EntityState } from '@salpland/model-viewer/core'
+import { resolveEntityState, type EntityState } from '@salplabs/model-viewer/core'
 
 type EntityStateQuery = {
   readText(path: string): Promise<string>

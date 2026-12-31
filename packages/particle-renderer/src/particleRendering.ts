@@ -1,11 +1,11 @@
-import type { Point3 } from '@salpland/pyrosome/spatial'
+import type { Point3 } from '@salplabs/pyrosome/spatial'
 import {
   type SpriteImage,
   type BillboardMode,
   BILLBOARD_STRIDE,
   interleaved,
   billboardMode
-} from '@salpland/pyrosome/billboards'
+} from '@salplabs/pyrosome/billboards'
 
 export class RendererBundle {
   count = 0

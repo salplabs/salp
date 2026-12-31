@@ -8,7 +8,7 @@ manifest. The entry exports `activate()` and is compiled into the app.
 Import `useCommands`, `useSidebars` and `useWindows` to get the services
 during activation; retain those service handles for later callbacks.
 Contribution IDs are local to the extension. Renderers compose public
-`@salpland/ui` components. Commands use the canonical search and keybinding
+`@salplabs/ui` components. Commands use the canonical search and keybinding
 settings, and sidebar docking follows the persisted shell layout.
 
 Every registration returns an idempotent disposer and belongs to the activation.
@@ -26,7 +26,7 @@ ports and observes contribution revisions. New optional host services are guarde
 so a retained development session from before the API can continue after HMR.
 A full reload activates new bundled definitions.
 
-See `@salpland/example-ui-extension` for a complete, separate example importing
+See `@salplabs/example-ui-extension` for a complete, separate example importing
 only this package, Solid and the public UI library. Its Notes sidebar and window
 share one draft. Tests cover activation rollback, unload, stale/late activation,
 storage isolation, canonical command publication, docking and real UI disposal.
@@ -39,7 +39,7 @@ are replaced only after explicit approval. `importFile(pack, path)` is the
 single-file import-in-place action. Calls retire when the extension is disabled
 or its host is replaced.
 
-Use the shared `FileView` from `@salpland/ui` for searchable, virtualized browsing.
+Use the shared `FileView` from `@salplabs/ui` for searchable, virtualized browsing.
 Its entries use the explorer's `{ path, name, kind: 'file' | 'directory' }` shape.
 Missing parent folders are derived automatically; callers receive selection,
 open and context-menu callbacks without implementing tree interaction.

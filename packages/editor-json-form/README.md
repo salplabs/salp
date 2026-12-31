@@ -7,8 +7,8 @@ The browser benchmark opens about 26,000 rows. At 120 Hz a frame has 8.33 ms for
 ## Use it
 
 ```ts
-import { FormDocument } from '@salpland/editor-json-form'
-import { FormView } from '@salpland/editor-json-form/view'
+import { FormDocument } from '@salplabs/editor-json-form'
+import { FormView } from '@salplabs/editor-json-form/view'
 
 const form = new FormDocument(document, {}) // An `EditorDocument` of Pegea
 const view = new FormView(form, {})
@@ -20,7 +20,7 @@ The form edits the text of that document, so it shares undo and redo with every 
 
 ## How it works
 
-- **The file is numbers in arrays.** The `Tape` of `@salpland/json-source` has one entry per value: its kind, where it starts, how long it is and how many entries are inside. An edit reads only the entries it touches again, and several edits at once are followed together. The document has one tape for all forms, graphs and previews that show it. What a form knows about an entry is in a column of its own (`Tags`).
+- **The file is numbers in arrays.** The `Tape` of `@salplabs/json-source` has one entry per value: its kind, where it starts, how long it is and how many entries are inside. An edit reads only the entries it touches again, and several edits at once are followed together. The document has one tape for all forms, graphs and previews that show it. What a form knows about an entry is in a column of its own (`Tags`).
 - **Rows are numbers too.** `Rows` says which entry each row shows and how deep it is. Values are cut out of the text when a row is drawn, and only then.
 - **A change lists one group again,** not the file. Opening, sorting or adding to one moves the rows after it as they are.
 - **What only depends on the schema is found out once** per kind of group, however many groups of that kind a file has.

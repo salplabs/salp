@@ -1,5 +1,5 @@
 import { createMemo, createSignal, For, Show, untrack } from 'solid-js'
-import { Menu, SegmentedControl, Select, ToolbarButton } from '@salpland/ui'
+import { Menu, SegmentedControl, Select, ToolbarButton } from '@salplabs/ui'
 import { STRUCTURE_ROOT } from '../../../../app/features/structure/jigsaw/jigsawEdits'
 import {
   locationFields,

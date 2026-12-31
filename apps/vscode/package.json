@@ -18,14 +18,14 @@
   ],
   "homepage": "https://salp.app",
   "bugs": {
-    "url": "https://github.com/salpland/salp/issues"
+    "url": "https://github.com/salplabs/salp/issues"
   },
   "license": "AGPL-3.0-only",
   "repository": {
     "type": "git",
-    "url": "https://github.com/salpland/salp"
+    "url": "https://github.com/salplabs/salp"
   },
-  "publisher": "salpland",
+  "publisher": "salplabs",
   "main": "./out/extension.js",
   "scripts": {
     "dev": "vp build --watch",
@@ -267,6 +267,6 @@
     }
   },
   "vsce": {
-    "baseImagesUrl": "https://raw.githubusercontent.com/salpland/salp/main/apps/vscode/"
+    "baseImagesUrl": "https://raw.githubusercontent.com/salplabs/salp/main/apps/vscode/"
   }
 }

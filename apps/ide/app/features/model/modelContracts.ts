@@ -163,7 +163,7 @@ declare module '~/workbench/editor/editorRegistry' {
   }
 }
 
-declare module '@salpland/ide-core' {
+declare module '@salplabs/ide-core' {
   interface ContributedFileOpenOptions {
     animationPath?: string | null
     initialTool?: 'animate' | null

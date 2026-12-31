@@ -1,5 +1,5 @@
 import { For, Show } from 'solid-js'
-import { Button, Checkbox, classes } from '@salpland/ui'
+import { Button, Checkbox, classes } from '@salplabs/ui'
 import {
   toggleHunkSelection,
   type selectablePatchHunks

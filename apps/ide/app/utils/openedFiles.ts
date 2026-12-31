@@ -3,8 +3,8 @@ import {
   isVanillaResourcePath,
   parseVanillaResourcePath,
   vanillaResourcePath
-} from '@salpland/ide-runtime/vanilla-resource'
-import type { VanillaCatalog } from '@salpland/ide-runtime/protocol'
+} from '@salplabs/ide-runtime/vanilla-resource'
+import type { VanillaCatalog } from '@salplabs/ide-runtime/protocol'
 import { readVanillaFile } from '~/shared/vanillaSource'
 
 export type OpenedFile = {

@@ -1,6 +1,6 @@
 import { expect, it, vi } from 'vite-plus/test'
-import { sanitizeToolData } from '@salpland/agent-host/toolResults'
-import { IDE_TOOLS, MUTATING_TOOLS } from '@salpland/agent-host/tools'
+import { sanitizeToolData } from '@salplabs/agent-host/toolResults'
+import { IDE_TOOLS, MUTATING_TOOLS } from '@salplabs/agent-host/tools'
 import { executeIdeTool, type AgentWorkspace } from './tools'
 import { executeSemanticTool, type AgentSemanticHost } from './semanticTools'
 const plan = {

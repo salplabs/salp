@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { Molang } from '@salpland/molang'
+import { Molang } from '@salplabs/molang'
 import { createParticleMolangValidation } from './particleMolangValidation'
 
 function originalError(value: unknown): string | null {

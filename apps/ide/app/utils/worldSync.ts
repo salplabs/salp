@@ -1,6 +1,6 @@
 /** Pure helpers for the World Sync panel — unit-tested without a renderer/DOM. */
 
-import type { WorldSyncDirection, WorldSyncPlan } from '@salpland/ide-runtime/protocol'
+import type { WorldSyncDirection, WorldSyncPlan } from '@salplabs/ide-runtime/protocol'
 
 function describeSyncDirection(direction: WorldSyncDirection): string {
   return direction === 'push' ? 'Push' : 'Pull'

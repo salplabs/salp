@@ -1,4 +1,4 @@
-import { decodeFrame, encodeFrame, type Request, type Response } from '@salpland/protocol'
+import { decodeFrame, encodeFrame, type Request, type Response } from '@salplabs/protocol'
 
 /**
  * A service request crossing a worker boundary: the encoded frame plus the

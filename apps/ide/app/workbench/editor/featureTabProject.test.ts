@@ -3,7 +3,7 @@ import { trackLifetimes } from '../../../test/lifetimes'
 import { createEffect, createSignal } from '@solidjs/signals'
 import { describe, expect, it, vi } from 'vitest'
 
-import type { FeatureGroup } from '@salpland/ide-runtime/protocol'
+import type { FeatureGroup } from '@salplabs/ide-runtime/protocol'
 import { testFeatureView } from '../../../test/featureView'
 import { useFeatureTabProject } from './featureTabProject'
 

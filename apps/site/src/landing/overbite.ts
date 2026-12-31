@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
-import type { CiModelLook, CiVisuals } from '@salpland/protocol'
+import type { CiModelLook, CiVisuals } from '@salplabs/protocol'
 
 /** The original guide and the downloadable gold-tooth pack, in the CI viewer's format. */
 export function overbiteComparison(): CiVisuals {

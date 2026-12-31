@@ -1,10 +1,10 @@
-import { validateTextureToolInput } from '@salpland/agent-host/textureContracts'
+import { validateTextureToolInput } from '@salplabs/agent-host/textureContracts'
 import { captureTextRevision, compactToolOutput, readToolResult } from './toolSnapshots'
-import { validateStructureToolInput } from '@salpland/agent-host/structureContracts'
+import { validateStructureToolInput } from '@salplabs/agent-host/structureContracts'
 import { executeInspectionTool } from './inspectionTools'
 
-import type { ToolResultData } from '@salpland/agent-host/toolResults'
-import type { ToolResult } from '@salpland/agent-host/toolBroker'
+import type { ToolResultData } from '@salplabs/agent-host/toolResults'
+import type { ToolResult } from '@salplabs/agent-host/toolBroker'
 
 import { inspectModel, viewModel, previewParticle } from './visualTools'
 import { editStructure, inspectStructure, viewStructure } from './structureTools'
@@ -15,12 +15,12 @@ import {
   capabilityReport,
   toolAvailability,
   unavailableToolResult
-} from '@salpland/agent-host/capabilities'
+} from '@salplabs/agent-host/capabilities'
 
 import { editVisualSource } from './modelCommands'
-import { AuthoredPlanConflict } from '@salpland/ide-core/workspace'
-import { errorMessage } from '@salpland/agent-host/protocol'
-import { IDE_TOOLS } from '@salpland/agent-host/tools'
+import { AuthoredPlanConflict } from '@salplabs/ide-core/workspace'
+import { errorMessage } from '@salplabs/agent-host/protocol'
+import { IDE_TOOLS } from '@salplabs/agent-host/tools'
 import {
   describePlan,
   describeFeatureBases,
@@ -33,8 +33,8 @@ import {
 } from './featureTools'
 import { parseJsonc } from './jsonc'
 import { plural } from '~/shared/featurePlanning'
-import { isProjectInternalPath } from '@salpland/ide-runtime/protocol'
-import { parseVanillaResourcePath } from '@salpland/ide-runtime/vanilla-resource'
+import { isProjectInternalPath } from '@salplabs/ide-runtime/protocol'
+import { parseVanillaResourcePath } from '@salplabs/ide-runtime/vanilla-resource'
 import { isBinaryFile, projectPath } from './projectPaths'
 import { viewImage, isImagePath } from './imageTools'
 import {
@@ -53,12 +53,12 @@ import {
 } from './knowledgeTools'
 import { schemaLookupContext } from './schemaContext'
 import { applyAgentEdits, applyExactEdit } from './batchEdits'
-import { escapeRegExp } from '@salpland/json-source'
+import { escapeRegExp } from '@salplabs/json-source'
 import { verifyAgentChanges, verifyChangesTool } from './verification'
 
 import type { AgentDiagnostic, AgentSearchHit, AgentWorkspace } from './workspace'
 
-export { AGENT_TOOLS, MUTATING_TOOLS } from '@salpland/agent-host/tools'
+export { AGENT_TOOLS, MUTATING_TOOLS } from '@salplabs/agent-host/tools'
 export { applyExactEdit }
 export { scopeAgentWorkspace, type AgentDiagnostic, type AgentWorkspace } from './workspace'
 

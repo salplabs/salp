@@ -1,5 +1,5 @@
 import { fileURLToPath } from 'node:url'
-import { openBrowser, servePage, pause } from '@salpland/pegea/bench'
+import { openBrowser, servePage, pause } from '@salplabs/pegea/bench'
 
 // A separate run because observing WebGPU changes CPU timings. This function lives only
 // in the benchmark page and disappears with its browser. Resolve after the entire batch.

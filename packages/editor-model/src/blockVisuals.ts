@@ -15,7 +15,7 @@ import {
   renameJsoncProperty,
   replaceJsoncValue,
   moveJsoncItem
-} from '@salpland/json-source'
+} from '@salplabs/json-source'
 import {
   fieldText,
   isJsonObject as isObject,

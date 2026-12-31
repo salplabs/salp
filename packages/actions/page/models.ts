@@ -1,13 +1,13 @@
-import { geometryEntryFromValue, geometryFormatVersion } from '@salpland/editor-model'
+import { geometryEntryFromValue, geometryFormatVersion } from '@salplabs/editor-model'
 import type {
   ISingleAnimation,
   ModelViewerCameraState,
   ModelViewerCameraView,
   ModelViewerProjection
-} from '@salpland/model-viewer'
-import { Model, ModelSurface } from '@salpland/model-viewer/scene'
-import { resolveEntityState, type EntityState } from '@salpland/model-viewer/core'
-import type { CiModelLook } from '@salpland/protocol'
+} from '@salplabs/model-viewer'
+import { Model, ModelSurface } from '@salplabs/model-viewer/scene'
+import { resolveEntityState, type EntityState } from '@salplabs/model-viewer/core'
+import type { CiModelLook } from '@salplabs/protocol'
 import type { Files } from './files'
 import type { Size, View } from './view'
 

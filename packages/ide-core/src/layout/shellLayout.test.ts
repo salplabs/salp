@@ -100,7 +100,7 @@ describe('shell layout', () => {
   it('stays independent of Vue and runtime implementations', () => {
     const source = readFileSync(new URL('./shellLayout.ts', import.meta.url), 'utf8')
     expect(source).not.toMatch(
-      /from\s+['"](?:vue|@vue\/[^'"]+|@tauri-apps\/[^'"]+|@salpland\/[^'"]+)['"]/
+      /from\s+['"](?:vue|@vue\/[^'"]+|@tauri-apps\/[^'"]+|@salplabs\/[^'"]+)['"]/
     )
   })
 })

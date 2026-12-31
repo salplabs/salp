@@ -1,4 +1,4 @@
-import { FRAME, isRight, kindOf, leftPin, NONE, pinRow } from '@salpland/catena/graph'
+import { FRAME, isRight, kindOf, leftPin, NONE, pinRow } from '@salplabs/catena/graph'
 import {
   ARRAY,
   changesFor,
@@ -7,8 +7,8 @@ import {
   OBJECT,
   STRING,
   type Tape
-} from '@salpland/json-source/tape'
-import type { Changes } from '@salpland/pegea/document'
+} from '@salplabs/json-source/tape'
+import type { Changes } from '@salplabs/pegea/document'
 import type { FlowDocument } from './flowDocument'
 import {
   ADD_LINK,

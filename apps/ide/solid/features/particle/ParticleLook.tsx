@@ -2,7 +2,7 @@ import {
   particleComponentPointer,
   readParticleUvMode,
   type ParticleUvMode
-} from '@salpland/editor-particle'
+} from '@salplabs/editor-particle'
 import {
   mergeOverlayTriggerProps,
   Tooltip,
@@ -10,7 +10,7 @@ import {
   IconButton,
   PropertyRow,
   SegmentedControl
-} from '@salpland/ui'
+} from '@salplabs/ui'
 import { createSignal, For, Match, Show, Switch as Branch } from 'solid-js'
 import { TEXTURE_POINTER } from '../../../app/features/particle/runtime/particleAssets'
 import {

@@ -1,4 +1,4 @@
-import { createFeatureViewResolver } from '@salpland/ide-runtime/browser/shell'
+import { createFeatureViewResolver } from '@salplabs/ide-runtime/browser/shell'
 
 const animation = {
   category: 'Animations',

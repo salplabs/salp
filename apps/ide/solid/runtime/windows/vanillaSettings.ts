@@ -4,8 +4,8 @@ import {
   removeStorage,
   requestStorage,
   requestVanillaReleases
-} from '@salpland/ide-runtime/browser'
-import type { StorageArea, StorageEntry, VanillaRelease } from '@salpland/ide-runtime/protocol'
+} from '@salplabs/ide-runtime/browser'
+import type { StorageArea, StorageEntry, VanillaRelease } from '@salplabs/ide-runtime/protocol'
 import { forgetVanillaCatalogs } from '~/shared/vanillaSource'
 
 export type VanillaSettings = ReturnType<typeof createVanillaSettings>

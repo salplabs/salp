@@ -16,8 +16,8 @@ import {
   type ProjectResourceServices
 } from '~/workbench/resources/editorResources'
 
-vi.mock('@salpland/ide-runtime/browser', async original => ({
-  ...(await original<typeof import('@salpland/ide-runtime/browser')>()),
+vi.mock('@salplabs/ide-runtime/browser', async original => ({
+  ...(await original<typeof import('@salplabs/ide-runtime/browser')>()),
   parseJsonc: async (source: string) => JSON.parse(source),
   parseTextureSet: async () => ({})
 }))

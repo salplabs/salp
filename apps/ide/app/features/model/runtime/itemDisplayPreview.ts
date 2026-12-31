@@ -6,9 +6,9 @@ import {
   type ItemDisplay,
   type ItemDisplayContext,
   type Mat4
-} from '@salpland/model-viewer/core'
-import type { GeometryEntry } from '@salpland/editor-model'
-import type { ModelViewerCameraView } from '@salpland/model-viewer'
+} from '@salplabs/model-viewer/core'
+import type { GeometryEntry } from '@salplabs/editor-model'
+import type { ModelViewerCameraView } from '@salplabs/model-viewer'
 
 /** `item_display_transforms` contexts in the order the menu lists them. */
 export const ITEM_DISPLAY_LABELS: Readonly<Record<ItemDisplayContext, string>> = {

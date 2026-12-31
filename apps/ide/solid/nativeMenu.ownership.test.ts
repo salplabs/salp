@@ -6,7 +6,7 @@ import { useNativeMenu } from './nativeMenu'
 import type { IdeMenuGroup } from '~/utils/actions'
 
 const send = vi.hoisted(() => vi.fn(async () => {}))
-vi.mock('@salpland/ide-runtime/desktop', () => ({ updateNativeMenu: send }))
+vi.mock('@salplabs/ide-runtime/desktop', () => ({ updateNativeMenu: send }))
 vi.mock('~/utils/keyboard', () => ({ isMacPlatform: () => true }))
 
 it('keeps equal menu publications off native IPC and sends only real availability changes', async () => {

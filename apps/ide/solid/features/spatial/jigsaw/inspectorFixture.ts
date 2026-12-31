@@ -1,6 +1,6 @@
 import { createEffect, createRoot, createSignal, untrack } from 'solid-js'
 import { vi } from 'vitest'
-import type { JigsawGraph } from '@salpland/ide-runtime/protocol'
+import type { JigsawGraph } from '@salplabs/ide-runtime/protocol'
 import type { StructureResource } from '../../../../app/features/structure/structureResource'
 import { linkedFilesFixture } from '../../../../app/workbench/editor/linkedFilesTestFixtures'
 import { createJigsawEditor } from '../../../../app/features/structure/jigsaw/createJigsawEditor'

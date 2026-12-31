@@ -1,4 +1,4 @@
-import { Molang } from '@salpland/molang'
+import { Molang } from '@salplabs/molang'
 
 // Count two bytes per UTF-16 code unit, including surrogate pairs. Both the
 // source keys and the number of retained success/error results stay bounded.

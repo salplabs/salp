@@ -1,4 +1,4 @@
-import type { AgentEvent } from '@salpland/agent-host/protocol'
+import type { AgentEvent } from '@salplabs/agent-host/protocol'
 
 /** Read newline-delimited JSON from a fetch body. The trailing partial line is kept until it closes. */
 export async function readNdjson(

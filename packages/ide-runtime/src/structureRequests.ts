@@ -1,4 +1,4 @@
-import type { StructureCreateRequest } from '@salpland/protocol'
+import type { StructureCreateRequest } from '@salplabs/protocol'
 import type { McStructureCreateOptions } from './mcstructure'
 
 /** Convert named editor axes to the compact host tuple once for both adapters. */

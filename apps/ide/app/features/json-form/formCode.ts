@@ -2,8 +2,8 @@ import {
   matchingEmbeddedLanguage,
   type FormDocument,
   type FormSchema
-} from '@salpland/editor-json-form'
-import type { CodeField } from '@salpland/editor-json-form/view'
+} from '@salplabs/editor-json-form'
+import type { CodeField } from '@salplabs/editor-json-form/view'
 import type { CodeEditorHost, CodeEditorInput, EditorFeature } from '~/workbench/codeEditor/types'
 import type { EditorLanguage } from '~/workbench/codeEditor/editorLanguage'
 import { coloredCode } from '~/workbench/codeEditor/languages'

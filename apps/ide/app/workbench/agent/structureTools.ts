@@ -1,4 +1,4 @@
-import type { McStructureBlock } from '@salpland/ide-runtime/protocol'
+import type { McStructureBlock } from '@salplabs/ide-runtime/protocol'
 import {
   blockLabel,
   type StructureBox,

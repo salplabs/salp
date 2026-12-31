@@ -1,4 +1,4 @@
-import { AuthoredPlanConflict } from '@salpland/ide-core/workspace'
+import { AuthoredPlanConflict } from '@salplabs/ide-core/workspace'
 import type { AgentWorkspace, ToolOutput } from './tools'
 import { isBinaryFile, projectPath } from './projectPaths'
 import { captureTextRevision, resolveTextRevision } from './toolSnapshots'

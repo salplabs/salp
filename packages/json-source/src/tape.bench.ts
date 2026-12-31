@@ -1,5 +1,5 @@
 import { afterAll, test } from 'vite-plus/test'
-import { Strings } from '@salpland/columns'
+import { Strings } from '@salplabs/columns'
 import { Snapshot } from './snapshot'
 import { Tape } from './tape'
 

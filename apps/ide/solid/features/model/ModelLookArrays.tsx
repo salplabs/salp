@@ -11,13 +11,13 @@ import {
   Select,
   ToolbarButton,
   classes
-} from '@salpland/ui'
+} from '@salplabs/ui'
 import {
   arrayName,
   RENDER_CONTROLLER_ARRAY_GROUPS,
   type RenderControllerArray,
   type RenderControllerArrayGroup
-} from '@salpland/editor-model'
+} from '@salplabs/editor-model'
 import {
   definedAs,
   resourceName,

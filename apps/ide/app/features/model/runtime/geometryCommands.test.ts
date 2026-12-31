@@ -1,6 +1,6 @@
 import { createMemo, createSignal } from '@solidjs/signals'
 import { expect, it, vi } from 'vitest'
-import type { EditableBone, EditableGeometry, GeometryDocument } from '@salpland/editor-model'
+import type { EditableBone, EditableGeometry, GeometryDocument } from '@salplabs/editor-model'
 import { createGeometryCommands } from './geometryCommands'
 
 it('selects the authored bone before the native outliner lookup publishes its new membership', () => {

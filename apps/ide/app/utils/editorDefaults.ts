@@ -1,5 +1,5 @@
 import { createSignal } from '@solidjs/signals'
-import type { FileOpenTarget } from '@salpland/ide-core'
+import type { FileOpenTarget } from '@salplabs/ide-core'
 import type { FileOpenerDefinition } from '~/shared/fileOpeners'
 import { normalizeDocumentPath } from '~/workbench/editor/documentIdentity'
 import {

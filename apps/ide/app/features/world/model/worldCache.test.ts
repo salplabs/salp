@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import type { WorldChunkOutcome } from '@salpland/ide-runtime/protocol'
+import type { WorldChunkOutcome } from '@salplabs/ide-runtime/protocol'
 import { updateWorldChunkCache } from './worldCache'
 
 function outcome(x: number): WorldChunkOutcome {

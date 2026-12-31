@@ -1,4 +1,4 @@
-import { STORAGE_AREAS, type StorageEntry } from '@salpland/protocol'
+import { STORAGE_AREAS, type StorageEntry } from '@salplabs/protocol'
 import { afterEach, expect, it, vi } from 'vite-plus/test'
 import { browserDatabaseOf, clearBrowserDatabase, measureBrowserEntries } from './browserStorage'
 

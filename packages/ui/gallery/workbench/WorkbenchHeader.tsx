@@ -1,4 +1,4 @@
-import { Badge, Divider, Icon, ToolbarButton } from '@salpland/ui'
+import { Badge, Divider, Icon, ToolbarButton } from '@salplabs/ui'
 import { useWorkbenchTheme } from './useWorkbenchTheme'
 import { ThemeControls } from './ThemeControls'
 

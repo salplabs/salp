@@ -5,7 +5,7 @@ import type {
   BdsGameMode,
   BdsSettings,
   ReloadPolicy
-} from '@salpland/ide-runtime/protocol'
+} from '@salplabs/ide-runtime/protocol'
 import {
   Button,
   NumberField,
@@ -14,7 +14,7 @@ import {
   SettingRow,
   SidebarNotice,
   Switch
-} from '@salpland/ui'
+} from '@salplabs/ui'
 import type { PanelHost } from '../../app/components/panel/panelHost'
 import { SERVER_RELOAD_SETTING } from './settingsIndex'
 import { followedPolicy, reloadPolicies, reloadPolicyLabel } from './reloadPolicies'

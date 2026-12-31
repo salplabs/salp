@@ -5,7 +5,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { createParticlePreviewPanel } from './runtime/createParticlePreviewPanel'
 import { featureStateRuntime } from '../studio/runtime/featureStateRuntime.fixture'
 import { DEFAULT_PARTICLE_PREVIEW_SETTINGS } from './types'
-import { ParticleRuntime } from '@salpland/particle-renderer'
+import { ParticleRuntime } from '@salplabs/particle-renderer'
 import { createPreviewResource } from '~/workbench/resources/editorResources'
 
 const source = {

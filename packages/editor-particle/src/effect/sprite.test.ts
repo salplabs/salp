@@ -1,5 +1,5 @@
-import { onTexts } from '@salpland/json-source/testing'
-import * as jsonSource from '@salpland/json-source'
+import { onTexts } from '@salplabs/json-source/testing'
+import * as jsonSource from '@salplabs/json-source'
 import { describe, expect, it } from 'vite-plus/test'
 import * as effectEdits from './effectEdits'
 import { readParticleUvMode } from './sprite'

@@ -7,7 +7,7 @@ import {
   ListItem,
   PageSection,
   ResultPanel
-} from '@salpland/ui'
+} from '@salplabs/ui'
 import type { CreatedFeature, FeatureBase } from '~/shared/featurePlanning'
 import type { FeatureStudio } from './createFeatureStudio'
 

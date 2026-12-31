@@ -4,7 +4,7 @@
  * scenario is preview-only input to the entity runtime; nothing is saved to
  * the entity's files.
  */
-import type { ClipScenario, EntityState, ScriptSource } from '@salpland/model-viewer/core'
+import type { ClipScenario, EntityState, ScriptSource } from '@salplabs/model-viewer/core'
 import {
   isRecord,
   queryKind,

@@ -2,7 +2,7 @@ import {
   readParticleCurveShape,
   sampleParticleCurve,
   type ParticleCurveShape
-} from '@salpland/particle-renderer/core'
+} from '@salplabs/particle-renderer/core'
 import type { ParticleFieldReads } from './fields'
 
 /**

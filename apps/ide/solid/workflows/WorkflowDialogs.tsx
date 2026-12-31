@@ -1,5 +1,5 @@
 import { createMemo, createSignal, For, untrack } from 'solid-js'
-import { Button, Dialog } from '@salpland/ui'
+import { Button, Dialog } from '@salplabs/ui'
 import type { WorkflowChoice, WorkflowRequest } from './contracts'
 
 type Resolve = (id: number, choice: WorkflowChoice) => void

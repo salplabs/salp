@@ -1,5 +1,5 @@
 import { createMemo, createSignal, createUniqueId, Show } from 'solid-js'
-import { Button, CommandPalette, Dialog, Field, Input } from '@salpland/ui'
+import { Button, CommandPalette, Dialog, Field, Input } from '@salplabs/ui'
 import type { SidebarFeatureGroups } from '~/shared/sidebarHost'
 import type { Explorer } from '../runtime/explorer'
 import { DeleteDialog } from './DeleteDialog'

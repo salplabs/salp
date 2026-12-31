@@ -1,4 +1,4 @@
-import { facingCode } from '@salpland/ide-runtime/browser'
+import { facingCode } from '@salplabs/ide-runtime/browser'
 import type { Face, StudioBlock } from './studioTypes'
 
 const FACING_KEYS = ['facing_direction', 'minecraft:facing_direction'] as const

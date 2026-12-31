@@ -10,7 +10,7 @@ import type {
   OpenedProject,
   ProjectSearchMatch,
   ProjectSearchQuery
-} from '@salpland/ide-runtime/protocol'
+} from '@salplabs/ide-runtime/protocol'
 import type { SidebarHost, SidebarOpenEditor, SidebarOpenOptions } from '~/shared/sidebarHost'
 import type { TextureCreateDraft } from '~/shared/assets/textureCreation'
 import { sameItems } from '~/utils/shallowEqual'

@@ -1,9 +1,9 @@
-import { onTexts } from '@salpland/json-source/testing'
+import { onTexts } from '@salplabs/json-source/testing'
 import { readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { childPointer } from '@salpland/json-source'
-import * as jsonSource from '@salpland/json-source'
-import { normalizeMolangExpressions } from '@salpland/molang/json'
+import { childPointer } from '@salplabs/json-source'
+import * as jsonSource from '@salplabs/json-source'
+import { normalizeMolangExpressions } from '@salplabs/molang/json'
 import { describe, expect, it } from 'vite-plus/test'
 import {
   particleField,
@@ -13,8 +13,8 @@ import {
   readParticleValue,
   writeParticleValue,
   type ParticleValue
-} from '@salpland/editor-particle'
-import * as particleEditor from '@salpland/editor-particle'
+} from '@salplabs/editor-particle'
+import * as particleEditor from '@salplabs/editor-particle'
 
 const { jsoncNodeValue } = onTexts(jsonSource)
 const { applyParticleEffectEdit } = onTexts(particleEditor)

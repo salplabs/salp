@@ -1,7 +1,7 @@
 import { rgba } from '../fixtures/rgba'
-import { Group, PerspectiveCamera, Scene, Vector3 } from '@salpland/scene'
+import { Group, PerspectiveCamera, Scene, Vector3 } from '@salplabs/scene'
 import { describe, expect, it, vi } from 'vite-plus/test'
-import { ParticleRuntime } from '@salpland/particle-renderer'
+import { ParticleRuntime } from '@salplabs/particle-renderer'
 import { Model } from '../Model'
 import { ParticleEffect } from './ParticleEffect'
 

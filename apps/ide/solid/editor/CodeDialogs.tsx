@@ -12,7 +12,7 @@ import {
   panelListStyles,
   Surface,
   ToolbarButton
-} from '@salpland/ui'
+} from '@salplabs/ui'
 import type {
   EditorDialog,
   EditorList,
