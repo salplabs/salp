@@ -198,8 +198,27 @@ describe('voxel renderer model batching', () => {
     })
     renderer.setRegion(upload('first'))
     renderer.setRegion(upload('second'))
-    await new Promise(resolve => setTimeout(resolve))
+    await Promise.resolve()
     expect(onMissing.mock.calls.map(([asset]) => asset)).toEqual(told)
+    renderer.removeRegion('first')
+    expect(onMissing).toHaveBeenCalledTimes(told.length)
+
+    const stoneOnly = upload('second')
+    stoneOnly.mesh.modelInstances = undefined
+    stoneOnly.mesh.groups = stoneOnly.mesh.groups.slice(0, 1)
+    renderer.setRegion(stoneOnly)
+    if (!texture) expect(onMissing).toHaveBeenLastCalledWith(null, onMissing.mock.calls[0]![1])
+    renderer.clearRegions()
+    if (!texture) expect(onMissing).toHaveBeenLastCalledWith(null, onMissing.mock.calls[1]![1])
+
+    onMissing.mockClear()
+    renderer.setRegion(upload('again'))
+    expect(onMissing.mock.calls.map(([asset]) => asset)).toEqual(told)
+    renderer.refreshMaterials()
+    renderer.clearRegions()
+    onMissing.mockClear()
+    await Promise.resolve()
+    expect(onMissing).not.toHaveBeenCalled()
   })
 
   it('replaces a device lost before the world finishes opening', async () => {

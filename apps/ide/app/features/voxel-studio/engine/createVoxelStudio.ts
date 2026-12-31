@@ -910,7 +910,7 @@ export function createVoxelStudio(options: {
       onStats: value => {
         stats[1](value)
       },
-      onMissing: asset => missing.report(asset.name, [asset]),
+      onMissing: (asset, id) => missing.report(String(id), asset ? [asset] : []),
       onLost: () =>
         notify(
           'The graphics card stopped responding. Close and reopen this file to see it.',

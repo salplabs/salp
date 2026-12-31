@@ -68,6 +68,7 @@ const MESH_SCALE = 1 / 16
 const FACE_SLOTS: Record<Face, number> = { west: 0, east: 1, down: 2, up: 3, north: 4, south: 5 }
 
 type CachedBlockModel = RegionModel & {
+  materials: Set<number>
   shape?: BlockShape
   users: number
 }
@@ -90,7 +91,7 @@ type RegionModels = {
   sparse?: ModelDraw
   modelBatches: Map<CachedBlockModel, ModelBatch>
 }
-type RegionEntry = { models?: RegionModels; upload: RegionUpload }
+type RegionEntry = { models?: RegionModels; upload: RegionUpload; materials?: Uint16Array }
 
 /**
  * Owns the Pyrosome world pass, both cameras, region meshes and overlay layers.
@@ -102,8 +103,8 @@ export async function createVoxelRenderer(options: {
   library?: () => WorldBlockLibrary | null
   onFrame?: (deltaSeconds: number) => boolean
   onStats?: (stats: RendererStats) => void
-  /** A placeholder stands in for something no file has. Told once for each face and material. */
-  onMissing?: (asset: MissingAsset) => void
+  /** A placeholder first appears, or its last region disappears. */
+  onMissing?: (asset: MissingAsset | null, material: number) => void
   /** The view stays empty, because its GPU went away and did not come back. */
   onLost?: () => void
 }) {
@@ -167,6 +168,23 @@ export async function createVoxelRenderer(options: {
     frameCount = 0,
     lastStats = -Infinity
 
+  // A load can finish after the region that asked for it is gone. Keep its
+  // result with the material and show it only while some region uses it.
+  const placeholders: MissingAsset[] = []
+  const users: number[] = []
+  const materials: number[] = []
+  function markMissing(id: number, asset?: MissingAsset | null) {
+    atlas.markMissing(id)
+    if (!asset) return
+    placeholders[id] = asset
+    if (users[id]) options.onMissing?.(asset, id)
+  }
+  function releaseMaterials(entry: RegionEntry) {
+    if (!entry.materials) return
+    for (const id of entry.materials)
+      if (--users[id]! === 0 && placeholders[id]) options.onMissing?.(null, id)
+  }
+
   function bindMaterial(id: number, block: StudioBlock, face: Face) {
     if (!atlas.beginLoad(id)) return
     const generation = materialGeneration
@@ -174,9 +192,7 @@ export async function createVoxelRenderer(options: {
       loaded => {
         if (generation !== materialGeneration || disposed) return
         if (!loaded) {
-          atlas.markMissing(id)
-          const missing = options.onMissing && options.textures.missing(block, face)
-          if (missing) options.onMissing!(missing)
+          markMissing(id, options.onMissing && options.textures.missing(block, face))
           return
         }
         atlas.resolveMaterial(id, loaded.key, loaded, loaded.tint)
@@ -209,10 +225,7 @@ export async function createVoxelRenderer(options: {
             loaded.tint,
             material.renderMethod ?? 'opaque'
           )
-        else {
-          atlas.markMissing(id)
-          options.onMissing?.(missingTexture(material.texture))
-        }
+        else markMissing(id, missingTexture(material.texture))
         requestRender()
       },
       () => {
@@ -300,21 +313,18 @@ export async function createVoxelRenderer(options: {
     if (found !== undefined) return found
     try {
       const definition = resolveBlockModel(block, options.library?.() ?? null)
-      compiledModels.set(
-        key,
-        definition
-          ? {
-              users: 0,
-              ...regionModel(
-                bakeVoxelModel(
-                  { definition, geometry: compileBedrockGeometry(definition.geometry) },
-                  block,
-                  modelMaterial
-                )
-              )
-            }
-          : null
-      )
+      if (definition) {
+        const baked = bakeVoxelModel(
+          { definition, geometry: compileBedrockGeometry(definition.geometry) },
+          block,
+          modelMaterial
+        )
+        compiledModels.set(key, {
+          users: 0,
+          materials: new Set(baked.slots),
+          ...regionModel(baked)
+        })
+      } else compiledModels.set(key, null)
     } catch {
       compiledModels.set(key, null)
     }
@@ -353,6 +363,8 @@ export async function createVoxelRenderer(options: {
         start += count * 3
       }
     }
+    materials.length = 0
+    for (const model of runs.models) for (const id of model.materials) materials.push(id)
     const { origin } = upload
     const meshBounds =
       runs.size === 0 && mesh.bounds
@@ -382,11 +394,20 @@ export async function createVoxelRenderer(options: {
         let id = faces[face]!
         if (id < 0) faces[face] = id = atlas.material(`${keyOf(paletteIndex)}#${direction}`)
         atlas.setFallbackColor(id, color)
+        materials.push(id)
         bindMaterial(id, block, direction)
         return id
       },
       meshBounds
     )
+    if (options.onMissing) {
+      for (const id of materials) {
+        users[id] = (users[id] ?? 0) + 1
+        if (users[id] === 1 && placeholders[id]) options.onMissing(placeholders[id], id)
+      }
+      releaseMaterials(entry)
+      entry.materials = new Uint16Array(materials)
+    }
     const visibility = upload.section?.visibility ?? ALL_FACES_CONNECTED
     if (terrainBuffers.bounds || (upload.section && visibility !== ALL_FACES_CONNECTED)) {
       const b = terrainBuffers.bounds ?? [0, 0, 0, 0, 0, 0]
@@ -533,6 +554,7 @@ export async function createVoxelRenderer(options: {
       return
     }
     if (recovering) {
+      if (previous) releaseMaterials(previous)
       regions.set(upload.key, { upload })
       return
     }
@@ -544,6 +566,7 @@ export async function createVoxelRenderer(options: {
   function removeRegion(key: string, options: { fade?: boolean } = {}) {
     const entry = regions.get(key)
     if (!entry) return
+    releaseMaterials(entry)
     if (!recovering) disposeRegion(entry, options.fade === true)
     regions.delete(key)
     requestRender()
@@ -560,6 +583,7 @@ export async function createVoxelRenderer(options: {
     clearRegions()
     clearModelCache()
     atlas.clear()
+    placeholders.length = users.length = 0
     faceMaterials.clear()
     for (const upload of uploads) setRegion(upload)
     requestRender()
