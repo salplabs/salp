@@ -1,5 +1,6 @@
 import { mapConcurrent } from '@salplabs/task-queue'
 import type { FsEntry, ProjectFileSystem } from './contracts'
+import { decodeFileText } from './fileText'
 import { joinProjectPath, normalizeProjectPath, splitProjectPath } from './paths'
 import { PROJECT_IGNORE_CONTENTS, PROJECT_IGNORE_FILE, PROJECT_INTERNAL_DIR } from './projectLayout'
 
@@ -540,7 +541,7 @@ export function createHandleFileSystem(root: FileSystemDirectoryHandle): Project
       const { parent, name } = await resolveParent(root, path, false, directories)
       const fileHandle = await parent.getFileHandle(name)
       const file = await fileHandle.getFile()
-      return file.text()
+      return decodeFileText(path, await file.arrayBuffer())
     },
 
     async readBytes(path: string): Promise<Uint8Array> {

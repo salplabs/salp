@@ -39,6 +39,7 @@ export {
   windowsNameError
 } from './paths'
 
+export { decodeFileText } from './fileText'
 export { identifierSlug, isNamespacedIdentifier } from './identifiers'
 export { langValues, parseLangEntries, upsertLangEntries, type LangEntry } from './langFile'
 

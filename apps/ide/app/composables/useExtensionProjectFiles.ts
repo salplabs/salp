@@ -1,5 +1,6 @@
 import { AuthoredPlanConflict, sameAuthoredBytes } from '@salplabs/ide-core/workspace'
 import type { ProjectFileHost, ProjectFileOpenOptions } from '@salplabs/ide-extension-api'
+import { decodeFileText } from '@salplabs/ide-runtime/browser/shell'
 import { captureProjectOperation } from '~/utils/projectOperation'
 import { createAuthoredPlanCapture, unsavedDocumentPaths } from '~/utils/authoredPlanCapture'
 import { applyAuthoredFeaturePlan } from '~/utils/authoredFeaturePlan'
@@ -100,12 +101,7 @@ export function useExtensionProjectFiles(
         // An open, saved document holds the file's text as editors read it.
         current = document.source
       } else if (disk) {
-        try {
-          // Editors drop a byte-order mark on read and save; so does this.
-          current = new TextDecoder('utf-8', { fatal: true }).decode(disk)
-        } catch {
-          throw new Error(`${path} is not UTF-8 text.`)
-        }
+        current = decodeFileText(path, disk)
       }
       const text = change(current)
       if (text === null || text === current) return false

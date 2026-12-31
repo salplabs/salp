@@ -371,6 +371,7 @@ function parseJson(
       errors: [error(`JSON file exceeds the ${EXTENSION_JSON_LIMIT} byte limit.`, path)]
     }
   }
+  if (text.startsWith('\uFEFF')) text = text.slice(1)
   try {
     return {
       value: JSON.parse(allowComments ? blankJsoncComments(text, 'strict') : text) as unknown,

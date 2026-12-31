@@ -66,7 +66,7 @@ it('refuses to write over a file with unsaved edits', async () => {
 
 it('edits text from the captured input, as editors read it', async () => {
   const signal = new AbortController().signal
-  // A byte-order mark is dropped, as editors drop it.
+  // A byte order mark stays, as it does in an editor.
   disk = new TextEncoder().encode('\uFEFFRP/a.png\n')
   const seen: Array<string | null> = []
   const wrote = await host([]).editText(
@@ -78,9 +78,9 @@ it('edits text from the captured input, as editors read it', async () => {
     signal
   )
   expect(wrote).toBe(true)
-  expect(seen).toEqual(['RP/a.png\n'])
+  expect(seen).toEqual(['\uFEFFRP/a.png\n'])
   expect(applied.mock.calls[0]![0].writes).toEqual([
-    expect.objectContaining({ path: 'salp/notes.txt', text: 'RP/a.png\nRP/b.png\n' })
+    expect.objectContaining({ path: 'salp/notes.txt', text: '\uFEFFRP/a.png\nRP/b.png\n' })
   ])
   // An open, saved document's text is the current text.
   document = { source: 'RP/open.png\n', revision: 3 }
@@ -100,7 +100,7 @@ it('refuses to edit text that is not UTF-8 or has unsaved edits', async () => {
   const signal = new AbortController().signal
   disk = new Uint8Array([0x52, 0x50, 0xe9])
   await expect(host([]).editText('salp/notes.txt', () => 'x', signal)).rejects.toThrow(
-    'salp/notes.txt is not UTF-8 text.'
+    '`salp/notes.txt` is not valid UTF-8'
   )
   await expect(
     host(['salp/notes.txt']).editText('salp/notes.txt', () => 'x', signal)

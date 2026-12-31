@@ -186,6 +186,20 @@ describe('extension discovery', () => {
     expect(snapshot.effective.map(record => record.scope)).toEqual(['global'])
   })
 
+  it('reads files that start with a byte order mark', async () => {
+    const snapshot = await discoverExtensions([
+      {
+        scope: 'workspace',
+        store: memoryStore({
+          'demo/manifest.json': '\uFEFF' + manifest('demo'),
+          'demo/themes/theme.json': '\uFEFF' + theme
+        })
+      }
+    ])
+    expect(snapshot.records[0]?.errors).toEqual([])
+    expect(snapshot.themes).toHaveLength(1)
+  })
+
   it('reads manifest comments without changing string contents', async () => {
     const source = manifest('demo', 'A // B').replace('{', '{\n// note\n/* test */')
     const snapshot = await discoverExtensions([

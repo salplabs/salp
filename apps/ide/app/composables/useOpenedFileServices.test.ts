@@ -656,6 +656,16 @@ function openExternalText(f: ReturnType<typeof fixture>) {
   return { resource, disk }
 }
 
+it('saves nothing over an original that another app stored in another encoding', async () => {
+  const f = fixture()
+  const { resource } = openExternalText(f)
+  await resource.commit('{"salpEdit":true}')
+  f.read.mockResolvedValue(new Uint8Array([0x22, 0xe9, 0x22]))
+  await expect(resource.save()).rejects.toThrow('`custom.json` is not valid UTF-8')
+  expect(f.write).not.toHaveBeenCalled()
+  expect(resource.dirty.value).toBe(true)
+})
+
 it.each([false, true])(
   'preserves another app’s text edits instead of overwriting the original (project: %s)',
   async withProject => {

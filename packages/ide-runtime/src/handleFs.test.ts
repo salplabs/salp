@@ -25,6 +25,15 @@ it('lists hidden and ignored directories at the project root and inside packs', 
   }
 })
 
+it('reads text with its byte order mark, and not at all if it is not UTF-8', async () => {
+  const latin1 = { ...file(''), bytes: new Uint8Array([0x43, 0x61, 0x66, 0xe9]) }
+  const fs = createHandleFileSystem(
+    testRoot(directory({ 'en.lang': file('\uFEFFa=b'), 'old.lang': latin1 }))
+  )
+  expect(await fs.readText('en.lang')).toBe('\uFEFFa=b')
+  await expect(fs.readText('old.lang')).rejects.toThrow('`old.lang` is not valid UTF-8')
+})
+
 it('distinguishes a missing entry from a denied lookup', async () => {
   const root = testRoot(directory({ 'a.txt': file('saved'), nested: directory() }))
   const fs = createHandleFileSystem(root)

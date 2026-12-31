@@ -1,4 +1,5 @@
 import { createSignal } from '@solidjs/signals'
+import { decodeFileText } from '@salplabs/ide-runtime/browser/shell'
 import {
   isVanillaResourcePath,
   parseVanillaResourcePath,
@@ -35,11 +36,12 @@ export function createOpenedFileStore() {
   const owner = {
     locationKey: '__opened__',
     fs: {
-      readText: async (path: string) => new TextDecoder().decode(await readBytes(path)),
+      readText: async (path: string) => decodeFileText(displayPath(path), await readBytes(path)),
       readBytes,
       exists: async (path: string) => entries.has(path)
     }
   }
+  const displayPath = (path: string) => entries.get(path)?.path ?? entries.get(path)?.name ?? path
   function entry(path: string): OpenedFile {
     const file = entries.get(path)
     if (!file) throw new Error(`File is not open: ${path}`)
@@ -95,7 +97,7 @@ export function createOpenedFileStore() {
     },
     count,
     has: (path: string) => entries.has(path) || isVanillaResourcePath(path),
-    displayPath: (path: string) => entries.get(path)?.path ?? entries.get(path)?.name ?? path,
+    displayPath,
     owner,
     readBytes,
     readText: owner.fs.readText,
