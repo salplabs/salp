@@ -45,6 +45,8 @@ export function ExplorerFiles(props: { explorer: Explorer }) {
   const actionsReady = afterFirstPaint(() => rows().length > 0)
   const dialogsReady = afterFirstPaint(() => true)
   const drag = useExplorerDrag(props)
+  // Not in the row's property: a condition there is a new memo each time the row reads it.
+  const isDropTarget = ({ path }: ExplorerEntryRow) => !!path && path === drag.dropTarget()
   const sections = useSidebarSections()
   // The input of a new entry is in this section. A collapsed one would hide it.
   const naming = createMemo(
@@ -226,10 +228,7 @@ export function ExplorerFiles(props: { explorer: Explorer }) {
                       selected={context.selected}
                       focused={context.focused}
                       actionsReady={actionsReady()}
-                      dropTarget={
-                        !!drag.dropTarget() &&
-                        (context.item as ExplorerEntryRow).path === drag.dropTarget()
-                      }
+                      dropTarget={isDropTarget(context.item as ExplorerEntryRow)}
                     />
                   </div>
                 </Show>

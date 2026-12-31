@@ -1,7 +1,7 @@
-import { createContext, createMemo, For, omit, Show, useContext } from 'solid-js'
+import { createContext, createMemo, For, omit, Show, untrack, useContext } from 'solid-js'
 import type { JSX } from '@solidjs/web'
 import { Icon, Mark, Spinner, type IconProps } from './primitives'
-import { ToolbarButton, type ToolbarButtonProps } from './toolbar'
+import { TOOLBAR_BUTTON_PROPS, toolbarButton, type ToolbarButtonProps } from './toolbar'
 import {
   VirtualTree,
   type VirtualTreeHandle,
@@ -88,6 +88,8 @@ export function TreeRow(props: TreeRowProps) {
 
 /** Slots must resolve under the context so that actions inherit the row's state. */
 function TreeRowContent(props: TreeRowProps) {
+  // A function, because a condition in the property itself would be a new memo for each read.
+  const twistie = () => (props.flat ? 'hidden' : props.twistie)
   return (
     <div
       aria-current={props['aria-current']}
@@ -110,7 +112,7 @@ function TreeRowContent(props: TreeRowProps) {
         <>
           <TreeIndent depth={props.depth ?? 0} />
           <TreeIndicator
-            state={props.flat ? 'hidden' : props.twistie}
+            state={twistie()}
             directory={props.directory}
             expanded={props.expanded}
             loading={props.loading}
@@ -142,7 +144,7 @@ function TreeRowContent(props: TreeRowProps) {
             data-slot="actions"
             data-tree-action=""
             inert={props.disabled ?? false}
-            class={t.actions}
+            class={/*@static*/ t.actions}
           >
             {actions}
           </span>
@@ -151,7 +153,7 @@ function TreeRowContent(props: TreeRowProps) {
       {withSlot(
         () => props.decorations,
         decorations => (
-          <span data-slot="decorations" class={t.decorations}>
+          <span data-slot="decorations" class={/*@static*/ t.decorations}>
             {decorations}
           </span>
         )
@@ -209,7 +211,7 @@ export function TreeIndicator(props: {
         stroke-width="2"
         stroke-linecap="round"
         stroke-linejoin="round"
-        class={t.twistie}
+        class={/*@static*/ t.twistie}
       >
         <path d="m9 18 6-6-6-6" />
       </svg>
@@ -303,32 +305,31 @@ export function TreeActionSpacer() {
   return <span class={classes(t.actionSlot, t.actionSize.xs)} aria-hidden="true" />
 }
 
+const ACTION = classes('salp-icon-button', t.actionButton)
+const HIDDEN_ACTION = classes(ACTION, HOVER_ACTIONS_CLASS)
+const ACTION_PROPS = { ...TOOLBAR_BUTTON_PROPS, reveal: true, placeholder: true } as const
+
 /** The shared compact action slot keeps hover/focus revelation and dirty-status replacement aligned. */
 export function TreeActionButton(props: TreeActionButtonProps) {
   const rowDisabled = useContext(RowDisabledContext)
-  const rest = omit(props, 'class', 'reveal', 'placeholder', 'disabled')
+  const size = () => props.size ?? 'xs'
   return (
-    <span class={classes(t.actionSlot, t.actionSize[props.size ?? 'xs'])} data-tree-action="">
+    <span class={classes(t.actionSlot, t.actionSize[size()])} data-tree-action="">
       {withSlot(
         () => props.placeholder,
         placeholder => (
-          <span class={t.actionPlaceholder} aria-hidden="true">
+          <span class={/*@static*/ t.actionPlaceholder} aria-hidden="true">
             {placeholder}
           </span>
         )
       )}
-      <ToolbarButton
-        {...rest}
-        disabled={props.disabled || rowDisabled()}
-        size={props.size ?? 'xs'}
-        variant={props.variant ?? 'ghost'}
+      {toolbarButton(props, {
+        size: 'xs',
+        disabled: rowDisabled,
         // The shared rule outranks the button's disabled opacity, so disabled actions hide too.
-        class={classes(
-          t.actionButton,
-          props.reveal !== 'always' && HOVER_ACTIONS_CLASS,
-          props.class
-        )}
-      />
+        class: untrack(() => props.reveal) === 'always' ? ACTION : HIDDEN_ACTION,
+        own: ACTION_PROPS
+      })}
     </span>
   )
 }

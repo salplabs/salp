@@ -1,6 +1,6 @@
 import { createContext, createSignal, merge, untrack, useContext } from 'solid-js'
 import type { JSX } from '@solidjs/web'
-import { buttonElement, type IconButtonProps } from './primitives'
+import { buttonElement, type ButtonKind, type IconButtonProps } from './primitives'
 import { toggleElement, type IconToggleButtonProps } from './toggle-button'
 import { hintRef } from './overlays/hint'
 import type { OverlayPlacement } from './overlays/types'
@@ -142,7 +142,7 @@ export function ToolbarBoundary(props: { children: JSX.Element }) {
   return <ToolbarItems value={null}>{props.children}</ToolbarItems>
 }
 
-const HINT_PROPS = ownProps(
+export const TOOLBAR_BUTTON_PROPS = ownProps(
   ...'variant tone size label loading loadingLabel loadingIcon icon square block active class'.split(
     ' '
   ),
@@ -174,13 +174,19 @@ function toolbarHint(props: ToolbarHint & { label: string }) {
 
 /** An icon action with the shared keyboard-accessible tooltip, without a native title. */
 export function ToolbarButton(props: ToolbarButtonProps) {
+  return toolbarButton(props)
+}
+
+/** The element of a toolbar action, for parts that add to it instead of wrapping it. */
+export function toolbarButton(props: ToolbarButtonProps, kind?: ButtonKind) {
   return buttonElement(props, {
     iconOnly: true,
-    class: 'salp-icon-button',
     variant: 'ghost',
     focusable: true,
     attach: toolbarHint(props),
-    own: HINT_PROPS
+    own: TOOLBAR_BUTTON_PROPS,
+    class: 'salp-icon-button',
+    ...kind
   })
 }
 

@@ -231,7 +231,10 @@ export type ButtonKind = {
   /** The same for all buttons of the kind, because their looks are kept with it. */
   class?: string
   variant?: ButtonVariant
+  size?: ButtonSize
   tone?: () => Tone
+  /** Disables it besides its own `disabled`, like a row does with its actions. */
+  disabled?: () => boolean
   /** A disabled button that has a hint stays focusable, because the hint can say why. */
   focusable?: boolean
   /** Called once with the element, like a `ref`. */
@@ -266,6 +269,9 @@ function buttonLook(kind = '', variant: ButtonVariant, tone: Tone, size: ButtonS
   ))
 }
 
+const LEADING = `salp-button-leading ${primitiveStyles.BUTTON_ADORNMENT}`
+const TRAILING = `salp-button-trailing ${primitiveStyles.BUTTON_ADORNMENT}`
+
 /**
  * The one element behind every button. Kinds of buttons call it instead of wrapping each other, so
  * a page with hundreds of them has one component and one set of effects for each.
@@ -290,10 +296,40 @@ export function buttonElement(props: ButtonProps, kind?: ButtonKind) {
   const hasLabel = () => label() !== undefined && label() !== null && label() !== false
   const leadingIcon = () => props.leadingIcon ?? props.icon
   const unavailable = () =>
-    Boolean(props.disabled || props.loading) ||
+    Boolean(props.disabled || kind?.disabled?.() || props.loading) ||
     (!!kind?.pressed && String(props['aria-disabled']) === 'true')
+  const size = () => props.size ?? kind?.size ?? 'sm'
   const tone = () => props.tone ?? kind?.tone?.() ?? 'default'
   const focusable = () => props.focusableWhenDisabled ?? kind?.focusable ?? false
+  const spinnerSize = () => (size() === '2xs' ? 'xs' : (size() as Size))
+  // Which parts a button has never changes, so they are made here: a condition in the element would
+  // follow it with a memo and an effect for each part of every button.
+  const leadingPart = has.leading ? (
+    <Show when={props.loading || leading() != null || leadingIcon()}>
+      <span class={/*@static*/ LEADING} data-slot="leading">
+        <Show when={props.loading} fallback={leading() ?? <Icon name={leadingIcon()!} />}>
+          <Show when={props.loadingIcon} fallback={<Spinner size={spinnerSize()} />}>
+            {icon => <Icon name={icon()} class={primitiveStyles.LOADING_ICON} />}
+          </Show>
+        </Show>
+      </span>
+    </Show>
+  ) : undefined
+  const labelPart = has.label ? (
+    <Show when={hasLabel()}>
+      <span class="salp-button-label min-w-0 truncate" data-slot="label">
+        {label()}
+      </span>
+    </Show>
+  ) : undefined
+  const trailingPart = has.trailing ? (
+    <Show when={trailing() != null || props.trailingIcon}>
+      {' '}
+      <span class={/*@static*/ TRAILING} data-slot="trailing">
+        {trailing() ?? <Icon name={props.trailingIcon!} />}
+      </span>
+    </Show>
+  ) : undefined
   const element = (
     <button
       type={props.type || 'button'}
@@ -307,57 +343,20 @@ export function buttonElement(props: ButtonProps, kind?: ButtonKind) {
       aria-pressed={kind?.pressed ? (kind.pressed() ? 'true' : 'false') : undefined}
       data-pressed={kind?.pressed?.() ? '' : undefined}
       class={classes(
-        buttonLook(
-          kind?.class,
-          props.variant ?? kind?.variant ?? 'soft',
-          tone(),
-          props.size ?? 'sm'
-        ),
+        buttonLook(kind?.class, props.variant ?? kind?.variant ?? 'soft', tone(), size()),
         props.class
       )}
       data-variant={props.variant ?? kind?.variant ?? 'soft'}
       data-tone={tone()}
-      data-size={props.size ?? 'sm'}
+      data-size={size()}
       data-loading={props.loading || undefined}
       data-active={(kind?.pressed?.() ?? props.active) || undefined}
       data-square={(props.square ?? !hasLabel()) ? '' : undefined}
       data-block={props.block || undefined}
     >
-      {has.leading && (
-        <Show when={props.loading || leading() != null || leadingIcon()}>
-          <span
-            class={classes('salp-button-leading', primitiveStyles.BUTTON_ADORNMENT)}
-            data-slot="leading"
-          >
-            <Show when={props.loading} fallback={leading() ?? <Icon name={leadingIcon()!} />}>
-              <Show
-                when={props.loadingIcon}
-                fallback={<Spinner size={props.size === '2xs' ? 'xs' : props.size} />}
-              >
-                {icon => <Icon name={icon()} class={primitiveStyles.LOADING_ICON} />}
-              </Show>
-            </Show>
-          </span>
-        </Show>
-      )}
-      {has.label && (
-        <Show when={hasLabel()}>
-          <span class="salp-button-label min-w-0 truncate" data-slot="label">
-            {label()}
-          </span>
-        </Show>
-      )}
-      {has.trailing && (
-        <Show when={trailing() != null || props.trailingIcon}>
-          {' '}
-          <span
-            class={classes('salp-button-trailing', primitiveStyles.BUTTON_ADORNMENT)}
-            data-slot="trailing"
-          >
-            {trailing() ?? <Icon name={props.trailingIcon!} />}
-          </span>
-        </Show>
-      )}
+      {leadingPart}
+      {labelPart}
+      {trailingPart}
     </button>
   ) as HTMLButtonElement
   if (kind) {
