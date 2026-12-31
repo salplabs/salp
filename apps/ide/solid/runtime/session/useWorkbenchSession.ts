@@ -41,12 +41,6 @@ export function useWorkbenchSession(host: WorkbenchHostController) {
   createEffect(shell.agent, loaded => {
     if (loaded) agent.load().catch(reportError)
   })
-  loadShown({
-    projectId: shell.initialProjectId,
-    panes: Object.values(untrack(shell.panels.regionPanes)),
-    contributions: ideContributions(),
-    agent
-  })
   // The Create Feature tab borrows this model through context.
   createFeatureStudioModel(page)
   const colorMode = useColorMode()
@@ -111,6 +105,13 @@ export function useWorkbenchSession(host: WorkbenchHostController) {
     agent: shell.agent,
     ownerRevision: () => editor.documents.activationRevision(),
     visible: visiblePanes
+  })
+  loadShown({
+    projectId: shell.initialProjectId,
+    panes: Object.values(untrack(shell.panels.regionPanes)),
+    contributions: ideContributions(),
+    agent,
+    threads: panels.agent
   })
   const [editorWorkspace, showEditor] = createSignal<EditorWorkspace | null>(null)
   const { liveReload } = page

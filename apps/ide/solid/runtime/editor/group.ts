@@ -211,6 +211,11 @@ export function createEditorGroup(
     menu: createFeatureMenu(props, api, tab, actions.selectTab) as FeatureMenu | null,
 
     toolbar: api.localActionGroups,
+    /** Its tab still loads, so the place of the toolbar that was there stays. */
+    keepsToolbar: () => {
+      const shown = pane()
+      return !!api.activeTab() && (!shown || shown.type === 'loading')
+    },
     controls: api.toolbarControls,
     actionContext: api.actionContext
   }

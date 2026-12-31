@@ -1,4 +1,5 @@
 import { createSignal } from '@solidjs/signals'
+import { toolbarRows } from '../editor/toolbarRows'
 import type { EditorGroup, EditorSection, EditorTab, EditorWorkspace } from '../editor/group'
 
 /**
@@ -33,6 +34,9 @@ type RestorePlanGroup = {
   activeTabId: string | null
   /** What the active tab opens in, so that its code loads at once. */
   editor: string | null
+  /** What takes room beside its tabs and under them. */
+  canSplit: boolean
+  toolbar: boolean
   sections: RestorePlanSection[]
 }
 type WorkbenchRestorePlan = {
@@ -118,6 +122,8 @@ export function parseRestorePlan(raw: string | null): WorkbenchRestorePlan | nul
           id,
           activeTabId: text(group.activeTabId, 512),
           editor: text(group.editor, 64),
+          canSplit: group.canSplit === true,
+          toolbar: group.toolbar === true,
           sections: group.sections.flatMap(section => readSection(section) ?? [])
         }
       ]
@@ -201,7 +207,14 @@ export function restorePlanFromEditor(
         tabs
       }
     })
-    return { id: group.id, activeTabId: group.activeTabId(), editor: group.editor(), sections }
+    return {
+      id: group.id,
+      activeTabId: group.activeTabId(),
+      editor: group.editor(),
+      canSplit: group.canSplit(),
+      toolbar: toolbarRows(group).length > 0 || group.controls().length > 0,
+      sections
+    }
   })
   return {
     version: VERSION,
@@ -226,10 +239,12 @@ const [none] = createSignal(null)
 const [empty] = createSignal<never[]>([])
 const nothing = () => {}
 /** Saved tabs do nothing until the restored editor takes their place. */
-const RESTORING: Omit<EditorGroup, 'id' | 'activeTabId' | 'focused' | 'sections'> = {
+const RESTORING: Omit<
+  EditorGroup,
+  'id' | 'activeTabId' | 'focused' | 'sections' | 'canSplit' | 'keepsToolbar'
+> = {
   binding: { elements: none, showPane: nothing, showCode: nothing, showStudios: nothing },
   focus: nothing,
-  canSplit: no,
   split: nothing,
   fontSize: () => 13,
   kind: () => 'restoring',
@@ -294,6 +309,8 @@ export function restoringEditor(plan: WorkbenchRestorePlan): EditorWorkspace {
       id: group.id,
       activeTabId: () => group.activeTabId,
       focused: () => group.id === plan.focusedGroupId,
+      canSplit: () => group.canSplit,
+      keepsToolbar: () => group.toolbar,
       sections: () => sections
     }
   })

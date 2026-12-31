@@ -21,6 +21,7 @@ function load(projectId: string | null, editor: string, panes: (string | null)[]
   )
   preloadPanel.mockClear()
   const agent = { load: vi.fn(async () => ({}) as never) }
+  const threads = { load: vi.fn(async () => ({}) as never) }
   const preload = vi.fn(async () => {
     throw new Error('offline')
   })
@@ -29,12 +30,13 @@ function load(projectId: string | null, editor: string, panes: (string | null)[]
     projectId,
     panes,
     agent,
+    threads,
     contributions: {
       ensure,
       nativeEditors: { renderer: () => Object.assign(() => null, { preload }) } as never
     }
   })
-  return { agent, ensure, preload }
+  return { agent, threads, ensure, preload }
 }
 
 it('fetches the panes and editors that a restored project has open', () => {
@@ -47,7 +49,7 @@ it('fetches the panes and editors that a restored project has open', () => {
 
 it('starts the agent for its tab or its pane', () => {
   expect(load('saved', 'agent', ['explorer']).agent.load).toHaveBeenCalled()
-  expect(load('saved', 'file', ['explorer', 'agent']).agent.load).toHaveBeenCalled()
+  expect(load('saved', 'file', ['explorer', 'agent']).threads.load).toHaveBeenCalled()
 })
 
 it('fetches nothing for the library or another project', () => {

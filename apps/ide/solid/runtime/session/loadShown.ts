@@ -2,6 +2,7 @@ import type { LatePart } from '~/runtime/latePart'
 import type { IdeFeatureCatalog } from '~/workbench/editor/ideFeatureCatalog'
 import { preloadPanel } from '../../panels/NativePanels'
 import type { AgentView } from '../agent/agentView'
+import type { AgentThreads } from '../panels/agentThreads'
 import { loadRestorePlan } from './restorePlan'
 
 /**
@@ -14,6 +15,7 @@ export function loadShown(options: {
   panes: readonly (string | null)[]
   contributions: Pick<IdeFeatureCatalog, 'ensure' | 'nativeEditors'>
   agent: Pick<LatePart<AgentView>, 'load'>
+  threads: Pick<LatePart<AgentThreads>, 'load'>
 }) {
   const plan = loadRestorePlan(options.projectId)
   if (!plan) return
@@ -26,5 +28,5 @@ export function loadShown(options: {
     fetch(options.contributions.nativeEditors.renderer(editor)?.preload?.())
     if (editor === 'agent' || editor === 'agent-review') fetch(options.agent.load())
   }
-  if (options.panes.includes('agent')) fetch(options.agent.load())
+  if (options.panes.includes('agent')) fetch(options.threads.load())
 }

@@ -58,6 +58,7 @@ const GROUP = {
   renaming: null,
   toolbar: [],
   controls: [],
+  keepsToolbar: false,
   actionContext: { hasProject: true, dirtyCount: 0 }
 }
 const HEADER = { expanded: true, dirty: false, color: undefined }
