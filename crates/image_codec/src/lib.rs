@@ -13,6 +13,10 @@ mod inflate;
 pub mod png;
 pub mod tga;
 
+/// The longest side of a picture that a project may have. A header can claim
+/// any size, so compare it before decoding: that makes room for all pixels.
+pub const MAX_SIDE: u32 = 8192;
+
 /// Pixels in rows from the top, four bytes each.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Image {

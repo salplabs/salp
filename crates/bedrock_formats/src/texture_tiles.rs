@@ -7,7 +7,7 @@
 //! the buffers live in a reusable [`TileScratch`].
 
 pub use salp_image_codec::Error as TileError;
-use salp_image_codec::{png, tga};
+use salp_image_codec::{png, tga, MAX_SIDE};
 
 /// The untextured gray a texture without opaque texels averages to.
 pub const NEUTRAL_COLOR: u32 = 0x80_80_80;
@@ -51,9 +51,6 @@ pub struct TileScratch {
     columns: Vec<u32>,
 }
 
-/// Largest edge a source texture may have; beyond it the tile stays empty.
-const MAX_EDGE: u32 = 8192;
-
 /// Decode `bytes` into `out` (`tile × tile × 4` RGBA bytes, top row first)
 /// and return the average color of its opaque texels (`0xRRGGBB`), or
 /// [`NEUTRAL_COLOR`] when none is opaque.
@@ -71,8 +68,8 @@ pub fn decode_tile(
         image,
         columns,
     } = scratch;
-    let check = |width, height| {
-        if width > MAX_EDGE || height > MAX_EDGE {
+    let check = |width: u32, height: u32| {
+        if width.max(height) > MAX_SIDE {
             return Err(TileError::TooLarge);
         }
         Ok(source_size(mode, width as usize, height as usize))

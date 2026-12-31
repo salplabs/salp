@@ -13,7 +13,7 @@ use core::alloc::{GlobalAlloc, Layout};
 use core::arch::wasm32;
 use core::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 
-use salp_image_codec::{png, tga, Error, Image};
+use salp_image_codec::{png, tga, Error, Image, MAX_SIDE};
 
 /// Memory is handed out in order. The last allocation grows in place, which is
 /// all that a file being written needs.
@@ -128,9 +128,18 @@ pub unsafe extern "C" fn encode(
 #[no_mangle]
 pub unsafe extern "C" fn decode(input: *const u8, length: usize, tga: bool) -> *const usize {
     let file = core::slice::from_raw_parts(input, length);
-    answer(if tga {
-        tga::decode(file)
+    let size = if tga {
+        tga::size(file)
     } else {
-        png::Decoder::default().decode(file)
-    })
+        png::Header::read(file).map(|header| (header.width, header.height))
+    };
+    answer(size.and_then(|(width, height)| {
+        if width.max(height) > MAX_SIDE {
+            Err(Error::TooLarge)
+        } else if tga {
+            tga::decode(file)
+        } else {
+            png::Decoder::default().decode(file)
+        }
+    }))
 }
