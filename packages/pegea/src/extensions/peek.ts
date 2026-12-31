@@ -26,6 +26,7 @@ export function peek(
   language: Language,
   first: number,
   target: number,
+  /** How many lines high it is, also if the text has fewer. */
   count: number,
   /** Null where nothing can be edited. */
   acquire: ((signal: AbortSignal) => Promise<PeekLease | null>) | null,
@@ -40,9 +41,9 @@ export function peek(
   const label = acquire ? 'Code preview, Enter to edit' : 'Read-only code preview'
   element.setAttribute('aria-label', label)
   first = Math.max(0, Math.min(first, text.lines - 1))
-  const end = Math.min(text.lines, first + Math.max(1, Math.min(12, count)))
-  target = Math.max(first, Math.min(target, end - 1))
-  element.style.cssText = '--salp-code-width:100%;height:' + (end - first) + 'lh'
+  count = Math.max(1, Math.min(12, count))
+  target = Math.max(first, Math.min(target, first + count - 1, text.lines - 1))
+  element.style.cssText = '--salp-code-width:100%;height:' + count + 'lh'
   // It reads the text it was given and shares that tree, so nothing is copied or scanned.
   const view = new EditorView(element, new EditorModel(new EditorDocument(text, language)), {
     label,
