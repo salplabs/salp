@@ -40,6 +40,7 @@ export function overview(map?: MapModule) {
 function mount(view: EditorView, map?: MapModule) {
   const { dom, layout } = view
   let { model } = view
+  let forget: (() => void) | undefined
   const parent = dom.parentElement!
   const width = map?.width ?? 0
   const strip = document.createElement('div')
@@ -157,11 +158,10 @@ function mount(view: EditorView, map?: MapModule) {
     const { height, lineHeight } = view
     if (!height) return
     // Another document gets the elements of the last one, which are there from its first frame.
-    if (model !== view.model) {
-      forget()
+    if (!forget || model !== view.model) {
+      forget?.()
       model = view.model
       forget = model.document.subscribe(updated)
-      dirty = true
     }
     const reset = pixels.length !== height * 3 || !colors.length
     if (reset) {
@@ -250,7 +250,10 @@ function mount(view: EditorView, map?: MapModule) {
   strip.onpointermove = e => {
     if (strip.hasPointerCapture(e.pointerId)) scroll((localY(e) - grab) * rate)
   }
-  const updated = ({ before, after, changes }: Update) => {
+  // The layout knows the change by now, because the model gets it first.
+  const updated = (update: Update) => {
+    const { before, after, changes } = update
+    draw?.update(update)
     // One edit that keeps the number of lines moves no mark to another pixel.
     // Drawing that is under way starts again.
     dirty ||=
@@ -260,7 +263,6 @@ function mount(view: EditorView, map?: MapModule) {
       before.lines !== after.lines ||
       layout.rowsOf(before.lineAt(changes[0]!.from)) > 1
   }
-  let forget = model.document.subscribe(updated)
   const stop = view.onRendered(render)
   const theme = new MutationObserver(() => {
     colors.length = 0
@@ -274,8 +276,7 @@ function mount(view: EditorView, map?: MapModule) {
   view.requestRender()
   return () => {
     clearTimeout(timer)
-    draw?.stop()
-    forget()
+    forget?.()
     stop()
     theme.disconnect()
     strip.remove()

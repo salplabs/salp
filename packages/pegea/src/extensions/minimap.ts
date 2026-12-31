@@ -10,20 +10,22 @@ export function minimap(view: EditorView, canvas: HTMLCanvasElement, colors: str
   canvas.style.cssText =
     'image-rendering:pixelated;opacity:.8;mask:repeating-linear-gradient(#000 0 1px,#0002 1px 2px)'
   const { layout } = view
-  let { model } = view
   const preview = new PreviewRows()
   let first = 0,
     geometry = -1,
     rows = 0
   let image: ImageData, pixels: Uint32Array, palette: Uint32Array
   let dirty = new Uint8Array(0)
-  let language = model.language
   let moved = false
 
   // Keep the clean suffix on Enter and Backspace. If a delimiter changes the
   // lexer state, stop invalidating as soon as the two states meet again.
-  const updated = ({ before, after, changes }: Update) => {
-    if (!changes.length) return
+  const update = ({ before, after, changes }: Update) => {
+    // Another language describes all of the text.
+    if (!changes.length) {
+      geometry = -1
+      return
+    }
     const delta = after.lines - before.lines
     const simple =
       !view.wrapColumns && !layout.isFolded && !layout.blocks.length && !layout.refreshFixed
@@ -59,7 +61,6 @@ export function minimap(view: EditorView, canvas: HTMLCanvasElement, colors: str
       if (until > startRow) dirty.fill(1, startRow, until)
     }
   }
-  let forget = model.subscribe(updated)
   function shift(at: number, by: number) {
     const from = Math.max(0, at, -by)
     pixels.copyWithin((from + by) * width, from * width)
@@ -69,14 +70,7 @@ export function minimap(view: EditorView, canvas: HTMLCanvasElement, colors: str
     moved = true
   }
   function render(top: number, reset: boolean) {
-    // The view shows another document, in the same pixels.
-    if (model !== view.model) {
-      forget()
-      model = view.model
-      forget = model.subscribe(updated)
-      geometry = -1
-    }
-    const { text } = model
+    const { text, language } = view.model
     const { lineHeight, tabSize } = view
     if (reset) {
       rows = canvas.height = Math.max(1, view.height >> 1)
@@ -86,17 +80,10 @@ export function minimap(view: EditorView, canvas: HTMLCanvasElement, colors: str
       pixels = new Uint32Array(image.data.buffer)
       dirty = new Uint8Array(rows)
     }
-    if (
-      reset ||
-      geometry !== layout.version ||
-      language !== model.language ||
-      Math.abs(top - first) >= rows
-    )
-      dirty.fill(1)
+    if (reset || geometry !== layout.version || Math.abs(top - first) >= rows) dirty.fill(1)
     else if (first !== top) shift(0, first - top)
     first = top
     geometry = layout.version
-    language = model.language
     const start = moved ? 0 : dirty.indexOf(1)
     if (start < 0) return
     const end = moved ? rows : dirty.lastIndexOf(1) + 1
@@ -120,5 +107,5 @@ export function minimap(view: EditorView, canvas: HTMLCanvasElement, colors: str
     dirty.fill(0)
     if (changed) ctx.putImageData(image, 0, 0, 0, start, width, end - start)
   }
-  return { render, stop: () => forget() }
+  return { render, update }
 }

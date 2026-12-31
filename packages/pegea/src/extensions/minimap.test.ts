@@ -44,6 +44,7 @@ it('bounds tokenization, storage and uploads by the window and the changed rows'
     })
   } as unknown as HTMLCanvasElement
   const map = minimap(view, canvas, [])
+  model.document.subscribe(map.update)
   let top = 200
   map.render(top, true)
   expect(reads).toBe(400)
@@ -103,12 +104,12 @@ it('bounds tokenization, storage and uploads by the window and the changed rows'
   // The next document of the view is drawn in full, and then follows its own edits.
   const next = new EditorModel(new EditorDocument('1\n'.repeat(2000), model.language))
   next.subscribe(update => layout.apply(update))
+  next.document.subscribe(map.update)
   layout.open(next.text.lines)
   Object.assign(view, { model: next })
   top = 200
   check(400)
   next.edit({ changes: [{ from: 600, to: 600, insert: next.text.create('2') }] })
   check(1)
-  map.stop()
   model.dispose()
 })
