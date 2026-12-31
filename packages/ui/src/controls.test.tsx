@@ -217,6 +217,52 @@ describe('controlled fields', () => {
     expect(changed).toHaveBeenLastCalledWith(null)
   })
 
+  it.each([
+    // One separator and any other number of digits is a fraction, whatever the language.
+    ['en-US', '0,5', 0.5, '0.5'],
+    ['de-DE', '0.5', 0.5, '0,5'],
+    // No group starts with a zero or has four digits before it.
+    ['en-US', '0,125', 0.125, '0.125'],
+    ['de-DE', '1234.125', 1234.125, '1234,125'],
+    ['en-US', '1,000', 1000, '1000'],
+    ['en-US', '1.125', 1.125, '1.125'],
+    ['en-US', '-1,000,000.5', -1000000.5, '-1000000.5'],
+    ['de-DE', '1.000', 1000, '1000'],
+    ['de-DE', '1,125', 1.125, '1,125'],
+    ['de-DE', '1.000.000,5', 1000000.5, '1000000,5'],
+    ['fr-FR', '1\u202f000,5', 1000.5, '1000,5'],
+    ['fr-FR', '1 000', 1000, '1000'],
+    // French has spaces between groups, but its decimal mark is the comma, so this is no fraction.
+    ['fr-FR', '1.000', 1000, '1000'],
+    ['de-CH', '1’000.5', 1000.5, '1000.5'],
+    ['de-CH', "1'000", 1000, '1000'],
+    ['hi-IN', '1,00,000', 100000, '100000'],
+    // Neither language writes these.
+    ['en-US', '1.000,5', 7, '7'],
+    ['de-DE', '1,000.5', 7, '7'],
+    ['en-US', '1,00,0', 7, '7']
+  ] as const)('reads in %s what "%s" means', (language, typed, expected, shown) => {
+    const spy = vi.spyOn(navigator, 'language', 'get').mockReturnValue(language)
+    const [value, setValue] = createSignal<number | null>(7)
+    const view = render(() => (
+      <NumberField label="Count" value={value()} onValueChange={setValue} />
+    ))
+    try {
+      const input = view.getByRole('textbox', { name: 'Count' }) as HTMLInputElement
+      const typing = new InputEvent('beforeinput', { data: typed, bubbles: true, cancelable: true })
+      expect(input.dispatchEvent(typing)).toBe(true)
+      fireEvent.input(input, { target: { value: typed } })
+      flush()
+      fireEvent.blur(input)
+      flush()
+      expect(value()).toBe(expected)
+      expect(input.value).toBe(shown)
+    } finally {
+      view.unmount()
+      spy.mockRestore()
+    }
+  })
+
   it('retains a read-only number when a stepper or input is activated', () => {
     const changed = vi.fn()
     const result = render(() => (

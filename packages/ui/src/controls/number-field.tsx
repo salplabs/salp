@@ -32,20 +32,51 @@ export type NumberFieldProps = ControlChrome & {
 const HOLD_DELAY = 400
 const HOLD_REPEAT = 60
 
+type DecimalMark = '.' | ','
+let decimalMark: { language: string; mark: DecimalMark } | undefined
+/** The decimal mark of the browser's language. Kept, as asking for it takes longer than a key. */
+function readDecimalMark(): DecimalMark {
+  const { language } = navigator
+  if (decimalMark?.language !== language) {
+    const parts = new Intl.NumberFormat(language, { numberingSystem: 'latn' }).formatToParts(0.5)
+    const isComma = parts.some(part => part.type === 'decimal' && part.value === ',')
+    decimalMark = { language, mark: isComma ? ',' : '.' }
+  }
+  return decimalMark!.mark
+}
+/**
+ * Numbers in groups, by the decimal mark of their language: 1,000,000.5 or 1.000.000,5, and with
+ * spaces or apostrophes in both. India also has groups of two. No number in groups starts with a
+ * zero, so 0,125 is a fraction everywhere.
+ */
+const GROUPED: Record<DecimalMark, RegExp> = {
+  '.': /^[+-]?[1-9]\d{0,2}([,\s'’]\d{2,3})*[,\s'’]\d{3}(\.\d*)?(e[+-]?\d+)?$/i,
+  ',': /^[+-]?[1-9]\d{0,2}([.\s'’]\d{2,3})*[.\s'’]\d{3}(,\d*)?(e[+-]?\d+)?$/i
+}
+
 /** Rounds away what binary fractions add, like 0.30000000000000004. */
 const exact = (value: number) => (Number.isInteger(value) ? value : Number(value.toPrecision(12)))
+/** With the decimal mark of the browser's language, so that an edited 1.125 is read as it was meant. */
 const format = (value: number | null) => {
   if (value === null) return ''
-  const text = String(value)
-  return text.includes('e')
+  const plain = String(value)
+  const text = plain.includes('e')
     ? value.toLocaleString('en-US', { useGrouping: false, maximumFractionDigits: 20 })
-    : text
+    : plain
+  return text.includes('.') ? text.replace('.', readDecimalMark()) : text
 }
-/** Undefined while the text isn't a number yet, like a lone minus sign. */
+/**
+ * Undefined while the text isn't a number yet, like a lone minus sign. A comma and a point both
+ * start a fraction, except where the browser's language would write the text with groups.
+ */
 const parse = (text: string): number | null | undefined => {
-  const plain = text.normalize('NFKC').trim().replace(',', '.')
-  if (!plain) return null
-  const value = Number(plain)
+  const typed = text.normalize('NFKC').trim()
+  if (!typed) return null
+  const mark = readDecimalMark()
+  const ungrouped = GROUPED[mark].test(typed)
+    ? typed.replace(mark === '.' ? /[,\s'’]/g : /[.\s'’]/g, '')
+    : typed
+  const value = Number(ungrouped.replace(',', '.'))
   return Number.isFinite(value) ? value : undefined
 }
 
@@ -210,7 +241,7 @@ export function NumberField(source: NumberFieldProps) {
           aria-describedby={describedBy(id(), props, field?.['aria-describedby'])}
           aria-invalid={invalid() ? 'true' : undefined}
           onBeforeInput={event => {
-            if (event.data && /[^\d\s.,e+-]/i.test(event.data.normalize('NFKC')))
+            if (event.data && /[^\d\s.,’'e+-]/i.test(event.data.normalize('NFKC')))
               event.preventDefault()
           }}
           onInput={event => type(event.currentTarget)}
