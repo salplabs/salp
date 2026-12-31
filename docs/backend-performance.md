@@ -33,7 +33,6 @@ At 120 Hz a frame has 8.3 ms, and the interface needs most of it. MB are decimal
 | Workspace sources | Saved texts in sorted pages, one set per project. Unsaved texts per editor. File stamps, which watcher events clear. | Adding or removing a page moves the others. |
 | Folder walks | One record per project and kind of walk, on disk. Folder times, config and ignore rules have to match. | A hit still checks every folder. |
 | Project index | What each file declares, and the tables over all files. Updated from what changed. | A full scan, or a copied table while a snapshot holds the old one. Test renames, deletions and other pack roots. |
-| Navigation | The last 64 searches for a word or translation. Goes with the project. | The first search scans everything. |
 | Open documents | Checks, embedded expressions and up to 64 editor models. A change to the text, definition or schema clears them. | A new place in the file walks its schema again. |
 | Schema catalog | Property records shared by menus. Each knows which project facts it used. | Building the details of a menu for the first time. |
 | Language server | What it needs to resolve the last completion lists. An edit clears it. | |
@@ -108,6 +107,22 @@ Building with `SALP_PERF_ALLOCATIONS=1` counts heap allocations in the analysis 
 
 ## Size
 
-`node .github/scripts/cli-size.mjs` measures the linked CLI on Apple Silicon, as a whole and per crate. The linker counts inlined code for the caller, so look at the total as well. Rust archives also hold code that never ships, so their size says little.
+Everything we ship has a limit. A build or test fails when something grows past it:
 
-`node packages/salp-wasm/scripts/build.mjs build --release` does the same for the workspace engine, the world engine and the Molang compiler. Their compressed size decides how long the download takes, their raw size how long the browser compiles. The [web deployment](web-deployment.md) limits each file to 25 MiB.
+| What | Check | Where the limit is |
+| --- | --- | --- |
+| CLI on Apple Silicon, as a whole and per crate | `node .github/scripts/cli-size.mjs` | `limits` in that file |
+| Workspace and world engine for the web | `pnpm build:wasm --release` | `checkReleaseSize` in `packages/salp-wasm/scripts/build.mjs` |
+| Molang compiler, image codec | the same command | the build script of each package |
+| What the app downloads to start | `pnpm -C apps/ide bench:ui` | `download` in `apps/ide/bench/limits.json` |
+| Renderer | `pnpm -C packages/pyrosome size` | `packages/pyrosome/bench/size.test.mjs` |
+| Editors | the tests of `pegea`, `pegea-lsp`, `catena` and `editor-json-form` | `*budget.test.ts` in each package |
+
+The compressed size of an engine decides how long the download takes, its raw size how long the browser compiles. The [web deployment](web-deployment.md) limits each file to 25 MiB.
+
+When a limit fails:
+
+1. **Find what grew.** Compare with a build of the commit before yours. The linker counts inlined code for the crate that calls it, so look at the total as well.
+2. **Look for code compiled many times.** A generic function, a sort or a `Deserialize` is compiled again for each type. `salp_json::from_value` reads a type with less code than `serde_json::from_value`.
+3. **Look for code that never runs,** such as a feature of a dependency that is on by default.
+4. **Raise a limit only on purpose,** in a commit of its own that says what we get for it. When something shrinks, lower its limit.
