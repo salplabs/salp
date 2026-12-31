@@ -92,8 +92,15 @@ export class FileDiagnostics {
       const style = tags?.includes(DEPRECATED_TAG) ? DEPRECATED : STYLES[severity]!
       value[at] = markValue(style, index)
     }
-    this.marks.set(from, to, value)
-    this.file.catchUp(version, this.marks)
+    // Nearly every key brings the same problems again, and setting them draws a frame.
+    const { file, found, marks } = this
+    found.clear()
+    marks.collect(0, file.document.text.length, found)
+    const isShown = (start: number, at: number) =>
+      start === found.from[at] && to[at] === found.to[at] && value[at] === found.value[at]
+    if (version === file.document.version && found.length === count && from.every(isShown)) return
+    marks.set(from, to, value)
+    file.catchUp(version, marks)
   }
 
   /** @internal */

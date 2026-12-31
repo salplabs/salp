@@ -284,6 +284,32 @@ describe('LspDocuments', () => {
     expect(problems.next(0, 1)).toBeNull()
   })
 
+  it('changes no marks when the same problems come again', async () => {
+    const { documents, opened, document, edit } = await open('one\ntwo')
+    const diagnostics = new Diagnostics(documents)
+    const { marks } = diagnostics.of(opened)
+    const range = { start: { line: 1, character: 0 }, end: { line: 1, character: 1 } }
+    const receive = (message: string, severity: 1 | 2 = 1) => {
+      documents.flush()
+      const { version } = document
+      diagnostics.receive({
+        uri: opened.uri,
+        version,
+        diagnostics: [{ range, message, severity }]
+      })
+      return marks.version
+    }
+    const shown = receive('b')
+    edit([0, 0, 'x'])
+    expect(receive('other words')).toBe(shown)
+    expect(diagnostics.of(opened).at(0, document.text.length)[0]!.diagnostic.message).toBe(
+      'other words'
+    )
+    expect(receive('b', 2)).toBe(shown + 1)
+    edit([0, 0, '\n'])
+    expect(receive('b', 2)).toBe(shown + 2)
+  })
+
   it('maps diagnostics through reused slots that grow and shrink across full log rotations', async () => {
     const { opened, documents, document } = await open('abc')
     const diagnostics = new Diagnostics(documents)
