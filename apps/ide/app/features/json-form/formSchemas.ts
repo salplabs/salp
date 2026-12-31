@@ -2,9 +2,9 @@ import {
   isJsonEditorBudgetError,
   requestJsonEditorCompletionPage,
   requestJsonEditorViews,
-  type JsonEditorView,
-  type LanguageServerConnection
-} from '@salplabs/ide-runtime/browser'
+  type JsonEditorView
+} from '@salplabs/ide-runtime/browser/json-editor'
+import type { LanguageServerConnection } from '@salplabs/ide-runtime/protocol'
 import {
   formIssuesByPointer,
   formIssuesFromLsp,

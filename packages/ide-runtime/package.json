@@ -9,6 +9,7 @@
     "./browser/shell": "./src/browserShell.ts",
     "./browser/trash": "./src/projectTrash.ts",
     "./browser/feature-copy": "./src/featureCopy.ts",
+    "./browser/json-editor": "./src/jsonEditor.ts",
     "./browser/drafts": "./src/projectDraft.ts",
     "./browser/world": "./src/worldPreview.ts",
     "./desktop": "./src/desktop.ts",

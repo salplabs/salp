@@ -13,6 +13,7 @@ import type {
 } from '@salplabs/ide-runtime/protocol'
 import type { ExtensionHost } from '~/composables/useIdeExtensions'
 import type { ExplorerMutation } from '~/composables/useIdeFileMutations'
+import type { LatePart } from '~/runtime/latePart'
 import type { TextureCreateDraft } from '~/shared/assets/textureCreateTarget'
 import type { VanillaImportEntry, VanillaImportMode } from '~/shared/vanillaImport'
 import type { ProblemPathSummary } from '~/utils/problems'
@@ -112,7 +113,7 @@ export type SidebarVanillaImportSnapshot = {
 }
 
 export type SidebarVanillaImport = {
-  reviewFiles?(version: import('@salplabs/protocol').VanillaVersion, paths: string[]): Promise<void>
+  reviewFiles(version: import('@salplabs/protocol').VanillaVersion, paths: string[]): Promise<void>
   snapshot(): SidebarVanillaImportSnapshot
   open(mode: VanillaImportMode): void
   close(): void
@@ -152,7 +153,7 @@ export type SidebarFeatureDuplicate = {
 export type SidebarHost = {
   featureGroups?: SidebarFeatureGroups
   duplicateFeature?: SidebarFeatureDuplicate
-  vanillaImport?: SidebarVanillaImport
+  vanillaImport?: LatePart<SidebarVanillaImport>
   /** Native owner publication for sidebar presentation; commands capture an operation below. */
   readProject?(): { id: string; fs: ProjectFileSystem } | null
   readonly fs: ProjectFileSystem | null

@@ -2,10 +2,9 @@ import {
   dynamicEntryStarter,
   requestJsonEditorCompletionPage,
   requestJsonEditorModel,
-  requestSchemaReferencePlaces,
-  type JsonEditorModel,
-  type LanguageServerConnection
-} from '@salplabs/ide-runtime/browser'
+  requestSchemaReferencePlaces
+} from '@salplabs/ide-runtime/browser/json-editor'
+import type { JsonEditorModel, LanguageServerConnection } from '@salplabs/ide-runtime/protocol'
 import {
   eventSlots,
   flowComponentCatalog,

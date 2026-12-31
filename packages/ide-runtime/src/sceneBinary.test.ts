@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vite-plus/test'
-import { SceneBinaryReader, expandQuadRecords, readVoxelGpuMesh } from './sceneBinary'
+import { SceneBinaryReader, readVoxelGpuMesh } from './sceneBinary'
+import { expandQuadRecords } from './voxelQuads'
 
 class FixtureReader extends SceneBinaryReader {
   constructor(bytes: Uint8Array) {

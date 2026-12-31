@@ -6,7 +6,7 @@ import type { IdeLanguageClient } from '~/workbench/lsp/ideLanguageClient'
 import { FormSchemas } from './formSchemas'
 
 const request = vi.hoisted(() => ({ models: vi.fn(), isBudget: vi.fn(() => false) }))
-vi.mock('@salplabs/ide-runtime/browser', async load => ({
+vi.mock('@salplabs/ide-runtime/browser/json-editor', async load => ({
   ...(await load<object>()),
   requestJsonEditorViews: async (
     connection: unknown,

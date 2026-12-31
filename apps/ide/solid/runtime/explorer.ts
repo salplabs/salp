@@ -14,6 +14,7 @@ import {
   type FileTreeEntry
 } from '~/utils/fileTree'
 import { preferenceSnapshot } from '~/utils/idePreferences'
+import type { VanillaImportMode } from '~/shared/vanillaImport'
 import type { NotificationSink } from '~/utils/notifications'
 import { resolveDirectoryIcon } from '~/utils/packAppearance'
 import { STARTUP_MARKS, markStartup } from '~/utils/startupMarks'
@@ -95,6 +96,11 @@ export function createExplorer(options: {
     <Args extends unknown[]>(operation: (...args: Args) => unknown) =>
     (...args: Args) =>
       void safely(() => operation(...args))
+  const openVanillaImport = safe(async (mode: VanillaImportMode) => {
+    const project = host.captureProjectOperation()
+    const vanillaImport = await host.vanillaImport?.load()
+    if (project?.isCurrent()) vanillaImport?.open(mode)
+  })
 
   function reveal(
     key: string,
@@ -240,12 +246,12 @@ export function createExplorer(options: {
           {
             label: 'Vanilla File…',
             icon: 'i-lucide-file-box',
-            onSelect: () => host.vanillaImport?.open('file')
+            onSelect: () => openVanillaImport('file')
           },
           {
             label: 'Vanilla Feature Group…',
             icon: 'i-lucide-boxes',
-            onSelect: () => host.vanillaImport?.open('group')
+            onSelect: () => openVanillaImport('group')
           }
         ])
       if (imports.length)

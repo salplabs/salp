@@ -8,13 +8,6 @@ export type {
   OpenLanguageServerOptions
 } from './languageServer'
 
-export {
-  normalizeRootUri,
-  joinWorkspaceUri,
-  relativePathFromWorkspaceUri,
-  createVirtualWorkspaceRootUri,
-  createNativeWorkspaceRootUri
-} from './lspUris'
 
 export async function openLanguageServer(
   options: OpenLanguageServerOptions & {
