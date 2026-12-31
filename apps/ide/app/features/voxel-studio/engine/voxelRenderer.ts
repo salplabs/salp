@@ -5,6 +5,7 @@ import type * as Three from '@salplabs/scene'
 import type { VoxelGpuMesh, WorldBlockLibrary } from '@salplabs/ide-runtime/protocol'
 import { compileBedrockGeometry } from '@salplabs/model-viewer/core'
 import { createVoxelAtlas, type VoxelAtlas } from './voxelAtlas'
+import { missingTexture, type MissingAsset } from '~/shared/preview/missingAssets'
 import type { BlockTextureStore } from './blockTextures'
 import { blockKey, type Cell, type Face, type StudioBlock } from './studioTypes'
 import type { Ray } from './voxelRaycast'
@@ -101,6 +102,8 @@ export async function createVoxelRenderer(options: {
   library?: () => WorldBlockLibrary | null
   onFrame?: (deltaSeconds: number) => boolean
   onStats?: (stats: RendererStats) => void
+  /** A placeholder stands in for something no file has. Told once for each face and material. */
+  onMissing?: (asset: MissingAsset) => void
   /** The view stays empty, because its GPU went away and did not come back. */
   onLost?: () => void
 }) {
@@ -172,6 +175,8 @@ export async function createVoxelRenderer(options: {
         if (generation !== materialGeneration || disposed) return
         if (!loaded) {
           atlas.markMissing(id)
+          const missing = options.onMissing && options.textures.missing(block, face)
+          if (missing) options.onMissing!(missing)
           return
         }
         atlas.resolveMaterial(id, loaded.key, loaded, loaded.tint)
@@ -204,7 +209,10 @@ export async function createVoxelRenderer(options: {
             loaded.tint,
             material.renderMethod ?? 'opaque'
           )
-        else atlas.markMissing(id)
+        else {
+          atlas.markMissing(id)
+          options.onMissing?.(missingTexture(material.texture))
+        }
         requestRender()
       },
       () => {

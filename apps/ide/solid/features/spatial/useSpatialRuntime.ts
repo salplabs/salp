@@ -20,7 +20,6 @@ import {
 import { createVoxelStudio } from '../../../app/features/voxel-studio/engine/createVoxelStudio'
 import { createVoxelClipboardBinding } from '../../../app/shared/voxelClipboardModel'
 import { loadWorldBlockLibrary } from '../../../app/features/shared/worldBlocks'
-import { vanillaPacks } from '../../../app/shared/vanillaPacks'
 import { previewReleaseRevision } from '../../../app/shared/preview/previewReleaseRevision'
 import { jsonEquals } from '@salplabs/json-source/jsonEquals'
 import type { StructureResource } from '../../../app/features/structure/structureResource'
@@ -350,13 +349,6 @@ function createSpatialRuntime(model: SpatialPaneModel) {
     layer,
     catalog,
     library,
-    /** The shared vanilla packs state, for the "no vanilla packs" notice. */
-    vanilla: {
-      state: vanillaPacks.state,
-      canDownload: vanillaPacks.canDownload,
-      request: () => void vanillaPacks.request(),
-      refresh: () => void vanillaPacks.refresh()
-    },
     iconRevision,
     jigsaw,
     layout,

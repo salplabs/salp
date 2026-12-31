@@ -25,6 +25,7 @@ import {
 import { WORLD_CHUNK_AXIS } from '@salplabs/protocol'
 import type { WorldBlockLibrary } from '@salplabs/ide-runtime/protocol'
 import type { VoxelClipboardBinding } from '~/shared/voxelClipboardModel'
+import { createMissingAssets } from '~/shared/preview/missingAssets'
 import { createBlockTextureStore, type BlockTextureContext } from './blockTextures'
 import { createBlockIconCache, type BlockIconCache } from './blockIcons'
 import { createNavigation, type Navigation, type NavigationGesture } from './navigation'
@@ -107,6 +108,8 @@ export function createVoxelStudio(options: {
   const viewport = createSignal<HTMLElement | null>(null)
   const ready = createSignal(false)
   const stats = createSignal<RendererStats | null>(null)
+  /** What the drawn blocks lack, until the pack files change. */
+  const missing = createMissingAssets()
   const hover = createSignal<StudioHover>(null)
   const hint = createSignal<string | null>(null)
   const gesture = createSignal<NavigationGesture>(null)
@@ -907,6 +910,7 @@ export function createVoxelStudio(options: {
       onStats: value => {
         stats[1](value)
       },
+      onMissing: asset => missing.report(asset.name, [asset]),
       onLost: () =>
         notify(
           'The graphics card stopped responding. Close and reopen this file to see it.',
@@ -1058,6 +1062,7 @@ export function createVoxelStudio(options: {
     () => {
       textures.clear()
       icons.clear()
+      missing.clear()
       renderer?.refreshMaterials()
       colorRevision[1](previous => previous + 1)
     },
@@ -1120,6 +1125,7 @@ export function createVoxelStudio(options: {
     /** For a view that nobody sees. The next frame takes the memory again. */
     rest: () => renderer?.rest(),
     stats,
+    missing: missing.list,
     hover,
     hint,
     gesture,

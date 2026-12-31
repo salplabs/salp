@@ -48,8 +48,8 @@ import { StudioNavigation } from './StudioNavigation'
 import { StudioStatus } from './StudioStatus'
 import { JigsawControls } from './jigsaw/JigsawControls'
 import type { JigsawRuntime } from './jigsaw/createJigsawRuntime'
-import { lacksVanillaPacks } from '../../../app/shared/vanillaPacks'
-import { VanillaPacksNotice } from '../../vanillaPacks/VanillaPacksNotice'
+import { lacksVanillaPacks, vanillaPacks } from '../../../app/shared/vanillaPacks'
+import { MissingAssetsNotice } from '../../vanillaPacks/MissingAssetsNotice'
 import {
   JigsawInspectorActions,
   JigsawInspectorPanel,
@@ -261,8 +261,11 @@ function StudioViewport(props: { runtime: SpatialRuntime }) {
   onSettled(() => r.attach(viewport, canvas))
   const conflict = () =>
     r.kind === 'structure' ? (r.resource() as StructureResource | undefined)?.conflict.value : null
-  // Without a vanilla release most blocks draw untextured.
-  const vanillaNotice = () => lacksVanillaPacks(r.vanilla.state())
+  // A vanilla block that an installed release does not list is one the game draws itself.
+  const missing = () =>
+    lacksVanillaPacks(vanillaPacks.state())
+      ? s.missing()
+      : s.missing().filter(({ kind, name }) => kind !== 'block' || !name.startsWith('minecraft:'))
   return (
     <div
       ref={element => {
@@ -321,33 +324,25 @@ function StudioViewport(props: { runtime: SpatialRuntime }) {
         </ViewportToolRail>
       </Show>
       <ViewportSlot position="bottom-center" class="bottom-9!">
-        <Show when={r.catalog().error || vanillaNotice() || r.source.damage?.()}>
-          <div class="flex max-w-md flex-col gap-2">
-            <Show when={r.source.damage?.()}>
-              {damage => (
-                <ViewportNotice role="status" icon="triangle-alert" tone="warning">
-                  {`This world is damaged and read only. Parts of it may be missing: ${damage()}.`}
-                </ViewportNotice>
-              )}
-            </Show>
-            <Show when={vanillaNotice()}>
-              <VanillaPacksNotice
-                variant="viewport"
-                state={r.vanilla.state()}
-                canDownload={r.vanilla.canDownload()}
-                purpose="to show vanilla blocks and their textures"
-                onRequest={r.vanilla.request}
-                onRefresh={r.vanilla.refresh}
-              />
-            </Show>
-            <Show when={r.catalog().error}>
-              <ViewportNotice
-                icon="image-off"
-                tone="warning"
-              >{`Some block textures are unavailable: ${r.catalog().error}`}</ViewportNotice>
-            </Show>
-          </div>
-        </Show>
+        <div class="flex max-w-md flex-col gap-2">
+          <Show when={r.source.damage?.()}>
+            {damage => (
+              <ViewportNotice role="status" icon="triangle-alert" tone="warning">
+                {`This world is damaged and read only. Parts of it may be missing: ${damage()}.`}
+              </ViewportNotice>
+            )}
+          </Show>
+          <Show
+            when={r.catalog().error}
+            fallback={<MissingAssetsNotice missing={missing()} needsVanilla />}
+          >
+            {error => (
+              <ViewportNotice icon="image-off" tone="warning">
+                {`The blocks could not be read: ${error()}`}
+              </ViewportNotice>
+            )}
+          </Show>
+        </div>
         <Show when={s.hint[0]()}>
           <ViewportNotice icon="info" class="max-w-[min(42rem,100%)] rounded-full">
             {s.hint[0]()}

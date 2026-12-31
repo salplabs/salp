@@ -174,6 +174,34 @@ describe('voxel renderer model batching', () => {
     return renderer
   }
 
+  it.each([
+    ['complete', { key: 'k', pixels: new Uint8Array(4 * 64 * 64), size: 64, tint: 'none' }, []],
+    [
+      'missing',
+      null,
+      [
+        { kind: 'texture', name: 'textures/custom/model' },
+        { kind: 'block', name: 'minecraft:stone' }
+      ]
+    ]
+  ])('tells once what %s textures leave as placeholders', async (_, texture, told) => {
+    const onMissing = vi.fn()
+    renderer = await createVoxelRenderer({
+      canvas: new EventTarget() as HTMLCanvasElement,
+      textures: {
+        load: async () => texture,
+        loadModel: async () => texture,
+        missing: ({ name }: { name: string }) => ({ kind: 'block', name })
+      } as unknown as BlockTextureStore,
+      library: () => library,
+      onMissing
+    })
+    renderer.setRegion(upload('first'))
+    renderer.setRegion(upload('second'))
+    await new Promise(resolve => setTimeout(resolve))
+    expect(onMissing.mock.calls.map(([asset]) => asset)).toEqual(told)
+  })
+
   it('replaces a device lost before the world finishes opening', async () => {
     duringOpen.mockImplementationOnce(() => loseDevice())
     const render = await create()
