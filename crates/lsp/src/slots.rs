@@ -8,7 +8,7 @@
 //!
 //! The order is also a queue: one bit per rank marks a queued key, and a
 //! cursor finds the first. Queueing a tracked key never moves another one.
-//! New keys wait in an unsorted list that one pass merges into the order.
+//! New keys wait in a second list that one pass merges into the order.
 
 /// Dense id of a key in one [`Slots`] table.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -43,8 +43,8 @@ pub(crate) struct Slots<S> {
     cursor: usize,
     /// How many ids in `order` are queued.
     queued_count: usize,
-    /// Queued ids whose keys are not in `order` yet, in any order and
-    /// possibly repeated. [`Self::settle`] merges them.
+    /// Queued ids whose keys are not in `order` yet, in key order.
+    /// [`Self::settle`] merges them.
     new: Vec<SlotId>,
 }
 
@@ -120,9 +120,13 @@ impl<S: Slot> Slots<S> {
     }
 
     fn queue_new(&mut self, key: &str) {
-        let id = self.allocate(key);
-        self.flags[id.index()] = QUEUED;
-        self.new.push(id);
+        let rank = self.new.partition_point(|&id| self.key(id) < key);
+        if self.new.get(rank).is_none_or(|&id| self.key(id) != key) {
+            let id = self.allocate(key);
+            self.flags[id.index()] = QUEUED;
+            // Moves four bytes for each new key after it, so none while they come in order.
+            self.new.insert(rank, id);
+        }
     }
 
     fn queue_rank(&mut self, rank: usize) {
@@ -198,22 +202,13 @@ impl<S: Slot> Slots<S> {
             return;
         }
         let Self {
-            keys, order, free, ..
+            keys, order, new, ..
         } = self;
-        self.new
-            .sort_unstable_by(|a, b| keys[a.index()].cmp(&keys[b.index()]));
         let tracked = std::mem::take(order);
-        order.reserve_exact(tracked.len() + self.new.len());
+        order.reserve_exact(tracked.len() + new.len());
         let mut rest = tracked.as_slice();
-        let mut last = None::<SlotId>;
-        for id in self.new.drain(..) {
+        for id in new.drain(..) {
             let key = &keys[id.index()];
-            if last.is_some_and(|last| keys[last.index()] == *key) {
-                keys[id.index()] = Box::default();
-                self.flags[id.index()] = 0;
-                free.push(id);
-                continue;
-            }
             // Few new keys skip most of the order, many skip little of it.
             let mut bound = 1;
             while bound < rest.len() && keys[rest[bound - 1].index()] < *key {
@@ -226,7 +221,6 @@ impl<S: Slot> Slots<S> {
             order.extend_from_slice(skipped);
             order.push(id);
             rest = after;
-            last = Some(id);
         }
         order.extend_from_slice(rest);
         self.index_queue();
@@ -331,10 +325,9 @@ impl<S: Slot> Slots<S> {
     /// How many keys are queued, and whether `key` is, without settling.
     #[cfg(test)]
     pub(crate) fn queued(&self, key: &str) -> (usize, bool) {
-        let new = self.new.iter().map(|&id| self.key(id));
-        let new = new.collect::<std::collections::BTreeSet<_>>();
-        let queued = self.find(key).is_some_and(|id| self.is_queued(id));
-        (self.queued_count + new.len(), queued || new.contains(key))
+        let queued = self.find(key).is_some_and(|id| self.is_queued(id))
+            || self.new.iter().any(|&id| self.key(id) == key);
+        (self.queued_count + self.new.len(), queued)
     }
 
     pub(crate) fn len(&self) -> usize {
