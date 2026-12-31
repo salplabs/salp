@@ -41,6 +41,34 @@ describe('ModelEditorViewport scheduling', () => {
     })
   })
 
+  it('draws the changes made together once, before the browser can show an empty canvas', async () => {
+    const viewport = Object.create(ModelEditorViewport.prototype) as ModelEditorViewport
+    const render = vi.fn(() => false)
+    const requestFrame = vi.fn()
+    vi.stubGlobal('requestAnimationFrame', requestFrame)
+    vi.stubGlobal('cancelAnimationFrame', vi.fn())
+    try {
+      Object.assign(viewport, {
+        options: {},
+        renderer: { setSize: vi.fn() },
+        updateCameraAspect: vi.fn(),
+        transformControls: { setSpace: vi.fn() },
+        frames: frameLoop(render)
+      })
+      viewport.setSize(200, 100)
+      viewport.setTransformSpace('world')
+      expect(render).not.toHaveBeenCalled()
+      await Promise.resolve()
+      expect(render).toHaveBeenCalledOnce()
+      expect(requestFrame).not.toHaveBeenCalled()
+      viewport.setTransformSpace('local')
+      await Promise.resolve()
+      expect(render).toHaveBeenCalledTimes(2)
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+
   it('starts playback after idle without advancing through the idle interval', () => {
     const animator = new Animator({ getBoneMap: () => new Map() } as never)
     animator.addAnimation('start', {

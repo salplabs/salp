@@ -359,6 +359,8 @@ export class ModelEditorViewport {
       this.options.isShown?.() !== false && this.render(seconds, !immediate),
     Infinity
   )
+  /** Whether a frame for the changes of the running code is on its way. */
+  private isDrawing = false
   private cameraMoved = false
   protected controls: ViewportOrbit
   protected transformControls: BedrockTransformHandles
@@ -579,12 +581,23 @@ export class ModelEditorViewport {
     else runtime.setCamera(this.camera)
   }
 
+  /**
+   * Draws with the display's next frame. If `immediate`, draws once the running code is done:
+   * before the browser shows anything, so that a resized canvas is never empty, and only once for
+   * all changes made together. The clocks of animations stay where they are for that frame.
+   */
   requestRendering(immediate = false) {
     if (this.disposed) return
-    // Scrub / pose updates already sampled bones; still paint now, then
-    // resume the frame loop without advancing the animation clock twice.
-    if (immediate) this.frames.now()
-    else this.frames.request()
+    if (!immediate) {
+      this.frames.request()
+      return
+    }
+    if (this.isDrawing) return
+    this.isDrawing = true
+    queueMicrotask(() => {
+      this.isDrawing = false
+      this.frames.now()
+    })
   }
   protected onResize() {
     if (this.disposed) return
