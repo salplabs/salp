@@ -83,7 +83,11 @@ export function createParticlePreviewPanel(
   let threeModule: ThreeModule | null = null
   let resizeObserver: ResizeObserver | null = null
   let frames: FrameLoop | null = null
-  const requestFrame = () => frames?.request()
+  let isFrameRequested = false
+  const requestFrame = () => {
+    isFrameRequested = true
+    frames?.request()
+  }
   createEffect(
     () => props.isPanelShown?.() !== false,
     shown => {
@@ -445,6 +449,12 @@ export function createParticlePreviewPanel(
     },
     set frames(value) {
       frames = value
+    },
+    get isFrameRequested() {
+      return isFrameRequested
+    },
+    set isFrameRequested(value) {
+      isFrameRequested = value
     },
     requestFrame,
     get resizeObserver() {

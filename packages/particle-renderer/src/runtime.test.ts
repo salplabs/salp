@@ -77,6 +77,18 @@ describe('ParticleRuntime', () => {
     }
   })
 
+  it('says whether particles moved, so that a fast screen can keep its picture', async () => {
+    const runtime = new ParticleRuntime()
+    try {
+      await runtime.loadEffect(document('steps.json'))
+      const moved = [1, 2, 3, 4].map(() => runtime.advance(1 / 120))
+      expect(moved).toEqual([false, true, false, true])
+      expect(runtime.advance(0)).toBe(false)
+    } finally {
+      runtime.dispose()
+    }
+  })
+
   it('grows a manual stream without replacing its texture', async () => {
     const runtime = new ParticleRuntime({ maxParticles: 1000 })
     try {
