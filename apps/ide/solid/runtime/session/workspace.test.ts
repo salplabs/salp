@@ -204,6 +204,35 @@ describe('the editor workspace', () => {
     expect(panes.length).toBeGreaterThan(0)
   })
 
+  it('shows no error in a group that is new, or that opens its first file', async () => {
+    const { documents, first, second, group } = await setup()
+    const panes: (string | undefined)[] = []
+    const watching = createLifetime()
+    cleanups.push(() => watching.dispose())
+    const watch = (id: string) =>
+      watching.run(() => createEffect(group(id).pane, pane => void panes.push(pane?.type)))
+    await bindStrip(group(), [])
+    documents.splitRight()
+    await whenSettled()
+    const beside = documents.focusedGroupId()
+    watch(beside)
+    await bindStrip(group(beside), [])
+    await flushPromises()
+    expect(panes).toContain('text')
+    expect(panes).not.toContain('error')
+
+    documents.closeTab(first.id)
+    documents.closeTab(second.id)
+    await flushPromises()
+    panes.length = 0
+    const last = documents.focusedGroupId()
+    if (last !== beside) watch(last)
+    await openersFor(documents).openExplorerFile('three.txt', { preserveFocus: true })
+    await flushPromises()
+    expect(panes).toContain('text')
+    expect(panes).not.toContain('error')
+  })
+
   it('updates only the two tabs that a selection changes', async () => {
     const { documents, first, second, group } = await setup()
     const third = documents.open({ path: 'three.txt', content: '3', preview: false }).tab
