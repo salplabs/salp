@@ -371,7 +371,7 @@ mod tests {
             "then": {"properties": {"name": {"x-salp-index": {"key": "name"}}}}
         }))]));
         let mut walked = Vec::new();
-        for count in [4, 400] {
+        for count in [4, 3000] {
             let groups = (0..count).map(|at| {
                 (
                     format!("g{at}"),

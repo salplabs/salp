@@ -358,7 +358,6 @@ impl IndexGraphs {
             pointer: String::new(),
             depth: 1,
             visited: HashSet::default(),
-            budget: MAX_SCHEMA_PROPERTY_TRAVERSAL_NODES,
             output: Vec::new(),
             pattern_children: Vec::new(),
         };
@@ -510,7 +509,6 @@ struct Walk<'g, 'p> {
     // These keys are places in the table and addresses in the borrowed value,
     // never authored strings. Equality still resolves hash collisions.
     visited: salp_syntax::FastSet<(u16, (usize, bool), bool)>,
-    budget: usize,
     output: Vec<SchemaIndexValue>,
     // Nested walks append beyond the parent's range, then truncate it. Reuse
     // one buffer instead of allocating for every matching object property.
@@ -547,15 +545,16 @@ impl Walk<'_, '_> {
         })
     }
 
+    // Every reference is followed once per value and other nodes only lead
+    // forward, so this ends in documents of any size.
     fn walk(&mut self, node: u16, value: Instance<'_>) {
-        if node == NONE || self.budget == 0 || self.depth > MAX_SCHEMA_PROPERTY_TRAVERSAL_DEPTH {
+        if node == NONE || self.depth > MAX_SCHEMA_PROPERTY_TRAVERSAL_DEPTH {
             return;
         }
         if matches!((self.edit, value), (Some(edit), Instance::Value(value)) if edit.is_beside(value))
         {
             return;
         }
-        self.budget -= 1;
         #[cfg(test)]
         WALKED.set(WALKED.get() + 1);
         let graphs = self.graphs;
