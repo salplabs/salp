@@ -1,5 +1,5 @@
-import { createEffect, createMemo, lazy, Loading, Show, untrack, useContext } from 'solid-js'
-import { Button, classes, Empty, hintRef, IconButton, ViewShown } from '@salplabs/ui'
+import { createMemo, lazy, Loading, Show, untrack } from 'solid-js'
+import { Button, classes, Empty, hintRef, IconButton, onViewHidden } from '@salplabs/ui'
 import type { JsonPane } from '../../../app/features/json-form/jsonPane'
 import type { NativeFeatureModel } from '../../editor/nativePane'
 import { JsonFormSurface } from './JsonFormSurface'
@@ -20,10 +20,8 @@ export function JsonVisualEditor(props: { model: NativeFeatureModel<JsonPane, un
   let root!: HTMLDivElement
   // It stays after the first time, so that it can fade out.
   const hasBuildSettings = createMemo<boolean>(had => !!had || pane.isBuildOpen.value)
-  // A hidden tab stays mounted, and its popover would be above the next one, also if it loads late.
-  createEffect(useContext(ViewShown), isShown => {
-    if (!isShown) pane.isBuildOpen.set(false)
-  })
+  // An answer that comes later would open its file over what the user went on to.
+  onViewHidden(() => pane.closeDefinitions())
   return (
     <div
       ref={root}

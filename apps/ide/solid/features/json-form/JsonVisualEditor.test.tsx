@@ -67,11 +67,11 @@ it('opens no build settings over another tab when they load late', async () => {
   flush()
   setShown(false)
   flush()
-  expect(pane.isBuildOpen.now).toBe(false)
   chunk.arrive()
   await import('./BuildSettings')
   await whenSettled()
   flush()
+  expect(pane.isBuildOpen.now).toBe(false)
   expect(screen.queryByRole('dialog')).toBeNull()
 
   setShown(true)

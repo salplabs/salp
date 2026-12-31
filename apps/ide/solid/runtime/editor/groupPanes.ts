@@ -39,7 +39,8 @@ type GroupPanesInput = Omit<WorkbenchPaneInput, 'binding'> & {
 
 /**
  * The panes of a group. All tabs share one, except for studios: each has its own, and the last one
- * stays built while another tab shows. It takes in nothing from outside meanwhile.
+ * stays built while another tab shows. Meanwhile it takes in nothing from outside and opens nothing.
+ * Its components read `ViewShown` to stop what moves, and `onViewHidden` drops open questions.
  */
 export function createGroupPanes(input: GroupPanesInput) {
   const studioTab = createMemo(() => (input.tab && STUDIOS.has(input.tab.kind) ? input.tab : null))
@@ -101,6 +102,7 @@ export function createGroupPanes(input: GroupPanesInput) {
       },
       currentTabs: input.currentTabs,
       isCurrentTab: input.isOpenTab,
+      isShown,
       binding: { ...input.binding, showPane: value => void showPane(value) }
     })
     // Saving copies the state of the tab, so it has to be there when the studio leaves.

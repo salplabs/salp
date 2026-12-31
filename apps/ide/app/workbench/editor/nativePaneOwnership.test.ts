@@ -1,6 +1,6 @@
 import { whenSettled } from '~/runtime/settled'
 import { createLifetime } from '~/runtime/owner'
-import { createEffect, createMemo, createSignal, untrack } from '@solidjs/signals'
+import { createEffect, createMemo, createSignal, flush, untrack } from '@solidjs/signals'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createWorkbenchPane } from '../../../solid/runtime/editor/pane'
 import { registerNativeEditorAdapter } from '../../../solid/runtime/editor/nativeAdapterRegistry'
@@ -157,6 +157,49 @@ describe('native pane resource ownership', () => {
     expect(persist).not.toHaveBeenCalled()
     pane.unmount()
     expect(persist).toHaveBeenCalledOnce()
+  })
+
+  it('saves the state of a hidden pane, but lets it open nothing', () => {
+    const tab = createFileTab({ id: 'pane', path: 'one.json', documentId: 'one', preview: false })
+    const tabHost = createHost()
+    const emit = vi.fn<EditorPaneActionBridge['emit']>()
+    const [isShown, show] = createSignal(true)
+    let send: EditorPaneActionBridge['emit'] | undefined
+    registerNativeEditorAdapter('file', incoming => {
+      const context = createMemo(() => incoming.context())
+      createEffect(context, current => {
+        send = current?.actions.emit
+      })
+      return { pane: () => null, handle: () => null }
+    })
+    const owner = createLifetime()
+    owners.push(owner)
+    owner.run(() =>
+      createWorkbenchPane({
+        tab,
+        focused: true,
+        services,
+        actions: { ...actions, emit },
+        tabHost,
+        isCurrentTab: () => true,
+        isShown,
+        binding: { showPane() {}, elements: () => null } as unknown as EditorPaneBinding
+      })
+    )
+    flush()
+    const types = () => emit.mock.calls.splice(0).map(([event]) => event.type)
+    const sendAll = () => {
+      send!({ type: 'state-change', state: {} })
+      send!({ type: 'open-path', path: 'two.json' })
+      send!({ type: 'open-source', path: 'one.json' })
+      send!({ type: 'open-with', openerId: 'text', path: 'two.json' })
+    }
+    sendAll()
+    expect(types()).toEqual(['state-change', 'open-path', 'open-source', 'open-with'])
+    show(false)
+    flush()
+    sendAll()
+    expect(types()).toEqual(['state-change'])
   })
 
   it('keeps the canonical resource across remounts and reflects sibling edits', async () => {

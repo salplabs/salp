@@ -27,6 +27,8 @@ export type WorkbenchPaneInput = {
   currentTabs?: () => readonly IdeTab[]
   /** Canonical membership/selection query; a tab command revokes admission immediately. */
   isCurrentTab(tab: IdeTab, host: TabHost): boolean
+  /** Whether the user sees the pane. A hidden one saves its state, but opens nothing. */
+  isShown?(): boolean
   binding: EditorPaneBinding
 }
 
@@ -69,7 +71,9 @@ export function createWorkbenchPane(input: WorkbenchPaneInput): EditorPaneHandle
     return {
       ...bridge,
       emit: event => {
-        if (isCurrent(owner, paneKey)) bridge.emit(event, owner.tab.id)
+        if (!isCurrent(owner, paneKey)) return
+        const isShown = untrack(() => input.isShown?.() ?? true)
+        if (isShown || event.type === 'state-change') bridge.emit(event, owner.tab.id)
       }
     }
   })
