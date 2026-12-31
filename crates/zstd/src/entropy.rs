@@ -275,6 +275,8 @@ fn build(entries: &mut [Entry], counts: &[i16], log: u32, codes: &[Code]) -> Res
 }
 
 const MAX_CODE: usize = 11;
+/// Fewer literals than this must be in one stream.
+const MIN_FOUR_STREAMS: usize = 6;
 
 /// The literals' code: a row per possible next [`MAX_CODE`] or fewer bits.
 pub(crate) struct Huffman {
@@ -323,6 +325,11 @@ impl Huffman {
             return Err(CORRUPT);
         }
         weights[count] = rest.ilog2() as u8 + 1;
+        // A code tree has at least two longest codes, whose weight is 1. One of
+        // them is proof of another, because the weights fill a power of two.
+        if !weights.contains(&1) {
+            return Err(CORRUPT);
+        }
         let mut at = 0;
         for weight in 1..=longest {
             let length = longest + 1 - weight;
@@ -353,6 +360,9 @@ impl Huffman {
         }
         if !four {
             return self.stream(Bits::new(frame, range)?, output);
+        }
+        if output.len() < MIN_FOUR_STREAMS {
+            return Err(CORRUPT);
         }
         let source = frame.get(range.clone()).ok_or(TRUNCATED)?;
         let sizes = u64::from_le_bytes(word(source.get(..6).ok_or(TRUNCATED)?, 0));
