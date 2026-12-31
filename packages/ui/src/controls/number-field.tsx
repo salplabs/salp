@@ -53,6 +53,8 @@ const GROUPED: Record<DecimalMark, RegExp> = {
   '.': /^[+-]?[1-9]\d{0,2}([,\s'’]\d{2,3})*[,\s'’]\d{3}(\.\d*)?(e[+-]?\d+)?$/i,
   ',': /^[+-]?[1-9]\d{0,2}([.\s'’]\d{2,3})*[.\s'’]\d{3}(,\d*)?(e[+-]?\d+)?$/i
 }
+/** A thousand and more in one language and a fraction in another, like 1.125. */
+const AMBIGUOUS = /^[+-]?[1-9]\d{0,2}\.\d{3}(e[+-]?\d+)?$/i
 
 /** Rounds away what binary fractions add, like 0.30000000000000004. */
 const exact = (value: number) => (Number.isInteger(value) ? value : Number(value.toPrecision(12)))
@@ -67,12 +69,14 @@ const format = (value: number | null) => {
 }
 /**
  * Undefined while the text isn't a number yet, like a lone minus sign. A comma and a point both
- * start a fraction, except where the browser's language would write the text with groups.
+ * start a fraction, except where the browser's language would write the text with groups. There a
+ * lone point is refused if it could be either, as a wrong guess would be a thousand times off.
  */
 const parse = (text: string): number | null | undefined => {
   const typed = text.normalize('NFKC').trim()
   if (!typed) return null
   const mark = readDecimalMark()
+  if (mark === ',' && AMBIGUOUS.test(typed)) return undefined
   const ungrouped = GROUPED[mark].test(typed)
     ? typed.replace(mark === '.' ? /[,\s'’]/g : /[.\s'’]/g, '')
     : typed
@@ -95,6 +99,8 @@ export function NumberField(source: NumberFieldProps) {
   const invalid = () => !!(props.invalid || props.error || field?.['aria-invalid'])
   // Typing and Enter can land in one batch, before a signal shows its new value.
   let text: string | null = null
+  /** What an edit started from. A text that ends up as no number can have begun with one. */
+  let before: number | null = null
   const [draft, showDraft] = createSignal<string | null>(null)
   const setDraft = (next: string | null) => {
     text = next
@@ -109,6 +115,7 @@ export function NumberField(source: NumberFieldProps) {
   const type = (input: HTMLInputElement) =>
     untrack(() => {
       if (locked()) return void (input.value = format(props.value))
+      if (text === null) before = props.value
       setDraft(input.value)
       const value = parse(input.value)
       if (value === null || (value !== undefined && clamp(value) === exact(value))) report(value)
@@ -118,15 +125,17 @@ export function NumberField(source: NumberFieldProps) {
       if (text === null) return
       const value = parse(text)
       setDraft(null)
-      if (value === undefined || locked()) return
-      report(value === null ? null : clamp(value))
+      if (locked()) return
+      if (value === undefined) report(before)
+      else report(value === null ? null : clamp(value))
     })
   const stepBy = (amount: number) =>
     untrack(() => {
       if (locked()) return
-      const from = (text === null ? undefined : parse(text)) ?? props.value ?? 0
+      const typed = text === null ? props.value : parse(text)
+      const from = typed === undefined ? before : typed
       setDraft(null)
-      report(clamp(from + amount))
+      report(clamp((from ?? 0) + amount))
     })
   const large = () => props.largeStep ?? step() * 10
   const keydown = (event: KeyboardEvent) =>

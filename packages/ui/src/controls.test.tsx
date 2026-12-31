@@ -227,17 +227,21 @@ describe('controlled fields', () => {
     ['en-US', '1,000', 1000, '1000'],
     ['en-US', '1.125', 1.125, '1.125'],
     ['en-US', '-1,000,000.5', -1000000.5, '-1000000.5'],
-    ['de-DE', '1.000', 1000, '1000'],
     ['de-DE', '1,125', 1.125, '1,125'],
     ['de-DE', '1.000.000,5', 1000000.5, '1000000,5'],
     ['fr-FR', '1\u202f000,5', 1000.5, '1000,5'],
     ['fr-FR', '1 000', 1000, '1000'],
-    // French has spaces between groups, but its decimal mark is the comma, so this is no fraction.
-    ['fr-FR', '1.000', 1000, '1000'],
     ['de-CH', '1’000.5', 1000.5, '1000.5'],
     ['de-CH', "1'000", 1000, '1000'],
     ['hi-IN', '1,00,000', 100000, '100000'],
+    // A group or a fraction in English: refused, not guessed.
+    ['de-DE', '1.000', 7, '7'],
+    ['de-DE', '1.125', 7, '7'],
+    ['fr-FR', '1.125', 7, '7'],
+    ['de-DE', '0.125', 0.125, '0,125'],
+    ['de-DE', '1.1255', 1.1255, '1,1255'],
     // Neither language writes these.
+    ['de-DE', '1,000,000', 7, '7'],
     ['en-US', '1.000,5', 7, '7'],
     ['de-DE', '1,000.5', 7, '7'],
     ['en-US', '1,00,0', 7, '7']
@@ -249,10 +253,13 @@ describe('controlled fields', () => {
     ))
     try {
       const input = view.getByRole('textbox', { name: 'Count' }) as HTMLInputElement
-      const typing = new InputEvent('beforeinput', { data: typed, bubbles: true, cancelable: true })
-      expect(input.dispatchEvent(typing)).toBe(true)
-      fireEvent.input(input, { target: { value: typed } })
-      flush()
+      // Key by key, as a shorter text can be a number of its own.
+      for (let end = 1; end <= typed.length; end++) {
+        const key = { data: typed[end - 1], bubbles: true, cancelable: true }
+        expect(input.dispatchEvent(new InputEvent('beforeinput', key))).toBe(true)
+        fireEvent.input(input, { target: { value: typed.slice(0, end) } })
+        flush()
+      }
       fireEvent.blur(input)
       flush()
       expect(value()).toBe(expected)
@@ -261,6 +268,22 @@ describe('controlled fields', () => {
       view.unmount()
       spy.mockRestore()
     }
+  })
+
+  it('steps from the value before an edit that is no number', () => {
+    const [value, setValue] = createSignal<number | null>(7)
+    const view = render(() => (
+      <NumberField label="Count" value={value()} onValueChange={setValue} />
+    ))
+    const input = view.getByRole('textbox', { name: 'Count' })
+    for (const typed of ['1', '1.', '1.0,', '1.0,5']) {
+      fireEvent.input(input, { target: { value: typed } })
+      flush()
+    }
+    fireEvent.keyDown(input, { key: 'ArrowUp' })
+    flush()
+    expect(value()).toBe(8)
+    view.unmount()
   })
 
   it('retains a read-only number when a stepper or input is activated', () => {
