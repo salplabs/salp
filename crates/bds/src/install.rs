@@ -1,6 +1,6 @@
 //! Official server downloads, cached once per platform, edition and version.
 
-use std::cmp::Ordering;
+use std::cmp::Reverse;
 use std::collections::BTreeSet;
 use std::fs::File;
 use std::io::BufReader;
@@ -89,14 +89,11 @@ pub(crate) fn validate_version(version: &str) -> Result<()> {
     }
 }
 
-fn compare_versions(a: &str, b: &str) -> Ordering {
-    let parts = |value: &str| -> Vec<u64> {
-        value
-            .split('.')
-            .map(|part| part.parse().unwrap_or(0))
-            .collect()
-    };
-    parts(a).cmp(&parts(b))
+fn version_parts(version: &str) -> Vec<u64> {
+    version
+        .split('.')
+        .map(|part| part.parse().unwrap_or(0))
+        .collect()
 }
 
 fn version_directory(
@@ -133,7 +130,7 @@ pub fn installed_versions(
                 .map(str::to_owned)
         })
         .collect();
-    versions.sort_by(|a, b| compare_versions(b, a));
+    versions.sort_by_cached_key(|version| Reverse(version_parts(version)));
     versions
 }
 
@@ -185,7 +182,7 @@ pub fn downloads(root: &Path) -> Vec<ServerDownload> {
             .slug()
             .cmp(b.platform.slug())
             .then(a.edition.as_str().cmp(b.edition.as_str()))
-            .then_with(|| compare_versions(&b.version, &a.version))
+            .then_with(|| version_parts(&b.version).cmp(&version_parts(&a.version)))
     });
     downloads
 }
@@ -432,7 +429,7 @@ fn plan_extraction(archive: &Path, target: &Path) -> Result<Option<Vec<ArchivedF
     for directory in directories {
         std::fs::create_dir_all(target.join(directory)).map_err(archive_error)?;
     }
-    files.sort_by_key(|file| std::cmp::Reverse(file.size));
+    files.sort_by_key(|file| Reverse(file.size));
     Ok(Some(files))
 }
 
