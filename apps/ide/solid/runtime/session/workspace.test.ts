@@ -8,6 +8,7 @@ import { singleSelection, Text } from '@salpland/pegea'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createCodeEditor } from '~/workbench/codeEditor/codeEditor'
 import type { CodeEditorHost } from '~/workbench/codeEditor/types'
+import { restorePlanFromEditor } from './restorePlan'
 import { createWorkbenchWorkspace } from './workspace'
 import type { EditorWorkspaceDependencies } from '../serviceContracts'
 import { useIdeWorkspace } from '~/workbench/editor/useIdeWorkspace'
@@ -66,7 +67,12 @@ async function setup() {
       saveText = vi.fn(async () => true)
     const editor = createSignal<ReturnType<EditorWorkspaceDependencies['editorRef'][0]>>(null)
     const owner = {}
-    installFeatureTabProject(documents, () => owner)
+    const revision = createSignal(1)
+    installFeatureTabProject(
+      documents,
+      () => owner,
+      () => String(revision[0]())
+    )
     const page = {
       editorRef: editor,
       shell: {},
@@ -113,7 +119,18 @@ async function setup() {
     const workspace = createWorkbenchWorkspace(page)
     const group = (id = documents.focusedGroupId()) =>
       workspace.groups().find(group => group.id === id)!
-    return { documents, first, second, workspace, group, close, closeMany, saveText, editor }
+    return {
+      documents,
+      revision,
+      first,
+      second,
+      workspace,
+      group,
+      close,
+      closeMany,
+      saveText,
+      editor
+    }
   })!
   const wrapper = { unmount: () => scope.dispose() }
   cleanups.push(
@@ -163,6 +180,42 @@ describe('the editor workspace', () => {
     ).toEqual(['two.txt.selected', 'three.txt.selected'])
     expect(await changed(() => documents.unpinTab(third.id))).toEqual(['three.txt.preview'])
   })
+  it('reaches only the unsaved mark of a tab that someone types in, once', async () => {
+    const { documents, revision, first, workspace, group } = await setup()
+    const [tab, other] = group()
+      .sections()
+      .flatMap(section => section.tabs())
+    const changed = await followChanges({
+      typed: {
+        get icon() {
+          return tab!.icon()
+        },
+        get label() {
+          return tab!.label()
+        },
+        get dirty() {
+          return tab!.dirty()
+        }
+      },
+      other: {
+        get icon() {
+          return other!.icon()
+        },
+        get dirty() {
+          return other!.dirty()
+        }
+      },
+      session: () => restorePlanFromEditor({ id: 'one', name: 'One' }, workspace)
+    })
+    const type = (text: string) => async () => {
+      await documents.getResource(first.path)!.commitSource(text)
+      // The language server reads every version.
+      revision[1](count => count + 1)
+    }
+    expect(await changed(type('{"on":1}'))).toEqual(['typed.dirty'])
+    expect(await changed(type('{"o":1}'))).toEqual([])
+  })
+
   it('keeps controlled split layouts in the canonical ratio owner and persists only a committed one', async () => {
     const fixture = await setup()
     const { workspace } = fixture

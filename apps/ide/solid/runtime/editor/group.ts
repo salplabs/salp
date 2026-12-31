@@ -13,6 +13,7 @@ import type {
 } from '../../../app/workbench/editor/useSalpEditorGroup'
 import type { TabGroupSection } from '../../../app/workbench/editor/tabGroups'
 import type { CodeEditorSnapshot } from '../../../app/workbench/codeEditor/types'
+import { shallowEqual } from '~/utils/shallowEqual'
 import { ideContributions } from '~/workbench/editor/ideCompositionStore'
 import type { IdeFeatureCatalog } from '~/workbench/editor/ideFeatureCatalog'
 import { AgentControllerKey } from '~/workbench/agent/useAgentSidebar'
@@ -63,7 +64,7 @@ export function createEditorGroup(
   const createTab = (current: () => Tab, id: string, record: () => TabGroupSection['group']) => {
     // The strip holds the tabs themselves, which change in place. What they say is published.
     const entry = createMemo(() => published().get(id) ?? current())
-    const icon = createMemo(() => api.tabIcon(entry()))
+    const icon = createMemo(() => api.tabIcon(entry()), { equals: shallowEqual })
     return {
       id,
       label: () => api.tabLabel(entry()),
@@ -71,7 +72,7 @@ export function createEditorGroup(
       title: () => entry().title,
       path: () => api.tabPath(entry()),
       icon: () => icon().name,
-      color: () => icon().style?.color,
+      color: () => icon().color,
       backIcon: () => api.tabBackIcon(entry())?.name,
       preview: () => !!entry().preview,
       dirty: () => api.tabDirty(entry()),

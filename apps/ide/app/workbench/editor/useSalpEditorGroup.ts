@@ -50,12 +50,11 @@ import { salpDrag, type SalpDragPayload } from '../drag'
 import { salpDropHover } from './dnd'
 import { tabCommandTargets, type EditorTabCommand } from './tabCommands'
 
-/** Leading tab glyph for non-text editors; `primary` marks Salp's visual editors. */
-const EDITOR_TAB_KIND_ICONS: Partial<Record<IdeTab['kind'], { icon: string; primary?: boolean }>> =
-  {
-    audio: { icon: 'i-lucide-audio-lines' },
-    diff: { icon: 'i-lucide-git-compare' }
-  }
+/** Leading tab glyph for non-text editors without a feature presentation. */
+const EDITOR_TAB_KIND_ICONS: Partial<Record<IdeTab['kind'], string>> = {
+  audio: 'i-lucide-audio-lines',
+  diff: 'i-lucide-git-compare'
+}
 /** Kind tags for tabs whose title carries a `Kind · name` prefix without a feature presentation. */
 const EDITOR_TAB_KIND_TAGS: Partial<Record<IdeTab['kind'], string>> = { diff: 'Diff' }
 
@@ -317,7 +316,7 @@ export function useSalpEditorGroup(
           openedTabId: item.id,
           openedTabLabel: record.label,
           icon: icon.name,
-          color: icon.style?.color,
+          color: icon.color,
           added: true,
           current: item.id === props.group.activeTabId,
           dirty: props.tabHost.readDirty(item.id)
@@ -474,20 +473,17 @@ export function useSalpEditorGroup(
     return { icon: 'i-lucide-file' }
   }
 
-  /** Icon binding for a tab's leading glyph (file type or editor kind). */
-  function tabIcon(tab: IdeTab) {
-    if (tab.readonly || isReadonlyResourcePath(tab.path))
-      return { name: 'i-lucide-lock-keyhole', class: 'size-3.5' }
+  /** A tab's leading glyph (file type or editor kind). */
+  function tabIcon(tab: IdeTab): { name: string; color?: string } {
+    if (tab.readonly || isReadonlyResourcePath(tab.path)) return { name: 'i-lucide-lock-keyhole' }
     if (featureNavigation.available(tab)) {
-      const appearance = featureNavigation.appearance(tab) ?? fileIcon(featureNavigation.path(tab))
-      return {
-        name: appearance.icon,
-        class: 'size-3.5',
-        style: appearance.color ? { color: appearance.color } : undefined
-      }
+      const { icon, color } =
+        featureNavigation.appearance(tab) ?? fileIcon(featureNavigation.path(tab))
+      return { name: icon, color }
     }
-    const kind = tab.presentation ?? EDITOR_TAB_KIND_ICONS[tab.kind] ?? { icon: 'i-lucide-file' }
-    return { name: kind.icon, class: kind.primary ? 'size-3.5 text-primary' : 'size-3.5' }
+    return {
+      name: tab.presentation?.icon ?? EDITOR_TAB_KIND_ICONS[tab.kind] ?? 'i-lucide-file'
+    }
   }
 
   function tabLabel(tab: IdeTab) {

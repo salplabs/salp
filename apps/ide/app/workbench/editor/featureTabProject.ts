@@ -67,6 +67,9 @@ type FeatureTabProjectOptions = {
   isDirty(path: string): boolean
 }
 
+/** The same list each time, so that a new revision reaches nobody before someone asks for features. */
+const NO_GROUPS: FeatureGroupView[] = []
+
 /** Lazy native async graph shared by all editor groups in one project activation. */
 export function useFeatureTabProject(options: FeatureTabProjectOptions) {
   return createRoot(stop => {
@@ -183,7 +186,7 @@ export function useFeatureTabProject(options: FeatureTabProjectOptions) {
     const readGroups = createMemo(() => {
       const owner = context()
       latest(reply)
-      return successful && matches(owner, successful.capture) ? successful.groups : []
+      return successful && matches(owner, successful.capture) ? successful.groups : NO_GROUPS
     })
     // Built when someone asks, and once for each list: a lazy memo would forget it with each menu.
     let index: { groups: readonly FeatureGroupView[]; byPath: FeaturesByPath } | undefined

@@ -290,6 +290,25 @@ it('does not invalidate missing-file readers for unchanged availability checks',
   expect(f.project.isMissing('missing.png')).toBe(false)
 })
 
+it('reaches nobody with a new revision while no one asked for features', async () => {
+  const f = setup()
+  let reads = 0
+  f.scope.run(() =>
+    createEffect(
+      () => f.project.featuresAt('cow.json'),
+      () => void reads++
+    )
+  )
+  await whenSettled()
+  for (const revision of ['2', '3', '4']) {
+    f.setRevision(revision)
+    await whenSettled()
+  }
+  expect(reads).toBe(1)
+  await f.project.refresh()
+  expect(reads).toBe(2)
+})
+
 it('indexes the features once for each list, whoever asks and however often', async () => {
   const f = setup()
   await f.project.refresh()

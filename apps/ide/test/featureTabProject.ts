@@ -4,13 +4,14 @@ import { FeatureTabProjectKey, useFeatureTabProject } from '~/workbench/editor/f
 
 export function installFeatureTabProject(
   documents: ReturnType<typeof useIdeWorkspace>,
-  owner: () => object | null
+  owner: () => object | null,
+  revision = () => '1'
 ) {
   setContext(
     FeatureTabProjectKey,
     useFeatureTabProject({
       owner,
-      revision: () => '1',
+      revision,
       ready: () => true,
       indexError: () => null,
       files: () => documents.files().map(file => file.path),

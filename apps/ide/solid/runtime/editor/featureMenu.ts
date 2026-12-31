@@ -69,7 +69,7 @@ export function createFeatureMenu(
         label: entry.title,
         description: slash > 0 ? path.slice(0, slash) : path,
         icon: icon.name,
-        color: icon.style?.color,
+        color: icon.color,
         current: id === props.group.activeTabId,
         dirty: api.tabDirty(entry),
         added: true
@@ -98,7 +98,7 @@ export function createFeatureMenu(
         header || mode === 'add-files' ? (record?.label ?? target.title) : api.tabLabel(target),
       path: api.tabPath(target),
       icon: icon.name,
-      color: icon.style?.color,
+      color: icon.color,
       mode,
       groups: navigation.groups(),
       selectedGroupId: navigation.selectedGroupId(),
