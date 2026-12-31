@@ -160,13 +160,14 @@ function SpatialEditorContent(props: { model: SpatialPaneModel }) {
 function StudioBlocks(props: { runtime: SpatialRuntime }) {
   const r = props.runtime,
     s = r.studio
+  const used = createMemo(() => {
+    void r.source.revision()
+    return r.source.usedBlocks()
+  })
   return (
     <BlockBrowser
       library={r.library()}
-      used={(() => {
-        void r.source.revision()
-        return r.source.usedBlocks()
-      })()}
+      used={used()}
       recent={s.persisted.recent}
       active={s.activeBlock()}
       icons={s.icons}

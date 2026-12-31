@@ -128,6 +128,7 @@ export function CardGrid<T>(props: CardGridProps<T>) {
   const layout = () => props.layout ?? 'grid'
   const gap = () => GAP[layout()]
   const keys = createMemo(() => props.items.map(item => props.itemKey(item)))
+  const indexes = createMemo(() => new Map(keys().map((key, index) => [key, index])))
   const columns = createMemo(() => {
     if (layout() === 'list') return 1
     const min = props.minCardWidth ?? 148
@@ -149,9 +150,17 @@ export function CardGrid<T>(props: CardGridProps<T>) {
   const rows = () => Math.ceil(props.items.length / columns())
   const pageRows = () =>
     Math.max(1, Math.floor((viewport()?.height ?? FALLBACK.viewport) / stride()))
-  const [focused, setFocused] = createSignal(0)
+  const [focusedKey, setFocusedKey] = createSignal<string | undefined>(undefined)
+  /** The card that has the focus, wherever it moves. If it is removed, its last slot. */
+  const focused = createMemo<number>(
+    (last = 0) =>
+      indexes().get(focusedKey() ?? '') ?? Math.max(0, Math.min(last, props.items.length - 1))
+  )
+  const setFocused = (index: number) => {
+    setFocusedKey(untrack(keys)[index])
+  }
 
-  /** Indexes to mount: rows near the viewport, and the focused card. */
+  /** Keys to mount: rows near the viewport, and the focused card. */
   const mounted = createMemo(() => {
     const count = props.items.length
     let first = 0
@@ -167,11 +176,10 @@ export function CardGrid<T>(props: CardGridProps<T>) {
         )
       }
     }
-    const indexes: number[] = []
-    for (let index = first; index < last; index++) indexes.push(index)
-    const stop = Math.min(focused(), count - 1)
-    if (stop >= 0 && (stop < first || stop >= last)) indexes.push(stop)
-    return indexes
+    const shown = keys().slice(first, last)
+    const stop = focused()
+    if (stop < count && (stop < first || stop >= last)) shown.push(keys()[stop]!)
+    return shown
   })
 
   const page = () =>
@@ -291,17 +299,24 @@ export function CardGrid<T>(props: CardGridProps<T>) {
       )
     }
   )
+
+  // A card that moves among the others loses the focus: give it back.
   createEffect(
-    () => props.items.length,
-    count => {
-      if (untrack(focused) >= count) setFocused(Math.max(0, count - 1))
+    () => {
+      void mounted()
+      const active = element?.ownerDocument.activeElement
+      return { card: element?.contains(active!) ? (active as HTMLElement) : null }
+    },
+    ({ card }) => {
+      if (card?.isConnected && card.ownerDocument.activeElement === card.ownerDocument.body)
+        card.focus({ preventScroll: true })
     }
   )
 
   const [menuKey, setMenuKey] = createSignal<string | null>(null)
   const menuTarget = () => {
     const key = menuKey()
-    return key === null ? -1 : keys().indexOf(key)
+    return key === null ? -1 : (indexes().get(key) ?? -1)
   }
   const [menuOpen, setMenuOpen] = createSignal(false)
   // Keep the target mounted as it moves. If removed, focus stays at its last slot.
@@ -372,9 +387,20 @@ export function CardGrid<T>(props: CardGridProps<T>) {
       class={classes('salp-card-grid relative w-full', props.class)}
       style={{ height: `${Math.max(0, rows() * stride() - gap())}px` }}
     >
-      <For each={mounted()} keyed={index => keys()[index]!}>
-        {index => {
-          const item = () => props.items[index()]!
+      <For each={mounted()}>
+        {key => {
+          // The last known one, while a removed card leaves.
+          const index = createMemo<number>((last = 0) => indexes().get(key) ?? last)
+          // The content of a card stays while its item does, wherever the card moves.
+          const item = createMemo<T>(before => props.items[indexes().get(key) ?? -1] ?? before!)
+          const state = {
+            get index() {
+              return index()
+            },
+            get layout() {
+              return layout()
+            }
+          }
           return (
             <div
               class="salp-hover-scope absolute"
@@ -387,19 +413,17 @@ export function CardGrid<T>(props: CardGridProps<T>) {
             >
               <Card
                 type="button"
-                value={keys()[index()]!}
+                value={key}
                 index={index()}
                 count={props.items.length}
                 disabled={props.disabled}
                 aria-description={props.itemDescription?.(item())}
                 title={props.itemHint?.(item())}
                 aria-current={
-                  props.currentKey != null && keys()[index()] === props.currentKey
-                    ? 'true'
-                    : undefined
+                  props.currentKey != null && key === props.currentKey ? 'true' : undefined
                 }
                 class={classes(CARD, FRAME[layout()], CURRENT)}
-                onFocus={() => setFocused(index())}
+                onFocus={() => setFocusedKey(key)}
                 onKeyDown={(event: KeyboardEvent) => {
                   if (!props.itemMenu) return
                   if (event.key === 'ContextMenu' || (event.key === 'F10' && event.shiftKey)) {
@@ -409,7 +433,7 @@ export function CardGrid<T>(props: CardGridProps<T>) {
                   }
                 }}
               >
-                {props.children(item(), { index: index(), layout: layout() })}
+                {props.children(item(), state)}
               </Card>
               <Show when={props.itemAction?.(item())}>
                 {action => (
