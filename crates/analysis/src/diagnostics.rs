@@ -237,7 +237,8 @@ pub(crate) fn document_findings(
         configuration_checked
             && cx.bedrock.is_some()
             && cx.project_index.is_some()
-            && !(language == Language::Json && json_is_incomplete(text))
+            && !(language == Language::Json
+                && trivia.is_none_or(|trivia| json_is_incomplete(text, trivia)))
     };
     crate::rules::finish_findings(
         &mut diagnostics,
@@ -295,7 +296,7 @@ fn json_findings(
             // A syntactically recoverable trailing comma/colon is common
             // while typing. Schema validation at that point tends to report
             // an unrelated `anyOf` failure, so wait for the next edit.
-            let Some(validation) = (!json_is_incomplete(source)).then(|| {
+            let Some(validation) = (!json_is_incomplete(source, document.trivia())).then(|| {
                 let fallback;
                 let context = match validation_context {
                     Some(context) => context,
@@ -624,17 +625,11 @@ pub(crate) fn normalize_findings(findings: &mut Vec<Finding>) {
     });
 }
 
-pub(crate) fn json_is_incomplete(source: &str) -> bool {
+/// Whether the document ends where a value or name has to follow. `trivia` are
+/// its comments, so only its end is read.
+pub(crate) fn json_is_incomplete(source: &str, trivia: &salp_syntax::Trivia) -> bool {
     let bytes = source.as_bytes();
-    // Without a possible comment, only the last non-whitespace byte matters.
-    if memchr::memchr(b'/', bytes).is_none() {
-        return matches!(
-            bytes.trim_ascii_end().last(),
-            Some(b':' | b',' | b'{' | b'[')
-        );
-    }
     let mut end = bytes.trim_ascii_end().len();
-    let trivia = salp_syntax::Trivia::slash_comments(source, b'"');
     for comment in trivia.comments().iter().rev() {
         if (comment.span.end as usize) < end {
             break;

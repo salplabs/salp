@@ -83,7 +83,10 @@ fn json_incompleteness_ignores_trailing_whitespace_and_comments() {
         ("[1, /* a */ // b\r\n", true),
     ] {
         assert_eq!(
-            crate::diagnostics::json_is_incomplete(source),
+            crate::diagnostics::json_is_incomplete(
+                source,
+                salp_json::JsonDocument::parse(source).trivia()
+            ),
             expected,
             "{source:?}"
         );
