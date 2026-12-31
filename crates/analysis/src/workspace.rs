@@ -224,10 +224,10 @@ pub async fn capture_config_only(
 /// [`capture_config_only`] directly when they have no sources owner.
 pub async fn capture(
     sources: &WorkspaceSources,
-    fs: &(impl ProjectFs + ?Sized),
+    fs: &dyn ProjectFs,
     root_uri: &str,
     policy: CapturePolicy<'_>,
-    progress: impl Fn(usize, usize),
+    progress: &(dyn Fn(usize, usize) + Sync),
 ) -> Result<WorkspaceSnapshot, WorkspaceError> {
     if matches!(policy.scope, CaptureScope::ConfigOnly) {
         return capture_config_only(fs, root_uri, policy.config_path).await;
@@ -644,7 +644,7 @@ mod tests {
                 &fs,
                 "file:///workspace",
                 CapturePolicy::packs(Utf8Path::new("config.json"), false),
-                |read, total| progress.lock().unwrap().push((read, total)),
+                &|read, total| progress.lock().unwrap().push((read, total)),
             ),
         )
         .await
@@ -699,7 +699,7 @@ mod tests {
                 fs,
                 "file:///probe",
                 CapturePolicy::packs(Utf8Path::new("config.json"), best_effort),
-                |done, total| progress.lock().unwrap().push((done, total)),
+                &|done, total| progress.lock().unwrap().push((done, total)),
             )
             .await;
             (
@@ -738,7 +738,7 @@ mod tests {
             &fs,
             "file:///workspace",
             CapturePolicy::packs(Utf8Path::new("config.json"), false),
-            |_, _| {},
+            &|_, _| {},
         )
         .await
         .unwrap();
@@ -808,7 +808,7 @@ mod tests {
             fs.as_ref(),
             &crate::file_uri(&root),
             CapturePolicy::packs(Utf8Path::new("custom.json"), true),
-            |_, _| {},
+            &|_, _| {},
         )
         .await
         .unwrap();
@@ -846,7 +846,7 @@ mod tests {
             &fs,
             "file:///workspace",
             CapturePolicy::packs(Utf8Path::new("config.json"), true),
-            |_, _| {},
+            &|_, _| {},
         )
         .await
         .unwrap();
@@ -872,7 +872,7 @@ mod tests {
             &fs,
             "file:///workspace",
             CapturePolicy::packs(Utf8Path::new("config.json"), false),
-            |_, _| {},
+            &|_, _| {},
         )
         .await
         .is_err());
@@ -1065,7 +1065,7 @@ mod tests {
             &fs,
             "file:///salp/workspace/demo",
             CapturePolicy::packs(Utf8Path::new("config.json"), false),
-            |_, _| {},
+            &|_, _| {},
         )
         .await
         .unwrap();

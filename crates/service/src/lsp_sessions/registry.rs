@@ -208,7 +208,7 @@ impl LanguageSessions {
                             CapturePolicy::packs(camino::Utf8Path::new("config.json"), false)
                                 .with_manifests(&manifests);
                         let scan =
-                            || capture(&sources, fs.as_ref(), &reload.root_uri, policy, |_, _| {});
+                            || capture(&sources, fs.as_ref(), &reload.root_uri, policy, &|_, _| {});
                         let snapshot = match scan().await {
                             Err(salp_lsp::WorkspaceError::File { .. }) => scan().await,
                             result => result,
@@ -455,7 +455,7 @@ impl LanguageSessions {
                             &seed_uri,
                             CapturePolicy::packs(camino::Utf8Path::new("config.json"), false)
                                 .with_manifests(&manifests),
-                            |read, total| seed_progress.record(read, total),
+                            &|read, total| seed_progress.record(read, total),
                         )
                         .await
                         .map_err(crate::error::workspace)?;

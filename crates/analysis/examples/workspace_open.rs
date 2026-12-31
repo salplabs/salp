@@ -101,7 +101,7 @@ async fn run() {
             fs.as_ref(),
             "file:///probe",
             CapturePolicy::packs(Utf8Path::new("config.json"), false),
-            |_, _| {},
+            &|_, _| {},
         )
         .await
     };
@@ -112,7 +112,7 @@ async fn run() {
             fs.as_ref(),
             "file:///probe",
             CapturePolicy::config_only(),
-            |_, _| {}
+            &|_, _| {}
         )
         .await
         .unwrap()

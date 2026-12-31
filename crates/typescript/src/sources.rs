@@ -16,7 +16,7 @@ const SOURCE_READ_CONCURRENCY: usize = 32;
 /// Capture project sources and dependency declarations using the same host
 /// filesystem on native and browser. Package implementations are never executed.
 pub async fn load_sources(
-    fs: &(impl ProjectFs + ?Sized),
+    fs: &dyn ProjectFs,
     config: Option<&str>,
 ) -> Result<Sources, TypeScriptError> {
     let project_source = fs.read_to_string(Utf8Path::new("config.json")).await.ok();
@@ -25,7 +25,7 @@ pub async fn load_sources(
 
 /// Reuse the captured project config, including nonstandard config filenames.
 pub async fn load_sources_with_config(
-    fs: &(impl ProjectFs + ?Sized),
+    fs: &dyn ProjectFs,
     config: Option<&str>,
     project_source: Option<&str>,
     best_effort: bool,
@@ -43,7 +43,7 @@ pub async fn load_sources_with_config(
 /// walked. A JSON file is read when it configures the compiler or a script
 /// names a file with its basename.
 pub async fn load_sources_with_captured(
-    fs: &(impl ProjectFs + ?Sized),
+    fs: &dyn ProjectFs,
     config: Option<&str>,
     project_source: Option<&str>,
     best_effort: bool,
@@ -220,7 +220,7 @@ const PACKAGE_WALK_CONCURRENCY: usize = 16;
 
 /// Drop excluded paths; checking resolves symlinks, so it runs concurrently.
 async fn included(
-    fs: &(impl ProjectFs + ?Sized),
+    fs: &dyn ProjectFs,
     excluded: &salp_workspace::SourceExclusions,
     paths: Vec<Utf8PathBuf>,
 ) -> Vec<Utf8PathBuf> {
@@ -234,7 +234,7 @@ async fn included(
 
 /// Read `paths` into `files`, sharing text the workspace already captured.
 async fn read_into(
-    fs: &(impl ProjectFs + ?Sized),
+    fs: &dyn ProjectFs,
     mut paths: Vec<Utf8PathBuf>,
     captured: &BTreeMap<String, Revision>,
     best_effort: bool,
@@ -867,7 +867,7 @@ struct NodeModules {
 impl NodeModules {
     async fn names(
         &mut self,
-        fs: &(impl ProjectFs + ?Sized),
+        fs: &dyn ProjectFs,
         directory: Utf8PathBuf,
     ) -> Option<&BTreeSet<String>> {
         if !self.listings.contains_key(&directory) {
@@ -886,7 +886,7 @@ impl NodeModules {
     /// Nearest installed root of `name`, searching upward from `from` as Node does.
     async fn resolve(
         &mut self,
-        fs: &(impl ProjectFs + ?Sized),
+        fs: &dyn ProjectFs,
         from: &Utf8Path,
         name: &str,
     ) -> Option<Utf8PathBuf> {
@@ -918,11 +918,7 @@ impl NodeModules {
     }
 
     /// Every `@types` package visible from `from`.
-    async fn all_types(
-        &mut self,
-        fs: &(impl ProjectFs + ?Sized),
-        from: &Utf8Path,
-    ) -> Vec<Utf8PathBuf> {
+    async fn all_types(&mut self, fs: &dyn ProjectFs, from: &Utf8Path) -> Vec<Utf8PathBuf> {
         let mut roots = Vec::new();
         let mut directory = Some(from);
         while let Some(current) = directory {

@@ -942,7 +942,7 @@ async fn files_of_custom_loaders_may_define_names_until_they_are_built() {
         &fs,
         "file:///workspace",
         salp_analysis::CapturePolicy::packs("config.json".into(), false),
-        |_, _| {},
+        &|_, _| {},
     )
     .await
     .unwrap();
