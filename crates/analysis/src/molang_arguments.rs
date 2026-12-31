@@ -515,6 +515,31 @@ impl<'a> Resolver<'a> {
         }
     }
 
+    /// Whether a model in this file has the bone `symbol` both itself and from
+    /// a model it extends. Renaming one of them would make them two bones.
+    fn splits_bone(&self, symbol: &ArgumentSymbol) -> bool {
+        if symbol.role != "bone"
+            || self.document.effective_snapshot().schema_context() != Some("geometry")
+        {
+            return false;
+        }
+        let json = self.json(&self.path);
+        let Some(root) = json.as_ref().and_then(|json| json.root()) else {
+            return false;
+        };
+        models(root, |_| true).into_iter().any(|(name, _, model)| {
+            let bones = model.get("bones").and_then(JsonNode::as_array);
+            let has_own = bones.into_iter().flatten().any(|bone| {
+                bone.get("name").and_then(JsonNode::as_str) == Some(symbol.name.as_str())
+            });
+            has_own && {
+                let bone = self.geometry_symbol(Asset::Geometry(name), "bone", &symbol.name);
+                bone.declarations != symbol.declarations
+                    && (bone.declarations.iter()).any(|id| symbol.declarations.contains(id))
+            }
+        })
+    }
+
     /// Statically bound JSON bone and effect-locator references use the same
     /// geometry ownership as Molang literals in that animation/controller.
     fn visit_json_geometry_references(
@@ -1504,6 +1529,9 @@ impl Analysis {
                 }
             });
             if ambiguous {
+                return None;
+            }
+            if rename_to.is_some() && resolver.splits_bone(symbol) {
                 return None;
             }
             if symbol.role == "bone" {

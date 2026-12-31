@@ -134,6 +134,27 @@ fn molang_and_renaming_reach_inherited_bones() {
     }
 }
 
+/// The king's own `head` replaces the knight's. Under another name it would be
+/// a second one.
+#[test]
+fn a_bone_that_an_inheriting_model_redefines_is_not_renamed() {
+    let king = r#"{"format_version":"1.8.0","geometry.king:geometry.knight":{"bones":[{"name":"head"},{"name":"crown","parent":"head"}]}}"#;
+    let mut analysis = analysis(&[(KING, king), (KNIGHT, KNIGHT_MODEL)]);
+    for (path, name, renamed) in [
+        (KNIGHT, "head", false),
+        (KING, "head", false),
+        (KING, "crown", true),
+    ] {
+        let uri = format!("{ROOT}/{path}");
+        let source = analysis.project_source(path).unwrap().to_string();
+        let offset = source.find(name).unwrap() + 1;
+        analysis.open_document(uri.clone(), "json".into(), 1, source, false);
+        let document = analysis.document(&uri).unwrap();
+        let edit = analysis.rename_document_symbol(document, offset, "skull", false);
+        assert_eq!(edit.is_some(), renamed, "{path} {name}");
+    }
+}
+
 /// `geometry.king` in one file with a model that inherits nothing, one that
 /// inherits from elsewhere, or both.
 fn files_with_neighbors() -> Vec<String> {
