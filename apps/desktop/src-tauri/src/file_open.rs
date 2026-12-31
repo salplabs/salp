@@ -10,9 +10,8 @@ use std::{
     path::PathBuf,
     sync::Mutex,
 };
-use tauri::{Emitter, Manager, State};
+use tauri::{Manager, State};
 
-pub const FILE_OPEN_EVENT: &str = "salp:file-open";
 const FILE_EXTENSIONS: &[&str] = &[
     "json",
     "jsonc",
@@ -213,13 +212,17 @@ impl OpenedFiles {
 #[derive(Default)]
 pub struct FileOpenState(Mutex<OpenedFiles>);
 
-/// OS events only carry a wake-up signal. The queue owns delivery, so an event
-/// emitted before frontend listener registration never loses its files.
+/// Open the files macOS asks for while the app runs. Its events only carry a
+/// wake-up signal. The queue owns delivery, so an event emitted before frontend
+/// listener registration never loses its files.
+#[cfg(target_os = "macos")]
 pub fn queue_paths(app: &tauri::AppHandle, paths: impl IntoIterator<Item = PathBuf>) {
+    use tauri::Emitter;
+
     if queue_launch_paths(app, paths) {
         // A closed window comes back for the file; a new one takes the queue on boot.
         crate::reveal_main_window(app);
-        if let Err(error) = app.emit(FILE_OPEN_EVENT, ()) {
+        if let Err(error) = app.emit("salp:file-open", ()) {
             log::warn!("Could not signal opened files: {error}");
         }
     }
