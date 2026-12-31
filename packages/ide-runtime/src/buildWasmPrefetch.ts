@@ -36,8 +36,8 @@ function envRecord(): Record<string, string | undefined> | undefined {
   return (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env
 }
 
-/** Data Saver or a 2G-class connection: skip the speculative download. */
-function isConstrainedConnection(): boolean {
+/** Data Saver or a 2G-class connection: download nothing that may not be needed. */
+export function isConstrainedConnection(): boolean {
   const connection = (
     globalThis as {
       navigator?: { connection?: { saveData?: boolean; effectiveType?: string } }
