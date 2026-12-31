@@ -2,6 +2,7 @@
 import { mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { orderArguments, orderReport } from './cli-order.mjs'
 import { isMain, run } from './commands.mjs'
 
 // Apple Silicon, pinned Rust release profile. Thin LTO attributes inlined code
@@ -100,7 +101,10 @@ export function buildCli(flags = []) {
     const map = join(dir, 'salp.map')
     const sysroot = run('rustc', ['--print', 'sysroot'], { stdio: 'pipe', encoding: 'utf8' })
     const env = releaseEnvironment(sysroot.stdout.trim())
-    run('cargo', ['rustc', ...args, '--', '-C', `link-arg=-Wl,-map,${map}`], { env })
+    run('cargo', ['rustc', ...args, '--', ...orderArguments(), '-C', `link-arg=-Wl,-map,${map}`], {
+      env
+    })
+    console.log(orderReport(map))
     const { target_directory: target } = JSON.parse(
       run('cargo', ['metadata', '--locked', '--format-version', '1', '--no-deps', ...flags], {
         stdio: 'pipe',

@@ -31,6 +31,14 @@ Each archive holds the program and its data file, `salp-bedrock-<version>.bin`. 
 
 The [release notice](release-notice.md) is added to every release. [Desktop updates](desktop-updates.md) covers signing and the beta and nightly channels.
 
+On a Mac with Apple Silicon, the build puts the functions the language server runs next to each other, which keeps megabytes of other code out of memory. It prints how many of the recorded functions it still found. When it calls the order out of date, or after larger changes to the language server, record it again and commit `.github/scripts/cli-order.txt`:
+
+```sh
+node .github/scripts/cli-order.mjs
+```
+
+This builds the CLI, then runs `salp lsp` and links again until no unrecorded function brings a new page of code into memory. A release never fails because of the order: without a usable one it ships the plain build.
+
 To build and test an archive on your computer:
 
 ```sh
