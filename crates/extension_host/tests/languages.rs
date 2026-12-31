@@ -210,21 +210,16 @@ fn a_cancelled_guest_stops_and_the_next_call_still_works() {
 #[tokio::test]
 async fn compiled_guests_are_cached() {
     let Some(bytes) = guest_bytes() else { return };
-    static COMPILED: AtomicUsize = AtomicUsize::new(0);
-    salp_extension_host::observe_compilation(|extension| {
-        if extension == "cached-yaml" {
-            COMPILED.fetch_add(1, Ordering::Relaxed);
-        }
-    });
+    let mut compiled = 0;
     let root = tempfile::tempdir().unwrap();
     let cache = CompiledModules::at(root.path());
     for _ in 0..2 {
-        let language = ExtensionModule::load("cached-yaml", bytes, &cache)
+        let language = ExtensionModule::load(bytes, &cache, || compiled += 1)
             .await
             .unwrap();
         assert!(language.project(Arc::from("a: 1\n"), None).is_ok());
     }
-    assert_eq!(COMPILED.load(Ordering::Relaxed), 1);
+    assert_eq!(compiled, 1);
 }
 
 #[test]

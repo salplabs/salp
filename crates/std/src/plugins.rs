@@ -9,7 +9,7 @@ use std::sync::{atomic::AtomicBool, Arc};
 
 use camino::{Utf8Path, Utf8PathBuf};
 use futures_util::future::{join, join5, join_all, try_join_all};
-use salp_extension_host::{CompiledModules, ExtensionError, ExtensionModule, LanguageDefinition};
+use salp_extension_host::{notify_compiling, ExtensionError, ExtensionModule, LanguageDefinition};
 use salp_fs::{FsError, ProjectFs};
 use salp_json::parse_transformer_statements;
 
@@ -257,7 +257,7 @@ impl PluginRegistry {
         let (plugins, bundled) = join(discover_build_extensions(fs), prepare_bundled_lint()).await;
         let plugins = plugins?;
         let (bundled_plugins, bundled_lint) = bundled?;
-        let project_lint = prepare_lint_plugins(fs, &plugins).await?;
+        let project_lint = prepare_lint_plugins(fs, &plugins, false).await?;
         let mut registry = Self::default();
         registry.apply_lint_plugins(&bundled_plugins, bundled_lint)?;
         registry.apply_lint_plugins(&plugins, project_lint)?;
@@ -318,6 +318,7 @@ impl PluginRegistry {
         let mut project_global = false;
         for prepared in batch.plugins {
             let plugin = &prepared.plugin;
+            require_languages(plugin, &batch.guests)?;
             project_global |= plugin.manifest.project_global;
             registry.push_metadata(plugin);
             let mut js_loaders = prepared.js_loaders.into_iter();
@@ -484,6 +485,7 @@ impl PluginRegistry {
         mut batch: PreparedLintBatch,
     ) -> Result<(), PipelineError> {
         for (plugin, prepared) in plugins.iter().zip(batch.plugins) {
+            require_languages(plugin, &batch.guests)?;
             self.push_metadata(plugin);
             self.apply_prepared_rules(plugin, prepared.js_rules, &mut batch.guests)?;
             self.cache_sources.extend(prepared.sources);
@@ -569,9 +571,7 @@ impl PluginRegistry {
                 .as_deref()
                 .expect("validated language loader"),
         );
-        let module = self
-            .take_guest(&path, prepared_guests)
-            .map_err(|error| PipelineError::other(format!("language `{id}` of {error}")))?;
+        let module = self.take_guest(&path, prepared_guests)?;
         Ok(Arc::new(LanguageDefinition {
             extension: extension.clone(),
             contribution,
@@ -981,8 +981,31 @@ async fn prepare_bundled_plugins() -> Result<PreparedPluginBatch, PipelineError>
 async fn prepare_bundled_lint(
 ) -> Result<(Vec<DiscoveredExtension>, PreparedLintBatch), PipelineError> {
     let (bundled_fs, bundled) = bundled_plugins().await?;
-    let batch = prepare_lint_plugins(&bundled_fs, &bundled).await?;
+    let batch = prepare_lint_plugins(&bundled_fs, &bundled, true).await?;
     Ok((bundled, batch))
+}
+
+/// The guest files of a plugin's languages.
+fn language_guests(plugin: &DiscoveredExtension) -> impl Iterator<Item = Utf8PathBuf> + '_ {
+    let languages = plugin.manifest.contributes.languages.iter();
+    languages.filter_map(|language| {
+        let path = language.path.as_deref()?;
+        Some(resolve_plugin_path(&plugin.root, path))
+    })
+}
+
+/// Fail for a language that did not load, also when no loader uses it:
+/// otherwise only the editor would show that the extension is broken.
+fn require_languages(
+    plugin: &DiscoveredExtension,
+    guests: &HashMap<Utf8PathBuf, PreparedGuestResult>,
+) -> Result<(), PipelineError> {
+    for path in language_guests(plugin) {
+        if let Some(Err(error)) = guests.get(&path) {
+            return Err(PipelineError::other(error.clone()));
+        }
+    }
+    Ok(())
 }
 
 fn collect_guest_requests(
@@ -999,31 +1022,14 @@ fn collect_guest_requests(
     };
     for plugin in plugins {
         let extension = &plugin.manifest.id;
+        // Bundled languages are linked into Salp.
+        if !bundled {
+            for path in language_guests(plugin) {
+                push(path, extension);
+            }
+        }
         if !lint_only {
             for entry in &plugin.manifest.contributes.loaders {
-                if let Some(language) = &entry.language {
-                    if !bundled {
-                        if let Some(contribution) = plugin
-                            .manifest
-                            .contributes
-                            .languages
-                            .iter()
-                            .find(|item| item.id == *language && item.path.is_some())
-                        {
-                            push(
-                                resolve_plugin_path(
-                                    &plugin.root,
-                                    contribution
-                                        .path
-                                        .as_deref()
-                                        .expect("validated language loader"),
-                                ),
-                                extension,
-                            );
-                        }
-                    }
-                    continue;
-                }
                 if let Some(hook) = entry.path.as_deref() {
                     let path = resolve_plugin_path(&plugin.root, hook);
                     if path.extension() == Some("wasm") {
@@ -1060,14 +1066,10 @@ async fn load_guests_concurrent(
 ) -> HashMap<Utf8PathBuf, PreparedGuestResult> {
     let loaded = join_all(requests.into_iter().map(|(path, extension)| async move {
         let result = async {
-            let bytes = fs
-                .read(&path)
-                .await
-                .map_err(|error| format!("extension `{extension}`: {path}: {error}"))?;
+            let compiling = || notify_compiling(&extension);
+            let (module, bytes) =
+                ExtensionModule::load_file(fs, &extension, &path, compiling).await?;
             let digest = Arc::new(digest_hex(Sha256::digest(&bytes)));
-            let module = ExtensionModule::load(&extension, &bytes, &CompiledModules::user())
-                .await
-                .map_err(|error| format!("extension `{extension}`: {path}: {error}"))?;
             Ok((module, digest))
         }
         .await;
@@ -1214,8 +1216,9 @@ async fn prepare_plugins(
 async fn prepare_lint_plugins(
     fs: &dyn ProjectFs,
     plugins: &[DiscoveredExtension],
+    bundled: bool,
 ) -> Result<PreparedLintBatch, PipelineError> {
-    let guest_requests = collect_guest_requests(plugins, false, true);
+    let guest_requests = collect_guest_requests(plugins, bundled, true);
     let guests_fut = load_guests_concurrent(fs, guest_requests);
     let plugins_fut = try_join_all(plugins.iter().map(|plugin| async move {
         let (js_rules, sources) = join(

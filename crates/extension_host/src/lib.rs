@@ -6,6 +6,8 @@ use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
 
 pub use cache::CompiledModules;
+use camino::Utf8Path;
+use salp_fs::ProjectFs;
 pub use salp_project_config::extension::LanguageContribution;
 
 use salp_extension::wire::{self, Kind};
@@ -202,25 +204,34 @@ impl ExtensionModule {
         Ok(Self(Backend::Guest(Arc::new(guest))))
     }
 
-    /// A WebAssembly guest of `extension`, compiled from `cache` when this
-    /// version was compiled before. Compiling notifies the observer set with
-    /// [`observe_compilation`], so hosts can say why loading takes longer.
-    pub async fn load(
+    /// The WebAssembly guest of `extension` at `path`, with its bytes. Check,
+    /// build and the language server all load guests here, so a refused file
+    /// reads the same in each: the error names the extension and the file.
+    pub async fn load_file(
+        fs: &(impl ProjectFs + ?Sized),
         extension: &str,
-        bytes: &[u8],
-        cache: &CompiledModules,
-    ) -> Result<Self, ExtensionError> {
-        Self::load_reporting(extension, bytes, cache, || notify_compiling(extension)).await
+        path: &Utf8Path,
+        compiling: impl FnOnce() + Send,
+    ) -> Result<(Self, Vec<u8>), String> {
+        let failed = |error: String| format!("extension `{extension}`: {path}: {error}");
+        let bytes = fs
+            .read(path)
+            .await
+            .map_err(|error| failed(error.to_string()))?;
+        let module = Self::load(&bytes, &CompiledModules::user(), compiling)
+            .await
+            .map_err(|error| failed(error.to_string()))?;
+        Ok((module, bytes))
     }
 
-    /// [`ExtensionModule::load`], calling `compiling` instead of the observer.
-    pub async fn load_reporting(
-        extension: &str,
+    /// A WebAssembly guest, taken from `cache` when this version was compiled
+    /// before. Calls `compiling` first when it was not, so hosts can say why
+    /// loading takes longer.
+    pub async fn load(
         bytes: &[u8],
         cache: &CompiledModules,
         compiling: impl FnOnce() + Send,
     ) -> Result<Self, ExtensionError> {
-        let _ = extension;
         #[cfg(not(target_arch = "wasm32"))]
         {
             let module = cache.load(bytes, compiling).await?;

@@ -9,6 +9,7 @@ use std::sync::Arc;
 use std::{cell::RefCell, rc::Rc};
 
 use js_sys::{Function, Object, Reflect, Uint8Array, WebAssembly};
+use sha2::{Digest, Sha256};
 use wasm_bindgen::{closure::Closure, JsCast, JsValue};
 
 use crate::{ExtensionError, InputReads};
@@ -26,6 +27,8 @@ pub(crate) struct Guest {
 }
 
 struct Compiled {
+    /// SHA-256 of the guest's bytes.
+    digest: [u8; 32],
     /// Starts another instance without the guest's bytes or another compile.
     module: WebAssembly::Module,
     /// The idle instance. A call takes it; a failed call drops it.
@@ -51,6 +54,28 @@ fn js_error(error: JsValue) -> ExtensionError {
 
 impl Guest {
     pub(crate) fn new(bytes: &[u8]) -> Result<Self, ExtensionError> {
+        let digest = Sha256::digest(bytes).into();
+        // A check loads the languages the editor already runs: share their code.
+        let loaded = GUESTS.with_borrow(|guests| {
+            let same = guests.values().find(|guest| guest.digest == digest)?;
+            Some(same.module.clone())
+        });
+        let module = match loaded {
+            Some(module) => module,
+            None => Self::compile(bytes)?,
+        };
+        let idle = Some(Running::start(&module)?);
+        let id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
+        let compiled = Compiled {
+            digest,
+            module,
+            idle,
+        };
+        GUESTS.with_borrow_mut(|guests| guests.insert(id, compiled));
+        Ok(Self { id })
+    }
+
+    fn compile(bytes: &[u8]) -> Result<WebAssembly::Module, ExtensionError> {
         crate::refuse_component(bytes)?;
         let module = WebAssembly::Module::new(&Uint8Array::from(bytes)).map_err(js_error)?;
         for import in WebAssembly::Module::imports(&module).iter() {
@@ -65,10 +90,7 @@ impl Guest {
                 return Err(crate::unknown_import(&module, &name));
             }
         }
-        let idle = Some(Running::start(&module)?);
-        let id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
-        GUESTS.with_borrow_mut(|guests| guests.insert(id, Compiled { module, idle }));
-        Ok(Self { id })
+        Ok(module)
     }
 
     pub(crate) fn call(

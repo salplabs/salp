@@ -3345,7 +3345,7 @@ async fn extension_reload_keeps_newer_languages_and_membership() {
     let analysis = state.server.analysis();
     let errors = analysis.languages().errors();
     assert_eq!(errors.len(), 1);
-    assert_eq!(errors[0].0, "salp/extensions/new/manifest.json");
+    assert!(errors[0].contains("salp/extensions/new/"), "{errors:?}");
     assert!(analysis.saved_project_source("BP/file.new").is_some());
     assert!(analysis.saved_project_source("BP/file.old").is_none());
     assert_eq!(state.begin_reload().unwrap().files, Some(new_files));

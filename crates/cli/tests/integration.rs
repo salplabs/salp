@@ -325,6 +325,62 @@ export default files;"#;
     fs::remove_dir_all(project).unwrap();
 }
 
+/// An extension that only contributes a language takes no part in a build, but
+/// a broken one is still reported, not only in the editor.
+#[test]
+fn check_and_build_report_a_broken_language_extension() {
+    let project = tempfile::tempdir().unwrap();
+    let extension = project.path().join("salp/extensions/notes");
+    fs::create_dir_all(&extension).unwrap();
+    fs::create_dir(project.path().join("BP")).unwrap();
+    fs::write(
+        project.path().join("config.json"),
+        r#"{"name":"demo","namespace":"demo","authors":["Salp"],"targetVersion":"1.21.60",
+            "packs":{"behaviorPack":"BP"},"salp":{}}"#,
+    )
+    .unwrap();
+    // A WebAssembly component, which Salp refuses.
+    fs::write(extension.join("notes.wasm"), b"\0asm\x0d\0\x01\0").unwrap();
+    let run = |args: &[&str]| {
+        isolated(Command::new(binary_path()))
+            .args(args)
+            .current_dir(project.path())
+            .output()
+            .unwrap()
+    };
+    let language = r#""contributes":{"languages":[{"id":"notes","extensions":[".notes"],"path":"notes.wasm"}]}"#;
+    for (manifest, problem) in [
+        (
+            format!(r#"{{"id":"notes","name":"Notes","version":"1",{language}}}"#),
+            "extension `notes`: salp/extensions/notes/notes.wasm: ",
+        ),
+        (
+            format!(r#"{{"id":"notes","name":"Notes","version":"1","author":"me",{language}}}"#),
+            "invalid salp/extensions/notes/manifest.json: unknown field `author`",
+        ),
+    ] {
+        fs::write(extension.join("manifest.json"), manifest).unwrap();
+
+        let check = run(&["check", "--json"]);
+        assert!(!check.status.success());
+        let report: serde_json::Value = serde_json::from_slice(&check.stdout).unwrap();
+        let findings = report["diagnostics"].as_array().unwrap();
+        let errors: Vec<_> = findings
+            .iter()
+            .filter(|finding| finding["severity"] == "error")
+            .collect();
+        assert_eq!(errors.len(), 1, "{findings:#?}");
+        assert_eq!(errors[0]["rule"], "std/plugin/load");
+        let message = errors[0]["message"].as_str().unwrap();
+        assert!(message.contains(problem), "{message}");
+
+        let build = run(&["build"]);
+        assert!(!build.status.success());
+        let stderr = String::from_utf8_lossy(&build.stderr);
+        assert!(stderr.contains(problem), "{stderr}");
+    }
+}
+
 /// Without Minecraft, a new project checks clean; the commands that need the
 /// game's folder name the variable that sets it.
 #[test]

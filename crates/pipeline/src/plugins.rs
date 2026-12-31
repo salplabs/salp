@@ -24,15 +24,15 @@ pub async fn discover_build_extensions(
         .await
         .map_err(|error| PluginError::Message(error.to_string()))?;
     let mut extensions = Vec::new();
-    for (id, path) in manifests {
+    for (_, path) in manifests {
         let bytes = fs
             .read(&path)
             .await
             .map_err(|error| PluginError::Message(error.to_string()))?;
         let source =
             std::str::from_utf8(&bytes).map_err(|error| PluginError::Message(error.to_string()))?;
-        let Some(manifest) = ExtensionManifest::parse_build(source, &id)
-            .map_err(|error| PluginError::Message(format!("invalid {path}: {error}")))?
+        let Some(manifest) =
+            ExtensionManifest::parse_project(&path, source).map_err(PluginError::Message)?
         else {
             continue;
         };

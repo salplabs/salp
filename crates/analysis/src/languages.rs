@@ -4,7 +4,7 @@
 use std::borrow::Cow;
 use std::sync::Arc;
 
-use salp_extension_host::{CompiledModules, ExtensionModule, LanguageDefinition};
+use salp_extension_host::{ExtensionModule, LanguageDefinition};
 use salp_fs::ProjectFs;
 use salp_workspace::ExtensionManifests;
 
@@ -13,8 +13,9 @@ use salp_workspace::ExtensionManifests;
 #[derive(Clone)]
 pub struct Languages {
     entries: Arc<[Arc<LanguageDefinition>]>,
-    /// Languages that failed to load, as `(manifest path, message)`.
-    errors: Arc<[(String, String)]>,
+    /// Why a manifest is invalid or a language failed to load. Each names its
+    /// file, in the words of a build.
+    errors: Arc<[String]>,
     /// Identifies the loaded guests, for caches of their results.
     fingerprint: u64,
     /// The ids of every installed extension, with or without a language.
@@ -129,35 +130,28 @@ impl Languages {
         let mut entries = Vec::new();
         let mut errors = Vec::new();
         let mut fingerprint = std::collections::hash_map::DefaultHasher::new();
-        let cache = CompiledModules::user();
         for captured in &manifests.entries {
-            // Invalid manifests are reported by the build and `salp check`.
-            let Some(manifest) = &captured.manifest else {
-                continue;
+            let manifest = match &captured.manifest {
+                Ok(Some(manifest)) => manifest,
+                Ok(None) => continue,
+                Err(error) => {
+                    errors.push(error.clone());
+                    continue;
+                }
             };
             for (contribution, path) in captured.languages() {
-                let module = match fs.read(&path).await {
-                    Ok(bytes) => {
+                let id = &manifest.id;
+                match ExtensionModule::load_file(fs, id, &path, || compiling(id)).await {
+                    Ok((module, bytes)) => {
                         let declared = serde_json::to_string(contribution).unwrap_or_default();
-                        (&manifest.id, &declared, &bytes).hash(&mut fingerprint);
-                        ExtensionModule::load_reporting(&manifest.id, &bytes, &cache, || {
-                            compiling(&manifest.id)
-                        })
-                        .await
-                        .map_err(|error| error.to_string())
+                        (id, &declared, &bytes).hash(&mut fingerprint);
+                        entries.push(Arc::new(LanguageDefinition {
+                            extension: id.clone(),
+                            contribution: contribution.clone(),
+                            module,
+                        }));
                     }
-                    Err(error) => Err(error.to_string()),
-                };
-                match module {
-                    Ok(module) => entries.push(Arc::new(LanguageDefinition {
-                        extension: manifest.id.clone(),
-                        contribution: contribution.clone(),
-                        module,
-                    })),
-                    Err(error) => errors.push((
-                        captured.path.to_string(),
-                        format!("language `{}`: {path}: {error}", contribution.id),
-                    )),
+                    Err(error) => errors.push(error),
                 }
             }
         }
@@ -203,7 +197,7 @@ impl Languages {
         self.fingerprint
     }
 
-    pub fn errors(&self) -> &[(String, String)] {
+    pub fn errors(&self) -> &[String] {
         &self.errors
     }
 }

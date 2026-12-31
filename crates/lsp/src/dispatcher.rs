@@ -230,17 +230,10 @@ impl Dispatcher {
 
     pub fn languages_notification(&self) -> Value {
         let languages = &self.analysis.languages();
-        let errors: Vec<Value> = languages
-            .errors()
-            .iter()
-            .map(
-                |(manifest, message)| serde_json::json!({"manifest": manifest, "message": message}),
-            )
-            .collect();
         serde_json::json!({
             "jsonrpc": "2.0",
             "method": LANGUAGES_NOTIFICATION,
-            "params": { "languages": self.language_registrations(), "errors": errors },
+            "params": { "languages": self.language_registrations(), "errors": languages.errors() },
         })
     }
 

@@ -5210,10 +5210,12 @@ version = "1.0.0"
 name = "salp_extension_host"
 version = "0.1.0"
 dependencies = [
+ "camino",
  "js-sys",
  "salp_extension",
  "salp_extension_host",
  "salp_extension_yaml",
+ "salp_fs",
  "salp_host",
  "salp_json",
  "salp_project_config",

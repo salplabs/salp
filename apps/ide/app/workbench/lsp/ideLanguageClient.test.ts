@@ -125,9 +125,9 @@ it('passes on what the server logs', async () => {
   const { server, project } = await connectProject()
   server.notify('window/logMessage', { type: 1, message: 'Broken' })
   server.notify('window/logMessage', { type: 4, message: 'Chatter' })
-  server.notify('salp/languages', { errors: [{ manifest: 'm.json', message: 'Bad' }] })
+  server.notify('salp/languages', { errors: ['invalid m.json: Bad'] })
   expect(project.onServerLog.mock.calls).toEqual([
     ['error', 'Broken'],
-    ['error', 'm.json: Bad']
+    ['error', 'invalid m.json: Bad']
   ])
 })

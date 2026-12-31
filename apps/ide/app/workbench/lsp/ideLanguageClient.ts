@@ -225,11 +225,10 @@ export class IdeLanguageClient extends LanguageClient {
       case 'salp/languages': {
         const { languages, errors = [] } = params as {
           languages?: ContributedLanguage[]
-          errors?: { manifest: string; message: string }[]
+          errors?: string[]
         }
         if (Array.isArray(languages)) this.setContributedLanguages(languages)
-        for (const { manifest, message } of errors)
-          project.onServerLog?.('error', `${manifest}: ${message}`)
+        for (const error of errors) project.onServerLog?.('error', error)
         break
       }
       case 'salp/built':

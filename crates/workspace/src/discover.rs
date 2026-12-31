@@ -1186,7 +1186,10 @@ pub struct ExtensionManifests {
 pub struct CapturedExtensionManifest {
     pub path: Utf8PathBuf,
     pub source: Result<salp_revision::Revision, salp_fs::FsError>,
-    pub manifest: Option<salp_project_config::extension::ExtensionManifest>,
+    /// What [`ExtensionManifest::parse_project`] made of `source`.
+    ///
+    /// [`ExtensionManifest::parse_project`]: salp_project_config::extension::ExtensionManifest::parse_project
+    pub manifest: Result<Option<salp_project_config::extension::ExtensionManifest>, String>,
 }
 
 impl CapturedExtensionManifest {
@@ -1198,7 +1201,7 @@ impl CapturedExtensionManifest {
         Utf8PathBuf,
     )> {
         let root = self.path.parent().expect("manifest directory");
-        let manifest = self.manifest.iter();
+        let manifest = self.manifest.iter().flatten();
         manifest
             .flat_map(|manifest| &manifest.contributes.languages)
             .filter_map(|language| {
@@ -1232,7 +1235,10 @@ impl ExtensionManifests {
     /// ids such as `todo/no-todo`, with their descriptions. Bundled extensions
     /// have none.
     pub fn rules(&self) -> Vec<(String, Option<String>)> {
-        let manifests = self.entries.iter().filter_map(|it| it.manifest.as_ref());
+        let manifests = self
+            .entries
+            .iter()
+            .flat_map(|it| it.manifest.iter().flatten());
         let mut rules: Vec<_> = manifests
             .flat_map(|manifest| {
                 let rules = manifest.contributes.rules.iter();
@@ -1291,7 +1297,7 @@ impl ExtensionManifests {
         let manifests = project_manifests(fs).await;
         let listed = manifests.is_ok();
         let entries: Vec<_> = stream::iter(manifests.unwrap_or_default())
-            .map(|(id, path)| async move {
+            .map(|(_, path)| async move {
                 let source = match sources {
                     Some(sources) => sources.read_shared(fs, &path).await,
                     None => fs.read(&path).await.map(SourceContent::from),
@@ -1311,8 +1317,8 @@ impl ExtensionManifests {
                 }
                 let manifest = source
                     .as_deref()
-                    .ok()
-                    .and_then(|source| ExtensionManifest::parse(source, &id).ok());
+                    .map_err(|error| error.to_string())
+                    .and_then(|source| ExtensionManifest::parse_project(&path, source));
                 Some(CapturedExtensionManifest {
                     path,
                     source,
@@ -1324,7 +1330,11 @@ impl ExtensionManifests {
             .collect()
             .await;
         Self {
-            files: ExtensionFiles::of(entries.iter().filter_map(|entry| entry.manifest.as_ref())),
+            files: ExtensionFiles::of(
+                entries
+                    .iter()
+                    .flat_map(|entry| entry.manifest.iter().flatten()),
+            ),
             entries,
             listed,
         }
