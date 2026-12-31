@@ -310,13 +310,22 @@ async function tryNativeMove(
   }
 }
 
+type CopiedFile = {
+  source: FileSystemFileHandle
+  sourceParent: FileSystemDirectoryHandle
+  parent: FileSystemDirectoryHandle
+  name: string
+  /** The copy as it was written. */
+  copy: File
+}
+
 /** FileSystemWritableFileStream accepts File/Blob directly: let the browser
- * stream the copy instead of allocating a second JS buffer for every asset. */
+ * stream the copy instead of allocating a second JS buffer for every asset. Returns the copy. */
 async function copyFile(
   source: FileSystemFileHandle,
   parent: FileSystemDirectoryHandle,
   name: string
-) {
+): Promise<File> {
   const file = await source.getFile()
   const target = await parent.getFileHandle(name, { create: true })
   const writable = await target.createWritable()
@@ -327,18 +336,23 @@ async function copyFile(
     await writable.abort?.().catch(() => {})
     throw cause
   }
+  return target.getFile()
 }
 
+/** Returns the files it copied, and the folders below `source` with each one behind its parent. */
 async function copyDirectoryRecursive(
   source: DirectoryEntriesHandle,
   dest: FileSystemDirectoryHandle
-): Promise<void> {
+) {
   const pending: Array<[DirectoryEntriesHandle, FileSystemDirectoryHandle]> = [[source, dest]]
+  const copied: CopiedFile[] = []
+  const folders: Array<{ parent: FileSystemDirectoryHandle; name: string }> = []
   while (pending.length) {
     const [directory, target] = pending.pop()!
     const files: Array<[string, FileSystemFileHandle]> = []
     for await (const [name, handle] of directory.entries()) {
       if (handle.kind === 'directory') {
+        folders.push({ parent: directory, name })
         pending.push([
           handle as DirectoryEntriesHandle,
           await target.getDirectoryHandle(name, { create: true })
@@ -347,7 +361,51 @@ async function copyDirectoryRecursive(
     }
     // One directory queue and bounded file workers, rather than unbounded
     // recursive concurrency or sequential reads/writes per file.
-    await mapConcurrent(files, 8, ([name, handle]) => copyFile(handle, target, name))
+    await mapConcurrent(files, 8, async ([name, handle]) => {
+      const copy = await copyFile(handle, target, name)
+      copied.push({ source: handle, sourceParent: directory, parent: target, name, copy })
+    })
+  }
+  return { copied, folders }
+}
+
+const COMPARED_BYTES = 1024 * 1024
+
+async function hasSameContent(left: File, right: File) {
+  if (left.size !== right.size) return false
+  for (let start = 0; start < left.size; start += COMPARED_BYTES) {
+    const [a, b] = await Promise.all(
+      [left, right].map(
+        async file => new Uint8Array(await file.slice(start, start + COMPARED_BYTES).arrayBuffer())
+      )
+    )
+    for (let index = 0; index < a!.length; index++) if (a![index] !== b![index]) return false
+  }
+  return true
+}
+
+/** Removes the source of a copy. If it changed since, the new version is copied first. */
+async function removeCopied({ source, sourceParent, parent, name, copy }: CopiedFile) {
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const present = await (await parent.getFileHandle(name)).getFile()
+    if (await hasSameContent(await source.getFile(), present))
+      return sourceParent.removeEntry(source.name)
+    if (present.lastModified !== copy.lastModified || present.size !== copy.size)
+      throw new Error(`“${name}” changed in both places while it moved, so both files were kept.`)
+    copy = await copyFile(source, parent, name)
+  }
+  // Something keeps writing to it, so it stays where it is.
+}
+
+async function removeEmptyDirectory(parent: FileSystemDirectoryHandle, name: string) {
+  try {
+    // Fails if a file has taken its place.
+    await parent.getDirectoryHandle(name)
+    await parent.removeEntry(name)
+  } catch (error) {
+    // Another program changed something there during the copy.
+    const reasons: unknown[] = ['InvalidModificationError', 'TypeMismatchError', 'NotFoundError']
+    if (!reasons.includes(handleErrorName(error))) throw error
   }
 }
 
@@ -416,12 +474,17 @@ async function transferEntry(
   const { parent, name } = await resolveParent(root, to, true)
   await assertDestinationMissing(parent, name, to)
   if (move && (await tryNativeMove(source, parent, name))) return
-  if (source.kind === 'file') await copyFile(source, parent, name)
-  else {
-    const target = await parent.getDirectoryHandle(name, { create: true })
-    await copyDirectoryRecursive(source as DirectoryEntriesHandle, target)
+  if (source.kind === 'file') {
+    const copy = await copyFile(source, parent, name)
+    if (move) await removeCopied({ source, sourceParent: fromParent, parent, name, copy })
+    return
   }
-  if (move) await fromParent.removeEntry(fromName, { recursive: source.kind === 'directory' })
+  const target = await parent.getDirectoryHandle(name, { create: true })
+  const { copied, folders } = await copyDirectoryRecursive(source as DirectoryEntriesHandle, target)
+  if (!move) return
+  await mapConcurrent(copied, 8, removeCopied)
+  for (const folder of folders.reverse()) await removeEmptyDirectory(folder.parent, folder.name)
+  await removeEmptyDirectory(fromParent, fromName)
 }
 
 export function createHandleFileSystem(root: FileSystemDirectoryHandle): ProjectFileSystem {
