@@ -7,6 +7,7 @@ import type { EditorPaneRenderContext } from '../../../app/workbench/editor/edit
 import type { CodeEditorHost } from '../../../app/workbench/codeEditor/types'
 import type { NativePane } from '../../editor/nativePane'
 import type { NativePaneAdapterInput } from './nativePaneInput'
+import { followChanges } from '../../testState'
 import { useNativeTextPane } from './useNativeTextPane'
 
 it('observes the canonical native graph and releases the borrowed connection when its identity retires', async () => {
@@ -91,6 +92,45 @@ it('observes the canonical native graph and releases the borrowed connection whe
     test.dispose()
     test.resource.dispose()
   }
+})
+
+it('stays the same while someone types, and follows each undo that waited for other files', async () => {
+  const resource = createDocumentResource({
+    identity: 'text-pane-typing',
+    initialSource: 'before',
+    parse: async source => source
+  })
+  const session = {
+    tab: { kind: 'file', id: 'text', path: 'text.txt' },
+    resources: [resource],
+    viewState: {}
+  } as unknown as EditorSession
+  const input = {
+    key: () => 'text',
+    session: () => session,
+    context: () => ({ tab: session.tab, session, viewState: session.viewState }),
+    props: () => ({})
+  } as unknown as NativePaneAdapterInput
+  await resource.flush()
+  const changed = await followChanges({ pane: createRoot(() => useNativeTextPane(input).pane) })
+  const { document } = resource
+  const type = async () => {
+    const insert = document.text.create('x')
+    document.edit({ changes: [{ from: 0, to: 0, insert }] })
+    await vi.waitFor(() =>
+      expect(untrack(() => resource.revision.value)).toBe(resource.snapshot().revision)
+    )
+  }
+  expect(await changed(type)).toEqual([])
+  expect(await changed(type)).toEqual([])
+  await resource.flush()
+  await resource.commit('one')
+  await resource.commit('two')
+  await resource.commit('three')
+  // Both leave something to undo and to redo, so only the place of the undo tells them apart.
+  expect(await changed(() => resource.undo())).toEqual(['pane'])
+  expect(await changed(() => resource.undo())).toEqual(['pane'])
+  resource.dispose()
 })
 
 it('derives pre-session loading and failure from native inputs without a synchronous observer', async () => {

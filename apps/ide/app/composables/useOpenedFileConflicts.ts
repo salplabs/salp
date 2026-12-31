@@ -79,7 +79,7 @@ export function useOpenedFileConflicts(files: OpenedFileStore, documents: IdeDoc
       .read()
       .filter(isConflictResource)
       .filter(resource =>
-        resource.kind === 'document' ? resource.read().sourceConflict : resource.conflict.value
+        resource.kind === 'document' ? resource.sourceConflict.value : resource.conflict.value
       )
   )
   const choiceRead = createMemo(() => {
