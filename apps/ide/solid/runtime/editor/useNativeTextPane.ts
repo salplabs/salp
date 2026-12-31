@@ -125,6 +125,11 @@ export function useNativeTextPane(
     const context = input.context()
     return context ? documentResourceFor(context) : undefined
   })
+  // A text that is there stays the same while its value is still parsed.
+  const awaitsText = createMemo(() => {
+    const document = resource()
+    return !!document?.loading.value && !document.document?.text.length
+  })
   const restored = createMemo(() => {
     void resource()?.revision.value
     return resource()?.historyRestore?.()
@@ -143,7 +148,7 @@ export function useNativeTextPane(
       return null
     }
     const document = resource()
-    void document?.loading.value
+    awaitsText()
     restored()
     const resolved: CodeEditorInput = { ...input.props(), features: features() }
     const viewState = viewStateOf(session)

@@ -163,19 +163,29 @@ function openersFor(documents: ReturnType<typeof useIdeWorkspace>) {
 }
 
 describe('the editor workspace', () => {
-  it('goes to a file that was never open without a loading state in between', async () => {
-    const { documents, first, group } = await setup()
-    documents.setActiveTab(documents.focusedGroupId(), first.id)
+  it('builds the pane and the toolbar once for a file that was never open', async () => {
+    const { documents, group } = await setup()
+    // Text of a model has a button for the studio.
+    documents.open({ path: 'RP/models/one.geo.json', content: '{}', preview: false })
     await bindStrip(group(), [])
-    const shown: (string | undefined)[] = []
+    const panes: (string | undefined)[] = []
+    const toolbars: number[] = []
     const watching = createLifetime()
     cleanups.push(() => watching.dispose())
-    watching.run(() => createEffect(group().pane, pane => void shown.push(pane?.type)))
-    await whenSettled()
-    shown.length = 0
-    await openersFor(documents).openExplorerFile('three.txt', { preserveFocus: true })
-    expect(documents.groupStore.getActiveTab()?.path).toBe('three.txt')
-    expect(new Set(shown)).toEqual(new Set(['text']))
+    watching.run(() => {
+      createEffect(group().pane, pane => void panes.push(pane?.type))
+      createEffect(group().toolbar, groups => void toolbars.push(groups.length))
+    })
+    await flushPromises()
+    panes.length = toolbars.length = 0
+    await openersFor(documents).openExplorerFile('RP/models/two.geo.json', {
+      forceText: true,
+      preserveFocus: true
+    })
+    await flushPromises()
+    expect(documents.groupStore.getActiveTab()?.path).toBe('RP/models/two.geo.json')
+    expect(panes).toEqual(['text'])
+    expect(toolbars).toEqual([1])
   })
 
   it('updates only the two tabs that a selection changes', async () => {
