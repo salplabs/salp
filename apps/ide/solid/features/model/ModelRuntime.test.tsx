@@ -583,6 +583,27 @@ it('stands still and leaves the keyboard alone while it waits behind another tab
   expect(viewer.requestRendering).toHaveBeenCalledTimes(1)
   expect(press()).toBe(true)
 })
+it('reads no time from a hidden viewer, and goes on when it shows again', async () => {
+  const [isShown, show] = createSignal(true)
+  const f = await fixture(false, { isShown })
+  const api = f.runtime().api!
+  await openTimeline(api)
+  await api.exposed.capabilities.model.toggleAnimatePlayback()
+  await settledTick()
+  const read = vi.spyOn(
+    viewers[0] as unknown as { getAnimationState(): unknown },
+    'getAnimationState'
+  )
+  await vi.waitFor(() => expect(read).toHaveBeenCalled())
+  show(false)
+  flush()
+  read.mockClear()
+  await new Promise(resolve => setTimeout(resolve, 250))
+  expect(read).not.toHaveBeenCalled()
+  show(true)
+  flush()
+  await vi.waitFor(() => expect(read).toHaveBeenCalled())
+})
 it('reads the running entity along with drawn frames, and never while the model stands still', async () => {
   const f = await fixture(),
     { exposed } = f.runtime().preview

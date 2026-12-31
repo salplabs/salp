@@ -226,6 +226,7 @@ export function useModelEditPanel(
     animatePoseTool,
     posedBoneNames,
     stopViewerAnimation,
+    startAnimateTransport,
     stopAnimateTransport,
     stopSelectedAnimation,
     reloadViewerAnimations,
@@ -1277,6 +1278,16 @@ export function useModelEditPanel(
     })
   )
   let textureUnsubscribe: (() => void) | null = null
+
+  // The viewer stands still while hidden, so there is no time to read from it.
+  createEffect(
+    runtime.isShown,
+    isShown => {
+      if (!isShown) stopAnimateTransport()
+      else if (untrack(playingAnimationIds[0]).length) startAnimateTransport()
+    },
+    { defer: true }
+  )
 
   onBeforeUnmount(() => {
     cancelPreviewFrame()

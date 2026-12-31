@@ -1360,6 +1360,7 @@ export function useModelAnimationBinding(options: ModelAnimationBindingOptions) 
     activeAnimateClip,
     animatePlaying,
     stopViewerAnimation,
+    startAnimateTransport,
     stopAnimateTransport,
     stopSelectedAnimation,
     reloadViewerAnimations,
