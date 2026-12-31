@@ -440,6 +440,7 @@ fn replace_binary(executable: &Path, archive: &[u8], asset: &str, version: &str)
     let attribution = [
         "bedrock-LICENSE",
         "bedrock-LICENSE.bridge-core",
+        "bedrock-LICENSE-DOCS",
         "bedrock-README.md",
         "LICENSE",
     ]
@@ -853,6 +854,7 @@ mod tests {
             for name in [
                 "bedrock-LICENSE",
                 "bedrock-LICENSE.bridge-core",
+                "bedrock-LICENSE-DOCS",
                 "bedrock-README.md",
                 "LICENSE",
             ] {
@@ -932,6 +934,7 @@ mod tests {
         for name in [
             "bedrock-LICENSE",
             "bedrock-LICENSE.bridge-core",
+            "bedrock-LICENSE-DOCS",
             "bedrock-README.md",
             "LICENSE",
         ] {

@@ -19,6 +19,7 @@ export const KNOWN_NOTICES = [
   'packages/ui/LICENSE-mdi.txt',
   'packages/data/source/LICENSE',
   'packages/data/source/LICENSE.bridge-core',
+  'packages/data/source/LICENSE-DOCS',
   'crates/typescript/licenses/LICENSE.tsrs',
   'crates/typescript/licenses/NOTICE.tsrs',
   'apps/ide/public/licenses/vgmstream.txt',

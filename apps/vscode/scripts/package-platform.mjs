@@ -51,6 +51,7 @@ const files = [
   `salp-bedrock-${version}.bin`,
   'bedrock-LICENSE',
   'bedrock-LICENSE.bridge-core',
+  'bedrock-LICENSE-DOCS',
   'bedrock-README.md'
 ]
 writeFileSync(

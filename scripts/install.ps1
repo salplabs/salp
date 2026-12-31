@@ -18,7 +18,7 @@ try {
   if (!$expected -or $expected.ToLower() -ne $actual) { throw 'Checksum verification failed.' }
   tar -xzf (Join-Path $tmp $asset) -C $tmp
   if ($LASTEXITCODE -ne 0) { throw 'Could not unpack release archive.' }
-  foreach ($name in @('salp.exe', 'bedrock-LICENSE', 'bedrock-LICENSE.bridge-core', 'bedrock-README.md', 'LICENSE')) {
+  foreach ($name in @('salp.exe', 'bedrock-LICENSE', 'bedrock-LICENSE.bridge-core', 'bedrock-LICENSE-DOCS', 'bedrock-README.md', 'LICENSE')) {
     if (!(Test-Path (Join-Path $tmp $name) -PathType Leaf)) { throw "Archive is missing $name." }
   }
   $bundles = @(Get-ChildItem -Path $tmp -Filter 'salp-bedrock-*.bin')
@@ -34,7 +34,7 @@ try {
     throw 'Installed Bedrock resource conflicts with this release.'
   }
   Copy-Item $bundles[0].FullName (Join-Path $bin $bundles[0].Name) -Force
-  foreach ($name in @('bedrock-LICENSE', 'bedrock-LICENSE.bridge-core', 'bedrock-README.md', 'LICENSE')) {
+  foreach ($name in @('bedrock-LICENSE', 'bedrock-LICENSE.bridge-core', 'bedrock-LICENSE-DOCS', 'bedrock-README.md', 'LICENSE')) {
     Copy-Item (Join-Path $tmp $name) (Join-Path $bin $name) -Force
   }
   Copy-Item (Join-Path $tmp 'salp.exe') (Join-Path $bin 'salp.exe') -Force

@@ -81,6 +81,7 @@ async function smoke(archive) {
       'LICENSE',
       'bedrock-LICENSE',
       'bedrock-LICENSE.bridge-core',
+      'bedrock-LICENSE-DOCS',
       'bedrock-README.md'
     ])
       assert.equal(statSync(join(extracted, name)).isFile(), true, name)

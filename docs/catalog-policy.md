@@ -2,7 +2,7 @@
 
 ## What Salp bundles
 
-Salp bundles its own description of Minecraft: schemas, commands and Molang queries. They live in [`salplabs/data`](https://github.com/salplabs/data) under the MIT license, and `data.json` names [the commit that Salp uses](../CONTRIBUTING.md#data). Salp **never bundles Mojang's files**, such as textures, sounds or `blocks.json`. `apps/ide/build/vanillaAssets.mjs` fails the build if one slips in.
+Salp bundles its own description of Minecraft: schemas, commands and Molang queries. They live in [`salplabs/data`](https://github.com/salplabs/data) under the MIT license, except for descriptions from Microsoft's documentation, which are CC BY 4.0. `data.json` names [the commit that Salp uses](../CONTRIBUTING.md#data). Salp **never bundles Mojang's files**, such as textures, sounds or `blocks.json`. `apps/ide/build/vanillaAssets.mjs` fails the build if one slips in.
 
 Users download Mojang's `bedrock-samples` in **Settings → Vanilla Packs**. Salp uses only the full download, because the small one lacks textures. Web pages can't download it from GitHub, so users of the web app pick the ZIP themselves.
 
