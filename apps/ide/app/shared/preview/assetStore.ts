@@ -1,5 +1,7 @@
 import { mapConcurrent } from '@salpland/task-queue'
 import type { AssetChange, AssetChangeListener } from '@salpland/asset-source'
+import { valueOf } from '@salpland/json-source/tape'
+import type { EditorDocument } from '@salpland/pegea/document'
 import type { TextureSource } from '@salpland/particle-renderer'
 import type { WorkspaceSources, WorkspaceAssetDocument } from '@salpland/ide-core/workspace'
 import { imageBytesToPreviewUrl } from '~/shared/image/imageCodec'
@@ -12,6 +14,8 @@ type PreviewAssetContext = {
   readText: (path: string) => Promise<string>
   readBytes: (path: string) => Promise<Uint8Array>
   parseJsonc: (text: string) => Promise<unknown>
+  /** Open editor document for `path`, when available, so previews share its tape on first open. */
+  getDocument?: (path: string) => EditorDocument | undefined
   subscribeAssetChanges?: (listener: AssetChangeListener) => () => void
 }
 
@@ -318,6 +322,21 @@ export class PreviewAssetStore {
   }
 
   async readAssetJson(path: string, liveText?: string | null): Promise<PreviewJsonDocument> {
+    const open = liveText == null ? this.context.getDocument?.(path) : undefined
+    if (open && open.text.length) {
+      const parsed = valueOf(open, open)
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+        throw new Error(`Preview source ${path} must contain a JSON object.`)
+      }
+      let flattened: string | undefined
+      return {
+        path,
+        get text() {
+          return (flattened ??= open.text.toString())
+        },
+        source: parsed as Record<string, unknown>
+      }
+    }
     const text = await this.readAssetText(path, liveText)
     let parsed: unknown
     try {

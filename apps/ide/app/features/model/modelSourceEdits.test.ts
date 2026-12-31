@@ -7,12 +7,14 @@ import {
   serializeGeometryDocument,
   type GeometryDocument
 } from '@salpland/editor-model'
+import { TapeReader } from '@salpland/json-source/tape'
 import { geometryDraft, replay } from './runtime/geometryDraft'
-import { geometryEdits, modelTape } from './modelSourceEdits'
+import { geometryEdits } from './modelSourceEdits'
 
 function setup(source: string) {
   const document = new EditorDocument(source)
-  const tape = modelTape(document)
+  const reader = new TapeReader(document, () => {})
+  const { tape } = reader.shared
   const draft = geometryDraft(parseGeometryDocument(tape.value(0))!)
   return {
     tape,
@@ -131,7 +133,8 @@ it.each([
     return Math.floor((seed / 4294967296) * count)
   }
   const document = new EditorDocument(source)
-  const tape = modelTape(document)
+  const reader = new TapeReader(document, () => {})
+  const { tape } = reader.shared
   const draft = geometryDraft(parseGeometryDocument(tape.value(0))!)
   const text = serializeGeometryDocument
   for (let i = 0; i < 400; i++) {

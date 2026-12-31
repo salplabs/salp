@@ -342,6 +342,25 @@ it('keeps comments and authored spacing inside and between scenes when editing a
   expect(f.resource.source.value).toBe(commented.replace('"Guide"', '"Guides"'))
 })
 
+it('shows an issue while the text next to it is broken', async () => {
+  const f = await renderDialogue(source)
+  // As in the app, where nobody parses the whole file for this studio.
+  f.resource.useParsed(false)
+  const { document } = f.resource
+  const badge = () => {
+    flush()
+    return f.view.container.textContent
+  }
+  expect(badge()).toContain('Valid')
+  const end = document.text.length
+  document.edit({ changes: [{ from: end - 1, to: end, insert: document.text.create('') }] })
+  await f.resource.flush()
+  expect(badge()).toContain('1 issue')
+  document.edit({ changes: [{ from: end - 1, to: end - 1, insert: document.text.create('}') }] })
+  await f.resource.flush()
+  expect(badge()).toContain('Valid')
+})
+
 it.each(['ab', ''])('renames links only once when typing through "%s"', async intermediate => {
   const commands = ['/dialogue change @s a', '/dialogue change @s ab']
   const f = await renderDialogue(

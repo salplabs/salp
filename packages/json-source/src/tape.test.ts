@@ -1,6 +1,6 @@
 import { Strings } from '@salpland/columns'
 import { EditorDocument } from '@salpland/pegea/document'
-import { expect, it } from 'vite-plus/test'
+import { expect, it, vi } from 'vite-plus/test'
 import { Snapshot } from './snapshot'
 import { ARRAY, NONE, STRING, Tape } from './tape'
 
@@ -450,5 +450,33 @@ it('takes the numbers and words that JSON has, and no others', () => {
       expect(tape.isBroken, source).toBe(isBroken)
       if (!isBroken && source === part) expect(tape.value(0)).toBe(value)
     }
+  }
+})
+
+it('updates leading and trailing comments without reparsing the JSON body or invalidating snapshots', () => {
+  const { document, tape, snapshot, edit } = open('/* @omit */\n{"a": 1, "b": [2, 3]}\n// tail')
+  const first = snapshot.read()
+  const wholeReads = vi.spyOn(tape as unknown as { readAll: () => boolean }, 'readAll')
+  try {
+    edit(3, 8, '@import(./base.json)')
+    expect(wholeReads).not.toHaveBeenCalled()
+    expect(tape.isBroken).toBe(false)
+    expect(snapshot.read()).toBe(first)
+    expect(dump(tape)).toEqual(dump(new Tape(document.text, new Strings())))
+
+    edit(document.text.length, document.text.length, ' more')
+    expect(wholeReads).not.toHaveBeenCalled()
+    expect(tape.isBroken).toBe(false)
+    expect(snapshot.read()).toBe(first)
+    expect(dump(tape)).toEqual(dump(new Tape(document.text, new Strings())))
+
+    // Breaking a leading comment still marks the tape broken and recovers cleanly.
+    edit(0, 1, '')
+    expect(tape.isBroken).toBe(true)
+    edit(0, 0, '/')
+    expect(tape.isBroken).toBe(false)
+    expect(dump(tape)).toEqual(dump(new Tape(document.text, new Strings())))
+  } finally {
+    wholeReads.mockRestore()
   }
 })

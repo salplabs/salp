@@ -1,7 +1,6 @@
 import { expect, it } from 'vite-plus/test'
 import { Strings } from '@salpland/columns'
-import { EditorDocument, Text } from '@salpland/pegea/document'
-import { Snapshot, strictValueOf } from './snapshot'
+import { Snapshot } from './snapshot'
 import { Tape } from './tape'
 
 function open(source: string) {
@@ -73,34 +72,4 @@ it('keeps the items before the last one when that is deleted', () => {
   const next = read() as object[]
   expect(next).toEqual([{ a: 1 }, { b: 2 }])
   expect(next[1]).toBe(prior[1])
-})
-
-it('refuses what the game refuses, wherever the comma came from', () => {
-  const PIECES = [',', ', ', '/*,*/', '//,\n', '1', '[2,]', '{}', '"k":1', ']', '}', '', '']
-  let seed = 3
-  const random = (limit: number) => (seed = (seed * 48271) % 2147483647) % limit
-  const strict = (document: EditorDocument) => {
-    try {
-      return { value: strictValueOf(document) }
-    } catch {
-      return null
-    }
-  }
-  const document = new EditorDocument('{"a":[1,{"b":2}],"c":{"d":[3,4]}}')
-  const count = { good: 0, bad: 0 }
-  for (let step = 0; step < 6000; step++) {
-    if (!strict(document) && random(3)) document.history.undo(document, null as never)
-    else {
-      const from = random(document.text.length + 1)
-      const to = Math.min(document.text.length, from + random(3))
-      const insert = Text.of(PIECES[random(PIECES.length)]!)
-      document.edit({ changes: [{ from, to, insert }] })
-    }
-    const now = strict(document)
-    expect(now).toEqual(strict(new EditorDocument(document.text.toString())))
-    count[now ? 'good' : 'bad']++
-  }
-  expect(Math.min(count.good, count.bad)).toBeGreaterThan(500)
-  for (const source of ['1', '"a"', 'null', ' true'])
-    expect(strict(new EditorDocument(source))).toBeNull()
 })

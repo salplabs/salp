@@ -17,9 +17,11 @@ import type {
   McStructureSize,
   McStructureSession
 } from '@salpland/ide-runtime/protocol'
+import { valueOf } from '@salpland/json-source/tape'
 import {
   createProjectBinaryResource,
-  type BinaryResource
+  type BinaryResource,
+  type DocumentResource
 } from '~/workbench/resources/editorResources'
 import type { EditorServices } from '~/workbench/editor/editorDefinitions'
 import type {
@@ -173,6 +175,8 @@ type JigsawFileAccess = {
   resolvePath?: (path: string) => string
   readText: (path: string) => Promise<string>
   parseJsonc: (source: string) => Promise<unknown>
+  /** Read parsed JSON directly from an open document's shared tape, if the file is open. */
+  readOpenJson?: (path: string) => Promise<unknown | undefined>
 }
 
 let structureResourceSequence = 0
@@ -958,7 +962,15 @@ export function acquireJigsawPreviewResource(
       readText: target =>
         services.readText ? services.readText(resolvePath(target)) : unavailable('Reading files')(),
       parseJsonc: async source =>
-        services.parseJsonc ? await services.parseJsonc(source) : JSON.parse(source)
+        services.parseJsonc ? await services.parseJsonc(source) : JSON.parse(source),
+      readOpenJson: async target => {
+        const doc = resources
+          .forPath(resolvePath(target))
+          .find((entry): entry is DocumentResource<unknown> => entry.kind === 'document')
+        if (!doc) return undefined
+        await doc.flush?.()
+        return doc.document.text.length ? valueOf(doc.document, doc.document) : {}
+      }
     }
     resource.applyEdits = async () => false
     resource.resize = async () => false

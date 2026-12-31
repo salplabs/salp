@@ -1,3 +1,4 @@
+import { Tape } from '@salpland/json-source/tape'
 import { Text } from '@salpland/pegea/document'
 import { createResourceCollection } from '../resources/resourceCollection'
 import { describe, expect, it, vi } from 'vitest'
@@ -550,7 +551,7 @@ describe('useIdeWorkspace', () => {
     expect(workspace.resources.forPath('lib/a.ts')).toContain(workspace.getResource('lib/a.ts'))
   })
 
-  it('recovers a shared JSON resource when the workspace parser is bound later', async () => {
+  it('parses JSONC comments on a shared resource immediately via the shared tape', async () => {
     const workspace = useIdeWorkspace([
       { path: 'BP/demo.jsonc', content: '{ /* comment */ "value": 1 }' }
     ])
@@ -563,12 +564,6 @@ describe('useIdeWorkspace', () => {
     )
     expect(resource).toBe(workspace.getResource(document.path))
     await resource.flush()
-    expect(resource.parsed.value).toBeNull()
-
-    workspace.configureDocuments({
-      parseJsonc: source => ({ value: source.includes('1') ? 1 : 0 })
-    })
-    await resource.flush()
 
     expect(resource.parsed.value).toEqual({ value: 1 })
     expect(resource.dirty.value).toBe(false)
@@ -576,45 +571,51 @@ describe('useIdeWorkspace', () => {
   })
 
   it('parses a document only while someone needs more than its text', async () => {
-    const workspace = useIdeWorkspace()
-    const parseJsonc = vi.fn((source: string) => JSON.parse(source))
-    workspace.configureDocuments({ parseJsonc })
-    workspace.openInBackground({ path: 'BP/demo.json', content: '{"value":1}' })
-    const resource = workspace.getResource('BP/demo.json')!
-    const type = (from: number, to: number, text: string) =>
-      resource.document.edit({ changes: [{ from, to, insert: Text.of(text) }] })
-    type(9, 10, '2')
-    await resource.flush()
-    expect(resource.source.value).toBe('{"value":2}')
-    expect(parseJsonc).not.toHaveBeenCalled()
+    const wholeReads = vi.spyOn(Tape.prototype as never as { readAll(): boolean }, 'readAll')
+    const updates = vi.spyOn(Tape.prototype, 'update')
+    try {
+      const workspace = useIdeWorkspace()
+      workspace.openInBackground({ path: 'BP/demo.json', content: '{"value":1}' })
+      const resource = workspace.getResource('BP/demo.json')!
+      const type = (from: number, to: number, text: string) =>
+        resource.document.edit({ changes: [{ from, to, insert: Text.of(text) }] })
+      type(9, 10, '2')
+      await resource.flush()
+      expect(resource.source.value).toBe('{"value":2}')
+      expect(wholeReads).not.toHaveBeenCalled()
 
-    // A structured edit still gets the value of the current text.
-    await resource.transform((_, parsed) => {
-      expect(parsed).toEqual({ value: 2 })
-      return null
-    })
-    type(9, 10, '3')
-    await resource.flush()
+      // A structured edit still gets the value of the current text.
+      await resource.transform((_, parsed) => {
+        expect(parsed).toEqual({ value: 2 })
+        return null
+      })
+      expect(wholeReads).toHaveBeenCalledTimes(1)
+      type(9, 10, '3')
+      await resource.flush()
 
-    const { release } = workspace.resources.acquire(
-      resource.identity,
-      (): DocumentResource<unknown> => {
-        throw new Error('The document has a resource already.')
-      }
-    )
-    expect(resource.snapshot()).toMatchObject({ parsed: null, loading: true })
-    await resource.flush()
-    expect(resource.snapshot()).toMatchObject({ parsed: { value: 3 }, loading: false })
-    type(9, 11, '')
-    await resource.flush()
-    expect(resource.snapshot().sourceError).toBeTruthy()
+      const { release } = workspace.resources.acquire(
+        resource.identity,
+        (): DocumentResource<unknown> => {
+          throw new Error('The document has a resource already.')
+        }
+      )
+      await resource.flush()
+      expect(resource.snapshot()).toMatchObject({ parsed: { value: 3 }, loading: false })
+      expect(wholeReads).toHaveBeenCalledTimes(1)
+      type(9, 11, '')
+      await resource.flush()
+      expect(resource.snapshot().sourceError).toBeTruthy()
 
-    release()
-    const { length } = parseJsonc.mock.calls
-    type(9, 9, '4}')
-    await resource.flush()
-    expect(parseJsonc).toHaveBeenCalledTimes(length)
-    expect(resource.snapshot().sourceError).toBeNull()
+      release()
+      const updatesBefore = updates.mock.calls.length
+      type(9, 9, '4}')
+      await resource.flush()
+      expect(updates).toHaveBeenCalledTimes(updatesBefore)
+      expect(resource.snapshot().sourceError).toBeNull()
+    } finally {
+      wholeReads.mockRestore()
+      updates.mockRestore()
+    }
   })
 
   it('hydrates document metadata from a preview-created source resource', async () => {

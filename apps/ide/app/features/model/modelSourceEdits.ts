@@ -1,6 +1,5 @@
-import { Strings } from '@salpland/columns'
 import { isJsonObject } from '@salpland/json-source'
-import { ARRAY, OBJECT, NONE, Edits, Tape } from '@salpland/json-source/tape'
+import { ARRAY, OBJECT, NONE, Edits, SharedTape, type Tape } from '@salpland/json-source/tape'
 import { jsonEquals } from '@salpland/json-source/jsonEquals'
 import type { Changes, EditorDocument } from '@salpland/pegea/document'
 import {
@@ -14,18 +13,11 @@ import {
   type AnimationDocument
 } from '@salpland/editor-model'
 
-/** One index per open text. The weak key and the document's own listener
- * have the same lifetime, including when a code pane also owns the file. */
-const indexes = new WeakMap<EditorDocument, Tape>()
-export function modelTape(document: EditorDocument) {
-  let tape = indexes.get(document)
-  if (!tape) {
-    const index = new Tape(document.text, new Strings())
-    document.subscribe(({ after, changes }) => index.update(after, changes))
-    indexes.set(document, index)
-    tape = index
-  }
-  return tape
+/** The document's shared tape, caught up to its current text. */
+export function sharedModelTape(document: EditorDocument): Tape {
+  const shared = SharedTape.of(document)
+  shared.catchUp()
+  return shared.tape
 }
 
 /** Walk only a projected, changed branch. Compare model values with each
@@ -34,15 +26,17 @@ function patch(tape: Tape, edits: Edits, entry: number, a: unknown, b: unknown) 
   if (isJsonObject(a) && isJsonObject(b) && tape.kind(entry) === OBJECT) {
     const removed: number[] = []
     const added: [string, unknown][] = []
-    for (const key of new Set([...Object.keys(a), ...Object.keys(b)])) {
-      const before = Object.hasOwn(a, key) ? a[key] : undefined
-      const after = Object.hasOwn(b, key) ? b[key] : undefined
-      if (before === after) continue
+    const visit = (key: string, before: unknown, after: unknown) => {
+      if (before === after) return
       const child = tape.named(entry, key)
       if (child !== NONE && after !== undefined) patch(tape, edits, child, before, after)
       else if (child !== NONE) removed.push(child)
       else if (!jsonEquals(before, after)) added.push([key, after])
     }
+    for (const key in a)
+      if (Object.hasOwn(a, key)) visit(key, a[key], Object.hasOwn(b, key) ? b[key] : undefined)
+    for (const key in b)
+      if (Object.hasOwn(b, key) && !Object.hasOwn(a, key)) visit(key, undefined, b[key])
     // Reuse a vacated slot when a key is renamed or moved. Appending
     // after a removed last child could otherwise strand a comma.
     while (removed.length && added.length) {
@@ -99,7 +93,7 @@ function initial(tape: Tape, value: unknown): Changes {
 
 /** An empty file gets its first value. A broken one stays as it is. */
 function isEmpty(tape: Tape) {
-  if (!tape.count && !tape.text.toString().trim()) return true
+  if (!tape.count && (!tape.text.length || !tape.text.toString().trim())) return true
   if (tape.isBroken) throw new Error('Invalid model source.')
   return false
 }

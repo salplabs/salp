@@ -1,19 +1,19 @@
+import type { Jsonc } from '@salpland/json-source'
 import {
-  type Jsonc,
-  appendJsoncObjectProperty,
-  childPointer,
-  hasJsoncValue,
-  jsoncNodeValue,
-  jsoncObjectKeys,
-  removeJsoncNode,
-  renameJsoncProperty,
-  replaceJsoncValue
-} from '@salpland/json-source'
-import { setJsoncPath } from './jsonc'
+  ARRAY,
+  Edits,
+  NONE,
+  OBJECT,
+  STRING,
+  TapeEditor,
+  type Lines,
+  type Tape
+} from '@salpland/json-source/tape'
+import { setMolangPath } from './jsonc'
 import {
-  applyParticleSprite,
-  applyParticleTemplate,
-  applyParticleUvMode,
+  collectParticleSprite,
+  collectParticleTemplate,
+  collectParticleUvMode,
   type ParticleSpriteLayout,
   type ParticleTemplateRecipe,
   type ParticleUvMode
@@ -28,9 +28,8 @@ import {
 import { writeParticleValue, type ParticleValue } from './values'
 
 /**
- * Every change the studio makes to an effect. Each edit maps authored JSONC
- * text to new text, or `null` when it cannot be represented; comments,
- * unknown components and versioned Molang survive.
+ * Every change the studio makes to an effect. Comments, unknown components and
+ * versioned Molang survive.
  */
 export type ParticleEffectEdit =
   | { kind: 'set'; pointer: string; value: unknown }
@@ -61,153 +60,191 @@ export type ParticleEffectEdit =
 const COMPONENTS = '/particle_effect/components'
 const EVENTS = '/particle_effect/events'
 
+/** Collects a particle edit directly onto `edits` against `tape`. Returns false if it does not fit. */
+export function collectParticleEffectEdits<T extends Lines>(
+  tape: Tape<T>,
+  edits: Edits<T>,
+  edit: ParticleEffectEdit
+): boolean {
+  if (tape.isBroken || !tape.count) return false
+  const editor = new TapeEditor(tape, edits)
+  if (!applyToEditor(editor, edit)) return false
+  editor.flush()
+  return true
+}
+
+/** Applies a particle edit to a closed `Jsonc` file. */
 export function applyParticleEffectEdit(source: Jsonc, edit: ParticleEffectEdit): Jsonc | null {
+  return source.change((tape, edits) => collectParticleEffectEdits(tape, edits, edit))
+}
+
+function applyToEditor<T extends Lines>(editor: TapeEditor<T>, edit: ParticleEffectEdit): boolean {
+  const { tape } = editor
   switch (edit.kind) {
     case 'set':
-      return setJsoncPath(source, edit.pointer, edit.value)
-    case 'unset':
-      return hasJsoncValue(source, edit.pointer) ? removeJsoncNode(source, edit.pointer) : source
+      return setMolangPath(editor, edit.pointer, edit.value)
+    case 'unset': {
+      const entry = tape.find(edit.pointer)
+      return entry === NONE ? true : editor.remove(entry)
+    }
     case 'value':
-      return setJsoncPath(source, edit.pointer, writeParticleValue(edit.value))
+      return setMolangPath(editor, edit.pointer, writeParticleValue(edit.value))
     case 'choice':
-      return switchChoice(source, edit.choice, edit.option)
+      return switchChoice(editor, edit.choice, edit.option)
     case 'addSetting':
-      return addSetting(source, edit.setting)
+      return addSetting(editor, edit.setting)
     case 'removeSetting':
-      return removeSetting(source, edit.setting)
-    case 'removeComponent':
-      return applyParticleEffectEdit(source, {
-        kind: 'unset',
-        pointer: particleComponentPointer(edit.component)
-      })
+      return removeSetting(editor, edit.setting)
+    case 'removeComponent': {
+      const entry = tape.find(particleComponentPointer(edit.component))
+      return entry === NONE ? true : editor.remove(entry)
+    }
     case 'renameEvent':
-      return renameEvent(source, edit.from, edit.to)
+      return renameEvent(editor, edit.from, edit.to)
     case 'uvMode':
-      return applyParticleUvMode(source, edit.mode)
+      return collectParticleUvMode(editor, edit.mode)
     case 'sprite':
-      return applyParticleSprite(source, edit.texture, edit.mode, edit.layout)
+      return collectParticleSprite(editor, edit.texture, edit.mode, edit.layout)
     case 'template':
-      return applyParticleTemplate(source, edit.template, edit.texture, edit.mode, edit.layout)
-    case 'batch': {
-      let result: Jsonc | null = source
-      for (const entry of edit.edits) {
-        result = applyParticleEffectEdit(result, entry)
-        if (result === null) return null
+      return collectParticleTemplate(editor, edit.template, edit.texture, edit.mode, edit.layout)
+    case 'batch':
+      return edit.edits.every(entry => applyToEditor(editor, entry))
+  }
+}
+
+function addSetting<T extends Lines>(editor: TapeEditor<T>, id: string): boolean {
+  const setting = particleSetting(id)
+  if (!setting) return false
+  const { tape } = editor
+  const pointer = particleSettingPointer(setting)
+  if (setting.needs && tape.find(particleComponentPointer(setting.needs)) === NONE) {
+    if (!setMolangPath(editor, particleComponentPointer(setting.needs), {})) return false
+  }
+  if (tape.find(pointer) !== NONE) return true
+  return setMolangPath(editor, pointer, structuredClone(setting.seed))
+}
+
+function removeSetting<T extends Lines>(editor: TapeEditor<T>, id: string): boolean {
+  const setting = particleSetting(id)
+  if (!setting) return false
+  const { tape } = editor
+  const pointer = particleSettingPointer(setting)
+  const entry = tape.find(pointer)
+  if (entry === NONE) return true
+  if (setting.key && setting.component !== 'particle_motion_dynamic') {
+    const component = tape.find(particleComponentPointer(setting.component))
+    if (component !== NONE && tape.kind(component) === OBJECT) {
+      let remaining = 0
+      for (let at = component + 1; at < tape.after(component); at = tape.after(at)) {
+        if (at !== entry) remaining++
       }
-      return result
+      if (remaining === 0) return editor.remove(component)
     }
   }
+  return editor.remove(entry)
 }
 
-function addSetting(source: Jsonc, id: string): Jsonc | null {
-  const setting = particleSetting(id)
-  if (!setting) return null
-  const pointer = particleSettingPointer(setting)
-  let result: Jsonc | null = source
-  if (setting.needs && !hasJsoncValue(result, particleComponentPointer(setting.needs)))
-    result = setJsoncPath(result, particleComponentPointer(setting.needs), {})
-  if (!result || hasJsoncValue(result, pointer)) return result
-  return setJsoncPath(result, pointer, structuredClone(setting.seed))
-}
-
-function removeSetting(source: Jsonc, id: string): Jsonc | null {
-  const setting = particleSetting(id)
-  if (!setting) return null
-  const pointer = particleSettingPointer(setting)
-  if (!hasJsoncValue(source, pointer)) return source
-  const result = removeJsoncNode(source, pointer)
-  if (!result || !setting.key) return result
-  // An empty component does nothing, except physics: without it, start speed is ignored.
-  const component = particleComponentPointer(setting.component)
-  if (setting.component === 'particle_motion_dynamic' || jsoncObjectKeys(result, component).length)
-    return result
-  return removeJsoncNode(result, component)
-}
-
-function switchChoice(source: Jsonc, id: ParticleChoiceId, option: string): Jsonc | null {
+function switchChoice<T extends Lines>(
+  editor: TapeEditor<T>,
+  id: ParticleChoiceId,
+  option: string
+): boolean {
+  const { tape } = editor
   const options = PARTICLE_CHOICES[id]
   const target = options.find(entry => entry.id === option)
-  if (!target) return null
-  const authored = options.filter(entry =>
-    hasJsoncValue(source, particleComponentPointer(entry.component))
-  )
-  if (authored.length === 1 && authored[0] === target) return source
-  let result: Jsonc | null = source
+  if (!target) return false
+  const authored = options
+    .map(entry => ({ entry, at: tape.find(particleComponentPointer(entry.component)) }))
+    .filter(({ at }) => at !== NONE)
+  if (authored.length === 1 && authored[0]!.entry === target) return true
   // Keep the first authored option's position and comments by renaming it.
-  const [current, ...stale] = authored.filter(entry => entry !== target)
-  for (const entry of stale) {
-    result = removeJsoncNode(result, particleComponentPointer(entry.component))
-    if (!result) return null
-  }
+  const [current, ...stale] = authored.filter(({ entry }) => entry !== target)
+  for (const { at } of stale) if (!editor.remove(at)) return false
   const pointer = particleComponentPointer(target.component)
-  if (authored.includes(target)) {
-    return current ? removeJsoncNode(result, particleComponentPointer(current.component)) : result
+  if (authored.some(({ entry }) => entry === target)) {
+    return current ? editor.remove(current.at) : true
   }
-  if (!current) return setJsoncPath(result, pointer, structuredClone(target.seed))
-  const body = jsoncNodeValue(result, particleComponentPointer(current.component))
-  result = renameJsoncProperty(
-    result,
-    particleComponentPointer(current.component),
-    `minecraft:${target.component}`
-  )
-  if (!result) return null
-  if (!body || typeof body !== 'object' || Array.isArray(body))
-    return replaceJsoncValue(result, pointer, structuredClone(target.seed))
-  for (const key of jsoncObjectKeys(result, pointer)) {
+  if (!current) return setMolangPath(editor, pointer, structuredClone(target.seed))
+  editor.rename(current.at, `minecraft:${target.component}`)
+  if (tape.kind(current.at) !== OBJECT) {
+    editor.replace(current.at, structuredClone(target.seed))
+    return true
+  }
+  const kept = new Set<string>()
+  for (let at = current.at + 1; at < tape.after(current.at); at = tape.after(at)) {
+    const key = tape.keyText(at)
     // Neither has a center to face, so the direction is always a vector.
     const facesCenter =
       (target.id === 'point' || target.id === 'custom') &&
       key === 'direction' &&
-      typeof (body as Record<string, unknown>)[key] === 'string'
-    if (target.keys.includes(key) && !facesCenter) continue
-    result = removeJsoncNode(result, childPointer(pointer, key))
-    if (!result) return null
+      tape.kind(at) === STRING
+    if (target.keys.includes(key) && !facesCenter) {
+      kept.add(key)
+      continue
+    }
+    editor.remove(at)
   }
   for (const [key, value] of Object.entries(target.seed)) {
-    if (hasJsoncValue(result, childPointer(pointer, key))) continue
-    result = appendJsoncObjectProperty(result, pointer, key, structuredClone(value))
-    if (!result) return null
+    if (kept.has(key)) continue
+    editor.append(current.at, key, structuredClone(value))
   }
-  return result
+  return true
 }
 
-function renameEvent(source: Jsonc, from: string, to: string): Jsonc | null {
+function renameEvent<T extends Lines>(editor: TapeEditor<T>, from: string, to: string): boolean {
+  const { tape } = editor
   const name = to.trim()
-  if (!name || name === from) return source
-  let result: Jsonc | null = source
-  if (hasJsoncValue(result, childPointer(EVENTS, from))) {
-    result = renameJsoncProperty(result, childPointer(EVENTS, from), name)
-    if (!result) return null
-  }
-  const rewrite = (pointer: string) => {
-    if (!result) return
-    const value = jsoncNodeValue(result, pointer)
-    if (value === from) result = replaceJsoncValue(result, pointer, name)
-    else if (Array.isArray(value) && value.includes(from))
-      result = replaceJsoncValue(
-        result,
-        pointer,
-        value.map(entry => (entry === from ? name : entry))
-      )
-  }
-  for (const owner of ['emitter', 'particle']) {
-    const lifetime = childPointer(COMPONENTS, `minecraft:${owner}_lifetime_events`)
-    rewrite(childPointer(lifetime, 'creation_event'))
-    rewrite(childPointer(lifetime, 'expiration_event'))
-    for (const map of ['timeline', 'travel_distance_events']) {
-      const pointer = childPointer(lifetime, map)
-      for (const key of result ? jsoncObjectKeys(result, pointer) : [])
-        rewrite(childPointer(pointer, key))
+  if (!name || name === from) return true
+  const eventsEntry = tape.find(EVENTS)
+  if (eventsEntry !== NONE && tape.kind(eventsEntry) === OBJECT) {
+    const existing = tape.named(eventsEntry, from)
+    if (existing !== NONE) {
+      if (tape.named(eventsEntry, name) !== NONE) return false
+      editor.rename(existing, name)
     }
-    const looping = childPointer(lifetime, 'looping_travel_distance_events')
-    const loops = result ? jsoncNodeValue(result, looping) : undefined
-    if (Array.isArray(loops))
-      loops.forEach((_, index) => rewrite(childPointer(childPointer(looping, index), 'effects')))
   }
-  const collision = particleComponentPointer('particle_motion_collision', 'events')
-  const events = result ? jsoncNodeValue(result, collision) : undefined
-  if (Array.isArray(events))
-    events.forEach((_, index) => rewrite(childPointer(childPointer(collision, index), 'event')))
-  else if (events) rewrite(childPointer(collision, 'event'))
-  return result
+  const rewriteEntry = (entry: number) => {
+    if (entry === NONE) return
+    const kind = tape.kind(entry)
+    if (kind === STRING) {
+      if (tape.string(entry) === from) editor.replace(entry, name)
+    } else if (kind === ARRAY) {
+      for (let at = entry + 1; at < tape.after(entry); at = tape.after(at)) {
+        if (tape.kind(at) === STRING && tape.string(at) === from) editor.replace(at, name)
+      }
+    }
+  }
+  const components = tape.find(COMPONENTS)
+  if (components === NONE || tape.kind(components) !== OBJECT) return true
+  for (const owner of ['emitter', 'particle']) {
+    const lifetime = tape.named(components, `minecraft:${owner}_lifetime_events`)
+    if (lifetime === NONE || tape.kind(lifetime) !== OBJECT) continue
+    rewriteEntry(tape.named(lifetime, 'creation_event'))
+    rewriteEntry(tape.named(lifetime, 'expiration_event'))
+    for (const mapName of ['timeline', 'travel_distance_events']) {
+      const map = tape.named(lifetime, mapName)
+      if (map === NONE || tape.kind(map) !== OBJECT) continue
+      for (let at = map + 1; at < tape.after(map); at = tape.after(at)) rewriteEntry(at)
+    }
+    const looping = tape.named(lifetime, 'looping_travel_distance_events')
+    if (looping !== NONE && tape.kind(looping) === ARRAY) {
+      for (let at = looping + 1; at < tape.after(looping); at = tape.after(at)) {
+        if (tape.kind(at) === OBJECT) rewriteEntry(tape.named(at, 'effects'))
+      }
+    }
+  }
+  const collision = tape.named(components, 'minecraft:particle_motion_collision')
+  if (collision !== NONE && tape.kind(collision) === OBJECT) {
+    const events = tape.named(collision, 'events')
+    if (events !== NONE) {
+      if (tape.kind(events) === ARRAY) {
+        for (let at = events + 1; at < tape.after(events); at = tape.after(at)) {
+          if (tape.kind(at) === OBJECT) rewriteEntry(tape.named(at, 'event'))
+        }
+      } else if (tape.kind(events) === OBJECT) {
+        rewriteEntry(tape.named(events, 'event'))
+      }
+    }
+  }
+  return true
 }

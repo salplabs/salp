@@ -1,8 +1,7 @@
 import { Strings } from '@salpland/columns'
 import type { EditorDocument } from '@salpland/pegea/document'
-import { commaAfter } from './edits'
 import { SharedTape, type TextEdit } from './sharedTape'
-import { ARRAY, NONE, OBJECT, Tape, type Source } from './tape'
+import { NONE, Tape, type Source } from './tape'
 
 /** So many names that no entry has any more are not worth a new tape. */
 const MOST_NAMES = 1024
@@ -19,8 +18,6 @@ export class Snapshot {
   private end = 0
   private isOneValue = false
   private isOutdated = true
-  /** Whether a list or object ends with a comma, once somebody has asked. */
-  private isLoose: boolean | undefined
 
   constructor(private readonly tape: Tape<Source>) {}
 
@@ -28,6 +25,8 @@ export class Snapshot {
   outdate(): void {
     const { tape } = this
     let { container, first, end, isOneValue } = tape.damage
+    // Trivia-only edits (whitespace or comments outside the root) leave every JSON value intact.
+    if (first === end && !tape.damage.grown) return
     if (this.isOutdated) {
       if (this.container === NONE) return
       if (container !== NONE) {
@@ -73,12 +72,6 @@ export class Snapshot {
     const { tape, container } = this
     if (tape.isBroken || !tape.count) throw new SyntaxError('Incomplete JSONC')
     if (!this.isOutdated) return this.value
-    // Commas can only have changed where something is new.
-    if (this.isLoose !== undefined)
-      this.isLoose =
-        container === NONE || this.isLoose
-          ? this.hasLooseComma(0, tape.count)
-          : this.endsWithComma(container) || this.hasLooseComma(this.first, this.end)
     if (container === NONE) this.value = tape.value(0)
     else {
       const path: number[] = []
@@ -88,29 +81,6 @@ export class Snapshot {
     }
     this.isOutdated = false
     return this.value
-  }
-
-  /** The value of a file that the game accepts. Throws for others that {@link read} still reads. */
-  readStrict(): unknown {
-    const { tape } = this
-    const value = this.read()
-    this.isLoose ??= this.hasLooseComma(0, tape.count)
-    if (this.isLoose || !isContainer(tape, 0)) throw new SyntaxError('Not a Bedrock JSON document')
-    return value
-  }
-
-  private hasLooseComma(first: number, end: number): boolean {
-    for (let at = first; at < end; at++)
-      if (isContainer(this.tape, at) && this.endsWithComma(at)) return true
-    return false
-  }
-
-  private endsWithComma(container: number): boolean {
-    const { tape } = this
-    let last = tape.after(container) - 1
-    if (last === container) return false
-    while (tape.parent(last) !== container) last = tape.parent(last)
-    return commaAfter(tape, container, last) !== NONE
   }
 
   private renew(old: unknown, path: readonly number[], level: number): unknown {
@@ -144,11 +114,6 @@ export class Snapshot {
   }
 }
 
-function isContainer(tape: Tape<Source>, entry: number): boolean {
-  const kind = tape.kind(entry)
-  return kind === OBJECT || kind === ARRAY
-}
-
 /**
  * The value of a document as it was at a version. Shares the tape of whatever else shows the
  * document. Without anything that does, the tape only changes when somebody asks.
@@ -158,19 +123,6 @@ export function valueOf(
   at: Pick<EditorDocument, 'text' | 'version'>,
   edit?: TextEdit
 ): unknown {
-  return snapshotOf(document, at, edit).read()
-}
-
-/** {@link valueOf} the latest version, which has to be a file that the game accepts. */
-export function strictValueOf(document: EditorDocument): unknown {
-  return snapshotOf(document, document).readStrict()
-}
-
-function snapshotOf(
-  document: EditorDocument,
-  at: Pick<EditorDocument, 'text' | 'version'>,
-  edit?: TextEdit
-): Snapshot {
   let shared = SharedTape.of(document)
   const { tape, strings, isLive } = shared
   // Names stay, so a tape that nobody else has starts again once most of them are old ones.
@@ -179,7 +131,8 @@ function snapshotOf(
     shared = SharedTape.of(document)
   }
   // It has gone on already, and does not go back.
-  if (at.version < shared.version) return new Snapshot(new Tape<Source>(at.text, new Strings()))
+  if (at.version < shared.version)
+    return new Snapshot(new Tape<Source>(at.text, new Strings())).read()
   if (at.version > shared.version) shared.catchUp(at, edit)
-  return (shared.snapshot ??= new Snapshot(shared.tape))
+  return (shared.snapshot ??= new Snapshot(shared.tape)).read()
 }

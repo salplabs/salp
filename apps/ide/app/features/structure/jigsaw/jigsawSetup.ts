@@ -1,8 +1,9 @@
-import { Jsonc } from '@salpland/json-source'
+import type { Changes, EditorDocument } from '@salpland/pegea/document'
+import { OBJECT, SharedTape, TapeEditor } from '@salpland/json-source/tape'
 import {
   JIGSAW_FORMAT_VERSION,
   poolPathFor,
-  setJsoncPath,
+  setTapePath,
   SET_ROOT,
   STRUCTURE_ROOT
 } from './jigsawEdits'
@@ -184,38 +185,27 @@ export function matchRarity(spacing: number, separation: number): RarityPreset |
   )
 }
 
-/** Write a definition's root into a file, keeping whatever else it holds. */
-function define(source: string, root: string, fields: Record<string, unknown>): string {
-  if (!source.trim() || /^\s*\{\s*\}\s*$/.test(source))
-    return `${JSON.stringify({ format_version: JIGSAW_FORMAT_VERSION, [root]: fields }, null, 2)}\n`
-  let next = setJsoncPath(new Jsonc(source), ['format_version'], JIGSAW_FORMAT_VERSION)
-  for (const [key, value] of Object.entries(fields)) next = setJsoncPath(next, [root, key], value)
-  return next.source
-}
-
-export function defineStructure(
-  source: string,
+function structureFields(
   identifier: string,
   startPool: string,
   location: LocationPreset
-): string {
-  return define(source, STRUCTURE_ROOT, {
+): Record<string, unknown> {
+  return {
     description: { identifier },
     start_pool: startPool,
     max_depth: 6,
     max_distance_from_center: 80,
     ...Object.fromEntries(locationFields(location).filter(([, value]) => value !== undefined)),
     biome_filters: [{ test: 'has_biome_tag', value: location.biome }]
-  })
+  }
 }
 
-export function defineStructureSet(
-  source: string,
+function structureSetFields(
   identifier: string,
   structures: readonly string[],
   rarity: RarityPreset
-): string {
-  return define(source, SET_ROOT, {
+): Record<string, unknown> {
+  return {
     description: { identifier },
     placement: {
       type: 'minecraft:random_spread',
@@ -225,7 +215,65 @@ export function defineStructureSet(
       spread_type: 'linear'
     },
     structures: structures.map(structure => ({ structure, weight: 1 }))
-  })
+  }
+}
+
+/** Write a definition's root into an open document, keeping whatever else it holds. */
+function defineChanges(
+  document: EditorDocument,
+  root: string,
+  fields: Record<string, unknown>
+): Changes {
+  const { text } = document
+  const shared = SharedTape.of(document)
+  shared.catchUp()
+  const { tape } = shared
+  const isBlank =
+    !text.length ||
+    (!tape.count && !text.toString().trim()) ||
+    (!tape.isBroken && tape.count === 1 && tape.kind(0) === OBJECT && tape.after(0) === 1)
+  if (isBlank) {
+    const content = `${JSON.stringify({ format_version: JIGSAW_FORMAT_VERSION, [root]: fields }, null, 2)}\n`
+    return [{ from: 0, to: text.length, insert: text.create(content) }]
+  }
+  const editor = new TapeEditor(tape)
+  setTapePath(editor, ['format_version'], JIGSAW_FORMAT_VERSION)
+  for (const [key, value] of Object.entries(fields)) setTapePath(editor, [root, key], value)
+  return editor.finish()
+}
+
+export function defineStructureChanges(
+  document: EditorDocument,
+  identifier: string,
+  startPool: string,
+  location: LocationPreset
+): Changes {
+  return defineChanges(document, STRUCTURE_ROOT, structureFields(identifier, startPool, location))
+}
+
+export function defineStructureSetChanges(
+  document: EditorDocument,
+  identifier: string,
+  structures: readonly string[],
+  rarity: RarityPreset
+): Changes {
+  return defineChanges(document, SET_ROOT, structureSetFields(identifier, structures, rarity))
+}
+
+/** Source for a brand-new structure set file. */
+export function newStructureSetSource(
+  identifier: string,
+  structures: readonly string[],
+  rarity: RarityPreset
+): string {
+  return `${JSON.stringify(
+    {
+      format_version: JIGSAW_FORMAT_VERSION,
+      [SET_ROOT]: structureSetFields(identifier, structures, rarity)
+    },
+    null,
+    2
+  )}\n`
 }
 
 export function randomSalt(): number {

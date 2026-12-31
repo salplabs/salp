@@ -1,11 +1,33 @@
 import { describe, expect, it } from 'vite-plus/test'
 import {
-  applyStructuredTransformerEdit,
-  applyTransformerEdit,
   formatTransformerStatement,
+  planTransformerEdit,
   type TransformerCommentSource,
   type TransformerEdit
 } from './transformerComment'
+
+function applyTransformerEdit(
+  source: string,
+  current: TransformerCommentSource | null,
+  edit: TransformerEdit
+): string | null {
+  const change = planTransformerEdit(source, current, edit)
+  return change ? `${source.slice(0, change.from)}${change.insert}${source.slice(change.to)}` : null
+}
+
+function applyStructuredTransformerEdit(
+  source: string,
+  current: TransformerCommentSource | null,
+  edit: Exclude<TransformerEdit, { kind: 'comment' }>
+): { source: string; comment: TransformerCommentSource | null } | null {
+  const change = planTransformerEdit(source, current, edit)
+  return change
+    ? {
+        source: `${source.slice(0, change.from)}${change.insert}${source.slice(change.to)}`,
+        comment: change.comment ?? null
+      }
+    : null
+}
 
 /** What the language server reports for these fixtures. */
 function comment(source: string, names: string[]): TransformerCommentSource {

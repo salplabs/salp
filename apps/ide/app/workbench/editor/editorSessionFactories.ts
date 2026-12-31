@@ -1,3 +1,5 @@
+import type { EditorDocument } from '@salpland/pegea/document'
+import { valueOf } from '@salpland/json-source/tape'
 import {
   createProjectDocumentResource,
   createPreviewResource,
@@ -7,10 +9,22 @@ import {
 import type { EditorSessionFactoryContext, EditorSessionSetup } from './editorDefinitions'
 import { documentPathSuffix, normalizeDocumentPath } from './documentIdentity'
 import { isJsonDocumentPath } from '../lsp/documentPathKinds'
-import { materializeJson } from '@salpland/protocol'
-import { strictValueOf } from '@salpland/json-source/tape'
 
 let previewResourceSequence = 0
+
+export const readJsonDocument = (document: EditorDocument): unknown => valueOf(document, document)
+export const readOptionalJsonDocument = (document: EditorDocument): unknown =>
+  document.text.length ? valueOf(document, document) : null
+
+export type SourceResourceOptions = {
+  load?: (path: string) => Promise<string | undefined>
+  revert?: (path: string) => Promise<string | undefined>
+  /** The file may not exist yet; saving it creates it. */
+  optional?: boolean
+  /** Empty JSON source parses as null instead of an error. */
+  allowEmpty?: boolean
+  readsTextOnly?: boolean
+}
 
 /** Shared helpers for feature-owned session factories registered at composition root. */
 export function createSessionTools(context: EditorSessionFactoryContext) {
@@ -27,30 +41,23 @@ export function createSessionTools(context: EditorSessionFactoryContext) {
       : services.readText
         ? await services.readText(path)
         : undefined
-  // Editor documents are held, edited, cloned and frozen, so they are plain
-  // values: decode the parser's lazy view once.
-  const parseJson = async (source: string) =>
-    services.parseJsonc ? materializeJson(await services.parseJsonc(source)) : JSON.parse(source)
   const sourceResource = (
     path: string,
-    parser = 'text',
-    parse: (source: string) => Promise<unknown> | unknown = source => source,
-    load?: (path: string) => Promise<string | undefined>,
-    revert?: (path: string) => Promise<string | undefined>,
-    /** The file may not exist yet; saving it creates it. */
-    optional = false,
-    readsTextOnly = false
+    kind: 'json' | 'text' = 'text',
+    options: SourceResourceOptions = {}
   ) => {
-    const identity = `document:${parser}:${normalizeDocumentPath(path)}`
-    const handle = acquire(
+    const { load, revert, optional = false, allowEmpty = false, readsTextOnly = false } = options
+    const identity = `document:${kind}:${normalizeDocumentPath(path)}`
+    return acquire(
       identity,
       () => {
         let currentPath = path
         const resource = createProjectDocumentResource<unknown>({
           identity,
           path: () => currentPath,
-          parse: async source => await parse(source),
-          readValue: parser === 'json' ? strictValueOf : undefined,
+          ...(kind === 'json'
+            ? { readValue: optional || allowEmpty ? readOptionalJsonDocument : readJsonDocument }
+            : { parse: async source => source }),
           load: () => (load ?? readExternalText)(currentPath),
           revert: () => (revert ?? readExternalText)(currentPath),
           optional,
@@ -72,7 +79,6 @@ export function createSessionTools(context: EditorSessionFactoryContext) {
       },
       readsTextOnly
     )
-    return handle
   }
   const previewResource = (kind: string, path: string, variant = 'runtime') => {
     const family = `preview:${kind}:${variant}:`
@@ -100,7 +106,7 @@ export function createSessionTools(context: EditorSessionFactoryContext) {
       }
     })
   }
-  return { acquire, sourceResource, previewResource, readExternalText, parseJson, services }
+  return { acquire, sourceResource, previewResource, readExternalText, services }
 }
 
 export function createSession(
@@ -120,18 +126,9 @@ export function createSession(
 export function createFileSession(context: EditorSessionFactoryContext): EditorSessionSetup {
   if (context.tab.kind !== 'file')
     throw new Error('File session factory received another tab kind.')
-  const { sourceResource, parseJson } = createSessionTools(context)
-  const parser = isJsonDocumentPath(context.tab.path) ? 'json' : 'text'
-  const handle = sourceResource(
-    context.tab.path,
-    parser,
-    parser === 'json' ? parseJson : source => source,
-    undefined,
-    undefined,
-    false,
-    true
-  )
-  return { resources: [handle] }
+  const { sourceResource } = createSessionTools(context)
+  const kind = isJsonDocumentPath(context.tab.path) ? 'json' : 'text'
+  return { resources: [sourceResource(context.tab.path, kind, { readsTextOnly: true })] }
 }
 
 export function createAudioSession(context: EditorSessionFactoryContext): EditorSessionSetup {

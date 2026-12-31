@@ -86,62 +86,139 @@ export function formatTransformerStatement(
   return `@${statement.name}${options.length ? `<${options.join(', ')}>` : ''}${args.length ? `(${args.join(', ')})` : ''}`
 }
 
-/** The reported offsets still describe `source` (it has not changed since). */
-export function transformerCommentMatches(
-  source: string,
-  comment: TransformerCommentSource | null
-): boolean {
-  if (!comment) return !source.trimStart().startsWith('/*')
-  return (
-    source.startsWith('/*', comment.start) &&
-    source.endsWith('*/', comment.end) &&
-    comment.statements.every(({ name, start, end }) =>
-      source.slice(start, end).startsWith(`@${name}`)
-    )
-  )
+/** A text read in small slices: either a string or an editor's rope. */
+export type TransformerSource = {
+  readonly length: number
+  slice(from: number, to?: number): string
 }
 
-function lineStart(source: string, offset: number): number {
-  return source.lastIndexOf('\n', offset - 1) + 1
+/** One local replacement for a transformer comment edit, plus updated offsets when structured. */
+export type TransformerTextChange = {
+  readonly from: number
+  readonly to: number
+  readonly insert: string
+  readonly comment?: TransformerCommentSource | null
+}
+
+/** Find the first non-whitespace position without slicing the whole document. */
+function firstNonSpace(source: TransformerSource): number {
+  let at = 0
+  while (at < source.length) {
+    const chunk = source.slice(at, Math.min(source.length, at + 256))
+    const match = /\S/.exec(chunk)
+    if (match) return at + match.index
+    at += chunk.length
+  }
+  return source.length
+}
+
+/** The reported offsets still describe `source` (it has not changed since). */
+export function transformerCommentMatches(
+  source: TransformerSource,
+  comment: TransformerCommentSource | null
+): boolean {
+  if (!comment) {
+    const at = firstNonSpace(source)
+    return source.slice(at, at + 2) !== '/*'
+  }
+  if (comment.start < 0 || comment.end > source.length || comment.end < comment.start + 4)
+    return false
+  const block = source.slice(comment.start, comment.end)
+  if (!block.startsWith('/*') || !block.endsWith('*/')) return false
+  return comment.statements.every(({ name, start, end }) => {
+    if (start < comment.start || end > comment.end) return false
+    return block.slice(start - comment.start, end - comment.start).startsWith(`@${name}`)
+  })
+}
+
+function lineStartOf(source: TransformerSource, offset: number): number {
+  let end = offset
+  while (end > 0) {
+    const from = Math.max(0, end - 256)
+    const nl = source.slice(from, end).lastIndexOf('\n')
+    if (nl >= 0) return from + nl + 1
+    end = from
+  }
+  return 0
+}
+
+function lineEndOf(source: TransformerSource, offset: number): number {
+  let at = offset
+  while (at < source.length) {
+    const chunk = source.slice(at, Math.min(source.length, at + 256))
+    const nl = chunk.indexOf('\n')
+    if (nl >= 0) return at + nl
+    at += chunk.length
+  }
+  return -1
 }
 
 /**
- * Apply an edit to the comment. Returns `null` when the offsets no longer
- * match the source (refresh the comment and try again).
+ * Plan a local replacement for a transformer edit without flattening the whole document.
+ * Returns `null` when the offsets no longer match the source.
  */
-export function applyTransformerEdit(
-  source: string,
+export function planTransformerEdit(
+  source: TransformerSource,
   comment: TransformerCommentSource | null,
   edit: TransformerEdit
-): string | null {
+): TransformerTextChange | null {
   if (!transformerCommentMatches(source, comment)) return null
-  const splice = (start: number, end: number, text: string) =>
-    `${source.slice(0, start)}${text}${source.slice(end)}`
 
   if (edit.kind === 'comment') {
     if (edit.body.includes('*/')) return null
     const text = edit.body.trim() ? `/*${edit.body}*/` : ''
-    if (!comment) return text ? `${text}\n${source}` : source
-    return splice(comment.start, comment.end, text)
+    if (!comment) return { from: 0, to: 0, insert: text ? `${text}\n` : '' }
+    return { from: comment.start, to: comment.end, insert: text }
   }
 
   if (edit.kind === 'add') {
     const text = formatTransformerStatement(edit.statement)
     if (text.includes('*/')) return null
-    if (!comment) return `/* ${text} */\n${source}`
+    const added = { ...edit.statement, ...statementLiterals(edit.statement) }
+    if (!comment) {
+      const insert = `/* ${text} */\n`
+      return {
+        from: 0,
+        to: 0,
+        insert,
+        comment: {
+          start: 0,
+          end: insert.length - 1,
+          statements: [{ ...added, start: 3, end: 3 + text.length }]
+        }
+      }
+    }
     const close = comment.end - 2
     const body = source.slice(comment.start, comment.end)
-    if (body.includes('\n')) {
-      // Block comments: a new ` * @name` line above the closing `*/`.
-      const closeLine = lineStart(source, close)
-      const indent = source.slice(closeLine, close)
-      if (!indent.trim()) return splice(closeLine, closeLine, `${indent}* ${text}\n`)
+    let from = close
+    let insert: string
+    let statementStart: number
+    const closeLine = body.includes('\n') ? lineStartOf(source, close) : -1
+    const indent = closeLine >= 0 ? source.slice(closeLine, close) : ''
+    if (closeLine >= 0 && !indent.trim()) {
+      from = closeLine
+      insert = `${indent}* ${text}\n`
+      statementStart = closeLine + indent.length + 2
+    } else {
+      const before = source.slice(Math.max(0, close - 1), close)
+      const ignores = /^[\s/*]*salp-ignore/m.test(body)
+      const space = ignores ? '\n' : /\s$/.test(before) ? '' : ' '
+      insert = `${space}${text} `
+      statementStart = close + space.length
     }
-    const before = source.slice(0, close)
-    // The text after a `salp-ignore` is its reason, so a statement needs its own line.
-    const ignores = /^[\s/*]*salp-ignore/m.test(body)
-    const space = ignores ? '\n' : /\s$/.test(before) ? '' : ' '
-    return splice(close, close, `${space}${text} `)
+    return {
+      from,
+      to: from,
+      insert,
+      comment: {
+        start: comment.start,
+        end: comment.end + insert.length,
+        statements: [
+          ...comment.statements,
+          { ...added, start: statementStart, end: statementStart + text.length }
+        ]
+      }
+    }
   }
 
   if (!comment) return null
@@ -150,59 +227,68 @@ export function applyTransformerEdit(
 
   if (edit.kind === 'set') {
     const text = formatTransformerStatement(edit.statement, statement)
-    return text.includes('*/') ? null : splice(statement.start, statement.end, text)
+    if (text.includes('*/')) return null
+    const delta = text.length - (statement.end - statement.start)
+    const statements = comment.statements.map((entry, index) => ({
+      ...entry,
+      ...(index === edit.index
+        ? { ...edit.statement, ...statementLiterals(edit.statement, statement) }
+        : {}),
+      start: entry.start + (index > edit.index ? delta : 0),
+      end: entry.end + (index >= edit.index ? delta : 0)
+    }))
+    return {
+      from: statement.start,
+      to: statement.end,
+      insert: text,
+      comment: { start: comment.start, end: comment.end + delta, statements }
+    }
   }
 
   // Remove an empty directive-only comment, preserving any documentation.
   const remainder =
     source.slice(comment.start + 2, statement.start) + source.slice(statement.end, comment.end - 2)
   if (comment.statements.length === 1 && /^[\s*]*$/.test(remainder)) {
-    const after = source.slice(comment.end).match(/^[ \t]*\r?\n/)?.[0].length ?? 0
-    return splice(comment.start, comment.end + after, '')
+    const afterEnd = lineEndOf(source, comment.end)
+    const afterChunk = source.slice(
+      comment.end,
+      afterEnd === -1 ? Math.min(source.length, comment.end + 64) : afterEnd + 1
+    )
+    const after = afterChunk.match(/^[ \t]*\r?\n/)?.[0].length ?? 0
+    return { from: comment.start, to: comment.end + after, insert: '', comment: null }
   }
-  const start = lineStart(source, statement.start)
-  const lineEnd = source.indexOf('\n', statement.end)
+  const start = lineStartOf(source, statement.start)
+  const lineEnd = lineEndOf(source, statement.end)
   const prefix = source.slice(start, statement.start)
   const suffix = source.slice(statement.end, lineEnd === -1 ? source.length : lineEnd)
+  let from: number
+  let to: number
   // A statement on its own ` * @name` line takes the line with it.
-  if (/^\s*\*?\s*$/.test(prefix) && suffix.trim() === '' && lineEnd !== -1)
-    return splice(start, lineEnd + 1, '')
-  const trailing = source.slice(statement.end).match(/^[ \t]*/)?.[0].length ?? 0
-  return splice(statement.start, statement.end + trailing, '')
-}
-
-/**
- * Structured controls know exactly what they wrote. Advance their source
- * ranges locally instead of waiting for a language-server round trip between
- * edits. Free-form comment edits still use the server parser.
- */
-export function applyStructuredTransformerEdit(
-  source: string,
-  comment: TransformerCommentSource | null,
-  edit: Exclude<TransformerEdit, { kind: 'comment' }>
-): { source: string; comment: TransformerCommentSource | null } | null {
-  const next = applyTransformerEdit(source, comment, edit)
-  if (next === null) return null
-  const delta = next.length - source.length
-  let statements = comment?.statements ?? []
-  const start = comment?.start ?? 0
-  const end = comment ? comment.end + delta : delta - 1
-  if (edit.kind === 'add') {
-    const text = formatTransformerStatement(edit.statement)
-    const at = next.lastIndexOf(text, end - 2)
-    const added = { ...edit.statement, ...statementLiterals(edit.statement) }
-    statements = [...statements, { ...added, start: at, end: at + text.length }]
+  if (/^\s*\*?\s*$/.test(prefix) && suffix.trim() === '' && lineEnd !== -1) {
+    from = start
+    to = lineEnd + 1
   } else {
-    if (end < start + 4 || !next.startsWith('/*', start)) return { source: next, comment: null }
-    statements = statements.map((statement, index) => ({
-      ...statement,
-      ...(edit.kind === 'set' && index === edit.index
-        ? { ...edit.statement, ...statementLiterals(edit.statement, statement) }
-        : {}),
-      start: statement.start + (index > edit.index ? delta : 0),
-      end: statement.end + (index >= edit.index ? delta : 0)
-    }))
-    if (edit.kind === 'remove') statements.splice(edit.index, 1)
+    const trailingChunk = source.slice(
+      statement.end,
+      lineEnd === -1 ? Math.min(source.length, statement.end + 64) : lineEnd
+    )
+    const trailing = trailingChunk.match(/^[ \t]*/)?.[0].length ?? 0
+    from = statement.start
+    to = statement.end + trailing
   }
-  return { source: next, comment: { start, end, statements } }
+  const delta = -(to - from)
+  const end = comment.end + delta
+  const statements = comment.statements
+    .map((entry, index) => ({
+      ...entry,
+      start: entry.start + (index > edit.index ? delta : 0),
+      end: entry.end + (index >= edit.index ? delta : 0)
+    }))
+    .filter((_, index) => index !== edit.index)
+  return {
+    from,
+    to,
+    insert: '',
+    comment: end < comment.start + 4 ? null : { start: comment.start, end, statements }
+  }
 }

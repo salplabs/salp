@@ -217,6 +217,11 @@ export type DocumentResource<T> = Omit<
       update: (source: string, parsed: T | null) => string | null | Promise<string | null>,
       options?: DocumentTransformOptions
     ): Promise<boolean>
+    /** Apply small text changes evaluated against the live document inside its mutation queue. Null refuses an edit. */
+    edit(
+      collect: (document: EditorDocument) => Changes | null | Promise<Changes | null>,
+      options?: DocumentTransformOptions
+    ): Promise<boolean>
     canStageSource(expectedRevision: number): boolean
     stageSource(
       next: string | Changes,
@@ -339,8 +344,8 @@ export type DocumentResourceOptions<T> = {
   readonly?: () => boolean
   identity: string
   sourcePath?: string | (() => string)
-  parse: (source: string, signal?: AbortSignal) => Promise<T>
-  /** What `parse` makes of the latest text without reading all of it. Throws if it can't. */
+  parse?: (source: string, signal?: AbortSignal) => Promise<T>
+  /** Read the parsed value incrementally from the document's shared structure. */
   readValue?: (document: EditorDocument) => T
   historyLimit?: number
   onOverlay?: (
@@ -365,8 +370,7 @@ export type ProjectDocumentResourceOptions<T> = {
   readonly?: () => boolean
   identity: string
   path: () => string
-  parse: (source: string, signal?: AbortSignal) => Promise<T>
-  /** What `parse` makes of the latest text without reading all of it. Throws if it can't. */
+  parse?: (source: string, signal?: AbortSignal) => Promise<T>
   readValue?: (document: EditorDocument) => T
   initialSource?: string
   initialDirty?: boolean

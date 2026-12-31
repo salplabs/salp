@@ -1,6 +1,5 @@
 import { createMemo, createSignal, runWithOwner } from '@solidjs/signals'
 import { isReadonlyResourcePath } from '../resources/resourceAccess'
-import { materializeJson } from '@salpland/protocol'
 import {
   WorkspaceController,
   hasUnsavedResourceChanges,
@@ -22,6 +21,7 @@ import { isSourceDocumentTab, type IdeTab, type IdeSourceDocumentTab } from './i
 import type { TabStateStore } from './tabState'
 import { documentPathSuffix, normalizeDocumentPath, sameDocumentPath } from './documentIdentity'
 import { languageFromPath } from '../codeEditor/editorLanguage'
+import { valueOf } from '@salpland/json-source/tape'
 import { isJsonDocumentPath } from '../lsp/documentPathKinds'
 import { TabHost } from './tabHost'
 import {
@@ -166,14 +166,6 @@ export function useIdeWorkspace(initial?: EditorDocumentInput[], options?: IdeWo
     >
   ): void {
     Object.assign(documentServices, services)
-    if (!services.parseJsonc) return
-    // Documents may be opened before the project parser is bound. Reparse the
-    // resource's current source without resetting its history or clean pointer.
-    for (const document of listDocuments()) {
-      if (!isJsonDocumentPath(document.path)) continue
-      const resource = getResource(document.path)
-      if (resource) void resource.load(resource.snapshot().source, false)
-    }
   }
 
   function openDocument(input: EditorDocumentInput, activate = true): EditorDocument {
@@ -203,14 +195,9 @@ export function useIdeWorkspace(initial?: EditorDocumentInput[], options?: IdeWo
         readonly: () => input.readonly === true,
         initialSource: input.content,
         initialDirty: input.dirty ?? false,
-        // Editors hold, edit, clone and freeze documents: decode the parser's
-        // lazy view into plain values once.
-        parse: async source =>
-          parser() === 'json'
-            ? ownedServices.parseJsonc
-              ? materializeJson(await ownedServices.parseJsonc(source))
-              : JSON.parse(source)
-            : source,
+        ...(parser() === 'json'
+          ? { readValue: doc => valueOf(doc, doc) }
+          : { parse: async source => source }),
         path: resourcePath,
         services: ownedServices
       })

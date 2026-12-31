@@ -1,4 +1,4 @@
-import { Jsonc, appendJsoncArrayItem } from '@salpland/json-source'
+import { Jsonc, appendJsoncArrayItem, jsoncNodeValue } from '@salpland/json-source'
 import {
   appendFlipbookFileEntry,
   normalizeTexturePath,
@@ -25,10 +25,12 @@ export function createFlipbookEntry(input: NormalizedTextureCreateInput): Flipbo
 export async function appendFlipbookTextureSource(
   source: string | null,
   entry: FlipbookEntry,
-  parseJsonc: ParseJsonc
+  parseJsonc?: ParseJsonc
 ): Promise<string> {
   if (source == null) return appendFlipbookFileEntry(null, entry, parseJsonc)
-  const parsed = await parseJsonc(source)
+  const file = new Jsonc(source)
+  const parsed = jsoncNodeValue(file, '')
+  if (parsed === undefined) throw new Error('Invalid flipbook_textures.json.')
   if (!Array.isArray(parsed)) throw new Error('flipbook_textures.json must contain an array.')
   if (
     parsed.some(
@@ -48,7 +50,7 @@ export async function appendFlipbookTextureSource(
     throw new Error(`Flipbook atlas tile already exists: ${entry.atlas_tile}`)
   }
   return (
-    appendJsoncArrayItem(new Jsonc(source), '', entry) ??
+    appendJsoncArrayItem(file, '', entry) ??
     (() => {
       throw new Error('Could not add the flipbook entry.')
     })()

@@ -15,6 +15,8 @@ type FlipbookResolveQuery = {
   }) => Promise<string[]>
   readText: (path: string) => Promise<string>
   parseJsonc?: (source: string) => unknown | Promise<unknown>
+  /** Read parsed JSON directly from an open document's shared tape, if already open. */
+  readOpenJson?: (path: string) => unknown | Promise<unknown>
 }
 
 type FlipbookResolveResult = {
@@ -79,6 +81,8 @@ export async function resolveFlipbookForTexture(
   const files = await Promise.all(
     [...new Set(jsonPaths)].map(async jsonPath => {
       try {
+        const open = query.readOpenJson ? await query.readOpenJson(jsonPath) : undefined
+        if (Array.isArray(open)) return { jsonPath, entries: open as FlipbookEntry[] }
         const source = await query.readText(jsonPath)
         return { jsonPath, entries: await parseFlipbookFile(source, query.parseJsonc) }
       } catch {
