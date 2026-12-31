@@ -10,6 +10,8 @@ const STUDIOS = [
   ['form', 'studio_form']
 ]
 const OPENING_MS = 500
+/** When a drag rests, the studio traces the effect again. Every step waits until that is over. */
+const TRACED_MS = 400
 const SWITCH = 'switch between two studios'
 const DRAG = 'drag a number in a studio'
 export const STUDIO_ACTIONS = [
@@ -90,7 +92,7 @@ export async function measureStudios(page) {
       '[data-slot=number-scrub-field] .cursor-ew-resize, .salp-number-scrub-handle'
     )
     await mouse('down', [x, y], { button: 'left', clickCount: 1 })
-    await run(DRAG, 30, 60, index =>
+    await run(DRAG, 30, TRACED_MS, index =>
       mouse('move', [x + 10 + (index % 20) * 2, y], { button: 'left', buttons: 1 })
     )
     await mouse('up', [x, y], { button: 'left', clickCount: 1 })
