@@ -4,6 +4,7 @@ import {
   createEffect,
   createMemo,
   createProjection,
+  createRenderEffect,
   createSignal,
   For,
   onSettled,
@@ -130,6 +131,17 @@ function readHierarchy<T>(items: readonly T[], levelOf?: (item: T) => number | u
     hierarchy.positions[row] = ++hierarchy.counts[parent + 1]!
   }
   return hierarchy
+}
+
+type Attributes = Record<string, string | number | undefined>
+/** Writes the attributes that differ from `before`. Those that are undefined go away. */
+function writeAttributes(element: Element, next: Attributes, before: Attributes = {}) {
+  for (const name in next) {
+    const value = next[name]
+    if (value === before[name]) continue
+    if (value === undefined) element.removeAttribute(name)
+    else element.setAttribute(name, String(value))
+  }
 }
 
 const ariaState = (state: boolean | undefined) =>
@@ -689,9 +701,7 @@ export function VirtualTree<T>(props: VirtualTreeProps<T>) {
     const shown = () => index() >= 0
     // A hidden row keeps what it showed last.
     const item = createMemo<T>(before => (shown() ? items()[index()]! : before!))
-    const expanded = () => props.rowExpanded?.(item())
     const look = () => looks[row.slot] ?? 0
-    const isTabStop = createMemo(() => (look() & TAB_STOP) !== 0)
     const isSelected = createMemo(() => (look() & SELECTED) !== 0)
     const isFocused = createMemo(() => (look() & FOCUSED) !== 0)
     const hint = props.rowTooltip
@@ -701,24 +711,15 @@ export function VirtualTree<T>(props: VirtualTreeProps<T>) {
           }
         })
       : undefined
-    return (
+    let self!: HTMLDivElement
+    const view = (
       <div
-        ref={hint ?? (() => {})}
+        ref={(node: HTMLDivElement) => {
+          self = node
+          hint?.(node)
+        }}
         role="treeitem"
-        hidden={!shown()}
-        tabindex={isTabStop() ? 0 : -1}
-        aria-level={hierarchy().levels[index()]}
-        aria-posinset={hierarchy().positions[index()]}
-        aria-setsize={shown() ? hierarchy().counts[hierarchy().parents[index()]! + 1] : undefined}
-        aria-expanded={ariaState(expanded())}
-        aria-selected={selectable(item()) ? (isSelected() ? 'true' : 'false') : undefined}
-        aria-disabled={props.rowDisabled?.(item()) ? 'true' : undefined}
-        data-tree-key={shown() ? props.itemKey(item()) : undefined}
-        data-index={index()}
         data-sidebar-row=""
-        data-selected={isSelected() ? '' : undefined}
-        data-focused={isFocused() ? '' : undefined}
-        data-moved={look() & MOVED ? '' : undefined}
         class={classes(
           'salp-virtual-tree-row group/tree-item absolute inset-x-0 min-w-0 outline-none [contain:layout_style] [&[hidden]]:hidden',
           props.rowClass
@@ -741,6 +742,33 @@ export function VirtualTree<T>(props: VirtualTreeProps<T>) {
         })}
       </div>
     )
+    // Scrolling gives an element to another row, which changes most of these. As attributes of the
+    // element above, each would read the row and its place for itself.
+    createRenderEffect(
+      () => {
+        const at = index()
+        const entry = item()
+        const bits = look()
+        const { levels, parents, positions, counts } = hierarchy()
+        return {
+          hidden: at < 0 ? '' : undefined,
+          tabindex: bits & TAB_STOP ? 0 : -1,
+          'aria-level': levels[at],
+          'aria-posinset': positions[at],
+          'aria-setsize': at < 0 ? undefined : counts[parents[at]! + 1],
+          'aria-expanded': ariaState(props.rowExpanded?.(entry)),
+          'aria-selected': selectable(entry) ? ariaState((bits & SELECTED) !== 0) : undefined,
+          'aria-disabled': props.rowDisabled?.(entry) ? 'true' : undefined,
+          'data-tree-key': at < 0 ? undefined : props.itemKey(entry),
+          'data-index': at,
+          'data-selected': bits & SELECTED ? '' : undefined,
+          'data-focused': bits & FOCUSED ? '' : undefined,
+          'data-moved': bits & MOVED ? '' : undefined
+        }
+      },
+      (next, before) => writeAttributes(self, next, before)
+    )
+    return view
   }
 
   return (
