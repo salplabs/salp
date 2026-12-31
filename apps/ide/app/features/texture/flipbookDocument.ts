@@ -3,17 +3,6 @@ import { ARRAY, Edits, NONE, SharedTape, type Lines, type Tape } from '@salplabs
 import type { Changes, EditorDocument } from '@salplabs/pegea/document'
 import { serializeFlipbookFile, type FlipbookEntry } from '@salplabs/editor-texture/flipbook-file'
 
-const FLIPBOOK_FIELDS = [
-  'flipbook_texture',
-  'atlas_tile',
-  'atlas_index',
-  'atlas_tile_variant',
-  'ticks_per_frame',
-  'frames',
-  'replicate',
-  'blend_frames'
-] as const
-
 /**
  * Writes fields of one entry of a `flipbook_textures.json`, open or not. One that is `undefined`
  * goes away. All others stay, also those that Salp doesn't know, with comments and formatting.
@@ -31,21 +20,18 @@ export function updateFlipbookEntry<T extends Lines>(
 }
 
 /**
- * Small text changes to make an entry of an open file the given one. The entry may have moved from
- * `entryIndex` since it was read, but it still names the same texture.
+ * Small text changes that write fields of a texture's entry in an open file. The entry may have
+ * moved from `entryIndex` since it was read.
  */
 export function updateFlipbookEntryChanges(
   document: EditorDocument,
+  texture: string,
   entryIndex: number,
-  nextEntry: FlipbookEntry
+  fields: Partial<FlipbookEntry>
 ): Changes {
   const tape = flipbookTape(document)
   const edits = new Edits(tape)
-  updateFlipbookEntry(
-    edits,
-    indexOfTexture(tape, nextEntry.flipbook_texture, entryIndex),
-    Object.fromEntries(FLIPBOOK_FIELDS.map(field => [field, nextEntry[field]]))
-  )
+  updateFlipbookEntry(edits, indexOfTexture(tape, texture, entryIndex), fields)
   return edits.finish()
 }
 

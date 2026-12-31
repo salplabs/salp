@@ -105,6 +105,41 @@ it('finds its entry again after somebody added one above it', async () => {
   expect(entriesOf(flipbooks)).toEqual([LAVA, { ...STONE, ticks_per_frame: 7 }])
 })
 
+it('leaves fields alone that somebody else changed in its entry', async () => {
+  const { studio, flipbooks } = await openStudio({ ...STONE, blend_frames: false })
+  await vi.waitFor(() => {
+    flushSignals()
+    expect(studio.flipbook()?.entryIndex).toBe(0)
+  })
+  const { document } = flipbooks
+  const typed = JSON.stringify([{ ...STONE, atlas_tile: 'rock', frames: [1, 0] }])
+  const changes = [{ from: 0, to: document.text.length, insert: document.text.create(typed) }]
+  document.edit({ changes })
+  studio.editFlipbook({ ticks_per_frame: 7 })
+  await studio.flush()
+  const entry = { ...STONE, atlas_tile: 'rock', ticks_per_frame: 7, frames: [1, 0] }
+  expect(entriesOf(flipbooks)).toEqual([entry])
+
+  studio.editFlipbook({ frames: undefined })
+  await studio.flush()
+  expect(entriesOf(flipbooks)).toEqual([{ ...STONE, atlas_tile: 'rock', ticks_per_frame: 7 }])
+})
+
+it('writes a refused edit together with the next one', async () => {
+  const { studio, flipbooks } = await openStudio(STONE)
+  await vi.waitFor(() => {
+    flushSignals()
+    expect(studio.flipbook()?.heuristic).toBe(false)
+  })
+  typeBeforeNextWrite(flipbooks)
+  studio.editFlipbook({ ticks_per_frame: 7 })
+  await studio.flush()
+  expect(entriesOf(flipbooks)).toEqual([STONE])
+  studio.editFlipbook({ blend_frames: false })
+  await studio.flush()
+  expect(entriesOf(flipbooks)).toEqual([{ ...STONE, ticks_per_frame: 7, blend_frames: false }])
+})
+
 it('keeps text unsaved that somebody typed while a write was being made', async () => {
   const { studio, flipbooks } = await openStudio(STONE)
   await vi.waitFor(() => {

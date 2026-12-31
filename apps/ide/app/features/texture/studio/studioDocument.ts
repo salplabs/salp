@@ -308,6 +308,8 @@ export function createStudioDocument(options: StudioDocumentOptions) {
   const layerWriteGen = new WeakMap<TextureResource, number>()
   let releaseLayerSync: (() => void) | null = null
   let flipbookWrite: Promise<void> = Promise.resolve()
+  /** Fields of the texture's flipbook entry that were edited here and aren't in the file yet. */
+  let unwrittenFields: Partial<FlipbookEntry> = {}
 
   function bumpLayerGen(resource: TextureResource): number {
     const next = (layerWriteGen.get(resource) ?? 0) + 1
@@ -394,12 +396,9 @@ export function createStudioDocument(options: StudioDocumentOptions) {
         .filter((id): id is string => !!id && ids.includes(id))
         .map(id => ids.indexOf(id))
       const added = ids.flatMap((id, index) => (previous.includes(id) ? [] : [index]))
-      const edited: ResolvedFlipbook = {
-        ...resolved,
-        entry: { ...resolved.entry, frames: [...kept, ...added] }
-      }
-      setFlipbook(edited)
-      writeEntry(resource, edited)
+      const frames = [...kept, ...added]
+      setFlipbook({ ...resolved, entry: { ...resolved.entry, frames } })
+      writeEntry(resource, resolved, { frames })
       return
     }
     if (ids.length < 2) return
@@ -425,24 +424,30 @@ export function createStudioDocument(options: StudioDocumentOptions) {
   }
 
   /**
-   * Queue a write of the texture's flipbook entry. It writes the entry as it is
-   * when it runs, so edits queued in between all land; after a texture set
-   * switched maps it writes `edited`, the entry it was queued for.
+   * Queue a write of edited fields of the texture's flipbook entry. Only these are written, as
+   * somebody may have changed others in the file. One write takes all that wait by then.
    */
-  function writeEntry(resource: TextureResource, edited: ResolvedFlipbook) {
-    const context = options.context()
-    if (!context) return
-    const owner = bound
+  function writeEntry(
+    resource: TextureResource,
+    { jsonPath, entryIndex, entry }: ResolvedFlipbook,
+    patch: Partial<FlipbookEntry>
+  ) {
+    if (!options.context()) return
+    // Each map of a texture set has its own.
+    const unwritten = Object.assign(unwrittenFields, patch)
     flipbookWrite = flipbookWrite
       .then(async () => {
-        const latest = bound === owner ? untrack(flipbook) : edited
-        if (!latest || latest.heuristic) return
-        const target = resource.setFlipbookDocument(latest.jsonPath)
+        const fields = { ...unwritten }
+        const target = resource.setFlipbookDocument(jsonPath)
         if (!target) return
         await target.flushEdits()
-        await target.edit(doc => updateFlipbookEntryChanges(doc, latest.entryIndex, latest.entry), {
-          allowInvalid: true
-        })
+        const isWritten = await target.edit(
+          doc => updateFlipbookEntryChanges(doc, entry.flipbook_texture, entryIndex, fields),
+          { allowInvalid: true }
+        )
+        if (isWritten)
+          for (const key of Object.keys(fields) as (keyof FlipbookEntry)[])
+            if (unwritten[key] === fields[key]) delete unwritten[key]
         cleanIfSaved(target)
       })
       .catch(() => {
@@ -509,9 +514,8 @@ export function createStudioDocument(options: StudioDocumentOptions) {
     const entry: FlipbookEntry = { ...resolved.entry, ...patch }
     for (const key of Object.keys(entry) as (keyof FlipbookEntry)[])
       if (entry[key] === undefined) delete entry[key]
-    const edited: ResolvedFlipbook = { ...resolved, entry }
-    setFlipbook(edited)
-    writeEntry(resource, edited)
+    setFlipbook({ ...resolved, entry })
+    writeEntry(resource, resolved, patch)
   }
 
   /** Add an entry for a texture whose strip only looks like a flipbook. */
@@ -743,6 +747,7 @@ export function createStudioDocument(options: StudioDocumentOptions) {
         })
       }
       setFlipbook(null)
+      unwrittenFields = {}
       flipbookFrames = null
       void load()
     })

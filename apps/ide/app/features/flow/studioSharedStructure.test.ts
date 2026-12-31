@@ -292,8 +292,7 @@ describe('shared tape across every studio', () => {
     expect(wholeReads).toHaveBeenCalledTimes(1)
     updates.mockClear()
 
-    const changes = updateFlipbookEntryChanges(document, 0, {
-      flipbook_texture: 'textures/blocks/lava',
+    const changes = updateFlipbookEntryChanges(document, 'textures/blocks/lava', 0, {
       atlas_tile: 'lava_still',
       ticks_per_frame: 15,
       frames: [0, 1]
