@@ -106,6 +106,32 @@ describe('application windows', () => {
   })
 })
 
+it('keeps the filter and the collapsed navigation while its owner changes', async () => {
+  const [owner, setOwner] = createSignal({ isOpen: true })
+  render(() => (
+    <SidebarWindow
+      open={owner().isOpen}
+      title="Settings"
+      value={null}
+      onValueChange={() => {}}
+      onOpenChange={() => {}}
+      elements={[{ type: 'item', id: 'editor', label: 'Editor' }]}
+    >
+      <p>Page</p>
+    </SidebarWindow>
+  ))
+  flush()
+  const filter = () => screen.findByRole('textbox', { name: 'Filter navigation' })
+  fireEvent.input(await filter(), { target: { value: 'edit' } })
+  setOwner({ isOpen: true })
+  flush()
+  expect(((await filter()) as HTMLInputElement).value).toBe('edit')
+  fireEvent.click(screen.getByRole('button', { name: 'Collapse sidebar' }))
+  setOwner({ isOpen: true })
+  flush()
+  expect(screen.queryByRole('button', { name: 'Expand sidebar' })).not.toBeNull()
+})
+
 it('runs Mod+Enter only for this window and respects blocked, busy and handled keys', async () => {
   const primary = vi.fn()
   let setBusy!: (value: boolean) => unknown
