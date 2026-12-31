@@ -1,5 +1,5 @@
 //! The two entropy codes of a block: Huffman for literals, FSE for the rest.
-use crate::bits::{word, Bits};
+use crate::bits::{word, Bits, Loaded};
 use crate::{Result, CORRUPT, TRUNCATED};
 use std::ops::Range;
 
@@ -145,31 +145,36 @@ impl<const N: usize> Fse<N> {
     }
 }
 
-/// Where a stream is in a table.
-pub(crate) struct State<'a> {
-    entries: &'a [Entry],
+/// Where a stream is in a table of `N` states, a power of two.
+pub(crate) struct State<'a, const N: usize> {
+    entries: &'a [Entry; N],
     entry: Entry,
 }
 
-impl<'a> State<'a> {
-    pub(crate) fn new<const N: usize>(table: &'a Fse<N>, bits: &mut Bits<'_>) -> Self {
+impl<'a, const N: usize> State<'a, N> {
+    pub(crate) fn new(table: &'a Fse<N>, bits: &mut Bits<'_>) -> Self {
         Self::at(&table.entries, table.log.unwrap_or(0), bits)
     }
 
-    fn at(entries: &'a [Entry], log: u32, bits: &mut Bits<'_>) -> Self {
+    fn at(entries: &'a [Entry; N], log: u32, bits: &mut Bits<'_>) -> Self {
         let entry = entries[bits.read(log) as usize];
         Self { entries, entry }
     }
 
     #[inline(always)]
-    pub(crate) fn value(&self, bits: &mut Bits<'_>) -> usize {
-        self.entry.base as usize + bits.read(u32::from(self.entry.extra)) as usize
+    pub(crate) fn value(&self, bits: &mut Loaded) -> usize {
+        self.entry.base as usize + bits.read(self.entry.extra)
     }
 
     #[inline(always)]
-    pub(crate) fn advance(&mut self, bits: &mut Bits<'_>) {
-        let next = bits.read(u32::from(self.entry.next_bits)) as usize;
-        self.entry = self.entries[usize::from(self.entry.next) + next];
+    pub(crate) fn advance(&mut self, bits: &mut Loaded) {
+        self.enter(bits.read(self.entry.next_bits));
+    }
+
+    #[inline(always)]
+    fn enter(&mut self, next: usize) {
+        // Always below `N`; the mask spares the check.
+        self.entry = self.entries[(usize::from(self.entry.next) + next) % N];
     }
 }
 
@@ -430,7 +435,8 @@ fn compressed_weights(source: &[u8], weights: &mut [u8; 256]) -> Result<usize> {
         let turn = count % 2;
         weights[count] = states[turn].entry.base as u8;
         count += 1;
-        states[turn].advance(&mut bits);
+        let next = bits.read(u32::from(states[turn].entry.next_bits));
+        states[turn].enter(next as usize);
         if bits.overrun() {
             weights[count] = states[1 - turn].entry.base as u8;
             return Ok(count + 1);

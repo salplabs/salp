@@ -20,6 +20,24 @@ pub(crate) fn word(bytes: &[u8], at: usize) -> [u8; 8] {
     }
 }
 
+/// Bits a [`Bits`] loaded at once.
+pub(crate) struct Loaded {
+    /// The next bit is the highest one.
+    bits: u64,
+    read: u32,
+}
+
+impl Loaded {
+    #[inline(always)]
+    pub(crate) fn read(&mut self, count: u8) -> usize {
+        // Two shifts, because one by 64 for no bits would overflow.
+        let value = self.bits >> 1 >> (63 - count);
+        self.bits <<= count;
+        self.read += u32::from(count);
+        value as usize
+    }
+}
+
 /// A stream read from its last bit to its first.
 pub(crate) struct Bits<'a> {
     /// The frame up to and beyond the stream: loads may run past its end.
@@ -65,6 +83,24 @@ impl<'a> Bits<'a> {
     #[inline(always)]
     pub(crate) fn skip(&mut self, count: usize) {
         self.at -= count;
+    }
+
+    /// Let `read` take up to 56 bits from one load. `None` if it took more
+    /// than the stream had left.
+    #[inline(always)]
+    pub(crate) fn load<T>(&mut self, read: impl FnOnce(&mut Loaded) -> T) -> Option<T> {
+        // Close to the stream's start this also loads what is in front of it:
+        // at least the frame's header, so `at` is never 0.
+        let mut loaded = Loaded {
+            bits: match self.at.checked_sub(56) {
+                Some(at) => (u64::from_le_bytes(word(self.bytes, at / 8)) >> (at % 8)) << 8,
+                None => u64::from_le_bytes(word(self.bytes, 0)) << (64 - self.at),
+            },
+            read: 0,
+        };
+        let value = read(&mut loaded);
+        self.at = self.at.checked_sub(loaded.read as usize)?;
+        (self.at >= self.start).then_some(value)
     }
 
     /// Read `count` bits, at most 56. Bits before the stream's start read as

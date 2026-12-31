@@ -274,15 +274,22 @@ impl Decoder<'_> {
         let mut at = self.at;
         let mut used = 0;
         for left in (0..count).rev() {
-            // Offset, match and literal length, in the order they are stored.
-            let code = offset.value(&mut bits);
-            let length = match_length.value(&mut bits);
-            let run = literal_length.value(&mut bits);
-            if left > 0 {
-                literal_length.advance(&mut bits);
-                match_length.advance(&mut bits);
-                offset.advance(&mut bits);
-            }
+            // Offset, match and literal length, in the order they are stored:
+            // at most 31 + 16 bits, then at most 16 and 26 for the states.
+            let (code, length) = bits
+                .load(|bits| (offset.value(bits), match_length.value(bits)))
+                .ok_or(CORRUPT)?;
+            let run = bits
+                .load(|bits| {
+                    let run = literal_length.value(bits);
+                    if left > 0 {
+                        literal_length.advance(bits);
+                        match_length.advance(bits);
+                        offset.advance(bits);
+                    }
+                    run
+                })
+                .ok_or(CORRUPT)?;
             let distance = if code > 3 {
                 (third, second, last) = (second, last, code - 3);
                 last
@@ -318,10 +325,9 @@ impl Decoder<'_> {
                 let from = self.prefix.len() - missing;
                 let head = length.min(missing);
                 output[start..start + head].copy_from_slice(&self.prefix[from..from + head]);
-                repeat(output, start + head, distance, length - head);
-            } else if distance >= 16 && length <= 16 && start + 16 <= output.len() {
-                let from = start - distance;
-                output.copy_within(from..from + 16, start);
+                if head < length {
+                    repeat(output, start + head, distance, length - head);
+                }
             } else {
                 repeat(output, start, distance, length);
             }
@@ -335,15 +341,35 @@ impl Decoder<'_> {
     }
 }
 
-/// Copy `length` bytes from `distance` back to `start`. They may overlap:
-/// everything already copied repeats with that period, so each step can copy
-/// twice as much as the one before.
+/// Copy `length` bytes from `distance` back to `start`. They may overlap: what
+/// is copied repeats with that period. Copies whole words, whose surplus the
+/// next bytes overwrite, unless the output ends before.
+#[inline(always)]
 fn repeat(output: &mut [u8], start: usize, distance: usize, length: usize) {
-    let mut done = 0;
-    while done < length {
-        let from = start - distance;
-        let step = (length - done).min(distance + done);
-        output.copy_within(from..from + step, start + done);
-        done += step;
+    let Some(space) = output.get_mut(start - distance..start + length + 16) else {
+        for at in start..start + length {
+            output[at] = output[at - distance];
+        }
+        return;
+    };
+    if distance >= 16 {
+        return copy_words::<16>(space, distance, length);
+    }
+    if distance >= 8 {
+        return copy_words::<8>(space, distance, length);
+    }
+    // As many whole periods as fit a word, so that every word is the same.
+    let word: [u8; 8] = std::array::from_fn(|at| space[at % distance]);
+    let periods = 8 - 8 % distance;
+    for at in (distance..distance + length).step_by(periods) {
+        space[at..at + 8].copy_from_slice(&word);
+    }
+}
+
+/// Copy the start of `space` to `distance`, `WORD` bytes at a time.
+#[inline(always)]
+fn copy_words<const WORD: usize>(space: &mut [u8], distance: usize, length: usize) {
+    for at in (0..length).step_by(WORD) {
+        space.copy_within(at..at + WORD, distance + at);
     }
 }
