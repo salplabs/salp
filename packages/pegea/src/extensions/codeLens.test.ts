@@ -67,6 +67,64 @@ it('reserves fixed rows, resolves just a window, preserves the anchor and reuses
   }
 })
 
+it('draws again after an edit only if the lenses are elsewhere', async () => {
+  stubPage()
+  vi.useFakeTimers()
+  vi.stubGlobal(
+    'IntersectionObserver',
+    class {
+      observe() {}
+      disconnect() {}
+    }
+  )
+  const { model, view } = createEditor('word\n'.repeat(100))
+  let lines = Int32Array.of()
+  const counts = vi.fn(async (ids: number[]) => ids.map(() => 1))
+  const lens = codeLens(view, {
+    places: async () => ({
+      lines,
+      positions: Int32Array.from(lines, line => model.text.lineStart(line)),
+      ids: lines
+    }),
+    counts,
+    label: String,
+    open: vi.fn()
+  })
+  let frames = 0
+  view.onRendered(() => frames++)
+  /** The frames after the one that shows an edit at the end of a line. */
+  const framesAfterEdit = async (line: number) => {
+    const at = model.text.lineEnd(line)
+    model.edit({ changes: [{ from: at, to: at, insert: model.text.create('x') }] })
+    view.flush()
+    frames = 0
+    await vi.advanceTimersByTimeAsync(1000)
+    return frames
+  }
+  const buttons = () => view.blockLayer.querySelectorAll('button:not(:empty)').length
+  try {
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(await framesAfterEdit(0)).toBe(0)
+    lines = Int32Array.of(2, 4)
+    expect(await framesAfterEdit(0)).toBeGreaterThan(0)
+    expect(buttons()).toBe(2)
+    counts.mockClear()
+    expect(await framesAfterEdit(0)).toBe(0)
+    // What a lens says can change although it stays where it is.
+    expect(counts).toHaveBeenCalledOnce()
+    lines = Int32Array.of(2, 5)
+    expect(await framesAfterEdit(0)).toBeGreaterThan(0)
+    lines = Int32Array.of()
+    expect(await framesAfterEdit(0)).toBeGreaterThan(0)
+    expect(buttons()).toBe(0)
+  } finally {
+    lens.dispose()
+    view.dispose()
+    model.dispose()
+    vi.useRealTimers()
+  }
+})
+
 it('collapses empty rows and restores counts after project edits', async () => {
   stubPage()
   vi.useFakeTimers()
