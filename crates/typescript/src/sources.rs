@@ -202,10 +202,8 @@ pub async fn load_sources_with_captured(
         for (path, source) in &wave {
             if is_script(path) {
                 let from = Utf8Path::new(path).parent().unwrap_or(Utf8Path::new(""));
-                for (prefix, literal) in string_literals(path, source) {
-                    if imports(prefix) {
-                        mentioned.mention_package(from, literal);
-                    }
+                for specifier in specifiers(source) {
+                    mentioned.mention_package(from, specifier);
                 }
             }
         }
@@ -623,9 +621,7 @@ fn json_names<'a>(
         }
     } else if is_script(path) && may_mention_json(source) {
         // Selection only needs data basenames, never package resolution.
-        for (_, literal) in string_literals(path, source) {
-            names.mention_json(literal);
-        }
+        names.json.extend(data_files(source).map(str::to_owned));
     }
     names.json
 }
@@ -670,13 +666,10 @@ impl Mentions {
             return;
         }
         // Any literal may name a data file; only module specifiers name packages.
-        for (prefix, literal) in string_literals(path, source) {
-            if imports(prefix) {
-                self.mention(from, literal);
-            } else {
-                self.mention_json(literal);
-            }
+        for specifier in specifiers(source) {
+            self.mention_package(from, specifier);
         }
+        self.json.extend(data_files(source).map(str::to_owned));
     }
 
     fn mention_json(&mut self, literal: &str) {
@@ -812,143 +805,55 @@ pub(crate) fn script_type(path: &str) -> oxc::span::SourceType {
         .unwrap_or_else(|_| SourceType::ts())
 }
 
-/// Keep the prefix across whitespace, including a line break after "from".
-/// An unfinished string still lets the next line start a new import.
-fn string_literals<'a>(
-    path: &str,
-    mut source: &'a str,
-) -> impl Iterator<Item = (&'a str, &'a str)> {
-    // Only the parser knows whether a slash opens a comment or a regex.
-    // Keep ordinary module paths on the direct literal scan.
-    fn next_quote(source: &str) -> Option<usize> {
-        source
-            .bytes()
-            .position(|byte| matches!(byte, b'"' | b'\'' | b'`'))
-    }
-    let mut quote_at = next_quote(source);
-    let mut skipped = Vec::new();
-    if quote_at.is_some()
-        && source.contains('/')
-        && (source.contains('\\') || source.contains("//") || source.contains("/*"))
-    {
-        use oxc::{
-            allocator::Allocator,
-            ast::ast::{Expression, RegExpLiteral},
-            ast_visit::{walk, Visit},
-            parser::{ParseOptions, Parser},
-            span::Span,
-        };
+// A script is searched here, not parsed: a name too many only costs a look at
+// the disk. Quotes are never paired, as a comment or a regex may hold one alone.
 
-        // Keep only regexp spans. Asking Oxc for every token would also
-        // instantiate a second parser for this one caller. A fatal parse
-        // discards both the program body and the token stream.
-        struct Regexps<'s>(&'s mut Vec<Span>);
-        impl<'a> Visit<'a> for Regexps<'_> {
-            fn visit_expression(&mut self, mut expr: &Expression<'a>) {
-                // A flat chain of operators, lookups or calls can have an
-                // arbitrarily deep left spine. Spans are sorted at the end.
-                loop {
-                    expr = match expr {
-                        Expression::BinaryExpression(e) => {
-                            self.visit_expression(&e.right);
-                            &e.left
-                        }
-                        Expression::LogicalExpression(e) => {
-                            self.visit_expression(&e.right);
-                            &e.left
-                        }
-                        Expression::CallExpression(e) => {
-                            if let Some(types) = &e.type_arguments {
-                                self.visit_ts_type_parameter_instantiation(types);
-                            }
-                            self.visit_arguments(&e.arguments);
-                            &e.callee
-                        }
-                        Expression::ComputedMemberExpression(e) => {
-                            self.visit_expression(&e.expression);
-                            &e.object
-                        }
-                        Expression::StaticMemberExpression(e) => &e.object,
-                        Expression::PrivateFieldExpression(e) => &e.object,
-                        Expression::TSNonNullExpression(e) => &e.expression,
-                        _ => return walk::walk_expression(self, expr),
-                    };
-                }
-            }
+const QUOTES: [char; 3] = ['"', '\'', '`'];
 
-            fn visit_reg_exp_literal(&mut self, literal: &RegExpLiteral<'a>) {
-                self.0.push(literal.span);
-            }
+/// What may be a module specifier: the text after a quote that follows an
+/// import, export, `require`, `import()`, module declaration or triple-slash
+/// reference. Lines commented out with `//` name nothing.
+fn specifiers(source: &str) -> impl Iterator<Item = &str> {
+    // Followed along with the quotes: a minified file is one long line, too long
+    // to look for its start at each of them.
+    let mut newlines = source.match_indices('\n').peekable();
+    let mut line = 0;
+    source.match_indices(QUOTES).filter_map(move |(at, quote)| {
+        let before = source[..at].trim_end();
+        let before = before.strip_suffix('(').unwrap_or(before).trim_end();
+        while let Some((newline, _)) = newlines.next_if(|(newline, _)| *newline < before.len()) {
+            line = newline + 1;
         }
-
-        let allocator = Allocator::default();
-        let parsed = Parser::new(&allocator, source, script_type(path))
-            .with_options(ParseOptions {
-                enable_ident_hashes: false,
-                ..ParseOptions::default()
-            })
-            .parse();
-        skipped.reserve_exact(parsed.program.comments.len());
-        Regexps(&mut skipped).visit_program(&parsed.program);
-        for comment in &parsed.program.comments {
-            let text = &source[comment.span.start as usize..comment.span.end as usize];
-            // Both JSDoc import types and triple-slash directives can
-            // reference declarations that the compiler needs to read.
-            if (comment.is_jsdoc() && text.contains("import"))
-                || (text.starts_with("///") && text.contains("<reference"))
-            {
-                continue;
-            }
-            skipped.push(comment.span);
+        let word = before
+            .rsplit(|c: char| !(c.is_ascii_alphanumeric() || matches!(c, '_' | '$' | '=')))
+            .next()?;
+        if !matches!(
+            word,
+            "from" | "import" | "require" | "module" | "types=" | "path=" | "lib="
+        ) {
+            return None;
         }
-        skipped.sort_unstable_by_key(|span| span.start);
-    }
-    let full = source;
-    let mut skipped = skipped.into_iter().peekable();
-    std::iter::from_fn(move || 'literal: loop {
-        let start = quote_at?;
-        let offset = full.len() - source.len() + start;
-        let mut prefix = &source[..start];
-        while let Some(span) = skipped.next_if(|span| span.start as usize <= offset) {
-            let end = span.end as usize;
-            if end > offset {
-                source = &full[end..];
-                quote_at = next_quote(source);
-                continue 'literal;
-            }
-            if end >= full.len() - source.len() {
-                prefix = &full[end..offset];
-            }
+        let line = before[line..].trim_start();
+        if line.starts_with("//") && !line.starts_with("///") {
+            return None;
         }
-        let quote = source.as_bytes()[start];
-        let body = &source[start + 1..];
-        let mut escaped = false;
-        let end = body.bytes().position(|byte| {
-            let stop = byte == b'\n' || (!escaped && byte == quote);
-            escaped = !escaped && byte == b'\\';
-            stop
-        })?;
-        source = &body[end + 1..];
-        quote_at = next_quote(source);
-        if body.as_bytes()[end] == quote {
-            return Some((prefix, &body[..end]));
-        }
+        let (specifier, _) = source[at + 1..].split_once(quote)?;
+        Some(specifier)
     })
 }
 
-/// Whether a literal after `prefix` is a module specifier: an import, export,
-/// `require`, `import()`, module declaration or triple-slash reference.
-fn imports(prefix: &str) -> bool {
-    let prefix = prefix.trim_end();
-    let prefix = prefix.strip_suffix('(').unwrap_or(prefix).trim_end();
-    let word = prefix
-        .rsplit(|c: char| !(c.is_ascii_alphanumeric() || c == '_' || c == '$' || c == '='))
-        .next()
-        .unwrap_or_default();
-    matches!(
-        word,
-        "from" | "import" | "require" | "module" | "types=" | "path=" | "lib="
-    )
+/// The names of the `.json` and `.jsonc` files that quoted paths end in.
+fn data_files(source: &str) -> impl Iterator<Item = &str> {
+    source.match_indices(".json").filter_map(|(at, suffix)| {
+        let end = at + suffix.len();
+        let end = end + usize::from(source[end..].starts_with('c'));
+        let quote = source[end..]
+            .chars()
+            .next()
+            .filter(|c| QUOTES.contains(c))?;
+        let name = source[..end].rsplit([quote, '/', '\\', '\n']).next()?;
+        Some(name)
+    })
 }
 
 /// Installed package names per `node_modules` directory, listed once each.
@@ -1178,49 +1083,28 @@ mod tests {
     }
 
     #[test]
-    fn regexp_scan_handles_long_operator_chains() {
-        let source = format!(
-            r#"const ok = /\"/.test(s){}{} || /\"/.test(t); /* ' */
-import data from "./real.json";"#,
-            " + x".repeat(30_000),
-            " || y".repeat(30_000),
-        );
-        let names = string_literals("main.ts", &source)
-            .map(|(_, literal)| literal)
-            .collect::<Vec<_>>();
-        assert_eq!(names, ["./real.json"]);
+    fn lone_quotes_hide_no_name() {
+        for before in [
+            "// don't\n",
+            "/* \" */ ",
+            r#"const r = /["']/; "#,
+            r#"const q = "a\"b"; "#,
+            "const unfinished = '\n",
+            "return <p>don't</p>; ",
+        ] {
+            let source = format!("{before}import data from './data/real.json'; import 'package';");
+            assert!(
+                specifiers(&source).any(|name| name == "package"),
+                "{source}"
+            );
+            assert!(data_files(&source).eq(["real.json"]), "{source}");
+        }
     }
 
     #[test]
-    fn regexp_scan_handles_long_call_and_member_chains() {
-        let source = format!(
-            r#"// "
-const a = obj{}[/\"/.source](/\"/);
-import data from "./real.json";"#,
-            // Oxc's debug-only pointer checker walks every node recursively
-            // before returning the AST. Exercise the full chain in release.
-            ".prop[key]()".repeat(if cfg!(debug_assertions) {
-                2_000
-            } else {
-                30_000
-            }),
-        );
-        let names = string_literals("main.ts", &source)
-            .map(|(_, literal)| literal)
-            .collect::<Vec<_>>();
-        assert_eq!(names, ["./real.json"]);
-    }
-
-    #[test]
-    fn regexp_quotes_in_nested_expressions_do_not_name_inputs() {
-        let source = r#"const render = () => <div>{/["']fake.json["']/.test(value)}</div>;
-/* import "hidden" */
-function nested() { return /\"/.test("visible"); }
-import data from "./real.json";"#;
-        let names = string_literals("main.tsx", source)
-            .map(|(_, literal)| literal)
-            .collect::<Vec<_>>();
-        assert_eq!(names, ["visible", "./real.json"]);
+    fn a_commented_line_names_no_package() {
+        let source = "  // import 'gone';\n/// <reference types='kept' />";
+        assert!(specifiers(source).eq(["kept"]));
     }
 
     #[tokio::test]
