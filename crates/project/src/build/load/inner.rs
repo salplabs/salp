@@ -133,7 +133,7 @@ pub(super) async fn read_one_shot(
     pipeline.registry().check_cancelled()?;
     pipeline.registry().set_profile_enabled(options.profile);
     let phase_started = Instant::now();
-    let exclusions = super::build_exclusions(source_fs.as_ref(), config, options).await;
+    let exclusions = super::build_exclusions(source_fs.as_ref(), config, options).await?;
     let files =
         super::discover_pack_files_with_exclusions(source_fs.as_ref(), config, &exclusions).await?;
     let read_started = Instant::now();
@@ -183,7 +183,7 @@ pub(crate) async fn capture_sources(
     pipeline.registry().check_cancelled()?;
     pipeline.registry().set_profile_enabled(options.profile);
     let phase_started = Instant::now();
-    let exclusions = super::build_exclusions(source_fs.as_ref(), config, options).await;
+    let exclusions = super::build_exclusions(source_fs.as_ref(), config, options).await?;
     // A finalizer or a hook for every module may look at any file.
     let copied = (options.evaluate_only
         && !pipeline.registry().has_project_global_hooks()

@@ -74,9 +74,15 @@ pub(super) async fn build_exclusions(
     fs: &dyn ProjectFs,
     config: &ProjectConfig,
     options: &BuildOptions,
-) -> salp_workspace::SourceExclusions {
-    let roots = options.targets.resolve(config, |_| None).owned_roots();
-    salp_workspace::SourceExclusions::with_outputs(fs, Some(config), roots).await
+) -> Result<salp_workspace::SourceExclusions, BuildError> {
+    let targets = options.targets.resolve(config, |_| None);
+    // Before discovery, which would take the project's own files for outputs.
+    #[cfg(not(target_arch = "wasm32"))]
+    if !options.evaluate_only {
+        super::output_guard::check_outputs(fs, config, &targets)?;
+    }
+    let roots = targets.owned_roots();
+    Ok(salp_workspace::SourceExclusions::with_outputs(fs, Some(config), roots).await)
 }
 
 pub async fn build_project(

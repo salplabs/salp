@@ -84,6 +84,16 @@ pub fn project_output_roots(config: &ProjectConfig) -> Vec<Utf8PathBuf> {
     roots
 }
 
+/// Project folders that hold worlds: `worlds`, and those the config names.
+pub fn world_folders(config: &ProjectConfig) -> impl Iterator<Item = Utf8PathBuf> + '_ {
+    let named = config.worlds.iter().flatten().filter_map(|world| {
+        let world = world.trim_start_matches("./");
+        let folder = world.split('*').next()?.trim_end_matches('/');
+        (!folder.is_empty()).then(|| folder.into())
+    });
+    std::iter::once("worlds".into()).chain(named)
+}
+
 /// New projects reserve the project root only. Respect an existing broader rule.
 pub const TARGET_IGNORE: &str = "/target/";
 

@@ -769,6 +769,15 @@ impl BuildHost {
                     || pending.removals.any_within(destination)
             })
             .await?;
+            // A link can also appear while a prepared build waits.
+            #[cfg(not(target_arch = "wasm32"))]
+            if !pending.writes.is_empty() || !pending.removals.is_empty() {
+                crate::build::output_guard::check_outputs(
+                    self.output_fs.as_ref(),
+                    &self.config,
+                    &self.targets,
+                )?;
+            }
             let writes = pending.writes.iter();
             self.cache
                 .note_publishing(

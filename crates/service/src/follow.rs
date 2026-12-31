@@ -141,13 +141,7 @@ pub(crate) fn excluded_roots(
             _ => output,
         }
     }));
-    roots.push("worlds".into());
-    let worlds = config.worlds.iter().flatten();
-    roots.extend(worlds.filter_map(|world| {
-        let world = world.trim_start_matches("./");
-        let folder = world.split('*').next()?.trim_end_matches('/');
-        (!folder.is_empty()).then(|| folder.into())
-    }));
+    roots.extend(salp_project_config::output::world_folders(config));
     roots
 }
 

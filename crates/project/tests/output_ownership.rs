@@ -2,7 +2,7 @@ mod support;
 use std::sync::Arc;
 use support::options;
 
-use camino::Utf8Path;
+use camino::{Utf8Path, Utf8PathBuf};
 use salp_fs::{MemFs, ProjectFs};
 use salp_project::{BuildError, BuildOptions, ProjectBuildHost};
 use salp_project_config::parse_project_config;
@@ -561,4 +561,54 @@ async fn withdrawing_a_prepared_addition_does_not_remove_an_unpublished_path() {
     let stats = session.build(&pipeline).await.unwrap();
     assert_eq!(output.read(destination).await.unwrap(), b"unrelated file");
     assert_eq!(stats.files_pruned, 0);
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn an_output_folder_that_became_a_link_to_the_sources_is_refused() {
+    use std::os::unix::fs::symlink;
+    let pipeline = BuiltinPipeline::new();
+    for (link, name) in [(".", "project"), ("BP", "pack"), ("worlds/Lobby", "world")] {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let read = |path: &str| std::fs::read_to_string(root.join(path)).unwrap();
+        let sources = [
+            ("BP/manifest.json", "{}"),
+            ("BP/entity.json", r#"{"value":1}"#),
+            ("worlds/Lobby/BP/entity.json", "world"),
+        ];
+        for (path, text) in sources {
+            std::fs::create_dir_all(root.join(path).parent().unwrap()).unwrap();
+            std::fs::write(root.join(path), text).unwrap();
+        }
+        let open = || async {
+            let source = Arc::new(salp_fs::NativeFs::new(root));
+            let output = salp_fs::NativeFs::new(root).for_outputs(["out".into()]);
+            ProjectBuildHost::open(source, Arc::new(output), &config(), options())
+                .await
+                .unwrap()
+        };
+        let mut session = open().await;
+        session.build(&pipeline).await.unwrap();
+
+        // The open session only looks at the folder again when it publishes.
+        std::fs::write(root.join("BP/entity.json"), r#"{"value":2}"#).unwrap();
+        let changed = [Utf8PathBuf::from("BP/entity.json")];
+        std::fs::rename(root.join("out"), root.join("elsewhere")).unwrap();
+        symlink(link, root.join("out")).unwrap();
+        let error = session.rebuild(&changed, &pipeline).await.err().unwrap();
+        assert!(error.to_string().contains("own files"), "{name}: {error}");
+        // Another session finds the link before it looks for sources.
+        let error = open().await.build(&pipeline).await.err().unwrap();
+        assert!(error.to_string().contains("own files"), "{name}: {error}");
+        assert_eq!(read("BP/manifest.json"), "{}", "{name}");
+        assert_eq!(read("BP/entity.json"), r#"{"value":2}"#, "{name}");
+        assert_eq!(read("worlds/Lobby/BP/entity.json"), "world", "{name}");
+
+        // A link to a folder that holds only outputs is fine.
+        std::fs::remove_file(root.join("out")).unwrap();
+        symlink("elsewhere", root.join("out")).unwrap();
+        open().await.build(&pipeline).await.unwrap();
+        assert!(read("elsewhere/BP/entity.json").contains('2'), "{name}");
+    }
 }

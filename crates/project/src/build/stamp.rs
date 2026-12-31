@@ -298,7 +298,7 @@ pub(crate) async fn reuse_unread(
     else {
         return Ok(StampCheck::Full);
     };
-    let exclusions = super::load::build_exclusions(source_fs, config, options).await;
+    let exclusions = super::load::build_exclusions(source_fs, config, options).await?;
     if recorded.sources.rules != exclusions.ignore().rules_key() {
         return Ok(StampCheck::Full);
     }
