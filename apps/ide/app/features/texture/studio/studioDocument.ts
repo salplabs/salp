@@ -112,11 +112,8 @@ export function createStudioDocument(options: StudioDocumentOptions) {
     const { width, height, data } = state.imageData
     const exact =
       layout && (!layout.heuristic || isBlockTexture(options.path())) ? layout.layout : null
-    const resource = options.resource()
-    const loose = isOpenedFilePath(options.path())
     const next = new SpriteDocument(spriteFromTexture(width, height, data, exact), {
-      acceptStructure: sprite =>
-        (!loose && !resource?.rejectedLayers()) || !spriteNeedsLayerFile(sprite)
+      acceptStructure: layerFileRule(options.path(), options.resource())
     })
     publishing = false
     token = state.contentRevision ?? 0
@@ -867,6 +864,16 @@ export function createStudioDocument(options: StudioDocumentOptions) {
       if (outgoingRelease) void flushed.finally(outgoingRelease)
     }
   }
+}
+
+/**
+ * Whether a sprite can be saved, as some need a layer file and not every texture can have one.
+ * It stands outside the studio because the document keeps it after the studio closed.
+ */
+function layerFileRule(path: string, resource: TextureResource | undefined) {
+  const loose = isOpenedFilePath(path)
+  return (sprite: Sprite) =>
+    (!loose && !resource?.rejectedLayers()) || !spriteNeedsLayerFile(sprite)
 }
 
 const BLANK_SIZE = 16
