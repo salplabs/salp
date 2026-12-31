@@ -150,7 +150,8 @@ export function SolidShell(props: { host: WorkbenchHost; outlets: WorkbenchOutle
               class={s.sidebar}
               aria-label="Primary Sidebar"
               style={{ width: `${leftWidth()}px` }}
-              hidden={!regionVisible('left')}
+              data-parked={regionVisible('left') ? undefined : ''}
+              aria-hidden={regionVisible('left') ? undefined : 'true'}
             >
               {props.outlets.sidebar}
               <Show when={sidebarOpening()}>
@@ -280,7 +281,8 @@ export function SolidShell(props: { host: WorkbenchHost; outlets: WorkbenchOutle
               class={s.sidebar}
               aria-label="Secondary Sidebar"
               style={{ width: `${rightWidth()}px` }}
-              hidden={!regionVisible('right')}
+              data-parked={regionVisible('right') ? undefined : ''}
+              aria-hidden={regionVisible('right') ? undefined : 'true'}
             >
               {props.outlets.sidebarRight}
               <Show when={sidebarOpening()}>

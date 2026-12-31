@@ -197,6 +197,7 @@ Every click and key shows its result within 8.3 ms of main-thread time.
 - A dialog no longer makes the page behind it `inert`, which restyled all of it.
 - Popovers and menus are made and laid out once when they open.
 - A parked sidebar view stays where it was and keeps its layout (`content-visibility`), so going back to it is a repaint.
+- A closed sidebar is parked the same way instead of `hidden`, so opening it does not style everything in it again.
 - A tab, its studio and its panels show in one frame. What loads later has its place kept, so nothing on screen moves.
 - Lists that know how tall they will be (`expectedHeight`) only make the rows that fit.
 - Block and pack icons are encoded off the main thread.

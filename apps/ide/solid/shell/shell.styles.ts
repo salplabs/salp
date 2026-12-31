@@ -44,7 +44,7 @@ export const shellStyles = {
   windowControl: 'h-full! w-10! rounded-none! max-md:w-7!',
   windowClose: 'hover:bg-[#c42b1c]! hover:text-white!',
   workbench:
-    'salp-shell-workbench lg:data-[rail-side=right]:ps-(--salp-shell-gap) lg:data-[rail-side=right]:pe-0 data-[rail-side=right]:[&>.salp-shell-activity]:order-last flex min-h-0 min-w-0 flex-1 overflow-hidden pe-(--salp-shell-gap) max-lg:px-1.5 max-lg:pb-16',
+    'salp-shell-workbench relative lg:data-[rail-side=right]:ps-(--salp-shell-gap) lg:data-[rail-side=right]:pe-0 data-[rail-side=right]:[&>.salp-shell-activity]:order-last flex min-h-0 min-w-0 flex-1 overflow-hidden pe-(--salp-shell-gap) max-lg:px-1.5 max-lg:pb-16',
   activity:
     'salp-shell-activity flex w-12 min-w-12 flex-none flex-col items-center justify-between py-1 max-lg:hidden',
   activityMain:
@@ -56,7 +56,9 @@ export const shellStyles = {
   mobileNavigationBadge: 'right-0! bottom-0!',
   railDivider:
     'salp-shell-rail-divider my-1 h-px w-5! [--salp-divider-color:var(--salp-border-accented)]',
-  sidebar: `salp-shell-sidebar salp-shell-island relative ${column} flex-none max-lg:w-full! max-lg:flex-1`,
+  // A closed one stays laid out beside the page: with `hidden`, opening it would style everything in
+  // it again. Browsers without `content-visibility` take it out of the layout.
+  sidebar: `salp-shell-sidebar salp-shell-island relative ${column} flex-none max-lg:w-full! max-lg:flex-1 data-parked:absolute data-parked:inset-y-0 data-parked:-z-1 data-parked:[clip-path:inset(50%)] data-parked:[content-visibility:hidden] not-supports-[content-visibility:hidden]:data-parked:hidden`,
   /** Covers a region's outlet while the saved project opens; the outlet stays mounted. */
   regionLoading: 'salp-shell-region-loading absolute inset-0 z-10 bg-(--salp-island)',
   sidebarResizer: `salp-shell-sidebar-resizer relative z-20 flex-none`,

@@ -53,6 +53,10 @@ function mountedShell() {
   return { host, calls, root, shell }
 }
 
+/** A closed sidebar stays laid out, out of sight and out of the accessibility tree. */
+const isParked = (sidebar: Element) =>
+  sidebar.hasAttribute('data-parked') && sidebar.getAttribute('aria-hidden') === 'true'
+
 function mountBothSidebars() {
   const shell = mountedShell()
   const { host } = shell
@@ -101,7 +105,7 @@ describe('the Solid shell around canonical workbench owners', () => {
       false
     )
     const sidebar = root.querySelector('[aria-label="Primary Sidebar"]') as HTMLElement
-    expect(sidebar.hidden).toBe(false)
+    expect(isParked(sidebar)).toBe(false)
     expect(sidebar.querySelector('[aria-label="Opening project…"]')).not.toBeNull()
     expect(root.querySelector('.salp-shell-titlebar')?.textContent).toContain('Pack')
     const editor = document.querySelector('[data-salp-native-editor-workspace]') as HTMLElement
@@ -218,7 +222,7 @@ describe('the Solid shell around canonical workbench owners', () => {
     host.show({ ...initial, ready: true, library: { ...initial.library, visible: true } })
     flush()
     expect((root.querySelector('[aria-label="Project library"]') as HTMLElement).hidden).toBe(false)
-    expect((root.querySelector('[aria-label="Primary Sidebar"]') as HTMLElement).hidden).toBe(true)
+    expect(isParked(root.querySelector('[aria-label="Primary Sidebar"]')!)).toBe(true)
   })
 
   it('mirrors the activity rail and groups navigation around the preferred sidebar side', () => {
@@ -531,19 +535,15 @@ describe('the Solid shell around canonical workbench owners', () => {
     }
     host.show(ready)
     flush()
-    expect(root.querySelector('[aria-label="Primary Sidebar"]')?.hasAttribute('hidden')).toBe(false)
-    expect(root.querySelector('[aria-label="Secondary Sidebar"]')?.hasAttribute('hidden')).toBe(
-      false
-    )
+    expect(isParked(root.querySelector('[aria-label="Primary Sidebar"]')!)).toBe(false)
+    expect(isParked(root.querySelector('[aria-label="Secondary Sidebar"]')!)).toBe(false)
     host.show({
       ...ready,
       navigation: { ...ready.navigation, regions: { left: null, right: 'explorer' } }
     })
     flush()
-    expect(root.querySelector('[aria-label="Primary Sidebar"]')?.hasAttribute('hidden')).toBe(true)
-    expect(root.querySelector('[aria-label="Secondary Sidebar"]')?.hasAttribute('hidden')).toBe(
-      false
-    )
+    expect(isParked(root.querySelector('[aria-label="Primary Sidebar"]')!)).toBe(true)
+    expect(isParked(root.querySelector('[aria-label="Secondary Sidebar"]')!)).toBe(false)
     expect(shell.outlets.sidebar).toBe(left)
     expect(shell.outlets.sidebarRight).toBe(right)
     expect(left.isConnected && right.isConnected).toBe(true)
