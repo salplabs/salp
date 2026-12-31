@@ -1892,12 +1892,32 @@ export function useIdeIndexPage() {
   async function editProjectConfig(edit: (source: string, config: unknown) => string) {
     const operation = captureProjectOperation(workspace.currentProject, documents)
     if (!operation) throw new Error('No project is open.')
-    if (documents.getResource('config.json')?.dirty.value)
+    const path = 'config.json'
+    if (documents.getResource(path)?.snapshot().dirty)
       throw new Error('config.json has unsaved changes. Save or revert them first.')
-    const source = await operation.readText('config.json')
+    const source = await operation.readText(path)
     const next = edit(source, await operation.run(() => parseJsonc(source)))
     if (next === source) return
-    if (!(await operation.run(() => projectDocuments.saveText('config.json', next))))
+    const resource = documents.getResource(path)
+    if (resource) {
+      const isCurrent = () => {
+        const current = resource.snapshot()
+        return (
+          operation.isCurrent() &&
+          documents.getResource(path) === resource &&
+          !current.dirty &&
+          !current.sourceConflict &&
+          current.source === source
+        )
+      }
+      if (!(await resource.commit(next, { isCurrent })))
+        throw new Error('Could not update config.json. Check the open file and try again.')
+    }
+    if (
+      !(await operation.run(() =>
+        resource ? resource.save() : projectDocuments.saveText(path, next)
+      ))
+    )
       throw new Error('Could not save config.json.')
   }
   async function previewProjectConfig(edit: (source: string, config: unknown) => string) {

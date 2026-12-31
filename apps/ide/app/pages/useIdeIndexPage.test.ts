@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import ts from 'typescript'
+import type { OpenedProject } from '@salplabs/ide-runtime/protocol'
 import { OBSERVE } from 'solid-js'
 import { expect, it, vi } from 'vitest'
 import { createLifetime } from '~/runtime/owner'
@@ -13,6 +14,12 @@ import { useIdeIndexPage } from './useIdeIndexPage'
 
 // This regression constructs the real page graph; no editor, diagnostics or
 // controller owner is replaced. Background WASM prefetch is outside this test.
+vi.mock('@salplabs/ide-runtime/browser', async importOriginal => ({
+  ...(await importOriginal<typeof import('@salplabs/ide-runtime/browser')>()),
+  parseJsonc: async (source: string) => JSON.parse(source),
+  parseIdeProjectConfig: async (source: string) => JSON.parse(source)
+}))
+
 vi.mock('@salplabs/ide-runtime/browser/hub', async importOriginal => ({
   ...(await importOriginal<typeof import('@salplabs/ide-runtime/browser/hub')>()),
   scheduleIdleBuildWasmPrefetch: vi.fn()
@@ -39,6 +46,52 @@ it('constructs the empty IDE page before publishing its eager diagnostics and li
     scope.dispose()
     await page.editor.documents.dispose()
     diagnostics.stop()
+  }
+})
+
+it('saves settings through the open config and keeps them on Save All', async () => {
+  const scope = createLifetime()
+  const page = scope.run(useIdeIndexPage)
+  const { documents } = page.editor
+  let disk = '{}'
+  const project = {
+    id: 'settings',
+    fs: {
+      readText: async () => disk,
+      writeText: async (_path: string, text: string) => {
+        disk = text
+      }
+    },
+    session: { applyChanges: async () => ({ revision: 1 }) }
+  } as unknown as OpenedProject
+  try {
+    await vi.waitFor(() => expect(page.library.visible).toBe(true))
+    vi.spyOn(page.library.workspace, 'currentProject').mockReturnValue(project)
+    documents.configureDocuments({ saveText: page.editor.saveText })
+    documents.open({ path: 'config.json', content: disk })
+    const resource = documents.getResource('config.json')!
+    const next = '{"indentSpaces":2}'
+    await page.shell.editProjectConfig(() => next)
+    expect(resource.snapshot()).toMatchObject({ source: next, dirty: false })
+    expect(page.shell.indentSpaces()).toBe(2)
+    await documents.saveAll()
+    expect(disk).toBe(next)
+    await expect(
+      page.shell.editProjectConfig(() => {
+        const file = resource.document
+        file.edit({ changes: [{ from: 1, to: 1, insert: file.text.create(' ') }] })
+        return '{}'
+      })
+    ).rejects.toThrow('Could not update')
+    expect(resource.snapshot().source).toBe('{ "indentSpaces":2}')
+    expect(disk).toBe(next)
+    await expect(page.shell.editProjectConfig(() => '{}')).rejects.toThrow('unsaved changes')
+    await resource.undo()
+    await resource.undo()
+    expect(resource.snapshot().source).toBe('{}')
+  } finally {
+    scope.dispose()
+    await documents.dispose()
   }
 })
 
