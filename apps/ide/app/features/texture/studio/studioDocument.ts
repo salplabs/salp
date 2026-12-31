@@ -1,13 +1,10 @@
 import { createEffect, createSignal, untrack } from '@solidjs/signals'
 import { makeImageData } from '@salpland/asset-source/imageData'
 import { resolveFlipbookForTexture, type ResolvedFlipbook } from '@salpland/editor-texture'
-import {
-  appendFlipbookFileEntry,
-  flipbookJsonPathFor,
-  parseFlipbookFileEntries,
-  updateFlipbookFileEntry,
-  type FlipbookEntry
-} from '@salpland/editor-texture/flipbook-file'
+import { flipbookJsonPathFor, type FlipbookEntry } from '@salpland/editor-texture/flipbook-file'
+import { valueOf } from '@salpland/json-source/tape'
+import { sameDocumentPath } from '~/workbench/editor/documentIdentity'
+import { appendFlipbookEntryChanges, updateFlipbookEntryChanges } from '../flipbookDocument'
 import {
   decodeLayerFile,
   encodeLayerFile,
@@ -446,13 +443,13 @@ export function createStudioDocument(options: StudioDocumentOptions) {
         const target = resource.setFlipbookDocument(latest.jsonPath)
         if (!target) return
         await target.flushEdits()
-        const next = await updateFlipbookFileEntry(
-          target.read().source,
-          latest.entryIndex,
-          latest.entry,
-          context.parseJsonc
+        await target.edit(
+          doc => updateFlipbookEntryChanges(doc, latest.entryIndex, latest.entry),
+          { allowInvalid: true }
         )
-        await commitSidecar(target, next)
+        const disk = target.observedDisk()
+        const state = target.read()
+        if (!state.recovered && disk !== null && state.source === disk) target.markClean()
       })
       .catch(() => {
         // The entry stays as the file has it; the next edit tries again.
@@ -469,7 +466,6 @@ export function createStudioDocument(options: StudioDocumentOptions) {
     const current = untrack(document)
     if (!context || !current) return
     const ids = current.sprite.frames.map(frame => frame.id)
-    const source = target.read().source
     const pack = jsonPath.slice(0, -'textures/flipbook_textures.json'.length)
     const stem = options
       .path()
@@ -481,17 +477,22 @@ export function createStudioDocument(options: StudioDocumentOptions) {
       atlas_tile: stem.split('/').pop() || 'texture',
       ticks_per_frame: 10
     }
-    const next = await appendFlipbookFileEntry(
-      source.trim() ? source : null,
-      entry,
-      context.parseJsonc
+    let entryIndex = 0
+    await target.edit(
+      doc => {
+        const next = appendFlipbookEntryChanges(doc, entry)
+        entryIndex = next.entryIndex
+        return next.changes
+      },
+      { allowInvalid: true }
     )
-    await commitSidecar(target, next)
-    const entries = await parseFlipbookFileEntries(next, context.parseJsonc)
+    const disk = target.observedDisk()
+    const state = target.read()
+    if (!state.recovered && disk !== null && state.source === disk) target.markClean()
     setFlipbook({
       entry,
       jsonPath,
-      entryIndex: entries.length - 1,
+      entryIndex,
       layout: resolved?.layout ?? {
         imageWidth: current.sprite.width,
         imageHeight: current.sprite.height * ids.length,
@@ -572,6 +573,12 @@ export function createStudioDocument(options: StudioDocumentOptions) {
       const result = await resolveFlipbookForTexture(options.path(), width, height, {
         readText: context.readText,
         parseJsonc: context.parseJsonc,
+        readOpenJson: jsonPath => {
+          const open = resource?.flipbookDocument.value
+          if (open && open.sourcePaths?.some(p => sameDocumentPath(p, jsonPath)))
+            return valueOf(open.document, open.document)
+          return undefined
+        },
         requestLightningFind: context.requestLightningFind
       })
       if (disposed || bound !== resource) return

@@ -1,6 +1,7 @@
 import { encodeTextureFile } from './textureEncode'
 import { StudioDelta } from './model/texturePixels'
-import { editJsonc, escapePointerSegment, replaceJsoncValue } from '@salpland/json-source'
+import { escapePointerSegment } from '@salpland/json-source'
+import { changesFor, SharedTape, valueOf } from '@salpland/json-source/tape'
 import {
   createMemo,
   createSignal,
@@ -267,12 +268,7 @@ export function acquireTextureSetResource(
           services.readExternalText?.(path) ??
           services.readText?.(path) ??
           Promise.resolve(undefined),
-        parse: async source =>
-          services.parseTextureSet
-            ? await services.parseTextureSet(source)
-            : services.parseJsonc
-              ? await services.parseJsonc(source)
-              : JSON.parse(source),
+        readValue: doc => valueOf(doc, doc),
         services
       })
     ) as EditorResourceHandle<DocumentResource<unknown>>
@@ -450,9 +446,7 @@ export function acquireTextureSetResource(
         try {
           const parsed = services.parseTextureSet
             ? await services.parseTextureSet(input.source)
-            : services.parseJsonc
-              ? await services.parseJsonc(input.source)
-              : JSON.parse(input.source)
+            : valueOf(sourceHandle.resource.document, sourceHandle.resource.document)
           const document = normalizeParsedDocument(parsed)
           const paths = new Map<string, string>()
           if (document) {
@@ -704,15 +698,15 @@ export function acquireTextureSetResource(
         sameTextureSetValue(currentLayer.value, normalizedValue)
       )
         return true
-      const committed = await sourceHandle.resource.transform(source =>
-        editJsonc(source, file =>
-          replaceJsoncValue(
-            file,
-            '/minecraft:texture_set/' + escapePointerSegment(name),
-            normalizedValue
-          )
-        )
-      )
+      const committed = await sourceHandle.resource.edit(doc => {
+        const shared = SharedTape.of(doc)
+        shared.catchUp()
+        return changesFor(shared.tape, {
+          kind: 'set',
+          pointer: '/minecraft:texture_set/' + escapePointerSegment(name),
+          value: normalizedValue
+        })
+      })
       if (committed) await refreshDocument()
       return committed
     }
@@ -1054,8 +1048,7 @@ export function acquireTextureResource(
 function createFlipbookOwner(
   store: EditorResourceRegistry,
   services: EditorServices,
-  parse: (source: string) => Promise<unknown> = async source =>
-    services.parseJsonc ? await services.parseJsonc(source) : JSON.parse(source)
+  parse?: (source: string) => Promise<unknown>
 ) {
   let flipbookHandle: EditorResourceHandle<DocumentResource<unknown>> | undefined
   let currentDocument: DocumentResource<unknown> | null = null
@@ -1111,21 +1104,26 @@ function createFlipbookOwner(
       if (source === undefined) throw new Error(`Could not read ${jsonPath}.`)
       return source
     }
-    flipbookHandle = store.acquire(jsonIdentity, () =>
-      createProjectDocumentResource({
-        identity: jsonIdentity,
-        path: () => jsonPath,
-        // No initial source: a file that does not exist yet has never been
-        // observed on disk, so its first save creates it instead of conflicting.
-        load: readOptional,
-        // Discard/revert uses the same missing-file rule as load. As an optional
-        // file, a confirmed absent read clears the never-saved draft instead of
-        // failing the texture discard.
-        revert: readForRevert,
-        optional: true,
-        parse,
-        services
-      })
+    flipbookHandle = store.acquire(
+      jsonIdentity,
+      () =>
+        createProjectDocumentResource({
+          identity: jsonIdentity,
+          path: () => jsonPath,
+          // No initial source: a file that does not exist yet has never been
+          // observed on disk, so its first save creates it instead of conflicting.
+          load: readOptional,
+          // Discard/revert uses the same missing-file rule as load. As an optional
+          // file, a confirmed absent read clears the never-saved draft instead of
+          // failing the texture discard.
+          revert: readForRevert,
+          optional: true,
+          ...(parse
+            ? { parse }
+            : { readValue: doc => (doc.text.length ? valueOf(doc, doc) : null) }),
+          services
+        }),
+      Boolean(parse)
     ) as EditorResourceHandle<DocumentResource<unknown>>
     publishDocument(flipbookHandle.resource)
     return currentDocument
