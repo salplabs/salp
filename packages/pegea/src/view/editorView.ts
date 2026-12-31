@@ -676,7 +676,7 @@ export class EditorView {
       : this.#closestOffset(row, clientX, clientY)
     // The end of a wrapped row is the start of the next one.
     if (row.isWrapped && !row.endsLine && offset === row.text.length)
-      return row.from + characterAt(row.text, offset - 1)[0]
+      return moveByCharacter(text, row.from + offset, -1)
     return row.from + offset
   }
 

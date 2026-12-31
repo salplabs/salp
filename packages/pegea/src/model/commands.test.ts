@@ -28,6 +28,7 @@ import {
 } from './lineCommands'
 import { insertNewline } from './newline'
 import { singleSelection } from './selection'
+import { wordPart } from './transform'
 
 /** Builds a model from text with `|` at each caret, and shows one in the same way. */
 function parse(marked: string): EditorModel {
@@ -208,6 +209,24 @@ it('moves over whole characters and words', () => {
   expect(moveByCharacter(text, 9, -1)).toBe(1)
   expect(moveByWord(text, 10, 1)).toBe(18)
   expect(wordAt(text, 13)).toEqual({ anchor: 11, head: 18 })
+})
+
+it('never splits a visible character', () => {
+  const text = (source: string) => new EditorModel(new EditorDocument(source)).text
+  const heart = text('ab ❤️cd')
+  expect(moveByWord(heart, 5, -1)).toBe(3)
+  expect(moveByWord(heart, 3, 1)).toBe(5)
+  expect(moveByWord(heart, 7, -1)).toBe(5)
+  expect(wordPart(heart, 5, -1)).toBe(3)
+  expect(wordPart(heart, 7, -1)).toBe(5)
+  // A key is a digit with two marks, and here the second one is a part of a word again.
+  const key = text('+1️⃣+')
+  expect(moveByWord(key, 1, 1)).toBe(4)
+  expect(moveByWord(key, 4, -1)).toBe(1)
+  const long = text(`a=${'\u0338'.repeat(200)}b`)
+  expect(moveByCharacter(long, 1, 1)).toBe(202)
+  expect(moveByCharacter(long, 202, -1)).toBe(1)
+  expect(moveByWord(long, 203, -1)).toBe(1)
 })
 
 it('indents and outdents selected lines', () => {

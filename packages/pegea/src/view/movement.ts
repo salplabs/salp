@@ -1,4 +1,4 @@
-import { moveSelection, characterAt } from '../model/commands'
+import { moveByCharacter, moveSelection } from '../model/commands'
 import type { SelectionRange } from '../model/selection'
 import { columnAt, offsetAt } from '../text/columns'
 import type { EditorView } from './editorView'
@@ -72,7 +72,7 @@ export function moveByRows(
         : offsetAt(row.text, aim, tabSize)
     // The end of a wrapped row is the start of the next one.
     const isWrapEnd = offset === row.text.length && offset > 0 && segment < lastSegment(line)
-    return row.from + (isWrapEnd ? characterAt(row.text, offset - 1)[0] : offset)
+    return isWrapEnd ? moveByCharacter(text, row.from + offset, -1) : row.from + offset
   })
   return model.selection.ranges.length === aims.length ? aims : []
 }

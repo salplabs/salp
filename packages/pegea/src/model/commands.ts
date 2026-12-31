@@ -13,30 +13,34 @@ import {
   type SelectionRange
 } from './selection'
 
-/** How far around a position movement looks at a time. */
+/** How much of a line is searched for its indentation. */
 const WINDOW = 256
 
 const PLAIN = /^[\x20-\x7e]*$/
 const SPACE = /\s/
-const LETTER = /[\p{L}\p{N}\p{M}_]/u
+/** A part of a word. The selectors that make a heart red or black belong to what they follow. */
+export const LETTER = /(?!\p{VS})[\p{L}\p{N}\p{M}_]/u
 /** What may follow and precede a pair that closes itself. */
 const BEHIND_PAIR = /^[\s,;:>)}\]]?$/
 const BEFORE_QUOTE = /["'`\w\\]/
 
 /** The next position that does not split a visible character. */
-export function moveByCharacter(text: Text, position: number, direction: -1 | 1): number {
-  const nearby = charBeside(text, position, direction, 64)
-  if (!nearby) return position
-  const back = direction < 0
-  const edge = back ? nearby.length - 1 : 0
-  if (nearby[edge] === '\n' || PLAIN.test(back ? nearby.slice(-2) : nearby.slice(0, 2)))
-    return position + direction
-  return position + direction * graphemes(nearby).containing(edge)!.segment.length
+export function moveByCharacter(
+  text: Text,
+  position: number,
+  direction: -1 | 1,
+  size = 64
+): number {
+  const nearby = charBeside(text, position, direction, size)
+  const [from, to] = characterAt(nearby, direction < 0 ? nearby.length - 1 : 0)
+  // A character that fills all that was read can go on behind it.
+  if (to - from === size) return moveByCharacter(text, position, direction, size * 2)
+  return position + direction * (to - from)
 }
 
 /** Start and end of the character at an offset, which can consist of several code points. */
 export function characterAt(line: string, offset: number): [from: number, to: number] {
-  if (offset >= line.length) return [line.length, line.length]
+  if (!line[offset]) return [line.length, line.length]
   if (PLAIN.test(line.slice(offset, offset + 2))) return [offset, offset + 1]
   const { index, segment } = graphemes(line).containing(offset)!
   return [index, index + segment.length]
@@ -46,16 +50,20 @@ type CharKind = 'space' | 'word' | 'symbol'
 const kindOf = (char: string): CharKind =>
   SPACE.test(char) ? 'space' : LETTER.test(char) ? 'word' : 'symbol'
 
+/** Goes on to the end of a visible character that a position splits. */
+function wholeCharacters(text: Text, position: number, direction: -1 | 1): number {
+  const from = moveByCharacter(text, position, -1)
+  const to = position && moveByCharacter(text, from, 1)
+  return to <= position ? position : direction < 0 ? from : to
+}
+
 /** Skips characters of one kind, without leaving the line. */
 export function skipKind(text: Text, position: number, direction: -1 | 1, kind: CharKind): number {
-  while (true) {
-    const nearby = charBeside(text, position, direction, WINDOW)
-    for (let index = 0; index < nearby.length; index++) {
-      const char = nearby[direction < 0 ? nearby.length - 1 - index : index]!
-      if (char === '\n' || kindOf(char) !== kind) return position + direction * index
-    }
-    if (nearby.length < WINDOW) return position + direction * nearby.length
-    position += direction * WINDOW
+  for (;;) {
+    const char = charBeside(text, position, direction)
+    if (!char || char === '\n' || kindOf(char) !== kind)
+      return wholeCharacters(text, position, direction)
+    position += direction
   }
 }
 
