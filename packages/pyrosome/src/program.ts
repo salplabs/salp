@@ -24,8 +24,7 @@ export function linkSource(
     gl.attachShader(program, shader)
     gl.deleteShader(shader)
   }
-  if (fields)
-    for (let i = 0; i < fields.length; i++) gl.bindAttribLocation(program, i, fields[i]![0])
+  fields?.forEach(([name], i) => gl.bindAttribLocation(program, i, name))
   gl.linkProgram(program)
   if (!gl.getProgramParameter(program, gl.LINK_STATUS)) {
     const message = gl.getProgramInfoLog(program)

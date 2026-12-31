@@ -22,7 +22,7 @@ export function createTarget(
   const context = canvas.getContext('webgpu')
   if (!context) {
     release()
-    return null
+    throw new Error('No WebGPU context.')
   }
   context.configure({ device, format, alphaMode: 'premultiplied' })
   let color: GPUTexture | undefined, depth: GPUTexture | undefined
@@ -37,66 +37,54 @@ export function createTarget(
         GPUTextureUsage.RENDER_ATTACHMENT |
         (inTiles ? (GPUTextureUsage.TRANSIENT_ATTACHMENT ?? 0) : 0)
     })
-  let colorAttachment: GPURenderPassColorAttachment
-  let descriptor: GPURenderPassDescriptor
+  const free = () => {
+    color?.destroy()
+    depth?.destroy()
+    color = depth = undefined
+  }
   let encoder: GPUCommandEncoder
-  const commands: GPUCommandBuffer[] = []
   return {
     /** `triangles` is how many the frame has at most. Leave it out if nobody knows. */
     begin(triangles = Infinity) {
       const fits = triangles <= MOST_IN_TILES
-      if (
-        !depth ||
-        depth.width !== canvas.width ||
-        depth.height !== canvas.height ||
-        inTiles !== fits
-      ) {
+      if (depth?.width !== canvas.width || depth.height !== canvas.height || inTiles !== fits) {
         inTiles = fits
-        color?.destroy()
-        depth?.destroy()
+        free()
         if (sampleCount > 1) color = target(format)
         depth = target('depth24plus')
-        colorAttachment = {
-          view: color?.createView() ?? context.getCurrentTexture().createView(),
-          loadOp: 'clear',
-          storeOp: color ? 'discard' : 'store',
-          clearValue: background ?? [0, 0, 0, 0]
-        }
-        descriptor = {
-          colorAttachments: [colorAttachment],
-          depthStencilAttachment: {
-            view: depth.createView(),
-            depthLoadOp: 'clear',
-            depthClearValue: 1,
-            depthStoreOp: 'discard'
-          }
-        }
       }
+      const image = context.getCurrentTexture().createView()
       encoder = device.createCommandEncoder()
-      if (color) colorAttachment.resolveTarget = context.getCurrentTexture().createView()
-      else colorAttachment.view = context.getCurrentTexture().createView()
-      return encoder.beginRenderPass(descriptor)
+      return encoder.beginRenderPass({
+        colorAttachments: [
+          {
+            view: color?.createView() ?? image,
+            resolveTarget: color && image,
+            loadOp: 'clear',
+            storeOp: color ? 'discard' : 'store',
+            clearValue: background
+          }
+        ],
+        depthStencilAttachment: {
+          view: depth.createView(),
+          depthLoadOp: 'clear',
+          depthClearValue: 1,
+          depthStoreOp: 'discard'
+        }
+      })
     },
     end(pass: GPURenderPassEncoder) {
       pass.end()
-      commands[0] = encoder.finish()
-      device.queue.submit(commands)
-      commands.length = 0
-      colorAttachment.resolveTarget = undefined
+      device.queue.submit([encoder.finish()])
     },
     /**
      * Gives up the memory of the targets until the next frame, for a view that nobody sees. All
      * drawn frames have to be submitted before.
      */
-    rest() {
-      color?.destroy()
-      depth?.destroy()
-      color = depth = undefined
-    },
+    rest: free,
     dispose() {
       release()
-      color?.destroy()
-      depth?.destroy()
+      free()
       context.unconfigure()
     }
   }

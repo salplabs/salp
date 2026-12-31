@@ -157,7 +157,6 @@ export async function gpuTiles(
   const { device, format } = gpu
   const { layout, opaque, alpha, sampler } = gpu.programs
   const target = createTarget(canvas, device, format, lost)
-  if (!target) return null
   let vb: GPUBuffer | undefined,
     ib: GPUBuffer | undefined,
     atlas: GPUTexture | undefined,

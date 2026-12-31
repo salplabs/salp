@@ -91,7 +91,6 @@ export async function gpuMaterial(
   if (!gpu) return null
   const { device, format, programs: program } = gpu
   const target = createTarget(canvas, device, format, lost)
-  if (!target) return null
   const buffer = writable(device, bytes)
   const sampler = device.createSampler({ minFilter: 'linear', magFilter: 'nearest' })
   const textures: (GPUTexture | null)[] = Array(7).fill(null)

@@ -98,20 +98,14 @@ async function compile(device: GPUDevice, format: GPUTextureFormat, sampleCount:
         fragment: i >= 6 ? solid : undefined,
         blend: i >= 3 && i < 6,
         topology: 'triangle-list',
-        cullMode: i % 3 === 0 ? 'none' : i % 3 === 1 ? 'back' : 'front',
+        cullMode: (['none', 'back', 'front'] as const)[i % 3],
         vertex: slot >= 9 ? 'box' : 'vertex',
         buffers:
           slot >= 9
             ? []
-            : [12, 12, 8].map((arrayStride, shaderLocation) => ({
-                arrayStride,
-                attributes: [
-                  {
-                    offset: 0,
-                    shaderLocation,
-                    format: shaderLocation === 2 ? 'float32x2' : 'float32x3'
-                  }
-                ]
+            : ([3, 3, 2] as const).map((size, shaderLocation) => ({
+                arrayStride: size * 4,
+                attributes: [{ offset: 0, shaderLocation, format: `float32x${size}` as const }]
               }))
       })
     })
@@ -153,10 +147,6 @@ export async function gpuEntity(
     transparent ? undefined : [37 / 255, 42 / 255, 51 / 255, 1],
     samples
   )
-  if (!target) {
-    sprites?.dispose()
-    return null
-  }
   const images = new Map<
     EntityImage,
     { texture: GPUTexture; view: GPUTextureView; solid: boolean }
@@ -221,11 +211,7 @@ export async function gpuEntity(
   const releaseModels = (keep?: readonly EntityMesh[], live?: readonly EntityImage[]) => {
     for (const [mesh, b] of meshes) {
       if (keep?.includes(mesh)) continue
-      for (const v of b.vertex) v.destroy()
-      b.index.destroy()
-      b.bones.destroy()
-      b.pose.destroy()
-      b.state.destroy()
+      for (const buffer of [...b.vertex, b.index, b.bones, b.pose, b.state]) buffer.destroy()
       meshes.delete(mesh)
     }
     for (const [image, t] of images) {
@@ -276,9 +262,9 @@ export async function gpuEntity(
         if (bound !== m) {
           current = meshes.get(m)
           if (!current) meshes.set(m, (current = prepare(m)))
+          refresh(m, current.versions, current.write)
         }
         const b = current!
-        if (bound !== m) refresh(m, b.versions, b.write)
         if (b.poseVersion !== (m.poseVersion ?? frame)) {
           const partial =
             m.poseVersion === b.poseVersion + 1 &&

@@ -5,6 +5,7 @@ import {
   bindings,
   writable,
   bind,
+  kept,
   surfacePipeline
 } from './pipeline'
 import { instanceColumns, linkProgram } from './program'
@@ -112,7 +113,7 @@ ${fragmentEntry}
  if(in.dash>=0.&&fract(in.dash)>0.6){discard;}
  return vec4f(in.tint.rgb*in.tint.a,in.tint.a);
 }`
-const pipelines = new WeakMap<GPUDevice, GPURenderPipeline[]>()
+const pipelines = kept<GPURenderPipeline, string>()
 export function gpuPrimitive(
   device: GPUDevice,
   format: GPUTextureFormat,
@@ -120,15 +121,12 @@ export function gpuPrimitive(
   { vertices, triangles, depth, instances }: Primitive,
   samples = 4
 ): PrimitiveDraw {
-  let programs = pipelines.get(device)
-  if (!programs) pipelines.set(device, (programs = []))
-  const key = Number(triangles) * 2 + Number(depth) + (instances ? 4 : 0) + (samples === 4 ? 8 : 0)
-  let pipeline = programs[key]
-  if (!pipeline) {
+  const key = [triangles, depth, !!instances, samples].join()
+  const pipeline = pipelines(device, key, () => {
     const module = device.createShaderModule({
       code: shader(!!instances)
     })
-    pipeline = programs[key] = device.createRenderPipeline(
+    return device.createRenderPipeline(
       surfacePipeline(module, format, {
         samples,
         blend: true,
@@ -158,7 +156,7 @@ export function gpuPrimitive(
         ]
       })
     )
-  }
+  })
   const vb = writable(device, vertices.byteLength, GPUBufferUsage.VERTEX)
   device.queue.writeBuffer(vb, 0, vertices)
   const count = vertices.length / 5
@@ -174,7 +172,7 @@ export function gpuPrimitive(
     draw(matrix, n = 1, limit = count, dirty = true) {
       device.queue.writeBuffer(transform, 0, matrix)
       const encoder = pass()
-      encoder.setPipeline(pipeline!)
+      encoder.setPipeline(pipeline)
       encoder.setVertexBuffer(0, vb)
       encoder.setBindGroup(0, group)
       if (instances && matrices) {

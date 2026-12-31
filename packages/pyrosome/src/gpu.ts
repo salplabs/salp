@@ -107,7 +107,6 @@ export async function createBillboardSurface(
     canvas.height = height
   }
   const target = shared ? null : createTarget(canvas, device, format, onLost, background, samples)
-  if (!target && !shared) return null
   let pass: GPURenderPassEncoder
   const sprites = spriteTextures(
     image => spriteTexture(device, image),

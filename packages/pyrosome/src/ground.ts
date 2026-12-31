@@ -6,6 +6,7 @@ import {
   bindings,
   writable,
   bind,
+  kept,
   surfacePipeline
 } from './pipeline'
 import { linkProgram } from './program'
@@ -69,18 +70,12 @@ export function glGround(gl: WebGL2RenderingContext) {
     }
   }
 }
-const plain = new WeakMap<GPUDevice, GPURenderPipeline>()
-const aa = new WeakMap<GPUDevice, GPURenderPipeline>()
+const pipelines = kept<GPURenderPipeline, number>()
 export function gpuGround(device: GPUDevice, format: GPUTextureFormat, samples = 4) {
-  const programs = samples === 4 ? aa : plain
-  let pipeline = programs.get(device)
-  if (!pipeline) {
+  const pipeline = pipelines(device, samples, () => {
     const module = device.createShaderModule({ code: shader })
-    pipeline = device.createRenderPipeline(
-      surfacePipeline(module, format, { samples, blend: true })
-    )
-    programs.set(device, pipeline)
-  }
+    return device.createRenderPipeline(surfacePipeline(module, format, { samples, blend: true }))
+  })
   const uniform = writable(device, 80)
   const bindings = bind(device, pipeline.getBindGroupLayout(0), { buffer: uniform })
   const data = new Float32Array(20)
@@ -89,7 +84,7 @@ export function gpuGround(device: GPUDevice, format: GPUTextureFormat, samples =
       data.set(matrix)
       data.set(params, 16)
       device.queue.writeBuffer(uniform, 0, data)
-      pass.setPipeline(pipeline!)
+      pass.setPipeline(pipeline)
       pass.setBindGroup(0, bindings)
       pass.draw(4)
     },

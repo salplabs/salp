@@ -161,7 +161,6 @@ export async function gpuWorld(
   const { device, format } = gpu
   const { mipper, pipelines, local, global, sampler } = gpu.programs
   const target = createTarget(canvas, device, format, lost)
-  if (!target) return null
   const queue = device.queue
   const allocate = (size: number, usage: number = GPUBufferUsage.STORAGE) =>
     writable(device, size, usage)
