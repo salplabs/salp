@@ -409,10 +409,15 @@ impl State {
         if same_data && this.generation == db.generation() {
             return this;
         }
+        // `files` is in the order of the paths before a rename, so it cannot
+        // be searched to find one.
+        let moved = db.path_generation() > this.generation;
         let outputs = &data.inputs.built_outputs;
+        // A file that another one hid at its path is no member until it moves.
+        let hidden = |file: &SourceFile| moved && data.inputs.files.contains(file);
         let changed: Vec<SourceFile> = db
             .changed_since(this.generation)
-            .filter(|file| this.is_member(*file) || outputs.contains(file))
+            .filter(|file| this.is_member(*file) || outputs.contains(file) || hidden(file))
             .collect();
         if same_data && changed.is_empty() {
             // Another branch may hold this state, which has not seen this one.
@@ -428,9 +433,6 @@ impl State {
             .copied()
             .filter(|file| state.is_member(*file))
             .collect();
-        // `files` is in the order of the paths before a rename, so it cannot
-        // be searched to find one.
-        let moved = db.path_generation() > state.generation;
         let changes = if relisted || moved {
             state.relist(db, data)
         } else {

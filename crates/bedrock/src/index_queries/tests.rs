@@ -2249,6 +2249,22 @@ fn files_that_trade_paths_keep_translation_uses_right() {
 }
 
 #[test]
+fn a_file_hidden_by_another_at_its_path_appears_once_it_moves() {
+    let mut db = IndexDatabase::default();
+    let path = "BP/entities/one.json";
+    let [hidden, shown] = ["demo:hidden", "demo:shown"]
+        .map(|name| SourceFile::new(&mut db, path.into(), entity(name).into(), false));
+    let workspace = workspace(&mut db, vec![hidden, shown]);
+    let names = |db: &IndexDatabase| {
+        cache_data(db, workspace, "entity", None, Some("identifier")).values["identifier"].clone()
+    };
+    assert_eq!(names(&db), ["demo:shown"]);
+    hidden.set_path(&mut db, "BP/entities/two.json".into());
+    assert_eq!(names(&db), ["demo:hidden", "demo:shown"]);
+    assert_matches_fresh(&db, workspace);
+}
+
+#[test]
 fn random_edits_on_branches_match_fresh_databases() {
     let pool = crate::project_index_session::tests::edit_pool();
     for seed in 1_u64..=6 {
