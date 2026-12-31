@@ -6,7 +6,7 @@
 
 use std::fmt::Write as _;
 
-use salp_json::{fuzzy_completion_score, has_in_order, letters_twice, FuzzyQuery};
+use salp_json::{fuzzy_completion_score, letters_twice, FuzzyQuery};
 
 use super::MAX_SCHEMA_FIXES;
 
@@ -65,14 +65,10 @@ pub(super) fn closest<'n>(
     let query = FuzzyQuery::new(written);
     let mut ranked = [None; MAX_SCHEMA_FIXES];
     for (at, name) in names {
-        let score = if has_in_order(name, written) {
-            query.score(name)
-        } else if has_in_order(written, name) {
-            fuzzy_completion_score(written, name)
-        } else {
-            None
+        let score = query.score(name);
+        let Some(score) = score.or_else(|| fuzzy_completion_score(written, name)) else {
+            continue;
         };
-        let Some(score) = score else { continue };
         if let Some(rank) = ranked
             .iter()
             .position(|slot| slot.is_none_or(|(prior, _)| score > prior))

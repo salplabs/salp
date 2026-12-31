@@ -31,7 +31,7 @@ pub use document::{
 pub(crate) const ARRAY_FOR_OBJECT: &str =
     "expected an object with named fields (`{ ... }`), found an array (`[ ... ]`)";
 
-pub use fuzzy::{ascii_letters, fuzzy_completion_score, has_in_order, letters_twice, FuzzyQuery};
+pub use fuzzy::{ascii_letters, fuzzy_completion_score, letters_twice, FuzzyQuery};
 pub use salp_syntax::{Comment, CommentKind, Severity, Span, Trivia};
 
 pub(crate) use json::push_pointer_segment;
