@@ -54,8 +54,11 @@ pub fn material_entries(root: &Value) -> Option<(&'static str, &serde_json::Map<
     }
 }
 
+/// A define or state, and the look it stands for.
+type Meaning = (&'static str, MaterialLook);
+
 /// The defines that change how a material looks.
-const DEFINES: &[(&str, MaterialLook)] = &[
+const DEFINES: &[Meaning] = &[
     ("ALPHA_TEST", MaterialLook::Cutout),
     ("USE_EMISSIVE", MaterialLook::Glows),
     ("USE_ONLY_EMISSIVE", MaterialLook::Glows),
@@ -71,7 +74,7 @@ const DEFINES: &[(&str, MaterialLook)] = &[
 ];
 
 /// The states that do.
-const STATES: &[(&str, MaterialLook)] = &[
+const STATES: &[Meaning] = &[
     ("Blending", MaterialLook::Blended),
     ("DisableCulling", MaterialLook::DoubleSided),
     ("DisableDepthTest", MaterialLook::IgnoresDepth),
@@ -105,21 +108,37 @@ impl ListEdits {
             .extend(list(&format!("-{field}")).unwrap_or_default());
     }
 
-    /// Switch the looks that the items of this field, `meanings`, stand for.
-    fn apply(&self, meanings: &[(&str, MaterialLook)], looks: &mut BTreeSet<MaterialLook>) {
+    /// Switch the items of this field that change the look, `meanings`.
+    fn apply(&self, meanings: &'static [Meaning], switched: &mut Switched) {
         let named = |items: &[String]| {
             let named = meanings
                 .iter()
                 .filter(|(item, _)| items.iter().any(|named| named == item));
-            named.map(|(_, look)| *look).collect::<Vec<_>>()
+            named.copied().collect::<Vec<_>>()
         };
         if let Some(replace) = &self.replace {
-            looks.retain(|look| !meanings.iter().any(|(_, meant)| meant == look));
-            looks.extend(named(replace));
+            switched.remove(meanings);
+            switched.items.extend(named(replace));
         }
-        looks.extend(named(&self.add));
-        for look in named(&self.remove) {
-            looks.remove(&look);
+        switched.items.extend(named(&self.add));
+        switched.remove(&named(&self.remove));
+    }
+}
+
+/// What is on while a material is resolved. Of vanilla's materials only the
+/// looks are known, of the project's also the items behind them: a look stays
+/// as long as any item stands for it.
+#[derive(Default)]
+struct Switched {
+    looks: BTreeSet<MaterialLook>,
+    items: BTreeSet<Meaning>,
+}
+
+impl Switched {
+    fn remove(&mut self, meanings: &[Meaning]) {
+        for meaning in meanings {
+            self.items.remove(meaning);
+            self.looks.remove(&meaning.1);
         }
     }
 }
@@ -141,12 +160,12 @@ impl Changes {
         }
     }
 
-    fn apply(&self, looks: &mut BTreeSet<MaterialLook>) {
-        self.defines.apply(DEFINES, looks);
-        self.states.apply(STATES, looks);
+    fn apply(&self, switched: &mut Switched) {
+        self.defines.apply(DEFINES, switched);
+        self.states.apply(STATES, switched);
         match self.blend_dst.as_deref() {
-            Some("One") => looks.insert(MaterialLook::Additive),
-            Some(_) => looks.remove(&MaterialLook::Additive),
+            Some("One") => switched.looks.insert(MaterialLook::Additive),
+            Some(_) => switched.looks.remove(&MaterialLook::Additive),
             None => false,
         };
     }
@@ -341,12 +360,17 @@ impl MaterialLibrary {
             project: false,
             looks: BTreeSet::new(),
         };
+        let mut switched = Switched::default();
         self.apply(
             definition,
             variant.as_deref(),
             &mut HashSet::new(),
             &mut material,
+            &mut switched,
         );
+        material.looks = switched.looks;
+        let meant = switched.items.into_iter().map(|(_, look)| look);
+        material.looks.extend(meant);
         Some(material)
     }
 
@@ -356,6 +380,7 @@ impl MaterialLibrary {
         variant: Option<&str>,
         seen: &mut HashSet<&'a str>,
         material: &mut ResolvedMaterial,
+        switched: &mut Switched,
     ) {
         // A chain that loops ends where it started.
         seen.insert(&definition.name);
@@ -365,18 +390,19 @@ impl MaterialLibrary {
                 Some((next, _)) if seen.contains(next.name.as_str()) => {}
                 Some((next, inherited)) => {
                     material.inherits.push(parent.to_owned());
-                    self.apply(next, inherited.as_deref(), seen, material);
+                    self.apply(next, inherited.as_deref(), seen, material, switched);
                 }
                 None => material.unknown_parent = Some(parent.to_owned()),
             }
-        } else if let Some(vanilla) = &definition.vanilla {
-            material.looks.clone_from(vanilla);
         }
-        definition.changes.apply(&mut material.looks);
+        // Which parent vanilla's material has is not known, so naming one can
+        // only add looks: with the usual parent, the own ones have to stay.
+        switched.looks.extend(definition.vanilla.iter().flatten());
+        definition.changes.apply(switched);
         if let Some(variant) = variant {
             for owner in self.lineage(definition).iter().rev() {
                 if let Some(changes) = owner.variants.get(variant) {
-                    changes.apply(&mut material.looks);
+                    changes.apply(switched);
                 }
             }
         }
@@ -480,6 +506,38 @@ mod tests {
         assert_eq!(looks(&library, "pig"), [Overlay, Glint]);
         assert_eq!(looks(&library, "cow"), [Cutout, DoubleSided, Overlay]);
         assert!(library.defined_by_project("pig") && !library.defined_by_project("sheep"));
+    }
+
+    #[test]
+    fn a_vanilla_material_keeps_its_looks_under_a_named_parent() {
+        let library = library(&[json!({"materials": {
+            "entity_alphatest:entity_nocull": {"+defines": ["FANCY"]},
+            "entity_beam_additive:entity_alphablend": {"-states": ["Blending"]},
+            // Not what vanilla builds on: its looks come on top.
+            "terrain_opaque:entity_alphatest": {},
+        }})]);
+        let vanilla = MaterialLibrary::vanilla();
+        let alphatest = looks(&vanilla, "entity_alphatest");
+        assert!(alphatest.contains(&Cutout));
+        assert!(!looks(&vanilla, "entity_nocull").contains(&Cutout));
+        assert_eq!(looks(&library, "entity_alphatest"), alphatest);
+        let beam = looks(&library, "entity_beam_additive");
+        assert!(beam.contains(&Additive) && !beam.contains(&Blended));
+        assert_eq!(looks(&library, "terrain_opaque"), alphatest);
+    }
+
+    #[test]
+    fn a_look_stays_while_a_define_stands_for_it() {
+        let library = library(&[json!({"materials": {
+            "lit:entity": {"+defines": ["USE_EMISSIVE"], "-defines": ["USE_ONLY_EMISSIVE"]},
+            "child:lit": {"-defines": ["USE_ONLY_EMISSIVE"]},
+            "dark:lit": {"-defines": ["USE_EMISSIVE"]},
+            "both:lit": {"+defines": ["USE_ONLY_EMISSIVE"], "-defines": ["USE_EMISSIVE"]},
+        }})]);
+        assert_eq!(looks(&library, "lit"), [Glows, Overlay]);
+        assert_eq!(looks(&library, "child"), [Glows, Overlay]);
+        assert_eq!(looks(&library, "dark"), [Overlay]);
+        assert_eq!(looks(&library, "both"), [Glows, Overlay]);
     }
 
     #[test]

@@ -37,9 +37,11 @@ A material without any looks is opaque and only shows its front. These are the l
 | `scrolls` | Its texture moves | `USE_UV_ANIM` |
 | `glint` | It has the enchantment glint | `GLINT` |
 
-A project's material starts with the looks of its vanilla parent. The defines and states in the project's files then switch looks on or off. Other defines and states don't change the preview.
+A project's material starts with the looks of its vanilla parent. The defines and states in the project's files then switch looks on or off. If two of them mean the same look, it stays until both are off. Other defines and states don't change the preview.
 
 Salp doesn't know which vanilla material inherits from which. If a project changes `entity`, only `entity` and the project's own materials that build on it change in Salp. In the game, vanilla's mobs may change too.
+
+If a project redefines a vanilla material, it keeps the vanilla looks of that name. If it also names a parent, the parent's looks are added, whether or not it is the parent Mojang uses. Salp can't take away what the material had from its usual parent, so with a different parent the preview may show too much. `-defines` and `-states` remove what is too much.
 
 ## Open questions
 
