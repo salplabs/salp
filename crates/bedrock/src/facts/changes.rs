@@ -77,10 +77,7 @@ impl Facts {
         }
         self.derived.forget(found.stale);
         if !found.rows.is_empty() {
-            let store = Arc::make_mut(&mut self.store);
-            for (path, rows) in found.rows {
-                store.set(&path, rows);
-            }
+            Arc::make_mut(&mut self.store).set_all(found.rows);
         }
         self.follow_rows(pack, &relisted, found.reads);
     }
