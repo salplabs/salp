@@ -7,6 +7,7 @@ import type { ModelRuntime } from './runtime/runtime'
 /** Canonical services borrowed by the native model controller. */
 export function modelStateRuntime(viewState?: Record<string, unknown>): ModelRuntime {
   return {
+    isShown: () => true,
     resource: () => undefined,
     viewState: () => viewState ?? null,
     updateViewState: edit => {

@@ -1,5 +1,6 @@
 import { fireEvent, render, within } from '@solidjs/testing-library'
-import { OBSERVE, flush } from 'solid-js'
+import { createSignal, OBSERVE, flush } from 'solid-js'
+import { ViewShown } from '@salpland/ui'
 import { afterEach, expect, it, vi } from 'vitest'
 import { whenSettled as settledTick } from '~/runtime/settled'
 import { createParticleEditorActions } from '../../../app/features/particle/particleActions'
@@ -72,6 +73,7 @@ vi.mock('@salpland/particle-renderer', async original => {
       async play() {}
       pause() {}
       setCamera() {}
+      advance() {}
       dispose() {}
     }
   }
@@ -345,6 +347,35 @@ it('keeps the movement control while the keyboard is in it', async () => {
   rest.blur()
   await settle(f)
   expect(bar()).toBeNull()
+})
+
+it('stands still while it waits behind another tab', async () => {
+  const f = await fixture()
+  const frames: FrameRequestCallback[] = []
+  vi.stubGlobal('requestAnimationFrame', (frame: FrameRequestCallback) => frames.push(frame))
+  const [isShown, show] = createSignal(true)
+  const view = render(() => (
+    <ViewShown value={isShown}>
+      <ParticleEditor model={f.model()} />
+    </ViewShown>
+  ))
+  cleanups.push(view.unmount)
+  /** Whether the stage goes on by itself. At rest it may draw a few frames more. */
+  const plays = () => {
+    for (let round = 0; round < 10; round++)
+      for (const frame of frames.splice(0)) frame(performance.now())
+    return frames.length > 0
+  }
+  await vi.waitFor(() => {
+    flush()
+    expect(plays()).toBe(true)
+  })
+  show(false)
+  flush()
+  expect(plays()).toBe(false)
+  show(true)
+  flush()
+  expect(plays()).toBe(true)
 })
 
 it('plays from the stage while the Timeline is closed', async () => {

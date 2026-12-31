@@ -201,6 +201,7 @@ Every click and key shows its result within 8.3 ms of main-thread time.
 - A parked sidebar view stays where it was and keeps its layout (`content-visibility`), so going back to it is a repaint in Chromium. In WebKit it is styled again.
 - A tab, its studio and its panels show in one frame. What loads later has its place kept, so nothing on screen moves.
 - A studio shows at once (`StudioOpening`): its loading state stays until its panels know what they list, so nothing arrives late and moves the rest.
+- The last studio stays built while another tab shows (`createGroupPanes`), so going back costs one frame of 3 ms instead of 13. It waits like a hidden sidebar view: it takes in nothing from the group, draws nothing and leaves the keyboard alone. A studio that plays or listens on the window reads `ViewShown` for that.
 - The content of a panel is made when it first shows, and stays from then on. A panel that also works while closed says so (`worksClosed`).
 - Lists that know how tall they will be (`expectedHeight`) only make the rows that fit.
 - Block and pack icons are encoded off the main thread.

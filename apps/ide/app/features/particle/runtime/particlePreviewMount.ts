@@ -284,6 +284,7 @@ export function createParticlePreviewMount(bindings: Context) {
       bindings.frames = frameLoop((seconds, now) => {
         if (
           disposed ||
+          bindings.props.isPanelShown?.() === false ||
           !bindings.runtimeSession.isCurrent(generation) ||
           !bindings.runtime() ||
           !bindings.renderer ||

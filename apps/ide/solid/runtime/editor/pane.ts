@@ -17,7 +17,7 @@ import type { IdeFeatureCatalog } from '~/workbench/editor/ideFeatureCatalog'
 import { useNativeEditorAdapters } from './nativeAdapterRegistry'
 import type { EditorPaneBinding } from './group'
 
-type PaneInput = {
+export type WorkbenchPaneInput = {
   tab: IdeTab | null
   focused: boolean
   services: EditorPaneServices | null
@@ -30,7 +30,7 @@ type PaneInput = {
 }
 
 /** Connect a retained canonical tab session to its native presentation owner. */
-export function createWorkbenchPane(input: PaneInput): EditorPaneHandle {
+export function createWorkbenchPane(input: WorkbenchPaneInput): EditorPaneHandle {
   createEffect(
     () => ({ path: input.tab?.path, readonly: input.services?.readonly }),
     ({ path, readonly }) => {

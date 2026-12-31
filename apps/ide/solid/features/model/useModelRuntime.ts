@@ -5,8 +5,10 @@ import {
   onCleanup,
   onSettled,
   runWithOwner,
-  untrack
+  untrack,
+  useContext
 } from 'solid-js'
+import { ViewShown } from '@salpland/ui'
 import { createEditorPanelLayout } from '../../../app/workbench/panels/createEditorPanelLayout'
 import { useFooterHintBinding } from '../../../app/workbench/panels/useFooterHintBinding'
 import { useBiomeTintPreviewState } from '../biome'
@@ -83,6 +85,7 @@ function createModelRuntime(source: ModelPaneModel) {
   let disposed = false
   const current = () => !disposed && source.commands.isCurrent()
   const ports: ModelRuntime = {
+    isShown: useContext(ViewShown),
     resource: createMemo(() => publication().resource),
     viewState: createMemo(() => publication().viewState),
     // The pane saves its last state while its tab is already in the background.

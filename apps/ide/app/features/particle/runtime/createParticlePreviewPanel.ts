@@ -84,6 +84,13 @@ export function createParticlePreviewPanel(
   let resizeObserver: ResizeObserver | null = null
   let frames: FrameLoop | null = null
   const requestFrame = () => frames?.request()
+  createEffect(
+    () => props.isPanelShown?.() !== false,
+    shown => {
+      if (shown) requestFrame()
+    },
+    { defer: true }
+  )
   let texturePath: string | null = null
   let textureRevision = 0
   let appliedSourceText: string | null = null

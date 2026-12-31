@@ -2,7 +2,8 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { fireEvent, render } from '@solidjs/testing-library'
 import { screen } from '@testing-library/dom'
 import { ModelStudioView } from './ModelEditor'
-import { flush, Loading, OBSERVE } from 'solid-js'
+import { createSignal, flush, Loading, OBSERVE } from 'solid-js'
+import { ViewShown } from '@salpland/ui'
 import { createEffect as observeEffect } from '@solidjs/signals'
 import { createLifetime as createOwnerScope } from '~/runtime/owner'
 import { whenSettled as settledTick } from '~/runtime/settled'
@@ -35,6 +36,8 @@ const viewers: Array<{
   updateGeometry: ReturnType<typeof vi.fn>
   loadAnimations: ReturnType<typeof vi.fn>
   onRender: () => void
+  isShown: () => boolean
+  requestRendering: ReturnType<typeof vi.fn>
   states: Record<string, string>
   viewport: unknown
 }> = []
@@ -51,14 +54,16 @@ vi.mock('../../../app/features/model/loadModelViewer', () => ({
         this.clips = clips
       })
       onRender: () => void
+      isShown: () => boolean
       states: Record<string, string> = {}
       constructor(
         _canvas: unknown,
         _model: unknown,
         _texture: unknown,
-        options: { onRender: () => void }
+        options: { onRender: () => void; isShown: () => boolean }
       ) {
         this.onRender = options.onRender
+        this.isShown = options.isShown
         viewers.push(this)
       }
 
@@ -80,7 +85,7 @@ vi.mock('../../../app/features/model/loadModelViewer', () => ({
       setViewport(viewport: unknown) {
         this.viewport = viewport
       }
-      requestRendering() {}
+      requestRendering = vi.fn()
       setSize() {}
       setEditing() {}
       setTransformEndListener() {}
@@ -238,6 +243,8 @@ async function fixture(
     /** What the project answers differently. */
     context?: Record<string, unknown>
     isViewerBroken?: boolean
+    /** Whether the studio shows, or waits behind another tab. */
+    isShown?: () => boolean
   } = {}
 ) {
   const extraAnimationPath = 'RP/animations/extra.animation.json'
@@ -471,7 +478,11 @@ async function fixture(
     )
   }
   const mount = () => {
-    const result = render(() => <Probe />)
+    const result = render(() => (
+      <ViewShown value={options.isShown ?? (() => true)}>
+        <Probe />
+      </ViewShown>
+    ))
     cleanups.push(result.unmount)
     return result
   }
@@ -526,6 +537,27 @@ it('owns one native viewer/controller and preserves canonical geometry gesture u
   expect(f.resource.dirty.value).toBe(false)
   expect(f.setups()).toBe(1)
   expect(viewers.length).toBe(1)
+})
+it('stands still and leaves the keyboard alone while it waits behind another tab', async () => {
+  const [isShown, show] = createSignal(true)
+  const f = await fixture(false, { isShown })
+  const api = f.runtime().api!
+  const viewer = viewers[0]!
+  const press = () => {
+    const event = new KeyboardEvent('keydown', { key: 'Backspace', cancelable: true })
+    window.dispatchEvent(event)
+    return event.defaultPrevented
+  }
+  show(false)
+  flush()
+  expect(viewer.isShown()).toBe(false)
+  expect(press()).toBe(false)
+  expect(api.currentCube()).toBeTruthy()
+  viewer.requestRendering.mockClear()
+  show(true)
+  flush()
+  expect(viewer.requestRendering).toHaveBeenCalledTimes(1)
+  expect(press()).toBe(true)
 })
 it('reads the running entity along with drawn frames, and never while the model stands still', async () => {
   const f = await fixture(),

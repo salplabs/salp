@@ -16,6 +16,8 @@ export type Emit<T extends Record<string, unknown[]>> = <K extends keyof T>(
   ...args: T[K]
 ) => void
 export type ModelRuntime = {
+  /** Whether the studio shows. One that waits behind another tab stands still. */
+  isShown: Accessor<boolean>
   resource: Accessor<ModelResource | null | undefined>
   viewState: Accessor<Record<string, unknown> | null | undefined>
   updateViewState(edit: (draft: Record<string, unknown>) => void): void

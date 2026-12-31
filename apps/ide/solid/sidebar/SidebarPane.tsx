@@ -1,12 +1,7 @@
 import { createMemo } from 'solid-js'
 import { Portal, type JSX } from '@solidjs/web'
 import { ViewShown } from '@salpland/ui'
-
-// A pane that waits keeps its layout, so showing it again costs about nothing. It waits below the
-// shown one instead of with `pointer-events: none`, which its whole content would inherit. Browsers
-// without `content-visibility` take it out of the layout.
-const PANE =
-  'absolute inset-0 flex flex-col data-parked:-z-1 data-parked:[content-visibility:hidden] not-supports-[content-visibility:hidden]:data-parked:hidden'
+import { PARKED_VIEW } from '../parkedView'
 
 /**
  * A sidebar view in the outlet that shows it. Parked, it waits unseen in the last one. A portal
@@ -19,7 +14,7 @@ export function SidebarPane(props: { mount: HTMLElement; children: JSX.Element }
   return (
     <ViewShown value={shown}>
       <Portal mount={outlet()}>
-        <div class={PANE} data-parked={shown() ? undefined : ''}>
+        <div class={PARKED_VIEW} data-parked={shown() ? undefined : ''}>
           {props.children}
         </div>
       </Portal>

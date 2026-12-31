@@ -104,6 +104,8 @@ export interface IOptions {
   onRender?: () => void
   /** The view stays empty, because its GPU went away and did not come back. */
   onLost?: () => void
+  /** Whether anybody sees the viewer. It stands still otherwise, until the next request. */
+  isShown?: () => boolean
 }
 
 /** Blockbench-like preview chrome. */
@@ -353,7 +355,8 @@ export class ModelEditorViewport {
   protected onHover?: (hit: ModelViewerHit | null) => void
   /** Uncapped: a clip keeps time with its sounds however long a frame was held up. */
   protected readonly frames = frameLoop(
-    (seconds, _now, immediate) => this.render(seconds, !immediate),
+    (seconds, _now, immediate) =>
+      this.options.isShown?.() !== false && this.render(seconds, !immediate),
     Infinity
   )
   private cameraMoved = false

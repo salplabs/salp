@@ -450,6 +450,14 @@ export function useSalpEditorWorkspace(
       docs.groupStore.getActiveTab(groupId) === tab
     )
   }
+  /** Whether a tab is open in a group, whether or not it shows. */
+  function isOpenTab(groupId: string, tab: IdeTab, expectedHost: TabHost): boolean {
+    return (
+      docs.tabHost === expectedHost &&
+      docs.groupStore.getTab(tab.id) === tab &&
+      !!docs.groupStore.getGroup(groupId)?.tabIds.includes(tab.id)
+    )
+  }
 
   function isSaving(documentId: string) {
     return docs.isSaving(documentId)
@@ -1001,6 +1009,7 @@ export function useSalpEditorWorkspace(
     documentIds,
     canSplitGroup,
     isCurrentTab,
+    isOpenTab,
     currentTabs: () => docs.groupStore.listTabs(),
     currentGroup: (id: string) => docs.groupStore.getGroup(id),
     currentFocusedGroupId: () => docs.groupStore.getFocusedGroupId(),

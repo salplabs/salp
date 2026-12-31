@@ -224,13 +224,14 @@ const [empty] = createSignal<never[]>([])
 const nothing = () => {}
 /** Saved tabs do nothing until the restored editor takes their place. */
 const RESTORING: Omit<EditorGroup, 'id' | 'activeTabId' | 'focused' | 'sections'> = {
-  binding: { elements: none, showPane: nothing, showCode: nothing },
+  binding: { elements: none, showPane: nothing, showCode: nothing, showStudios: nothing },
   focus: nothing,
   canSplit: no,
   split: nothing,
   fontSize: () => 13,
   kind: () => 'restoring',
   pane: none,
+  studios: empty,
   code: none,
   renderer: () => undefined,
   bind: () => nothing,

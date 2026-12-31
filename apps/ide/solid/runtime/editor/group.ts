@@ -18,6 +18,7 @@ import type { IdeFeatureCatalog } from '~/workbench/editor/ideFeatureCatalog'
 import { AgentControllerKey } from '~/workbench/agent/useAgentSidebar'
 import type { NativePane } from '../../editor/nativePane'
 import { THREAD_TONES } from '../../agent/threadTone'
+import type { GroupBinding, GroupStudio } from './groupPanes'
 import { createFeatureMenu, type FeatureMenu } from './featureMenu'
 
 type Tab = SalpEditorGroupInput['tabs'][number]
@@ -142,15 +143,18 @@ export function createEditorGroup(
     }
   })
   const [pane, showPane] = createSignal<NativePane | null>(null, { ownedWrite: true })
+  const [studios, showStudios] = createSignal<readonly GroupStudio[]>([], { ownedWrite: true })
   const [code, showCode] = createSignal<EditorCode | null>(null, { ownedWrite: true })
   onCleanup(() => {
     showPane(null)
+    showStudios([])
     showCode(null)
   })
-  const binding: EditorPaneBinding = {
+  const binding: GroupBinding = {
     elements,
     showPane: value => void showPane(value),
-    showCode: value => void showCode(value)
+    showCode: value => void showCode(value),
+    showStudios: value => void showStudios(value)
   }
 
   return {
@@ -171,6 +175,7 @@ export function createEditorGroup(
       return registrations().hasAdapter(current.kind) ? 'feature' : 'unsupported'
     },
     pane,
+    studios,
     code,
     renderer: (id: string) => {
       registered()

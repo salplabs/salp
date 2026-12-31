@@ -741,6 +741,14 @@ export function useModelPreviewPanel(
   const runtimeSession = runtime.preview(() => props.previewResource)
   const viewer = runtimeSession.current
   const viewerSnapshot = runtimeSession.snapshot
+  createEffect(
+    runtime.isShown,
+    shown => {
+      if (shown) viewerSnapshot()?.requestRendering()
+      else sounds.stop()
+    },
+    { defer: true }
+  )
   /** The authored format of a geometry read from its file. */
   const loadedFormat = shallowRef<string | null>(null)
   /** While the block's states or look draw another geometry than the one open in the editor. */
@@ -1221,6 +1229,7 @@ export function useModelPreviewPanel(
       transparentBackground: true,
       materialContext,
       onRender,
+      isShown: runtime.isShown,
       onLost: () => {
         // Geometry switches advance the generation but keep the same viewer.
         if (viewerSnapshot() === instance || runtimeSession.isCurrent(generation))

@@ -8,9 +8,20 @@ import {
   PlaybackStateBadge,
   playbackState,
   TransportControls,
-  ToolbarToggleButton
+  ToolbarToggleButton,
+  ViewShown
 } from '@salpland/ui'
-import { Errored, Loading, createMemo, Match, onSettled, Show, Switch, untrack } from 'solid-js'
+import {
+  Errored,
+  Loading,
+  createMemo,
+  Match,
+  onSettled,
+  Show,
+  Switch,
+  untrack,
+  useContext
+} from 'solid-js'
 import {
   createParticlePreviewPanel,
   type ParticlePreviewPanelInput
@@ -61,8 +72,10 @@ function ParticleContent(props: { model: CanonicalFeatureModel<ParticleProps> })
   const studio = edit
     ? untrack(() => createParticleStudio(feature.props, feature.emit, feature.runtime))
     : null
+  const isPanelShown = useContext(ViewShown)
   const previewInput = new Proxy({} as ParticlePreviewPanelInput, {
     get(_target, key) {
+      if (key === 'isPanelShown') return isPanelShown
       if (key === 'liveEdit') return edit
       if (key === 'initialPlaying') return studio?.transport.playing[0]()
       if (key === 'previewSettings') return studio?.previewSettings

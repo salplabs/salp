@@ -23,6 +23,8 @@ export type CameraSnapshot = {
 }
 
 export type ParticlePreviewPanelInput = {
+  /** Whether the panel shows. One that waits behind another tab stands still. */
+  isPanelShown?(): boolean
   path: string
   context: ParticlePreviewContext | null
   previewResource: PreviewResource<ParticleRuntimeType>

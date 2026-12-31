@@ -1,5 +1,6 @@
 import { render } from '@solidjs/testing-library'
-import { createSignal, flush } from 'solid-js'
+import { createSignal, flush, useContext } from 'solid-js'
+import { ViewShown } from '@salpland/ui'
 import { expect, it } from 'vitest'
 import type { NativePane } from './nativePane'
 import { NativeFeatureEditor } from './NativeFeatureEditor'
@@ -11,6 +12,7 @@ it('shows a studio in the same frame as its tab', () => {
   const [shown, show] = createSignal<NativePane | null>(null)
   const group = {
     pane: shown,
+    studios: () => [],
     renderer: () => (props: { model: unknown }) => <p>{(props.model as { name: string }).name}</p>
   }
   render(() => <NativeFeatureEditor group={group} target={target} />)
@@ -19,4 +21,36 @@ it('shows a studio in the same frame as its tab', () => {
     flush()
     expect(target.textContent).toBe(name)
   }
+})
+
+it('keeps the elements of a studio that waits behind another tab', () => {
+  const target = document.createElement('div')
+  const [shown, show] = createSignal('texture')
+  const group = {
+    pane: () => null,
+    studios: () => studios,
+    renderer: () => (props: { model: unknown }) => {
+      const isShown = useContext(ViewShown)
+      return <p data-name={(props.model as { name: string }).name}>{String(isShown())}</p>
+    }
+  }
+  const studios = ['texture', 'model'].map(name => ({
+    id: name,
+    isShown: () => shown() === name,
+    pane: () =>
+      ({ type: 'feature', connectionId: name, renderer: 'studio', model: { name } }) as never
+  }))
+  render(() => <NativeFeatureEditor group={group} target={target} />)
+  const texture = target.querySelector('[data-name=texture]')!
+  const isParked = () => texture.parentElement!.hasAttribute('data-parked')
+  expect(isParked()).toBe(false)
+  show('model')
+  flush()
+  expect(isParked()).toBe(true)
+  expect(texture.textContent).toBe('false')
+  show('texture')
+  flush()
+  expect(target.querySelector('[data-name=texture]')).toBe(texture)
+  expect(isParked()).toBe(false)
+  expect(texture.textContent).toBe('true')
 })

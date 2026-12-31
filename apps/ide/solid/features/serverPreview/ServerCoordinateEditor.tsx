@@ -131,6 +131,7 @@ function CoordinateContent(props: { model: CanonicalFeatureModel<ServerCoordinat
     }
   })
   const ports: ModelRuntime = {
+    isShown: () => true,
     resource: () => null,
     viewState: feature.runtime.viewState,
     updateViewState: feature.runtime.updateViewState,
