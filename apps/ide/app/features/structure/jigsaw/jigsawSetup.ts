@@ -230,7 +230,11 @@ function defineChanges(
   const isBlank =
     !text.length ||
     (!tape.count && !text.toString().trim()) ||
-    (!tape.isBroken && tape.count === 1 && tape.kind(0) === OBJECT && tape.after(0) === 1)
+    (!tape.isBroken &&
+      tape.count === 1 &&
+      tape.kind(0) === OBJECT &&
+      tape.after(0) === 1 &&
+      !tape.comments.count)
   if (isBlank) {
     const content = `${JSON.stringify({ format_version: JIGSAW_FORMAT_VERSION, [root]: fields }, null, 2)}\n`
     return [{ from: 0, to: text.length, insert: text.create(content) }]

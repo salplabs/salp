@@ -24,6 +24,7 @@ const makeEditor = (options: Parameters<typeof createJigsawEditor>[0]) => {
 import { newPoolSource, poolElement, poolPathFor } from './jigsawEdits'
 import * as jigsawEdits from './jigsawEdits'
 import {
+  defineStructureSetChanges,
   LOCATION_PRESETS,
   locationFields,
   matchLocation,
@@ -460,6 +461,14 @@ describe('jigsaw edits', () => {
       'BP/worldgen/structure_sets/other.json already defines demo:dungeon. Rename this file.',
       'error'
     )
+  })
+
+  it('keeps the comments of a file that defines nothing yet', () => {
+    const document = new EditorDocument('// keep this note\n{}\n')
+    document.apply(defineStructureSetChanges(document, 'demo:set', [], RARITY_PRESETS[0]!))
+    const text = document.text.toString()
+    expect(text).toContain('// keep this note')
+    expect(text).toContain('"identifier": "demo:set"')
   })
 
   it('places a structure in the world through a new set', async () => {
