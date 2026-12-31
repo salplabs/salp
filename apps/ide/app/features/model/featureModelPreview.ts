@@ -105,7 +105,8 @@ async function loadPass(
   context: ThumbnailContext,
   loaded: FeatureModel,
   pass: EntityPassRequest,
-  texture: (path: string) => Promise<string | null>
+  texture: (path: string) => Promise<string | null>,
+  missing: MissingAsset[]
 ): Promise<GeometryPass | null> {
   const [path] = await context
     .requestLightningFind({
@@ -129,7 +130,7 @@ async function loadPass(
     }
   })()
   if (!geometry) return null
-  const { base, layers } = await textureLayers(loaded, pass.textures, texture)
+  const { base, layers } = await textureLayers(loaded, pass.textures, texture, missing)
   // Without its base, an overlay would draw as the pass's body.
   if (!base) return null
   return {
@@ -149,14 +150,21 @@ async function loadPass(
 async function textureLayers(
   loaded: FeatureModel,
   references: readonly string[],
-  texture: (path: string) => Promise<string | null>
+  texture: (path: string) => Promise<string | null>,
+  missing: MissingAsset[]
 ): Promise<{ base: string | null; layers: string[] }> {
-  const [base = null, ...layers] = await Promise.all(
+  const urls = await Promise.all(
     references.map(reference => {
       const path = restingTexturePath(loaded.texturePaths, reference)
       return path ? texture(path) : null
     })
   )
+  references.forEach((reference, index) => {
+    if (!reference || urls[index]) return
+    const asset = missingTexture(reference)
+    if (!missing.some(entry => entry.name === asset.name)) missing.push(asset)
+  })
+  const [base = null, ...layers] = urls
   return { base, layers: layers.filter((url): url is string => !!url) }
 }
 
@@ -247,6 +255,7 @@ export async function createStageEntity(input: {
   context: ThumbnailContext
   owner: ModelAssetOwner
   drawn: boolean
+  onMissing?(part: 'layers' | 'passes', missing: MissingAsset[]): void
   decode(path: string, bytes: Uint8Array): Promise<ImageData>
 }): Promise<StageEntity | null> {
   const { context } = input
@@ -267,18 +276,22 @@ export async function createStageEntity(input: {
   let passRequest = 0
   const applyLayers = async (references: string[]) => {
     const request = ++layerRequest
-    const picked = await textureLayers(loaded, references, texture)
+    const missing: MissingAsset[] = []
+    const picked = await textureLayers(loaded, references, texture, missing)
     if (disposed || request !== layerRequest) return
     if (picked.base) await model.setTexture(picked.base)
     if (disposed || request !== layerRequest) return
+    input.onMissing?.('layers', missing)
     await model.setTextureLayers(picked.layers)
   }
   const applyPasses = async (requested: EntityPassRequest[]) => {
     const request = ++passRequest
+    const missing: MissingAsset[] = []
     const passes = await Promise.all(
-      requested.map(pass => loadPass(context, loaded, pass, texture))
+      requested.map(pass => loadPass(context, loaded, pass, texture, missing))
     )
     if (disposed || request !== passRequest) return
+    input.onMissing?.('passes', missing)
     await model.setGeometryPasses(passes.filter(pass => !!pass))
   }
   const failed = () => {
@@ -330,8 +343,8 @@ async function restingModel(
       requested => (passes = requested)
     )
     const [picked, loadedPasses] = await Promise.all([
-      textureLayers(loaded, references, texture),
-      Promise.all(passes.map(pass => loadPass(context, loaded, pass, texture)))
+      textureLayers(loaded, references, texture, missing),
+      Promise.all(passes.map(pass => loadPass(context, loaded, pass, texture, missing)))
     ])
     if (picked.base) await model.setTexture(picked.base)
     await model.setTextureLayers(picked.layers)

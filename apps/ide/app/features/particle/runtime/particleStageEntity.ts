@@ -1,7 +1,7 @@
 import { createEffect, createMemo, createSignal, onCleanup, untrack } from '@solidjs/signals'
 import type { ParticlePreviewSettings } from '@salplabs/editor-particle'
 import { Box3, Matrix4, type Object3D } from '@salplabs/scene'
-import { missingGeometries, type MissingAsset } from '~/shared/preview/missingAssets'
+import { createMissingAssets, missingGeometries } from '~/shared/preview/missingAssets'
 import type { ParticlePreviewContext } from '~/shared/preview/previewContext'
 import type { StageEntity } from '../../model/featureModelPreview'
 import {
@@ -59,7 +59,7 @@ export function createParticleStageEntity(options: {
   const { settings } = options
   const loaded = createSignal<Loaded | null>(null)
   const problem = createSignal<string | null>(null)
-  const missing = createSignal<readonly MissingAsset[]>([])
+  const missing = createMissingAssets()
   let generation = 0
   const release = (entity: Loaded | null) => {
     entity?.shown.object.removeFromParent()
@@ -72,7 +72,7 @@ export function createParticleStageEntity(options: {
     release(untrack(loaded[0]))
     loaded[1](null)
     problem[1](null)
-    missing[1]([])
+    missing.clear()
     const context = options.context()
     if (!path) return
     const entities = context?.entities
@@ -95,12 +95,12 @@ export function createParticleStageEntity(options: {
       }
       const [shown, moving] = input
         ? await Promise.all([
-            createStageEntity({ ...input, drawn: true }),
+            createStageEntity({ ...input, drawn: true, onMissing: missing.report }),
             createStageEntity({ ...input, drawn: false })
           ])
         : [null, null]
       if (token === generation && owner)
-        missing[1]([...missingGeometries(owner), ...(shown?.missing ?? [])])
+        missing.report('model', [...missingGeometries(owner), ...(shown?.missing ?? [])])
       if (!shown || !moving) {
         shown?.dispose()
         moving?.dispose()
@@ -126,7 +126,7 @@ export function createParticleStageEntity(options: {
     createQuietRevision(options.context),
     () =>
       untrack(() => {
-        if (missing[0]().length) void load(entityPath())
+        if (missing.list().length) void load(entityPath())
       }),
     { defer: true }
   )
@@ -177,7 +177,7 @@ export function createParticleStageEntity(options: {
     follow,
     problem: problem[0],
     /** What the entity names and no file has. */
-    missing: missing[0],
+    missing: missing.list,
     loading: () => !!settings.entity && !loaded[0]() && !problem[0](),
     locators: () => loaded[0]()?.shown.locators ?? [],
     queries: () => loaded[0]()?.shown.queries ?? [],
