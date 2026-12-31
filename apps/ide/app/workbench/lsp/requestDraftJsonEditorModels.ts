@@ -1,4 +1,4 @@
-import { requestJsonEditorModels } from '@salplabs/ide-runtime/browser'
+import { requestJsonEditorModels } from '@salplabs/ide-runtime/browser/json-editor'
 import type { LanguageServerConnection } from '@salplabs/ide-runtime/protocol'
 import { lspLanguageIdFromPath } from '~/workbench/codeEditor/editorLanguage'
 import { agentSchemaScratchPath } from './scratchDocuments'

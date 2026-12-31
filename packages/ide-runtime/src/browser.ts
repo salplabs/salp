@@ -99,17 +99,7 @@ export {
   type VanillaStatus,
   type VanillaVersion
 } from './vanilla'
-export {
-  isJsonEditorBudgetError,
-  requestJsonEditorModel,
-  requestJsonEditorModels,
-  requestJsonEditorViews,
-  type JsonEditorView,
-  requestJsonTransformers,
-  requestJsonEditorCompletionPage,
-  requestSchemaReferencePlaces
-} from './jsonEditor'
-export { dynamicEntryStarter } from './jsonDynamicProperties'
+export { requestJsonTransformers } from './jsonTransformers'
 export { requestDocumentSymbols, requestWorkspaceSymbols } from './documentSymbols'
 export { exportProject, importProjectMcaddon, downloadBytes } from './mcaddon'
 export type { ExportProjectOptions, ExportSettings, ExportedProject } from './mcaddon'

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vite-plus/test'
 import { decodeStructureScenePatch, decodeStructureSceneSnapshot } from './structureSceneBinary'
-import { expandQuadRecords } from './sceneBinary'
+import { expandQuadRecords } from './voxelQuads'
 
 class Bytes {
   values: number[] = []

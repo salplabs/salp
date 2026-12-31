@@ -27,7 +27,7 @@ export {
   expandQuadRecords,
   writeCrossQuads,
   writeRectQuad
-} from './sceneBinary'
+} from './voxelQuads'
 
 export type {
   SalpBuildMode,
@@ -144,9 +144,9 @@ export type {
   JsonEditorCompletionPage,
   JsonEditorDynamicProperty,
   JsonEditorPropertyNamePattern,
-  JsonEditorDiagnostic,
-  JsonTransformers
+  JsonEditorDiagnostic
 } from './jsonEditor'
+export type { JsonTransformers } from './jsonTransformers'
 
 export type {
   ExtensionError,
