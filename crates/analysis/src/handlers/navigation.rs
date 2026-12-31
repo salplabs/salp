@@ -14,6 +14,7 @@ use salp_json::source::encoded_length;
 use crate::analysis::Analysis;
 use crate::documents::{byte_range_with_index, word_at, word_ranges_with_index, Document};
 use crate::features::{features, Symbol};
+use crate::indexed_json::IndexedJson;
 use crate::short_names::ShortNameQuery;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -716,26 +717,21 @@ impl Analysis {
         if let Some(index) = self.project_index_handle(scope_uri) {
             // Occurrences of one file are read from the parse the project
             // index keeps for it, with one line index per file.
-            let mut file: Option<(
-                String,
-                salp_bedrock::index_queries::ParsedDocument,
-                salp_text::LineIndex,
-            )> = None;
+            let mut file: Option<(String, IndexedJson, salp_text::LineIndex)> = None;
             for (path, pointer) in index.typed_references(symbol, include_declarations) {
                 if file.as_ref().is_none_or(|(current, ..)| *current != path) {
-                    file = self.project_json(&path).map(|parsed| {
-                        let lines = salp_text::LineIndex::new(parsed.source());
-                        (path.clone(), parsed, lines)
+                    file = self.indexed_json(&path).map(|json| {
+                        let lines = salp_text::LineIndex::new(&json.source);
+                        (path.clone(), json, lines)
                     });
                 }
-                let Some((_, parsed, lines)) = &file else {
+                let Some((_, json, lines)) = &file else {
                     if exact {
                         return None;
                     }
                     continue;
                 };
-                let Some(range) = typed_value_range(&parsed.document, &pointer, &symbol.value)
-                else {
+                let Some(range) = json.place_of(&pointer, &symbol.value) else {
                     if exact {
                         return None;
                     }
@@ -748,7 +744,7 @@ impl Analysis {
                     continue;
                 };
                 let location =
-                    Location::new(uri, byte_range_with_index(parsed.source(), range, lines));
+                    Location::new(uri, byte_range_with_index(&json.source, range, lines));
                 if !locations.contains(&location) {
                     locations.push(location);
                 }

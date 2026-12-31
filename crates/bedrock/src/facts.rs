@@ -10,8 +10,9 @@ use crate::index_facts::{
     is_lang_path, is_language_catalog_path, is_pack_script_path,
 };
 use crate::index_queries::{
-    json_parse, json_read, lang_analysis, mcfunction_read, shared_embedded_commands, ActiveContext,
-    EmbeddedCommands, IndexDatabase, IndexWorkspaceInputs, SourceFile,
+    json_parse, json_read, lang_analysis, last_valid_json, mcfunction_read,
+    shared_embedded_commands, ActiveContext, EmbeddedCommands, IndexDatabase, IndexWorkspaceInputs,
+    SourceFile,
 };
 use crate::lightning_cache::{path_has_file_extension, IMAGE_SUFFIXES, TEXTURE_SET_SUFFIX};
 use crate::name_words::{NameWords, WordCounts};
@@ -95,14 +96,31 @@ impl<'a> Files<'a> {
 }
 
 impl<'a> Input<'a> {
+    /// The text facts are read from: the last valid version of a file that is
+    /// broken while someone types in it, so its names stay until it is valid
+    /// again.
     pub fn text(self) -> &'a Revision {
         match self {
             Self::Session(source) => source.text(),
-            Self::Database(db, file) => file.revision(db),
+            Self::Database(db, file) => match last_valid_json(db, file) {
+                Some(valid) => valid.revision(),
+                None => file.revision(db),
+            },
         }
     }
 
+    /// The document of [`Self::text`].
     pub fn json(self) -> &'a Arc<JsonDocument> {
+        match self {
+            Self::Session(source) => source.json(),
+            Self::Database(db, file) => {
+                last_valid_json(db, file).unwrap_or_else(|| self.json_now())
+            }
+        }
+    }
+
+    /// The document of the text now, for what looks something up at a caret.
+    fn json_now(self) -> &'a Arc<JsonDocument> {
         match self {
             Self::Session(source) => source.json(),
             Self::Database(db, file) => json_parse(db, file).document(),
@@ -114,7 +132,10 @@ impl<'a> Input<'a> {
     fn read_json(self) -> Arc<JsonDocument> {
         match self {
             Self::Session(source) => Arc::clone(source.json()),
-            Self::Database(db, file) => json_read(db, file),
+            Self::Database(db, file) => match last_valid_json(db, file) {
+                Some(valid) => Arc::clone(valid),
+                None => json_read(db, file),
+            },
         }
     }
 
@@ -325,7 +346,7 @@ impl Words {
 
     fn replace(&mut self, before: Option<&Revision>, next: Option<Input<'_>>) -> bool {
         if let Some(Input::Database(db, file)) = next {
-            *self.text(file) = Some(file.revision(db).clone());
+            *self.text(file) = Some(Input::Database(db, file).text().clone());
         }
         self.counts.change(before, next.map(Input::text))
     }
@@ -840,7 +861,7 @@ impl Facts {
         let instance = pack
             .files
             .get(path)
-            .map(Input::json)
+            .map(Input::json_now)
             .filter(|doc| doc.is_tolerant())
             .and_then(|doc| doc.root())
             .map(salp_json::JsonNode::to_value);

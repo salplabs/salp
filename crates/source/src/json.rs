@@ -9,7 +9,9 @@
 //! never pays for tokens.
 //!
 //! A file holds at most the parse of its current text, shared by every
-//! snapshot of that revision and dropped with the last of them.
+//! snapshot of that revision and dropped with the last of them. An edited file
+//! also holds the parse the edit started from and, while it is broken, that of
+//! its last valid version.
 
 use std::sync::{Arc, OnceLock};
 
@@ -28,12 +30,20 @@ pub struct ParseBase(Arc<Base>);
 struct Base {
     document: Arc<dyn std::any::Any + Send + Sync>,
     tokens: Option<JsonSourceIndex>,
+    /// The last valid JSON up to `document`: itself, or an earlier version
+    /// since the editor opened the file.
+    valid: Option<Arc<JsonDocument>>,
 }
 
 impl ParseBase {
     /// A JSON parse and, where editors attached, its tokens.
     pub fn json(document: Arc<JsonDocument>, tokens: Option<JsonSourceIndex>) -> Self {
-        Self(Arc::new(Base { document, tokens }))
+        let valid = document.is_tolerant().then(|| Arc::clone(&document));
+        Self(Arc::new(Base {
+            document,
+            tokens,
+            valid,
+        }))
     }
 
     /// Another frontend's parse.
@@ -41,6 +51,23 @@ impl ParseBase {
         Self(Arc::new(Base {
             document,
             tokens: None,
+            valid: None,
+        }))
+    }
+
+    /// This parse, made after `older` of the same open file. While this one
+    /// is broken, the last valid version is the older one's.
+    pub fn after(self, older: Option<&Self>) -> Self {
+        let Some(valid) = older.and_then(|older| older.0.valid.as_ref()) else {
+            return self;
+        };
+        if self.0.valid.is_some() {
+            return self;
+        }
+        Self(Arc::new(Base {
+            document: Arc::clone(&self.0.document),
+            tokens: self.0.tokens.clone(),
+            valid: Some(Arc::clone(valid)),
         }))
     }
 
@@ -126,6 +153,14 @@ pub fn json_parse(db: &Database, file: SourceFile) -> &JsonParse {
             reparsed_bytes: None,
         })
     })
+}
+
+/// The last valid version of `file` while an edit has it broken: what its
+/// names are read from until it is valid again. `None` for valid text, and for
+/// text that no editor has had valid since it opened the file.
+pub fn last_valid_json(db: &Database, file: SourceFile) -> Option<&Arc<JsonDocument>> {
+    let valid = file.parse_base(db).as_ref()?.0.valid.as_ref()?;
+    (!json_parse(db, file).document().is_tolerant()).then_some(valid)
 }
 
 /// The document of `file`: the shared [`json_parse`] when editors read it too,

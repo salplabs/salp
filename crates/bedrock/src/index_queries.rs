@@ -20,8 +20,8 @@ use std::collections::BTreeMap;
 use std::hash::{Hash, Hasher};
 use std::sync::{Arc, LazyLock};
 
-pub(crate) use salp_source::json_read;
 pub use salp_source::{json_parse, JsonParse, SourceFile};
+pub(crate) use salp_source::{json_read, last_valid_json};
 pub use workspace::{IndexWorkspace, IndexWorkspaceInputs};
 
 /// Source files, projects of them, and what both derive. A clone is a
@@ -364,7 +364,7 @@ fn name_words(db: &IndexDatabase, file: SourceFile, roots: &PackRoots) -> Arc<Na
     let words = db.node(file).words.get_or_init(|| {
         let path = roots.classification_path(file.path(db));
         Arc::new(NameWords::of(
-            file.revision(db),
+            crate::facts::Input::Database(db, file).text(),
             crate::unused_files::mentions_names(&path),
         ))
     });
@@ -489,7 +489,7 @@ pub fn jigsaw_pack(db: &IndexDatabase, workspace: IndexWorkspace) -> &JigsawPack
         let behavior_pack = roots.behavior_pack.as_deref().unwrap_or_default();
         let pack = crate::JigsawPackIndex::from_typed_files(roots, behavior_pack, typed, |path| {
             let file = state.file(db, path).ok_or_else(String::new)?;
-            let document = json_parse(db, file).document();
+            let document = crate::facts::Input::Database(db, file).json();
             // Like `JsonDocument::parse_tolerant`, so a broken source is
             // reported instead of indexed from its recovered parts.
             if !document.is_tolerant() {

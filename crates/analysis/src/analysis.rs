@@ -19,6 +19,7 @@ use web_time::Instant;
 
 use crate::diagnostics::{document_findings, DiagnosticsContext};
 use crate::documents::{uri_path_string, Document, DocumentInput, DocumentSnapshot, Language};
+use crate::indexed_json::IndexedJson;
 use crate::languages::Languages;
 use crate::project::{Project, ProjectConfig, PROJECT_UPDATE_DEBOUNCE};
 use crate::transformer::{load_transformers, load_transformers_from_sources, TransformerInfo};
@@ -1015,6 +1016,15 @@ impl Analysis {
         }
         let file = self.project.as_ref()?.file(relative_path)?;
         Some(salp_bedrock::index_queries::parsed_document(&self.db, file).clone())
+    }
+
+    /// `relative_path` as the index names things in it.
+    pub(crate) fn indexed_json(&self, relative_path: &str) -> Option<IndexedJson> {
+        if Language::detect(relative_path, "") != Language::Json {
+            return None;
+        }
+        let file = self.project.as_ref()?.file(relative_path)?;
+        Some(IndexedJson::read(&self.db, file))
     }
 
     /// Committed source of a project file. The project index holds only

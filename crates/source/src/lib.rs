@@ -21,7 +21,7 @@ pub use artifacts::{
     OutputState, SourceChanges,
 };
 pub use database::{set_parse_base, Database, SourceFile};
-pub use json::{json_document, json_parse, json_read, JsonParse, ParseBase};
+pub use json::{json_document, json_parse, json_read, last_valid_json, JsonParse, ParseBase};
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -294,7 +294,8 @@ impl SourceInputs {
     }
 
     /// [`Self::set_overlay`] for an editor change, with the parse of the
-    /// text it replaces so the new revision's parse can splice the change.
+    /// text it replaces so the new revision's parse can splice the change. If
+    /// nobody parsed that text, the parse before it still serves.
     pub fn set_revision_after(
         &mut self,
         db: &mut Database,
@@ -302,9 +303,15 @@ impl SourceInputs {
         text: Revision,
         base: Option<ParseBase>,
     ) -> SourceUpdate {
+        let open = self.overlay(path).and_then(|_| self.retained(path));
+        let older = open.and_then(|file| file.parse_base(db).clone());
         let update = self.update(db, path, |_, overlay| *overlay = Some(text));
         if update.content {
             if let Some(file) = self.retained(path) {
+                let base = match base {
+                    Some(base) => Some(base.after(older.as_ref())),
+                    None => older,
+                };
                 set_parse_base(db, file, base);
             }
         }
@@ -608,6 +615,7 @@ fn apply(
     }
     let unsaved = unsaved(&disk, &overlay);
     let was_member = entry.member();
+    let closing = entry.overlay().is_some() && overlay.is_none();
     let mut update = SourceUpdate::default();
     let Some(text) = entry.set(covered, disk, overlay) else {
         if was_member {
@@ -618,6 +626,7 @@ fn apply(
         // nothing reads its parse meanwhile.
         write_bytes(db, file, None);
         file.release_parse(db);
+        set_parse_base(db, file, None);
         return update;
     };
     if !was_member {
@@ -627,6 +636,12 @@ fn apply(
     if !text.same(current) {
         file.set_revision(db, text.clone());
         update.content = true;
+    } else if closing && last_valid_json(db, file).is_some() {
+        // Broken text was saved: its names are what it says from now on.
+        file.read_afresh(db);
+        update.content = true;
+    } else if closing {
+        set_parse_base(db, file, None);
     }
     if *file.overlay(db) != unsaved {
         file.set_overlay(db, unsaved);
@@ -641,6 +656,51 @@ mod tests {
 
     fn text(value: &str) -> Option<Revision> {
         Some(value.into())
+    }
+
+    #[test]
+    fn the_last_valid_version_stays_while_an_editor_has_the_file_broken() {
+        let mut db = Database::new();
+        let mut inputs = SourceInputs::new();
+        let path = "a.json";
+        inputs.set_disk(&mut db, path, text("[1]"));
+        let file = inputs.file(path).unwrap();
+        // `parsed` is whether anyone parsed the text that is replaced.
+        let edit = |db: &mut Database, inputs: &mut SourceInputs, next: &str, parsed: bool| {
+            let base = parsed.then(|| {
+                let parse = json_parse(db, file);
+                ParseBase::json(parse.document().clone(), parse.tokens().cloned())
+            });
+            inputs.set_revision_after(db, path, next.into(), base);
+        };
+        let kept = |db: &Database| last_valid_json(db, file).map(|json| json.source().to_owned());
+        // Opening broken text that was not saved is no edit.
+        inputs.set_overlay(&mut db, path, text("[1"));
+        assert_eq!(kept(&db), None);
+        edit(&mut db, &mut inputs, "[1,", true);
+        assert_eq!(kept(&db), None);
+        edit(&mut db, &mut inputs, "[2]", true);
+        assert_eq!(kept(&db), None);
+        for (broken, parsed) in [("[2", true), ("[", true), ("[3", false), ("", true)] {
+            edit(&mut db, &mut inputs, broken, parsed);
+            assert_eq!(kept(&db).as_deref(), Some("[2]"), "{broken}");
+        }
+        // Saving does not end the edit; closing does, and is a change.
+        inputs.set_disk(&mut db, path, text(""));
+        assert_eq!(kept(&db).as_deref(), Some("[2]"));
+        let generation = db.generation();
+        assert!(inputs.close_editor(&mut db, path).content);
+        assert_eq!(kept(&db), None);
+        assert!(db.generation() > generation);
+
+        edit(&mut db, &mut inputs, "[4]", true);
+        edit(&mut db, &mut inputs, "[4", true);
+        assert_eq!(kept(&db).as_deref(), Some("[4]"));
+        // Without the editor the text is the saved one.
+        inputs.set_overlay(&mut db, path, None);
+        assert_eq!(kept(&db), None);
+        inputs.set_disk(&mut db, path, text("[5"));
+        assert_eq!(kept(&db), None);
     }
 
     /// Every closed file of a project pays for one of each.

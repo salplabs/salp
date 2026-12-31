@@ -539,17 +539,7 @@ impl LightningFileEntry {
             if !of_file[*key as usize] || *range == NO_RANGE {
                 continue;
             }
-            let mut place = *range;
-            for (start, change) in changes.with_old_starts() {
-                if range.end <= start {
-                    break;
-                }
-                if range.start < start + (change.old_end - change.start) {
-                    return None;
-                }
-                let place_of = |at: u32| at - change.old_end + change.new_end;
-                place = Span::new(place_of(place.start), place_of(place.end));
-            }
+            let place = changes.moved(*range)?;
             moved |= place != *range;
             *range = place;
         }

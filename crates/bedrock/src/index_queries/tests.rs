@@ -45,7 +45,17 @@ fn replaced(
         .collect()
 }
 
-/// The project as a database that never held anything else has it.
+/// Write `text` as an editor does, which knows the version before.
+fn edit(db: &mut IndexDatabase, file: SourceFile, text: impl Into<salp_source::Revision>) {
+    let older = file.parse_base(db).clone();
+    let parse = json_parse(db, file);
+    let base = salp_source::ParseBase::json(parse.document().clone(), parse.tokens().cloned());
+    file.set_revision(db, text.into());
+    salp_source::set_parse_base(db, file, Some(base.after(older.as_ref())));
+}
+
+/// The project as a database that never held anything else has it. A file an
+/// edit broke has the text of its last valid version there.
 fn copy(db: &IndexDatabase, workspace: IndexWorkspace) -> (IndexDatabase, IndexWorkspace) {
     let mut fresh = IndexDatabase::default();
     let mut copies = BTreeMap::new();
@@ -55,7 +65,10 @@ fn copy(db: &IndexDatabase, workspace: IndexWorkspace) -> (IndexDatabase, IndexW
             let copy = SourceFile::new(
                 &mut fresh,
                 file.path(db).clone(),
-                file.revision(db).as_ref().into(),
+                salp_source::last_valid_json(db, *file)
+                    .map_or(file.revision(db), |valid| valid.revision())
+                    .as_ref()
+                    .into(),
                 *file.overlay(db),
             );
             copy.set_bytes(&mut fresh, file.bytes(db).clone());
@@ -2261,7 +2274,11 @@ fn random_edits_on_branches_match_fresh_databases() {
                 (0..=7, Some(at)) => {
                     let before = files[at].revision(&db).clone();
                     let text = crate::project_index_session::tests::typed(&before, text);
-                    files[at].set_revision(&mut db, text);
+                    if action < 5 {
+                        edit(&mut db, files[at], text);
+                    } else {
+                        files[at].set_revision(&mut db, text);
+                    }
                 }
                 (0..=8, None) => {
                     files.push(SourceFile::new(&mut db, (*path).into(), text.into(), false));
@@ -2321,6 +2338,37 @@ fn random_edits_on_branches_match_fresh_databases() {
             assert_matches_fresh(branch, workspace);
         }
     }
+}
+
+/// While the file is broken its rows are the very ones of the last valid
+/// version, and the next valid one is compared with that.
+#[test]
+fn a_broken_file_keeps_its_names_until_it_is_valid_again() {
+    let mut db = IndexDatabase::default();
+    let path = "BP/entities/cow.json";
+    let file = SourceFile::new(&mut db, path.into(), entity("demo:cow").into(), true);
+    let workspace = workspace(&mut db, vec![file]);
+    let names = |db: &IndexDatabase| {
+        let mut data = index_snapshot(db, workspace)
+            .index
+            .lightning_cache_data_for("entity", None, Some("identifier"));
+        data.remove("identifier").unwrap_or_default()
+    };
+    assert_eq!(names(&db), ["demo:cow"]);
+    let valid = rows(&db, workspace);
+    for broken in ["", "{", &entity("demo:pig").replace("}}}", "")] {
+        edit(&mut db, file, broken);
+        assert_eq!(names(&db), ["demo:cow"], "{broken:?}");
+        assert!(replaced(&valid, &db, workspace).is_empty());
+        assert_matches_fresh(&db, workspace);
+    }
+    edit(&mut db, file, entity("demo:pig"));
+    assert_eq!(names(&db), ["demo:pig"]);
+    // Text from disk says what the names are, broken or not.
+    file.set_revision(&mut db, "{".into());
+    assert!(names(&db).is_empty());
+    edit(&mut db, file, "{{");
+    assert!(names(&db).is_empty());
 }
 
 #[test]

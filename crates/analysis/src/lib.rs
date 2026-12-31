@@ -16,6 +16,7 @@ mod geometry_lints;
 mod handlers;
 mod ignore_hover;
 mod index_warmup;
+mod indexed_json;
 mod jobs;
 mod json_document;
 mod lang;
@@ -143,6 +144,8 @@ mod tests;
 #[cfg(test)]
 mod feature_group_tests;
 
+#[cfg(test)]
+mod broken_file_tests;
 #[cfg(test)]
 mod entity_lint_tests;
 #[cfg(test)]

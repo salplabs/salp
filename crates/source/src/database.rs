@@ -147,9 +147,10 @@ impl Database {
     }
 
     /// Advances whenever a file is added or its path, text, bytes or unsaved
-    /// flag changes. Parse bases and released parses change no answer, so they
-    /// leave it alone. Steps are not contiguous. Two databases of equal
-    /// generation hold equal sources, even after they branched.
+    /// flag changes. A parse base goes with the text it is set for and a
+    /// released parse changes no answer, so they leave it alone. Steps are not
+    /// contiguous. Two databases of equal generation hold equal sources, even
+    /// after they branched.
     pub fn generation(&self) -> u64 {
         self.state.generation
     }
@@ -334,6 +335,12 @@ impl SourceFile {
         set_parse_base(db, self, None);
     }
 
+    /// Have the same text read as if it were new, without a parse before it.
+    pub(crate) fn read_afresh(self, db: &mut Database) {
+        db.change(self);
+        set_parse_base(db, self, None);
+    }
+
     pub fn set_path(self, db: &mut Database, path: String) {
         if *self.path(db) != path {
             self.replace_path(db, path.into());
@@ -399,8 +406,9 @@ impl SourceFile {
     }
 }
 
-/// Set the parse the next parse of `file` may start from. It only makes that
-/// parse cheaper, so it starts no generation.
+/// Set the parse the next parse of `file` may start from, right after its
+/// text: it starts no generation, and broken text keeps the names of the last
+/// valid version before it ([`crate::last_valid_json`]).
 pub fn set_parse_base(db: &mut Database, file: SourceFile, base: Option<ParseBase>) {
     if file.parse_base(db).is_some() || base.is_some() {
         Arc::make_mut(&mut db.state).parse_bases.set(file, base);

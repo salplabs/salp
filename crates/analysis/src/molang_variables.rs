@@ -29,6 +29,7 @@ use salp_molang::{EmbeddedMolang, MolangContext, MolangVariableOwner};
 use crate::analysis::Analysis;
 use crate::documents::{byte_range_with_index, Document};
 use crate::features::Symbol;
+use crate::indexed_json::IndexedJson;
 
 /// The name part of an access's path, `speed` in `v.speed`: what a
 /// location points at and a rename replaces. Names are ASCII, so the
@@ -422,9 +423,8 @@ impl Analysis {
             .molang_variable_declarations(name)
             .into_iter()
             .filter(|(path, at)| {
-                self.project_json(path).is_some_and(|parsed| {
-                    parsed
-                        .document
+                self.indexed_json(path).is_some_and(|json| {
+                    json.document
                         .root()
                         .and_then(|root| root.pointer(at))
                         .and_then(|value| value.as_str())
@@ -485,34 +485,35 @@ impl Analysis {
             );
         }
         let mut locations = Vec::new();
-        let mut file: Option<(
-            String,
-            salp_bedrock::index_queries::ParsedDocument,
-            salp_text::LineIndex,
-            Uri,
-        )> = None;
+        let mut file: Option<(String, IndexedJson, salp_text::LineIndex, Uri)> = None;
         for (path, at, through_owner) in occurrences {
             if file.as_ref().is_none_or(|(current, ..)| *current != path) {
-                file = self.project_json(&path).and_then(|parsed| {
+                file = self.indexed_json(&path).and_then(|json| {
                     let uri = self.project_file_uri(&path)?.parse::<Uri>().ok()?;
-                    let lines = salp_text::LineIndex::new(parsed.source());
-                    Some((path.clone(), parsed, lines, uri))
+                    let lines = salp_text::LineIndex::new(&json.source);
+                    Some((path.clone(), json, lines, uri))
                 });
             }
-            let Some((_, parsed, lines, uri)) = &file else {
+            let Some((_, json, lines, uri)) = &file else {
                 if exact {
                     return None;
                 }
                 continue;
             };
-            let ranges = access_ranges(&parsed.document, &at, name, through_owner, accesses);
+            let ranges = access_ranges(&json.document, &at, name, through_owner, accesses);
             if exact && ranges.is_empty() {
                 return None;
             }
             for range in ranges {
+                let Some(range) = json.place(range) else {
+                    if exact {
+                        return None;
+                    }
+                    continue;
+                };
                 let location = Location::new(
                     uri.clone(),
-                    byte_range_with_index(parsed.source(), range, lines),
+                    byte_range_with_index(&json.source, range, lines),
                 );
                 if !locations.contains(&location) {
                     locations.push(location);

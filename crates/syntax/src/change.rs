@@ -1,5 +1,7 @@
 //! A text change between two revisions of a source.
 
+use crate::Span;
+
 /// A text change: bytes `start..old_end` of the previous source became
 /// `start..new_end` of the new one.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -111,6 +113,23 @@ impl TextChanges {
                 .wrapping_sub(change.old_end);
             (start, *change)
         })
+    }
+
+    /// Where `range` of the old text is in the new one; `None` when a change
+    /// is in it.
+    pub fn moved(&self, range: Span) -> Option<Span> {
+        let mut place = range;
+        for (start, change) in self.with_old_starts() {
+            if range.end <= start {
+                break;
+            }
+            if range.start < start + (change.old_end - change.start) {
+                return None;
+            }
+            let moved = |at: u32| at - change.old_end + change.new_end;
+            place = Span::new(moved(place.start), moved(place.end));
+        }
+        Some(place)
     }
 }
 

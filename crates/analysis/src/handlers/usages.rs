@@ -10,6 +10,7 @@ use lsp_types::{
 use crate::analysis::Analysis;
 use crate::documents::byte_range_with_index;
 use crate::features::Symbol;
+use crate::indexed_json::IndexedJson;
 use salp_language_analysis::is_function_path;
 
 /// What the usage view states about coverage. Every reference here is a
@@ -51,7 +52,7 @@ pub struct FileReferenceSite {
 struct SiteFile {
     path: String,
     source: Option<salp_source::Revision>,
-    json: Option<salp_bedrock::index_queries::ParsedDocument>,
+    json: Option<IndexedJson>,
     lines: Option<salp_text::LineIndex>,
 }
 
@@ -141,10 +142,10 @@ impl Analysis {
         site: &salp_bedrock::ReferenceSite,
     ) -> Option<Range> {
         if file.as_ref().is_none_or(|file| file.path != path) {
-            let json = self.project_json(path);
+            let json = self.indexed_json(path);
             let source = json
                 .as_ref()
-                .map(|json| json.source().clone())
+                .map(|json| json.source.clone())
                 .or_else(|| self.project_source(path));
             *file = Some(SiteFile {
                 path: path.to_owned(),
@@ -156,13 +157,13 @@ impl Analysis {
         let file = file.as_ref()?;
         let source = file.source.as_deref()?;
         let lines = file.lines.as_ref()?;
-        let bytes = match &site.range {
-            Some(range) => range.clone(),
-            None => {
-                let document = &file.json.as_ref()?.document;
-                super::navigation::typed_value_range(document, &site.pointer, &site.value)
-                    .or_else(|| document.pointer_range(&site.pointer))?
-            }
+        let bytes = match (&file.json, &site.range) {
+            (Some(json), Some(range)) => json.place(range.clone())?,
+            (Some(json), None) => json.place(
+                super::navigation::typed_value_range(&json.document, &site.pointer, &site.value)
+                    .or_else(|| json.document.pointer_range(&site.pointer))?,
+            )?,
+            (None, range) => range.clone()?,
         };
         source
             .get(bytes.clone())
@@ -368,17 +369,13 @@ impl Analysis {
         let Some(index) = self.project_index_handle(uri) else {
             return places;
         };
-        let snapshot = doc.effective_snapshot();
-        // The first request can precede diagnostics. Reuse the index's parse
-        // only if this file actually declares a lens.
-        let json = std::cell::LazyCell::new(|| {
-            doc.share_json_parse(&self.db);
-            snapshot.json_document_of(&doc.text)
-        });
+        let lines = &doc.effective_snapshot().line_index;
+        // Only a file that declares a lens has to be parsed for it.
+        let json = std::cell::LazyCell::new(|| self.indexed_json(&path));
         index.lens_places(&path, |row, pointer, value| {
-            let Some(json) = *json else { return };
-            if let Some(span) = super::navigation::typed_value_range(json, pointer, value) {
-                let range = byte_range_with_index(&doc.text, span, &snapshot.line_index);
+            let Some(json) = &*json else { return };
+            if let Some(span) = json.place_of(pointer, value) {
+                let range = byte_range_with_index(&doc.text, span, lines);
                 places.push(lsp_types::CodeLens {
                     range,
                     command: None,
@@ -409,18 +406,21 @@ impl Analysis {
                 continue;
             };
             let source = file.revision(&self.db);
-            let mut first = target.span.filter(|&(start, end)| {
-                source.get(start..end).is_some()
-                    && !project.indexes_transformed_text(&self.db, path)
-            });
+            let json = self.indexed_json(path);
+            let mut first = target
+                .span
+                .and_then(|(start, end)| match &json {
+                    Some(json) => json.place(start..end).map(|now| (now.start, now.end)),
+                    None => Some((start, end)),
+                })
+                .filter(|&(start, end)| {
+                    source.get(start..end).is_some()
+                        && !project.indexes_transformed_text(&self.db, path)
+                });
             if !target.pointers.is_empty() {
-                if let Some(json) = self.project_json(path) {
+                if let Some(json) = &json {
                     for pointer in &target.pointers {
-                        if let Some(span) = super::navigation::typed_value_range(
-                            &json.document,
-                            pointer,
-                            &sites.value,
-                        ) {
+                        if let Some(span) = json.place_of(pointer, &sites.value) {
                             if first.is_none_or(|(start, _)| span.start < start) {
                                 first = Some((span.start, span.end));
                             }

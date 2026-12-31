@@ -20,6 +20,7 @@ use crate::completion::{
 };
 use crate::diagnostics::json_code_actions;
 use crate::documents::{byte_range_with_index, translation_key_at, Document, DocumentSnapshot};
+use crate::indexed_json::IndexedJson;
 use crate::json_document::json_hover;
 use crate::mcfunction::LspSchemaValueProvider;
 use crate::transformer::transformer_hover;
@@ -602,6 +603,8 @@ fn json_schema_completion(
 struct TargetFile {
     source: salp_source::Revision,
     parsed: Option<salp_bedrock::index_queries::ParsedDocument>,
+    /// What the pointers of the index are looked up in.
+    indexed: Option<IndexedJson>,
 }
 
 impl TargetFile {
@@ -609,6 +612,7 @@ impl TargetFile {
         Some(Self {
             source: analysis.project_source(path)?,
             parsed: analysis.project_json(path),
+            indexed: analysis.indexed_json(path),
         })
     }
 
@@ -618,7 +622,7 @@ impl TargetFile {
     /// in the authored file: it resolves to its nearest authored ancestor,
     /// the object the plugin expanded into.
     fn pointer_range(&self, pointer: &str) -> Option<std::ops::Range<usize>> {
-        let document = &self.parsed.as_ref()?.document;
+        let document = &self.indexed.as_ref()?.document;
         let mut pointer = pointer;
         loop {
             if let Some(range) = document.pointer_range(pointer) {
@@ -636,6 +640,7 @@ impl TargetFile {
         let source = vanilla.source(path)?;
         let document = Arc::new(salp_json::JsonDocument::parse(source.clone()));
         Some(Self {
+            indexed: Some(IndexedJson::of(Arc::clone(&document))),
             parsed: Some(salp_bedrock::index_queries::ParsedDocument {
                 path: path.to_owned(),
                 json_index: Arc::new(salp_json::JsonSourceIndex::lazy(source.clone())),
@@ -744,17 +749,22 @@ fn target_ranges(
         #[allow(clippy::single_range_in_vec_init)]
         return vec![0..0];
     }
-    let source = file.source.as_ref();
-    match (&target.pointer, target.span) {
-        (Some(pointer), Some((start, end))) => file
+    match (&target.pointer, &file.indexed) {
+        (Some(pointer), Some(json)) => file
             .pointer_range(pointer)
-            .and_then(|token| decoded_span_in(source, token, start, end))
-            .or_else(|| file.pointer_range(pointer))
+            .map(|token| match target.span {
+                Some((start, end)) => {
+                    decoded_span_in(json.document.source(), token.clone(), start, end)
+                        .unwrap_or(token)
+                }
+                None => token,
+            })
+            .and_then(|range| json.place(range))
             .into_iter()
             .collect(),
-        (Some(pointer), None) => file.pointer_range(pointer).into_iter().collect(),
-        _ => json_string_value_ranges(
-            source,
+        (Some(_), None) => Vec::new(),
+        (None, _) => json_string_value_ranges(
+            file.source.as_ref(),
             file.parsed.as_ref().map(|parsed| parsed.document.as_ref()),
             file.parsed
                 .as_ref()

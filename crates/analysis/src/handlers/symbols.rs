@@ -58,11 +58,12 @@ impl Analysis {
                 let (kind, range) = match found.kind {
                     Declared::Function(range) => (SymbolKind::FUNCTION, range),
                     Declared::Identifier(kind) => {
-                        // The parse the project index keeps for the declaring file.
-                        let parsed = self.project_json(found.path)?;
-                        let source = parsed.source().as_ref();
-                        let start = identifier_offset(&parsed.document, found.name).unwrap_or(0);
-                        let end = (start + found.name.len()).min(source.len());
+                        let json = self.indexed_json(found.path)?;
+                        let source = json.source.as_ref();
+                        let at = identifier_offset(&json.document, found.name)
+                            .and_then(|at| json.place(at..at + found.name.len()))
+                            .map_or(0, |place| place.start);
+                        let (start, end) = (at, (at + found.name.len()).min(source.len()));
                         let lines = line_indexes
                             .entry(found.path)
                             .or_insert_with(|| LineIndex::new(source));
