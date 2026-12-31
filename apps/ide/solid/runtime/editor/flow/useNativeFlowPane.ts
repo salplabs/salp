@@ -40,7 +40,7 @@ export function useNativeFlowPane(input: NativePaneAdapterInput) {
       const isReady = kind === 'flow' && !!context && documentKey === session?.tab.id
       const key = input.key()
       if (!isReady || !filePath || !source || !layout) return { key, session }
-      const waiting = waitForText(source, key, input.retry)
+      const waiting = waitForText(source, key)
       return { key, session, filePath, source, layout, waiting }
     },
     {

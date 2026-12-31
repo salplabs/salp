@@ -1,7 +1,7 @@
-import { render } from '@solidjs/testing-library'
+import { fireEvent, render } from '@solidjs/testing-library'
 import { createSignal, flush, useContext } from 'solid-js'
 import { ViewShown } from '@salplabs/ui'
-import { expect, it } from 'vitest'
+import { expect, it, vi } from 'vitest'
 import type { NativePane } from './nativePane'
 import { NativeFeatureEditor } from './NativeFeatureEditor'
 
@@ -53,4 +53,25 @@ it('keeps the elements of a studio that waits behind another tab', () => {
   expect(target.querySelector('[data-name=texture]')).toBe(texture)
   expect(isParked()).toBe(false)
   expect(texture.textContent).toBe('true')
+})
+
+it('says that the studio on show loads or failed, and nothing about a hidden one', () => {
+  const [pane, setPane] = createSignal<NativePane>({ type: 'loading', key: 'model', message: '' })
+  const [isShown, show] = createSignal(true)
+  const studios = [{ id: 'model', isShown, pane }]
+  const group = { pane: () => null, studios: () => studios, renderer: () => () => null }
+  const view = render(() => (
+    <NativeFeatureEditor group={group} target={document.createElement('div')} />
+  ))
+  expect(view.getByRole('status').textContent).toBe('Loading editor…')
+  const retry = vi.fn()
+  setPane({ type: 'error', key: 'model', message: 'The file is gone.', retry })
+  flush()
+  expect(view.queryByRole('status')).toBeNull()
+  expect(view.getByText('The file is gone.')).toBeTruthy()
+  fireEvent.click(view.getByRole('button', { name: 'Try again' }))
+  expect(retry).toHaveBeenCalledOnce()
+  show(false)
+  flush()
+  expect(view.queryByText('The file is gone.')).toBeNull()
 })

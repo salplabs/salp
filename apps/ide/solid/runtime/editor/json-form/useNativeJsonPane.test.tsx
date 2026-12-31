@@ -292,17 +292,29 @@ describe('the Visual Editor of a file', () => {
     expect(f.adapter.pane()).toBe(pane)
   })
 
-  it('says what is wrong with a file that cannot be read', async () => {
+  it('says what is wrong with a file that cannot be read, and reads it again on request', async () => {
     const resource = createDocumentResource({
       identity: 'gone',
       parse,
-      initialRead: () => Promise.reject(new Error('The file is gone.'))
+      initialRead: () => Promise.reject(new Error('The file is gone.')),
+      revert: vi.fn(async () => SOURCE).mockRejectedValueOnce(new Error('The file is still gone.'))
     })
     cleanups.push(() => resource.dispose())
     const f = await open(resource)
     await resource.flush().catch(() => {})
     await whenSettled()
+    const retry = async () => {
+      const pane = f.adapter.pane()
+      if (pane?.type !== 'error') throw new Error('The editor shows no failure.')
+      pane.retry!()
+      await resource.flush().catch(() => {})
+      await whenSettled()
+    }
     expect(f.adapter.pane()).toMatchObject({ type: 'error', message: 'The file is gone.' })
+    await retry()
+    expect(f.adapter.pane()).toMatchObject({ type: 'error' })
+    await retry()
+    expect(valueOf(f.show(), 'Name')).toBe('Bee')
   })
 
   it('edits the text of the file, and shares its history with other views', async () => {

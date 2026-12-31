@@ -10,6 +10,7 @@ import {
 } from 'solid-js'
 import { Button, Empty, LoadingState } from '@salplabs/ui'
 import type { NativePane, NativeTextPane } from './nativePane'
+import { PaneStatus } from './PaneStatus'
 
 type EditorModule = Pick<
   typeof import('../../app/workbench/codeEditor/codeEditor'),
@@ -40,27 +41,9 @@ export function NativeTextEditor(props: {
     if (type === 'text') return props.target
     return type === 'loading' && previous === props.target ? previous : undefined
   })
-  const failure = () => (props.pane?.type === 'error' ? props.pane : null)
   return (
     <>
-      <Show when={props.pane?.type === 'loading'}>
-        <LoadingState class="absolute inset-0" variant="fill" label="Loading editor…" />
-      </Show>
-      <Show when={failure()}>
-        {failure => (
-          <Empty
-            class="absolute inset-0"
-            tone="danger"
-            title="Could not open this editor"
-            description={failure().message}
-            actions={
-              failure().retry ? (
-                <Button label="Try again" size="sm" onClick={() => failure().retry?.()} />
-              ) : undefined
-            }
-          />
-        )}
-      </Show>
+      <PaneStatus pane={props.pane} />
       <Show when={outlet()} keyed>
         {target => (
           <TextRenderer target={target} pane={props.pane} load={props.load ?? loadEditor} />

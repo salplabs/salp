@@ -4,6 +4,7 @@ import { Empty, LoadingState, ViewShown } from '@salplabs/ui'
 import type { EditorGroup } from '../runtime/editor/group'
 import type { NativePane } from './nativePane'
 import { NativeEditorBoundary } from './NativeEditorBoundary'
+import { PaneStatus } from './PaneStatus'
 import { PARKED_VIEW } from '../parkedView'
 
 type Group = Pick<EditorGroup, 'pane' | 'studios' | 'renderer'>
@@ -27,6 +28,7 @@ export function NativeFeatureEditor(props: { group: Group; target: HTMLElement |
                   target={target()}
                   parked={!studio.isShown()}
                 />
+                <PaneStatus pane={studio.isShown() ? studio.pane() : null} />
               </ViewShown>
             )}
           </For>

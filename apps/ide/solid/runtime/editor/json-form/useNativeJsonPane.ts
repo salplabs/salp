@@ -44,7 +44,7 @@ export function useNativeJsonPane(input: NativePaneAdapterInput) {
         context?.tab.kind === 'json-form' && !!session && documentKey === session.tab.id
       const key = input.key()
       if (!session || !isReady || !filePath || !source) return { key }
-      return { key, session, source, waiting: waitForText(source, key, input.retry) }
+      return { key, session, source, waiting: waitForText(source, key) }
     },
     {
       equals: (a, b) =>
