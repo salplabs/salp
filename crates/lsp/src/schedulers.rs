@@ -633,10 +633,7 @@ impl WorkspaceDiagnosticScheduler {
     /// Relative paths can be reused by the new project. Clear the old
     /// publications before queued work can replace their URIs or fingerprints.
     pub(crate) fn retire_root(&mut self, root: &str, responses: &mut Vec<Value>) {
-        for id in self.in_flight.drain(..) {
-            cancel(&mut self.files.get_mut(id).in_flight);
-        }
-        self.saturated = false;
+        self.retire_jobs();
         let files = std::mem::take(&mut self.files);
         for id in files.ids() {
             let file = files.get(id);
@@ -655,9 +652,19 @@ impl WorkspaceDiagnosticScheduler {
         }
     }
 
+    /// Stop all jobs, and drop the results of those that finished.
+    fn retire_jobs(&mut self) {
+        for id in self.in_flight.drain(..) {
+            cancel(&mut self.files.get_mut(id).in_flight);
+            self.files.release(id);
+        }
+        self.saturated = false;
+    }
+
     /// Every file may have changed (a replaced workspace snapshot): the next
     /// sweep analyzes all closed files whatever its inputs compare as.
     pub(crate) fn invalidate(&mut self) {
+        self.retire_jobs();
         self.swept = None;
         self.sweep_started = false;
         self.request_sweep();
@@ -1907,6 +1914,32 @@ mod tests {
         while is_busy() && Instant::now() < limit {
             std::thread::sleep(Duration::from_millis(1));
         }
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn a_finished_check_of_a_replaced_project_is_not_published() {
+        let path = "BP/functions/a.mcfunction";
+        let mut analysis = entity_project();
+        analysis.apply_workspace_file_change(path, Some("notacommand at all"), None);
+        analysis.commit_project();
+        let mut scheduler = WorkspaceDiagnosticScheduler::default();
+        scheduler.enable_with_workers(1);
+        scheduler.file_changed(path);
+        scheduler.dispatch(&analysis, None, Encoding::Value, &mut Vec::new());
+        let worker = &scheduler.worker.as_ref().unwrap().workers[0];
+        settle(|| worker.done.lock().unwrap().is_empty());
+        assert_eq!(worker.done.lock().unwrap().len(), 1);
+
+        analysis.apply_workspace_file_change(path, Some("say hi"), None);
+        analysis.commit_project();
+        scheduler.invalidate();
+        let mut published = Vec::new();
+        settle(|| {
+            published.extend(scheduler.poll(&analysis, true, true, None, Encoding::Value));
+            scheduler.has_work()
+        });
+        assert!(published.is_empty(), "{published:?}");
     }
 
     #[test]
