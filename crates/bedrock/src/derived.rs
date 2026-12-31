@@ -23,9 +23,9 @@
 
 use crate::facts::{Memo, Outputs, SchemaContexts};
 use crate::index_queries::{FeatureGroups, JigsawPackView, ReadRows, SourceFile, UnusedFilesView};
-use crate::reads::Fact;
 #[cfg(test)]
-use crate::reads::{Effects, TEXTS};
+use crate::reads::TEXTS;
+use crate::reads::{Effects, Fact};
 use crate::{BedrockProjectIndex, PackLayer, PackSpiderGraph, ReferenceGraph, SortedNames};
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -138,13 +138,12 @@ macro_rules! derived {
         }
 
         impl Derived {
-            /// Drop what `effect` makes stale. Call it before changing a table
+            /// Drop what any of `effects` makes stale. Call it before changing a table
             /// that these hold too, so the table is changed in place.
-            pub fn forget(&mut self, effect: Effect) {
+            pub fn forget(&mut self, effects: Effects) {
                 $(
-                    if (0 $(| Effect::$effect as u16)+) & effect as u16 != 0
-                        && !left_out(stringify!($name), effect)
-                    {
+                    let stale_after = 0 $(| Effect::$effect.bit())+;
+                    if stale_after & !left_out(stringify!($name)) & effects != 0 {
                         self.$name.forget();
                     }
                 )*
@@ -237,8 +236,8 @@ derived! {
 }
 
 #[cfg(not(test))]
-const fn left_out(_: &str, _: Effect) -> bool {
-    false
+const fn left_out(_: &str) -> Effects {
+    0
 }
 
 #[cfg(test)]
@@ -249,6 +248,7 @@ thread_local! {
 }
 
 #[cfg(test)]
-fn left_out(name: &str, effect: Effect) -> bool {
-    LEFT_OUT.get() == Some((name, effect))
+fn left_out(name: &str) -> Effects {
+    let rule = LEFT_OUT.get().filter(|(fact, _)| *fact == name);
+    rule.map_or(0, |(_, effect)| effect.bit())
 }

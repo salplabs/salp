@@ -8,23 +8,20 @@
 use crate::derived::{Derived, Effect};
 use crate::file_facts;
 use crate::index_facts::{
-    custom_components, feature_catalog_for, indexing_catalog, inventory_need, is_lang_path,
-    is_language_catalog_path, is_pack_script_path,
+    custom_components, feature_catalog_for, is_lang_path, is_language_catalog_path,
+    is_pack_script_path,
 };
 use crate::index_queries::{
     file_definition, json_parse, lang_analysis, ActiveContext, IndexDatabase, IndexWorkspaceInputs,
     SchemaContextView, SourceFile,
 };
-use crate::lightning_cache::{path_has_file_extension, IMAGE_SUFFIXES, TEXTURE_SET_SUFFIX};
 use crate::name_words::{NameWords, Named, WordCounts};
 use crate::pack_spider::{
-    is_resolution_catalog_type, resolves_textures, SharedLightningEntry, TextureCatalogs,
-    EVENT_USES, GROUP_USES,
+    resolves_textures, SharedLightningEntry, TextureCatalogs, EVENT_USES, GROUP_USES,
 };
 use crate::paged::Paged;
 use crate::project_index::{
-    ends_with_ignore_ascii_case, file_contribution, BedrockLanguageInputs,
-    BedrockProjectIndexParts, ProjectTranslations,
+    file_contribution, BedrockLanguageInputs, BedrockProjectIndexParts, ProjectTranslations,
 };
 use crate::reads::{narrowed, note, Table, TEXTS};
 use crate::translation_uses::{
@@ -35,12 +32,15 @@ use crate::{
     BedrockProjectIndex, BedrockProjectSettings, BedrockSchemaContext, LightningFileEntry,
     LightningStore, PackRoots, SortedNames, WorldBlockSources,
 };
-use salp_bedrock_catalog::{BuildState, FileClassification, TRANSFORMED_KEY};
+use salp_bedrock_catalog::{BuildState, TRANSFORMED_KEY};
 use salp_json::JsonDocument;
 use salp_revision::Revision;
-use std::cell::OnceCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
+
+mod changes;
+
+pub(crate) use changes::Change;
 
 /// What facts are derived from.
 #[derive(Clone, Copy)]
@@ -97,13 +97,6 @@ impl<'a> Pack<'a> {
     pub fn file(&self, path: &str) -> Option<SourceFile> {
         Some(self.files[position(self.db, self.files(), path)?])
     }
-}
-
-/// A file that was added, removed or edited.
-pub(crate) struct Change {
-    pub path: String,
-    /// What was at the path before.
-    pub before: Option<SourceFile>,
 }
 
 /// What the index reads of build outputs it does not hold.
@@ -259,52 +252,6 @@ fn runtime_script(path: &str, roots: &PackRoots) -> bool {
     crate::is_runtime_script(path) && is_pack_script_path(&roots.classification_path(path))
 }
 
-/// Whether adding or removing `path` can change a texture lookup: as an
-/// image, as a sidecar, or as the exact file a reference names. A reference
-/// with another extension resolves to itself either way, unless an image
-/// is named after it (`a.json.png`).
-fn affects_textures(path: &str, known: &BTreeSet<String>) -> bool {
-    !path_has_file_extension(path)
-        || ends_with_ignore_ascii_case(path, TEXTURE_SET_SUFFIX)
-        || IMAGE_SUFFIXES.iter().any(|suffix| {
-            ends_with_ignore_ascii_case(path, suffix) || known.contains(&format!("{path}{suffix}"))
-        })
-}
-
-/// Whether schemas can read nothing else from `next`. Positions are not names.
-fn same_names(old: Option<&LightningFileEntry>, next: Option<&LightningFileEntry>) -> bool {
-    match (old, next) {
-        (Some(old), Some(next)) => old.same_references(next),
-        (old, next) => old.is_none() && next.is_none(),
-    }
-}
-
-/// Whether a build may change another kind of file now.
-fn marks_differ(old: Option<&LightningFileEntry>, next: Option<&LightningFileEntry>) -> bool {
-    let [old, next] = [old, next]
-        .map(|entry| entry.map(|entry| (&entry.file_type, entry.data(TRANSFORMED_KEY).is_some())));
-    old != next
-}
-
-/// Whether translation keys are looked up in something else in `next`.
-fn identifiers_differ(old: Option<&LightningFileEntry>, next: Option<&LightningFileEntry>) -> bool {
-    let content = |entry: &&LightningFileEntry| {
-        [ContentKind::Entity, ContentKind::Item, ContentKind::Block]
-            .iter()
-            .any(|kind| kind.file_types().contains(&&*entry.file_type))
-    };
-    let [old, next] = [old, next].map(|entry| entry.filter(content));
-    let names = |entry: Option<&LightningFileEntry>| {
-        let entry = entry?;
-        let names = entry.data("identifier");
-        Some((
-            entry.file_type.clone(),
-            names.map(|names| names.iter().map(str::to_owned).collect::<Vec<_>>()),
-        ))
-    };
-    names(old) != names(next)
-}
-
 impl Facts {
     /// `extract` gives the rows of the file at a position in path order.
     pub fn build(
@@ -373,181 +320,6 @@ impl Facts {
                 .iter()
                 .map(|(path, doc)| file_contribution(path, Arc::clone(doc)).translations),
         ));
-    }
-
-    /// Take over `changes`. Each step first drops what it makes stale
-    /// ([`Derived::forget`]), then changes the tables, which are copied only
-    /// if a snapshot holds them.
-    pub fn apply(&mut self, pack: &Pack<'_>, changes: &[Change]) {
-        let roots = pack.roots;
-        let mut added_or_removed = Vec::new();
-        for change in changes {
-            let file = pack.file(&change.path);
-            let path = change.path.as_str();
-            if change.before.is_some() != file.is_some() {
-                if added_or_removed.is_empty() {
-                    self.derived.forget(Effect::Files);
-                }
-                added_or_removed.push(path);
-                let paths = Arc::make_mut(&mut self.paths);
-                let script = usize::from(runtime_script(path, roots));
-                if change.before.is_some() {
-                    paths.remove(path);
-                    *self.scripts -= script;
-                } else {
-                    paths.insert(path.to_owned());
-                    *self.scripts += script;
-                }
-            }
-        }
-        let mut lang = false;
-        for change in changes {
-            let path = change.path.as_str();
-            if is_lang_path(path) || is_language_catalog_path(path) {
-                self.derived.forget(Effect::Languages);
-                self.set_language(pack.db, path, pack.file(path));
-                lang |= is_lang_path(path);
-            }
-        }
-        if lang {
-            self.collect_translations();
-            let namespace = pack.settings().namespace.as_deref();
-            if self.authored_keys(namespace).next().is_none() {
-                self.words.take();
-            }
-        }
-        let reworded = |words: Option<&mut Words>| words.is_some_and(|w| w.change(pack, changes));
-        if reworded(self.words.get_mut()) {
-            // Text can mention a translation without emitting a lightning row.
-            self.derived.forget(Effect::Words);
-            if let Some(index) = self.derived.index.take() {
-                self.derived.reworded_index = Some(index);
-            }
-        }
-        if reworded(self.mentions.get_mut()) {
-            self.derived.forget(Effect::Mentions);
-        }
-
-        let last = self.edited.take().filter(|_| added_or_removed.is_empty());
-        let mut rows = Vec::new();
-        // Whether files name something else now, not only somewhere else.
-        let (mut catalog, mut names, mut scripts) = (false, false, false);
-        for change in changes {
-            let path = change.path.as_str();
-            let file = pack.file(path);
-            let held = self.store.shared(path);
-            let old = held.map(SharedLightningEntry::value);
-            let document = OnceCell::new();
-            let from = last
-                .as_ref()
-                .filter(|(last, _)| last == path)
-                .and_then(|(_, document)| Some((held?, &**document)));
-            let mut next = file.and_then(|file| {
-                file_facts::extract_edit(pack.db, file, roots, &self.paths, from, &document)
-            });
-            let same = held
-                .zip(next.as_ref())
-                .is_some_and(|(held, next)| std::ptr::eq(held.value(), next.value()));
-            if let Some(entry) = next.as_mut().filter(|_| !same) {
-                self.resolve(entry, roots);
-            }
-            if let ([_], Some(document)) = (changes, document.into_inner()) {
-                self.edited = Some((path.to_owned(), document));
-            }
-            let is_jigsaw = indexing_catalog().is_some_and(|catalog| {
-                match catalog.classify_pack_path(path, roots) {
-                    FileClassification::Definition(kind) => crate::jigsaw::reads_file_type(kind),
-                    // Its content decides, so either side of the edit may have been one.
-                    FileClassification::JsonContent { .. } => true,
-                    FileClassification::Unknown => false,
-                }
-            });
-            if is_jigsaw {
-                self.derived.forget(Effect::Jigsaw);
-            }
-            let affected = || old.into_iter().chain(next.as_deref());
-            if affected().any(|entry| WorldBlockSources::reads_file_type(&entry.file_type)) {
-                self.derived.forget(Effect::Blocks);
-            }
-            if same || old == next.as_deref() {
-                continue;
-            }
-            catalog |= affected().any(|entry| is_resolution_catalog_type(&entry.file_type));
-            names |= !same_names(old, next.as_deref());
-            scripts |= affected().any(|entry| entry.file_type == "script");
-            if marks_differ(old, next.as_deref()) || identifiers_differ(old, next.as_deref()) {
-                self.derived.forget(Effect::Content);
-            }
-            rows.push((path, next));
-        }
-        if !rows.is_empty() {
-            self.derived.forget(Effect::Rows);
-            let store = Arc::make_mut(&mut self.store);
-            for (path, next) in rows {
-                store.set(path, next);
-            }
-        }
-        if !added_or_removed.is_empty() {
-            // Only kinds whose rules consult this inventory can gain or
-            // lose rows.
-            let mut updates = Vec::new();
-            let edited: BTreeSet<&str> = changes.iter().map(|c| c.path.as_str()).collect();
-            for kind in self.store.kinds().filter(|kind| {
-                let need = inventory_need(Some(kind));
-                added_or_removed.iter().any(|path| need.reads(path))
-            }) {
-                for (other, old) in self.store.entries_of_type(kind) {
-                    if edited.contains(other) {
-                        continue;
-                    }
-                    let Some(mut entry) = pack
-                        .file(other)
-                        .and_then(|file| file_facts::extract(pack.db, file, roots, &self.paths))
-                    else {
-                        continue;
-                    };
-                    self.resolve(&mut entry, roots);
-                    if entry.value() != old {
-                        catalog |= is_resolution_catalog_type(&entry.file_type);
-                        if marks_differ(Some(old), Some(&entry)) {
-                            self.derived.forget(Effect::Content);
-                        }
-                        updates.push((other.to_owned(), entry));
-                    }
-                }
-            }
-            if !updates.is_empty() {
-                self.derived.forget(Effect::Rows);
-                let store = Arc::make_mut(&mut self.store);
-                for (path, entry) in updates {
-                    store.set(&path, Some(entry));
-                }
-            }
-        }
-        if catalog {
-            self.catalogs = Arc::new(self.store.texture_catalogs());
-        }
-        if catalog
-            || added_or_removed
-                .iter()
-                .any(|path| affects_textures(path, &self.paths))
-        {
-            Arc::make_mut(&mut self.store).refresh_textures(&self.catalogs, roots, &self.paths);
-        }
-        if scripts {
-            let components = custom_components(&self.store);
-            if **self.components != components {
-                *self.components = Arc::new(components);
-            }
-        }
-        if names || catalog {
-            let store = Arc::clone(&self.store);
-            let components = Arc::clone(&self.components);
-            self.derived.schema_contexts.update(|last| {
-                let last = &last.project.context;
-                SchemaContexts::new(last.with_references(Some(store), components))
-            });
-        }
     }
 
     pub fn schema_contexts(&self, pack: &Pack<'_>) -> &SchemaContexts {

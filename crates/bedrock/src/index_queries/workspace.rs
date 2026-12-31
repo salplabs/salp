@@ -347,7 +347,7 @@ impl State {
                 .collect()
         };
         if !same_data || changed.iter().any(|file| outputs.contains(file)) {
-            state.facts.derived.forget(Effect::Settings);
+            state.facts.derived.forget(Effect::Settings.bit());
             state.data = Arc::clone(data);
         }
         state.generation = db.generation();
