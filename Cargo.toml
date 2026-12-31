@@ -15,9 +15,11 @@ rust-version = "1.101"
 
 [workspace.dependencies]
 # Bump these together. Oxfmt shares Oxc's allocator, parser and AST types.
-oxc = { git = "https://github.com/oxc-project/oxc", rev = "949033f39bff1314a434fd988df05c039f16fd1a", default-features = false }
-oxc_formatter = { git = "https://github.com/oxc-project/oxc", rev = "949033f39bff1314a434fd988df05c039f16fd1a" }
-oxc_formatter_core = { git = "https://github.com/oxc-project/oxc", rev = "949033f39bff1314a434fd988df05c039f16fd1a" }
+# Our fork is Oxc plus the few commits on its `salp` branch. They put code that Salp never
+# runs behind features. CONTRIBUTING.md explains how to move it to a newer Oxc.
+oxc = { git = "https://github.com/salplabs/oxc", rev = "cde570005d8320de4ebd9969a9e345db90cf5ae6", default-features = false }
+oxc_formatter = { git = "https://github.com/salplabs/oxc", rev = "cde570005d8320de4ebd9969a9e345db90cf5ae6", default-features = false }
+oxc_formatter_core = { git = "https://github.com/salplabs/oxc", rev = "cde570005d8320de4ebd9969a9e345db90cf5ae6" }
 
 salp_editor_types = { path = "crates/editor_types" }
 salp_host = { path = "crates/host" }
@@ -208,7 +210,3 @@ opt-level = 3
 
 [profile.wasm-release.package.tsrs_checker]
 opt-level = 3
-
-[patch.crates-io]
-# Leaves out a parser that Salp never runs, see its `src/lib.rs`.
-markdown = { path = "vendor/markdown" }

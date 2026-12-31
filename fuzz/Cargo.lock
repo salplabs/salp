@@ -490,7 +490,7 @@ checksum = "9f7c3e4beb33f85d45ae3e3a1792185706c8e16d043238c593331cc7cd313b50"
 [[package]]
 name = "oxc"
 version = "0.164.0"
-source = "git+https://github.com/oxc-project/oxc?rev=949033f39bff1314a434fd988df05c039f16fd1a#949033f39bff1314a434fd988df05c039f16fd1a"
+source = "git+https://github.com/salplabs/oxc?rev=cde570005d8320de4ebd9969a9e345db90cf5ae6#cde570005d8320de4ebd9969a9e345db90cf5ae6"
 dependencies = [
  "oxc_allocator",
  "oxc_ast",
@@ -505,7 +505,7 @@ dependencies = [
 [[package]]
 name = "oxc_allocator"
 version = "0.164.0"
-source = "git+https://github.com/oxc-project/oxc?rev=949033f39bff1314a434fd988df05c039f16fd1a#949033f39bff1314a434fd988df05c039f16fd1a"
+source = "git+https://github.com/salplabs/oxc?rev=cde570005d8320de4ebd9969a9e345db90cf5ae6#cde570005d8320de4ebd9969a9e345db90cf5ae6"
 dependencies = [
  "allocator-api2",
  "hashbrown",
@@ -516,7 +516,7 @@ dependencies = [
 [[package]]
 name = "oxc_ast"
 version = "0.164.0"
-source = "git+https://github.com/oxc-project/oxc?rev=949033f39bff1314a434fd988df05c039f16fd1a#949033f39bff1314a434fd988df05c039f16fd1a"
+source = "git+https://github.com/salplabs/oxc?rev=cde570005d8320de4ebd9969a9e345db90cf5ae6#cde570005d8320de4ebd9969a9e345db90cf5ae6"
 dependencies = [
  "bitflags 2.13.2",
  "oxc_allocator",
@@ -533,7 +533,7 @@ dependencies = [
 [[package]]
 name = "oxc_ast_macros"
 version = "0.164.0"
-source = "git+https://github.com/oxc-project/oxc?rev=949033f39bff1314a434fd988df05c039f16fd1a#949033f39bff1314a434fd988df05c039f16fd1a"
+source = "git+https://github.com/salplabs/oxc?rev=cde570005d8320de4ebd9969a9e345db90cf5ae6#cde570005d8320de4ebd9969a9e345db90cf5ae6"
 dependencies = [
  "phf",
  "proc-macro2",
@@ -544,7 +544,7 @@ dependencies = [
 [[package]]
 name = "oxc_ast_visit"
 version = "0.164.0"
-source = "git+https://github.com/oxc-project/oxc?rev=949033f39bff1314a434fd988df05c039f16fd1a#949033f39bff1314a434fd988df05c039f16fd1a"
+source = "git+https://github.com/salplabs/oxc?rev=cde570005d8320de4ebd9969a9e345db90cf5ae6#cde570005d8320de4ebd9969a9e345db90cf5ae6"
 dependencies = [
  "oxc_allocator",
  "oxc_ast",
@@ -555,12 +555,12 @@ dependencies = [
 [[package]]
 name = "oxc_data_structures"
 version = "0.164.0"
-source = "git+https://github.com/oxc-project/oxc?rev=949033f39bff1314a434fd988df05c039f16fd1a#949033f39bff1314a434fd988df05c039f16fd1a"
+source = "git+https://github.com/salplabs/oxc?rev=cde570005d8320de4ebd9969a9e345db90cf5ae6#cde570005d8320de4ebd9969a9e345db90cf5ae6"
 
 [[package]]
 name = "oxc_diagnostics"
 version = "0.164.0"
-source = "git+https://github.com/oxc-project/oxc?rev=949033f39bff1314a434fd988df05c039f16fd1a#949033f39bff1314a434fd988df05c039f16fd1a"
+source = "git+https://github.com/salplabs/oxc?rev=cde570005d8320de4ebd9969a9e345db90cf5ae6#cde570005d8320de4ebd9969a9e345db90cf5ae6"
 dependencies = [
  "bytecount",
  "cow-utils",
@@ -577,7 +577,7 @@ dependencies = [
 [[package]]
 name = "oxc_ecmascript"
 version = "0.164.0"
-source = "git+https://github.com/oxc-project/oxc?rev=949033f39bff1314a434fd988df05c039f16fd1a#949033f39bff1314a434fd988df05c039f16fd1a"
+source = "git+https://github.com/salplabs/oxc?rev=cde570005d8320de4ebd9969a9e345db90cf5ae6#cde570005d8320de4ebd9969a9e345db90cf5ae6"
 dependencies = [
  "itoa",
  "memchr",
@@ -595,7 +595,7 @@ dependencies = [
 [[package]]
 name = "oxc_estree"
 version = "0.164.0"
-source = "git+https://github.com/oxc-project/oxc?rev=949033f39bff1314a434fd988df05c039f16fd1a#949033f39bff1314a434fd988df05c039f16fd1a"
+source = "git+https://github.com/salplabs/oxc?rev=cde570005d8320de4ebd9969a9e345db90cf5ae6#cde570005d8320de4ebd9969a9e345db90cf5ae6"
 
 [[package]]
 name = "oxc_index"
@@ -610,7 +610,7 @@ dependencies = [
 [[package]]
 name = "oxc_parser"
 version = "0.164.0"
-source = "git+https://github.com/oxc-project/oxc?rev=949033f39bff1314a434fd988df05c039f16fd1a#949033f39bff1314a434fd988df05c039f16fd1a"
+source = "git+https://github.com/salplabs/oxc?rev=cde570005d8320de4ebd9969a9e345db90cf5ae6#cde570005d8320de4ebd9969a9e345db90cf5ae6"
 dependencies = [
  "bitflags 2.13.2",
  "cow-utils",
@@ -635,7 +635,7 @@ dependencies = [
 [[package]]
 name = "oxc_regular_expression"
 version = "0.164.0"
-source = "git+https://github.com/oxc-project/oxc?rev=949033f39bff1314a434fd988df05c039f16fd1a#949033f39bff1314a434fd988df05c039f16fd1a"
+source = "git+https://github.com/salplabs/oxc?rev=cde570005d8320de4ebd9969a9e345db90cf5ae6#cde570005d8320de4ebd9969a9e345db90cf5ae6"
 dependencies = [
  "bitflags 2.13.2",
  "oxc_allocator",
@@ -652,7 +652,7 @@ dependencies = [
 [[package]]
 name = "oxc_semantic"
 version = "0.164.0"
-source = "git+https://github.com/oxc-project/oxc?rev=949033f39bff1314a434fd988df05c039f16fd1a#949033f39bff1314a434fd988df05c039f16fd1a"
+source = "git+https://github.com/salplabs/oxc?rev=cde570005d8320de4ebd9969a9e345db90cf5ae6#cde570005d8320de4ebd9969a9e345db90cf5ae6"
 dependencies = [
  "itertools",
  "memchr",
@@ -675,7 +675,7 @@ dependencies = [
 [[package]]
 name = "oxc_span"
 version = "0.164.0"
-source = "git+https://github.com/oxc-project/oxc?rev=949033f39bff1314a434fd988df05c039f16fd1a#949033f39bff1314a434fd988df05c039f16fd1a"
+source = "git+https://github.com/salplabs/oxc?rev=cde570005d8320de4ebd9969a9e345db90cf5ae6#cde570005d8320de4ebd9969a9e345db90cf5ae6"
 dependencies = [
  "oxc_allocator",
  "oxc_ast_macros",
@@ -685,7 +685,7 @@ dependencies = [
 [[package]]
 name = "oxc_str"
 version = "0.164.0"
-source = "git+https://github.com/oxc-project/oxc?rev=949033f39bff1314a434fd988df05c039f16fd1a#949033f39bff1314a434fd988df05c039f16fd1a"
+source = "git+https://github.com/salplabs/oxc?rev=cde570005d8320de4ebd9969a9e345db90cf5ae6#cde570005d8320de4ebd9969a9e345db90cf5ae6"
 dependencies = [
  "compact_str",
  "hashbrown",
@@ -698,7 +698,7 @@ dependencies = [
 [[package]]
 name = "oxc_syntax"
 version = "0.164.0"
-source = "git+https://github.com/oxc-project/oxc?rev=949033f39bff1314a434fd988df05c039f16fd1a#949033f39bff1314a434fd988df05c039f16fd1a"
+source = "git+https://github.com/salplabs/oxc?rev=cde570005d8320de4ebd9969a9e345db90cf5ae6#cde570005d8320de4ebd9969a9e345db90cf5ae6"
 dependencies = [
  "bitflags 2.13.2",
  "cow-utils",

@@ -355,6 +355,14 @@ mod tests {
     }
 
     #[test]
+    fn rejects_parameter_decorators() {
+        let source = "class Shop { sell(@log item: string) {} }";
+        let error =
+            transpile_typescript("shop.ts", source, false, SourceMapMode::Off, &[]).unwrap_err();
+        assert!(error.0.contains("Decorators are not valid here"));
+    }
+
+    #[test]
     fn source_map_options_have_documented_defaults() {
         let enabled = serde_json::Value::Bool(true);
         let inline = serde_json::Value::String("inline".into());

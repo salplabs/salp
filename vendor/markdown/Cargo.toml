@@ -1,7 +1,0 @@
-[package]
-name = "markdown"
-version = "1.0.0"
-edition = "2021"
-license = "AGPL-3.0-only"
-description = "Stands in for the Markdown parser that Oxfmt uses only to rewrite JSDoc comments"
-publish = false

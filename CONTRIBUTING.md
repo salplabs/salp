@@ -56,6 +56,21 @@ pnpm verify full --dry-run           # only show the commands
 - `--profile fast-release` gives you an optimized build that rebuilds in seconds. It can be up to 10% slower than `--release`, so use `cargo bench` to decide whether a change is faster.
 - Set `CARGO_PROFILE_DEV_OPT_LEVEL=0` to step through code in a debugger.
 
+## Update Oxc
+
+Salp uses [our fork of Oxc](https://github.com/salplabs/oxc). Its `salp` branch is a commit of Oxc plus a few of our own, each of which puts code that Salp never runs behind a feature. To move to a newer Oxc, rebase that branch in a clone of the fork:
+
+```sh
+git remote add upstream https://github.com/oxc-project/oxc
+git fetch upstream
+git rebase --onto <new-oxc-commit> <old-oxc-commit> salp
+cargo test -p oxc_transformer -p oxc_formatter
+git tag salp-<date>
+git push --force-with-lease origin salp salp-<date>
+```
+
+The tag keeps the commit that this version of Salp needs after the next rebase. Then put the new commit in all three `rev` fields in `Cargo.toml`, run `cargo check` there and in `fuzz` to update both lockfiles, and test the `bundler` and `typescript` crates.
+
 ## Unsafe code and untrusted input
 
 The text type in `salp_revision` needs `unsafe` code to edit large texts in place. The comment at each block names the rule it relies on. After changing it, run its tests in [Miri](https://github.com/rust-lang/miri), which finds undefined behavior and data races:
