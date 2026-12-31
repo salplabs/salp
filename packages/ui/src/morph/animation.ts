@@ -139,10 +139,9 @@ export function animateMorphBox(
     return motion.play(
       element,
       {
-        // The compositor takes the rest over if none of these is in it.
-        ...(from.width !== to.width && { width: [px(from.width), px(to.width)] }),
-        ...(from.height !== to.height && { height: [px(from.height), px(to.height)] }),
-        ...(from.radius !== to.radius && { borderRadius: [px(from.radius), px(to.radius)] }),
+        width: [px(from.width), px(to.width)],
+        height: [px(from.height), px(to.height)],
+        borderRadius: [px(from.radius), px(to.radius)],
         opacity: [from.opacity, to.opacity],
         ...((from.transform && from.transform !== 'none') || to.transform
           ? { transform: [from.transform ?? 'none', to.transform ?? 'none'] }
