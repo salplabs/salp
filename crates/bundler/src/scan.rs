@@ -159,7 +159,7 @@ struct ScanVisitor<'a> {
     scan_globs: bool,
     result: Scan,
     error: Option<&'static str>,
-    /// The first thing Oxc takes in TypeScript that no JavaScript has.
+    /// The first thing Oxc takes that Minecraft's JavaScript engine does not.
     invalid: Option<(usize, &'static str)>,
     /// Whether the walk is inside of a statement.
     nested: bool,
@@ -262,6 +262,18 @@ impl<'a> VisitJs<'a> for ScanVisitor<'_> {
         let nested = std::mem::replace(&mut self.nested, true);
         walk_js::walk_statement(self, node);
         self.nested = nested;
+    }
+    fn visit_variable_declaration(&mut self, node: &VariableDeclaration<'a>) {
+        let message = match node.kind {
+            VariableDeclarationKind::Using => {
+                "Minecraft can't run `using`; use `const` and clean up in `finally`"
+            }
+            VariableDeclarationKind::AwaitUsing => {
+                "Minecraft can't run `await using`; use `const` and clean up in `finally`"
+            }
+            _ => return walk_js::walk_variable_declaration(self, node),
+        };
+        self.refuse(node.span, message);
     }
     fn visit_formal_parameter(&mut self, node: &FormalParameter<'a>) {
         self.parameter_decorators(&node.decorators);
