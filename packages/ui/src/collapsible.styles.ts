@@ -24,7 +24,7 @@ export const collapsibleStyles = {
   cardIndicator: 'order-2 ms-auto group-data-[expanded]/disclosure:rotate-180',
   actions: 'salp-collapsible-actions ms-auto flex shrink-0 items-center gap-1.5',
   content:
-    'salp-collapsible-content min-w-0 overflow-hidden h-(--collapsible-panel-height) transition-[height] duration-[var(--salp-motion-normal)] ease-[var(--salp-ease)] motion-reduce:transition-none data-starting-style:h-0 data-ending-style:h-0',
+    'salp-collapsible-content grid min-w-0 grid-cols-[minmax(0,1fr)] grid-rows-[1fr] transition-[grid-template-rows,display] transition-discrete duration-[var(--salp-motion-normal)] ease-[var(--salp-ease)] motion-reduce:transition-none [&[hidden]]:grid-rows-[0fr] data-grows:starting:grid-rows-[0fr]',
   body: 'salp-collapsible-body flow-root text-ui',
   plainBody: 'pb-3 ps-6 text-[var(--salp-text-muted)]',
   cardBody: 'border-t border-[var(--salp-divider-color)] text-[var(--salp-text)]',

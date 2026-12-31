@@ -612,8 +612,12 @@ export function eventMatchesKeybind(
 
 const titleOrder = new Intl.Collator()
 
-function byTitle(left: IdeAction, right: IdeAction): number {
-  return titleOrder.compare(resolveActionValue(left.title, ''), resolveActionValue(right.title, ''))
+/** Resolves each title once, not once per comparison. */
+function sortedByTitle(actions: readonly IdeAction[]): IdeAction[] {
+  return actions
+    .map(action => ({ action, title: resolveActionValue(action.title, '') }))
+    .sort((left, right) => titleOrder.compare(left.title, right.title))
+    .map(entry => entry.action)
 }
 
 /** The commands of every source's actions, walked once per change of those actions. */
@@ -726,7 +730,7 @@ export function createActionRegistry() {
       seen.add(action.id)
       commands.push(action)
     })
-    return commands.sort(byTitle)
+    return sortedByTitle(commands)
   }
 
   function enabled(ctx: ActionContext): IdeAction[] {
@@ -764,7 +768,9 @@ export function createActionRegistry() {
 
   function match(query: string, ctx: ActionContext): ActionMatch[] {
     const q = query.trim().toLowerCase()
-    return enabled(ctx)
+    const actions = enabled(ctx)
+    if (!q) return actions.map(action => ({ action, score: 2 }))
+    return actions
       .filter(action =>
         [
           resolveActionValue(action.title, ''),
@@ -780,13 +786,7 @@ export function createActionRegistry() {
         action,
         score: resolveActionValue(action.title, '').toLowerCase().startsWith(q) ? 2 : 0
       }))
-      .sort(
-        (a, b) =>
-          b.score - a.score ||
-          resolveActionValue(a.action.title, '').localeCompare(
-            resolveActionValue(b.action.title, '')
-          )
-      )
+      .sort((a, b) => b.score - a.score)
   }
 
   async function run(id: string, ctx: ActionContext): Promise<boolean> {
@@ -811,7 +811,7 @@ export function createActionRegistry() {
       if (!current.byId.has(action.id) && !found.some(other => other.id === action.id))
         found.push(action)
     })
-    return found.length > 1 ? found.sort(byTitle) : found
+    return found.length > 1 ? sortedByTitle(found) : found
   }
 
   /** The available actions that `pressed` runs, or whose chord it begins, for the chord tracker. */

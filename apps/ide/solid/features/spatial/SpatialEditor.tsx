@@ -72,7 +72,7 @@ export function SpatialEditor(props: { model: SpatialPaneModel }) {
 function SpatialEditorContent(props: { model: SpatialPaneModel }) {
   const model = createMemo(() => props.model)
   const runtime = useSpatialRuntime(untrack(model))
-  const blocks = createMemo(() => Object.keys(runtime.catalog().library?.blocks ?? {}).sort())
+  const blocks = createMemo(() => Object.keys(runtime.library()?.blocks ?? {}).sort())
   return (
     <div
       class="flex size-full min-h-0 min-w-0 flex-col overflow-hidden"
@@ -159,7 +159,7 @@ function StudioBlocks(props: { runtime: SpatialRuntime }) {
     s = r.studio
   return (
     <BlockBrowser
-      library={r.catalog().library}
+      library={r.library()}
       used={(() => {
         void r.source.revision()
         return r.source.usedBlocks()

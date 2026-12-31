@@ -258,7 +258,7 @@ it('uses interrupted child frames and returns both directions to their CSS-drive
   })
   await settle()
   const surface = view.container.querySelector<HTMLElement>('[data-morph-surface]')!
-  await advance(200)
+  await advance(100)
   const panel = view.container.querySelector<HTMLElement>('[data-morph-panel]')!
   panel.style.opacity = '.65'
   expand(false)

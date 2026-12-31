@@ -36,15 +36,17 @@ export function highlightParts(
 
 /** Text with query matches marked; non-string content renders unchanged. */
 export function HighlightText(props: { text: string; query?: string }) {
-  const parts = createMemo(() => highlightParts(props.text, props.query))
+  const parts = createMemo(() => highlightParts(props.text, props.query), { lazy: true })
   return (
-    <For each={parts()}>
-      {part => (
-        <Show when={part.match} fallback={part.text}>
-          <Mark>{part.text}</Mark>
-        </Show>
-      )}
-    </For>
+    <Show when={props.query?.trim()} fallback={props.text}>
+      <For each={parts()}>
+        {part => (
+          <Show when={part.match} fallback={part.text}>
+            <Mark>{part.text}</Mark>
+          </Show>
+        )}
+      </For>
+    </Show>
   )
 }
 

@@ -4,9 +4,7 @@ import {
   Collapsible,
   EmptyState,
   Panel,
-  Splitter,
-  SplitterHandle,
-  SplitterPanel,
+  ResizeHandle,
   Select,
   Skeleton,
   Tabs,
@@ -17,6 +15,7 @@ import { EditorChromeExample } from './EditorChromeExample'
 
 export function LayoutExample() {
   const { tab, setTab, expanded, setExpanded } = useWorkbenchModel()
+  const [sidebar, setSidebar] = createSignal(160)
   const [activeSurface, setActiveSurface] = createSignal<PanelTabActiveSurface>('neutral')
   return (
     <>
@@ -86,8 +85,8 @@ export function LayoutExample() {
             ]}
           />
           <div class="salp-gallery-resizable h-48 overflow-hidden rounded-lg border border-[var(--salp-border)]">
-            <Splitter class="h-full">
-              <SplitterPanel defaultSize="160px" minSize="100px" maxSize="240px">
+            <div class="flex h-full">
+              <div class="shrink-0 overflow-hidden" style={{ width: `${sidebar()}px` }}>
                 <Panel title="Explorer" description="Project resources">
                   <div class="salp-gallery-stack flex min-w-0 flex-col gap-[1.125rem] p-3">
                     <Skeleton class="h-2 w-4/5" />
@@ -95,17 +94,23 @@ export function LayoutExample() {
                     <Skeleton class="h-2 w-[70%]" />
                   </div>
                 </Panel>
-              </SplitterPanel>
-              <SplitterHandle label="Resize example sidebar" />
-              <SplitterPanel>
+              </div>
+              <ResizeHandle
+                label="Resize example sidebar"
+                value={sidebar()}
+                min={100}
+                max={240}
+                onValueChange={setSidebar}
+              />
+              <div class="min-w-0 flex-1 overflow-hidden">
                 <Panel title="Editor">
                   <EmptyState
                     title="A little room to create"
                     description="Open a resource to get started."
                   />
                 </Panel>
-              </SplitterPanel>
-            </Splitter>
+              </div>
+            </div>
           </div>
           <Collapsible label="Workspace details" open={expanded()} onOpenChange={setExpanded}>
             <p>Resize with the pointer or focus the gutter and use the arrow keys.</p>

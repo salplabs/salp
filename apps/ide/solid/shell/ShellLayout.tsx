@@ -171,7 +171,7 @@ export function SolidShell(props: { host: WorkbenchHost; outlets: WorkbenchOutle
               onValueChange={value => changeWidth('left', value)}
               onResizeEnd={value => finishWidth('left', value)}
               hidden={!regionVisible('left') || isMobile()}
-              onDblClick={() => finishWidth('left', 320)}
+              onReset={() => finishWidth('left', 320)}
             />
             <main class={s.main} hidden={mobileSidebar()}>
               {props.outlets.notices}
@@ -211,7 +211,7 @@ export function SolidShell(props: { host: WorkbenchHost; outlets: WorkbenchOutle
                 max={480}
                 onValueChange={commands.setOutputSize}
                 hidden={!outputVisible() || outputFull()}
-                onDblClick={() => commands.setOutputSize(208)}
+                onReset={() => commands.setOutputSize(208)}
               />
               <Surface
                 as="section"
@@ -275,7 +275,7 @@ export function SolidShell(props: { host: WorkbenchHost; outlets: WorkbenchOutle
               onValueChange={value => changeWidth('right', value)}
               onResizeEnd={value => finishWidth('right', value)}
               hidden={!regionVisible('right') || isMobile()}
-              onDblClick={() => finishWidth('right', 384)}
+              onReset={() => finishWidth('right', 384)}
             />
             <Surface
               as="aside"

@@ -1,3 +1,4 @@
+import { canvasDataUrl } from '~/shared/image/canvasDataUrl'
 import { TINT_COLORS, type BlockTextureStore, type LoadedBlockTexture } from './blockTextures'
 import { blockKey, type Face, type StudioBlock } from './studioTypes'
 import { createBlockModelIconRenderer } from './blockModelIcons'
@@ -77,7 +78,7 @@ export async function renderBlockIcon(
     const image = tinted(textures[0])
     const inset = pixels * 0.1
     context.drawImage(image, inset, inset, pixels - inset * 2, pixels - inset * 2)
-    return canvas.toDataURL()
+    return canvasDataUrl(canvas)
   }
   const [top, left, right] = textures.map(texture => (texture ? tinted(texture) : null))
   const w = (pixels / 2) * 0.92
@@ -144,7 +145,7 @@ export async function renderBlockIcon(
       context.closePath()
     })
   }
-  return canvas.toDataURL()
+  return canvasDataUrl(canvas)
 }
 
 /** How many rendered icons a cache keeps before dropping the least recently used. */

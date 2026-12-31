@@ -1,16 +1,17 @@
 import {
-  children,
   createContext,
+  createMemo,
   createSignal,
+  createUniqueId,
   For,
-  merge,
   omit,
   onSettled,
+  Show,
   useContext
 } from 'solid-js'
-import { Dynamic, type JSX } from '@solidjs/web'
-import { Tabs as UiTabs, TabsIndicator, TabsList, TabsPanel, TabsTab } from '@ui-sdk/solid/tabs'
+import type { JSX } from '@solidjs/web'
 import { callEvent } from './events'
+import { applyRest, ownProps } from './rest'
 import { TabActionContext } from './tab-chrome'
 import { tabStyles as t } from './tabs.styles'
 import { classes } from './classes'
@@ -25,8 +26,29 @@ type Appearance = {
   readonly size: 'sm' | 'md'
   readonly activeSurface: PanelTabActiveSurface
 }
-const AppearanceContext = createContext<Appearance | null>(null)
-const RootContext = createContext<{ disabled: () => boolean } | null>(null)
+const AppearanceContext = createContext<Appearance>({
+  variant: 'segmented',
+  size: 'md',
+  activeSurface: 'neutral'
+})
+type Tab = { element: HTMLElement; value: () => string; disabled: () => boolean }
+type Panel = { value: () => string; mounted: () => boolean }
+type Root = {
+  value: () => string
+  disabled: () => boolean
+  vertical: () => boolean
+  select: (tab: Pick<Tab, 'value' | 'disabled'>) => void
+  /** Focuses a tab, and selects it too when the arrows do that. */
+  visit: (element: HTMLElement) => void
+  /** The tab that Tab reaches while the value names none of them. */
+  entry: () => HTMLElement | undefined
+  addTab: (tab: Tab) => () => void
+  addPanel: (panel: Panel) => () => void
+  /** The panel of a tab, while it is on the page. */
+  panelId: (value: string) => string | undefined
+  id: (part: 'tab' | 'panel', value: string) => string
+}
+const RootContext = createContext<Root>()
 export type TabsRootProps = Omit<JSX.HTMLAttributes<HTMLDivElement>, 'onChange' | 'id'> & {
   id?: string
   value: string
@@ -35,7 +57,7 @@ export type TabsRootProps = Omit<JSX.HTMLAttributes<HTMLDivElement>, 'onChange' 
   activationMode?: 'automatic' | 'manual'
   disabled?: boolean
 }
-/** ui-sdk's tabs. They report only user selections, so a controlled value may name a missing tab. */
+/** Reports only what people select, so a controlled value may name a missing tab. */
 export function TabsRoot(props: TabsRootProps) {
   const rest = omit(
     props,
@@ -45,25 +67,48 @@ export function TabsRoot(props: TabsRootProps) {
     'activationMode',
     'disabled',
     'children',
-    'class',
-    'style'
+    'class'
   )
+  const id = createUniqueId()
+  const [tabs, setTabs] = createSignal<readonly Tab[]>([])
+  const [panels, setPanels] = createSignal<readonly Panel[]>([])
+  const select: Root['select'] = tab => {
+    if (!tab.disabled() && tab.value() !== props.value) props.onValueChange(tab.value())
+  }
+  const root: Root = {
+    value: () => props.value,
+    disabled: () => !!props.disabled,
+    vertical: () => props.orientation === 'vertical',
+    select,
+    visit(element) {
+      element.focus()
+      const tab = props.activationMode !== 'manual' && tabs().find(tab => tab.element === element)
+      if (tab) select(tab)
+    },
+    entry: createMemo(() =>
+      tabs().some(tab => tab.value() === props.value)
+        ? undefined
+        : (tabs().find(tab => !tab.disabled()) ?? tabs()[0])?.element
+    ),
+    addTab(tab) {
+      setTabs(tabs => [...tabs, tab])
+      return () => setTabs(tabs => tabs.filter(other => other !== tab))
+    },
+    addPanel(panel) {
+      setPanels(panels => [...panels, panel])
+      return () => setPanels(panels => panels.filter(other => other !== panel))
+    },
+    panelId: value =>
+      panels().some(panel => panel.value() === value && panel.mounted())
+        ? root.id('panel', value)
+        : undefined,
+    id: (part, value) => `${id}-${part}-${encodeURIComponent(value)}`
+  }
   return (
-    <RootContext value={{ disabled: () => !!props.disabled }}>
-      <UiTabs
-        {...rest}
-        style={props.style || undefined}
-        class={classes(t.root, props.class)}
-        value={props.value}
-        onValueChange={(value, details) => {
-          if (props.disabled || value === null) return details.cancel()
-          if (value !== props.value) props.onValueChange(value)
-        }}
-        orientation={props.orientation ?? 'horizontal'}
-        activation={props.activationMode ?? 'automatic'}
-      >
+    <RootContext value={root}>
+      <div {...rest} class={classes(t.root, props.class)}>
         {props.children}
-      </UiTabs>
+      </div>
     </RootContext>
   )
 }
@@ -77,8 +122,8 @@ export type TabListProps = JSX.HTMLAttributes<HTMLDivElement> & {
   /** Canonical workbench controllers can own arrows without a second keyboard owner. */
   keyboardNavigation?: boolean
 }
-const NAVIGATION_KEYS = new Set(['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Home', 'End'])
 export function TabList(props: TabListProps) {
+  const root = useContext(RootContext)
   const rest = omit(
     props,
     'ariaLabel',
@@ -88,8 +133,7 @@ export function TabList(props: TabListProps) {
     'keyboardNavigation',
     'class',
     'children',
-    'onKeyDown',
-    'style'
+    'onKeyDown'
   )
   const appearance: Appearance = {
     get variant() {
@@ -102,29 +146,37 @@ export function TabList(props: TabListProps) {
       return props.activeSurface ?? 'neutral'
     }
   }
-  // The first measured position paints in place; only later selection changes glide.
-  const [ready, setReady] = createSignal(false)
-  onSettled(() => {
-    if (typeof requestAnimationFrame !== 'function') return
-    let frame = requestAnimationFrame(() => {
-      frame = requestAnimationFrame(() => setReady(true))
-    })
-    return () => cancelAnimationFrame(frame)
-  })
+  const navigate = (event: KeyboardEvent & { currentTarget: HTMLDivElement }) => {
+    callEvent(props.onKeyDown, event)
+    if (props.keyboardNavigation === false || event.defaultPrevented) return
+    if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return
+    const list = event.currentTarget
+    const tabs = [...list.querySelectorAll<HTMLElement>('[role="tab"]')]
+    const from = tabs.indexOf(event.target as HTMLElement)
+    if (from < 0) return
+    const vertical = root.vertical()
+    let to: number
+    if (event.key === 'Home') to = 0
+    else if (event.key === 'End') to = tabs.length - 1
+    else if (event.key === (vertical ? 'ArrowDown' : 'ArrowRight')) to = from + 1
+    else if (event.key === (vertical ? 'ArrowUp' : 'ArrowLeft')) to = from - 1
+    else return
+    if (event.key.startsWith('Arrow') && !vertical && getComputedStyle(list).direction === 'rtl')
+      to = from * 2 - to
+    event.preventDefault()
+    root.visit(tabs.at(to % tabs.length)!)
+  }
   return (
     <AppearanceContext value={appearance}>
-      <TabsList
+      <div
         {...rest}
-        style={props.style || undefined}
+        role="tablist"
         aria-label={props.ariaLabel}
+        aria-orientation={root.vertical() ? 'vertical' : undefined}
+        data-orientation={root.vertical() ? 'vertical' : 'horizontal'}
         data-variant={appearance.variant}
         data-size={appearance.size}
-        onKeyDown={(event: KeyboardEvent & { currentTarget: HTMLDivElement }) => {
-          callEvent(props.onKeyDown, event)
-          // A workbench controller that owns the arrows keeps ui-sdk's navigation out.
-          if (props.keyboardNavigation === false && NAVIGATION_KEYS.has(event.key))
-            event.preventDefault()
-        }}
+        onKeyDown={navigate}
         class={classes(
           t.list,
           appearance.variant === 'strip'
@@ -135,15 +187,8 @@ export function TabList(props: TabListProps) {
           props.class
         )}
       >
-        {appearance.variant === 'segmented' && (
-          <TabsIndicator
-            class={t.segmentedIndicator}
-            data-ready={ready() || undefined}
-            aria-hidden="true"
-          />
-        )}
         {props.children}
-      </TabsList>
+      </div>
     </AppearanceContext>
   )
 }
@@ -152,144 +197,139 @@ export type TabTriggerProps = Omit<JSX.HTMLAttributes<HTMLElement>, 'id'> & {
   id?: string
   value: string
   disabled?: boolean
-  as?: 'button' | 'div'
   controlsId?: string
   /** Delay pointer selection until click when a drag controller owns pointer-down. */
   selectOnPointerDown?: boolean
 }
-// Both native tag variants share HTMLElement events and recursively composed refs.
-const NativeTab = Dynamic as (
-  props: JSX.HTMLAttributes<HTMLElement> & { component: 'button' | 'div'; type?: 'button' }
-) => JSX.Element
-function outsideOnly<E extends Event>(
-  blocked: () => boolean,
-  handler: JSX.EventHandlerUnion<HTMLElement, E> | undefined
-): JSX.EventHandler<HTMLElement, E> | undefined {
-  if (!handler) return undefined
-  return event => {
-    if (blocked()) return
-    if (event.target instanceof Node && !event.currentTarget.contains(event.target)) return
-    callEvent(handler, event)
-  }
-}
+const TRIGGER_PROPS = ownProps(
+  'id',
+  'value',
+  'disabled',
+  'controlsId',
+  'selectOnPointerDown',
+  'class',
+  'children',
+  'onClick',
+  'onDblClick',
+  'onContextMenu',
+  'onKeyDown',
+  'onPointerDown',
+  'onMouseDown'
+)
+// Solid bubbles events from portaled content, like a tab's popover, through its logical host.
+const isInside = (event: Event & { currentTarget: HTMLElement }) =>
+  !(event.target instanceof Node) || event.currentTarget.contains(event.target)
+
+/** An element of its own instead of a button, because it can hold buttons. */
 export function TabTrigger(props: TabTriggerProps) {
   const root = useContext(RootContext)
-  const disabled = () => !!(props.disabled || root?.disabled())
-  // Actions inside the tab read its availability, so they render within this context.
-  return (
-    <TabActionContext value={{ disabled }}>
-      <TabTriggerContent {...props} disabled={disabled()} />
-    </TabActionContext>
-  )
-}
-function TabTriggerContent(props: TabTriggerProps) {
   const appearance = useContext(AppearanceContext)
-  const label = children(() => props.children)
-  const disabled = () => !!props.disabled
-  const own = omit(
-    props,
-    'as',
-    'value',
-    'disabled',
-    'controlsId',
-    'selectOnPointerDown',
-    'class',
-    'children',
-    'style'
-  )
-  // Solid bubbles events from portaled content, like a tab's popover, through its logical host.
-  const rest = merge(own, {
-    get onClick() {
-      return outsideOnly(disabled, props.onClick)
-    },
-    get onDblClick() {
-      return outsideOnly(disabled, props.onDblClick)
-    },
-    get onContextMenu() {
-      return outsideOnly(disabled, props.onContextMenu)
-    },
-    get onKeyDown() {
-      return outsideOnly(disabled, props.onKeyDown)
-    }
-  })
-  return (
-    <>
-      <TabsTab
-        {...(rest as Omit<typeof rest, 'onPointerDown' | 'onMouseDown' | 'ref'>)}
-        ref={props.ref as JSX.HTMLAttributes<HTMLButtonElement>['ref']}
-        style={props.style || undefined}
-        value={props.value}
-        disabled={disabled()}
-        onPointerDown={(event: PointerEvent & { currentTarget: HTMLElement }) => {
-          callEvent(props.onPointerDown, event)
-          // A drag controller owns pointer-down; the click that follows still selects.
-          if (props.selectOnPointerDown === false) event.preventDefault()
-        }}
-        onMouseDown={(event: MouseEvent & { currentTarget: HTMLElement }) => {
-          callEvent(props.onMouseDown, event)
-          if (props.selectOnPointerDown === false) event.preventDefault()
-        }}
-        data-active-surface={appearance?.variant === 'panel' ? appearance.activeSurface : undefined}
+  const value = () => props.value
+  const disabled = () => !!props.disabled || root.disabled()
+  const selected = () => root.value() === props.value
+  let element!: HTMLDivElement
+  function forward<E extends Event>(
+    handler: JSX.EventHandlerUnion<HTMLElement, E> | undefined,
+    event: E & { currentTarget: HTMLElement }
+  ) {
+    if (disabled() || !isInside(event)) return false
+    callEvent(handler, event)
+    return !event.defaultPrevented
+  }
+  const isEntry = () => {
+    const entry = root.entry()
+    return !!entry && entry === element
+  }
+  onSettled(() => root.addTab({ element, value, disabled }))
+  const tab = () => {
+    element = (
+      <div
+        role="tab"
+        id={props.id ?? root.id('tab', props.value)}
+        tabindex={selected() || isEntry() ? 0 : -1}
+        aria-selected={selected() ? 'true' : 'false'}
+        aria-disabled={disabled() ? 'true' : undefined}
+        aria-controls={props.controlsId ?? root.panelId(props.value)}
+        data-selected={selected() ? '' : undefined}
+        data-disabled={disabled() ? '' : undefined}
+        data-active-surface={appearance.variant === 'panel' ? appearance.activeSurface : undefined}
         class={classes(
           t.trigger,
-          appearance?.variant === 'strip'
+          appearance.variant === 'strip'
             ? t.stripTrigger
-            : appearance?.variant === 'panel'
+            : appearance.variant === 'panel'
               ? t.panelTrigger
               : t.segmentedTrigger,
-          appearance?.variant === 'panel' &&
+          appearance.variant === 'panel' &&
             (appearance.activeSurface === 'surface'
               ? t.panelSurfaceTrigger
               : t.panelNeutralTrigger),
-          appearance?.size === 'sm' && t.small,
+          appearance.size === 'sm' && t.small,
           props.class
         )}
-        render={attributes => (
-          <NativeTab
-            {...merge(attributes as JSX.HTMLAttributes<HTMLElement>, {
-              // The tab's own press focuses and selects it, so it ignores portaled clicks too.
-              get onClick() {
-                return outsideOnly(
-                  () => false,
-                  (attributes as JSX.HTMLAttributes<HTMLElement>).onClick
-                )
-              },
-              get 'aria-controls'() {
-                return (
-                  props.controlsId ??
-                  (attributes as JSX.HTMLAttributes<HTMLElement>)['aria-controls']
-                )
-              }
-            })}
-            component={props.as ?? 'button'}
-            type={props.as === 'div' ? undefined : 'button'}
-          >
-            {label()}
-          </NativeTab>
-        )}
-      />
-    </>
-  )
+        onPointerDown={event => {
+          callEvent(props.onPointerDown, event)
+          if (props.selectOnPointerDown === false) event.preventDefault()
+        }}
+        onMouseDown={event => {
+          callEvent(props.onMouseDown, event)
+          if (props.selectOnPointerDown === false) event.preventDefault()
+          else if (
+            event.button === 0 &&
+            !event.ctrlKey &&
+            !event.defaultPrevented &&
+            isInside(event)
+          )
+            root.select({ value, disabled })
+        }}
+        onClick={event => {
+          if (!forward(props.onClick, event)) return
+          element.focus()
+          root.select({ value, disabled })
+        }}
+        onDblClick={event => forward(props.onDblClick, event)}
+        onContextMenu={event => forward(props.onContextMenu, event)}
+        onKeyDown={event => {
+          if (!forward(props.onKeyDown, event) || event.target !== element) return
+          if (event.key !== 'Enter' && event.key !== ' ') return
+          event.preventDefault()
+          if (!event.repeat) element.click()
+        }}
+      >
+        {props.children}
+      </div>
+    ) as HTMLDivElement
+    applyRest(element, props, TRIGGER_PROPS)
+    return element
+  }
+  return <TabActionContext value={{ disabled }}>{tab()}</TabActionContext>
 }
 
 export type TabPanelProps = Omit<JSX.HTMLAttributes<HTMLDivElement>, 'id'> & {
-  id?: string
   value: string
   keepMounted?: boolean
   padded?: boolean
 }
 export function TabPanel(props: TabPanelProps) {
-  const rest = omit(props, 'value', 'keepMounted', 'padded', 'children', 'class', 'style')
+  const root = useContext(RootContext)
+  const rest = omit(props, 'value', 'keepMounted', 'padded', 'children', 'class')
+  const selected = () => root.value() === props.value
+  const mounted = () => props.keepMounted || selected()
+  onSettled(() => root.addPanel({ value: () => props.value, mounted }))
   return (
-    <TabsPanel
-      {...rest}
-      style={props.style || undefined}
-      value={props.value}
-      keepMounted={props.keepMounted}
-      class={classes(t.panel, props.padded && t.panelPadded, props.class)}
-    >
-      {props.children}
-    </TabsPanel>
+    <Show when={mounted()}>
+      <div
+        {...rest}
+        role="tabpanel"
+        id={root.id('panel', props.value)}
+        aria-labelledby={root.id('tab', props.value)}
+        tabindex={0}
+        hidden={!selected()}
+        class={classes(t.panel, props.padded && t.panelPadded, props.class)}
+      >
+        {props.children}
+      </div>
+    </Show>
   )
 }
 

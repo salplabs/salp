@@ -65,7 +65,7 @@ export const shellStyles = {
   surface: `salp-shell-surface salp-shell-island relative ${column} flex-1`,
   editor: `salp-shell-surface salp-shell-editor relative ${column} flex-1`,
   outlet: 'salp-shell-outlet h-full min-h-0 min-w-0',
-  sidebarOutlet: 'flex flex-1 flex-col',
+  sidebarOutlet: 'relative isolate flex-1',
   actionsOutlet: 'flex h-auto! flex-none items-center',
   noticesOutlet: 'h-auto! flex-none',
   outputResizer: `salp-shell-output-resizer relative z-20 flex-none`,

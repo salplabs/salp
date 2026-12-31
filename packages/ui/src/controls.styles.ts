@@ -69,9 +69,9 @@ export const controlStyles = {
   viewport:
     'salp-select-viewport outline-none min-h-0 max-h-[min(20rem,calc(var(--popup-available-height,20rem)_-_0.625rem))] flex-1 overflow-auto p-0.5 [scrollbar-width:thin]',
   option:
-    'salp-select-option group/option relative flex min-h-[1.875rem] cursor-default select-none items-center gap-2 rounded-sm px-2 py-1.5 outline-none transition-[background-color,color,box-shadow] duration-[var(--salp-motion-fast)] data-[highlighted]:bg-[var(--salp-surface-elevated)] data-[highlighted]:text-[var(--salp-text-highlighted)] data-[highlighted]:shadow-[var(--salp-shadow-raised)] data-[selected]:text-[var(--salp-text-highlighted)] data-[disabled]:pointer-events-none data-[disabled]:opacity-45',
+    'salp-select-option group/option relative flex min-h-[1.875rem] cursor-default select-none items-center gap-2 rounded-sm px-2 py-1.5 outline-none transition-[background-color,color,box-shadow] duration-[var(--salp-motion-fast)] focus:bg-[var(--salp-surface-elevated)] focus:text-[var(--salp-text-highlighted)] focus:shadow-[var(--salp-shadow-raised)] data-[highlighted]:bg-[var(--salp-surface-elevated)] data-[highlighted]:text-[var(--salp-text-highlighted)] data-[highlighted]:shadow-[var(--salp-shadow-raised)] data-[selected]:text-[var(--salp-text-highlighted)] data-[disabled]:pointer-events-none data-[disabled]:opacity-45',
   optionLeading:
-    'salp-option-leading inline-flex w-4 flex-none items-center justify-center text-[var(--salp-text-muted)] group-data-[selected]/option:text-[var(--salp-state-text)] group-data-[highlighted]/option:text-[var(--salp-state-text)] [&_.salp-icon]:size-4',
+    'salp-option-leading inline-flex w-4 flex-none items-center justify-center text-[var(--salp-text-muted)] group-data-[selected]/option:text-[var(--salp-state-text)] group-data-[highlighted]/option:text-[var(--salp-state-text)] group-focus/option:text-[var(--salp-state-text)] [&_.salp-icon]:size-4',
   optionWrapper: 'salp-option-wrapper min-w-0 flex-1',
   optionLabel: 'salp-option-label block overflow-hidden text-ellipsis font-[450]',
   optionDescription: `salp-field-description salp-option-description block ${description}`,

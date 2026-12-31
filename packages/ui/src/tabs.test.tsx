@@ -65,7 +65,7 @@ describe('composable tab surfaces', () => {
           <TabsRoot value={value()} onValueChange={setValue}>
             <TabList ariaLabel="Documents" variant="strip">
               <TabTrigger value="other">Other.json</TabTrigger>
-              <TabTrigger value="draft" as="div" disabled={disabled()}>
+              <TabTrigger value="draft" disabled={disabled()}>
                 <Label />
                 <TabStatus dirty />
                 <TabAction icon="x" label="Close draft" reveal="hover" onClick={closed} />
@@ -108,7 +108,7 @@ describe('composable tab surfaces', () => {
           <TabList ariaLabel="Documents" variant="strip">
             <TabTrigger
               value="group"
-              as="div"
+
               onClick={clicked}
               onDblClick={pinned}
               onContextMenu={menu}
@@ -198,6 +198,36 @@ describe('composable tab surfaces', () => {
       view.unmount()
     }
   )
+
+  it('names only panels that exist as controlled by a tab', () => {
+    const view = render(() => {
+      const [value, setValue] = createSignal('first')
+      return (
+        <TabsRoot value={value()} onValueChange={setValue}>
+          <TabList ariaLabel="Editors">
+            <TabTrigger value="first">First</TabTrigger>
+            <TabTrigger value="second">Second</TabTrigger>
+            <TabTrigger value="kept">Kept</TabTrigger>
+          </TabList>
+          <TabPanel value="first">Source</TabPanel>
+          <TabPanel value="second">Preview</TabPanel>
+          <TabPanel value="kept" keepMounted>
+            Output
+          </TabPanel>
+        </TabsRoot>
+      )
+    })
+    const controlled = () =>
+      view.getAllByRole('tab').map(tab => {
+        const id = tab.getAttribute('aria-controls')
+        return id && document.getElementById(id)!.textContent
+      })
+    flush()
+    expect(controlled()).toEqual(['Source', null, 'Output'])
+    fireEvent.click(view.getByRole('tab', { name: 'Second' }))
+    flush()
+    expect(controlled()).toEqual([null, 'Preview', 'Output'])
+  })
 
   it('retains mounted panel inputs and their associations across selection changes', async () => {
     const view = render(() => {

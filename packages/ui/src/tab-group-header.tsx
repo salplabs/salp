@@ -61,7 +61,6 @@ export function TabGroupHeader(props: TabGroupHeaderProps) {
           if (!event.defaultPrevented) toggle()
         }}
         onKeyDown={event => {
-          event.stopPropagation()
           if (unavailable()) return
           callEvent(props.onKeyDown, event)
           if (

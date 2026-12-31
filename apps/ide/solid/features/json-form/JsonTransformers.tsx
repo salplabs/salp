@@ -1,15 +1,5 @@
-import { createMemo, createSignal, For, Show, untrack } from 'solid-js'
-import {
-  Button,
-  Collapsible,
-  Disclosure,
-  DisclosurePanel,
-  DisclosureTrigger,
-  Icon,
-  Menu,
-  Textarea,
-  classes
-} from '@salplabs/ui'
+import { createUniqueId, createMemo, createSignal, For, Show, untrack } from 'solid-js'
+import { Button, Collapsible, Icon, Menu, Textarea, classes } from '@salplabs/ui'
 import type {
   JsonTransformers as TransformerState,
   TransformerDescriptor
@@ -56,6 +46,7 @@ export function JsonTransformers(props: {
       .join(' · ')
   })
   const [open, setOpen] = createSignal(untrackedOpen(props))
+  const panelId = `salp-transformers-${createUniqueId()}`
   const add = (entry: TransformerDescriptor) =>
     edit({
       kind: 'add',
@@ -70,43 +61,49 @@ export function JsonTransformers(props: {
       class="rounded-lg border border-[var(--salp-border)] bg-[var(--salp-surface-muted)]/25"
       aria-label="Transformers"
     >
-      <Disclosure open={open()} onOpenChange={setOpen}>
-        <header class="flex items-center gap-2 px-3 py-1.5">
-          <DisclosureTrigger class="flex min-w-0 flex-1 cursor-pointer items-center gap-2 rounded text-start outline-none focus-visible:bg-[var(--salp-state-focus)]">
-            <Icon
-              name="chevron-right"
-              size={12}
-              class={classes('shrink-0 text-[var(--salp-text-muted)] transition-transform', {
-                'rotate-90': open()
-              })}
-            />
-            <h3 class="shrink-0 text-xs font-medium text-[var(--salp-text-highlighted)]">
-              Transformers
-            </h3>
-            <span class="min-w-0 truncate font-mono text-2xs text-[var(--salp-text-muted)]">
-              {summary()}
-            </span>
-          </DisclosureTrigger>
-          <Show when={!props.readOnly && !props.value.comment?.error}>
-            <Menu
-              groups={[
-                props.value.catalog.map(entry => ({
-                  id: entry.name,
-                  label: `@${entry.name}`,
-                  description: entry.detail,
-                  onSelect: () => {
-                    setOpen(true)
-                    add(entry)
-                  }
-                }))
-              ]}
-              renderTrigger={attributes => (
-                <Button {...attributes} size="xs" icon="plus" label="Add" variant="ghost" />
-              )}
-            />
-          </Show>
-        </header>
-        <DisclosurePanel>
+      <header class="flex items-center gap-2 px-3 py-1.5">
+        <button
+          type="button"
+          aria-expanded={open() ? 'true' : 'false'}
+          aria-controls={open() ? panelId : undefined}
+          onClick={() => setOpen(!open())}
+          class="flex min-w-0 flex-1 cursor-pointer items-center gap-2 rounded text-start outline-none focus-visible:bg-[var(--salp-state-focus)]"
+        >
+          <Icon
+            name="chevron-right"
+            size={12}
+            class={classes('shrink-0 text-[var(--salp-text-muted)] transition-transform', {
+              'rotate-90': open()
+            })}
+          />
+          <h3 class="shrink-0 text-xs font-medium text-[var(--salp-text-highlighted)]">
+            Transformers
+          </h3>
+          <span class="min-w-0 truncate font-mono text-2xs text-[var(--salp-text-muted)]">
+            {summary()}
+          </span>
+        </button>
+        <Show when={!props.readOnly && !props.value.comment?.error}>
+          <Menu
+            groups={[
+              props.value.catalog.map(entry => ({
+                id: entry.name,
+                label: `@${entry.name}`,
+                description: entry.detail,
+                onSelect: () => {
+                  setOpen(true)
+                  add(entry)
+                }
+              }))
+            ]}
+            renderTrigger={attributes => (
+              <Button {...attributes} size="xs" icon="plus" label="Add" variant="ghost" />
+            )}
+          />
+        </Show>
+      </header>
+      <Show when={open()}>
+        <div id={panelId}>
           <p class="px-3 pb-1 text-2xs text-[var(--salp-text-muted)]">
             Applied by Salp when this file is built.
           </p>
@@ -167,8 +164,8 @@ export function JsonTransformers(props: {
               />
             </Show>
           </Collapsible>
-        </DisclosurePanel>
-      </Disclosure>
+        </div>
+      </Show>
     </section>
   )
 }

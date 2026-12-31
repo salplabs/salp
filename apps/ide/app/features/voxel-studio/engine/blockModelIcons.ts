@@ -1,3 +1,4 @@
+import { canvasDataUrl } from '~/shared/image/canvasDataUrl'
 import type { BlockModelDefinition, BlockModelMaterial } from './blockModels'
 import type { BlockTextureStore } from './blockTextures'
 import type { StudioBlock } from './studioTypes'
@@ -169,7 +170,7 @@ export function createBlockModelIconRenderer(store: BlockTextureStore) {
     const edge = Math.max(1, Math.round(size * Math.min(2, window.devicePixelRatio || 1)))
     if (canvas.width !== edge || canvas.height !== edge) canvas.width = canvas.height = edge
     pass.draw(pack(prepared))
-    return canvas.toDataURL()
+    return canvasDataUrl(canvas)
   }
   function clear() {
     generation++

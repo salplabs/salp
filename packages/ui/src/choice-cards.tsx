@@ -1,8 +1,7 @@
 import { classes } from './classes'
-import { createUniqueId, For, Show } from 'solid-js'
+import { createUniqueId, For, Show, untrack } from 'solid-js'
 import type { JSX } from '@solidjs/web'
-import { Checkbox, CheckboxGroup } from '@ui-sdk/solid/checkbox'
-import { Radio, RadioGroup } from '@ui-sdk/solid/radio'
+import { radioTabStop, stepRadio } from './controls/radio'
 import { Badge, Icon, type Tone } from './primitives'
 import { TONE } from './primitives.styles'
 
@@ -42,9 +41,29 @@ export function ChoiceCards(props: ChoiceCardsProps) {
     classes('salp-choice-cards grid min-w-0 gap-2.5', columns[props.columns ?? 2], props.class)
   const selected = (value: string) =>
     props.multiple ? props.value.includes(value) : props.value === value
-  const card = (option: () => ChoiceCardOption, index: () => number) => (attributes: object) => (
+  const stop = radioTabStop({
+    get options() {
+      return props.options
+    },
+    get value() {
+      return props.multiple ? null : props.value
+    }
+  })
+  const choose = (value: string) =>
+    untrack(() => {
+      if (!props.multiple) {
+        if (value !== props.value) props.onValueChange(value)
+      } else if (selected(value)) props.onValueChange(props.value.filter(other => other !== value))
+      else props.onValueChange([...props.value, value])
+    })
+  const card = (option: () => ChoiceCardOption, index: () => number) => (
     <button
-      {...(attributes as JSX.ButtonHTMLAttributes<HTMLButtonElement>)}
+      type="button"
+      role={props.multiple ? 'checkbox' : 'radio'}
+      aria-checked={selected(option().value) ? 'true' : 'false'}
+      tabindex={props.multiple || stop() === option().value ? 0 : -1}
+      disabled={props.disabled || option().disabled}
+      onClick={() => choose(option().value)}
       aria-label={option().label}
       aria-describedby={
         option().description && !props.compact ? `${id}-${index()}-description` : undefined
@@ -96,50 +115,17 @@ export function ChoiceCards(props: ChoiceCardsProps) {
     </button>
   )
   return (
-    <Show
-      when={props.multiple}
-      fallback={
-        <RadioGroup
-          aria-label={props.ariaLabel}
-          value={props.multiple ? null : props.value}
-          onValueChange={value => {
-            if (!props.multiple && value !== null) props.onValueChange(value)
-          }}
-          disabled={props.disabled}
-          loop
-          class={cardClass()}
-        >
-          <For each={props.options} keyed={option => option.value}>
-            {(option, index) => (
-              <Radio
-                value={option().value}
-                disabled={option().disabled}
-                render={card(option, index)}
-              />
-            )}
-          </For>
-        </RadioGroup>
-      }
+    <div
+      role={props.multiple ? 'group' : 'radiogroup'}
+      aria-label={props.ariaLabel}
+      class={cardClass()}
+      onKeyDown={event => {
+        if (!props.multiple) stepRadio(event)
+      }}
     >
-      <CheckboxGroup
-        aria-label={props.ariaLabel}
-        value={props.multiple ? [...props.value] : []}
-        onValueChange={value => {
-          if (props.multiple) props.onValueChange(value)
-        }}
-        disabled={props.disabled}
-        class={cardClass()}
-      >
-        <For each={props.options} keyed={option => option.value}>
-          {(option, index) => (
-            <Checkbox
-              value={option().value}
-              disabled={option().disabled}
-              render={card(option, index)}
-            />
-          )}
-        </For>
-      </CheckboxGroup>
-    </Show>
+      <For each={props.options} keyed={option => option.value}>
+        {card}
+      </For>
+    </div>
   )
 }

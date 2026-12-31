@@ -394,15 +394,18 @@ export function useSalpEditorGroup(
     return groupTabs().findIndex(item => item.id === tab.id)
   }
 
+  let scrollFrame = 0
+  /** Measures once in the next frame, so a tab change lays the page out only for that frame. */
   function scrollActiveTabIntoView() {
-    void whenSettled(() => {
+    scrollFrame ||= requestAnimationFrame(() => {
+      scrollFrame = 0
       const list = tablistEl[0]()
       const active = list?.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]')
       if (!list || !active) return
 
-      const tabStart =
-        active.getBoundingClientRect().left - list.getBoundingClientRect().left + list.scrollLeft
-      const tabEnd = tabStart + active.getBoundingClientRect().width
+      const bounds = active.getBoundingClientRect()
+      const tabStart = bounds.left - list.getBoundingClientRect().left + list.scrollLeft
+      const tabEnd = tabStart + bounds.width
       const viewStart = list.scrollLeft
       const viewEnd = viewStart + list.clientWidth
 
@@ -413,6 +416,7 @@ export function useSalpEditorGroup(
       }
     })
   }
+  onCleanup(() => cancelAnimationFrame(scrollFrame))
 
   const activeTab = createMemo(() => {
     const id = props.group.activeTabId

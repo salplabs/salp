@@ -61,7 +61,8 @@ export function ShellStatusBar(props: {
   const [now, setNow] = createSignal(Date.now())
   createEffect(
     () => [snapshot().build.finishedAt, snapshot().build.exported?.at] as const,
-    () => {
+    times => {
+      if (!times.some(Boolean)) return
       setNow(Date.now())
       const timer = setInterval(() => setNow(Date.now()), 15_000)
       return () => clearInterval(timer)

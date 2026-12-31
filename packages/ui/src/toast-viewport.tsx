@@ -1,15 +1,10 @@
-import { createEffect, For, onSettled, Show, untrack } from 'solid-js'
+import { createEffect, createMemo, createSignal, For, onSettled, Show, untrack } from 'solid-js'
 import type { JSX } from '@solidjs/web'
 import { Button, Icon, type Tone } from './primitives'
 import { ToolbarButton } from './toolbar'
-import {
-  createToaster,
-  Toast as UiToast,
-  ToastDescription,
-  ToastRegion,
-  ToastTitle,
-  type ToastType
-} from '@ui-sdk/solid/toast'
+import { announce } from './announce'
+import { bindPersistentLayer } from './layer'
+import { motionTokens, prefersReducedMotion } from './motion'
 import { classes } from './classes'
 
 export type ToastId = string | number
@@ -52,19 +47,22 @@ const iconFor = (tone: Tone = 'default') =>
     info: 'info'
   })[tone]
 const toastStyle =
-  'salp-toast relative flex items-start gap-3 overflow-hidden rounded-xl border border-[var(--salp-border)] bg-[var(--salp-surface)] p-4 font-sans text-sm leading-5 text-[var(--salp-text)] shadow-[var(--salp-shadow-overlay)] select-none [--salp-color:var(--salp-text-muted)] data-[tone=primary]:[--salp-color:var(--salp-accent)] data-[tone=info]:[--salp-color:var(--salp-info)] data-[tone=success]:[--salp-color:var(--salp-success)] data-[tone=warning]:[--salp-color:var(--salp-warning)] data-[tone=danger]:[--salp-color:var(--salp-danger)] [translate:var(--toast-swipe-x,0px)_var(--toast-swipe-y,0px)] transition-[opacity,translate] duration-[var(--salp-motion-slow)] ease-[var(--salp-ease-out)] data-[starting-style]:[translate:0_0.75rem] data-[starting-style]:opacity-0 data-[ending-style]:opacity-0 data-[ending-style]:duration-[var(--salp-motion-fast)] data-[swiping]:transition-none motion-reduce:transition-none data-[ending-style]:pointer-events-none'
+  'salp-toast relative flex items-start gap-3 overflow-hidden rounded-xl border border-[var(--salp-border)] bg-[var(--salp-surface)] p-4 font-sans text-sm leading-5 text-[var(--salp-text)] shadow-[var(--salp-shadow-overlay)] select-none [--salp-color:var(--salp-text-muted)] data-[tone=primary]:[--salp-color:var(--salp-accent)] data-[tone=info]:[--salp-color:var(--salp-info)] data-[tone=success]:[--salp-color:var(--salp-success)] data-[tone=warning]:[--salp-color:var(--salp-warning)] data-[tone=danger]:[--salp-color:var(--salp-danger)] [translate:var(--toast-swipe-x,0px)_var(--toast-swipe-y,0px)] transition-[opacity,translate] duration-[var(--salp-motion-slow)] ease-[var(--salp-ease-out)] starting:[translate:0_0.75rem] starting:opacity-0 data-[leaving]:opacity-0 data-[leaving]:duration-[var(--salp-motion-fast)] data-[swiping]:transition-none motion-reduce:transition-none data-[leaving]:pointer-events-none'
 
-const typeFor = (tone: Tone = 'default'): ToastType =>
+const typeFor = (tone: Tone = 'default') =>
   tone === 'danger'
     ? 'error'
     : tone === 'success' || tone === 'warning' || tone === 'info'
       ? tone
       : 'default'
+/** How far a toast has to be dragged aside to dismiss it, in pixels. */
+const SWIPE = 72
 
 function ToastItem<TId extends ToastId>(
   props: Omit<ToastViewportProps<TId>, 'items' | 'class'> & {
     item: ToastView<TId>
     leaving: boolean
+    onLeft(): void
   }
 ) {
   const paused = new Set<ToastPauseReason>()
@@ -89,17 +87,51 @@ function ToastItem<TId extends ToastId>(
   onSettled(() => () => {
     for (const reason of paused) resume(reason)
   })
-  // A leaving toast no longer holds its owner's timer.
+  // A leaving toast no longer holds its owner's timer. The progress of another one makes all rows
+  // again, which must not start this one's exit over.
   createEffect(
-    () => props.leaving,
+    createMemo(() => props.leaving),
     leaving => {
-      if (leaving) for (const reason of [...paused]) resume(reason)
+      if (!leaving) return
+      for (const reason of [...paused]) resume(reason)
+      const timer = setTimeout(() => untrack(() => props.onLeft()), motionTokens.fast)
+      return () => clearTimeout(timer)
     }
   )
+  const [swipe, setSwipe] = createSignal<number>()
+  let swipeStart = 0
+  const endSwipe = () => {
+    const distance = Math.abs(swipe() ?? 0)
+    setSwipe(undefined)
+    if (distance > SWIPE) props.onDismiss(props.item.id)
+  }
   return (
-    <UiToast
+    <li
+      tabindex="0"
       class={toastStyle}
+      data-slot="toast"
+      data-type={typeFor(props.item.tone)}
       data-tone={props.item.tone ?? 'default'}
+      data-leaving={props.leaving ? '' : undefined}
+      data-swiping={swipe() === undefined ? undefined : ''}
+      style={{ '--toast-swipe-x': `${swipe() ?? 0}px` }}
+      onKeyDown={event => {
+        if (event.key !== 'Escape' || event.defaultPrevented) return
+        event.preventDefault()
+        event.stopPropagation()
+        props.onDismiss(props.item.id)
+      }}
+      onPointerDown={event => {
+        if (event.button !== 0 || (event.target as Element).closest('button')) return
+        event.currentTarget.setPointerCapture?.(event.pointerId)
+        swipeStart = event.clientX
+        setSwipe(0)
+      }}
+      onPointerMove={event => {
+        if (swipe() !== undefined) setSwipe(event.clientX - swipeStart)
+      }}
+      onPointerUp={endSwipe}
+      onPointerCancel={() => setSwipe(undefined)}
       onPointerEnter={() => pause('pointer')}
       onPointerLeave={() => resume('pointer')}
       onFocusIn={() => pause('focus')}
@@ -117,13 +149,16 @@ function ToastItem<TId extends ToastId>(
         size={20}
       />
       <div class="salp-toast-content min-w-0 flex-1">
-        <ToastTitle class="font-semibold text-[var(--salp-text-highlighted)]">
+        <div data-slot="toast-title" class="font-semibold text-[var(--salp-text-highlighted)]">
           {props.item.title}
-        </ToastTitle>
+        </div>
         <Show when={props.item.description}>
-          <ToastDescription class="mt-1 text-ui leading-5 text-[var(--salp-text-muted)]">
+          <div
+            data-slot="toast-description"
+            class="mt-1 text-ui leading-5 text-[var(--salp-text-muted)]"
+          >
             {props.item.description}
-          </ToastDescription>
+          </div>
         </Show>
         <Show when={props.item.actions?.length}>
           <div class="mt-2 flex flex-wrap gap-1.5">
@@ -166,76 +201,82 @@ function ToastItem<TId extends ToastId>(
           />
         </div>
       </Show>
-    </UiToast>
+    </li>
   )
 }
 
+type Row<TId extends ToastId> = { key: string; item: ToastView<TId>; leaving: boolean }
+
+/** The owner's toasts, and in their old places those it removed that are still on their way out. */
+function toastRows<TId extends ToastId>(
+  items: readonly ToastView<TId>[],
+  previous: readonly Row<TId>[]
+) {
+  const rows = items.map(item => ({ key: `${typeof item.id}:${item.id}`, item, leaving: false }))
+  if (prefersReducedMotion()) return rows
+  const live = new Set(rows.map(row => row.key))
+  previous.forEach((row, index) => {
+    if (!live.has(row.key)) rows.splice(index, 0, { ...row, leaving: true })
+  })
+  return rows
+}
+
 /**
- * Controlled notifications on ui-sdk's toast region, which announces them, keeps a removed toast
- * until it has animated out, and dismisses with Escape or a swipe. Updates, callbacks and expiry
- * stay with the owner: every toast waits for it, and a dismissal is a request to it.
+ * Controlled notifications. Updates, callbacks and expiry stay with the owner: every toast waits
+ * for it, and a dismissal is a request to it. The region is in the browser's top layer, and only
+ * while it has toasts.
  */
 export function ToastViewport<TId extends ToastId>(props: ToastViewportProps<TId>) {
-  const toaster = createToaster<JSX.Element>()
-  let shown = new Set<string>()
-  createEffect(
-    // A host store may reconcile its array in place; reading every field follows each update.
-    () =>
-      props.items.map(item => ({
-        ...item,
-        actions: item.actions?.map(action => ({ ...action }))
-      })),
-    items => {
-      const next = new Set<string>()
-      for (const item of items) {
-        const id = `${typeof item.id}:${item.id}`
-        next.add(id)
-        const options = {
-          id,
-          title: item.title,
-          description: item.description,
-          type: typeFor(item.tone),
-          priority: item.tone === 'danger' ? ('assertive' as const) : ('polite' as const),
-          duration: Number.POSITIVE_INFINITY,
-          data: item,
-          onDismiss: (details: { reason: string; cancel(): void }) => {
-            if (details.reason === 'imperative') return
-            details.cancel()
-            untrack(() => props.onDismiss(item.id))
-          }
-        }
-        if (!toaster.update(id, options)) toaster(options)
-      }
-      for (const id of shown) if (!next.has(id)) toaster.dismiss(id)
-      shown = next
-    }
+  const [rows, setRows] = createSignal<readonly Row<TId>[]>(previous =>
+    toastRows(props.items, previous ?? [])
   )
-  onSettled(() => () => toaster.dismiss())
+  let region!: HTMLElement
+  let shown = new Set<string>()
+  createEffect(rows, rows => {
+    const added = rows.filter(row => !shown.has(row.key))
+    shown = new Set(rows.map(row => row.key))
+    // Showing it again also puts it above a dialog that opened since.
+    if ((added.length || !rows.length) && region.matches(':popover-open')) region.hidePopover()
+    if (added.length) region.showPopover()
+    untrack(() => {
+      for (const { item } of added)
+        announce([item.title, item.description].filter(Boolean).join('. '), {
+          priority: item.tone === 'danger' ? 'assertive' : 'polite'
+        })
+    })
+  })
+  // Without toasts, a menu or dialog that opens has nothing to do for them.
+  createEffect(
+    createMemo(() => rows().length > 0),
+    hasToasts => (hasToasts ? bindPersistentLayer(region) : undefined)
+  )
   return (
-    <ToastRegion
-      toaster={toaster}
-      side="bottom"
-      align="end"
-      expanded
-      maxVisible={Number.POSITIVE_INFINITY}
-      // F6 pauses the debugger.
-      shortcut={null}
+    <section
+      ref={element => {
+        region = element
+      }}
+      popover="manual"
       aria-label="Notifications"
       class={classes(
-        'salp-toasts fixed inset-auto end-6 bottom-10 z-150 m-0 w-[min(23rem,calc(100vw-3rem))] overflow-visible border-0 bg-transparent p-0 [&>ol]:m-0 [&>ol]:flex [&>ol]:list-none [&>ol]:flex-col-reverse [&>ol]:gap-3 [&>ol]:p-0',
+        'salp-toasts fixed inset-auto end-6 bottom-10 z-150 m-0 w-[min(23rem,calc(100vw-3rem))] overflow-visible border-0 bg-transparent p-0',
         props.class
       )}
     >
-      {(toast, item) => (
-        <ToastItem
-          item={toast.data as ToastView<TId>}
-          leaving={item.leaving}
-          onDismiss={props.onDismiss}
-          onAction={props.onAction}
-          onPause={props.onPause}
-          onResume={props.onResume}
-        />
-      )}
-    </ToastRegion>
+      <ol class="m-0 flex list-none flex-col-reverse gap-3 p-0">
+        <For each={rows()} keyed={row => row.key}>
+          {row => (
+            <ToastItem
+              item={row().item}
+              leaving={row().leaving}
+              onLeft={() => setRows(rows => rows.filter(({ key }) => key !== row().key))}
+              onDismiss={props.onDismiss}
+              onAction={props.onAction}
+              onPause={props.onPause}
+              onResume={props.onResume}
+            />
+          )}
+        </For>
+      </ol>
+    </section>
   )
 }

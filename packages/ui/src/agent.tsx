@@ -181,7 +181,7 @@ export function AgentPanel(props: AgentPanelProps) {
           min={BODY_MIN}
           max={limit(room())}
           onValueChange={setManual}
-          onDblClick={() => setManual(null)}
+          onReset={() => setManual(null)}
           hidden={!height()}
         />
       </Show>

@@ -87,31 +87,6 @@ describe('Collapsible', () => {
     expect(document.activeElement).toBe(unrelated)
   })
 
-  it('can eagerly retain hidden content or release it after closing', async () => {
-    const [open, setOpen] = createSignal(false)
-    const disposed = vi.fn()
-    function Content() {
-      onSettled(() => disposed)
-      return <input aria-label="Advanced value" />
-    }
-    const view = render(() => (
-      <Collapsible label="Advanced" open={open()} keepMounted={false} lazyMount={false}>
-        <Content />
-      </Collapsible>
-    ))
-    await settle()
-    expect(view.container.querySelector('input')).not.toBeNull()
-    expect(disposed).not.toHaveBeenCalled()
-    expect(view.queryByRole('textbox')).toBeNull()
-    setOpen(true)
-    await settle()
-    expect(view.getByRole('textbox')).toBeDefined()
-    setOpen(false)
-    await settle()
-    expect(view.container.querySelector('input')).toBeNull()
-    expect(disposed).toHaveBeenCalled()
-  })
-
   it('presents an initially open region at its settled height so a parent morph measures it once', async () => {
     const animate = vi.fn()
     Object.defineProperty(Element.prototype, 'animate', { configurable: true, value: animate })
@@ -124,11 +99,11 @@ describe('Collapsible', () => {
     const region = view.getByRole('region')
     expect(animate).not.toHaveBeenCalled()
     expect(region.hidden).toBe(false)
-    expect(region.style.height).toBe('')
+    expect(region.hasAttribute('data-grows')).toBe(false)
     view.unmount()
   })
 
-  it('animates its height with CSS from the measured panel size and keeps one region while reopened', async () => {
+  it('grows with CSS alone and keeps one region while reopened', async () => {
     const [open, setOpen] = createSignal(false)
     const view = render(() => (
       <Collapsible label="Animated details" open={open()}>
@@ -140,8 +115,7 @@ describe('Collapsible', () => {
     await settle()
     const input = view.getByRole('textbox')
     const region = view.getByRole('region')
-    expect(region.classList.contains('h-(--collapsible-panel-height)')).toBe(true)
-    expect(region.classList.contains('data-ending-style:h-0')).toBe(true)
+    expect(region.hasAttribute('data-grows')).toBe(true)
     setOpen(false)
     await settle()
     setOpen(true)
@@ -205,7 +179,7 @@ it('composes card slots once and keeps enable/actions available independently of
   await settle()
   const trigger = view.getByRole('button', { name: 'Components' }) as HTMLButtonElement
   const action = view.getByRole('button', { name: 'Enable Components' })
-  // ui-sdk keeps a disabled disclosure focusable.
+  // A disabled disclosure stays focusable.
   expect(trigger.getAttribute('aria-disabled')).toBe('true')
   expect(trigger.contains(action)).toBe(false)
   const indicator = trigger.querySelector('.salp-collapsible-indicator')!

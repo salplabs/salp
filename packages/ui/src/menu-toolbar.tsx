@@ -1,4 +1,4 @@
-import { createEffect, createMemo, createSignal, For, onSettled, Show } from 'solid-js'
+import { createEffect, createMemo, createSignal, For, Show, untrack } from 'solid-js'
 import type { JSX } from '@solidjs/web'
 import { Divider } from './layout'
 import { Menu } from './overlays'
@@ -47,13 +47,24 @@ export function MenuToolbar(props: MenuToolbarProps) {
       .map((group, index) => group.filter((_, offset) => starts()[index]! + offset >= visible()))
       .filter(group => group.length)
   )
+  /** Where every action ends, once per descriptor set, and the room there is for them. */
   const measure = () => {
     if (!root) return
     const style = getComputedStyle(root)
-    const padding = style.direction === 'rtl' ? style.paddingLeft : style.paddingRight
-    setRoom(root.clientWidth - (Number.parseFloat(padding) || 0))
+    const rtl = style.direction === 'rtl'
+    const width = root.clientWidth
+    // Nothing to measure while a parent is hidden; the observer reports again when it shows.
+    if (!width) return
+    if (!edges().length) {
+      const items = [...root.querySelectorAll<HTMLElement>('[data-menu-toolbar-item]')]
+      setSlot(items[0]?.offsetWidth ?? 0)
+      setEdges(
+        items.map(item => (rtl ? width - item.offsetLeft : item.offsetLeft + item.offsetWidth))
+      )
+    }
+    setRoom(width - (Number.parseFloat(rtl ? style.paddingLeft : style.paddingRight) || 0))
   }
-  // Measure every action once per descriptor set, then hide from the tail as space runs out.
+  // A new observer reports once before the next paint, when the layout is ready to read.
   createEffect(
     () =>
       (props.size ?? 'xs') +
@@ -62,26 +73,12 @@ export function MenuToolbar(props: MenuToolbarProps) {
         .join('\n'),
     () => {
       setEdges([])
-      requestAnimationFrame(() => {
-        if (!root) return
-        const items = [...root.querySelectorAll<HTMLElement>('[data-menu-toolbar-item]')]
-        setSlot(items[0]?.offsetWidth ?? 0)
-        const rtl = getComputedStyle(root).direction === 'rtl'
-        const width = root.clientWidth
-        setEdges(
-          items.map(item => (rtl ? width - item.offsetLeft : item.offsetLeft + item.offsetWidth))
-        )
-        measure()
-      })
+      if (!root || typeof ResizeObserver === 'undefined') return
+      const observer = new ResizeObserver(() => untrack(measure))
+      observer.observe(root)
+      return () => observer.disconnect()
     }
   )
-  onSettled(() => {
-    measure()
-    const observer =
-      typeof ResizeObserver !== 'undefined' && root ? new ResizeObserver(measure) : undefined
-    if (root) observer?.observe(root)
-    return () => observer?.disconnect()
-  })
   const run = (item: MenuItem) => {
     if (item.disabled || item.loading) return
     if (item.checked !== undefined) item.onCheckedChange?.(!item.checked)
@@ -107,50 +104,48 @@ export function MenuToolbar(props: MenuToolbarProps) {
             </Show>
             <For each={group()} keyed={item => item.id}>
               {(item, offset) => (
-                <span
-                  data-menu-toolbar-item=""
-                  class="inline-flex shrink-0"
-                  hidden={starts()[index]! + offset() >= visible()}
-                >
-                  <Show
-                    when={item().children?.some(entries => entries.length)}
-                    fallback={
-                      <ToolbarButton
-                        icon={item().iconName ?? 'circle'}
-                        label={item().label}
-                        size={props.size ?? 'xs'}
-                        variant="ghost"
-                        tone={item().danger ? 'danger' : undefined}
-                        disabled={item().disabled || item().loading}
-                        active={item().checked}
-                        aria-pressed={
-                          item().checked === undefined
-                            ? undefined
-                            : item().checked
-                              ? 'true'
-                              : 'false'
-                        }
-                        onClick={() => run(item())}
-                      />
-                    }
-                  >
-                    <Menu
-                      groups={item().children ?? []}
-                      ariaLabel={item().label}
-                      onSelect={props.onSelect}
-                      disabled={item().disabled || item().loading}
-                      renderTrigger={attributes => (
+                <Show when={starts()[index]! + offset() < visible()}>
+                  <span data-menu-toolbar-item="" class="inline-flex shrink-0">
+                    <Show
+                      when={item().children?.some(entries => entries.length)}
+                      fallback={
                         <ToolbarButton
-                          {...attributes}
-                          icon={item().iconName ?? 'ellipsis'}
+                          icon={item().iconName ?? 'circle'}
                           label={item().label}
                           size={props.size ?? 'xs'}
                           variant="ghost"
+                          tone={item().danger ? 'danger' : undefined}
+                          disabled={item().disabled || item().loading}
+                          active={item().checked}
+                          aria-pressed={
+                            item().checked === undefined
+                              ? undefined
+                              : item().checked
+                                ? 'true'
+                                : 'false'
+                          }
+                          onClick={() => run(item())}
                         />
-                      )}
-                    />
-                  </Show>
-                </span>
+                      }
+                    >
+                      <Menu
+                        groups={item().children ?? []}
+                        ariaLabel={item().label}
+                        onSelect={props.onSelect}
+                        disabled={item().disabled || item().loading}
+                        renderTrigger={attributes => (
+                          <ToolbarButton
+                            {...attributes}
+                            icon={item().iconName ?? 'ellipsis'}
+                            label={item().label}
+                            size={props.size ?? 'xs'}
+                            variant="ghost"
+                          />
+                        )}
+                      />
+                    </Show>
+                  </span>
+                </Show>
               )}
             </For>
           </>

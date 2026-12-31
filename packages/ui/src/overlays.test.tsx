@@ -5,7 +5,9 @@ import { screen, waitFor } from '@testing-library/dom'
 import { createSignal, flush } from 'solid-js'
 import { describe, expect, it, vi } from 'vite-plus/test'
 import { Combobox, Select } from './controls'
+import { MenuGroup } from './menu-group'
 import { IconButton } from './primitives'
+import { ToastViewport } from './toast-viewport'
 import { Collapsible, ContextMenu, Dialog, Menu, Popover, Tabs, Tooltip } from './overlays'
 
 describe('overlay semantics', () => {
@@ -340,7 +342,7 @@ describe('overlay semantics', () => {
     const dialogChanged = vi.fn()
     render(() => {
       const [dialogOpen, setDialogOpen] = createSignal(true)
-      const [comboOpen, setComboOpen] = createSignal(true)
+      const [comboOpen, setComboOpen] = createSignal(false)
       const [query, setQuery] = createSignal('')
       return (
         <Dialog
@@ -367,6 +369,9 @@ describe('overlay semantics', () => {
     flush()
     const input = await screen.findByRole('combobox', { name: 'Asset choice' })
     input.focus()
+    fireEvent.keyDown(input, { key: 'ArrowDown' })
+    flush()
+    await screen.findByRole('listbox')
     fireEvent.keyDown(input, { key: 'Escape' })
     fireEvent.keyUp(input, { key: 'Escape' })
     flush()
@@ -700,6 +705,39 @@ it('disables context menu invocation without disabling or replacing its interact
   view.unmount()
 })
 
+it('leaves the page as it is, keeps Tab inside and gives focus back', async () => {
+  const [open, setOpen] = createSignal(false)
+  const view = render(() => (
+    <>
+      <button>Open</button>
+      <Dialog open={open()} onOpenChange={setOpen} title="Rename">
+        <input aria-label="Name" />
+      </Dialog>
+    </>
+  ))
+  const opener = view.getByRole('button', { name: 'Open' })
+  opener.focus()
+  setOpen(true)
+  await settled()
+  // `inert` on the app would restyle all of it.
+  expect(document.querySelector('[inert]')).toBeNull()
+  const close = view.getByRole('button', { name: 'Close dialog' })
+  const field = view.getByRole('textbox', { name: 'Name' })
+  expect(document.activeElement).toBe(close)
+  fireEvent.keyDown(close, { key: 'Tab', shiftKey: true })
+  expect(document.activeElement).toBe(field)
+  fireEvent.keyDown(field, { key: 'Tab' })
+  expect(document.activeElement).toBe(close)
+
+  setOpen(false)
+  await settled()
+  expect(document.activeElement).toBe(opener)
+  // The closing dialog is still the same one, so that it can fade out.
+  expect(close.isConnected).toBe(true)
+  await waitFor(() => expect(close.isConnected).toBe(false))
+  view.unmount()
+})
+
 it('keeps the page usable beside a non-modal dialog that its header can move', async () => {
   const closed = vi.fn()
   const dragged = vi.fn()
@@ -731,4 +769,450 @@ it('keeps the page usable beside a non-modal dialog that its header can move', a
   fireEvent.keyDown(screen.getByRole('textbox', { name: 'Amount' }), { key: 'Escape' })
   await settled()
   expect(closed).toHaveBeenCalledWith(false)
+})
+
+it('leaves Escape to the dialog beneath while it fades out, and takes the focus when it reopens', async () => {
+  const [below, setBelow] = createSignal(true)
+  const [open, setOpen] = createSignal(false)
+  const view = render(() => (
+    <>
+      <Dialog open={below()} onOpenChange={setBelow} title="Settings">
+        <button>Rename</button>
+      </Dialog>
+      <Dialog open={open()} onOpenChange={setOpen} title="Rename">
+        <input aria-label="Name" autofocus disabled />
+        <p tabindex="-1">Hint</p>
+      </Dialog>
+    </>
+  ))
+  await settled()
+  const opener = screen.getByRole('button', { name: 'Rename' })
+  opener.focus()
+  setOpen(true)
+  await settled()
+  const dialog = screen.getByRole('dialog', { name: 'Rename' })
+  const close = dialog.querySelector('button')!
+  // A disabled field can't take the focus.
+  expect(document.activeElement).toBe(close)
+  // Past the last stop, but not on one.
+  const hint = screen.getByText('Hint')
+  hint.focus()
+  fireEvent.keyDown(hint, { key: 'Tab' })
+  expect(document.activeElement).toBe(close)
+
+  setOpen(false)
+  await settled()
+  expect(document.activeElement).toBe(opener)
+  setOpen(true)
+  await settled()
+  expect(screen.getByRole('dialog', { name: 'Rename' })).toBe(dialog)
+  expect(document.activeElement).toBe(close)
+
+  setOpen(false)
+  await settled()
+  fireEvent.keyDown(document.activeElement!, { key: 'Escape' })
+  flush()
+  expect(below()).toBe(false)
+  view.unmount()
+})
+
+it('chooses an item beside an open submenu with one press', async () => {
+  const selected = vi.fn()
+  const view = render(() => (
+    <Menu
+      label="Actions"
+      onSelect={selected}
+      groups={[
+        [
+          { id: 'more', label: 'More', children: [[{ id: 'inner', label: 'Inner' }]] },
+          { id: 'copy', label: 'Copy' }
+        ]
+      ]}
+    />
+  ))
+  fireEvent.click(screen.getByRole('button', { name: 'Actions' }))
+  flush()
+  const more = await screen.findByRole('menuitem', { name: 'More' })
+  more.focus()
+  fireEvent.keyDown(more, { key: 'ArrowRight' })
+  flush()
+  await screen.findByRole('menuitem', { name: 'Inner' })
+  const copy = screen.getByRole('menuitem', { name: 'Copy' })
+  const press = { bubbles: true, cancelable: true, button: 0, pointerType: 'mouse' }
+  copy.dispatchEvent(new PointerEvent('pointerdown', press))
+  copy.dispatchEvent(new MouseEvent('click', { ...press, detail: 1 }))
+  await settled()
+  await waitFor(() => expect(selected).toHaveBeenCalledExactlyOnceWith('copy'))
+  view.unmount()
+})
+
+it('opens again after a press that was dragged onto an item', async () => {
+  const view = render(() => (
+    <>
+      <Menu label="Actions" groups={[[{ id: 'copy', label: 'Copy' }]]} />
+      <Select
+        ariaLabel="Size"
+        value={null}
+        onValueChange={() => {}}
+        options={[{ value: 's', label: 'Small' }]}
+      />
+    </>
+  ))
+  for (const [trigger, item] of [
+    [screen.getByRole('button', { name: 'Actions' }), 'menuitem'],
+    [screen.getByRole('combobox', { name: 'Size' }), 'option']
+  ] as const) {
+    trigger.dispatchEvent(
+      new PointerEvent('pointerdown', { bubbles: true, button: 0, pointerType: 'mouse' })
+    )
+    flush()
+    fireEvent.click(await screen.findByRole(item))
+    await waitFor(() => expect(screen.queryByRole(item)).toBeNull())
+    // An assistive click comes without a press.
+    fireEvent.click(trigger)
+    flush()
+    expect(await screen.findByRole(item)).toBeDefined()
+    fireEvent.click(trigger)
+    await waitFor(() => expect(screen.queryByRole(item)).toBeNull())
+  }
+  view.unmount()
+})
+
+it('focuses the first item when the keyboard asks for a context menu at a position', async () => {
+  const view = render(() => (
+    <ContextMenu ariaLabel="Asset actions" groups={[[{ id: 'copy', label: 'Copy' }]]}>
+      <span>Asset</span>
+    </ContextMenu>
+  ))
+  const area = screen.getByText('Asset')
+  fireEvent.contextMenu(area, { button: 0, clientX: 120, clientY: 80 })
+  await settled()
+  expect(document.activeElement).toBe(screen.getByRole('menuitem', { name: 'Copy' }))
+  fireEvent.keyDown(document.activeElement!, { key: 'Escape' })
+  await settled()
+  fireEvent.contextMenu(area, { button: 2, clientX: 120, clientY: 80 })
+  await settled()
+  expect(document.activeElement).toBe(screen.getByRole('menu'))
+  view.unmount()
+})
+
+it('leaves the focus where it is while a dialog or popover stays open', async () => {
+  // Each change publishes a new object, in which `open` is still true.
+  const [state, setState] = createSignal({ open: true })
+  const afterClose = vi.fn()
+  const view = render(() => (
+    <>
+      <Dialog open={state().open} onOpenChange={() => {}} title="Delete" onAfterClose={afterClose}>
+        <input type="checkbox" aria-label="Connected files" />
+      </Dialog>
+      <Popover
+        open={state().open}
+        onOpenChange={() => {}}
+        ariaLabel="Filters"
+        onAfterClose={afterClose}
+      >
+        <button>First filter</button>
+        <button>Second filter</button>
+      </Popover>
+      <Popover
+        variant="bare"
+        open={state().open}
+        onOpenChange={() => {}}
+        ariaLabel="Branches"
+        onAfterClose={afterClose}
+      >
+        <button>First branch</button>
+        <button>Second branch</button>
+      </Popover>
+    </>
+  ))
+  await settled()
+  for (const element of [
+    screen.getByRole('checkbox', { name: 'Connected files' }),
+    screen.getByRole('button', { name: 'Second filter' }),
+    screen.getByRole('button', { name: 'Second branch' })
+  ]) {
+    element.focus()
+    const moved = vi.fn()
+    element.addEventListener('blur', moved)
+    setState({ open: true })
+    await settled()
+    expect(document.activeElement).toBe(element)
+    expect(moved).not.toHaveBeenCalled()
+    element.removeEventListener('blur', moved)
+  }
+  expect(afterClose).not.toHaveBeenCalled()
+  view.unmount()
+})
+
+it('fades a closed dialog out on time while its source keeps publishing', async () => {
+  vi.useFakeTimers()
+  const [state, setState] = createSignal({ open: true })
+  const view = render(() => (
+    <Dialog open={state().open} onOpenChange={() => {}} title="Delete">
+      Content
+    </Dialog>
+  ))
+  try {
+    flush()
+    for (let time = 0; time <= 100; time += 50) {
+      setState({ open: false })
+      flush()
+      vi.advanceTimersByTime(50)
+    }
+    flush()
+    expect(screen.queryByRole('dialog')).toBeNull()
+  } finally {
+    view.unmount()
+    vi.useRealTimers()
+  }
+})
+
+/** A left mouse button that comes up over an item, some time after it went down elsewhere. */
+function release(item: HTMLElement, pressedAt: number, held: number) {
+  const event = new PointerEvent('pointerup', { bubbles: true, button: 0, pointerType: 'mouse' })
+  Object.defineProperty(event, 'timeStamp', { value: pressedAt + held })
+  item.dispatchEvent(event)
+  flush()
+}
+
+it('never chooses from a context menu when the press that opened it ends', async () => {
+  const selected = vi.fn()
+  const view = render(() => (
+    <ContextMenu
+      ariaLabel="Asset actions"
+      onSelect={selected}
+      groups={[[{ id: 'delete', label: 'Delete' }]]}
+    >
+      <span>Asset</span>
+    </ContextMenu>
+  ))
+  // Control and a click on a Mac: the left button opens the menu and comes up over an item.
+  const at = { button: 0, ctrlKey: true, clientX: 900, clientY: 700 }
+  fireEvent.contextMenu(screen.getByText('Asset'), at)
+  await settled()
+  release(screen.getByRole('menuitem', { name: 'Delete' }), performance.now(), 1000)
+  await settled()
+  expect(selected).not.toHaveBeenCalled()
+  expect(screen.getByRole('menuitem', { name: 'Delete' })).toBeDefined()
+  view.unmount()
+})
+
+it.each([
+  [100, false],
+  [300, true]
+])(
+  'chooses an item that a press on the trigger of a menu bar ends on after %s ms: %s',
+  async (held, chosen) => {
+    const selected = vi.fn()
+    const view = render(() => (
+      <MenuGroup ariaLabel="App menu">
+        <Menu label="File" groups={[[{ id: 'open', label: 'Open' }]]} />
+        <Menu label="Edit" onSelect={selected} groups={[[{ id: 'copy', label: 'Copy' }]]} />
+      </MenuGroup>
+    ))
+    await settled()
+    const mouse = { bubbles: true, button: 0, pointerType: 'mouse' }
+    const press = new PointerEvent('pointerdown', mouse)
+    screen.getByRole('menuitem', { name: 'File' }).dispatchEvent(press)
+    await settled()
+    // The press goes on over the next menu.
+    fireEvent(
+      screen.getByRole('menuitem', { name: 'Edit' }),
+      new PointerEvent('pointerenter', mouse)
+    )
+    await settled()
+    release(screen.getByRole('menuitem', { name: 'Copy' }), press.timeStamp, held)
+    await settled()
+    expect(selected).toHaveBeenCalledTimes(chosen ? 1 : 0)
+    view.unmount()
+  }
+)
+
+it('takes Tab back into a modal dialog that lost the focus', async () => {
+  const [published, setPublished] = createSignal(false)
+  const [asking, setAsking] = createSignal(false)
+  const view = render(() => (
+    <>
+      <input aria-label="Search" />
+      <Dialog open onOpenChange={() => {}} title="Publish branch">
+        <input aria-label="Branch" />
+        {published() ? 'Publishing' : <button>Publish</button>}
+      </Dialog>
+      <Dialog open={asking()} onOpenChange={setAsking} title="Sign in" hideClose>
+        <input aria-label="Token" />
+      </Dialog>
+    </>
+  ))
+  await settled()
+  const close = screen.getByRole('button', { name: 'Close dialog' })
+  screen.getByRole('button', { name: 'Publish' }).focus()
+  setPublished(true)
+  await settled()
+  expect(document.activeElement).toBe(document.body)
+  expect(fireEvent.keyDown(document.body, { key: 'Tab' })).toBe(false)
+  expect(document.activeElement).toBe(close)
+
+  // Safari's own Tab skips buttons, so it leaves from the last text field.
+  expect(fireEvent.keyDown(close, { key: 'Tab' })).toBe(true)
+  screen.getByRole('textbox', { name: 'Search' }).focus()
+  await waitFor(() => expect(document.activeElement).toBe(close))
+
+  // Only the dialog on top takes it.
+  setAsking(true)
+  await settled()
+  const token = screen.getByRole('textbox', { name: 'Token' })
+  token.blur()
+  fireEvent.keyDown(document.body, { key: 'Tab', shiftKey: true })
+  expect(document.activeElement).toBe(token)
+  view.unmount()
+  expect(fireEvent.keyDown(document.body, { key: 'Tab' })).toBe(true)
+})
+
+it('closes a popover when the focus moves on to something else', async () => {
+  const [state, setState] = createSignal({ filters: true, asking: false })
+  const view = render(() => (
+    <>
+      <input aria-label="Palette" />
+      <Popover
+        open={state().filters}
+        onOpenChange={filters => setState(state => ({ ...state, filters }))}
+        ariaLabel="Filters"
+        trigger="Filters"
+      >
+        <button>Reset</button>
+        <Dialog
+          open={state().asking}
+          onOpenChange={asking => setState(state => ({ ...state, asking }))}
+          title="Reset filters"
+        >
+          Really?
+        </Dialog>
+      </Popover>
+    </>
+  ))
+  await settled()
+  const reset = screen.getByRole('button', { name: 'Reset' })
+  expect(document.activeElement).toBe(reset)
+  // Its trigger, what opens inside it and losing the focus don't count as something else.
+  view.getByRole('button', { name: 'Filters' }).focus()
+  reset.focus()
+  setState({ filters: true, asking: true })
+  await settled()
+  expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Close dialog' }))
+  setState({ filters: true, asking: false })
+  await settled()
+  expect(document.activeElement).toBe(reset)
+  reset.blur()
+  await settled()
+  expect(state().filters).toBe(true)
+
+  reset.focus()
+  const palette = screen.getByRole('textbox', { name: 'Palette' })
+  palette.focus()
+  await settled()
+  expect(state().filters).toBe(false)
+  expect(document.activeElement).toBe(palette)
+  view.unmount()
+})
+
+it('closes a popover that never had the focus when the focus moves', async () => {
+  const [open, setOpen] = createSignal(true)
+  const view = render(() => (
+    <>
+      <input aria-label="Palette" />
+      <Popover
+        open={open()}
+        onOpenChange={setOpen}
+        ariaLabel="Keyframe"
+        anchor={{ x: 10, y: 10 }}
+        initialFocus="none"
+      >
+        Content
+      </Popover>
+    </>
+  ))
+  await settled()
+  expect(open()).toBe(true)
+  screen.getByRole('textbox', { name: 'Palette' }).focus()
+  await settled()
+  expect(open()).toBe(false)
+  view.unmount()
+})
+
+it('leaves a popover open for the focus of a press on its trigger or on a toast', async () => {
+  const [open, setOpen] = createSignal(false)
+  const dismiss = vi.fn()
+  const view = render(() => (
+    <>
+      <div tabindex="-1" data-testid="dock">
+        <Popover open={open()} onOpenChange={setOpen} ariaLabel="Model settings" trigger="Model">
+          <button>Reset</button>
+        </Popover>
+      </div>
+      <ToastViewport items={[{ id: 'saved', title: 'Saved' }]} onDismiss={dismiss} />
+    </>
+  ))
+  const trigger = screen.getByRole('button', { name: 'Model settings' })
+  const press = async (target: HTMLElement, focused: HTMLElement) => {
+    fireEvent.pointerDown(target, { button: 0, pointerType: 'mouse' })
+    fireEvent.mouseDown(target)
+    focused.focus()
+    await settled()
+    fireEvent.click(target, { detail: 1 })
+    await settled()
+  }
+  // Safari focuses the nearest focusable parent of a button, not the button.
+  const dock = screen.getByTestId('dock')
+  await press(trigger, dock)
+  expect(open()).toBe(true)
+  const toastButton = screen.getByRole('button', { name: 'Dismiss Saved' })
+  await press(toastButton, toastButton)
+  expect(dismiss).toHaveBeenCalledOnce()
+  expect(open()).toBe(true)
+  await press(trigger, dock)
+  expect(open()).toBe(false)
+  view.unmount()
+})
+
+it('lets Tab leave a modal dialog only for what is above it', async () => {
+  const [open, setOpen] = createSignal(false)
+  const view = render(() => (
+    <>
+      <Dialog open onOpenChange={() => {}} title="Settings">
+        <input aria-label="Below" />
+      </Dialog>
+      <Dialog open modal={false} onOpenChange={() => {}} title="Brightness">
+        <input aria-label="Beside" />
+      </Dialog>
+      <Dialog open={open()} onOpenChange={setOpen} title="Rename">
+        <input aria-label="Name" />
+      </Dialog>
+      <Popover
+        open={open()}
+        onOpenChange={() => {}}
+        ariaLabel="Tour"
+        anchor={{ x: 10, y: 10 }}
+        initialFocus="none"
+        preventOutsideClose
+      >
+        <input aria-label="Above" />
+      </Popover>
+    </>
+  ))
+  await settled()
+  setOpen(true)
+  await settled()
+  const close = screen.getByRole('dialog', { name: 'Rename' }).querySelector<HTMLElement>('button')!
+  const tabTo = async (name: string) => {
+    close.focus()
+    fireEvent.keyDown(close, { key: 'Tab' })
+    screen.getByRole('textbox', { name }).focus()
+    await new Promise(done => setTimeout(done))
+    return document.activeElement
+  }
+  expect(await tabTo('Below')).toBe(close)
+  expect(await tabTo('Beside')).toBe(close)
+  expect(await tabTo('Above')).toBe(screen.getByRole('textbox', { name: 'Above' }))
+  view.unmount()
 })

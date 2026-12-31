@@ -215,7 +215,6 @@ export function TerminalOutput() {
               <For each={terminal.sessions} keyed={session => session.id}>
                 {entry => (
                   <TabTrigger
-                    as="div"
                     value={entry().id}
                     onDblClick={() => startRename(entry().id, entry().label)}
                     onKeyDown={event => {

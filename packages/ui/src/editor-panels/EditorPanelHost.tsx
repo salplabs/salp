@@ -62,8 +62,7 @@ export function EditorPanelHost(props: EditorPanelHostProps) {
   )
   onSettled(() => {
     if (!root) return
-    const width = root.getBoundingClientRect().width
-    if (width > 0) setMeasuredWidth(width)
+    // The first report comes before the first paint, without forcing a layout of its own.
     const observer =
       typeof ResizeObserver !== 'undefined'
         ? new ResizeObserver(entries => {

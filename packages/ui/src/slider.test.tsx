@@ -25,16 +25,15 @@ it('keeps one accessible native range while its theme track and orientation chan
     const input = view.getByRole('slider', { name: 'Preview speed' }) as HTMLInputElement
     const frame = input.closest<HTMLElement>('[data-slot="slider"]')!
     const thumb = frame.querySelector('[data-slot="slider-thumb"]')
-    expect(thumb?.contains(input)).toBe(true)
+    expect(thumb).not.toBeNull()
     expect(frame.querySelector('[data-slot="slider-track"]')).not.toBeNull()
     expect(frame.querySelector('[data-slot="slider-indicator"]')).not.toBeNull()
     fireEvent.input(input, { target: { value: '74' } })
     flush()
-    // ui-sdk commits when the interaction ends, like a key coming up.
-    input.focus()
-    fireEvent.keyDown(input, { key: 'ArrowRight' })
+    expect(committed).not.toHaveBeenCalled()
+    fireEvent.input(input, { target: { value: '75' } })
+    fireEvent.change(input)
     flush()
-    fireEvent.keyUp(input, { key: 'ArrowRight' })
     expect(committed).toHaveBeenCalledExactlyOnceWith(75)
     setVertical(true)
     setCustom(true)

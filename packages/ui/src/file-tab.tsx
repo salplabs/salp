@@ -170,7 +170,6 @@ export function FileTab(props: FileTabProps) {
   return (
     <TabTrigger
       {...rest}
-      as="div"
       class={classes(
         'salp-file-tab [&.salp-file-tab--group-drop]:bg-[var(--salp-state-focus)]! [&.salp-file-tab--group-drop]:shadow-[var(--salp-shadow-raised)]',
         props.class

@@ -201,6 +201,23 @@ describe('floating overlay positioning', () => {
     expect(second.y + popup.height).toBeLessThanOrEqual(740 - 4)
   })
 
+  it('opens upward at the bottom edge although its height is limited to the room it has', async () => {
+    installLayout()
+    // Like the browser, which limits the popup to the height that its styles read.
+    vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockImplementation(function (
+      this: HTMLElement
+    ) {
+      const limit = Number.parseFloat(this.style.getPropertyValue('--available-height'))
+      return Math.min(300, limit || 300)
+    })
+    bounds.set('Low menu', rect(40, 690, 80, 24))
+    render(() => <Menu label="Low menu" groups={[[{ id: 'open', label: 'Open' }]]} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Low menu' }))
+    flush()
+    const menu = await screen.findByRole('menu')
+    expect(await position(menu)).toMatchObject({ y: 690 - 4 - 300 })
+  })
+
   it('places a combobox inside a dialog below its whole control while keeping it in the dialog', async () => {
     installLayout()
     render(() => (

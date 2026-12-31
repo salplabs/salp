@@ -1,4 +1,11 @@
-import { createEffect, createSignal, createUniqueId, onSettled, untrack } from 'solid-js'
+import {
+  createEffect,
+  createMemo,
+  createSignal,
+  createUniqueId,
+  onSettled,
+  untrack
+} from 'solid-js'
 import type { JSX } from '@solidjs/web'
 import { bindLayer } from '@ui-sdk/core'
 import { MorphSurface, type MorphPhase, type MorphSurfaceProps } from './surface'
@@ -157,8 +164,9 @@ export function MorphDock(props: MorphDockProps) {
   )
 
   // Dismissal and the pill's ARIA follow the unfolded panel, not the request to open it.
+  // Bound again without a change, it would come above a menu that opened in it since.
   createEffect(
-    () => (expanded() ? rootElement() : undefined),
+    createMemo(() => (expanded() ? rootElement() : undefined)),
     element =>
       element
         ? bindLayer(element, {

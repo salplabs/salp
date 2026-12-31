@@ -56,6 +56,18 @@ function iconSize(size: IconProps['size']): { name?: Size; value?: string } {
     : { value: size.trim() }
 }
 
+const drawings = new Map<string, SVGElement>()
+/** The shapes of an icon. A page repeats its icons, and copying parsed shapes is far cheaper than parsing. */
+function draw(body: string) {
+  let drawing = drawings.get(body)
+  if (!drawing) {
+    drawing = document.createElementNS('http://www.w3.org/2000/svg', 'svg')
+    drawing.innerHTML = body
+    drawings.set(body, drawing)
+  }
+  return [...drawing.cloneNode(true).childNodes]
+}
+
 export function Icon(props: IconProps) {
   const registry = useIconRegistry()
   const name = createMemo(() => normalizeIconName(props.name))
@@ -102,8 +114,9 @@ export function Icon(props: IconProps) {
         stroke-linejoin="round"
         stroke-width="2"
         aria-hidden="true"
-        innerHTML={(glyph() ?? SQUARE).body}
-      />
+      >
+        {draw((glyph() ?? SQUARE).body)}
+      </svg>
     </span>
   )
   applyRest(element as HTMLSpanElement, props, ICON_PROPS)

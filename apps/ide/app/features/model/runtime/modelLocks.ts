@@ -1,5 +1,5 @@
-import type { Accessor, Signal } from '@solidjs/signals'
-import { type EditableBone, hasLockedAncestor, toggleLockState } from '@salplabs/editor-model'
+import { createMemo, type Accessor, type Signal } from '@solidjs/signals'
+import { type EditableBone, bonesUnderLocks, toggleLockState } from '@salplabs/editor-model'
 
 type Context = {
   bones: Accessor<EditableBone[]>
@@ -15,15 +15,10 @@ export function createModelLocks(bindings: Context) {
     return bone
   }
 
-  function isBoneLockedByAncestor(name: string): boolean {
-    const parents = new Map(bindings.bones().map(entry => [entry.name, entry.parent]))
-    const locks = new Set(
-      Object.keys(bindings.lockedElements[0]()).filter(
-        key => !key.includes('#') && bindings.lockedElements[0]()[key] === true
-      )
-    )
-    return hasLockedAncestor(name, parents, locks)
-  }
+  /** Usually empty, and every row and lane asks it. */
+  const lockedByAncestor = createMemo(() =>
+    bonesUnderLocks(bindings.bones(), bindings.lockedElements[0]())
+  )
 
   function isElementLocked(
     bone: string,
@@ -32,7 +27,7 @@ export function createModelLocks(bindings: Context) {
   ) {
     const lockedElementsValue1 = bindings.lockedElements[0]()
     return (
-      isBoneLockedByAncestor(bone) ||
+      lockedByAncestor().has(bone) ||
       lockedElementsValue1[elementLockKey(bone)] === true ||
       lockedElementsValue1[elementLockKey(bone, cube, locator)] === true
     )
@@ -46,7 +41,7 @@ export function createModelLocks(bindings: Context) {
     // An inherited lock can only be released from the ancestor that owns it;
     // adding a child lock here would make the control appear to change while
     // leaving the subtree locked.
-    if (isBoneLockedByAncestor(bone)) return
+    if (lockedByAncestor().has(bone)) return
     bindings.mutateMetadata(() => {
       const key = elementLockKey(bone, cube, locator)
       bindings.lockedElements[1](current => toggleLockState(current, key))
