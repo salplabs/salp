@@ -7,7 +7,7 @@ use std::collections::{btree_map::Entry, BTreeMap, BTreeSet};
 use camino::{Utf8Path, Utf8PathBuf};
 use salp_cache::ownership::{self, Owned};
 use salp_cache::{hash, hash128, CacheCatalog};
-use salp_fs::{PathKey, ProjectFs};
+use salp_fs::{FsMetadata, PathKey, ProjectFs};
 use salp_project_config::BuildMode;
 use serde::{Deserialize, Serialize};
 
@@ -50,15 +50,16 @@ struct JsonFile {
 struct SavedFile {
     entries: BTreeMap<String, CachedOutput>,
     observed: BTreeMap<String, u64>,
-    /// Its size, when all of it could be read and later saves can add to it.
+    /// Set when all of it could be read and later saves can add to it.
     saved: Option<Saved>,
     json: bool,
 }
 
-/// The size of a mode's file.
-#[derive(Debug, Clone, Copy)]
+/// A mode's file as this process last saw it.
+#[derive(Debug, Clone)]
 struct Saved {
-    length: u64,
+    /// Another process can leave a file of the same length, but not the same time.
+    metadata: FsMetadata,
     /// The part before its log.
     base: u64,
 }
@@ -175,9 +176,12 @@ async fn load_publishing(
 
 async fn load_file(fs: &dyn ProjectFs, mode: BuildMode) -> SavedFile {
     let store = CacheCatalog::project().build();
-    match fs.read(&store.path(&filename(mode))).await {
+    let path = store.path(&filename(mode));
+    // Before the file is read, so a change meanwhile shows later.
+    let metadata = fs.metadata(&path).await.unwrap_or_default();
+    match fs.read(&path).await {
         // A damaged file says nothing, and neither does an older one then.
-        Ok(bytes) => read_file(&bytes).unwrap_or_default(),
+        Ok(bytes) => read_file(&bytes, metadata).unwrap_or_default(),
         Err(_) => store
             .load::<JsonFile>(fs, &json_filename(mode))
             .await
@@ -192,7 +196,7 @@ async fn load_file(fs: &dyn ProjectFs, mode: BuildMode) -> SavedFile {
     }
 }
 
-fn read_file(bytes: &[u8]) -> Option<SavedFile> {
+fn read_file(bytes: &[u8], metadata: FsMetadata) -> Option<SavedFile> {
     let read = ownership::decode(bytes)?;
     let mut observed = Vec::new();
     let mut entries = Vec::with_capacity(read.entries.len());
@@ -210,7 +214,7 @@ fn read_file(bytes: &[u8]) -> Option<SavedFile> {
         entries: entries.into_iter().collect(),
         observed: observed.into_iter().collect(),
         saved: (read.valid == bytes.len()).then_some(Saved {
-            length: bytes.len() as u64,
+            metadata,
             base: read.base as u64,
         }),
         json: false,
@@ -656,10 +660,12 @@ impl BuildCache {
     ) -> Result<(), salp_cache::CacheError> {
         let path = store.path(&filename(self.mode));
         let _lock = lock(fs, &store.path(LOCK)).await;
-        let length = fs.metadata(&path).await.ok().map(|found| found.len);
-        if length.is_none() || length != self.saved.map(|saved| saved.length) {
+        let found = fs.metadata(&path).await.ok();
+        let saved = self.saved.as_ref().map(|saved| &saved.metadata);
+        if found.is_none() || found.as_ref() != saved {
             // Another process saved since, or this file is new or damaged.
-            match fs.read(&path).await.ok().and_then(|it| read_file(&it)) {
+            let bytes = fs.read(&path).await.ok();
+            match bytes.and_then(|bytes| read_file(&bytes, found?)) {
                 Some(file) => self.adopt_file(file),
                 None => self.saved = None,
             }
@@ -676,10 +682,10 @@ impl BuildCache {
                 });
                 ownership::append(&mut records, key, owned);
             }
-            let length = saved.length + records.len() as u64;
+            let length = saved.metadata.len + records.len() as u64;
             if length - saved.base <= saved.base / 4 {
                 fs.append(&path, &records).await?;
-                saved.length = length;
+                saved.metadata = fs.metadata(&path).await?;
                 return Ok(());
             }
         }
@@ -701,7 +707,7 @@ impl BuildCache {
         let bytes = ownership::encode(entries.iter().copied());
         store.save_binary(fs, &filename(self.mode), &bytes).await?;
         self.saved = Some(Saved {
-            length: bytes.len() as u64,
+            metadata: fs.metadata(&path).await?,
             base: bytes.len() as u64,
         });
         let _ = fs.remove_file(&store.path(&json_filename(self.mode))).await;
@@ -1207,6 +1213,26 @@ mod tests {
         let read = BuildCache::load(&fs, BuildMode::Debug).await;
         assert_eq!(read.entries.len(), 33);
         assert!(read.was_published(Utf8Path::new("out/second.json")));
+    }
+
+    #[cfg(feature = "native")]
+    #[tokio::test]
+    async fn a_session_notices_another_file_of_the_same_length() {
+        let dir = tempfile::tempdir().unwrap();
+        let fs = salp_fs::NativeFs::new(dir.path());
+        let mut first = saved(&fs, 2).await;
+        let mut second = BuildCache::load(&fs, BuildMode::Debug).await;
+        let length = || std::fs::metadata(dir.path().join(FILE)).unwrap().len();
+        let before = length();
+        first.remove(Utf8Path::new("out/0.json"));
+        first.record(Utf8Path::new("out/2.json"), b"x");
+        first.save(&fs).await;
+        assert_eq!(length(), before);
+        second.record(Utf8Path::new("out/3.json"), b"x");
+        second.save(&fs).await;
+        let read = BuildCache::load(&fs, BuildMode::Debug).await;
+        let paths: Vec<_> = read.entries.keys().collect();
+        assert_eq!(paths, ["out/1.json", "out/2.json", "out/3.json"]);
     }
 
     /// Two processes add to one file at once and replace it now and then.

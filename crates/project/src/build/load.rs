@@ -6,6 +6,7 @@ use std::sync::Arc;
 use camino::{Utf8Path, Utf8PathBuf};
 use salp_fs::{normalize_slashes, FileId, PathKey, PathMapExt, ProjectFs};
 
+use crate::cache::BuildCache;
 use crate::queries::SourceCapture;
 
 use super::fingerprint::source_state_from_bytes;
@@ -153,7 +154,7 @@ pub async fn build_with_config(
         &mut capture,
         "local".into(),
         captured,
-        inner::BuildScope::OneShot,
+        None,
     )
     .await?;
     if super::stamp::applies(&host.options, pipeline) && host.graph_is_pure(pipeline) {
@@ -338,7 +339,7 @@ pub(crate) async fn build_with_config_state(
     let mode = options.mode;
     let (captured, cache) = futures_util::future::join(
         inner::capture_sources(source_fs.clone(), config, &options, pipeline, capture, None),
-        crate::cache::BuildCache::load(cache_fs.as_ref(), mode),
+        BuildCache::load(cache_fs.as_ref(), mode),
     )
     .await;
     let captured = captured?;
@@ -351,7 +352,7 @@ pub(crate) async fn build_with_config_state(
         capture,
         output_session_id,
         captured,
-        inner::BuildScope::Retained(cache),
+        Some(cache),
     )
     .await
 }
@@ -368,7 +369,7 @@ async fn build_captured(
     capture: &mut SourceCapture,
     output_session_id: String,
     captured: inner::CapturedSources,
-    build_scope: inner::BuildScope,
+    retained: Option<BuildCache>,
 ) -> Result<(BuildStats, BuildHost), BuildError> {
     let (_, mut host) = inner::prepare_captured(
         source_fs,
@@ -379,7 +380,7 @@ async fn build_captured(
         capture,
         output_session_id,
         captured,
-        build_scope,
+        retained,
         None,
     )
     .await?;

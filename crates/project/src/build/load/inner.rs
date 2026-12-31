@@ -63,15 +63,10 @@ pub(crate) async fn prepare_with_config_state(
         capture,
         output_session_id,
         captured,
-        BuildScope::Retained(cache),
+        Some(cache),
         scope,
     )
     .await
-}
-
-pub(super) enum BuildScope {
-    OneShot,
-    Retained(BuildCache),
 }
 
 /// Discovered and read sources, captured before anything is loaded.
@@ -241,7 +236,7 @@ pub(super) async fn prepare_captured(
     capture: &mut SourceCapture,
     output_session_id: String,
     captured: CapturedSources,
-    build_scope: BuildScope,
+    retained: Option<BuildCache>,
     scope: Option<&ColdScope>,
 ) -> Result<(BuildStats, BuildHost), BuildError> {
     let CapturedSources {
@@ -259,7 +254,7 @@ pub(super) async fn prepare_captured(
         ..Default::default()
     };
     let pipeline_key = pipeline.registry().cache_key().to_owned();
-    let is_one_shot = matches!(build_scope, BuildScope::OneShot);
+    let is_one_shot = retained.is_none();
     // Ownership remains authoritative even when transform/output reuse is disabled.
     let allow_direct = scope.is_none()
         && is_one_shot
@@ -273,9 +268,9 @@ pub(super) async fn prepare_captured(
             .flatten()
             .next()
             .is_none();
-    let cache = match build_scope {
-        BuildScope::Retained(cache) => cache,
-        BuildScope::OneShot => BuildCache::load(source_fs.as_ref(), options.mode).await,
+    let cache = match retained {
+        Some(cache) => cache,
+        None => BuildCache::load(source_fs.as_ref(), options.mode).await,
     };
     let mut profile = options.profile.then(|| BuildProfile {
         discovery_ms,
