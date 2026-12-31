@@ -25,6 +25,8 @@ const workspacePackages = readdirSync(packages)
 
 /** Everything the app loads before it shows. */
 let startupModules = new Set<string>()
+/** What the workbench adds to the entry, which runs before it. */
+let workbenchModules = new Set<string>()
 const iconGlyph = /virtual:salp-solid-glyph\//
 const isStartupIcon = (id: string) => iconGlyph.test(id) && startupModules.has(id)
 
@@ -49,7 +51,9 @@ function bootChunkPreloads(): Plugin {
         bootImports = new Set(imports.filter(id => !id.includes('/node_modules/')))
       }
       const entry = ids.filter(id => id.endsWith('/solid/main.tsx'))
+      const entryModules = withStaticImports(entry, id => this.getModuleInfo(id))
       startupModules = withStaticImports([...entry, ...bootImports], id => this.getModuleInfo(id))
+      workbenchModules = startupModules.difference(entryModules)
     },
     transformIndexHtml: {
       order: 'post',
@@ -255,7 +259,18 @@ export default defineConfig(({ mode, command }) => ({
             // Collapse hundreds of tiny icon modules into two chunks. Startup only needs the first.
             { name: 'salp-icons', test: isStartupIcon, priority: 1 },
             { name: 'more-icons', test: iconGlyph },
-            { name: 'markdown', test: /\/node_modules\/marked\// }
+            { name: 'markdown', test: /\/node_modules\/marked\// },
+            // Startup loads all of it anyway, and separate chunks would each inline a copy of
+            // what they share.
+            ...(desktopBuild
+              ? []
+              : [
+                  {
+                    name: 'startup',
+                    test: (id: string) => workbenchModules.has(id) && !id.endsWith('.css'),
+                    includeDependenciesRecursively: false
+                  }
+                ])
           ],
           // Only the web build duplicates small shared chunks into importers.
           ...(desktopBuild ? {} : { experimentalInlineCommonChunks: { maxSize: 64 * 1024 } })
