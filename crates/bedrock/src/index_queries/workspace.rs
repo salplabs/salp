@@ -131,7 +131,8 @@ impl Workspace {
 }
 
 /// Rows of files read before the first state is built, on any thread. They
-/// carry the generation they were read at, so they serve every branch.
+/// carry the generation they were read at, so they serve every branch that has
+/// these files.
 type FirstRows = Arc<OnceLock<WarmRows>>;
 
 /// A file's rows with the generation they were read at.
@@ -142,6 +143,9 @@ struct WarmRows {
     /// too, like an update of a state.
     data: Arc<Data>,
     files: Arc<[SourceFile]>,
+    /// How many files the database had. A snapshot with fewer may lack some
+    /// of `files`.
+    known: usize,
     paths: Arc<BTreeSet<String>>,
     /// Parallel to `files`, each with the file's generation when read.
     rows: Box<[OnceLock<ReadRows>]>,
@@ -155,13 +159,20 @@ impl WarmRows {
             paths: Arc::new(files.iter().map(|file| file.path(db).clone()).collect()),
             rows: files.iter().map(|_| OnceLock::new()).collect(),
             files,
+            known: db.len(),
         }
+    }
+
+    /// Whether `db` has all files of these. An older snapshot may not.
+    fn are_known(&self, db: &IndexDatabase) -> bool {
+        self.known <= db.len()
     }
 
     /// Whether a state of `data` can start from these.
     fn fit(&self, db: &IndexDatabase, data: &Data) -> bool {
         let mut paths = self.files.iter().zip(self.paths.iter());
-        self.data.roots == data.roots
+        self.are_known(db)
+            && self.data.roots == data.roots
             // A file moved since changes what others name.
             && paths.all(|(file, path)| file.path(db) == path)
             && !is_reseed(&self.files, &data.inputs.files)
@@ -532,6 +543,9 @@ impl IndexWorkspace {
             return;
         };
         let rows = rows.get_or_init(|| WarmRows::new(db, self.data(db)));
+        if !rows.are_known(db) {
+            return;
+        }
         if let Some(at) = position(db, &rows.files, file.path(db)) {
             if rows.files[at] == file {
                 rows.row(db, at);
@@ -549,6 +563,9 @@ impl IndexWorkspace {
     ) -> Option<usize> {
         let rows = self.get(db).shared.cell.rows()?;
         let rows = rows.get_or_init(|| WarmRows::new(db, self.data(db)));
+        if !rows.are_known(db) {
+            return None;
+        }
         for at in from..rows.files.len() {
             rows.row(db, at);
             if is_enough() {
@@ -767,6 +784,24 @@ mod tests {
         });
         // The live state was the last to need them.
         assert!(warm.upgrade().is_none());
+    }
+
+    /// Whoever comes first lays out the rows, also with files that an older
+    /// snapshot does not have.
+    #[test]
+    fn a_snapshot_ignores_rows_of_files_added_after_it() {
+        let (mut db, workspace, mut files) = project();
+        let old = db.clone();
+        let held = files.clone();
+        let path = "BP/functions/a.mcfunction";
+        let added = SourceFile::new(db.write(), path.into(), "say a".into(), false);
+        files.push(added);
+        workspace.set_files(db.write(), files);
+        workspace.read_ahead(&db, added);
+        workspace.read_ahead(&old, held[0]);
+        assert_eq!(workspace.read_ahead_from(&old, 0, &|| false), None);
+        assert_eq!(workspace.state(&old).files(), held);
+        assert_eq!(workspace.state(&db).files().len(), 5);
     }
 
     #[test]
