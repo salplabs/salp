@@ -139,6 +139,8 @@ export class EditorPanels {
   private readonly timers = new Set<ReturnType<typeof setTimeout>>()
   /** Where the pointer was pressed last. A key means that it is not what started an action. */
   private pointer: { x: number; y: number } | null = null
+  /** What had the keyboard last: the code, or something between its lines like a peek. */
+  private focused: HTMLElement | null = null
   private frame = 0
   private readonly abort = new AbortController()
   private readonly unsubscribe: () => void
@@ -152,6 +154,11 @@ export class EditorPanels {
     view.dom.addEventListener('mousedown', pressed, options)
     view.dom.addEventListener('contextmenu', pressed, options)
     view.dom.addEventListener('keydown', () => (this.pointer = null), options)
+    view.dom.addEventListener(
+      'focusin',
+      ({ target }) => (this.focused = target as HTMLElement),
+      options
+    )
     this.unsubscribe = view.model.subscribe(update => this.updated(update))
   }
 
@@ -436,7 +443,12 @@ export class EditorPanels {
     if (rest.length === this.messages.length) return
     this.messages = rest
     this.show()
-    if (focuses) this.view.focus()
+    if (!focuses) return
+    const { view, focused } = this
+    if (!focused?.isConnected || focused === view.input.element) return view.focus()
+    // A peek keeps its scroll position only if it moves the focus to its text itself.
+    const target = focused.closest<HTMLElement>('[data-peek]') ?? focused
+    target.focus({ preventScroll: true })
   }
 
   // Go to line

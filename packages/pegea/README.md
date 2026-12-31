@@ -243,7 +243,8 @@ status area and must report completion or snippet activity through `blocked`.
 No provider runs in the IDE.
 
 The IDE loads **Peek** on demand for Go to Definition (F12 or a modifier click).
-Choose a target when there are several. **Open in tab** opens a persistent text
+It opens with the first target. When there are several, F12 and Shift+F12 or the
+buttons in its header go through them. **Open in tab** opens a persistent text
 view, beside the source for same-file results. Read-only targets remain previews.
 The demo uses the same bounded, colored preview for **Peek at line**. Click or press Enter to edit,
 Escape to return. Editing follows the parent renderer, with separate drawing
