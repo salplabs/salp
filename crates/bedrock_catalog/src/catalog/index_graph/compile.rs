@@ -463,14 +463,22 @@ impl GraphCompiler for Compiler<'_> {
             Some((items, None)) => node.items = self.child(items, document),
             None => {}
         }
+        let condition = object.get("if");
+        // Projection adds `not` to requirements that no setting meets. This
+        // graph is for every project, and one may have the experiment.
+        let either = condition.is_some_and(|condition| {
+            condition.get("x-salp-requires").is_some() && condition.get("not").is_some()
+        });
         let branches = || {
+            let outcomes = ["then", "else"].into_iter().filter(|_| either);
             ["allOf", "anyOf", "oneOf"]
                 .into_iter()
                 .filter_map(|keyword| object.get(keyword).and_then(Schema::as_array))
                 .flatten()
+                .chain(outcomes.filter_map(|keyword| object.get(keyword)))
         };
         node.applicators = self.array_children(branches().count(), branches(), document);
-        if let Some(condition) = object.get("if") {
+        if let Some(condition) = condition.filter(|_| !either) {
             if let Some(then) = object.get("then") {
                 node.then = self.child(then, document);
             }
