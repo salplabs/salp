@@ -1419,7 +1419,7 @@ fn columns(
     if records.rows.len() > table::RECORD as usize {
         return Err("a menu table has too many records".into());
     }
-    let mut numbers = numbers.into_iter();
+    let mut remaining = numbers.as_slice();
     let mut nodes = Vec::new();
     for (node, menu) in menus {
         let parts = (menu.parts.iter()).map(|part| match part {
@@ -1433,17 +1433,20 @@ fn columns(
                 mask: masks.add(mask),
             },
             Piece::List(entries) => {
-                let entries: Vec<_> = entries.iter().zip(numbers.by_ref()).collect();
+                let numbers = remaining
+                    .split_off(..entries.len())
+                    .expect("each menu entry has a record number");
                 // One order for menus that differ in that of their schemas,
                 // except that the first of a name stays the first.
                 let mut places: HashMap<&str, u32> = HashMap::new();
-                for (entry, number) in &entries {
-                    let place = places.entry(entry.name).or_insert(*number);
-                    *place = (*place).min(*number);
+                for (entry, &number) in entries.iter().zip(numbers) {
+                    let place = places.entry(entry.name).or_insert(number);
+                    *place = (*place).min(number);
                 }
                 let mut list: Vec<(u32, u32)> = entries
                     .iter()
-                    .map(|(entry, number)| {
+                    .zip(numbers)
+                    .map(|(entry, &number)| {
                         let required = if entry.is_required {
                             table::REQUIRED
                         } else {
@@ -1482,7 +1485,7 @@ fn columns(
         };
         nodes.push((node, unique.add(&(parts, groups, flags))));
     }
-    debug_assert!(numbers.next().is_none());
+    debug_assert!(remaining.is_empty());
     // Of the bounds, those that make a difference here.
     let has = |mask: &Mask, bit: usize| !mask.and(Mask::one(bit)).is_empty();
     let is_bound = |bound: &usize| {

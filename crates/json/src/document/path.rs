@@ -36,8 +36,6 @@ pub struct JsonPath<'d> {
     steps: Vec<Step>,
     object: Option<NodeId>,
     value: Option<NodeId>,
-    /// A step may lead through a name its object repeats.
-    repeated: bool,
 }
 
 impl<'d> JsonPath<'d> {
@@ -80,21 +78,6 @@ impl<'d> JsonPath<'d> {
 
     fn node(&self, id: Option<NodeId>) -> Option<JsonNode<'d>> {
         id.map(|id| JsonNode::new(self.doc, id))
-    }
-
-    /// [`JsonDocument::completion_object_keys`] for a path found by
-    /// [`JsonDocument::locate_object`]. Unless a name on the way is repeated,
-    /// this visits only the members of the object itself.
-    pub fn completion_keys(
-        &self,
-        offset: usize,
-        partial: bool,
-    ) -> impl Iterator<Item = &'d str> + 'd {
-        let (objects, winning) = match self.object() {
-            Some(object) if !self.repeated => (vec![object], Some(object.node().id())),
-            _ => self.doc.completion_objects(&self.to_segments()),
-        };
-        completion_names(objects, winning, offset, partial)
     }
 }
 
@@ -216,7 +199,6 @@ impl JsonDocument {
             steps: Vec::new(),
             object: None,
             value: None,
-            repeated: false,
         };
         let mut id = self.root()?.id();
         let mut node = self.raw(id);
@@ -256,13 +238,11 @@ impl JsonDocument {
                 }
                 break;
             };
-            let parent = node;
             node = self.raw(NodeId(child));
             if node.kind() == JsonKind::Key {
                 return None;
             }
             path.steps.push(if object {
-                path.repeated |= parent.has(DUPLICATES);
                 Step::Key(NodeId(child - 1))
             } else {
                 Step::Item(position)
@@ -591,10 +571,6 @@ mod tests {
                     .collect();
                     let by_path = document.completion_object_keys(&path, offset, partial);
                     assert_eq!(by_path.collect::<Vec<_>>(), expected, "{}", at());
-                    if let Some(object) = &object {
-                        let located = object.completion_keys(offset, partial);
-                        assert_eq!(located.collect::<Vec<_>>(), expected, "{}", at());
-                    }
                 }
             }
         }
