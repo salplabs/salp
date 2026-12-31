@@ -46,7 +46,13 @@ export async function measureStudios(page) {
       const count = await page.tabCount()
       if (count <= but) return
       await closeTab()
-      await wait(`${tabs}.length < ${count}`, 'the tab close')
+      const closed = `${tabs}.length < ${count}`
+      const discard = centers('[role=dialog] button', "Don't save")
+      const result = await wait(`${closed} || ${discard}[0]`, 'the tab close or save prompt')
+      if (result !== true) {
+        await click(result)
+        await wait(`${closed} && !${discard}.length`, 'the tab close')
+      }
     }
   }
   await closeAll()
