@@ -770,11 +770,14 @@ export function useIdeFileOpeners(options: IdeFileOpenersOptions) {
       })
   })
 
-  function selectTab(select: () => void) {
+  function selectTab(select: () => void, reason: 'select' | 'focus' = 'select') {
     const previous = documents.groupStore.getActiveTab()?.id
     const origin = currentLocation()
-    // Choosing a tab focuses its editor even while a preview is still loading.
-    opening = null
+    // Focus can follow an open that is still in progress.
+    if (reason === 'select') {
+      activationRequest++
+      opening = null
+    }
     select()
     startSession()
     const target = currentLocation()
