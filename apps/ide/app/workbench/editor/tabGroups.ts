@@ -35,7 +35,8 @@ export type TabGroupMembershipChange = {
   isCurrent(): boolean
 }
 export type TabGroupSection = {
-  key: string
+  /** Of its group, or of its only tab. */
+  id: string
   group: TabGroupRecord | null
   tabs: IdeTab[]
   collapsed: boolean
@@ -358,7 +359,7 @@ export class TabGroups {
       const canonicalGroup = this.groupForTab(id)
       const group = groups ? canonicalGroup && groups.get(canonicalGroup.id) : canonicalGroup
       if (!group) {
-        sections.push({ key: id, group: null, tabs: [tab], collapsed: false })
+        sections.push({ id, group: null, tabs: [tab], collapsed: false })
         continue
       }
       if (seen.has(group.id)) continue
@@ -368,7 +369,7 @@ export class TabGroups {
             .filter(member => this.membership.get(member) === group.id)
             .flatMap(member => this.store.getTab(member) ?? [])
         : [this.representative(group)].filter((member): member is IdeTab => !!member)
-      sections.push({ key: group.id, group, tabs: members, collapsed: !group.expanded })
+      sections.push({ id: group.id, group, tabs: members, collapsed: !group.expanded })
     }
     return sections
   }

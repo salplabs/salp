@@ -1,12 +1,47 @@
 import { fireEvent, render, screen } from '@solidjs/testing-library'
 import { isOwnershipError } from '../test/diagnostics'
 import { waitFor } from '@testing-library/dom'
-import { createSignal, flush, OBSERVE } from 'solid-js'
+import { createSignal, flush, OBSERVE, Repeat } from 'solid-js'
 import { Portal } from '@solidjs/web'
 import { describe, expect, it, vi } from 'vite-plus/test'
 import { TabAction, TabLabel, TabList, TabPanel, TabStatus, TabTrigger, TabsRoot } from './tabs'
 
 describe('composable tab surfaces', () => {
+  it('updates only the two tabs that a selection changes, even if one is new', () => {
+    const [value, setValue] = createSignal('0')
+    const [count, setCount] = createSignal(20)
+    let updated: number[] = []
+    const view = render(() => (
+      <TabsRoot value={value()} onValueChange={setValue}>
+        <TabList ariaLabel="Files">
+          <Repeat count={count()}>
+            {index => (
+              // Each update of the element reads its class.
+              <TabTrigger value={String(index)} class={(updated.push(index), 'tab')}>
+                {index}
+              </TabTrigger>
+            )}
+          </Repeat>
+        </TabList>
+      </TabsRoot>
+    ))
+    flush()
+    updated = []
+    setValue('7')
+    flush()
+    expect(updated.sort()).toEqual([0, 7])
+    expect(view.getAllByRole('tab', { selected: true }).map(tab => tab.textContent)).toEqual(['7'])
+
+    updated = []
+    setCount(21)
+    setValue('20')
+    flush()
+    expect([...new Set(updated)].sort()).toEqual([0, 20, 7])
+    expect(view.getAllByRole('tab').filter(tab => tab.tabIndex === 0)).toEqual([
+      view.getByRole('tab', { selected: true })
+    ])
+  })
+
   it('navigates external panels through the shared keyboard owner and skips disabled triggers', () => {
     const view = render(() => {
       const [value, setValue] = createSignal('build')

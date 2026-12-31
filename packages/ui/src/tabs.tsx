@@ -1,6 +1,5 @@
 import {
   createContext,
-  createMemo,
   createSignal,
   createUniqueId,
   For,
@@ -11,6 +10,7 @@ import {
 } from 'solid-js'
 import type { JSX } from '@solidjs/web'
 import { callEvent } from './events'
+import { createKeySet, type KeySet } from './key-set'
 import { applyRest, ownProps } from './rest'
 import { TabActionContext } from './tab-chrome'
 import { tabStyles as t } from './tabs.styles'
@@ -33,14 +33,14 @@ const AppearanceContext = createContext<Appearance>({
 })
 type Tab = { element: HTMLElement; value: () => string; disabled: () => boolean }
 type Root = {
-  value: () => string
+  selected: KeySet
   disabled: () => boolean
   vertical: () => boolean
   select: (tab: Pick<Tab, 'value' | 'disabled'>) => void
   /** Focuses a tab, and selects it too when the arrows do that. */
   visit: (element: HTMLElement) => void
   /** The tab that Tab reaches while the value names none of them. */
-  entry: () => HTMLElement | undefined
+  entry: KeySet
   addTab: (tab: Tab) => () => void
   hasPanels: () => boolean
   addPanel: () => void
@@ -74,7 +74,7 @@ export function TabsRoot(props: TabsRootProps) {
     if (!tab.disabled() && tab.value() !== props.value) props.onValueChange(tab.value())
   }
   const root: Root = {
-    value: () => props.value,
+    selected: createKeySet(() => [props.value]),
     disabled: () => !!props.disabled,
     vertical: () => props.orientation === 'vertical',
     select,
@@ -83,11 +83,11 @@ export function TabsRoot(props: TabsRootProps) {
       const tab = props.activationMode !== 'manual' && tabs().find(tab => tab.element === element)
       if (tab) select(tab)
     },
-    entry: createMemo(() =>
-      tabs().some(tab => tab.value() === props.value)
-        ? undefined
-        : (tabs().find(tab => !tab.disabled()) ?? tabs()[0])?.element
-    ),
+    entry: createKeySet(() => {
+      if (tabs().some(tab => tab.value() === props.value)) return []
+      const entry = tabs().find(tab => !tab.disabled()) ?? tabs()[0]
+      return entry ? [entry.value()] : []
+    }),
     addTab(tab) {
       setTabs(tabs => [...tabs, tab])
       return () => setTabs(tabs => tabs.filter(other => other !== tab))
@@ -218,7 +218,7 @@ export function TabTrigger(props: TabTriggerProps) {
   const appearance = useContext(AppearanceContext)
   const value = () => props.value
   const disabled = () => !!props.disabled || root.disabled()
-  const selected = () => root.value() === props.value
+  const selected = () => !!root.selected[props.value]
   let element!: HTMLDivElement
   function forward<E extends Event>(
     handler: JSX.EventHandlerUnion<HTMLElement, E> | undefined,
@@ -228,17 +228,13 @@ export function TabTrigger(props: TabTriggerProps) {
     callEvent(handler, event)
     return !event.defaultPrevented
   }
-  const isEntry = () => {
-    const entry = root.entry()
-    return !!entry && entry === element
-  }
   onSettled(() => root.addTab({ element, value, disabled }))
   const tab = () => {
     element = (
       <div
         role="tab"
         id={props.id ?? root.id('tab', props.value)}
-        tabindex={selected() || isEntry() ? 0 : -1}
+        tabindex={selected() || root.entry[props.value] ? 0 : -1}
         aria-selected={selected() ? 'true' : 'false'}
         aria-disabled={disabled() ? 'true' : undefined}
         aria-controls={
@@ -307,7 +303,7 @@ export type TabPanelProps = Omit<JSX.HTMLAttributes<HTMLDivElement>, 'id'> & {
 export function TabPanel(props: TabPanelProps) {
   const root = useContext(RootContext)
   const rest = omit(props, 'value', 'keepMounted', 'padded', 'children', 'class')
-  const selected = () => root.value() === props.value
+  const selected = () => !!root.selected[props.value]
   onSettled(() => void root.addPanel())
   return (
     <Show when={props.keepMounted || selected()}>

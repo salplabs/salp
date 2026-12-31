@@ -1,12 +1,14 @@
 import {
   createEffect,
   createMemo,
+  createProjection,
   createSignal,
   getContext,
   mapArray,
   onCleanup
 } from '@solidjs/signals'
 import type { MenuItem } from '@salpland/ui'
+import { createKeySet } from '@salpland/ui/key-set'
 import type {
   SalpEditorGroupInput,
   useSalpEditorGroup
@@ -59,11 +61,33 @@ export function createEditorGroup(
     }
 
   const agent = getContext(AgentControllerKey)
-  const published = createMemo(() => new Map(props.tabs.map(tab => [tab.id, tab])))
+  // All by id, so that a change reaches only the tabs that it is about.
+  const published = createProjection<Record<string, Tab>>(
+    draft => {
+      const tabs = new Map(props.tabs.map(tab => [tab.id, tab]))
+      for (const id in draft) if (!tabs.has(id)) delete draft[id]
+      for (const [id, tab] of tabs) draft[id] = tab
+    },
+    {},
+    { shallow: true }
+  )
+  const selected = createKeySet(() => {
+    const { activeTabId } = props.group
+    return activeTabId ? [activeTabId] : []
+  })
+  const tabsThat = (are: (tab: Tab) => boolean) =>
+    createKeySet(() =>
+      api
+        .groupTabs()
+        .filter(are)
+        .map(tab => tab.id)
+    )
+  const dirty = tabsThat(api.tabDirty)
+  const saving = tabsThat(tab => props.isSaving(api.tabDocumentId(tab)))
   /** Lives as long as its tab is in the strip, so a change reaches only what shows it. */
   const createTab = (current: () => Tab, id: string, record: () => TabGroupSection['group']) => {
     // The strip holds the tabs themselves, which change in place. What they say is published.
-    const entry = createMemo(() => published().get(id) ?? current())
+    const entry = createMemo(() => published[id] ?? current())
     const icon = createMemo(() => api.tabIcon(entry()), { equals: shallowEqual })
     return {
       id,
@@ -75,8 +99,8 @@ export function createEditorGroup(
       color: () => icon().color,
       backIcon: () => api.tabBackIcon(entry())?.name,
       preview: () => !!entry().preview,
-      dirty: () => api.tabDirty(entry()),
-      saving: () => props.isSaving(api.tabDocumentId(entry())),
+      dirty: () => !!dirty[id],
+      saving: () => !!saving[id],
       /** What an agent thread needs. */
       status: createMemo(() => {
         const tab = entry()
@@ -89,7 +113,7 @@ export function createEditorGroup(
             }
           : null
       }),
-      selected: () => props.group.activeTabId === id,
+      selected: () => !!selected[id],
       menu: () => api.featureNavigation.available(entry()) || !!record(),
       collapsed: () => record()?.expanded === false,
       count: () => record()?.tabIds.length ?? 1
@@ -114,9 +138,9 @@ export function createEditorGroup(
         dirty: () => api.tabGroupDirty(record().tabIds),
         color: () => tabs()[0]?.color()
       }
-      return { id: section().key, group: () => (grouped() ? group : null), tabs }
+      return { id: section().id, group: () => (grouped() ? group : null), tabs }
     },
-    { keyed: section => section.key }
+    { keyed: section => section.id }
   )
 
   const registrations = createMemo(() => {

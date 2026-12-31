@@ -1,12 +1,6 @@
-import {
-  createEffect,
-  createMemo,
-  createProjection,
-  createSignal,
-  onCleanup,
-  untrack
-} from '@solidjs/signals'
+import { createEffect, createMemo, createSignal, onCleanup, untrack } from '@solidjs/signals'
 import type { MenuItem } from '@salpland/ui'
+import { createKeySet } from '@salpland/ui/key-set'
 import { inNextFrame } from '~/runtime/nextFrame'
 import { whenSettled } from '~/runtime/settled'
 import type { SidebarHost, SidebarOpenEditor, SidebarProjectOperation } from '~/shared/sidebarHost'
@@ -47,15 +41,6 @@ const sameValues = (left: readonly unknown[], right: readonly unknown[]) =>
   left.every((value, index) => value === right[index])
 const editorKey = (editor: SidebarOpenEditor) => `${editor.groupId}:${editor.tabId}`
 export type Explorer = ReturnType<typeof createExplorer>
-
-/** Looks paths up one by one, so that a change only reaches the rows of those that come or go. */
-function byPath(read: () => Iterable<string>) {
-  return createProjection<Record<string, true>>(draft => {
-    const paths = new Set(read())
-    for (const path in draft) if (!paths.has(path)) delete draft[path]
-    for (const path of paths) draft[path] = true
-  }, {})
-}
 
 /** What the Explorer reads and does. The tree, its commands and the documents keep owning their state. */
 export function createExplorer(options: {
@@ -177,14 +162,14 @@ export function createExplorer(options: {
   /** The tab changed, or did while the Explorer was hidden, and the tree has yet to go there. */
   const isBehind = () => !!host.activePath && active().path !== host.activePath
   let focusOnArrival = false
-  const activePaths = byPath(() => {
+  const activePaths = createKeySet(() => {
     const { path } = active()
     return path ? [path] : []
   })
-  const dirtyPaths = byPath(() =>
+  const dirtyPaths = createKeySet(() =>
     host.openEditors.filter(editor => editor.dirty).map(editor => editor.path)
   )
-  const agentPaths = byPath(() => {
+  const agentPaths = createKeySet(() => {
     const paths = new Set<string>()
     for (const path of options.touchedPaths?.() ?? []) {
       paths.add(path)

@@ -1,6 +1,6 @@
 import { whenSettled } from '~/runtime/settled'
 import { createLifetime } from '~/runtime/owner'
-import { createEffect, createSignal } from '@solidjs/signals'
+import { createEffect, createRoot, createSignal, mapArray } from '@solidjs/signals'
 import '../../../test/installIdeComposition'
 
 const flushPromises = () => new Promise<void>(resolve => setTimeout(resolve, 0))
@@ -215,6 +215,59 @@ describe('the editor workspace', () => {
     ).toEqual(['two.txt.selected', 'three.txt.selected'])
     expect(await changed(() => documents.unpinTab(third.id))).toEqual(['three.txt.preview'])
   })
+  it('reaches only the tabs that a selection, a new file or an edit is about, however many there are', async () => {
+    const { documents, group } = await setup()
+    const open = (path: string) => documents.open({ path, content: '1', preview: false }).tab
+    const tabs = Array.from({ length: 20 }, (_, index) => open(`more/${index}.txt`))
+    const pane = documents.focusedGroupId()
+    documents.setActiveTab(pane, tabs[3]!.id)
+    await whenSettled()
+    // Reads each tab in one place, as an element with several attributes does.
+    let reached: string[] = []
+    const stop = createRoot(dispose => {
+      createEffect(
+        mapArray(
+          () =>
+            group()
+              .sections()
+              .flatMap(section => section.tabs()),
+          tab => {
+            createEffect(
+              () => [
+                tab().selected(),
+                tab().dirty(),
+                tab().label(),
+                tab().kind(),
+                tab().path(),
+                tab().icon(),
+                tab().backIcon(),
+                tab().preview(),
+                tab().count()
+              ],
+              () => void reached.push(tab().title())
+            )
+          },
+          { keyed: tab => tab.id }
+        ),
+        () => {}
+      )
+      return dispose
+    })
+    cleanups.push(stop)
+    const reach = async (change: () => unknown) => {
+      await whenSettled()
+      reached = []
+      await change()
+      await whenSettled()
+      return reached.sort()
+    }
+    expect(await reach(() => documents.setActiveTab(pane, tabs[7]!.id))).toEqual(['3.txt', '7.txt'])
+    expect(await reach(() => open('new.txt'))).toEqual(['7.txt', 'new.txt'])
+    expect(await reach(() => documents.getResource(tabs[5]!.path)!.commitSource('2'))).toEqual([
+      '5.txt'
+    ])
+  })
+
   it('looks up as many paths for a new file with 20 open files as with two', async () => {
     const { documents } = await setup()
     const lookups = vi.spyOn(documents.tabHost.resources, 'forPath')

@@ -36,7 +36,7 @@ import { createHistoryController, type HistoryController } from './history'
 import type { IdeLanguageClient } from '../lsp/ideLanguageClient'
 import type { EditorGroup } from './ideGroups'
 import type { SerializedTabGroup, TabGroupSection } from './tabGroups'
-import { sameContents } from '~/utils/publication'
+import { keepUnchanged } from '~/utils/publication'
 import { isSourceDocumentTab, type IdeTab } from './ideTabs'
 import { isEditableTab, type TabHost } from './tabHost'
 import { useTabSession } from './useTabSession'
@@ -352,37 +352,26 @@ export function useSalpEditorGroup(
     }
     return [...retained, ...projectFiles]
   })
-  const tabSections = createMemo(
-    (): TabGroupSection[] => {
-      const groups = featureNavigation.state?.()
-      const { group, tabs } = props
-      if (!groups)
-        return group.tabIds
+  const groupRecords = createMemo(() => featureNavigation.state?.().read().groups ?? [])
+  // Selecting a tab rarely changes which sections there are, and opening one adds or replaces one.
+  const tabSections = createMemo<TabGroupSection[]>(before => {
+    const groups = featureNavigation.state?.()
+    const { group, tabs } = props
+    const records = groupRecords()
+    const sections = groups
+      ? groups.renderSections(group.id).map(section => ({
+          ...section,
+          group: records.find(record => record.id === section.group?.id) ?? section.group
+        }))
+      : group.tabIds
           .flatMap(id => tabs.find(tab => tab.id === id) ?? [])
-          .map(tab => ({ key: tab.id, group: null, tabs: [tab], collapsed: false }))
-      const records = groups.read().groups
-      return groups.renderSections(group.id).map(section => ({
-        ...section,
-        group: records.find(record => record.id === section.group?.id) ?? section.group
-      }))
-    },
-    // Selecting a tab rarely changes which ones there are.
-    {
-      equals: (before, next) =>
-        before.length === next.length &&
-        next.every(
-          ({ key, group, tabs }, index) =>
-            before[index]!.key === key &&
-            before[index]!.group === group &&
-            sameContents(before[index]!.tabs, tabs)
-        )
-    }
-  )
+          .map(tab => ({ id: tab.id, group: null, tabs: [tab], collapsed: false }))
+    return keepUnchanged(before, sections, 'tabs')
+  })
   const groupTabs = createMemo(() => tabSections().flatMap(section => section.tabs))
   const groupsByTab = createMemo(() => {
     const byTab = new Map<string, SerializedTabGroup>()
-    for (const group of featureNavigation.state?.().read().groups ?? [])
-      for (const id of group.tabIds) byTab.set(id, group)
+    for (const group of groupRecords()) for (const id of group.tabIds) byTab.set(id, group)
     return byTab
   })
   const tabGroup = (tab: IdeTab) => groupsByTab().get(tab.id) ?? null
