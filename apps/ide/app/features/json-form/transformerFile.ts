@@ -81,6 +81,23 @@ export class TransformerFile {
     return this.form.document.text.slice(start, end)
   }
 
+  /**
+   * Remembers a statement while others come and go. The result tells where it is by then, or -1 if
+   * it says something else or is gone.
+   */
+  track(index: number): () => number {
+    const text = this.textOf(this.statements[index]!)
+    const find = () =>
+      this.statements.flatMap((statement, at) => (this.textOf(statement) === text ? at : []))
+    // The same statement can be there twice.
+    const same = find()
+    const nth = same.indexOf(index)
+    return () => {
+      const now = find()
+      return now.length === same.length ? now[nth]! : -1
+    }
+  }
+
   connect(server: FormServer): void {
     const { connection, client, uri } = this.server
     if (server.connection === connection && server.client === client && server.uri === uri) return

@@ -68,17 +68,16 @@ async function open(comment: string, { error = '', catalog = [] as object[] } = 
     listFiles,
     text: () => source.document.text.toString().replace(JSON_TEXT, ''),
     popover: () => screen.getByRole('dialog', { name: 'When this file is built' }),
-    async choose(row: string, option: string) {
-      fireEvent.click(screen.getByRole('button', { name: `Options for ${row}` }))
+    async choose(row: string, option: string, nth = 0) {
+      fireEvent.click(screen.getAllByRole('button', { name: `Options for ${row}` })[nth]!)
       flush()
       const item = await waitFor(() =>
         [...document.querySelectorAll('[role^=menuitem]')]
           .find(({ textContent }) => textContent === option)!
           .closest<HTMLElement>('[role^=menuitem]')!
       )
-      const before = source.document.version
       fireEvent.click(item)
-      await waitFor(() => expect(source.document.version).not.toBe(before))
+      await waitFor(() => expect(item.isConnected).toBe(false))
       flush()
     }
   }
@@ -128,6 +127,34 @@ it('changes the files of one statement together, and removes them one by one', a
   await choose('a.json', 'Remove')
   expect(text()).toBe('/* note @import<array=replace>(./b.json) @mine:step(x) */\n')
   expect(screen.getByText('Replaces lists')).toBeTruthy()
+})
+
+it.each([
+  ['', '/* @mine:step(x) @extend(./insect.json) */\n'],
+  // The same statement twice, and the second one is meant.
+  ['@extend(./old.json) ', '/* @mine:step(x) @extend(./old.json) @extend(./insect.json) */\n']
+])('replaces the file that was meant when statements move (%s)', async (before, expected) => {
+  const { pane, source, choose, text } = await open(`/* ${before}@extend(./old.json) */\n`)
+  await choose('old.json', 'Choose another file…', before ? 1 : 0)
+  await screen.findByRole('option', { name: /insect\.json/ })
+  await source.commitSource(`/* @mine:step(x) ${before}@extend(./old.json) */\n${JSON_TEXT}`)
+  await waitFor(() => expect(pane.transformers.statements[0]!.name).toBe('mine:step'))
+  flush()
+  fireEvent.click(await screen.findByRole('option', { name: /insect\.json/ }))
+  flush()
+  expect(text()).toBe(expected)
+})
+
+it('replaces nothing when the statement is gone', async () => {
+  const { pane, source, choose, text } = await open('/* @extend(./old.json) */\n')
+  await choose('old.json', 'Choose another file…')
+  await screen.findByRole('option', { name: /insect\.json/ })
+  await source.commitSource(`/* @mine:step(x) */\n${JSON_TEXT}`)
+  await waitFor(() => expect(pane.transformers.statements[0]!.name).toBe('mine:step'))
+  flush()
+  fireEvent.click(await screen.findByRole('option', { name: /insect\.json/ }))
+  flush()
+  expect(text()).toBe('/* @mine:step(x) */\n')
 })
 
 it('opens a combined file once the popover is gone', async () => {

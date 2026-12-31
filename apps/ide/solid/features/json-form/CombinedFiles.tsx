@@ -18,6 +18,7 @@ import {
   type FileChoices
 } from '../../../app/features/json-form/buildSettings'
 import type { JsonPane } from '../../../app/features/json-form/jsonPane'
+import { showMessage } from '../../../app/utils/showMessage'
 import { FormIssues } from './FormIssues'
 import { MOST_RESULTS, SearchButton } from './SearchButton'
 
@@ -31,7 +32,7 @@ export function CombinedFiles(props: { pane: JsonPane; onOpenFile(path: string):
   const groups = createMemo(() => combinedGroups(statements()))
   const [isPicking, setPicking] = createSignal(false)
   /** The file that the next choice replaces, or none to add one. */
-  let replaced: CombinedFile | undefined
+  let replaced: { file: CombinedFile; find(): number } | undefined
   let addButton: HTMLButtonElement | undefined
 
   const remove = (file: CombinedFile) => {
@@ -41,9 +42,18 @@ export function CombinedFiles(props: { pane: JsonPane; onOpenFile(path: string):
   }
   const pick = (id: string) => {
     const path = id.startsWith(TYPED) ? id.slice(TYPED.length) : pathFrom(pane.filePath, id)
-    pane.transformers.edit(
-      replaced ? replaceCombinedFile(statements(), replaced, path) : addCombinedFile(path)
-    )
+    if (!replaced) {
+      pane.transformers.edit(addCombinedFile(path))
+      return
+    }
+    const statement = replaced.find()
+    if (statement < 0) {
+      const title = 'Nothing was replaced, because the text changed meanwhile.'
+      showMessage('json-form', title, 'warning')
+      return
+    }
+    const file = { ...replaced.file, statement }
+    pane.transformers.edit(replaceCombinedFile(statements(), file, path))
   }
   return (
     <section class="flex flex-col items-start gap-1.5" aria-label="Combine with other files">
@@ -62,7 +72,7 @@ export function CombinedFiles(props: { pane: JsonPane; onOpenFile(path: string):
                   pane.transformers.edit(changeCombined(statements(), group().statement, change))
                 }
                 onReplace={file => {
-                  replaced = file
+                  replaced = { file, find: pane.transformers.track(file.statement) }
                   setPicking(true)
                 }}
                 onRemove={remove}
