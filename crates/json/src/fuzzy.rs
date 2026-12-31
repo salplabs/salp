@@ -61,6 +61,39 @@ pub fn ascii_letters(text: &str) -> Option<u32> {
     text.is_ascii().then(|| ascii_mask(text.as_bytes()))
 }
 
+/// Which letters any text has, in the low half, and which it has more than once,
+/// in the high half. The second tells names apart that share a namespace.
+///
+/// A character counts as the one it folds to: a name that
+/// [`fuzzy_completion_score`] finds has every bit of the query.
+pub fn letters_twice(text: &str) -> u64 {
+    fn add(seen: u64, letter: u32) -> u64 {
+        let bit = 1 << (letter & 31);
+        seen | bit | (seen & bit) << 32
+    }
+    if text.is_ascii() {
+        return text.bytes().fold(0, |seen, byte| add(seen, byte.into()));
+    }
+    let letters = text.chars().map(|letter| letter.folded() as u32);
+    letters.fold(0, add)
+}
+
+/// Whether `text` has the letters of `query` in order, as it must for
+/// [`fuzzy_completion_score`] to find it. Far cheaper where most text fails.
+pub fn has_in_order(text: &str, query: &str) -> bool {
+    fn search<T: Letter>(text: impl Iterator<Item = T>, query: impl Iterator<Item = T>) -> bool {
+        let mut text = text.map(Letter::folded);
+        query
+            .map(Letter::folded)
+            .all(|letter| text.any(|other| other == letter))
+    }
+    if text.is_ascii() && query.is_ascii() {
+        text.len() >= query.len() && search(text.bytes(), query.bytes())
+    } else {
+        search(text.chars(), query.chars())
+    }
+}
+
 /// Bit set of the low five bits of each byte, which both cases of a letter share.
 fn ascii_mask(bytes: &[u8]) -> u32 {
     bytes
@@ -197,7 +230,7 @@ fn walk<T: Letter>(name: &[T], query: &[T], words: bool) -> Option<i32> {
 
 #[cfg(test)]
 mod tests {
-    use super::{fuzzy_completion_score, score, FuzzyQuery};
+    use super::{fuzzy_completion_score, has_in_order, letters_twice, score, FuzzyQuery};
 
     #[test]
     fn finds_and_orders_names_like_the_editor() {
@@ -220,6 +253,45 @@ mod tests {
                 assert_eq!(fuzzy_completion_score(name, typed), None, "{typed} {name}");
             }
         }
+    }
+
+    #[test]
+    fn the_quick_looks_never_rule_out_a_match() {
+        let names = [
+            "",
+            "a",
+            "ab",
+            "ba",
+            "aab",
+            "minecraft:stone",
+            "MINECRAFT:Stone",
+            "stone_slab",
+            "éclair",
+            "ÉCLAIR",
+            "İstanbul",
+            "istanbul",
+            "猫猫",
+            "猫",
+            "Kelvin",
+            "\u{212a}elvin",
+        ];
+        let mut found = 0;
+        for name in names {
+            for query in names
+                .into_iter()
+                .chain(["ston", "ms", "nn", "cl", "ist", "k"])
+            {
+                if fuzzy_completion_score(name, query).is_some() {
+                    found += 1;
+                    assert!(has_in_order(name, query), "{query} in {name}");
+                    let missing = letters_twice(query) & !letters_twice(name);
+                    assert_eq!(missing, 0, "{query} in {name}");
+                }
+            }
+        }
+        assert!(found > names.len());
+        assert!(!has_in_order("minecraft:stone", "notes"));
+        assert_ne!(letters_twice("nn"), letters_twice("n"));
     }
 
     #[test]
