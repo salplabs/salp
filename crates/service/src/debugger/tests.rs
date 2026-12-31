@@ -200,14 +200,20 @@ async fn long_poll_wakes_for_events_and_sends_world_commands() {
             })
             .await
             .unwrap();
-        // Fewer turns than fit into the longest wait.
-        let poll = sessions.handle_session(DebuggerRequest::Poll {
-            session_id: session_id.clone(),
-            wait_ms: Some(5000),
-        });
-        let woken = within(400, poll).await.expect("the event ends the wait");
-        let DebuggerResponse::Events { events, .. } = woken.unwrap() else {
-            panic!()
+        // Each poll gets fewer turns than fit into its wait, so only the event
+        // can end it. Ask again like the IDE after one that ran out of time.
+        let events = loop {
+            let poll = sessions.handle_session(DebuggerRequest::Poll {
+                session_id: session_id.clone(),
+                wait_ms: Some(5000),
+            });
+            let woken = within(400, poll).await.expect("the event ends the wait");
+            let DebuggerResponse::Events { events, .. } = woken.unwrap() else {
+                panic!()
+            };
+            if !events.is_empty() {
+                break events;
+            }
         };
         assert_eq!(events[0].0["event"]["message"], "hi");
         sessions
@@ -346,6 +352,13 @@ impl Game {
             .await
             .expect("Salp sends something")
             .unwrap()
+    }
+    /// Close the connection, and wait until Salp saw it. Minecraft loads its
+    /// packs before it connects again, so a new game never overtakes that.
+    /// `another` tells whether one more game stays connected.
+    async fn leaves(self, link: &MinecraftLink, another: bool) {
+        drop(self);
+        until(|| link.only_game().is_some() == another).await;
     }
     async fn quiet(&mut self) {
         let next =
@@ -528,6 +541,20 @@ impl Debug {
             .unwrap();
     }
 }
+/// The next events of `session`, however many polls that takes: one ends
+/// without them when the computer runs neither side for that long.
+async fn arrived(session: &connection::Session) -> Vec<Value> {
+    let events = within(PATIENCE, async {
+        loop {
+            let (events, connected) = session.poll(Duration::from_secs(2)).await;
+            if !events.is_empty() {
+                return events;
+            }
+            assert!(connected, "the game left");
+        }
+    });
+    events.await.expect("the game sends an event")
+}
 const SCRIPTS: PackReload = PackReload::Scripts;
 const PACKS: PackReload = PackReload::Packs;
 
@@ -552,7 +579,8 @@ async fn games_start_at_once_and_reload_after_builds() {
     for game in [&mut stable, &mut preview] {
         game.loads_packs().await;
     }
-    drop((stable, preview));
+    stable.leaves(&link, true).await;
+    preview.leaves(&link, false).await;
     // Both left their worlds and come back: still connected.
     let mut stable = Game::with_packs(&link, &["one", "two"]).await;
     stable.starts().await;
@@ -571,7 +599,7 @@ async fn games_start_at_once_and_reload_after_builds() {
     // A build before the world closes is loaded with it.
     built(&link, PACKS, ReloadPolicy::Smart);
     stable.quiet().await;
-    drop(stable);
+    stable.leaves(&link, false).await;
     let mut stable = Game::with_packs(&link, &["one", "two"]).await;
     stable.starts().await;
     stable.quiet().await;
@@ -595,7 +623,7 @@ async fn builds_while_the_world_opens_reload_it_once_more() {
     let mut game = Game::with_packs(&link, &["one"]).await;
     game.starts().await;
     game.loads_packs().await;
-    drop(game);
+    game.leaves(&link, false).await;
     let mut game = Game::with_packs(&link, &["one"]).await;
     game.starts().await;
     game.quiet().await;
@@ -1097,7 +1125,7 @@ async fn builds_leave_worlds_alone_that_dont_test_the_project() {
     until(|| status_for(&link, &scripted) == Some((MinecraftLinkState::Connected, 1))).await;
     assert_eq!(build(&scripted), Some(PACKS));
     test.loads_packs().await;
-    drop(test);
+    test.leaves(&link, true).await;
     let mut test = Game::with_packs(&link, &["MINE"]).await;
     test.starts().await;
     until(|| link.reload(scripted.clone(), ReloadPolicy::Smart) == Some((SCRIPTS, false))).await;
@@ -1113,14 +1141,14 @@ async fn builds_leave_worlds_alone_that_dont_test_the_project() {
         Some((PACKS, false))
     );
     survival.loads_packs().await;
-    drop(survival);
+    survival.leaves(&link, false).await;
     let mut survival = Game::with_packs(&link, &["other"]).await;
     survival.starts().await;
     assert_eq!(build(&scriptless), Some(PACKS));
     survival.loads_packs().await;
 
     // Another world that opens instead is a new question.
-    drop(survival);
+    survival.leaves(&link, false).await;
     let mut another = Game::with_packs(&link, &["third"]).await;
     another.starts().await;
     until(|| status_for(&link, &scriptless) == Some((MinecraftLinkState::ConfirmWorld, 1))).await;
@@ -1602,7 +1630,7 @@ async fn performance_rejoins_once_then_samples_and_forwards_cli_builds() {
     }
     game.loads_packs().await;
     game.quiet().await;
-    drop(game);
+    game.leaves(&app, false).await;
     let mut game = Game::with_packs(&app, &[]).await;
     game.connects().await;
     until(|| app.only_game().is_some()).await;
@@ -1622,7 +1650,7 @@ async fn performance_rejoins_once_then_samples_and_forwards_cli_builds() {
         .await;
     game.event(json!({"type":"PrintEvent","message":"done"}))
         .await;
-    session.poll(Duration::from_secs(2)).await;
+    arrived(&session).await;
     let response = sessions
         .handle_session(DebuggerRequest::Diagnostics {
             session_id: None,
@@ -1817,7 +1845,7 @@ async fn performance_is_recorded_until_someone_looks() {
         }
         game.event(json!({"type":"PrintEvent","message":"done"}))
             .await;
-        session.poll(Duration::from_secs(2)).await;
+        arrived(&session).await;
     };
     ticks(&mut game, 2_500).await;
     let (connection, frames) = look(true, None).await;
@@ -1908,7 +1936,7 @@ async fn diagnostics_follow_the_world_without_consuming_debugger_events() {
         session.follow();
         game.event(json!({"type":"PrintEvent","message":"ready"}))
             .await;
-        assert_eq!(session.poll(Duration::from_secs(2)).await.0.len(), 1);
+        assert_eq!(arrived(&session).await.len(), 1);
         let DebuggerResponse::Diagnostics {
             connection,
             schema,
@@ -1935,7 +1963,7 @@ async fn diagnostics_follow_the_world_without_consuming_debugger_events() {
         }
         game.event(json!({"type":"PrintEvent","message":"done"}))
             .await;
-        assert_eq!(session.poll(Duration::from_secs(2)).await.0.len(), 1);
+        assert_eq!(arrived(&session).await.len(), 1);
         let DebuggerResponse::Diagnostics {
             frames,
             schema: None,
