@@ -184,6 +184,10 @@ impl<S: Slot> Slots<S> {
         self.queued_count = 0;
         for id in self.order.clone() {
             self.flags[id.index()] &= !QUEUED;
+        }
+        // One release can compact the order and free ids that are still ahead,
+        // so only those still live are released.
+        for id in self.ids().collect::<Vec<_>>() {
             self.release(id);
         }
     }
@@ -438,6 +442,22 @@ mod tests {
             let (count, queued) = slots.queued("200");
             assert_eq!((count, queued), (model.len(), model.contains("200")));
             assert_eq!(slots.has_queued(), !model.is_empty());
+        }
+    }
+
+    #[test]
+    fn clearing_the_queue_releases_each_id_once() {
+        let mut slots = Slots::<Busy>::default();
+        let ids = ["a", "b", "c", "d", "e"].map(|key| slots.intern(key));
+        slots.release(ids[4]);
+        for key in ["a", "b", "c", "d"] {
+            slots.queue(key);
+        }
+        slots.clear_queue();
+        assert!(slots.is_empty());
+        for key in ["f", "g", "h", "i", "j"] {
+            let id = slots.intern(key);
+            assert_eq!(slots.find(key), Some(id));
         }
     }
 
