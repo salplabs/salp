@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { workspaceDefaults } from '../../../test/editorWorkspace'
-import { mountOwner } from '../../../test/owner'
+import { flushPromises, mountOwner } from '../../../test/owner'
+import { createMemo, createSignal, untrack } from '@solidjs/signals'
 import { expect, it, vi } from 'vitest'
 import { useIdeWorkspace } from './useIdeWorkspace'
 import { useSalpEditorWorkspace, type SalpEditorWorkspaceView } from './useSalpEditorWorkspace'
@@ -209,6 +210,42 @@ it('does not redirect a command to another pane while the focused pane has not m
     expect(documents.createGroupBeside(first, 'after')).toBeTypeOf('string')
     view.__exposed.focusEditor()
     expect(focusEditor).not.toHaveBeenCalled()
+  } finally {
+    wrapper.unmount()
+    await documents.disposeActivation()
+  }
+})
+
+it('serves the next project when it opens while the workspace mounts, as after a switch', async () => {
+  const documents = useIdeWorkspace()
+  const [project, setProject] = createSignal<{ id: string; fs: object } | null>(null)
+  const [shown, setShown] = createSignal(false)
+  const services = createMemo(() => {
+    const authoredProject = project()
+    return authoredProject && { authoredProject, readText: async () => authoredProject.id }
+  })
+  const input = {
+    documents,
+    ...workspaceDefaults(),
+    get projectResourceServices() {
+      return services()
+    },
+    get editorContexts() {
+      return { model: project() }
+    }
+  }
+  const next = { id: 'next', fs: {} }
+  const wrapper = mountOwner(() => {
+    createMemo(() => shown() && untrack(() => useSalpEditorWorkspace(input, vi.fn())))
+  })
+  try {
+    setShown(true)
+    setProject(next)
+    await flushPromises()
+    const bound = documents.tabHost.services
+    expect(bound.getContext!('model')).toEqual(next)
+    expect(bound.authoredProject).toEqual(next)
+    expect(await bound.readText!('BP/entities/bee.json')).toBe('next')
   } finally {
     wrapper.unmount()
     await documents.disposeActivation()

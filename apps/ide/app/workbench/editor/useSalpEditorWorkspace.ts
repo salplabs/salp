@@ -345,13 +345,13 @@ export function useSalpEditorWorkspace(
     }
   })
   // Presentation-provided service changes reconcile normally; canonical clear
-  // and project-selection commands use the explicit event path above.
+  // and project-selection commands use the explicit event path above. Not deferred:
+  // after a switch the project can arrive between this mount and the first run.
   createEffect(
     () => [props.documents, props.projectResourceServices] as const,
     () => {
       synchronizeActivation()
-    },
-    { defer: true }
+    }
   )
 
   // The runtime session fills these imperative group handles. Keep them non-reactive.
