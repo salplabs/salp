@@ -1,5 +1,5 @@
-import { createMemo, lazy, Loading, Show, untrack } from 'solid-js'
-import { Button, classes, Empty, hintRef, IconButton } from '@salplabs/ui'
+import { createEffect, createMemo, lazy, Loading, Show, untrack, useContext } from 'solid-js'
+import { Button, classes, Empty, hintRef, IconButton, ViewShown } from '@salplabs/ui'
 import type { JsonPane } from '../../../app/features/json-form/jsonPane'
 import type { NativeFeatureModel } from '../../editor/nativePane'
 import { JsonFormSurface } from './JsonFormSurface'
@@ -20,6 +20,10 @@ export function JsonVisualEditor(props: { model: NativeFeatureModel<JsonPane, un
   let root!: HTMLDivElement
   // It stays after the first time, so that it can fade out.
   const hasBuildSettings = createMemo<boolean>(had => !!had || pane.isBuildOpen.value)
+  // A hidden tab stays mounted, and its popover would be above the next one, also if it loads late.
+  createEffect(useContext(ViewShown), isShown => {
+    if (!isShown) pane.isBuildOpen.set(false)
+  })
   return (
     <div
       ref={root}
@@ -181,19 +185,18 @@ function PhoneBar(props: { pane: JsonPane }) {
           disabled={pane.isReadonly.value}
           onClick={() => pane.run('add')}
         />
-        <Show when={pane.transformers.state.value}>
-          <IconButton
-            size="lg"
-            variant="ghost"
-            icon="hammer"
-            label="Build settings"
-            tone={pane.transformerProblems().length ? 'danger' : 'default'}
-            active={pane.transformers.count > 0}
-            aria-expanded={pane.isBuildOpen.value ? 'true' : 'false'}
-            data-build-settings
-            onClick={() => pane.toggleBuild()}
-          />
-        </Show>
+        <IconButton
+          size="lg"
+          variant="ghost"
+          icon="hammer"
+          label="Build settings"
+          tone={pane.transformerProblems().length ? 'danger' : 'default'}
+          active={pane.transformers.count > 0}
+          disabled={!pane.transformers.state.value}
+          aria-expanded={pane.isBuildOpen.value ? 'true' : 'false'}
+          data-build-settings
+          onClick={() => pane.toggleBuild()}
+        />
       </div>
     </div>
   )

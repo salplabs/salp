@@ -3,6 +3,8 @@ import type { LanguageServerConnection } from '@salplabs/ide-runtime/protocol'
 import { EditorDocument, Text } from '@salplabs/pegea/document'
 import { flush } from '@solidjs/signals'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { readComment } from '../../../test/transformerComment'
+import { changeCombinedFile, combinedFiles } from './buildSettings'
 import { TransformerFile } from './transformerFile'
 
 const request = vi.hoisted(() => vi.fn())
@@ -28,7 +30,7 @@ afterEach(() => vi.useRealTimers())
 async function open() {
   const form = new FormDocument(new EditorDocument(Text.of(SOURCE)), {})
   const file = new TransformerFile(form)
-  file.connect(connection, 'file:///bee.json')
+  file.connect({ connection, uri: 'file:///bee.json' })
   await vi.advanceTimersByTimeAsync(10)
   const insert = async (at: number, text: string) => {
     form.document.edit({ changes: [{ from: at, to: at, insert: Text.of(text) }] })
@@ -74,4 +76,47 @@ it('knows what an edit wrote before the server reads it again', async () => {
     '@omit'
   ])
   expect(file.count).toBe(3)
+})
+
+/** A file that extends a.json, and a server that answers when a test says so. */
+async function openCombined() {
+  const text = (name: string) => `/* @extend(./${name}.json) */\n{"a":1}`
+  const answer = (name: string) => ({ comment: readComment(text(name)), catalog: [] })
+  request.mockResolvedValueOnce(answer('a'))
+  const form = new FormDocument(new EditorDocument(Text.of(text('a'))), {})
+  const file = new TransformerFile(form)
+  file.connect({ connection, uri: 'file:///bee.json' })
+  await vi.advanceTimersByTimeAsync(10)
+  const from = text('a').indexOf('a.json')
+  const rename = (name: string) =>
+    form.document.edit({ changes: [{ from, to: from + 1, insert: Text.of(name) }] })
+  const read = () => form.document.text.toString()
+  return { form, file, text, answer, rename, read }
+}
+
+it('refuses an edit of statements that somebody has changed since, and asks again', async () => {
+  const { file, text, answer, rename, read } = await openCombined()
+  const { statements } = file.state.now!.comment!
+  const swap = changeCombinedFile(statements, combinedFiles(statements)[0]!, { winner: 'other' })
+  rename('b')
+  request.mockResolvedValueOnce(answer('b'))
+  expect(file.edit(swap)).toBe(false)
+  expect(read()).toBe(text('b'))
+  await vi.advanceTimersByTimeAsync(0)
+  expect(request).toHaveBeenCalledTimes(2)
+  expect(file.state.now!.comment!.statements[0]!.arguments).toEqual(['./b.json'])
+})
+
+it('ignores a late answer about a text that was taken back', async () => {
+  const { form, file, text, answer, rename, read } = await openCombined()
+  let respond!: (value: object) => void
+  request.mockReturnValueOnce(new Promise(resolve => (respond = resolve)))
+  rename('b')
+  await vi.advanceTimersByTimeAsync(500)
+  expect(request).toHaveBeenCalledTimes(2)
+  form.undo()
+  expect(read()).toBe(text('a'))
+  respond(answer('b'))
+  await vi.advanceTimersByTimeAsync(500)
+  expect(file.state.now!.comment!.statements[0]!.arguments).toEqual(['./a.json'])
 })

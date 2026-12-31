@@ -323,6 +323,8 @@ describe('shared tape across every studio', () => {
     const document = new EditorDocument(`/* @omit */\n${body}\n`)
     const form = new FormDocument(document)
     const tf = new TransformerFile(form)
+    // The text that the statements below were read from.
+    tf['head'] = '/* @omit */\n'
     tf.state.set({
       comment: {
         start: 0,

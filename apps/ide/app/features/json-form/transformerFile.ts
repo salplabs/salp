@@ -1,15 +1,12 @@
 import { requestJsonTransformers } from '@salplabs/ide-runtime/browser'
-import type {
-  JsonTransformers,
-  LanguageServerConnection,
-  TransformerStatementInfo
-} from '@salplabs/ide-runtime/protocol'
+import type { JsonTransformers, TransformerStatementInfo } from '@salplabs/ide-runtime/protocol'
 import {
   planTransformerEdit,
   type FormDocument,
   type TransformerEdit
 } from '@salplabs/editor-json-form'
 import { Cell } from '~/utils/cell'
+import type { FormServer } from './formSchemas'
 
 const PAUSE_MS = 120
 
@@ -20,8 +17,7 @@ const PAUSE_MS = 120
 export class TransformerFile {
   readonly state = new Cell<JsonTransformers | null>(null)
 
-  private connection: LanguageServerConnection | null | undefined
-  private uri: string | null | undefined
+  private server: FormServer = {}
   private request = new AbortController()
   private timer: ReturnType<typeof setTimeout> | undefined
   /** The text above the JSON that the state belongs to. */
@@ -36,15 +32,21 @@ export class TransformerFile {
     const { form } = this
     this.stop = form.document.subscribe(({ changes }) => {
       const reach = Math.max(this.head.length, this.end)
-      if (changes.length && changes[0]!.from <= reach && this.readHead() !== this.head)
-        this.load(PAUSE_MS)
+      if (!changes.length || changes[0]!.from > reach) return
+      if (this.readHead() !== this.head) this.load(PAUSE_MS)
+      // An edit was taken back, so what is on its way is about a text that is gone.
+      else if (this.state.now) this.cancel()
     })
+  }
+
+  private cancel(): void {
+    clearTimeout(this.timer)
+    this.request.abort()
   }
 
   pause(): void {
     this.stop()
-    clearTimeout(this.timer)
-    this.request.abort()
+    this.cancel()
   }
 
   resume(): void {
@@ -79,25 +81,30 @@ export class TransformerFile {
     return this.form.document.text.slice(start, end)
   }
 
-  connect(connection: LanguageServerConnection | null | undefined, uri?: string | null): void {
-    if (connection === this.connection && uri === this.uri) return
-    this.connection = connection
-    this.uri = uri
+  connect(server: FormServer): void {
+    const { connection, client, uri } = this.server
+    if (server.connection === connection && server.client === client && server.uri === uri) return
+    this.server = server
     this.state.set(null)
     this.load(0)
   }
 
   private load(delay: number): void {
-    clearTimeout(this.timer)
-    this.request.abort()
-    const { connection, uri } = this
+    this.cancel()
+    const { connection, client, uri } = this.server
     if (!connection || !uri) return
     const { signal } = (this.request = new AbortController())
     this.timer = setTimeout(() => {
       const head = this.readHead()
+      // The server answers for the text that it has.
+      client?.documents.flush()
       requestJsonTransformers(connection, uri, signal).then(
         state => {
           if (signal.aborted) return
+          if (this.readHead() !== head) {
+            this.load(0)
+            return
+          }
           this.head = head
           this.state.set(state)
         },
@@ -111,7 +118,9 @@ export class TransformerFile {
     const { now } = this.state
     if (!now || form.isReadonly) return false
     const { document } = form
-    const change = planTransformerEdit(document.text, now.comment, edit)
+    // Statements of an older text would bring back what somebody has changed since.
+    const head = this.readHead()
+    const change = head === this.head ? planTransformerEdit(document.text, now.comment, edit) : null
     if (!change) {
       this.load(0)
       return false
@@ -121,7 +130,6 @@ export class TransformerFile {
     if (to - from === insert.length && document.text.slice(from, to) === insert) return false
     const previousHead = this.head
     // The places in the comment are known already, so the next edit doesn't wait for the server.
-    const head = this.readHead()
     if (to <= head.length) this.head = head.slice(0, from) + insert + head.slice(to)
     const changes = [{ from, to, insert: document.text.create(insert) }]
     if (!document.edit({ changes })) {

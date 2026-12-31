@@ -167,7 +167,7 @@ export class JsonPane {
     const { server: previous } = schemas
     schemas.connect(server)
     if (previous !== schemas.server) this.closeDefinitions()
-    this.transformers.connect(server.connection, server.uri)
+    this.transformers.connect(server)
   }
 
   setReadonly(isReadonly: boolean): void {
