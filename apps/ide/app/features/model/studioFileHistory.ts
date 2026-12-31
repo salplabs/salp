@@ -13,7 +13,6 @@ import type {
   TransactionResource
 } from '@salpland/ide-core/workspace'
 import { cloneImageData } from '@salpland/asset-source/imageData'
-import { acquireTextureResource } from '~/features/texture/textureEditorResource'
 import type {
   CreatedContent,
   CreatedFile,
@@ -162,6 +161,8 @@ export function createStudioFileHistory(access: () => StudioFileAccess | null) {
 
   async function loadTexture(io: StudioFileAccess, path: string) {
     if (isReadonlyResourcePath(path)) throw new Error(`${path} is read only.`)
+    // Brings the layers and undo steps of the texture studio, which only an edit needs.
+    const { acquireTextureResource } = await import('~/features/texture/textureEditorResource')
     const texture = io.files.link(path, acquireTextureResource)
     if (!(await texture.ensureLoaded())) throw new Error(`${path} could not be read.`)
     await texture.flush?.()
