@@ -65,11 +65,19 @@ export function blockFaceFilter(
     )
 }
 
-/** Every geometry that draws the texture at `path`, from the entities, attachables and blocks using it. */
-export async function loadUvModels(context: ImageEditContext, path: string): Promise<UvModel[]> {
+/**
+ * Every geometry that draws the texture at `path`, from the entities, attachables and blocks using
+ * it. Once it is no longer current, it finds nothing.
+ */
+export async function loadUvModels(
+  context: ImageEditContext,
+  path: string,
+  isCurrent = () => true
+): Promise<UvModel[]> {
   const { requestModelAssets, requestLightningFind, readText, parseJsonc } = context
   if (!requestModelAssets || !requestLightningFind || !readText || !parseJsonc) return []
   const assets = await requestModelAssets(path)
+  if (!isCurrent()) return []
   const query = { readText, requestLightningFind, parseJsonc }
   const documents = new Map<string, Promise<unknown>>()
   const read = (file: string) => {
@@ -98,7 +106,9 @@ export async function loadUvModels(context: ImageEditContext, path: string): Pro
     }
   const models = await Promise.all(
     [...drawn].map(async ([id, entry]): Promise<UvModel | null> => {
-      const geometry = await readGeometry(query, await read(entry.path), entry.identifier)
+      const document = await read(entry.path)
+      if (!isCurrent()) return null
+      const geometry = await readGeometry(query, document, entry.identifier)
       if (!geometry) return null
       const filters = await Promise.all(
         entry.owners.map(async owner =>
@@ -213,11 +223,12 @@ export function createStudioUvOverlay(options: {
      */
     async refresh() {
       const current = ++request
+      const isCurrent = () => current === request
       const context = untrack(options.context)
       const found = context
-        ? await loadUvModels(context, untrack(options.path)).catch(() => [])
+        ? await loadUvModels(context, untrack(options.path), isCurrent).catch(() => [])
         : []
-      if (current !== request) return false
+      if (!isCurrent()) return false
       setModels(found)
       return true
     },

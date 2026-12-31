@@ -123,6 +123,23 @@ describe('the UVs over a texture', () => {
     expect(draws({ face: 'up', materialInstance: null })).toBe(true)
   })
 
+  it('leaves the files unparsed when a newer lookup took over', async () => {
+    const source = { ...context([pig]), parseJsonc: vi.fn((text: string) => JSON.parse(text)) }
+    const [overlay, dispose] = createRoot(end => [
+      createStudioUvOverlay({
+        path: () => 'RP/textures/entity/pig.png',
+        context: () => source,
+        size: () => ({ width: 16, height: 16 })
+      }),
+      end
+    ])
+    expect(await Promise.all([overlay.refresh(), overlay.refresh()])).toEqual([false, true])
+    flush()
+    expect(overlay.models().map(model => model.label)).toEqual(['pig'])
+    expect(source.parseJsonc).toHaveBeenCalledOnce()
+    dispose()
+  })
+
   it('names shared texels once and picks between models', async () => {
     const source = context(
       [pig, lamp, owner('clientEntity', 'RP/entity/ghost.json', 'geometry.ghost', null)],

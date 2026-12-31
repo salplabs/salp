@@ -159,10 +159,12 @@ export function TextureStudio(props: { model: TexturePaneModel }) {
   createEffect(path, file => {
     void studio.biome.refresh(false, file).finally(() => setTintKnown(true))
   })
+  const context = createMemo(() => snapshot().context)
+  const isIndexReady = createMemo(() => context()?.indexReady?.())
   // Which models draw it comes from the index too; a saved definition can change that.
   createEffect(
-    () => [path(), snapshot().context, snapshot().context?.indexReady?.()] as const,
-    ([, context]) => {
+    () => ({ path: path(), context: context(), isIndexReady: isIndexReady() }),
+    ({ context }) => {
       void studio.uv.refresh().then(isLatest => {
         if (isLatest) setModelsKnown(true)
       })

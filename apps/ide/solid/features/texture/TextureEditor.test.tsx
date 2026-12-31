@@ -123,7 +123,7 @@ it('preserves the alpha byte when editing only a swatch hue', () => {
   view.unmount()
 })
 
-async function openTexture() {
+async function openTexture(services = {}) {
   const store = new EditorResourceRegistry()
   cleanup.push(() => store.clear())
   const path = 'RP/textures/blocks/test.tga'
@@ -135,7 +135,7 @@ async function openTexture() {
   const bytes = await encodeImageBytes(path, image)
   const resource = acquireTextureResource(path, store, { readBytes: async () => bytes })
   const source = testTextureSource(
-    { path, context: { readBytes: async () => bytes } as never },
+    { path, context: { readBytes: async () => bytes, ...services } as never },
     resource.resource
   )
   cleanup.push(() => {
@@ -391,4 +391,23 @@ it.each([
   const view = render(() => <TextureEditor model={source.model} />)
   cleanup.push(view.unmount)
   await opens(() => (screen.queryByLabelText('New layer') ? null : 'closed'))
+})
+
+it('looks for the models of a texture once, however often it is edited', async () => {
+  const requestModelAssets = vi.fn(async () => ({ seedIdentifiers: [], owners: [] }))
+  const { view, source } = await openTexture({
+    requestModelAssets,
+    requestLightningFind: async () => [],
+    readText: async () => '{}',
+    parseJsonc: async () => ({})
+  })
+  const publications = vi.fn()
+  cleanup.push(source.model.subscribe(publications))
+  source.handle()!.capabilities!.texture!.flip!('horizontal')
+  await source.handle()!.flush!()
+  await settledTick()
+  flush()
+  expect(publications).toHaveBeenCalled()
+  expect(requestModelAssets).toHaveBeenCalledOnce()
+  view.unmount()
 })
