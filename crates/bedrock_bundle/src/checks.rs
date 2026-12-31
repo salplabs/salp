@@ -10,6 +10,17 @@ const URLS: [&str; 2] = ["file:///data/", "/data/"];
 
 /// What a shape of a block, and one of its boxes, can have.
 const SHAPE_MEMBERS: &[&str] = &["like", "move", "textures", "textureSize", "boxes"];
+/// `sides` stands for the first four.
+const FACES: &[&str] = &["north", "east", "south", "west", "up", "down", "sides"];
+/// The members of shapes and boxes that are lists of so many numbers.
+const NUMBER_LISTS: &[(&str, &[usize], &str)] = &[
+    ("move", &[3], "three numbers"),
+    ("textureSize", &[2], "two numbers"),
+    ("box", &[6], "six numbers"),
+    ("rotation", &[3], "three numbers"),
+    ("around", &[3], "three numbers"),
+    ("unfold", &[2, 5], "two or five numbers"),
+];
 const BOX_MEMBERS: &[&str] = &[
     "box", "texture", "faces", "unfold", "mirror", "grow", "inside", "rotation", "around",
 ];
@@ -241,6 +252,15 @@ impl Authored {
             if shape.get("bones").is_some() {
                 continue;
             }
+            if shape.get("boxes").is_none() && shape.get("like").is_none() {
+                error(shape, "a shape needs `boxes` or `like`".into());
+            }
+            if let Some(boxes) = shape
+                .get("boxes")
+                .filter(|boxes| boxes.as_array().is_none())
+            {
+                error(boxes, "write `boxes` as a list".into());
+            }
             let boxes = shape.get("boxes").and_then(JsonNode::as_array);
             let boxes: Vec<_> = boxes.into_iter().flat_map(|boxes| boxes.iter()).collect();
             let known = std::iter::once((shape, SHAPE_MEMBERS))
@@ -253,11 +273,37 @@ impl Authored {
                     }
                 }
             }
+            let numbers = |node: JsonNode<'_>| {
+                let list = node.as_array()?;
+                let numbers = list.iter().filter_map(JsonNode::as_f64).count();
+                (numbers == list.iter().count()).then_some(numbers)
+            };
+            for (name, wanted, message) in NUMBER_LISTS {
+                for node in std::iter::once(shape).chain(boxes.iter().copied()) {
+                    let list = node.get(name);
+                    if let Some(list) = list
+                        .filter(|list| !numbers(*list).is_some_and(|found| wanted.contains(&found)))
+                    {
+                        error(list, format!("write `{name}` as {message}"));
+                    }
+                }
+            }
             for node in boxes {
-                let sides = node.get("box").and_then(JsonNode::as_array);
-                if sides.is_none_or(|sides| sides.iter().filter_map(JsonNode::as_f64).count() != 6)
-                {
-                    error(node, "write `box` as six numbers".into());
+                if node.get("box").is_none() {
+                    error(node, "a box needs its size in `box`".into());
+                }
+                let Some(faces) = node.get("faces") else {
+                    continue;
+                };
+                let Some(named) = faces.as_object() else {
+                    error(faces, "write `faces` as an object".into());
+                    continue;
+                };
+                for (name, face) in named.iter() {
+                    if !FACES.contains(&name) {
+                        let known = FACES.join(", ");
+                        error(face, format!("a box has no face `{name}`, only {known}"));
+                    }
                 }
             }
             let (mut base, mut steps) = (shape, 0);
@@ -467,6 +513,21 @@ mod tests {
             (r#"{"texture": "a"}"#, "a shape has no `texture`"),
             (r#"{"boxes": [{"box": [0, 0, 0, 1, 1]}]}"#, "six numbers"),
             (r#"{"boxes": [{"size": 1}]}"#, "a shape has no `size`"),
+            (r#"{"boxes": [{"texture": "a"}]}"#, "needs its size"),
+            (
+                r#"{"boxes": {"box": [0, 0, 0, 1, 1, 1]}}"#,
+                "`boxes` as a list",
+            ),
+            (r#"{"textures": {"*": "a"}}"#, "needs `boxes` or `like`"),
+            (r#"{"like": "cube", "move": 1}"#, "`move` as three numbers"),
+            (
+                r#"{"boxes": [{"box": [0, 0, 0, 1, 1, 1], "faces": {"top": null}}]}"#,
+                "no face `top`",
+            ),
+            (
+                r#"{"boxes": [{"box": [0, 0, 0, 1, 1, 1], "faces": []}]}"#,
+                "`faces` as an object",
+            ),
             (r#"{"like": "b"}"#, "no shape has this name"),
             (r#"{"like": "geo"}"#, "like another shape"),
             (r#"{"like": "a"}"#, "like another shape"),
