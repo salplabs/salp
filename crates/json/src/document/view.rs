@@ -259,6 +259,13 @@ impl<'d> JsonNode<'d> {
         Some(node)
     }
 
+    /// The name of this value, if it is an object member. Its key is the node
+    /// before it, and no value ends in a key.
+    pub fn name(self) -> Option<JsonKey<'d>> {
+        let node = JsonNode::new(self.doc, NodeId(self.id.0.checked_sub(1)?));
+        (node.kind() == JsonKind::Key).then_some(JsonKey { node })
+    }
+
     /// Nodes in this subtree, itself included. A subtree is contiguous: its
     /// nodes are `id..id + subtree_len`, laid out alike for identical text.
     #[inline]

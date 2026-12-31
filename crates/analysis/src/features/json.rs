@@ -472,9 +472,7 @@ fn embedded_completion(
                 .as_ref()
                 .is_some_and(|capabilities| capabilities.contains("render-controller"));
             if let Some(json) = snapshot.json_document().filter(|_| render_controller) {
-                if let (Some(pointer), Some(root)) =
-                    (entry.embedded.pointer(json), json.root_value())
-                {
+                if let (Some(pointer), Some(root)) = (entry.embedded.pointer(json), json.root()) {
                     let decoded = &entry.embedded.decoded;
                     let at = entry
                         .embedded
@@ -489,7 +487,7 @@ fn embedded_completion(
                     let project_index = analysis.project_index_handle(request.uri);
                     crate::render_controller_names::complete_render_controller_names(
                         &mut items,
-                        &root,
+                        root,
                         &pointer,
                         project_index.as_deref(),
                         typed,
