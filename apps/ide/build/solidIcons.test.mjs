@@ -443,3 +443,16 @@ test('production bundles the device page glyphs', () => {
   for (const name of ['i-lucide-tag', 'i-lucide-layers'])
     assert.ok(output.includes(`virtual:salp-solid-glyph/${name}`), name)
 })
+
+test('bundles glyphs in a checkout below a folder that is skipped inside of it', () => {
+  const directory = realpathSync(mkdtempSync(join(tmpdir(), 'salp-solid-icons-')))
+  onTestFinished(() => rmSync(directory, { recursive: true, force: true }))
+  const fixture = join(directory, '.cache/apps/ide')
+  mkdirSync(join(fixture, 'solid'), { recursive: true })
+  writeFileSync(join(fixture, 'package.json'), '{"type":"module"}')
+  symlinkSync(join(root, 'node_modules'), join(fixture, 'node_modules'), 'dir')
+  const plugin = solidIcons({ root: fixture })
+  const source = '<Icon name="move-horizontal" />'
+  assert.ok(plugin.transform(source, join(fixture, 'solid/View.tsx'))?.code.includes('glyph/'))
+  assert.equal(plugin.transform(source, join(fixture, 'solid/dist/View.tsx')), undefined)
+})
