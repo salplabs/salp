@@ -19,6 +19,15 @@ import {
   reuseFeatureCompositeProbe
 } from '~/workbench/editor/featureTabTestFixtures'
 
+/** Where the user is. An opening may only take the focus if this is still the same. */
+const user = vi.hoisted(() => ({ place: 'tab' }))
+vi.mock('~/workbench/editor/openingFocus', () => ({
+  claimFocus() {
+    const { place } = user
+    return () => user.place === place
+  }
+}))
+
 const toastAdd = vi.hoisted(() => vi.fn())
 vi.mock('~/composables/useToast', () => ({ useToast: () => ({ add: toastAdd }) }))
 
@@ -1239,6 +1248,45 @@ it('stops preserving focus once a later open or tab choice supersedes the previe
     f.openers.selectTab(() => {})
     expect(f.openers.preservesFocus()).toBe(false)
     await third
+  } finally {
+    await f.documents.dispose()
+  }
+})
+
+it.each(['new', 'open'] as const)(
+  'leaves the focus where the user went while a %s file was read',
+  async state => {
+    const f = routingFixture()
+    user.place = 'tab'
+    try {
+      if (state === 'open')
+        f.documents.open({ path: 'a.txt', content: 'a', preview: false, activate: false })
+      const opening = f.openers.openExplorerFile('a.txt', { preview: false })
+      expect(f.openers.preservesFocus()).toBe(false)
+      user.place = 'palette'
+      expect(f.openers.preservesFocus()).toBe(true)
+      await opening
+      expect(f.documents.activeTab()?.path).toBe('a.txt')
+      expect(f.focusEditor).not.toHaveBeenCalled()
+      // Afterwards nothing is held any more, so choosing a tab takes the focus as always.
+      expect(f.openers.preservesFocus()).toBe(false)
+    } finally {
+      await f.documents.dispose()
+    }
+  }
+)
+
+it('gives the focus only to the newest of two files that open at once', async () => {
+  const f = routingFixture()
+  try {
+    const first = f.openers.openExplorerFile('a.txt', { preview: false })
+    // The user goes on and opens another one from there: the first no longer counts.
+    user.place = 'explorer'
+    const second = f.openers.openExplorerFile('b.txt', { preview: false })
+    expect(f.openers.preservesFocus()).toBe(false)
+    await Promise.all([first, second])
+    expect(f.documents.activeTab()?.path).toBe('b.txt')
+    expect(f.focusEditor).toHaveBeenCalledOnce()
   } finally {
     await f.documents.dispose()
   }

@@ -14,6 +14,15 @@ import { EditorResourceRegistry } from '../resources/editorResourceStore'
 import { TabHost } from './tabHost'
 import { useTabSession } from './useTabSession'
 
+/** Where the user is. An opening may only take the focus if this is still the same. */
+const user = vi.hoisted(() => ({ place: 'tab' }))
+vi.mock('~/workbench/editor/openingFocus', () => ({
+  claimFocus() {
+    const { place } = user
+    return () => user.place === place
+  }
+}))
+
 const owners: ReturnType<typeof createLifetime>[] = []
 afterEach(() => {
   for (const owner of owners.splice(0).reverse()) owner.dispose()
@@ -360,6 +369,27 @@ describe('native pane resource ownership', () => {
       }
     }
   )
+
+  it('leaves the focus where the user went while the editor loaded', async () => {
+    const host = createHost()
+    const tab = createFileTab({ id: 'late', path: 'one.txt', documentId: 'one' })
+    const [handle, attach] = createSignal<EditorPaneHandle | null>(null)
+    const focusEditor = vi.fn()
+    const pane = await mountPane(host, tab, actions, handle)
+    try {
+      pane.handle.focusEditor?.()
+      user.place = 'palette'
+      attach({ focusEditor })
+      await whenSettled()
+      expect(focusEditor).not.toHaveBeenCalled()
+      // That was only about this opening. Choosing the tab again takes the focus.
+      pane.handle.focusEditor?.()
+      expect(focusEditor).toHaveBeenCalledOnce()
+    } finally {
+      pane.unmount()
+      await host.clear()
+    }
+  })
 
   it('rejects captured actions after same-id replacement and activation disposal', async () => {
     const captured: Array<EditorPaneActionBridge['emit']> = []

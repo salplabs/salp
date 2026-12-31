@@ -9,6 +9,7 @@ import type {
   EditorPaneServices
 } from '~/workbench/editor/editorRegistry'
 import type { TabHost } from '~/workbench/editor/tabHost'
+import { claimFocus } from '~/workbench/editor/openingFocus'
 import { useTabSession } from '~/workbench/editor/useTabSession'
 import { paneViewState } from '~/workbench/editor/paneViewState'
 import { useEditorSessionBinding } from '~/workbench/editor/editorSessionContext'
@@ -143,7 +144,7 @@ export function createWorkbenchPane(input: WorkbenchPaneInput): EditorPaneHandle
         })
     }
   )
-  let pendingFocus: string | null = null
+  let pendingFocus: { key: string; mayFocus: () => boolean } | null = null
   let pendingReveal: {
     key: string
     host: TabHost
@@ -166,10 +167,11 @@ export function createWorkbenchPane(input: WorkbenchPaneInput): EditorPaneHandle
     }),
     ({ nativeHandle, key, host, focused }) => {
       // Leaving a tab before its editor loads drops the request, so previewing it later keeps focus.
-      if (pendingFocus !== key) pendingFocus = null
-      if (nativeHandle && pendingFocus === key) {
+      if (pendingFocus?.key !== key) pendingFocus = null
+      if (nativeHandle && pendingFocus) {
+        const { mayFocus } = pendingFocus
         pendingFocus = null
-        if (focused) nativeHandle.focusEditor?.()
+        if (focused && mayFocus()) nativeHandle.focusEditor?.()
       }
       const reveal = pendingReveal
       if (reveal) {
@@ -215,7 +217,7 @@ export function createWorkbenchPane(input: WorkbenchPaneInput): EditorPaneHandle
     },
     focusEditor() {
       const current = handle()
-      if (!current) pendingFocus = untrack(key)
+      if (!current) pendingFocus = { key: untrack(key), mayFocus: claimFocus() }
       else if (current.focusEditor) current.focusEditor()
       else untrack(() => input.binding.elements())?.pane.focus()
     },

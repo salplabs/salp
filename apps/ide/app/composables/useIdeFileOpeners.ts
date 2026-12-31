@@ -24,6 +24,7 @@ import type { useIdePanels } from './useIdePanels'
 import type { useLanguageService } from './useLanguageService'
 import type { useProjectWorkspace } from './useProjectWorkspace'
 import { sameDocumentPath } from '~/workbench/editor/documentIdentity'
+import { claimFocus } from '~/workbench/editor/openingFocus'
 import type { FeatureTabEditorChoice } from '~/workbench/editor/featureTabMenuTypes'
 import type { OpenedFileStore } from '~/utils/openedFiles'
 import { parseVanillaResourcePath } from '@salpland/ide-runtime/vanilla-resource'
@@ -90,8 +91,8 @@ export function useIdeFileOpeners(options: IdeFileOpenersOptions) {
   const toast = useToast()
   const { workspace, documents, panels, editor } = options
   let activationRequest = 0
-  /** The request whose tab activations must not move focus into the editor. */
-  let focusPreservingRequest: number | null = null
+  /** The open under way, and whether the tab that it activates may take the focus. */
+  let opening: { request: number; mayFocus: () => boolean } | null = null
   const fileOwner = (path?: string) =>
     path && options.openedFiles?.has(path) ? options.openedFiles.owner : workspace.currentProject()
 
@@ -205,7 +206,11 @@ export function useIdeFileOpeners(options: IdeFileOpenersOptions) {
   }
 
   /** Explicit "Open With": run the named contributed opener. */
-  async function openWith(openerId: string, path: string, request: OpenWithOptions = {}) {
+  function openWith(openerId: string, path: string, request?: OpenWithOptions) {
+    return withFocusPolicy({}, () => runOpener(openerId, path, request))
+  }
+
+  async function runOpener(openerId: string, path: string, request: OpenWithOptions = {}) {
     if (isExtensionOpener(openerId)) {
       if (!(await openWithExtension(openerId, path)))
         throw new Error(`No file opener registered for ${openerId}`)
@@ -311,7 +316,7 @@ export function useIdeFileOpeners(options: IdeFileOpenersOptions) {
   ): Promise<string | null> {
     await whenSettled()
     if (!isCurrent()) return null
-    if (!openOptions.preserveFocus) editor()?.focusEditor?.()
+    if (!openOptions.preserveFocus && !preservesFocus()) editor()?.focusEditor?.()
     return id
   }
 
@@ -445,7 +450,12 @@ export function useIdeFileOpeners(options: IdeFileOpenersOptions) {
         { beside: openOptions.beside }
       )
       await whenSettled()
-      if (isCurrent() && openOptions.activate !== false && !openOptions.preserveFocus)
+      if (
+        isCurrent() &&
+        openOptions.activate !== false &&
+        !openOptions.preserveFocus &&
+        !preservesFocus()
+      )
         editor()?.focusEditor?.()
     } catch (error) {
       if (isCurrent()) host.fail('Could not open file', error)
@@ -642,22 +652,29 @@ export function useIdeFileOpeners(options: IdeFileOpenersOptions) {
     return isCurrent() ? openedTabId(path, openOptions) : null
   }
 
-  /** Holds focus for an open that asked to preserve it, until the tab it activated has settled. */
+  /** Decides about the focus for one open, until the tab that it activated has settled. */
   async function withFocusPolicy<T>(
-    openOptions: ExplorerOpenOptions,
-    opening: Promise<T>
+    { preserveFocus, activate }: ExplorerOpenOptions,
+    open: () => Promise<T>
   ): Promise<T> {
-    if (!openOptions.preserveFocus) return opening
+    if (activate === false && !preserveFocus) return open()
+    const mayFocus = preserveFocus ? () => false : claimFocus()
+    const result = open()
     // The open claimed its request synchronously; effects of a tab it activated have yet to flush.
-    const request = activationRequest
-    focusPreservingRequest = request
+    const current = { request: activationRequest, mayFocus }
+    opening = current
     try {
-      const result = await opening
+      await result
       await whenSettled()
-      return result
+      return await result
     } finally {
-      if (focusPreservingRequest === request) focusPreservingRequest = null
+      if (opening === current) opening = null
     }
+  }
+
+  /** Whether the tab activating now belongs to an open that leaves the focus alone. */
+  function preservesFocus(): boolean {
+    return opening?.request === activationRequest && !opening.mayFocus()
   }
 
   async function openExplorerFile(
@@ -671,11 +688,11 @@ export function useIdeFileOpeners(options: IdeFileOpenersOptions) {
         !openOptions.forceText && !openOptions.editorType && extensionDefaultOpener(path)
       if (claimed) {
         if (openOptions.activate !== false) beginForegroundOpen()
-        await withFocusPolicy(openOptions, openWithExtension(claimed.id, path))
+        await withFocusPolicy(openOptions, () => openWithExtension(claimed.id, path))
         return
       }
       const origin = currentLocation()
-      const id = await withFocusPolicy(openOptions, openExplorerFileResult(path, openOptions))
+      const id = await withFocusPolicy(openOptions, () => openExplorerFileResult(path, openOptions))
       if (
         id &&
         isCurrent() &&
@@ -739,7 +756,7 @@ export function useIdeFileOpeners(options: IdeFileOpenersOptions) {
     const previous = documents.groupStore.getActiveTab()?.id
     const origin = currentLocation()
     // Choosing a tab focuses its editor even while a preview is still loading.
-    focusPreservingRequest = null
+    opening = null
     select()
     const target = currentLocation()
     if (previous !== documents.groupStore.getActiveTab()?.id && target)
@@ -830,8 +847,7 @@ export function useIdeFileOpeners(options: IdeFileOpenersOptions) {
   return {
     navigation,
     selectTab,
-    /** Whether the tab activating now belongs to an open that leaves focus alone. */
-    preservesFocus: () => focusPreservingRequest === activationRequest,
+    preservesFocus,
     beginForegroundOpen,
     // Cold path metadata only: opening a large file picker never reads JSON source.
     fileEditorChoices: (path: string): FeatureTabEditorChoice[] =>
