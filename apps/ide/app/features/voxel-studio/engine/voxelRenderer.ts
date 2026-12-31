@@ -712,6 +712,11 @@ export async function createVoxelRenderer(options: {
     if (!recovering) frames.request()
   }
 
+  /** Gives up memory that the next frame takes again, for a view that nobody sees. */
+  function rest() {
+    if (!recovering) pass.rest?.()
+  }
+
   function dispose() {
     if (disposed) return
     disposed = true
@@ -756,6 +761,7 @@ export async function createVoxelRenderer(options: {
     screenRay,
     nearestHandle,
     requestRender,
+    rest,
     dispose
   }
 }

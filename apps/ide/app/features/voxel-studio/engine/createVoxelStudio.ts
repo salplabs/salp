@@ -1133,6 +1133,8 @@ export function createVoxelStudio(options: {
     canvas,
     viewport,
     ready,
+    /** For a view that nobody sees. The next frame takes the memory again. */
+    rest: () => renderer?.rest(),
     stats,
     hover,
     hint,

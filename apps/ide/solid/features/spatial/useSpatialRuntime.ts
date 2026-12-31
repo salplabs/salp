@@ -7,8 +7,10 @@ import {
   onCleanup,
   onSettled,
   untrack,
+  useContext,
   snapshot as commandSnapshot
 } from 'solid-js'
+import { ViewShown } from '@salpland/ui'
 import { type EditorPanelCommands } from '@salpland/ui/editor-panel-model'
 import { createEditorPanelLayout } from '../../../app/workbench/panels/createEditorPanelLayout'
 import {
@@ -190,6 +192,9 @@ function createSpatialRuntime(model: SpatialPaneModel) {
     })
   )
   jigsaw?.attach(studio)
+  createEffect(useContext(ViewShown), isShown => {
+    if (!isShown) studio.rest()
+  })
   const [iconRevision, setIconRevision] = createSignal(0)
   // Icon promises can resolve to a fallback before the catalog is available.
   // Publish invalidation after clearing so stable rows retry against fresh data. An edit elsewhere in

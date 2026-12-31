@@ -46,6 +46,7 @@ const shape = vi.fn(() => ({
 let loseDevice: () => void
 const duringOpen = vi.fn<() => void>()
 const releasePass = vi.fn()
+const restPass = vi.fn()
 vi.mock('@salpland/pyrosome/world', async importOriginal => ({
   ...(await importOriginal<typeof import('@salpland/pyrosome/world')>()),
   openWorld: async (_canvas: HTMLCanvasElement, lost: () => void) => {
@@ -55,6 +56,7 @@ vi.mock('@salpland/pyrosome/world', async importOriginal => ({
       maxLayers: 4,
       shape,
       end() {},
+      rest: restPass,
       dispose: releasePass
     }
   }
@@ -153,6 +155,7 @@ describe('voxel renderer model batching', () => {
     renderer?.dispose()
     shape.mockClear()
     releasePass.mockClear()
+    restPass.mockClear()
     renderer = undefined
     terrainCalls.sections.clear()
     terrainCalls.removed.length = 0
@@ -202,6 +205,15 @@ describe('voxel renderer model batching', () => {
     render.dispose()
     await vi.waitFor(() => expect(releasePass).toHaveBeenCalledTimes(2))
     expect(shape).toHaveBeenCalledOnce()
+  })
+
+  it('gives up the memory of its frames, but not of a device that is gone', async () => {
+    const render = await create()
+    render.rest()
+    expect(restPass).toHaveBeenCalledOnce()
+    loseDevice()
+    render.rest()
+    expect(restPass).toHaveBeenCalledOnce()
   })
 
   it('projects all handles with one layout read and keeps zoom rays independent', async () => {
