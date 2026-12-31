@@ -30,6 +30,10 @@ import { decodeResponseFrame, encodeRequestFrame, ownedBuffer } from './serviceF
  *     12  u32  start line, start character, end line, end character
  *     28  u32  bytes of text
  *
+ * A text of more than {@link LARGE} characters goes along as a string instead, and has the size
+ * {@link AS_STRING}. The page copies it several times faster than it encodes it, which the worker
+ * does then.
+ *
  * A completion has the kind and the character of its trigger in place of the end. The worker
  * pushes what the server says without being asked, and how much it has done.
  */
@@ -55,6 +59,12 @@ const NAMED = 128
 /** Kept between turns. A larger buffer was for a file that opened, and is let go. */
 const KEPT = 4096
 
+const LARGE = 1 << 16
+const AS_STRING = 0xffff_ffff
+
+/** The commands of a turn, and their large texts in the same order, if there are any. */
+type PortCommands = ArrayBuffer | { readonly buffer: ArrayBuffer; readonly texts: string[] }
+
 /** `settled` and `synced` count since the port opened, so an answer can speak for several. */
 type PortReply =
   | {
@@ -78,6 +88,7 @@ class PortLink implements LspLink {
   #bytes = new Uint8Array(KEPT)
   #view = new DataView(this.#bytes.buffer)
   #length = 0
+  #texts: string[] = []
   /** Messages, without what only this port understands. */
   #sent = 0
   #settled = 0
@@ -202,9 +213,10 @@ class PortLink implements LspLink {
     text: string
   ): void {
     const at = this.#length
+    const isLarge = text.length > LARGE
     if (!at) queueMicrotask(this.#flush)
     let end = at + HEADER
-    this.#reserve(end + 3 * text.length)
+    this.#reserve(isLarge ? end : end + 3 * text.length)
     const view = this.#view
     view.setUint32(at, kind | (lane << 8), true)
     view.setUint32(at + 4, document, true)
@@ -213,9 +225,14 @@ class PortLink implements LspLink {
     view.setUint32(at + 16, b, true)
     view.setUint32(at + 20, c, true)
     view.setUint32(at + 24, d, true)
-    const { written } = text ? encoder.encodeInto(text, this.#bytes.subarray(end)) : { written: 0 }
-    view.setUint32(at + 28, written, true)
-    end += written
+    if (isLarge) {
+      this.#texts.push(text)
+      view.setUint32(at + 28, AS_STRING, true)
+    } else if (text) {
+      const { written } = encoder.encodeInto(text, this.#bytes.subarray(end))
+      view.setUint32(at + 28, written, true)
+      end += written
+    } else view.setUint32(at + 28, 0, true)
     this.#length = end
   }
 
@@ -229,7 +246,9 @@ class PortLink implements LspLink {
 
   readonly #flush = (): void => {
     const length = this.#length
+    const texts = this.#texts
     this.#length = 0
+    if (texts.length) this.#texts = []
     if (this.#isStopped) return
     const { buffer } = this.#bytes.slice(0, length)
     if (this.#bytes.length > KEPT) {
@@ -241,8 +260,10 @@ class PortLink implements LspLink {
       this.#isIdle = false
       this.#watchdog.sending(true)
     }
-    this.port.postMessage(buffer, [buffer])
+    const commands: PortCommands = texts.length ? { buffer, texts } : buffer
+    this.port.postMessage(commands, [buffer])
   }
+
   readonly #receive = ({ data }: MessageEvent<PortReply>): void => {
     if (this.#isStopped) return
     if ('error' in data) return this.#fail(new Error(data.error))
@@ -337,17 +358,20 @@ export function serveEditorPort(
     return bytes
   }
 
-  port.onmessage = ({ data }: MessageEvent<ArrayBuffer>) => {
-    const bytes = new Uint8Array(data)
-    const view = new DataView(data)
+  port.onmessage = ({ data }: MessageEvent<PortCommands>) => {
+    const { buffer, texts } = data instanceof ArrayBuffer ? { buffer: data, texts: [] } : data
+    const bytes = new Uint8Array(buffer)
+    const view = new DataView(buffer)
+    let large = 0
     for (let at = 0; at < bytes.length;) {
       const kind = bytes[at]!
       const lane = bytes[at + 1]!
       const document = view.getUint32(at + 4, true)
       const value = view.getUint32(at + 8, true)
       const from = at + HEADER
-      const next = from + view.getUint32(at + 28, true)
-      const text = bytes.subarray(from, next)
+      const size = view.getUint32(at + 28, true)
+      const next = size === AS_STRING ? from : from + size
+      const text = size === AS_STRING ? encoder.encode(texts[large++]) : bytes.subarray(from, next)
       // The engine has version or request and the range in the same order, before the length.
       const header = bytes.subarray(at + 8, at + 28)
       at = next

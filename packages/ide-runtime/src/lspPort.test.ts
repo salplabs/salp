@@ -234,6 +234,33 @@ it('sends an edit as one small buffer, without a promise and without a timer of 
   link.stop(new Error('done'))
 })
 
+it('leaves large texts to the worker to encode, in order with all others', async () => {
+  const engine = new Engine()
+  const { link, channel } = throughPort(engine)
+  const [a, b] = uris as [string, string]
+  const large = 'ü😀 a'.repeat(20_000)
+  const encode = vi.spyOn(TextEncoder.prototype, 'encodeInto')
+  json(link, 'textDocument/didOpen', { textDocument: { uri: a, version: 1, text: large } })
+  json(link, 'textDocument/didOpen', { textDocument: { uri: b, version: 1, text: '' } })
+  link.edit(a, 2, range(0, 0), '1')
+  link.edit(b, 2, range(0, 0), large)
+  link.edit(a, 3, range(1, 1), large)
+  link.edit(b, 3, range(0, 0), '2')
+  await link.barrier.wait()
+  expect(channel.port1.sent).toHaveLength(1)
+  for (const [text] of encode.mock.calls) expect(text.length).toBeLessThan(200)
+  expect(engine.texts.get(a) === '1' + large + large).toBe(true)
+  expect(engine.texts.get(b) === '2' + large).toBe(true)
+
+  // The next turn has none of them left.
+  link.edit(b, 4, range(0, 0), '3')
+  await link.barrier.wait()
+  expect(channel.port1.sent.at(-1)).toBeInstanceOf(ArrayBuffer)
+  expect(engine.texts.get(b) === '32' + large).toBe(true)
+  encode.mockRestore()
+  link.stop(new Error('done'))
+})
+
 it('takes 33 bytes for a letter', () => {
   const posted: number[] = []
   const channel = new TestMessageChannel()
