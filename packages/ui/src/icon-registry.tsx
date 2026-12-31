@@ -1,4 +1,4 @@
-import { createContext, createSignal, untrack, useContext, type ParentProps } from 'solid-js'
+import { createContext, createSignal, useContext, type ParentProps } from 'solid-js'
 import { builtinIcon, normalizeIconName, type IconData } from './icons'
 
 export type { IconData } from './icons'
@@ -11,10 +11,8 @@ export type IconCollection = {
   icons: Readonly<Record<string, IconData | string>>
 }
 export type IconRegistry = {
-  /** Reactive: an icon that loads or changes later updates whoever resolved it. */
+  /** Reactive: a missing icon starts to load, and one that loads or changes updates whoever resolved it. */
   resolve(name: string): Readonly<IconData> | undefined
-  /** Resolve a name from the host's local assets; concurrent requests share work. */
-  load?(name: string): Promise<Readonly<IconData> | undefined>
   /** Register a local collection. Disposal restores any icons it temporarily replaced. */
   register(collection: IconCollection): () => void
 }
@@ -31,16 +29,38 @@ export function createIconRegistry(
 ): IconRegistry {
   const icons = new Map<string, Array<{ owner: object; icon: Readonly<IconData> }>>()
   const loaded = new Map<string, Readonly<IconData>>()
-  const pending = new Map<string, Promise<Readonly<IconData> | undefined>>()
+  const pending = new Set<string>()
   const [revision, setRevision] = createSignal(0, { ownedWrite: true })
   const changed = () => {
     setRevision(value => value + 1)
+  }
+  /** Apart from `revision`, so that an icon that loads only reaches those that miss one. */
+  const [arrivals, setArrivals] = createSignal(0, { ownedWrite: true })
+  async function load(name: string) {
+    if (pending.has(name)) return
+    pending.add(name)
+    try {
+      // Not while whoever misses the icon still runs.
+      await undefined
+      const icon = await options.load!(name)
+      if (!icon) return
+      loaded.set(name, Object.freeze({ ...icon }))
+      setArrivals(value => value + 1)
+    } catch {
+      // The icon stays missing, and the next one with its name tries again.
+    } finally {
+      pending.delete(name)
+    }
   }
   const registry: IconRegistry = {
     resolve(name) {
       revision()
       const key = normalizeIconName(name)
-      return icons.get(key)?.at(-1)?.icon ?? builtinIcon(key) ?? loaded.get(key)
+      const known = icons.get(key)?.at(-1)?.icon ?? builtinIcon(key) ?? loaded.get(key)
+      if (known || !options.load) return known
+      arrivals()
+      void load(key)
+      return undefined
     },
     register(collection) {
       const prefix = collection.prefix.trim().toLowerCase()
@@ -79,30 +99,6 @@ export function createIconRegistry(
       }
     }
   }
-  if (options.load)
-    registry.load = name => {
-      const key = normalizeIconName(name)
-      const existing = untrack(() => registry.resolve(key))
-      if (existing) return Promise.resolve(existing)
-      const inFlight = pending.get(key)
-      if (inFlight) return inFlight
-      const request = Promise.resolve()
-        .then(() => options.load!(key))
-        .then(icon => {
-          if (icon) {
-            const data = Object.freeze({ ...icon })
-            loaded.set(key, data)
-            changed()
-            return data
-          }
-          return undefined
-        })
-        .finally(() => {
-          if (pending.get(key) === request) pending.delete(key)
-        })
-      pending.set(key, request)
-      return request
-    }
   for (const collection of collections) registry.register(collection)
   return registry
 }

@@ -1,4 +1,4 @@
-import { children, createEffect, createMemo, createUniqueId, omit, Show, untrack } from 'solid-js'
+import { children, createMemo, createUniqueId, omit, Show, untrack } from 'solid-js'
 import type { JSX } from '@solidjs/web'
 import { Progress as UiProgress, ProgressIndicator, ProgressTrack } from '@ui-sdk/solid/progress'
 import { callEvent } from './events'
@@ -70,15 +70,9 @@ function draw(body: string) {
 
 export function Icon(props: IconProps) {
   const registry = useIconRegistry()
-  const name = createMemo(() => normalizeIconName(props.name))
-  const glyph = createMemo(() => (registry ? registry.resolve(name()) : builtinIcon(name())))
-  if (registry?.load)
-    createEffect(
-      () => (glyph() ? null : name()),
-      missing => {
-        if (missing) registry.load!(missing).catch(() => {})
-      }
-    )
+  const glyph = createMemo(() =>
+    registry ? registry.resolve(props.name) : builtinIcon(props.name)
+  )
   const label = () => props.label ?? props['aria-label']
   const iconStyle = (): JSX.HTMLAttributes<HTMLSpanElement>['style'] => {
     const { value } = iconSize(props.size)
@@ -97,7 +91,7 @@ export function Icon(props: IconProps) {
       class={classes(primitiveStyles.ICON, props.class)}
       style={iconStyle()}
       data-slot="icon"
-      data-icon={name()}
+      data-icon={normalizeIconName(props.name)}
       data-size={iconSize(props.size).name}
       data-missing={glyph() ? undefined : true}
       role={props.role ?? (label() ? 'img' : undefined)}
