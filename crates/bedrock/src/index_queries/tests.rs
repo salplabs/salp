@@ -961,6 +961,14 @@ fn loot_tables_named_by_any_loot_table_field_are_used() {
 }
 
 #[test]
+fn only_images_can_change_what_a_texture_set_names() {
+    let need = crate::index_facts::inventory_need(Some("textureSet"));
+    assert!(need.reads("RP/textures/a.png"));
+    assert!(!need.reads("RP/texts/en_US.lang"));
+    assert!(!need.reads("BP/loot_tables/a.json"));
+}
+
+#[test]
 fn texture_set_reference_survives_an_image_with_the_same_stem() {
     let mut db = IndexDatabase::default();
     let owner = "RP/entity/cow.json";

@@ -320,10 +320,10 @@ impl LightningRule {
         let mut need = InventoryNeed::None;
         for transform in &self.transform {
             let step = match transform {
-                Transform::WithExtension { extensions, .. } => extension_need(extensions),
+                Transform::WithExtension { extensions, .. }
+                | Transform::ResolveRelativeToFile { extensions } => extension_need(extensions),
                 // Relative imports can name arbitrary files outside scripts/.
                 Transform::ResolveScriptImport => InventoryNeed::All,
-                Transform::ResolveRelativeToFile { .. } => InventoryNeed::All,
                 _ => InventoryNeed::None,
             };
             need = need.union(step);
