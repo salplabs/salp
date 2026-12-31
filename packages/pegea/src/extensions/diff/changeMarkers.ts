@@ -255,7 +255,7 @@ class ChangeCard {
       this.#place(change)
     this.#describe(change, index)
     const removed = this.#removed
-    if (removed?.from !== oldFrom || removed.to !== oldTo) {
+    if (removed?.base !== base || removed.from !== oldFrom || removed.to !== oldTo) {
       removed?.element.remove()
       this.#removed = undefined
       if (oldFrom < oldTo) {

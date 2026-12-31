@@ -31,7 +31,7 @@ export class RemovedLines {
   readonly #rows: HTMLElement[] = []
 
   constructor(
-    private readonly base: Text,
+    readonly base: Text,
     readonly from: number,
     readonly to: number,
     language: Language,
