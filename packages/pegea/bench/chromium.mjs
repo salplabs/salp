@@ -3,6 +3,7 @@ import { existsSync } from 'node:fs'
 import { mkdtemp, readFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { build, preview } from 'vite-plus'
 
 const BROWSERS = [
@@ -22,25 +23,39 @@ const CATEGORIES = 'devtools.timeline,disabled-by-default-devtools.timeline,topl
 export const pause = milliseconds => new Promise(resolve => setTimeout(resolve, milliseconds))
 export const median = values => values.toSorted((a, b) => a - b)[values.length >> 1]
 
+/**
+ * Starts a browser that ends with this process, however that ends, and deletes its profile then.
+ * `close` does both now.
+ */
+export function startBrowser(profile, command, pipes = []) {
+  const script = fileURLToPath(new URL('browser.sh', import.meta.url))
+  const child = spawn('/bin/sh', [script, profile, ...command], {
+    stdio: ['pipe', 'ignore', 'ignore', ...pipes]
+  })
+  const ended = new Promise(resolve => child.once('exit', resolve))
+  const close = () => {
+    child.stdin.end()
+    return Promise.race([ended, pause(10_000)])
+  }
+  return { stdio: child.stdio, close }
+}
+
 /** One page of a fresh browser, controlled through its debugging protocol. */
 export async function openBrowser({ size = '1400,1000', scale = 2 } = {}) {
   const path = BROWSERS.find(candidate => candidate && existsSync(candidate))
   if (!path) throw new Error('No browser found. Set CHROME_PATH.')
   const profile = await mkdtemp(join(tmpdir(), 'salp-bench-'))
-  const child = spawn(
+  const browser = startBrowser(profile, [
     path,
-    [
-      '--headless=new',
-      '--remote-debugging-port=0',
-      `--user-data-dir=${profile}`,
-      '--no-first-run',
-      '--enable-gpu',
-      `--window-size=${size}`,
-      `--force-device-scale-factor=${scale}`,
-      'about:blank'
-    ],
-    { stdio: 'ignore' }
-  )
+    '--headless=new',
+    '--remote-debugging-port=0',
+    `--user-data-dir=${profile}`,
+    '--no-first-run',
+    '--enable-gpu',
+    `--window-size=${size}`,
+    `--force-device-scale-factor=${scale}`,
+    'about:blank'
+  ])
   let target
   for (let attempt = 0; !target && attempt < 100; attempt++) {
     await pause(100)
@@ -160,9 +175,7 @@ export async function openBrowser({ size = '1400,1000', scale = 2 } = {}) {
   }
   const close = async () => {
     await send('Browser.close').catch(() => {})
-    child.kill()
-    await pause(300)
-    await rm(profile, { recursive: true, force: true })
+    await browser.close()
   }
   return Object.assign(page, {
     send,

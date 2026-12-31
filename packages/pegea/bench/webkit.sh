@@ -1,7 +1,6 @@
 #!/bin/sh
-# webkit.sh <folder of WebKit> <profile>: runs the browser and removes all that it leaves.
-# It is a process of its own, so that it still cleans up when the bench crashes or is ended. The
-# browser ends then as well, because its pipe closes.
+# webkit.sh <folder of WebKit> <profile>: runs the browser and removes what it leaves outside of the
+# profile. `browser.sh` runs this. The browser ends with the bench by itself, because its pipe closes.
 trap '' HUP INT TERM
 webkit=$1 profile=$2
 
@@ -27,4 +26,3 @@ if pgrep -qf salp-bench-webkit-; then
 else
   find "$copies" -mindepth 1 ! -newer "$profile/ended" -delete
 fi
-rm -rf "$profile"
