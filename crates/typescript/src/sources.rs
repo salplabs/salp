@@ -824,13 +824,14 @@ fn specifiers(source: &str) -> impl Iterator<Item = &str> {
         while let Some((newline, _)) = newlines.next_if(|(newline, _)| *newline < before.len()) {
             line = newline + 1;
         }
+        let (before, words): (_, &[_]) = match before.strip_suffix('=') {
+            Some(before) => (before, &["types", "path", "lib"]),
+            None => (before, &["from", "import", "require", "module"]),
+        };
         let word = before
-            .rsplit(|c: char| !(c.is_ascii_alphanumeric() || matches!(c, '_' | '$' | '=')))
+            .rsplit(|c: char| !(c.is_ascii_alphanumeric() || matches!(c, '_' | '$')))
             .next()?;
-        if !matches!(
-            word,
-            "from" | "import" | "require" | "module" | "types=" | "path=" | "lib="
-        ) {
+        if !words.contains(&word) {
             return None;
         }
         let line = before[line..].trim_start();
@@ -1099,6 +1100,12 @@ mod tests {
             );
             assert!(data_files(&source).eq(["real.json"]), "{source}");
         }
+    }
+
+    #[test]
+    fn a_script_without_spaces_names_its_packages() {
+        let source = r#"const a=require("a"),b=import('b');import{c}from"c";let from="text";"#;
+        assert!(specifiers(source).eq(["a", "b", "c"]));
     }
 
     #[test]
