@@ -8,6 +8,7 @@ import {
   untrack
 } from 'solid-js'
 import { Alert, Button, EditorPanelHost, LoadingState } from '@salplabs/ui'
+import { previewReleaseRevision } from '../../../../app/shared/preview/previewReleaseRevision'
 import { isOpenedFilePath } from '../../../../app/utils/openedFiles'
 import { createEditorPanelLayout } from '../../../../app/workbench/panels/createEditorPanelLayout'
 import { studioPanelDescriptors } from '../../../../app/features/texture/studio/studioPanels'
@@ -163,7 +164,12 @@ export function TextureStudio(props: { model: TexturePaneModel }) {
   const isIndexReady = createMemo(() => context()?.indexReady?.())
   // Which models draw it comes from the index too; a saved definition can change that.
   createEffect(
-    () => ({ path: path(), context: context(), isIndexReady: isIndexReady() }),
+    () => ({
+      path: path(),
+      context: context(),
+      isIndexReady: isIndexReady(),
+      release: previewReleaseRevision()
+    }),
     ({ context }) => {
       void studio.uv.refresh().then(isLatest => {
         if (isLatest) setModelsKnown(true)

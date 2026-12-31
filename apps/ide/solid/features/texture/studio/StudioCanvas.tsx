@@ -31,6 +31,7 @@ import {
 } from '@salplabs/editor-texture/sprite'
 import { isTgaViewMode, TGA_VIEW_MODES } from '@salplabs/editor-texture'
 import type { TextureStudio } from '../../../../app/features/texture/studio/createTextureStudio'
+import { MissingAssetsNotice } from '../../../vanillaPacks/MissingAssetsNotice'
 import { StudioToolOptions } from './StudioToolOptions'
 
 export const STUDIO_TOOLS = [
@@ -583,6 +584,9 @@ export function StudioCanvas(props: {
             </ViewportBar>
           )}
         </Show>
+      </ViewportSlot>
+      <ViewportSlot position="bottom-center" class="bottom-10!">
+        <MissingAssetsNotice missing={studio.uv.missing()} />
       </ViewportSlot>
       <div
         class="pointer-events-none absolute bottom-2 left-12 flex items-center gap-2 rounded-md bg-[var(--salp-surface)]/90 px-2 py-1 font-mono text-3xs tabular-nums text-[var(--salp-text-muted)]"
