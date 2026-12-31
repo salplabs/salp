@@ -18,7 +18,7 @@ import { createOutput } from '../output'
 import type { EditorWorkspace } from '../editor/group'
 import type { WorkbenchHostController } from '../host'
 import { attachSessionCommands } from './commands'
-import { loadShown } from './loadShown'
+import { loadRest, loadShown } from './loadShown'
 import { createSessionState } from './state'
 
 export function useWorkbenchSession(host: WorkbenchHostController) {
@@ -111,6 +111,7 @@ export function useWorkbenchSession(host: WorkbenchHostController) {
     agent,
     threads: panels.agent
   })
+  loadRest(() => (shell.restorePhase ?? 'idle') === 'idle', [panels.worlds])
   const [editorWorkspace, showEditor] = createSignal<EditorWorkspace | null>(null)
   const { liveReload } = page
   const outputContent = createOutput({

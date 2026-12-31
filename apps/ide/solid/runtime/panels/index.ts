@@ -6,7 +6,6 @@ import { createExtensions } from './extensions'
 import type { PanelDependencies } from './owner'
 import { createSearch } from './search'
 import { createSourceControl } from './sourceControl'
-import { createWorlds } from './worlds'
 
 export type Panels = ReturnType<typeof createPanels>
 
@@ -35,11 +34,22 @@ export function createPanels(
         .load()
         .catch(() => options.toast.add({ title: 'Could not load the agent', color: 'error' }))
   })
+  const showsWorlds = () => options.visible().includes('worlds')
+  const worlds = createLatePart(async () => {
+    const { createWorlds } = await import('./worlds')
+    return () => createWorlds({ ...options, active: showsWorlds })
+  })
+  createEffect(showsWorlds, shows => {
+    if (shows)
+      worlds
+        .load()
+        .catch(() => options.toast.add({ title: 'Could not load the worlds', color: 'error' }))
+  })
   return {
     agent,
     search: createSearch(options),
     sourceControl: createSourceControl(options),
-    worlds: createWorlds({ ...options, active: () => options.visible().includes('worlds') }),
+    worlds,
     extensions: createExtensions(options)
   }
 }

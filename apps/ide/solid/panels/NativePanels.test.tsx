@@ -12,7 +12,7 @@ import type { Panels } from '../runtime/panels'
 import { createThreadSummary, type AgentThreads } from '../runtime/panels/agentThreads'
 import type { ExtensionRow } from '../runtime/panels/extensions'
 import type { SearchRow } from '../runtime/panels/search'
-import type { WorldRow } from '../runtime/panels/worlds'
+import type { WorldRow, Worlds } from '../runtime/panels/worlds'
 import { testModel } from '../testState'
 import { SolidSidebarProvider } from '../sidebar/SidebarContext'
 import { lazyPanel, NativePanels, preloadPanel } from './NativePanels'
@@ -265,14 +265,16 @@ function fixture(configure?: (state: State, scm: SourceControl) => void) {
         ['state']
       )
     ),
-    worlds: testModel<Panels['worlds']>(() => state().worlds, {
-      act: vi.fn(),
-      create: vi.fn(),
-      openServer: vi.fn(),
-      setFilter: vi.fn(),
-      preview: () => undefined,
-      rowMenu: menu()
-    }),
+    worlds: latePart(
+      testModel<Worlds>(() => state().worlds, {
+        act: vi.fn(),
+        create: vi.fn(),
+        openServer: vi.fn(),
+        setFilter: vi.fn(),
+        preview: () => undefined,
+        rowMenu: menu()
+      })
+    ),
     extensions: testModel<Panels['extensions']>(() => state().extensions, {
       enable: vi.fn(),
       rowMenu: menu()
@@ -349,14 +351,14 @@ describe('native activity panels', () => {
     fireEvent.click(section)
     flush()
     fireEvent.click(view.getByRole('button', { name: 'Open Server Panel' }))
-    expect(test.panels.worlds.openServer).toHaveBeenCalledOnce()
+    expect(test.panels.worlds().openServer).toHaveBeenCalledOnce()
     fireEvent.click(section)
     flush()
     expect(section.getAttribute('aria-expanded')).toBe('false')
     test.focus({ pane: 'worlds', section: 'server', serial: 1 })
     flush()
     expect(section.getAttribute('aria-expanded')).toBe('true')
-    expect(test.panels.worlds.setFilter).toHaveBeenCalledWith('')
+    expect(test.panels.worlds().setFilter).toHaveBeenCalledWith('')
     finish(test)
     localStorage.removeItem('salp.sidebar.worlds.open')
   })
@@ -804,7 +806,7 @@ describe('native activity panels', () => {
     expect(desktop.view.getByText('Minecraft worlds folder not found')).toBeDefined()
     expect(desktop.view.getByText(/SALP_COM_MOJANG_PATH/)).toBeDefined()
     fireEvent.click(desktop.view.getByRole('button', { name: 'New World' }))
-    expect(desktop.panels.worlds.create).toHaveBeenCalledOnce()
+    expect(desktop.panels.worlds().create).toHaveBeenCalledOnce()
     expect(
       desktop.view.queryByText('Syncing with Minecraft is available in Salp Desktop.')
     ).toBeNull()
@@ -887,11 +889,11 @@ describe('native activity panels', () => {
     const test = mount('worlds')
     fireEvent.click(test.view.getByRole('button', { name: 'Open' }))
     fireEvent.click(test.view.getByRole('button', { name: 'Export .mcworld' }))
-    expect(test.panels.worlds.act).toHaveBeenCalledWith(
+    expect(test.panels.worlds().act).toHaveBeenCalledWith(
       expect.objectContaining({ key: 'project:World' }),
       'open'
     )
-    expect(test.panels.worlds.act).toHaveBeenCalledWith(
+    expect(test.panels.worlds().act).toHaveBeenCalledWith(
       expect.objectContaining({ key: 'project:World' }),
       'export'
     )
@@ -984,7 +986,7 @@ it('keeps restored filters editable on small or read-only Agent and World lists'
   expect(
     (worlds.view.getByRole('textbox', { name: 'Filter worlds' }) as HTMLInputElement).value
   ).toBe('remembered world')
-  expect(worlds.panels.worlds.act).not.toHaveBeenCalled()
-  expect(worlds.panels.worlds.create).not.toHaveBeenCalled()
+  expect(worlds.panels.worlds().act).not.toHaveBeenCalled()
+  expect(worlds.panels.worlds().create).not.toHaveBeenCalled()
   finish(worlds)
 })

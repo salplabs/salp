@@ -112,7 +112,7 @@ export function NativePanels(props: { pane: NativePanelId; panels: Panels }) {
         <Show when={settledAgent()}>{threads => <AgentPanel threads={threads()} />}</Show>
       </Match>
       <Match when={props.pane === 'worlds'}>
-        <WorldsPanel worlds={props.panels.worlds} />
+        <Show when={props.panels.worlds()}>{worlds => <WorldsPanel worlds={worlds()} />}</Show>
       </Match>
       <Match when={props.pane === 'extensions'}>
         <ExtensionsPanel extensions={props.panels.extensions} />

@@ -11,7 +11,7 @@ import { hostErrorFromUnknown } from '@salpland/ide-runtime/protocol'
 import type { OpenedProject } from '@salpland/ide-runtime/browser/shell'
 import { browserStorage, readStored, writeStored } from '~/utils/persistentStorage'
 import type { ProblemDiagnostic } from '~/utils/problems'
-import { contentLogFolders, parseContentLog } from '~/utils/contentLog'
+import { createLatePart } from '~/runtime/latePart'
 
 const MAX_BYTES = 512 * 1024
 
@@ -47,10 +47,17 @@ export function useContentLogDiagnostics(options: {
   })
   const snapshot = createSignal(empty())
   const rawText = createMemo(() => snapshot[0]().text)
+  // Loads with the first log, or when the startup is over.
+  const parser = createLatePart(async () => {
+    const module = await import('~/utils/contentLog')
+    return () => module
+  })
   const parsed = createMemo(() => {
     const { text, files, root, complete, boundary, sources } = snapshot[0]()
     const otherPacks = new Map<string, ProblemDiagnostic[]>()
-    const problems = parseContentLog(text, files, root, complete, boundary, sources, otherPacks)
+    const problems =
+      parser()?.parseContentLog(text, files, root, complete, boundary, sources, otherPacks) ??
+      new Map<string, ProblemDiagnostic[]>()
     return { problems, otherPacks }
   })
   let opened = Date.now()
@@ -85,7 +92,10 @@ export function useContentLogDiagnostics(options: {
 
   async function poll(current: number) {
     try {
-      const { tauriServiceRequest } = await import('@salpland/ide-runtime/desktop')
+      const [{ tauriServiceRequest }, { contentLogFolders }] = await Promise.all([
+        import('@salpland/ide-runtime/desktop'),
+        parser.load()
+      ])
       if (current !== generation) return
       const [result, files] = await Promise.all([
         tauriServiceRequest({
@@ -209,7 +219,8 @@ export function useContentLogDiagnostics(options: {
     try {
       const [text, files] = await Promise.all([
         file.slice(Math.max(0, file.size - MAX_BYTES)).text(),
-        options.files()
+        options.files(),
+        parser.load()
       ])
       if (current !== generation) return
       path[1](() => file.name)
@@ -280,7 +291,9 @@ export function useContentLogDiagnostics(options: {
   createEffect(
     () => isEnabled(),
     enabled => {
-      if (enabled && !imported && timer === undefined) untrack(start)
+      if (!enabled) return
+      parser.load().catch(() => {}) // The next log asks again, and says when that fails.
+      if (!imported && timer === undefined) untrack(start)
     },
     { defer: true }
   )
