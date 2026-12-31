@@ -530,41 +530,33 @@ describe('native Agent over the real canonical controller', () => {
   })
 })
 
-it('admits an Agent pane only after context readiness and keeps its connection through plain context refreshes', async () => {
+it('opens an Agent pane from its session without reading the context, which depends on its handle', async () => {
   const f = fixture()
-  const context = createSignal<Record<string, unknown> | null>(null)
-  let acceptedContext: Record<string, unknown> | null = null
-  const publishContext = (value: Record<string, unknown> | null) => {
-    acceptedContext = value
-    context[1](value)
-  }
-  const session = createSignal({ tab: { kind: 'agent', id: 'agent-tab', threadId: f.id } })
+  const context = vi.fn(() => null)
+  const tab = { kind: 'agent', id: 'agent-tab', threadId: f.id }
+  const session = createSignal<{ tab: typeof tab } | null>(null)
   const scope = createLifetime()
   const adapter = scope.run(() => {
     setContext(AgentViewKey, f.model)
     return useAgentPane({
       key: createMemo(() => 'agent-key'),
       session: session[0],
-      context: context[0],
-      props: createMemo(() => ({ threadId: f.id })),
-      loading: () => false,
-      error: () => null,
-      isCurrent: (value: unknown) => acceptedContext !== null && value === session[0](),
-      retry() {},
-      binding: {}
+      context,
+      props: createMemo(() => ({ threadId: f.id }))
     } as unknown as NativePaneAdapterInput)
   })!
   cleanups.push(() => scope.dispose())
   expect(adapter.pane()).toBeNull()
-  publishContext({ tab: session[0]().tab })
+  expect(adapter.handle()).toBeNull()
+  session[1]({ tab })
   await whenSettled()
-  const connection = adapter.pane()!
-  publishContext({ tab: session[0]().tab, actions: [] })
-  await whenSettled()
-  expect(adapter.pane()).toBe(connection)
-  publishContext(null)
+  expect(adapter.pane()).toMatchObject({ renderer: 'agent', model: { threadId: f.id } })
+  expect(adapter.handle()).not.toBeNull()
+  session[1]({ tab: { ...tab, kind: 'text' } })
   await whenSettled()
   expect(adapter.pane()).toBeNull()
+  expect(adapter.handle()).toBeNull()
+  expect(context).not.toHaveBeenCalled()
 })
 
 it('keeps queued follow-up controls stable while the current canonical turn streams', async () => {
