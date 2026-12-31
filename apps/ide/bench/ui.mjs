@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url'
 import { Worker } from 'node:worker_threads'
 import { build, preview } from 'vite-plus'
 import { median, openBrowser, pause } from '../../../packages/pegea/bench/chromium.mjs'
-import { measureAllocations, measureHeap, traceFrames } from './frames.mjs'
+import { countCalls, measureAllocations, measureHeap, traceFrames } from './frames.mjs'
 import { createProject } from './project.mjs'
 import { webWasmPreview } from '../build/webWasm.ts'
 
@@ -24,13 +24,24 @@ import { webWasmPreview } from '../build/webWasm.ts'
  *   pnpm -C apps/ide bench:ui [--rounds=3] [--only="switch tab,type in the palette"] [--dist=path] [--files=2000]
  *
  * `--dist` measures an app that is already built, for example one from another commit.
+ *
+ * While you work on something, compare two builds in well under a minute:
+ *
+ *   pnpm -C apps/ide exec vp build --outDir /tmp/before --emptyOutDir    (the same for /tmp/after)
+ *   pnpm -C apps/ide bench:ui --quick --only="switch tab" --against=/tmp/before --dist=/tmp/after
+ *
+ * `--quick` repeats less, leaves the other cores alone, skips the numbers for the whole app and
+ * checks no limits. It adds `calls`, the number of function calls, which is nearly the same in every run and
+ * on every computer. `--against` measures a second build at the same time, so both meet the same load.
+ *
  * `CHROME_PATH` picks a browser based on Chromium. The other cores stay busy meanwhile, as they are
  * while Minecraft runs, and because a processor that waits for clicks runs at half its speed.
  */
 const root = fileURLToPath(new URL('..', import.meta.url))
 const option = name =>
   process.argv.find(argument => argument.startsWith(`--${name}=`))?.slice(name.length + 3)
-const rounds = Number(option('rounds') ?? 3)
+const quick = process.argv.includes('--quick')
+const rounds = Number(option('rounds') ?? (quick ? 1 : 3))
 const only = option('only')
   ?.split(',')
   .map(name => name.trim())
@@ -103,17 +114,22 @@ async function measure(browser, url) {
 
   await click(await centerOf('button', 'Continue'))
   await wait(`${visible('[role=treeitem]')}.length > 1`, 'the explorer')
-  // The language server reads the project first, which would count for whatever is measured.
-  await pause(12_000)
-  const heap = await measureHeap(browser)
-  // The browser cleans up once on its own, some seconds later. What the app repeats is in most seconds.
-  const seconds = []
-  for (let second = 0; second < 15; second++) {
+  const secondOfWork = async () => {
     const before = await metric('TaskDuration')
     await pause(1000)
-    seconds.push(((await metric('TaskDuration')) - before) * 1000)
+    return ((await metric('TaskDuration')) - before) * 1000
   }
-  const idle = median(seconds)
+  // The language server reads the project first, which would count for whatever is measured.
+  let heap, idle
+  if (quick) for (let second = 0; second < 12 && (await secondOfWork()) > 5; second++);
+  else {
+    await pause(12_000)
+    heap = await measureHeap(browser)
+    // The browser cleans up once on its own, some seconds later. What the app repeats is in most seconds.
+    const seconds = []
+    for (let second = 0; second < 15; second++) seconds.push(await secondOfWork())
+    idle = median(seconds)
+  }
 
   /** Opens files the way people do, and keeps their tabs. */
   const tabCount = () => evaluate(`${visible('[data-tab-id]')}.length`)
@@ -176,12 +192,12 @@ async function measure(browser, url) {
     }
     await repeat(4, take => take())
     await pause(1000)
-    const work = await repeat(count, async take => {
+    const work = await repeat(quick ? Math.min(count, 10) : count, async take => {
       const before = await metric('TaskDuration')
       await take()
       return (await metric('TaskDuration')) - before
     })
-    const few = Math.min(count, 10)
+    const few = Math.min(count, quick ? 5 : 10)
     // The trace has to last until the frame shows.
     const frames = (
       await repeat(few, take => traceFrames(browser, take), Math.max(gap, 60))
@@ -191,7 +207,8 @@ async function measure(browser, url) {
       response: median(frames.map(frame => frame.first)) / slowdown,
       frame: median(frames.map(frame => frame.slowest)) / slowdown,
       work: (mean(work) * 1000) / slowdown,
-      memory: mean(memory)
+      memory: mean(memory),
+      calls: quick ? median(await repeat(3, take => countCalls(browser, take))) : undefined
     }
   }
   await run('switch tab', 20, 350, index => click(tabs[index % 2]))
@@ -270,62 +287,127 @@ async function measure(browser, url) {
   return { heap, idle, results }
 }
 
-const given = option('dist')
-const outDir = given ? resolve(given) : await mkdtemp(join(tmpdir(), 'salp-ui-bench-'))
-if (!given)
+async function buildApp() {
+  const outDir = await mkdtemp(join(tmpdir(), 'salp-ui-bench-'))
   await build({
     root,
     configFile: join(root, 'vite.config.ts'),
     logLevel: 'error',
     build: { outDir, emptyOutDir: true }
   })
-const server = await preview({
-  root,
-  configFile: false,
-  logLevel: 'error',
-  plugins: [webWasmPreview()],
-  build: { outDir },
-  preview: { host: '127.0.0.1', port: 0 }
-})
+  return outDir
+}
+
+const serve = outDir =>
+  preview({
+    root,
+    configFile: false,
+    logLevel: 'error',
+    plugins: [webWasmPreview()],
+    build: { outDir },
+    preview: { host: '127.0.0.1', port: 0 }
+  })
+
+async function measureOnce(server) {
+  const browser = await openBrowser({ size: '1440,900', scale: 1 })
+  try {
+    return await measure(browser, server.resolvedUrls.local[0])
+  } finally {
+    await browser.close()
+  }
+}
+
+const given = option('dist')
+const against = option('against')
+const outDir = given ? resolve(given) : await buildApp()
+const folders = against ? [resolve(against), outDir] : [outDir]
+const servers = await Promise.all(folders.map(serve))
 const others = Array.from(
-  { length: Math.max(1, availableParallelism() - 2) },
+  { length: quick ? 0 : Math.max(1, availableParallelism() - 2) },
   () => new Worker('for (;;);', { eval: true })
 )
-const download = await startupSize(outDir)
-const runs = []
+const downloads = await Promise.all(folders.map(startupSize))
+/** For each build, what every round measured. */
+const measured = folders.map(() => [])
 try {
   for (let round = 0; round < rounds; round++) {
-    const browser = await openBrowser({ size: '1440,900', scale: 1 })
-    try {
-      runs.push(await measure(browser, server.resolvedUrls.local[0]))
-    } finally {
-      await browser.close()
-    }
+    const results = await Promise.all(servers.map(measureOnce))
+    results.forEach((result, index) => measured[index].push(result))
   }
 } finally {
   await Promise.all(others.map(other => other.terminate()))
-  await server.close()
+  await Promise.all(servers.map(server => server.close()))
   if (!given) await rm(outDir, { recursive: true, force: true })
 }
 
-const limitsPath = new URL('limits.json', import.meta.url)
-const limits = existsSync(limitsPath) ? JSON.parse(await readFile(limitsPath, 'utf8')) : {}
-const UNITS = { response: 'ms', frame: 'ms', work: 'ms', memory: 'KiB' }
-const report = (label, value, limit, unit) => {
-  if (value > limit) process.exitCode = 1
-  return (
-    `${label.padEnd(9)}${value.toFixed(value < 100 ? 1 : 0).padStart(6)}` +
-    `${limit === undefined ? '' : ` of ${limit}`} ${unit}${value > limit ? ' TOO MUCH' : ''}`
+const UNITS = { response: 'ms', frame: 'ms', work: 'ms', memory: 'KiB', calls: '' }
+const round = value => value.toFixed(value < 100 ? 1 : 0)
+const names = Object.keys(measured[0][0].results)
+const middle = (runs, read) => median(runs.map(read))
+
+/** Two builds side by side, "before → after". */
+function compare() {
+  console.log(`${fileCount} files, median of ${rounds} browsers, "before → after"`)
+  const cell = (label, read, unit) => {
+    const [before, after] = measured.map(runs => middle(runs, read))
+    if (before === undefined || after === undefined) return ''
+    return `${label} ${round(before)} → ${round(after)} ${unit}`.padEnd(30)
+  }
+  for (const name of names)
+    console.log(
+      name.padEnd(28),
+      ...Object.entries(UNITS).map(([kind, unit]) =>
+        cell(kind, run => run.results[name][kind], unit)
+      )
+    )
+  console.log(`download to start ${downloads.map(round).join(' → ')} KiB`)
+}
+
+async function checkLimits() {
+  const limitsPath = new URL('limits.json', import.meta.url)
+  const limits =
+    !quick && existsSync(limitsPath) ? JSON.parse(await readFile(limitsPath, 'utf8')) : {}
+  const [runs] = measured
+  const report = (label, value, limit, unit) => {
+    if (value === undefined) return ''
+    if (value > limit) process.exitCode = 1
+    return (
+      `${label.padEnd(9)}${round(value).padStart(6)}` +
+      `${limit === undefined ? '' : ` of ${limit}`} ${unit}${value > limit ? ' TOO MUCH' : ''}`
+    )
+  }
+  console.log(`${fileCount} files, median of ${rounds} browsers, "measured of limit"`)
+  for (const name of names) {
+    const cells = Object.entries(UNITS).map(([kind, unit]) =>
+      report(
+        kind,
+        middle(runs, run => run.results[name][kind]),
+        limits[name]?.[kind],
+        unit
+      )
+    )
+    console.log(name.padEnd(28), ...cells.map(cell => cell.padEnd(29)))
+  }
+  console.log(report('download to start', downloads[0], limits.download, 'KiB'))
+  if (quick) return
+  console.log(
+    report(
+      'memory with a project',
+      middle(runs, run => run.heap),
+      limits.heap,
+      'MiB'
+    )
+  )
+  console.log(
+    report(
+      'idle',
+      middle(runs, run => run.idle),
+      limits.idle,
+      'ms per second'
+    )
   )
 }
-console.log(`${fileCount} files, median of ${rounds} browsers, "measured of limit"`)
-for (const name of Object.keys(runs[0].results)) {
-  const cells = Object.entries(UNITS).map(([kind, unit]) =>
-    report(kind, median(runs.map(run => run.results[name][kind])), limits[name]?.[kind], unit)
-  )
-  console.log(name.padEnd(28), ...cells.map(cell => cell.padEnd(29)))
-}
-console.log(report('download to start', download, limits.download, 'KiB'))
-console.log(report('memory with a project', median(runs.map(run => run.heap)), limits.heap, 'MiB'))
-console.log(report('idle', median(runs.map(run => run.idle)), limits.idle, 'ms per second'))
+
+if (against) compare()
+else await checkLimits()
 process.exit()

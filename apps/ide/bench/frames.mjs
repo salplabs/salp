@@ -79,6 +79,19 @@ export async function measureAllocations({ send }, run) {
   return bytes / 1024
 }
 
+/** How many functions run during `step`. Unlike a time, it doesn't depend on what else the computer does. */
+export async function countCalls({ send }, step) {
+  await send('Profiler.enable')
+  await send('Profiler.startPreciseCoverage', { callCount: true, detailed: false })
+  await step()
+  const { result } = await send('Profiler.takePreciseCoverage')
+  await send('Profiler.stopPreciseCoverage')
+  await send('Profiler.disable')
+  let calls = 0
+  for (const { functions } of result) for (const { ranges } of functions) calls += ranges[0].count
+  return calls
+}
+
 /** What scripts keep in memory, in MiB. */
 export async function measureHeap({ send }) {
   for (let pass = 0; pass < 3; pass++) await send('HeapProfiler.collectGarbage')
