@@ -64,6 +64,8 @@ it('shares unsaved edits immediately and retains them before releasing the peek'
   expect(cancelled.view).toBeUndefined()
   expect(events).toEqual(['keep', 'release', 'release'])
   const last = peek(view, model.text, model.language, -1, 20, 20, async () => lease)
+  // Its height does not depend on the text, so that another text can take its place.
+  expect(last.element.style.height).toBe('12lh')
   document.body.append(last.element)
   await last.edit()
   view.dispose()

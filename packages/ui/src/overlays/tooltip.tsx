@@ -6,7 +6,7 @@ import { hintRef, type HintProps } from './hint'
 import { TooltipTriggerProvider } from './tooltip-trigger'
 import type { OverlayTrigger } from './types'
 
-export { closeTooltips } from './hint'
+export { closeTooltips, hintRef } from './hint'
 
 export type TooltipProps = Omit<HintProps, 'described'> & {
   /** Content of the default button; interactive children belong in the trigger callback instead. */

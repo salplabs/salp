@@ -127,11 +127,9 @@ export class LanguageCommands {
         const locations = await client.findDefinition(features.file, position, signal)
         if (!current()) return
         if (!locations.length) return panels.showMessage('No definition found.')
-        const target = await this.chooseLocation(locations, signal)
-        if (!target || !current()) return
-        const { showDefinition } = await preview
+        const { showDefinitions } = await preview
         if (current())
-          mounted = await showDefinition(this.editor, client, target, position, signal, current)
+          mounted = await showDefinitions(this.editor, client, locations, position, signal)
       } catch (error) {
         if (current()) throw error
       } finally {
@@ -141,25 +139,20 @@ export class LanguageCommands {
     })
   }
 
-  /** Diagnostic links still navigate directly. */
+  /** Diagnostic links navigate directly, and ask where to if there are several places. */
   readonly openLocations = async (locations: readonly lsp.Location[]): Promise<void> => {
-    const target = await this.chooseLocation(locations)
-    if (target) this.open(target.uri, target.range.start)
-  }
-
-  private async chooseLocation(locations: readonly lsp.Location[], signal?: AbortSignal) {
-    if (locations.length <= 1) return locations[0]
-    const root = this.root
-    const index = await this.editor.panels.choose(
-      {
+    let index: number | null = 0
+    if (locations.length > 1) {
+      const { root } = this
+      index = await this.editor.panels.choose({
         title: 'Go to definition',
         icon: 'file',
         emptyMessage: 'No definitions found.',
         items: locations.map(({ uri, range }) => fileRow(uri, root, range.start))
-      },
-      signal
-    )
-    return index === null ? undefined : locations[index]
+      })
+    }
+    const target = index === null ? undefined : locations[index]
+    if (target) this.open(target.uri, target.range.start)
   }
 
   private get root(): string {

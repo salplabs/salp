@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { onCleanup } from '@solidjs/signals'
 import type * as lsp from 'vscode-languageserver-protocol'
 import { closeEditors, connectProject, openEditor, uriOf } from '../../../test/codeEditor'
 import { EditorDocument } from '@salplabs/pegea'
@@ -7,9 +8,16 @@ import { retainReadonlyResourcePath } from '../resources/resourceAccess'
 import { fileParts } from './fileRow'
 
 const speak = vi.hoisted(() => vi.fn())
+/** The tooltips on the page. */
+const hints = vi.hoisted(() => new Map<Element, object>())
 vi.mock('@salplabs/ui', async original => ({
   ...(await original<typeof import('@salplabs/ui')>()),
-  announce: speak
+  announce: speak,
+  hintRef: (props: object) => {
+    let trigger: Element
+    onCleanup(() => hints.delete(trigger))
+    return (element: Element) => hints.set((trigger = element), props)
+  }
 }))
 afterEach(closeEditors)
 
@@ -122,7 +130,47 @@ describe('renaming', () => {
 
 describe('definitions and references', () => {
   const preview = () => document.querySelector<HTMLElement>('[data-peek]')
-  const openTab = () => document.querySelector<HTMLButtonElement>('section button')!.click()
+  const button = (name: string) =>
+    [...document.querySelectorAll<HTMLButtonElement>('section button')].find(
+      element => (element.ariaLabel ?? element.textContent) === name
+    )
+  const openTab = () => button('Open in tab')!.click()
+  const next = () => button('Next definition')!.click()
+  const previous = () => button('Previous definition')!.click()
+  const header = () => preview()?.parentElement?.firstElementChild?.textContent
+  /** Sends a key to whatever has the focus, and tells whether something used it. */
+  const press = (key: string, init: KeyboardEventInit = {}) =>
+    !document.activeElement!.dispatchEvent(
+      new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true, ...init })
+    )
+  const type = (data: string) =>
+    preview()!
+      .querySelector('textarea')!
+      .dispatchEvent(
+        new InputEvent('beforeinput', {
+          inputType: 'insertText',
+          data,
+          bubbles: true,
+          cancelable: true
+        })
+      )
+  const at = (path: string, line: number, from = 0, to = from + 1) => ({
+    uri: uriOf(path),
+    range: range(line, from, to)
+  })
+  /** Asks for the definitions of what is at the start of `text`, and waits for the first one. */
+  async function peekAt(
+    locations: lsp.Location[],
+    files: Record<string, string> = {},
+    text = 'start'
+  ) {
+    const opened = await openCode({ definitionProvider: true }, text, files)
+    speak.mockClear()
+    const done = opened.commands.goToDefinition()
+    await opened.answer('textDocument/definition', locations)
+    await done
+    return opened
+  }
 
   it('peeks at a same-file definition on F12 without moving the caret and restores focus on Escape', async () => {
     const { shown, answer, project } = await openCode({ definitionProvider: true }, 'a\nbcd')
@@ -255,11 +303,8 @@ describe('definitions and references', () => {
     expect(messages()).toEqual([])
   })
 
-  it('discards a slow file load after another request and closes a superseded chooser', async () => {
-    const { commands, answer, project, dialog } = await openCode(
-      { definitionProvider: true },
-      'abc'
-    )
+  it('discards a slow file load after another request', async () => {
+    const { commands, answer, project } = await openCode({ definitionProvider: true }, 'abc')
     const here = { uri: uriOf('main.json'), range: range(0, 0, 1) }
     const away = { uri: uriOf('slow.json'), range: range(0, 0, 1) }
     const slow = Promise.withResolvers<{ path: string; content: string }>()
@@ -267,11 +312,7 @@ describe('definitions and references', () => {
     const loading = commands.goToDefinition()
     await answer('textDocument/definition', away)
     await vi.waitFor(() => expect(project.loadFile).toHaveBeenCalled())
-    void commands.goToDefinition()
-    await answer('textDocument/definition', [here, away])
-    expect(dialog()?.kind).toBe('list')
     const latest = commands.goToDefinition()
-    expect(dialog()).toBeNull()
     await answer('textDocument/definition', here)
     await latest
     slow.resolve({ path: 'slow.json', content: 'old' })
@@ -301,17 +342,295 @@ describe('definitions and references', () => {
     }
   })
 
-  it('lets the user choose among several', async () => {
-    const { commands, answer, dialog, project, shown } = await openCode(
-      { definitionProvider: true },
-      'a',
-      { 'b.json': 'a\nb\n   xyz' }
+  describe('with several matches', () => {
+    const FILES = { 'a.json': 'in a', 'b.json': '1\n2\n3\n4\n5\n6\n7\n8\n9', 'c.json': 'in c' }
+    const MATCHES = [at('a.json', 0), at('b.json', 2, 0), at('c.json', 0, 3)]
+
+    it('opens the first one without a list, and goes around with buttons and keys', async () => {
+      const { dialog, project } = await peekAt(MATCHES, FILES)
+      expect(dialog()).toBeNull()
+      expect(header()).toContain('a.json:1:1')
+      expect(header()).toContain('1 of 3')
+      expect(project.loadFile.mock.calls).toEqual([['a.json']])
+      expect(speak).toHaveBeenLastCalledWith('1 of 3, a.json:1:1')
+
+      next()
+      await vi.waitFor(() => expect(header()).toContain('b.json:3:12 of 3'))
+      expect(speak).toHaveBeenLastCalledWith('2 of 3, b.json:3:1')
+      expect(preview()!.contains(document.activeElement)).toBe(true)
+      expect(press('F12')).toBe(true)
+      await vi.waitFor(() => expect(header()).toContain('3 of 3'))
+      expect(press('F12')).toBe(true)
+      await vi.waitFor(() => expect(header()).toContain('1 of 3'))
+      expect(press('F12', { shiftKey: true })).toBe(true)
+      await vi.waitFor(() => expect(header()).toContain('3 of 3'))
+      previous()
+      await vi.waitFor(() => expect(header()).toContain('2 of 3'))
+      expect(document.querySelectorAll('[data-peek]')).toHaveLength(1)
+      openTab()
+      expect(project.openLocation).toHaveBeenCalledWith('b.json', { line: 2, character: 0 }, true)
+    })
+
+    it('keeps its place, its height and the focused button', async () => {
+      const { shown } = await peekAt(MATCHES, FILES)
+      const { height } = preview()!.style
+      expect(height).toBe('7lh')
+      const { blocks } = shown.editor.view.layout
+      const panel = preview()!.parentElement
+      const focused = button('Next definition')!
+      focused.focus()
+      next()
+      await vi.waitFor(() => expect(header()).toContain('2 of 3'))
+      expect(preview()!.style.height).toBe(height)
+      expect(preview()!.parentElement).toBe(panel)
+      expect(shown.editor.view.layout.blocks).toBe(blocks)
+      expect(document.activeElement).toBe(focused)
+      expect(press('F12')).toBe(true)
+      await vi.waitFor(() => expect(header()).toContain('3 of 3'))
+      expect(press('Escape')).toBe(true)
+      expect(preview()).toBeNull()
+      expect(shown.editor.view.hasFocus).toBe(true)
+    })
+
+    it('names its buttons and their keys', async () => {
+      await peekAt(MATCHES, FILES)
+      expect(button('Next definition')!.getAttribute('aria-keyshortcuts')).toBe('F12')
+      expect(hints.get(button('Next definition')!)).toMatchObject({
+        content: 'Next definition',
+        shortcuts: ['F12']
+      })
+      expect(hints.get(button('Previous definition')!)).toMatchObject({
+        content: 'Previous definition',
+        shortcuts: ['Shift', 'F12']
+      })
+      press('Escape')
+      expect(hints.size).toBe(0)
+    })
+
+    it('does not run on while the key that opened it is still down', async () => {
+      const { project } = await peekAt(MATCHES, FILES)
+      expect(press('F12', { repeat: true })).toBe(true)
+      await settle()
+      expect(header()).toContain('1 of 3')
+      expect(project.loadFile).toHaveBeenCalledTimes(1)
+    })
+
+    it('has nothing to go through with a single match', async () => {
+      await peekAt([MATCHES[0]!], FILES)
+      expect(button('Next definition')).toBeUndefined()
+      expect(header()).toBe('a.json:1:1Open in tab×')
+      expect(preview()!.style.height).toBe('1lh')
+      expect(press('F12')).toBe(false)
+      expect(speak).not.toHaveBeenCalled()
+    })
+
+    it('starts behind the place that the caret is on', async () => {
+      const own = at('main.json', 0, 0, 5)
+      await peekAt([MATCHES[0]!, own, MATCHES[2]!], FILES)
+      expect(header()).toContain('3 of 3')
+      closeEditors()
+      await peekAt([MATCHES[0]!, own], FILES)
+      expect(header()).toContain('1 of 2')
+      closeEditors()
+      await peekAt([own])
+      expect(header()).toContain('main.json:1:1')
+    })
+
+    it('shows the last one asked for, and the old one until it is there', async () => {
+      const { project } = await peekAt(MATCHES, FILES)
+      const slow = Promise.withResolvers<{ path: string; content: string }>()
+      project.loadFile.mockReturnValueOnce(slow.promise)
+      next()
+      await settle()
+      expect(header()).toContain('1 of 3')
+      expect(preview()!.textContent).toContain('in a')
+      next()
+      await vi.waitFor(() => expect(header()).toContain('3 of 3'))
+      slow.resolve({ path: 'b.json', content: 'late' })
+      await settle()
+      expect(header()).toContain('3 of 3')
+
+      const cancelled = Promise.withResolvers<{ path: string; content: string }>()
+      project.loadFile.mockReturnValueOnce(cancelled.promise)
+      next()
+      previous()
+      cancelled.resolve({ path: 'a.json', content: 'late' })
+      await settle()
+      expect(header()).toContain('3 of 3')
+    })
+
+    it('stays where it is if a match cannot be loaded, and goes past it', async () => {
+      const { project, messages, shown } = await peekAt(MATCHES, FILES)
+      const lost = async () => {
+        next()
+        await vi.waitFor(() => expect(messages()).toHaveLength(1))
+        expect(header()).toContain('1 of 3')
+        expect(preview()!.textContent).toContain('in a')
+      }
+      project.loadFile.mockResolvedValueOnce(null)
+      await lost()
+      expect(messages()).toEqual(['Could not load the definition.'])
+      shown.editor.panels.dismissMessage(shown.panels!.messages[0]!.id)
+      expect(preview()!.contains(document.activeElement)).toBe(true)
+      previous()
+      await vi.waitFor(() => expect(header()).toContain('3 of 3'))
+      next()
+      await vi.waitFor(() => expect(header()).toContain('1 of 3'))
+      project.loadFile.mockRejectedValueOnce(new Error('No disk'))
+      next()
+      await vi.waitFor(() => expect(messages()).toContain('Could not load the definition: No disk'))
+      next()
+      await vi.waitFor(() => expect(header()).toContain('3 of 3'))
+    })
+
+    it('gives the keyboard back to where it was after a message', async () => {
+      const { shown } = await peekAt(MATCHES, FILES)
+      const { panels, view } = shown.editor
+      const dismiss = () => {
+        panels.showMessage('Something else failed.', 'error')
+        const button = document.body.appendChild(document.createElement('button'))
+        button.focus()
+        panels.dismissMessage(shown.panels!.messages[0]!.id)
+        button.remove()
+      }
+      dismiss()
+      expect(preview()!.contains(document.activeElement)).toBe(true)
+      view.focus()
+      dismiss()
+      expect(view.hasFocus).toBe(true)
+      expect(preview()!.contains(document.activeElement)).toBe(false)
+    })
+
+    it('opens the next one if the first cannot be loaded', async () => {
+      const { messages } = await peekAt([at('gone.json', 0), MATCHES[2]!], FILES)
+      expect(header()).toContain('2 of 2')
+      expect(messages()).toEqual(['Could not load the definition.'])
+      closeEditors()
+      const none = await peekAt([at('gone.json', 0), at('lost.json', 0)])
+      expect(preview()).toBeNull()
+      expect(none.messages()).toEqual(['Could not load the definition.'])
+      expect(none.commands.closeDefinition()).toBe(false)
+    })
+
+    /** Like the workspace, which keeps the document of a file only if it has unsaved text. */
+    function leaseFiles({ client, documents, files }: Awaited<ReturnType<typeof peekAt>>) {
+      const events: string[] = []
+      client.project.acquirePeek = path => {
+        const document = documents.get(path) ?? new EditorDocument(files[path]!)
+        let isKept = documents.has(path)
+        documents.set(path, document)
+        events.push(`open ${path}`)
+        return {
+          document,
+          retainUnsaved() {
+            isKept = true
+            events.push(`keep ${path}`)
+          },
+          release() {
+            if (!isKept) documents.delete(path)
+            events.push(`release ${path}`)
+          }
+        }
+      }
+      return events
+    }
+
+    it('keeps unsaved text when it goes on, and holds one document at a time', async () => {
+      const opened = await peekAt([at('a.json', 0), at('b.json', 2), at('b.json', 4)], FILES)
+      const events = leaseFiles(opened)
+      next()
+      await vi.waitFor(() => expect(header()).toContain('2 of 3'))
+      press('Enter')
+      await vi.waitFor(() => expect(events).toEqual(['open b.json']))
+      await settle()
+      type('new\n')
+      expect(header()).toContain('b.json:4:1')
+      next()
+      // The match further down in the same file moved along.
+      await vi.waitFor(() => expect(header()).toContain('b.json:6:1'))
+      expect(events).toEqual(['open b.json', 'keep b.json', 'release b.json'])
+      expect(opened.client.documents.get(uriOf('b.json'))).toBeUndefined()
+      expect(preview()!.textContent).toContain('new')
+      press('Enter')
+      await settle()
+      expect(events.at(-1)).toBe('open b.json')
+      type('X')
+      expect(opened.documents.get('b.json')!.text.toString()).toContain('\nX5')
+      expect(opened.messages()).toEqual([])
+    })
+
+    it('edits another match of a file that was only opened before', async () => {
+      const opened = await peekAt([at('b.json', 2), at('b.json', 4)], FILES)
+      const events = leaseFiles(opened)
+      press('Enter')
+      await settle()
+      next()
+      await vi.waitFor(() => expect(header()).toContain('2 of 2'))
+      expect(opened.documents.has('b.json')).toBe(false)
+      press('Enter')
+      await settle()
+      expect(events).toEqual(['open b.json', 'release b.json', 'open b.json'])
+      expect(opened.messages()).toEqual([])
+      expect(preview()!.querySelector('textarea')!.readOnly).toBe(false)
+    })
+
+    it('does not open a match for editing after going on', async () => {
+      const opened = await peekAt(MATCHES, FILES)
+      const events = leaseFiles(opened)
+      const slow = Promise.withResolvers<{ path: string; content: string }>()
+      opened.project.loadFile.mockReturnValueOnce(slow.promise)
+      press('Enter')
+      next()
+      await vi.waitFor(() => expect(header()).toContain('2 of 3'))
+      slow.resolve({ path: 'a.json', content: 'changed' })
+      await settle()
+      expect(events).toEqual([])
+      expect(header()).toContain('2 of 3')
+      expect(opened.messages()).toEqual([])
+    })
+
+    it.each(['Escape', 'close', 'dispose'])(
+      'lets go of everything on %s, also while it loads',
+      async way => {
+        const opened = await peekAt(MATCHES, FILES)
+        const { shown, project, documents, messages, client } = opened
+        const events = leaseFiles(opened)
+        const follow = vi.spyOn(EditorDocument.prototype, 'subscribe')
+        const stops: ReturnType<typeof vi.fn>[] = []
+        follow.mockImplementation(() => {
+          const stop = vi.fn()
+          stops.push(stop)
+          return stop
+        })
+        try {
+          press('Enter')
+          await settle()
+          expect(events).toEqual(['open a.json'])
+          const slow = Promise.withResolvers<{ path: string; content: string }>()
+          project.loadFile.mockReturnValueOnce(slow.promise)
+          next()
+          if (way === 'Escape') press('Escape')
+          else if (way === 'close') button('Close definition')!.click()
+          else shown.host.dispose()
+          slow.resolve({ path: 'b.json', content: 'late' })
+          await settle()
+        } finally {
+          follow.mockRestore()
+        }
+        expect(stops.length).toBeGreaterThan(0)
+        for (const stop of stops) expect(stop).toHaveBeenCalled()
+        expect(document.querySelector('section')).toBeNull()
+        expect(events).toEqual(['open a.json', 'release a.json'])
+        expect(documents.has('a.json')).toBe(false)
+        expect(client.documents.get(uriOf('a.json'))).toBeUndefined()
+        expect(messages()).toEqual([])
+      }
     )
-    const result = commands.goToDefinition()
-    await answer('textDocument/definition', [
-      { uri: uriOf('dir/a.json'), range: range(0, 0, 1) },
-      { uri: uriOf('b.json'), range: range(2, 3, 4) }
-    ])
+  })
+
+  it('still asks which place a link of a problem means', async () => {
+    const { commands, dialog, project, shown } = await openCode({}, 'a')
+    const result = commands.openLocations([at('dir/a.json', 0), at('b.json', 2, 3)])
     const list = dialog()
     if (list?.kind !== 'list') throw new Error('Expected a list')
     expect(list.items).toMatchObject([
@@ -320,10 +639,7 @@ describe('definitions and references', () => {
     ])
     await shown.editor.panels.runItem(list.items[1]!)
     await result
-    expect(project.openLocation).not.toHaveBeenCalled()
-    await vi.waitFor(() => expect(preview()!.textContent).toContain('xyz'))
-    openTab()
-    expect(project.openLocation).toHaveBeenCalledWith('b.json', { line: 2, character: 3 }, true)
+    expect(project.openLocation).toHaveBeenCalledWith('b.json', { line: 2, character: 3 })
   })
 
   it('lists references with their lines, and follows them through edits', async () => {
