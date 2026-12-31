@@ -305,7 +305,7 @@ export function createDialogueStudio(props: DialogueStudioProps, runtime: Featur
     if (resource.hasPendingEdits?.() || (resource.hasPendingWork?.() && !resource.history.dirty)) {
       queued = [update]
       waiting = resource
-        .transform(() => {
+        .edit(() => {
           const batch = queued!
           for (const change of batch) apply(change)
           queued = undefined
@@ -326,7 +326,7 @@ export function createDialogueStudio(props: DialogueStudioProps, runtime: Featur
       apply(update)
     } catch (error) {
       return resource
-        .transform(() => {
+        .edit(() => {
           throw error
         })
         .then(() => {}, failed)

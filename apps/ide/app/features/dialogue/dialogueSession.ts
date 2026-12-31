@@ -8,5 +8,9 @@ export function createDialogueSession(context: EditorSessionFactoryContext): Edi
   if (context.tab.kind !== 'dialogue')
     throw new Error('Dialogue session factory received another tab kind.')
   const { sourceResource, parseJson } = createSessionTools(context)
-  return createSession([sourceResource(context.tab.path, 'json', parseJson)], context, 'model')
+  return createSession(
+    [sourceResource(context.tab.path, 'json', parseJson, undefined, undefined, false, true)],
+    context,
+    'model'
+  )
 }

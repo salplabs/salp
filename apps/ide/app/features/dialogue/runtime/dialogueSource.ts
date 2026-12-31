@@ -1,5 +1,11 @@
-import { Strings } from '@salpland/columns'
-import { ARRAY, NONE, OBJECT, Tape } from '@salpland/json-source/tape'
+import {
+  ARRAY,
+  NONE,
+  OBJECT,
+  TapeReader,
+  type Span,
+  type Tape
+} from '@salpland/json-source/tape'
 import type { EditorDocument, Update } from '@salpland/pegea/document'
 import { collectPreviewTranslationKeys } from '~/shared/preview/previewTranslationModel'
 import type { DocumentResource } from '~/workbench/resources/editorResources'
@@ -97,12 +103,15 @@ export class DialogueSource {
   private pending?: RowPatch[]
   private undo?: object
   private redo?: object
-  private readonly stop: () => void
+  private wasBroken: boolean
+  private readonly reader: TapeReader
   constructor(
     readonly document: EditorDocument,
     private readonly resource?: DocumentResource<unknown>
   ) {
-    this.tape = new Tape(document.text, new Strings())
+    this.reader = new TapeReader(document, (isWhole, changes) => this.follow(isWhole, changes))
+    this.tape = this.reader.shared.tape
+    this.wasBroken = this.tape.isBroken || !this.tape.count
     this.readHeader()
     // Build in file order. No reconciliation, temporary copies or dependency
     // invalidation are needed until the first edit.
@@ -122,10 +131,9 @@ export class DialogueSource {
       }
       for (const item of this.items) this.checkTargets(item)
     }
-    this.stop = document.subscribe(update => this.update(update))
   }
   dispose() {
-    this.stop()
+    this.reader.dispose()
     this.listeners.clear()
   }
   private readHeader() {
@@ -237,17 +245,16 @@ export class DialogueSource {
       ? patches
       : undefined
   }
-  private update({ changes, after }: Update) {
-    if (!changes.length) return
+  private follow(isWhole: boolean, changes: readonly Span[]) {
     const undo = this.resource?.history.peekUndo()?.transaction
     const redo = this.resource?.history.peekRedo()?.transaction
-    let patches = this.pending
+    let patches = isWhole ? undefined : this.pending
     if (undo === this.undo && redo === this.redo) {
       // The entries around the text took this change in, as when it is formatted on save.
       // Undoing them now takes several steps, which the kept rows do not fit.
       if (undo) this.history.delete(undo)
       if (redo) this.history.delete(redo)
-    } else if (patches && undo) {
+    } else if (!isWhole && patches && undo) {
       let delta = 0
       const before = patches.map(({ at, remove, rows }) => {
         const inverse = {
@@ -259,17 +266,23 @@ export class DialogueSource {
         return inverse
       })
       this.history.set(undo, { before, after: patches })
-    } else if (redo && redo === this.undo) patches = this.kept(this.history.get(redo)?.before)
-    else if (undo && undo === this.redo) patches = this.kept(this.history.get(undo)?.after)
+    } else if (!isWhole && redo && redo === this.undo)
+      patches = this.kept(this.history.get(redo)?.before)
+    else if (!isWhole && undo && undo === this.redo)
+      patches = this.kept(this.history.get(undo)?.after)
     this.undo = undo
     this.redo = redo
     this.external = !patches
     const t = this.tape
-    const count = t.count
-    const wasBroken = t.isBroken
-    if (!t.update(after, changes)) return
-    const { container, first, end, isSameShape } = t.damage
-    const growth = t.count - count
+    const wasBroken = this.wasBroken
+    this.wasBroken = t.isBroken || !t.count
+    if (t.isBroken) return
+    if (isWhole) {
+      this.readHeader()
+      this.replaceAt(0, this.items.length, this.entries())
+      return
+    }
+    const { container, first, end, isSameShape, grown: growth } = t.damage
     if (
       wasBroken ||
       this.list === NONE ||
