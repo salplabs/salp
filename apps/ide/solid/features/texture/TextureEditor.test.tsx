@@ -5,6 +5,7 @@ import { flush } from 'solid-js'
 import { whenSettled as settledTick } from '~/runtime/settled'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { ColorPanel, LayersPanel } from './studio/StudioPanels'
+import { opens } from '../studio/opens.fixture'
 import { TextureEditor } from './TextureEditor'
 import { testTextureSource } from '../../runtime/editor/texture/testTextureSource'
 import { acquireTextureResource } from '../../../app/features/texture/textureEditorResource'
@@ -354,4 +355,40 @@ it('commits a cancelled touch stroke once and undoes it after a second finger in
   await source.handle()!.undo!()
   await vi.waitFor(() => expect(resource.resource.snapshot().value!.imageData.data[0]).toBe(10))
   view.unmount()
+})
+
+const failing = () => Promise.reject(new Error('gone'))
+it.each([
+  ['a file that cannot be read', failing, {}],
+  ['a file that is no image', async () => new Uint8Array([1, 2, 3]), {}],
+  ['a project that is still indexed', undefined, { indexReady: () => false }],
+  [
+    'an index that cannot answer',
+    undefined,
+    {
+      requestModelAssets: failing,
+      requestLightningFind: failing,
+      readText: failing,
+      parseJsonc: failing
+    }
+  ]
+])('opens with %s', async (_what, read, context) => {
+  const store = new EditorResourceRegistry()
+  cleanup.push(() => store.clear())
+  const path = 'RP/textures/blocks/test.tga'
+  const image = { width: 1, height: 1, data: new Uint8ClampedArray(4) } as ImageData
+  const bytes = await encodeImageBytes(path, image)
+  const readBytes = read ?? (async () => bytes)
+  const resource = acquireTextureResource(path, store, { readBytes })
+  const source = testTextureSource(
+    { path, context: { readBytes, ...context } as never },
+    resource.resource
+  )
+  cleanup.push(() => {
+    source.dispose()
+    resource.release()
+  })
+  const view = render(() => <TextureEditor model={source.model} />)
+  cleanup.push(view.unmount)
+  await opens(() => (screen.queryByLabelText('New layer') ? null : 'closed'))
 })

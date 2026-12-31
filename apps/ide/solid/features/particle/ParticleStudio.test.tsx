@@ -9,6 +9,7 @@ import {
   createPreviewResource
 } from '../../../app/workbench/resources/editorResources'
 import { canonicalFeatureFixture } from '../../runtime/editor/remainders/canonicalFeatureFixture'
+import { opens } from '../studio/opens.fixture'
 import { ParticleEditor } from './ParticleEditor'
 
 const counts = vi.hoisted(() => ({ renderer: 0, dispose: 0 }))
@@ -27,7 +28,7 @@ vi.mock('@salpland/model-viewer/orbit', async original => {
 vi.mock('~/features/particle/runtime/particleViewport', async () => {
   const { mockParticleRenderer } = await import('../../../test/particleRenderer')
   const Renderer = mockParticleRenderer(counts, 'dispose')
-  return { openParticleViewport: async () => new Renderer() }
+  return { openParticleViewport: vi.fn(async () => new Renderer()) }
 })
 vi.mock('three/examples/jsm/controls/OrbitControls.js', async () => {
   const { Vector3 } = await import('@salpland/scene')
@@ -736,4 +737,36 @@ it('keeps the camera when its tab comes back', async () => {
   // It no longer waits for that entity, so the next one is framed.
   third.view.unmount()
   expect(viewState.framed).toMatchObject({ shown: null, entity: entity.path })
+})
+
+it.each([
+  ['a file that is not JSON', '{ "particle_effect": ', {}],
+  ['a file without an effect', '[]', {}],
+  ['no project', source, { props: { context: null } }],
+  ['a project that is still indexed', source, { context: { indexReady: () => false } }],
+  [
+    'files that cannot be read',
+    source,
+    {
+      context: {
+        readText: () => Promise.reject(new Error('gone')),
+        requestLightningCacheData: () => Promise.reject(new Error('gone'))
+      }
+    }
+  ]
+])('opens with %s', async (_what, initialSource, extra) => {
+  const f = await fixture(initialSource, extra)
+  const view = render(() => <ParticleEditor model={f.model()} />)
+  cleanups.push(view.unmount)
+  await opens(() => view.queryByRole('status', { name: 'Loading Particle Studio' }))
+})
+
+it('opens when the stage cannot start', async () => {
+  const { openParticleViewport } =
+    await import('../../../app/features/particle/runtime/particleViewport')
+  vi.mocked(openParticleViewport).mockRejectedValueOnce(new Error('no graphics card'))
+  const f = await fixture()
+  const view = render(() => <ParticleEditor model={f.model()} />)
+  cleanups.push(view.unmount)
+  await opens(() => view.queryByRole('status', { name: 'Loading Particle Studio' }))
 })

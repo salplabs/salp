@@ -23,6 +23,7 @@ import {
 } from '../../../../app/features/texture/studio/createTextureStudio'
 import type { TextureMaterialSnapshot, TexturePaneModel } from '../contracts'
 import type { MaterialOrbit } from '../../../../app/features/texture/model/textureSetRenderer'
+import { createStudioOpening } from '../../studio/StudioOpening'
 import { StudioCanvas, type CanvasControls } from './StudioCanvas'
 import { ColorPanel, FrameTimeline, FrameTransport, LayersPanel } from './StudioPanels'
 import { StudioDialogs, type StudioDialogsApi } from './StudioDialogs'
@@ -147,10 +148,9 @@ export function TextureStudio(props: { model: TexturePaneModel }) {
   createEffect(panelOptions, () => layout.refreshDescriptors(), { defer: true })
   const [isTintKnown, setTintKnown] = createSignal(false)
   const [areModelsKnown, setModelsKnown] = createSignal(false)
-  /** The panels show once they know what they list, and stay when the texture loads again. */
-  const isOpen = createMemo<boolean>(
-    before =>
-      before ||
+  /** The panels show once they know what they list. */
+  const isOpen = createStudioOpening(
+    () =>
       !!studio.error() ||
       (!studio.loading() &&
         ((isTintKnown() && areModelsKnown()) || snapshot().context?.indexReady?.() === false))

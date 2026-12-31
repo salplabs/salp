@@ -5,6 +5,7 @@ import type { WorldPreviewResource } from '../../../app/features/world/worldReso
 import type { StructureResource } from '../../../app/features/structure/structureResource'
 import type { EditorPaneHandle } from '../../../app/workbench/editor/editorRegistry'
 import type { SpatialPaneModel, SpatialProps } from './contracts'
+import { opens } from '../studio/opens.fixture'
 import { useSpatialRuntime, type SpatialRuntime } from './useSpatialRuntime'
 import { previewReleaseChanged } from '../../../app/shared/preview/previewReleaseRevision'
 
@@ -178,6 +179,7 @@ function fixture(initialState: Record<string, unknown> = {}) {
     model,
     attach,
     resource,
+    props,
     setResource(next: StructureResource) {
       props.resource = next
       publish()
@@ -580,4 +582,37 @@ it('reloads the block library and its textures when the vanilla release changes'
     flush()
     expect(clear).toHaveBeenCalled()
   })
+})
+
+it('opens with a structure that cannot be read', async () => {
+  const f = fixture()
+  f.props.resource = {
+    ...f.resource,
+    value: { value: null },
+    error: { value: 'Not a structure' }
+  } as never
+  const view = await f.attach()
+  await opens(() => (f.runtime().isReady() ? null : 'closed'))
+  view.unmount()
+})
+
+it('opens without a block library', async () => {
+  catalogLoads.mockRejectedValueOnce(new Error('no vanilla release'))
+  const f = fixture()
+  const view = await f.attach()
+  await opens(() => (f.runtime().isReady() ? null : 'closed'))
+  view.unmount()
+})
+
+it('opens while the project is still indexed', async () => {
+  const f = fixture()
+  f.props.context = { indexReady: () => false } as never
+  const view = renderProbe(() => {
+    const runtime = useSpatialRuntime(f.model)
+    return <span>{runtime.isReady() ? 'open' : 'closed'}</span>
+  })
+  await opens(() => view.queryByText('closed'))
+  expect(view.getByText('open')).toBeTruthy()
+  expect(catalogLoads).not.toHaveBeenCalled()
+  view.unmount()
 })

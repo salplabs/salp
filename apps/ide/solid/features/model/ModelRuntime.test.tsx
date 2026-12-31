@@ -24,6 +24,8 @@ import {
 } from '../../../app/features/model/modelEditorResource'
 import type { ModelPaneModel, ModelPaneSnapshot } from './contracts'
 import { createPartActions, type PartsSelection } from './ModelParts'
+import { loadModelViewer } from '../../../app/features/model/loadModelViewer'
+import { opens } from '../studio/opens.fixture'
 import { useModelRuntime } from './useModelRuntime'
 import { ModelViewport } from './ModelViewport'
 import type { ViewerHandle } from '../../../app/features/model/runtime/useModelPreviewPanel'
@@ -37,7 +39,7 @@ const viewers: Array<{
   viewport: unknown
 }> = []
 vi.mock('../../../app/features/model/loadModelViewer', () => ({
-  loadModelViewer: async () => ({
+  loadModelViewer: vi.fn(async () => ({
     ModelEditorViewport: class {
       loadedModel = Promise.resolve()
       dispose = vi.fn()
@@ -123,7 +125,7 @@ vi.mock('../../../app/features/model/loadModelViewer', () => ({
         }
       }
     }
-  })
+  }))
 }))
 vi.mock('../../../app/features/model/previewAssets', () => ({
   resolvePreviewAssetsFromCache: async () => null,
@@ -233,6 +235,9 @@ async function fixture(
     entity?: string
     /** Opens this block, whose materials are these, instead of the geometry file. */
     block?: Record<string, unknown>
+    /** What the project answers differently. */
+    context?: Record<string, unknown>
+    isViewerBroken?: boolean
   } = {}
 ) {
   const extraAnimationPath = 'RP/animations/extra.animation.json'
@@ -395,7 +400,8 @@ async function fixture(
               files: { blocks: {}, terrain: {}, geometries: {} }
             })
           }
-        : {})
+        : {}),
+      ...options.context
     },
     animationPath,
     initialTool: null,
@@ -474,7 +480,7 @@ async function fixture(
     flush()
     await settledTick()
     expect(runtime.api?.loading[0]()).toBe(false)
-    expect(preview.current.value).toBeTruthy()
+    if (!options.isViewerBroken) expect(preview.current.value).toBeTruthy()
   })
   return {
     runtime: () => runtime,
@@ -1101,4 +1107,26 @@ it('looks from the same place when its tab opens in another pane', async () => {
     expect(viewers.length).toBeGreaterThan(opened)
     expect(viewers.at(-1)!.viewport).toBe('orbited')
   })
+})
+
+const gone = () => Promise.reject(new Error('gone'))
+it.each([
+  ['an entity that cannot be read', { readText: gone, readBytes: gone }],
+  ['an index that cannot answer', { requestFeatureVisual: gone, requestModelAssets: gone }],
+  [
+    'a project that is still indexed',
+    { indexReady: () => false, requestFeatureVisual: () => new Promise(() => {}) }
+  ]
+])('opens with %s', async (_what, context) => {
+  const f = await fixture(true, { entity: 'demo:test', context })
+  await opens(() => f.result.queryByRole('status', { name: 'Loading Model Studio' }))
+})
+
+it('opens when the viewport cannot start', async () => {
+  const load = vi.mocked(loadModelViewer)
+  const working = load.getMockImplementation()!
+  cleanups.push(() => load.mockImplementation(working))
+  load.mockRejectedValue(new Error('no graphics card'))
+  const f = await fixture(true, { entity: 'demo:test', isViewerBroken: true })
+  await opens(() => f.result.queryByRole('status', { name: 'Loading Model Studio' }))
 })
