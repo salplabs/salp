@@ -2389,7 +2389,7 @@ fn pointer_last_segment(path: &str) -> Option<Cow<'_, str>> {
 
 /// Dense path handle for a PackSpider CSR walk.
 ///
-/// Bits 0..24 are an index. Indexed files use the lightning-store slot.
+/// Bits 0..24 are an index. Indexed files use their rank in path order.
 /// Externals (paths named by an edge but absent from the store) use
 /// `indexed_count + n`. Bit 24 is set for externals.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
