@@ -5757,7 +5757,6 @@ dependencies = [
  "rayon",
  "reflink-copy",
  "rusty-leveldb",
- "salp_bedrock",
  "salp_bedrock_formats",
  "salp_fs",
  "salp_host",

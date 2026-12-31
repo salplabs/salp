@@ -15,7 +15,6 @@ camino = { workspace = true }
 sha2 = { workspace = true }
 salp_protocol = { workspace = true }
 salp_project_config = { workspace = true }
-salp_bedrock = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 indexmap = { workspace = true }
