@@ -204,7 +204,9 @@ impl McfunctionLanguageService {
                             .additional
                             .schema_reference
                             .clone()
-                            .unwrap_or_else(|| "general/commandJson.json".to_owned()),
+                            .unwrap_or_else(|| {
+                                "bedrock/schema/general/commandJson.json".to_owned()
+                            }),
                     });
                 }
             }
@@ -1040,7 +1042,7 @@ mod tests {
         );
         assert_eq!(
             arguments[0].schema_reference,
-            "/data/packages/minecraftBedrock/schema/general/tellraw.json"
+            "/data/bedrock/schema/general/tellraw.json"
         );
     }
 

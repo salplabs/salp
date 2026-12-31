@@ -25,7 +25,7 @@ fn inputs() -> Vec<String> {
     }
     let mut out = std::collections::BTreeSet::new();
     let mut stack =
-        vec![std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../bedrock/bedrock_data")];
+        vec![salp_bedrock_data::checkout::source_directory().unwrap()];
     let mut files = 0;
     while let Some(path) = stack.pop() {
         if path.is_dir() {

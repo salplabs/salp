@@ -1,5 +1,5 @@
 pub(crate) fn corpus() -> Vec<String> {
-    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../bedrock/bedrock_data");
+    let root = salp_bedrock_data::checkout::source_directory().unwrap();
     let mut files = Vec::new();
     let mut stack = vec![root];
     while let Some(dir) = stack.pop() {

@@ -129,7 +129,10 @@ fn vanilla_arrow_sound_and_bat_population_are_accepted() {
 fn particle_rgba_accepts_molang_and_keeps_numeric_bounds() {
     let catalog = BedrockCatalog::bundled().unwrap();
     let schema = catalog
-        .resolve_schema("particle/components/particle_appearance_tinting.json", None)
+        .resolve_schema(
+            "bedrock/schema/particle/components/particle_appearance_tinting.json",
+            None,
+        )
         .unwrap();
     for color in [
         json!([1, 0, "math.random(0, 1)", 1]),

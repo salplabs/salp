@@ -27,7 +27,7 @@ use serde_json::Value;
 mod vanilla_samples;
 
 /// The exceptions in the Bedrock data.
-const PLAIN_FIELDS: &str = "plainFields.json";
+const PLAIN_FIELDS: &str = "bedrock/plainFields.json";
 /// Exceptions for every file definition.
 const ANY_DEFINITION: &str = "*";
 const EXAMPLES: usize = 4;
@@ -81,7 +81,7 @@ impl Known {
         context: &BedrockSchemaContext,
     ) -> Result<Self, Box<dyn Error>> {
         let mut by_kind: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
-        for (list, entry) in read_json(&data.join("vanillaLists.json"))?["lists"]
+        for (list, entry) in read_json(&data.join("bedrock/vanillaLists.json"))?["lists"]
             .as_object()
             .into_iter()
             .flatten()
@@ -92,14 +92,16 @@ impl Known {
             };
             let kind = source.rsplit('/').next().unwrap_or(source);
             let kind = by_kind.entry(kind.to_owned()).or_default();
-            let names =
-                catalog.values_for_schema_reference(&format!("general/vanilla/{list}"), context);
+            let names = catalog.values_for_schema_reference(
+                &format!("bedrock/schema/general/vanilla/{list}"),
+                context,
+            );
             if entry["unprefixed"] == true {
                 kind.extend(names.iter().map(|name| format!("minecraft:{name}")));
             }
             kind.extend(names);
         }
-        let kinds = read_json(&data.join("referenceKinds.json"))?;
+        let kinds = read_json(&data.join("bedrock/referenceKinds.json"))?;
         for (kind, keys) in kinds["names"].as_object().into_iter().flatten() {
             // Any text may be a translation key.
             if kind == "lang" {
@@ -340,7 +342,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     if samples.is_empty() {
         return Err("usage: cargo vanilla-fields <bedrock-samples>…".into());
     }
-    let data = salp_bedrock_data::checkout::source_directory();
+    let data = salp_bedrock_data::checkout::source_directory()?;
     for samples in &samples {
         let report = unreferenced_fields(&data, samples)?;
         for field in &report.fields {

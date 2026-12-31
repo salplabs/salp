@@ -7,7 +7,7 @@
 use std::collections::{BTreeSet, HashMap};
 use std::sync::OnceLock;
 
-use salp_project_config::MinecraftVersions;
+use salp_project_config::latest_stable;
 
 const SIGNATURES: &str = include_str!("../data/molang_signatures.txt");
 
@@ -235,7 +235,7 @@ pub fn documentation_for(name: &str, target: Option<&str>) -> Option<String> {
     is_known_query_for(&name, target).then(|| {
         format!(
             "### `{name}`\n\nDocumented Bedrock Molang query (catalog {}).\n\n[Bedrock.dev](https://bedrock.dev/docs/stable/Molang#{name})",
-            MinecraftVersions::latest().stable
+            latest_stable().unwrap_or_default()
         )
     })
 }

@@ -860,7 +860,9 @@ fn commands_complete_the_spawn_eggs_of_entities() {
     let provider =
         crate::mcfunction::LspSchemaValueProvider::from_project_index(Some(&catalog), Some(&index));
     let eggs = |definition: &str| {
-        let reference = format!("/data/packages/minecraftBedrock/schema/general/reference/identifiers.json#/definitions/{definition}");
+        let reference = format!(
+            "/data/bedrock/schema/general/reference/identifiers.json#/definitions/{definition}"
+        );
         provider
             .completion_values(&reference)
             .into_iter()

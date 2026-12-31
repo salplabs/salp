@@ -6,7 +6,7 @@ use base64::Engine;
 use camino::Utf8Path;
 use salp_fs::{FsError, ProjectFs, ProjectFsExt};
 use salp_json::{JsonDocument, JsonNode};
-use salp_project_config::MinecraftVersions;
+use salp_project_config::latest_stable;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 use uuid::Uuid;
@@ -151,7 +151,7 @@ pub struct ScaffoldOptions {
 
 /// The `targetVersion` of a new project.
 pub(crate) fn default_target_version() -> String {
-    MinecraftVersions::latest().stable.clone()
+    latest_stable().unwrap_or_default().to_owned()
 }
 
 fn default_ci_workflow() -> bool {

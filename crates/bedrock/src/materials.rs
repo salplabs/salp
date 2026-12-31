@@ -8,7 +8,7 @@
 //! addition (`+`), then every removal (`-`), whatever the file order. The
 //! merged definition then applies over its parent's the same way.
 //!
-//! Vanilla's definitions are `vanillaMaterials.json`: names, parents,
+//! Vanilla's definitions are `bedrock/vanillaMaterials.json`: names, parents,
 //! defines, states and blend factors of 1.16.201, the last release whose
 //! material files could be read. Newer names are known to the schema only.
 
@@ -160,7 +160,7 @@ impl MaterialLibrary {
         let cached = VANILLA.get().cloned().or_else(|| {
             let text = salp_bedrock_data::bedrock_data()
                 .ok()?
-                .text("vanillaMaterials.json")
+                .text("bedrock/vanillaMaterials.json")
                 .ok()?;
             let mut library = Self::default();
             library.read(&serde_json::from_str(&text).ok()?, false);

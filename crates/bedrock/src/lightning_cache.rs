@@ -531,7 +531,7 @@ pub(crate) fn decode_lightning(
                 blob(stored.paths)?,
                 stored.queries,
             )
-            .map_err(|error| format!("lightningCache/{name}: {error}"))?;
+            .map_err(|error| format!("bedrock/lightningCache/{name}: {error}"))?;
             Ok((name, Arc::new(compiled)))
         })
         .collect()
@@ -2832,7 +2832,7 @@ mod tests {
     #[test]
     fn bundled_declarations_are_valid_and_have_no_executable_fields() {
         let data = BedrockDataHandle::current().unwrap();
-        for file in data.files("lightningCache/").unwrap() {
+        for file in data.files("bedrock/lightningCache/").unwrap() {
             assert_eq!(
                 file.path()
                     .extension()
@@ -2881,10 +2881,11 @@ mod tests {
             r#"{"cacheKey":"x","path":"a","where":{"role":{"equals":"entityTag"}}}"#,
             r#"{"cacheKey":"x","path":"a","transform":[{"op":"withExtension","extensions":[".png"],"fallback":".tga"}]}"#,
         ] {
-            assert!(
-                compile_lightning_file("lightningCache/invalid.json", &format!("[{invalid}]"))
-                    .is_err()
-            );
+            assert!(compile_lightning_file(
+                "bedrock/lightningCache/invalid.json",
+                &format!("[{invalid}]")
+            )
+            .is_err());
         }
         // `in` says which strings a rule reads; a command rule must say it.
         for (invalid, message) in [
@@ -2909,10 +2910,12 @@ mod tests {
                 "lang.entries cannot read `in: embedded`",
             ),
         ] {
-            let error =
-                compile_lightning_file("lightningCache/invalid.json", &format!("[{invalid}]"))
-                    .unwrap_err()
-                    .to_string();
+            let error = compile_lightning_file(
+                "bedrock/lightningCache/invalid.json",
+                &format!("[{invalid}]"),
+            )
+            .unwrap_err()
+            .to_string();
             assert!(error.contains(message), "{invalid}: {error}");
         }
     }

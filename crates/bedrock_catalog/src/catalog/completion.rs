@@ -880,14 +880,11 @@ mod tests {
         let mut catalog = BedrockCatalog::bundled().unwrap();
         let options: Vec<String> = (0..64).map(|index| format!("demo:{index}")).collect();
         catalog.schemas = catalog.schemas.with_overrides(BTreeMap::from([(
-            "demo/main.json".into(),
+            "bedrock/schema/demo/main.json".into(),
             serde_json::json!({"properties": {"value": {"enum": options}}}),
         )]));
         let completion = catalog
-            .resolve_schema(
-                "/data/packages/minecraftBedrock/schema/demo/main.json",
-                None,
-            )
+            .resolve_schema("/data/bedrock/schema/demo/main.json", None)
             .unwrap()
             .value_completions(
                 &[JsonPathSegment::Property("value".into())],

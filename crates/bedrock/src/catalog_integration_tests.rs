@@ -10,15 +10,15 @@ fn catalog() -> BedrockCatalog {
 fn values_for_schema_reference_static_and_indexed() {
     let catalog = catalog();
     let static_values = catalog.values_for_schema_reference(
-        "/data/packages/minecraftBedrock/schema/general/effectName.json",
+        "/data/bedrock/schema/general/effectName.json",
         &BedrockSchemaContext::default(),
     );
     assert!(static_values.contains(&"speed".to_owned()));
 
     let block_values = catalog.values_for_schema_reference(
-            "/data/packages/minecraftBedrock/schema/general/reference/identifiers.json#/definitions/block_identifiers",
-            &BedrockSchemaContext::default(),
-        );
+        "/data/bedrock/schema/general/reference/identifiers.json#/definitions/block_identifiers",
+        &BedrockSchemaContext::default(),
+    );
     assert!(block_values.contains(&"minecraft:stone".to_owned()));
     assert!(block_values.contains(&"stone".to_owned()));
 
@@ -41,14 +41,14 @@ fn values_for_schema_reference_static_and_indexed() {
     );
     let docs = index.schema_context();
     let dynamic_values = catalog.values_for_schema_reference(
-        "/data/packages/minecraftBedrock/schema/general/commandValues.json#/definitions/functions",
+        "/data/bedrock/schema/general/commandValues.json#/definitions/functions",
         &docs,
     );
     assert!(dynamic_values.contains(&"a/test".to_owned()));
     let block_values = catalog.values_for_schema_reference(
-            "/data/packages/minecraftBedrock/schema/general/reference/identifiers.json#/definitions/block_identifiers",
-            &docs,
-        );
+        "/data/bedrock/schema/general/reference/identifiers.json#/definitions/block_identifiers",
+        &docs,
+    );
     assert!(block_values.contains(&"demo:ore".to_owned()));
 }
 
@@ -62,7 +62,7 @@ fn material_references_offer_vanilla_and_project_materials() {
             source: r#"{"materials":{"version":"1.0.0","ghost:entity_alphatest":{}}}"#.into(),
         }],
     );
-    let reference = "/data/packages/minecraftBedrock/schema/general/reference/material.json";
+    let reference = "/data/bedrock/schema/general/reference/material.json";
     let values = catalog.values_for_schema_reference(reference, &index.schema_context());
     assert!(values.contains(&"ghost".to_owned()));
     assert!(values.contains(&"entity_alphatest".to_owned()));
@@ -145,39 +145,39 @@ fn schema_reference_lists_agree_with_the_materialized_values() {
     );
     // Every schema the bundled command catalog references.
     let references = [
-        "general/reference/identifiers.json#/definitions/item_identifiers",
-        "general/reference/identifiers.json#/definitions/camera_preset_identifiers",
-        "general/reference/identifiers.json#/definitions/block_identifiers",
-        "general/reference/identifiers.json#/definitions/entity_identifiers",
-        "general/reference/identifiers.json#/definitions/template_pool_identifiers",
-        "general/reference/identifiers.json#/definitions/jigsaw_structure_identifiers",
-        "general/reference/identifiers.json#/definitions/prefixed_biome_identifiers",
-        "general/reference/identifiers.json#/definitions/particle_identifiers",
-        "general/reference/identifiers.json#/definitions/fog_identifiers",
-        "general/reference/identifiers.json#/definitions/feature_rule_identifiers",
-        "general/reference/identifiers.json#/definitions/feature_identifiers",
-        "general/reference/identifiers.json#/definitions/biome_identifiers",
-        "general/reference/identifiers.json#/definitions/aim_assist_preset_identifiers",
-        "general/commandValues.json#/definitions/loot_table_paths",
-        "general/commandValues.json#/definitions/functions",
-        "general/commandValues.json#/definitions/structure_identifiers",
-        "general/slotType.json",
-        "general/easeType.json",
-        "general/structure.json",
-        "general/effectName.json",
-        "general/vanilla/damageType.json",
-        "general/tellraw.json",
-        "general/reference/soundDefinition.json",
-        "general/reference/material.json",
-        "general/reference/clientAnimation.json",
-        "general/reference/clientAnimationController.json",
-        "general/reference/scoreboardObjective.json",
-        "general/reference/entityTag.json",
-        "general/reference/family.json",
-        "general/gameDifficulty.json",
-        "general/enchantName.json",
-        "molang/embedded.json",
-        "general/missing.json",
+        "bedrock/schema/general/reference/identifiers.json#/definitions/item_identifiers",
+        "bedrock/schema/general/reference/identifiers.json#/definitions/camera_preset_identifiers",
+        "bedrock/schema/general/reference/identifiers.json#/definitions/block_identifiers",
+        "bedrock/schema/general/reference/identifiers.json#/definitions/entity_identifiers",
+        "bedrock/schema/general/reference/identifiers.json#/definitions/template_pool_identifiers",
+        "bedrock/schema/general/reference/identifiers.json#/definitions/jigsaw_structure_identifiers",
+        "bedrock/schema/general/reference/identifiers.json#/definitions/prefixed_biome_identifiers",
+        "bedrock/schema/general/reference/identifiers.json#/definitions/particle_identifiers",
+        "bedrock/schema/general/reference/identifiers.json#/definitions/fog_identifiers",
+        "bedrock/schema/general/reference/identifiers.json#/definitions/feature_rule_identifiers",
+        "bedrock/schema/general/reference/identifiers.json#/definitions/feature_identifiers",
+        "bedrock/schema/general/reference/identifiers.json#/definitions/biome_identifiers",
+        "bedrock/schema/general/reference/identifiers.json#/definitions/aim_assist_preset_identifiers",
+        "bedrock/schema/general/commandValues.json#/definitions/loot_table_paths",
+        "bedrock/schema/general/commandValues.json#/definitions/functions",
+        "bedrock/schema/general/commandValues.json#/definitions/structure_identifiers",
+        "bedrock/schema/general/slotType.json",
+        "bedrock/schema/general/easeType.json",
+        "bedrock/schema/general/structure.json",
+        "bedrock/schema/general/effectName.json",
+        "bedrock/schema/general/vanilla/damageType.json",
+        "bedrock/schema/general/tellraw.json",
+        "bedrock/schema/general/reference/soundDefinition.json",
+        "bedrock/schema/general/reference/material.json",
+        "bedrock/schema/general/reference/clientAnimation.json",
+        "bedrock/schema/general/reference/clientAnimationController.json",
+        "bedrock/schema/general/reference/scoreboardObjective.json",
+        "bedrock/schema/general/reference/entityTag.json",
+        "bedrock/schema/general/reference/family.json",
+        "bedrock/schema/general/gameDifficulty.json",
+        "bedrock/schema/general/enchantName.json",
+        "bedrock/schema/molang/embedded.json",
+        "bedrock/schema/general/missing.json",
     ];
     let mut nonempty = 0;
     for context in [
@@ -185,7 +185,7 @@ fn schema_reference_lists_agree_with_the_materialized_values() {
         (*index.schema_context()).clone(),
     ] {
         for reference in references {
-            let reference = format!("/data/packages/minecraftBedrock/schema/{reference}");
+            let reference = format!("/data/bedrock/schema/{reference}");
             let expected = catalog.values_for_schema_reference(&reference, &context);
             let lists = catalog.schema_reference_values(&reference, &context);
             assert_eq!(lists.is_empty(), expected.is_empty(), "{reference}");
@@ -621,7 +621,7 @@ fn command_fragment_validators_are_isolated_in_both_call_orders() {
             ],
         );
         let context = catalog.validation_context(index.schema_context());
-        let root = "/data/packages/minecraftBedrock/schema/general/commandValues.json";
+        let root = "/data/bedrock/schema/general/commandValues.json";
         let mut cases = vec![
             ("entity_events", json!("demo:tick")),
             ("functions", json!("test")),
@@ -780,10 +780,12 @@ fn retained_catalog_projections_do_not_follow_replaced_index_owners() {
     let old = owner.schema_context();
     let catalog = catalog();
     let old_validation = catalog.validation_context(Arc::clone(&old));
-    let retained_textures = catalog.resolve_schema(
-        "/data/packages/minecraftBedrock/schema/general/reference/paths.json#/definitions/texture_paths",
-        Some(&old_validation),
-    ).unwrap();
+    let retained_textures = catalog
+        .resolve_schema(
+            "/data/bedrock/schema/general/reference/paths.json#/definitions/texture_paths",
+            Some(&old_validation),
+        )
+        .unwrap();
     owner.rebuild_from_files(
         settings("new"),
         vec![
@@ -823,7 +825,19 @@ fn retained_catalog_projections_do_not_follow_replaced_index_owners() {
     assert_eq!(old.reference_values(&query), vec!["old:one"]);
     assert_eq!(new.reference_values(&query), vec!["new:one"]);
     let texture_values = |context: &BedrockValidationContext, prefix: &str| {
-        catalog.resolve_schema("/data/packages/minecraftBedrock/schema/general/reference/paths.json#/definitions/texture_paths", Some(context)).and_then(|schema| schema.value_completions(&[], None::<&serde_json::Value>, prefix, 16)).unwrap().options.into_iter().map(|option| option.value).collect::<Vec<_>>()
+        catalog
+            .resolve_schema(
+                "/data/bedrock/schema/general/reference/paths.json#/definitions/texture_paths",
+                Some(context),
+            )
+            .and_then(|schema| {
+                schema.value_completions(&[], None::<&serde_json::Value>, prefix, 16)
+            })
+            .unwrap()
+            .options
+            .into_iter()
+            .map(|option| option.value)
+            .collect::<Vec<_>>()
     };
     assert!(texture_values(&old_validation, "textures/old").contains(&json!("textures/old")));
     assert!(!texture_values(&old_validation, "textures/old").contains(&json!("textures/new")));
@@ -911,10 +925,12 @@ fn reference_completions_include_feature_label_and_defining_path() {
     let context = catalog.validation_context(index.schema_context());
     let items = catalog
         .resolve_schema(
-            "/data/packages/minecraftBedrock/schema/general/reference/identifiers.json#/definitions/item_identifiers",
+            "/data/bedrock/schema/general/reference/identifiers.json#/definitions/item_identifiers",
             Some(&context),
         )
-        .and_then(|schema| schema.value_completions(&[], None::<&serde_json::Value>, "demo:sword", 16))
+        .and_then(|schema| {
+            schema.value_completions(&[], None::<&serde_json::Value>, "demo:sword", 16)
+        })
         .unwrap();
     let sword = items
         .options
@@ -928,7 +944,7 @@ fn reference_completions_include_feature_label_and_defining_path() {
 
     let docs = catalog
         .resolve_schema(
-            "/data/packages/minecraftBedrock/schema/general/reference/identifiers.json#/definitions/item_identifiers",
+            "/data/bedrock/schema/general/reference/identifiers.json#/definitions/item_identifiers",
             Some(&context),
         )
         .and_then(|schema| {
@@ -984,7 +1000,7 @@ fn family_reference_completions_use_membership_counts() {
     let context = catalog.validation_context(index.schema_context());
     let families = catalog
         .resolve_schema(
-            "/data/packages/minecraftBedrock/schema/general/reference/family.json",
+            "/data/bedrock/schema/general/reference/family.json",
             Some(&context),
         )
         .and_then(|schema| schema.value_completions(&[], None::<&serde_json::Value>, "mob", 16))
@@ -1566,7 +1582,7 @@ fn material_files_accept_what_vanilla_and_the_docs_use() {
     let vanilla: Value = serde_json::from_str(
         &salp_bedrock_data::bedrock_data()
             .unwrap()
-            .text("vanillaMaterials.json")
+            .text("bedrock/vanillaMaterials.json")
             .unwrap(),
     )
     .unwrap();
@@ -1657,7 +1673,7 @@ fn material_files_warn_about_what_minecraft_ignores() {
     }
     // Completion offers what works, not what is only accepted.
     let offered = catalog.values_for_schema_reference(
-        "material/main.json#/definitions/library/defines/items",
+        "bedrock/schema/material/main.json#/definitions/library/defines/items",
         &BedrockSchemaContext::default(),
     );
     assert!(offered.contains(&"USE_EMISSIVE".to_owned()), "{offered:?}");

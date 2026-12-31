@@ -299,7 +299,11 @@ pub fn compile() -> Result<Vec<(String, Vec<u8>)>, String> {
 
 /// Source prefixes the compiled artifacts replace in the bundle. The IR holds
 /// each reference's check, as the table of names decided it.
-pub const REPLACED_SOURCES: &[&str] = &["schema/", "referenceKinds.json"];
+pub const REPLACED_SOURCES: &[&str] = &[
+    "salp/schema/",
+    "bedrock/schema/",
+    "bedrock/referenceKinds.json",
+];
 
 /// Every name `referenceKinds.json` declares that nothing collects, as an
 /// error each; `collects` tells whether a lightning rule does.

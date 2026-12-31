@@ -72,19 +72,23 @@ fn vanilla() -> &'static Vanilla {
             SortedNames::new(values.iter().map(String::as_str))
         };
         let identifiers: Vec<String> = [
-            "general/vanilla/geometry.json",
-            "general/vanilla/clientAnimation.json",
-            "general/vanilla/clientAnimationController.json",
-            "general/vanilla/renderController.json",
+            "bedrock/schema/general/vanilla/geometry.json",
+            "bedrock/schema/general/vanilla/clientAnimation.json",
+            "bedrock/schema/general/vanilla/clientAnimationController.json",
+            "bedrock/schema/general/vanilla/renderController.json",
         ]
         .into_iter()
         .flat_map(values)
         .collect();
         Vanilla {
-            textures: table("general/vanilla/paths.json#/definitions/texture_paths"),
-            sounds: table("general/vanilla/paths.json#/definitions/sound_paths"),
-            loot_tables: table("general/vanilla/paths.json#/definitions/loot_table_paths"),
-            trade_tables: table("general/vanilla/paths.json#/definitions/trade_table_paths"),
+            textures: table("bedrock/schema/general/vanilla/paths.json#/definitions/texture_paths"),
+            sounds: table("bedrock/schema/general/vanilla/paths.json#/definitions/sound_paths"),
+            loot_tables: table(
+                "bedrock/schema/general/vanilla/paths.json#/definitions/loot_table_paths",
+            ),
+            trade_tables: table(
+                "bedrock/schema/general/vanilla/paths.json#/definitions/trade_table_paths",
+            ),
             identifiers: SortedNames::new(identifiers.iter().map(String::as_str)),
         }
     })

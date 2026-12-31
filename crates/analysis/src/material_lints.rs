@@ -54,7 +54,10 @@ pub(crate) fn material_findings(
     // The snapshot misses names newer than it: the entity schemas list
     // theirs, and `particles_add` is the one particles gained.
     let names: HashSet<String> = catalog
-        .values_for_schema_reference("general/vanilla/material.json", &Default::default())
+        .values_for_schema_reference(
+            "bedrock/schema/general/vanilla/material.json",
+            &Default::default(),
+        )
         .into_iter()
         .map(|name| name.to_ascii_lowercase())
         .chain(["particles_add".to_owned()])

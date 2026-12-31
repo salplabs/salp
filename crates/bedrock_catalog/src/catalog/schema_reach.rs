@@ -442,33 +442,39 @@ mod tests {
         let resolve =
             |base: &str, document: &str| super::super::schema_reference_key(base, document);
         assert_eq!(
-            resolve("entity/main.json", "components/a.json"),
-            "entity/components/a.json"
+            resolve("bedrock/schema/entity/main.json", "components/a.json"),
+            "bedrock/schema/entity/components/a.json"
         );
         assert_eq!(
-            resolve("entity/v1/main.json", "../general/b.json"),
-            "entity/general/b.json"
+            resolve("bedrock/schema/entity/v1/main.json", "../general/b.json"),
+            "bedrock/schema/entity/general/b.json"
         );
-        assert_eq!(resolve("entity/main.json", "./c.json"), "entity/c.json");
         assert_eq!(
-            resolve("entity/main.json", "x//y/./z.json"),
-            "entity/x/y/z.json"
+            resolve("bedrock/schema/entity/main.json", "./c.json"),
+            "bedrock/schema/entity/c.json"
+        );
+        assert_eq!(
+            resolve("bedrock/schema/entity/main.json", "x//y/./z.json"),
+            "bedrock/schema/entity/x/y/z.json"
         );
         assert_eq!(resolve("main.json", "d.json"), "d.json");
         assert_eq!(resolve("a/main.json", "../../e.json"), "e.json");
         assert_eq!(
             resolve(
-                "entity/main.json",
-                "file:///data/packages/minecraftBedrock/schema/general/f.json"
+                "bedrock/schema/entity/main.json",
+                "file:///data/bedrock/schema/general/f.json"
             ),
-            "general/f.json"
+            "bedrock/schema/general/f.json"
         );
         assert_eq!(
-            super::super::resolve_schema_reference("entity/main.json", "g.json#/definitions/x"),
-            Some("entity/g.json".into())
+            super::super::resolve_schema_reference(
+                "bedrock/schema/entity/main.json",
+                "g.json#/definitions/x"
+            ),
+            Some("bedrock/schema/entity/g.json".into())
         );
         assert_eq!(
-            super::super::resolve_schema_reference("entity/main.json", "#/x"),
+            super::super::resolve_schema_reference("bedrock/schema/entity/main.json", "#/x"),
             None
         );
     }

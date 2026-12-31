@@ -417,9 +417,15 @@ fn the_bundle_holds_a_chunk_per_schema_entry_beside_common_and_standalone_chunks
     }
     let chunks = bundle::document_chunks(schemas);
     // A definition's root lives in its own chunk; shared fragments in common.
-    assert_eq!(chunks["entity/main.json"], "entity");
-    assert_eq!(chunks["clientEntity/main.json"], "clientEntity");
-    assert_eq!(chunks["general/vanilla/identifiers.json"], bundle::COMMON);
+    assert_eq!(chunks["bedrock/schema/entity/main.json"], "entity");
+    assert_eq!(
+        chunks["bedrock/schema/clientEntity/main.json"],
+        "clientEntity"
+    );
+    assert_eq!(
+        chunks["bedrock/schema/general/vanilla/identifiers.json"],
+        bundle::COMMON
+    );
     // Entry chunks hold what only their entry reaches; the largest entries
     // keep most of their nodes to themselves.
     let size = |name: &str| sizes.iter().find(|(chunk, _)| *chunk == name).unwrap().1;

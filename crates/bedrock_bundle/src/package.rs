@@ -7,7 +7,8 @@ use std::{
     path::{Path, PathBuf},
 };
 
-const ATTRIBUTION: &[&str] = &["LICENSE.bridge-core", "README.md"];
+/// The data is MIT, and so are the parts of it from bridge-core.
+const ATTRIBUTION: &[&str] = &["LICENSE", "LICENSE.bridge-core", "README.md"];
 
 /// The release bundle file name for `version`.
 pub fn bundle_name(version: &str) -> String {
@@ -114,29 +115,27 @@ mod tests {
     /// The checkout compiled once: a process compiles one bundle.
     fn compiled() -> &'static Compiled {
         static COMPILED: OnceLock<Compiled> = OnceLock::new();
-        COMPILED.get_or_init(|| compile(&source_directory(), VERSION).unwrap())
+        COMPILED.get_or_init(|| compile(&source_directory().unwrap(), VERSION).unwrap())
     }
 
     #[test]
     fn bundle_holds_every_source_and_the_compiled_artifacts() {
-        let source = source_directory();
+        let source = source_directory().unwrap();
         let paths = resource_paths(&source).unwrap();
         let mut unique = paths.clone();
         unique.dedup();
         assert_eq!(unique, paths, "paths are sorted and unique");
-        assert!(!paths.contains(&"schemaScript/general/uuid.json".to_owned()));
         for required in [
-            "studio/voxel/blockModels.json",
-            "studio/voxel/specialModels.json",
+            "bedrock/studio/voxel/blockModels.json",
+            "bedrock/studio/voxel/specialModels.json",
         ] {
             assert!(paths.contains(&required.to_owned()), "{required}");
         }
-        // The IDE consumes the feature view and the particle and feature studios at build time.
-        assert!(!paths.iter().any(|path| path == "featureView.json"));
+        // The IDE imports the particle and feature studios at build time.
         assert!(paths
             .iter()
-            .filter(|path| path.starts_with("studio/"))
-            .all(|path| path.starts_with("studio/voxel/")));
+            .filter(|path| path.contains("/studio/"))
+            .all(|path| path.starts_with("bedrock/studio/voxel/")));
         let data = BedrockData::from_versioned_bundle(Arc::from(compiled().bytes.clone()), VERSION)
             .unwrap();
         // Sources ship minified, except those a pass's artifacts replace,
@@ -172,7 +171,7 @@ mod tests {
     fn packaging_keeps_unchanged_bundles_and_writes_web_modules() {
         let directory = tempfile::tempdir().unwrap();
         let out = directory.path();
-        let source = source_directory();
+        let source = source_directory().unwrap();
         let options = PackageOptions {
             web: true,
             stamp: true,
@@ -186,7 +185,9 @@ mod tests {
         assert_eq!(fs::metadata(&output).unwrap().modified().unwrap(), before);
         assert!(!out.join("salp-bedrock-0.0.0.bin").exists());
         assert!(!out.join("salp-bedrock-0.0.0.bin.stamp").exists());
-        assert!(out.join("bedrock-LICENSE.bridge-core").is_file());
+        for name in ["bedrock-LICENSE", "bedrock-LICENSE.bridge-core"] {
+            assert!(out.join(name).is_file(), "{name}");
+        }
         assert_eq!(
             fs::read_to_string(out.join("bedrock-data.js")).unwrap(),
             "export default new URL(\"./salp-bedrock-0.0.0-test.bin\", import.meta.url).href;\n"

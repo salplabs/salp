@@ -513,7 +513,7 @@ fn write_serialize_and_deserialize_follow_the_value() {
 /// Every bundled schema and data file parses to the same value and tokens.
 #[test]
 fn bundled_corpus_parses_consistently() {
-    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../bedrock/bedrock_data");
+    let root = salp_bedrock_data::checkout::source_directory().unwrap();
     let mut stack = vec![root];
     let mut files = 0;
     while let Some(dir) = stack.pop() {
@@ -644,7 +644,7 @@ fn malformed_input_follows_the_token_contract() {
     );
 
     // Mutations of real documents: truncations, deletions and insertions.
-    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../bedrock/bedrock_data");
+    let root = salp_bedrock_data::checkout::source_directory().unwrap();
     let mut sources = Vec::new();
     let mut stack = vec![root];
     while let Some(dir) = stack.pop() {
@@ -701,7 +701,7 @@ fn malformed_input_follows_the_token_contract() {
 
 #[test]
 fn document_paths_match_the_token_index_on_valid_input() {
-    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../bedrock/bedrock_data");
+    let root = salp_bedrock_data::checkout::source_directory().unwrap();
     let mut stack = vec![root];
     let mut files = 0;
     while let Some(dir) = stack.pop() {

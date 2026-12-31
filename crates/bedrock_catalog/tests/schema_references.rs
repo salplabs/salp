@@ -6,7 +6,7 @@ use std::path::{Component, Path, PathBuf};
 
 use serde_json::Value;
 
-const SCHEMA_URL: &str = "file:///data/packages/minecraftBedrock/schema/";
+const SCHEMA_URL: &str = "file:///data/bedrock/schema/";
 
 fn schema_root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../bedrock/bedrock_data/schema")

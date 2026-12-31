@@ -94,7 +94,7 @@ fn source_section(path: &str) -> Option<String> {
     // request; `language/` holds the mcfunction command data.
     ["studio", "language"]
         .into_iter()
-        .find(|prefix| path.starts_with(&format!("{prefix}/")))
+        .find(|folder| salp_bedrock_data::in_folder(path, &format!("{folder}/")))
         .map(str::to_owned)
 }
 
@@ -189,7 +189,7 @@ mod tests {
     use salp_bedrock_data::checkout::{read_sources, source_directory};
 
     fn sources() -> BedrockData {
-        BedrockData::from_sources(read_sources(&source_directory()).unwrap()).unwrap()
+        BedrockData::from_sources(read_sources(&source_directory().unwrap()).unwrap()).unwrap()
     }
 
     fn zstd(frame: &[u8], window_log: u32) -> Vec<u8> {

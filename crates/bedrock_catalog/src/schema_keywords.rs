@@ -2487,7 +2487,7 @@ fn vanilla_definitions(kind: &str) -> Option<&'static Definitions> {
         .get_or_init(|| {
             salp_bedrock_data::BedrockDataHandle::current()
                 .ok()
-                .and_then(|data| data.text("vanillaDefinitions.json").ok())
+                .and_then(|data| data.text("bedrock/vanillaDefinitions.json").ok())
                 .and_then(|text| serde_json::from_str(&text).ok())
                 .unwrap_or_default()
         })
@@ -4546,7 +4546,7 @@ mod tests {
             let schema = crate::catalog::sources::parse(key, source).unwrap();
             for validation in [false, true] {
                 project_schema(&mut schema.clone(), &Default::default(), validation)
-                    .unwrap_or_else(|error| panic!("schema/{key}: {error}"));
+                    .unwrap_or_else(|error| panic!("{key}: {error}"));
             }
         }
     }
@@ -4672,7 +4672,7 @@ mod request_tests {
         let catalog = crate::BedrockCatalog::bundled().unwrap();
         let metadata = catalog
             .resolve_schema(
-                "/data/packages/minecraftBedrock/schema/langDef/main.json",
+                "/data/bedrock/schema/langDef/main.json",
                 Some(&catalog.validation_context(Arc::new(context.clone()))),
             )
             .and_then(|schema| {
@@ -4776,17 +4776,11 @@ mod composition_tests {
     fn standalone_uuid_completion_remains_fresh_through_catalog_caches() {
         let catalog = BedrockCatalog::bundled().unwrap();
         let first = catalog
-            .resolve_schema(
-                "/data/packages/minecraftBedrock/schema/general/uuid.json",
-                None,
-            )
+            .resolve_schema("/data/bedrock/schema/general/uuid.json", None)
             .and_then(|schema| schema.value_completions(&[], None::<&serde_json::Value>, "", 8))
             .unwrap();
         let second = catalog
-            .resolve_schema(
-                "/data/packages/minecraftBedrock/schema/general/uuid.json",
-                None,
-            )
+            .resolve_schema("/data/bedrock/schema/general/uuid.json", None)
             .and_then(|schema| schema.value_completions(&[], None::<&serde_json::Value>, "", 8))
             .unwrap();
         assert!(!first.options.is_empty());
