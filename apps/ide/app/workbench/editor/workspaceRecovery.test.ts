@@ -1,3 +1,5 @@
+import { Text } from '@salpland/pegea/document'
+import { SourceText } from './sourceText'
 import { recoveryStorage as createNativeRecoveryStorage } from '../../../solid/host/desktop/recovery'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
@@ -328,6 +330,18 @@ describe('native recovery storage', () => {
     }
     return { files, transport }
   }
+
+  it('stores the text of an open file as a string', async () => {
+    const native = nativeFiles()
+    const store = createWorkspaceRecoveryStore(
+      createNativeRecoveryStorage(memoryStorage().storage, readWriters, native.transport)
+    )
+    const source = new SourceText(Text.of('one\ntwo'), '\r\n')
+    await store.save({ ...snapshot(), drafts: [{ kind: 'text', path: 'a.ts', source }] })
+    expect((await store.load(projectKey))?.drafts).toEqual([
+      { kind: 'text', path: 'a.ts', source: 'one\r\ntwo' }
+    ])
+  })
 
   it('restores a closed writer without republishing drafts until the next save', async () => {
     const native = nativeFiles()

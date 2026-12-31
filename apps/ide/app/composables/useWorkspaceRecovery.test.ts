@@ -16,6 +16,7 @@ import { jsonFormEditorDefinition } from '~/features/json-form/jsonFormEditorDef
 import { workbenchEditorDefinitions } from '~/workbench/editor/builtinEditorDefinitions'
 import { configureIdeFeatureEditors } from '~/workbench/editor/ideComposition'
 import { createBinaryResource } from '~/workbench/resources/editorResources'
+import { storedSnapshot } from '../../test/recoverySnapshot'
 import type {
   WorkspaceRecoverySnapshot,
   WorkspaceRecoveryStore
@@ -64,7 +65,7 @@ function fixture(
   const memory: WorkspaceRecoveryStore = store ?? {
     load: vi.fn(async () => (snapshot ? structuredClone(snapshot) : null)),
     save: vi.fn(async value => {
-      snapshot = structuredClone(value)
+      snapshot = storedSnapshot(value)
     })
   }
   const report = vi.fn()
@@ -345,7 +346,7 @@ describe('workspace recovery', () => {
       {
         load: async key => structuredClone(snapshots.get(key) ?? null),
         save: async value => {
-          snapshots.set(value.projectKey, structuredClone(value))
+          snapshots.set(value.projectKey, storedSnapshot(value))
         }
       },
       async () => {
@@ -734,7 +735,7 @@ describe('workspace recovery', () => {
     const test = fixture({
       load: async () => structuredClone(snapshot),
       save: async value => {
-        written = value
+        written = storedSnapshot(value)
       }
     })
     await test.recovery.open(test.project.currentProject()!)
@@ -765,7 +766,7 @@ describe('workspace recovery', () => {
     const test = fixture({
       load: async () => structuredClone(snapshot),
       save: async value => {
-        written = value
+        written = storedSnapshot(value)
       }
     })
     await test.recovery.open(test.project.currentProject()!)

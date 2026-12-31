@@ -3,6 +3,7 @@ import type { EditorGroup } from './ideGroups'
 import type { EditorRecoveryDraft, SerializedEditorTab } from './editorTabRecovery'
 import type { SerializedTabState } from './tabState'
 import type { SerializedTabGroup } from './tabGroups'
+import type { SourceText } from './sourceText'
 import { createIndexedRecoveryStorage, uniqueRevision } from './indexedRecoveryStorage'
 
 export type RecoveryDraft = EditorRecoveryDraft
@@ -22,6 +23,15 @@ export type WorkspaceRecoverySnapshot = {
   drafts: RecoveryDraft[]
 }
 
+/** A draft that is about to be stored. Its text is only read where it has changed. */
+export type CapturedDraft =
+  | RecoveryDraft
+  | (Omit<Extract<RecoveryDraft, { kind: 'text' }>, 'source'> & { source: string | SourceText })
+
+export type CapturedSnapshot = Omit<WorkspaceRecoverySnapshot, 'drafts'> & {
+  drafts: CapturedDraft[]
+}
+
 export type WorkspaceRecoveryStore = {
   load(projectKey: string): Promise<WorkspaceRecoverySnapshot | null>
   /**
@@ -29,7 +39,7 @@ export type WorkspaceRecoveryStore = {
    * The matching load returns this result; any other load runs normally.
    */
   prefetch?(projectKey: string): void
-  save(snapshot: WorkspaceRecoverySnapshot): Promise<void>
+  save(snapshot: CapturedSnapshot): Promise<void>
   dispose?(): Promise<void>
 }
 
@@ -42,7 +52,7 @@ type RecoveryWriter = {
 type RecoveryRecord = {
   version: 2
   projectKey: string
-  writers: RecoveryWriter[]
+  writers: (Omit<RecoveryWriter, 'snapshot'> & { snapshot: CapturedSnapshot })[]
 }
 
 /** update must read, transform, and replace a record in one transaction. */

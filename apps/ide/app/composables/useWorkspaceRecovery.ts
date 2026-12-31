@@ -29,10 +29,12 @@ import {
   createWorkspaceRecoveryStore,
   validRecoveryPath as validRelativeRecoveryPath,
   sameRecoveryBytes,
+  type CapturedDraft,
+  type CapturedSnapshot,
   type RecoveryDraft,
-  type WorkspaceRecoverySnapshot,
   type WorkspaceRecoveryStore
 } from '~/workbench/editor/workspaceRecovery'
+import { storableSource } from '~/workbench/editor/sourceText'
 import { leavePlaces, withLeftPlaces } from '~/workbench/editor/reloadPlaces'
 import { isNotFound } from '~/shared/preview/layeredFiles'
 import {
@@ -163,7 +165,7 @@ const isExternalPath = (path: unknown): boolean =>
 const validRecoveryPath = (path: unknown): path is string =>
   validRelativeRecoveryPath(path) && !isExternalPath(path)
 
-function projectOnlySnapshot(snapshot: WorkspaceRecoverySnapshot): WorkspaceRecoverySnapshot {
+function projectOnlySnapshot<T extends CapturedSnapshot>(snapshot: T): T {
   const tabs = snapshot.tabs.filter(tab => !isExternalPath(tab.path))
   const ids = new Set(tabs.map(tab => tab.id))
   return {
@@ -214,7 +216,7 @@ export function useWorkspaceRecovery(options: RecoveryOptions) {
   const recovery = createWorkspaceRecoverySession()
   let timer: ReturnType<typeof setTimeout> | null = null
   let tail: Promise<void> = Promise.resolve()
-  let previous: WorkspaceRecoverySnapshot | null = null
+  let previous: CapturedSnapshot | null = null
   let retained = new Map<number, RecoveryDraft>()
   const discardedResources = new Map<string, number>()
   // The workbench is usable while it restores, so a replaced layout may hold tabs
@@ -465,21 +467,18 @@ export function useWorkspaceRecovery(options: RecoveryOptions) {
     }
   }
 
-  async function capture(
-    project: OpenedProject,
-    token: number
-  ): Promise<WorkspaceRecoverySnapshot | null> {
+  async function capture(project: OpenedProject, token: number): Promise<CapturedSnapshot | null> {
     const controller = options.documents.controller
     await options.flushEditors?.()
     if (!current(project, token)) return null
     await controller.flush()
     if (!current(project, token)) return null
     const documents = options.documents
-    const drafts = new Map<string | number, RecoveryDraft>(retained)
+    const drafts = new Map<string | number, CapturedDraft>(retained)
     const resourceDraftGroups = await Promise.all(
       documents.resources
         .list()
-        .map(async (resource): Promise<Array<[string, RecoveryDraft]> | null> => {
+        .map(async (resource): Promise<Array<[string, CapturedDraft]> | null> => {
           const paths = resource.sourcePaths ?? []
           if (paths.length && paths.every(path => !validRecoveryPath(path))) return []
           if (!resource.dirty.value) return []
@@ -500,7 +499,7 @@ export function useWorkspaceRecovery(options: RecoveryOptions) {
               .filter(draft => validRecoveryPath(draft.path))
               .map(draft => [draft.path, { kind: 'binary', ...draft }])
           }
-          const entries: Array<[string, RecoveryDraft]> = []
+          const entries: Array<[string, CapturedDraft]> = []
           for (const path of paths) {
             if (!validRecoveryPath(path)) continue
             if (isDocument(resource)) {
@@ -509,7 +508,7 @@ export function useWorkspaceRecovery(options: RecoveryOptions) {
                 {
                   kind: 'text',
                   path,
-                  source: resource.source.value,
+                  source: storableSource(resource.snapshot()),
                   baseline: resource.diskBaseline()
                 }
               ])
@@ -989,7 +988,7 @@ export function useWorkspaceRecovery(options: RecoveryOptions) {
     await withGeneration(async isCurrent => {
       if (!isCurrent()) return
       const pending = new Map(retained)
-      const pendingDrafts = new Set(pending.values())
+      const pendingDrafts = new Set<CapturedDraft>(pending.values())
       const previousSnapshot = previous
       try {
         retained.clear()

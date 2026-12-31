@@ -1,6 +1,12 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { createWorkspaceRecoveryStore, type WorkspaceRecoverySnapshot } from './workspaceRecovery'
+import { Text, type LineEnding } from '@salpland/pegea/document'
+import {
+  createWorkspaceRecoveryStore,
+  type CapturedDraft,
+  type CapturedSnapshot
+} from './workspaceRecovery'
 import { createIndexedRecoveryStorage } from './indexedRecoveryStorage'
+import { SourceText } from './sourceText'
 
 const projectKey = 'browser:project'
 const long = (letter: string) => letter.repeat(5000)
@@ -73,10 +79,7 @@ function fakeIndexedDb() {
   }
 }
 
-function snapshot(
-  drafts: WorkspaceRecoverySnapshot['drafts'],
-  updatedAt = 1
-): WorkspaceRecoverySnapshot {
+function snapshot(drafts: CapturedDraft[], updatedAt = 1): CapturedSnapshot {
   return {
     version: 1,
     projectKey,
@@ -140,8 +143,59 @@ describe('indexed recovery storage', () => {
     expect(contents()).toEqual([])
   })
 
+  it('writes only the pieces of a large text that an edit touches', async () => {
+    const store = open()
+    const save = (source: SourceText) =>
+      store.save(snapshot([{ kind: 'text', path: 'a.json', source, baseline: null }]))
+    const line = '{ "a": 1 }\n'
+    let now = new SourceText(Text.of(line.repeat(100_000)), '\r\n')
+    await save(now)
+    const pieces = contents().length
+    expect(pieces).toBe(Math.ceil((line.length * 100_000) / (1 << 17)))
+    const length = contents().reduce<number>((sum, piece) => sum + (piece as string).length, 0)
+    expect(length).toBe((line.length + 1) * 100_000)
+
+    // Typing on at one place and at the end must not leave more and more pieces behind.
+    for (const at of [500_000, 500_001, 500_002, Infinity, Infinity]) {
+      const { text } = now
+      const from = Math.min(at, text.length)
+      now = new SourceText(text.replace(from, from, text.create('x')), '\r\n')
+      const join = vi.spyOn(now, 'toString')
+      database.asked()
+      await save(now)
+      expect(join).not.toHaveBeenCalled()
+      expect(database.asked()).toEqual(['get workspaces', 'put contents', 'put workspaces'])
+      expect(contents()).toHaveLength(pieces)
+    }
+    expect((await store.load(projectKey))?.drafts).toEqual([
+      { kind: 'text', path: 'a.json', source: now.toString(), baseline: null }
+    ])
+  })
+
+  it.each<LineEnding>(['\n', '\r\n'])('restores what any edits with %j left', async ending => {
+    const store = open()
+    let seed = 7
+    const random = (limit: number) => (seed = (seed * 48271) % 2147483647) % limit
+    let text = Text.of('some words\n'.repeat(60_000))
+    const versions = [text]
+    for (let step = 0; step < 60; step++) {
+      const from = random(text.length + 1)
+      const to = Math.min(text.length, from + random(random(4) ? 20 : 400_000))
+      const insert = ['', 'x', '\n', '😀', 'long\n'.repeat(random(60_000))][random(5)]!
+      text = random(8)
+        ? text.replace(from, to, text.create(insert))
+        : versions[random(versions.length)]!
+      if (!random(6)) versions.push(text)
+      if (random(3)) continue
+      const source = new SourceText(text, ending)
+      await store.save(snapshot([{ kind: 'text', path: 'a.ts', source }]))
+      const [draft] = (await store.load(projectKey))!.drafts
+      expect(draft?.kind === 'text' && draft.source === source.toString()).toBe(true)
+    }
+  })
+
   it('hands the drafts of a closed window to the next one', async () => {
-    const drafts: WorkspaceRecoverySnapshot['drafts'] = [
+    const drafts: CapturedDraft[] = [
       { kind: 'text', path: 'small.ts', source: 'short', baseline: null },
       { kind: 'text', path: 'new.ts', source: long('n') },
       { kind: 'binary', path: 'a.png', bytes: new Uint8Array(3000).fill(7), baseline: null },
@@ -186,6 +240,18 @@ describe('indexed recovery storage', () => {
       ])
     )
     expect((await open().load(projectKey))?.drafts).toEqual([draft])
+  })
+
+  it('reads texts that were stored in one piece', async () => {
+    const store = open()
+    const draft = { kind: 'text' as const, path: 'a.ts', source: long('a') }
+    await store.save(snapshot([draft]))
+    const record = database.stores.get('workspaces')!.get(projectKey) as {
+      writers: { snapshot: { drafts: { contents: { source: unknown } }[] } }[]
+    }
+    const { contents: held } = record.writers[0]!.snapshot.drafts[0]!
+    held.source = (held.source as string[])[0]
+    expect((await store.load(projectKey))?.drafts).toEqual([draft])
   })
 
   it('refuses a draft whose text is missing and keeps the record', async () => {

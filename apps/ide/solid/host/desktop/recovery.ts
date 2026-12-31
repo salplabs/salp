@@ -1,3 +1,4 @@
+import { joinTexts } from '~/workbench/editor/indexedRecoveryStorage'
 import type { WorkspaceRecoveryStorage } from '~/workbench/editor/workspaceRecovery'
 import { BLOB_KEY, decodeFrame, encodeFrame } from '@salpland/protocol'
 import * as shell from '@salpland/ide-runtime/desktop/recovery'
@@ -88,6 +89,7 @@ export function recoveryStorage(
         journal ??= await read(key)
         const next = change(journal.record)
         if (next === undefined) return
+        joinTexts(next)
         const revision = await native.writeNativeWorkspaceRecovery(
           key,
           encodeRecord(next),

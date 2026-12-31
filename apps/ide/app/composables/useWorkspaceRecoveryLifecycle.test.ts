@@ -1,5 +1,6 @@
 import { createLifetime } from '~/runtime/owner'
 import { createSignal, onCleanup } from '@solidjs/signals'
+import { storedSnapshot } from '../../test/recoverySnapshot'
 import { mountOwner, flushPromises } from '../../test/owner'
 
 import { expect, it, vi } from 'vitest'
@@ -7,7 +8,10 @@ import type { OpenedProject } from '@salpland/ide-runtime/browser/shell'
 import { createIdeDocuments } from './useIdeDocuments'
 import { useWorkspaceRecovery } from './useWorkspaceRecovery'
 import { configureIdeFeatureEditors } from '~/workbench/editor/ideComposition'
-import type { WorkspaceRecoverySnapshot } from '~/workbench/editor/workspaceRecovery'
+import type {
+  CapturedSnapshot,
+  WorkspaceRecoverySnapshot
+} from '~/workbench/editor/workspaceRecovery'
 
 it('preserves the last durable drafts when child teardown races a queued checkpoint', async () => {
   const documents = createIdeDocuments()
@@ -22,8 +26,8 @@ it('preserves the last durable drafts when child teardown races a queued checkpo
     fs: { readText }
   } as unknown as OpenedProject)
   let snapshot: WorkspaceRecoverySnapshot | null = null
-  const save = vi.fn(async (value: WorkspaceRecoverySnapshot) => {
-    snapshot = structuredClone(value)
+  const save = vi.fn(async (value: CapturedSnapshot) => {
+    snapshot = storedSnapshot(value)
   })
   let blockFlush = false
   let finishFlush!: () => void

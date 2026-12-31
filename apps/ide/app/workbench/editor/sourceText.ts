@@ -10,6 +10,13 @@ export function readSource(source: string): { normalized: string; ending: LineEn
   }
 }
 
+/** `from` to `to` of an earlier text became `from` to `end`. */
+export interface SourceChange {
+  readonly from: number
+  readonly to: number
+  readonly end: number
+}
+
 /**
  * One version of a file. The whole file as a string is only put together when someone asks for it,
  * because that takes time and memory that grow with the file.
@@ -31,7 +38,11 @@ export class SourceText implements TextVersion {
     return new SourceText(text, this.ending, this.source)
   }
 
-  since(earlier: DraftSource): TextSplice | undefined {
+  /**
+   * The characters of `text` that an earlier version does not have, and what they replace there. Not
+   * known if either version has lines that end differently.
+   */
+  changeSince(earlier: unknown): SourceChange | undefined {
     if (!(earlier instanceof SourceText) || earlier.ending !== this.ending) return undefined
     if (!this.hasEvenLines() || !earlier.hasEvenLines()) return undefined
     const { text } = this
@@ -39,18 +50,27 @@ export class SourceText implements TextVersion {
     const shorter = Math.min(text.length, old.length)
     const from = text.common(0, old, 0, shorter)
     const behind = text.common(text.length, old, old.length, shorter - from, true)
-    const to = old.length - behind
-    const insert = text.slice(from, text.length - behind)
-    if (this.ending === '\n') return { from, to, insert }
-    // Every line before a position has one more character in the file.
-    return {
-      from: from + old.lineAt(from),
-      to: to + old.lineAt(to),
-      insert: insert.replaceAll('\n', this.ending)
-    }
+    return { from, to: old.length - behind, end: text.length - behind }
   }
 
-  private hasEvenLines(): boolean {
+  since(earlier: DraftSource): TextSplice | undefined {
+    const change = this.changeSince(earlier)
+    if (!change) return undefined
+    const { from, to, end } = change
+    const insert = this.slice(from, end)
+    if (this.ending === '\n') return { from, to, insert }
+    // Every line before a position has one more character in the file.
+    const old = (earlier as SourceText).text
+    return { from: from + old.lineAt(from), to: to + old.lineAt(to), insert }
+  }
+
+  /** What the file has for a part of `text`. Every line has to end with `ending`. */
+  slice(from: number, to: number): string {
+    const part = this.text.slice(from, to)
+    return this.ending === '\n' ? part : part.replaceAll('\n', this.ending)
+  }
+
+  hasEvenLines(): boolean {
     const { source, text, ending } = this
     return (this.isEven ??=
       ending === '\n'
@@ -60,9 +80,17 @@ export class SourceText implements TextVersion {
 
   toString(): string {
     if (this.source === undefined) {
-      const text = this.text.toString()
-      this.source = this.ending === '\n' ? text : text.replaceAll('\n', this.ending)
+      this.source = this.slice(0, this.text.length)
     }
     return this.source
   }
+}
+
+/** The text of a file for whoever stores it in parts, without joining it where that can be. */
+export function storableSource(snapshot: {
+  readonly source: string
+  readonly version?: unknown
+}): string | SourceText {
+  const { version } = snapshot
+  return version instanceof SourceText && version.hasEvenLines() ? version : snapshot.source
 }
