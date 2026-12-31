@@ -48,7 +48,7 @@ describe('shell status bar', () => {
     }
   })
 
-  it('says what the language server does in the place of "ready"', () => {
+  it('says in full what the language server does', () => {
     const [now, setNow] = createSignal<Partial<WorkbenchState['status']>>({})
     const view = mountStatusBar({
       get status() {
@@ -62,37 +62,27 @@ describe('shell status bar', () => {
         flush()
         return [
           badge.getAttribute('aria-label'),
-          // The hidden word keeps the width.
           badge.textContent,
-          badge.querySelector<HTMLElement>('.salp-shell-status-dot')?.dataset.tone,
-          badge.querySelector<HTMLElement>('[data-word]')?.dataset.word
+          badge.querySelector<HTMLElement>('.salp-shell-status-dot')?.dataset.tone
         ]
       }
-      const ready = ['Language server ready', 'LSP ready', 'success', undefined]
+      const ready = ['Language server ready', 'LSP ready', 'success']
       expect(look({})).toEqual(ready)
-      expect(look({ languageBusy: true })).toEqual([
-        'Language server busy',
-        'LSP ready',
-        'warning',
-        'busy'
-      ])
+      expect(look({ languageBusy: true })).toEqual(['Language server busy', 'LSP busy', 'warning'])
       expect(look({ indexing: { percentage: 42 } })).toEqual([
         'Indexing 42%',
-        'LSP ready',
-        undefined,
-        '42%'
+        'Indexing 42%',
+        undefined
       ])
       expect(look({ languageStatus: 'connecting' })).toEqual([
         'Language server connecting',
-        'LSP ready',
-        undefined,
-        '…'
+        'LSP starting…',
+        undefined
       ])
       expect(look({ languageStatus: 'error' })).toEqual([
         'Language server unavailable',
         'LSP offline',
-        'error',
-        undefined
+        'error'
       ])
       expect(look({})).toEqual(ready)
     } finally {

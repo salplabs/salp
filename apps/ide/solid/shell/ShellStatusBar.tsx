@@ -120,13 +120,22 @@ export function ShellStatusBar(props: {
     !!snapshot().status.indexing ||
     languageStatus() === 'connecting' ||
     languageStatus() === 'recovering'
-  /** What stands in the place of "ready". */
-  const languageWord = () => {
+  const languageText = () => {
     const { indexing, languageBusy: isBusy } = snapshot().status
-    if (indexing?.percentage != null) return `${indexing.percentage}%`
-    if (languageBusy()) return '…'
-    if (languageStatus() === 'idle') return 'idle'
-    return isBusy ? 'busy' : undefined
+    if (indexing?.label) return 'Compiling…'
+    if (indexing)
+      return indexing.percentage == null ? 'Indexing…' : `Indexing ${indexing.percentage}%`
+    switch (languageStatus()) {
+      case 'error':
+        return 'LSP offline'
+      case 'connecting':
+      case 'recovering':
+        return 'LSP starting…'
+      case 'idle':
+        return 'LSP'
+      default:
+        return isBusy ? 'LSP busy' : 'LSP ready'
+    }
   }
   return (
     <footer class={s.statusbar} aria-label="Workbench status">
@@ -347,30 +356,28 @@ export function ShellStatusBar(props: {
             )}
           />
         </Show>
-        <div class={s.problemsRoom}>
-          <Tooltip
-            content="Show problems"
-            trigger={attributes => (
-              <Button
-                {...attributes}
-                variant="ghost"
-                size="2xs"
-                class={s.problems}
-                icon="circle-alert"
-                aria-label={`${snapshot().status.problems.errors} errors, ${snapshot().status.problems.warnings} warnings`}
-                disabled={!snapshot().hasEditor}
-                onClick={commands.showProblems}
-                children={
-                  <span class={s.statusLabel}>
-                    {snapshot().status.problems.errors}
-                    <Icon name="triangle-alert" />
-                    {snapshot().status.problems.warnings}
-                  </span>
-                }
-              />
-            )}
-          />
-        </div>
+        <Tooltip
+          content="Show problems"
+          trigger={attributes => (
+            <Button
+              {...attributes}
+              variant="ghost"
+              size="2xs"
+              class={s.problems}
+              icon="circle-alert"
+              aria-label={`${snapshot().status.problems.errors} errors, ${snapshot().status.problems.warnings} warnings`}
+              disabled={!snapshot().hasEditor}
+              onClick={commands.showProblems}
+              children={
+                <span class={s.statusLabel}>
+                  {snapshot().status.problems.errors}
+                  <Icon name="triangle-alert" />
+                  {snapshot().status.problems.warnings}
+                </span>
+              }
+            />
+          )}
+        />
         <Tooltip
           content={languageLabel(snapshot())}
           trigger={attributes => (
@@ -384,26 +391,14 @@ export function ShellStatusBar(props: {
               disabled={!snapshot().hasProject}
               onClick={commands.showLanguageLog}
               leading={
-                <span class={s.languageSign}>
-                  <Show
-                    when={languageBusy()}
-                    fallback={<span class={s.statusDot} data-tone={languageTone()} />}
-                  >
-                    <Spinner size="xs" />
-                  </Show>
-                </span>
+                <Show
+                  when={languageBusy()}
+                  fallback={<span class={s.statusDot} data-tone={languageTone()} />}
+                >
+                  <Spinner size="xs" />
+                </Show>
               }
-              children={
-                <>
-                  LSP
-                  <span class={s.languageFull}>
-                    {' '}
-                    <span class={s.languageWord} data-word={languageWord()}>
-                      {languageStatus() === 'error' ? 'offline' : 'ready'}
-                    </span>
-                  </span>
-                </>
-              }
+              children={languageText()}
             />
           )}
         />
