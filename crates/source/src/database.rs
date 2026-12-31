@@ -366,7 +366,7 @@ impl SourceFile {
     /// Drop this database's hold on the parse of the current text once
     /// everything needed was read from it. Snapshots keep theirs; reading it
     /// here again parses again.
-    pub fn release_parse(self, db: &mut Database) {
+    pub(crate) fn release_parse(self, db: &mut Database) {
         if self.held_parse(db).is_some() {
             db.page_mut(self).slots[self.index() % PAGE].forget_parse();
         }

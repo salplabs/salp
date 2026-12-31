@@ -288,7 +288,7 @@ fn write_outbound(writer: &mut impl Write, message: crate::Outbound) -> Result<(
 
 /// Write a JSON-RPC body that is already encoded, such as a diagnostic
 /// notification from [`crate::Dispatcher::poll_encoded_diagnostics_with_budget`].
-pub fn write_encoded(writer: &mut impl Write, json: &str) -> Result<(), ServerError> {
+pub(crate) fn write_encoded(writer: &mut impl Write, json: &str) -> Result<(), ServerError> {
     write!(writer, "Content-Length: {}\r\n\r\n{json}", json.len()).map_err(ServerError::Io)
 }
 

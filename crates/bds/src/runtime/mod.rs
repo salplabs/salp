@@ -187,7 +187,7 @@ pub(crate) fn primary_lan_address() -> Option<IpAddr> {
 }
 
 /// `host:port` endpoints for joining the server from this network.
-pub fn lan_addresses(port: u16) -> Vec<String> {
+pub(crate) fn lan_addresses(port: u16) -> Vec<String> {
     primary_lan_address()
         .map(|address| vec![format!("{address}:{port}")])
         .unwrap_or_default()

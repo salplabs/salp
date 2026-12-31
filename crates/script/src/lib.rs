@@ -26,7 +26,7 @@ mod program_quickjs;
 #[cfg(feature = "wasm")]
 mod program_wasm;
 mod thrown_code;
-pub use offsets::{utf16_to_byte_offset, Utf16Offsets};
+pub use offsets::Utf16Offsets;
 #[cfg(any(feature = "native-quickjs", feature = "wasm"))]
 mod non_finite;
 
@@ -34,9 +34,7 @@ mod non_finite;
 pub use javascript_quickjs::JavaScriptHost;
 #[cfg(feature = "wasm")]
 pub use javascript_wasm::JavaScriptHost;
-pub use module_prepare::{
-    lower_async_module, lower_module, LoweredModule, ModuleError, HOST_MODULES,
-};
+pub use module_prepare::{lower_async_module, LoweredModule, ModuleError, HOST_MODULES};
 #[cfg(any(feature = "native-quickjs", feature = "wasm"))]
 pub use program::{Loaded, Program, ProgramHost, ProgramOutput, ProgramValue};
 #[cfg(feature = "native-quickjs")]

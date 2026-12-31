@@ -354,7 +354,7 @@ impl BuildCache {
         Self::output_matches_hash(fs, output, &expected_hash).await
     }
 
-    pub fn validation_hash(&self, output: &Utf8Path, bytes: &[u8]) -> Option<String> {
+    pub(crate) fn validation_hash(&self, output: &Utf8Path, bytes: &[u8]) -> Option<String> {
         let record = CachedOutput::from_bytes(bytes);
         self.matches_record(output, &record)
             .then(|| format!("{:032x}", record.fingerprint))
@@ -383,7 +383,7 @@ impl BuildCache {
     }
 
     /// Ownership is valid only while the previously published bytes still exist.
-    pub fn owns_bytes(&self, output: &Utf8Path, bytes: &[u8]) -> bool {
+    pub(crate) fn owns_bytes(&self, output: &Utf8Path, bytes: &[u8]) -> bool {
         let found = CachedOutput::from_bytes(bytes);
         self.matches_record(output, &found)
             || self
@@ -506,7 +506,7 @@ impl BuildCache {
         }
     }
 
-    pub async fn output_matches_hash(
+    pub(crate) async fn output_matches_hash(
         fs: &dyn ProjectFs,
         output: &Utf8Path,
         expected_hash: &str,
@@ -597,7 +597,7 @@ impl BuildCache {
         }
     }
 
-    pub fn outputs_under(&self, root: &Utf8Path) -> Vec<Utf8PathBuf> {
+    pub(crate) fn outputs_under(&self, root: &Utf8Path) -> Vec<Utf8PathBuf> {
         self.entries_under(root)
             .map(|(path, _)| Utf8PathBuf::from(path))
             .collect()

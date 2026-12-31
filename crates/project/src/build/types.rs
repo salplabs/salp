@@ -424,8 +424,6 @@ pub struct BuildProfile {
     pub emit_validate_ms: u128,
     /// Incremental: output filesystem mutations.
     pub emit_write_ms: u128,
-    /// Incremental: in-memory cache record updates (not disk flush).
-    pub cache_ms: u128,
 }
 
 pub use salp_pipeline::{

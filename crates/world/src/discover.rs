@@ -143,7 +143,7 @@ pub(crate) fn pick_minecraft_root(roots: &[WorldRoot]) -> Result<PathBuf> {
 
 /// Resolve exactly one installed Minecraft `minecraftWorlds` root, erroring
 /// when none is found or several are equally likely.
-pub fn select_minecraft_root() -> Result<PathBuf> {
+pub(crate) fn select_minecraft_root() -> Result<PathBuf> {
     pick_minecraft_root(&detect_world_roots())
 }
 

@@ -113,7 +113,7 @@ impl Dimension {
     }
 
     /// Whether keys in this dimension carry an explicit dimension word.
-    pub fn has_dimension_word(self) -> bool {
+    pub(crate) fn has_dimension_word(self) -> bool {
         !matches!(self, Self::Overworld)
     }
 }

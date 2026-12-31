@@ -366,7 +366,7 @@ impl Analysis {
     }
 
     /// Whether analysis reads files at `path`: a built-in or extension language.
-    pub fn is_supported_path(&self, path: &str) -> bool {
+    pub(crate) fn is_supported_path(&self, path: &str) -> bool {
         self.languages.supports(path)
     }
 
@@ -542,7 +542,7 @@ impl Analysis {
     /// transformed results) without parsing it again. This is the language
     /// engine's acceptance point for build results; it runs on the session's
     /// own actor between requests, never while a request reads the index.
-    pub fn adopt_effective_outputs(&mut self) -> bool {
+    pub(crate) fn adopt_effective_outputs(&mut self) -> bool {
         let Some(store) = self.artifacts() else {
             return false;
         };
@@ -1191,7 +1191,8 @@ impl Analysis {
     /// Apply a host change to a binary file; see
     /// [`Self::write_workspace_binary`]. Returns whether project inputs (or
     /// the host revision) changed.
-    pub fn apply_workspace_binary_change(
+    #[cfg(test)]
+    pub(crate) fn apply_workspace_binary_change(
         &mut self,
         relative_path: &str,
         bytes: Option<Arc<[u8]>>,

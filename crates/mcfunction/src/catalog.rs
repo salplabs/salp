@@ -73,10 +73,10 @@ impl<'a> ArgumentType<'a> {
 
 /// Bits of an argument's type field above the type's index.
 pub(crate) mod flags {
-    pub const OPTIONAL: u16 = 1 << 8;
-    pub const MULTIPLE: u16 = 1 << 9;
-    pub const NEGATION: u16 = 1 << 10;
-    pub const RELATIVE: u16 = 1 << 11;
+    pub(crate) const OPTIONAL: u16 = 1 << 8;
+    pub(crate) const MULTIPLE: u16 = 1 << 9;
+    pub(crate) const NEGATION: u16 = 1 << 10;
+    pub(crate) const RELATIVE: u16 = 1 << 11;
     pub const ARRAY: u16 = 1 << 12;
 }
 
@@ -441,19 +441,19 @@ impl<'a> CommandArgument<'a> {
         self.flag(flags::OPTIONAL)
     }
 
-    pub fn allow_multiple(self) -> bool {
+    pub(crate) fn allow_multiple(self) -> bool {
         self.flag(flags::MULTIPLE)
     }
 
-    pub fn supports_negation(self) -> bool {
+    pub(crate) fn supports_negation(self) -> bool {
         self.flag(flags::NEGATION)
     }
 
-    pub fn supports_relative(self) -> bool {
+    pub(crate) fn supports_relative(self) -> bool {
         self.flag(flags::RELATIVE)
     }
 
-    pub fn allow_array(self) -> bool {
+    pub(crate) fn allow_array(self) -> bool {
         self.flag(flags::ARRAY)
     }
 
@@ -482,13 +482,13 @@ impl<'a> CommandArgument<'a> {
 
     /// Dense index into [`CommandCatalog::schema_references`] and the
     /// reference there, for lock-free lookups.
-    pub fn schema_reference_id(self) -> Option<(u16, &'a str)> {
+    pub(crate) fn schema_reference_id(self) -> Option<(u16, &'a str)> {
         self.reference(extra::SCHEMA_REFERENCE)
     }
 
     /// Schema-backed keys of a structured value (for example score
     /// objectives), with their index as for [`Self::schema_reference_id`].
-    pub fn key_reference(self) -> Option<(u16, &'a str)> {
+    pub(crate) fn key_reference(self) -> Option<(u16, &'a str)> {
         self.reference(extra::KEY_REFERENCE)
     }
 
@@ -503,12 +503,12 @@ impl<'a> CommandArgument<'a> {
     }
 
     /// Dense index into [`CommandCatalog::reference_queries`] for lock-free lookups.
-    pub fn references_id(self) -> Option<u16> {
+    pub(crate) fn references_id(self) -> Option<u16> {
         let id = self.extra(extra::QUERIES);
         (id != NONE).then_some(id)
     }
 
-    pub fn multiple_instances_allowed(self) -> Option<&'a str> {
+    pub(crate) fn multiple_instances_allowed(self) -> Option<&'a str> {
         let id = self.extra(extra::MULTIPLE_INSTANCES);
         self.catalog.table.maybe_string(id)
     }
@@ -524,7 +524,7 @@ impl<'a> CommandArgument<'a> {
         Fields(self.catalog.arguments(first, self.extra(extra::FIELDS)))
     }
 
-    pub fn value_type(self) -> Option<ArgumentType<'a>> {
+    pub(crate) fn value_type(self) -> Option<ArgumentType<'a>> {
         let id = self.extra(extra::VALUE_TYPE);
         self.catalog
             .table
@@ -599,7 +599,7 @@ impl<'a> CompletionSpec<'a> {
     /// Values represented by this completion entry. `values` is the
     /// multi-value form; `label` is the single-value form used by snippets
     /// and selector bases.
-    pub fn candidate_values(self) -> impl Iterator<Item = &'a str> {
+    pub(crate) fn candidate_values(self) -> impl Iterator<Item = &'a str> {
         let values = self.values();
         let label = self.label().filter(|_| values.is_empty());
         values.chain(label)
@@ -638,7 +638,8 @@ impl CommandCatalog {
         Self::for_context(&RequiresContext::modern_default())
     }
 
-    pub fn for_target_version(target_version: Option<&str>) -> Result<Self, CatalogError> {
+    #[cfg(test)]
+    pub(crate) fn for_target_version(target_version: Option<&str>) -> Result<Self, CatalogError> {
         let mut context = RequiresContext::modern_default();
         if let Some(target_version) = target_version {
             context.target_version = Some(target_version.to_owned());
@@ -726,7 +727,7 @@ impl CommandCatalog {
         self.subcommands_of_name(field(command.row, 0), self.table.name(name))
     }
 
-    pub fn has_command(&self, name: &str) -> bool {
+    pub(crate) fn has_command(&self, name: &str) -> bool {
         self.named(name).next().is_some()
     }
 
@@ -739,7 +740,7 @@ impl CommandCatalog {
     }
 
     /// The arguments a selector accepts in its brackets.
-    pub fn selector_arguments(&self) -> Fields<'_> {
+    pub(crate) fn selector_arguments(&self) -> Fields<'_> {
         let table = &self.table;
         let run = |field| match table.rows(Column::Selectors) {
             0 => 0,

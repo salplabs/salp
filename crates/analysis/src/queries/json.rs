@@ -23,7 +23,7 @@ pub struct JsonAnalysisView<'db> {
 }
 
 /// One parse → index summary + syntax diagnostics for a JSON/JSONC file.
-pub fn json_analysis(db: &SalpDatabase, file: SourceFile) -> JsonAnalysisView<'_> {
+pub(crate) fn json_analysis(db: &SalpDatabase, file: SourceFile) -> JsonAnalysisView<'_> {
     let parsed = parsed_document(db, file);
     JsonAnalysisView {
         syntax_ok: parsed.strict().is_some(),

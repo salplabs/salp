@@ -14,7 +14,7 @@ use salp_protocol::MinecraftEdition;
 
 /// Partition for declarations that do not belong to one game build:
 /// registry metadata and ordinary npm packages.
-pub const NPM_PARTITION: &str = "npm";
+pub(crate) const NPM_PARTITION: &str = "npm";
 const VANILLA_DATA: &str = "@minecraft/vanilla-data";
 
 /// One Minecraft build: `1.21.90` (stable) or `1.21.100.20` (preview).
@@ -26,7 +26,7 @@ pub struct GameBuild {
 
 impl GameBuild {
     /// A project `targetVersion`; four components name a preview build.
-    pub fn parse_target(text: &str) -> Option<Self> {
+    pub(crate) fn parse_target(text: &str) -> Option<Self> {
         let version = numbers(text)?;
         let edition = match version.len() {
             3 => MinecraftEdition::Stable,
@@ -37,7 +37,7 @@ impl GameBuild {
     }
 
     /// The game build a package version was published for, if any.
-    pub fn of_package(name: &str, version: &str) -> Option<Self> {
+    pub(crate) fn of_package(name: &str, version: &str) -> Option<Self> {
         let suffix = if name == VANILLA_DATA {
             version
         } else if name.starts_with("@minecraft/") {
@@ -63,13 +63,6 @@ impl GameBuild {
     /// Cache partition, e.g. `stable_1.21.90`.
     pub fn partition(&self) -> String {
         format!("{}_{}", self.edition.as_str(), self.label())
-    }
-
-    /// Inverse of [`GameBuild::partition`].
-    pub fn parse_partition(name: &str) -> Option<Self> {
-        let (edition, version) = name.split_once('_')?;
-        let build = Self::parse_target(version)?;
-        (build.edition.as_str() == edition).then_some(build)
     }
 
     pub fn label(&self) -> String {
@@ -226,11 +219,6 @@ mod tests {
             archive_partition("@minecraft/common", "1.2.0"),
             NPM_PARTITION
         );
-        assert_eq!(
-            GameBuild::parse_partition("preview_1.21.100.20"),
-            Some(preview)
-        );
-        assert_eq!(GameBuild::parse_partition("preview_1.21.90"), None);
     }
 
     #[test]

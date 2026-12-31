@@ -268,18 +268,6 @@ impl PluginRegistry {
         Ok(registry)
     }
 
-    pub async fn from_plugins(
-        fs: &dyn ProjectFs,
-        plugins: &[DiscoveredExtension],
-    ) -> Result<Self, PipelineError> {
-        let (bundled, project) = join(
-            prepare_bundled_plugins(),
-            prepare_plugins(fs, plugins, false),
-        )
-        .await;
-        Self::assemble(bundled?, project?)
-    }
-
     fn assemble(
         bundled: PreparedPluginBatch,
         project: PreparedPluginBatch,
@@ -2154,26 +2142,17 @@ mod tests {
                 br#"export function apply() { return { winner: "second" }; }"#.as_slice(),
             ),
         ]);
-        let via_load = PluginRegistry::load(&fs).await.unwrap();
-        let discovered = discover_build_extensions(&fs).await.unwrap();
-        let via_from_plugins = PluginRegistry::from_plugins(&fs, &discovered)
-            .await
-            .unwrap();
-
+        let registry = PluginRegistry::load(&fs).await.unwrap();
+        assert_eq!(registry.js_loaders["shared"].plugin, "02-second");
         assert_eq!(
-            via_load.pipeline().cache_key(),
-            via_from_plugins.pipeline().cache_key()
-        );
-        assert_eq!(via_load.js_loaders["shared"].plugin, "02-second");
-        assert_eq!(
-            via_load.js_transformers["shared-tx"].meta.plugin,
+            registry.js_transformers["shared-tx"].meta.plugin,
             "02-second"
         );
 
         let (args, options) = (Vec::new(), BTreeMap::new());
         let mut session = TransformSession::default();
         let mut cx = TransformCx::new("BP/a.json", &args, &options, &mut session);
-        let transformed = via_load
+        let transformed = registry
             .pipeline
             .transform("shared-tx", ModuleContent::json(Value::Null), &mut cx)
             .unwrap();

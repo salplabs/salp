@@ -178,10 +178,6 @@ impl WebWorldSnapshot {
         self.preview_cache.borrow_mut().get(dimension, x, z)
     }
 
-    pub fn has_cached_preview(&self, dimension: crate::keys::Dimension, x: i32, z: i32) -> bool {
-        self.preview_cache.borrow().contains(dimension, x, z)
-    }
-
     pub fn cache_preview(
         &self,
         dimension: crate::keys::Dimension,
@@ -201,9 +197,6 @@ impl WebWorldSnapshot {
         z: i32,
     ) -> Option<std::rc::Rc<crate::DecodedChunkColumn>> {
         self.decoded_column_cache.borrow_mut().get(dimension, x, z)
-    }
-    pub fn has_cached_decoded_column(&self, dimension: Dimension, x: i32, z: i32) -> bool {
-        self.decoded_column_cache.borrow().contains(dimension, x, z)
     }
     pub fn cache_decoded_column(
         &self,
@@ -228,11 +221,6 @@ impl WebWorldSnapshot {
         self.decoded_column_cache
             .borrow_mut()
             .invalidate_columns(dimension, columns);
-    }
-
-    pub fn clear_preview_cache(&self) {
-        self.preview_cache.borrow_mut().clear();
-        self.decoded_column_cache.borrow_mut().clear();
     }
 
     /// Add newly written sub-chunk keys to an already-built index. Most edits

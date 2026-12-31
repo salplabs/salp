@@ -1,17 +1,18 @@
 use super::*;
 use crate::index_queries::SourceFile;
+use salp_json::JsonDocument;
 
 fn project() -> ProjectIndexSession {
-    let mut session = ProjectIndexSession::new(BedrockProjectSettings {
+    let settings = BedrockProjectSettings {
         namespace: Some("demo".into()),
         ..Default::default()
-    });
-    session.set_pack_roots(PackRoots {
+    };
+    let roots = PackRoots {
         behavior_pack: Some("BP".into()),
         resource_pack: Some("RP".into()),
         ..Default::default()
-    });
-    session
+    };
+    ProjectIndexSession::from_files(settings, Vec::new(), roots)
 }
 
 const BLOCK: &str = "BP/blocks/lamp.json";
@@ -99,8 +100,6 @@ fn edits_match_a_fresh_session() {
         session.apply_file_change(path, text.map(Revision::from));
         assert_matches_fresh(&session);
     }
-    session.set_pack_roots(Default::default());
-    assert_matches_fresh(&session);
     let wire = serde_json::to_string(&session).unwrap();
     let restored: ProjectIndexSession = serde_json::from_str(&wire).unwrap();
     assert_eq!(restored.files(), session.files());

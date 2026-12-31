@@ -33,7 +33,7 @@ mod publication;
 mod watch;
 use dash::{DashBuild, Overlays};
 pub use export::{
-    build_exports, export_contents, export_report, mcpack_files, publish_archives, resolve_export,
+    build_exports, export_contents, export_report, publish_archives, resolve_export,
     resolve_exports, version_groups, ExportBuild, ExportContents, ExportFiles, ExportPack,
     ExportPlan,
 };

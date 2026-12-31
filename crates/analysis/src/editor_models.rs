@@ -10,9 +10,9 @@ use crate::queries::{
 };
 use crate::{analysis::Analysis, documents::DocumentLineage, Language};
 
-pub const MAX_MODEL_POINTERS: usize = 64;
-pub const MAX_MODEL_NODES: usize = 8192;
-pub const MAX_MODEL_BYTES: usize = 4 * 1024 * 1024;
+pub(crate) const MAX_MODEL_POINTERS: usize = 64;
+pub(crate) const MAX_MODEL_NODES: usize = 8192;
+pub(crate) const MAX_MODEL_BYTES: usize = 4 * 1024 * 1024;
 const MAX_POINTER_BYTES: usize = 16 * 1024;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]

@@ -46,15 +46,6 @@ pub struct ExtensionContributions {
     pub ui: Option<UiContribution>,
 }
 
-impl ExtensionContributions {
-    pub fn has_build_hooks(&self) -> bool {
-        !(self.loaders.is_empty()
-            && self.transformers.is_empty()
-            && self.finalizers.is_empty()
-            && self.rules.is_empty())
-    }
-}
-
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct UiContribution {
@@ -470,7 +461,7 @@ mod tests {
             }
         }"#;
         let manifest = ExtensionManifest::parse(source, "mixed").unwrap();
-        assert!(manifest.contributes.has_build_hooks());
+        assert_eq!(manifest.contributes.loaders[0].name, "hello");
         assert_eq!(manifest.contributes.ui.unwrap().path, "extension.ts");
         assert!(
             ExtensionManifest::parse(&source.replace("extension.ts", "../escape.ts"), "mixed")

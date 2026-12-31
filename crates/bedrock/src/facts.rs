@@ -322,7 +322,7 @@ impl Facts {
         ));
     }
 
-    pub fn schema_contexts(&self, pack: &Pack<'_>) -> &SchemaContexts {
+    pub(crate) fn schema_contexts(&self, pack: &Pack<'_>) -> &SchemaContexts {
         self.derived.schema_contexts.get_or_init(|| {
             let store = Arc::clone(&self.store);
             let context = BedrockSchemaContext::new(
@@ -436,7 +436,7 @@ impl Facts {
         feature_catalog_for(roots, &self.store, &self.translations, kind)
     }
 
-    pub fn definition_paths(
+    pub(crate) fn definition_paths(
         &self,
         pack: &Pack<'_>,
         path: &str,

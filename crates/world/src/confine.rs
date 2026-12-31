@@ -12,7 +12,7 @@ use crate::error::{Result, WorldError};
 /// All directories a world folder is allowed to live directly under: the
 /// project's configured world root(s) plus any detected Minecraft
 /// `minecraftWorlds` directories.
-pub fn allowed_world_roots(project_root: &Path) -> Vec<PathBuf> {
+pub(crate) fn allowed_world_roots(project_root: &Path) -> Vec<PathBuf> {
     let mut roots = Vec::new();
     if let Ok(config) = read_project_config(project_root) {
         if let Ok(project_roots) =

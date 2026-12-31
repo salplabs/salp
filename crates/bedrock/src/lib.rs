@@ -46,14 +46,15 @@ pub use project_index_session::ProjectIndexSession;
 mod project_settings;
 pub use feature_catalog::{feature_catalog, FeatureCatalogEntry, FeatureCatalogVariant};
 pub use feature_visual::{feature_visual, FeatureVisual};
+pub(crate) use jigsaw::is_vanilla_feature_identifier;
 pub use jigsaw::{
-    is_vanilla_feature_identifier, JigsawAnchorPoint, JigsawBlockEntityModifier, JigsawBlockState,
-    JigsawDiagnosticSeverity, JigsawDimensionalPadding, JigsawFeature, JigsawHeightmapProjection,
-    JigsawIntProvider, JigsawPackDiagnostic, JigsawPackIndex, JigsawPackIndexError,
-    JigsawPoolAlias, JigsawPoolElement, JigsawPoolElementKind, JigsawPositionPredicate,
-    JigsawPredicate, JigsawProcessor, JigsawProcessorList, JigsawProcessorRule, JigsawProjection,
-    JigsawStartHeight, JigsawStructureDefinition, JigsawStructureSet, JigsawStructureSetPlacement,
-    JigsawTemplatePool, JigsawWeightedAliasGroup, JigsawWeightedPool, JigsawWeightedStructure,
+    JigsawAnchorPoint, JigsawBlockEntityModifier, JigsawBlockState, JigsawDiagnosticSeverity,
+    JigsawDimensionalPadding, JigsawFeature, JigsawHeightmapProjection, JigsawIntProvider,
+    JigsawPackDiagnostic, JigsawPackIndex, JigsawPackIndexError, JigsawPoolAlias,
+    JigsawPoolElement, JigsawPoolElementKind, JigsawPositionPredicate, JigsawPredicate,
+    JigsawProcessor, JigsawProcessorList, JigsawProcessorRule, JigsawProjection, JigsawStartHeight,
+    JigsawStructureDefinition, JigsawStructureSet, JigsawStructureSetPlacement, JigsawTemplatePool,
+    JigsawWeightedAliasGroup, JigsawWeightedPool, JigsawWeightedStructure,
 };
 pub use lang::{
     parse as parse_lang, LangDocument, LangEntry, LangIssue, LangIssueKind, LangIssueSeverity,
@@ -67,14 +68,14 @@ pub use pack_spider::{
 };
 pub use project_settings::{bedrock_pack_roots, bedrock_project_settings};
 pub use reference_graph::{
-    file_references, reference_sites, FileReferences, ReferenceGraph, ReferenceLink, ReferenceSite,
+    file_references, FileReferences, ReferenceGraph, ReferenceLink, ReferenceSite,
 };
 pub use script_query::computed::{ScriptConstantUse, ScriptText, ScriptTextPart, ScriptTextUse};
 pub use script_query::{
     renamed_script_import, script_command_literals, script_format_literals, ScriptCommandLiteral,
     ScriptLanguage, ScriptQueryHit,
 };
-pub use unused_files::{UnusedFile, CHECKED_KINDS as UNUSED_CHECKED_KINDS};
+pub use unused_files::UnusedFile;
 pub use world_blocks::{
     WorldBlockDefinition, WorldBlockDiagnostic, WorldBlockError, WorldBlockLibrary,
     WorldBlockSource, WorldBlockSources,

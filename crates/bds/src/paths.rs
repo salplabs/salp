@@ -25,7 +25,7 @@ pub(crate) fn guest_root(root: &Path) -> PathBuf {
 }
 
 /// The server instance of `project`, so two checkouts never share one.
-pub fn instance_root_for_project(root: &Path, project: &Path) -> PathBuf {
+pub(crate) fn instance_root_for_project(root: &Path, project: &Path) -> PathBuf {
     instances_root(root).join(salp_host::project_key(project))
 }
 

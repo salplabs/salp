@@ -12,7 +12,7 @@ use salp_fs::ProjectFs;
 use crate::{CacheError, CacheStore};
 
 const MAGIC: &[u8; 8] = b"SALPSNP1";
-pub const WORKSPACE_SNAPSHOT_VERSION: u32 = 3;
+pub(crate) const WORKSPACE_SNAPSHOT_VERSION: u32 = 3;
 pub const LSP_SNAPSHOT_NAME: &str = "lsp_snapshot.bin";
 /// Upper bound on persisted snapshot payload size to bound decode allocations.
 const MAX_SNAPSHOT_BYTES: usize = 32 * 1024 * 1024;

@@ -111,7 +111,7 @@ impl Languages {
 
     /// [`Languages::load`], calling `compiling` with an extension's id before
     /// its guest compiles instead of the process-wide observer.
-    pub async fn load_reporting(
+    pub(crate) async fn load_reporting(
         fs: &(impl ProjectFs + ?Sized),
         compiling: &mut (dyn FnMut(&str) + Send),
     ) -> Self {

@@ -5,11 +5,7 @@
 //! Names are read from the text as it is, also while it is broken: keeping the
 //! last valid ones is for files an editor has open.
 use crate::index_queries::{self as queries, IndexDatabase, IndexWorkspace, IndexWorkspaceInputs};
-use crate::{
-    BedrockProjectFile, BedrockProjectIndex, BedrockProjectSettings, DefinitionTargetPath,
-    PackRoots,
-};
-use salp_json::{JsonDocument, JsonSourceIndex};
+use crate::{BedrockProjectFile, BedrockProjectIndex, BedrockProjectSettings, PackRoots};
 use salp_revision::Revision;
 use salp_source::SourceInputs;
 use serde::{Deserialize, Serialize};
@@ -98,7 +94,7 @@ impl ProjectIndexSession {
         queries::index_snapshot(&self.db, self.workspace)
     }
 
-    pub fn into_index(self) -> BedrockProjectIndex {
+    pub(crate) fn into_index(self) -> BedrockProjectIndex {
         let index = Arc::clone(queries::index_snapshot(&self.db, self.workspace));
         drop(self);
         Arc::unwrap_or_clone(index)
@@ -111,7 +107,14 @@ impl ProjectIndexSession {
     }
 
     /// The parse and its editor tokens, kept until the text changes.
-    pub fn parsed_json(&self, path: &str) -> Option<(Arc<JsonDocument>, Arc<JsonSourceIndex>)> {
+    #[cfg(test)]
+    pub(crate) fn parsed_json(
+        &self,
+        path: &str,
+    ) -> Option<(
+        Arc<salp_json::JsonDocument>,
+        Arc<salp_json::JsonSourceIndex>,
+    )> {
         let file = self.sources.file(&salp_fs::normalize_slashes(path))?;
         let parsed = queries::parsed_document(&self.db, file);
         Some((parsed.document.clone(), parsed.json_index.clone()))
@@ -126,7 +129,8 @@ impl ProjectIndexSession {
             .collect()
     }
 
-    pub fn jigsaw_pack_for_path(
+    #[cfg(test)]
+    pub(crate) fn jigsaw_pack_for_path(
         &self,
         source_path: &str,
     ) -> Result<Arc<crate::JigsawPackIndex>, crate::JigsawPackIndexError> {
@@ -137,11 +141,12 @@ impl ProjectIndexSession {
         Ok(pack)
     }
 
-    pub fn definition_paths_for(
+    #[cfg(test)]
+    pub(crate) fn definition_paths_for(
         &self,
         source_path: &str,
         source_pointer: &str,
-    ) -> Vec<DefinitionTargetPath> {
+    ) -> Vec<crate::DefinitionTargetPath> {
         let path = salp_fs::normalize_slashes(source_path);
         queries::definition_targets(&self.db, self.workspace, &path, source_pointer).targets
     }
@@ -172,14 +177,6 @@ impl ProjectIndexSession {
         queries::pack_feature_catalog(&self.db, self.workspace, kind).entries
     }
 
-    pub fn rebuild_from_files(
-        &mut self,
-        settings: BedrockProjectSettings,
-        files: Vec<BedrockProjectFile>,
-    ) {
-        *self = Self::from_files(settings, files, self.roots().clone());
-    }
-
     /// Set the text of `path`, or remove the file.
     pub fn apply_file_change(&mut self, path: impl Into<String>, source: Option<Revision>) {
         let path = salp_fs::normalize_slashes(&path.into());
@@ -195,13 +192,6 @@ impl ProjectIndexSession {
         }
         let files = self.sources.members().map(|(_, file)| file).collect();
         self.workspace.set_files(inputs, files);
-    }
-
-    pub fn set_pack_roots(&mut self, roots: PackRoots) {
-        if roots != *self.roots() {
-            let settings = self.settings().clone();
-            *self = Self::from_files(settings, self.files(), roots);
-        }
     }
 }
 

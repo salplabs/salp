@@ -110,7 +110,7 @@ fn candidates(env: &InstallEnvironment) -> Vec<(MinecraftEdition, MinecraftLaunc
 ///
 /// On Windows the GDK folder of an edition hides that edition's older Store folder,
 /// which the game no longer reads after it moved.
-pub fn detect_minecraft_installs_in(env: &InstallEnvironment) -> Vec<MinecraftInstall> {
+pub(crate) fn detect_minecraft_installs_in(env: &InstallEnvironment) -> Vec<MinecraftInstall> {
     let mut installs: Vec<MinecraftInstall> = Vec::new();
     let mut gdk_editions = Vec::new();
     for (edition, launcher, com_mojang) in candidates(env) {
@@ -158,11 +158,6 @@ impl MinecraftTargets {
             &crate::machine::read_machine_settings(),
             &detect_minecraft_installs(),
         )
-    }
-
-    /// The first install of each edition, in detection order.
-    pub fn from_installs(installs: &[MinecraftInstall]) -> Self {
-        Self::resolve(&MachineSettings::default(), installs)
     }
 
     pub fn resolve(settings: &MachineSettings, installs: &[MinecraftInstall]) -> Self {
@@ -250,18 +245,21 @@ mod tests {
             launcher: MinecraftLauncher::Gdk,
             com_mojang: PathBuf::from(path),
         };
-        let targets = MinecraftTargets::from_installs(&[
-            install(MinecraftEdition::Preview, "/preview"),
-            install(MinecraftEdition::Stable, "/release"),
-            install(MinecraftEdition::Stable, "/older"),
-        ]);
+        let targets = MinecraftTargets::resolve(
+            &MachineSettings::default(),
+            &[
+                install(MinecraftEdition::Preview, "/preview"),
+                install(MinecraftEdition::Stable, "/release"),
+                install(MinecraftEdition::Stable, "/older"),
+            ],
+        );
         assert_eq!(targets.resolve(TargetName::Minecraft).unwrap(), "/release");
         assert_eq!(
             targets.resolve(TargetName::MinecraftPreview).unwrap(),
             "/preview"
         );
         assert_eq!(targets.resolve(TargetName::Server), None);
-        let targets = MinecraftTargets::from_installs(&[]);
+        let targets = MinecraftTargets::resolve(&MachineSettings::default(), &[]);
         assert_eq!(targets.resolve(TargetName::Minecraft), None);
     }
 

@@ -71,7 +71,7 @@ impl Diagnostic for BuiltinLoadError {
 /// The transformers a loader's `options.transformers` lists, as statements
 /// such as `"@loop"` or `"@import(./base.json)"`: a convention loaders may follow
 /// to apply transformers to every file they load.
-pub fn option_transformers(
+pub(crate) fn option_transformers(
     options: &std::collections::BTreeMap<String, serde_json::Value>,
 ) -> Result<Vec<AppliedTransformer>, crate::PipelineError> {
     let Some(listed) = options.get("transformers") else {
@@ -229,7 +229,7 @@ fn line_transformers(
 }
 
 /// `.jsonc` sources are emitted as `.json`; other paths are unchanged.
-pub fn json_output_path(path: &Utf8Path) -> Utf8PathBuf {
+pub(crate) fn json_output_path(path: &Utf8Path) -> Utf8PathBuf {
     if path.extension() == Some("jsonc") {
         path.with_extension("json")
     } else {

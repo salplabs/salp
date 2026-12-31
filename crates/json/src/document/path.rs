@@ -50,7 +50,7 @@ impl<'d> JsonPath<'d> {
     }
 
     /// An owned copy, for places that outlive the document.
-    pub fn to_segments(&self) -> Vec<JsonPathSegment> {
+    pub(crate) fn to_segments(&self) -> Vec<JsonPathSegment> {
         self.parts().map(Into::into).collect()
     }
 
@@ -184,7 +184,7 @@ impl JsonDocument {
     /// finds it from tokens: the scalar the offset touches (`None` for an
     /// object member's name), or, between an array's items, that array and
     /// the index the next item takes. `None` elsewhere in an object.
-    pub fn locate_value(&self, offset: usize) -> Option<JsonPath<'_>> {
+    pub(crate) fn locate_value(&self, offset: usize) -> Option<JsonPath<'_>> {
         self.locate(offset, true, None)
     }
 
@@ -358,7 +358,7 @@ impl JsonDocument {
 
     /// Iterate names in source order, including duplicates. Completion already
     /// knows the enclosing path and only needs membership, not a sorted list.
-    pub fn written_keys_before<'a>(
+    pub(crate) fn written_keys_before<'a>(
         &'a self,
         path: &[JsonPathSegment],
         offset: usize,
@@ -439,9 +439,8 @@ impl JsonDocument {
         level.into_iter().filter_map(JsonNode::as_object).collect()
     }
 
-    /// The JSON Pointer of the string value containing `offset`, as
-    /// [`json_pointer_at`](crate::json_pointer_at) reads it from tokens;
-    /// `None` for member names and other values.
+    /// The JSON Pointer of the string value containing `offset`; `None` for
+    /// member names and other values.
     pub fn string_value_pointer_at(&self, offset: usize) -> Option<String> {
         let path = self.locate_value(offset)?;
         let value = path.value()?;

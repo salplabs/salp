@@ -106,7 +106,7 @@ fn jsonc_world_manifests_survive_allocation_receipts_and_reexport() {
         world_name: "Test".into(),
         version: None,
     };
-    let raw = crate::create_mctemplate(
+    let raw = crate::mctemplate::create_mctemplate(
         BTreeMap::from([("level.dat".into(), b"level".to_vec())]),
         &built,
         &metadata,
@@ -127,7 +127,7 @@ fn jsonc_world_manifests_survive_allocation_receipts_and_reexport() {
         serde_json::from_slice(&exported["behavior_packs/BP/manifest.json"]).unwrap();
     // Imported world manifests/references may gain comments before reexport.
     comment_manifests(&mut exported);
-    let next = crate::create_mctemplate(exported, &built, &metadata)
+    let next = crate::mctemplate::create_mctemplate(exported, &built, &metadata)
         .unwrap()
         .bytes;
     let second = allocate(&next, "local", Some(&first.ledger), None).unwrap();
@@ -227,7 +227,7 @@ fn reexporting_an_imported_template_preserves_identities_and_replaces_its_owned_
         world_name: "Test".into(),
         version: None,
     };
-    let raw = crate::create_mctemplate(world, &built, &metadata)
+    let raw = crate::mctemplate::create_mctemplate(world, &built, &metadata)
         .unwrap()
         .bytes;
     let first = allocate(&raw, "local", None, None).unwrap();
@@ -239,7 +239,7 @@ fn reexporting_an_imported_template_preserves_identities_and_replaces_its_owned_
         .collect();
     let before = world.clone();
     built.insert("BP/pixels.bin".into(), vec![8, 9]);
-    let next = crate::create_mctemplate(world, &built, &metadata)
+    let next = crate::mctemplate::create_mctemplate(world, &built, &metadata)
         .unwrap()
         .bytes;
     let second = allocate(&next, "local", Some(&first.ledger), None).unwrap();

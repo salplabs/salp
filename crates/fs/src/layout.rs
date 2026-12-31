@@ -19,8 +19,6 @@ pub const CACHE_DIR: &str = salp_protocol::StorageArea::ProjectCache.path();
 /// It is kept when caches are cleared: without it, builds into project
 /// folders refuse to replace those packs until `--overwrite`.
 pub const OWNERSHIP_CACHE: &str = "build";
-/// Files deleted from the IDE, kept for restore.
-pub const TRASH_DIR: &str = salp_protocol::StorageArea::ProjectTrash.path();
 /// Agent and user drafts, one directory each: changed files only.
 pub const DRAFTS_DIR: &str = salp_protocol::StorageArea::ProjectDrafts.path();
 /// Virtual mount for TypeScript libraries and acquired declarations; never on disk.

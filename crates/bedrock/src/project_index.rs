@@ -556,7 +556,7 @@ impl BedrockProjectIndex {
     /// Whether `other` declares exactly what this index does: everything
     /// [`Self::declarations_fingerprint`] covers, compared rather than hashed.
     /// Shared parts compare by identity first.
-    pub fn same_declarations(&self, other: &Self) -> bool {
+    pub(crate) fn same_declarations(&self, other: &Self) -> bool {
         let lightning = Arc::ptr_eq(&self.lightning, &other.lightning)
             || self.lightning.same_data(&other.lightning);
         let translations = Arc::ptr_eq(&self.translations, &other.translations)
@@ -624,7 +624,7 @@ impl BedrockProjectIndex {
 
     /// Materialize an immutable index, by the same rules as live sessions. Use [`crate::ProjectIndexSession`] when file bodies, feature
     /// groups or jigsaw packs are needed as well.
-    pub fn build_with_roots(
+    pub(crate) fn build_with_roots(
         settings: BedrockProjectSettings,
         files: Vec<BedrockProjectFile>,
         pack_roots: PackRoots,
@@ -691,17 +691,6 @@ impl BedrockProjectIndex {
                 visit(i as u32, row.path, row.value);
             }
         }
-    }
-
-    pub fn lens_symbol(&self, path: &str, at: u32) -> Option<TypedSymbol> {
-        let entry = self.lightning.get(path)?;
-        let row = entry.row(at as usize)?;
-        let tables = group_tables();
-        let node = tables.lookup(&entry.file_type, row.cache_key)?;
-        tables.declarations[node].then(|| TypedSymbol {
-            group: tables.group[node],
-            value: row.value.to_string(),
-        })
     }
 
     /// A declaration also names its ownership siblings (for example an
@@ -1042,7 +1031,8 @@ impl BedrockProjectIndex {
         ))
     }
 
-    pub fn custom_component_names(&self, kind: &str) -> Vec<String> {
+    #[cfg(test)]
+    pub(crate) fn custom_component_names(&self, kind: &str) -> Vec<String> {
         self.custom_components
             .get(kind)
             .into_iter()

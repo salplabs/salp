@@ -116,15 +116,6 @@ impl TransformerBinding {
             .next()
             .is_some()
     }
-
-    pub fn to_applied(&self) -> crate::AppliedTransformer {
-        crate::AppliedTransformer {
-            name: self.name.clone(),
-            arguments: Vec::new(),
-            argument_values: None,
-            options: Default::default(),
-        }
-    }
 }
 
 /// Authored input to the manifest's optional `contains` filter.
@@ -579,7 +570,7 @@ impl PluginRegistry {
         self.builtin_default_encoder && !self.encoders.contains_key(loader)
     }
 
-    pub fn has_plugin_loader(&self, name: &str) -> bool {
+    pub(crate) fn has_plugin_loader(&self, name: &str) -> bool {
         self.loaders
             .get(name)
             .is_some_and(|entry| entry.kind == RegistrationKind::Plugin)
@@ -858,7 +849,12 @@ mod tests {
                     .unwrap(),
             )),
         };
-        let request = binding.to_applied();
+        let request = crate::AppliedTransformer {
+            name: binding.name.clone(),
+            arguments: Vec::new(),
+            argument_values: None,
+            options: Default::default(),
+        };
         let registry = PluginRegistry::empty().set_transformer_bindings(vec![binding]);
         let files = ["shared/b.json", "main.json", "shared/a.json"].map(Utf8PathBuf::from);
         let reads = registry.prepare_reads(|| files.as_slice().into());

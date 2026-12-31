@@ -33,25 +33,25 @@ impl Instance {
         Self { root: root.into() }
     }
 
-    pub fn worlds_dir(&self) -> PathBuf {
+    pub(crate) fn worlds_dir(&self) -> PathBuf {
         self.root.join("worlds")
     }
 
-    pub fn behavior_packs_dir(&self) -> PathBuf {
+    pub(crate) fn behavior_packs_dir(&self) -> PathBuf {
         self.root.join("development_behavior_packs")
     }
 
-    pub fn resource_packs_dir(&self) -> PathBuf {
+    pub(crate) fn resource_packs_dir(&self) -> PathBuf {
         self.root.join("development_resource_packs")
     }
 
     /// Salp's runtime bookkeeping (logs, control requests, VM handshake files).
-    pub fn state_dir(&self) -> PathBuf {
+    pub(crate) fn state_dir(&self) -> PathBuf {
         self.root.join(".salp")
     }
 
     /// Where BDS loads a saved NetherNet server identity key from.
-    pub fn identity_key(&self) -> PathBuf {
+    pub(crate) fn identity_key(&self) -> PathBuf {
         self.root.join("keys").join("server_identity_key.pem")
     }
 
@@ -70,7 +70,7 @@ impl Instance {
 
     /// Install `version_dir`'s files into the instance when the version changed,
     /// keeping worlds, permissions, development packs and Salp state.
-    pub fn install_version(&self, version: &str, version_dir: &Path) -> Result<bool> {
+    pub(crate) fn install_version(&self, version: &str, version_dir: &Path) -> Result<bool> {
         // The second line sets apart what older releases installed: hard links
         // to the download, which a server that writes to its files changes.
         let marker = format!("{}\ncopies\n", version_dir.display());

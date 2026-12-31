@@ -14,7 +14,7 @@ pub fn lsp_character_to_byte_offset(line: &str, character: u32) -> usize {
 }
 
 /// Map a byte index in `line` to an LSP `character` offset.
-pub fn byte_to_lsp_character(line: &str, byte_offset: usize) -> u32 {
+pub(crate) fn byte_to_lsp_character(line: &str, byte_offset: usize) -> u32 {
     line[..byte_offset.min(line.len())]
         .chars()
         .map(|ch| ch.len_utf16() as u32)

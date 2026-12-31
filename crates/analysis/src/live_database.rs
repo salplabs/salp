@@ -83,12 +83,12 @@ impl LiveDatabase {
     }
 
     /// For a job that reads the project.
-    pub fn stop_on_write(&self) -> JobStop {
+    pub(crate) fn stop_on_write(&self) -> JobStop {
         JobStop::when(&self.written)
     }
 
     /// For a job that reads one document and the configuration.
-    pub fn stop_on_reconfigure(&self) -> JobStop {
+    pub(crate) fn stop_on_reconfigure(&self) -> JobStop {
         JobStop::when(&self.reconfigured)
     }
 }

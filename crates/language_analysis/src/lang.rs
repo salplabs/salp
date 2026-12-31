@@ -85,7 +85,7 @@ impl<'d> LangEntry<'d> {
     }
     /// The inline translator comment, from its `#`.
     #[inline]
-    pub fn comment_span(self) -> Option<Span> {
+    pub(crate) fn comment_span(self) -> Option<Span> {
         (!self.record.comment.is_empty()).then_some(self.record.comment)
     }
     #[inline]
@@ -101,7 +101,7 @@ impl<'d> LangEntry<'d> {
         self.record.line.range()
     }
     #[inline]
-    pub fn comment_range(self) -> Option<Range<usize>> {
+    pub(crate) fn comment_range(self) -> Option<Range<usize>> {
         self.comment_span().map(Span::range)
     }
 }

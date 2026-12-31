@@ -85,10 +85,6 @@ impl ReferenceGraph {
         self.edges.node_path(store, id as usize)
     }
 
-    pub fn is_indexed(&self, id: u32) -> bool {
-        self.edges.node_is_indexed(id as usize)
-    }
-
     /// The nodes `id` names, in path order.
     pub fn outgoing(&self, id: u32) -> impl ExactSizeIterator<Item = u32> + '_ {
         self.edges
@@ -222,10 +218,6 @@ fn report(
 /// The values in `from` that name `to`: its path (cache values that resolve
 /// to project paths), the path without its extension (texture references),
 /// or an identifier `to` declares. In source order.
-pub fn reference_sites(store: &LightningStore, from: &str, to: &str) -> Vec<ReferenceSite> {
-    sites_for_entries(store.get(from), to, store.get(to))
-}
-
 fn sites_for_entries(
     from: Option<&crate::LightningFileEntry>,
     to: &str,

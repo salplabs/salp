@@ -117,7 +117,7 @@ impl SourceCapture {
         self.revision = self.revision.max(previous) + 1;
     }
 
-    pub fn file_states(&self) -> &ProjectInventory {
+    pub(crate) fn file_states(&self) -> &ProjectInventory {
         &self.states
     }
 
@@ -203,7 +203,7 @@ impl SourceCapture {
     }
 
     /// The overlay, else the saved source.
-    pub fn effective_source(&self, path: &Utf8Path) -> Option<SourceContent> {
+    pub(crate) fn effective_source(&self, path: &Utf8Path) -> Option<SourceContent> {
         let path = key(path);
         if let Some(lanes) = self.others.get(&path) {
             return lanes.effective().cloned();
@@ -263,7 +263,7 @@ impl SourceCapture {
         paths
     }
 
-    pub fn overlay_source(&self, path: &Utf8Path) -> Option<SourceContent> {
+    pub(crate) fn overlay_source(&self, path: &Utf8Path) -> Option<SourceContent> {
         self.lanes_of(&key(path)).overlay
     }
 

@@ -229,7 +229,7 @@ fn select_world(
 /// [`WorldError::OverwriteConfirmationRequired`] — callers that want an
 /// interactive confirmation must implement it themselves before calling with
 /// `force: true`.
-pub fn replace_world_directory(
+pub(crate) fn replace_world_directory(
     source: &Path,
     destination: &Path,
     force: bool,

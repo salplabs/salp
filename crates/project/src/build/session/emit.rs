@@ -745,7 +745,7 @@ impl BuildHost {
     /// Identity and cancel checks run **before** the pending commit is taken so
     /// a stale/cancelled permit leaves `pending_output` retryable. On write or
     /// rollback failure the pending commit is restored for a fresh permit.
-    pub async fn commit_pending_output(
+    pub(crate) async fn commit_pending_output(
         &mut self,
         permit: &OutputCommitPermit<'_>,
     ) -> Result<BuildStats, BuildError> {
@@ -907,7 +907,7 @@ impl BuildHost {
         .await
     }
 
-    pub fn take_pending_output_identity(&self) -> Option<salp_protocol::CommitPermit> {
+    pub(crate) fn take_pending_output_identity(&self) -> Option<salp_protocol::CommitPermit> {
         self.pending_output
             .as_ref()
             .map(|pending| salp_protocol::CommitPermit {
@@ -920,7 +920,7 @@ impl BuildHost {
         self.pending_output = None;
     }
 
-    pub fn ensure_pending_output(&mut self, stats: &mut BuildStats) {
+    pub(crate) fn ensure_pending_output(&mut self, stats: &mut BuildStats) {
         if let Some(pending) = self.pending_output.as_mut() {
             // A no-op source change can advance the revision without emitting.
             stats.files_written = pending.writes.len();

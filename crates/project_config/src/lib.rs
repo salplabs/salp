@@ -16,9 +16,7 @@ pub mod rules;
 pub mod target;
 pub use config::*;
 pub use naming::{archive_name, ArchiveName, ArchivePack, PackNaming};
-pub use profile::{
-    Profile, ProfileError, CI_PROFILE, DEVICE_PROFILE, DEV_PROFILE, RELEASE_PROFILE, SERVER_PROFILE,
-};
+pub use profile::{Profile, ProfileError, CI_PROFILE, DEV_PROFILE, RELEASE_PROFILE};
 pub use rules::RuleSet;
 pub use target::{
     strip_pack_root, OutputTargets, OverwriteRule, PackKind, TargetEntry, TargetName, TargetPlan,
@@ -59,8 +57,8 @@ pub struct StandardFormatConfig {
 }
 
 pub use requires::{
-    compare_versions, evaluate_requires, parse_version_parts, RequiresCacheKey, RequiresContext,
-    RequiresEvaluation, RequiresFailure,
+    compare_versions, evaluate_requires, RequiresCacheKey, RequiresContext, RequiresEvaluation,
+    RequiresFailure,
 };
 pub use versions::latest_stable;
 

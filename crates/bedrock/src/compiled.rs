@@ -8,11 +8,11 @@ use salp_bedrock_data::BedrockData;
 use serde::de::DeserializeOwned;
 
 /// Every file type's PackSpider instructions.
-pub const PACK_SPIDER: &str = "packSpider/instructions.json";
+pub(crate) const PACK_SPIDER: &str = "packSpider/instructions.json";
 /// The `(file type, cache key)` groups that name one symbol.
-pub const SYMBOL_GROUPS: &str = "packSpider/symbolGroups.json";
+pub(crate) const SYMBOL_GROUPS: &str = "packSpider/symbolGroups.json";
 /// Every lightning cache file's compiled rules and path automata.
-pub const LIGHTNING: &str = "lightning.bin";
+pub(crate) const LIGHTNING: &str = "lightning.bin";
 
 /// Bumped whenever an artifact's shape changes, so a bundle from older code
 /// fails to decode with a rebuild hint instead of a field error.

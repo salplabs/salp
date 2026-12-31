@@ -159,11 +159,6 @@ impl ParsedDocument {
         self.document.is_tolerant().then_some(&self.document)
     }
 
-    /// Root of the tolerant document.
-    pub fn tolerant_root(&self) -> Option<salp_json::JsonNode<'_>> {
-        self.tolerant().and_then(|document| document.root())
-    }
-
     /// The first syntax error as the legacy diagnostic type.
     pub fn error(&self) -> Option<salp_json::JsonParseError> {
         salp_json::JsonParseError::from_document(&self.document, Some(&self.path))
@@ -467,7 +462,7 @@ impl PartialEq for JigsawPackView {
     }
 }
 impl Eq for JigsawPackView {}
-pub fn jigsaw_pack(db: &IndexDatabase, workspace: IndexWorkspace) -> &JigsawPackView {
+pub(crate) fn jigsaw_pack(db: &IndexDatabase, workspace: IndexWorkspace) -> &JigsawPackView {
     let state = workspace.state(db);
     state.facts.derived.jigsaw.get_or_init(|| {
         let roots = state.roots();
@@ -602,7 +597,7 @@ fn pack_spider_graph(state: &workspace::State) -> &Arc<crate::PackSpiderGraph> {
 }
 
 /// Who uses each file and what it uses.
-pub fn pack_reference_graph(
+pub(crate) fn pack_reference_graph(
     db: &IndexDatabase,
     workspace: IndexWorkspace,
 ) -> &Arc<crate::ReferenceGraph> {

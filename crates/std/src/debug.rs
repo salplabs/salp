@@ -2,7 +2,7 @@
 
 use serde_json::{json, Map, Value};
 
-pub fn apply_debug(
+pub(crate) fn apply_debug(
     content: Value,
     args: &[String],
     options: &std::collections::BTreeMap<String, Value>,

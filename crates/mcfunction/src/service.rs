@@ -2,11 +2,11 @@
 
 use std::sync::Arc;
 
-use lsp_types::{CompletionList, Diagnostic, DocumentSymbol, FoldingRange, Hover, Position};
+use lsp_types::{CompletionList, Diagnostic, Hover, Position};
 use salp_project_config::{load_standard_config, RequiresContext, StandardProjectConfig};
 
 use crate::catalog::CommandCatalog;
-use crate::features::{CommandDocument, McfunctionPresentation};
+use crate::features::CommandDocument;
 use crate::schema::{EmptySchemaProvider, SchemaValueProvider};
 use crate::validate::validate_retained_line;
 use crate::{scan_jsonc_commands, ParsedEmbeddedMcfunction};
@@ -36,7 +36,7 @@ impl Default for McfunctionSchema {
 }
 
 impl McfunctionSchema {
-    pub fn from_project_config(config: &StandardProjectConfig) -> Self {
+    pub(crate) fn from_project_config(config: &StandardProjectConfig) -> Self {
         let context = RequiresContext::from_standard_config(
             config,
             std::iter::empty::<String>(),
@@ -206,7 +206,7 @@ impl McfunctionLanguageService {
     pub fn findings(&self, source: &str) -> Vec<salp_text::SourceDiagnostic> {
         self.findings_with_provider(source, &EmptySchemaProvider)
     }
-    pub fn findings_with_provider(
+    pub(crate) fn findings_with_provider(
         &self,
         source: &str,
         provider: &dyn SchemaValueProvider,
@@ -603,7 +603,7 @@ impl McfunctionLanguageService {
         Some(positions.map_hover(hover))
     }
 
-    pub fn signature_help_with_provider(
+    pub(crate) fn signature_help_with_provider(
         &self,
         source: &str,
         position: Position,
@@ -717,25 +717,6 @@ impl McfunctionLanguageService {
         crate::semantic_tokens::semantic_tokens_for_index(source, index, &self.catalog, line_range)
     }
 
-    pub fn semantic_tokens_with_index_positions<F>(
-        &self,
-        source: &str,
-        index: &CommandDocument,
-        line_range: Option<(u32, u32)>,
-        position: F,
-    ) -> lsp_types::SemanticTokens
-    where
-        F: FnMut(usize) -> Position,
-    {
-        crate::semantic_tokens::semantic_tokens_for_index_with_positions(
-            source,
-            index,
-            &self.catalog,
-            line_range,
-            position,
-        )
-    }
-
     /// Highlight a standalone document and visit the byte range of each JSON
     /// argument using the same overload decisions, including incomplete input.
     pub fn semantic_tokens_with_json_ranges(
@@ -789,22 +770,6 @@ impl McfunctionLanguageService {
         range: Option<lsp_types::Range>,
     ) -> lsp_types::SemanticTokens {
         crate::semantic_tokens::for_entries(source, lines, entries, range, &self.catalog)
-    }
-
-    pub fn document_symbols_with_index(
-        &self,
-        source: &str,
-        index: &CommandDocument,
-    ) -> Vec<DocumentSymbol> {
-        index.document_symbols(source)
-    }
-
-    pub fn folding_ranges_with_index(&self, index: &CommandDocument) -> Vec<FoldingRange> {
-        index.folding_ranges()
-    }
-
-    pub fn formatting_with_index(&self, index: &CommandDocument) -> String {
-        index.formatted()
     }
 
     pub fn function_reference_at(

@@ -33,7 +33,7 @@ pub struct UnusedFile {
 }
 
 /// File kinds the check covers.
-pub const CHECKED_KINDS: &[&str] = &[
+pub(crate) const CHECKED_KINDS: &[&str] = &[
     "texture",
     "sound",
     "geometry",
@@ -153,7 +153,7 @@ pub(crate) fn unused_files<'a>(
 /// pack's `ui/` folder, which the index does not follow), whose textures may
 /// live anywhere under `textures/`. `path` is a classification path
 /// ([`PackRoots::classification_path`]).
-pub fn mentions_names(path: &str) -> bool {
+pub(crate) fn mentions_names(path: &str) -> bool {
     use crate::project_index::{ends_with_ignore_ascii_case, is_runtime_script};
     static UI: OnceLock<String> = OnceLock::new();
     let ui = UI.get_or_init(|| {

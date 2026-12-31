@@ -699,7 +699,7 @@ impl Resolver {
     }
 
     /// The files a resolution read, with their contents.
-    pub fn consulted(&self) -> BTreeMap<Utf8PathBuf, Arc<[u8]>> {
+    pub(crate) fn consulted(&self) -> BTreeMap<Utf8PathBuf, Arc<[u8]>> {
         let files = self.snapshot.0.lock().expect("resolver snapshot poisoned");
         let read = |path: &Utf8PathBuf| {
             let contents = files.contents.get(&virtual_path(path))?.as_ref()?;

@@ -26,9 +26,11 @@ use serde_json::Value;
 mod compile;
 mod edit;
 #[cfg(any(test, feature = "compile"))]
-pub(crate) use compile::{check_hosts, compile_lightning_file, encode_lightning};
+pub use compile::LightningInstruction;
 #[cfg(any(test, feature = "compile"))]
-pub use compile::{load_lightning_instructions, LightningInstruction};
+pub(crate) use compile::{
+    check_hosts, compile_lightning_file, encode_lightning, load_lightning_instructions,
+};
 pub(crate) use edit::Rules;
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize, Serialize)]
@@ -259,11 +261,11 @@ impl<'a> Record<'a> {
 /// Rule flags, packed.
 mod flags {
     /// Objects and arrays at the path are skipped.
-    pub const SCALARS_ONLY: u32 = 1;
+    pub(crate) const SCALARS_ONLY: u32 = 1;
     /// Only strings at the path are read.
-    pub const STRINGS_ONLY: u32 = 1 << 1;
+    pub(crate) const STRINGS_ONLY: u32 = 1 << 1;
     /// Each non-whitespace character of a string is a value.
-    pub const CHARACTERS: u32 = 1 << 2;
+    pub(crate) const CHARACTERS: u32 = 1 << 2;
 }
 
 /// One instruction as extraction reads it: fields resolved, flags packed,
@@ -647,7 +649,7 @@ pub fn extract_lightning_data(
 /// value. The aggregate map remains the bridge-compatible cache surface; the
 /// provenance is used by semantic editor features such as go-to-definition.
 #[cfg(test)]
-pub fn extract_lightning_data_with_provenance(
+pub(crate) fn extract_lightning_data_with_provenance(
     instructions: &[LightningInstruction],
     source: &Value,
     pack_roots: &PackRoots,
@@ -2146,7 +2148,7 @@ fn append_extension(
 /// `None`: PackSpider resolves those through their texture catalog. A path-like
 /// reference is instead resolved with the project pack roots and known files,
 /// so consumers never need to guess an `RP/` prefix or image extension.
-pub fn resolve_resource_texture_path(
+pub(crate) fn resolve_resource_texture_path(
     value: &str,
     pack_roots: &PackRoots,
     known_files: &BTreeSet<String>,

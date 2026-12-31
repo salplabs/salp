@@ -37,7 +37,7 @@ pub fn find_pack_id<'a>(config: &'a ProjectConfig, file_path: &Utf8Path) -> Opti
 }
 
 /// Targets of a profile, or of a single folder override, without machine knowledge.
-pub fn profile_targets(
+pub(crate) fn profile_targets(
     config: &ProjectConfig,
     profile: &Profile,
     target_override: Option<&Utf8Path>,
@@ -55,7 +55,8 @@ pub fn profile_targets(
 /// Map a pack-relative output to the first destination path that takes it.
 ///
 /// Returns `None` when no destination publishes this output's pack.
-pub fn resolve_out_path(
+#[cfg(test)]
+pub(crate) fn resolve_out_path(
     config: &ProjectConfig,
     profile: &Profile,
     relative_output: &Utf8Path,

@@ -110,7 +110,7 @@ fn version_directory(
 }
 
 /// Downloaded versions for a platform and edition, newest first.
-pub fn installed_versions(
+pub(crate) fn installed_versions(
     root: &Path,
     platform: ServerPlatform,
     edition: MinecraftEdition,
@@ -215,7 +215,7 @@ pub(crate) fn take_download(root: &Path, id: &str) -> Result<Option<PathBuf>> {
 }
 
 /// Newest version Mojang publishes for an edition, with its download URL.
-pub fn latest_version(
+pub(crate) fn latest_version(
     platform: ServerPlatform,
     edition: MinecraftEdition,
 ) -> Result<(String, String)> {

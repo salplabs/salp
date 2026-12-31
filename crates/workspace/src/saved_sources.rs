@@ -502,7 +502,7 @@ impl SavedSources {
     }
 
     /// Let searches look at a file while it holds `text`. Returns whether it does.
-    pub fn mark_searched(&mut self, key: &PathStr, text: &salp_revision::Revision) -> bool {
+    pub(crate) fn mark_searched(&mut self, key: &PathStr, text: &salp_revision::Revision) -> bool {
         let Some((i, j)) = self.view.find(key) else {
             return false;
         };
@@ -523,13 +523,13 @@ impl SavedSources {
         self.stamps[i].get_mut(j)
     }
 
-    pub fn unmark_searched(&mut self, key: &PathStr) {
+    pub(crate) fn unmark_searched(&mut self, key: &PathStr) {
         if let Some(stamp) = self.stamp_mut(key) {
             stamp.flags &= !Stamp::SEARCHED;
         }
     }
 
-    pub fn clear_searched(&mut self) {
+    pub(crate) fn clear_searched(&mut self) {
         for stamp in self.stamps.iter_mut().flatten() {
             stamp.flags &= !Stamp::SEARCHED;
         }

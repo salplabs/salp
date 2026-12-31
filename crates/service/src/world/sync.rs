@@ -85,7 +85,7 @@ pub fn create_world_level_dat(
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-pub fn plan_world_sync(
+pub(crate) fn plan_world_sync(
     request: salp_protocol::WorldSyncPlanRequest,
 ) -> Result<SyncPlan, HostError> {
     let salp_protocol::WorldSyncPlanRequest {
@@ -107,7 +107,7 @@ pub fn plan_world_sync(
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-pub fn execute_world_sync(
+pub(crate) fn execute_world_sync(
     request: salp_protocol::WorldSyncExecuteRequest,
 ) -> Result<SyncPlan, HostError> {
     let salp_protocol::WorldSyncExecuteRequest { project_path, plan } = request;

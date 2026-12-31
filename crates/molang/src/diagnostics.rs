@@ -4,14 +4,14 @@ use crate::{ParseDiagnostic, Span};
 use salp_text::char_boundary_at_or_before;
 
 pub use salp_molang_syntax::{parse_help, CODE_PARSE, CODE_TOKENIZE};
-pub const CODE_UNKNOWN_MATH: &str = "salp::molang::unknown_math";
-pub const CODE_UNKNOWN_QUERY: &str = "salp::molang::unknown_query";
-pub const CODE_QUERY_CONTEXT: &str = "salp::molang::query_context";
-pub const CODE_QUERY_UNAVAILABLE: &str = "salp::molang::query_unavailable";
-pub const CODE_MISSING_ARGUMENT: &str = "salp::molang::missing_argument";
-pub const CODE_UNEXPECTED_ARGUMENT: &str = "salp::molang::unexpected_argument";
-pub const CODE_ARGUMENT_TYPE: &str = "salp::molang::argument_type";
-pub const CODE_CONSTANT_CALL: &str = "salp::molang::constant_call";
+pub(crate) const CODE_UNKNOWN_MATH: &str = "salp::molang::unknown_math";
+pub(crate) const CODE_UNKNOWN_QUERY: &str = "salp::molang::unknown_query";
+pub(crate) const CODE_QUERY_CONTEXT: &str = "salp::molang::query_context";
+pub(crate) const CODE_QUERY_UNAVAILABLE: &str = "salp::molang::query_unavailable";
+pub(crate) const CODE_MISSING_ARGUMENT: &str = "salp::molang::missing_argument";
+pub(crate) const CODE_UNEXPECTED_ARGUMENT: &str = "salp::molang::unexpected_argument";
+pub(crate) const CODE_ARGUMENT_TYPE: &str = "salp::molang::argument_type";
+pub(crate) const CODE_CONSTANT_CALL: &str = "salp::molang::constant_call";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Severity {
@@ -48,7 +48,7 @@ pub fn from_parse(source: &str, diagnostic: &ParseDiagnostic) -> DiagnosticInfo 
     )
 }
 
-pub(crate) fn from_parse_batch(source: &str, issues: &[ParseDiagnostic]) -> Vec<DiagnosticInfo> {
+pub fn from_parse_batch(source: &str, issues: &[ParseDiagnostic]) -> Vec<DiagnosticInfo> {
     let mut previous = 0;
     let mut position = (1, 1);
     issues
@@ -87,7 +87,7 @@ fn from_parse_at(
     }
 }
 
-pub fn display_message(message: String, help: Option<&str>) -> String {
+pub(crate) fn display_message(message: String, help: Option<&str>) -> String {
     match help {
         Some(help) => format!("{message}; help: {help}"),
         None => message,

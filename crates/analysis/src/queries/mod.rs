@@ -12,18 +12,20 @@ mod molang;
 mod semantic_tokens;
 mod validation;
 
-pub use file_kind::{analysis_file_kind, AnalysisFileKind};
+pub(crate) use file_kind::analysis_file_kind;
+pub use file_kind::AnalysisFileKind;
 pub use functions::{FunctionIndex, FunctionPages, FunctionReferences};
 pub use json::{
-    json_analysis, json_diagnostics, json_index, json_parse, JsonAnalysisView, JsonDiagnosticEntry,
-    JsonIndexView, JsonParseView,
+    json_diagnostics, json_index, json_parse, JsonAnalysisView, JsonDiagnosticEntry, JsonIndexView,
+    JsonParseView,
 };
 #[cfg(test)]
 pub(crate) use json_editor::pointer_path;
+pub(crate) use json_editor::validation_context_for_parsed;
 pub(crate) use json_editor::{
     json_editor_model, schema_reference_places, JsonEditorModelOptions, NoModel,
 };
-pub use json_editor::{validation_context_for_parsed, JsonEditorDiagnostic, JsonEditorModel};
+pub use json_editor::{JsonEditorDiagnostic, JsonEditorModel};
 pub(crate) use molang::EmbeddedParses;
 pub use salp_bedrock::index_queries::{
     embedded_commands, index_snapshot as project_index, lang_analysis, mcfunction_analysis,
@@ -33,8 +35,9 @@ pub use salp_bedrock::index_queries::{
 };
 pub use salp_source::SourceFile;
 pub(crate) use semantic_tokens::lang_tokens;
+pub(crate) use validation::built_document;
+pub use validation::validation_context;
 pub(crate) use validation::{active_schema, validation_context_of};
-pub use validation::{built_document, validation_context};
 
 /// The file type of `file` by its place in the project's packs.
 pub(crate) fn file_definition(

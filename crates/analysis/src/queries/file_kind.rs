@@ -12,7 +12,7 @@ pub enum AnalysisFileKind {
 }
 
 /// Classify a source path for language analysis routing.
-pub fn analysis_file_kind(db: &salp_source::Database, file: SourceFile) -> AnalysisFileKind {
+pub(crate) fn analysis_file_kind(db: &salp_source::Database, file: SourceFile) -> AnalysisFileKind {
     let path = file.path(db);
     let ends_with = |suffix: &str| {
         path.as_bytes()[path.len().saturating_sub(suffix.len())..]

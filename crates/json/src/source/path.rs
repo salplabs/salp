@@ -439,7 +439,8 @@ pub(super) fn object_keys_at_tokens(
 
 /// Return the JSON pointer of the string value token containing `offset`.
 /// Property names and non-string tokens intentionally return `None`.
-pub fn json_pointer_at(source: &str, offset: usize) -> Option<String> {
+#[cfg(test)]
+pub(crate) fn json_pointer_at(source: &str, offset: usize) -> Option<String> {
     json_pointer_at_with_tokens(
         source,
         &super::scan_tokens_before(source, offset.saturating_add(1)),

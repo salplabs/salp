@@ -20,9 +20,9 @@ use salp_bedrock_formats::structure::{
 };
 
 /// Bedrock worlds span Y -64..320 since 1.18 (24 sub-chunk layers).
-pub const MAX_SUB_CHUNKS_PER_COLUMN: usize = 24;
+pub(crate) const MAX_SUB_CHUNKS_PER_COLUMN: usize = 24;
 /// Hard cap for one preview payload; keeps IPC transfers bounded.
-pub const MAX_QUADS_PER_PREVIEW: usize = 400_000;
+pub(crate) const MAX_QUADS_PER_PREVIEW: usize = 400_000;
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]

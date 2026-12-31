@@ -36,7 +36,7 @@ impl<T> Index<usize> for Paged<T> {
 
 impl<T: Clone> Paged<T> {
     /// The row at `at` for writing. Copies its page if a clone shares it.
-    pub fn row_mut(&mut self, at: usize) -> &mut Option<T> {
+    pub(crate) fn row_mut(&mut self, at: usize) -> &mut Option<T> {
         while self.0.len() <= at / PAGE {
             self.0.push(Arc::new([const { None }; PAGE]));
         }
@@ -46,7 +46,7 @@ impl<T: Clone> Paged<T> {
 
 impl<T> Paged<T> {
     /// Whether all rows are `same`. Pages both share are not looked at.
-    pub fn all_same(&self, other: &Self, same: impl Fn(&T, &T) -> bool) -> bool {
+    pub(crate) fn all_same(&self, other: &Self, same: impl Fn(&T, &T) -> bool) -> bool {
         self.0.len() == other.0.len()
             && self.0.iter().zip(&other.0).all(|(a, b)| {
                 Arc::ptr_eq(a, b)

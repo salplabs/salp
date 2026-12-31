@@ -186,7 +186,8 @@ impl DeviceServer {
     }
 
     /// What the page shows now.
-    pub fn page_state(&self) -> DevicePageState {
+    #[cfg(test)]
+    fn page_state(&self) -> DevicePageState {
         self.shared.state()
     }
 

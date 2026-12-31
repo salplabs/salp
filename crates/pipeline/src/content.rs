@@ -67,7 +67,7 @@ impl OpenJson<'_> {
 
     /// A read source for merging into an [`EditedValue`]: document subtrees
     /// are shared on insertion, values copied.
-    pub fn edit_source(&self) -> salp_json::EditSource<'_> {
+    pub(crate) fn edit_source(&self) -> salp_json::EditSource<'_> {
         match self {
             Self::Document(document) => salp_json::EditSource::document(document),
             Self::Edited(value) => salp_json::EditSource::edited(value),
@@ -212,7 +212,7 @@ impl ModuleContent {
     }
 
     /// A document shared with its other readers.
-    pub fn shared_document(document: Arc<JsonDocument>, passthrough: bool) -> Self {
+    pub(crate) fn shared_document(document: Arc<JsonDocument>, passthrough: bool) -> Self {
         Self::Document {
             document,
             passthrough,
@@ -248,7 +248,7 @@ impl ModuleContent {
 
     /// JSON for a native edit: a document or a value opens without copying
     /// its untouched subtrees; `None` for other kinds.
-    pub fn into_edited(self) -> Option<EditedValue> {
+    pub(crate) fn into_edited(self) -> Option<EditedValue> {
         match self {
             Self::Source { text, .. } => {
                 Some(EditedValue::document(Arc::new(JsonDocument::parse(text))))
@@ -263,24 +263,6 @@ impl ModuleContent {
 
     pub fn edited(value: EditedValue) -> Self {
         Self::Edited(Arc::new(value))
-    }
-
-    /// Mutable `serde_json` access for callers that need it; a document or
-    /// an edited value becomes a value on its first write. Native edits use
-    /// [`Self::into_edited`] instead, which copies nothing untouched.
-    pub fn make_json_mut(&mut self) -> Option<&mut Value> {
-        let held = matches!(self, Self::Edited(value) if matches!(**value, EditedValue::Value(_)));
-        if !held {
-            let value = self.to_json()?;
-            *self = Self::json(value);
-        }
-        match self {
-            Self::Edited(value) => match Arc::make_mut(value) {
-                EditedValue::Value(value) => Some(value),
-                _ => None,
-            },
-            _ => None,
-        }
     }
 
     /// Mutable lang segments; detaching clones the segment list, not the text.
@@ -348,15 +330,5 @@ mod tests {
         assert_eq!(content.clone().into_json(), Some(json!({"value": 1})));
         assert_eq!(content.to_json(), Some(json!({"value": 1})));
         assert_eq!(content.raw_bytes().as_ref(), source.as_bytes());
-    }
-
-    #[test]
-    fn a_first_write_turns_a_document_into_json() {
-        let mut content = ModuleContent::document(JsonDocument::parse(r#"{"value":1}"#), false);
-        content.make_json_mut().unwrap()["value"] = json!(2);
-        assert!(
-            matches!(&content, ModuleContent::Edited(value) if matches!(**value, EditedValue::Value(_)))
-        );
-        assert_eq!(content.to_json(), Some(json!({"value": 2})));
     }
 }

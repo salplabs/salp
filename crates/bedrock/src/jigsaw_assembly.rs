@@ -196,7 +196,7 @@ pub fn assemble_project_jigsaw_preview(
 
 /// Assemble `source_path` from a pack the project index holds: its jigsaw
 /// view and its templates, in [`JigsawPackIndex::structure_files`] order.
-pub fn assemble_indexed_jigsaw_preview(
+pub(crate) fn assemble_indexed_jigsaw_preview(
     pack: &JigsawPackIndex,
     templates: &[Arc<JigsawTemplate>],
     source_path: &str,

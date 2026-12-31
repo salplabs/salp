@@ -10,7 +10,7 @@ pub enum MatchResult {
     Full,
 }
 
-pub fn str_match(a: &str, b: &str) -> MatchResult {
+pub(crate) fn str_match(a: &str, b: &str) -> MatchResult {
     if a == b {
         MatchResult::Full
     } else if b.contains(a) {
@@ -20,7 +20,7 @@ pub fn str_match(a: &str, b: &str) -> MatchResult {
     }
 }
 
-pub fn str_match_array(a: &str, values: &[String]) -> MatchResult {
+pub(crate) fn str_match_array(a: &str, values: &[String]) -> MatchResult {
     match_all(a, values.iter().map(String::as_str))
 }
 
@@ -37,7 +37,7 @@ fn match_all<'v>(a: &str, values: impl Iterator<Item = &'v str>) -> MatchResult 
     best
 }
 
-pub fn is_argument_type(
+pub(crate) fn is_argument_type(
     test: &str,
     argument: crate::catalog::CommandArgument<'_>,
     command_name: Option<&str>,
@@ -161,34 +161,9 @@ pub fn is_argument_type(
     }
 }
 
-pub fn string_argument_match(
-    test: &str,
-    values: &[String],
-    schema_ref: Option<&str>,
-    schema_values: impl Fn(&str) -> Vec<String>,
-) -> MatchResult {
-    let decoded = salp_json::decode_string_literal(test);
-    let test = decoded.as_deref().unwrap_or(test);
-    if !values.is_empty() {
-        return str_match_array(test, values);
-    }
-    if let Some(reference) = schema_ref {
-        // Project names are open strings: the index supplies suggestions and
-        // warnings, while unknown names must still allow subsequent arguments.
-        if crate::schema::reference_name(reference).is_some() {
-            return MatchResult::Full;
-        }
-        let dynamic = schema_values(reference);
-        if !dynamic.is_empty() {
-            return str_match_array(test, &dynamic);
-        }
-    }
-    MatchResult::Full
-}
-
-/// [`string_argument_match`] for an argument. Queries declared with
-/// `salpReference` join the dynamic values the same way a `schemaReference`
-/// does, so a prefix of a project name is a partial match.
+/// How `test` matches the values an argument lists or its schema names. Queries
+/// declared with `salpReference` join the dynamic values the same way a
+/// `schemaReference` does, so a prefix of a project name is a partial match.
 pub(crate) fn argument_string_match(
     test: &str,
     argument: crate::catalog::CommandArgument<'_>,
@@ -208,7 +183,8 @@ pub(crate) fn argument_string_match(
         return MatchResult::Full;
     }
     let schema_ref = argument.schema_reference_id();
-    // Project names are open strings; see [`string_argument_match`].
+    // Project names are open strings: the index supplies suggestions and
+    // warnings, while unknown names must still allow subsequent arguments.
     let named =
         schema_ref.is_some_and(|(_, reference)| crate::schema::reference_name(reference).is_some());
     let from_schema = schema_ref

@@ -117,7 +117,7 @@ struct Shared {
 
 impl Workspace {
     /// Prepare for a write. Never waits for a reader deriving something.
-    pub fn before_write(&mut self) {
+    pub(crate) fn before_write(&mut self) {
         if let Some(shared) = Arc::get_mut(&mut self.shared) {
             shared.cell.advance();
             shared.reordered.take();

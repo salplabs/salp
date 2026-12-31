@@ -1259,7 +1259,7 @@ fn query_script(
 /// A `.js` / `.mjs` / `.cjs` specifier also matches the TypeScript source of
 /// that name when the JavaScript file is absent. TypeScript projects emit
 /// those specifiers while the file on disk is still `.ts`.
-pub fn resolve_script_import(
+pub(crate) fn resolve_script_import(
     from_file: &str,
     spec: &str,
     known_files: &std::collections::BTreeSet<String>,

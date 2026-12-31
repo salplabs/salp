@@ -307,17 +307,8 @@ mod tests {
         let service = crate::service::McfunctionLanguageService::default();
         assert_eq!(index.function_references(), &function_references(source));
         assert_eq!(index.document_symbols(source), document_symbols(source));
-        assert_eq!(
-            service.document_symbols_with_index(source, &index),
-            index.document_symbols(source)
-        );
         assert_eq!(index.folding_ranges(), folding_ranges(source));
-        assert_eq!(
-            service.folding_ranges_with_index(&index),
-            index.folding_ranges()
-        );
         assert_eq!(index.formatted(), format_document(source));
-        assert_eq!(service.formatting_with_index(&index), index.formatted());
         assert_eq!(
             service.semantic_tokens(source),
             service.semantic_tokens_with_index(source, &index, None)

@@ -92,7 +92,7 @@ impl RequiresContext {
 }
 
 /// Parse Bedrock-style version strings into numeric segments.
-pub fn parse_version_parts(version: &str) -> Vec<u32> {
+pub(crate) fn parse_version_parts(version: &str) -> Vec<u32> {
     version
         .trim()
         .split(['.', '+', '-'])

@@ -50,7 +50,7 @@ pub(crate) fn for_window(
     tokens
 }
 
-pub fn semantic_tokens_for_index(
+pub(crate) fn semantic_tokens_for_index(
     source: &str,
     document: &CommandDocument,
     catalog: &CommandCatalog,
@@ -82,7 +82,7 @@ pub fn semantic_tokens_for_index(
     })
 }
 
-pub fn semantic_tokens_for_index_with_positions<F>(
+pub(crate) fn semantic_tokens_for_index_with_positions<F>(
     source: &str,
     document: &CommandDocument,
     catalog: &CommandCatalog,
@@ -347,6 +347,7 @@ mod tests {
     #[test]
     fn windows_match_full_index_positions() {
         let service = crate::McfunctionLanguageService::default();
+        let catalog = CommandCatalog::bundled().unwrap();
         for source in [
             "",
             "say a\nsay b\nsay c",
@@ -359,9 +360,10 @@ mod tests {
             for start in 0..=6 {
                 for end in [0, start, start + 1, 6, u32::MAX] {
                     let range = Some((start, end));
-                    let expected = service.semantic_tokens_with_index_positions(
+                    let expected = semantic_tokens_for_index_with_positions(
                         source,
                         &index,
+                        &catalog,
                         range,
                         |offset| positions.position(source, offset),
                     );
