@@ -232,6 +232,12 @@ pub(crate) struct Project {
 #[derive(Debug, Default)]
 struct EffectiveView {
     inputs: SourceInputs,
+    /// The outputs `built_from` describes. One that a build did not touch is
+    /// the same allocation in the next list.
+    held: Arc<salp_source::EffectiveOutputs>,
+    /// A file came or went since, so the outputs' paths may be spelled
+    /// differently now.
+    relisted: bool,
     /// Per indexed path: the authored text the output was built from (`None`
     /// for generated outputs) and the other sources it read.
     built_from: BTreeMap<String, BuiltFrom>,
@@ -277,6 +283,8 @@ struct HeldBuild {
 
 #[derive(Debug)]
 struct BuiltFrom {
+    /// The output's own input, in [`EffectiveView::inputs`].
+    file: SourceFile,
     authored: Option<Revision>,
     /// The output differs from its authored text: transforms changed it.
     transformed: bool,
@@ -288,7 +296,36 @@ struct BuiltFrom {
     global: bool,
 }
 
+/// What a path of the project holds.
+struct Place<'a> {
+    path: &'a str,
+    authored: Option<SourceFile>,
+    built: Option<&'a BuiltFrom>,
+}
+
 impl Project {
+    /// Every path with an authored file or an output, in path order. One walk
+    /// over both, because looking up each path of a large project is slow.
+    fn places(&self) -> impl Iterator<Item = Place<'_>> {
+        let mut authored = self.sources.members().peekable();
+        let mut built = self.effective.built_from.iter().peekable();
+        std::iter::from_fn(move || {
+            let path = match (authored.peek(), built.peek()) {
+                (Some((left, _)), Some((right, _))) => (*left).min(right.as_str()),
+                (Some((path, _)), None) => path,
+                (None, Some((path, _))) => path.as_str(),
+                (None, None) => return None,
+            };
+            Some(Place {
+                path,
+                authored: authored
+                    .next_if(|(at, _)| *at == path)
+                    .map(|(_, file)| file),
+                built: built.next_if(|(at, _)| *at == path).map(|(_, built)| built),
+            })
+        })
+    }
+
     /// Install `snapshot` with the overlays of open buffers, reusing the
     /// inputs of `previous` so a re-seed does not allocate a second input
     /// per file, and what the index holds of it when most files stay. Unchanged text keeps its existing allocation.
@@ -464,6 +501,7 @@ impl Project {
             project.effective.edits.entry(path).or_insert(0);
         }
         project.effective.edits_changed = true;
+        project.effective.relisted = true;
         project.observe_config_source(db, Some(&snapshot.config_source));
         project.publish_custom_sources(db);
         // A reinstall of the same config keeps its adopted outputs.
@@ -481,14 +519,14 @@ impl Project {
     /// stale one stays as the last good result until the next build replaces
     /// it, its source or an input is deleted, or an authored file claims its
     /// path.
-    fn fresh(&self, path: &str, built: &BuiltFrom) -> bool {
+    fn fresh(&self, db: &SalpDatabase, built: &BuiltFrom, authored: Option<SourceFile>) -> bool {
         let same =
             |built: &Revision, held: Option<&Revision>| held.is_some_and(|held| built == held);
         match &built.authored {
             Some(_) if self.effective.current => true,
-            None if self.effective.current => self.sources.effective(path).is_none(),
-            Some(authored) => {
-                same(authored, self.sources.effective(path))
+            None if self.effective.current => authored.is_none(),
+            Some(text) => {
+                same(text, authored.map(|file| file.revision(db)))
                     && !(built.global && self.effective.edited)
                     && built
                         .inputs
@@ -496,7 +534,7 @@ impl Project {
                         .all(|(input, text)| same(text, self.sources.effective(input)))
             }
             None => {
-                self.sources.effective(path).is_none()
+                authored.is_none()
                     && built
                         .inputs
                         .iter()
@@ -508,7 +546,7 @@ impl Project {
     /// Whether the outputs held are all a build makes of the sources held
     /// here, so that a name missing from both is missing. False for sources
     /// that need no build, which define their names themselves.
-    fn is_built(&self) -> bool {
+    fn is_built(&self, db: &SalpDatabase) -> bool {
         if self.effective.outdated {
             return false;
         }
@@ -532,27 +570,33 @@ impl Project {
             }
         }
         built
-            && self.sources.members().all(|(path, _)| {
-                if read.contains(path) {
-                    return true;
-                }
-                if !path.ends_with(".json") && !path.ends_with(".jsonc") {
-                    return match self.loaders.reads(path.into()) {
-                        true => {
-                            let built = self.effective.custom.get(path);
-                            built.is_some_and(|built| held(path, built))
-                        }
-                        false => !salp_bedrock_catalog::is_unbuilt_source(path),
+            && self.places().all(
+                |Place {
+                     path,
+                     authored,
+                     built,
+                 }| {
+                    let Some(file) = authored else {
+                        return true;
                     };
-                }
-                let output = self.effective.built_from.get(path);
-                let authored = output.and_then(|output| output.authored.as_ref());
-                authored.is_some_and(|authored| held(path, authored))
-                    || !output.is_some_and(|output| output.transformed)
-                        && self.sources.effective(path).is_some_and(|text| {
-                            !salp_bedrock_catalog::is_transformed_revision(text)
-                        })
-            })
+                    if read.contains(path) {
+                        return true;
+                    }
+                    if !path.ends_with(".json") && !path.ends_with(".jsonc") {
+                        return match self.loaders.reads(path.into()) {
+                            true => {
+                                let built = self.effective.custom.get(path);
+                                built.is_some_and(|built| held(path, built))
+                            }
+                            false => !salp_bedrock_catalog::is_unbuilt_source(path),
+                        };
+                    }
+                    let text = file.revision(db);
+                    built.and_then(|built| built.authored.as_ref()) == Some(text)
+                        || !built.is_some_and(|built| built.transformed)
+                            && !salp_bedrock_catalog::is_transformed_revision(text)
+                },
+            )
     }
 
     /// The form of `path` that compares equal for one file of the project.
@@ -687,7 +731,7 @@ impl Project {
     /// Tell the index whether the project is built. Returns whether that
     /// changed.
     pub(crate) fn publish_build(&mut self, db: &mut SalpDatabase) -> bool {
-        let built = self.is_built().then_some(true);
+        let built = self.is_built(db).then_some(true);
         let fragments = match built {
             Some(_) => self.fragments(db),
             None => Vec::new(),
@@ -729,18 +773,20 @@ impl Project {
     /// Files whose text ends up in the outputs listed with them, by path.
     fn fragments(&self, db: &SalpDatabase) -> Vec<(String, Vec<SourceFile>)> {
         let mut fragments = BTreeMap::<String, Vec<SourceFile>>::new();
-        for (path, built) in &self.effective.built_from {
-            let Some(output) = self.effective.inputs.retained(path) else {
-                continue;
-            };
-            for (input, _) in built.inputs.iter().filter(|(input, _)| input != path) {
-                fragments.entry(input.clone()).or_default().push(output);
-            }
-        }
-        for (path, file) in self.sources.members() {
-            if (path.ends_with(".json") || path.ends_with(".jsonc"))
-                && !self.effective.built_from.contains_key(path)
-                && salp_bedrock_catalog::is_transformed_revision(file.revision(db))
+        for Place {
+            path,
+            authored,
+            built,
+        } in self.places()
+        {
+            if let Some(built) = built {
+                for (input, _) in built.inputs.iter().filter(|(input, _)| input != path) {
+                    fragments.entry(input.clone()).or_default().push(built.file);
+                }
+            } else if (path.ends_with(".json") || path.ends_with(".jsonc"))
+                && authored.is_some_and(|file| {
+                    salp_bedrock_catalog::is_transformed_revision(file.revision(db))
+                })
             {
                 fragments.entry(path.to_owned()).or_default();
             }
@@ -768,45 +814,41 @@ impl Project {
     /// Publish authored members followed by fresh outputs. Also collect the
     /// latest transformed outputs, even stale ones, for editor checks.
     fn published_files(&self, db: &SalpDatabase) -> (Vec<SourceFile>, Vec<SourceFile>) {
-        let superseded = |path: &str| {
-            self.effective
-                .built_from
-                .get(path)
-                .is_some_and(|built| built.authored.is_some() && self.fresh(path, built))
-        };
-        let mut files = self
-            .sources
-            .members()
-            .filter(|(path, _)| !superseded(path))
-            .map(|(_, file)| file)
-            .collect::<Vec<_>>();
+        let mut files = Vec::new();
+        let mut fresh = Vec::new();
         let mut outputs = Vec::new();
-        for (path, output) in self.effective.inputs.members() {
-            let Some(built) = self.effective.built_from.get(path) else {
+        for Place {
+            authored, built, ..
+        } in self.places()
+        {
+            let Some(built) = built else {
+                files.extend(authored);
                 continue;
             };
-            if built.transformed && self.sources.effective(path).is_some() {
-                outputs.push(output);
+            if built.transformed && authored.is_some() {
+                outputs.push(built.file);
             }
-            if !self.fresh(path, built) {
-                continue;
-            }
-            // A malformed transformation supplies no indexable JSON.
-            // Keep the author's declarations until a usable build arrives.
-            if Self::malformed_output(db, output, built) {
-                files.extend(self.sources.file(path));
+            if !self.fresh(db, built, authored) {
+                files.extend(authored);
+            } else if Self::malformed_output(db, built) {
+                // A malformed transformation supplies no indexable JSON.
+                // Keep the author's declarations until a usable build arrives.
+                fresh.extend(authored);
             } else {
-                files.push(output);
+                fresh.push(built.file);
             }
         }
+        files.extend(fresh);
         (files, outputs)
     }
 
-    fn malformed_output(db: &SalpDatabase, output: SourceFile, built: &BuiltFrom) -> bool {
+    fn malformed_output(db: &SalpDatabase, built: &BuiltFrom) -> bool {
         built.transformed
-            && crate::queries::analysis_file_kind(db, output)
+            && crate::queries::analysis_file_kind(db, built.file)
                 == crate::queries::AnalysisFileKind::Json
-            && !salp_source::json_parse(db, output).document().is_tolerant()
+            && !salp_source::json_parse(db, built.file)
+                .document()
+                .is_tolerant()
     }
 
     /// The latest build can still be available to diagnostics after the
@@ -814,12 +856,8 @@ impl Project {
     pub(crate) fn indexes_transformed_text(&self, db: &SalpDatabase, path: &str) -> bool {
         self.effective.built_from.get(path).is_some_and(|built| {
             built.transformed
-                && self.fresh(path, built)
-                && self
-                    .effective
-                    .inputs
-                    .file(path)
-                    .is_some_and(|output| !Self::malformed_output(db, output, built))
+                && self.fresh(db, built, self.sources.file(path))
+                && !Self::malformed_output(db, built)
         })
     }
 
@@ -876,21 +914,49 @@ impl Project {
     pub(crate) fn replace_effective(&mut self, db: &mut SalpDatabase, state: &OutputState) -> bool {
         let outputs = &state.latest.outputs;
         self.effective.edited = false;
+        let previous = std::mem::replace(&mut self.effective.held, Arc::clone(&state.latest));
+        let pairs = || outputs.iter().zip(previous.outputs.iter());
+        let same_files = !std::mem::take(&mut self.effective.relisted)
+            && self.effective.built_from.len() == outputs.iter().count()
+            && self.effective.built_from.len() == previous.outputs.iter().count()
+            && pairs().all(|(output, held)| std::ptr::eq(output, held) || output.path == held.path);
+        // What is known of an output's inputs also depends on the project's
+        // files, so only one without any is as before.
+        let changed: Vec<_> = if same_files {
+            pairs()
+                .filter(|(output, held)| !std::ptr::eq(*output, *held) || !output.inputs.is_empty())
+                .map(|(output, _)| output)
+                .collect()
+        } else {
+            outputs.iter().collect()
+        };
         // A build on a case-insensitive host can name an authored file in
         // other case: index paths as the project spells them, through one
-        // case-folded map per batch.
-        let folded = self.fold_case.then(|| {
+        // case-folded map per batch that has such a path.
+        let folded = std::cell::LazyCell::new(|| {
             self.sources
                 .members()
                 .map(|(path, _)| (path.to_ascii_lowercase(), path.to_owned()))
                 .collect::<std::collections::HashMap<_, _>>()
         });
-        let spelled = |path: &str| match &folded {
-            Some(folded) if !self.sources.contains(path) => folded
+        let spelled = |path: &str| match self.fold_case {
+            true if !self.sources.contains(path) => folded
                 .get(&path.to_ascii_lowercase())
                 .cloned()
                 .unwrap_or_else(|| path.to_owned()),
             _ => path.to_owned(),
+        };
+        let paths: Vec<_> = changed.iter().map(|output| spelled(&output.path)).collect();
+        let texts = paths.iter().zip(&changed);
+        let texts = texts.map(|(path, output)| (path.clone(), output.text.clone()));
+        let inputs = &mut self.effective.inputs;
+        let rewritten = if same_files {
+            texts.fold(false, |rewritten, (path, text)| {
+                inputs.set_disk(db, &path, Some(text)).changed() | rewritten
+            })
+        } else {
+            let texts = texts.map(|(path, text)| (path, text, false));
+            inputs.sync_effective(db, texts).changed()
         };
         let input = self.input;
         let roots = [
@@ -914,60 +980,47 @@ impl Project {
                         .any(|root| camino::Utf8Path::new(path).starts_with(root)))
         };
         let mut untracked = BTreeMap::new();
-        let built_from = outputs
-            .iter()
-            .map(|output| {
-                let transformed = output
+        let built_from = paths.into_iter().zip(&changed).map(|(path, output)| {
+            let inputs = output
+                .inputs
+                .iter()
+                .map(|(path, text)| (spelled(path), text.clone()))
+                .filter(|(path, text)| {
+                    let tracked = tracked(path);
+                    if !tracked {
+                        untracked.insert(self.folded(path), text.clone());
+                    }
+                    tracked
+                })
+                .collect();
+            // Most texts are the ones of the previous outputs.
+            let previous = self.effective.built_from.get(&path);
+            let marked = match previous {
+                Some(previous) if previous.authored == output.authored => previous.marked,
+                _ => output
                     .authored
                     .as_ref()
-                    .is_some_and(|authored| *authored != output.text);
-                let inputs = output
-                    .inputs
-                    .iter()
-                    .map(|(path, text)| (spelled(path), text.clone()))
-                    .filter(|(path, text)| {
-                        let tracked = tracked(path);
-                        if !tracked {
-                            untracked.insert(self.folded(path), text.clone());
-                        }
-                        tracked
-                    })
-                    .collect::<Vec<_>>();
-                let path = spelled(&output.path);
-                // Most texts are the ones of the previous outputs.
-                let previous = self.effective.built_from.get(&path);
-                let marked = match (&output.authored, previous) {
-                    (Some(authored), Some(previous))
-                        if previous
-                            .authored
-                            .as_ref()
-                            .is_some_and(|previous| previous.same(authored)) =>
-                    {
-                        previous.marked
-                    }
-                    (authored, _) => authored
-                        .as_ref()
-                        .is_some_and(salp_bedrock_catalog::is_transformed_revision),
-                };
-                (
-                    path,
-                    BuiltFrom {
-                        authored: output.authored.clone(),
-                        transformed,
-                        marked,
-                        inputs,
-                        global: output.global,
-                    },
-                )
-            })
-            .collect::<Vec<_>>();
-        let entries = built_from
-            .iter()
-            .zip(outputs.iter())
-            .map(|((path, _), output)| (path.clone(), output.text.clone(), false))
-            .collect::<Vec<_>>();
-        let update = self.effective.inputs.sync_effective(db, entries);
-        self.effective.built_from = built_from.into_iter().collect();
+                    .is_some_and(salp_bedrock_catalog::is_transformed_revision),
+            };
+            // The project's own copy, which compares faster with its files.
+            let held = self.sources.effective(&path);
+            let authored = output.authored.as_ref();
+            let built = BuiltFrom {
+                file: self.effective.inputs.file(&path).expect("just written"),
+                authored: authored
+                    .map(|text| held.filter(|held| *held == text).unwrap_or(text).clone()),
+                transformed: authored.is_some_and(|authored| *authored != output.text),
+                marked,
+                inputs,
+                global: output.global,
+            };
+            (path, built)
+        });
+        let built_from: Vec<_> = built_from.collect();
+        if !same_files {
+            self.effective.built_from.clear();
+        }
+        self.effective.built_from.extend(built_from);
         self.effective.read = self
             .effective
             .built_from
@@ -991,7 +1044,7 @@ impl Project {
         self.effective.edits_changed = false;
         self.effective.outdated = self.misses(&state.changes);
         let changed = self.publish_files(db);
-        update.changed() || changed
+        rewritten || changed
     }
 
     /// Read the project as a build of the very sources held here left it:
@@ -1275,6 +1328,7 @@ impl Project {
         let coarse =
             !self.effective.edited && self.effective.built_from.values().any(|built| built.global);
         self.effective.edited = true;
+        self.effective.relisted |= update.membership;
         self.membership |= update.membership
             || coarse
             || self.effective.built_from.contains_key(&relative_path)
@@ -1374,6 +1428,9 @@ impl Project {
         changed
     }
 }
+
+#[cfg(test)]
+mod takeover_tests;
 
 #[cfg(test)]
 mod pending_tests {
