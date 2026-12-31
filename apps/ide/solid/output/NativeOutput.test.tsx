@@ -634,6 +634,44 @@ describe('native output presentation', () => {
     view.unmount()
     view.actions.remove()
   })
+  it('keeps the focus, the selection and the menu on a problem while a file above it changes', async () => {
+    const { state, commands } = fixture()
+    const table = new ProblemTable()
+    const failures = (path: string, ...messages: string[]) =>
+      table.set(
+        'build',
+        path,
+        messages.map(message => ({ provider: 'build', severity: 1, message }))
+      )
+    failures('BP/a.json', 'First')
+    failures('BP/b.json', 'Second', 'Third')
+    const view = mount({ ...state, problems: problemsOf(table) }, commands, 'problems')
+    const third = () => view.getByRole('treeitem', { name: /Third/ })
+    const change = (...messages: string[]) => {
+      failures('BP/a.json', ...messages)
+      view.publish({ ...state, problems: problemsOf(table) })
+      flush()
+    }
+    const row = third()
+    row.focus()
+    fireEvent.mouseDown(row)
+    flush()
+    expect(row.getAttribute('aria-selected')).toBe('true')
+    change('First', 'New', 'Another')
+    expect(third()).toBe(row)
+    expect(document.activeElement).toBe(row)
+    expect(row.getAttribute('aria-selected')).toBe('true')
+    expect(row.getAttribute('aria-posinset')).toBe('2')
+    fireEvent.contextMenu(row)
+    flush()
+    change()
+    expect(third()).toBe(row)
+    expect(row.getAttribute('aria-selected')).toBe('true')
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Copy Message' }))
+    await vi.waitFor(() => expect(commands.copy).toHaveBeenCalledWith('Third'))
+    view.unmount()
+    view.actions.remove()
+  })
   it('groups other packs without adding file actions or project counts', () => {
     const { state, commands } = fixture()
     state.log.otherPacks.set('C:/other/behavior_packs/Foreign', [
@@ -693,9 +731,9 @@ describe('native output presentation', () => {
     expect(view.queryByRole('treeitem', { name: /Game loaded/ })).toBeNull()
     fireEvent.click(view.getByRole('treeitem', { name: /TypeError: failed/ }))
     expect(commands.openFile).toHaveBeenCalledWith('BP/scripts/main.ts', 12, 3)
-    const row = problemRows(groupProblems(state.problems), new Set()).find(
-      row => row.kind === 'item' && row.item.summary === 'TypeError: failed'
-    )!
+    // The error comes before the information, below the row of the file.
+    const row = problemRows(groupProblems(state.problems), new Set()).at(1)!
+    expect(row).toMatchObject({ kind: 'item', item: { summary: 'TypeError: failed' } })
     const copy = vi.fn()
     const menu = problemMenu(row, outputOf(() => state, commands).host, copy).flat()
     for (const label of [
@@ -758,9 +796,7 @@ describe('native output presentation', () => {
     fireEvent.click(view.getByRole('button', { name: 'Fix: Replace with DONE' }))
     expect(commands.applyLintFix).toHaveBeenCalledWith(lint, 'Replace with DONE')
     expect(commands.openFile).not.toHaveBeenCalled()
-    const row = problemRows(groupProblems(state.problems), new Set()).find(
-      row => row.kind === 'item'
-    )!
+    const row = problemRows(groupProblems(state.problems), new Set()).at(1)!
     const menu = problemMenu(row, outputOf(() => state, commands).host, vi.fn())
     expect(menu[0]!.map(item => item.label)).toEqual([
       'Fix: Replace with DONE',

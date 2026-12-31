@@ -331,7 +331,6 @@ export function ProblemsOutput() {
           api={value => {
             tree = value
           }}
-          rowLevel={row => (row.kind === 'group' ? 1 : 2)}
           rowExpanded={row => (row.kind === 'group' ? !row.collapsed : undefined)}
           typeAheadLabel={row => (row.kind === 'group' ? row.group.name : row.item.message)}
           onOpen={(row, options) => open(row, options.repeat)}

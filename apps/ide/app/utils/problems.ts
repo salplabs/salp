@@ -1,3 +1,4 @@
+import type { TreeRows } from '@salpland/ui'
 import type { Diagnostic as LspDiagnostic } from 'vscode-languageserver-protocol'
 import type { LintDiagnostic } from '@salpland/ide-runtime/protocol'
 
@@ -194,21 +195,60 @@ export type ProblemRow =
   | { kind: 'group'; key: string; group: ProblemGroup; collapsed: boolean }
   | { kind: 'item'; key: string; group: ProblemGroup; item: ProblemItem }
 
-/** Flattens groups into one row per file header and per visible problem, for virtualized rendering. */
+/**
+ * A row for each file and for each of its visible problems. They are worked out from the groups
+ * when the list shows them, because there can be tens of thousands.
+ */
 export function problemRows(
   groups: readonly ProblemGroup[],
   collapsed: ReadonlySet<string>
-): ProblemRow[] {
-  const rows: ProblemRow[] = []
-  for (const group of groups) {
-    const isCollapsed = collapsed.has(group.path)
-    rows.push({ kind: 'group', key: `group:${group.path}`, group, collapsed: isCollapsed })
-    if (isCollapsed) continue
-    group.items.forEach((item, index) => {
-      rows.push({ kind: 'item', key: `item:${group.path}:${index}`, group, item })
-    })
+): TreeRows<ProblemRow> {
+  /** The row of each file, and behind them the number of all rows. */
+  const starts = new Int32Array(groups.length + 1)
+  const numbers = new Map<string, number>()
+  groups.forEach(({ path, items }, number) => {
+    numbers.set(path, number)
+    starts[number + 1] = starts[number]! + 1 + (collapsed.has(path) ? 0 : items.length)
+  })
+  const length = starts[groups.length]!
+  /** The last file that starts at a row or above it. */
+  const numberAt = (row: number) => {
+    let low = 0
+    let high = groups.length - 1
+    while (low < high) {
+      const middle = (low + high + 1) >> 1
+      if (starts[middle]! <= row) low = middle
+      else high = middle - 1
+    }
+    return low
   }
-  return rows
+  return {
+    length,
+    at(row) {
+      if (row < 0 || row >= length) return undefined
+      const number = numberAt(row)
+      const group = groups[number]!
+      const index = row - starts[number]! - 1
+      return index < 0
+        ? { kind: 'group', key: `group:${group.path}`, group, collapsed: collapsed.has(group.path) }
+        : { kind: 'item', key: `item:${group.path}:${index}`, group, item: group.items[index]! }
+    },
+    rowOf(key) {
+      const isGroup = key.startsWith('group:')
+      const end = isGroup ? key.length : key.lastIndexOf(':')
+      const number = numbers.get(key.slice(key.indexOf(':') + 1, end))
+      if (number === undefined) return -1
+      const row = starts[number]! + (isGroup ? 0 : Number(key.slice(end + 1)) + 1)
+      return row < starts[number + 1]! ? row : -1
+    },
+    placeOf(row) {
+      const number = numberAt(row)
+      const start = starts[number]!
+      return row === start
+        ? { level: 1, parent: -1, position: number + 1, siblings: groups.length }
+        : { level: 2, parent: start, position: row - start, siblings: groups[number]!.items.length }
+    }
+  }
 }
 
 /** Explorer badges: files have their own problems, folders those of everything inside. */
