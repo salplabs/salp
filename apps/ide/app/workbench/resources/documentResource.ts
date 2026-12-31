@@ -35,6 +35,16 @@ const TYPING_PAUSE_MS = 200
 /** Everything around the editor learns about its edits after the frame that shows them. */
 const PUBLISH_DELAY_MS = 16
 
+function orderedChanges(changes: Changes): Changes {
+  for (let i = 1; i < changes.length; i++) {
+    const prev = changes[i - 1]!
+    const next = changes[i]!
+    if (prev.from > next.from || (prev.from === next.from && prev.to > next.to))
+      return [...changes].sort((a, b) => a.from - b.from || a.to - b.to)
+  }
+  return changes
+}
+
 /** Shared project-backed document adapter used by files and feature sessions. */
 export function createProjectDocumentResource<T>(
   options: ProjectDocumentResourceOptions<T>
@@ -415,7 +425,9 @@ function createOwnedDocumentResource<T>(
           if (isOverlayOutdated) {
             isOverlayOutdated = false
             // A failure stays visible as the error of the resource, and the file stays unsaved.
-            await emitOverlay(draft.source.toString(), snapshot().dirty).catch(() => undefined)
+            await emitOverlay(() => draft.source.toString(), snapshot().dirty).catch(
+              () => undefined
+            )
           }
           if (isParsedUsed) await parseDraft()
           else isParsedOutdated = true
@@ -440,9 +452,11 @@ function createOwnedDocumentResource<T>(
     }, TYPING_PAUSE_MS)
   }
 
-  async function emitOverlay(sourceValue: string, dirtyValue: boolean): Promise<void> {
+  async function emitOverlay(sourceValue: () => string, dirtyValue: boolean): Promise<void> {
+    if (!options.onOverlay) return
+    const source = sourceValue()
     await lifecycle.publish(isCurrent =>
-      options.onOverlay?.({ source: sourceValue, dirty: dirtyValue }, isCurrent)
+      options.onOverlay?.({ source, dirty: dirtyValue }, isCurrent)
     )
   }
 
@@ -451,7 +465,7 @@ function createOwnedDocumentResource<T>(
     isCurrent: () => boolean = () => true
   ): Promise<boolean> {
     if (!(await loadNow(sourceValue, true, isCurrent))) return false
-    await emitOverlay(sourceValue, false)
+    await emitOverlay(() => sourceValue, false)
     return true
   }
 
@@ -621,12 +635,12 @@ function createOwnedDocumentResource<T>(
   }
 
   function publishSource(): Promise<void> {
-    const sourceValue = draft.source.toString()
+    const source = draft.source
     const changed = snapshot().dirty
     const version = draft.revision
     return enqueue(
       async () => {
-        if (version === draft.revision) await emitOverlay(sourceValue, changed)
+        if (version === draft.revision) await emitOverlay(() => source.toString(), changed)
       },
       undefined,
       false,
@@ -662,7 +676,40 @@ function createOwnedDocumentResource<T>(
       return false
 
     writeSource(sourceValue, commitOptions, result, deferred)
-    await emitOverlay(sourceValue, snapshot().dirty)
+    await emitOverlay(() => sourceValue, snapshot().dirty)
+    return true
+  }
+
+  async function commitChangesNow(
+    rawChanges: Changes,
+    commitOptions: DocumentCommitOptions = {},
+    allowInvalid = false
+  ): Promise<boolean> {
+    if (lifecycle.isDisposed() || options.readonly?.()) return false
+    const deferred = commitOptions.deferParse === true
+    if (!deferred && deferredParseTail) await flushParse()
+    if (lifecycle.isDisposed()) return false
+    const changes = orderedChanges(rawChanges)
+    const { revision } = draft
+    const needsParse = !deferred && isParsedUsed
+    const result = needsParse
+      ? await parseSource(
+          new SourceText(document.text.edit(changes), draft.source.ending).toString()
+        )
+      : { ok: true as const, value: draft.parsed as T }
+    if (lifecycle.isDisposed() || draft.revision !== revision) return false
+    if (!result.ok && result.aborted) return false
+    if (!result.ok && !allowInvalid) {
+      draft.editError = result.error
+      publish()
+      return false
+    }
+    if (options.readonly?.() || (commitOptions.isCurrent && !commitOptions.isCurrent()))
+      return false
+
+    if (!isParsedUsed) isParsedOutdated = true
+    writeSource(changes, commitOptions, result, deferred)
+    await emitOverlay(() => draft.source.toString(), snapshot().dirty)
     return true
   }
 
@@ -842,6 +889,35 @@ function createOwnedDocumentResource<T>(
     )
   }
 
+  function edit(
+    collect: (document: EditorDocument) => Changes | null | Promise<Changes | null>,
+    options: DocumentTransformOptions = {}
+  ): Promise<boolean> {
+    if (lifecycle.canAdmit()) reloadIntent++
+    const intent = sourceIntent
+    return enqueue(
+      async () => {
+        if (lifecycle.isDisposed() || sourceIntent !== intent || options.isCurrent?.() === false)
+          return false
+        if (deferredParseTail) await flushParse()
+        if (lifecycle.isDisposed() || sourceIntent !== intent || options.isCurrent?.() === false)
+          return false
+        const beforeRevision = draft.revision
+        const isCurrent = () =>
+          !lifecycle.isDisposed() &&
+          sourceIntent === intent &&
+          draft.revision === beforeRevision &&
+          options.isCurrent?.() !== false
+        const changes = await lifecycle.prepare(() => collect(document))
+        if (changes === null || !isCurrent()) return false
+        if (!changes.length) return true
+        return commitChangesNow(changes, { ...options, isCurrent }, options.allowInvalid === true)
+      },
+      false,
+      true
+    )
+  }
+
   async function flushParse(): Promise<void> {
     while (deferredParseTail) {
       if (deferredParseTimer && runDeferredParse) {
@@ -892,7 +968,7 @@ function createOwnedDocumentResource<T>(
   async function clearAbsentDocument(isCurrent: () => boolean): Promise<boolean> {
     if (lifecycle.isDisposed() || !isCurrent()) return false
     replaceDraft('', null, null)
-    await emitOverlay('', false)
+    await emitOverlay(() => '', false)
     return true
   }
 
@@ -1010,6 +1086,7 @@ function createOwnedDocumentResource<T>(
     commit,
     commitSource,
     transform,
+    edit,
     createTransaction: (scope?: object) => transactionOwner.create(scope),
     setTransactionOwner: (owner: ResourceTransactions) => {
       transactionOwner = owner

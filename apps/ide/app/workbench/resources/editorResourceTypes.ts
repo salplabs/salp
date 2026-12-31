@@ -216,6 +216,11 @@ export type DocumentResource<T> = Omit<
       update: (source: string, parsed: T | null) => string | null | Promise<string | null>,
       options?: DocumentTransformOptions
     ): Promise<boolean>
+    /** Apply small text changes evaluated against the live document inside its mutation queue. Null refuses an edit. */
+    edit(
+      collect: (document: EditorDocument) => Changes | null | Promise<Changes | null>,
+      options?: DocumentTransformOptions
+    ): Promise<boolean>
     canStageSource(expectedRevision: number): boolean
     stageSource(
       next: string | Changes,

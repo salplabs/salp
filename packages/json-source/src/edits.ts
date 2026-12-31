@@ -420,7 +420,7 @@ export function commaAfter(tape: Tape<Source>, container: number, entry: number)
 /** How the file indents: as its first member that is on a line of its own. */
 function indentationOf(tape: Tape<Lines>): string {
   const { text } = tape
-  if (tape.count > 1 && tape.kind(0) <= OBJECT) {
+  if (!tape.isBroken && tape.count > 1 && tape.kind(0) <= OBJECT) {
     const start = tape.memberStart(1)
     const from = text.lineStart(text.lineAt(start))
     const before = text.slice(from, start)

@@ -425,23 +425,22 @@ export class FlowPane implements Host {
     let places = read()
     let error: string | null = null
     // Other panes write their entries too, so this one looks at the file when it is its turn.
-    const write = (before: string): string => {
+    const write = (): Changes => {
       if (!this.isDisposed) places = read()
-      const { text } = layout.document
-      const file = new FlowLayoutFile(new EditorDocument(text))
-      ;({ error } = file)
-      const changes = file.write(key, places)
-      if (!changes.length) return before
-      file.document.apply(changes)
-      this.layoutSource = file.sourceOf(key)
-      return file.document.text.toString()
+      const file = this.isDisposed ? new FlowLayoutFile(layout.document) : layoutFile
+      try {
+        ;({ error } = file)
+        return file.write(key, places)
+      } finally {
+        if (this.isDisposed) file.dispose()
+      }
     }
     await layout.flushEdits()
     try {
       // Somebody who moves a card at this moment writes all places too, and goes first.
       for (let attempt = 0; attempt < 3; attempt++)
         // Undo goes back to what somebody did, and nobody did this.
-        if (await layout.transform(write, { addHistory: false })) {
+        if (await layout.edit(write, { addHistory: false })) {
           if (error) throw new Error(error)
           return
         }

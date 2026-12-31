@@ -1,7 +1,7 @@
-import { Strings } from '@salpland/columns'
-import type { Changes, EditorDocument, Update } from '@salpland/pegea/document'
+import type { Changes, EditorDocument } from '@salpland/pegea/document'
 import type { FlowPositions } from './flowDocument'
-import { ARRAY, Edits, NONE, OBJECT, Tape } from '@salpland/json-source/tape'
+import { jsonEquals } from '@salpland/json-source/jsonEquals'
+import { ARRAY, Edits, NONE, OBJECT, TapeReader, type Tape } from '@salpland/json-source/tape'
 
 export const FLOW_LAYOUT_FILE = 'salp/flow-layouts.json'
 const VERSION = 3
@@ -27,13 +27,13 @@ export interface FlowLayout extends FlowPositions {
  * read and written entry by entry, so moving a card changes a few characters.
  */
 export class FlowLayoutFile {
-  private readonly tape: Tape
-  private readonly stop: () => void
+  readonly tape: Tape
+  private readonly reader: TapeReader
   private readonly listeners = new Set<() => void>()
 
   constructor(readonly document: EditorDocument) {
-    this.tape = new Tape(document.text, new Strings())
-    this.stop = document.subscribe(update => this.follow(update))
+    this.reader = new TapeReader(document, () => this.follow())
+    this.tape = this.reader.shared.tape
   }
 
   /** Runs after the file has changed, whoever changed it. */
@@ -43,13 +43,11 @@ export class FlowLayoutFile {
   }
 
   dispose(): void {
-    this.stop()
+    this.reader.dispose()
     this.listeners.clear()
   }
 
-  private follow({ after, changes }: Update): void {
-    if (!changes.length) return
-    this.tape.update(after, changes)
+  private follow(): void {
     this.listeners.forEach(listener => listener())
   }
 
@@ -154,9 +152,7 @@ export class FlowLayoutFile {
       layouts[key] = printed(layout)
       // Written by the same code as everything that comes later.
       const { text } = document
-      // A broken tape still points into the previous layout, even for indentation.
-      const source = isEmpty && tape.count ? new Tape(text, new Strings()) : tape
-      const whole = new Edits(source).print({ version: VERSION, layouts }, '')
+      const whole = new Edits(tape).print({ version: VERSION, layouts }, '')
       return [{ from: 0, to: text.length, insert: text.create(`${whole}\n`) }]
     }
     const edits = new Edits(tape)
@@ -173,8 +169,7 @@ export class FlowLayoutFile {
       const value = parts[name]
       if (part === NONE) {
         if (value) edits.append(entry, name, value)
-      } else if (JSON.stringify(tape.value(part)) !== JSON.stringify(value ?? []))
-        edits.replace(part, value ?? [])
+      } else if (!jsonEquals(tape.value(part), value ?? [])) edits.replace(part, value ?? [])
     }
     return edits.finish()
   }
