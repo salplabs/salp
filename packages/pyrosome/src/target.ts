@@ -8,7 +8,7 @@ import { onLoss } from './device'
  */
 const MOST_IN_TILES = 400_000
 
-/** A surface owns its multisample targets. Reallocate only on pixel size changes. */
+/** A surface owns its multisample targets. Keep plain targets until rest or resize. */
 export function createTarget(
   canvas: HTMLCanvasElement,
   device: GPUDevice,
@@ -26,16 +26,14 @@ export function createTarget(
   }
   context.configure({ device, format, alphaMode: 'premultiplied' })
   let color: GPUTexture | undefined, depth: GPUTexture | undefined
-  let inTiles: boolean | undefined
+  let transient = 0
   const target = (format: GPUTextureFormat) =>
     device.createTexture({
       size: [canvas.width, canvas.height],
       sampleCount,
       format,
       // Each frame clears them and keeps only the resolved image, so they need no memory in between.
-      usage:
-        GPUTextureUsage.RENDER_ATTACHMENT |
-        (inTiles ? (GPUTextureUsage.TRANSIENT_ATTACHMENT ?? 0) : 0)
+      usage: GPUTextureUsage.RENDER_ATTACHMENT | transient
     })
   const free = () => {
     color?.destroy()
@@ -47,8 +45,8 @@ export function createTarget(
     /** `triangles` is how many the frame has at most. Leave it out if nobody knows. */
     begin(triangles = Infinity) {
       const fits = triangles <= MOST_IN_TILES
-      if (depth?.width !== canvas.width || depth.height !== canvas.height || inTiles !== fits) {
-        inTiles = fits
+      if (depth?.width !== canvas.width || depth.height !== canvas.height || (transient && !fits)) {
+        transient = fits ? (GPUTextureUsage.TRANSIENT_ATTACHMENT ?? 0) : 0
         free()
         if (sampleCount > 1) color = target(format)
         depth = target('depth24plus')

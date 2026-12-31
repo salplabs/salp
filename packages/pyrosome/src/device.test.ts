@@ -71,30 +71,43 @@ it('leaves the canvas to WebGL2 when the device went away while it compiled', as
   expect(getContext).not.toHaveBeenCalled()
 })
 
-it('gives targets memory only for frames with many triangles, and until the view rests', async () => {
-  vi.stubGlobal('GPUTextureUsage', { RENDER_ATTACHMENT: 16, TRANSIENT_ATTACHMENT: 32 })
+it.each([32, undefined])('keeps plain targets until rest or resize (%s)', async flag => {
+  vi.stubGlobal('GPUTextureUsage', { RENDER_ATTACHMENT: 16, TRANSIENT_ATTACHMENT: flag })
   const alive = new Set<number>()
-  const createTexture = ({ usage }: GPUTextureDescriptor) => {
+  const createTexture = vi.fn(({ usage }: GPUTextureDescriptor) => {
     alive.add(usage)
-    return { width: 8, height: 8, createView: vi.fn(), destroy: () => alive.delete(usage) }
-  }
+    return {
+      width: canvas.width,
+      height: canvas.height,
+      createView: vi.fn(),
+      destroy: () => alive.delete(usage)
+    }
+  })
   const finish = vi.fn()
   const createCommandEncoder = () => ({ beginRenderPass: () => ({ end: vi.fn() }), finish })
   const { device } = connect()
   Object.assign(device, { createTexture, createCommandEncoder, queue: { submit: vi.fn() } })
   await perDevice(async () => {})(0)
-  const context = { configure: vi.fn(), getCurrentTexture: () => ({ createView: vi.fn() }) }
+  const context = {
+    configure: vi.fn(),
+    unconfigure: vi.fn(),
+    getCurrentTexture: () => ({ createView: vi.fn() })
+  }
   const canvas = { width: 8, height: 8, getContext: () => context }
   const target = createTarget(canvas as never, device, 'bgra8unorm', () => {})!
   const usageOf = (triangles?: number) => {
     target.end(target.begin(triangles))
     return [...alive]
   }
-  expect(usageOf(1000)).toEqual([48])
-  expect(usageOf(1_000_000)).toEqual([16])
-  expect(usageOf(1000)).toEqual([48])
+  const small = flag ? 48 : 16
+  expect(usageOf(400_000)).toEqual([small])
+  for (const count of [400_001, 399_999, 400_001, 1]) expect(usageOf(count)).toEqual([16])
+  expect(createTexture).toHaveBeenCalledTimes(flag ? 4 : 2)
+  canvas.width++
+  expect(usageOf(1)).toEqual([small])
   expect(usageOf()).toEqual([16])
   target.rest()
   expect([...alive]).toEqual([])
-  expect(usageOf()).toEqual([16])
+  expect(usageOf(1)).toEqual([small])
+  target.dispose()
 })
