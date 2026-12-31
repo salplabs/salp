@@ -67,6 +67,9 @@ fn edit(db: &mut IndexDatabase, file: SourceFile, text: impl Into<salp_revision:
 /// Move `file`. The parse before belongs to the path an editor opened, so no
 /// host moves a file that has one; `set_path` asserts it.
 fn rename(db: &mut IndexDatabase, file: SourceFile, path: &str) {
+    if file.path(db) == path {
+        return;
+    }
     salp_source::set_parse_base(db.write(), file, None);
     file.set_path(db.write(), path.into());
 }
