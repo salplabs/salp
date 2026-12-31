@@ -333,6 +333,31 @@ async fn a_build_killed_before_it_saves_leaves_a_pack_of_its_own() {
 }
 
 #[tokio::test]
+async fn a_build_to_another_folder_keeps_what_a_killed_build_left() {
+    let source = UnsavedFs::project();
+    let output = Arc::new(MemFs::default());
+    let (config, pipeline) = (config(), BuiltinPipeline::new());
+    let build = |folder: &'static str| {
+        let options = BuildOptions {
+            targets: salp_project_config::TargetPlan::folder(folder),
+            ..options()
+        };
+        ProjectBuildHost::start(source.clone(), output.clone(), &config, options, &pipeline)
+    };
+    source.fail_saves(true);
+    build("out").await.unwrap();
+    source.fail_saves(false);
+    // One session saves twice.
+    let (_, mut session) = build("other").await.unwrap();
+    rename_pack(source.as_ref(), &mut session, "renamed").await;
+    session.flush_cache().await;
+    build("out").await.unwrap();
+    // By now every pack is in the saved cache.
+    let note = Utf8Path::new("salp/.local/cache/build/production_publishing.json");
+    assert!(!source.exists(note).await.unwrap());
+}
+
+#[tokio::test]
 async fn an_update_of_salp_after_a_killed_build_knows_the_pack() {
     let pipeline = BuiltinPipeline::new();
     let source = UnsavedFs::project();

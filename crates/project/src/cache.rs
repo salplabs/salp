@@ -128,8 +128,11 @@ pub struct BuildCache {
     /// saved yet writes, also one an earlier process never finished, and what
     /// the other mode or another process published.
     publishing: BTreeMap<String, Vec<CachedOutput>>,
-    /// Whether this mode's file of `publishing` exists.
-    noted: bool,
+    /// The manifests of `publishing` in this mode's file of it. A build to one
+    /// folder keeps what a killed build to another one left there.
+    noted: BTreeSet<String>,
+    /// Those that got published since. The next save takes them from the file.
+    settled: BTreeSet<String>,
     dirty: bool,
 }
 
@@ -231,7 +234,8 @@ impl BuildCache {
             saved: None,
             merged: false,
             publishing: BTreeMap::new(),
-            noted: false,
+            noted: BTreeSet::new(),
+            settled: BTreeSet::new(),
             dirty: false,
         }
     }
@@ -303,7 +307,12 @@ impl BuildCache {
             inherited: BTreeSet::new(),
             saved: file.saved,
             merged: false,
-            noted: publishing.is_some(),
+            noted: publishing
+                .iter()
+                .flatten()
+                .map(|(path, _)| path.clone())
+                .collect(),
+            settled: BTreeSet::new(),
             publishing: publishing.unwrap_or_default(),
             dirty: false,
         };
@@ -409,21 +418,31 @@ impl BuildCache {
                     added = true;
                 }
             }
+            self.settled.remove(&*entry_key(path));
+            added |= self.noted.insert(entry_key(path).into_owned());
         }
         if added {
-            self.noted |= CacheCatalog::project()
-                .build()
-                .save(
-                    fs,
-                    &publishing_filename(self.mode),
-                    &PublishingFile {
-                        version: CACHE_VERSION,
-                        manifests: Cow::Borrowed(&self.publishing),
-                    },
-                )
-                .await
-                .is_ok();
+            let _ = self.write_note(fs).await;
         }
+    }
+
+    /// Replace this mode's file of `publishing`, or remove it once it is empty.
+    async fn write_note(&self, fs: &dyn ProjectFs) -> Result<(), salp_cache::CacheError> {
+        let store = CacheCatalog::project().build();
+        let name = publishing_filename(self.mode);
+        let noted = self.publishing.iter();
+        let noted = noted.filter(|(path, _)| self.noted.contains(*path));
+        let manifests = noted
+            .map(|(path, outputs)| (path.clone(), outputs.clone()))
+            .collect::<BTreeMap<_, _>>();
+        if manifests.is_empty() {
+            return Ok(fs.remove_file(&store.path(&name)).await?);
+        }
+        let file = PublishingFile {
+            version: CACHE_VERSION,
+            manifests: Cow::Owned(manifests),
+        };
+        store.save(fs, &name, &file).await
     }
 
     /// Rewriting an output invalidates the old time even on a repair that
@@ -521,6 +540,12 @@ impl BuildCache {
         removals: &BTreeSet<PathKey>,
     ) {
         self.merged = false;
+        if !self.noted.is_empty() {
+            let written = records.iter().map(|(path, _)| entry_key(path));
+            let paths = written.chain(removals.iter().map(|path| entry_key(path)));
+            let settled = paths.filter(|path| self.noted.contains(&**path));
+            self.settled.extend(settled.map(Cow::into_owned));
+        }
         // A dev rebuild publishes a few outputs; update those in place. A
         // full build publishes most of the cache; merge it in one pass.
         if records.len() * 8 < self.entries.len() {
@@ -624,11 +649,13 @@ impl BuildCache {
             self.touched.clear();
             self.inherited.clear();
         }
-        if self.noted {
-            let note = store.path(&publishing_filename(self.mode));
-            self.noted = fs.remove_file(&note).await.is_err();
+        let settled = std::mem::take(&mut self.settled);
+        self.noted.retain(|path| !settled.contains(path));
+        self.publishing.retain(|path, _| self.noted.contains(path));
+        if !settled.is_empty() && self.write_note(fs).await.is_err() {
+            // Try again with the next save.
+            self.settled = settled;
         }
-        self.publishing.clear();
     }
 
     /// Add what changed to this mode's file, or replace the file once its log
