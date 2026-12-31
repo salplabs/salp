@@ -6,6 +6,7 @@ import {
   type Text,
   type TokenRole
 } from '@salpland/pegea'
+import type { ChangeRange } from '@salpland/pegea/document'
 import { AfterPause } from './afterPause'
 import { rangeOf } from './positions'
 import type { LspConnection } from './connection'
@@ -33,9 +34,25 @@ const ROLES = new Map<string, TokenRole>([
   ['enumMember', 'constant']
 ])
 
+/**
+ * Letters, digits and the like that are typed at the end of a name belong to it, and get its color
+ * before the server says so.
+ */
+class NameColors extends MarkSet {
+  override apply(changes: readonly ChangeRange[], after?: Text): void {
+    let shift = 0
+    this.grows = changes.every(({ from, to, insert }) => {
+      const start = from + shift
+      shift += insert.length - (to - from)
+      return /^[\w$\x80-\uffff]+$/.test(after!.slice(Math.max(0, start - 1), start + insert.length))
+    })
+    super.apply(changes)
+  }
+}
+
 /** Asks for the colors of what is visible, and keeps those of what was. */
 export class SemanticColors {
-  readonly colors = new MarkSet()
+  readonly colors: MarkSet = new NameColors()
   readonly #roles: Uint8Array
   readonly #found = new MarkBuffer()
   readonly #refreshWindow: AfterPause<

@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { EditorDocument, EditorModel, EditorView, plainText } from '@salpland/pegea'
+import { EditorDocument, EditorModel, EditorView, MarkBuffer, plainText } from '@salpland/pegea'
 import type { ServerCapabilities } from 'vscode-languageserver-protocol'
 import { afterEach, beforeEach, expect, it, onTestFinished, vi } from 'vite-plus/test'
 import { LanguageClient } from '.'
@@ -83,6 +83,60 @@ it('draws colors again only if the server has others', async () => {
   expect(await framesOf(COLORS, { data: [0, 0, 3, 0, 0, 1, 0, 5, 1, 0] })).toBe(0)
   expect(await framesOf(COLORS, { data: [0, 0, 3, 1, 0, 1, 0, 5, 1, 0] })).toBe(1)
   expect(await framesOf(COLORS, { data: [0, 0, 3, 1, 0] })).toBe(1)
+})
+
+/** Names in the text, as a server would send them. */
+function namesOf(text: string) {
+  const data: number[] = []
+  let before = 0
+  for (const { index, 0: name } of text.matchAll(/[\w$\x80-\uffff]+/g)) {
+    data.push(0, index - before, name.length, 0, 0)
+    before = index
+  }
+  return data
+}
+
+it('colors what continues a name like the server will', async () => {
+  let seed = 7
+  const random = (below: number) => (seed = (seed * 48271) % 2147483647) % below
+  const { model, view, edit, framesOf } = await open('one two_2, $three (four) élan; ', {
+    semanticTokensProvider: { legend: { tokenTypes: ['number'], tokenModifiers: [] }, range: true }
+  })
+  const shown = () => {
+    const found = new MarkBuffer()
+    view.rows.colors[0]!.collect(0, model.text.length, found)
+    let before = 0
+    return Array.from({ length: found.length }, (_, index) => {
+      const from = found.from[index]!
+      const mark = [0, from - before, found.to[index]! - from, 0, 0]
+      before = from
+      return mark
+    }).flat()
+  }
+  const current = () => namesOf(model.text.toString())
+  // It is about the text with the letter that `framesOf` types.
+  const answer = () => framesOf(COLORS, { data: namesOf(model.text.toString() + 'x') })
+  await answer()
+  for (let round = 0; round < 300; round++) {
+    const names = [...model.text.toString().matchAll(/[\w$\x80-\uffff]+/g)]
+    const { index, 0: name } = names[random(names.length)]!
+    const end = index + name.length
+    // Typed at the end of a name or in it, typed behind it, or deleted from its end.
+    const kind = random(4)
+    if (kind === 0) edit(end, end, ['a', '7', '_', '$', 'é', 'more'][random(6)]!)
+    else if (kind === 1 && name.length > 1) edit(index + 1, index + 1, 'b')
+    else if (kind === 2) edit(end, end, [' ', ',', '"', '.'][random(4)]!)
+    else if (name.length > 1) edit(end - 1, end, '')
+    expect(shown()).toEqual(current())
+  }
+  edit(0, 0, 'x ')
+  await answer()
+  // Two carets, of which the second one is further on because of the first.
+  const { text } = model
+  const [, second] = text.toString().matchAll(/[\w$\x80-\uffff]+/g)
+  const at = [1, second!.index + second![0].length]
+  model.edit({ changes: at.map(from => ({ from, to: from, insert: text.create('yz') })) })
+  expect(shown()).toEqual(current())
 })
 
 it('draws again only if other lines can be folded', async () => {

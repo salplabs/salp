@@ -1,5 +1,6 @@
 import { empty, grow } from '../buffers'
 import { mapPositionFrom, type ChangeRange } from '../model/changes'
+import type { Text } from '../text/text'
 
 /** Marks per chunk. An edit rewrites the marks of one chunk and moves the others as a whole. */
 const CHUNK = 256
@@ -65,14 +66,14 @@ export class MarkSet {
   /** At least as long as the longest reach, to find the first chunk that gets to a position. */
   #longestReach = 0
   #total = 0
-  readonly #grows: boolean
+  protected grows: boolean
   /** Changes when the marks were set, but not when they moved with the text. */
   version = 0
   /** Called when the version changes. Editors that show the marks draw them again. */
   readonly listeners: (() => void)[] = []
 
   constructor({ grows = false }: MarkOptions = {}) {
-    this.#grows = grows
+    this.grows = grows
   }
 
   get length(): number {
@@ -227,7 +228,11 @@ export class MarkSet {
     return same === marks.length
   }
 
-  /** Moves the marks along with the text. Marks whose text was deleted disappear. */
+  /**
+   * Moves the marks along with the text. Marks whose text was deleted disappear. Documents also
+   * pass the text after the changes, for sets that grow depending on what was typed.
+   */
+  apply(changes: readonly ChangeRange[], after?: Text): void
   apply(changes: readonly ChangeRange[]): void {
     if (!this.#total || !changes.length) return
     const base = this.#base
@@ -321,7 +326,7 @@ export class MarkSet {
     let offset = shift
     const begin = chunk * CHUNK * FIELDS
     const count = this.counts[chunk]!
-    const endSide = this.#grows ? 1 : -1
+    const endSide = this.grows ? 1 : -1
     let newBase = -1
     let reach = 0
     let kept = begin

@@ -121,7 +121,7 @@ export class EditorDocument {
     const before = this.#currentText
     this.#currentText = before.edit(changes)
     this.version++
-    this.#marks.forEach((_, marks) => marks.apply(changes))
+    this.#marks.forEach((_, marks) => marks.apply(changes, this.#currentText))
     this.#notify({ before, after: this.#currentText, changes })
   }
 
