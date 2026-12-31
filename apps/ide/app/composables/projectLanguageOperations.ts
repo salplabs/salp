@@ -1,4 +1,5 @@
 import type { Accessor } from '@solidjs/signals'
+import { SourceText } from '~/workbench/editor/sourceText'
 import { isReadonlyResourcePath } from '~/workbench/resources/resourceAccess'
 import type { OpenedProject } from '@salplabs/ide-runtime/protocol'
 import {
@@ -15,6 +16,7 @@ type LanguageCallbacks = Pick<
   | 'acquirePeek'
   | 'documentOf'
   | 'openDocument'
+  | 'applyTextEdits'
   | 'renameFile'
   | 'createFile'
   | 'deleteFile'
@@ -113,6 +115,26 @@ export function createProjectLanguageOperations(options: {
         // The file or its project closed in the meantime.
         return null
       }
+    },
+    async applyTextEdits(edits, owner) {
+      const operation = capture(owner)
+      if (!operation?.isCurrent()) return false
+      const count = await operation.controller.applyPlan([...edits.keys()], files => {
+        if (!operation.isCurrent()) return []
+        const plan = []
+        for (const { path, source } of files) {
+          const { document, version, changes } = edits.get(path)!
+          if (documents.getResource(path)?.document !== document || document.version !== version)
+            return []
+          const after = new SourceText(
+            document.text.edit(changes),
+            source.includes('\r\n') ? '\r\n' : '\n'
+          )
+          plan.push({ path, before: source, after: after.toString(), replacements: changes.length })
+        }
+        return plan
+      })
+      return operation.isCurrent() && count === edits.size
     },
     async renameFile(oldPath, newPath, content, owner) {
       if (isReadonlyResourcePath(oldPath) || isReadonlyResourcePath(newPath)) return false

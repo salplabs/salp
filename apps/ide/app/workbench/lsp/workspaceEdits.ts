@@ -21,6 +21,7 @@ export interface WorkspaceFiles {
    * was made for. Returns null if that is not possible.
    */
   openDocument(path: string, text: string): Promise<EditorDocument | null>
+  applyTextEdits?(edits: WorkspaceTextEdits): Promise<boolean>
   renameFile?(from: string, to: string, content?: string): Promise<boolean>
   /** An existing file that the edit wants to keep is `ignored`. */
   createFile?(path: string, options?: lsp.CreateFileOptions): Promise<boolean | 'ignored'>
@@ -40,6 +41,8 @@ interface Prepared {
   readonly version: number
   readonly changes: Changes
 }
+
+export type WorkspaceTextEdits = ReadonlyMap<string, Prepared>
 
 /** A file that has to be opened to change it. */
 interface Closed {
@@ -112,6 +115,8 @@ export class WorkspaceEdits {
       } else if (step.kind === 'create') later.add(step.uri)
       else if (step.kind === 'rename') later.add(step.newUri)
     }
+    if (this.files.applyTextEdits && known.length > 1 && steps.every(step => !('kind' in step)))
+      return this.prepareTextPlan(known, texts)
     const prepared = await this.prepare(known, texts)
     if (!prepared) return null
 
@@ -194,6 +199,19 @@ export class WorkspaceEdits {
     if (!loaded) return null
     const source = loaded.content.replace(/\r\n?/g, '\n')
     return changesIn(Text.of(source), step.edits) && { step, path, source }
+  }
+
+  /** A symbol rename has one undo step even when it touches several files. */
+  private async prepareTextPlan(steps: lsp.TextDocumentEdit[], texts: Texts) {
+    const prepared = await this.prepare(steps, texts)
+    if (!prepared) return null
+    const byPath = new Map<string, Prepared>()
+    for (const [step, ready] of prepared) {
+      const path = this.files.toProjectPath(step.textDocument.uri)
+      if (!path || byPath.has(path)) return null
+      byPath.set(path, ready)
+    }
+    return () => this.files.applyTextEdits!(byPath)
   }
 
   private async applyFileStep(step: FileStep): Promise<boolean> {

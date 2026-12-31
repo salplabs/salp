@@ -4,6 +4,8 @@ import { createSignal } from '@solidjs/signals'
 import { expect, it, vi } from 'vitest'
 
 import type { OpenedProject } from '@salplabs/ide-runtime/protocol'
+import type { WorkspaceFiles } from '~/workbench/lsp/workspaceEdits'
+import { closeEditors, connectProject, uriOf } from '../../test/codeEditor'
 import { createIdeDocuments } from './useIdeDocuments'
 import { createProjectLanguageOperations } from './projectLanguageOperations'
 
@@ -44,6 +46,37 @@ function openSlowly(f: ReturnType<typeof harness>) {
   const pending = f.callbacks.openDocument('BP/a.json', '{"old":true}', f.owner)
   return { pending, finish: read.resolve }
 }
+
+it('undoes and redoes a language server rename in all its files together', async () => {
+  const { documents, callbacks, owner } = harness()
+  const { client, project } = await connectProject()
+  try {
+    const paths = ['en_US.lang', 'de_DE.lang']
+    for (const path of paths) {
+      documents.open({ path, content: 'old=value\r\n', preview: false })
+      client.hold(uriOf(path), 'lang', callbacks.documentOf(path)!)
+    }
+    Object.assign(project, {
+      documentOf: callbacks.documentOf,
+      applyTextEdits: edits => callbacks.applyTextEdits!(edits, owner)
+    } satisfies Partial<WorkspaceFiles>)
+    const range = { start: { line: 0, character: 0 }, end: { line: 0, character: 3 } }
+    const changes = Object.fromEntries(
+      paths.map(path => [uriOf(path), [{ range, newText: 'new' }]])
+    )
+    const sources = () => paths.map(path => documents.getResource(path)!.snapshot().source)
+    expect(await client.edits.apply({ changes }, client.edits.texts())).toBe(true)
+    expect(sources()).toEqual(['new=value\r\n', 'new=value\r\n'])
+    expect(documents.controller.ownsHistory('undo', paths[0])).toBe(true)
+    await documents.controller.undo()
+    expect(sources()).toEqual(['old=value\r\n', 'old=value\r\n'])
+    await documents.controller.redo()
+    expect(sources()).toEqual(['new=value\r\n', 'new=value\r\n'])
+  } finally {
+    closeEditors()
+    await documents.dispose()
+  }
+})
 
 it('does not open a file for an edit in a replacement project with the same id', async () => {
   const f = harness()
