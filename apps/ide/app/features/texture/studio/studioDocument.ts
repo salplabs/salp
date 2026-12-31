@@ -473,8 +473,8 @@ export function createStudioDocument(options: StudioDocumentOptions) {
       atlas_tile: stem.split('/').pop() || 'texture',
       ticks_per_frame: 10
     }
-    let entryIndex = 0
-    await target.edit(
+    let entryIndex = -1
+    const isAdded = await target.edit(
       doc => {
         const next = appendFlipbookEntryChanges(doc, entry)
         entryIndex = next.entryIndex
@@ -482,6 +482,8 @@ export function createStudioDocument(options: StudioDocumentOptions) {
       },
       { allowInvalid: true }
     )
+    // Somebody changed the file first, so the texture still has no entry that edits could go to.
+    if (!isAdded) return
     const disk = target.observedDisk()
     const state = target.read()
     if (!state.recovered && disk !== null && state.source === disk) target.markClean()

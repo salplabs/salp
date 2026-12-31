@@ -1,0 +1,106 @@
+import { createRoot, flush as flushSignals } from '@solidjs/signals'
+import { afterEach, expect, it, vi } from 'vitest'
+import { EditorResourceRegistry } from '~/workbench/resources/editorResourceStore'
+import { encodeImageBytes } from '~/shared/image/imageCodec'
+import { acquireTextureResource } from '../textureEditorResource'
+import { createStudioDocument } from './studioDocument'
+
+const TEXTURE = 'RP/textures/blocks/stone.tga'
+const FLIPBOOKS = 'RP/textures/flipbook_textures.json'
+const LAVA = { flipbook_texture: 'textures/blocks/lava', atlas_tile: 'lava', ticks_per_frame: 2 }
+const STONE = { flipbook_texture: 'textures/blocks/stone', atlas_tile: 'stone', ticks_per_frame: 5 }
+
+const cleanups: (() => void)[] = []
+afterEach(() => {
+  for (const cleanup of cleanups.splice(0).reverse()) cleanup()
+})
+
+/** A studio on a texture whose pack has a `flipbook_textures.json` with these entries. */
+async function openStudio(...entries: object[]) {
+  const image = { width: 4, height: 4, data: new Uint8ClampedArray(64).fill(255) } as ImageData
+  const bytes = await encodeImageBytes(TEXTURE, image)
+  const readText = async (path: string) => {
+    if (path !== FLIPBOOKS) throw new Error('ENOENT')
+    return JSON.stringify(entries, null, 2)
+  }
+  const parseJsonc = async (source: string) => JSON.parse(source)
+  const { resource, release } = acquireTextureResource(TEXTURE, new EditorResourceRegistry(), {
+    readBytes: async () => bytes,
+    readText,
+    readExternalText: readText,
+    saveText: async () => true,
+    parseJsonc
+  })
+  const flipbooks = resource.setFlipbookDocument(FLIPBOOKS)!
+  await flipbooks.flush()
+  const studio = createRoot(dispose => {
+    cleanups.push(release, dispose)
+    return createStudioDocument({
+      path: () => TEXTURE,
+      context: () =>
+        ({
+          readBytes: async () => bytes,
+          readText,
+          parseJsonc,
+          requestLightningFind: async () => [FLIPBOOKS]
+        }) as never,
+      resource: () => resource,
+      previewUpdated() {},
+      replaced() {},
+      changed() {},
+      settle() {}
+    })
+  })
+  cleanups.push(() => studio.dispose())
+  await vi.waitFor(() => {
+    flushSignals()
+    expect(studio.loading()).toBe(false)
+  })
+  return { studio, flipbooks }
+}
+
+type Flipbooks = Awaited<ReturnType<typeof openStudio>>['flipbooks']
+
+const entriesOf = (flipbooks: Flipbooks) => JSON.parse(flipbooks.snapshot().source)
+
+/** Somebody types into the file while the next write of the studio waits for another edit. */
+function typeBeforeNextWrite(flipbooks: Flipbooks) {
+  const { document, edit } = flipbooks
+  vi.spyOn(flipbooks, 'edit').mockImplementationOnce((...write) => {
+    const other = Promise.withResolvers<null>()
+    void edit(() => other.promise)
+    const written = edit(...write)
+    document.edit({ changes: [{ from: 1, to: 1, insert: document.text.create(' ') }] })
+    other.resolve(null)
+    return written
+  })
+}
+
+it('leaves the first entry alone when its own could not be added', async () => {
+  const { studio, flipbooks } = await openStudio(LAVA)
+  typeBeforeNextWrite(flipbooks)
+  studio.registerFlipbook()
+  await studio.flush()
+  flushSignals()
+  studio.editFlipbook({ ticks_per_frame: 7 })
+  await studio.flush()
+  expect(entriesOf(flipbooks)).toEqual([LAVA])
+
+  studio.registerFlipbook()
+  await studio.flush()
+  expect(entriesOf(flipbooks)).toEqual([LAVA, { ...STONE, ticks_per_frame: 10 }])
+})
+
+it('finds its entry again after somebody added one above it', async () => {
+  const { studio, flipbooks } = await openStudio(STONE)
+  await vi.waitFor(() => {
+    flushSignals()
+    expect(studio.flipbook()?.entryIndex).toBe(0)
+  })
+  const { document } = flipbooks
+  const insert = document.text.create(`${JSON.stringify(LAVA)},`)
+  document.edit({ changes: [{ from: 1, to: 1, insert }] })
+  studio.editFlipbook({ ticks_per_frame: 7 })
+  await studio.flush()
+  expect(entriesOf(flipbooks)).toEqual([LAVA, { ...STONE, ticks_per_frame: 7 }])
+})
