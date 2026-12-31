@@ -270,12 +270,12 @@ mod tests {
     fn warmed_index_matches_serial_index() {
         let mut serial_db = SalpDatabase::default();
         let serial_input = workspace(serial_db.write());
-        let serial = project_index(&serial_db, serial_input).index.clone();
+        let serial = project_index(&serial_db, serial_input).clone();
 
         let mut warmed_db = SalpDatabase::default();
         let input = workspace(warmed_db.write());
         warm_with(&warmed_db, input, 0, 4).unwrap().join();
-        let warmed = project_index(&warmed_db, input).index.clone();
+        let warmed = project_index(&warmed_db, input).clone();
 
         assert_eq!(serial.paths().count(), 64);
         assert_eq!(*serial, *warmed);
@@ -286,8 +286,8 @@ mod tests {
         let edited = r#"{"minecraft:entity":{"description":{"identifier":"demo:changed"}}}"#;
         serial_file.set_revision(serial_db.write(), edited.into());
         warmed_file.set_revision(warmed_db.write(), edited.into());
-        let serial_after = project_index(&serial_db, serial_input).index.clone();
-        let warmed_after = project_index(&warmed_db, input).index.clone();
+        let serial_after = project_index(&serial_db, serial_input).clone();
+        let warmed_after = project_index(&warmed_db, input).clone();
         assert_ne!(*serial, *serial_after);
         assert_eq!(*serial_after, *warmed_after);
     }
@@ -365,7 +365,7 @@ mod tests {
     fn cooperative_warmup_resumes_and_matches_serial_index() {
         let mut serial_db = SalpDatabase::default();
         let serial_input = workspace(serial_db.write());
-        let serial = project_index(&serial_db, serial_input).index.clone();
+        let serial = project_index(&serial_db, serial_input).clone();
 
         let mut db = SalpDatabase::default();
         let input = workspace(db.write());
@@ -377,7 +377,7 @@ mod tests {
         }
         assert_eq!(warmup.next, 64);
         assert_eq!(steps, 64 + 2);
-        assert_eq!(*serial, *project_index(&db, input).index);
+        assert_eq!(&serial, project_index(&db, input));
         // A finished warmup stays finished.
         assert!(!warmup.step(&db, input, &|| false));
     }

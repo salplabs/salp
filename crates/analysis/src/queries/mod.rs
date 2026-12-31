@@ -27,7 +27,7 @@ pub use json_editor::{validation_context_for_parsed, JsonEditorDiagnostic, JsonE
 pub(crate) use molang::EmbeddedParses;
 pub use salp_bedrock::index_queries::{
     embedded_commands, index_snapshot as project_index, lang_analysis, mcfunction_analysis,
-    parsed_document, IndexDatabase as SalpDatabase, IndexInputs, IndexSnapshot as ProjectIndexView,
+    parsed_document, IndexDatabase as SalpDatabase, IndexInputs,
     IndexWorkspace as ProjectWorkspaceInput, IndexWorkspaceInputs as ProjectWorkspaceInputs,
     ParsedDocument,
 };
@@ -113,20 +113,19 @@ mod tests {
         let mut db = SalpDatabase::default();
         let file = file(db.write(), "BP/functions/demo.mcfunction", "say hi\n");
         let workspace = test_workspace(db.write(), vec![file]);
-        let first = Arc::clone(&project_index(&db, workspace).index);
+        let first = Arc::clone(project_index(&db, workspace));
         assert_eq!(first.paths().count(), 1);
         // Command text that declares nothing other files read keeps the index.
         file.set_revision(db.write(), "say bye\n".into());
-        assert!(Arc::ptr_eq(&first, &project_index(&db, workspace).index));
+        assert!(Arc::ptr_eq(&first, project_index(&db, workspace)));
         file.set_revision(db.write(), "tag @s add visible\n".into());
-        assert_ne!(first, project_index(&db, workspace).index);
+        assert_ne!(&first, project_index(&db, workspace));
     }
 
     #[test]
     fn an_edited_index_equals_a_fresh_one_and_old_snapshots_keep_theirs() {
         let identifiers = |db: &SalpDatabase, workspace| {
             project_index(db, workspace)
-                .index
                 .schema_context()
                 .reference_values(&salp_bedrock_catalog::IndexQuery {
                     kind: "entity".into(),

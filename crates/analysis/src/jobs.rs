@@ -234,9 +234,7 @@ pub fn run_diagnostics(job: DiagnosticJob) -> DiagnosticResult {
         // without commands needs none.
         let project_index = (!commands.is_empty())
             .then(|| {
-                workspace.map(|workspace| {
-                    Arc::clone(&crate::queries::project_index(&db, workspace).index)
-                })
+                workspace.map(|workspace| Arc::clone(crate::queries::project_index(&db, workspace)))
             })
             .flatten();
         drop(db);
@@ -299,8 +297,8 @@ pub fn run_diagnostics(job: DiagnosticJob) -> DiagnosticResult {
                 ))
             }
         };
-        let project_index = workspace
-            .map(|workspace| Arc::clone(&crate::queries::project_index(&db, workspace).index));
+        let project_index =
+            workspace.map(|workspace| Arc::clone(crate::queries::project_index(&db, workspace)));
         let built = (language == crate::documents::Language::Json)
             .then(|| crate::queries::built_document(&db, *workspace, file))
             .flatten();

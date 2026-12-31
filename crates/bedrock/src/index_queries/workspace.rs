@@ -6,12 +6,12 @@
 //! database updates are therefore always its own earlier ones, a snapshot
 //! keeps its answers, and neither waits for the other.
 
-use super::{IndexDatabase, IndexInputs, IndexSnapshot};
+use super::{IndexDatabase, IndexInputs};
 use crate::derived::Effect;
 use crate::facts::{position, Change, Facts, Outputs, Pack};
 use crate::file_facts;
 use crate::pack_spider::SharedLightningEntry;
-use crate::{BedrockProjectSettings, PackRoots};
+use crate::{BedrockProjectIndex, BedrockProjectSettings, PackRoots};
 use salp_source::SourceFile;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -495,7 +495,7 @@ impl State {
         self.facts.layer(&self.pack(db))
     }
 
-    pub fn index(&self, db: &IndexDatabase) -> &IndexSnapshot {
+    pub fn index(&self, db: &IndexDatabase) -> &Arc<BedrockProjectIndex> {
         let outputs = &self.facts.derived.outputs;
         self.facts.index(&self.pack(db), &self.data.keep, || {
             outputs.get_or_init(|| Arc::new(self.read_outputs(db)))

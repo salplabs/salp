@@ -95,11 +95,11 @@ impl ProjectIndexSession {
     }
 
     pub fn index(&self) -> &BedrockProjectIndex {
-        &queries::index_snapshot(&self.db, self.workspace).index
+        queries::index_snapshot(&self.db, self.workspace)
     }
 
     pub fn into_index(self) -> BedrockProjectIndex {
-        let index = Arc::clone(&queries::index_snapshot(&self.db, self.workspace).index);
+        let index = Arc::clone(queries::index_snapshot(&self.db, self.workspace));
         drop(self);
         Arc::unwrap_or_clone(index)
     }

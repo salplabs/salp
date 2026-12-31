@@ -395,14 +395,9 @@ pub fn warm_index_stage(db: &IndexDatabase, workspace: IndexWorkspace, stage: us
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct IndexSnapshot {
-    pub index: Arc<BedrockProjectIndex>,
-}
-
 /// The project index. An edit that changes nothing other files read keeps
 /// the same allocation.
-pub fn index_snapshot(db: &IndexDatabase, workspace: IndexWorkspace) -> &IndexSnapshot {
+pub fn index_snapshot(db: &IndexDatabase, workspace: IndexWorkspace) -> &Arc<BedrockProjectIndex> {
     workspace.state(db).index(db)
 }
 
@@ -1048,7 +1043,7 @@ impl ProjectDeclarations {
 }
 pub fn project_declarations(db: &IndexDatabase, workspace: IndexWorkspace) -> ProjectDeclarations {
     ProjectDeclarations {
-        index: Arc::clone(&index_snapshot(db, workspace).index),
+        index: Arc::clone(index_snapshot(db, workspace)),
     }
 }
 

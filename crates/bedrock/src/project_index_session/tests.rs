@@ -171,7 +171,7 @@ fn a_reader_of_an_old_build_output_cannot_publish_its_rows() {
             ..Default::default()
         },
     );
-    let index = |db: &IndexDatabase| Arc::clone(&queries::index_snapshot(db, workspace).index);
+    let index = |db: &IndexDatabase| Arc::clone(queries::index_snapshot(db, workspace));
     let declares = |index: &BedrockProjectIndex| index.declares_entity_property("demo:old");
     let first = index(&db);
     let mut session = project();

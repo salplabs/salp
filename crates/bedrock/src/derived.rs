@@ -17,10 +17,8 @@
 //! `every_rule_is_needed` finds one that is listed for nothing.
 
 use crate::facts::{Memo, Outputs, SchemaContexts};
-use crate::index_queries::{
-    FeatureGroups, IndexSnapshot, JigsawPackView, ReadRows, SourceFile, UnusedFilesView,
-};
-use crate::{PackLayer, PackSpiderGraph, ReferenceGraph, SortedNames};
+use crate::index_queries::{FeatureGroups, JigsawPackView, ReadRows, SourceFile, UnusedFilesView};
+use crate::{BedrockProjectIndex, PackLayer, PackSpiderGraph, ReferenceGraph, SortedNames};
 use std::collections::HashMap;
 use std::sync::{Arc, OnceLock};
 
@@ -141,11 +139,11 @@ derived! {
         stale_after: [Files, Content, Languages, Words, Settings];
 
     /// When words change, `Facts::apply` moves it to `reworded_index`.
-    pub index: Fact<IndexSnapshot>, stale_after: [Files, Rows, Languages, Settings];
+    pub index: Fact<BedrockProjectIndex>, stale_after: [Files, Rows, Languages, Settings];
 
     /// The index before edits that only changed words. It is still right
     /// unless a key gained its first use or lost its last.
-    pub reworded_index: Option<Arc<IndexSnapshot>>,
+    pub reworded_index: Option<Arc<BedrockProjectIndex>>,
         stale_after: [Files, Rows, Languages, Settings];
 
     pub layer: Fact<PackLayer>, stale_after: [Files, Rows, Blocks];

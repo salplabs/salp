@@ -104,7 +104,7 @@ fn main() {
                 } else {
                     entity(0, "e0", 11 + edit)
                 };
-                let index = Arc::downgrade(&index_snapshot(&db, workspace).index);
+                let index = Arc::downgrade(index_snapshot(&db, workspace));
                 let reader = shared.then(|| db.clone());
                 let started = Instant::now();
                 edited.set_revision(db.write(), source.into());
@@ -113,7 +113,7 @@ fn main() {
                 for (sum, time) in sums.iter_mut().zip(times) {
                     *sum += time;
                 }
-                let next = Arc::downgrade(&index_snapshot(&db, workspace).index);
+                let next = Arc::downgrade(index_snapshot(&db, workspace));
                 kept += u32::from(index.ptr_eq(&next));
                 drop(reader);
             }

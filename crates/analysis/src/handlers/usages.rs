@@ -309,7 +309,7 @@ fn lens_sites(
     path: &str,
     row: u32,
 ) -> Option<LensSites> {
-    let index = &crate::queries::project_index(db, workspace).index;
+    let index = crate::queries::project_index(db, workspace);
     let refs = index.lens_references(path, row)?;
     let mut files = std::collections::BTreeMap::<&str, LensFile>::new();
     let spans_only = refs.sites.is_empty();

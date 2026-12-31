@@ -788,7 +788,7 @@ impl Analysis {
 
     pub fn project_index(&self) -> Option<ProjectIndexHandle> {
         let input = self.project.as_ref()?.input;
-        Some(Arc::clone(&project_index(&self.db, input).index))
+        Some(Arc::clone(project_index(&self.db, input)))
     }
 
     /// The services for the document at `uri`: the project's, unless one is
@@ -803,7 +803,7 @@ impl Analysis {
     /// The project index, when `uri` belongs to the project.
     pub(crate) fn project_index_handle(&self, uri: &str) -> Option<ProjectIndexHandle> {
         let input = self.project_input(uri)?;
-        Some(Arc::clone(&project_index(&self.db, input).index))
+        Some(Arc::clone(project_index(&self.db, input)))
     }
 
     pub(crate) fn project_functions(

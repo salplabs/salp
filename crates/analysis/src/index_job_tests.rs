@@ -131,7 +131,7 @@ fn a_finished_build_is_what_the_live_analysis_reads() {
     let (snapshot, input) = (job.db.clone(), job.input);
     let result = std::thread::spawn(move || run_index(job)).join().unwrap();
     assert!(result.complete);
-    let built = Arc::clone(&crate::queries::project_index(&snapshot, input).index);
+    let built = Arc::clone(crate::queries::project_index(&snapshot, input));
     assert!(Arc::ptr_eq(&built, &analysis.project_index().unwrap()));
 }
 

@@ -193,7 +193,7 @@ impl LintJobs {
             .workspace
             .filter(|_| !self.is_superseded())
             .map(|workspace| {
-                Arc::clone(&crate::queries::project_index(&self.context.db, workspace).index)
+                Arc::clone(crate::queries::project_index(&self.context.db, workspace))
             });
         let files = std::mem::take(&mut self.files);
         run_files(&self, project_index.as_ref(), files)

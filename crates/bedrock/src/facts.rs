@@ -12,8 +12,8 @@ use crate::index_facts::{
     is_language_catalog_path, is_pack_script_path,
 };
 use crate::index_queries::{
-    file_definition, json_parse, lang_analysis, ActiveContext, IndexDatabase, IndexSnapshot,
-    IndexWorkspaceInputs, SchemaContextView, SourceFile,
+    file_definition, json_parse, lang_analysis, ActiveContext, IndexDatabase, IndexWorkspaceInputs,
+    SchemaContextView, SourceFile,
 };
 use crate::lightning_cache::{path_has_file_extension, IMAGE_SUFFIXES, TEXTURE_SET_SUFFIX};
 use crate::name_words::{NameWords, WordCounts};
@@ -545,12 +545,12 @@ impl Facts {
         pack: &Pack<'_>,
         keep: &Arc<salp_project_config::keep::KeepList>,
         outputs: impl FnOnce() -> &'o Outputs,
-    ) -> &IndexSnapshot {
+    ) -> &Arc<BedrockProjectIndex> {
         self.derived.index.get_or_init(|| {
             let outputs = outputs();
             let unused = self.unused(pack, outputs);
             if let Some(last) = &self.derived.reworded_index {
-                if last.index.unreferenced_translations() == &**unused {
+                if last.unreferenced_translations() == &**unused {
                     return Arc::clone(last);
                 }
             }
@@ -571,9 +571,7 @@ impl Facts {
                 unbuilt: Arc::new(self.unbuilt(pack)),
                 has_scripts: self.has_scripts(),
             });
-            Arc::new(IndexSnapshot {
-                index: Arc::new(index),
-            })
+            Arc::new(index)
         })
     }
 

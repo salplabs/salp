@@ -105,8 +105,8 @@ fn copy(db: &IndexDatabase, workspace: IndexWorkspace) -> (IndexDatabase, IndexW
 fn assert_matches_fresh(db: &IndexDatabase, workspace: IndexWorkspace) {
     let (fresh, copied) = copy(db, workspace);
     let (index, expected) = (
-        &index_snapshot(db, workspace).index,
-        &index_snapshot(&fresh, copied).index,
+        index_snapshot(db, workspace),
+        index_snapshot(&fresh, copied),
     );
     assert_eq!(rows(db, workspace), rows(&fresh, copied));
     assert_eq!(index, expected);
@@ -1171,7 +1171,7 @@ fn swapping_transformation_groups_changes_the_declarations() {
     );
     let workspace = workspace(db.write(), vec![zombie]);
     let before = project_declarations(&db, workspace).clone();
-    let index = Arc::clone(&index_snapshot(&db, workspace).index);
+    let index = Arc::clone(index_snapshot(&db, workspace));
     assert_eq!(
         index.transformation_adds_group("demo:cow", "g1"),
         crate::Lookup::Found
@@ -1183,7 +1183,7 @@ fn swapping_transformation_groups_changes_the_declarations() {
     // The same values, paired the other way round.
     zombie.set_revision(db.write(), body("g2", "g1").into());
     assert_ne!(before, project_declarations(&db, workspace));
-    let index = Arc::clone(&index_snapshot(&db, workspace).index);
+    let index = Arc::clone(index_snapshot(&db, workspace));
     assert_eq!(
         index.transformation_adds_group("demo:cow", "g2"),
         crate::Lookup::Found
@@ -1220,13 +1220,13 @@ fn value_only_edits_keep_the_index_allocation_and_identifier_edits_replace_it() 
         false,
     );
     let workspace = workspace(db.write(), vec![edited, language, script]);
-    let index = Arc::clone(&index_snapshot(&db, workspace).index);
+    let index = Arc::clone(index_snapshot(&db, workspace));
     let context = Arc::clone(&schema_context(&db, workspace).context);
     let signature = project_declarations(&db, workspace).clone();
 
     // A body edit re-parses one file, and every cross-file query backdates.
     edited.set_revision(db.write(), body("demo:one", 20).into());
-    assert!(Arc::ptr_eq(&index, &index_snapshot(&db, workspace).index));
+    assert!(Arc::ptr_eq(&index, index_snapshot(&db, workspace)));
     assert!(Arc::ptr_eq(
         &context,
         &schema_context(&db, workspace).context
@@ -1244,7 +1244,7 @@ fn value_only_edits_keep_the_index_allocation_and_identifier_edits_replace_it() 
         db.write(),
         "\nblockComponentRegistry.registerCustomComponent('demo:a', {});\n".into(),
     );
-    let after_whitespace = Arc::clone(&index_snapshot(&db, workspace).index);
+    let after_whitespace = Arc::clone(index_snapshot(&db, workspace));
     assert_eq!(
         after_whitespace.custom_component_names("block"),
         vec!["demo:a"]
@@ -1255,7 +1255,7 @@ fn value_only_edits_keep_the_index_allocation_and_identifier_edits_replace_it() 
     );
 
     edited.set_revision(db.write(), body("demo:renamed", 20).into());
-    let renamed = Arc::clone(&index_snapshot(&db, workspace).index);
+    let renamed = Arc::clone(index_snapshot(&db, workspace));
     assert!(!Arc::ptr_eq(&after_whitespace, &renamed));
     assert_eq!(
         renamed.lightning_cache_data_for("entity", None, Some("identifier"))["identifier"],
@@ -1272,7 +1272,7 @@ fn value_only_edits_keep_the_index_allocation_and_identifier_edits_replace_it() 
     assert_ne!(signature, project_declarations(&db, workspace));
 
     language.set_revision(db.write(), "entity.demo:one.name=Renamed\n".into());
-    let translated = Arc::clone(&index_snapshot(&db, workspace).index);
+    let translated = Arc::clone(index_snapshot(&db, workspace));
     assert_eq!(
         translated.translation_matches("entity.demo:one.name")[0].value,
         "Renamed"
@@ -1291,7 +1291,7 @@ fn value_only_edits_keep_the_index_allocation_and_identifier_edits_replace_it() 
         db.write(),
         "itemComponentRegistry.registerCustomComponent('demo:b', {});\n".into(),
     );
-    let registered = Arc::clone(&index_snapshot(&db, workspace).index);
+    let registered = Arc::clone(index_snapshot(&db, workspace));
     assert!(registered.custom_component_names("block").is_empty());
     assert_eq!(registered.custom_component_names("item"), vec!["demo:b"]);
     assert!(Arc::ptr_eq(
@@ -1311,7 +1311,7 @@ fn file_membership_and_roots_update_resolved_asset_relationships() {
         false,
     );
     let workspace = workspace(db.write(), vec![item, png]);
-    let before = Arc::clone(&index_snapshot(&db, workspace).index);
+    let before = Arc::clone(index_snapshot(&db, workspace));
     assert!(
         before
             .lightning_find(
@@ -1324,9 +1324,7 @@ fn file_membership_and_roots_update_resolved_asset_relationships() {
             == 1
     );
     workspace.set_files(db.write(), vec![item]);
-    assert!(!index_snapshot(&db, workspace)
-        .index
-        .contains_file("RP/textures/demo.png"));
+    assert!(!index_snapshot(&db, workspace).contains_file("RP/textures/demo.png"));
     assert!(
         before.contains_file("RP/textures/demo.png"),
         "retained snapshots keep their original inventory"
@@ -1340,7 +1338,7 @@ fn file_membership_and_roots_update_resolved_asset_relationships() {
     workspace.set_resource_pack(db.write(), Some("custom/resources".into()));
     workspace.set_files(db.write(), vec![item, tga]);
     assert_eq!(
-        index_snapshot(&db, workspace).index.lightning_find(
+        index_snapshot(&db, workspace).lightning_find(
             "clientEntity",
             "texturePath",
             &["custom/resources/textures/demo.tga".into()],
@@ -1372,7 +1370,7 @@ fn text_analysis_is_shared_by_declarative_facts_and_updates_without_stale_values
     let translations = Arc::clone(lang_analysis(&db, language));
     let command_again = mcfunction_analysis(&db, function);
     assert!(Arc::ptr_eq(&commands, command_again));
-    let index = index_snapshot(&db, workspace).index.clone();
+    let index = index_snapshot(&db, workspace).clone();
     assert_eq!(
         index
             .lightning_cache_data_for("function", None, Some("functionPath"))
@@ -1419,7 +1417,7 @@ fn text_analysis_is_shared_by_declarative_facts_and_updates_without_stale_values
         );
     }
     function.set_revision(db.write(), "tag @s remove changed".into());
-    let updated = index_snapshot(&db, workspace).index.clone();
+    let updated = index_snapshot(&db, workspace).clone();
     assert!(updated
         .lightning_cache_data_for("function", None, Some("functionPath"))
         .get("functionPath")
@@ -1480,9 +1478,11 @@ fn embedded_command_analysis_survives_unrelated_host_edits() {
     let before = command(&db);
     let table = embedded_commands(&db, file, "entity");
     assert_eq!(
-        index_snapshot(&db, workspace)
-            .index
-            .lightning_cache_data_for("entity", None, Some("functionPath"))["functionPath"],
+        index_snapshot(&db, workspace).lightning_cache_data_for(
+            "entity",
+            None,
+            Some("functionPath")
+        )["functionPath"],
         vec!["BP/functions/demo/start.mcfunction".to_owned()]
     );
     file.set_revision(db.write(), host(20).into());
@@ -1510,9 +1510,11 @@ fn embedded_command_analysis_survives_unrelated_host_edits() {
     );
     assert!(!Arc::ptr_eq(&before, &command(&db)));
     assert_eq!(
-        index_snapshot(&db, workspace)
-            .index
-            .lightning_cache_data_for("entity", None, Some("functionPath"))["functionPath"],
+        index_snapshot(&db, workspace).lightning_cache_data_for(
+            "entity",
+            None,
+            Some("functionPath")
+        )["functionPath"],
         vec!["BP/functions/demo/changed.mcfunction".to_owned()]
     );
 }
@@ -1539,7 +1541,7 @@ fn normalized_function_cache_paths_match_navigation_and_keep_nested_functions_fo
         false,
     );
     let workspace = workspace(db.write(), vec![main, nested, next]);
-    let index = index_snapshot(&db, workspace).index.clone();
+    let index = index_snapshot(&db, workspace).clone();
     let mut targets = mcfunction_analysis(&db, main)
         .function_references()
         .iter()
@@ -1586,7 +1588,7 @@ fn thin_lookups_ignore_body_edits_and_offline_contexts_share_command_semantics()
         false,
     );
     let workspace = workspace(db.write(), vec![file, spawn]);
-    let index = index_snapshot(&db, workspace).index.clone();
+    let index = index_snapshot(&db, workspace).clone();
     let active = crate::BedrockProjectFile {
         path: file.path(&db).clone(),
         source: file.revision(&db).clone(),
@@ -1742,7 +1744,7 @@ fn resolved_texture_and_pack_queries_survive_body_edits_and_track_catalogs() {
     );
     let group = pack_feature_group(&db, workspace, block.path(&db)).clone();
     let groups = pack_feature_groups(&db, workspace).clone();
-    let snapshot = index_snapshot(&db, workspace).index.clone();
+    let snapshot = index_snapshot(&db, workspace).clone();
     assert_eq!(
         cache.values,
         snapshot.lightning_cache_data_for("block", None, None)
@@ -1782,10 +1784,7 @@ fn resolved_texture_and_pack_queries_survive_body_edits_and_track_catalogs() {
     );
     assert_eq!(cache, cache_data(&db, workspace, "block", None, None));
     assert!(same(&entry, &rows(&db, workspace)[block.path(&db)]));
-    assert!(Arc::ptr_eq(
-        &snapshot,
-        &index_snapshot(&db, workspace).index
-    ));
+    assert!(Arc::ptr_eq(&snapshot, index_snapshot(&db, workspace)));
     assert_eq!(group, pack_feature_group(&db, workspace, block.path(&db)));
     assert_eq!(&groups, pack_feature_groups(&db, workspace));
     catalog.set_revision(
@@ -1920,14 +1919,14 @@ fn an_edit_reads_only_its_file_and_keeps_every_other_table() {
     let workspace = workspace(db.write(), files.clone());
     assert_matches_fresh(&db, workspace);
     let before = rows(&db, workspace);
-    let index = Arc::clone(&index_snapshot(&db, workspace).index);
+    let index = Arc::clone(index_snapshot(&db, workspace));
     let paths = Arc::clone(&workspace.state(&db).facts.paths);
     let parsed = Arc::clone(json_parse(&db, files[71]).document());
 
     edited.set_revision(db.write(), block("demo:renamed", "one").into());
     assert_eq!(replaced(&before, &db, workspace), [path]);
     assert!(Arc::ptr_eq(&parsed, json_parse(&db, files[71]).document()));
-    let next = &index_snapshot(&db, workspace).index;
+    let next = index_snapshot(&db, workspace);
     assert!(!Arc::ptr_eq(&index, next));
     assert!(Arc::ptr_eq(&index.translations, &next.translations));
     assert!(Arc::ptr_eq(&paths, &workspace.state(&db).facts.paths));
@@ -2131,13 +2130,13 @@ fn catalog_language_and_new_file_edits_touch_only_what_they_change() {
 
     // A translation's text. No row holds one.
     let before = rows(&db, workspace);
-    let index = Arc::clone(&index_snapshot(&db, workspace).index);
+    let index = Arc::clone(index_snapshot(&db, workspace));
     let paths = Arc::clone(&workspace.state(&db).facts.paths);
     lang.set_revision(db.write(), lang_text.replace("Zero", "Nought").into());
     assert!(replaced(&before, &db, workspace)
         .iter()
         .all(|path| path == "RP/texts/en_US.lang"));
-    let next = &index_snapshot(&db, workspace).index;
+    let next = index_snapshot(&db, workspace);
     assert!(Arc::ptr_eq(&paths, &workspace.state(&db).facts.paths));
     assert!(Arc::ptr_eq(
         &index.custom_components,
@@ -2172,7 +2171,7 @@ fn dropped_branches_leave_nothing_in_the_database_they_came_from() {
     let file = SourceFile::new(db.write(), COMMANDS.into(), "say master".into(), false);
     let workspace = workspace(db.write(), vec![file]);
     let master = commands(&db, file);
-    let index = Arc::clone(&index_snapshot(&db, workspace).index);
+    let index = Arc::clone(index_snapshot(&db, workspace));
     let mut held = Vec::new();
     for i in 0..50 {
         let mut branch = db.clone();
@@ -2189,7 +2188,7 @@ fn dropped_branches_leave_nothing_in_the_database_they_came_from() {
         assert!(held.iter().all(|document| document.upgrade().is_none()));
         assert!(master.ptr_eq(&commands(&db, file)));
     }
-    assert!(Arc::ptr_eq(&index, &index_snapshot(&db, workspace).index));
+    assert!(Arc::ptr_eq(&index, index_snapshot(&db, workspace)));
 }
 
 #[test]
@@ -2302,7 +2301,7 @@ fn snapshots_and_branches_keep_their_own_answers() {
     });
     let workspace = workspace(db.write(), files.to_vec());
     let active = Arc::clone(&active_schema_context(&db, workspace, files[0]).context);
-    let index = Arc::clone(&index_snapshot(&db, workspace).index);
+    let index = Arc::clone(index_snapshot(&db, workspace));
     let snapshot = db.clone();
     assert!(Arc::ptr_eq(
         &active,
@@ -2325,13 +2324,10 @@ fn snapshots_and_branches_keep_their_own_answers() {
     assert_eq!(names(&snapshot), ["demo:one", "demo:two"]);
     // The snapshot of the same sources shares what the other derived.
     assert!(Arc::ptr_eq(
-        &index_snapshot(&unread, workspace).index,
-        &index_snapshot(&db, workspace).index
+        index_snapshot(&unread, workspace),
+        index_snapshot(&db, workspace)
     ));
-    assert!(Arc::ptr_eq(
-        &index,
-        &index_snapshot(&snapshot, workspace).index
-    ));
+    assert!(Arc::ptr_eq(&index, index_snapshot(&snapshot, workspace)));
     for db in [&db, &unread, &right, &snapshot] {
         assert_matches_fresh(db, workspace);
     }
@@ -2359,11 +2355,11 @@ fn a_clone_that_indexes_in_the_background_answers_for_the_live_database() {
             while warm_index_stage(&reader, workspace, stage) {
                 stage += 1;
             }
-            Arc::clone(&index_snapshot(&reader, workspace).index)
+            Arc::clone(index_snapshot(&reader, workspace))
         })
         .join()
         .unwrap();
-        assert!(Arc::ptr_eq(&index, &index_snapshot(&db, workspace).index));
+        assert!(Arc::ptr_eq(&index, index_snapshot(&db, workspace)));
         file.set_revision(db.write(), entity(&format!("demo:r{round}")).into());
         assert_matches_fresh(&db, workspace);
     }
@@ -2391,7 +2387,7 @@ fn replacing_a_project_keeps_shared_facts_and_drops_foreign_ones() {
         ..Default::default()
     };
     let before = rows(&db, workspace);
-    let index = Arc::clone(&index_snapshot(&db, workspace).index);
+    let index = Arc::clone(index_snapshot(&db, workspace));
     let members = workspace.membership_generation(&db);
 
     // The same project again.
@@ -2414,7 +2410,7 @@ fn replacing_a_project_keeps_shared_facts_and_drops_foreign_ones() {
 
     // Mostly other files, another pack and another root with equal pack
     // roots each release the old project at once.
-    let held = Arc::downgrade(&index_snapshot(&db, workspace).index);
+    let held = Arc::downgrade(index_snapshot(&db, workspace));
     let other: Vec<_> = (0..200)
         .map(|i| {
             let path = format!("BP/blocks/b{i:03}.json");
@@ -2425,12 +2421,12 @@ fn replacing_a_project_keeps_shared_facts_and_drops_foreign_ones() {
     assert!(held.upgrade().is_none());
     assert_matches_fresh(&db, workspace);
 
-    let held = Arc::downgrade(&index_snapshot(&db, workspace).index);
+    let held = Arc::downgrade(index_snapshot(&db, workspace));
     workspace.set_behavior_pack(db.write(), Some("Other".into()));
     assert!(held.upgrade().is_none());
     assert_matches_fresh(&db, workspace);
 
-    let held = Arc::downgrade(&index_snapshot(&db, workspace).index);
+    let held = Arc::downgrade(index_snapshot(&db, workspace));
     let members = workspace.membership_generation(&db);
     workspace.set_root_uri(db.write(), "file:///elsewhere".into());
     assert!(held.upgrade().is_none());
@@ -2478,7 +2474,7 @@ fn files_that_trade_paths_keep_translation_uses_right() {
     workspace.set_namespace(db.write(), Some("demo".into()));
     workspace.set_built(db.write(), Some(true));
     let unused = |db: &IndexDatabase| -> Vec<String> {
-        let index = &index_snapshot(db, workspace).index;
+        let index = index_snapshot(db, workspace);
         let names = index.unreferenced_translations().iter();
         names.map(str::to_owned).collect()
     };
@@ -2613,7 +2609,7 @@ fn a_new_generator_may_use_every_translation() {
     let workspace = workspace(db.write(), vec![lang]);
     workspace.set_namespace(db.write(), Some("demo".into()));
     let unused = |db: &IndexDatabase| {
-        let index = &index_snapshot(db, workspace).index;
+        let index = index_snapshot(db, workspace);
         index.unreferenced_translations().iter().count()
     };
     assert_eq!(unused(&db), 1);
@@ -2971,9 +2967,11 @@ fn a_broken_file_keeps_its_names_until_it_is_valid_again() {
     let file = SourceFile::new(db.write(), path.into(), entity("demo:cow").into(), true);
     let workspace = workspace(db.write(), vec![file]);
     let names = |db: &IndexDatabase| {
-        let mut data = index_snapshot(db, workspace)
-            .index
-            .lightning_cache_data_for("entity", None, Some("identifier"));
+        let mut data = index_snapshot(db, workspace).lightning_cache_data_for(
+            "entity",
+            None,
+            Some("identifier"),
+        );
         data.remove("identifier").unwrap_or_default()
     };
     assert_eq!(names(&db), ["demo:cow"]);
