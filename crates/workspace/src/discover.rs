@@ -284,7 +284,7 @@ pub async fn discover_pack_files_with_exclusions(
         exclusions.retain(|output| overlaps_pack(output, config));
     }
     let key = walk_key(config, excluded.ignore(), &pruned, &exclusions);
-    remembered_walk(fs, "pack-files", &key, config, &pruned, async {
+    remembered_walk(fs, "pack-files", &key, async {
         walk_source_files(fs, config, excluded, &pruned).await
     })
     .await
@@ -316,36 +316,59 @@ fn overlaps_pack(output: &str, config: &ProjectConfig) -> bool {
     })
 }
 
+/// The pack files found, and the folders to look at to know they still are all;
+/// see [`salp_fs::Walk::folders`].
+#[derive(Default)]
+struct PackWalk {
+    files: Vec<Utf8PathBuf>,
+    folders: Option<Vec<(Utf8PathBuf, u128)>>,
+}
+
 async fn walk_source_files(
     fs: &(impl ProjectFs + ?Sized),
     config: &ProjectConfig,
     excluded: &SourceExclusions,
     pruned: &[&str],
-) -> Result<Vec<Utf8PathBuf>, DiscoverError> {
+) -> Result<PackWalk, DiscoverError> {
     let excluded_ref = excluded;
     let pruned_ref = pruned;
     let per_pack = try_join_all(config.packs.values().map(|pack_path| async move {
         let root = Utf8Path::new(pack_path);
-        if salp_fs::is_pruned_directory(root, pruned_ref) || !fs.exists(root).await? {
-            return Ok::<Vec<Utf8PathBuf>, DiscoverError>(Vec::new());
+        if salp_fs::is_pruned_directory(root, pruned_ref) {
+            return Ok::<_, DiscoverError>(PackWalk {
+                files: Vec::new(),
+                folders: Some(Vec::new()),
+            });
         }
+        if !fs.exists(root).await? {
+            return Ok(PackWalk::default());
+        }
+        let walk = fs.walk_files_with_identity(root, pruned_ref).await?;
         let mut pack_files = Vec::new();
-        for file in fs.walk_files_with_identity(root, pruned_ref).await? {
+        for file in walk.files {
             if !has_ignored_component(&file.path) && !excluded_ref.contains_file(&file) {
                 pack_files.push(canonical_path(file.path));
             }
         }
-        Ok(pack_files)
+        Ok(PackWalk {
+            files: pack_files,
+            folders: walk.folders,
+        })
     }))
     .await?;
-    let total = per_pack.iter().map(Vec::len).sum();
+    let total = per_pack.iter().map(|pack| pack.files.len()).sum();
     let mut files = Vec::with_capacity(total);
-    for pack_files in per_pack {
-        files.extend(pack_files);
+    let mut folders = Some(Vec::new());
+    for pack in per_pack {
+        files.extend(pack.files);
+        folders = folders.zip(pack.folders).map(|(mut all, folders)| {
+            all.extend(folders);
+            all
+        });
     }
     files.sort_by(|left, right| PathStr::new(left.as_str()).cmp(PathStr::new(right.as_str())));
     files.dedup();
-    Ok(files)
+    Ok(PackWalk { files, folders })
 }
 
 /// Drive two futures concurrently without adding a `futures-util` dependency to
@@ -519,9 +542,7 @@ async fn remembered_walk(
     fs: &(impl ProjectFs + ?Sized),
     name: &str,
     key: &str,
-    config: &ProjectConfig,
-    pruned: &[&str],
-    walk: impl std::future::Future<Output = Result<Vec<Utf8PathBuf>, DiscoverError>>,
+    walk: impl std::future::Future<Output = Result<PackWalk, DiscoverError>>,
 ) -> Result<Vec<Utf8PathBuf>, DiscoverError> {
     let path = walk_record_path(name);
     let record = fs
@@ -541,16 +562,18 @@ async fn remembered_walk(
         }
     }
     let started = now_ns();
-    let files = walk.await?;
-    if let Some(started) = started {
-        let folders = match trusted_folders(fs, config, pruned, started).await {
-            Some(folders) if folder_times_follow_entries(fs).await => Some(folders),
-            _ => None,
-        };
-        if let Some(folders) = folders {
+    let PackWalk { files, folders } = walk.await?;
+    if let (Some(started), Some(folders)) = (started, folders) {
+        let settled = folders
+            .iter()
+            .all(|(_, modified)| modified.saturating_add(RACY_MARGIN_NS) < started);
+        if settled && folder_times_follow_entries(fs).await {
             let record = WalkRecord {
                 key: key.to_owned(),
-                folders,
+                folders: folders
+                    .into_iter()
+                    .map(|(path, modified)| (canonical_path(path).into_string(), modified))
+                    .collect(),
                 files: files.iter().map(|path| path.to_string()).collect(),
             };
             if let Ok(bytes) = serde_json::to_vec(&(WALK_RECORD_VERSION, record)) {
@@ -617,69 +640,6 @@ async fn folders_unchanged(fs: &(impl ProjectFs + ?Sized), record: &WalkRecord) 
                 .as_ref()
                 .is_some_and(|found| found.is_dir && found.modified_ns == Some(*modified))
         })
-}
-
-/// Every folder under the pack roots and its modification time, when all of
-/// them exist and are older than `started` by the margin.
-async fn trusted_folders(
-    fs: &(impl ProjectFs + ?Sized),
-    config: &ProjectConfig,
-    pruned: &[&str],
-    started: u128,
-) -> Option<Vec<(String, u128)>> {
-    let mut pending = config
-        .packs
-        .values()
-        .map(|root| Utf8PathBuf::from(canonical_path_str(root.trim_end_matches('/')).as_ref()))
-        .filter(|root| !salp_fs::is_pruned_directory(root, pruned))
-        .collect::<Vec<_>>();
-    let mut folders = Vec::new();
-    while let Some(folder) = pending.pop() {
-        let found = fs
-            .metadata(&folder)
-            .await
-            .ok()
-            .filter(|found| found.is_dir)?;
-        let modified = found
-            .modified_ns
-            .filter(|modified| modified.saturating_add(RACY_MARGIN_NS) < started)?;
-        // A folder's time doesn't follow what its links point to: a link to
-        // nothing is left out of listings until its target appears, and a
-        // link can loop back to a parent. Such walks aren't remembered.
-        if fs
-            .native_root()
-            .is_some_and(|root| has_link(&root.join(folder.as_str())))
-        {
-            return None;
-        }
-        pending.extend(
-            fs.read_dir(&folder)
-                .await
-                .ok()?
-                .into_iter()
-                .filter(|entry| entry.is_dir && !salp_fs::is_pruned_directory(&entry.path, pruned))
-                .map(|entry| entry.path),
-        );
-        folders.push((folder.to_string(), modified));
-    }
-    folders.sort();
-    folders.dedup();
-    Some(folders)
-}
-
-/// Whether `folder` holds a symbolic link (or, on Windows, a junction).
-fn has_link(folder: &std::path::Path) -> bool {
-    #[cfg(not(target_arch = "wasm32"))]
-    return std::fs::read_dir(folder).is_ok_and(|entries| {
-        entries
-            .filter_map(Result::ok)
-            .any(|entry| entry.file_type().is_ok_and(|kind| kind.is_symlink()))
-    });
-    #[cfg(target_arch = "wasm32")]
-    {
-        let _ = folder;
-        false
-    }
 }
 
 /// Wall-clock nanoseconds, where the host has a clock files are stamped by.
@@ -1007,7 +967,8 @@ pub async fn discover_search_files_with_ignore(
 ) -> Result<Vec<WalkFile>, FsError> {
     let mut files = fs
         .walk_files_with_identity(Utf8Path::new(""), &ignore.prune_rules())
-        .await?;
+        .await?
+        .files;
     files.retain(|file| !has_ignored_component(&file.path) && !ignore.excludes(&file.path));
     Ok(files)
 }
@@ -1936,6 +1897,21 @@ mod tests {
                 .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             self.inner.read_dir(path)
         }
+
+        /// The walk lists each of its folders once.
+        fn walk_files_with_identity<'a>(
+            &'a self,
+            root: &'a Utf8Path,
+            ignored: &'a [&'a str],
+        ) -> salp_fs::FsFuture<'a, salp_fs::Walk> {
+            Box::pin(async move {
+                let walk = self.inner.walk_files_with_identity(root, ignored).await?;
+                let folders = walk.folders.as_ref().map_or(0, Vec::len);
+                self.count
+                    .fetch_add(folders, std::sync::atomic::Ordering::Relaxed);
+                Ok(walk)
+            })
+        }
     }
 
     fn age(path: &std::path::Path) {
@@ -1978,6 +1954,9 @@ mod tests {
             count: Default::default(),
         };
         let listed = |fs: &Listings| fs.count.swap(0, std::sync::atomic::Ordering::Relaxed);
+        discover_pack_files(&fs, &config).await.unwrap();
+        // The packs' three folders, each once.
+        assert_eq!(listed(&fs), 3);
         for _ in 0..2 {
             let packs = discover_pack_files(&fs, &config).await.unwrap();
             let sources = discover_source_files(&fs, &config).await.unwrap();
@@ -2044,6 +2023,30 @@ mod tests {
 
     #[cfg(feature = "native")]
     #[tokio::test]
+    async fn a_draft_and_its_project_never_share_a_remembered_walk() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(dir.path().join("BP/entities")).unwrap();
+        std::fs::write(dir.path().join("BP/entities/a.json"), b"{}").unwrap();
+        age(&dir.path().join("BP"));
+        let config = parse_project_config(r#"{"name":"t","packs":{"behaviorPack":"BP"}}"#).unwrap();
+        let project: std::sync::Arc<dyn ProjectFs> =
+            std::sync::Arc::new(salp_fs::NativeFs::new(dir.path()));
+        let draft = crate::draft::DraftFs::new(project.clone(), "a");
+        draft.create("Test", None).await.unwrap();
+        let added = Utf8Path::new("BP/entities/b.json");
+        draft.write(added, b"{}").await.unwrap();
+        for _ in 0..2 {
+            let files = discover_pack_files(project.as_ref(), &config)
+                .await
+                .unwrap();
+            assert_eq!(files, ["BP/entities/a.json"]);
+            let files = discover_pack_files(&draft, &config).await.unwrap();
+            assert_eq!(files, ["BP/entities/a.json", "BP/entities/b.json"]);
+        }
+    }
+
+    #[cfg(feature = "native")]
+    #[tokio::test]
     async fn outputs_outside_the_packs_share_a_remembered_walk() {
         let dir = tempfile::tempdir().unwrap();
         let folder = dir.path().join("BP/entities");
@@ -2093,6 +2096,20 @@ mod tests {
                     found.modified_ns = Some(1);
                 }
                 Ok(found)
+            })
+        }
+
+        fn walk_files_with_identity<'a>(
+            &'a self,
+            root: &'a Utf8Path,
+            ignored: &'a [&'a str],
+        ) -> salp_fs::FsFuture<'a, salp_fs::Walk> {
+            Box::pin(async move {
+                let mut walk = self.0.walk_files_with_identity(root, ignored).await?;
+                for (_, modified) in walk.folders.iter_mut().flatten() {
+                    *modified = 1;
+                }
+                Ok(walk)
             })
         }
     }

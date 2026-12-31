@@ -1020,7 +1020,7 @@ impl ProjectFs for HeldTexts {
         &'a self,
         root: &'a Utf8Path,
         ignored: &'a [&'a str],
-    ) -> FsFuture<'a, Vec<salp_fs::WalkFile>> {
+    ) -> FsFuture<'a, salp_fs::Walk> {
         self.inner.walk_files_with_identity(root, ignored)
     }
 }

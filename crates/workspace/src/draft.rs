@@ -25,7 +25,7 @@ use futures_util::lock::Mutex;
 use salp_fs::layout::{is_internal, DRAFTS_DIR};
 use salp_fs::{
     is_within, project_child, DirEntry, FsError, FsFuture, FsMetadata, PathKey, PathMapExt,
-    PathSubtreeExt, ProjectFs, WalkFile,
+    PathSubtreeExt, ProjectFs, Walk, WalkFile,
 };
 use serde::{Deserialize, Serialize};
 
@@ -2016,13 +2016,17 @@ impl ProjectFs for DraftFs {
         &'a self,
         root: &'a Utf8Path,
         ignored: &'a [&'a str],
-    ) -> FsFuture<'a, Vec<WalkFile>> {
+    ) -> FsFuture<'a, Walk> {
         Box::pin(async move {
             if is_internal(root.as_str()) {
                 return self.base.walk_files_with_identity(root, ignored).await;
             }
             self.ready().await?;
-            let mut files = self.base.walk_files_with_identity(root, ignored).await?;
+            let mut files = self
+                .base
+                .walk_files_with_identity(root, ignored)
+                .await?
+                .files;
             let fresh = self.overlay_walk(root, ignored, &mut files, |file| &file.path);
             if !fresh.is_empty() {
                 // A draft's new files can live under a link to generated output.
@@ -2043,7 +2047,11 @@ impl ProjectFs for DraftFs {
                 }
                 files.sort_by(|a, b| a.path.cmp(&b.path));
             }
-            Ok(files)
+            // The draft's own files don't change the times of the project's folders.
+            Ok(Walk {
+                files,
+                folders: None,
+            })
         })
     }
 }

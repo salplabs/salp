@@ -850,7 +850,7 @@ impl ProjectFs for SourceFs {
         &'a self,
         root: &'a Utf8Path,
         ignored: &'a [&'a str],
-    ) -> FsFuture<'a, Vec<salp_fs::WalkFile>> {
+    ) -> FsFuture<'a, salp_fs::Walk> {
         self.inner.walk_files_with_identity(root, ignored)
     }
     fn walk_files_filtered<'a>(
@@ -1155,7 +1155,7 @@ mod tests {
                 &'a self,
                 root: &'a Utf8Path,
                 ignored: &'a [&'a str],
-            ) -> FsFuture<'a, Vec<salp_fs::WalkFile>> {
+            ) -> FsFuture<'a, salp_fs::Walk> {
                 self.0.walk_files_with_identity(root, ignored)
             }
             fn canonicalize_batch<'a>(

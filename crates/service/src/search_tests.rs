@@ -799,7 +799,7 @@ async fn missing_output_roots_follow_the_volume_case_rules() {
         .walk_files_with_identity(Utf8Path::new(""), &[])
         .await
         .unwrap();
-    let file = walk.iter().find(|file| file.path == path).unwrap();
+    let file = walk.files.iter().find(|file| file.path == path).unwrap();
     assert_eq!(
         excluded.contains_search_file(
             file,

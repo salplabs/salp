@@ -6,8 +6,8 @@ use std::sync::Arc;
 
 use camino::{Utf8Path, Utf8PathBuf};
 use salp_fs::{
-    DirEntry, FileRead, FsError, FsFuture, FsMetadata, ProjectFs, SharedRead, SharedSource,
-    WalkFile, WriteLock,
+    DirEntry, FileRead, FsError, FsFuture, FsMetadata, ProjectFs, SharedRead, SharedSource, Walk,
+    WriteLock,
 };
 
 use crate::workspace_sources::WorkspaceRoots;
@@ -241,7 +241,7 @@ impl ProjectFs for ReportedFs {
         &'a self,
         root: &'a Utf8Path,
         ignored: &'a [&'a str],
-    ) -> FsFuture<'a, Vec<WalkFile>> {
+    ) -> FsFuture<'a, Walk> {
         self.inner.walk_files_with_identity(root, ignored)
     }
 }

@@ -4,7 +4,7 @@ use camino::{Utf8Path, Utf8PathBuf};
 use tokio::fs;
 
 use crate::path_util::{project_child, project_path};
-use crate::{DirEntry, FsError, FsFuture, FsMetadata, ProjectFs, WalkFile};
+use crate::{DirEntry, FsError, FsFuture, FsMetadata, ProjectFs, Walk, WalkFile};
 
 /// Native filesystem rooted at `root`. Relative paths are resolved under it.
 ///
@@ -412,11 +412,13 @@ impl NativeFs {
         root: &Utf8Path,
         ignored: &[&str],
         identities: bool,
-    ) -> Result<Vec<WalkFile>, FsError> {
+    ) -> Result<Walk, FsError> {
         let full = self.resolve(root)?;
         let metadata = match std::fs::metadata(&full) {
             Ok(metadata) => metadata,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                return Ok(Walk::default())
+            }
             Err(error) => return Err(FsError::from_io(root.to_owned(), "read", error)),
         };
         // Scoped to this walk: do not cache roots across directory replacement
@@ -432,7 +434,7 @@ impl NativeFs {
                 .map(project_path)
         };
         if !metadata.is_dir() {
-            return Ok(vec![WalkFile {
+            let file = WalkFile {
                 path: root.to_owned(),
                 physical: identities
                     .then(|| {
@@ -441,9 +443,14 @@ impl NativeFs {
                             .and_then(|physical| identity(&physical))
                     })
                     .flatten(),
-            }]);
+            };
+            return Ok(Walk {
+                files: vec![file],
+                folders: None,
+            });
         }
         let mut files = Vec::new();
+        let mut folders = identities.then(Vec::new);
         let mut level = vec![WalkDirectory {
             path: root.to_owned(),
             physical: None,
@@ -461,15 +468,21 @@ impl NativeFs {
                 parallel_map(&level, visit)
             };
             let mut next = Vec::new();
-            for found in visits {
-                let (found, directories) = found?;
-                files.extend(found);
-                next.extend(directories);
+            for (directory, visit) in level.iter().zip(visits) {
+                let visit = visit?;
+                match (&mut folders, visit.modified_ns) {
+                    (Some(folders), Some(modified)) => {
+                        folders.push((directory.path.clone(), modified));
+                    }
+                    _ => folders = None,
+                }
+                files.extend(visit.files);
+                next.extend(visit.directories);
             }
             level = next;
         }
         files.sort_by(|a, b| a.path.cmp(&b.path));
-        Ok(files)
+        Ok(Walk { files, folders })
     }
 
     /// The files and directories directly in one directory of a walk.
@@ -479,16 +492,13 @@ impl NativeFs {
         ignored: &[&str],
         identities: bool,
         identity: &impl Fn(&Path) -> Option<Utf8PathBuf>,
-    ) -> Result<(Vec<WalkFile>, Vec<WalkDirectory>), FsError> {
-        let mut files = Vec::new();
-        let mut directories = Vec::new();
+    ) -> Result<Visit, FsError> {
+        let mut visit = Visit::default();
         let physical = match &directory.physical {
             Some(path) => path.clone(),
             None => match std::fs::canonicalize(self.resolve(&directory.path)?) {
                 Ok(path) => path,
-                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-                    return Ok((files, directories))
-                }
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(visit),
                 Err(error) => {
                     return Err(FsError::from_io(
                         directory.path.clone(),
@@ -501,20 +511,24 @@ impl NativeFs {
         // Linked packages may live outside the project. Keep aliases, but
         // suppress cycles only along this traversal branch.
         if directory.ancestors.contains(&physical) {
-            return Ok((files, directories));
+            return Ok(visit);
         }
         let mut ancestors = directory.ancestors.clone();
         ancestors.push(physical.clone());
         let directory_identity = identity(&physical);
         let read_error = |error| FsError::from_io(directory.path.clone(), "read directory", error);
+        if identities {
+            // Before listing, so a change meanwhile gives the folder another time.
+            visit.modified_ns = std::fs::metadata(&physical)
+                .ok()
+                .and_then(|metadata| fs_metadata(&metadata).modified_ns);
+        }
         // Sorting names first keeps each directory's output ordered, so the
         // final path sort merges runs instead of comparing full paths for
         // every unordered entry.
         let entries = match std::fs::read_dir(&physical) {
             // Deleted since it was found, as above.
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-                return Ok((files, directories))
-            }
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(visit),
             entries => entries.map_err(read_error)?,
         };
         let mut entries = entries
@@ -533,6 +547,9 @@ impl NativeFs {
                 .file_type()
                 .map_err(|error| FsError::from_io(path.clone(), "read directory", error))?;
             let is_symlink = kind.is_symlink();
+            if is_symlink {
+                visit.modified_ns = None;
+            }
             let is_dir = if is_symlink {
                 match std::fs::metadata(entry.path()) {
                     Ok(metadata) => metadata.is_dir(),
@@ -548,7 +565,7 @@ impl NativeFs {
                     directory.path.as_str().is_empty() || directory.path == ".",
                     ignored,
                 ) {
-                    directories.push(WalkDirectory {
+                    visit.directories.push(WalkDirectory {
                         path,
                         physical: (!is_symlink).then(|| physical.join(name)),
                         ancestors: ancestors.clone(),
@@ -568,10 +585,10 @@ impl NativeFs {
                         .as_ref()
                         .map(|directory| project_child(directory, name))
                 };
-                files.push(WalkFile { path, physical });
+                visit.files.push(WalkFile { path, physical });
             }
         }
-        Ok((files, directories))
+        Ok(visit)
     }
 
     fn walk<'a>(
@@ -579,7 +596,7 @@ impl NativeFs {
         root: &'a Utf8Path,
         ignored: &'a [&'a str],
         identities: bool,
-    ) -> FsFuture<'a, Vec<WalkFile>> {
+    ) -> FsFuture<'a, Walk> {
         Box::pin(async move {
             let fs = self.clone();
             let root = root.to_owned();
@@ -613,6 +630,15 @@ struct WalkDirectory {
     physical: Option<PathBuf>,
     /// The physical directories this one was reached through.
     ancestors: Vec<PathBuf>,
+}
+
+/// What one directory of a walk holds.
+#[derive(Default)]
+struct Visit {
+    files: Vec<WalkFile>,
+    directories: Vec<WalkDirectory>,
+    /// `None` if the time doesn't tell whether a walk would find the same here.
+    modified_ns: Option<u128>,
 }
 
 /// Map items on a few threads, keeping their order.
@@ -1193,6 +1219,7 @@ impl ProjectFs for NativeFs {
             Ok(self
                 .walk(root, ignored_directory_names, false)
                 .await?
+                .files
                 .into_iter()
                 .map(|file| file.path)
                 .collect())
@@ -1203,7 +1230,7 @@ impl ProjectFs for NativeFs {
         &'a self,
         root: &'a Utf8Path,
         ignored_directory_names: &'a [&'a str],
-    ) -> FsFuture<'a, Vec<WalkFile>> {
+    ) -> FsFuture<'a, Walk> {
         self.walk(root, ignored_directory_names, true)
     }
 
@@ -1693,8 +1720,8 @@ mod tests {
             ancestors: Vec::new(),
         };
         let visited = NativeFs::new(&root).visit_directory(&gone, &[], false, &|_| None);
-        let (files, directories) = visited.unwrap();
-        assert!(files.is_empty() && directories.is_empty());
+        let visit = visited.unwrap();
+        assert!(visit.files.is_empty() && visit.directories.is_empty());
     }
 
     #[tokio::test]
@@ -1914,10 +1941,13 @@ mod tests {
             ]
             .map(Utf8PathBuf::from)
         );
-        let files = fs
+        let walk = fs
             .walk_files_with_identity(Utf8Path::new(""), &[".pnpm"])
             .await
             .unwrap();
+        // Nothing tells when a folder behind a link changes.
+        assert_eq!(walk.folders, None);
+        let files = walk.files;
         assert_eq!(
             files.iter().map(|file| &file.path).collect::<Vec<_>>(),
             paths.iter().collect::<Vec<_>>()
@@ -1946,8 +1976,8 @@ mod tests {
         let fs = NativeFs::new(&root);
         let path = Utf8Path::new("source.json");
         assert_eq!(
-            fs.walk_files_with_identity(path, &[]).await.unwrap(),
-            vec![WalkFile {
+            fs.walk_files_with_identity(path, &[]).await.unwrap().files,
+            [WalkFile {
                 path: path.to_owned(),
                 physical: Some(path.to_owned()),
             }]
@@ -1956,6 +1986,7 @@ mod tests {
             .walk_files_with_identity(Utf8Path::new("missing"), &[])
             .await
             .unwrap()
+            .files
             .is_empty());
         assert!(fs
             .walk_files_with_identity(Utf8Path::new("../outside"), &[])
@@ -2323,7 +2354,7 @@ mod tests {
             assert_eq!(files, [manifest]);
         }
         let files = fs.walk_files_with_identity(Utf8Path::new(""), &[]).await;
-        let physical = files.unwrap()[0].physical.clone().unwrap();
+        let physical = files.unwrap().files[0].physical.clone().unwrap();
         assert_eq!(physical.as_str(), manifest);
         let paths = [Utf8PathBuf::from(manifest)];
         let canonical = fs.canonicalize(&paths[0]).await.unwrap();

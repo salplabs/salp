@@ -501,19 +501,34 @@ pub trait ProjectFs: Send + Sync {
         &'a self,
         root: &'a Utf8Path,
         ignored_directory_names: &'a [&'a str],
-    ) -> FsFuture<'a, Vec<WalkFile>> {
+    ) -> FsFuture<'a, Walk> {
         Box::pin(async move {
             let paths = self
                 .walk_files_filtered(root, ignored_directory_names)
                 .await?;
             let physicals = self.canonicalize_batch(&paths).await?;
-            Ok(paths
+            let files = paths
                 .into_iter()
                 .zip(physicals)
                 .map(|(path, physical)| WalkFile { path, physical })
-                .collect())
+                .collect();
+            Ok(Walk {
+                files,
+                folders: None,
+            })
         })
     }
+}
+
+/// The files [`ProjectFs::walk_files_with_identity`] found, sorted by path.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct Walk {
+    pub files: Vec<WalkFile>,
+    /// Every folder the walk listed, with its modification time from just
+    /// before. While all of them stay, another walk finds the same files.
+    /// `None` where that isn't so: some time is unknown, or there is a link,
+    /// whose folder keeps its time when something changes behind it.
+    pub folders: Option<Vec<(Utf8PathBuf, u128)>>,
 }
 
 /// An authored file path and its physical location at discovery time.

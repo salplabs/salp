@@ -570,6 +570,7 @@ impl BuildHost {
             .source_fs
             .walk_files_with_identity(directory, &pruned)
             .await?
+            .files
             .into_iter()
             .filter(|file| !self.exclusions.contains_file(file))
             .map(|file| file.path)
