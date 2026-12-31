@@ -373,19 +373,6 @@ function StudioViewport(props: { runtime: SpatialRuntime }) {
         </Show>
       </ViewportSlot>
       <StudioStatus runtime={r} />
-      <Show when={s.notice[0]()}>
-        {notice => (
-          <div class="pointer-events-none absolute left-1/2 top-14 z-30 max-w-[min(32rem,calc(100%-2rem))] -translate-x-1/2">
-            <ViewportNotice
-              role="status"
-              icon={notice().tone === 'error' ? 'circle-alert' : 'check'}
-              tone={notice().tone === 'error' ? 'danger' : 'primary'}
-            >
-              {notice().message}
-            </ViewportNotice>
-          </div>
-        )}
-      </Show>
       {/* A jigsaw that assembled nothing says so itself and has no scene to wait for. */}
       <Show when={r.source.error() || (r.source.loading() && !r.jigsaw?.editor.assembly()?.error)}>
         <div class="pointer-events-none absolute inset-0 z-10 flex items-center justify-center p-4">

@@ -974,7 +974,7 @@ it.each([
     const parts = createPartActions({
       api,
       preview: f.runtime().preview,
-      selection: { setNotice: message => void notices.push(message) } as PartsSelection
+      selection: { tell: message => void notices.push(message) } as PartsSelection
     })
     const animationBefore = f.disk.get(animationPath)
     // Another file of the project already declares the open file's first choice.
@@ -1025,7 +1025,7 @@ it('adds a clip named after the entity to another open file', async () => {
   const parts = createPartActions({
     api,
     preview: f.runtime().preview,
-    selection: { setNotice: vi.fn() } as unknown as PartsSelection
+    selection: { tell: vi.fn() } as unknown as PartsSelection
   })
   expect(parts.clipItems().map(item => item.label)).toEqual(['Clip in test.animation.json'])
   vi.spyOn(exposed, 'identifiersOf').mockResolvedValue(['animation.other.idle'])

@@ -3,16 +3,20 @@ import { flush } from '@solidjs/signals'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { COLLAPSED, leftPin, NONE, rightPin, SELECTED } from '@salplabs/catena/graph'
 import { EVENT, GROUP } from '@salplabs/editor-flow'
+import { useToast } from '~/composables/useToast'
 import { flowMenu } from './flowMenu'
 import type { EditorDocument } from '@salplabs/pegea/document'
 import { FlowPane } from './flowPane'
 import { findPalette } from './flowPalettes'
 import { closeFlowPanes, ENTITY, offerSlots, openFlowPane } from './flowPaneFixture'
 
+const message = () => useToast().snapshot().at(-1)?.title
+
 beforeEach(() => {
   vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(null)
 })
 afterEach(() => {
+  useToast().clear()
   closeFlowPanes()
   vi.restoreAllMocks()
 })
@@ -282,7 +286,7 @@ describe('lists', () => {
     expect(json().components['minecraft:scale']).toEqual({ value: 1 })
     expect(pane.state.now.recent).toEqual(['minecraft:scale'])
     pane.addComponent('minecraft:scale', {}, { x: 5000, y: 5000 })
-    expect(pane.notice.now).toBeTruthy()
+    expect(message()).toBe('This component is there already')
   })
 
   describe('with components from the language server', () => {
@@ -561,7 +565,7 @@ describe('cards', () => {
     expect(json().events['demo:born'].add.component_groups).toEqual(['demo:young'])
     pane.edit(header('demo:born'))
     expect(pane.commitValue('demo:grown')).toBe(false)
-    expect(pane.notice.now).toBe('This name is taken.')
+    expect(message()).toBe('This name is taken')
   })
 
   it('copies a group into the same file under a free name', async () => {
@@ -783,7 +787,7 @@ describe('edits from somewhere else', () => {
     const before = entity.document.text.toString()
     remove.onSelect!()
     expect(entity.document.text.toString()).toBe(before)
-    expect(pane.notice.now).toContain('changed')
+    expect(message()).toContain('changed')
   })
 
   it('keeps its form while the text is broken', async () => {
@@ -853,7 +857,7 @@ describe('the menu of a group', () => {
     )
     const { pane, card, entity } = await openFlowPane(source)
     pane.addComponent('minecraft:scale', {}, here, card('demo:baby', GROUP))
-    expect(pane.notice.now).toContain('not an object')
+    expect(message()).toContain("can't have components")
     expect(entity.document.text.toString()).toBe(source)
   })
 })

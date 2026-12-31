@@ -8,6 +8,7 @@ import type { JsonPane } from '../../../../app/features/json-form/jsonPane'
 import { KeptPane } from '../../../../app/features/json-form/keptPane'
 import { createLifetime } from '../../../../app/runtime/owner'
 import { whenSettled } from '../../../../app/runtime/settled'
+import { useToast } from '../../../../app/composables/useToast'
 import type { EditorSession } from '../../../../app/workbench/editor/editorDefinitions'
 import type { EditorPaneRenderContext } from '../../../../app/workbench/editor/editorRegistry'
 import { createDocumentResource } from '../../../../app/workbench/resources/editorResources'
@@ -26,6 +27,7 @@ const geometry = rangeGeometry()
 beforeEach(geometry.install)
 const cleanups: (() => void)[] = []
 afterEach(() => {
+  useToast().clear()
   for (const cleanup of cleanups.splice(0).reverse()) cleanup()
   geometry.restore()
 })
@@ -203,10 +205,10 @@ describe('reference fields', () => {
   })
 
   it('reports missing definitions and ignores ordinary fields', async () => {
-    const { form, server, go, container } = await reference()
+    const { form, server, go } = await reference()
     go()
     server.answer(method, null)
-    await waitFor(() => expect(container.textContent).toContain('No definition found.'))
+    await waitFor(() => expect(useToast().snapshot().at(-1)?.title).toBe('No definition found'))
     form.reveal(form.tape.find('/enabled'))
     go()
     expect(server.methods().filter(m => m === method)).toHaveLength(1)

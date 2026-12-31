@@ -54,8 +54,6 @@ export type StudioPlacement = {
   clear: Box | null
 }
 
-export type StudioNotice = { id: number; message: string; tone: 'info' | 'error' }
-
 function isStudioTool(value: unknown): value is StudioToolId {
   return (
     typeof value === 'string' &&

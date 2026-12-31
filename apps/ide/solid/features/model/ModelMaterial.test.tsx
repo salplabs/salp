@@ -27,7 +27,7 @@ it('edits the material a short name stands for and says how it draws', async () 
   render(() => (
     <ModelMaterial
       preview={{ exposed } as unknown as ModelPreviewController}
-      selection={{ setNotice: vi.fn() } as unknown as PartsSelection}
+      selection={{ tell: vi.fn() } as unknown as PartsSelection}
       name="default"
     />
   ))

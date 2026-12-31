@@ -127,7 +127,6 @@ export function ModelEntitySetupCard(props: {
   api: ModelController
   preview: ModelPreviewController
   onClose: () => void
-  onNotice: (message: string | null) => void
   /** Show a block or attachable the studio just made, in its own Model Studio tab. */
   onOpenOwner: (path: string) => void
 }) {
@@ -182,7 +181,6 @@ export function ModelEntitySetupCard(props: {
         if ('error' in result) return setError(result.error)
         template?.apply()
         showTexture(result.texturePath)
-        props.onNotice(null)
         props.onClose()
         props.onOpenOwner(result.blockPath)
         return
@@ -197,7 +195,6 @@ export function ModelEntitySetupCard(props: {
         if ('error' in result) return setError(result.error)
         template?.apply()
         showTexture(result.texturePath)
-        props.onNotice(null)
         props.onClose()
         props.onOpenOwner(result.attachablePath)
         return
@@ -211,7 +208,6 @@ export function ModelEntitySetupCard(props: {
       if ('error' in result) return setError(result.error)
       template?.apply()
       showTexture(result.texturePath)
-      props.onNotice(null)
       props.onClose()
     } catch (cause) {
       // The template's PNG encoding can fail too; say so instead of only stopping.

@@ -149,7 +149,7 @@ export function ModelScripts(props: {
   const editable = () => exposed().canWriteProject()
   const filePath = () => exposed().entityOwnerPath() ?? undefined
   const edit = (change: (text: Jsonc) => Jsonc | null) =>
-    void exposed().editEntity(change).then(props.selection.setNotice)
+    void exposed().editEntity(change).then(props.selection.tell)
   const set = (path: DescriptionPath, value: unknown) =>
     edit(text => setDescriptionValue(text, path, value))
 

@@ -55,11 +55,8 @@ it('goes back to the text on Escape while the search still loads', () => {
   expect(view.hasFocus).toBe(true)
 })
 
-it('leaves the focus alone for a message, and where the user went before', () => {
-  const { view, panels } = setup()
-  panels.showMessage('Saved.', 'info')
-  flush()
-  expect(view.hasFocus).toBe(true)
+it('leaves the focus where the user went before', () => {
+  const { panels } = setup()
   const input = document.body.appendChild(document.createElement('input'))
   cleanups.push(() => input.remove())
   input.focus()

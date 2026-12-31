@@ -8,6 +8,7 @@ import { fileRow } from '~/workbench/codeEditor/fileRow'
 import type { CodeEditorInput } from '~/workbench/codeEditor/types'
 import type { EditorPaneHandle, SourcePosition } from '~/workbench/editor/editorRegistry'
 import type { DocumentResource } from '~/workbench/resources/editorResources'
+import { showMessage } from '~/utils/showMessage'
 import type { FormServer } from './formSchemas'
 import { JsonForm } from './jsonForm'
 import { jsonFormViewState, type JsonFormViewState } from './jsonFormViewState'
@@ -48,7 +49,7 @@ const NARROW = 600
 /** How many problems the tab remembers. Later ones are far below what anybody sees at first. */
 const MOST_PROBLEMS = 200
 
-const UNAVAILABLE = 'Definition lookup is unavailable.'
+const UNAVAILABLE = 'Definition lookup is unavailable'
 
 /** One open Visual Editor: the form of a file, and what the bars around it show and do. */
 export class JsonPane {
@@ -244,7 +245,7 @@ export class JsonPane {
       file.document !== document ||
       !client.connection.capabilities?.definitionProvider
     )
-      return this.json.warn('Definition', UNAVAILABLE)
+      return showMessage('json-form', UNAVAILABLE, 'warning')
     const entry = rows.entry[active]!
     const { signal } = (this.lookup = new AbortController())
     const version = (this.lookupVersion = document.version)
@@ -255,7 +256,7 @@ export class JsonPane {
       // The first character inside the quotes.
       const locations = await client.findDefinition(file, tape.start(entry) + 1, signal)
       if (!isCurrent()) return
-      if (!locations.length) return this.json.warn('Definition', 'No definition found.')
+      if (!locations.length) return showMessage('json-form', 'No definition found')
       const root = client.project.rootUri.replace(/\/?$/, '/')
       const choices = locations.map(({ uri, range }): DefinitionChoice => {
         const { title, location, detail } = fileRow(uri, root, range.start)
@@ -273,7 +274,7 @@ export class JsonPane {
       if (choices.length === 1) choices[0]!.open()
       else this.definitions.set(choices)
     } catch {
-      if (isCurrent()) this.json.warn('Definition', UNAVAILABLE)
+      if (isCurrent()) showMessage('json-form', UNAVAILABLE, 'warning')
     }
   }
 

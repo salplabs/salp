@@ -55,7 +55,7 @@ function setup() {
   render(() => (
     <ModelScripts
       preview={{ exposed } as unknown as ModelPreviewController}
-      selection={{ setNotice: vi.fn() } as unknown as PartsSelection}
+      selection={{ tell: vi.fn() } as unknown as PartsSelection}
     />
   ))
   return { scripts }

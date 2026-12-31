@@ -2,6 +2,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { onCleanup } from '@solidjs/signals'
 import type * as lsp from 'vscode-languageserver-protocol'
+import { useToast } from '~/composables/useToast'
 import { closeEditors, connectProject, openEditor, uriOf } from '../../../test/codeEditor'
 import { EditorDocument } from '@salplabs/pegea'
 import { retainReadonlyResourcePath } from '../resources/resourceAccess'
@@ -19,13 +20,20 @@ vi.mock('@salplabs/ui', async original => ({
     return (element: Element) => hints.set((trigger = element), props)
   }
 }))
-afterEach(closeEditors)
+afterEach(() => {
+  closeEditors()
+  useToast().clear()
+})
 
 const range = (line: number, from: number, to: number): lsp.Range => ({
   start: { line, character: from },
   end: { line, character: to }
 })
 const settle = () => new Promise(resolve => setTimeout(resolve))
+const messages = () =>
+  useToast()
+    .snapshot()
+    .map(({ title, description }) => (description ? `${title}: ${description}` : title))
 
 async function openCode(
   capabilities: lsp.ServerCapabilities,
@@ -48,7 +56,7 @@ async function openCode(
     shown,
     commands: shown.editor.commands,
     dialog,
-    messages: () => shown.panels?.messages.map(({ message }) => message) ?? [],
+    messages,
     answer: async (method: string, result: unknown) => {
       server.answer(method, result)
       await settle()
@@ -99,7 +107,7 @@ describe('renaming', () => {
     await answer('textDocument/prepareRename', { range: range(0, 1, 4), placeholder: 'cow' })
     shown.insert(2, 'x')
     await submit('pig')
-    expect(messages()).toEqual(['The symbol changed. Start the rename again.'])
+    expect(messages()).toEqual(['The symbol changed: Start the rename again.'])
     expect(server.methods()).not.toContain('textDocument/rename')
   })
 
@@ -238,7 +246,7 @@ describe('definitions and references', () => {
     preview()!.click()
     await settle()
     expect(preview()).toBeNull()
-    expect(messages()).toContain('The file changed. Find the definition again.')
+    expect(messages()).toContain('The file changed: Find the definition again.')
     expect(doc.text.toString()).toBe('new line\ntarget')
   })
 
@@ -258,7 +266,7 @@ describe('definitions and references', () => {
     await settle()
     expect(acquire).not.toHaveBeenCalled()
     expect(preview()).toBeNull()
-    expect(messages()).toContain('The file changed. Find the definition again.')
+    expect(messages()).toContain('The file changed: Find the definition again.')
   })
 
   it('releases a pending preview without opening the target after Escape', async () => {
@@ -467,7 +475,7 @@ describe('definitions and references', () => {
     })
 
     it('stays where it is if a match cannot be loaded, and goes past it', async () => {
-      const { project, messages, shown } = await peekAt(MATCHES, FILES)
+      const { project, messages } = await peekAt(MATCHES, FILES)
       const lost = async () => {
         next()
         await vi.waitFor(() => expect(messages()).toHaveLength(1))
@@ -476,8 +484,8 @@ describe('definitions and references', () => {
       }
       project.loadFile.mockResolvedValueOnce(null)
       await lost()
-      expect(messages()).toEqual(['Could not load the definition.'])
-      shown.editor.panels.dismissMessage(shown.panels!.messages[0]!.id)
+      expect(messages()).toEqual(['Could not load the definition'])
+      useToast().clear()
       expect(preview()!.contains(document.activeElement)).toBe(true)
       previous()
       await vi.waitFor(() => expect(header()).toContain('3 of 3'))
@@ -490,32 +498,15 @@ describe('definitions and references', () => {
       await vi.waitFor(() => expect(header()).toContain('3 of 3'))
     })
 
-    it('gives the keyboard back to where it was after a message', async () => {
-      const { shown } = await peekAt(MATCHES, FILES)
-      const { panels, view } = shown.editor
-      const dismiss = () => {
-        panels.showMessage('Something else failed.', 'error')
-        const button = document.body.appendChild(document.createElement('button'))
-        button.focus()
-        panels.dismissMessage(shown.panels!.messages[0]!.id)
-        button.remove()
-      }
-      dismiss()
-      expect(preview()!.contains(document.activeElement)).toBe(true)
-      view.focus()
-      dismiss()
-      expect(view.hasFocus).toBe(true)
-      expect(preview()!.contains(document.activeElement)).toBe(false)
-    })
-
     it('opens the next one if the first cannot be loaded', async () => {
       const { messages } = await peekAt([at('gone.json', 0), MATCHES[2]!], FILES)
       expect(header()).toContain('2 of 2')
-      expect(messages()).toEqual(['Could not load the definition.'])
+      expect(messages()).toEqual(['Could not load the definition'])
       closeEditors()
+      useToast().clear()
       const none = await peekAt([at('gone.json', 0), at('lost.json', 0)])
       expect(preview()).toBeNull()
-      expect(none.messages()).toEqual(['Could not load the definition.'])
+      expect(none.messages()).toEqual(['Could not load the definition'])
       expect(none.commands.closeDefinition()).toBe(false)
     })
 

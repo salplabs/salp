@@ -1,6 +1,7 @@
 import { COLLAPSED, FRAME, isRight, kindOf, NONE } from '@salplabs/catena/graph'
 import { ADDS, COMPONENT, DEFAULTS, EVENT, GROUP, REMOVES, STEPS } from '@salplabs/editor-flow'
 import type { MenuItem } from '@salplabs/ui'
+import { showMessage } from '~/utils/showMessage'
 import type { FlowPane } from './flowPane'
 
 export type FlowMenuItem = MenuItem
@@ -27,7 +28,7 @@ export function flowMenu(pane: FlowPane, target: FlowMenuTarget): FlowMenuItem[]
         onSelect: () => {
           // Rows and wires can be others by now.
           if (document.version === version) item.onSelect?.()
-          else pane.tell('The file has changed. Open the menu again.')
+          else showMessage('flow', 'The file has changed', 'info', 'Open the menu again.')
         }
       }))
     )

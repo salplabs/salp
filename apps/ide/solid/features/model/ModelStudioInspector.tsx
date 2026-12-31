@@ -100,13 +100,13 @@ export function createInspectorHeading(props: {
   ) => {
     const file = await exposed().controllerFile(id, kind)
     if (file) props.openFile(file, 'text')
-    else props.selection.setNotice(`No file in this project declares ${id}.`)
+    else props.selection.tell(`No file in this project declares ${id}.`)
   }
   const pickClip = createClipPicker({
     clips: () => props.api.animationClips,
     findFile: id => exposed().controllerFile(id, 'clientAnimation'),
     showMotion: () => props.api.studioFocus[1]('motion'),
-    notice: message => props.selection.setNotice(message)
+    notice: message => props.selection.tell(message)
   })
   const openClip = async (id: string) => {
     const file =
@@ -115,7 +115,7 @@ export function createInspectorHeading(props: {
         ? props.api.animationClips.activeAnimationPath
         : await exposed().controllerFile(id, 'clientAnimation')
     if (file) props.openFile(file, 'text')
-    else props.selection.setNotice(`No file in this project declares ${id}.`)
+    else props.selection.tell(`No file in this project declares ${id}.`)
   }
   const controllerName = (id: string) => {
     const animations = isObject(description()?.animations)
@@ -174,7 +174,7 @@ export function createInspectorHeading(props: {
         open: () => {
           const file = textureFile(reference)
           if (file) props.openFile(file, 'image')
-          else props.selection.setNotice(`No texture file found for ${look.name}.`)
+          else props.selection.tell(`No texture file found for ${look.name}.`)
         }
       }
     }
@@ -247,7 +247,7 @@ export function createInspectorHeading(props: {
     setRenaming(false)
     if (!target || !to || to === target.name) return
     const notice = await exposed().renameShortName(target.kind, target.name, to)
-    props.selection.setNotice(notice)
+    props.selection.tell(notice)
     if (notice) return
     // Stay on the renamed part: what Parts picked was its old name.
     const kind = target.kind

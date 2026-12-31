@@ -66,7 +66,7 @@ export function ModelMaterial(props: {
           onCommit={value =>
             void exposed()
               .editEntity(text => setDescriptionValue(text, ['materials', props.name], value))
-              .then(props.selection.setNotice)
+              .then(props.selection.tell)
           }
         />
       </PropertyRow>

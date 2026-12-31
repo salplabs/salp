@@ -61,13 +61,8 @@ import { createExtrudeTool, createFillTool, createPickTool } from '../tools/fill
 import { createSelectTool } from '../tools/selectTool'
 
 import { controlsDialog } from '~/workbench/panels/controlsDialog'
-import {
-  studioState,
-  HOTBAR_SIZE,
-  type StudioNotice,
-  type StudioHover,
-  type StudioPlacement
-} from './studioState'
+import { showMessage } from '~/utils/showMessage'
+import { studioState, HOTBAR_SIZE, type StudioHover, type StudioPlacement } from './studioState'
 
 /**
  * Wires a document source to the shared renderer, navigation, tools and UI
@@ -114,7 +109,6 @@ export function createVoxelStudio(options: {
   const stats = createSignal<RendererStats | null>(null)
   const hover = createSignal<StudioHover>(null)
   const hint = createSignal<string | null>(null)
-  const notice = createSignal<StudioNotice | null>(null)
   const gesture = createSignal<NavigationGesture>(null)
   const orientation = createSignal({ yaw: -Math.PI / 4, pitch: -0.5 })
   const touchInput = createSignal(false)
@@ -155,7 +149,6 @@ export function createVoxelStudio(options: {
   ]
   let hoverFrame: number | null = null
   let saveCameraTimer: ReturnType<typeof setTimeout> | null = null
-  let noticeTimer: ReturnType<typeof setTimeout> | null = null
   let lastUpdate = 0
   let lastSourcePosition: Cell | null = null
   /** Until then the camera is not worth keeping: the next pane of the tab has to frame the content. */
@@ -174,16 +167,8 @@ export function createVoxelStudio(options: {
   // ---------------------------------------------------------------------------
   // Feedback
   // ---------------------------------------------------------------------------
-  let noticeId = 0
-  function notify(message: string, tone: 'info' | 'error' = 'info') {
-    notice[1]({ id: ++noticeId, message, tone })
-    if (noticeTimer) clearTimeout(noticeTimer)
-    noticeTimer = setTimeout(
-      () => {
-        notice[1](null)
-      },
-      tone === 'error' ? 5000 : 2200
-    )
+  function notify(message: string, tone?: 'info' | 'error') {
+    showMessage('voxel', message, tone)
   }
 
   function errorMessage(cause: unknown): string {
@@ -1110,7 +1095,6 @@ export function createVoxelStudio(options: {
     }
     if (hoverFrame !== null) cancelAnimationFrame(hoverFrame)
     if (saveCameraTimer) clearTimeout(saveCameraTimer)
-    if (noticeTimer) clearTimeout(noticeTimer)
     for (const run of cleanup.splice(0)) run()
     detachSource?.()
     regionUploads?.dispose()
@@ -1138,7 +1122,6 @@ export function createVoxelStudio(options: {
     stats,
     hover,
     hint,
-    notice,
     gesture,
     view,
     speed,

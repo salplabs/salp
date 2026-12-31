@@ -44,6 +44,7 @@ import { normalizeDocumentPath } from '~/workbench/editor/documentIdentity'
 import { controlsDialog } from '~/workbench/panels/controlsDialog'
 import type { DocumentResource } from '~/workbench/resources/editorResources'
 import { Cell } from '~/utils/cell'
+import { showMessage } from '~/utils/showMessage'
 import { FlowCatalogs, type FlowCatalog } from './flowCatalogs'
 import { flowNames, type ComponentNames } from './flowNames'
 import type { FlowEditorCapabilities } from './flowContracts'
@@ -126,7 +127,6 @@ export interface FlowSelection {
 }
 
 const NOTHING: FlowSelection = { count: 0, node: NONE, row: NONE, wire: NONE, summary: '' }
-const NOTICE_MS = 5000
 
 /** The size of a button in a header, and how far it is from the pin at the right, on the canvas. */
 const BUTTON = 20
@@ -159,7 +159,6 @@ export class FlowPane implements Host {
   readonly overlay = new Cell<FlowOverlay | null>(null)
   readonly selection = new Cell<FlowSelection>(NOTHING)
   readonly menuItems = new Cell<readonly (readonly FlowMenuItem[])[]>([])
-  readonly notice = new Cell<string | null>(null)
   readonly state: Cell<FlowEditorViewState>
   readonly isReadonly = new Cell(false)
   readonly isBroken = new Cell(false)
@@ -191,7 +190,6 @@ export class FlowPane implements Host {
   private isClosing = false
   private isDisposed = false
   private readonly stops: (() => void)[] = []
-  private noticeTimer: ReturnType<typeof setTimeout> | undefined
   private slots: FlowCatalog['slots'] = null
   /** What components are called now. */
   naming: ComponentNames
@@ -247,7 +245,6 @@ export class FlowPane implements Host {
         // What has been typed counts, as with every other way out.
         if (this.overlay.now?.kind === 'value') element.focus({ preventScroll: true })
         this.close(false)
-        if (this.notice.now) this.tell(null)
       },
       { capture: true }
     )
@@ -527,7 +524,7 @@ export class FlowPane implements Host {
           )
     const { slots } = catalogs.catalog.now
     if (!slots) {
-      this.tell('The language server is still starting. Try again in a moment.')
+      showMessage('flow', 'The language server is still starting', 'info', 'Try again in a moment.')
       return
     }
     const answers = components.flatMap(component =>
@@ -535,7 +532,7 @@ export class FlowPane implements Host {
     )
     if (question.kind === 'slot') {
       if (!answers.length) {
-        this.tell('This component cannot trigger events.')
+        showMessage('flow', 'This component cannot trigger events')
         return
       }
       const [first] = answers
@@ -711,7 +708,7 @@ export class FlowPane implements Host {
       const frame = view.frameAt(x, y)
       if (frame !== NONE && !(frames.size === 1 && frames.has(frame))) {
         const changes = this.actions.moveComponents(components, frame)
-        if (!changes) this.tell('This group already has that component.')
+        if (!changes) showMessage('flow', 'This group already has that component')
         this.apply(changes)
       }
       for (const parent of frames) if (graph.isLive(parent)) flow.stack(parent)
@@ -1141,7 +1138,7 @@ export class FlowPane implements Host {
     flow.nextPlace = null
     const node = flow.cardOf(free, isGroup)
     if (!isAdded || node === NONE) {
-      this.tell(`There is a ${isGroup ? 'group' : 'event'} with this name already.`)
+      showMessage('flow', `There is a ${isGroup ? 'group' : 'event'} with this name already`)
       return
     }
     this.hasPlaces = true
@@ -1170,7 +1167,12 @@ export class FlowPane implements Host {
     const { flow, actions } = this
     const frame = owner === NONE ? this.frameFor(place) : owner
     if (frame !== NONE && flow.tape.kind(flow.entryOf(frame)) !== OBJECT) {
-      this.tell(`${this.title(frame)} is not an object in the file, so it can't have components.`)
+      showMessage(
+        'flow',
+        `${this.title(frame)} can't have components`,
+        'info',
+        'It is not an object in the file.'
+      )
       return
     }
     flow.nextPlace = place
@@ -1181,7 +1183,7 @@ export class FlowPane implements Host {
     const isAdded = this.apply(changes)
     flow.nextPlace = null
     this.addedComponent(frame, name, isAdded)
-    if (!isAdded) this.tell('This component is there already.')
+    if (!isAdded) showMessage('flow', 'This component is there already')
   }
 
   /** Adds a component that triggers an event. */
@@ -1232,7 +1234,12 @@ export class FlowPane implements Host {
     const { graph } = flow
     const node = graph.nodeOfRow(row)
     if (!this.apply(actions.addResponse(row, name, value))) {
-      this.tell('This event does that already. Double-click the row to change it.')
+      showMessage(
+        'flow',
+        'This event does that already',
+        'info',
+        'Double-click the row to change it.'
+      )
       return
     }
     // The new row is the last one of the event or of the step.
@@ -1254,7 +1261,7 @@ export class FlowPane implements Host {
 
   placeDraft(row: number, draft: FlowDraft): void {
     if (!this.apply(this.actions.addResponse(row, draft.name, draft.value))) {
-      this.tell('This event does that already.')
+      showMessage('flow', 'This event does that already')
       return
     }
     this.drafts = this.drafts.filter(({ id }) => id !== draft.id)
@@ -1317,7 +1324,7 @@ export class FlowPane implements Host {
     const { graph } = flow
     const isEvent = graph.pinType(leftPin(graph.firstRow[node]!)) === EVENT_IN
     if (flow.isElsewhere(node)) {
-      this.tell('This event belongs to another entity.')
+      showMessage('flow', 'This event belongs to another entity')
       return
     }
     const [x, y] = graph.box.subarray(node * 4, node * 4 + 2) as unknown as [number, number]
@@ -1347,7 +1354,10 @@ export class FlowPane implements Host {
     if (value === overlay.value.value) return true
     const isDone = this.apply(this.actions.setValue(row, value))
     if (!isDone)
-      this.tell(overlay.value.kind === 'name' ? 'This name is taken.' : 'This needs a value.')
+      showMessage(
+        'flow',
+        overlay.value.kind === 'name' ? 'This name is taken' : 'This needs a value'
+      )
     return isDone
   }
 
@@ -1469,12 +1479,6 @@ export class FlowPane implements Host {
     this.overlayElement!.style.transform = `translate(${Math.round(left)}px, ${Math.round(top)}px)`
   }
 
-  tell(notice: string | null): void {
-    clearTimeout(this.noticeTimer)
-    this.notice.set(notice)
-    if (notice) this.noticeTimer = setTimeout(() => this.notice.set(null), NOTICE_MS)
-  }
-
   private remember(part: Partial<FlowEditorViewState>): void {
     if (this.isClosing) return
     this.state.set({ ...this.state.now, ...part })
@@ -1571,7 +1575,7 @@ export class FlowPane implements Host {
     const isPasted = this.apply(actions.paste(clip, frame))
     flow.nextPlace = null
     if (!isPasted) {
-      if (this.canEdit) this.tell('This group already has these components.')
+      if (this.canEdit) showMessage('flow', 'This group already has these components')
       return false
     }
     this.hasPlaces = true
@@ -1747,7 +1751,6 @@ export class FlowPane implements Host {
   dispose(): void {
     this.isClosing = this.isDisposed = true
     for (const stop of this.stops) stop()
-    clearTimeout(this.noticeTimer)
     this.overlaySize?.disconnect()
     this.catalogs.dispose()
     this.minimap.dispose()

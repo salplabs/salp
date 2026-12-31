@@ -15,6 +15,7 @@ import type * as lsp from 'vscode-languageserver-protocol'
 import type { IdeLanguageClient } from '../lsp/ideLanguageClient'
 import { isFormattableDocumentPath } from '../lsp/documentPathKinds'
 import { summaryOf, type Texts } from '../lsp/workspaceEdits'
+import { showError, showMessage } from '~/utils/showMessage'
 import type { CodeEditor } from './codeEditor'
 import type { EditorListItem } from './panels'
 
@@ -78,7 +79,7 @@ export class LanguageCommands {
     try {
       await work()
     } catch (error) {
-      if (this.editor.features === features) this.editor.panels.showError(error, name)
+      if (this.editor.features === features) showError('code', name, error)
     }
   }
 
@@ -107,7 +108,7 @@ export class LanguageCommands {
   }
 
   goToDefinition(position = this.caret): Promise<void> {
-    const { features, panels, client, document } = this.editor
+    const { features, client, document } = this.editor
     if (!features || !client || !this.canFindDefinition) return Promise.resolve()
     this.closeDefinition()
     const request = (this.definition = new AbortController())
@@ -126,7 +127,7 @@ export class LanguageCommands {
         preview.catch(() => {})
         const locations = await client.findDefinition(features.file, position, signal)
         if (!current()) return
-        if (!locations.length) return panels.showMessage('No definition found.')
+        if (!locations.length) return showMessage('code', 'No definition found')
         const { showDefinitions } = await preview
         if (current())
           mounted = await showDefinitions(this.editor, client, locations, position, signal)
@@ -266,7 +267,7 @@ export class LanguageCommands {
       const target = await features.commands.prepareRename(caret)
       if (!isCurrent()) return
       if (document.version !== version) return this.symbolChanged()
-      if (!target) return panels.showMessage('Rename is not available here', 'error')
+      if (!target) return showMessage('code', 'Rename is not available here', 'error')
       const place = new MarkSet()
       place.set([target.from], [target.to], [0])
       const untrack = document.track(place)
@@ -295,12 +296,12 @@ export class LanguageCommands {
       })
       if (!result || !isCurrent() || !(await this.confirm(result))) return
       if (!(await this.client!.edits.apply(result, texts)))
-        panels.showMessage('The rename could not be applied.', 'error')
+        showMessage('code', 'The rename could not be applied', 'error')
     })
   }
 
   private symbolChanged(): void {
-    this.editor.panels.showMessage('The symbol changed. Start the rename again.', 'error')
+    showMessage('code', 'The symbol changed', 'error', 'Start the rename again.')
   }
 
   /** Where a symbol is now, or -1 if it is not the same any more. */
@@ -365,7 +366,7 @@ export class LanguageCommands {
           run: () =>
             void this.run('The code action failed', async () => {
               if (!(await this.execute(action, texts)))
-                panels.showMessage('The code action could not be applied.', 'error')
+                showMessage('code', 'The code action could not be applied', 'error')
             })
         })),
         typeof message === 'object' ? message.value : message

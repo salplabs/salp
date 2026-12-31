@@ -36,6 +36,7 @@ import {
   type PreferenceId,
   type PreferenceValues
 } from '../../utils/idePreferences'
+import { showError } from '~/utils/showMessage'
 import {
   DOCUMENTATION_HOST,
   serverLanguageOf,
@@ -320,7 +321,7 @@ export class CodeEditor {
     try {
       return await this.commands.format(scope)
     } catch (error) {
-      if (!this.isDisposed) this.panels.showError(error, 'Could not format')
+      if (!this.isDisposed) showError('code', 'Could not format', error)
       return false
     }
   }

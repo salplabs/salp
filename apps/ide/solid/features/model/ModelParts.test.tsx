@@ -110,7 +110,6 @@ function setup(
     openPath: vi.fn(),
     exposed: { hasPendingEdits: () => false }
   }
-  const [notice, setNotice] = createSignal<string | null>(null)
   const selection: PartsSelection = {
     look: () => null,
     setLook: vi.fn(),
@@ -118,8 +117,7 @@ function setup(
     setController: vi.fn(),
     effect: () => null,
     setEffect: vi.fn(),
-    notice,
-    setNotice: message => setNotice(() => message)
+    tell: vi.fn()
   }
   const heading = {
     textures: () => ({ default: 'textures/pig' }),
@@ -135,7 +133,7 @@ function setup(
       clips: () => clips,
       findFile: id => exposed.controllerFile(id, 'clientAnimation'),
       showMotion: () => setFocus('motion'),
-      notice: message => selection.setNotice(message)
+      notice: message => selection.tell(message)
     })
   }
   const openFile = vi.fn()
@@ -169,7 +167,7 @@ it("lists the entity's clips by their short names and opens one from whichever f
 })
 
 it('names a duplicated clip in the entity and forgets a deleted one, reporting who still plays it', async () => {
-  const { clips, exposed } = setup()
+  const { clips, exposed, selection } = setup()
   const walk = within(motion()).getByRole('button', { name: /^walk/ })
   fireEvent.contextMenu(walk)
   flush()
@@ -187,7 +185,11 @@ it('names a duplicated clip in the entity and forgets a deleted one, reporting w
   fireEvent.click(within(again).getByRole('menuitem', { name: 'Delete clip' }))
   await waitFor(() => expect(exposed.unnameClip).toHaveBeenCalledWith('animation.pig.walk'))
   expect(clips.deleteAnimationClip).toHaveBeenCalled()
-  expect(await screen.findByText('controller.animation.pig.move still plays walk.')).toBeTruthy()
+  await waitFor(() =>
+    expect(selection.tell).toHaveBeenLastCalledWith(
+      'controller.animation.pig.move still plays walk.'
+    )
+  )
 })
 
 it('renames and opens a controller from its menu', async () => {
@@ -210,15 +212,17 @@ it('renames and opens a controller from its menu', async () => {
 })
 
 it("leaves the selected clip alone when a menu's clip has no file", async () => {
-  const { clips, exposed } = setup()
+  const { clips, exposed, selection } = setup()
   exposed.controllerFile.mockResolvedValueOnce(null as never)
   fireEvent.contextMenu(within(motion()).getByRole('button', { name: /^look/ }))
   flush()
   const menu = await screen.findByRole('menu', { name: 'Motion and behaviour actions' })
   fireEvent.click(within(menu).getByRole('menuitem', { name: 'Delete clip' }))
-  expect(
-    await screen.findByText('No animation file in this project declares animation.pig.look.')
-  ).toBeTruthy()
+  await waitFor(() =>
+    expect(selection.tell).toHaveBeenCalledWith(
+      'No animation file in this project declares animation.pig.look.'
+    )
+  )
   expect(clips.deleteAnimationClip).not.toHaveBeenCalled()
   expect(exposed.unnameClip).not.toHaveBeenCalled()
 })
@@ -328,7 +332,7 @@ it("lists a block's looks in the order they apply, draws the one picked and move
   }
   await Promise.resolve()
   flush()
-  expect(selection.notice()).toContain('stays first')
+  expect(selection.tell).toHaveBeenCalledWith(expect.stringContaining('stays first'))
   await new Promise(resolve => setTimeout(resolve, 200))
   expect(document.body.textContent).not.toContain('at position 1 of 3')
   expect(edited).toHaveLength(0)
@@ -402,8 +406,7 @@ it('names the block that shows an opened geometry instead of offering a setup', 
   const selection = {
     look: () => null,
     controller: () => null,
-    effect: () => null,
-    notice: () => null
+    effect: () => null
   } as unknown as PartsSelection
   render(() => (
     <>
@@ -454,8 +457,7 @@ function renderGeometrySetup(overrides: Record<string, unknown>) {
     setController: vi.fn(),
     effect: () => null,
     setEffect: vi.fn(),
-    notice: () => null,
-    setNotice: vi.fn()
+    tell: vi.fn()
   }
   const openFile = vi.fn()
   render(() => (

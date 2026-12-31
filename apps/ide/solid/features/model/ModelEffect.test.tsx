@@ -56,7 +56,7 @@ it('edits the identifier, says where it is declared and lists the keyframes that
   render(() => (
     <ModelEffect
       preview={{ exposed } as unknown as ModelPreviewController}
-      selection={{ setNotice: vi.fn() } as unknown as PartsSelection}
+      selection={{ tell: vi.fn() } as unknown as PartsSelection}
       effect={{ kind: 'particle', name: 'smoke' }}
       pickClip={pickClip}
       pickController={pickController}

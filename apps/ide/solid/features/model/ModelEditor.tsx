@@ -32,6 +32,7 @@ import { ModelCodeContext } from './ModelCodeContext'
 import { ModelTimeline } from './ModelTimeline'
 import { ModelLogic } from './ModelLogic'
 import { ModelPlay } from './ModelPlay'
+import { showMessage } from '../../../app/utils/showMessage'
 import {
   ModelParts,
   ModelPartsAdd,
@@ -118,7 +119,6 @@ function ModelEditableView(props: { studio: ReturnType<typeof useModelRuntime> }
   const [look, setLook] = createSignal<LookItem | null>(null)
   const [controller, setController] = createSignal<string | null>(null)
   const [effect, setEffect] = createSignal<EffectItem | null>(null)
-  const [notice, setNotice] = createSignal<string | null>(null)
   const setup = createSetupCardState()
   const selection = {
     look,
@@ -127,8 +127,9 @@ function ModelEditableView(props: { studio: ReturnType<typeof useModelRuntime> }
     setController: (id: string | null) => setController(() => id),
     effect,
     setEffect: (item: EffectItem | null) => setEffect(() => item),
-    notice,
-    setNotice: (message: string | null) => setNotice(() => message)
+    tell: (message: string | null) => {
+      if (message) showMessage('model', message, 'warning')
+    }
   }
   const focus = () => api.studioFocus[0]()
   const openFile = (path: string, openerId: string, options?: ContributedFileOpenOptions) =>
@@ -161,9 +162,7 @@ function ModelEditableView(props: { studio: ReturnType<typeof useModelRuntime> }
   // An undo or redo the studio refused (a file changed elsewhere) says why.
   createEffect(
     () => studio.preview.exposed.fileEditNotice(),
-    message => {
-      if (message) setNotice(() => message)
-    }
+    message => selection.tell(message)
   )
   // Picking a part puts the inspector back on it.
   createEffect(

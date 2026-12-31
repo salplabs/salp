@@ -6,6 +6,7 @@ import { offsetOf, positionOf } from '@salplabs/pegea-lsp'
 import { announce, hintRef, iconSvg } from '@salplabs/ui'
 import { createRoot } from '@solidjs/signals'
 import type { Location, Position } from 'vscode-languageserver-protocol'
+import { showError, showMessage } from '~/utils/showMessage'
 import { editorLanguages } from '../../extensions/languages'
 import type { IdeLanguageClient } from '../lsp/ideLanguageClient'
 import { isReadonlyResourcePath } from '../resources/resourceAccess'
@@ -215,8 +216,8 @@ class DefinitionPeek {
     this.isLoading = false
     if (source) this.replace(index, source)
     else if (!reportsFailure) return
-    else if (failure) editor.panels.showError(failure, 'Could not load the definition')
-    else editor.panels.showMessage('Could not load the definition.', 'error')
+    else if (failure) showError('code', 'Could not load the definition', failure)
+    else showMessage('code', 'Could not load the definition', 'error')
   }
 
   private replace(index: number, source: Source): void {
@@ -257,14 +258,14 @@ class DefinitionPeek {
     try {
       const lease = await acquireSource(editor, client, source, signal)
       if (lease === 'changed') {
-        editor.panels.showMessage('The file changed. Find the definition again.')
+        showMessage('code', 'The file changed', 'info', 'Find the definition again.')
         editor.commands.closeDefinition()
         return null
       }
       if (lease && !signal.aborted) this.places.follow(source.uri, lease.document)
       return lease
     } catch (error) {
-      if (!signal.aborted) editor.panels.showError(error, 'Could not edit the definition')
+      if (!signal.aborted) showError('code', 'Could not edit the definition', error)
       return null
     }
   }

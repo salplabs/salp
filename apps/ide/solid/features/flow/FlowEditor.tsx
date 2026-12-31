@@ -117,16 +117,6 @@ export function FlowEditor(props: { model: NativeFeatureModel<FlowPane, FlowServ
               />
             </div>
           </Show>
-          <Show when={pane.notice.value}>
-            {notice => (
-              <div
-                role="status"
-                class="absolute bottom-8 left-1/2 z-30 max-w-[80%] -translate-x-1/2 rounded-lg border border-[var(--salp-border)] bg-[var(--salp-surface)] px-3 py-1.5 text-xs shadow-lg"
-              >
-                {notice()}
-              </div>
-            )}
-          </Show>
           <Show when={overlayOf('palette')} keyed>
             {overlay => <FlowPalette pane={pane} overlay={overlay} />}
           </Show>
