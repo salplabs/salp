@@ -694,6 +694,27 @@ fn write_file(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     Ok(())
 }
 
+/// [`write_file`] for what can't be built again: a full disk leaves the old text.
+///
+/// Only a longer file needs more space, so its end is added first. A file that
+/// is replaced instead would lose its links and tags, and give its folder a new
+/// time, after which discovery walks the project again.
+fn save_file(
+    path: &Path,
+    bytes: &[u8],
+    append: impl FnOnce(&mut std::fs::File, &[u8]) -> std::io::Result<()>,
+) -> std::io::Result<()> {
+    if let Ok(mut file) = std::fs::OpenOptions::new().append(true).open(path) {
+        let before = file.metadata()?.len();
+        if let Some(end @ [_, ..]) = bytes.get(before as usize..).filter(|_| before > 0) {
+            append(&mut file, end).inspect_err(|_| {
+                let _ = file.set_len(before);
+            })?;
+        }
+    }
+    write_file(path, bytes)
+}
+
 impl ProjectFs for NativeFs {
     fn lock_file<'a>(&'a self, path: &'a Utf8Path) -> FsFuture<'a, crate::WriteLock> {
         Box::pin(async move {
@@ -911,10 +932,14 @@ impl ProjectFs for NativeFs {
                     .map_err(|e| FsError::from_io(path.to_owned(), "create directory", e))?;
             }
             let bytes = bytes.to_vec();
-            tokio::task::spawn_blocking(move || write_file(&full, &bytes))
-                .await
-                .map_err(|error| FsError::Other(format!("filesystem task failed: {error}")))?
-                .map_err(|e| FsError::from_io(path.to_owned(), "write", e))
+            tokio::task::spawn_blocking(move || {
+                save_file(&full, &bytes, |file, end| {
+                    std::io::Write::write_all(file, end)
+                })
+            })
+            .await
+            .map_err(|error| FsError::Other(format!("filesystem task failed: {error}")))?
+            .map_err(|e| FsError::from_io(path.to_owned(), "write", e))
         })
     }
 
@@ -1606,6 +1631,31 @@ mod tests {
         assert_eq!(copied.unwrap(), b"complete");
         assert_eq!(collision.unwrap_err().kind(), ErrorKind::AlreadyExists);
         assert_eq!(retained, b"someone else");
+    }
+
+    #[test]
+    fn a_save_on_a_full_disk_keeps_the_old_text() {
+        use std::io::Write;
+        let path = std::env::temp_dir().join(format!("salp-fs-full-{}", std::process::id()));
+        std::fs::write(&path, b"old text").unwrap();
+        let full = |file: &mut std::fs::File, end: &[u8]| {
+            file.write_all(&end[..3])?;
+            Err(std::io::ErrorKind::StorageFull.into())
+        };
+        let refused = save_file(&path, b"a longer new text", full);
+        let kept = std::fs::read(&path).unwrap();
+        // These need no more space than there is.
+        let same = save_file(&path, b"new text", full).map(|()| std::fs::read(&path).unwrap());
+        let shorter = save_file(&path, b"new", full).map(|()| std::fs::read(&path).unwrap());
+        let grown = save_file(&path, b"longer", |file, end| file.write_all(end));
+        let longer = std::fs::read(&path).unwrap();
+        std::fs::remove_file(&path).unwrap();
+        assert_eq!(refused.unwrap_err().kind(), std::io::ErrorKind::StorageFull);
+        assert_eq!(kept, b"old text");
+        assert_eq!(same.unwrap(), b"new text");
+        assert_eq!(shorter.unwrap(), b"new");
+        grown.unwrap();
+        assert_eq!(longer, b"longer");
     }
 
     #[test]

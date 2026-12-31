@@ -399,14 +399,17 @@ impl BuildCache {
             if current == bytes && self.owns_bytes(path, bytes) {
                 continue;
             }
-            // A new file is empty until its bytes arrive, and a longer one is cut
-            // to their length first.
+            // A new file is empty until its bytes arrive, and an old one is cut or
+            // extended to their length first.
             let mut states = vec![
                 CachedOutput::from_bytes(bytes),
                 CachedOutput::from_bytes(b""),
             ];
             if current.len() > bytes.len() {
                 states.push(CachedOutput::from_bytes(&current[..bytes.len()]));
+            } else if !current.is_empty() {
+                let extended = [&current, &bytes[current.len()..]].concat();
+                states.push(CachedOutput::from_bytes(&extended));
             }
             let outputs = self
                 .publishing

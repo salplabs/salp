@@ -449,8 +449,8 @@ async fn both_modes_know_the_manifests_the_other_one_published() {
     }
 }
 
-/// An output disk whose next manifest write ends after the old text was cut to
-/// the new length, as when Salp is killed there.
+/// An output disk whose next manifest write ends after the old text was cut or
+/// extended to the new length, as when Salp is killed there.
 #[derive(Default)]
 struct CutFs {
     inner: MemFs,
@@ -468,8 +468,10 @@ impl ProjectFs for CutFs {
             if !cut {
                 return self.inner.write(path, bytes).await;
             }
-            let old = self.inner.read(path).await?;
-            self.inner.write(path, &old[..bytes.len()]).await?;
+            let mut old = self.inner.read(path).await?;
+            old.truncate(bytes.len());
+            old.extend(&bytes[old.len()..]);
+            self.inner.write(path, &old).await?;
             // The process is gone: nothing puts the old text back.
             self.cut.notify_one();
             std::future::pending().await
@@ -485,7 +487,12 @@ async fn a_manifest_cut_off_by_a_killed_build_is_still_known() {
     let manifest = Utf8Path::new("BP/manifest.json");
     // The second time the other mode wrote the longer text, and this one's own
     // cache already has the shorter one.
-    for other_mode in [false, true] {
+    let long = "a much longer name";
+    for (other_mode, first, second) in [
+        (false, long, "short"),
+        (true, long, "short"),
+        (false, "short", long),
+    ] {
         let source = source();
         let output = Arc::new(CutFs::default());
         let build = |mode, name: &'static str| {
@@ -501,19 +508,19 @@ async fn a_manifest_cut_off_by_a_killed_build_is_still_known() {
                 Ok::<_, BuildError>(())
             }
         };
-        let long = if other_mode {
-            build(BuildMode::Production, "short").await.unwrap();
+        let mode = if other_mode {
+            build(BuildMode::Production, second).await.unwrap();
             BuildMode::Debug
         } else {
             BuildMode::Production
         };
-        build(long, "a much longer name").await.unwrap();
+        build(mode, first).await.unwrap();
 
         output
             .cutting
             .store(true, std::sync::atomic::Ordering::SeqCst);
         tokio::select! {
-            _ = build(BuildMode::Production, "short") => panic!("nothing was cut"),
+            _ = build(BuildMode::Production, second) => panic!("nothing was cut"),
             () = output.cut.notified() => {}
         }
         output
@@ -523,9 +530,9 @@ async fn a_manifest_cut_off_by_a_killed_build_is_still_known() {
         let cut = output.read(built).await.unwrap();
         assert!(serde_json::from_slice::<serde_json::Value>(&cut).is_err());
 
-        build(BuildMode::Production, "short").await.unwrap();
+        build(BuildMode::Production, second).await.unwrap();
         let text = output.read(built).await.unwrap();
-        assert!(String::from_utf8(text).unwrap().contains("short"));
+        assert!(String::from_utf8(text).unwrap().contains(second));
     }
 }
 
