@@ -12,6 +12,7 @@
 //! recorded [`JsonIssue`]s whether a document is acceptable to them.
 
 pub mod buffer;
+mod change;
 mod edited;
 mod js;
 mod parse;
@@ -25,10 +26,11 @@ pub use salp_syntax::decode_string_literal;
 mod view;
 mod write;
 
+pub use change::{ChangedValue, DocumentChange, Within};
 pub use edited::{write_quoted, DocRef, EditSource, EditedValue, Member, Members, PatchedObject};
 pub use path::{JsonPath, JsonPathPart};
 pub use projection::{DocumentBuilder, ProjectionError};
-pub use salp_syntax::TextChange;
+pub use salp_syntax::{TextChange, TextChanges};
 
 #[cfg(test)]
 mod tests;

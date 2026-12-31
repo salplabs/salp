@@ -24,7 +24,7 @@
 
 use std::sync::Arc;
 
-use salp_syntax::{Comment, Span, SuffixShift, TextChange, Trivia};
+use salp_syntax::{Comment, Span, SuffixShift, TextChange, TextChanges, Trivia};
 
 use super::parse::Parser;
 use super::{
@@ -32,6 +32,10 @@ use super::{
     DUPLICATES, ESCAPED, INCOMPLETE, MAX_NESTING,
 };
 use crate::source::{JsonSourceIndex, JsonSourceToken, JsonTokens};
+
+/// How many places are spliced one by one. Each copies the nodes, so for more
+/// of them parsing what is between them costs less.
+const MOST_SPLICES: usize = 8;
 
 fn shift(value: u32, delta: i64) -> u32 {
     (i64::from(value) + delta) as u32
@@ -81,7 +85,50 @@ impl JsonDocument {
             return None;
         }
         u32::try_from(source.len()).ok()?;
-        let change = self.source.change_to(&source)?;
+        let changes = self.source.changes_to(&source)?;
+        if (2..=MOST_SPLICES).contains(&changes.len()) {
+            if let Some(result) = self.reparse_each(&source, &changes, index) {
+                return Some(result);
+            }
+        }
+        self.reparse_change(source, changes.joined()?, index)
+    }
+
+    /// Splice changes at several places one after another, as each alone
+    /// touches little and all of them together most of the text.
+    fn reparse_each(
+        &self,
+        source: &crate::Revision,
+        changes: &TextChanges,
+        index: Option<&JsonSourceIndex>,
+    ) -> Option<(Self, Option<JsonSourceIndex>, usize)> {
+        let mut parsed: Option<(Self, Option<JsonSourceIndex>, usize)> = None;
+        for (at, &change) in changes.iter().enumerate() {
+            let (document, index, bytes) = match &parsed {
+                Some((document, index, bytes)) => (document, index.as_ref(), *bytes),
+                None => (self, index, 0),
+            };
+            let text = if at + 1 == changes.len() {
+                source.clone()
+            } else {
+                let typed = change.start as usize..change.new_end as usize;
+                source.read(typed, |typed| {
+                    let old = change.start as usize..change.old_end as usize;
+                    document.source.replace(old, typed)
+                })??
+            };
+            let (document, index, more) = document.reparse_change(text, change, index)?;
+            parsed = Some((document, index, bytes + more));
+        }
+        parsed
+    }
+
+    fn reparse_change(
+        &self,
+        source: crate::Revision,
+        change: TextChange,
+        index: Option<&JsonSourceIndex>,
+    ) -> Option<(Self, Option<JsonSourceIndex>, usize)> {
         let ready = index.and_then(JsonSourceIndex::ready_tokens);
         // An edit inside one token keeps every other token and its ordinal.
         let resized = |leaf: u32, plain: bool| match (index, ready) {

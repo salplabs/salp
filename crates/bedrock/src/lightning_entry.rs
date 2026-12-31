@@ -524,9 +524,9 @@ impl LightningFileEntry {
         })
     }
 
-    /// These rows after a `change` of the file that none of them is about:
+    /// These rows after `changes` of the file that none of them is about:
     /// `Some(None)` when no position moves, `None` when one is inside.
-    pub(crate) fn moved(&self, change: salp_syntax::TextChange) -> Option<Option<Self>> {
+    pub(crate) fn moved(&self, changes: &salp_json::TextChanges) -> Option<Option<Self>> {
         // Other ranges are places in a string.
         let of_file: Vec<bool> = self
             .key_names()
@@ -536,15 +536,22 @@ impl LightningFileEntry {
         let mut ranges = self.row_ranges().to_vec();
         let mut moved = false;
         for (range, key) in ranges.iter_mut().zip(self.row_keys()) {
-            if !of_file[*key as usize] || *range == NO_RANGE || range.end <= change.start {
+            if !of_file[*key as usize] || *range == NO_RANGE {
                 continue;
             }
-            if range.start < change.old_end {
-                return None;
+            let mut place = *range;
+            for (start, change) in changes.with_old_starts() {
+                if range.end <= start {
+                    break;
+                }
+                if range.start < start + (change.old_end - change.start) {
+                    return None;
+                }
+                let place_of = |at: u32| at - change.old_end + change.new_end;
+                place = Span::new(place_of(place.start), place_of(place.end));
             }
-            moved |= change.old_end != change.new_end;
-            let place = |at: u32| at - change.old_end + change.new_end;
-            *range = Span::new(place(range.start), place(range.end));
+            moved |= place != *range;
+            *range = place;
         }
         Some(moved.then(|| {
             let mut entry = self.clone();

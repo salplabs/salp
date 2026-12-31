@@ -1224,6 +1224,9 @@ pub(crate) fn lightning_entry_for_file(
     Some(entry.finish(file_type, schemas))
 }
 
+/// How many values an edit may change before the whole file is read.
+const MOST_PLACES: usize = 16;
+
 /// The rows of a JSON file after an edit of `old` made it `new`; see
 /// [`Rules::change`](crate::lightning_cache::Rules::change). `held` are those
 /// of `old`.
@@ -1244,8 +1247,8 @@ pub(crate) fn edited_lightning_entry(
     if !old.is_tolerant() || !new.is_tolerant() {
         return Err(());
     }
-    let change = old.revision().change_to(new.revision()).ok_or(())?;
-    let (old, root) = (old.root().ok_or(())?, new.root().ok_or(())?);
+    let change = salp_json::DocumentChange::between(old, new);
+    let values = change.values(MOST_PLACES).ok_or(())?;
     let kind = &*held.file_type;
     let transformed = match kind {
         "ui" => salp_bedrock_catalog::is_transformed_ui(new.source()),
@@ -1265,10 +1268,9 @@ pub(crate) fn edited_lightning_entry(
         roots: pack_roots,
         known_files,
     };
-    let edited = rules.change(held, old, root, change)?;
+    let edited = rules.change(held, &change, &values)?;
     // They come after the rows of rules, unless those have them already.
-    let path = crate::lightning_cache::edit_path(old, root, change);
-    let (before, declared) = catalog.edited_schema_index_values(kind, &path);
+    let (before, declared) = catalog.edited_schema_index_values(kind, &values);
     if declared != before || edited.is_some() {
         let entry = edited.as_ref().unwrap_or(held);
         // One that is gone may have had a row of its own.

@@ -20,7 +20,8 @@ use std::sync::{Arc, Mutex, OnceLock};
 
 use crate::pattern::Pattern;
 use salp_json::{
-    fuzzy_completion_score, JsonArray, JsonDocument, JsonKind, JsonMember, JsonNode, JsonObject,
+    fuzzy_completion_score, DocumentChange, JsonArray, JsonDocument, JsonKind, JsonMember,
+    JsonNode, JsonObject,
 };
 use salp_syntax::{Idx, Severity, Span};
 use serde::Deserialize;
@@ -333,7 +334,10 @@ impl SchemaValidator {
                 previous.reads.is_empty()
                     || context.is_some_and(|context| context.answers_match(&previous.reads))
             }) {
-                run.edit = Edit::between(instance.document(), &previous.document);
+                run.edit = Some(DocumentChange::between(
+                    &previous.document,
+                    instance.document(),
+                ));
                 run.reusable = &previous.accepted;
             }
             let ((), mut reads) = recording_reads(|| {
@@ -366,7 +370,7 @@ impl SchemaValidator {
             });
         } else {
             // Non-retaining validation (such as closed-file batch linting) skips
-            // the shared `previous` lock, `Edit::between`, `run.accepted`, and
+            // the shared `previous` lock, the comparison with it, `run.accepted`, and
             // read-deduplication HashSet completely.
             run.check(self.root(), instance, true);
             if let Some(error) = run.error {
@@ -1334,7 +1338,7 @@ struct Run<'v, 'e, 'd> {
     /// empty unless the document is retained.
     accepted: Vec<usize>,
     /// Where this document differs from the previous retained one.
-    edit: Option<Edit<'v>>,
+    edit: Option<DocumentChange<'d>>,
     /// What the previous document's pass accepted, by its node index.
     reusable: &'v [usize],
     depth: u32,
@@ -1455,8 +1459,8 @@ impl<'v, 'e, 'd> Run<'v, 'e, 'd> {
         }
         let id = value.id().index();
         let key = link as *const Link as usize;
-        let previous = self.edit.as_ref().and_then(|edit| edit.previous(value));
-        if previous.is_some_and(|previous| self.reusable.get(previous) == Some(&key)) {
+        let previous = self.edit.as_ref().and_then(|edit| edit.unchanged(value));
+        if previous.is_some_and(|previous| self.reusable.get(previous.id().index()) == Some(&key)) {
             self.reused = true;
             self.accepted[id] = key;
             return true;
@@ -2665,94 +2669,6 @@ mod shared {
 #[inline]
 pub(super) fn schema_keyword<'v>(schema: Object<'v>, name: &str) -> Option<Schema<'v>> {
     schema.get(name)
-}
-
-/// The one region in which a document differs from its previous version.
-/// Nodes are numbered in source order, so a value that ends before the
-/// region keeps its number, and one that starts after it shifts by the
-/// difference in node count. A pairing is trusted only when the previous
-/// node has the same kind, shifted span and subtree size: an edit that
-/// reparses the rest of the file (an unclosed quote) breaks those.
-struct Edit<'v> {
-    previous: &'v JsonDocument,
-    /// Bytes both sources start with.
-    prefix: u32,
-    /// Where the common suffix starts in the current source.
-    suffix: u32,
-    bytes: i64,
-    nodes: i64,
-}
-
-impl<'v> Edit<'v> {
-    fn between(current: &JsonDocument, previous: &'v JsonDocument) -> Option<Self> {
-        let (now, before) = (current.source().as_bytes(), previous.source().as_bytes());
-        let shortest = now.len().min(before.len());
-        let prefix = common_prefix(now, before);
-        let suffix = common_suffix(&now[prefix..], &before[prefix.min(before.len())..])
-            .min(shortest - prefix);
-        Some(Self {
-            previous,
-            prefix: u32::try_from(prefix).ok()?,
-            suffix: u32::try_from(now.len() - suffix).ok()?,
-            bytes: before.len() as i64 - now.len() as i64,
-            nodes: previous.node_count() as i64 - current.node_count() as i64,
-        })
-    }
-
-    /// The previous document's node index for `value`, when unchanged.
-    #[inline]
-    fn previous(&self, value: JsonNode<'_>) -> Option<usize> {
-        let span = value.span();
-        let id = value.id().index() as i64;
-        let (id, start) = if span.end <= self.prefix {
-            (id, span.start as i64)
-        } else if span.start >= self.suffix {
-            (id + self.nodes, span.start as i64 + self.bytes)
-        } else {
-            return None;
-        };
-        let id = usize::try_from(id)
-            .ok()
-            .filter(|id| *id < self.previous.node_count())?;
-        let candidate = self.previous.node(salp_json::NodeId::from_usize(id));
-        (candidate.kind() == value.kind()
-            && candidate.span().start as i64 == start
-            && candidate.span().len() == span.len()
-            && candidate.subtree_len() == value.subtree_len())
-        .then_some(id)
-    }
-}
-
-/// Leading bytes `a` and `b` share, compared 32 at a time.
-fn common_prefix(a: &[u8], b: &[u8]) -> usize {
-    let shortest = a.len().min(b.len());
-    let mut same = 0;
-    while same + 32 <= shortest && a[same..same + 32] == b[same..same + 32] {
-        same += 32;
-    }
-    same + a[same..shortest]
-        .iter()
-        .zip(&b[same..shortest])
-        .take_while(|(a, b)| a == b)
-        .count()
-}
-
-/// Trailing bytes `a` and `b` share, compared 32 at a time.
-fn common_suffix(a: &[u8], b: &[u8]) -> usize {
-    let shortest = a.len().min(b.len());
-    let (a, b) = (&a[a.len() - shortest..], &b[b.len() - shortest..]);
-    let mut same = 0;
-    while same + 32 <= shortest
-        && a[shortest - same - 32..shortest - same] == b[shortest - same - 32..shortest - same]
-    {
-        same += 32;
-    }
-    same + a[..shortest - same]
-        .iter()
-        .rev()
-        .zip(b[..shortest - same].iter().rev())
-        .take_while(|(a, b)| a == b)
-        .count()
 }
 
 /// The document key and decoded pointer `reference`, written in document
@@ -4623,6 +4539,71 @@ mod tests {
         );
         // The message alone asserts nothing.
         assert!(findings(json!({"patternErrorMessage": "Unused."}), json!("glow")).is_empty());
+    }
+
+    /// Reusing what the version before accepted finds what a full pass finds,
+    /// also in broken text and with edits at several places.
+    #[test]
+    fn random_edits_find_what_a_full_pass_finds() {
+        let schema = || {
+            SchemaValidator::standalone(json!({
+                "properties": {"groups": {"additionalProperties": {"$ref": "#/definitions/group"}}},
+                "additionalProperties": false,
+                "definitions": {"group": {
+                    "required": ["size"],
+                    "properties": {
+                        "size": {"type": "integer", "maximum": 500},
+                        "names": {"type": "array", "items": {"type": "string", "maxLength": 6}},
+                        "on": {"anyOf": [{"type": "boolean"}, {"enum": ["yes", "no"]}]}
+                    },
+                    "additionalProperties": false
+                }}
+            }))
+        };
+        let environment = Environment {
+            schemas: None,
+            context: None,
+        };
+        let groups: Vec<_> = (0..90)
+            .map(|at| format!(r#""g{at}":{{"size":{at},"names":["a{at}","b"],"on":"yes"}}"#))
+            .collect();
+        let original = format!("{{\"groups\":{{{}}}}}", groups.join(",\n"));
+        let mut seed = 11_u64;
+        let mut next = |bound: usize| {
+            seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
+            (seed >> 33) as usize % bound
+        };
+        let retaining = schema();
+        let mut text = salp_json::Revision::editable(original.clone());
+        let mut found = 0;
+        for step in 0..400 {
+            let before = text.clone();
+            let mut changes = salp_syntax::TextChanges::default();
+            for _ in 0..=next(3) {
+                let start = next(text.len());
+                let end = (start + next(3)).min(text.len());
+                let typed = ["x", "1", "\n", ",", "\"", "", "}", "\"k\":2,"][next(8)];
+                text = text.replace(start..end, typed).unwrap();
+                changes.push(salp_syntax::TextChange {
+                    start: start as u32,
+                    old_end: end as u32,
+                    new_end: (start + typed.len()) as u32,
+                });
+            }
+            text.set_edit(&before, changes);
+            let document = Arc::new(JsonDocument::parse(text.clone()));
+            let root = document.root().unwrap();
+            let reused = retaining.validate(environment, root, Some(&document));
+            let full = schema().validate(environment, root, None);
+            let (reused, full) = (reused.unwrap(), full.unwrap());
+            assert_eq!(reused, full, "step {step}: {}", &*text);
+            found += usize::from(!full.is_empty());
+            // Broken text stays for a while, then the file is valid again.
+            if next(6) == 0 {
+                text = salp_json::Revision::editable(original.clone());
+            }
+        }
+        assert!(found > 100, "{found}");
     }
 
     #[test]

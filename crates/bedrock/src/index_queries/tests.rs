@@ -2258,7 +2258,11 @@ fn random_edits_on_branches_match_fresh_databases() {
             let action = random(16);
             eprintln!("seed {seed} step {step}: {action} {path} {text:?}");
             match (action, at) {
-                (0..=7, Some(at)) => files[at].set_revision(&mut db, text.into()),
+                (0..=7, Some(at)) => {
+                    let before = files[at].revision(&db).clone();
+                    let text = crate::project_index_session::tests::typed(&before, text);
+                    files[at].set_revision(&mut db, text);
+                }
                 (0..=8, None) => {
                     files.push(SourceFile::new(&mut db, (*path).into(), text.into(), false));
                     workspace.set_files(&mut db, files);

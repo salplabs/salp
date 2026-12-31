@@ -4,10 +4,12 @@
 use std::{
     ops::{Deref, Range},
     sync::{
-        atomic::{AtomicU8, Ordering},
+        atomic::{AtomicU64, AtomicU8, Ordering},
         Arc, Mutex, OnceLock,
     },
 };
+
+use crate::{TextChange, TextChanges};
 
 /// What a parse of a text as JSON found. It holds for the text itself, so
 /// everyone who shares the text learns it from whoever parsed first.
@@ -103,7 +105,17 @@ struct Split {
     // The first escaping borrow decides which storage must remain valid.
     borrowed: OnceLock<Borrowed>,
     exact: OnceLock<Arc<Text>>,
+    /// Tells this revision from every other one, also from dropped ones.
+    serial: u64,
+    /// The serial of the revision an editor changed, and what it changed.
+    made: OnceLock<(u64, TextChanges)>,
 }
+
+fn next_serial() -> u64 {
+    static NEXT: AtomicU64 = AtomicU64::new(1);
+    NEXT.fetch_add(1, Ordering::Relaxed)
+}
+
 #[derive(Debug)]
 enum Borrowed {
     Whole(Piece),
@@ -374,6 +386,8 @@ impl Revision {
             pieces: Mutex::new(None),
             borrowed: OnceLock::from(Borrowed::Whole(piece)),
             exact: OnceLock::new(),
+            serial: next_serial(),
+            made: OnceLock::new(),
         })))
     }
 
@@ -485,14 +499,68 @@ impl Revision {
         }
     }
 
-    /// The same minimal UTF-8 edit as TextChange::between, including for
-    /// repeated text. A retained previous parse never forces a flat copy.
-    pub fn change_to(&self, next: &Self) -> Option<crate::TextChange> {
+    /// Remember that `changes` made this text from `before`, so that nobody
+    /// has to compare the two. Short texts are compared.
+    pub fn set_edit(&self, before: &Self, changes: TextChanges) {
+        if self.same(before) {
+            return;
+        }
+        let (Storage::Split(split), Storage::Split(before)) = (&self.0, &before.0) else {
+            return;
+        };
+        let _ = split.made.set((before.serial, changes));
+    }
+
+    /// The recorded changes from this revision to `next`, without what they
+    /// left as it was.
+    fn recorded_changes(&self, next: &Self) -> Option<Vec<TextChange>> {
+        let (Storage::Split(old), Storage::Split(new)) = (&self.0, &next.0) else {
+            return None;
+        };
+        let (before, changes) = new.made.get()?;
+        if *before != old.serial {
+            return None;
+        }
+        let mut least = Vec::with_capacity(changes.len());
+        for (at, change) in changes.with_old_starts() {
+            let end = at + (change.old_end - change.start);
+            let inner = self.read(at as usize..end as usize, |old| {
+                next.read(change.start as usize..change.new_end as usize, |new| {
+                    TextChange::between(old, new)
+                })
+            })??;
+            least.extend(inner.map(|inner| TextChange {
+                start: change.start + inner.start,
+                old_end: change.start + inner.old_end,
+                new_end: change.start + inner.new_end,
+            }));
+        }
+        Some(least)
+    }
+
+    /// Where `next` differs from this text: the edits between the two, or
+    /// what a comparison finds. `None` when they are equal.
+    pub fn changes_to(&self, next: &Self) -> Option<TextChanges> {
         if self.same(next) {
             return None;
         }
+        match self.recorded_changes(next) {
+            Some(changes) => (!changes.is_empty()).then(|| TextChanges::from_apart(changes)),
+            None => self.compared_to(next).map(TextChanges::from),
+        }
+    }
+
+    /// One change that holds everything in which `next` differs. A retained
+    /// previous parse never forces a flat copy.
+    pub fn change_to(&self, next: &Self) -> Option<TextChange> {
+        self.changes_to(next)?.joined()
+    }
+
+    /// The same minimal UTF-8 edit as TextChange::between, including for
+    /// repeated text.
+    fn compared_to(&self, next: &Self) -> Option<TextChange> {
         if let (Some(a), Some(b)) = (self.contiguous(), next.contiguous()) {
-            return crate::TextChange::between(a, b);
+            return TextChange::between(a, b);
         }
         let limit = self.len().min(next.len());
         self.with_pieces(|old| {
@@ -502,7 +570,7 @@ impl Revision {
                     return None;
                 }
                 let suffix = common(old, new, limit - start, true);
-                Some(crate::TextChange {
+                Some(TextChange {
                     start: start.try_into().ok()?,
                     old_end: (self.len() - suffix).try_into().ok()?,
                     new_end: (next.len() - suffix).try_into().ok()?,
@@ -720,6 +788,8 @@ impl Revision {
                 pieces: Mutex::new(Some(Arc::new(next))),
                 borrowed: OnceLock::new(),
                 exact: OnceLock::new(),
+                serial: next_serial(),
+                made: OnceLock::new(),
             }))))
         })
     }
@@ -963,11 +1033,11 @@ mod tests {
             let split = next.contiguous().is_none();
             assert_eq!(
                 current.change_to(&next),
-                crate::TextChange::between(&text, &expected)
+                TextChange::between(&text, &expected)
             );
             assert_eq!(
                 next.change_to(&current),
-                crate::TextChange::between(&expected, &text)
+                TextChange::between(&expected, &text)
             );
             assert_eq!(next.change_to(&Revision::from(expected.as_str())), None);
             assert_eq!(next.contiguous().is_none(), split);
@@ -1099,5 +1169,75 @@ mod tests {
         assert!(weak.upgrade().is_some());
         assert_eq!(rev.as_ref(), expected);
         assert!(weak.upgrade().is_none());
+    }
+
+    /// Edits at several places, one after another, some at places that
+    /// earlier ones touched or that put back what was there.
+    #[test]
+    fn recorded_edits_are_the_changes_between_any_two_versions() {
+        let mut seed = 7usize;
+        let mut next = |bound: usize| {
+            seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
+            (seed >> 33) % bound
+        };
+        let mut apart = 0;
+        for round in 0..60 {
+            let mut versions = vec![Revision::editable("ab雪 ".repeat(1500 + round * 400))];
+            for _ in 0..40 {
+                let before = versions.last().unwrap();
+                let (mut text, mut changes) = (before.clone(), TextChanges::default());
+                let mut known = text.to_string();
+                for _ in 0..=next(4) {
+                    let mut start = next(known.len());
+                    let mut end = (start + [0, 0, 3, 40][next(4)]).min(known.len());
+                    while !known.is_char_boundary(start) {
+                        start -= 1;
+                    }
+                    while !known.is_char_boundary(end) {
+                        end += 1;
+                    }
+                    let same = known[start..end].to_owned();
+                    let new = ["x", "", "雪", "ab雪 ", &same][next(5)];
+                    text = text.replace(start..end, new).unwrap();
+                    known.replace_range(start..end, new);
+                    changes.push(TextChange {
+                        start: start as u32,
+                        old_end: end as u32,
+                        new_end: (start + new.len()) as u32,
+                    });
+                }
+                assert_eq!(&*text, known);
+                text.set_edit(before, changes);
+                versions.push(text);
+            }
+            for _ in 0..40 {
+                let old = next(versions.len());
+                let new = (old + next(3)).min(versions.len() - 1);
+                let (old, new) = (&versions[old], &versions[new]);
+                let Some(changes) = old.changes_to(new) else {
+                    assert_eq!(&**old, &**new);
+                    continue;
+                };
+                apart += usize::from(changes.len() > 1);
+                let mut text = old.to_string();
+                let mut end = 0;
+                for change in changes.iter() {
+                    assert!(
+                        change.start >= end && change.start < change.old_end.max(change.new_end)
+                    );
+                    end = change.new_end;
+                    let typed = &new[change.start as usize..change.new_end as usize];
+                    text.replace_range(change.start as usize..change.old_end as usize, typed);
+                }
+                assert_eq!(text, **new);
+                // In repeated text an insertion has several places.
+                let whole = old.change_to(new).unwrap();
+                let mut text = old.to_string();
+                let typed = &new[whole.start as usize..whole.new_end as usize];
+                text.replace_range(whole.start as usize..whole.old_end as usize, typed);
+                assert_eq!(text, **new);
+            }
+        }
+        assert!(apart > 100, "{apart}");
     }
 }

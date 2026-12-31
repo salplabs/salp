@@ -38,6 +38,82 @@ impl TextChange {
     }
 }
 
+/// All changes between two texts, in text order and apart from each other.
+/// Each is in the text that the changes before it made, so that applying one
+/// after another gives the new text.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct TextChanges(Vec<TextChange>);
+
+impl From<TextChange> for TextChanges {
+    fn from(change: TextChange) -> Self {
+        Self(vec![change])
+    }
+}
+
+impl std::ops::Deref for TextChanges {
+    type Target = [TextChange];
+    fn deref(&self) -> &[TextChange] {
+        &self.0
+    }
+}
+
+impl TextChanges {
+    /// Add a change of the text these made. One that touches earlier ones
+    /// becomes one change with them.
+    pub fn push(&mut self, change: TextChange) {
+        let first = self.0.partition_point(|held| held.new_end < change.start);
+        let last = self.0.partition_point(|held| held.start <= change.old_end);
+        let grown = change.new_end.wrapping_sub(change.old_end);
+        let mut joined = change;
+        let touched = &self.0[first..last];
+        if let (Some(from), Some(to)) = (touched.first(), touched.last()) {
+            joined.start = change.start.min(from.start);
+            let end = change.old_end.max(to.new_end);
+            joined.new_end = end.wrapping_add(grown);
+            joined.old_end = touched.iter().fold(end, |end, held| {
+                end.wrapping_add(held.old_end).wrapping_sub(held.new_end)
+            });
+        }
+        for held in &mut self.0[last..] {
+            for offset in [&mut held.start, &mut held.old_end, &mut held.new_end] {
+                *offset = offset.wrapping_add(grown);
+            }
+        }
+        self.0.splice(first..last, [joined]);
+    }
+
+    /// Changes that are in order and apart already.
+    pub(crate) fn from_apart(changes: Vec<TextChange>) -> Self {
+        Self(changes)
+    }
+
+    /// The one change that holds all of these, from the old text to the new.
+    pub fn joined(&self) -> Option<TextChange> {
+        let (first, last) = (self.0.first()?, self.0.last()?);
+        let grown = self.0.iter().fold(0u32, |sum, change| {
+            sum.wrapping_add(change.new_end)
+                .wrapping_sub(change.old_end)
+        });
+        Some(TextChange {
+            start: first.start,
+            old_end: last.new_end.wrapping_sub(grown),
+            new_end: last.new_end,
+        })
+    }
+
+    /// Each change with its start in the old text.
+    pub fn with_old_starts(&self) -> impl Iterator<Item = (u32, TextChange)> + '_ {
+        let mut grown = 0u32;
+        self.0.iter().map(move |change| {
+            let start = change.start.wrapping_sub(grown);
+            grown = grown
+                .wrapping_add(change.new_end)
+                .wrapping_sub(change.old_end);
+            (start, *change)
+        })
+    }
+}
+
 /// Pegea's mark-set rule for byte spans. All endpoints from one pivot
 /// onwards move together. No prior revision or list of changes is kept.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]

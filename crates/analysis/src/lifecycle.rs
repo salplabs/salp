@@ -3,6 +3,7 @@ use crate::analysis::IncrementalSnapshotState;
 use crate::{Analysis, Language, LineIndex};
 use lsp_types::Position;
 use salp_source::Revision;
+use salp_syntax::{TextChange, TextChanges};
 use std::sync::Arc;
 
 /// UTF-16 line/character position shared by editor hosts.
@@ -72,6 +73,7 @@ impl Analysis {
         let mut text = document.text.clone();
         let mut line_index = editor.line_index.clone();
         let mut json_index = editor.json_index().cloned();
+        let mut edits = Some(TextChanges::default());
         for change in changes {
             if let Some(((start_line, start_character), (end_line, end_character))) = change.range {
                 let start =
@@ -93,12 +95,23 @@ impl Analysis {
                 }
                 json_index = json_index
                     .and_then(|index| index.edit_revision(&text, &next, start..end, &replacement));
+                if let Some(edits) = &mut edits {
+                    edits.push(TextChange {
+                        start: u32::try_from(start).ok()?,
+                        old_end: u32::try_from(end).ok()?,
+                        new_end: u32::try_from(start + inserted).ok()?,
+                    });
+                }
                 text = next;
             } else if !text.equals(&change.text) {
                 line_index = LineIndex::new(&change.text);
                 text = change.text.into();
                 json_index = None;
+                edits = None;
             }
+        }
+        if let Some(edits) = edits {
+            text.set_edit(&document.text, edits);
         }
         let incremental = IncrementalSnapshotState {
             line_index,

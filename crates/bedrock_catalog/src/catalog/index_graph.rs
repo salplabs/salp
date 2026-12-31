@@ -15,7 +15,7 @@ use super::*;
 use crate::pattern::{self, Pattern};
 use crate::schema_ir::{Chunk, Word};
 use crate::SchemaIndexValue;
-use salp_json::{JsonNode, JsonObject, Span};
+use salp_json::{ChangedValue, JsonNode, JsonObject, Span, Within};
 
 /// Bumped whenever the table's layout changes.
 const VERSION: u16 = 1;
@@ -320,24 +320,34 @@ impl IndexGraphs {
         self.walk_from(definition, instance, None)
     }
 
-    /// What an edit can change in [`Self::values`], before and after it. `path`
-    /// holds both versions of each value around the edit, from the root to the
-    /// smallest. Everything beside it is the same in both, so only the path is
-    /// walked.
+    /// What an edit can change in [`Self::values`], before and after it.
+    /// `values` hold the changes. Everything beside them is the same in both
+    /// versions, so only they are walked.
     pub(super) fn edited_values(
         &self,
         definition: &str,
-        path: &[(JsonNode<'_>, JsonNode<'_>)],
+        values: &[ChangedValue<'_>],
     ) -> (Vec<SchemaIndexValue>, Vec<SchemaIndexValue>) {
-        let Some(&(old_root, new_root)) = path.first() else {
+        let Some(root) = values.first() else {
             return Default::default();
         };
-        let walk = |root, versions: &[(JsonNode<'_>, JsonNode<'_>)]| {
-            let places = &[versions[versions.len() - 1].0.span()];
-            self.walk_from(definition, root, Some(Edited { versions, places }))
+        let walk = |root, versions: Vec<_>| {
+            let mut places: Vec<_> = versions
+                .iter()
+                .zip(values)
+                .filter(|(_, value)| value.within == Within::Itself)
+                .map(|((walked, _), _): (&(JsonNode<'_>, JsonNode<'_>), _)| walked.span())
+                .collect();
+            places.sort_unstable_by_key(|place| place.start);
+            let edit = Edited {
+                versions: &versions,
+                places: &places,
+            };
+            self.walk_from(definition, root, Some(edit))
         };
-        let turned: Vec<_> = path.iter().map(|&(old, new)| (new, old)).collect();
-        (walk(old_root, path), walk(new_root, &turned))
+        let old = values.iter().map(|value| (value.old, value.new));
+        let new = values.iter().map(|value| (value.new, value.old));
+        (walk(root.old, old.collect()), walk(root.new, new.collect()))
     }
 
     fn walk_from(

@@ -223,6 +223,36 @@ fn a_reader_of_an_old_build_output_cannot_publish_its_rows() {
     assert_eq!(declares(&first), crate::Lookup::Found);
 }
 
+/// `text` as an editor makes it from `before`: with equal lengths each run of
+/// other characters is typed at a cursor of its own.
+pub(crate) fn typed(before: &Revision, text: &str) -> Revision {
+    let old = before.to_string();
+    if old.len() != text.len() || old == text || !old.is_ascii() || !text.is_ascii() {
+        return text.into();
+    }
+    let differs: Vec<bool> = old.bytes().zip(text.bytes()).map(|(a, b)| a != b).collect();
+    let mut revision = before.clone();
+    let mut changes = salp_syntax::TextChanges::default();
+    let mut at = 0;
+    for run in differs.chunk_by(|a, b| a == b) {
+        let range = at..at + run.len();
+        at = range.end;
+        if run[0] {
+            revision = revision
+                .replace(range.clone(), &text[range.clone()])
+                .unwrap();
+            changes.push(salp_syntax::TextChange {
+                start: range.start as u32,
+                old_end: range.end as u32,
+                new_end: range.end as u32,
+            });
+        }
+    }
+    assert_eq!(&*revision, text);
+    revision.set_edit(before, changes);
+    revision
+}
+
 /// Paths with texts whose edits affect each other.
 pub(crate) fn edit_pool() -> Vec<(&'static str, Vec<String>)> {
     let block = |id: &str, tex: &str| {
@@ -250,7 +280,20 @@ pub(crate) fn edit_pool() -> Vec<(&'static str, Vec<String>)> {
     };
     let atlas = |k: &str, t: &str| format!(r#"{{"texture_data":{{"{k}":{{"textures":"{t}"}}}}}}"#);
     let s = |x: &str| x.to_owned();
+    // Large enough to remember its edits, which are at several places.
+    let trader = |id: &str, group: &str, event: &str, family: &str| {
+        let groups: Vec<_> = (0..40)
+            .map(|at| format!(r#""{}":{{"minecraft:type_family":{{"family":["{family}"]}},"minecraft:timer":{{"time_down_event":{{"event":"demo:e{at}"}}}}}}"#, if at == 20 { group.to_owned() } else { format!("g{at}") }))
+            .collect();
+        format!(
+            r#"{{"minecraft:entity":{{"description":{{"identifier":"{id}"}},"component_groups":{{{}}},"events":{{"{event}":{{"add":{{"component_groups":["{group}"]}}}}}}}}}}"#,
+            groups.join(",\n")
+        )
+    };
+    let traded = trader("demo:cow", "g1x", "demo:wake", "mob");
     vec![
+        ("BP/entities/trader.json", vec![traded.clone(), trader("demo:cow", "g2x", "demo:wake", "cow"), trader("demo:bee", "g1x", "demo:walk", "mob"),
+            trader("demo:cow", "g1x", "demo:other", "mob"), traded.replacen(':', ":\n", 9), traded.replacen("\"mob\"", "\"mob", 1)]),
         (BLOCK, vec![block("demo:lamp", "glow"), block("demo:lamp", "other"), block("demo:lamp2", "glow"), s(""), s("{broken"), s("{broken2"), s("{}")]),
         ("BP/blocks/two.json", vec![block("demo:two", "glow"), s("")]),
         (ATLAS, vec![atlas("glow", "textures/blocks/gold"), atlas("other", "textures/blocks/gold"), atlas("glow", "textures/blocks/readme.txt"), atlas("glow", "RP/textures/blocks/data.json"), s("{}"), s(""), s("{bad"), s("{bad2")]),
@@ -316,7 +359,12 @@ fn random_edits_match_the_database() {
                 let (path, texts) = &pool[random(pool.len())];
                 let text = (random(4) != 0).then(|| texts[random(texts.len())].clone());
                 eprintln!("seed {seed} step {step}: {path} {text:?}");
-                session.apply_file_change(*path, text.map(Revision::from));
+                let before = session.files.get(*path).map(|file| file.text().clone());
+                let text = text.map(|text| match &before {
+                    Some(before) => typed(before, &text),
+                    None => text.as_str().into(),
+                });
+                session.apply_file_change(*path, text);
             }
             // Some edits land before anything reads the previous one.
             if random(3) != 0 {
@@ -332,7 +380,7 @@ fn random_edits_match_the_database() {
 fn random_edits_inside_documents_equal_full_extraction() {
     let entity = r#"{"format_version":"1.21.0","minecraft:entity":{"description":{"identifier":"demo:bee","animations":{"walk":"animation.bee.walk"},"scripts":{"animate":["walk"]},"properties":{"demo:mode":{"type":"enum","values":["a","b"],"default":"a"},"demo:level":{"type":"int","range":[0,4],"default":0}}},"component_groups":{"g1":{"minecraft:variant":{"value":1}},"g2":{"minecraft:transformation":{"into":"demo:cow<demo:wake>","add":{"component_groups":["g1"]}}}},"components":{"minecraft:type_family":{"family":["bee","mob"]},"minecraft:health":{"value":10,"max":20},"minecraft:timer":{"time":[1,2],"time_down_event":{"event":"demo:wake"}},"minecraft:loot":{"table":"loot_tables/entities/bee.json"}},"events":{"demo:wake":{"add":{"component_groups":["g1"]},"queue_command":{"command":["function demo/start","tag @s add tired"]},"set_property":{"demo:level":"q.variant + 1"}},"demo:sleep":{"sequence":[{"remove":{"component_groups":["g1"]}},{"trigger":"demo:wake"}]}}}}"#;
     // The same names again and again, as large entities have them.
-    let groups: Vec<_> = (0..12)
+    let groups: Vec<_> = (0..30)
         .map(|at| format!(r#""g{at}":{{"minecraft:variant":{{"value":{at}}},"minecraft:type_family":{{"family":["bee","t{at}"]}},"minecraft:timer":{{"time_down_event":{{"event":"demo:e{}"}}}}}}"#, at % 5))
         .collect();
     let events: Vec<_> = (0..5)
@@ -348,6 +396,7 @@ fn random_edits_inside_documents_equal_full_extraction() {
     let recipe = r##"{"format_version":"1.20","minecraft:recipe_shaped":{"description":{"identifier":"demo:hat"},"tags":["crafting_table"],"pattern":["#A#"," # "],"key":{"#":{"item":"demo:hat"},"A":{"item":"minecraft:stick"}},"result":{"item":"demo:hat","count":2}}}"##;
     let block = r#"{"format_version":"1.21.0","minecraft:block":{"description":{"identifier":"demo:lamp","states":{"demo:lit":[false,true],"demo:n":{"values":{"min":0,"max":3}}}},"components":{"minecraft:material_instances":{"*":{"texture":"glow"}},"minecraft:geometry":"geometry.bee"},"permutations":[{"condition":"q.block_state('demo:lit')","components":{"minecraft:light_emission":15}}]}}"#;
     let ui = r#"{"namespace":"hud","root@common.panel":{"type":"panel","$size|default":[1,2],"controls":[{"a@hud.b":{"texture":"textures/ui/a"}}]},"b":{"type":"label","text":"demo.quest.text"}}"#;
+    let mut several = 0;
     let documents = [
         ("BP/entities/bee.json", entity),
         ("BP/entities/trader.json", &trader),
@@ -384,6 +433,7 @@ fn random_edits_inside_documents_equal_full_extraction() {
                 .collect();
             let strings = &quoted[..quoted.len() / 2 * 2];
             let mut edited = text.clone();
+            let mut cursors = Vec::new();
 
             match next(13) {
                 0..=4 if !strings.is_empty() => {
@@ -446,12 +496,12 @@ fn random_edits_inside_documents_equal_full_extraction() {
                 }
                 // The same letter at several cursors.
                 11 if strings.len() > 6 => {
-                    let mut ends: Vec<_> = (0..3)
+                    cursors = (0..3)
                         .map(|_| strings[next(strings.len() / 2) * 2 + 1])
                         .collect();
-                    ends.sort_unstable();
-                    ends.dedup();
-                    ends.iter().rev().for_each(|at| edited.insert(*at, 'x'));
+                    cursors.sort_unstable();
+                    cursors.dedup();
+                    cursors.iter().rev().for_each(|at| edited.insert(*at, 'x'));
                 }
                 _ => edited = original.to_owned(),
             }
@@ -468,7 +518,25 @@ fn random_edits_inside_documents_equal_full_extraction() {
             if let Some(change) = change {
                 let range = change.start as usize..change.old_end as usize;
                 let new = &edited[change.start as usize..change.new_end as usize];
-                let revision = before.replace(range, new).unwrap();
+                let revision = if cursors.is_empty() {
+                    before.replace(range, new).unwrap()
+                } else {
+                    let mut revision = before.clone();
+                    let mut changes = salp_syntax::TextChanges::default();
+                    for &at in cursors.iter().rev() {
+                        revision = revision.replace(at..at, "x").unwrap();
+                        let at = at as u32;
+                        changes.push(salp_syntax::TextChange {
+                            start: at,
+                            old_end: at,
+                            new_end: at + 1,
+                        });
+                    }
+                    revision.set_edit(&before, changes);
+                    let apart = before.changes_to(&revision).unwrap().len();
+                    several += usize::from(apart > 1);
+                    revision
+                };
                 assert_eq!(&*revision, edited);
                 session.apply_file_change(path, Some(revision));
             }
@@ -489,7 +557,8 @@ fn random_edits_inside_documents_equal_full_extraction() {
         compare(&session);
     }
     let [kept, replaced, full] = super::super::facts::EDITS.take();
-    eprintln!("{kept} kept, {replaced} replaced, {full} in full");
+    eprintln!("{kept} kept, {replaced} replaced, {full} in full, {several} at several places");
+    assert!(several > 20, "{several}");
     assert!(
         kept > 300 && replaced > 300,
         "{kept} kept, {replaced} replaced, {full} full"

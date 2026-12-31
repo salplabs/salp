@@ -25,14 +25,13 @@ impl BedrockCatalog {
     }
 
     /// What an edit can change in [`Self::schema_index_values`], before and
-    /// after it; `path` holds both versions of each value around it, from the
-    /// root inwards.
+    /// after it; `values` are those of [`salp_json::DocumentChange::values`].
     pub fn edited_schema_index_values(
         &self,
         definition_id: &str,
-        path: &[(salp_json::JsonNode<'_>, salp_json::JsonNode<'_>)],
+        values: &[salp_json::ChangedValue<'_>],
     ) -> (Vec<SchemaIndexValue>, Vec<SchemaIndexValue>) {
-        self.read_index_graphs(|graphs| graphs.edited_values(definition_id, path))
+        self.read_index_graphs(|graphs| graphs.edited_values(definition_id, values))
     }
 
     fn read_index_graphs<T>(&self, read: impl FnOnce(&super::IndexGraphs) -> T) -> T {
@@ -345,20 +344,6 @@ mod tests {
     use super::*;
     use serde_json::json;
 
-    /// Both versions of each value around the edit, from the root inwards.
-    fn path<'d>(
-        old: salp_json::JsonNode<'d>,
-        new: salp_json::JsonNode<'d>,
-        keys: &[&str],
-    ) -> Vec<(salp_json::JsonNode<'d>, salp_json::JsonNode<'d>)> {
-        let mut path = vec![(old, new)];
-        for key in keys {
-            let (old, new) = path[path.len() - 1];
-            path.push((old.get(key).unwrap(), new.get(key).unwrap()));
-        }
-        path
-    }
-
     #[test]
     fn an_edit_walks_its_path_and_finds_what_both_documents_differ_in() {
         let mut catalog = BedrockCatalog::bundled().unwrap();
@@ -407,8 +392,9 @@ mod tests {
                     catalog.schema_index_values("entity", document.root().unwrap())
                 });
                 index_graph::WALKED.take();
-                let path = path(old.root().unwrap(), new.root().unwrap(), keys);
-                let (gone, come) = catalog.edited_schema_index_values("entity", &path);
+                let change = salp_json::DocumentChange::between(&old, &new);
+                let (gone, come) =
+                    catalog.edited_schema_index_values("entity", &change.values(4).unwrap());
                 costs.push(index_graph::WALKED.take());
                 let only = |a: &[SchemaIndexValue], b: &[SchemaIndexValue]| {
                     let mut only: Vec<_> =

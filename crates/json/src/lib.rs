@@ -20,11 +20,12 @@ pub mod pointer_automaton;
 mod read;
 
 pub use document::{
-    decode_string_literal, from_node, from_str, write_quoted, DocRef, DocumentBuilder, EditSource,
-    EditedValue, JsRewrites, JsonArray, JsonDeError, JsonDocument, JsonElements, JsonEntries,
-    JsonIndex, JsonIssue, JsonIssueKind, JsonKey, JsonKind, JsonMember, JsonMembers, JsonNode,
-    JsonObject, JsonPath, JsonPathPart, JsonReadError, JsonWriteOptions, NodeId, ProjectionError,
-    StringWriter, TextChange, MAX_NESTING,
+    decode_string_literal, from_node, from_str, write_quoted, ChangedValue, DocRef,
+    DocumentBuilder, DocumentChange, EditSource, EditedValue, JsRewrites, JsonArray, JsonDeError,
+    JsonDocument, JsonElements, JsonEntries, JsonIndex, JsonIssue, JsonIssueKind, JsonKey,
+    JsonKind, JsonMember, JsonMembers, JsonNode, JsonObject, JsonPath, JsonPathPart, JsonReadError,
+    JsonWriteOptions, NodeId, ProjectionError, StringWriter, TextChange, TextChanges, Within,
+    MAX_NESTING,
 };
 /// Said by both decoders, so it reads the same for a config and a request.
 pub(crate) const ARRAY_FOR_OBJECT: &str =
