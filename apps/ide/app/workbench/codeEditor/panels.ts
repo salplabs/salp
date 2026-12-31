@@ -178,10 +178,6 @@ export class EditorPanels {
     return !!this.search
   }
 
-  get hasDialog(): boolean {
-    return !!this.dialog
-  }
-
   /** Height at the top that panels cover, so that what is scrolled to stays below them. */
   setInset(height: number): void {
     this.view.topInset = Math.min(height, this.view.height * LARGEST_INSET)

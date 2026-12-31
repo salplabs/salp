@@ -16,7 +16,7 @@ import {
 } from '@salplabs/editor-model'
 import { EditorResourceRegistry } from '~/workbench/resources/editorResourceStore'
 import { createDocumentResource } from '~/workbench/resources/editorResources'
-import { acquireModelResource, createModelResourceState } from './modelEditorResource'
+import { acquireModelResource, snapshotModelResourceState } from './modelEditorResource'
 import { useModelEditSession, type ModelEditSessionProps } from './runtime/useModelEditSession'
 import { useModelAnimationBinding } from './runtime/useModelAnimationBinding'
 import { resolvePreviewAssetsFromCache } from './previewAssets'
@@ -96,7 +96,7 @@ async function setup(
     (path, source, dirty) => overlay(path, source.toString(), dirty)
   )
   await handle.resource.load(
-    createModelResourceState({
+    snapshotModelResourceState({
       geometry: parseGeometryDocument(geometryJson)!,
       geometrySourceSnapshot: authored,
       geometryPath,

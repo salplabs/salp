@@ -51,17 +51,12 @@ import {
   type ParticleDocument
 } from '@salplabs/particle-renderer/core'
 import type { ParticleRuntime } from '@salplabs/particle-renderer'
-import type { AnimationEventCallbacks } from './Animations/Animator'
 
 export type { EntityTextureTintLayers } from './entityTextureMaterial'
 export type { ISingleAnimation } from './Schema/Animation'
 export type { EntityPassRequest, GeometryPass } from './Model'
 import type { AnimationSoundPlayer, EffectLayer } from './Animations/Animator'
-export type {
-  AnimationEventCallbacks,
-  AnimationSoundPlayer,
-  EffectLayer
-} from './Animations/Animator'
+export type { AnimationSoundPlayer, EffectLayer } from './Animations/Animator'
 
 export type ModelViewerAnimationState = {
   id: string | null
@@ -187,11 +182,6 @@ export type ModelPreviewOverlay = {
   | { kind: 'line'; start: [number, number, number]; end: [number, number, number] }
 )
 
-export type ModelPreviewOverlayBounds = {
-  min: [number, number, number]
-  max: [number, number, number]
-}
-
 function overlayPosition(value: [number, number, number]): [number, number, number] {
   return value.map(component => component * BEDROCK_MODEL_UNITS_PER_BLOCK) as [
     number,
@@ -208,42 +198,6 @@ function overlaySize(value: [number, number, number]): [number, number, number] 
   ]
 }
 
-/** Calculate the model-viewer-space bounds used to frame read-only annotations. */
-export function modelPreviewOverlayBounds(
-  overlays: readonly ModelPreviewOverlay[]
-): ModelPreviewOverlayBounds | null {
-  if (overlays.length === 0) return null
-  const min: [number, number, number] = [Infinity, Infinity, Infinity]
-  const max: [number, number, number] = [-Infinity, -Infinity, -Infinity]
-  const include = (point: [number, number, number]) => {
-    for (let axis = 0; axis < 3; axis++) {
-      min[axis] = Math.min(min[axis]!, point[axis]!)
-      max[axis] = Math.max(max[axis]!, point[axis]!)
-    }
-  }
-  for (const overlay of overlays) {
-    if (overlay.kind === 'box') {
-      const position = overlayPosition(overlay.position)
-      const half = overlaySize(overlay.size).map(value => Math.abs(value) / 2) as [
-        number,
-        number,
-        number
-      ]
-      include(position.map((value, axis) => value - half[axis]!) as [number, number, number])
-      include(position.map((value, axis) => value + half[axis]!) as [number, number, number])
-    } else if (overlay.kind === 'point') {
-      const position = overlayPosition(overlay.position)
-      const radius =
-        Math.max(0.04, Math.abs(overlay.radius ?? 0.12)) * BEDROCK_MODEL_UNITS_PER_BLOCK
-      include(position.map(value => value - radius) as [number, number, number])
-      include(position.map(value => value + radius) as [number, number, number])
-    } else {
-      include(overlayPosition(overlay.start))
-      include(overlayPosition(overlay.end))
-    }
-  }
-  return Number.isFinite(min[0]) ? { min, max } : null
-}
 type OnionSkinOptions = {
   animationId: string
   layers: { time: number; color?: number; opacity?: number }[]
@@ -1212,10 +1166,6 @@ export class ModelEditorViewport {
     ;(frame.material as LineBasicMaterial).dispose()
   }
 
-  getDisplayOptions(): ModelViewerDisplayOptions {
-    return { ...this.displayOptions }
-  }
-
   /** Gizmo axes follow the selection (local) or the model root (world). */
   setTransformSpace(space: ModelViewerTransformSpace) {
     this.transformSpace = space
@@ -1570,11 +1520,6 @@ export class ModelEditorViewport {
   setAnimationPlaybackSpeed(speed: number) {
     if (this.disposed) return
     this.model.animator.setClockSpeed(speed)
-  }
-
-  setAnimationEventCallbacks(callbacks: AnimationEventCallbacks = {}) {
-    if (this.disposed) return
-    this.model.animator.setEventCallbacks(callbacks)
   }
 
   /**

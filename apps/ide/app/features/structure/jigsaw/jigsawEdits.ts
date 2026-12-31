@@ -78,16 +78,11 @@ export function setPoolFallback(draft: JigsawDraft, fallback: string | null): vo
   setField(draft, [POOL_ROOT, 'fallback'], fallback || undefined)
 }
 
-export function poolElement(
-  location: string,
-  weight = 1,
-  processors?: string | null
-): Record<string, unknown> {
+export function poolElement(location: string, weight = 1): Record<string, unknown> {
   return {
     element: {
       element_type: 'minecraft:single_pool_element',
       location,
-      ...(processors ? { processors } : {}),
       projection: 'rigid'
     },
     weight
@@ -95,8 +90,8 @@ export function poolElement(
 }
 
 /** Drawing this piece places nothing, which ends the arm there. */
-export function emptyPoolElement(weight = 1): Record<string, unknown> {
-  return { element: { element_type: 'minecraft:empty_pool_element' }, weight }
+export function emptyPoolElement(): Record<string, unknown> {
+  return { element: { element_type: 'minecraft:empty_pool_element' }, weight: 1 }
 }
 
 export function addPoolElement(draft: JigsawDraft, element: Record<string, unknown>): void {
@@ -107,8 +102,8 @@ export function removePoolElement(draft: JigsawDraft, index: number): void {
   listAt(draft, [POOL_ROOT, 'elements']).splice(index, 1)
 }
 
-export function addSetStructure(draft: JigsawDraft, identifier: string, weight = 1): void {
-  listAt(draft, [SET_ROOT, 'structures']).push({ structure: identifier, weight })
+export function addSetStructure(draft: JigsawDraft, identifier: string): void {
+  listAt(draft, [SET_ROOT, 'structures']).push({ structure: identifier, weight: 1 })
 }
 
 export function removeSetStructure(draft: JigsawDraft, index: number): void {

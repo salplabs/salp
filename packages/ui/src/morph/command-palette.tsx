@@ -26,8 +26,6 @@ export type MorphCommandPaletteProps<TItem extends CommandItem = CommandItem> = 
   /** Keyboard hint shown inside the pill, for example ['⌘', 'P']. */
   shortcuts?: readonly string[]
   disabled?: boolean
-  /** Expanded palette width in pixels; the pill takes the anchor's width. */
-  width?: number
   /** Sizes the in-flow anchor that the pill occupies. */
   class?: JSX.ClassValue
   surfaceClass?: JSX.ClassValue
@@ -281,7 +279,7 @@ export function MorphCommandPalette<TItem extends CommandItem>(
               ready={rect().width > 0}
               anchor="top-center"
               origin="top-center"
-              width={props.width ?? 640}
+              width={640}
               collapsedWidth={rect().width || undefined}
               maxHeight={`calc(100dvh - ${rect().top}px - 1rem)`}
               header={header()}

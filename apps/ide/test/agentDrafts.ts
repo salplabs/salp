@@ -235,7 +235,7 @@ export function memoryProjectDraft(
   return draft
 }
 
-export function memoryDrafts(options: MemoryDraftOptions): AgentDraftHost {
+function memoryDrafts(options: MemoryDraftOptions): AgentDraftHost {
   const store = options.store ?? new Map()
   const shared = { ...options, store }
   return {

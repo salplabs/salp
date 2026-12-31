@@ -9,7 +9,7 @@ export class TestMessageChannel {
   }
 }
 
-export class TestPort {
+class TestPort {
   peer: TestPort | null = null
   /** What this end has sent. */
   readonly sent: unknown[] = []

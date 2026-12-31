@@ -109,16 +109,14 @@ export function useExplorerCommands(options: {
     }
   })
   const trash = useExplorerTrash({ ...options, beginPending })
-  function setDeleteOpen(open: boolean) {
-    if (!open) {
-      deleteIntent++
-      deleteOwner = null
-      setDeleteSelection(emptyDelete)
-    }
+  function closeDelete() {
+    deleteIntent++
+    deleteOwner = null
+    setDeleteSelection(emptyDelete)
   }
   if (getOwner())
     onCleanup(() => {
-      setDeleteOpen(false)
+      closeDelete()
       active = false
     })
   const cutPaths = createMemo(() => {
@@ -459,7 +457,7 @@ export function useExplorerCommands(options: {
         task.update({ completed: ++completed })
       }
       if (!isCurrent()) return
-      setDeleteOpen(false)
+      closeDelete()
       await operation.run(() =>
         tree.refreshDirectories(targets.map(target => parentPath(target.path)))
       )
@@ -1154,7 +1152,7 @@ export function useExplorerCommands(options: {
     inputMessage,
     pending,
     deleteDialog,
-    setDeleteOpen,
+    closeDelete,
     setDeleteConnected,
     ...trash,
     cutPaths,

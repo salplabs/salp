@@ -120,8 +120,8 @@ export type ProjectWorkspaceOptions = {
   confirmFolderSetup?: ConfirmFolderSetup
 }
 
-/** Resolve when the main thread is idle (or after `timeout`), or when `signal` aborts. */
-function whenIdle(signal: AbortSignal, timeout = 2_000): Promise<void> {
+/** Resolve when the main thread is idle (or after two seconds), or when `signal` aborts. */
+function whenIdle(signal: AbortSignal): Promise<void> {
   return new Promise(resolve => {
     if (signal.aborted) return resolve()
     const done = () => {
@@ -129,7 +129,7 @@ function whenIdle(signal: AbortSignal, timeout = 2_000): Promise<void> {
       resolve()
     }
     signal.addEventListener('abort', done, { once: true })
-    if (typeof requestIdleCallback === 'function') requestIdleCallback(done, { timeout })
+    if (typeof requestIdleCallback === 'function') requestIdleCallback(done, { timeout: 2_000 })
     else setTimeout(done, 0)
   })
 }

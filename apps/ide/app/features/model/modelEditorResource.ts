@@ -83,12 +83,6 @@ export type ModelResourceState = {
   selection: ModelSelectionSnapshot
 }
 
-/** Take ownership of an imported, mutable model. Visual commands already
- * share immutable branches and never need to import their own projection. */
-export function createModelResourceState(input: ModelResourceState): ModelResourceState {
-  return snapshotModelResourceState(input)
-}
-
 /**
  * Resolve the source snapshot for a state capture. Existing state owns the
  * authored source. Only an unbound, newly created model needs a text fallback.

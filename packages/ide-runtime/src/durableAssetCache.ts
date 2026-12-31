@@ -54,7 +54,7 @@ function isViteDevelopment(): boolean {
 }
 
 /** Tauri shell / workers — prefer native asset protocol + HTTP cache only. */
-export function isTauriLikeRuntime(): boolean {
+function isTauriLikeRuntime(): boolean {
   return detectRuntimeKind() === 'tauri'
 }
 

@@ -26,7 +26,7 @@ import {
   type WasmServiceModule
 } from './browserWasmService'
 import { assertPhase } from '@salplabs/task-queue'
-import { assertProtocol, hostErrorFromUnknown, type HostError } from './protocol'
+import { assertProtocol, hostErrorFromUnknown } from './protocol'
 import type { ServiceClient } from './serviceClient'
 import { loadWorkspaceWasm } from './wasmArtifacts'
 import { reportWorkerPanics } from './workerPanic'
@@ -111,10 +111,6 @@ function requireServiceClient(): ServiceClient {
 
 function post(message: WorkerMessage): void {
   self.postMessage(message)
-}
-
-function hostError(error: unknown, fallback: HostError['code'] = 'internal'): HostError {
-  return hostErrorFromUnknown(error, fallback)
 }
 
 function requireSession(): string {
@@ -414,7 +410,7 @@ async function dispatch(request: Incoming): Promise<void> {
     post({
       type: 'error',
       requestId,
-      error: hostError(error),
+      error: hostErrorFromUnknown(error),
       revision: sessionId ? revision : undefined
     })
   }
@@ -492,7 +488,7 @@ self.onmessage = (event: MessageEvent<Incoming>) => {
       return
     }
     void closeSession(request).catch(error =>
-      post({ type: 'error', requestId: request.requestId, error: hostError(error) })
+      post({ type: 'error', requestId: request.requestId, error: hostErrorFromUnknown(error) })
     )
     return
   }

@@ -1,7 +1,7 @@
 import { values } from './bench/deviceValues.ts'
 
 /** Drops comments, spaces and the zeros around a decimal point. A preprocessor directive keeps its own line. */
-export function packShader(text) {
+function packShader(text) {
   return text
     .replace(/\/\/[^\n]*/g, '')
     .split(/^([ \t]*#.*)$/m)

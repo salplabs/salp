@@ -51,8 +51,6 @@ export type CardGridProps<T> = {
   minCardWidth?: number
   /** Height of a grid card's content below its square media. Defaults to 100px. */
   cardTextHeight?: number
-  /** Height of a list row. Defaults to 48px. */
-  rowHeight?: number
   /**
    * Move focus to this item once it is listed, such as the one the person
    * returns to. Each key is focused once; a later change of items keeps focus
@@ -87,11 +85,11 @@ export type CardGridProps<T> = {
   currentKey?: string | null
   disabled?: boolean
   onActivate(item: T): void
-  class?: string
 }
 
 const GAP = { grid: 12, list: 2 } as const
 const OVERSCAN = 2
+const LIST_ROW_HEIGHT = 48
 /** Without a measured width or viewport (tests, hidden panes). */
 const FALLBACK = { columns: 4, rows: 12, viewport: 480 }
 
@@ -144,7 +142,7 @@ export function CardGrid<T>(props: CardGridProps<T>) {
   }
   const height = () =>
     layout() === 'list'
-      ? (props.rowHeight ?? 48)
+      ? LIST_ROW_HEIGHT
       : Math.round(columnWidth() - 16 + (props.cardTextHeight ?? 100))
   const stride = () => height() + gap()
   const rows = () => Math.ceil(props.items.length / columns())
@@ -384,7 +382,7 @@ export function CardGrid<T>(props: CardGridProps<T>) {
       aria-label={props.ariaLabel}
       aria-orientation={layout() === 'list' ? 'vertical' : undefined}
       data-layout={layout()}
-      class={classes('salp-card-grid relative w-full', props.class)}
+      class="salp-card-grid relative w-full"
       style={{ height: `${Math.max(0, rows() * stride() - gap())}px` }}
     >
       <For each={mounted()}>

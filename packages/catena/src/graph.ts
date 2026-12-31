@@ -29,7 +29,7 @@ export const NONE = -1
 export const SLOT_BITS = 18
 export const SLOT_MASK = (1 << SLOT_BITS) - 1
 const KIND_MASK = 15
-export const FLAGS_SHIFT = SLOT_BITS + 4
+const FLAGS_SHIFT = SLOT_BITS + 4
 export const LIVE = 1 << FLAGS_SHIFT
 /** Contains other nodes and is drawn below all wires. */
 export const FRAME = 2 << FLAGS_SHIFT
@@ -49,7 +49,7 @@ const INDEX_MASK = 4095
 export const MOST_ROWS = INDEX_MASK
 
 /** The second number: the types of both pins, or 0 without a pin, and flags. */
-export const PIN_TYPES = 32
+const PIN_TYPES = 32
 const OUT_SHIFT = 5
 export const LEFT_WIRED = 1 << 10
 export const RIGHT_WIRED = 1 << 11
@@ -74,7 +74,7 @@ export const isRight = (pin: number): boolean => (pin & 1) === 1
 /** In units of the canvas. */
 export const HEADER = 30
 export const ROW = 22
-export const FOOTER = 6
+const FOOTER = 6
 export const FRAME_HEADER = 36
 
 export const heightOf = (rows: number): number =>

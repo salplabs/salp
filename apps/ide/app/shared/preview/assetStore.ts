@@ -126,8 +126,7 @@ async function findFirstResolved<T, R>(
 function previewTextureCandidates(
   reference: string,
   sourcePath?: string,
-  preferredPath?: string | null,
-  extraPaths: string[] = []
+  preferredPath?: string | null
 ): string[] {
   const key = reference.trim()
   if (!key) return []
@@ -137,7 +136,6 @@ function previewTextureCandidates(
     : ''
   const candidates = [
     preferredPath,
-    ...extraPaths,
     relative,
     packRoot ? `${packRoot}/${relative}` : null,
     packRoot && !key.includes('/') ? `${packRoot}/textures/particle/${key}` : null,
@@ -155,10 +153,9 @@ async function resolvePreviewTextureBytes(
   context: Pick<PreviewAssetContext, 'readBytes'>,
   reference: string,
   sourcePath?: string,
-  preferredPath?: string | null,
-  extraPaths: string[] = []
+  preferredPath?: string | null
 ): Promise<{ resolvedPath: string; bytes: Uint8Array } | null> {
-  const candidates = previewTextureCandidates(reference, sourcePath, preferredPath, extraPaths)
+  const candidates = previewTextureCandidates(reference, sourcePath, preferredPath)
   return findFirstResolved(candidates, async candidate => {
     const bytes = await context.readBytes(candidate)
     return { resolvedPath: candidate, bytes }
@@ -170,16 +167,9 @@ export async function resolvePreviewTexturePath(
   context: Pick<PreviewAssetContext, 'readBytes'>,
   reference: string,
   sourcePath?: string,
-  preferredPath?: string | null,
-  extraPaths: string[] = []
+  preferredPath?: string | null
 ): Promise<string | null> {
-  const resolved = await resolvePreviewTextureBytes(
-    context,
-    reference,
-    sourcePath,
-    preferredPath,
-    extraPaths
-  )
+  const resolved = await resolvePreviewTextureBytes(context, reference, sourcePath, preferredPath)
   return resolved?.resolvedPath ?? null
 }
 
@@ -188,16 +178,9 @@ export async function resolvePreviewTextureSource(
   context: Pick<PreviewAssetContext, 'readBytes'>,
   reference: string,
   sourcePath?: string,
-  preferredPath?: string | null,
-  extraPaths: string[] = []
+  preferredPath?: string | null
 ): Promise<{ url: string; resolvedPath: string; release: () => void } | null> {
-  const resolved = await resolvePreviewTextureBytes(
-    context,
-    reference,
-    sourcePath,
-    preferredPath,
-    extraPaths
-  )
+  const resolved = await resolvePreviewTextureBytes(context, reference, sourcePath, preferredPath)
   if (!resolved) return null
   try {
     const bytes = new Uint8Array(resolved.bytes)
@@ -426,8 +409,7 @@ export class PreviewAssetStore {
   async resolveAssetReference(
     reference: string,
     sourcePath?: string,
-    preferredPath?: string | null,
-    extraPaths: string[] = []
+    preferredPath?: string | null
   ): Promise<PreviewTextureAsset | null> {
     const key = reference.trim()
     if (!key) return null
@@ -439,7 +421,6 @@ export class PreviewAssetStore {
       ...new Set(
         [
           preferredPath,
-          ...extraPaths,
           relative,
           packRoot ? `${packRoot}/${relative}` : null,
           key,

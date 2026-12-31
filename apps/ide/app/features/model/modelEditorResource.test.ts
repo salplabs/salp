@@ -3,7 +3,6 @@ import {
   acquireModelResource,
   snapshotModelResourceState,
   commitModelResourceTransition,
-  createModelResourceState,
   geometrySourceSnapshotForCapture,
   type ModelResourceState
 } from './modelEditorResource'
@@ -59,7 +58,7 @@ function documentFactory(
 }
 
 function emptyModelState(authored: string) {
-  return createModelResourceState({
+  return snapshotModelResourceState({
     geometry: { formatVersion: '1.21.0', geometries: [], extras: {}, legacy: false },
     geometrySourceSnapshot: authored,
     geometryPath: 'RP/models/cow.geo.json',
