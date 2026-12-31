@@ -406,7 +406,8 @@ fn embedded_completion(
         let provider = LspSchemaValueProvider::new(
             analysis.bedrock.as_ref(),
             analysis.project_index_handle(request.uri),
-        );
+        )
+        .with_only_name(request.only_label);
         let commands = McfunctionSource::JsoncParsed {
             source: text,
             lines: &snapshot.line_index,

@@ -18,22 +18,28 @@ impl Analysis {
         context: Option<&CompletionContext>,
         include_documentation: bool,
     ) -> Option<(CompletionItems, bool)> {
-        let document = self.document(uri)?;
-        if let Some(items) = crate::ignore_completion::ignore_completion(self, document, position) {
-            return Some((CompletionItems::Items(items), false));
-        }
-        let request = CompletionRequest {
+        Some(self.completion_list(&CompletionRequest {
             uri,
-            document,
+            document: self.document(uri)?,
             position,
             context,
             include_documentation,
-        };
-        if document.language == Language::Json {
-            return Some(json_completion_list(self, &request));
+            only_label: None,
+        }))
+    }
+
+    fn completion_list(&self, request: &CompletionRequest<'_>) -> (CompletionItems, bool) {
+        let document = request.document;
+        if let Some(items) =
+            crate::ignore_completion::ignore_completion(self, document, request.position)
+        {
+            return (CompletionItems::Items(items), false);
         }
-        let (items, is_incomplete) = features(document.language).completion(self, &request);
-        Some((CompletionItems::Items(items), is_incomplete))
+        if document.language == Language::Json {
+            return json_completion_list(self, request);
+        }
+        let (items, is_incomplete) = features(document.language).completion(self, request);
+        (CompletionItems::Items(items), is_incomplete)
     }
 
     /// [`Self::completion_list_at`] as protocol items.
@@ -157,11 +163,15 @@ impl Analysis {
             }
             return resolved;
         }
-        let Some((items, _)) =
-            self.completion_items_at(&origin.uri, origin.position, origin.context.as_ref(), true)
-        else {
-            return item;
-        };
+        let (items, _) = self.completion_list(&CompletionRequest {
+            uri: &origin.uri,
+            document,
+            position: origin.position,
+            context: origin.context.as_ref(),
+            include_documentation: true,
+            only_label: Some(&item.label),
+        });
+        let items = items.into_vec();
         let Some(mut resolved) = requested_item(&items, index, &item).cloned() else {
             return item;
         };

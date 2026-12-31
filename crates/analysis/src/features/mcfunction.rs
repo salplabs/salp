@@ -47,7 +47,8 @@ impl LanguageFeatures for Mcfunction {
             analysis.bedrock.as_ref(),
             analysis.project_index_handle(request.uri),
         )
-        .with_document_index(index);
+        .with_document_index(index)
+        .with_only_name(request.only_label);
         let list = if request.include_documentation {
             service.completions_with_index_with_documentation(
                 text,

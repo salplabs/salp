@@ -158,6 +158,47 @@ fn an_item_says_where_it_is_from_and_resolves_to_its_card() {
     assert!(documentation.contains("item_2999.json"), "{documentation}");
 }
 
+/// Details are made for one entry alone, without the rest of its menu.
+#[test]
+fn details_are_those_of_the_same_entry_in_a_documented_menu() {
+    let mut analysis = project();
+    let path = "BP/functions/open.mcfunction";
+    for (path, marked) in [
+        (path, "give @s |"),
+        (path, "give @s item_1|"),
+        (path, "give @s diamond|"),
+        (path, "give @s goblin|"),
+        (path, "setblock ~ ~ ~ sto|"),
+        (path, "setblock ~ ~ ~ minecraft:chest [|]"),
+        (path, "summon |"),
+        (path, "function st|"),
+        (path, "tag @s remove |"),
+        (path, "execute as @e[|] run say hi"),
+        (path, "execute as @e[type=!pi|] run say hi"),
+        (path, "execute as @e[hasitem={item=\"dia|\"}] run say hi"),
+        (
+            "BP/scripts/open.js",
+            r#"entity.runCommand("give @s dia|");"#,
+        ),
+    ] {
+        let (items, _) = menu(&mut analysis, path, marked);
+        assert!(!items.is_empty(), "{marked}");
+        let origin = CompletionOrigin {
+            uri: format!("{ROOT}/{path}"),
+            version: 1,
+            position: Position::new(0, marked.find('|').unwrap() as u32),
+            context: None,
+        };
+        let (documented, _) = analysis
+            .completion_items_at(&origin.uri, origin.position, None, true)
+            .unwrap();
+        for (index, item) in items.into_iter().enumerate().step_by(9) {
+            let resolved = analysis.resolve_completion_item(&origin, index, item);
+            assert_eq!(resolved, documented[index], "{marked}");
+        }
+    }
+}
+
 /// Menus and checks read the same schemas in different ways.
 #[test]
 fn menus_offer_exactly_the_names_checks_accept() {

@@ -39,6 +39,7 @@ pub struct LspSchemaValueProvider<'a> {
     document_index: Option<&'a CommandDocument>,
     file_uri: Option<FileUri<'a>>,
     schema_table: Option<&'a McfunctionSchemaTable>,
+    only_name: Option<&'a str>,
 }
 
 /// Maps a project path to the link target shown in reference hovers.
@@ -62,6 +63,7 @@ impl<'a> LspSchemaValueProvider<'a> {
             document_index: None,
             file_uri: None,
             schema_table: None,
+            only_name: None,
             context: project_index.map_or_else(
                 || Arc::new(BedrockSchemaContext::default()),
                 BedrockProjectIndex::schema_context,
@@ -71,6 +73,12 @@ impl<'a> LspSchemaValueProvider<'a> {
 
     pub(crate) fn with_schema_table(mut self, table: Option<&'a McfunctionSchemaTable>) -> Self {
         self.schema_table = table;
+        self
+    }
+
+    /// Offers just this name instead of a menu, for the details of one entry.
+    pub(crate) fn with_only_name(mut self, name: Option<&'a str>) -> Self {
+        self.only_name = name;
         self
     }
 
@@ -322,6 +330,8 @@ impl SchemaValueProvider for LspSchemaValueProvider<'_> {
         typed: &str,
         limit: usize,
     ) -> Option<ValuePage> {
+        // Nothing fits a name better than the name itself.
+        let (typed, limit) = self.only_name.map_or((typed, limit), |name| (name, 1));
         let mut others: Vec<String> = queries
             .iter()
             .map(|query| query.key.as_str())

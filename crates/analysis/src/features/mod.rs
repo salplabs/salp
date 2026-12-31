@@ -35,6 +35,8 @@ pub(crate) struct CompletionRequest<'a> {
     pub(crate) context: Option<&'a CompletionContext>,
     /// Fill in documentation (completion resolve) instead of leaving it lazy.
     pub(crate) include_documentation: bool,
+    /// The one entry that is asked for, by its label. A list may have others.
+    pub(crate) only_label: Option<&'a str>,
 }
 
 impl CompletionRequest<'_> {
