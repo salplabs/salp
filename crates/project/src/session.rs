@@ -381,18 +381,13 @@ impl ProjectBuildHost {
                         workspace_changes.push(SharedProjectChange::EditorOverlayRemoval(
                             path.clone().into_path_buf(),
                         ));
-                        match self.inner.source_fs.read(&path).await {
-                            Ok(bytes) => {
+                        // The time from before the read: a later save must show.
+                        match self.inner.source_fs.read_with_metadata(&path).await {
+                            Ok((bytes, metadata)) => {
                                 let file_state = ProjectFileState {
                                     length: bytes.len() as u64,
                                     fingerprint: salp_cache::fingerprint([&bytes]),
-                                    modified_ns: self
-                                        .inner
-                                        .source_fs
-                                        .metadata(&path)
-                                        .await
-                                        .ok()
-                                        .and_then(|meta| meta.modified_ns),
+                                    modified_ns: metadata.modified_ns,
                                 };
                                 workspace_changes.push(SharedProjectChange::Upsert {
                                     path: path.clone().into_path_buf(),
