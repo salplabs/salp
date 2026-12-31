@@ -412,8 +412,8 @@ describe('the Explorer', () => {
     })
     const decorations = test.explorer.decorations()
     expect(decorations.problems.get('BP/one.json')).toEqual({ count: 2, severity: 1 })
-    expect({ ...test.explorer.agentPaths }).toEqual({ 'BP/one.json': true, BP: true })
-    expect({ ...test.explorer.dirtyPaths }).toEqual({ 'BP/one.json': true })
+    expect({ ...decorations.agentPaths }).toEqual({ 'BP/one.json': true, BP: true })
+    expect({ ...decorations.dirtyPaths }).toEqual({ 'BP/one.json': true })
     expect(decorations.unused!.get('BP/two.json')).toBe('No file in the project references it.')
     const rows = test.explorer.rows()
     test.problems[1](() => new Map([['BP/one.json', { severity: 2, count: 5 }]]))
@@ -449,7 +449,8 @@ describe('the Explorer', () => {
   it('reaches only the rows of the files that got unsaved or that the agent changed', async () => {
     const test = fixture()
     await loaded(test)
-    const { dirtyPaths, agentPaths, decorations } = test.explorer
+    const { decorations } = test.explorer
+    const { dirtyPaths, agentPaths } = decorations()
     const row = (path: string) => ({
       get dirty() {
         return dirtyPaths[path]

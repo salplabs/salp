@@ -44,9 +44,9 @@ export function testExplorer(values: () => ExplorerValues, actions: Actions = {}
       pending: false,
       error: null,
       activePaths: {},
-      dirtyPaths: {},
-      agentPaths: {},
       decorations: {
+        dirtyPaths: {},
+        agentPaths: {},
         cut: null,
         problems: new Map(),
         git: { files: new Map(), directories: new Map(), untrackedRoots: [] },
@@ -86,13 +86,6 @@ export function testExplorer(values: () => ExplorerValues, actions: Actions = {}
         selection: []
       })
     },
-    [
-      'activePaths',
-      'dirtyPaths',
-      'agentPaths',
-      'featureGroups',
-      'vanillaImport',
-      'duplicateFeature'
-    ]
+    ['activePaths', 'featureGroups', 'vanillaImport', 'duplicateFeature']
   )
 }

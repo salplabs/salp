@@ -195,12 +195,14 @@ export function createExplorer(options: {
     return paths
   })
   const gitIndex = createMemo(() => indexGitDecorations(host.gitStatus?.entries ?? []))
-  // These change as a whole, and every row on screen reads all of them, so they are one value.
+  // Every row on screen reads all of these, so they are one value. The first four change as a whole.
   const decorations = createMemo(() => ({
     cut: actions.cutPaths(),
     problems: host.problems,
     git: gitIndex(),
-    unused: host.unusedFiles
+    unused: host.unusedFiles,
+    dirtyPaths,
+    agentPaths
   }))
 
   /** A menu acts only in the project that it was opened in. */
@@ -398,8 +400,6 @@ export function createExplorer(options: {
     dismissError: () => void setError(null),
     resolveIcon,
     activePaths,
-    dirtyPaths,
-    agentPaths,
     decorations,
     focused,
     setFocused,
