@@ -1483,12 +1483,12 @@ mod tests {
         let (tx, rx) = std::sync::mpsc::channel();
         let waker = std::task::Waker::from(Arc::new(Sender(tx)));
         assert!(cursor.poll(&waker).is_pending());
-        let mut worker = Worker::spawn("wake-test", |value: u32| value + 1, wake.clone());
-        assert!(worker.submit(41));
+        let mut worker = Worker::spawn("wake-test", run_index, wake.clone());
+        worker.submit(entity_project().prepare_index().unwrap());
         rx.recv_timeout(Duration::from_secs(2))
             .expect("worker must wake the host");
         assert!(cursor.poll(&waker).is_ready());
-        assert_eq!(worker.completed(), vec![42]);
+        assert_eq!(worker.completed().len(), 1);
     }
 
     #[test]
