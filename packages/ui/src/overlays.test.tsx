@@ -893,3 +893,75 @@ it('focuses the first item when the keyboard asks for a context menu at a positi
   expect(document.activeElement).toBe(screen.getByRole('menu'))
   view.unmount()
 })
+
+it('leaves the focus where it is while a dialog or popover stays open', async () => {
+  // Each change publishes a new object, in which `open` is still true.
+  const [state, setState] = createSignal({ open: true })
+  const afterClose = vi.fn()
+  const view = render(() => (
+    <>
+      <Dialog open={state().open} onOpenChange={() => {}} title="Delete" onAfterClose={afterClose}>
+        <input type="checkbox" aria-label="Connected files" />
+      </Dialog>
+      <Popover
+        open={state().open}
+        onOpenChange={() => {}}
+        ariaLabel="Filters"
+        onAfterClose={afterClose}
+      >
+        <button>First filter</button>
+        <button>Second filter</button>
+      </Popover>
+      <Popover
+        variant="bare"
+        open={state().open}
+        onOpenChange={() => {}}
+        ariaLabel="Branches"
+        onAfterClose={afterClose}
+      >
+        <button>First branch</button>
+        <button>Second branch</button>
+      </Popover>
+    </>
+  ))
+  await settled()
+  for (const element of [
+    screen.getByRole('checkbox', { name: 'Connected files' }),
+    screen.getByRole('button', { name: 'Second filter' }),
+    screen.getByRole('button', { name: 'Second branch' })
+  ]) {
+    element.focus()
+    const moved = vi.fn()
+    element.addEventListener('blur', moved)
+    setState({ open: true })
+    await settled()
+    expect(document.activeElement).toBe(element)
+    expect(moved).not.toHaveBeenCalled()
+    element.removeEventListener('blur', moved)
+  }
+  expect(afterClose).not.toHaveBeenCalled()
+  view.unmount()
+})
+
+it('fades a closed dialog out on time while its source keeps publishing', async () => {
+  vi.useFakeTimers()
+  const [state, setState] = createSignal({ open: true })
+  const view = render(() => (
+    <Dialog open={state().open} onOpenChange={() => {}} title="Delete">
+      Content
+    </Dialog>
+  ))
+  try {
+    flush()
+    for (let time = 0; time <= 100; time += 50) {
+      setState({ open: false })
+      flush()
+      vi.advanceTimersByTime(50)
+    }
+    flush()
+    expect(screen.queryByRole('dialog')).toBeNull()
+  } finally {
+    view.unmount()
+    vi.useRealTimers()
+  }
+})

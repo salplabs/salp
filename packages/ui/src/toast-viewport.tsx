@@ -1,4 +1,4 @@
-import { createEffect, createSignal, For, onSettled, Show, untrack } from 'solid-js'
+import { createEffect, createMemo, createSignal, For, onSettled, Show, untrack } from 'solid-js'
 import type { JSX } from '@solidjs/web'
 import { Button, Icon, type Tone } from './primitives'
 import { ToolbarButton } from './toolbar'
@@ -86,9 +86,10 @@ function ToastItem<TId extends ToastId>(
   onSettled(() => () => {
     for (const reason of paused) resume(reason)
   })
-  // A leaving toast no longer holds its owner's timer.
+  // A leaving toast no longer holds its owner's timer. The progress of another one makes all rows
+  // again, which must not start this one's exit over.
   createEffect(
-    () => props.leaving,
+    createMemo(() => props.leaving),
     leaving => {
       if (!leaving) return
       for (const reason of [...paused]) resume(reason)

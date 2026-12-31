@@ -1,4 +1,4 @@
-import { createEffect, createSignal, createUniqueId, Show, untrack } from 'solid-js'
+import { createEffect, createMemo, createSignal, createUniqueId, Show, untrack } from 'solid-js'
 import type { JSX } from '@solidjs/web'
 import { bindLayer } from '../layer'
 import { createExitPresence } from '../motion'
@@ -54,19 +54,22 @@ export type DialogProps = {
  * which costs half a frame each time a dialog opens or closes.
  */
 export function Dialog(props: DialogProps) {
-  const present = createExitPresence(() => props.open)
+  // The owner can publish its state again without a change, which must not move the focus.
+  const open = createMemo(() => props.open)
+  const present = createExitPresence(open)
   createEffect(present, shown => {
     // Runs once the content is gone, so the action sees the page without it.
     if (shown) return () => queueMicrotask(() => props.onAfterClose?.())
   })
   return (
     <Show when={present()}>
-      <DialogLayer {...props} />
+      <DialogLayer dialog={props} open={open} />
     </Show>
   )
 }
 
-function DialogLayer(props: DialogProps) {
+function DialogLayer(own: { dialog: DialogProps; open: () => boolean }) {
+  const { dialog: props, open } = untrack(() => ({ ...own }))
   const id = createUniqueId()
   const modal = untrack(() => props.modal !== false)
   // Popups opened inside render in place, and portaled surfaces mount here, within the modal.
@@ -92,22 +95,19 @@ function DialogLayer(props: DialogProps) {
     props.onOpenChange(false)
   }
   // While it fades out it takes no keys or presses any more, and it can open again.
-  createEffect(
-    () => props.open,
-    open => {
-      if (!open) return
-      const element = untrack(panel)!
-      if (!layer.matches(':popover-open')) layer.showPopover()
-      // Not earlier: until the element is on the page, it belongs to the document of its template.
-      const release = bindLayer(element, { modal, onDismiss: dismiss })
-      if (!element.contains(document.activeElement))
-        (props.initialFocus?.() ?? firstTabStop(element)).focus({ preventScroll: true })
-      return () => {
-        release()
-        returnFocus(element)
-      }
+  createEffect(open, isOpen => {
+    if (!isOpen) return
+    const element = untrack(panel)!
+    if (!layer.matches(':popover-open')) layer.showPopover()
+    // Not earlier: until the element is on the page, it belongs to the document of its template.
+    const release = bindLayer(element, { modal, onDismiss: dismiss })
+    if (!element.contains(document.activeElement))
+      (props.initialFocus?.() ?? firstTabStop(element)).focus({ preventScroll: true })
+    return () => {
+      release()
+      returnFocus(element)
     }
-  )
+  })
   return (
     <div
       ref={element => {
@@ -115,13 +115,13 @@ function DialogLayer(props: DialogProps) {
       }}
       popover="manual"
       class={o.dialogLayer}
-      data-closed={props.open ? undefined : ''}
+      data-closed={open() ? undefined : ''}
     >
       {modal && (
         <div
           class={o.dialogOverlay}
           data-slot="dialog-backdrop"
-          data-closed={props.open ? undefined : ''}
+          data-closed={open() ? undefined : ''}
           data-drop-through={props.dropThrough ? '' : undefined}
         />
       )}
@@ -136,7 +136,7 @@ function DialogLayer(props: DialogProps) {
           class={classes(o.dialog, props.class)}
           data-slot="dialog-content"
           data-size={props.size ?? 'md'}
-          data-closed={props.open ? undefined : ''}
+          data-closed={open() ? undefined : ''}
           data-drop-through={props.dropThrough ? '' : undefined}
           style={props.style}
           onKeyDown={event => {

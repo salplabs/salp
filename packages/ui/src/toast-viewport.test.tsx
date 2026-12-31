@@ -161,3 +161,28 @@ it('keeps numeric and string IDs distinct for visible notifications and actions'
     expect(action).toHaveBeenLastCalledWith(id, 'open')
   }
 })
+
+it('lets a toast leave on time while others report their progress', async () => {
+  vi.useFakeTimers()
+  document.documentElement.dataset.salpMotion = 'full'
+  const build = (progress: number) => ({ id: 'build', title: 'Building', progress })
+  const [items, setItems] = createSignal<ToastView<string>[]>([
+    { id: 'saved', title: 'Saved' },
+    build(0)
+  ])
+  const view = render(() => <ToastViewport items={items()} onDismiss={() => {}} />)
+  try {
+    flush()
+    for (let step = 1; step <= 4; step++) {
+      setItems([build(step)])
+      flush()
+      await vi.advanceTimersByTimeAsync(50)
+      flush()
+    }
+    expect(toastOf('Building')).not.toBeNull()
+    expect(toastOf('Saved')).toBeNull()
+  } finally {
+    view.unmount()
+    vi.useRealTimers()
+  }
+})
