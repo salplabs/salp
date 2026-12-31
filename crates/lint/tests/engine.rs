@@ -820,10 +820,11 @@ async fn saving_json_keeps_the_stored_results_of_files_that_do_not_read_it() {
     assert_eq!(saved.profile.cache_misses, 1, "{:?}", saved.profile);
     assert_eq!(saved.profile.cache_hits, cold.profile.cache_misses - 1);
 
-    // A script imports this one, so both scripts are checked again.
+    // A script imports this one, so both scripts are checked again, and with
+    // them the manifests and compiler settings the script checker reports on.
     write(root, "BP/scripts/data.json", r#"{"health":3}"#);
     let imported = lint_both(root, "a value a script imports").await;
-    assert_eq!(imported.profile.cache_misses, 3, "{:?}", imported.profile);
+    assert_eq!(imported.profile.cache_misses, 6, "{:?}", imported.profile);
 }
 
 #[cfg(feature = "language")]

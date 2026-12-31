@@ -1476,10 +1476,11 @@ pub struct SweepInputs {
 }
 
 /// Whether findings of the file at `path` depend on the code and JSON scripts
-/// import. Those of other files depend only on
+/// import: those of scripts, and of manifests and compiler settings, where the
+/// script checker reports problems too. Findings of other files depend only on
 /// [`SweepInputs::same_bedrock_inputs`].
 pub fn reads_script_inputs(path: &str) -> bool {
-    crate::Language::detect(path, "") == crate::Language::Script
+    salp_typescript::affects_input_selection(path)
 }
 
 /// What a file's findings depend on besides its own text, as digests; see

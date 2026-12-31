@@ -1913,6 +1913,17 @@ mod tests {
                 .count(),
             1
         );
+
+        // Its saved findings don't hold for another installed version.
+        let fingerprint = |analysis: &Analysis| {
+            let fingerprint = analysis.project_sweep_fingerprint().unwrap();
+            fingerprint.of("BP/manifest.json")
+        };
+        let before = fingerprint(&analysis);
+        let installed = r#"{"name":"@minecraft/server","version":"2.0.0","types":"index.d.ts"}"#;
+        let package = "node_modules/@minecraft/server/package.json";
+        assert!(analysis.apply_workspace_file_change(package, Some(installed), None));
+        assert_ne!(fingerprint(&analysis), before);
     }
 
     #[test]
