@@ -240,7 +240,7 @@ export async function gpuEntity(
     uniforms.clear()
   }
   return {
-    draw(list, ground, matrix, after) {
+    draw(list, ground, matrix, after, spriteCount = 0) {
       frame++
       if (list.length) {
         const data = uniforms.pack(list)
@@ -260,7 +260,9 @@ export async function gpuEntity(
       let bound: EntityMesh | undefined,
         pipeline = -1
       let current: ReturnType<typeof prepare> | undefined
-      const pass = target.begin()
+      let triangles = 2 * spriteCount
+      for (let i = 0; i < list.length; i++) triangles += list[i]!.count / 3
+      const pass = target.begin(triangles)
       for (let i = 0; i < list.length; i++) {
         const item = list[i]!,
           m = item.mesh

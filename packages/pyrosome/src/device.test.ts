@@ -70,3 +70,31 @@ it('leaves the canvas to WebGL2 when the device went away while it compiled', as
   expect(() => createTarget(canvas, device, 'bgra8unorm', () => {})).toThrow('lost')
   expect(getContext).not.toHaveBeenCalled()
 })
+
+it('gives targets memory only for frames with many triangles, and until the view rests', async () => {
+  vi.stubGlobal('GPUTextureUsage', { RENDER_ATTACHMENT: 16, TRANSIENT_ATTACHMENT: 32 })
+  const alive = new Set<number>()
+  const createTexture = ({ usage }: GPUTextureDescriptor) => {
+    alive.add(usage)
+    return { width: 8, height: 8, createView: vi.fn(), destroy: () => alive.delete(usage) }
+  }
+  const finish = vi.fn()
+  const createCommandEncoder = () => ({ beginRenderPass: () => ({ end: vi.fn() }), finish })
+  const { device } = connect()
+  Object.assign(device, { createTexture, createCommandEncoder, queue: { submit: vi.fn() } })
+  await perDevice(async () => {})(0)
+  const context = { configure: vi.fn(), getCurrentTexture: () => ({ createView: vi.fn() }) }
+  const canvas = { width: 8, height: 8, getContext: () => context }
+  const target = createTarget(canvas as never, device, 'bgra8unorm', () => {})!
+  const usageOf = (triangles?: number) => {
+    target.end(target.begin(triangles))
+    return [...alive]
+  }
+  expect(usageOf(1000)).toEqual([48])
+  expect(usageOf(1_000_000)).toEqual([16])
+  expect(usageOf(1000)).toEqual([48])
+  expect(usageOf()).toEqual([16])
+  target.rest()
+  expect([...alive]).toEqual([])
+  expect(usageOf()).toEqual([16])
+})

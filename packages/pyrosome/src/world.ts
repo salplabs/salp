@@ -38,6 +38,8 @@ export interface WorldPass {
   begin(frame: WorldFrame, atlas: WorldAtlas): void
   draw(page: number, bucket: DrawBucket, mode: number): number
   end(): void
+  /** Gives up memory that the next frame takes again, for a view that nobody sees. */
+  rest?(): void
   dispose(): void
 }
 /** Rotation-only view, projection, integer camera + clock, fractional camera

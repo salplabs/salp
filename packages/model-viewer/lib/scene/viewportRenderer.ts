@@ -175,6 +175,12 @@ function prepare(surface: Pick<BillboardSurface, 'primitive'>, object: Helper) {
   }
 }
 
+function particlesOf(runtime: ParticleRuntime | undefined) {
+  let count = 0
+  if (runtime) for (const effect of runtime.effects) count += effect.billboardBatch?.count ?? 0
+  return count
+}
+
 // A fallback canvas per antialias mode keeps many simultaneous editors below
 // the browser context limit. Each viewer owns its buffers and shader state.
 const shared: ({ canvas: HTMLCanvasElement; users: number } | undefined)[] = []
@@ -354,7 +360,8 @@ export class ViewportRenderer {
     this.meshes.length = meshCount
     this.images.length = this.versions.length = imageCount
     if (replaced) pass.releaseModels(this.meshes, this.images)
-    pass.draw(draws, undefined, undefined, this.after)
+    const sprites = particlesOf(this.first) + particlesOf(this.second)
+    pass.draw(draws, undefined, undefined, this.after, sprites)
     for (let i = 0; i < draws.length; i++) {
       const edits = draws[i]!.mesh.edits
       if (edits)

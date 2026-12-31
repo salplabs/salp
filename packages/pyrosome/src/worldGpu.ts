@@ -278,6 +278,7 @@ export async function gpuWorld(
     begin(input, a) {
       sync(a)
       queue.writeBuffer(uniform, 0, input.data)
+      // A world has no most triangles, because it draws all sections that are loaded.
       pass = target.begin()
       pass.setBindGroup(0, frame!)
       current = -1
@@ -332,6 +333,7 @@ export async function gpuWorld(
     end() {
       target.end(pass)
     },
+    rest: target.rest,
     dispose() {
       target.dispose()
       for (const page of pages) page?.buffer.destroy()
