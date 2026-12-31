@@ -54,8 +54,8 @@ export type ShownEntry = { name: string; weight: number }
 
 /**
  * Where in the file the entry is that somebody clicked. The graph follows the file with a delay, so
- * its places may be old, and the entry is found by what it is. Among equal ones the order counts,
- * but only if none of them came or went.
+ * its places may be old, and the entry is found by what it is. Among several of the same name the
+ * order counts if the others are still where they were, and else the weight.
  */
 function placeOf(
   live: readonly ShownEntry[],
@@ -63,13 +63,19 @@ function placeOf(
   meant: ShownEntry | undefined
 ): number {
   if (meant) {
-    const isNamesake = (entry: ShownEntry) => entry.name === meant.name
-    const isTwin = (entry: ShownEntry) => isNamesake(entry) && entry.weight === meant.weight
-    for (const isLike of [isNamesake, isTwin]) {
-      const places = live.flatMap((entry, at) => (isLike(entry) ? [at] : []))
-      const before = shown.filter(isLike)
-      if (places.length === before.length) return places[before.indexOf(meant)]!
-    }
+    const placesOf = (entries: readonly ShownEntry[]) =>
+      entries.flatMap(({ name }, at) => (name === meant.name ? [at] : []))
+    const before = placesOf(shown).map(at => shown[at]!)
+    const places = placesOf(live)
+    const own = before.indexOf(meant)
+    // Its own weight may be the last thing that was changed.
+    const isUnmoved = (at: number, order: number) =>
+      order === own || live[at]!.weight === before[order]!.weight
+    if (places.length === before.length && places.every(isUnmoved)) return places[own]!
+
+    const twins = places.filter(at => live[at]!.weight === meant.weight)
+    const twinsBefore = before.filter(({ weight }) => weight === meant.weight)
+    if (twins.length === twinsBefore.length) return twins[twinsBefore.indexOf(meant)]!
   }
   throw new Error('The list changed in the meantime, so nothing was done. Please try again.')
 }

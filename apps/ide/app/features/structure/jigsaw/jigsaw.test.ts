@@ -605,6 +605,19 @@ describe('jigsaw edits', () => {
       expect(await pieces()).toEqual(['new 1', 'b 5'])
     })
 
+    it('tells two of the same name apart by their weight after they were swapped', async () => {
+      const { editor, files, pieces } = await stale(['a', 3], ['b', 1], ['a', 1])
+      const text = files.open(HALLS)
+      await text.flush()
+      await text.transform(source =>
+        applyJigsawEdit(source, draft =>
+          (draft['minecraft:template_pool'] as { elements: unknown[] }).elements.reverse()
+        )
+      )
+      await editor.removeElement('demo:halls', 0)
+      expect(await pieces()).toEqual(['a 1', 'b 1'])
+    })
+
     it('never takes a twin for an entry that is gone', async () => {
       const { editor, notify, pieces, structures } = await stale(['a', 3], ['b', 1], ['a', 1])
       await editor.removeElement('demo:halls', 0)
