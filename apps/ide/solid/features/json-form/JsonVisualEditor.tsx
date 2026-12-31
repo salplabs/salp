@@ -1,5 +1,5 @@
 import { createSignal, lazy, Loading, Show, untrack } from 'solid-js'
-import { Button, classes, Empty, IconButton } from '@salplabs/ui'
+import { Button, classes, Empty, hintRef, IconButton } from '@salplabs/ui'
 import type { JsonPane } from '../../../app/features/json-form/jsonPane'
 import type { NativeFeatureModel } from '../../editor/nativePane'
 import { JsonFormSurface } from './JsonFormSurface'
@@ -113,17 +113,24 @@ function Footer(props: { pane: JsonPane; showsBuild: boolean; onToggleBuild(): v
   const about = () => pane.json.about.value
   const tone = () => about()?.tone
   const count = () => pane.transformers.state.value?.comment?.statements.length ?? 0
+  // The bar cuts long texts off.
+  const fullText = hintRef({
+    get content() {
+      return about()?.text
+    },
+    described: true
+  })
   return (
     <div class="flex h-7 shrink-0 items-center gap-2 border-t border-[var(--salp-border)] pr-1 pl-3 text-2xs text-[var(--salp-text-muted)]">
       <Show when={about()?.name}>
         <code class="shrink-0 text-[var(--salp-text)]">{about()?.name}</code>
       </Show>
       <span
+        ref={fullText}
         class={classes('min-w-0 flex-1 truncate', {
           'text-[var(--salp-danger)]': tone() === 'error',
           'text-[var(--salp-warning)]': tone() === 'warning'
         })}
-        title={about()?.text}
         role="status"
       >
         {about()?.text || (pane.isWaiting.value ? 'Loading what each setting means…' : '')}
