@@ -375,6 +375,59 @@ describe('model texture lifecycle', () => {
     expect(viewers.at(-1)!.viewport).toBe('left here')
   })
 
+  it.each([true, false])(
+    'keeps loading until the index can answer, then shows the model (overlays: %s)',
+    async allowEmptyModel => {
+      const [revision, setRevision] = createSignal(0)
+      const [indexReady, setIndexReady] = createSignal(false)
+      const f = fixture(true, { allowEmptyModel, context: { revision, indexReady } })
+      await vi.waitFor(() => expect(resolveGroupedPreviewAssets).toHaveBeenCalled())
+      await flushPromises()
+      expect(f.api.loading[0]()).toBe(true)
+      expect(f.api.error[0]()).toBeNull()
+
+      vi.mocked(resolveGroupedPreviewAssets).mockResolvedValueOnce({
+        geometries: [
+          { geometryId: 'geometry.test', geometryPath: 'RP/models/test.geo.json', texturePaths: [] }
+        ]
+      } as never)
+      setIndexReady(true)
+      setRevision(1)
+      await vi.waitFor(() => expect(f.api.loading[0]()).toBe(false))
+      expect(viewers.at(-1)!.viewport).toBe('framed geometry.test')
+    }
+  )
+
+  it('keeps loading without a project and loads once it is there', async () => {
+    const f = fixture(true, { allowEmptyModel: true })
+    await vi.waitFor(() => expect(f.api.loading[0]()).toBe(false))
+    const context = f.props.context
+    f.setProps(props => {
+      props.context = null as never
+    })
+    await vi.waitFor(() => expect(f.api.loading[0]()).toBe(true))
+    await new Promise(resolve => setTimeout(resolve, 50))
+    expect(f.api.loading[0]()).toBe(true)
+    f.setProps(props => {
+      props.context = context
+    })
+    await vi.waitFor(() => expect(f.api.loading[0]()).toBe(false))
+  })
+
+  it('stops loading when the project cannot be indexed', async () => {
+    const [indexError, setIndexError] = createSignal<string | null>(null)
+    const f = fixture(true, {
+      allowEmptyModel: true,
+      context: { indexReady: () => false, indexError }
+    })
+    await vi.waitFor(() => expect(resolveGroupedPreviewAssets).toHaveBeenCalled())
+    await flushPromises()
+    expect(f.api.loading[0]()).toBe(true)
+    setIndexError('Project indexing failed: scan failed')
+    await vi.waitFor(() => expect(f.api.loading[0]()).toBe(false))
+    expect(viewers.at(-1)!.viewport).toBe('framed geometry.server-entity-overlay')
+  })
+
   it('retires the stale viewer when a refresh no longer finds geometry', async () => {
     const [revision, setRevision] = createSignal(0)
     vi.mocked(resolveGroupedPreviewAssets).mockResolvedValueOnce({
