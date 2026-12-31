@@ -60,7 +60,13 @@ export function appendText(document: EditorDocument, part: string): void {
 /** The document as a file, without joining it into one string. */
 export function toBlob(text: Text, ending: LineEnding = '\n'): Blob {
   const parts: string[] = []
-  for (const chunk of text.chunks())
-    parts.push(ending === '\n' ? chunk : chunk.replaceAll('\n', ending))
+  let high = ''
+  for (const chunk of text.chunks()) {
+    // Blob encodes each part separately, even when a character spans two chunks.
+    const part = high + (ending === '\n' ? chunk : chunk.replaceAll('\n', ending))
+    high = (part.charCodeAt(part.length - 1) & 0xfc00) === 0xd800 ? part.slice(-1) : ''
+    parts.push(high ? part.slice(0, -1) : part)
+  }
+  if (high) parts.push(high)
   return new Blob(parts, { type: 'text/plain' })
 }
