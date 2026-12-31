@@ -91,3 +91,23 @@ it('goes back to the text and says so when the search can not load', async () =>
   expect(panels.isSearching).toBe(false)
   expect(screen.getByRole('alert').textContent).toContain('Could not load')
 })
+
+it('closes every search that can not show, and tries again', async () => {
+  load.fails = true
+  const { view, panels } = setup()
+  panels.openSearch()
+  flush()
+  await waitFor(() => expect(panels.isSearching).toBe(false))
+  panels.openSearch()
+  flush()
+  await waitFor(() => expect(panels.isSearching).toBe(false))
+  expect(view.hasFocus).toBe(true)
+
+  load.fails = false
+  fireEvent.click(screen.getByRole('button', { name: 'Try again' }))
+  flush()
+  await waitFor(() => expect(screen.queryByRole('alert')).toBeNull())
+  panels.openSearch()
+  flush()
+  expect(await screen.findByRole('textbox', { name: 'Find in file' })).toBeDefined()
+})
