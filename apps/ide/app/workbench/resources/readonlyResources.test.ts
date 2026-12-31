@@ -35,6 +35,28 @@ it('refuses text edits, transformations, transaction staging and saves until ado
   }
 })
 
+it('reads a read-only file again that could not be read', async () => {
+  const path = vanillaResourcePath(version, 'behavior_pack/entities/bee.json')
+  const publishOverlay = vi.fn()
+  const resource = createProjectDocumentResource({
+    identity: path,
+    path: () => path,
+    parse: async source => JSON.parse(source),
+    load: () => Promise.reject(new Error('Offline')),
+    services: { readExternalText: async () => '{"bee":true}', publishOverlay }
+  })
+  try {
+    await resource.flush()
+    expect(resource.snapshot().error).toBe('Offline')
+    expect(await resource.revert()).toBe(true)
+    expect(resource.snapshot()).toMatchObject({ source: '{"bee":true}', error: null, dirty: false })
+    // It is no file of the project, and a text tab must not open for it.
+    expect(publishOverlay).not.toHaveBeenCalled()
+  } finally {
+    resource.dispose()
+  }
+})
+
 it('refuses binary edits and staging while allowing preview decode and later adoption', async () => {
   let path = vanillaResourcePath(version, 'resource_pack/textures/entity/bee.png')
   const saveBytes = vi.fn(async () => true)

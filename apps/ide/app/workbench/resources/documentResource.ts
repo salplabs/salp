@@ -1021,6 +1021,9 @@ function createOwnedDocumentResource<T>(
     return true
   }
 
+  /** The first read has failed, or is still to come. */
+  const isUnread = () => observedDiskSource === null && draft.revision === 0
+
   async function revertNow(isCurrent: () => boolean): Promise<boolean> {
     if (lifecycle.isDisposed() || !lifecycle.isOpen() || !options.revert) return false
     const source = await options.revert()
@@ -1032,6 +1035,8 @@ function createOwnedDocumentResource<T>(
         ? clearAbsentDocument(isCurrent)
         : false
     }
+    // Nothing was announced yet that the project would have to take back.
+    if (isUnread()) return loadNow(source, true, isCurrent)
     return loadAndPublishClean(source, isCurrent)
   }
 
@@ -1047,10 +1052,10 @@ function createOwnedDocumentResource<T>(
     sourceIntent++
     const intent = ++reloadIntent
     const isCurrent = () => reloadIntent === intent
-    return lifecycle.enqueueSave(
-      () => enqueue(() => (isCurrent() ? revertNow(isCurrent) : Promise.resolve(false)), false),
-      false
-    )
+    const read = () =>
+      enqueue(() => (isCurrent() ? revertNow(isCurrent) : Promise.resolve(false)), false)
+    // A read-only file can be read again, too. The queue of the saves would refuse it.
+    return isUnread() ? read() : lifecycle.enqueueSave(read, false)
   }
 
   const parsedPort = port('parsed')
