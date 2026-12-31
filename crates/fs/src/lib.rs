@@ -171,6 +171,15 @@ pub trait ProjectFs: Send + Sync {
         Box::pin(async { Ok(None) })
     }
 
+    /// [`Self::read_shared_sources`] for files that source discovery just
+    /// listed: it followed their links, so that isn't done again.
+    fn read_listed_sources<'a>(
+        &'a self,
+        paths: &'a [Utf8PathBuf],
+    ) -> FsFuture<'a, Option<Vec<SharedRead>>> {
+        self.read_shared_sources(paths)
+    }
+
     /// Whether paths differing only in ASCII case name one file here (the
     /// default macOS and Windows volumes). Hosts then spell each file one way.
     fn case_insensitive(&self) -> FsFuture<'_, bool> {

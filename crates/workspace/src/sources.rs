@@ -468,6 +468,19 @@ impl WorkspaceSources {
             .await
     }
 
+    /// [`Self::read_shared_batch`] for files that source discovery just
+    /// listed. It left out links into generated output, so only the paths
+    /// themselves are checked, without asking the file system about each.
+    pub async fn read_shared_listed(
+        &self,
+        fs: &(impl ProjectFs + ?Sized),
+        paths: &[Utf8PathBuf],
+    ) -> Result<Vec<Result<(SourceContent, FsMetadata), FsError>>, FsError> {
+        let exclusions = self.exclusions(fs).await;
+        let excluded = paths.iter().map(|path| exclusions.contains_path(path));
+        self.read_batch(fs, paths, Some(excluded.collect())).await
+    }
+
     async fn read_batch(
         &self,
         fs: &(impl ProjectFs + ?Sized),
@@ -688,6 +701,18 @@ impl ProjectFs for SourceFs {
             let reads = self
                 .sources
                 .read_shared_batch(self.inner.as_ref(), paths)
+                .await?;
+            Ok(Some(reads))
+        })
+    }
+    fn read_listed_sources<'a>(
+        &'a self,
+        paths: &'a [Utf8PathBuf],
+    ) -> FsFuture<'a, Option<Vec<SharedRead>>> {
+        Box::pin(async move {
+            let reads = self
+                .sources
+                .read_shared_listed(self.inner.as_ref(), paths)
                 .await?;
             Ok(Some(reads))
         })
@@ -1118,6 +1143,64 @@ mod tests {
         let mut chunks = 0;
         text.for_each_chunk(|_| chunks += 1);
         assert_eq!(chunks, 3);
+    }
+
+    #[cfg(all(unix, feature = "native"))]
+    #[tokio::test]
+    async fn listed_sources_are_read_without_resolving_them_again() {
+        struct Unresolved(salp_fs::NativeFs, AtomicUsize);
+        impl ProjectFs for Unresolved {
+            salp_fs::delegate_project_fs!(0; read, write, metadata, remove_file, create_dir_all, remove_dir_all, exists, is_dir, read_dir);
+            fn walk_files_with_identity<'a>(
+                &'a self,
+                root: &'a Utf8Path,
+                ignored: &'a [&'a str],
+            ) -> FsFuture<'a, Vec<salp_fs::WalkFile>> {
+                self.0.walk_files_with_identity(root, ignored)
+            }
+            fn canonicalize_batch<'a>(
+                &'a self,
+                paths: &'a [Utf8PathBuf],
+            ) -> FsFuture<'a, Vec<Option<Utf8PathBuf>>> {
+                self.1.fetch_add(1, Ordering::SeqCst);
+                self.0.canonicalize_batch(paths)
+            }
+        }
+        let dir = tempfile::tempdir().unwrap();
+        for folder in ["BP", "target/packs"] {
+            std::fs::create_dir_all(dir.path().join(folder)).unwrap();
+        }
+        std::fs::write(dir.path().join("BP/a.json"), "{}").unwrap();
+        std::fs::write(dir.path().join("target/packs/built.json"), "{}").unwrap();
+        let link = dir.path().join("BP/link.json");
+        std::os::unix::fs::symlink("../target/packs/built.json", link).unwrap();
+        let config = salp_project_config::parse_project_config(
+            r#"{"name":"p","packs":{"behaviorPack":"BP"}}"#,
+        )
+        .unwrap();
+        let sources = Arc::new(WorkspaceSources::default());
+        sources.set_config(config.clone());
+        let native = Arc::new(Unresolved(
+            salp_fs::NativeFs::new(dir.path()),
+            AtomicUsize::new(0),
+        ));
+        let fs = sources.filesystem(native.clone());
+
+        // The listing already leaves out the link into the output.
+        let listed = crate::discover_source_files(fs.as_ref(), &config)
+            .await
+            .unwrap();
+        assert_eq!(listed, ["BP/a.json"]);
+        let reads = fs.read_listed_sources(&listed).await.unwrap().unwrap();
+        assert_eq!(reads[0].as_ref().unwrap().0.text(), Some("{}"));
+        assert_eq!(native.1.load(Ordering::SeqCst), 0);
+        assert_eq!(sources.snapshot(None).source(&listed[0]), Some("{}"));
+
+        // A link named by anyone else is still resolved, and not kept.
+        let link = [Utf8PathBuf::from("BP/link.json")];
+        fs.read_shared_sources(&link).await.unwrap();
+        assert_eq!(native.1.load(Ordering::SeqCst), 1);
+        assert_eq!(sources.snapshot(None).source(&link[0]), None);
     }
 
     #[tokio::test]

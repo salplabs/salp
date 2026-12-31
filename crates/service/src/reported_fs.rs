@@ -172,6 +172,12 @@ impl ProjectFs for ReportedFs {
     ) -> FsFuture<'a, Option<Vec<SharedRead>>> {
         self.inner.read_shared_sources(paths)
     }
+    fn read_listed_sources<'a>(
+        &'a self,
+        paths: &'a [Utf8PathBuf],
+    ) -> FsFuture<'a, Option<Vec<SharedRead>>> {
+        self.inner.read_listed_sources(paths)
+    }
     fn case_insensitive(&self) -> FsFuture<'_, bool> {
         self.inner.case_insensitive()
     }

@@ -272,17 +272,48 @@ pub async fn discover_pack_files_with_exclusions(
     excluded: &SourceExclusions,
 ) -> Result<Vec<Utf8PathBuf>, DiscoverError> {
     let pruned = excluded.ignore().prune_rules();
-    let exclusions = excluded
+    let mut exclusions = excluded
         .lexical
         .iter()
         .chain(&excluded.physical)
         .map(|path| path.as_str())
         .collect::<Vec<_>>();
+    // Callers that write elsewhere, as a check that builds in memory does,
+    // share the remembered walk.
+    if packs_are_no_links(fs, config).await {
+        exclusions.retain(|output| overlaps_pack(output, config));
+    }
     let key = walk_key(config, excluded.ignore(), &pruned, &exclusions);
     remembered_walk(fs, "pack-files", &key, config, &pruned, async {
         walk_source_files(fs, config, excluded, &pruned).await
     })
     .await
+}
+
+/// Whether every pack root is where its path says. Links inside one are no
+/// concern here: a walk that finds any isn't remembered.
+async fn packs_are_no_links(fs: &(impl ProjectFs + ?Sized), config: &ProjectConfig) -> bool {
+    for root in config.packs.values() {
+        let root = canonical_path_str(root.trim_end_matches('/'));
+        let root = Utf8Path::new(root.as_ref());
+        if !matches!(fs.canonicalize(root).await, Ok(physical) if physical == root) {
+            return false;
+        }
+    }
+    true
+}
+
+/// Whether the folder `output` is in a pack or holds one, in any case.
+fn overlaps_pack(output: &str, config: &ProjectConfig) -> bool {
+    let output = canonical_path_str(output).to_lowercase();
+    config.packs.values().any(|root| {
+        let root = canonical_path_str(root.trim_end_matches('/')).to_lowercase();
+        // A pack at the project root holds everything.
+        root.is_empty()
+            || root == "."
+            || salp_fs::is_within(&output, &root)
+            || salp_fs::is_within(&root, &output)
+    })
 }
 
 async fn walk_source_files(
@@ -2009,6 +2040,41 @@ mod tests {
             );
         }
         std::fs::remove_dir_all(&project).unwrap();
+    }
+
+    #[cfg(feature = "native")]
+    #[tokio::test]
+    async fn outputs_outside_the_packs_share_a_remembered_walk() {
+        let dir = tempfile::tempdir().unwrap();
+        let folder = dir.path().join("BP/entities");
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(folder.join("a.json"), b"{}").unwrap();
+        for folder in [&folder, &dir.path().join("BP")] {
+            let old = std::time::SystemTime::now() - std::time::Duration::from_secs(60);
+            std::fs::File::open(folder)
+                .unwrap()
+                .set_modified(old)
+                .unwrap();
+        }
+        let config = parse_project_config(r#"{"name":"t","packs":{"behaviorPack":"BP"}}"#).unwrap();
+        let fs = salp_fs::NativeFs::new(dir.path());
+        let discover = async |outputs: &[&str]| {
+            let outputs = outputs.iter().map(Utf8PathBuf::from).collect();
+            let excluded = SourceExclusions::with_outputs(&fs, Some(&config), outputs).await;
+            let files = discover_pack_files_with_exclusions(&fs, &config, &excluded)
+                .await
+                .unwrap();
+            let record = dir.path().join(walk_record_path("pack-files").as_str());
+            (files, std::fs::read_to_string(record).unwrap())
+        };
+        let (files, record) = discover(&[]).await;
+        assert_eq!(files, ["BP/entities/a.json"]);
+        assert_eq!(discover(&["elsewhere"]).await, (files, record.clone()));
+        for inside in ["BP/entities", "bp/other"] {
+            let (files, other) = discover(&[inside]).await;
+            assert_eq!(files.is_empty(), inside == "BP/entities", "{inside}");
+            assert_ne!(other, record, "{inside}");
+        }
     }
 
     /// Native filesystem whose folders keep one modification time, as on FAT.

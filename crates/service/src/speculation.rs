@@ -1015,6 +1015,14 @@ impl ProjectFs for HeldTexts {
     ) -> FsFuture<'a, Vec<Utf8PathBuf>> {
         self.inner.walk_files_filtered(root, ignored)
     }
+
+    fn walk_files_with_identity<'a>(
+        &'a self,
+        root: &'a Utf8Path,
+        ignored: &'a [&'a str],
+    ) -> FsFuture<'a, Vec<salp_fs::WalkFile>> {
+        self.inner.walk_files_with_identity(root, ignored)
+    }
 }
 
 #[cfg(test)]

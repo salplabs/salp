@@ -382,7 +382,12 @@ pub async fn capture(
         if native {
             // The error of a whole batch names no file. Read those again one
             // by one, for the same errors in the same order.
-            if let Ok(results) = sources.read_shared_batch(fs, batch).await {
+            // Without a configuration the walk above didn't follow links.
+            let results = match &parsed {
+                Ok(_) => sources.read_shared_listed(fs, batch).await,
+                Err(_) => sources.read_shared_batch(fs, batch).await,
+            };
+            if let Ok(results) = results {
                 for (path, result) in batch.iter_mut().zip(results) {
                     record(std::mem::take(path), result.map(|(source, _)| source))?;
                 }

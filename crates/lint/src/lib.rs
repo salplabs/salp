@@ -594,6 +594,7 @@ async fn run_once(
     .await
 }
 
+/// Fill `texts`, whose paths source discovery listed.
 async fn read_all(
     fs: &dyn ProjectFs,
     sources: &Sources,
@@ -623,7 +624,7 @@ async fn read_all(
             errors.insert(path, error);
         }
     };
-    if let Ok(Some(shared)) = fs.read_shared_sources(&disk_paths).await {
+    if let Ok(Some(shared)) = fs.read_listed_sources(&disk_paths).await {
         for (key, read) in disk_keys.into_iter().zip(shared) {
             store(
                 key,

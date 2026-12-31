@@ -547,7 +547,7 @@ pub(crate) fn finish_load(
     Ok(())
 }
 
-/// Read `paths` with bounded concurrency; results are aligned with `paths`.
+/// Read the discovered `paths` in one batch; results are aligned with `paths`.
 pub(crate) async fn read_inputs(
     fs: Arc<dyn ProjectFs>,
     paths: &[Utf8PathBuf],
@@ -555,7 +555,7 @@ pub(crate) async fn read_inputs(
     // One batch: a native filesystem reads it on a few blocking threads
     // instead of a task per file.
     // Sources the workspace owner already holds are shared, not copied.
-    if let Some(reads) = fs.read_shared_sources(paths).await? {
+    if let Some(reads) = fs.read_listed_sources(paths).await? {
         return reads
             .into_iter()
             .map(|read| {
