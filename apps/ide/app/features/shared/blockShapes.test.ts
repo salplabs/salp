@@ -95,6 +95,15 @@ describe('block shapes', () => {
     expect(readBlockModels({ geometry })).toEqual({ geometries: { geometry }, templates: {} })
   })
 
+  it('gives a shape without textures a geometry too', () => {
+    const { geometries, templates } = readBlockModels({
+      door: { boxes: [{ box: [0, 0, 0, 3, 16, 16], texture: 'bottom' }] }
+    })
+    expect(geometries.door).toBe(templates.door!.geometry)
+    expect(geometries.door!.bones![0]!.cubes).toMatchObject([{ size: [3, 16, 16] }])
+    expect(templates.door!.textures).toEqual({})
+  })
+
   it('names a shape that leads nowhere', () => {
     expect(() => readBlockModels({ a: { like: 'b' } })).toThrow('a is like b, which does not exist')
     expect(() => readBlockModels({ a: { like: 'a' } })).toThrow('which is like itself')

@@ -134,8 +134,8 @@ function moved(cubes: Cube[], move: Vec3 | undefined): Cube[] {
 }
 
 /**
- * The models of `blockModels.json`: entries that are Bedrock geometry already,
- * and the shapes, with what they take from the shape they are `like`.
+ * The models of `blockModels.json`. Every entry has a geometry; `templates` also
+ * has the textures of the shapes, with what they take from the one they are `like`.
  */
 export function readBlockModels(source: Record<string, unknown>): {
   geometries: Record<string, BedrockGeometry>
@@ -170,17 +170,16 @@ export function readBlockModels(source: Record<string, unknown>): {
       continue
     }
     const { cubes, textures, textureSize } = resolve(name)
-    templates[name] = {
-      geometry: {
-        description: {
-          identifier: `geometry.salp.vanilla.${name}`,
-          texture_width: textureSize[0],
-          texture_height: textureSize[1]
-        },
-        bones: [{ name: 'root', pivot: [0, 0, 0], cubes }]
-      } as BedrockGeometry,
-      textures
-    }
+    const geometry = {
+      description: {
+        identifier: `geometry.salp.vanilla.${name}`,
+        texture_width: textureSize[0],
+        texture_height: textureSize[1]
+      },
+      bones: [{ name: 'root', pivot: [0, 0, 0], cubes }]
+    } as BedrockGeometry
+    geometries[name] = geometry
+    templates[name] = { geometry, textures }
   }
   return { geometries, templates }
 }
