@@ -51,6 +51,7 @@ fn js_error(error: JsValue) -> ExtensionError {
 
 impl Guest {
     pub(crate) fn new(bytes: &[u8]) -> Result<Self, ExtensionError> {
+        crate::refuse_component(bytes)?;
         let module = WebAssembly::Module::new(&Uint8Array::from(bytes)).map_err(js_error)?;
         for import in WebAssembly::Module::imports(&module).iter() {
             let field = |key: &str| {

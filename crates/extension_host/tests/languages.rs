@@ -251,6 +251,25 @@ fn invalid_guests_are_rejected() {
 }
 
 #[test]
+fn refused_guests_say_what_is_wrong() {
+    let component = b"\0asm\x0d\0\x01\0";
+    let error = ExtensionModule::wasm(component).unwrap_err().to_string();
+    assert!(
+        error.contains("is a WebAssembly component") && error.contains("wasm32-unknown-unknown"),
+        "{error}"
+    );
+    // One type: a struct without fields.
+    let garbage_collected = b"\0asm\x01\0\0\0\x01\x03\x01\x5f\0";
+    let error = ExtensionModule::wasm(garbage_collected)
+        .unwrap_err()
+        .to_string();
+    assert!(
+        error.starts_with("Salp can't run this module: cannot define struct types"),
+        "{error}"
+    );
+}
+
+#[test]
 fn repeated_input_imports_are_checked_in_order() {
     // Two function types, (i32, i32, i32) -> i32 and () -> ().
     let mut guest = b"\0asm\x01\0\0\0".to_vec();

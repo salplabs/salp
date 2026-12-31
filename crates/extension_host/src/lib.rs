@@ -120,6 +120,16 @@ impl std::fmt::Display for ExtensionError {
 
 impl std::error::Error for ExtensionError {}
 
+/// The engines refuse components too, but call them modules of an unknown version.
+fn refuse_component(bytes: &[u8]) -> Result<(), ExtensionError> {
+    if bytes.starts_with(b"\0asm\x0d\0\x01\0") {
+        return Err(ExtensionError::failed(
+            "this is a WebAssembly component, but an extension must be a module. Build it for `wasm32-unknown-unknown`",
+        ));
+    }
+    Ok(())
+}
+
 /// A language an extension contributes.
 #[derive(Debug)]
 pub struct LanguageDefinition {

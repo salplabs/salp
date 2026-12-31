@@ -99,7 +99,12 @@ pub(crate) fn compatibility() -> u64 {
 }
 
 pub(crate) fn compile(bytes: &[u8]) -> Result<Module, ExtensionError> {
-    Module::new(engine(), bytes).map_err(ExtensionError::failed)
+    crate::refuse_component(bytes)?;
+    Module::new(engine(), bytes).map_err(|error| {
+        // The outer errors only say which step failed.
+        let reason = error.root_cause();
+        ExtensionError::Failed(format!("Salp can't run this module: {reason}"))
+    })
 }
 
 /// A module compiled by [`compile`] and serialized, or `None` when it was
