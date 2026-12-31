@@ -1,3 +1,5 @@
+import { render } from '@solidjs/testing-library'
+import { createComponent } from 'solid-js'
 import { whenSettled } from '~/runtime/settled'
 import { createLifetime } from '~/runtime/owner'
 import { createEffect, createRoot, createSignal, mapArray } from '@solidjs/signals'
@@ -10,6 +12,7 @@ import { createCodeEditor } from '~/workbench/codeEditor/codeEditor'
 import type { CodeEditorHost } from '~/workbench/codeEditor/types'
 import { restoreLayoutOf, restoreSelectionOf } from './restorePlan'
 import { createWorkbenchWorkspace } from './workspace'
+import { NativeTextEditor } from '../../editor/NativeTextEditor'
 import type { EditorWorkspaceDependencies } from '../serviceContracts'
 import { useIdeWorkspace } from '~/workbench/editor/useIdeWorkspace'
 import { installFeatureTabProject } from '../../../test/featureTabProject'
@@ -50,14 +53,15 @@ async function bindStrip(group: EditorGroup, tabIds: readonly string[]) {
     tab.dataset.tabId = id
     tab.getBoundingClientRect = () => new DOMRect(0, 0, 100, 30)
   }
+  const pane = document.body.appendChild(document.createElement('div'))
   const unbind = group.bind({
     tabs,
     insertLine: strip.appendChild(document.createElement('span')),
     content: document.body.appendChild(document.createElement('div')),
-    pane: document.body.appendChild(document.createElement('div'))
+    pane
   })
   await whenSettled()
-  return { tab: (id: string) => strip.querySelector(`[data-tab-id="${id}"]`)!, unbind }
+  return { pane, tab: (id: string) => strip.querySelector(`[data-tab-id="${id}"]`)!, unbind }
 }
 
 async function setup() {
@@ -146,7 +150,10 @@ async function setup() {
 }
 
 /** Opens files the way the explorer does. */
-function openersFor(documents: ReturnType<typeof useIdeWorkspace>) {
+function openersFor(
+  documents: ReturnType<typeof useIdeWorkspace>,
+  editor: Parameters<typeof useIdeFileOpeners>[0]['editor'] = () => null
+) {
   return useIdeFileOpeners({
     workspace: createTestProjectWorkspace({
       id: 'project',
@@ -158,7 +165,7 @@ function openersFor(documents: ReturnType<typeof useIdeWorkspace>) {
     modelPreviewContext: () => null,
     textureContext: () => null,
     requestFeatureGroup: async () => ({}),
-    editor: () => null
+    editor
   })
 }
 
@@ -231,6 +238,41 @@ describe('the editor workspace', () => {
     await flushPromises()
     expect(panes).toContain('text')
     expect(panes).not.toContain('error')
+  })
+
+  it('gives a new group its file, line and focus also if they come before its editor', async () => {
+    const { documents, group, editor } = await setup()
+    documents.splitRight()
+    await whenSettled()
+    const beside = group()
+    const { pane: target } = await bindStrip(beside, [])
+    // No frame comes, as in a hidden window.
+    const frames: FrameRequestCallback[] = []
+    const held = vi
+      .spyOn(window, 'requestAnimationFrame')
+      .mockImplementation(callback => frames.push(callback))
+    const view = render(() =>
+      createComponent(NativeTextEditor, {
+        get pane() {
+          return beside.pane()
+        },
+        target,
+        load: () => ({ createCodeEditor })
+      })
+    )
+    cleanups.push(view.unmount)
+    await openersFor(documents, editor[0]).openExplorerFile('three.txt')
+    await editor[0]()!.revealPath('three.txt', 1, 6)
+    await flushPromises()
+    expect(beside.pane()).toMatchObject({ type: 'text' })
+    expect(target.querySelector('.salp-code')).toBeNull()
+
+    held.mockRestore()
+    for (const frame of frames) frame(performance.now())
+    await vi.waitFor(() => expect(target.contains(document.activeElement)).toBe(true))
+    expect(target.querySelectorAll('.salp-code')).toHaveLength(1)
+    await vi.waitFor(() => expect(target.textContent).toContain('text of three.txt'))
+    expect(beside.code()?.detail()).toBe('Ln 1, Col 6')
   })
 
   it('updates only the two tabs that a selection changes', async () => {

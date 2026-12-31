@@ -250,6 +250,33 @@ describe('Solid text editor lifetime', () => {
     }
   })
 
+  it('builds the view after the next frame, and says nothing, if the module is there', async () => {
+    const bridge = channel(),
+      target = document.createElement('div')
+    const connect = vi.fn(() => () => {})
+    const view = render(() => (
+      <NativeTextEditor pane={bridge.pane()} target={target} load={() => module} />
+    ))
+    try {
+      bridge.publish({
+        type: 'text',
+        key: 'loaded',
+        connectionId: Symbol(),
+        connect,
+        options: { input: () => ({ modelValue: 'loaded source' }) }
+      })
+      expect(view.queryByRole('status')).toBeNull()
+      const built = await new Promise<number>(resolve =>
+        requestAnimationFrame(() => resolve(connect.mock.calls.length))
+      )
+      expect(built).toBe(0)
+      await vi.waitFor(() => expect(connect).toHaveBeenCalledOnce())
+      expect(view.queryByRole('status')).toBeNull()
+    } finally {
+      view.unmount()
+    }
+  })
+
   it('retires an unresolved read with its attachment owner before its module resolves', async () => {
     const bridge = channel(),
       target = document.createElement('div')
