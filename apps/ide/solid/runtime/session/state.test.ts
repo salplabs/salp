@@ -21,6 +21,7 @@ function fixture(
     restorePhase?: () => 'idle' | 'opening' | 'tabs'
     project?: () => { id: string; name: string } | null
     editor?: () => EditorWorkspace | null
+    panes?: { left: string | null; right: string | null }
   } = {}
 ) {
   const scope = createLifetime()
@@ -40,7 +41,11 @@ function fixture(
     const editorSnapshot = vi.fn(options.editor ?? (() => null))
     const page = {
       shell: {
-        panels: { primarySide: () => 'left', activePanel: () => 'editor' },
+        panels: {
+          primarySide: () => 'left',
+          activePanel: () => 'editor',
+          regionPanes: () => options.panes ?? { left: null, right: null }
+        },
         actionContext: () => ({ hasProject: true, dirtyCount: dirty[0]() }),
         ideActions: {
           registry: { menuLabels: () => ['File'], menuEntries: menus, get: () => null },
@@ -218,6 +223,17 @@ it('renders the saved project and tabs in place while the initial restore runs',
   phase[1]('idle')
   await whenSettled()
   expect(f.host.state.restore).toEqual({ phase: 'idle', project: null })
+})
+
+it('keeps the place of the sidebars while the saved project opens', async () => {
+  const panes = { left: 'explorer', right: null }
+  const opening = { restorePhase: () => 'opening' as const, project: () => null, panes }
+  const unknown = fixture(opening)
+  saveRestorePlan(restorePlanFromEditor({ id: 'current', name: 'Current' }, liveEditor(['a.json'])))
+  const saved = fixture(opening)
+  await whenSettled()
+  expect({ ...unknown.host.state.navigation.regions }).toEqual({ left: null, right: null })
+  expect({ ...saved.host.state.navigation.regions }).toEqual(panes)
 })
 
 it('ignores a saved plan for another project', async () => {

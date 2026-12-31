@@ -74,17 +74,14 @@ export function SolidShell(props: { host: WorkbenchHost; outlets: WorkbenchOutle
   const regionVisible = (region: ShellRegionId) =>
     projectShown() &&
     (isMobile() ? region === 'left' && mobileSidebar() : !!snapshot().navigation.regions[region])
+  const hasEditor = () => snapshot().hasEditor || plannedProject()
   const outputVisible = () =>
-    snapshot().hasEditor &&
+    hasEditor() &&
     !libraryVisible() &&
     !mobileSidebar() &&
     (isMobile() ? snapshot().navigation.activePanel === 'build' : snapshot().output.open)
   const outputFull = () => outputVisible() && (snapshot().output.maximized || isMobile())
-  const editorVisible = () =>
-    (snapshot().hasEditor || plannedProject()) &&
-    !libraryVisible() &&
-    !mobileSidebar() &&
-    !outputFull()
+  const editorVisible = () => hasEditor() && !libraryVisible() && !mobileSidebar() && !outputFull()
   // The library is built the first time it is shown, not behind a restoring workspace.
   const libraryMounted = createMemo<boolean>(
     prev => prev === true || (snapshot().ready && libraryVisible())

@@ -1,4 +1,5 @@
 import { createEffect, createMemo, onCleanup, type Accessor } from '@solidjs/signals'
+import type { ShellRegionId } from '@salpland/ide-core/layout'
 import { menuGroups } from '../../shell/menuItems'
 import type { WorkbenchRestoreSnapshot, WorkbenchState } from '../hostContracts'
 import {
@@ -53,6 +54,11 @@ export function createSessionState(context: SessionContext): WorkbenchState {
           : null
     }
   })
+  /** Sidebars keep their place while their project opens, so that the editor stays where it is. */
+  const restoringPane = (region: ShellRegionId) =>
+    restoringPlan() && !project() && !shell.mobileViewport
+      ? shell.panels.regionPanes()[region]
+      : null
   const placeholder = createMemo(() => {
     const plan = restoringPlan()
     return planHasTabs(plan) ? restoringEditor(plan!) : null
@@ -110,10 +116,10 @@ export function createSessionState(context: SessionContext): WorkbenchState {
     },
     regions: {
       get left() {
-        return sidebar.desktopPane
+        return sidebar.desktopPane ?? restoringPane('left')
       },
       get right() {
-        return sidebar.secondaryPane
+        return sidebar.secondaryPane ?? restoringPane('right')
       }
     },
     get mobilePane() {
