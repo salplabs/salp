@@ -1,14 +1,5 @@
-import { changesTo, mapPosition, type Changes } from '../model/changes'
-import {
-  deleteBackward,
-  deleteTo,
-  insertText,
-  moveByCharacter,
-  replaceSelections,
-  selectAll,
-  typeText,
-  wordAt
-} from '../model/commands'
+import { changesTo, mapPosition, type Change, type Changes } from '../model/changes'
+import { insertText, replaceSelections, selectAll, typeText, wordAt } from '../model/commands'
 import { copySelection, pasteText } from '../model/copy'
 import { alignCloser, insertNewline } from '../model/newline'
 import {
@@ -23,7 +14,7 @@ import {
 } from '../model/selection'
 import type { EditorView } from './editorView'
 import { InputField } from './inputField'
-import { isMac, runKey } from './keymap'
+import { deleteBack, deleteForward, isMac, runKey } from './keymap'
 import { LONGEST_WHOLE_LINE, type Row } from './row'
 import { offsetAt } from '../text/columns'
 
@@ -74,12 +65,15 @@ export function attachInput(view: EditorView): InputHandler {
   let readOnly = view.options.readOnly ?? false
   const field = view.nativeSelection ? undefined : new InputField(view)
   /** The browser selection that this handler set last, to recognize its own change events. */
-  const written = {
-    anchor: null as Node | null,
-    anchorOffset: 0,
-    head: null as Node | null,
-    headOffset: 0
-  }
+  let anchorNode: Node | null = null
+  let anchorOffset = 0
+  let headNode: Node | null = null
+  let headOffset = 0
+  const isWritten = (selection: globalThis.Selection) =>
+    anchorNode === selection.anchorNode &&
+    anchorOffset === selection.anchorOffset &&
+    headNode === selection.focusNode &&
+    headOffset === selection.focusOffset
 
   const element = field?.element ?? content
   for (const [name, value] of Object.entries(TEXTBOX)) element.setAttribute(name, value)
@@ -126,12 +120,13 @@ export function attachInput(view: EditorView): InputHandler {
 
   /** The text the browser wants to replace, when that is not the selection. */
   const targetOf = (event: InputEvent): SelectionRange | undefined => {
+    if (model.selection.ranges.length > 1) return
     if (field) {
       const { selected } = field
-      return selected === 'all' || model.selection.ranges.length > 1 ? undefined : selected
+      return selected === 'all' ? undefined : selected
     }
     const [range] = event.getTargetRanges()
-    if (!range || model.selection.ranges.length > 1) return undefined
+    if (!range) return
     const anchor = view.positionFromDom(range.startContainer, range.startOffset)
     const head = view.positionFromDom(range.endContainer, range.endOffset)
     if (anchor === null || head === null) return undefined
@@ -153,41 +148,39 @@ export function attachInput(view: EditorView): InputHandler {
     event.preventDefault()
     if (readOnly) return
     view.flush()
-    const target = targetOf(event)
     const data = event.data ?? event.dataTransfer?.getData('text/plain')
+    const deleting = inputType.startsWith('delete')
     if (inputType === 'insertParagraph' || inputType === 'insertLineBreak')
       run(() => insertNewline(model, view.indentation))
-    else if (inputType.startsWith('insert') && data) {
-      const insert = data.replace(/\r\n?/g, '\n')
+    else if (deleting || (inputType.startsWith('insert') && data)) {
+      const target = targetOf(event)
+      const insert = deleting ? '' : data!.replace(/\r\n?/g, '\n')
       let isTyped = inputType === 'insertText'
-      run(() => {
-        // Replaces a letter with its accented form, or a word with a suggestion.
-        if (target && !isCaret(target))
-          replaceSelections(model, () => ({ from: rangeFrom(target), to: rangeTo(target), insert }))
-        else if (!isTyped) insertText(model, insert)
-        else if (view.textHandlers.some(handle => handle(insert))) isTyped = false
-        else {
-          typeText(model, insert, view.options.closeBrackets !== false)
-          if ('}])'.includes(insert)) alignCloser(model, view.indentation)
-        }
-      })
+      view.columnGoals = undefined
+      // Replaces a letter with its accented form, or a word with a suggestion.
+      if (target && !isCaret(target) && (!deleting || isCaret(mainRange(model.selection))))
+        replaceSelections(
+          model,
+          () => ({ from: rangeFrom(target), to: rangeTo(target), insert }),
+          deleting ? 'delete' : undefined
+        )
+      else if (deleting) {
+        const remove = inputType.endsWith('Forward') ? deleteForward : deleteBack
+        remove(view, false)
+      } else if (!isTyped) insertText(model, insert)
+      else if (view.textHandlers.some(handle => handle(insert))) isTyped = false
+      else {
+        typeText(model, insert, view.options.closeBrackets !== false)
+        if ('}])'.includes(insert)) alignCloser(model, view.indentation)
+      }
+      view.reveal()
       if (isTyped) view.onTyped?.(insert)
-    } else if (inputType.startsWith('delete')) {
-      const direction = inputType.endsWith('Forward') ? 1 : -1
-      run(() => {
-        const main = mainRange(model.selection)
-        if (target && !isCaret(target) && isCaret(main))
-          replaceSelections(
-            model,
-            () => ({ from: rangeFrom(target), to: rangeTo(target), insert: '' }),
-            'delete'
-          )
-        else if (direction < 0) deleteBackward(model, view.options.closeBrackets !== false)
-        else deleteTo(model, head => moveByCharacter(model.text, head, 1))
-      })
     } else if (inputType === 'historyUndo') run(() => model.undo())
     else if (inputType === 'historyRedo') run(() => model.redo())
   })
+
+  const applyInput = (change: Change, head = change.from + change.insert.length) =>
+    model.edit({ changes: [change], selection: singleSelection(head), group: 'type' })
 
   /** Takes over what the browser changed in the row that holds its caret. */
   const readBack = (): Row | undefined => {
@@ -204,12 +197,7 @@ export function attachInput(view: EditorView): InputHandler {
       // The row already shows this text, so only its description changes.
       row.setText(edited)
       const head = view.positionFromDom(selection.focusNode, selection.focusOffset)
-      const isAccepted = model.edit({
-        changes: [{ from, to: start + change.to, insert }],
-        selection: singleSelection(head ?? from + insert.length),
-        group: 'type'
-      })
-      if (!isAccepted) row.stale = true
+      if (!applyInput({ from, to: start + change.to, insert }, head ?? undefined)) row.stale = true
       else if (insert.length) view.onTyped?.(insert.toString())
     }
     if (composed) composed = { from: composed.from, to: mainRange(model.selection).head }
@@ -226,10 +214,9 @@ export function attachInput(view: EditorView): InputHandler {
     // Out of date, the field only knows what is new.
     if (isStale && !composing) insertText(model, insert)
     else {
-      const changes = [{ from: change.from, to: change.to, insert: model.text.create(insert) }]
-      const selection = singleSelection(caret)
+      const { from, to } = change
       isReading = true
-      if (!model.edit({ changes, selection, group: 'type' })) field.invalidate()
+      if (!applyInput({ from, to, insert: model.text.create(insert) }, caret)) field.invalidate()
       isReading = false
     }
     if (composed) {
@@ -250,7 +237,7 @@ export function attachInput(view: EditorView): InputHandler {
     view.columnGoals = undefined
     // Composition edits a single place in a single row.
     const main = mainRange(model.selection)
-    if (model.selection.ranges.length > 1) model.select({ ranges: [main], main: 0 })
+    if (model.selection.ranges.length > 1) model.select(singleSelection(main.anchor, main.head))
     if (!field && model.text.lineAt(main.anchor) !== model.text.lineAt(main.head))
       replaceSelections(model, () => ({ insert: '' }))
     const replaced = mainRange(model.selection)
@@ -264,11 +251,8 @@ export function attachInput(view: EditorView): InputHandler {
     if (field) readField(field)
     const row = field ? undefined : readBack()
     // WebKit drops a row that is empty for a moment, so the text ends up outside of all rows.
-    if (!field && !row && composed) {
-      const change = { ...composed, insert: model.text.create(event.data) }
-      const selection = singleSelection(composed.from + event.data.length)
-      model.edit({ changes: [change], selection, group: 'type' })
-    }
+    if (!field && !row && composed)
+      applyInput({ ...composed, insert: model.text.create(event.data) })
     composing = false
     composed = undefined
     if (!field) return view.repairRows(row)
@@ -299,22 +283,16 @@ export function attachInput(view: EditorView): InputHandler {
     if (field) return composing ? field.place() : field.invalidate()
     if (composing) return
     const { anchor, head } = mainRange(model.selection)
-    const headNode = view.domNode(head)
-    const headOffset = view.domOffset
-    const anchorNode = anchor === head ? headNode : view.domNode(anchor)
-    const anchorOffset = anchor === head ? headOffset : view.domOffset
     const selection = getSelection()
-    if (!anchorNode || !headNode || !selection) return
-    written.anchor = anchorNode
-    written.anchorOffset = anchorOffset
-    written.head = headNode
-    written.headOffset = headOffset
-    if (
-      selection.anchorNode !== anchorNode ||
-      selection.anchorOffset !== anchorOffset ||
-      selection.focusNode !== headNode ||
-      selection.focusOffset !== headOffset
-    )
+    const focus = view.domNode(head)
+    const offset = view.domOffset
+    const base = anchor === head ? focus : view.domNode(anchor)
+    if (!base || !focus || !selection) return
+    headNode = focus
+    headOffset = offset
+    anchorNode = base
+    anchorOffset = view.domOffset
+    if (!isWritten(selection))
       selection.setBaseAndExtent(anchorNode, anchorOffset, headNode, headOffset)
   }
 
@@ -322,21 +300,15 @@ export function attachInput(view: EditorView): InputHandler {
   document.addEventListener(
     'selectionchange',
     () => {
-      const selection = getSelection()
-      if (field && focused && !composing) {
+      if (!focused || composing) return
+      if (field) {
         const { selected } = field
         if (selected === 'all') selectAll(model)
         else if (selected) model.select(singleSelection(selected.anchor, selected.head))
         return
       }
-      if (!focused || composing || !selection?.anchorNode || !selection.focusNode) return
-      if (
-        written.anchor === selection.anchorNode &&
-        written.anchorOffset === selection.anchorOffset &&
-        written.head === selection.focusNode &&
-        written.headOffset === selection.focusOffset
-      )
-        return
+      const selection = getSelection()
+      if (!selection?.anchorNode || !selection.focusNode || isWritten(selection)) return
       const anchor = view.positionFromDom(selection.anchorNode, selection.anchorOffset)
       const head = view.positionFromDom(selection.focusNode, selection.focusOffset)
       view.columnGoals = undefined
@@ -368,7 +340,7 @@ export function attachInput(view: EditorView): InputHandler {
   })
   on('dragstart', event => event.preventDefault())
 
-  attachMouse(view, abort.signal, () => (view.columnGoals = undefined))
+  attachMouse(view, abort.signal)
 
   return {
     get focused() {
@@ -456,7 +428,7 @@ export function rectangle({ model, tabSize }: EditorView, start: Corner, end: Co
 }
 
 /** Selects with the mouse. Touches are left to the browser. */
-function attachMouse(view: EditorView, signal: AbortSignal, onSelect: () => void): void {
+function attachMouse(view: EditorView, signal: AbortSignal): void {
   const { canvas, dom } = view
   let pointerType = 'mouse'
   canvas.addEventListener('pointerdown', event => (pointerType = event.pointerType), { signal })
@@ -491,7 +463,7 @@ function attachMouse(view: EditorView, signal: AbortSignal, onSelect: () => void
       }
       if (event.button !== 0) return
       event.preventDefault()
-      onSelect()
+      view.columnGoals = undefined
       view.focus()
       const clicks = Math.min(event.detail, 3)
       const start = event.shiftKey
