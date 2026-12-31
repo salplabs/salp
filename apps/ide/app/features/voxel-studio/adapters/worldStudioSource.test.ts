@@ -845,6 +845,54 @@ describe('world edit history', () => {
     source.dispose?.()
   })
 
+  it('keeps the original cells available for undo if the move rollback also fails', async () => {
+    const { source, applyEdits } = fixture()
+    await settledTick()
+    const edits = twoBatches().map((cell, index) => ({
+      ...cell,
+      block: index < MAX_WORLD_EDITS_PER_REQUEST ? null : GOLD,
+      voxelData: {}
+    }))
+    applyEdits
+      .mockResolvedValueOnce({ voxelsChanged: MAX_WORLD_EDITS_PER_REQUEST })
+      .mockRejectedValueOnce(new Error('placement failed'))
+      .mockRejectedValueOnce(new Error('restore failed'))
+    await expect(source.apply(edits, 'move')).rejects.toThrow('restore failed')
+    expect(source.canUndo()).toBe(true)
+    expect(await source.undo()).toBe(true)
+    expect(applyEdits.mock.calls[3]![0][0]?.block).toEqual(STONE)
+    source.dispose?.()
+  })
+
+  it('restores cleared chests when the placement batch of a move fails', async () => {
+    const { source, readBlocks, applyEdits } = fixture()
+    await settledTick()
+    const chest = { name: 'minecraft:chest', states: {}, version: 1 }
+    const voxelData = { positionData: [10, 0, 0] }
+    readBlocks.mockResolvedValue({
+      palette: [chest],
+      indices: [0],
+      voxelData: { 0: voxelData }
+    } as never)
+    const clears = twoBatches()
+      .slice(0, -1)
+      .map(cell => ({ ...cell, block: null, voxelData: {} }))
+    const placements = clears.map(cell => ({ ...cell, x: cell.x + 16, block: chest, voxelData }))
+    applyEdits
+      .mockResolvedValueOnce({ voxelsChanged: clears.length })
+      .mockRejectedValueOnce(new Error('placement failed'))
+    await expect(source.apply([...clears, ...placements], 'move')).rejects.toThrow(
+      'placement failed'
+    )
+    expect(applyEdits).toHaveBeenCalledTimes(3)
+    const restored = applyEdits.mock.calls[2]![0]
+    expect(restored).toHaveLength(clears.length)
+    expect(restored[0]).toEqual({ x: 0, y: 0, z: 0, block: chest, voxelData })
+    expect(source.canUndo()).toBe(false)
+    expect(source.canRedo()).toBe(false)
+    source.dispose?.()
+  })
+
   it('keeps only staged cells in history when a later batch fails', async () => {
     const { source, applyEdits, resource } = fixture()
     await settledTick()

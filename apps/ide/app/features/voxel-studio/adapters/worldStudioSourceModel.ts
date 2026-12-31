@@ -82,7 +82,12 @@ const READ_VOLUME = 1_500_000
 /** Column reads and section refreshes in flight for one edit. */
 const EDIT_CONCURRENCY = 8
 
-type HistoryEntry = { dimension: WorldDimension; forward: StudioEdit[]; inverse: StudioEdit[] }
+type HistoryEntry = {
+  dimension: WorldDimension
+  forward: StudioEdit[]
+  inverse: StudioEdit[]
+  operation?: 'move'
+}
 type EditContext = {
   resource: WorldPreviewResource
   dimension: WorldDimension
@@ -1091,15 +1096,16 @@ function createWorldStudioSourceController(
   async function write(
     edits: StudioEdit[],
     context: EditContext,
-    staged?: (accepted: number) => void
+    rollback: StudioEdit[] | undefined,
+    staged: (accepted: number) => void
   ): Promise<number> {
     const { resource, dimension } = context
     if (!edits.length) return 0
     let changed = 0
     let failure: PartialVoxelEditError | undefined
     const clone = sharedCloneBlock()
-    for (let start = 0; start < edits.length; start += EDIT_BATCH) {
-      const batch: WorldBlockEditInput[] = edits.slice(start, start + EDIT_BATCH).map(edit =>
+    const writeBatch = (cells: StudioEdit[], start: number) => {
+      const batch: WorldBlockEditInput[] = cells.slice(start, start + EDIT_BATCH).map(edit =>
         edit.block
           ? {
               x: edit.x,
@@ -1116,13 +1122,35 @@ function createWorldStudioSourceController(
               ...(edit.voxelData ? { voxelData: edit.voxelData } : {})
             }
       )
+      return resource.applyEdits(batch, dimension)
+    }
+    const counts: number[] = []
+    for (let start = 0; start < edits.length; start += EDIT_BATCH) {
       try {
-        const summary = await resource.applyEdits(batch, dimension)
+        const summary = await writeBatch(edits, start)
         changed += summary.voxelsChanged
+        if (rollback) counts.push(summary.voxelsChanged)
       } catch (cause) {
         if (!changed) throw cause
+        let reason = cause
+        if (rollback) {
+          // Restore from the end so even a failed rollback leaves an undoable prefix.
+          while (start > 0) {
+            try {
+              await writeBatch(rollback, start - EDIT_BATCH)
+            } catch (error) {
+              reason = new Error(`The move failed and could not be fully restored. ${error}`, {
+                cause
+              })
+              break
+            }
+            start -= EDIT_BATCH
+            changed -= counts.pop()!
+          }
+          if (!changed) throw cause
+        }
         edits = edits.slice(0, start)
-        failure = new PartialVoxelEditError(changed, cause)
+        failure = new PartialVoxelEditError(changed, reason)
         break
       }
     }
@@ -1131,7 +1159,7 @@ function createWorldStudioSourceController(
       return changed
     }
     // A mesh request cannot roll back a write the session has already accepted.
-    if (changed) staged?.(edits.length)
+    if (changed) staged(edits.length)
     // A successful refresh elsewhere must not hide an earlier failed section.
     staleSections = sectionsForCells(edits, staleSections)
     try {
@@ -1181,7 +1209,7 @@ function createWorldStudioSourceController(
     register(active, context.generation)
   }
 
-  async function apply(edits: StudioEdit[]): Promise<number> {
+  async function apply(edits: StudioEdit[], operation?: 'move'): Promise<number> {
     const context = editContext()
     if (!context || !edits.length) return 0
     const previous = await previousBlocks(edits, context)
@@ -1205,9 +1233,9 @@ function createWorldStudioSourceController(
       } else continue
       inverse.push(before)
     }
-    const changed = await write(forward, context, accepted => {
+    const changed = await write(forward, context, operation && inverse, accepted => {
       forward.length = inverse.length = accepted
-      undoStack.push({ dimension: context.dimension, forward, inverse })
+      undoStack.push({ dimension: context.dimension, forward, inverse, operation })
       if (undoStack.length > 128) undoStack.shift()
       redoStack.length = 0
       notifyHistory()
@@ -1225,11 +1253,14 @@ function createWorldStudioSourceController(
     if (!context || !entry || entry.dimension !== context.dimension) return false
     from.pop()
     try {
-      await write(direction === 'undo' ? entry.inverse : entry.forward, context, accepted => {
+      const undo = direction === 'undo'
+      const rollback = entry.operation && (undo ? entry.forward : entry.inverse)
+      await write(undo ? entry.inverse : entry.forward, context, rollback, accepted => {
         if (accepted === entry.forward.length) return
         // Only the prefix crossed the history cursor. Leave the suffix for retry.
         to.push({
           dimension: entry.dimension,
+          operation: entry.operation,
           forward: entry.forward.splice(0, accepted),
           inverse: entry.inverse.splice(0, accepted)
         })

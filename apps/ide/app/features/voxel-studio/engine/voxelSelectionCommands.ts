@@ -35,7 +35,7 @@ export function createVoxelSelectionCommands(options: {
   placement: StudioCell<StudioPlacement | null>
   hint: StudioCell<string | null>
   clipboard: VoxelClipboardBinding
-  commit(edits: StudioEdit[], label: string): Promise<number>
+  commit(edits: StudioEdit[], label: string, operation?: 'move'): Promise<number>
   notify(message: string, tone?: 'info' | 'error'): void
   currentTool(): StudioTool
   targetCell(): Cell
@@ -227,7 +227,11 @@ export function createVoxelSelectionCommands(options: {
       }
       edits.reverse()
     }
-    const outside = edits.filter(edit => !source.canEdit(edit)).length
+    if (current.clear && edits.some(edit => !source.canEdit(edit))) {
+      notify('The whole move must fit inside the editable area.', 'error')
+      return
+    }
+    const outside = current.clear ? 0 : edits.filter(edit => !source.canEdit(edit)).length
     if (!keep) {
       placement[1](null)
       hint[1](null)
@@ -241,7 +245,7 @@ export function createVoxelSelectionCommands(options: {
         z: current.anchor.z + size.z - 1
       }
     })
-    await commit(edits, current.label)
+    await commit(edits, current.label, current.clear ? 'move' : undefined)
     if (outside)
       notify(
         `${outside.toLocaleString()} blocks were outside the editable area and were skipped.`,
