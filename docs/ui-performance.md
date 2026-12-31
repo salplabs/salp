@@ -1,6 +1,6 @@
 # UI performance
 
-How we make everything around the editor as fast as [Pegea](../packages/pegea/docs/speed.md). It covers the app (`apps/ide/solid`), the state behind it (`apps/ide/app`) and the components (`packages/ui`). The flow editor is not part of it, because it is being rewritten.
+How we make everything around the editor as fast as [Pegea](../packages/pegea/docs/speed.md). It covers the app (`apps/ide/solid`), the state behind it (`apps/ide/app`) and the components (`packages/ui`). The canvas of the flow editor has [its own goals and measurements](../packages/catena/docs/how-it-works.md).
 
 ## North star
 
@@ -79,7 +79,6 @@ The [Solid rules](solid-frontend.md) apply everywhere. These are about speed.
 ## What we leave alone
 
 - **Solid and ui-sdk stay.** The time goes into how we use them. If a single ui-sdk part can't reach its target, replace that part, as we did for dialogs, menus and tabs.
-- **The flow editor**, which is being rewritten.
 - **Texture painting**, which already redraws only what changed.
 - **Visual JSON forms** already show only the rows on screen.
 - **Logs and chats** keep all their rows in the page. With 2,000 log lines and 500 chat turns, a new line costs 1 ms or less and scrolling about nothing. Rendering only the visible rows would break searching and selecting text.

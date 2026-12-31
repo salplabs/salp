@@ -21,7 +21,7 @@ pnpm dev:site                 # http://localhost:3001
 pnpm build:site               # apps/site/dist
 pnpm -C apps/site typecheck
 pnpm -C apps/site test
-pnpm -C apps/site lint        # Solid islands + helpers via Vite+
+pnpm exec vp check apps/site  # format and lint
 ```
 
 `content/docs` is the maintained public documentation source. Legacy user

@@ -45,6 +45,6 @@ A failed request throws an error with a code, a message and paths.
 
 To build again after a change, keep the session open. Send `applyChanges` with the changed paths, then `buildSession`.
 
-Deploy the JavaScript bindings and the matching `salp_wasm_workspace_bg.wasm` together. The workspace engine now arrives in a single request. Hosts can remove calls to `provideDeferredModule` and imports of `deferredWasmUrl`.
+Deploy the JavaScript bindings and the `salp_wasm_workspace_bg.wasm` of the same build together.
 
 The workspace module also has the editor features. `@salplabs/salp-wasm/world` works the same way for worlds. All requests are defined in `crates/protocol`. Inside this repository, use the generated `ServiceClient` instead of writing requests by hand.

@@ -7,7 +7,7 @@ How to change the app in `apps/ide`. Read the [Solid rules](solid-frontend.md) a
 | To add               | Edit                                                                                             |
 | -------------------- | ------------------------------------------------------------------------------------------------ |
 | A command            | An `IdeAction` from `utils/actions.ts`. Menus, toolbars, shortcuts and command search all use it |
-| A way to open a file | `features/fileOpeners.ts`. **Open With** uses the same list                                      |
+| A way to open a file | `shared/fileOpeners.ts`. **Open With** uses the same list                                      |
 | A setting            | `utils/idePreferences.ts`. Settings builds its control from the definition                       |
 | A sidebar pane       | `utils/sidebarPanes.ts`, and its panel in `solid/panels/`                                        |
 | A panel in an editor | `defineEditorPanels`. Change its size and visibility only through its layout controller          |
@@ -65,7 +65,6 @@ The debugger and live reload share one connection to Minecraft, `MinecraftLink` 
 ## Good to know
 
 - Vite only bundles the dependencies in `optimizeDeps.include`. Add a new CommonJS dependency there, or the desktop window can stay blank.
-- After changing `jsonc.grammar`, run `pnpm -C apps/ide generate:jsonc`.
 - After changing file types or their icons, run `pnpm -C packages/ide-runtime generate`.
 - `SALP_CONTENT_LOG_DIR` sets the folder that content logs are read from. `SALP_COM_MOJANG_PATH` sets the `com.mojang` folder.
 
