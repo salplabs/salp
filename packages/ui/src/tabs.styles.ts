@@ -16,6 +16,11 @@ export const tabStyles = {
   strip:
     'salp-tab-strip group/tab-strip relative flex h-10 shrink-0 items-end gap-1 bg-[var(--salp-tab-strip,var(--salp-surface-muted))] [background-image:linear-gradient(var(--salp-tab-border,var(--salp-border)),var(--salp-tab-border,var(--salp-border)))] [background-size:100%_1px] [background-position:bottom] bg-no-repeat',
   stripActions: 'flex h-full shrink-0 items-center gap-px pt-0.5 pe-1',
+  // As high as the room above the tabs, so it takes no press from them.
+  scrollbar:
+    'group/scrollbar absolute top-0 z-20 h-1.5 transition-opacity duration-[var(--salp-motion-normal)] starting:opacity-0 not-data-[shown]:pointer-events-none not-data-[shown]:opacity-0',
+  scrollbarThumb:
+    'absolute start-0 top-px h-[3px] rounded-full bg-[var(--salp-border-accented)] group-hover/scrollbar:bg-[var(--salp-text-dimmed)] group-active/scrollbar:bg-[var(--salp-text-dimmed)]',
   stripList:
     'relative h-full flex-1 items-end! gap-px overflow-x-auto overflow-y-hidden bg-transparent px-1.5 pt-1.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden',
   trigger: `salp-tab salp-hover-scope group/tab relative inline-flex shrink-0 cursor-pointer select-none items-center justify-center gap-1.5 text-ui leading-5 text-[var(--salp-text-muted)] duration-[var(--salp-motion-fast)] hover:not-disabled:text-[var(--salp-text-highlighted)] data-[disabled]:pointer-events-none data-[disabled]:cursor-default data-[disabled]:opacity-50 ${focus}`,

@@ -2,6 +2,7 @@ import { children, omit } from 'solid-js'
 import type { JSX } from '@solidjs/web'
 import { tabStyles as t } from './tabs.styles'
 import { classes } from './classes'
+import { TabScrollbar } from './tab-scrollbar'
 
 export type TabStripProps = JSX.HTMLAttributes<HTMLDivElement> & {
   focused?: boolean
@@ -18,6 +19,7 @@ export function TabStrip(props: TabStripProps) {
       data-focused={props.focused ? '' : undefined}
     >
       {props.children}
+      <TabScrollbar />
       {actions() != null && (
         <div class={t.stripActions} data-slot="strip-actions">
           {actions()}
