@@ -336,6 +336,32 @@ fn load_bundle(files: &std::collections::BTreeMap<String, Vec<u8>>) -> SchemaBun
 }
 
 #[test]
+fn a_failed_read_of_a_chunk_is_tried_again() {
+    use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
+    let value = json!({"type": "string"});
+    let source = Source {
+        key: "a.json",
+        value: &value,
+        validation: None,
+        references: Vec::new(),
+    };
+    let entries = [("a".to_owned(), "a.json".to_owned())];
+    let outputs =
+        bundle::compile(&[source], &entries, &context_keywords, &context_keywords).unwrap();
+    let files: std::collections::BTreeMap<_, _> = outputs.into_iter().collect();
+    let reads = AtomicUsize::new(0);
+    let schemas = SchemaBundle::load(&files[bundle::INDEX].clone(), move |path| {
+        if reads.fetch_add(1, Relaxed) == 0 {
+            return Err("the drive is gone".into());
+        }
+        Ok(Bytes::Owned(files[path].clone().into()))
+    })
+    .unwrap();
+    assert!(schemas.document("a.json").unwrap().is_err());
+    assert!(schemas.document("a.json").unwrap().is_ok());
+}
+
+#[test]
 fn bundles_split_documents_by_the_entries_reaching_them() {
     let shared = json!({"type": "string", "description": "shared by both entries"});
     let documents = [
