@@ -43,6 +43,8 @@ interface List {
   readonly defaults: lsp.CompletionList['itemDefaults']
   readonly isIncomplete: boolean
   readonly about: Snapshot
+  /** What was typed when the server was asked. It leaves out every name that does not fit that. */
+  readonly asked: string
   readonly matcher: Matcher
   readonly isInString: boolean
 }
@@ -280,6 +282,7 @@ export class Completion {
       defaults,
       isIncomplete,
       about,
+      asked: text.slice(start, position),
       matcher: new Matcher(
         names,
         order,
@@ -311,6 +314,8 @@ export class Completion {
     this.#popup.show(this.#from, false)
     if (isNew) this.view.textbox.setAttribute('aria-controls', this.#rows.element.id)
     this.#selected()
+    // More was deleted than was typed since the server was asked, so more names fit.
+    if (!this.#typed.startsWith(list.asked)) this.#ask()
   }
 
   #hideDetails(): void {

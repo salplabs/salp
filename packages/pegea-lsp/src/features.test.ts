@@ -256,6 +256,27 @@ it('asks again when nothing in a list matches any more, and keeps it for deletin
   expect(shown()).toEqual(['blightbound:seal_wound'])
 })
 
+it('asks again when more is deleted than was typed since the list was made', async () => {
+  const { type, answer, requests, shown, model } = await open('{\n  \n}', { caret: 4 })
+  const deleteLast = () => {
+    const { head } = mainRange(model.selection)
+    model.edit({ changes: [{ from: head - 1, to: head, insert: model.text.create('') }] })
+  }
+  type('a')
+  await answer([{ label: 'animations' }, { label: 'spawn_category' }])
+  type('nim')
+  for (let count = 0; count < 3; count++) deleteLast()
+  expect(shown()).toEqual(['animations', 'spawn_category'])
+  expect(requests()).toBe(1)
+  deleteLast()
+  expect(requests()).toBe(2)
+  // What was there stays until the answer comes, so nothing flickers.
+  expect(shown()).toEqual(['animations', 'spawn_category'])
+  await answer([{ label: 'animations' }, { label: 'properties' }, { label: 'spawn_category' }])
+  expect(shown()).toEqual(['animations', 'properties', 'spawn_category'])
+  expect(requests()).toBe(2)
+})
+
 it('narrows a complete list of names behind their namespace without asking', async () => {
   const { type, answer, requests, shown, press, model } = await open('{ "": 1 }', { caret: 3 })
   type('m')
