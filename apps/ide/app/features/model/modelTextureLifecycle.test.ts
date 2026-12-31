@@ -495,6 +495,13 @@ describe('model texture lifecycle', () => {
     await vi.waitFor(() => expect(f.api.loading[0]()).toBe(false))
   })
 
+  it('says why an edited model cannot be drawn, also while the index is still read', async () => {
+    viewerReady = Promise.reject(new Error('No 3D graphics'))
+    const f = fixture(false, { context: { indexReady: () => false } })
+    await vi.waitFor(() => expect(f.api.loading[0]()).toBe(false))
+    expect(f.api.error[0]()).toBe('No 3D graphics')
+  })
+
   it('stops loading when the project cannot be indexed', async () => {
     const [indexError, setIndexError] = createSignal<string | null>(null)
     const f = fixture(true, {

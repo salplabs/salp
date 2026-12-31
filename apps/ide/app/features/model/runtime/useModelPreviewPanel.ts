@@ -1787,7 +1787,8 @@ export function useModelPreviewPanel(
       }
     } finally {
       if (runtimeSession.isCurrent(generation)) {
-        if (early && (!drawnGeometry || drawnGeometry === EMPTY_GEOMETRY)) {
+        const isEmpty = !drawnGeometry || drawnGeometry === EMPTY_GEOMETRY
+        if (early && isEmpty && !props.geometryOverride) {
           // The new context or index revision loads it again.
           error[1](null)
           status[1](null)
