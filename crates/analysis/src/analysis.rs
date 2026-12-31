@@ -949,13 +949,14 @@ impl Analysis {
             salp_bedrock::index_queries::project_declarations(&self.db, project.input);
         // Script findings depend on imported code, declaration packages, and
         // compiler configs, including changes that do not affect Bedrock IDs.
+        // Other JSON never reaches the checker.
         let scripts = (project.script_members != 0).then(|| {
+            let checked = self.script_snapshot(None);
             project
                 .files()
                 .filter(|(path, _)| {
                     salp_typescript::is_script(path)
-                        || path.ends_with(".json")
-                        || path.ends_with(".jsonc")
+                        || checked.as_ref().is_some_and(|checked| checked.reads(path))
                 })
                 .map(|(path, file)| ScriptInput {
                     path: path.to_owned(),
@@ -971,9 +972,9 @@ impl Analysis {
         })
     }
 
-    /// A digest of [`Self::sweep_inputs`] for keys that outlive the process,
+    /// Digests of [`Self::sweep_inputs`] for keys that outlive the process,
     /// such as the persisted lint cache.
-    pub fn project_sweep_fingerprint(&self) -> Option<u64> {
+    pub fn project_sweep_fingerprint(&self) -> Option<SweepFingerprint> {
         use std::hash::{Hash, Hasher};
 
         let inputs = self.sweep_inputs()?;
@@ -984,6 +985,7 @@ impl Analysis {
         }
         inputs.rules.cache_key().hash(&mut hasher);
         inputs.installed.hash(&mut hasher);
+        let bedrock = hasher.finish();
         if let Some(scripts) = &inputs.scripts {
             salp_typescript::ENGINE_VERSION.hash(&mut hasher);
             for script in scripts.iter() {
@@ -991,7 +993,10 @@ impl Analysis {
                 script.content.hash(&mut hasher);
             }
         }
-        Some(hasher.finish())
+        Some(SweepFingerprint {
+            bedrock,
+            scripts: hasher.finish(),
+        })
     }
 
     /// The committed project input behind `uri`, for analyzing a closed file.
@@ -1477,8 +1482,36 @@ pub struct SweepInputs {
     rules: Arc<RuleSet>,
     /// Installed extensions, whose rules comments may ignore.
     installed: Option<Arc<[String]>>,
-    /// Script, declaration and JSON sources scripts can import, by path.
+    /// Every source the script checker reads, by path.
     scripts: Option<Arc<[ScriptInput]>>,
+}
+
+/// Whether findings of the file at `path` depend on the code and JSON scripts
+/// import. Those of other files depend only on
+/// [`SweepInputs::same_bedrock_inputs`].
+pub fn reads_script_inputs(path: &str) -> bool {
+    crate::Language::detect(path, "") == crate::Language::Script
+}
+
+/// What a file's findings depend on besides its own text, as digests; see
+/// [`Analysis::project_sweep_fingerprint`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct SweepFingerprint {
+    /// [`SweepInputs::same_bedrock_inputs`].
+    bedrock: u64,
+    /// All of [`SweepInputs`].
+    scripts: u64,
+}
+
+impl SweepFingerprint {
+    /// The digest for the findings of the file at `path`.
+    pub fn of(self, path: &str) -> u64 {
+        if reads_script_inputs(path) {
+            self.scripts
+        } else {
+            self.bedrock
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

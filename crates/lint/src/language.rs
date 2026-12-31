@@ -240,7 +240,7 @@ impl LanguageRun<'_> {
     fn split(
         &mut self,
         files: &[(String, String)],
-        fingerprint: Option<u64>,
+        fingerprint: Option<crate::SweepFingerprint>,
     ) -> (Vec<LintDiagnostic>, Vec<String>) {
         let mut found = Vec::new();
         let mut misses = Vec::new();
@@ -270,7 +270,7 @@ impl LanguageRun<'_> {
     fn record(
         &mut self,
         analyzed: &[FileFindings],
-        fingerprint: Option<u64>,
+        fingerprint: Option<crate::SweepFingerprint>,
         key: impl Fn(&str, &salp_json::Revision) -> String,
     ) -> Vec<LintDiagnostic> {
         let mut found = Vec::new();

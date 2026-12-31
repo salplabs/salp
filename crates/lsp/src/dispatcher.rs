@@ -392,7 +392,7 @@ impl Dispatcher {
     }
 
     /// See [`salp_analysis::ProjectDiagnostics::fingerprint`].
-    pub fn lint_fingerprint(&self) -> Option<u64> {
+    pub fn lint_fingerprint(&self) -> Option<salp_analysis::SweepFingerprint> {
         self.analysis.project_sweep_fingerprint()
     }
 

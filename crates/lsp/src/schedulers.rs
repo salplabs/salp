@@ -1009,10 +1009,11 @@ impl WorkspaceDiagnosticScheduler {
         // Script diagnostics depend on imported JSON and compiler/package
         // inputs too. Preserve those updates without re-running unrelated
         // Bedrock validation when declarations and settings stayed equal.
-        self.files.queue_sorted(closed.into_iter().filter(|path| {
-            !scripts_only
-                || salp_analysis::Language::detect(path, "") == salp_analysis::Language::Script
-        }));
+        self.files.queue_sorted(
+            closed
+                .into_iter()
+                .filter(|path| !scripts_only || salp_analysis::reads_script_inputs(path)),
+        );
     }
 
     fn dispatch(

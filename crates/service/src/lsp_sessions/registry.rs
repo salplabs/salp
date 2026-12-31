@@ -10,6 +10,7 @@ use std::sync::Mutex;
 use futures_channel::oneshot;
 use futures_util::future::{AbortHandle, Abortable, Shared};
 use futures_util::FutureExt;
+use salp_analysis::SweepFingerprint;
 use salp_lsp::{capture, capture_config_only, CapturePolicy, Dispatcher};
 use salp_protocol::HostError;
 use salp_protocol::WorkspaceFileChange as WorkspaceFileChangeDto;
@@ -560,7 +561,13 @@ impl LanguageSessions {
         &self,
         session_id: &str,
         root_uri: &str,
-    ) -> Result<Option<(Vec<(String, salp_source::Revision)>, Option<u64>)>, HostError> {
+    ) -> Result<
+        Option<(
+            Vec<(String, salp_source::Revision)>,
+            Option<SweepFingerprint>,
+        )>,
+        HostError,
+    > {
         // Linting a project analyzes every file; it must not trip the
         // interactive reply timeout that evicts stalled sessions.
         let Some(lease) = self.sessions.lease(session_id)? else {
@@ -592,7 +599,7 @@ impl LanguageSessions {
         &self,
         session_id: &str,
         paths: Vec<String>,
-    ) -> Result<(salp_analysis::LintJobs, Option<u64>), HostError> {
+    ) -> Result<(salp_analysis::LintJobs, Option<SweepFingerprint>), HostError> {
         let lease = self
             .sessions
             .lease(session_id)?

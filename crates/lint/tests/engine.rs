@@ -632,6 +632,200 @@ async fn unchanged_files_reuse_persisted_results() {
     assert_eq!(uncached.profile.cache_hits, 0);
 }
 
+/// A project whose files refer to each other in every direction, with a script
+/// that imports one of them.
+#[cfg(feature = "language")]
+fn linked_project() -> tempfile::TempDir {
+    let dir = project("");
+    let root = dir.path();
+    write_event_entities(root);
+    for (path, text) in [
+        (
+            "BP/spawn_rules/pig.json",
+            r#"{"format_version":"1.8.0","minecraft:spawn_rules":{"description":{"identifier":"demo:pig","population_control":"animal"},"conditions":[{"minecraft:spawn_event":{"event":"demo:grow"}}]}}"#,
+        ),
+        (
+            "BP/loot_tables/pig.json",
+            r#"{"pools":[{"rolls":1,"entries":[{"type":"loot_table","name":"loot_tables/extra.json","weight":1}]}]}"#,
+        ),
+        ("BP/loot_tables/extra.json", r#"{"pools":[]}"#),
+        (
+            "BP/items/sword.json",
+            r#"{"format_version":"1.21.90","minecraft:item":{"description":{"identifier":"demo:sword"},"components":{}}}"#,
+        ),
+        (
+            "BP/functions/give.mcfunction",
+            "summon demo:pig\nfunction helper\n",
+        ),
+        ("BP/functions/helper.mcfunction", "say hi\n"),
+        (
+            "RP/texts/en_US.lang",
+            "item.demo:sword.name=Sword\nitem.demo:orphan.name=Orphan\n",
+        ),
+        ("RP/texts/languages.json", r#"["en_US"]"#),
+        (
+            "tsconfig.json",
+            r#"{"compilerOptions":{"strict":true,"resolveJsonModule":true,"module":"es2022","moduleResolution":"bundler"},"include":["BP/scripts"]}"#,
+        ),
+        ("BP/scripts/data.json", r#"{"health":1}"#),
+        ("BP/scripts/util.ts", "export const limit: number = 1;\n"),
+        (
+            "BP/scripts/main.ts",
+            "import data from \"./data.json\";\nimport { limit } from \"./util\";\nexport const health: number = data.health + limit;\n",
+        ),
+    ] {
+        write(root, path, text);
+    }
+    dir
+}
+
+/// One thing that happens to a project between two runs.
+#[cfg(feature = "language")]
+type Change = (&'static str, fn(&Path));
+
+#[cfg(feature = "language")]
+const CHANGES: &[Change] = &[
+    ("a value in JSON", |root| {
+        write(root, "BP/loot_tables/extra.json", r#"{"pools":[ ]}"#)
+    }),
+    ("a value in JSON a script imports", |root| {
+        write(root, "BP/scripts/data.json", r#"{"health":"many"}"#)
+    }),
+    ("another JSON of that name", |root| {
+        write(root, "BP/data.json", r#"{"health":"many"}"#)
+    }),
+    ("that value put back", |root| {
+        write(root, "BP/scripts/data.json", r#"{"health":2}"#)
+    }),
+    ("a definition removed", |root| {
+        let path = "BP/entities/pig.json";
+        let text = fs::read_to_string(root.join(path)).unwrap();
+        write(root, path, &text.replace("demo:grow", "demo:shrink"))
+    }),
+    ("a definition added", |root| {
+        let path = "BP/entities/pig.json";
+        let text = fs::read_to_string(root.join(path)).unwrap();
+        write(root, path, &text.replace("demo:shrink", "demo:grow"))
+    }),
+    ("a file renamed", |root| {
+        let folder = root.join("BP/loot_tables");
+        fs::rename(folder.join("extra.json"), folder.join("other.json")).unwrap()
+    }),
+    ("a file added", |root| {
+        write(root, "BP/loot_tables/extra.json", r#"{"pools":[]}"#)
+    }),
+    ("a file deleted", |root| {
+        fs::remove_file(root.join("BP/entities/pig.json")).unwrap()
+    }),
+    ("a script edited", |root| {
+        write(root, "BP/scripts/util.ts", "export const limit = \"1\";\n")
+    }),
+    ("a script added", |root| {
+        write(
+            root,
+            "BP/scripts/more.ts",
+            "import { health } from \"./main\";\nexport const text: string = health;\n",
+        )
+    }),
+    ("a script deleted", |root| {
+        fs::remove_file(root.join("BP/scripts/util.ts")).unwrap()
+    }),
+    ("a generator added", |root| {
+        write(root, "BP/items/more.gen.ts", "export default [];\n")
+    }),
+    ("the generator deleted", |root| {
+        let _ = fs::remove_file(root.join("BP/items/more.gen.ts"));
+    }),
+    ("a function edited", |root| {
+        write(root, "BP/functions/helper.mcfunction", "notacommand\n")
+    }),
+    ("a function deleted", |root| {
+        fs::remove_file(root.join("BP/functions/helper.mcfunction")).unwrap()
+    }),
+    ("a language file edited", |root| {
+        write(root, "RP/texts/en_US.lang", "item.demo:other.name=Other\n")
+    }),
+    ("the item it names added", |root| {
+        write(
+            root,
+            "BP/items/other.json",
+            r#"{"format_version":"1.21.90","minecraft:item":{"description":{"identifier":"demo:other"},"components":{}}}"#,
+        )
+    }),
+    ("a rule turned off", |root| {
+        let text = fs::read_to_string(root.join("config.json")).unwrap();
+        let mut config: serde_json::Value = serde_json::from_str(&text).unwrap();
+        config["salp"]["check"]["rules"]["std/schema/unknown-reference"] = "off".into();
+        write(root, "config.json", &config.to_string())
+    }),
+    ("compiler settings loosened", |root| {
+        write(
+            root,
+            "tsconfig.json",
+            r#"{"compilerOptions":{"noCheck":true},"include":["BP/scripts"]}"#,
+        )
+    }),
+    ("every script deleted", |root| {
+        fs::remove_dir_all(root.join("BP/scripts")).unwrap()
+    }),
+];
+
+/// Lint with stored results and without; both must report the same.
+#[cfg(feature = "language")]
+async fn lint_both(root: &Path, change: &str) -> LintReport {
+    let stored = lint(root, request(root)).await;
+    let mut request = request(root);
+    request.no_cache = true;
+    let fresh = lint(root, request).await;
+    assert_eq!(stored.diagnostics, fresh.diagnostics, "after {change}");
+    assert_eq!(stored.files_checked, fresh.files_checked, "after {change}");
+    stored
+}
+
+#[cfg(feature = "language")]
+#[tokio::test]
+async fn stored_results_never_outlive_a_change_they_depend_on() {
+    // Each change on its own, then all of them one after another.
+    let mut silent = Vec::new();
+    let chained = linked_project();
+    let mut last = lint_both(chained.path(), "nothing").await.diagnostics;
+    for (change, apply) in CHANGES {
+        let single = linked_project();
+        let root = single.path();
+        lint(root, request(root)).await;
+        apply(root);
+        lint_both(root, change).await;
+        apply(chained.path());
+        let found = lint_both(chained.path(), change).await.diagnostics;
+        if found == last {
+            silent.push(*change);
+        }
+        last = found;
+    }
+    // The other changes do change what is found, so results that depend on
+    // them were not taken from the store.
+    assert_eq!(silent, ["a value in JSON", "another JSON of that name"]);
+}
+
+#[cfg(feature = "language")]
+#[tokio::test]
+async fn saving_json_keeps_the_stored_results_of_files_that_do_not_read_it() {
+    let dir = linked_project();
+    let root = dir.path();
+    let cold = lint(root, request(root)).await;
+    let warm = lint(root, request(root)).await;
+    assert_eq!(warm.profile.cache_misses, 0);
+    write(root, "BP/loot_tables/extra.json", r#"{"pools":[ ]}"#);
+    let saved = lint_both(root, "a value in JSON").await;
+    assert_eq!(saved.profile.cache_misses, 1, "{:?}", saved.profile);
+    assert_eq!(saved.profile.cache_hits, cold.profile.cache_misses - 1);
+
+    // A script imports this one, so both scripts are checked again.
+    write(root, "BP/scripts/data.json", r#"{"health":3}"#);
+    let imported = lint_both(root, "a value a script imports").await;
+    assert_eq!(imported.profile.cache_misses, 3, "{:?}", imported.profile);
+}
+
 #[cfg(feature = "language")]
 #[tokio::test]
 async fn checker_upgrade_discards_persisted_javascript_type_errors() {

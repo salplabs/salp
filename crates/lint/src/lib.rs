@@ -42,15 +42,20 @@ use web_time::Instant;
 #[cfg(feature = "language")]
 pub use overlay::{introduced, OverlayLint, OverlayReport};
 #[cfg(feature = "language")]
-pub use salp_analysis::{FileFindings, FindingFix};
+pub use salp_analysis::{FileFindings, FindingFix, SweepFingerprint};
 
 /// Language analysis is not compiled into this host.
 #[cfg(not(feature = "language"))]
 #[derive(Debug)]
 pub enum FileFindings {}
 
+/// Language analysis is not compiled into this host.
+#[cfg(not(feature = "language"))]
+#[derive(Debug, Clone, Copy)]
+pub enum SweepFingerprint {}
+
 /// Bump when rule or schema validation semantics or the memo layout change.
-pub const ENGINE_VERSION: &str = "salp-lint-v14";
+pub const ENGINE_VERSION: &str = "salp-lint-v15";
 
 #[cfg(not(target_arch = "wasm32"))]
 pub type BoxFuture<'a, T> = std::pin::Pin<Box<dyn std::future::Future<Output = T> + Send + 'a>>;
@@ -70,7 +75,7 @@ pub struct LintEnvironment {
 pub struct LanguageInventory {
     /// `(project-relative path, content hash)`.
     pub files: Vec<(String, String)>,
-    pub fingerprint: Option<u64>,
+    pub fingerprint: Option<SweepFingerprint>,
 }
 
 /// Analyzed files and the project fingerprint the analysis ran against. It
@@ -79,7 +84,7 @@ pub struct LanguageInventory {
 #[derive(Debug, Default)]
 pub struct LanguageAnalysis {
     pub files: Vec<FileFindings>,
-    pub fingerprint: Option<u64>,
+    pub fingerprint: Option<SweepFingerprint>,
 }
 
 /// Language analysis over a retained session (its source snapshot and open

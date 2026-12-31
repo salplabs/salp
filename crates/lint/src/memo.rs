@@ -2,6 +2,8 @@
 
 use std::collections::BTreeMap;
 
+#[cfg(feature = "language")]
+use salp_analysis::SweepFingerprint;
 use salp_cache::{CacheStore, PersistKey, DB_CACHE_FORMAT_VERSION, DB_CACHE_ROOT, LINT_MEMO_NAME};
 use salp_fs::ProjectFs;
 use salp_project_config::RuleSet;
@@ -30,10 +32,11 @@ pub(crate) struct LintMemo {
     // copy of the loaded paths, hashes and diagnostics for comparison.
     #[serde(skip)]
     pub(crate) changed: bool,
-    /// Project content hash → language sweep fingerprint, so a standalone run
+    /// Project content hash → language sweep fingerprints, so a standalone run
     /// over an unchanged project knows its fingerprint without analysis.
     #[serde(default)]
-    fingerprints: BTreeMap<String, u64>,
+    #[cfg(feature = "language")]
+    fingerprints: BTreeMap<String, SweepFingerprint>,
     #[serde(default)]
     language: BTreeMap<String, LanguageEntry>,
     #[serde(default)]
@@ -64,12 +67,12 @@ const FINGERPRINT_HISTORY: usize = 4;
 
 impl LintMemo {
     #[cfg(feature = "language")]
-    pub(crate) fn fingerprint_for(&self, project_hash: &str) -> Option<u64> {
+    pub(crate) fn fingerprint_for(&self, project_hash: &str) -> Option<SweepFingerprint> {
         self.fingerprints.get(project_hash).copied()
     }
 
     #[cfg(feature = "language")]
-    pub(crate) fn set_fingerprint(&mut self, project_hash: String, fingerprint: u64) {
+    pub(crate) fn set_fingerprint(&mut self, project_hash: String, fingerprint: SweepFingerprint) {
         self.changed = true;
         if self.fingerprints.len() >= FINGERPRINT_HISTORY {
             self.fingerprints.clear();
@@ -96,11 +99,11 @@ impl LintMemo {
         &self,
         path: &str,
         hash: &str,
-        fingerprint: u64,
+        fingerprint: SweepFingerprint,
     ) -> Option<&[LintDiagnostic]> {
         self.language
             .get(path)
-            .filter(|entry| entry.hash == hash && entry.fingerprint == fingerprint)
+            .filter(|entry| entry.hash == hash && entry.fingerprint == fingerprint.of(path))
             .map(|entry| entry.diagnostics.as_slice())
     }
 
@@ -109,7 +112,7 @@ impl LintMemo {
         &mut self,
         path: &str,
         hash: String,
-        fingerprint: u64,
+        fingerprint: SweepFingerprint,
         diagnostics: Vec<LintDiagnostic>,
     ) {
         self.changed = true;
@@ -117,7 +120,7 @@ impl LintMemo {
             path.to_owned(),
             LanguageEntry {
                 hash,
-                fingerprint,
+                fingerprint: fingerprint.of(path),
                 diagnostics,
             },
         );

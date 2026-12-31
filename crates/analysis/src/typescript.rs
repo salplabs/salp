@@ -408,6 +408,12 @@ impl ScriptSnapshot {
             .map(|doc| doc.uri.as_str())
     }
 
+    /// Whether the checker gets the file at `path`: a script, compiler
+    /// configuration, or JSON that one of those names.
+    pub(crate) fn reads(&self, path: &str) -> bool {
+        self.sources.files.contains_key(path)
+    }
+
     fn is_relevant_script_path(&self, path: &str) -> bool {
         salp_typescript::is_script(path)
             || path == "manifest.json"

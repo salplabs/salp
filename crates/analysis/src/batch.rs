@@ -58,10 +58,10 @@ impl ProjectDiagnostics {
         project_files(&self.analysis)
     }
 
-    /// Changes whenever another file's edit, the rule configuration or the
-    /// validation settings can change any file's diagnostics. Together with a
-    /// file's own content this keys cached per-file results.
-    pub fn fingerprint(&self) -> Option<u64> {
+    /// Changes for a file whenever another file's edit, the rule configuration
+    /// or the validation settings can change its diagnostics. Together with
+    /// the file's own content this keys cached per-file results.
+    pub fn fingerprint(&self) -> Option<crate::SweepFingerprint> {
         self.analysis.project_sweep_fingerprint()
     }
 
