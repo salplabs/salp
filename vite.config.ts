@@ -2,6 +2,7 @@ import { defineConfig } from 'vite-plus'
 import solidV2 from 'eslint-plugin-solid/configs/v2'
 import { createRequire } from 'node:module'
 import { fileURLToPath } from 'node:url'
+import exceptions from './lint/exceptions.mjs'
 
 const require = createRequire(import.meta.url)
 
@@ -95,6 +96,8 @@ export default defineConfig({
         rules: {
           'no-restricted-imports': restrictedImports([vueFree], [runtimeBarrel]),
           'salp/no-eager-desktop-import': 'error',
+          'salp/no-signal-tuple': 'error',
+          'salp/no-solid-in-app': 'error',
           'salp/no-state-copy': 'error'
         }
       },
@@ -102,6 +105,10 @@ export default defineConfig({
         // Tests inspect mocked desktop spies outside the production browser graph and copy state on purpose.
         files: ['apps/ide/app/**/*.test.{ts,tsx}', 'apps/ide/solid/**/*.test.{ts,tsx}'],
         rules: { 'salp/no-eager-desktop-import': 'off', 'salp/no-state-copy': 'off' }
+      },
+      {
+        files: ['apps/ide/app/**/*.{test,fixture}.{ts,tsx}', 'apps/ide/app/**/*Fixture{,s}.ts'],
+        rules: { 'salp/no-solid-in-app': 'off' }
       },
       {
         // Feature models may reach other feature models and libraries, never the application.
@@ -158,7 +165,8 @@ export default defineConfig({
           'solid/components-return-once': 'error',
           'solid/no-unused-signal': 'error'
         }
-      }
+      },
+      ...Object.entries(exceptions).map(([rule, files]) => ({ files, rules: { [rule]: 'off' } }))
     ]
   },
   fmt: {

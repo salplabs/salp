@@ -15,6 +15,7 @@ import { dirname, join } from 'node:path'
 import { spawnSync } from 'node:child_process'
 import { createRequire } from 'node:module'
 import { loadConfigFromFile } from 'vite'
+import exceptions from '../../../lint/exceptions.mjs'
 
 // Load the production lint config, then exercise it through the actual Vite+ CLI.
 // Isolated directories let pilot probes use real paths without overwriting sources.
@@ -28,7 +29,8 @@ const loaded = await loadConfigFromFile(
   join(root, '../../vite.config.ts')
 )
 assert.ok(loaded?.config.lint)
-const lint = async (source, filePath = 'solid/verification/lintProbe.tsx') => {
+/** Lints `files`, a source text by path from the root of the repository. */
+const lintFiles = (files, config = loaded.config.lint) => {
   const directory = mkdtempSync(join(tmpdir(), 'salp-solid-lint-'))
   try {
     writeFileSync(
@@ -38,16 +40,15 @@ const lint = async (source, filePath = 'solid/verification/lintProbe.tsx') => {
     symlinkSync(join(root, 'node_modules'), join(directory, 'node_modules'), 'junction')
     writeFileSync(
       join(directory, 'vite.config.mjs'),
-      'export default ' + JSON.stringify({ lint: loaded.config.lint })
+      'export default ' + JSON.stringify({ lint: config })
     )
-    const probePath = filePath.startsWith('packages/') ? filePath : join('apps/ide', filePath)
-    const path = join(directory, probePath)
-    mkdirSync(dirname(path), { recursive: true })
-    writeFileSync(path, source)
-    const result = spawnSync(process.execPath, [vp, 'lint', probePath, '--format', 'json'], {
-      cwd: directory,
-      encoding: 'utf8'
-    })
+    for (const [file, source] of Object.entries(files)) {
+      const path = join(directory, file)
+      mkdirSync(dirname(path), { recursive: true })
+      writeFileSync(path, source)
+    }
+    const args = [vp, 'lint', ...Object.keys(files), '--format', 'json']
+    const result = spawnSync(process.execPath, args, { cwd: directory, encoding: 'utf8' })
     assert.ifError(result.error)
     assert.ok(result.status === 0 || result.status === 1, result.stderr)
     let report
@@ -65,6 +66,8 @@ const lint = async (source, filePath = 'solid/verification/lintProbe.tsx') => {
     rmSync(directory, { recursive: true, force: true })
   }
 }
+const lint = async (source, file = 'solid/verification/lintProbe.tsx') =>
+  lintFiles({ [file.startsWith('packages/') ? file : join('apps/ide', file)]: source })
 
 for (const [name, source, rule] of [
   [
@@ -224,6 +227,75 @@ test('the setup of a component or hook does not copy state', async () => {
   ])
     assert.deepEqual(await lint(probe(read)), [])
 })
+
+/** The probes that break `rule`, linted in one run. `probes` has source texts by path in the app. */
+const breaking = (rule, probes) => {
+  const files = Object.entries(probes).map(([file, source]) => [`apps/ide/${file}`, source])
+  return lintFiles(Object.fromEntries(files))
+    .filter(message => message.ruleId === rule)
+    .map(message => message.filename.replaceAll('\\', '/').replace('apps/ide/', ''))
+    .sort()
+}
+
+test('a signal is taken apart where it is made', () => {
+  const probe = (code, name = 'createSignal') =>
+    `import { ${name} } from '@solidjs/signals'; export function useProbe() { ${code} }`
+  const probes = {
+    'app/alias.ts': probe('const busy = ref(false); return busy', 'createSignal as ref'),
+    'app/object.ts': probe('return { busy: createSignal(false) }'),
+    'app/tuple.ts': probe('const busy = createSignal(false); return busy'),
+    'app/valid.ts': probe('const [busy, setBusy] = createSignal(false); return { busy, setBusy }')
+  }
+  assert.deepEqual(breaking('salp/no-signal-tuple', probes), [
+    'app/alias.ts',
+    'app/object.ts',
+    'app/tuple.ts'
+  ])
+})
+
+test('state and logic do not import components', () => {
+  const component = '../solid/library/ProjectLibrary'
+  const load = `export const load = () => import('${component}')`
+  const probes = {
+    'app/alias.ts': `export * from '~/${component}'`,
+    'app/dynamic.ts': load,
+    'app/static.ts': `import { ProjectLibrary } from '${component}'; export { ProjectLibrary }`,
+    'app/type.ts': `export type { ProjectLibrary } from '${component}'`,
+    'app/typeImport.ts': `export type Library = import('${component}').ProjectLibrary`,
+    'app/valid.ts': "export { createSignal } from 'solid-js'; export * from './solid/tools'",
+    'app/valid.test.ts': load,
+    'app/valid.fixture.ts': load,
+    'app/validFixture.ts': load,
+    'solid/valid.ts': "export * from './library/ProjectLibrary'"
+  }
+  assert.deepEqual(breaking('salp/no-solid-in-app', probes), [
+    'app/alias.ts',
+    'app/dynamic.ts',
+    'app/static.ts',
+    'app/type.ts',
+    'app/typeImport.ts'
+  ])
+})
+
+for (const [rule, files] of Object.entries(exceptions)) {
+  test(`every exception of ${rule} is still needed`, () => {
+    const { jsPlugins } = loaded.config.lint
+    const sources = files.map(file => [file, readFileSync(join(root, '../..', file), 'utf8')])
+    const messages = files.length
+      ? lintFiles(Object.fromEntries(sources), {
+          categories: { correctness: 'off' },
+          jsPlugins,
+          rules: { [rule]: 'error' }
+        })
+      : []
+    const broken = new Set(messages.map(message => message.filename.replaceAll('\\', '/')))
+    assert.deepEqual(
+      files.filter(file => !broken.has(file)),
+      [],
+      'Remove these files from lint/exceptions.mjs'
+    )
+  })
+}
 
 test('rows name their attributes', async () => {
   const rule = 'salp/no-row-spread'
