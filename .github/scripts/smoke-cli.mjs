@@ -85,6 +85,14 @@ async function smoke(archive) {
       'bedrock-README.md'
     ])
       assert.equal(statSync(join(extracted, name)).isFile(), true, name)
+    const license = readFileSync(join(extracted, 'LICENSE'), 'utf8')
+    for (const notice of [
+      'cargo/oxc_formatter@',
+      'cargo/self_cell@',
+      'LICENSE.tsrs',
+      'NOTICE.tsrs'
+    ])
+      assert.ok(license.includes(notice), 'Missing CLI notice: ' + notice)
     const served = join(root, 'releases')
     mkdirSync(served)
     const servedArchive = join(served, basename(archive)),

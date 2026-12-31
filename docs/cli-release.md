@@ -13,7 +13,7 @@ A tag such as `v0.2.0` publishes the CLI, the desktop app and the VS Code extens
 
 There are no builds for Linux on ARM, Windows on ARM or musl.
 
-Each archive holds the program and its data file, `salp-bedrock-<version>.bin`. They only work together.
+Each archive holds the program and its matching data file, `salp-bedrock-<version>.bin`. The `LICENSE` file beside the program includes the notices for its dependencies.
 
 ## What must not break
 
