@@ -1,4 +1,4 @@
-import { flush } from 'solid-js'
+import { createSignal, flush } from 'solid-js'
 import { render } from '@solidjs/web'
 import { describe, expect, it, vi } from 'vitest'
 import { createWorkbenchHost, initialWorkbenchState, type WorkbenchState } from '../runtime/host'
@@ -43,6 +43,38 @@ describe('shell status bar', () => {
       expect(view.root.textContent).not.toContain('Dev')
       view.root.querySelector<HTMLButtonElement>('[aria-label="Language server ready"]')!.click()
       expect(view.commands.showLanguageLog).toHaveBeenCalled()
+    } finally {
+      view.dispose()
+    }
+  })
+
+  it('shows a busy language server in the place of a ready one', () => {
+    const [isBusy, setBusy] = createSignal(false)
+    const status = {
+      ...initialWorkbenchState().status,
+      languageStatus: 'ready' as const,
+      get languageBusy() {
+        return isBusy()
+      }
+    }
+    const view = mountStatusBar({ status })
+    try {
+      const badge = view.root.querySelector<HTMLButtonElement>('.salp-shell-language-status')!
+      const look = () => [
+        badge.getAttribute('aria-label'),
+        badge.querySelector<HTMLElement>('.salp-shell-status-dot')?.dataset.tone,
+        badge.querySelector<HTMLElement>('[data-busy]')?.dataset.busy
+      ]
+      const width = badge.textContent
+      const ready = look()
+      setBusy(true)
+      flush()
+      expect(look()).toEqual(['Language server busy', 'warning', ''])
+      // The hidden word keeps the width.
+      expect(badge.textContent).toBe(width)
+      setBusy(false)
+      flush()
+      expect(look()).toEqual(ready)
     } finally {
       view.dispose()
     }

@@ -166,6 +166,8 @@ export function useLanguageService(options: UseLanguageServiceOptions) {
 
   const status = createSignal<LanguageServiceStatus>('idle')
   const error = createSignal<string | null>(null)
+  /** A connected server that computes and answers nothing meanwhile. */
+  const busy = createSignal(false)
   const connection = createSignal<LanguageServerConnection | null>(null)
   const client = createSignal<IdeLanguageClient | null>(null)
   /** Revision of the Rust project index visible to preview consumers. */
@@ -257,6 +259,7 @@ export function useLanguageService(options: UseLanguageServiceOptions) {
   }
 
   function resetServerState() {
+    busy[1](false)
     if (problemsTimer !== null) clearTimeout(problemsTimer)
     problemsTimer = null
     pendingProblems.clear()
@@ -457,7 +460,10 @@ export function useLanguageService(options: UseLanguageServiceOptions) {
         projectId: project.id,
         projectPath: project.origin === 'native' ? project.locationKey : undefined,
         directoryHandle: project.directoryHandle,
-        onConnectionError: cause => scheduleRecovery(project, generation, cause)
+        onConnectionError: cause => scheduleRecovery(project, generation, cause),
+        onBusy: isBusy => {
+          if (connectGate.isCurrent(generation)) busy[1](isBusy)
+        }
       }).then(async lsp => {
         try {
           await clientModule
@@ -821,6 +827,7 @@ export function useLanguageService(options: UseLanguageServiceOptions) {
     captureIndex,
     status,
     error,
+    busy: busy[0],
     connection,
     client,
     indexRevision,

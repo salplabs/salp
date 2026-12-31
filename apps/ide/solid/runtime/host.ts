@@ -73,6 +73,7 @@ export function initialWorkbenchState(): WorkbenchState {
       cursor: null,
       problems: { errors: 0, warnings: 0, infos: 0 },
       languageStatus: 'idle',
+      languageBusy: false,
       languageError: null,
       indexing: null,
       branch: null,

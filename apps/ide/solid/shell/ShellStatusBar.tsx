@@ -20,7 +20,7 @@ function languageLabel(snapshot: WorkbenchState): string {
       ? 'Indexing…'
       : `Indexing ${snapshot.status.indexing.percentage}%`
   return {
-    ready: 'Language server ready',
+    ready: snapshot.status.languageBusy ? 'Language server busy' : 'Language server ready',
     connecting: 'Language server connecting',
     recovering: 'Language server recovering',
     error: 'Language server unavailable',
@@ -106,7 +106,9 @@ export function ShellStatusBar(props: {
   const languageStatus = () => snapshot().status.languageStatus
   const languageTone = () =>
     languageStatus() === 'ready'
-      ? 'success'
+      ? snapshot().status.languageBusy
+        ? 'warning'
+        : 'success'
       : languageStatus() === 'error'
         ? 'error'
         : languageStatus() === 'idle'
@@ -392,9 +394,14 @@ export function ShellStatusBar(props: {
               children={
                 <>
                   {languageText()}
-                  <span class={s.languageFull}>
-                    {languageStatus() === 'ready' && !snapshot().status.indexing ? ' ready' : ''}
-                  </span>
+                  <Show when={languageStatus() === 'ready' && !snapshot().status.indexing}>
+                    <span class={s.languageFull}>
+                      {' '}
+                      <span class={s.languageWord} data-busy={snapshot().status.languageBusy}>
+                        ready
+                      </span>
+                    </span>
+                  </Show>
                 </>
               }
             />

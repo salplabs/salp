@@ -15,12 +15,18 @@ const useLanguageService: typeof createService = (...args) => {
   return newLifetime().run(() => createService(...args))
 }
 
+type ConnectionEvents = {
+  onConnectionError?: (error: Error) => void
+  onBusy?: (isBusy: boolean) => void
+}
+
 const mocks = vi.hoisted(() => ({
-  connections: [] as Array<{
-    dispose: ReturnType<typeof vi.fn>
-    waitForDiagnostics: ReturnType<typeof vi.fn>
-    onConnectionError?: (error: Error) => void
-  }>,
+  connections: [] as Array<
+    ConnectionEvents & {
+      dispose: ReturnType<typeof vi.fn>
+      waitForDiagnostics: ReturnType<typeof vi.fn>
+    }
+  >,
   clients: [] as Array<{
     disconnect: ReturnType<typeof vi.fn>
     stored: ReturnType<typeof vi.fn>
@@ -33,7 +39,7 @@ const mocks = vi.hoisted(() => ({
 }))
 
 vi.mock('@salpland/ide-runtime/browser', () => ({
-  openLanguageServer: vi.fn(async (options: { onConnectionError?: (error: Error) => void }) => {
+  openLanguageServer: vi.fn(async (options: ConnectionEvents) => {
     const gate = mocks.nextOpenGate
     mocks.nextOpenGate = null
     if (gate) await gate
@@ -50,7 +56,8 @@ vi.mock('@salpland/ide-runtime/browser', () => ({
       ),
       applyWorkspaceFileChange: vi.fn(async () => undefined),
       dispose: vi.fn(),
-      onConnectionError: options.onConnectionError
+      onConnectionError: options.onConnectionError,
+      onBusy: options.onBusy
     }
     mocks.nextSeed = null
     mocks.connections.push(connection)
@@ -332,6 +339,30 @@ describe('useLanguageService recovery', () => {
     expect(mocks.connections[0]?.dispose).toHaveBeenCalledOnce()
     expect(mocks.clients[0]?.disconnect).toHaveBeenCalledOnce()
     expect(service.connection[0]()).toBe(mocks.connections[1])
+    await service.disconnect()
+  })
+
+  it('shows a busy server until it answers or the user restarts it', async () => {
+    const service = nativeService('busy')
+    await vi.waitFor(() => expect(service.status[0]()).toBe('ready'))
+    const [first] = mocks.connections
+    first!.onBusy!(true)
+    await whenSettled()
+    expect(service.busy()).toBe(true)
+    expect(service.status[0]()).toBe('ready')
+    first!.onBusy!(false)
+    await whenSettled()
+    expect(service.busy()).toBe(false)
+
+    first!.onBusy!(true)
+    await service.restart()
+    await vi.waitFor(() => expect(service.status[0]()).toBe('ready'))
+    expect(first!.dispose).toHaveBeenCalledOnce()
+    expect(service.busy()).toBe(false)
+    // The old server has nothing to say about the new one.
+    first!.onBusy!(true)
+    await whenSettled()
+    expect(service.busy()).toBe(false)
     await service.disconnect()
   })
 

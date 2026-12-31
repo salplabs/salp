@@ -104,6 +104,9 @@ export const shellStyles = {
     'salp-shell-status-divider h-3 w-px flex-none bg-(--salp-divider-color) max-md:hidden',
   statusMuted: 'text-(--salp-text-muted)',
   languageFull: 'max-xl:hidden',
+  // "busy" lies over "ready" and leaves the width alone, so nothing beside it moves.
+  languageWord:
+    "relative data-busy:invisible data-busy:after:visible data-busy:after:absolute data-busy:after:left-0 data-busy:after:content-['busy']",
   problems: 'salp-shell-problems',
   languageStatus: 'salp-shell-language-status',
   statusDot:

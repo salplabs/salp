@@ -12,7 +12,8 @@ import {
 import { decodeBatch } from './lspBinary'
 import type { ConnectLink, LinkEvents, LspLink, Position, Range } from './lspLink'
 import type { MessageInfo } from '@salpland/pegea-lsp'
-import { LspPump, Watchdog } from './lspPump'
+import type { BusyWatch } from './busyWatch'
+import { LspPump } from './lspPump'
 import { LANE, laneOf, SyncBarrier } from './lspQueue'
 import { decodeResponseFrame, encodeRequestFrame, ownedBuffer } from './serviceFrames'
 
@@ -85,7 +86,6 @@ const decoder = new TextDecoder()
 
 class PortLink implements LspLink {
   readonly barrier = new SyncBarrier()
-  readonly #watchdog = new Watchdog(error => this.#fail(error))
   /** Commands of this turn. */
   #bytes = new Uint8Array(KEPT)
   #view = new DataView(this.#bytes.buffer)
@@ -94,8 +94,6 @@ class PortLink implements LspLink {
   /** Messages, without what only this port understands. */
   #sent = 0
   #settled = 0
-  /** The worker owes no answer to any message. */
-  #isIdle = true
   /** What each document stands for. Free places are undefined. */
   readonly #documents: (string | undefined)[] = []
   #last = 0
@@ -106,7 +104,8 @@ class PortLink implements LspLink {
 
   constructor(
     private readonly port: MessagePort,
-    private readonly events: LinkEvents
+    private readonly events: LinkEvents,
+    private readonly watch: BusyWatch
   ) {
     port.onmessage = this.#receive
     port.onmessageerror = () => this.#fail(new Error('LSP worker reply could not be decoded'))
@@ -161,7 +160,6 @@ class PortLink implements LspLink {
     if (this.#isStopped) return Promise.resolve()
     const seq = ++this.#listens
     this.#isListening = true
-    this.#watchdog.listening(true)
     this.#command(KIND.listen, 0, 0, 0, 0, 0, 0, 0, '')
     return new Promise(resolve => this.#listeners.push({ seq, resolve }))
   }
@@ -169,7 +167,7 @@ class PortLink implements LspLink {
   stop(error: Error): void {
     if (this.#isStopped) return
     this.#isStopped = true
-    this.#watchdog.stop()
+    this.watch.answered(this)
     this.port.close()
     this.barrier.fail(error)
     for (const { resolve } of this.#listeners.splice(0)) resolve()
@@ -269,11 +267,7 @@ class PortLink implements LspLink {
       this.#bytes = new Uint8Array(KEPT)
       this.#view = new DataView(this.#bytes.buffer)
     }
-    // An older message that still has no answer is what the watchdog is about.
-    if (this.#isIdle && this.#sent > this.#settled) {
-      this.#isIdle = false
-      this.#watchdog.sending(true)
-    }
+    if (this.#isListening || this.#sent > this.#settled) this.watch.asked(this)
     const commands: PortCommands = texts.length ? { buffer, texts } : buffer
     this.port.postMessage(commands, [buffer])
   }
@@ -282,16 +276,9 @@ class PortLink implements LspLink {
     if (this.#isStopped) return
     if ('error' in data) return this.#fail(new Error(data.error))
     const { settled, synced, listened, pending, frame } = data
-    const isListening = pending || listened < this.#listens
-    // An answer to what was sent does not prove that the listener is alive, nor the other way.
-    const isAnswer = settled > this.#settled
-    if (isAnswer) {
-      this.#settled = settled
-      this.#isIdle = settled >= this.#sent
-      this.#watchdog.sending(!this.#isIdle)
-    }
-    if (!isAnswer || isListening !== this.#isListening) this.#watchdog.listening(isListening)
-    this.#isListening = isListening
+    this.#settled = settled
+    this.#isListening = pending || listened < this.#listens
+    this.watch.answered(this, this.#isListening || settled < this.#sent)
     try {
       if (frame) this.events.onBatch(portBatch(frame))
     } catch (cause) {
@@ -318,9 +305,9 @@ function portBatch(frame: ArrayBuffer) {
 
 /** Page: talks to the session that the worker serves on the other end of `port`. */
 export const portLink =
-  (port: MessagePort): ConnectLink =>
+  (port: MessagePort, watch: BusyWatch): ConnectLink =>
   events =>
-    new PortLink(port, events)
+    new PortLink(port, events, watch)
 
 type Answer = { readonly frame: ArrayBuffer; readonly pending: boolean }
 

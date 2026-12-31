@@ -95,6 +95,8 @@ export type WorkbenchState = {
     cursor: { line: number; column: number } | null
     problems: { errors: number; warnings: number; infos: number }
     languageStatus: 'idle' | 'connecting' | 'ready' | 'error' | 'recovering'
+    /** The server is ready, but computes and answers nothing meanwhile. */
+    languageBusy: boolean
     languageError: string | null
     indexing: { percentage: number | null; message: string | null; label?: string } | null
     branch: string | null

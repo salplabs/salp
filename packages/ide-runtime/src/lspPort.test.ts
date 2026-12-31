@@ -16,6 +16,7 @@ import type { MessageInfo } from '@salpland/pegea-lsp'
 import { afterEach, expect, it, vi } from 'vite-plus/test'
 import type { LspMessageBatch } from './lspBinary'
 import { serviceLink, type LspLink } from './lspLink'
+import { BusyWatch } from './busyWatch'
 import { portLink, serveEditorPort } from './lspPort'
 import { decodeBatch } from './lspBinary'
 import { TestMessageChannel } from './test/messageChannel'
@@ -107,7 +108,10 @@ function throughPort(engine: Engine) {
   const answers: unknown[] = []
   const onFailure = vi.fn()
   serveEditorPort(channel.port2 as unknown as MessagePort, 's', engine.dispatch)
-  const link = portLink(channel.port1 as unknown as MessagePort)({
+  const link = portLink(
+    channel.port1 as unknown as MessagePort,
+    new BusyWatch()
+  )({
     onBatch: ({ messages }) => answers.push(...messages),
     onFailure
   })
@@ -268,7 +272,10 @@ it('takes 33 bytes for a letter', () => {
   const channel = new TestMessageChannel()
   const { port1 } = channel
   port1.postMessage = message => void posted.push((message as ArrayBuffer).byteLength)
-  const link = portLink(port1 as unknown as MessagePort)({ onBatch() {}, onFailure() {} })
+  const link = portLink(
+    port1 as unknown as MessagePort,
+    new BusyWatch()
+  )({ onBatch() {}, onFailure() {} })
   const uri = 'file:///' + 'x'.repeat(90)
   json(link, 'textDocument/didOpen', { textDocument: { uri, version: 1, text: '' } })
   return settle().then(async () => {
@@ -345,28 +352,24 @@ it('reports an error of the service once and ends every wait', async () => {
   await expect(link.barrier.wait()).rejects.toThrow('session is gone')
 })
 
-it.each(['sendMessages', 'awaitMessages'])('notices a stalled %s', async type => {
+it.each(['sendMessages', 'awaitMessages'])('says when %s gets no answer', async type => {
   vi.useFakeTimers()
   const channel = new TestMessageChannel()
   const onFailure = vi.fn()
-  serveEditorPort(channel.port2 as unknown as MessagePort, 's', async bytes => {
-    const { request } = decodeFrame<Request>(bytes)
-    if (request.type === type) return new Promise(() => {})
-    const response = { type: 'messages', messages: [], pending: false }
-    return encodeFrame({ domain: 'language', response })
-  })
-  const link = portLink(channel.port1 as unknown as MessagePort)({ onBatch() {}, onFailure })
-  const isSend = type === 'sendMessages'
-  if (isSend) json(link, 'textDocument/didSave', {})
+  const onBusy = vi.fn()
+  serveEditorPort(channel.port2 as unknown as MessagePort, 's', () => new Promise(() => {}))
+  const watch = new BusyWatch(onBusy)
+  const link = portLink(channel.port1 as unknown as MessagePort, watch)({ onBatch() {}, onFailure })
+  if (type === 'sendMessages') json(link, 'textDocument/didSave', {})
   else void link.listen()
-  // The other half goes on and must not hide it.
-  for (let second = 1; second < 16; second++) {
-    await vi.advanceTimersByTimeAsync(1000)
-    if (isSend) void link.listen()
-    else json(link, 'textDocument/didSave', {})
-  }
+  await vi.advanceTimersByTimeAsync(15_999)
+  // Asking again is no answer.
+  json(link, 'textDocument/didSave', {})
+  expect(onBusy).not.toHaveBeenCalled()
+  await vi.advanceTimersByTimeAsync(1)
+  expect(onBusy.mock.calls).toEqual([[true]])
+  await vi.advanceTimersByTimeAsync(600_000)
+  expect(onBusy.mock.calls).toEqual([[true]])
   expect(onFailure).not.toHaveBeenCalled()
-  await vi.advanceTimersByTimeAsync(1000)
-  expect(onFailure).toHaveBeenCalledOnce()
-  expect(onFailure.mock.calls[0]![0].message).toContain(type)
+  link.stop(new Error('done'))
 })

@@ -89,6 +89,7 @@ function fixture(
         language: {
           indexing: createSignal(null),
           status: createSignal('ready'),
+          busy: () => false,
           error: createSignal(null)
         }
       },

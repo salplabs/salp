@@ -242,6 +242,9 @@ export function createSessionState(context: SessionContext): WorkbenchState {
       get languageStatus() {
         return language.status[0]()
       },
+      get languageBusy() {
+        return language.busy()
+      },
       get languageError() {
         return language.error[0]()
       },

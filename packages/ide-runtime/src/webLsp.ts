@@ -10,7 +10,7 @@ import { decodeBatch } from './lspBinary'
 import { portLink } from './lspPort'
 import type { LspWorkerReply, LspWorkerRequest, OpenedLspWorker } from './lspWorker'
 import { createVirtualWorkspaceRootUri } from './lspUris'
-import { LSP_TRANSPORT_TIMEOUT_MS } from './lspPump'
+import { BusyWatch } from './busyWatch'
 import type { ServerMessage } from '@salpland/pegea-lsp'
 import { workerPanicMessage } from './workerPanic'
 import { createServiceClient } from './serviceClient'
@@ -61,32 +61,21 @@ function needsVanillaPack({ domain, request }: Request): boolean {
   }
 }
 
-/** How long a request may take before the worker counts as stalled. */
-function deadlineFor(body: WorkerRequestBody): { ms: number; stalls: boolean } | null {
-  // Allow the service's five-minute download plus verification and storage.
-  if (body.kind === 'frame' && installsVanilla(body.domain, body.type))
-    return { ms: 360_000, stalls: true }
-  if (body.kind !== 'frame' || body.domain !== 'language') {
-    return { ms: LSP_TRANSPORT_TIMEOUT_MS, stalls: true }
-  }
-  switch (body.type) {
-    // Filesystem indexing may legitimately outlast any request deadline.
-    case 'awaitWorkspaceSeed':
-      return null
-    // A stuck shutdown only delays termination; it is not a connection failure.
-    case 'disposeSession':
-      return { ms: WORKER_DISPOSE_TIMEOUT_MS, stalls: false }
-    default:
-      return { ms: LSP_TRANSPORT_TIMEOUT_MS, stalls: true }
-  }
+/** Scans and downloads may take minutes and leave the thread free. A download ends itself after 5. */
+function mayTakeLong(body: WorkerRequestBody): boolean {
+  return (
+    body.kind === 'frame' &&
+    (body.type === 'awaitWorkspaceSeed' || installsVanilla(body.domain, body.type))
+  )
 }
 
 /**
- * Request/reply channel to the language worker. A crash, an undecodable
- * reply or a stalled request fails the channel once; the worker is then
- * terminated and every pending request rejected.
+ * Request/reply channel to the language worker. A crash or an undecodable
+ * reply fails the channel once; the worker is then terminated and every
+ * pending request rejected. A busy worker may take as long as it needs: a new
+ * one would run into the same work.
  */
-function createWorkerChannel(worker: Worker, onFailure: (error: Error) => void) {
+function createWorkerChannel(worker: Worker, watch: BusyWatch, onFailure: (error: Error) => void) {
   let nextId = 1
   const lifetime = new AbortController()
   const pending = new Map<number, Pending>()
@@ -97,6 +86,7 @@ function createWorkerChannel(worker: Worker, onFailure: (error: Error) => void) 
   function terminate(): Error | null {
     if (terminated) return terminationFailure
     terminated = true
+    watch.stop()
     lifetime.abort()
     try {
       worker.terminate()
@@ -146,6 +136,7 @@ function createWorkerChannel(worker: Worker, onFailure: (error: Error) => void) 
     if (!entry) return
     pending.delete(reply.id)
     clearTimeout(entry.timer)
+    watch.answered(entry)
     if (reply.ok) entry.resolve(reply.result)
     else entry.reject(new Error(reply.error || 'LSP worker request failed'))
   }
@@ -157,20 +148,14 @@ function createWorkerChannel(worker: Worker, onFailure: (error: Error) => void) 
     if (terminated) return Promise.reject(closed())
     const id = nextId++
     return new Promise((resolve, reject) => {
-      const deadline = deadlineFor(body)
-      const label = body.kind === 'frame' ? body.type : body.kind
-      const timer =
-        deadline &&
-        setTimeout(() => {
-          const message = `LSP transport stalled for ${deadline.ms}ms (${label})`
-          if (deadline.stalls) {
-            fail(new Error(message))
-          } else {
-            pending.delete(id)
-            reject(new Error('LSP worker disposal timed out'))
-          }
-        }, deadline.ms)
-      pending.set(id, { resolve, reject, timer: timer ?? undefined })
+      const entry: Pending = { resolve, reject }
+      // A stuck shutdown only delays termination.
+      if (body.kind === 'frame' && body.type === 'disposeSession')
+        entry.timer = setTimeout(() => {
+          pending.delete(id)
+          reject(new Error('LSP worker disposal timed out'))
+        }, WORKER_DISPOSE_TIMEOUT_MS)
+      pending.set(id, entry)
       try {
         // Roots are structured-cloned (not transferred) so the UI thread keeps
         // its ProjectFileSystem handle; frames are transferred.
@@ -178,9 +163,10 @@ function createWorkerChannel(worker: Worker, onFailure: (error: Error) => void) 
           { request: { ...body, id }, handle: root },
           body.kind === 'frame' ? [body.frame] : [body.port]
         )
+        if (!mayTakeLong(body)) watch.asked(entry)
       } catch (error) {
         pending.delete(id)
-        clearTimeout(timer ?? undefined)
+        clearTimeout(entry.timer)
         reject(error)
       }
     })
@@ -194,7 +180,7 @@ const PREBOOT_UNCLAIMED_TTL_MS = 15_000
 type PrebootEntry = {
   projectId: string
   promise: Promise<LanguageServerConnection>
-  setErrorHandler: (handler: ((error: Error) => void) | undefined) => void
+  setHandlers: (handlers: Pick<OpenLanguageServerOptions, 'onConnectionError' | 'onBusy'>) => void
   activateSharedClient: () => void
   cancelExpiry: () => void
 }
@@ -213,6 +199,7 @@ export function startPrebootWebLanguageServer(
 ): void {
   if (prebooted || typeof Worker === 'undefined') return
   let errorHandler: ((error: Error) => void) | undefined
+  let busyHandler: ((isBusy: boolean) => void) | undefined
   let deferredError: Error | null = null
   let registerShared: (() => void) | undefined
   let sharedRequested = false
@@ -223,7 +210,8 @@ export function startPrebootWebLanguageServer(
       onConnectionError: error => {
         if (errorHandler) errorHandler(error)
         else deferredError = error
-      }
+      },
+      onBusy: isBusy => busyHandler?.(isBusy)
     },
     {
       deferSharedRegistration(register) {
@@ -244,7 +232,8 @@ export function startPrebootWebLanguageServer(
   prebooted = {
     projectId,
     promise,
-    setErrorHandler(handler) {
+    setHandlers({ onConnectionError: handler, onBusy }) {
+      busyHandler = onBusy
       errorHandler = handler
       if (deferredError && handler) {
         const err = deferredError
@@ -275,7 +264,7 @@ export async function openWebLanguageServer(
     prebooted = null
     entry.cancelExpiry()
     if (entry.projectId === options.projectId) {
-      entry.setErrorHandler(options.onConnectionError)
+      entry.setHandlers(options)
       entry.activateSharedClient()
       try {
         return await entry.promise
@@ -308,7 +297,8 @@ async function openWebLanguageServerInternal(
   shareWorkspaceWasmWithWorker(worker)
   let session: LanguageSession | null = null
   let opening: ((error: Error) => void) | null = null
-  const channel = createWorkerChannel(worker, error => {
+  const watch = new BusyWatch(options.onBusy)
+  const channel = createWorkerChannel(worker, watch, error => {
     if (session) session.fail(error)
     else opening?.(error)
   })
@@ -389,7 +379,7 @@ async function openWebLanguageServerInternal(
         skipProtocolCheck: true,
         existingSession,
         // A port that fails takes the worker with it, like any other failure of it.
-        link: events => portLink(port1)({ ...events, onFailure: channel.fail }),
+        link: events => portLink(port1, watch)({ ...events, onFailure: channel.fail }),
         onConnectionError: options.onConnectionError,
         release: async () => {
           const releaseError = channel.terminate()
