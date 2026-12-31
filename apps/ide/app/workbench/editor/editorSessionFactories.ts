@@ -13,7 +13,7 @@ import { isJsonDocumentPath } from '../lsp/documentPathKinds'
 let previewResourceSequence = 0
 
 const readJsonDocument = (document: EditorDocument): unknown => valueOf(document, document)
-const readOptionalJsonDocument = (document: EditorDocument): unknown =>
+export const readOptionalJsonDocument = (document: EditorDocument): unknown =>
   document.text.length ? valueOf(document, document) : null
 
 export type SourceResourceOptions = {
