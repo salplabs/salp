@@ -246,7 +246,9 @@ export function MorphCommandPalette<TItem extends CommandItem>(
           }}
           class={classes(
             'salp-morph-command-layer pointer-events-none fixed select-none',
-            active() ? 'z-[101]' : 'z-20'
+            active() ? 'z-[101]' : 'z-20',
+            // It has no place before the first measurement, and would jump there.
+            !rect().width && 'opacity-0'
           )}
           style={{
             top: `${rect().top}px`,
