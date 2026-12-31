@@ -23,6 +23,7 @@ export const shellStyles = {
   projectName: 'text-ui font-semibold tracking-[-.01em] max-md:text-xs',
   projectIcon:
     'salp-shell-project-icon grid size-5 flex-none place-items-center overflow-hidden rounded-md border border-[color-mix(in_oklab,var(--salp-accent)_18%,transparent)] bg-[color-mix(in_oklab,var(--salp-accent)_12%,transparent)] text-3xs text-(--salp-accent) max-md:hidden',
+  projectIconSpace: 'grid size-5 flex-none place-items-center max-md:size-auto',
   projectImage: 'size-full object-cover data-pixelated:[image-rendering:pixelated]',
   projectMonogram:
     'salp-shell-project-monogram grid size-full place-items-center text-white [background:radial-gradient(circle_at_30%_20%,oklch(.8_.12_var(--project-hue)/.9),transparent_60%),linear-gradient(135deg,oklch(.64_.17_var(--project-hue)),oklch(.46_.16_calc(var(--project-hue)_+_40)))] [text-shadow:0_1px_2px_rgb(0_0_0/.25)]',
@@ -107,8 +108,9 @@ export const shellStyles = {
   // "busy" lies over "ready" and leaves the width alone, so nothing beside it moves.
   languageWord:
     "relative data-busy:invisible data-busy:after:visible data-busy:after:absolute data-busy:after:left-0 data-busy:after:content-['busy']",
-  problems: 'salp-shell-problems',
-  languageStatus: 'salp-shell-language-status',
+  // Room for what they say while a project loads, so that nothing beside them moves.
+  problems: 'salp-shell-problems min-w-20 justify-start tabular-nums',
+  languageStatus: 'salp-shell-language-status min-w-26 justify-start tabular-nums',
   statusDot:
     'salp-shell-status-dot inline-block size-1.5 flex-none rounded-full bg-(--salp-text-muted) data-[tone=success]:bg-(--salp-success) data-[tone=error]:bg-(--salp-danger) data-[tone=warning]:bg-(--salp-warning)',
   mobileNavigation:
