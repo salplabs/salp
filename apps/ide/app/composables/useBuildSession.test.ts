@@ -481,10 +481,13 @@ it('builds saved changes only after one full build while watching', async () => 
   expect(watch.mock.invocationCallOrder[0]).toBeLessThan(build.mock.invocationCallOrder[1]!)
   // Another program's change builds too, and joins a build that is already due.
   changed()
+  await vi.advanceTimersByTimeAsync(0)
+  expect(tracked()).toEqual([false, false, true])
+  state.scheduleWatchBuild()
   await vi.advanceTimersByTimeAsync(200)
   changed()
   await vi.advanceTimersByTimeAsync(50)
-  expect(tracked()).toEqual([false, false, true])
+  expect(tracked()).toEqual([false, false, true, true])
 
   await state.runBuild()
   state.setWatchEnabled(false)
@@ -492,8 +495,35 @@ it('builds saved changes only after one full build while watching', async () => 
   state.setWatchEnabled(true)
   state.scheduleWatchBuild()
   await vi.advanceTimersByTimeAsync(250)
-  expect(tracked()).toEqual([false, false, true, false, false])
+  expect(tracked()).toEqual([false, false, true, true, false, false])
   expect(watch).toHaveBeenCalledTimes(2)
+  scope.dispose()
+})
+
+it('builds a single save at once and many in a row together', async () => {
+  vi.useFakeTimers()
+  const { build, scope, state } = pendingBuild(Promise.resolve(stats))
+  state.setWatchEnabled(true)
+  state.scheduleWatchBuild()
+  await vi.advanceTimersByTimeAsync(0)
+  expect(build).toHaveBeenCalledTimes(1)
+  expect(state.state[0]().phase).toBe('success')
+
+  // The result of a build that other saves overtook is out of date.
+  for (let file = 0; file < 20; file++) {
+    state.scheduleWatchBuild()
+    await vi.advanceTimersByTimeAsync(100)
+    expect(state.state[0]().phase).toBe('idle')
+  }
+  expect(build).toHaveBeenCalledTimes(1)
+  await vi.advanceTimersByTimeAsync(150)
+  expect(build).toHaveBeenCalledTimes(2)
+
+  // Then a save is on its own again.
+  await vi.advanceTimersByTimeAsync(250)
+  state.scheduleWatchBuild()
+  await vi.advanceTimersByTimeAsync(0)
+  expect(build).toHaveBeenCalledTimes(3)
   scope.dispose()
 })
 
