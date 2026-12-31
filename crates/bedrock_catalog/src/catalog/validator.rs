@@ -167,6 +167,18 @@ struct Previous {
     reads: Arc<[ContextRead]>,
 }
 
+/// A read asked again costs about as much as checking this many values.
+const VALUES_PER_READ: usize = 16;
+
+impl Previous {
+    /// Whether reusing this pass for `document` costs less than checking all
+    /// of it. Reuse asks every read again and hands them all on, also those
+    /// of names since renamed and of other files. A full check drops them.
+    fn pays_for(&self, document: &JsonDocument) -> bool {
+        self.reads.len() * VALUES_PER_READ <= document.node_count()
+    }
+}
+
 /// Extend a borrow of validator-owned data to the validator's lifetime.
 ///
 /// SAFETY (for every caller): the data is the root or a resolved target,
@@ -331,8 +343,9 @@ impl SchemaValidator {
             run.accepted = vec![0; instance.document().node_count()];
             let context = environment.context;
             if let Some(previous) = previous.as_ref().filter(|previous| {
-                previous.reads.is_empty()
-                    || context.is_some_and(|context| context.answers_match(&previous.reads))
+                previous.pays_for(instance.document())
+                    && (previous.reads.is_empty()
+                        || context.is_some_and(|context| context.answers_match(&previous.reads)))
             }) {
                 run.edit = Some(DocumentChange::between(
                     &previous.document,
@@ -4426,6 +4439,48 @@ mod tests {
                 .any(|finding| finding.instance_path == "/items/0"),
             "{findings:#?}"
         );
+    }
+
+    #[test]
+    fn reads_of_gone_names_do_not_pile_up() {
+        // Every name asks for a set of its own.
+        let mut properties: serde_json::Map<String, Value> = (0..200)
+            .map(|at| {
+                let set = json!({"kind": format!("kind{at}"), "key": "identifier"});
+                (format!("name{at}"), json!({REFERENCE_SET_KEYWORD: set}))
+            })
+            .collect();
+        properties.insert("others".into(), json!({"items": {"type": "integer"}}));
+        let validator = SchemaValidator::standalone(json!({"properties": properties}));
+        let context = BedrockSchemaContext::default();
+        let reads_after = |document: Value| {
+            let document = Arc::new(JsonDocument::parse(document.to_string()));
+            let environment = Environment {
+                schemas: None,
+                context: Some(&context),
+            };
+            validator
+                .validate(environment, document.root().unwrap(), Some(&document))
+                .unwrap();
+            let previous = validator.previous.lock().unwrap();
+            previous.as_ref().unwrap().reads.len()
+        };
+
+        // A name is typed in a file of a hundred other values.
+        let others = vec![1; 100];
+        let most = (0..200)
+            .map(|at| reads_after(json!({"others": others, format!("name{at}"): "x"})))
+            .max()
+            .unwrap();
+        let limit = 100 / VALUES_PER_READ + 1;
+        assert!((2..=limit + 1).contains(&most), "{most}");
+
+        // A large file is checked, then a small one.
+        let large: serde_json::Map<String, Value> = (0..200)
+            .map(|at| (format!("name{at}"), json!("x")))
+            .collect();
+        assert!(reads_after(large.into()) >= 200);
+        assert_eq!(reads_after(json!({"name0": "x"})), 1);
     }
 
     #[test]
