@@ -98,7 +98,7 @@ function CoordinateContent(props: { model: CanonicalFeatureModel<ServerCoordinat
     async () => {
       const { path, context, extractor, document } = request()
       try {
-        if (document && document.document.text.length && !document.snapshot().loading) {
+        if (document?.document.text.length) {
           let value: unknown
           try {
             value = valueOf(document.document, document.document)

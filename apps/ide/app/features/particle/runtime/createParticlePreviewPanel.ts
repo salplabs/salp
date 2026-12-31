@@ -192,7 +192,7 @@ export function createParticlePreviewPanel(
 
   async function readParticleDocument(context: ParticlePreviewContext): Promise<ParticleDocument> {
     const open = sharedDocument()
-    if (open && open.document.text.length && !open.snapshot().loading) {
+    if (open?.document.text.length) {
       const source = valueOf(open.document, open.document)
       if (!source || typeof source !== 'object' || Array.isArray(source)) {
         throw new Error('Particle source must contain a JSON object.')

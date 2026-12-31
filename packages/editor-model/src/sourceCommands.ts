@@ -12,11 +12,7 @@ import {
   replaceJsoncValue
 } from '@salpland/json-source'
 import { parseGeometryDocument } from './geometryEditor'
-import {
-  isKeyframeMap,
-  parseAnimationValue,
-  setBoneKeyframeChannelValue
-} from './animationEditor'
+import { isKeyframeMap, parseAnimationValue, setBoneKeyframeChannelValue } from './animationEditor'
 import type { Vec3 } from './geometryEditor'
 
 type ModelSourceCommand =

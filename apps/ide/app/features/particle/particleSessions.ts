@@ -26,10 +26,7 @@ export function createParticlePreviewSession(
     throw new Error('Particle preview session factory received another tab kind.')
   const { sourceResource, previewResource } = createSessionTools(context)
   return createSession(
-    [
-      sourceResource(context.tab.path, 'json'),
-      previewResource('particle', context.tab.path)
-    ],
+    [sourceResource(context.tab.path, 'json'), previewResource('particle', context.tab.path)],
     context,
     'particle'
   )

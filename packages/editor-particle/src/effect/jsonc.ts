@@ -1,9 +1,4 @@
-import {
-  NONE,
-  OBJECT,
-  type Lines,
-  type TapeEditor
-} from '@salpland/json-source/tape'
+import { NONE, OBJECT, type Lines, type TapeEditor } from '@salpland/json-source/tape'
 import { isMolangExpressionObject, preserveMolangVersions } from '@salpland/molang/json'
 
 /** Set a value on a tape editor, creating missing parents and keeping `{ expression, version }` wrappers. */

@@ -64,7 +64,8 @@ function create<T extends Lines>(
 /**
  * Collects multiple path-level edits against one `Tape` without creating intermediate strings.
  * Merges creates under the same missing ancestor and pairs removes with adds on the same object
- * so `Edits` never overlaps ranges or strands commas.
+ * so `Edits` never overlaps ranges or strands commas. Everything is placed by the text before the
+ * first edit, so edits of one batch must not remove or replace what another one of them writes.
  */
 export class TapeEditor<T extends Lines = Text> {
   private removed: Map<number, Set<number>> | undefined
@@ -125,11 +126,7 @@ export class TapeEditor<T extends Lines = Text> {
       if (kind === OBJECT) child = tape.named(entry, String(segment))
       else if (kind === ARRAY) {
         const index =
-          typeof segment === 'number'
-            ? segment
-            : /^\d+$/.test(segment)
-              ? Number(segment)
-              : -1
+          typeof segment === 'number' ? segment : /^\d+$/.test(segment) ? Number(segment) : -1
         if (index >= 0) {
           let at = entry + 1
           const end = tape.after(entry)
@@ -155,7 +152,10 @@ export class TapeEditor<T extends Lines = Text> {
     if (!found) return false
     const { entry, depth } = found
     if (depth < segments.length && this.replaced?.has(entry)) {
-      return mergeInto(this.replaced.get(entry), segments, depth, value)
+      const next = merged(this.replaced.get(entry), segments, depth, value)
+      if (next === UNFIT) return false
+      this.replaced.set(entry, next)
+      return true
     }
     if (depth === segments.length) {
       if (value === undefined) return this.remove(entry)
@@ -174,13 +174,9 @@ export class TapeEditor<T extends Lines = Text> {
     const map = (this.addedObjects ??= new Map())
     let members = map.get(entry)
     if (!members) map.set(entry, (members = new Map()))
-    if (depth === segments.length - 1) {
-      members.set(key, value)
-      return true
-    }
-    const existing = members.get(key)
-    if (existing !== undefined) return mergeInto(existing, segments, depth + 1, value)
-    members.set(key, buildNested(segments, depth + 1, value))
+    const next = merged(members.get(key), segments, depth + 1, value)
+    if (next === UNFIT) return false
+    members.set(key, next)
     return true
   }
 
@@ -215,7 +211,11 @@ export class TapeEditor<T extends Lines = Text> {
     }
     if (addedObjects) {
       for (const [container, added] of addedObjects) {
-        if (this.isRemoved(container) || replaced?.has(container) || this.hasReplacedAncestor(container))
+        if (
+          this.isRemoved(container) ||
+          replaced?.has(container) ||
+          this.hasReplacedAncestor(container)
+        )
           continue
         const removedSet = removed?.get(container)
         const pairs = [...added]
@@ -237,7 +237,11 @@ export class TapeEditor<T extends Lines = Text> {
     }
     if (addedItems) {
       for (const [container, items] of addedItems) {
-        if (this.isRemoved(container) || replaced?.has(container) || this.hasReplacedAncestor(container))
+        if (
+          this.isRemoved(container) ||
+          replaced?.has(container) ||
+          this.hasReplacedAncestor(container)
+        )
           continue
         edits.appendAll(
           container,
@@ -300,28 +304,26 @@ function buildNested(
   return result
 }
 
-function mergeInto(
+const UNFIT = Symbol()
+
+/** A copy of `target` with a new value inside, or {@link UNFIT}. The caller may share `target`. */
+function merged(
   target: unknown,
   segments: readonly (string | number)[],
   from: number,
   value: unknown
-): boolean {
-  let current = target
-  for (let i = from; i < segments.length - 1; i++) {
-    const seg = segments[i]!
-    if (!current || typeof current !== 'object' || Array.isArray(current)) return false
-    const record = current as Record<string, unknown>
-    const key = String(seg)
-    if (!Object.hasOwn(record, key)) record[key] = typeof segments[i + 1] === 'number' ? [] : {}
-    current = record[key]
-  }
-  if (!current || typeof current !== 'object') return false
-  const last = segments[segments.length - 1]!
-  if (Array.isArray(current)) {
-    if (typeof last !== 'number' && !/^\d+$/.test(last)) return false
-    current[Number(last)] = value
-    return true
-  }
-  ;(current as Record<string, unknown>)[String(last)] = value
-  return true
+): unknown {
+  if (from === segments.length) return value
+  if (target === undefined) return buildNested(segments, from, value)
+  if (!target || typeof target !== 'object') return UNFIT
+  const name = segments[from]!
+  if (Array.isArray(target) && typeof name !== 'number' && !/^\d+$/.test(name)) return UNFIT
+  const members = target as Record<string, unknown>
+  const old = Object.hasOwn(members, name) ? members[name] : undefined
+  const child = merged(old, segments, from + 1, value)
+  if (child === UNFIT) return UNFIT
+  if (!Array.isArray(target)) return { ...members, [name]: child }
+  const items = target.slice()
+  items[Number(name)] = child
+  return items
 }

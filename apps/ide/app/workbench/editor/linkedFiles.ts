@@ -355,7 +355,8 @@ export function acquireLinkedFiles(context: EditorSessionFactoryContext) {
           )
         if ('edit' in entry) {
           const next = entry.edit(resource.document)
-          if (next && next.length) changes.push({ resource, revision: snapshot.revision, source: next })
+          if (next && next.length)
+            changes.push({ resource, revision: snapshot.revision, source: next })
         } else {
           const { source } = snapshot
           const next = entry.update(source)

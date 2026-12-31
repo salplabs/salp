@@ -54,7 +54,10 @@ test('2,000 bones, TapeEditor distant two-field edit on SharedTape', async ({ be
   await bench('TapeEditor 2-field edit', () => {
     toggle = !toggle
     const editor = new TapeEditor(shared.tape)
-    editor.setPath(['minecraft:geometry', 0, 'bones', 10, 'cubes', 0, 'origin', 0], toggle ? 99 : 10)
+    editor.setPath(
+      ['minecraft:geometry', 0, 'bones', 10, 'cubes', 0, 'origin', 0],
+      toggle ? 99 : 10
+    )
     editor.setPath(
       ['minecraft:geometry', 0, 'bones', 1990, 'cubes', 0, 'origin', 0],
       toggle ? 99 : 1990

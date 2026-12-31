@@ -1,11 +1,4 @@
-import {
-  ARRAY,
-  NONE,
-  OBJECT,
-  TapeReader,
-  type Span,
-  type Tape
-} from '@salpland/json-source/tape'
+import { ARRAY, NONE, OBJECT, TapeReader, type Span, type Tape } from '@salpland/json-source/tape'
 import type { EditorDocument, Update } from '@salpland/pegea/document'
 import { collectPreviewTranslationKeys } from '~/shared/preview/previewTranslationModel'
 import type { DocumentResource } from '~/workbench/resources/editorResources'
@@ -103,7 +96,8 @@ export class DialogueSource {
   private pending?: RowPatch[]
   private undo?: object
   private redo?: object
-  private wasBroken: boolean
+  /** Nobody can edit the scenes until the text can be read again. */
+  isBroken: boolean
   private readonly reader: TapeReader
   constructor(
     readonly document: EditorDocument,
@@ -111,7 +105,7 @@ export class DialogueSource {
   ) {
     this.reader = new TapeReader(document, (isWhole, changes) => this.follow(isWhole, changes))
     this.tape = this.reader.shared.tape
-    this.wasBroken = this.tape.isBroken || !this.tape.count
+    this.isBroken = this.tape.isBroken || !this.tape.count
     this.readHeader()
     // Build in file order. No reconciliation, temporary copies or dependency
     // invalidation are needed until the first edit.
@@ -274,9 +268,12 @@ export class DialogueSource {
     this.redo = redo
     this.external = !patches
     const t = this.tape
-    const wasBroken = this.wasBroken
-    this.wasBroken = t.isBroken || !t.count
-    if (t.isBroken) return
+    const wasBroken = this.isBroken
+    this.isBroken = t.isBroken || !t.count
+    if (t.isBroken) {
+      if (!wasBroken) this.notify([], new Set())
+      return
+    }
     if (isWhole) {
       this.readHeader()
       this.replaceAt(0, this.items.length, this.entries())

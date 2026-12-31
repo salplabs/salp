@@ -1,4 +1,4 @@
-import { type Jsonc, childPointer } from '@salpland/json-source'
+import type { Jsonc } from '@salpland/json-source'
 import {
   ARRAY,
   Edits,
@@ -78,10 +78,7 @@ export function applyParticleEffectEdit(source: Jsonc, edit: ParticleEffectEdit)
   return source.change((tape, edits) => collectParticleEffectEdits(tape, edits, edit))
 }
 
-function applyToEditor<T extends Lines>(
-  editor: TapeEditor<T>,
-  edit: ParticleEffectEdit
-): boolean {
+function applyToEditor<T extends Lines>(editor: TapeEditor<T>, edit: ParticleEffectEdit): boolean {
   const { tape } = editor
   switch (edit.kind) {
     case 'set':

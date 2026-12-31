@@ -399,6 +399,17 @@ export type ViewerHandle = {
     clientY: number
   ) => { texel: [number, number]; materialInstance: string | null } | null
 }
+/** A JSON file, from its editor if it is open. Nothing if it is missing or broken. */
+async function readJson(context: ModelPreviewContext, path: string): Promise<unknown> {
+  try {
+    return context.assetStore
+      ? (await context.assetStore.readAssetJson(path)).source
+      : await context.parseJsonc(await context.readText(path))
+  } catch {
+    return null
+  }
+}
+
 export function useModelPreviewPanel(
   props: ModelPreviewPanelProps,
   emit: import('./runtime').Emit<ModelPreviewPanelEmits>,
@@ -1682,15 +1693,7 @@ export function useModelPreviewPanel(
 
       status[1]('Loading geometry…')
       const geometryId = entry.geometryId
-      const document = ctx.assetStore
-        ? await ctx.assetStore
-            .readAssetJson(entry.geometryPath)
-            .then(found => found.source)
-            .catch(() => null)
-        : await ctx
-            .readText(entry.geometryPath)
-            .then(text => ctx.parseJsonc(text))
-            .catch(() => null)
+      const document = await readJson(ctx, entry.geometryPath)
       if (!runtimeSession.isCurrent(generation)) {
         return
       }
@@ -1816,15 +1819,7 @@ export function useModelPreviewPanel(
       const { owners } = await context.requestModelAssets(path)
       const block = owners.find(owner => owner.kind === 'block')
       if (!block) return null
-      const document = context.assetStore
-        ? await context.assetStore
-            .readAssetJson(block.path)
-            .then(found => found.source)
-            .catch(() => null)
-        : await context
-            .readText(block.path)
-            .then(text => context.parseJsonc(text))
-            .catch(() => null)
+      const document = await readJson(context, block.path)
       return { path: block.path, identifier: blockStates(document).identifier }
     } catch {
       return null
@@ -2243,15 +2238,7 @@ export function useModelPreviewPanel(
           .catch(() => [] as string[])
       )[0]
     if (!path) return null
-    const document = context.assetStore
-      ? await context.assetStore
-          .readAssetJson(path)
-          .then(found => found.source)
-          .catch(() => null)
-      : await context
-          .readText(path)
-          .then(text => context.parseJsonc(text))
-          .catch(() => null)
+    const document = await readJson(context, path)
     if (!document) return null
     const parent = await loadGeometryParents(context, document).catch(() => undefined)
     const geometry = geometryEntryFromValue(document, geometryId, { parent })
@@ -2385,15 +2372,7 @@ export function useModelPreviewPanel(
       .requestLightningFind({ fileType: 'blockCulling', cacheKey: 'identifier', matches: [id] })
       .catch(() => [] as string[])
     if (!path) return []
-    const document = context.assetStore
-      ? await context.assetStore
-          .readAssetJson(path)
-          .then(found => found.source)
-          .catch(() => null)
-      : await context
-          .readText(path)
-          .then(text => context.parseJsonc(text))
-          .catch(() => null)
+    const document = await readJson(context, path)
     return cullingRules(document)
   }
 
@@ -2699,15 +2678,7 @@ export function useModelPreviewPanel(
   async function loadBlockDefinition(keep = false) {
     const context = props.context
     if (!context || modelPreviewSeedKindForPath(props.path) !== 'block') return
-    const document = context.assetStore
-      ? await context.assetStore
-          .readAssetJson(props.path)
-          .then(found => found.source)
-          .catch(() => null)
-      : await context
-          .readText(props.path)
-          .then(text => context.parseJsonc(text))
-          .catch(() => null)
+    const document = await readJson(context, props.path)
     const declared = blockStates(document)
     if (!declared.identifier) return
     blockDocument[1](document)

@@ -757,7 +757,12 @@ export class Tape<T extends Source = Text> {
    * Follows changes strictly before or after the root value (whitespace and comments, such as
    * leading transformer comments) without re-parsing the JSON body.
    */
-  private updateOuterTrivia(from: number, to: number, delta: number, beforeLength: number): boolean {
+  private updateOuterTrivia(
+    from: number,
+    to: number,
+    delta: number,
+    beforeLength: number
+  ): boolean {
     const { entries, reader } = this
     const rootStart = entries.start[0]!
     const rootEnd = rootStart + entries.length[0]!

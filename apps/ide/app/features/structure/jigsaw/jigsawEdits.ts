@@ -1,13 +1,6 @@
 import { isNamespacedIdentifier as isIdentifier } from '@salpland/ide-runtime/browser/shell'
 import { pathPointer as pointer } from '@salpland/json-source'
-import {
-  ARRAY,
-  NONE,
-  OBJECT,
-  SharedTape,
-  TapeEditor,
-  type Lines
-} from '@salpland/json-source/tape'
+import { ARRAY, NONE, OBJECT, SharedTape, TapeEditor, type Lines } from '@salpland/json-source/tape'
 import type { Changes, EditorDocument } from '@salpland/pegea/document'
 
 /** Format version written into files the jigsaw editor creates. */
@@ -71,7 +64,11 @@ function setStructureIndex<T extends Lines>(editor: TapeEditor<T>, index: number
     let at = 0
     let named = 0
     for (let entry = list + 1; entry < tape.after(list); entry = tape.after(entry), at++) {
-      if (tape.kind(entry) === OBJECT && tape.named(entry, 'structure') !== NONE && named++ === index)
+      if (
+        tape.kind(entry) === OBJECT &&
+        tape.named(entry, 'structure') !== NONE &&
+        named++ === index
+      )
         return at
     }
   }

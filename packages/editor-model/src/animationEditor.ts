@@ -210,149 +210,147 @@ export function parseAnimationDocument(
 
 export function parseAnimationValue(value: unknown): AnimationDocument {
   const root = (value && typeof value === 'object' ? value : {}) as Record<string, unknown>
-    const hasAnimations = Object.hasOwn(root, 'animations')
-    const animationsIsObject =
-      !!root.animations && typeof root.animations === 'object' && !Array.isArray(root.animations)
-    const animationsRaw = (animationsIsObject ? root.animations : {}) as Record<string, unknown>
-    const animations: Record<string, AnimationClip> = {}
-    const rawAnimationValues: Record<string, unknown> = {}
-    const diagnostics: string[] = []
-    if (hasAnimations && !animationsIsObject) {
+  const hasAnimations = Object.hasOwn(root, 'animations')
+  const animationsIsObject =
+    !!root.animations && typeof root.animations === 'object' && !Array.isArray(root.animations)
+  const animationsRaw = (animationsIsObject ? root.animations : {}) as Record<string, unknown>
+  const animations: Record<string, AnimationClip> = {}
+  const rawAnimationValues: Record<string, unknown> = {}
+  const diagnostics: string[] = []
+  if (hasAnimations && !animationsIsObject) {
+    diagnostics.push(
+      'The animation document `animations` container is not an object; it is preserved and editing it will canonicalize the container.'
+    )
+  }
+  for (const [id, clipValue] of Object.entries(animationsRaw)) {
+    if (!clipValue || typeof clipValue !== 'object' || Array.isArray(clipValue)) {
+      rawAnimationValues[id] = clipValue
+      animations[id] = { bones: {}, extras: {}, bonesPresent: false }
       diagnostics.push(
-        'The animation document `animations` container is not an object; it is preserved and editing it will canonicalize the container.'
+        `Animation ${id} is not an object; it is preserved until that clip is explicitly edited.`
       )
+      continue
     }
-    for (const [id, clipValue] of Object.entries(animationsRaw)) {
-      if (!clipValue || typeof clipValue !== 'object' || Array.isArray(clipValue)) {
-        rawAnimationValues[id] = clipValue
-        animations[id] = { bones: {}, extras: {}, bonesPresent: false }
-        diagnostics.push(
-          `Animation ${id} is not an object; it is preserved until that clip is explicitly edited.`
-        )
-        continue
-      }
-      const clip = (clipValue && typeof clipValue === 'object' ? clipValue : {}) as Record<
-        string,
-        unknown
-      >
-      const hasBones = Object.hasOwn(clip, 'bones')
-      const bonesIsObject =
-        !!clip.bones && typeof clip.bones === 'object' && !Array.isArray(clip.bones)
-      const bonesRaw = (bonesIsObject ? clip.bones : {}) as Record<string, unknown>
-      const bones: Record<string, AnimationBoneChannel> = {}
-      const rawBoneValues: Record<string, unknown> = {}
-      for (const [boneName, boneValue] of Object.entries(bonesRaw)) {
-        const boneIsObject =
-          !!boneValue && typeof boneValue === 'object' && !Array.isArray(boneValue)
-        if (!boneIsObject) rawBoneValues[boneName] = boneValue
-        const bone = (boneIsObject ? boneValue : {}) as Record<string, unknown>
-        bones[boneName] = parseBoneChannel(bone)
-      }
-      const hasLoop = Object.hasOwn(clip, 'loop')
-      const parsedLoop =
-        clip.loop === 'hold_on_last_frame'
-          ? ('hold_on_last_frame' as const)
-          : typeof clip.loop === 'boolean'
-            ? clip.loop
-            : undefined
-      const clipExtras = withoutKeys(clip, [
-        'loop',
-        'animation_length',
-        'start_delay',
-        'loop_delay',
-        'bones',
-        'anim_time_update',
-        'blend_weight',
-        'override_previous_animation'
-      ])
-      if (hasLoop && parsedLoop === undefined) clipExtras.loop = clip.loop
-      const hasOverride = Object.hasOwn(clip, 'override_previous_animation')
-      const parsedOverride =
-        typeof clip.override_previous_animation === 'boolean'
-          ? clip.override_previous_animation
+    const clip = (clipValue && typeof clipValue === 'object' ? clipValue : {}) as Record<
+      string,
+      unknown
+    >
+    const hasBones = Object.hasOwn(clip, 'bones')
+    const bonesIsObject =
+      !!clip.bones && typeof clip.bones === 'object' && !Array.isArray(clip.bones)
+    const bonesRaw = (bonesIsObject ? clip.bones : {}) as Record<string, unknown>
+    const bones: Record<string, AnimationBoneChannel> = {}
+    const rawBoneValues: Record<string, unknown> = {}
+    for (const [boneName, boneValue] of Object.entries(bonesRaw)) {
+      const boneIsObject = !!boneValue && typeof boneValue === 'object' && !Array.isArray(boneValue)
+      if (!boneIsObject) rawBoneValues[boneName] = boneValue
+      const bone = (boneIsObject ? boneValue : {}) as Record<string, unknown>
+      bones[boneName] = parseBoneChannel(bone)
+    }
+    const hasLoop = Object.hasOwn(clip, 'loop')
+    const parsedLoop =
+      clip.loop === 'hold_on_last_frame'
+        ? ('hold_on_last_frame' as const)
+        : typeof clip.loop === 'boolean'
+          ? clip.loop
           : undefined
-      if (hasOverride && parsedOverride === undefined) {
-        clipExtras.override_previous_animation = clip.override_previous_animation
-      }
-      if (Object.hasOwn(clip, 'animation_length') && typeof clip.animation_length !== 'number') {
-        clipExtras.animation_length = clip.animation_length
-      }
-      if (
-        Object.hasOwn(clip, 'anim_time_update') &&
-        typeof clip.anim_time_update !== 'string' &&
-        !isMolangExpressionObject(clip.anim_time_update)
-      ) {
-        clipExtras.anim_time_update = clip.anim_time_update
-      }
-      if (
-        Object.hasOwn(clip, 'start_delay') &&
-        typeof clip.start_delay !== 'string' &&
-        !isMolangExpressionObject(clip.start_delay)
-      ) {
-        clipExtras.start_delay = clip.start_delay
-      }
-      if (
-        Object.hasOwn(clip, 'loop_delay') &&
-        typeof clip.loop_delay !== 'string' &&
-        !isMolangExpressionObject(clip.loop_delay)
-      ) {
-        clipExtras.loop_delay = clip.loop_delay
-      }
-      if (
-        Object.hasOwn(clip, 'blend_weight') &&
-        typeof clip.blend_weight !== 'string' &&
-        typeof clip.blend_weight !== 'number' &&
-        !isMolangExpressionObject(clip.blend_weight)
-      ) {
-        clipExtras.blend_weight = clip.blend_weight
-      }
-      const parsedClip: AnimationClip = {
-        loop: parsedLoop,
-        animation_length:
-          typeof clip.animation_length === 'number' ? clip.animation_length : undefined,
-        start_delay:
-          typeof clip.start_delay === 'string' || isMolangExpressionObject(clip.start_delay)
-            ? clip.start_delay
-            : undefined,
-        loop_delay:
-          typeof clip.loop_delay === 'string' || isMolangExpressionObject(clip.loop_delay)
-            ? clip.loop_delay
-            : undefined,
-        anim_time_update:
-          typeof clip.anim_time_update === 'string' ||
-          isMolangExpressionObject(clip.anim_time_update)
-            ? clip.anim_time_update
-            : undefined,
-        blend_weight:
-          typeof clip.blend_weight === 'string' ||
-          typeof clip.blend_weight === 'number' ||
-          isMolangExpressionObject(clip.blend_weight)
-            ? clip.blend_weight
-            : undefined,
-        override_previous_animation: parsedOverride,
-        bones,
-        extras: clipExtras,
-        bonesPresent: hasBones
-      }
-      if (hasBones && !bonesIsObject) parsedClip.rawBones = clip.bones
-      if (Object.keys(rawBoneValues).length > 0) parsedClip.rawBoneValues = rawBoneValues
-      animations[id] = parsedClip
+    const clipExtras = withoutKeys(clip, [
+      'loop',
+      'animation_length',
+      'start_delay',
+      'loop_delay',
+      'bones',
+      'anim_time_update',
+      'blend_weight',
+      'override_previous_animation'
+    ])
+    if (hasLoop && parsedLoop === undefined) clipExtras.loop = clip.loop
+    const hasOverride = Object.hasOwn(clip, 'override_previous_animation')
+    const parsedOverride =
+      typeof clip.override_previous_animation === 'boolean'
+        ? clip.override_previous_animation
+        : undefined
+    if (hasOverride && parsedOverride === undefined) {
+      clipExtras.override_previous_animation = clip.override_previous_animation
     }
-    const extras = withoutKeys(root, ['format_version', 'animations'])
-    if (Object.hasOwn(root, 'format_version') && typeof root.format_version !== 'string') {
-      extras.format_version = root.format_version
-      diagnostics.push(
-        'The animation document `format_version` is not a string; it is preserved as authored metadata.'
-      )
+    if (Object.hasOwn(clip, 'animation_length') && typeof clip.animation_length !== 'number') {
+      clipExtras.animation_length = clip.animation_length
     }
-    return {
-      formatVersion: typeof root.format_version === 'string' ? root.format_version : '1.8.0',
-      animations,
-      extras,
-      ...(hasAnimations && !animationsIsObject ? { rawAnimations: root.animations } : {}),
-      ...(Object.keys(rawAnimationValues).length > 0 ? { rawAnimationValues } : {}),
-      ...(diagnostics.length > 0 ? { diagnostics } : {})
+    if (
+      Object.hasOwn(clip, 'anim_time_update') &&
+      typeof clip.anim_time_update !== 'string' &&
+      !isMolangExpressionObject(clip.anim_time_update)
+    ) {
+      clipExtras.anim_time_update = clip.anim_time_update
     }
+    if (
+      Object.hasOwn(clip, 'start_delay') &&
+      typeof clip.start_delay !== 'string' &&
+      !isMolangExpressionObject(clip.start_delay)
+    ) {
+      clipExtras.start_delay = clip.start_delay
+    }
+    if (
+      Object.hasOwn(clip, 'loop_delay') &&
+      typeof clip.loop_delay !== 'string' &&
+      !isMolangExpressionObject(clip.loop_delay)
+    ) {
+      clipExtras.loop_delay = clip.loop_delay
+    }
+    if (
+      Object.hasOwn(clip, 'blend_weight') &&
+      typeof clip.blend_weight !== 'string' &&
+      typeof clip.blend_weight !== 'number' &&
+      !isMolangExpressionObject(clip.blend_weight)
+    ) {
+      clipExtras.blend_weight = clip.blend_weight
+    }
+    const parsedClip: AnimationClip = {
+      loop: parsedLoop,
+      animation_length:
+        typeof clip.animation_length === 'number' ? clip.animation_length : undefined,
+      start_delay:
+        typeof clip.start_delay === 'string' || isMolangExpressionObject(clip.start_delay)
+          ? clip.start_delay
+          : undefined,
+      loop_delay:
+        typeof clip.loop_delay === 'string' || isMolangExpressionObject(clip.loop_delay)
+          ? clip.loop_delay
+          : undefined,
+      anim_time_update:
+        typeof clip.anim_time_update === 'string' || isMolangExpressionObject(clip.anim_time_update)
+          ? clip.anim_time_update
+          : undefined,
+      blend_weight:
+        typeof clip.blend_weight === 'string' ||
+        typeof clip.blend_weight === 'number' ||
+        isMolangExpressionObject(clip.blend_weight)
+          ? clip.blend_weight
+          : undefined,
+      override_previous_animation: parsedOverride,
+      bones,
+      extras: clipExtras,
+      bonesPresent: hasBones
+    }
+    if (hasBones && !bonesIsObject) parsedClip.rawBones = clip.bones
+    if (Object.keys(rawBoneValues).length > 0) parsedClip.rawBoneValues = rawBoneValues
+    animations[id] = parsedClip
+  }
+  const extras = withoutKeys(root, ['format_version', 'animations'])
+  if (Object.hasOwn(root, 'format_version') && typeof root.format_version !== 'string') {
+    extras.format_version = root.format_version
+    diagnostics.push(
+      'The animation document `format_version` is not a string; it is preserved as authored metadata.'
+    )
+  }
+  return {
+    formatVersion: typeof root.format_version === 'string' ? root.format_version : '1.8.0',
+    animations,
+    extras,
+    ...(hasAnimations && !animationsIsObject ? { rawAnimations: root.animations } : {}),
+    ...(Object.keys(rawAnimationValues).length > 0 ? { rawAnimationValues } : {}),
+    ...(diagnostics.length > 0 ? { diagnostics } : {})
+  }
 }
 
 function serializeBoneChannel(channel: AnimationBoneChannel): Record<string, unknown> {

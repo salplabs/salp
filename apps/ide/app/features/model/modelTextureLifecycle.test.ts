@@ -164,7 +164,9 @@ function fixture(
     subscribeAssetChanges: listener => changes.subscribe(listener),
     sources: new WorkspaceSources(),
     readBytes,
-    readText: async () => geometrySource,
+    // Blocks come from the project, as the store reads the same files as the context.
+    readText: async path =>
+      (path.startsWith('BP/') && (await options.context?.readText?.(path))) || geometrySource,
     parseJsonc: async source => JSON.parse(source)
   })
   const preview = createPreviewResource<ViewerHandle>('preview:test', viewer => viewer.dispose())

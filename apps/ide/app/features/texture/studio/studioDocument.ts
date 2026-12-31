@@ -443,10 +443,9 @@ export function createStudioDocument(options: StudioDocumentOptions) {
         const target = resource.setFlipbookDocument(latest.jsonPath)
         if (!target) return
         await target.flushEdits()
-        await target.edit(
-          doc => updateFlipbookEntryChanges(doc, latest.entryIndex, latest.entry),
-          { allowInvalid: true }
-        )
+        await target.edit(doc => updateFlipbookEntryChanges(doc, latest.entryIndex, latest.entry), {
+          allowInvalid: true
+        })
         const disk = target.observedDisk()
         const state = target.read()
         if (!state.recovered && disk !== null && state.source === disk) target.markClean()

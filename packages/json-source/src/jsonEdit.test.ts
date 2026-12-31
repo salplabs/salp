@@ -39,3 +39,21 @@ it('merges missing ancestor creates and pairs removes with adds in TapeEditor', 
     nested: { a: 10, b: 20 }
   })
 })
+
+it('never changes a value that it was given when a later edit goes inside of it', () => {
+  const document = new EditorDocument('{ "old": [{ "at": 1 }, 2], "name": {} }')
+  const { old } = valueOf(document, document) as { old: unknown }
+  const editor = new TapeEditor(SharedTape.of(document).tape)
+  expect(editor.setPointer('/copy', old)).toBe(true)
+  expect(editor.setPointer('/copy/0/at', 5)).toBe(true)
+  expect(editor.setPointer('/name', old)).toBe(true)
+  expect(editor.setPointer('/name/1', 6)).toBe(true)
+  expect(editor.setPointer('/copy/key', 7)).toBe(false)
+  expect(old).toEqual([{ at: 1 }, 2])
+  document.edit({ changes: editor.finish() })
+  expect(valueOf(document, document)).toEqual({
+    old: [{ at: 1 }, 2],
+    name: [{ at: 1 }, 6],
+    copy: [{ at: 5 }, 2]
+  })
+})

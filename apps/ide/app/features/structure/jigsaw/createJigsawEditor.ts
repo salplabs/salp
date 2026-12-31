@@ -301,10 +301,7 @@ export function createJigsawEditor(options: {
   function editText(label: string, target: string, write: (editor: TapeEditor) => void) {
     return enqueue(async () => {
       const { linked, path } = editable(target)
-      return !!(await linked.edit(
-        [{ path, edit: doc => editJigsawDocument(doc, write) }],
-        label
-      ))
+      return !!(await linked.edit([{ path, edit: doc => editJigsawDocument(doc, write) }], label))
     })
   }
 
@@ -529,7 +526,8 @@ export function createJigsawEditor(options: {
         [
           {
             path: target,
-            edit: doc => editJigsawDocument(doc, editor => addPoolElement(editor, poolElement(short)))
+            edit: doc =>
+              editJigsawDocument(doc, editor => addPoolElement(editor, poolElement(short)))
           }
         ],
         'add piece'

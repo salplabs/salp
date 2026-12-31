@@ -53,12 +53,8 @@ const removePoolElement = (source: string, index: number) =>
   applyJigsawEdit(source, editor => jigsawEdits.removePoolElement(editor, index))
 const removeSetStructure = (source: string, index: number) =>
   applyJigsawEdit(source, editor => jigsawEdits.removeSetStructure(editor, index))
-const setElementField = (
-  source: string,
-  index: number,
-  field: readonly string[],
-  value: unknown
-) => applyJigsawEdit(source, editor => jigsawEdits.setElementField(editor, index, field, value))
+const setElementField = (source: string, index: number, field: readonly string[], value: unknown) =>
+  applyJigsawEdit(source, editor => jigsawEdits.setElementField(editor, index, field, value))
 const setJsoncPath = (source: string, segments: readonly (string | number)[], value: unknown) =>
   applyJigsawEdit(source, editor => jigsawEdits.setTapePath(editor, segments, value))
 const setPoolFallback = (source: string, fallback: string | null) =>

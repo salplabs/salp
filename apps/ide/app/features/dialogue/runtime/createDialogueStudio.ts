@@ -217,10 +217,10 @@ export function createDialogueStudio(props: DialogueStudioProps, runtime: Featur
       return null
     })
   )
-  const resourceError = createMemo(
-    () => documentResource()?.sourceError.value || documentResource()?.editError.value || null
+  const issueCount = createMemo(
+    () =>
+      diagnostics().length + (snapshot().isBroken || documentResource()?.editError.value ? 1 : 0)
   )
-  const issueCount = createMemo(() => diagnostics().length + (resourceError() ? 1 : 0))
   const sceneTargetItems = createMemo(
     () => {
       tagRevision()
