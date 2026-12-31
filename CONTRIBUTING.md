@@ -65,6 +65,7 @@ git remote add upstream https://github.com/oxc-project/oxc
 git fetch upstream
 git rebase --onto <new-oxc-commit> <old-oxc-commit> salp
 cargo test -p oxc_transformer -p oxc_formatter
+cargo check -p oxc_transformer -p oxc_formatter --no-default-features
 git tag salp-<date>
 git push --force-with-lease origin salp salp-<date>
 ```

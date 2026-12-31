@@ -58,6 +58,8 @@ jobs:
       - name: Install the pinned minimum Rust toolchain
         run: rustup show
       - uses: Swatinem/rust-cache@v2
+      # Oxc has long file names that Cargo cannot check out on Windows by itself.
+      - run: node .github/scripts/fetch-crates.mjs
       - run: node .github/scripts/verify.mjs full --area rust
 
   vscode:

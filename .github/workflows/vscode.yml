@@ -43,6 +43,8 @@ jobs:
         if: ${{ inputs.data != '' }}
         run: node .github/scripts/data.mjs set --commit ${{ inputs.data }}
       - uses: Swatinem/rust-cache@v2
+      # Oxc has long file names that Cargo cannot check out on Windows by itself.
+      - run: node .github/scripts/fetch-crates.mjs
       - run: pnpm -C apps/vscode package:platform
       - if: runner.os == 'Linux'
         run: xvfb-run -a pnpm -C apps/vscode test:host
