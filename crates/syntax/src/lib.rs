@@ -21,7 +21,7 @@ pub use change::{common_prefix, common_suffix, SuffixShift, TextChange, TextChan
 pub use hash::{FastHasher, FastMap, FastSet};
 pub use ignore::{
     is_ecmascript_line_break, is_file_rule, is_ignore_line, is_syntax_rule, mentions_ignore,
-    IgnorePart, IgnorePass, Ignores, UnusedIgnore, UNUSED_IGNORE_RULE,
+    IgnorePart, IgnorePass, IgnoreSlot, Ignores, UnusedIgnore, IGNORE_KEYWORDS, UNUSED_IGNORE_RULE,
 };
 pub use index::{Idx, IndexVec};
 pub use issue::{Issue, IssueKind, Severity};

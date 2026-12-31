@@ -254,6 +254,7 @@ pub fn run_diagnostics(job: DiagnosticJob) -> DiagnosticResult {
                 project_index,
                 rules,
                 installed,
+                keep_ignored: false,
             },
             &result.uri,
             &result.source,
@@ -392,6 +393,7 @@ pub fn run_diagnostics(job: DiagnosticJob) -> DiagnosticResult {
             rules,
             installed,
             reuse_validation_result: matches!(document, DiagnosticDocument::Open(_)),
+            keep_ignored: false,
             built,
         },
         &result.uri,
@@ -528,6 +530,7 @@ pub(crate) fn run_project_batch_file(
             rules: &services.rules,
             installed: services.languages.installed().map(AsRef::as_ref),
             reuse_validation_result: false,
+            keep_ignored: false,
             built,
         },
         uri,
@@ -548,6 +551,7 @@ fn script_context<'a>(
         project_index: project_index.cloned(),
         rules: &services.rules,
         installed: services.languages.installed().map(AsRef::as_ref),
+        keep_ignored: false,
     }
 }
 

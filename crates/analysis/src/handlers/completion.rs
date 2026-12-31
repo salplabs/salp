@@ -19,6 +19,9 @@ impl Analysis {
         include_documentation: bool,
     ) -> Option<(CompletionItems, bool)> {
         let document = self.document(uri)?;
+        if let Some(items) = crate::ignore_completion::ignore_completion(self, document, position) {
+            return Some((CompletionItems::Items(items), false));
+        }
         let request = CompletionRequest {
             uri,
             document,

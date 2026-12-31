@@ -11,7 +11,7 @@ mod receivers;
 mod script_select;
 pub use receivers::LocalObjects;
 pub mod tokenize;
-pub use comments::{ignores, insert_ignore};
+pub use comments::{ignore_keyword_at, ignores, insert_ignore};
 pub use features::*;
 pub use lang::{
     parse as parse_lang, LangDocument, LangEntry, LangIssue, LangIssueKind, LangIssueSeverity,

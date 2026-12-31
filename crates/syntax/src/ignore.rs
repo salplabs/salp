@@ -11,10 +11,12 @@
 
 use std::ops::Range;
 
-use crate::{Comment, Trivia};
+use crate::{Comment, CommentKind, Trivia};
 
 /// What every ignore comment contains.
 const IGNORE_MARKER: &str = "salp-ignore";
+/// What starts an ignore of the next line and one of the whole file.
+pub const IGNORE_KEYWORDS: [&str; 2] = [IGNORE_MARKER, "salp-ignore-file"];
 /// Reports ignores that silence nothing.
 pub const UNUSED_IGNORE_RULE: &str = "std/check/unused-ignore";
 /// Project-wide checks report these, so no pass over a single file's text can
@@ -149,6 +151,11 @@ impl Ignore<'_> {
         silenced
     }
 
+    /// The line it covers; `None` for a `salp-ignore-file`.
+    fn line(&self) -> Option<Range<usize>> {
+        (!self.whole_file).then(|| self.covers.clone())
+    }
+
     /// The part before the slash if it is neither `std` nor one of the
     /// `installed` extensions. Without that list, nothing is known to be missing.
     fn missing_extension(&self, installed: Option<&[String]>) -> Option<&str> {
@@ -245,11 +252,30 @@ pub struct IgnorePart<'a> {
     pub line: Option<Range<usize>>,
 }
 
+/// A place in an ignore comment where a rule can be written.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct IgnoreSlot<'a> {
+    /// The rule that is there already; empty if none is.
+    pub range: Range<usize>,
+    /// The other rules the comment names.
+    pub others: Vec<&'a str>,
+    /// The line the comment covers; `None` for a `salp-ignore-file`.
+    pub line: Option<Range<usize>>,
+}
+
+/// A `salp-ignore` or `salp-ignore-file` with its rules.
+#[derive(Debug)]
+struct Directive<'a> {
+    /// The keyword itself, naming no rule.
+    keyword: Ignore<'a>,
+    /// Where the rules after it end: at a colon or the line's end.
+    end: usize,
+}
+
 /// The ignores of one file.
 #[derive(Debug, Default)]
 pub struct Ignores<'a> {
-    /// Each `salp-ignore` or `salp-ignore-file` itself, naming no rule.
-    keywords: Vec<Ignore<'a>>,
+    directives: Vec<Directive<'a>>,
     file: Vec<Ignore<'a>>,
     /// Comments and so the lines they cover are in source order, and two of
     /// these are the same line or apart.
@@ -295,9 +321,19 @@ impl<'a> Ignores<'a> {
                 let rules = &text[at + keyword.length..];
                 let rules = rules.strip_suffix("*/").unwrap_or(rules);
                 let rules = rules.split(|c| c == ':' || line_break(c)).next();
+                let rules = rules
+                    .unwrap_or("")
+                    .trim_end_matches(is_ecmascript_line_break);
                 let start = comment.span.start as usize + at;
+                let mut end = start + keyword.length + rules.len();
+                // Some parsers leave out the white space that ends a comment.
+                if comment.kind == CommentKind::Line && end == comment.span.end as usize {
+                    let rest = &source[end..];
+                    end += rest.len() - rest.trim_start_matches([' ', '\t']).len();
+                }
                 ignores.add(
-                    rules.unwrap_or(""),
+                    rules,
+                    end,
                     Ignore {
                         rule: "",
                         names_rule: false,
@@ -313,7 +349,8 @@ impl<'a> Ignores<'a> {
     }
 
     /// Adds the ignores of the comma-separated `rules` right after `keyword`.
-    fn add(&mut self, rules: &'a str, keyword: Ignore<'a>) {
+    /// Another rule can be written up to `end`.
+    fn add(&mut self, rules: &'a str, end: usize, keyword: Ignore<'a>) {
         let ignores = if keyword.whole_file {
             &mut self.file
         } else {
@@ -338,7 +375,7 @@ impl<'a> Ignores<'a> {
         if ignores.len() == known {
             ignores.push(keyword.clone());
         }
-        self.keywords.push(keyword);
+        self.directives.push(Directive { keyword, end });
     }
 
     pub fn is_empty(&self) -> bool {
@@ -347,7 +384,7 @@ impl<'a> Ignores<'a> {
 
     /// The keyword or rule of an ignore comment at `offset`.
     pub fn part_at(&self, offset: usize) -> Option<IgnorePart<'a>> {
-        let keywords = self.keywords.iter().map(|keyword| (None, keyword));
+        let keywords = self.directives.iter().map(|it| (None, &it.keyword));
         let ignores = self.file.iter().chain(&self.lines);
         let (rule, ignore) = keywords
             .chain(ignores.map(|ignore| (Some(ignore.rule), ignore)))
@@ -355,8 +392,40 @@ impl<'a> Ignores<'a> {
         Some(IgnorePart {
             rule,
             range: ignore.range.clone(),
-            line: (!ignore.whole_file).then(|| ignore.covers.clone()),
+            line: ignore.line(),
         })
+    }
+
+    /// Where a rule written at `offset` goes. `None` outside of the rules of a
+    /// comment, and beside a rule without a comma in between. `source` is the
+    /// text the ignores were read from.
+    pub fn slot_at(&self, source: &'a str, offset: usize) -> Option<IgnoreSlot<'a>> {
+        let mut directives = self.directives.iter();
+        let Directive { keyword, end } =
+            directives.find(|it| it.keyword.range.end < offset && offset <= it.end)?;
+        let list = keyword.range.end;
+        let (before, after) = (&source[list..offset], &source[offset..*end]);
+        let (listed, before) = before.rsplit_once(',').unwrap_or(("", before));
+        let (after, more) = after.split_once(',').unwrap_or((after, ""));
+        let start = offset - before.trim_start().len();
+        let end = offset + after.trim_end().len();
+        // White space next to the offset is between it and a rule.
+        let apart = source[start..end].contains(char::is_whitespace);
+        if apart || start == list {
+            return None;
+        }
+        let others = listed.split(',').chain(more.split(',')).map(str::trim);
+        Some(IgnoreSlot {
+            range: start..end,
+            others: others.filter(|rule| !rule.is_empty()).collect(),
+            line: keyword.line(),
+        })
+    }
+
+    /// Forgets the rule written at `range`, as if the comment didn't name it.
+    pub fn remove(&mut self, range: &Range<usize>) {
+        self.file.retain(|ignore| ignore.range != *range);
+        self.lines.retain(|ignore| ignore.range != *range);
     }
 
     /// Whether a comment silences a finding of `rule` starting at `start`.
@@ -560,6 +629,43 @@ mod tests {
         assert!(ignores(source)
             .unused(IgnorePass::Language, None)
             .is_empty());
+    }
+
+    #[test]
+    fn a_rule_can_be_written_behind_the_keyword_and_commas() {
+        // The caret is at `|`, and `[` and `]` are around what a rule replaces.
+        for (marked, others) in [
+            ("// salp-ignore [|]\nx", vec![]),
+            ("// salp-ignore [std/mo|lang]\r\nx", vec![]),
+            ("// salp-ignore a/b,[|], c/d : why\nx", vec!["a/b", "c/d"]),
+            ("// salp-ignore a/b, [c|]: why\nx", vec!["a/b"]),
+            ("/* salp-ignore-file [a/|] */ x", vec![]),
+            ("/* salp-ignore [|]", vec![]),
+        ] {
+            let text = marked.replace(['[', ']'], "");
+            let offset = text.find('|').unwrap();
+            let source = text.replace('|', "");
+            let start = marked.find('[').unwrap();
+            let end = marked.find(']').unwrap() - 2;
+            let slot = ignores(&source).slot_at(&source, offset).expect(marked);
+            assert_eq!(slot.range, start..end, "{marked}");
+            assert_eq!(slot.others, others, "{marked}");
+            assert_eq!(slot.line.is_none(), marked.contains("-file"), "{marked}");
+        }
+        for marked in [
+            "// salp-ig|nore a/b\nx",
+            "// salp-ignore|\nx",
+            "// salp-ignore/|\nx",
+            "// salp-ignore a/b |\nx",
+            "// salp-ignore | a/b\nx",
+            "// salp-ignore a/b beca|use\nx",
+            "// salp-ignore a/b: wh|y\nx",
+            "// salp-ignore a/b\nx|",
+        ] {
+            let offset = marked.find('|').unwrap();
+            let source = marked.replace('|', "");
+            assert_eq!(ignores(&source).slot_at(&source, offset), None, "{marked}");
+        }
     }
 
     #[test]

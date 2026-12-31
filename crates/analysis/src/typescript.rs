@@ -865,10 +865,17 @@ impl Analysis {
             {
                 return None;
             }
-            // `Analysis::hover` explains `salp-ignore` comments.
-            if method == "textDocument/hover"
-                && crate::ignore_hover::ignore_hover(self, document, position).is_some()
-            {
+            // Analysis explains and completes `salp-ignore` comments itself.
+            let own = match method {
+                "textDocument/hover" => {
+                    crate::ignore_hover::ignore_hover(self, document, position).is_some()
+                }
+                "textDocument/completion" => {
+                    crate::ignore_completion::completes_ignore(document, position)
+                }
+                _ => false,
+            };
+            if own {
                 return None;
             }
         }

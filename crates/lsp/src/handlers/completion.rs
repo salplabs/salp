@@ -7,7 +7,9 @@ use crate::{Dispatcher, Language};
 use lsp_types::{
     Command, CompletionItem, CompletionParams, CompletionTextEdit, InsertTextFormat, TextEdit,
 };
-use salp_analysis::{plain_snippet, CompletionItems, CompletionOrigin, PropertyMenu};
+use salp_analysis::{
+    plain_snippet, CompletionItems, CompletionOrigin, PropertyMenu, TRIGGER_SUGGEST,
+};
 use serde_json::{json, Value};
 use std::borrow::Cow;
 
@@ -378,9 +380,6 @@ impl Dispatcher {
         data["original"] = original;
     }
 }
-
-/// The standard command that asks the client to reopen completion.
-const TRIGGER_SUGGEST: &str = "editor.action.triggerSuggest";
 
 fn trigger_suggest_command() -> Command {
     Command {

@@ -14,6 +14,7 @@ mod findings;
 mod formatting;
 mod geometry_lints;
 mod handlers;
+mod ignore_completion;
 mod ignore_hover;
 mod index_warmup;
 mod indexed_json;
@@ -59,7 +60,7 @@ pub use analysis::{
     reads_script_inputs, Analysis, DocumentInfo, SweepFingerprint, SweepInputs, WorkspaceChanges,
 };
 pub use batch::{LintJobs, ProjectDiagnostics};
-pub use completion::{CompletionItems, CompletionOrigin, PropertyMenu};
+pub use completion::{CompletionItems, CompletionOrigin, PropertyMenu, TRIGGER_SUGGEST};
 pub use documents::{file_uri, file_uri_path, DocumentSnapshot, Language};
 pub use editor_models::{JsonEditorModelError, JsonEditorModelJob, JsonEditorModels};
 pub use findings::{
