@@ -192,7 +192,7 @@ fn strings<'d>(value: JsonNode<'d>, out: &mut Vec<(JsonNode<'d>, &'d str)>) {
 pub(crate) struct Owner {
     pub(crate) label: String,
     pub(crate) declared: BTreeMap<&'static str, BTreeSet<String>>,
-    /// Lowercase bone names of its geometries; none when one is not indexed.
+    /// Lowercase bone names of its geometries; `None` when Salp doesn't know all.
     bones: Option<BTreeSet<String>>,
     /// A build may still change what it declares.
     unbuilt: bool,
@@ -203,6 +203,22 @@ const RESOURCES: [(&str, &str, &str); 3] = [
     ("geometry.", "geometryReference", "Geometry"),
     ("material.", "materialReference", "Material"),
 ];
+
+/// The lowercase bones of `geometries` and the ones they inherit from, or
+/// `None` when one isn't indexed.
+fn bones(index: &BedrockProjectIndex, geometries: &[String]) -> Option<BTreeSet<String>> {
+    let files = index.lightning_find("geometry", "identifier", geometries, true);
+    if geometries.is_empty() || files.len() < geometries.len() {
+        return None;
+    }
+    let context = index.schema_context();
+    let mut bones = BTreeSet::new();
+    for geometry in geometries {
+        let names = context.members("geometry", geometry, "bone")?;
+        bones.extend(names.iter().map(|bone| bone.to_ascii_lowercase()));
+    }
+    Some(bones)
+}
 
 pub(crate) fn owners(index: &BedrockProjectIndex, id: &str) -> Vec<Owner> {
     let mut owners = Vec::new();
@@ -228,23 +244,10 @@ pub(crate) fn owners(index: &BedrockProjectIndex, id: &str) -> Vec<Owner> {
                 })
                 .collect();
             let geometries = values("geometryIdentifier");
-            let files = index.lightning_find("geometry", "identifier", &geometries, true);
-            let bones = (!geometries.is_empty() && files.len() >= geometries.len()).then(|| {
-                files
-                    .iter()
-                    .flat_map(|file| {
-                        index
-                            .lightning_cache_data_for("geometry", Some(file), Some("bone"))
-                            .remove("bone")
-                            .unwrap_or_default()
-                    })
-                    .map(|bone| bone.to_ascii_lowercase())
-                    .collect()
-            });
             owners.push(Owner {
                 label,
                 declared,
-                bones,
+                bones: bones(index, &geometries),
                 unbuilt,
             });
         }

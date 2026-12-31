@@ -153,6 +153,8 @@ mod command_menu_tests;
 #[cfg(test)]
 mod entity_lint_tests;
 #[cfg(test)]
+mod inherited_geometry_tests;
+#[cfg(test)]
 mod molang_context_tests;
 #[cfg(test)]
 mod owner_completion_tests;
