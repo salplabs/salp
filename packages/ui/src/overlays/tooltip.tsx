@@ -24,15 +24,23 @@ export type TooltipProps = Omit<HintProps, 'described'> & {
 export function Tooltip(props: TooltipProps) {
   const type = untrack(() => props.type)
   const ref = hintRef(type ? merge(props, { described: true }) : props)
-  const name = type === 'label' ? 'aria-label' : 'aria-description'
-  const attributes: JSX.ButtonHTMLAttributes<HTMLButtonElement> = type
-    ? ({
-        ref,
-        get [name]() {
-          return props.content
+  // With a computed name, Chrome would never free the first getter and all that it reaches.
+  const attributes: JSX.ButtonHTMLAttributes<HTMLButtonElement> =
+    type === 'label'
+      ? {
+          ref,
+          get 'aria-label'() {
+            return props.content
+          }
         }
-      } as JSX.ButtonHTMLAttributes<HTMLButtonElement>)
-    : { ref }
+      : type === 'description'
+        ? {
+            ref,
+            get 'aria-description'() {
+              return props.content
+            }
+          }
+        : { ref }
   if (untrack(() => !props.trigger))
     return (
       <Button

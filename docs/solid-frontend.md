@@ -37,7 +37,7 @@ The installed `solid-js` package explains Solid itself: `CHEATSHEET.md` lists ev
 - Use the shared `Tooltip`, never the HTML `title` attribute. A tooltip names the action in one to three words. Put explanations in visible text.
 - A component that appears many times is one element. Write its attributes by name and pass the rest on with `applyRest`, not with `omit` and `{...rest}` (`salp/no-row-spread`). For a hint, put `hintRef(props)` in its `ref` instead of wrapping it in a `Tooltip`.
 - Menus make their items when they open. Pass `groups` as an expression, not as a value from a memo that runs while the menu is closed.
-- Write a getter into the object literal, with `get [name]()` if its name varies. Don't add it to an object that has other properties with `Object.defineProperty`: Chrome never frees the first such getter, nor the view that it reaches.
+- Write a getter into the object literal, under a fixed name. If an object has other properties, don't add one with `get [name]()` or `Object.defineProperty`: Chrome never frees the first such getter, nor the view that it reaches.
 - The list of app actions (`useIdeAppActions`) is only made again when something it reads directly changes. Put state that changes often into the functions of an action, such as `disabled` or `pressed`.
 - In menus, pass icons by name (`iconName`). Icons created in an event handler don't work.
 - When you add your own ref to a trigger button, keep the one it already has: `[ownRef, attributes.ref]`. Otherwise the menu opens in the wrong place.
