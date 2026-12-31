@@ -7,9 +7,17 @@ import { classes } from '../classes'
 import { resolveMenuAction } from './menu-action'
 import { afterMenuClose } from './menu-close'
 import { MenuEntries } from './menu-entries'
-import { MenuPopup, type MenuFocus } from './menu-popup'
+import { MenuPopup, type MenuFocus, type MenuRelease } from './menu-popup'
 import { placementSide } from './placement'
 import type { MenuItem, MenuProps } from './menu-types'
+
+/** How long a press on a trigger lasts before it can end on an item, in milliseconds. */
+const HOLD = 200
+/** When a trigger was last pressed. The pointer can hold on to it over the menus of a bar. */
+let pressedAt = 0
+/** A press that is held and ends on an item chooses it, like in the system's menus. */
+const choosesOnRelease: MenuRelease = event =>
+  event.pointerType === 'mouse' && event.timeStamp - pressedAt >= HOLD
 
 type TriggerAttributes = JSX.ButtonHTMLAttributes<HTMLButtonElement>
 
@@ -108,7 +116,10 @@ export function Menu(props: MenuProps) {
     // A menu opens with the press, like the system's own.
     onPointerDown(event) {
       const opens = event.button === 0 && event.pointerType === 'mouse' && !event.ctrlKey
-      if (opens) setOpen(!untrack(open))
+      if (opens) {
+        pressedAt = event.timeStamp
+        setOpen(!untrack(open))
+      }
       pressed = opens
     },
     onClick(event) {
@@ -155,6 +166,7 @@ export function Menu(props: MenuProps) {
           density={density()}
           onSelect={props.onSelect}
           dispatch={dispatch}
+          choosesOnRelease={choosesOnRelease}
           owner={target => (group?.contains(target) ?? trigger()?.contains(target)) || false}
           onClose={() => setOpen(false)}
           onStep={group ? direction => group.step(member, direction) : undefined}

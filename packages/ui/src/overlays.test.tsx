@@ -5,6 +5,7 @@ import { screen, waitFor } from '@testing-library/dom'
 import { createSignal, flush } from 'solid-js'
 import { describe, expect, it, vi } from 'vite-plus/test'
 import { Combobox, Select } from './controls'
+import { MenuGroup } from './menu-group'
 import { IconButton } from './primitives'
 import { Collapsible, ContextMenu, Dialog, Menu, Popover, Tabs, Tooltip } from './overlays'
 
@@ -965,3 +966,64 @@ it('fades a closed dialog out on time while its source keeps publishing', async 
     vi.useRealTimers()
   }
 })
+
+/** A left mouse button that comes up over an item, some time after it went down elsewhere. */
+function release(item: HTMLElement, pressedAt: number, held: number) {
+  const event = new PointerEvent('pointerup', { bubbles: true, button: 0, pointerType: 'mouse' })
+  Object.defineProperty(event, 'timeStamp', { value: pressedAt + held })
+  item.dispatchEvent(event)
+  flush()
+}
+
+it('never chooses from a context menu when the press that opened it ends', async () => {
+  const selected = vi.fn()
+  const view = render(() => (
+    <ContextMenu
+      ariaLabel="Asset actions"
+      onSelect={selected}
+      groups={[[{ id: 'delete', label: 'Delete' }]]}
+    >
+      <span>Asset</span>
+    </ContextMenu>
+  ))
+  // Control and a click on a Mac: the left button opens the menu and comes up over an item.
+  const at = { button: 0, ctrlKey: true, clientX: 900, clientY: 700 }
+  fireEvent.contextMenu(screen.getByText('Asset'), at)
+  await settled()
+  release(screen.getByRole('menuitem', { name: 'Delete' }), performance.now(), 1000)
+  await settled()
+  expect(selected).not.toHaveBeenCalled()
+  expect(screen.getByRole('menuitem', { name: 'Delete' })).toBeDefined()
+  view.unmount()
+})
+
+it.each([
+  [100, false],
+  [300, true]
+])(
+  'chooses an item that a press on the trigger of a menu bar ends on after %s ms: %s',
+  async (held, chosen) => {
+    const selected = vi.fn()
+    const view = render(() => (
+      <MenuGroup ariaLabel="App menu">
+        <Menu label="File" groups={[[{ id: 'open', label: 'Open' }]]} />
+        <Menu label="Edit" onSelect={selected} groups={[[{ id: 'copy', label: 'Copy' }]]} />
+      </MenuGroup>
+    ))
+    await settled()
+    const mouse = { bubbles: true, button: 0, pointerType: 'mouse' }
+    const press = new PointerEvent('pointerdown', mouse)
+    screen.getByRole('menuitem', { name: 'File' }).dispatchEvent(press)
+    await settled()
+    // The press goes on over the next menu.
+    fireEvent(
+      screen.getByRole('menuitem', { name: 'Edit' }),
+      new PointerEvent('pointerenter', mouse)
+    )
+    await settled()
+    release(screen.getByRole('menuitem', { name: 'Copy' }), press.timeStamp, held)
+    await settled()
+    expect(selected).toHaveBeenCalledTimes(chosen ? 1 : 0)
+    view.unmount()
+  }
+)
