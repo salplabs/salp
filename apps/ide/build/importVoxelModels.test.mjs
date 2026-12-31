@@ -13,9 +13,6 @@ import {
   referenceModel,
   validateMaterials
 } from './importVoxelModels.mjs'
-import { fileURLToPath } from 'node:url'
-
-const ROOT = fileURLToPath(new URL('../../../', import.meta.url))
 
 test('reference models inherit geometry and merge material overrides through pinned-archive paths', () => {
   const archive = new AdmZip()

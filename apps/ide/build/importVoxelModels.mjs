@@ -8,8 +8,6 @@ import AdmZip from 'adm-zip'
 import { readUtf8 } from './files.mjs'
 import { fileURLToPath } from 'node:url'
 
-const ROOT = fileURLToPath(new URL('../../../', import.meta.url))
-
 const CLIENT_SHA1 = 'a7e5a6024bfd3cd614625aa05629adf760020304'
 const MODERN_CLIENT_SHA1 = 'ce92fd8d1b2460c41ceda07ae7b3fe863a80d045'
 const OUT = join(dataDirectory(), 'bedrock/studio/voxel/specialModels.json')
