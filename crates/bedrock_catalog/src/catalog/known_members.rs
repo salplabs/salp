@@ -268,6 +268,7 @@ pub(super) mod compile {
 
     impl BedrockCatalog {
         /// The automaton of every file definition's schema.
+        #[inline]
         pub(crate) fn compile_known_members(&self) -> Result<Vec<u8>, String> {
             let schemas: BTreeSet<&str> = self
                 .definitions
@@ -309,6 +310,7 @@ pub(super) mod compile {
         }
     }
 
+    #[inline]
     fn expand<'a>(
         graph: &mut SchemaGraph<'a>,
         value: Schema<'a>,
@@ -377,6 +379,7 @@ pub(super) mod compile {
     }
 
     /// Whether a reference or completion here proposes object keys.
+    #[inline]
     fn names_come_from_the_project(object: Object<'_>) -> bool {
         ["x-salp-reference", "x-salp-completion"]
             .into_iter()

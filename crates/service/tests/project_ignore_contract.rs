@@ -136,7 +136,7 @@ async fn admitted(fixture: &Fixture) -> Vec<(&'static str, BTreeSet<String>)> {
         fs,
         &fixture.root_uri(),
         salp_lsp::CapturePolicy::packs(Utf8Path::new("config.json"), false),
-        |_, _| {},
+        &|_, _| {},
     )
     .await
     .unwrap();

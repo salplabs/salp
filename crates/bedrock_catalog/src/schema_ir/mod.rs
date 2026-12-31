@@ -318,6 +318,7 @@ impl Chunk {
 
     /// Every string the chunk itself has.
     #[cfg(any(test, feature = "compile"))]
+    #[inline]
     pub(crate) fn strings(&self) -> impl Iterator<Item = Schema<'_>> {
         (0..self.sections.string_count as usize).map(|at| self.node(word(Tag::String, 0, at)))
     }
@@ -700,6 +701,7 @@ impl<'a> Schema<'a> {
 
     /// The chunk that holds this node and the node's position in it.
     #[cfg(any(test, feature = "compile"))]
+    #[inline]
     pub(crate) fn position(self) -> (&'a Chunk, u32) {
         let (chunk, at) = self.resolve();
         (chunk, at as u32)
@@ -1388,6 +1390,7 @@ impl<'a> Object<'a> {
     }
 
     #[cfg(any(test, feature = "compile"))]
+    #[inline]
     pub(crate) fn values(self) -> impl Iterator<Item = Schema<'a>> + Clone {
         (0..self.len).map(move |member| self.value_at(member))
     }

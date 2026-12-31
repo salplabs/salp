@@ -16,6 +16,7 @@ const SOURCE: &str = "bedrock/language/mcfunction/main.json";
 pub const REPLACED_SOURCES: &[&str] = &[SOURCE];
 
 /// The bundle artifacts of this crate, from the process's Bedrock data.
+#[inline]
 pub fn compile() -> Result<Vec<(String, Vec<u8>)>, String> {
     let data = salp_bedrock_data::BedrockDataHandle::current().map_err(|err| err.to_string())?;
     let source = data.text(SOURCE).map_err(|err| err.to_string())?;
@@ -42,6 +43,7 @@ const NO_EXTRA: Extra = [0, NONE, NONE, NONE, NONE, NONE, 0, 0, NONE, NONE, 0];
 /// The flags `additionalData` sets.
 const ADDITIONAL: u16 = flags::NEGATION | flags::RELATIVE | flags::ARRAY;
 
+#[inline]
 pub(crate) fn compile_table(source: &str) -> Result<Vec<u8>, CatalogError> {
     let document = JsonDocument::parse_strict(source, None)
         .map_err(|error| CatalogError::Parse(error.to_string()))?;
@@ -60,6 +62,7 @@ pub(crate) fn compile_table(source: &str) -> Result<Vec<u8>, CatalogError> {
         .ok_or_else(|| CatalogError::Parse("command catalog too large".into()))
 }
 
+#[inline]
 fn items(value: Option<JsonNode<'_>>) -> impl Iterator<Item = JsonNode<'_>> {
     value
         .and_then(JsonNode::as_array)
@@ -67,10 +70,12 @@ fn items(value: Option<JsonNode<'_>>) -> impl Iterator<Item = JsonNode<'_>> {
         .flat_map(|items| items.iter())
 }
 
+#[inline]
 fn string<'a>(value: JsonNode<'a>, name: &str) -> Option<&'a str> {
     value.get(name).and_then(JsonNode::as_str)
 }
 
+#[inline]
 fn flag(value: JsonNode<'_>, name: &str, flag: u16) -> u16 {
     let set = value.get(name).and_then(JsonNode::as_bool) == Some(true);
     if set {
@@ -95,6 +100,7 @@ struct Compiler<'a> {
 }
 
 impl<'a> Compiler<'a> {
+    #[inline]
     fn root(&mut self, root: JsonNode<'a>) {
         if let Some(types) = root.get("$customTypes").and_then(JsonNode::as_object) {
             for (name, arguments) in types {
@@ -151,6 +157,7 @@ impl<'a> Compiler<'a> {
     }
 
     /// Add the commands and an index of their names.
+    #[inline]
     fn place(
         &mut self,
         mut commands: Vec<Definition<'a>>,
@@ -184,10 +191,12 @@ impl<'a> Compiler<'a> {
         }
     }
 
+    #[inline]
     fn maybe_string(&mut self, value: Option<&str>) -> u16 {
         value.map_or(NONE, |value| self.table.string(value))
     }
 
+    #[inline]
     fn values(&mut self, value: JsonNode<'_>) -> u16 {
         let values: Vec<u16> = items(value.get("values"))
             .filter_map(JsonNode::as_str)
@@ -196,6 +205,7 @@ impl<'a> Compiler<'a> {
         self.table.list(&values)
     }
 
+    #[inline]
     fn condition(&mut self, requires: &[Option<JsonNode<'_>>]) -> u16 {
         let all: Vec<u16> = requires
             .iter()
@@ -206,6 +216,7 @@ impl<'a> Compiler<'a> {
         self.table.row(Column::Conditions, &[all])
     }
 
+    #[inline]
     fn completion(&mut self, value: JsonNode<'_>) -> Option<u16> {
         let mut row = [self.values(value), 0, 0, 0, 0, 0, 0];
         let names = [
@@ -223,6 +234,7 @@ impl<'a> Compiler<'a> {
             .then(|| self.table.row(Column::Completions, &row))
     }
 
+    #[inline]
     fn command(
         &mut self,
         command: JsonNode<'a>,
@@ -247,6 +259,7 @@ impl<'a> Compiler<'a> {
     }
 
     /// Add `argument`, or what its custom type stands for.
+    #[inline]
     fn expand(&mut self, argument: Argument, kind: Option<&str>, out: &mut Vec<Argument>) {
         let custom = kind.and_then(|kind| {
             kind.starts_with('$')
@@ -278,6 +291,7 @@ impl<'a> Compiler<'a> {
         }
     }
 
+    #[inline]
     fn argument(&mut self, argument: JsonNode<'_>) -> Option<Argument> {
         self.typed(argument, 0).map(|mut row| {
             row[2] |= flag(argument, "isOptional", flags::OPTIONAL)
@@ -287,12 +301,14 @@ impl<'a> Compiler<'a> {
     }
 
     /// A selector argument, or a field of one.
+    #[inline]
     fn field(&mut self, field: JsonNode<'_>, requires: Option<JsonNode<'_>>) -> Option<Argument> {
         string(field, "argumentName")?;
         let condition = self.condition(&[requires, field.get("requires")]);
         self.typed(field, condition)
     }
 
+    #[inline]
     fn typed(&mut self, argument: JsonNode<'_>, condition: u16) -> Option<Argument> {
         let raw = string(argument, "type")?;
         let kind = match TYPES.iter().position(|(name, _)| *name == raw) {
@@ -320,6 +336,7 @@ impl<'a> Compiler<'a> {
         ])
     }
 
+    #[inline]
     fn additional(&mut self, value: JsonNode<'_>) -> (u16, Extra) {
         let fields: Vec<Argument> = items(value.get("fields"))
             .filter_map(|field| self.field(field, None))
@@ -371,6 +388,7 @@ impl<'a> Compiler<'a> {
 
 /// A single query or an array of them. Malformed declarations are skipped
 /// like other malformed optional metadata in this catalog.
+#[inline]
 fn queries(value: Option<JsonNode<'_>>) -> Vec<IndexQuery> {
     let Some(value) = value else {
         return Vec::new();

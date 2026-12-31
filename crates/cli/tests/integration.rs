@@ -2957,7 +2957,7 @@ fn new_project_opens_without_initial_language_server_diagnostics() {
             &fs,
             "file:///new-project-diagnostics",
             salp_analysis::CapturePolicy::packs(Utf8Path::new("config.json"), true),
-            |_, _| {},
+            &|_, _| {},
         )
         .await
         .unwrap();

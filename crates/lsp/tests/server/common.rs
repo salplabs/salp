@@ -232,7 +232,7 @@ pub fn native_server(root: &std::path::Path) -> Dispatcher {
             &salp_fs::NativeFs::new(root),
             &salp_analysis::file_uri(root),
             salp_analysis::CapturePolicy::packs(camino::Utf8Path::new("config.json"), true),
-            |_, _| {},
+            &|_, _| {},
         ))
         .unwrap();
     Dispatcher::with_workspace(snapshot).unwrap()

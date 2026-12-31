@@ -120,17 +120,20 @@ impl SchemaBundle {
 
     /// Chunk `at`, if a document loaded it.
     #[cfg(any(test, feature = "compile"))]
+    #[inline]
     pub(crate) fn bundled(&self, at: usize) -> Option<&Chunk> {
         self.chunks[at].get().map(|chunk| &**chunk)
     }
 
     #[cfg(any(test, feature = "compile"))]
+    #[inline]
     pub(crate) fn name(&self, at: usize) -> &str {
         &self.names[at]
     }
 
     /// Every document key, sorted.
     #[cfg(any(test, feature = "compile"))]
+    #[inline]
     pub(crate) fn keys(&self) -> impl Iterator<Item = &str> + '_ {
         self.documents.iter().map(|document| &*document.key)
     }

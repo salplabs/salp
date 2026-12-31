@@ -4,6 +4,8 @@ mod block_states;
 mod classification;
 use classification::ClassificationCandidates;
 pub use classification::FileClassification;
+#[cfg(any(test, feature = "compile"))]
+mod definitions;
 mod embedded_languages;
 pub(crate) mod known_members;
 #[cfg(any(test, feature = "compile"))]
@@ -337,18 +339,6 @@ struct Definition {
     pack_types: Vec<String>,
 }
 
-#[cfg(any(test, feature = "compile"))]
-#[derive(Debug, Deserialize)]
-#[serde(deny_unknown_fields, rename_all = "camelCase")]
-struct RawFeatureView {
-    category: String,
-    group: Option<String>,
-    label: String,
-    folder_label: String,
-    #[serde(default)]
-    show_file_name: bool,
-}
-
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FileFeatureView {
     pub category: String,
@@ -356,20 +346,6 @@ pub struct FileFeatureView {
     pub label: String,
     pub folder_label: String,
     pub show_file_name: bool,
-}
-
-#[cfg(any(test, feature = "compile"))]
-impl FileFeatureView {
-    fn group_labels(&self) -> (&str, &str, bool) {
-        (&self.label, &self.folder_label, self.show_file_name)
-    }
-}
-
-#[cfg(any(test, feature = "compile"))]
-#[derive(Debug, Default, Deserialize)]
-struct RawDocumentation {
-    #[serde(default, rename = "baseUrl")]
-    base_url: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -463,21 +439,6 @@ pub(crate) struct PreparedDefinitions {
     feature_presentation: BTreeMap<String, FeaturePresentation>,
 }
 
-impl PreparedDefinitions {
-    /// Each definition's schema entry, `(id, document)`, for chunking.
-    #[cfg(any(test, feature = "compile"))]
-    pub(crate) fn schema_entries(&self) -> Vec<(String, String)> {
-        let mut entries: Vec<(String, String)> = Vec::new();
-        for definition in &self.definitions {
-            if !definition.schema.is_empty() && !entries.iter().any(|(id, _)| *id == definition.id)
-            {
-                entries.push((definition.id.clone(), definition.schema.clone()));
-            }
-        }
-        entries
-    }
-}
-
 #[derive(Serialize, Deserialize)]
 struct PreparedDefinition {
     #[cfg(any(test, feature = "compile"))]
@@ -491,77 +452,6 @@ struct PreparedDefinition {
     content_paths: Vec<String>,
     path_content: Vec<String>,
     pack_types: Vec<String>,
-}
-
-#[cfg(any(test, feature = "compile"))]
-#[derive(Debug, Deserialize)]
-struct RawDefinition {
-    #[serde(default, rename = "numericKeyOrder")]
-    numeric_key_order: Vec<String>,
-    #[cfg(any(test, feature = "compile"))]
-    #[serde(default, rename = "molangContext")]
-    molang_context: Option<String>,
-    id: String,
-    #[serde(default)]
-    schema: Option<String>,
-    #[serde(default)]
-    detect: RawDetect,
-    #[serde(default, rename = "packSpiderSeed")]
-    pack_spider_seed: bool,
-    #[serde(default, rename = "packSpiderSeedPriority")]
-    pack_spider_seed_priority: Option<u32>,
-    #[serde(default, rename = "lightningCache")]
-    lightning_cache: Option<String>,
-    /// One file per pack that many features add records to.
-    #[serde(default)]
-    shared: bool,
-    #[serde(default)]
-    feature: FeatureMembership,
-    #[serde(default)]
-    duplicate: Option<FeatureDuplication>,
-    #[serde(rename = "featureView")]
-    feature_view: RawFeatureView,
-    #[serde(default)]
-    documentation: Option<RawDocumentation>,
-}
-
-#[cfg(any(test, feature = "compile"))]
-#[derive(Debug, Default, Deserialize)]
-struct RawDetect {
-    #[serde(default)]
-    matcher: Matchers,
-    #[serde(default)]
-    scope: Matchers,
-    #[serde(default, rename = "fileExtensions")]
-    file_extensions: Vec<String>,
-    #[serde(default, rename = "fileContent")]
-    file_content: Vec<String>,
-    /// A matching folder may hold other JSON. Require one of these paths in nonempty documents.
-    #[serde(default, rename = "pathContent")]
-    path_content: Vec<String>,
-    #[serde(default, rename = "packType")]
-    pack_type: Matchers,
-}
-
-#[cfg(any(test, feature = "compile"))]
-#[derive(Debug, Default, Deserialize)]
-#[serde(untagged)]
-enum Matchers {
-    One(String),
-    Many(Vec<String>),
-    #[default]
-    None,
-}
-
-#[cfg(any(test, feature = "compile"))]
-impl Matchers {
-    fn into_vec(self) -> Vec<String> {
-        match self {
-            Self::One(value) => vec![value],
-            Self::Many(values) => values,
-            Self::None => Vec::new(),
-        }
-    }
 }
 
 /// Reference-set values with their `"Label · path"` descriptions.
@@ -1477,6 +1367,7 @@ impl EmbeddedSchemas {
     /// Which documents reach a declaration: the bundle's, or a test
     /// catalog's over its overrides.
     #[cfg(any(test, feature = "compile"))]
+    #[inline]
     fn reach(&self) -> &schema_reach::SchemaReach {
         #[cfg(test)]
         if !self.overrides.is_empty() {
@@ -1642,8 +1533,6 @@ pub struct BedrockCatalog {
     /// A test catalog's embedded languages, compiled over its overrides.
     #[cfg(test)]
     embedded_overrides: Arc<Mutex<HashMap<String, EmbeddedLanguages>>>,
-    #[cfg(any(test, feature = "compile"))]
-    embedded_reachable: Arc<Mutex<HashMap<String, Arc<EmbeddedReachableSchemas>>>>,
 }
 
 impl Clone for BedrockCatalog {
@@ -1658,8 +1547,6 @@ impl Clone for BedrockCatalog {
             validators: Arc::clone(&self.validators),
             #[cfg(test)]
             embedded_overrides: Arc::clone(&self.embedded_overrides),
-            #[cfg(any(test, feature = "compile"))]
-            embedded_reachable: Arc::clone(&self.embedded_reachable),
         }
     }
 }
@@ -1940,14 +1827,8 @@ impl BedrockCatalog {
             feature_presentation: Arc::clone(&self.feature_presentation),
             schemas: self.schemas.with_fresh_context_caches(),
             validators: Arc::new(Mutex::new(ValidatorCache::default())),
-            #[cfg(any(test, feature = "compile"))]
-            // These caches depend only on immutable bundled schemas. Sharing
-            // them avoids repeating the large entity-schema walk for every
-            // language-server/session instance.
             #[cfg(test)]
             embedded_overrides: Arc::clone(&self.embedded_overrides),
-            #[cfg(any(test, feature = "compile"))]
-            embedded_reachable: Arc::clone(&self.embedded_reachable),
         }
     }
 
@@ -1991,189 +1872,6 @@ impl BedrockCatalog {
     /// Title/description text for a lightning-backed reference target.
     pub fn reference_source_label(&self, kind: &str, path: &str) -> String {
         crate::schema_keywords::format_reference_source(self.feature_label(kind), path)
-    }
-
-    #[cfg(any(test, feature = "compile"))]
-    pub(crate) fn prepare_definitions() -> Result<PreparedDefinitions, BedrockSchemaError> {
-        let mut numeric_key_order = Vec::new();
-        let definition_files = BedrockDataHandle::current()?.folder_files("fileDefinition/")?;
-        let mut definitions = Vec::new();
-        let mut file_type_meta = BTreeMap::new();
-        let mut feature_presentation: BTreeMap<String, FeaturePresentation> = BTreeMap::new();
-        let mut group_labels = BTreeMap::from([
-            (
-                "file".to_owned(),
-                ("File".to_owned(), "Files".to_owned(), true),
-            ),
-            (
-                "imported".to_owned(),
-                ("Imported".to_owned(), "Imported Files".to_owned(), true),
-            ),
-        ]);
-        for file in &definition_files {
-            let text = std::str::from_utf8(file.contents()).map_err(|error| {
-                BedrockSchemaError::Data(format!("{}: {error}", file.path().display()))
-            })?;
-            let raw: RawDefinition = salp_json::from_str(text).map_err(|error| {
-                BedrockSchemaError::Data(format!("{}: {error}", file.path().display()))
-            })?;
-            numeric_key_order.extend(raw.numeric_key_order);
-            if raw.lightning_cache.is_some()
-                || raw.feature != FeatureMembership::default()
-                || raw.shared
-                || raw.duplicate.is_some()
-            {
-                file_type_meta.insert(
-                    raw.id.clone(),
-                    FileTypeMeta {
-                        pack_spider_seed: raw.pack_spider_seed,
-                        pack_spider_seed_priority: raw.pack_spider_seed_priority,
-                        lightning_cache: raw.lightning_cache.clone(),
-                        shared: raw.shared,
-                        feature: raw.feature.clone(),
-                        duplicate: raw.duplicate.clone(),
-                    },
-                );
-            }
-            let view = FileFeatureView {
-                category: raw.feature_view.category,
-                group: raw.feature_view.group.unwrap_or_else(|| raw.id.clone()),
-                label: raw.feature_view.label,
-                folder_label: raw.feature_view.folder_label,
-                show_file_name: raw.feature_view.show_file_name,
-            };
-            for (field, value) in [
-                ("id", raw.id.as_str()),
-                ("featureView.category", &view.category),
-                ("featureView.group", &view.group),
-                ("featureView.label", &view.label),
-                ("featureView.folderLabel", &view.folder_label),
-            ] {
-                if value.trim().is_empty() || value.trim() != value {
-                    return Err(BedrockSchemaError::Data(format!(
-                        "{}: {field} needs a nonempty string without surrounding whitespace",
-                        file.path().display()
-                    )));
-                }
-            }
-            if feature_presentation
-                .get(&raw.id)
-                .is_some_and(|previous| previous.view != view)
-            {
-                return Err(BedrockSchemaError::Data(format!(
-                    "{}: duplicate classifier aliases declare conflicting featureView metadata",
-                    raw.id
-                )));
-            }
-            let (label, folder, show_file_name) = view.group_labels();
-            if let Some((previous_label, previous_folder, previous_show_file_name)) =
-                group_labels.get(&view.group)
-            {
-                if (
-                    previous_label.as_str(),
-                    previous_folder.as_str(),
-                    *previous_show_file_name,
-                ) != (label, folder, show_file_name)
-                {
-                    return Err(BedrockSchemaError::Data(format!(
-                        "{}: conflicting presentation for shared group {}",
-                        raw.id, view.group
-                    )));
-                }
-            } else {
-                group_labels.insert(
-                    view.group.clone(),
-                    (label.to_owned(), folder.to_owned(), show_file_name),
-                );
-            }
-            let docs_url = raw
-                .documentation
-                .and_then(|docs| docs.base_url)
-                .filter(|url| !url.is_empty());
-            feature_presentation.insert(raw.id.clone(), FeaturePresentation { view, docs_url });
-            let key = |member: &str, url: Option<String>| match url {
-                Some(url) => match url.strip_prefix(BUNDLED_SCHEMA_URL) {
-                    Some(key) => Ok(Some(key.to_owned())),
-                    None => Err(BedrockSchemaError::Data(format!(
-                        "{}: `{member}` must start with {BUNDLED_SCHEMA_URL}",
-                        file.path().display()
-                    ))),
-                },
-                None => Ok(None),
-            };
-            // Schema-less definitions such as texture and sound still
-            // belong to the classifier even though they cannot validate.
-            let schema = key("schema", raw.schema)?.unwrap_or_default();
-            let molang_context = key("molangContext", raw.molang_context)?;
-            let matchers = raw.detect.matcher.into_vec();
-            let matchers = if matchers.is_empty() {
-                vec![format!(
-                    "**/{}",
-                    file.path().file_name().unwrap().to_string_lossy()
-                )]
-            } else {
-                matchers
-            };
-            let mut positive = Vec::new();
-            let mut negative = Vec::new();
-            for matcher in matchers {
-                if let Some(negated) = matcher.strip_prefix('!') {
-                    if negated.is_empty() {
-                        return Err(BedrockSchemaError::Data(format!(
-                            "{}: empty negated matcher",
-                            raw.id
-                        )));
-                    }
-                    negative.push(negated.to_owned());
-                } else {
-                    positive.push(matcher);
-                }
-            }
-            if positive.is_empty() {
-                return Err(BedrockSchemaError::Data(format!(
-                    "{}: matcher list has no positive glob",
-                    raw.id
-                )));
-            }
-            let pack_types = raw.detect.pack_type.into_vec();
-            let scope_prefixes = scope_needles(&pack_types, &raw.detect.scope.into_vec());
-            // Validate authored globs when compiling source definitions even
-            // when runtime classification uses `scope_prefixes` instead.
-            let _ = build_glob_set(&positive)?;
-            definitions.push(PreparedDefinition {
-                molang_context,
-                id: raw.id,
-                schema,
-                positive,
-                negative,
-                scope_prefixes,
-                extensions: raw.detect.file_extensions,
-                content_paths: raw.detect.file_content,
-                path_content: raw.detect.path_content,
-                pack_types,
-            });
-        }
-        // Without project pack-type context, `manifest.json` is the ordinary
-        // Bedrock pack manifest. Prefer it over editor/client manifests that
-        // share the same file name.
-        definitions.sort_by(|a, b| (a.id != "manifest", &a.id).cmp(&(b.id != "manifest", &b.id)));
-        Ok(PreparedDefinitions {
-            numeric_key_order,
-            definitions,
-            file_type_meta,
-            feature_presentation,
-        })
-    }
-
-    #[cfg(any(test, feature = "compile"))]
-    pub(crate) fn seed_prepared_definitions(
-        inputs: PreparedDefinitions,
-    ) -> Result<Self, BedrockSchemaError> {
-        BUNDLED
-            .get_or_init(|| Self::from_prepared_definitions(inputs))
-            .as_ref()
-            .map(Self::fresh)
-            .map_err(Clone::clone)
     }
 
     /// A catalog of its own, not shared with [`Self::bundled`], for tests.
@@ -2221,8 +1919,6 @@ impl BedrockCatalog {
             validators: Arc::new(Mutex::new(ValidatorCache::default())),
             #[cfg(test)]
             embedded_overrides: Arc::new(Mutex::new(HashMap::new())),
-            #[cfg(any(test, feature = "compile"))]
-            embedded_reachable: Arc::new(Mutex::new(HashMap::new())),
         })
     }
 
@@ -2237,8 +1933,6 @@ impl BedrockCatalog {
         &self,
         requirement: crate::schema_keywords::FormatRequirement,
     ) -> bool {
-        #[cfg(any(test, feature = "compile"))]
-        menus::compile::note_bound(requirement);
         self.schemas.context.admits_requirement(requirement)
     }
 
@@ -2371,8 +2065,6 @@ impl BedrockCatalog {
             validators: Arc::clone(&self.validators),
             #[cfg(test)]
             embedded_overrides: Arc::clone(&self.embedded_overrides),
-            #[cfg(any(test, feature = "compile"))]
-            embedded_reachable: Arc::clone(&self.embedded_reachable),
         }
     }
 
@@ -3675,25 +3367,6 @@ fn build_glob_set(patterns: &[String]) -> Result<GlobSet, BedrockSchemaError> {
         .map_err(|error| BedrockSchemaError::Data(error.to_string()))
 }
 
-/// Bridge `prefixMatchers` approximation: bare scope plus pack-root prefixes.
-#[cfg(any(test, feature = "compile"))]
-fn scope_needles(pack_types: &[String], scopes: &[String]) -> Vec<String> {
-    let mut needles = Vec::with_capacity(scopes.len() * (1 + pack_types.len()));
-    for scope in scopes {
-        needles.push(scope.clone());
-        for pack_type in pack_types {
-            let Some(prefix) = salp_bedrock_data::default_pack_path(pack_type)
-                .ok()
-                .flatten()
-            else {
-                continue;
-            };
-            needles.push(format!("{}/{scope}", prefix.trim_end_matches('/')));
-        }
-    }
-    needles
-}
-
 /// A resolved `$ref` target: its document, by the stored key's address, and
 /// its node. Walks compare these instead of building `key#fragment` strings.
 pub(crate) type RefId = (usize, schema_ir::NodeId);
@@ -3712,6 +3385,7 @@ thread_local! {
 
 /// The bundled document key a non-empty `$ref` document part names, relative to `base`.
 #[cfg(any(test, feature = "compile"))]
+#[inline]
 fn schema_reference_key(base: &str, document: &str) -> String {
     let mut key = String::new();
     resolve_schema_reference_into(base, document, &mut key);
@@ -3879,49 +3553,6 @@ fn embedded_activation_prefixes(value: Option<Schema<'_>>) -> Result<Vec<String>
         Some(_) => {
             Err("activation prefixes must be a string or an array of non-empty strings".into())
         }
-    }
-}
-
-#[cfg(any(test, feature = "compile"))]
-fn collect_embedded_schema_dependencies(
-    value: Schema<'_>,
-    schema_key: &str,
-    dependencies: &mut BTreeSet<String>,
-    markers: &mut [bool; 2],
-) {
-    match value.kind() {
-        Kind::Object(object) => {
-            if let Some(language) = embedded_language_kind(value) {
-                markers[language as usize] = true;
-            }
-            if let Some(reference) = object.get("$ref").and_then(Schema::as_str) {
-                if let Some(target) = resolve_schema_reference(schema_key, reference) {
-                    dependencies.insert(target);
-                }
-            }
-            for child in object.values() {
-                collect_embedded_schema_dependencies(child, schema_key, dependencies, markers);
-            }
-        }
-        Kind::Array(values) => {
-            for child in values {
-                collect_embedded_schema_dependencies(child, schema_key, dependencies, markers);
-            }
-        }
-        _ => {}
-    }
-}
-
-#[cfg(any(test, feature = "compile"))]
-/// Schemas reachable from one root that can lead to each embedded language,
-/// indexed by [`EmbeddedLanguageKind`].
-#[derive(Debug)]
-struct EmbeddedReachableSchemas([BTreeSet<String>; 2]);
-
-#[cfg(any(test, feature = "compile"))]
-impl EmbeddedReachableSchemas {
-    fn get(&self, language: EmbeddedLanguageKind) -> &BTreeSet<String> {
-        &self.0[language as usize]
     }
 }
 

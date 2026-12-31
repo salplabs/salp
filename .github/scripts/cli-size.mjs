@@ -14,6 +14,7 @@ export const limits = {
   salp_service: 1_050_000,
   salp_bedrock: 1_380_000,
   salp_bedrock_catalog: 1_285_000,
+  salp_bedrock_bundle: 685_000,
   salp_analysis: 2_020_000,
   salp_project: 940_000,
   salp_workspace: 870_000,

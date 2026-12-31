@@ -12,7 +12,7 @@ use crate::cli::DataAction;
 pub async fn run(action: DataAction) -> Result<()> {
     match action {
         DataAction::Dev { dir } => dev::run(&folder(&dir)?).await,
-        DataAction::Test { dir, update } => test::run(&folder(&dir)?, update).await,
+        DataAction::Test { dir, update } => test::run(&folder(&dir)?, update),
         DataAction::Build { dir, out } => build(&dir, &out),
     }
 }
@@ -54,15 +54,13 @@ fn build(dir: &Path, out: &Path) -> Result<()> {
 
 /// Compiles the data in `dir` into `out`, or tells what is wrong with it. In
 /// a process of its own, because a process compiles once.
-async fn compile(dir: &Path, out: &Path) -> Result<std::result::Result<(), String>> {
-    let output = tokio::process::Command::new(std::env::current_exe().into_diagnostic()?)
+fn compile(dir: &Path, out: &Path) -> Result<std::result::Result<(), String>> {
+    let output = std::process::Command::new(std::env::current_exe().into_diagnostic()?)
         .args(["data", "build"])
         .arg(dir)
         .arg("--out")
         .arg(out)
-        .kill_on_drop(true)
         .output()
-        .await
         .into_diagnostic()?;
     Ok(match output.status.success() {
         true => Ok(()),

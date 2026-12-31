@@ -1,6 +1,8 @@
 //! Follows the schemas for [`IndexGraphs`]: every node first, then which of
 //! them a declaration is reachable from, then the table of only those, with
 //! nodes that index alike stored once.
+//!
+//! Compile-only, so its functions are `#[inline]`: see `salp_bedrock_bundle`.
 
 use super::*;
 use crate::catalog::graph_storage::{
@@ -71,6 +73,7 @@ pub(crate) fn compile<'a>(
 impl IndexSchemaGraph {
     /// Compile the schema `root` (the raw document at `root_path`) for
     /// declarations of `kind`.
+    #[inline]
     fn compile(catalog: &BedrockCatalog, kind: &str, root: Schema<'_>, root_path: &str) -> Self {
         let reach = catalog.schemas.reach();
         let mut compiler = Compiler {
@@ -98,6 +101,7 @@ impl IndexSchemaGraph {
 
     /// Whether a declaration is reachable from each node, propagated from
     /// declarations to their parents, including cycles.
+    #[inline]
     fn live(&self) -> Vec<bool> {
         let nodes = &self.storage.nodes;
         let parents = ParentEdges::new(nodes.len(), |id| {
@@ -161,6 +165,7 @@ enum Part {
 /// A number for each of `nodes` that is equal for those that index alike,
 /// and how many there are. All start out alike, and each round tells apart
 /// those whose own words, or whose nodes, already differ.
+#[inline]
 fn merged(nodes: &[Vec<Part>]) -> (Vec<usize>, usize) {
     let mut classes = vec![0; nodes.len()];
     let mut count = 1;
@@ -182,6 +187,7 @@ fn merged(nodes: &[Vec<Part>]) -> (Vec<usize>, usize) {
     }
 }
 
+#[inline]
 fn renamed(node: &[Part], names: &[usize]) -> Vec<Part> {
     node.iter()
         .map(|part| match *part {
@@ -192,6 +198,7 @@ fn renamed(node: &[Part], names: &[usize]) -> Vec<Part> {
         .collect()
 }
 
+#[inline]
 fn short(value: usize) -> Result<u16, String> {
     u16::try_from(value)
         .ok()
@@ -200,6 +207,7 @@ fn short(value: usize) -> Result<u16, String> {
 }
 
 impl Table {
+    #[inline]
     fn text(&mut self, text: &str) -> Result<[u16; 2], String> {
         let start = self.text.find(text).unwrap_or_else(|| {
             self.text.push_str(text);
@@ -208,6 +216,7 @@ impl Table {
         Ok([short(start)?, short(text.len())?])
     }
 
+    #[inline]
     fn graph(&mut self, id: &str, graph: &IndexSchemaGraph, live: &[bool]) -> Result<(), String> {
         let name = self.text(id)?;
         self.definitions.push((name, self.nodes.len()));
@@ -226,6 +235,7 @@ impl Table {
         Ok(())
     }
 
+    #[inline]
     fn node(
         &mut self,
         graph: &IndexSchemaGraph,
@@ -314,6 +324,7 @@ impl Table {
         Ok(parts)
     }
 
+    #[inline]
     fn finish(mut self) -> Result<Vec<u8>, String> {
         let (classes, count) = merged(&self.nodes);
         let mut nodes = vec![Vec::new(); count];
@@ -405,10 +416,12 @@ impl GraphCompiler for Compiler<'_> {
         otherwise: ABSENT,
     };
 
+    #[inline]
     fn storage(&mut self) -> &mut GraphStorage<Self::Node> {
         &mut self.graph.storage
     }
 
+    #[inline]
     fn fill(&mut self, id: u32, schema: Schema<'_>, document: u32) {
         let Some(object) = schema.as_object() else {
             return;
@@ -474,6 +487,7 @@ impl GraphCompiler for Compiler<'_> {
 impl Compiler<'_> {
     /// The node for `reference` from `document`, or [`ABSENT`] when it does
     /// not resolve or its document cannot reach a declaration.
+    #[inline]
     fn reference(&mut self, document: u32, reference: &str) -> u32 {
         let catalog = self.catalog;
         let storage = &mut self.graph.storage;
@@ -489,6 +503,7 @@ impl Compiler<'_> {
 
 /// The document parts of every `$ref` in a schema; same-document references are skipped.
 #[cfg(test)]
+#[inline]
 pub(in crate::catalog) fn collect_document_references<'a>(
     value: &'a Value,
     output: &mut Vec<&'a str>,

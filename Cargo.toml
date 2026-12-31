@@ -133,6 +133,11 @@ opt-level = 3
 [profile.release.package.salp_cli]
 opt-level = "z"
 
+# Compiles Salp's data, once per `salp data` command. Its docs say how the
+# compile-only code of the runtime crates ends up in it.
+[profile.release.package.salp_bedrock_bundle]
+opt-level = "z"
+
 # Only used to generate shell completion scripts.
 [profile.release.package.clap_complete]
 opt-level = "z"

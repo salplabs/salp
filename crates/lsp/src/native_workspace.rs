@@ -266,7 +266,7 @@ impl NativeWorkspace {
                         manifests
                             .as_ref()
                             .map_or(policy, |m| policy.with_manifests(m)),
-                        |_, _| {},
+                        &|_, _| {},
                     )
                     .await
                     {
@@ -311,7 +311,7 @@ impl NativeWorkspace {
             &fs,
             &root_uri,
             policy.with_manifests(&manifests),
-            |_, _| {},
+            &|_, _| {},
         )
         .await;
         let snapshot = match captured {
