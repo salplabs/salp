@@ -124,9 +124,13 @@ pnpm build:wasm --release       # for production
 pnpm verify:wasm                # build and test the package
 ```
 
-Release builds use the pinned Binaryen `wasm-opt` to remove duplicate functions. The first build downloads Binaryen. Package verification [runs editing and build sessions](packages/salp-wasm/smoke/session.mjs) on the generated workspace engine.
+Release builds use the pinned Binaryen `wasm-opt` to remove duplicate functions, and `scripts/order.mjs` puts similar ones next to each other so that they compress better. The first build downloads Binaryen. Package verification [runs editing and build sessions](packages/salp-wasm/smoke/session.mjs) on the generated workspace engine.
 
-Measure the compressed files before changing the optimization passes. The general `-Os` preset can increase transfer size. Serve `.wasm` files with Brotli quality 11.
+Compare the compressed files before and after you change the optimization passes. The general `-Os` preset can make them larger. Our web app ships the workspace engine [as a gzip file](docs/web-deployment.md#prepare).
+
+## Speed and size
+
+Work for one edit must not grow with the file or the project, and everything we ship has a size limit. [CLI and IDE backend performance](docs/backend-performance.md) and [UI performance](docs/ui-performance.md) have the goals, the commands to measure them, and what to do [when a size limit fails](docs/backend-performance.md#size).
 
 ## Conventions
 

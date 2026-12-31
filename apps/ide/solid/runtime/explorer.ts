@@ -306,7 +306,7 @@ export function createExplorer(options: {
     revealSerial++
     dragging = null
     actions.cancelInput()
-    actions.setDeleteOpen(false)
+    actions.closeDelete()
     actions.setTrashOpen(false)
     void safely(async () => {
       await tree.initialize()
@@ -482,15 +482,15 @@ export function createExplorer(options: {
     ),
     deletion: {
       dialog: actions.deleteDialog,
-      setOpen: actions.setDeleteOpen,
+      close: actions.closeDelete,
       setConnected: actions.setDeleteConnected,
       confirm: safe(actions.confirmDelete)
     },
     trash: {
-      open: actions.trashOpen[0],
+      open: actions.trashOpen,
       setOpen: actions.setTrashOpen,
-      entries: actions.trashEntries[0],
-      error: actions.trashError[0],
+      entries: actions.trashEntries,
+      error: actions.trashError,
       retentionDays: () => preferenceSnapshot().trashRetentionDays,
       refresh: safe(actions.refreshTrash),
       restore: safe(actions.restoreTrash),

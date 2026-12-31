@@ -429,8 +429,6 @@ export interface BadgeProps extends JSX.HTMLAttributes<HTMLSpanElement> {
   label?: string | number
   icon?: string
   leadingIcon?: string
-  trailingIcon?: string
-  square?: boolean
 }
 
 export function Badge(props: BadgeProps) {
@@ -442,8 +440,6 @@ export function Badge(props: BadgeProps) {
     'label',
     'icon',
     'leadingIcon',
-    'trailingIcon',
-    'square',
     'shape',
     'max',
     'class',
@@ -492,7 +488,6 @@ export function Badge(props: BadgeProps) {
       data-variant={props.variant ?? 'soft'}
       data-shape={props.shape ?? 'rounded'}
       data-size={props.size ?? 'sm'}
-      data-square={(!dot() && props.square) || undefined}
     >
       <Show when={!dot()}>
         {(props.leadingIcon || props.icon) && (
@@ -507,7 +502,6 @@ export function Badge(props: BadgeProps) {
             {text()}
           </span>
         </Show>
-        {props.trailingIcon && <Icon name={props.trailingIcon} class="salp-badge-trailing" />}
       </Show>
     </span>
   )
@@ -623,7 +617,6 @@ export interface CardProps extends Omit<JSX.HTMLAttributes<HTMLDivElement>, 'tit
   header?: JSX.Element
   actions?: JSX.Element
   footer?: JSX.Element
-  variant?: 'solid' | 'outline' | 'soft' | 'subtle'
 }
 
 export function Card(props: CardProps) {
@@ -634,7 +627,6 @@ export function Card(props: CardProps) {
     'header',
     'actions',
     'footer',
-    'variant',
     'class',
     'children'
   )
@@ -645,16 +637,7 @@ export function Card(props: CardProps) {
   const actions = children(() => props.actions)
   const footer = children(() => props.footer)
   return (
-    <div
-      {...rest}
-      class={classes(
-        primitiveStyles.CARD,
-        primitiveStyles.CARD_VARIANT[props.variant ?? 'outline'],
-        props.class
-      )}
-      data-slot="root"
-      data-variant={props.variant ?? 'outline'}
-    >
+    <div {...rest} class={classes(primitiveStyles.CARD, props.class)} data-slot="root">
       {(header() || title() || description() || actions()) && (
         <div class={primitiveStyles.CARD_HEADER} data-slot="header">
           {header() ?? (
@@ -697,18 +680,13 @@ export function Card(props: CardProps) {
   )
 }
 
-export interface SkeletonProps extends JSX.HTMLAttributes<HTMLDivElement> {
-  circle?: boolean
-}
-
-export function Skeleton(props: SkeletonProps) {
-  const rest = omit(props, 'circle', 'class', 'children')
+export function Skeleton(props: JSX.HTMLAttributes<HTMLDivElement>) {
+  const rest = omit(props, 'class', 'children')
   return (
     <div
       {...rest}
       class={classes(primitiveStyles.SKELETON, props.class)}
       data-slot="root"
-      data-circle={props.circle || undefined}
       aria-hidden="true"
     />
   )
@@ -772,7 +750,6 @@ export interface KbdProps extends JSX.HTMLAttributes<HTMLElement> {
   keys?: readonly string[]
   platform?: KeyboardPlatform
   size?: 'xs' | 'sm' | 'md'
-  variant?: 'solid' | 'outline' | 'soft' | 'subtle'
 }
 
 /** Attached buttons such as a split action: shared edges lose their inner radius and the main action fills a `block` group. */
@@ -813,7 +790,7 @@ export function Count(props: { value: number; class?: JSX.ClassValue }) {
 }
 
 /** The one search-match highlight: an accent tint that stays legible in both themes. */
-export const MARK_CLASS =
+const MARK_CLASS =
   'salp-mark rounded-[3px] bg-[color-mix(in_oklab,var(--salp-accent)_24%,transparent)] px-px font-medium text-[var(--salp-text-highlighted)]'
 export function Mark(props: { children: JSX.Element; class?: JSX.ClassValue }) {
   return (
@@ -830,7 +807,6 @@ export function Kbd(props: KbdProps) {
     'keys',
     'platform',
     'size',
-    'variant',
     'class',
     'children',
     'aria-label',
@@ -850,7 +826,6 @@ export function Kbd(props: KbdProps) {
       aria-label={props['aria-label'] ?? key().description}
       data-slot="base"
       data-size={props.size ?? 'sm'}
-      data-variant={props.variant ?? 'outline'}
     >
       {key().label}
     </kbd>

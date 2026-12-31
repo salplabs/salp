@@ -1,5 +1,5 @@
-import { Errored, lazy, Loading, onSettled, Show } from 'solid-js'
-import { Alert } from '@salplabs/ui'
+import { createEffect, Errored, lazy, Loading, onSettled, Show } from 'solid-js'
+import { Alert, Button } from '@salplabs/ui'
 import type { EditorCode } from '../runtime/editor/group'
 
 const CodeChromePanels = lazy(() =>
@@ -38,17 +38,20 @@ function LoadingPanel(props: { panels: Panels }) {
 }
 
 /** Without its panel, a search or dialog would keep the keys of the text. */
-function FailedPanel(props: { panels: Panels }) {
-  onSettled(() => {
-    const { panels } = props.panels
-    panels.closeDialog()
-    panels.closeSearch()
-  })
+function FailedPanel(props: { panels: Panels; retry(): void }) {
+  createEffect(
+    () => props.panels,
+    ({ search, dialog, panels }) => {
+      if (dialog) panels.closeDialog()
+      if (search) panels.closeSearch()
+    }
+  )
   return (
     <Alert
       class="pointer-events-auto absolute inset-x-3 top-2 shadow-[var(--salp-floating-shadow)]"
       tone="danger"
-      description="Could not load the panels of the editor. Reload to try again."
+      description="Could not load the panels of the editor."
+      actions={<Button label="Try again" size="sm" onClick={() => props.retry()} />}
     />
   )
 }
@@ -72,7 +75,7 @@ export function CodeChrome(props: { code: Pick<EditorCode, 'panels' | 'error'> |
     >
       <Show when={props.code?.panels}>
         {panels => (
-          <Errored fallback={() => <FailedPanel panels={panels()} />}>
+          <Errored fallback={(_, retry) => <FailedPanel panels={panels()} retry={retry} />}>
             <Loading fallback={<LoadingPanel panels={panels()} />}>
               <CodeChromePanels panels={() => props.code?.panels ?? null} host={() => host} />
             </Loading>

@@ -22,8 +22,6 @@ export type FileTabProps = Omit<TabTriggerProps, 'children' | 'as'> & {
   count?: number
   onExpand?: () => void
   onClose?: () => void
-  closeLabel?: string
-  expandLabel?: string
   closeVisibility?: 'hover' | 'always'
   /** Wraps the resolved icon, for example in an owned menu trigger. */
   renderLeading?: (content: JSX.Element) => JSX.Element
@@ -92,7 +90,7 @@ function FileTabContents(props: FileTabProps) {
       <Show when={props.collapsed && (props.count ?? 0) > 1 && props.onExpand}>
         <TabAction
           icon="chevron-right"
-          label={props.expandLabel ?? `Expand tab group ${props.label}`}
+          label={`Expand tab group ${props.label}`}
           tooltip="Expand"
           class="size-4! min-h-4!"
           onClick={() => props.onExpand?.()}
@@ -133,7 +131,7 @@ function FileTabContents(props: FileTabProps) {
         <Show when={props.onClose}>
           <TabAction
             icon="x"
-            label={props.closeLabel ?? `Close ${props.label}`}
+            label={`Close ${props.label}`}
             tooltip="Close"
             class={classes(
               'absolute inset-0',
@@ -164,8 +162,6 @@ export function FileTab(props: FileTabProps) {
     'count',
     'onExpand',
     'onClose',
-    'closeLabel',
-    'expandLabel',
     'closeVisibility',
     'renderLeading',
     'class'

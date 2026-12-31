@@ -240,10 +240,13 @@ impl VanillaLayer {
     /// Freeze a release. Keep its lookup tables and source text, and let
     /// the change-tracking state and unneeded parse trees drop here.
     pub fn new(version: VanillaVersion, session: crate::ProjectIndexSession) -> Self {
+        let mut pack = session.pack_layer();
+        // Block previews read only the project's geometries.
+        Arc::make_mut(&mut pack.blocks).geometries = Vec::new();
         Self {
             prefix: vanilla_prefix(&version),
             version,
-            pack: session.pack_layer(),
+            pack,
             translations: Arc::clone(&session.facts().translations),
             blocks: OnceLock::new(),
             sources: Arc::new(
@@ -917,7 +920,8 @@ impl<'a> Layers<'a> {
     }
 
     /// The text of a block definition at an answer path, as its layer
-    /// indexed it (the project's unsaved buffer included).
+    /// indexed it: for an open file its unsaved text, or the last valid one
+    /// while typing has it broken.
     pub(crate) fn block_source(&self, path: &str) -> Option<&'a str> {
         let (source, local) = self.locate(path)?;
         self.layer(source)?
@@ -925,7 +929,7 @@ impl<'a> Layers<'a> {
             .blocks
             .iter()
             .find(|(path, _)| *path == local)
-            .map(|(_, document)| document.source())
+            .map(|(_, text)| &**text)
     }
 
     /// The atlas texture whose file is named `name`, project first.

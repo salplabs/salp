@@ -29,6 +29,8 @@ export type GroupBinding = EditorPaneBinding & {
   showStudios(studios: readonly GroupStudio[]): void
 }
 type GroupPanesInput = Omit<WorkbenchPaneInput, 'binding'> & {
+  /** The tabs of this group as published. All else asks the plain state, which nothing can follow. */
+  tabIds(): readonly string[]
   currentTabs(): readonly IdeTab[]
   /** Whether a tab is open in this group, whether or not it shows. */
   isOpenTab(tab: IdeTab, host: TabHost): boolean
@@ -66,6 +68,8 @@ export function createGroupPanes(input: GroupPanesInput) {
     const open = before.filter(
       id =>
         id !== shown &&
+        // Follows a tab that closes or leaves the group while another one shows.
+        input.tabIds().includes(id) &&
         input.currentTabs().some(tab => tab.id === id && input.isOpenTab(tab, input.tabHost))
     )
     return (shown ? [shown, ...open] : open).slice(0, KEPT_STUDIOS)

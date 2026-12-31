@@ -163,7 +163,7 @@ function shingles(bytes, bodies) {
 
 /** Order functions by balanced partitioning: split them in two halves, swap
  * pairs while that gathers shared shingles on one side, then split each half. */
-export function similarOrder(bytes, bodies) {
+function similarOrder(bytes, bodies) {
   const { first, ids, count, least } = shingles(bytes, bodies)
   const order = Uint32Array.from(bodies, (_, f) => f).sort((a, b) => least[a] - least[b] || a - b)
   const log = Float32Array.from({ length: bodies.length + 2 }, (_, n) => Math.log2(n || 1))

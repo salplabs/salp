@@ -1,5 +1,5 @@
 import { isJsonObject } from '@salplabs/json-source'
-import { ARRAY, Edits, NONE, SharedTape, type Lines } from '@salplabs/json-source/tape'
+import { ARRAY, Edits, NONE, SharedTape, type Lines, type Tape } from '@salplabs/json-source/tape'
 import type { Changes, EditorDocument } from '@salplabs/pegea/document'
 import { serializeFlipbookFile, type FlipbookEntry } from '@salplabs/editor-texture/flipbook-file'
 
@@ -30,16 +30,20 @@ export function updateFlipbookEntry<T extends Lines>(
   edits.writeDifference(entry, before, { ...(isJsonObject(before) ? before : {}), ...fields })
 }
 
-/** Small text changes to make an entry of an open file the given one. */
+/**
+ * Small text changes to make an entry of an open file the given one. The entry may have moved from
+ * `entryIndex` since it was read, but it still names the same texture.
+ */
 export function updateFlipbookEntryChanges(
   document: EditorDocument,
   entryIndex: number,
   nextEntry: FlipbookEntry
 ): Changes {
-  const edits = new Edits(flipbookTape(document))
+  const tape = flipbookTape(document)
+  const edits = new Edits(tape)
   updateFlipbookEntry(
     edits,
-    entryIndex,
+    indexOfTexture(tape, nextEntry.flipbook_texture, entryIndex),
     Object.fromEntries(FLIPBOOK_FIELDS.map(field => [field, nextEntry[field]]))
   )
   return edits.finish()
@@ -65,6 +69,19 @@ export function appendFlipbookEntryChanges(
   const edits = new Edits(tape)
   edits.append(0, null, entry)
   return { changes: edits.finish(), entryIndex }
+}
+
+/** Where the entry of a texture is: at `expected`, or else the first one that names it, or -1. */
+function indexOfTexture(tape: Tape, texture: string, expected: number): number {
+  let first = NONE
+  let index = 0
+  for (let entry = 1; entry < tape.after(0); entry = tape.after(entry), index++) {
+    const name = tape.named(entry, 'flipbook_texture')
+    if (name === NONE || tape.value(name) !== texture) continue
+    if (index === expected) return index
+    if (first === NONE) first = index
+  }
+  return first
 }
 
 function flipbookTape(document: EditorDocument) {

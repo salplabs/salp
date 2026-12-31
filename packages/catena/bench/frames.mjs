@@ -103,7 +103,7 @@ function framesOf(events) {
 }
 
 async function measure(page, url) {
-  const { send, evaluate, load } = page
+  const { record, evaluate, load } = page
   const results = {}
   await load(url)
   await pause(300)
@@ -115,25 +115,11 @@ async function measure(page, url) {
       continue
     }
     await pause(180)
-    const events = []
-    const ended = new Promise(resolve => {
-      page.onevent = ({ method, params }) => {
-        if (method === 'Tracing.dataCollected') for (const event of params.value) events.push(event)
-        if (method === 'Tracing.tracingComplete') resolve()
-      }
-    })
-    await send('Tracing.start', {
-      transferMode: 'ReportEvents',
-      traceConfig: {
-        includedCategories: ['toplevel', 'devtools.timeline', '__metadata'],
-        excludedCategories: ['*']
-      }
-    })
-    await evaluate(action)
-    // The camera comes to rest in here, which draws everything sharp again.
-    await pause(200)
-    await send('Tracing.end')
-    await ended
+    const events = await record(async () => {
+      await evaluate(action)
+      // The camera comes to rest in here, which draws everything sharp again.
+      await pause(200)
+    }, 'toplevel,devtools.timeline')
     results[name] = framesOf(events)
   }
   await evaluate('bench.close()')

@@ -26,11 +26,11 @@ Produces separate `core`, `scene`, and `editor` ES modules.
   either raw geometry or a structured-cloned `CompiledBedrockGeometry` directly.
 - `@salplabs/model-viewer/editor` — `ModelEditorViewport`, the Pyrosome-backed IDE canvas runtime.
 
-## Breaking migration
+## Viewport or renderer
 
-Use `ModelEditorViewport` from the editor entry point instead of constructing
-`StandaloneModelViewer`. Hosts that render models outside an editor should compile
-once with `compileBedrockGeometry` and pass the result through their renderer
+Use `ModelEditorViewport` from the editor entry point to show a model in an
+editor. Hosts that render models outside an editor should compile once with
+`compileBedrockGeometry` and pass the result through their renderer
 adapter. Block definitions, permutations, placement, culling, and material-instance
 policy remain host responsibilities.
 
@@ -43,7 +43,6 @@ const instance = new BedrockModelInstance(compiled, resolveMaterial)
 worldScene.add(instance.root)
 ```
 
-The old root `Model`, `Cube`, `ModelEditPatch`, and `StandaloneModelViewer` public
-surface has been replaced. Use `updateGeometry(nextGeometry, changes)` on
-`BedrockModelInstance` and the incremental animation operations
-(`upsertAnimation`, `removeAnimation`, and `renameAnimation`) on the editor viewport.
+To change a model, use `updateGeometry(nextGeometry, changes)` on
+`BedrockModelInstance`. The editor viewport changes animations one at a time with
+`upsertAnimation`, `removeAnimation` and `renameAnimation`.

@@ -137,7 +137,7 @@ function ensureBindgen(offline) {
 }
 
 // Static browser hosts need the same codec as the IDE without a TypeScript loader.
-export function buildFrameCodec() {
+function buildFrameCodec() {
   const source = readFileSync(join(ROOT, 'packages/protocol/src/frame.ts'), 'utf8')
   writeFileSync(join(PACKAGE, 'generated/frame.js'), stripTypeScriptTypes(source))
 }

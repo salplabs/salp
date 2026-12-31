@@ -252,6 +252,7 @@ export function createWorkbenchWorkspace(page: EditorWorkspaceDependencies): Edi
           get tabHost() {
             return props.tabHost
           },
+          tabIds: () => props.group.tabIds,
           currentTabs: api.currentTabs,
           isCurrentTab: props.isCurrentTab,
           isOpenTab: (tab, host) => api.isOpenTab(id, tab, host),

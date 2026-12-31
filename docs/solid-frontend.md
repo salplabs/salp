@@ -46,7 +46,7 @@ The installed `solid-js` package explains Solid itself: `CHEATSHEET.md` lists ev
 - A dialog or menu gives focus back when it closes. Open the next one in `onAfterClose`.
 - What takes the focus after waiting asks `claimFocus` first, or the user's next words end up in it.
 - Use `FilePicker` instead of a hidden `<input type="file">`.
-- Scroll lists with their own `scrollToItem`. The browser's `scrollIntoView` can scroll the whole page.
+- Scroll a list with `scrollTo` on the list itself. The browser's `scrollIntoView` can scroll the whole page.
 - A `Tree` reuses its rows while it scrolls. What `renderRow` returns has to follow its context, and local state such as an open popover has to reset when the row shows another item.
 - A `Tree` needs `rowDisabled` as well as `disabled` on its `TreeRow`.
 - A tab or list must not call `onValueChange` because its items changed, only when the user picks one.

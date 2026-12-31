@@ -63,6 +63,7 @@ export function createProjectDocumentResource<T>(
     initialDirty: options.initialDirty,
     initialRead: options.load,
     optional: options.optional,
+    allowEmpty: options.allowEmpty,
     onOverlay: ({ source, dirty }, isCurrent) => {
       if (isCurrent && !isCurrent()) return
       // Admission can precede a queued transform or strict parse by several
@@ -393,7 +394,7 @@ function createOwnedDocumentResource<T>(
   }
 
   function validateSharedSource(sourceValue: string): { ok: true } | { ok: false; error: string } {
-    if (options.optional && !sourceValue.length) return { ok: true }
+    if ((options.optional || options.allowEmpty) && !sourceValue.length) return { ok: true }
     const { normalized } = readSource(sourceValue)
     const probe = new Tape(normalized, new Strings())
     if (probe.isBroken || !probe.count) return { ok: false, error: 'This file is not valid JSON.' }

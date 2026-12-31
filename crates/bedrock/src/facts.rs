@@ -414,7 +414,7 @@ impl Facts {
             for &file in pack.files() {
                 let kind = file_definition(pack.db, file, pack.roots);
                 sources.push(kind, file.path(pack.db), || {
-                    let read = || file_facts::json(pack.db, file).clone();
+                    let read = || file_facts::text(pack.db, file).clone();
                     narrowed(TEXTS, Effect::Blocks.bit(), read)
                 });
             }

@@ -30,6 +30,8 @@ type Result<T> = std::result::Result<T, Error>;
 const TRUNCATED: Error = Error("truncated frame");
 const CORRUPT: Error = Error("corrupt block");
 const MAX_BLOCK: usize = 128 * 1024;
+/// The C library refuses larger windows too.
+const MAX_WINDOW_LOG: u8 = 31;
 
 /// What a frame says about itself before its blocks.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -70,7 +72,11 @@ impl Header {
         let window = if single_segment {
             size
         } else {
-            let base = 1u64 << (10 + (header[5] >> 3));
+            let log = 10 + (header[5] >> 3);
+            if log > MAX_WINDOW_LOG {
+                return Err(Error("frame needs too large a window"));
+            }
+            let base = 1u64 << log;
             base + base / 8 * u64::from(header[5] & 0b111)
         };
         Ok(Self {
@@ -101,20 +107,29 @@ pub fn decode(frame: &[u8], length: usize, prefix: &[u8]) -> Result<Vec<u8>> {
         offsets: Fse::new(),
         match_lengths: Fse::new(),
     });
+    // No block may be larger than this, neither stored nor decoded.
+    let limit = header.window.min(MAX_BLOCK as u64) as usize;
     let mut at = header.blocks;
     loop {
         let head = frame.get(at..at + 3).ok_or(TRUNCATED)?;
         let head = u32::from_le_bytes([head[0], head[1], head[2], 0]);
         at += 3;
         let size = (head >> 3) as usize;
+        if size > limit {
+            return Err(CORRUPT);
+        }
+        let decoded = decoder.at;
         let stored = if head >> 1 & 3 == 1 { 1 } else { size };
         let end = at + stored;
         let block = frame.get(at..end).ok_or(TRUNCATED)?;
         match head >> 1 & 3 {
             0 => decoder.space(size)?.copy_from_slice(block),
             1 => decoder.space(size)?.fill(block[0]),
-            2 if size <= MAX_BLOCK => decoder.block(at, end)?,
+            2 => decoder.block(at, end)?,
             _ => return Err(CORRUPT),
+        }
+        if decoder.at - decoded > limit {
+            return Err(CORRUPT);
         }
         at = end;
         if head & 1 != 0 {

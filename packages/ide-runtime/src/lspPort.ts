@@ -190,7 +190,7 @@ class PortLink implements LspLink {
     return true
   }
 
-  /** The one of the last command, nearly always. Few files are open otherwise. */
+  /** The number of a file, or -1. It is nearly always the file of the last command. */
   #documentOf(uri: string): number {
     if (this.#documents[this.#last] === uri) return this.#last
     const document = this.#documents.indexOf(uri)

@@ -54,7 +54,7 @@ function isViteDevelopment(): boolean {
 }
 
 /** Tauri shell / workers — prefer native asset protocol + HTTP cache only. */
-export function isTauriLikeRuntime(): boolean {
+function isTauriLikeRuntime(): boolean {
   return detectRuntimeKind() === 'tauri'
 }
 
@@ -94,13 +94,15 @@ export async function matchDurableAsset(
   }
 }
 
+/** Returns whether the cache keeps the bytes. */
 export async function putDurableAsset(
   cacheName: string,
   url: string,
   bytes: Uint8Array,
   contentType = 'application/octet-stream'
-): Promise<void> {
-  if (typeof caches === 'undefined') return
+): Promise<boolean> {
+  if (typeof caches === 'undefined') return false
+  let stored = false
   try {
     const cache = await caches.open(cacheName)
     // Response snapshots just the view's byte range. A separate slice would
@@ -118,10 +120,12 @@ export async function putDurableAsset(
         }
       })
     )
+    stored = true
     await evictOldestEntries(cache, cacheName)
   } catch {
     // Best-effort; callers still hold the bytes.
   }
+  return stored
 }
 
 async function evictOldestEntries(cache: Cache, cacheName: string): Promise<void> {
@@ -156,6 +160,8 @@ function fetchForStorage(url: string): Promise<Response> {
 type LoadDurableAssetResult = {
   bytes: Uint8Array<ArrayBuffer>
   fromCache: boolean
+  /** False when others cannot read the bytes from the cache. */
+  stored: boolean
 }
 
 /**
@@ -176,7 +182,7 @@ export async function loadDurableAsset(options: {
   const fromCache = async (): Promise<LoadDurableAssetResult | undefined> => {
     const cached = await matchDurableAsset(cacheName, url)
     if (cached) {
-      return { bytes: cached, fromCache: true }
+      return { bytes: cached, fromCache: true, stored: true }
     }
     return undefined
   }
@@ -187,8 +193,8 @@ export async function loadDurableAsset(options: {
       throw new Error(`Durable asset fetch failed (${response.status}): ${url}`)
     }
     const bytes = new Uint8Array(await response.arrayBuffer())
-    await putDurableAsset(cacheName, url, bytes, contentType)
-    return { bytes, fromCache: false }
+    const stored = await putDurableAsset(cacheName, url, bytes, contentType)
+    return { bytes, fromCache: false, stored }
   }
 
   const run = async (): Promise<LoadDurableAssetResult> => {

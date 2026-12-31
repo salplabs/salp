@@ -15,7 +15,8 @@ let shared: Glyphs | undefined
 
 /**
  * The glyphs of a font, which all graphs share: measuring each letter takes longer than laying out
- * the whole screen. Whoever passes `old` wants others, because a font finished loading.
+ * the whole screen. Whoever passes `old` wants others, because a font finished
+ * loading or the texture for them is full.
  */
 export function glyphsOf(family: string, old?: Glyphs): Glyphs {
   if (!shared || shared === old || shared.family !== family) shared = new Glyphs(family)

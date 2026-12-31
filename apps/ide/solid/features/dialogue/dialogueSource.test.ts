@@ -172,3 +172,58 @@ it('deletes adjacent lifecycle references together, keeping intervening scenes o
     dispose()
   }
 })
+
+it('says so when somebody typed before a waiting change had its turn', async () => {
+  const { api, resource, dispose } = await open(
+    '{"minecraft:npc_dialogue":{"scenes":[{"scene_tag":"a","text":"old"}]}}'
+  )
+  try {
+    const other = Promise.withResolvers<null>()
+    void resource.edit(() => other.promise)
+    const added = api.exposed.capabilities.dialogue.addScene()
+    const { document } = resource
+    document.edit({ changes: [{ from: 1, to: 1, insert: document.text.create(' ') }] })
+    other.resolve(null)
+    await added
+    flush()
+    expect(api.scenes()).toHaveLength(1)
+    expect(api.sourceError[0]()).toMatch(/changed/)
+  } finally {
+    dispose()
+  }
+})
+
+it.each(['scene', 'choice'])(
+  'keeps a part of a %s removed when another is removed before the first had its turn',
+  async place => {
+    const parts = ['a', 'b', 'c'].map(text => ({ text }))
+    const text = { rawtext: parts }
+    const { api, resource, dispose } = await open(
+      JSON.stringify({
+        'minecraft:npc_dialogue': { scenes: [{ scene_tag: 's', text, buttons: [{ name: text }] }] }
+      })
+    )
+    const remove = (gone: number) => {
+      const after = parts.filter((_, at) => at !== gone)
+      const change = { after, origins: [0, 1, 2].filter(at => at !== gone) }
+      if (place === 'scene') api.setSceneField('text', { rawtext: after }, change)
+      else api.setButtonField(0, 'name', { rawtext: after }, change)
+    }
+    try {
+      const other = Promise.withResolvers<null>()
+      void resource.edit(() => other.promise)
+      remove(0)
+      remove(2)
+      other.resolve(null)
+      await resource.flush()
+      flush()
+      const scene = api.scenes()[0]!
+      expect(place === 'scene' ? scene.text : scene.buttons![0]!.name).toEqual({
+        rawtext: [{ text: 'b' }, { text: 'c' }]
+      })
+      expect(api.referenceStatus[0]()).toMatch(/changed/)
+    } finally {
+      dispose()
+    }
+  }
+)

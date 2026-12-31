@@ -12,7 +12,7 @@ import { isJsonDocumentPath } from '../lsp/documentPathKinds'
 
 let previewResourceSequence = 0
 
-export const readJsonDocument = (document: EditorDocument): unknown => valueOf(document, document)
+const readJsonDocument = (document: EditorDocument): unknown => valueOf(document, document)
 export const readOptionalJsonDocument = (document: EditorDocument): unknown =>
   document.text.length ? valueOf(document, document) : null
 
@@ -61,6 +61,7 @@ export function createSessionTools(context: EditorSessionFactoryContext) {
           load: () => (load ?? readExternalText)(currentPath),
           revert: () => (revert ?? readExternalText)(currentPath),
           optional,
+          allowEmpty,
           services: {
             previewEdit: services.previewEdit,
             publishOverlay: (path, source, dirty) => services.publishOverlay?.(path, source, dirty),

@@ -22,7 +22,7 @@ export function SetInspector(props: { scope: InspectorScope }) {
   const set = () => selectedSet(e)!
   const field = (name: string, fallback: number) =>
     numberValue(jsonField(raw(), SET_ROOT, 'placement', name), fallback)
-  const update = (path: (string | number)[], value: unknown, label: string) =>
+  const update = (path: string[], value: unknown, label: string) =>
     scope.write(() => e.updateSet(set().path, [[path, value]], label))
   return (
     <>
@@ -129,9 +129,7 @@ export function SetInspector(props: { scope: InspectorScope }) {
                 share={share(entry().weight, set().structures)}
                 min={1}
                 disabled={e.busy[0]()}
-                onCommit={value =>
-                  update(['structures', index, 'weight'], value, 'structure weight')
-                }
+                onCommit={value => scope.write(() => e.setEntryWeight(set().path, index, value))}
               />
               <ToolbarButton
                 size="xs"

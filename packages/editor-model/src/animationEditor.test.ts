@@ -27,7 +27,6 @@ import {
   setBoneKeyframeChannelSide,
   setBoneKeyframeChannelValue,
   setBoneKeyframeTransformChannel,
-  setPoseKeyframes,
   setPoseKeyframesWithResult,
   toViewerAnimationClips,
   copyKeyframes,
@@ -161,10 +160,10 @@ describe('animationEditor', () => {
     expect(again).toEqual(doc)
   })
 
-  it('setPoseKeyframes writes vectors without dropping opaque keys', async () => {
+  it('setPoseKeyframesWithResult writes vectors without dropping opaque keys', async () => {
     const doc = await parseAnimationDocument(SAMPLE)
     const clip = doc.animations['animation.cow.walk']!
-    const next = setPoseKeyframes(clip, 0.25, {
+    const { clip: next } = setPoseKeyframesWithResult(clip, 0.25, {
       body: { position: [1, 2, 3], rotation: [4, 5, 6], scale: [1, 1, 1] }
     })
     expect(keyframe(next.bones.body?.rotation, '0.5')).toBe('query.anim_time * 90')
@@ -1184,7 +1183,7 @@ describe('animationEditor', () => {
       "animations": { "animation.channel_insert": { "bones": {} } }
     }`)
     const clip = doc.animations['animation.channel_insert']!
-    const next = setPoseKeyframes(
+    const { clip: next } = setPoseKeyframesWithResult(
       clip,
       0.75,
       {

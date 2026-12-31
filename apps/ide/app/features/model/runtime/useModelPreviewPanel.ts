@@ -1527,6 +1527,12 @@ export function useModelPreviewPanel(
     blockShape = null
   }
 
+  /** Whether the project or its index is still on its way, so finding nothing is no answer yet. */
+  function awaitsIndex() {
+    const context = props.context
+    return !context || (context.indexReady?.() === false && !context.indexError?.())
+  }
+
   async function mountViewer(preferredGeometryId?: string | null) {
     const seedIdentifier = props.seedIdentifier ?? null
     const sameSource =
@@ -1568,6 +1574,7 @@ export function useModelPreviewPanel(
     loading[1](true)
     error[1](null)
     status[1](null)
+    const early = awaitsIndex()
     // Wait a frame so the host has layout; never put <canvas> in the template
     // (replacing it would discard the imperative WebGL context).
     await nextTick()
@@ -1579,11 +1586,12 @@ export function useModelPreviewPanel(
       canvas = replaceCanvas()
     }
     const ctx = props.context
-    if (!canvas || (!ctx && !props.allowEmptyModel)) {
+    if (!canvas) {
       loading[1](false)
       error[1]('Preview is not available.')
       return
     }
+    if (!ctx && !props.allowEmptyModel) return
 
     const preferredId = preferredGeometryId ?? props.seedIdentifier ?? null
     // Loads beside the geometry: the texture it picks is the default skin.
@@ -1774,7 +1782,11 @@ export function useModelPreviewPanel(
       }
     } finally {
       if (runtimeSession.isCurrent(generation)) {
-        loading[1](false)
+        if (early && (!drawnGeometry || drawnGeometry === EMPTY_GEOMETRY)) {
+          // The new context or index revision loads it again.
+          error[1](null)
+          status[1](null)
+        } else loading[1](false)
         if (!drawnGeometry && viewerSnapshot()) disposeAll()
       }
     }
@@ -1965,7 +1977,7 @@ export function useModelPreviewPanel(
   )
 
   createEffect(
-    () => props.context?.revision?.(),
+    () => [props.context?.revision?.(), props.context?.indexError?.()] as const,
     () =>
       untrack(() => {
         // The visual editor owns its live geometry through `geometryOverride`.

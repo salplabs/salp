@@ -39,6 +39,6 @@ export type OpenLanguageServerOptions = {
   directoryHandle?: FileSystemDirectoryHandle
   /** Report a transport failure that requires opening a fresh connection. */
   onConnectionError?: (error: Error) => void
-  /** Web only: the server computes for so long that it answers nothing, or does so again. */
+  /** Web only: true once the server computes for too long to answer, false once it answers again. */
   onBusy?: (isBusy: boolean) => void
 }

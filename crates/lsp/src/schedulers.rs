@@ -41,12 +41,39 @@ fn can_dispatch(deadline: Option<Instant>) -> bool {
     deadline.is_none_or(|deadline| Instant::now() < deadline)
 }
 
+/// Work for a [`Worker`].
+pub(crate) trait Job: Send + 'static {
+    /// Names the job in [`Finished`].
+    fn stop(&self) -> &JobStop;
+}
+
+impl Job for DiagnosticJob {
+    fn stop(&self) -> &JobStop {
+        self.stop()
+    }
+}
+
+impl Job for IndexJob {
+    fn stop(&self) -> &JobStop {
+        self.stop()
+    }
+}
+
+impl Job for SemanticJob {
+    fn stop(&self) -> &JobStop {
+        self.stop()
+    }
+}
+
+/// A job's result, or the stop of a job that panicked.
+type Finished<R> = Result<R, JobStop>;
+
 /// Runs jobs off the actor where the platform allows it.
 pub(crate) struct Worker<J, R> {
     #[cfg(not(target_arch = "wasm32"))]
     jobs: std::sync::mpsc::Sender<J>,
     #[cfg(not(target_arch = "wasm32"))]
-    results: std::sync::mpsc::Receiver<R>,
+    results: std::sync::mpsc::Receiver<Finished<R>>,
     #[cfg(target_arch = "wasm32")]
     run: fn(J) -> R,
     /// Accepted jobs with no result collected yet. The actor keeps pending
@@ -54,7 +81,7 @@ pub(crate) struct Worker<J, R> {
     #[cfg(not(target_arch = "wasm32"))]
     outstanding: usize,
     /// Results produced inline (WASM) or injected by tests.
-    done: Vec<R>,
+    done: Vec<Finished<R>>,
 }
 
 impl<J, R> std::fmt::Debug for Worker<J, R> {
@@ -63,17 +90,22 @@ impl<J, R> std::fmt::Debug for Worker<J, R> {
     }
 }
 
-impl<J: Send + 'static, R: Send + 'static> Worker<J, R> {
+impl<J: Job, R: Send + 'static> Worker<J, R> {
     pub(crate) fn spawn(name: &str, run: fn(J) -> R, wake: BackgroundWake) -> Self {
         #[cfg(not(target_arch = "wasm32"))]
         {
             let (jobs, queue) = std::sync::mpsc::channel::<J>();
-            let (results, result_receiver) = std::sync::mpsc::channel::<R>();
+            let (results, result_receiver) = std::sync::mpsc::channel();
             std::thread::Builder::new()
                 .name(name.into())
                 .spawn(move || {
                     while let Ok(job) = queue.recv() {
-                        if results.send(run(job)).is_err() {
+                        let stop = job.stop().clone();
+                        // The panic hook has logged a panic already. The job
+                        // owns all it can leave half done.
+                        let run = std::panic::AssertUnwindSafe(|| run(job));
+                        let finished = std::panic::catch_unwind(run).map_err(|_| stop);
+                        if results.send(finished).is_err() {
                             break;
                         }
                         wake.notify();
@@ -108,24 +140,19 @@ impl<J: Send + 'static, R: Send + 'static> Worker<J, R> {
         }
     }
 
-    /// Start a job, on an [`Self::available`] worker right away. `false` when
-    /// the worker is gone.
-    pub(crate) fn submit(&mut self, job: J) -> bool {
+    /// Start a job, on an [`Self::available`] worker right away.
+    pub(crate) fn submit(&mut self, job: J) {
         #[cfg(not(target_arch = "wasm32"))]
         {
-            let sent = self.jobs.send(job).is_ok();
-            self.outstanding += usize::from(sent);
-            sent
+            self.jobs.send(job).expect("the thread outlives its worker");
+            self.outstanding += 1;
         }
         #[cfg(target_arch = "wasm32")]
-        {
-            self.done.push((self.run)(job));
-            true
-        }
+        self.done.push(Ok((self.run)(job)));
     }
 
-    /// Results finished since the last call.
-    pub(crate) fn completed(&mut self) -> Vec<R> {
+    /// Jobs finished since the last call.
+    pub(crate) fn completed(&mut self) -> Vec<Finished<R>> {
         #[cfg(not(target_arch = "wasm32"))]
         let done = {
             let mut done = std::mem::take(&mut self.done);
@@ -141,7 +168,7 @@ impl<J: Send + 'static, R: Send + 'static> Worker<J, R> {
 
     #[cfg(test)]
     pub(crate) fn inject(&mut self, result: R) {
-        self.done.push(result);
+        self.done.push(Ok(result));
     }
 }
 
@@ -162,7 +189,7 @@ impl<J, R> std::fmt::Debug for WorkerPool<J, R> {
     }
 }
 
-impl<J: Send + 'static, R: Send + 'static> WorkerPool<J, R> {
+impl<J: Job, R: Send + 'static> WorkerPool<J, R> {
     pub(crate) fn spawn(name: &str, run: fn(J) -> R, workers: usize, wake: BackgroundWake) -> Self {
         let workers = workers.max(1);
         Self {
@@ -180,7 +207,7 @@ impl<J: Send + 'static, R: Send + 'static> WorkerPool<J, R> {
         self.workers.iter_mut().find(|worker| worker.available())
     }
 
-    pub(crate) fn completed(&mut self) -> Vec<R> {
+    pub(crate) fn completed(&mut self) -> Vec<Finished<R>> {
         let mut done = Vec::new();
         for worker in &mut self.workers {
             done.extend(worker.completed());
@@ -383,10 +410,7 @@ impl DiagnosticScheduler {
                 continue;
             };
             let stop = job.stop().clone();
-            if !self.worker.submit(job) {
-                self.documents.release(id);
-                break;
-            }
+            self.worker.submit(job);
             #[cfg(test)]
             self.submitted.push(self.documents.key(id).to_owned());
             self.documents.get_mut(id).in_flight = Some((version, stop));
@@ -395,19 +419,26 @@ impl DiagnosticScheduler {
             return Vec::new();
         }
         let mut responses = Vec::new();
-        for result in self.worker.completed() {
+        for finished in self.worker.completed() {
             // Only the job in flight for a document may publish, not one that
             // was cancelled, even when its version was opened again.
-            let Some(id) = self.documents.find(&result.uri).filter(|&id| {
-                let in_flight = &self.documents.get(id).in_flight;
-                in_flight
-                    .as_ref()
-                    .is_some_and(|(_, stop)| stop.is_same(&result.stop))
-            }) else {
+            let stop = finished
+                .as_ref()
+                .map_or_else(|stop| stop, |result| &result.stop);
+            let in_flight = |&id: &SlotId| {
+                let in_flight = self.documents.get(id).in_flight.as_ref();
+                in_flight.is_some_and(|(_, running)| running.is_same(stop))
+            };
+            let Some(id) = self.documents.ids().find(in_flight) else {
                 continue;
             };
             let document = self.documents.get_mut(id);
             document.in_flight = None;
+            // The next version gets another try.
+            let Ok(result) = finished else {
+                self.documents.release(id);
+                continue;
+            };
             if analysis.document_version(&result.uri) != Some(result.version) {
                 self.documents.release(id);
                 continue;
@@ -526,6 +557,8 @@ pub(crate) struct WorkspaceDiagnosticScheduler {
     index_wait: Option<Instant>,
     /// [`Analysis::sweep_inputs`] of the last planned sweep.
     swept: Option<salp_analysis::SweepInputs>,
+    /// The last project revision whose inputs were compared with `swept`.
+    compared: Option<u64>,
     /// Compare once after the open documents finish. A real sweep still
     /// waits for its ordinary deadline.
     check_after_edit: bool,
@@ -593,14 +626,14 @@ impl WorkspaceDiagnosticScheduler {
         let sweep = self
             .sweep
             .filter(|_| !self.files.has_queued() && self.in_flight.is_empty())
-            .map(|(due, _)| {
-                let due = due.max(resume);
-                // A sweep waiting for the index worker plans anyway once the
-                // wait expires; the worker's completion wakes it sooner.
-                self.index_wait
-                    .map_or(due, |waiting| due.max(waiting + WORKSPACE_INDEX_MAX_WAIT))
-            });
-        queued.into_iter().chain(sweep).min()
+            .map(|(due, _)| due.max(resume));
+        let due = queued.into_iter().chain(sweep).min()?;
+        // Work waiting for the index worker goes on anyway once the wait
+        // expires; the worker's completion wakes it sooner.
+        let waited = self
+            .index_wait
+            .map(|since| since + WORKSPACE_INDEX_MAX_WAIT);
+        Some(waited.map_or(due, |waited| due.max(waited)))
     }
 
     /// Relative paths can be reused by the new project. Clear the old
@@ -817,26 +850,52 @@ impl WorkspaceDiagnosticScheduler {
                 .zip(self.swept.as_ref())
                 .is_some_and(|(inputs, swept)| inputs.same_bedrock_inputs(swept));
             self.swept = inputs;
+            self.compared = Some(analysis.project_revision());
             self.sweep_started = true;
             self.plan_sweep(analysis, scripts_only, encoding, &mut responses);
         }
-        if dispatch {
+        if dispatch && self.compare_inputs(analysis, now) {
             self.dispatch(analysis, deadline, encoding, &mut responses);
         }
         self.collect(analysis, &mut responses, encoding);
         responses
     }
 
+    /// Queued files are checked in the project as it is now. When that has
+    /// other inputs than the last sweep, the next one has to check all files,
+    /// even if an undo brings the old inputs back. `false` while the index for
+    /// the comparison is being built, which those checks need as well.
+    fn compare_inputs(&mut self, analysis: &Analysis, now: Instant) -> bool {
+        let revision = Some(analysis.project_revision());
+        if !self.files.has_queued() || self.swept.is_none() || self.compared == revision {
+            return true;
+        }
+        if !self.index_ready(analysis, now) {
+            return false;
+        }
+        self.index_wait = None;
+        self.compared = revision;
+        if analysis.sweep_inputs() != self.swept {
+            self.swept = None;
+        }
+        true
+    }
+
     /// Whether the sweep may plan: the current revision's project index is
     /// built, or the index worker had [`WORKSPACE_INDEX_MAX_WAIT`] to build
-    /// it, or is gone. Otherwise the worker builds it, and a later poll plans.
+    /// it, or panicked. Otherwise the worker builds it, and a later poll plans.
     fn index_ready(&mut self, analysis: &Analysis, now: Instant) -> bool {
         let revision = analysis.project_revision();
         for attempt in 0..2 {
             let Some(index) = self.index.as_mut() else {
                 return true;
             };
-            for result in index.completed() {
+            for finished in index.completed() {
+                let Ok(result) = finished else {
+                    // Fold on the actor from now on.
+                    self.index = None;
+                    return true;
+                };
                 if self.indexing == Some(result.revision) {
                     self.indexing = None;
                 }
@@ -853,11 +912,7 @@ impl WorkspaceDiagnosticScheduler {
                     // Without a project there is no index to build.
                     return true;
                 };
-                if !index.submit(job) {
-                    // The worker panicked: fold on the actor from now on.
-                    self.index = None;
-                    return true;
-                }
+                index.submit(job);
                 self.indexing = Some(revision);
             }
         }
@@ -866,7 +921,7 @@ impl WorkspaceDiagnosticScheduler {
             return false;
         }
         // The next sweep submits a build of its own revision, even if this
-        // one is still running, or its worker died while building it.
+        // one is still running.
         self.indexing = None;
         true
     }
@@ -916,10 +971,10 @@ impl WorkspaceDiagnosticScheduler {
         self.saturated = false;
         while can_dispatch(deadline) {
             let workers = self.worker.as_mut().expect("enabled");
-            if workers.available().is_none() {
+            let Some(worker) = workers.available() else {
                 self.saturated = true;
                 break;
-            }
+            };
             let Some(id) = self.files.dequeue() else {
                 break;
             };
@@ -934,11 +989,7 @@ impl WorkspaceDiagnosticScheduler {
             #[cfg(test)]
             let uri = job.uri().to_owned();
             let stop = job.stop().clone();
-            let worker = self.worker.as_mut().and_then(WorkerPool::available);
-            if !worker.is_some_and(|worker| worker.submit(job)) {
-                self.files.release(id);
-                break;
-            }
+            worker.submit(job);
             #[cfg(test)]
             self.submitted.push(uri);
             self.files.get_mut(id).in_flight = Some(stop);
@@ -951,19 +1002,27 @@ impl WorkspaceDiagnosticScheduler {
         if !completed.is_empty() {
             self.saturated = false;
         }
-        for result in completed {
+        for finished in completed {
             // Results match their job by its stop, not by path.
+            let stop = finished
+                .as_ref()
+                .map_or_else(|stop| stop, |result| &result.stop);
             let Some(position) = self.in_flight.iter().position(|&id| {
                 self.files
                     .get(id)
                     .in_flight
                     .as_ref()
-                    .is_some_and(|stop| stop.is_same(&result.stop))
+                    .is_some_and(|running| running.is_same(stop))
             }) else {
                 continue;
             };
             let id = self.in_flight.swap_remove(position);
             self.files.get_mut(id).in_flight = None;
+            // The next change of the file or the project gets another try.
+            let Ok(result) = finished else {
+                self.files.release(id);
+                continue;
+            };
             // Findings from before a write are still the best answer for this
             // file until the follow-up sweep replaces them.
             let Some(findings) = result.findings.as_deref() else {
@@ -1245,26 +1304,31 @@ impl SemanticScheduler {
                 return true;
             };
             request.running = Some(job.stop().clone());
-            if !self.worker.submit(job) {
-                request.terminate(&mut responses, -32603, "semantic-token worker disconnected");
-                return false;
-            }
+            self.worker.submit(job);
             full = !self.worker.available();
             true
         });
         // A worker without a thread has its answers already.
         finished.extend(self.worker.completed());
         let mut completed = Vec::new();
-        for result in finished {
+        for finished in finished {
             // The stop names the job, even across a close and reopen with
             // the same version and id.
+            let stop = finished
+                .as_ref()
+                .map_or_else(|stop| stop, |result| &result.stop);
             let Some(i) = self.requests.iter().position(|request| {
                 let running = request.running.as_ref();
-                running.is_some_and(|stop| stop.is_same(&result.stop))
+                running.is_some_and(|running| running.is_same(stop))
             }) else {
                 continue;
             };
             let request = &mut self.requests[i];
+            let Ok(result) = finished else {
+                request.terminate(&mut responses, -32603, "semantic tokens failed");
+                self.requests.remove(i);
+                continue;
+            };
             if analysis.document_version(&request.uri) != Some(result.version) {
                 request.terminate(&mut responses, -32800, "document changed");
                 self.requests.remove(i);
@@ -1699,16 +1763,34 @@ mod tests {
     }
 
     #[test]
-    fn sweeps_stop_waiting_for_an_index_worker_that_never_answers() {
-        fn die(_: IndexJob) -> IndexResult {
-            panic!("index worker died");
-        }
+    fn sweeps_run_without_an_index_worker_that_panicked() {
         let mut analysis = entity_project();
+        let mut scheduler = WorkspaceDiagnosticScheduler::default();
+        scheduler.enable_with_workers(1);
+        let wake = BackgroundWake::default();
+        scheduler.index = Some(Worker::spawn("failing", |_| panic!("test"), wake));
+        for id in ["b", "c"] {
+            redeclare(&mut analysis, &mut scheduler, id);
+            drain(&mut scheduler, &analysis);
+            assert!(scheduler.index.is_none());
+            assert_eq!(scheduler.take_submitted().len(), 1);
+        }
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn sweeps_stop_waiting_for_an_index_worker_that_never_answers() {
+        fn hang(_: IndexJob) -> IndexResult {
+            loop {
+                std::thread::park();
+            }
+        }
+        let analysis = entity_project();
         let mut scheduler = WorkspaceDiagnosticScheduler::default();
         scheduler.enable_with_workers(1);
         scheduler.index = Some(Worker::spawn(
             "salp-lsp-test-index",
-            die,
+            hang,
             scheduler.wake.clone(),
         ));
         scheduler.poll(&analysis, true, true, None, Encoding::Value);
@@ -1719,13 +1801,96 @@ mod tests {
         drain(&mut scheduler, &analysis);
         assert_eq!(scheduler.take_submitted().len(), 1);
         assert_eq!(scheduler.indexed, None);
-        // The next sweep finds the worker gone and plans without waiting.
-        redeclare(&mut analysis, &mut scheduler, "b");
-        scheduler.poll(&analysis, true, true, None, Encoding::Value);
-        assert!(scheduler.index.is_none());
-        assert!(scheduler.sweep.is_none(), "planned in the same poll");
+    }
+
+    #[test]
+    fn an_undo_during_a_sweep_checks_all_files_again() {
+        let mut analysis = entity_project();
+        let other = "BP/functions/a.mcfunction";
+        analysis.apply_workspace_file_change(other, Some("say a"), None);
+        analysis.commit_project(None);
+        let mut scheduler = WorkspaceDiagnosticScheduler::default();
+        scheduler.enable_with_workers(1);
         drain(&mut scheduler, &analysis);
-        assert_eq!(scheduler.take_submitted().len(), 1, "the sweep ran");
+        scheduler.take_submitted();
+        // A file still queued is checked against the renamed entity.
+        scheduler.file_changed(other);
+        redeclare(&mut analysis, &mut scheduler, "b");
+        let limit = Instant::now() + Duration::from_secs(10);
+        while scheduler.queued_and_in_flight() != (0, 0) && Instant::now() < limit {
+            scheduler.poll(&analysis, false, true, None, Encoding::Value);
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        assert_eq!(scheduler.take_submitted().len(), 1);
+        redeclare(&mut analysis, &mut scheduler, "a");
+        drain(&mut scheduler, &analysis);
+        assert_eq!(scheduler.take_submitted().len(), 2);
+    }
+
+    /// Poll until nothing is left to do, or for five seconds.
+    fn settle(mut is_busy: impl FnMut() -> bool) {
+        let limit = Instant::now() + Duration::from_secs(5);
+        while is_busy() && Instant::now() < limit {
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    }
+
+    #[test]
+    fn a_panic_ends_the_check_of_that_version_only() {
+        let mut analysis = Analysis::try_new().unwrap();
+        let uri = "file:///a.molang";
+        let mut scheduler = DiagnosticScheduler::new(BackgroundWake::default());
+        scheduler.worker = Worker::spawn("failing", |_| panic!("test"), BackgroundWake::default());
+        for version in 1..3 {
+            analysis.open_document(uri.into(), "molang".into(), version, "1".into(), true);
+            scheduler.schedule_immediate(uri.into(), version);
+            settle(|| {
+                let now = Instant::now();
+                scheduler.poll(&analysis, false, true, None, now, Encoding::Value);
+                scheduler.has_work()
+            });
+            assert!(!scheduler.has_work());
+            assert_eq!(scheduler.take_submitted(), [uri]);
+        }
+    }
+
+    #[test]
+    fn a_panic_leaves_the_next_sweep_to_run() {
+        let mut analysis = entity_project();
+        let mut scheduler = WorkspaceDiagnosticScheduler::default();
+        scheduler.enable_with_workers(1);
+        let wake = BackgroundWake::default();
+        scheduler.worker = Some(WorkerPool::spawn("failing", |_| panic!("test"), 1, wake));
+        for id in ["b", "c"] {
+            redeclare(&mut analysis, &mut scheduler, id);
+            settle(|| {
+                scheduler.poll(&analysis, true, true, None, Encoding::Value);
+                scheduler.has_work()
+            });
+            assert!(!scheduler.has_work());
+            assert_eq!(scheduler.take_submitted().len(), 1);
+        }
+    }
+
+    #[test]
+    fn a_panic_answers_the_token_request_with_an_error() {
+        let mut analysis = Analysis::try_new().unwrap();
+        let uri = "file:///a.molang";
+        analysis.open_document(uri.into(), "molang".into(), 1, "1".into(), true);
+        let mut scheduler = SemanticScheduler::new(BackgroundWake::default());
+        scheduler.worker = Worker::spawn("failing", |_| panic!("test"), BackgroundWake::default());
+        for id in 1..3 {
+            let id = serde_json::json!(id);
+            scheduler.schedule(id.clone(), uri.into(), 1, None, None, Instant::now());
+            let mut errors = Vec::new();
+            settle(|| {
+                errors.extend(scheduler.poll(&analysis, false, None).0);
+                scheduler.has_work()
+            });
+            assert!(!scheduler.has_work());
+            assert_eq!(errors.len(), 1);
+            assert_eq!(errors[0]["id"], id);
+        }
     }
 
     #[test]

@@ -9,7 +9,8 @@ import {
 /**
  * In production, workers read the hashed catalog directly from Cache Storage.
  * A Web Lock coalesces misses across workers. Without those APIs, the page
- * still offers each worker a transferable copy from its own fetch.
+ * still offers each worker a transferable copy from its own fetch. When the
+ * storage does not keep the catalog, the page gets it from whoever fetched it.
  */
 export const BEDROCK_DATA_MESSAGE = 'salp/bedrock-data' as const
 export const BEDROCK_CACHE_NAME = BEDROCK_ASSET_CACHE
@@ -26,6 +27,27 @@ let dataServer: string | undefined
 // The promise itself owns the result and identifies the current attempt.
 let shared: Promise<Uint8Array> | undefined
 let receiverInstalled = false
+let storageFailed = false
+let handover: BroadcastChannel | undefined
+
+/** The URL carries the hash of the catalog, so another build in another tab does not listen. */
+const openHandover = () => new BroadcastChannel(bedrockDataUrl)
+
+function handOver(bytes: Uint8Array): void {
+  storageFailed = true
+  const channel = openHandover()
+  channel.postMessage(bytes)
+  channel.close()
+}
+
+function acceptHandover(): void {
+  if (handover) return
+  handover = openHandover()
+  handover.onmessage = (event: MessageEvent<Uint8Array>) => {
+    storageFailed = true
+    provideSharedBedrockBytes(event.data)
+  }
+}
 
 export function isBedrockDataMessage(data: unknown): data is BedrockDataMessage {
   return (
@@ -58,12 +80,13 @@ async function fetchUnderLock(): Promise<Uint8Array> {
   // Production web + Vitest stubs use Cache Storage. Vite development bypasses
   // stable asset keys after rebuilds; Tauri uses its native asset / HTTP cache.
   if (canUseCacheStorage()) {
-    const { bytes } = await loadDurableAsset({
+    const { bytes, stored } = await loadDurableAsset({
       cacheName: BEDROCK_CACHE_NAME,
       url: bedrockDataUrl,
       lockName: BEDROCK_FETCH_LOCK,
       contentType: 'application/octet-stream'
     })
+    if (!stored) handOver(bytes)
     return bytes
   }
   const run = async () => {
@@ -104,6 +127,7 @@ export function loadSharedBedrockBytes(): Promise<Uint8Array> {
 function workersShareStorage(): boolean {
   return (
     !dataServer &&
+    !storageFailed &&
     canUseCacheStorage() &&
     typeof navigator !== 'undefined' &&
     !!navigator.locks?.request
@@ -136,7 +160,10 @@ export function nameDataServer(worker: Worker): void {
 /** Main thread: push a transferable catalog copy into a newly spawned worker. */
 export function deliverBedrockDataToWorker(worker: Worker): void {
   if (dataServer) return nameDataServer(worker)
-  if (workersShareStorage()) return
+  if (workersShareStorage()) {
+    acceptHandover()
+    return
+  }
   void cloneBedrockBufferForTransfer()
     .then(buffer => {
       try {
@@ -178,6 +205,9 @@ export function installWorkerBedrockDataReceiver(): void {
 export async function resetBedrockDataShare(options?: { clearCache?: boolean }): Promise<void> {
   shared = undefined
   dataServer = undefined
+  storageFailed = false
+  handover?.close()
+  handover = undefined
   if (options?.clearCache) {
     await deleteDurableCache(BEDROCK_CACHE_NAME)
   }

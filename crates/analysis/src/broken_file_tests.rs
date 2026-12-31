@@ -199,3 +199,28 @@ fn closing_a_broken_file_and_a_change_on_disk_end_what_was_kept() {
     editor.replace("{}", "{ }");
     assert!(editor.rule_misses_the_cow());
 }
+
+/// Previews keep the blocks too.
+#[test]
+fn the_block_library_keeps_the_last_valid_blocks() {
+    let mut analysis = Analysis::try_new().unwrap();
+    let path = "RP/blocks.json";
+    let text = r#"{"demo:lamp":{"textures":"lamp"}}"#;
+    let project = crate::tests::test_snapshot(ROOT, &[(path, text)]);
+    analysis.install_project(project).unwrap();
+    analysis.open_document(uri(path), "json".into(), 1, text.into(), false);
+    let end = Some(((0, 32), (0, 33)));
+    let change = DocumentContentChange {
+        range: end,
+        text: String::new(),
+    };
+    let change = analysis
+        .prepare_document_change(&uri(path), 2, vec![change])
+        .unwrap();
+    assert!(analysis.apply_document_change(change, false));
+    let layer = analysis.pack_layer().unwrap();
+    let (library, _) = salp_bedrock::Layers::new(Some(&layer), None).world_blocks();
+    let lamp = library.block("demo:lamp").expect("the last valid block");
+    assert_eq!(lamp.texture.as_deref(), Some("lamp"));
+    assert!(library.diagnostics.iter().all(|found| found.source != path));
+}

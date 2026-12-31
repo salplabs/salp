@@ -1,5 +1,6 @@
 import { Matrix4 } from '@salplabs/scene'
-import { openBillboardSurface, type BillboardSurface } from '@salplabs/pyrosome/billboards'
+import type { BillboardSurface } from '@salplabs/pyrosome/billboards'
+import { openBillboardSurface } from '@salplabs/pyrosome/billboardSurface'
 import { VisualPreviewError } from '~/workbench/agent/visualToolkit'
 import {
   ParticleDrawList,

@@ -137,11 +137,6 @@ export function Toolbar(props: ToolbarProps) {
   return root
 }
 
-/** Resets toolbar membership for content that opens from a toolbar, like a popover's body. */
-export function ToolbarBoundary(props: { children: JSX.Element }) {
-  return <ToolbarItems value={null}>{props.children}</ToolbarItems>
-}
-
 export const TOOLBAR_BUTTON_PROPS = ownProps(
   ...'variant tone size label loading loadingLabel loadingIcon icon square block active class'.split(
     ' '

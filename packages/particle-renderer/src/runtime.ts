@@ -426,11 +426,6 @@ export class ParticleRuntime {
     })
   }
 
-  /** Current requested position of a host clock, if it has been advanced. */
-  getClockTime(clock: ParticleClock): number | undefined {
-    return this.#clockStates.get(clock)?.time
-  }
-
   #linkChildEffect(parent: ParticleEffectInstance, child: ParticleEffectInstance, start: number) {
     const children = this.#childEffects.get(parent) ?? new Set<ParticleEffectInstance>()
     children.add(child)

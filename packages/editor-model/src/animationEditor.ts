@@ -584,24 +584,6 @@ export function setPoseKeyframesWithResult(
   }
 }
 
-/**
- * Insert or replace vector keyframes at `time` for the given poses.
- * Preserves Molang / object keys at other timestamps and bone extras. Callers
- * can restrict the write to one channel and materialize Bedrock's neutral
- * start key for delayed editor-authored keys.
- */
-export function setPoseKeyframes(
-  clip: AnimationClip,
-  time: number,
-  poses: Record<string, BonePose>,
-  options?: {
-    channels?: readonly (keyof BonePose)[]
-    materializeStart?: boolean
-  }
-): AnimationClip {
-  return setPoseKeyframesWithResult(clip, time, poses, options).clip
-}
-
 /** Collect sorted keyframe timestamps from all bone channels in a clip. */
 export function keyframeTimesFromClip(clip: AnimationClip): number[] {
   const times = new Set<number>()

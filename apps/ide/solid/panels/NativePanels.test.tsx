@@ -282,7 +282,8 @@ function fixture(configure?: (state: State, scm: SourceControl) => void) {
   }
   return { panels, sourceControl, agent, update }
 }
-const latePart = <T,>(part: T) => Object.assign(() => part, { load: async () => part })
+const latePart = <T,>(part: T) =>
+  Object.assign(() => part, { error: () => null, load: async () => part, show() {} })
 function mount(pane: NativePanelId, configure?: Parameters<typeof fixture>[0]) {
   const test = fixture(configure)
   const [request, focus] = createSignal<SidebarHost['focusRequest']>(null)
@@ -319,6 +320,17 @@ describe('lazy panels', () => {
     fail = false
     fireEvent.click(view.getByRole('button', { name: 'Try again' }))
     await waitFor(() => expect(view.getByText('ready')).toBeDefined())
+    view.unmount()
+  })
+  it.each(['agent', 'worlds'] as const)('offers to load %s again after a failure', pane => {
+    const show = vi.fn()
+    const failed = Object.assign(() => null, { error: () => 'offline', show })
+    const view = render(() => (
+      <NativePanels pane={pane} panels={{ [pane]: failed } as unknown as Panels} />
+    ))
+    expect(view.getByText('offline')).toBeDefined()
+    fireEvent.click(view.getByRole('button', { name: 'Try again' }))
+    expect(show).toHaveBeenCalledOnce()
     view.unmount()
   })
 })

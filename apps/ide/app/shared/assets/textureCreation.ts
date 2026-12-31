@@ -3,7 +3,7 @@ import { normalizeDocumentPath } from '~/workbench/editor/documentIdentity'
 import { Jsonc, appendJsoncObjectProperty } from '@salplabs/json-source'
 import {
   TEXTURE_EXTENSIONS,
-  normalizedPackRoot,
+  resourcePackRoot,
   relativeToRoot,
   splitTextureFileName,
   textureCreateTargetForDirectory,
@@ -137,7 +137,7 @@ export function normalizeTextureCreateInput(
   const target = {
     ...input.target,
     directory: normalizeProjectPath(input.target.directory),
-    resourceRoot: normalizedPackRoot(input.target.resourceRoot, 'RP')
+    resourceRoot: resourcePackRoot(input.target.resourceRoot)
   }
   const directory = normalizeProjectPath(input.directory ?? target.directory)
   const stem = normalizeStem(input.name)
@@ -343,7 +343,7 @@ export async function createBlankTextureSetMapBytes(
   return encodeImageBytes(texturePath, blankImageData(width, height, fill))
 }
 
-export function createAtlasSource(mode: 'item' | 'block', resourcePackName: string): string {
+function createAtlasSource(mode: 'item' | 'block', resourcePackName: string): string {
   const document =
     mode === 'item'
       ? {

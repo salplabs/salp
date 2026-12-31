@@ -1,4 +1,4 @@
-import type { Accessor } from '@solidjs/signals'
+import type { LatePart } from '~/runtime/latePart'
 import type { Notifications } from '../notifications'
 import type { AgentView } from '../agent/agentView'
 import type { Notices } from '../notices'
@@ -18,7 +18,7 @@ type WorkbenchPage = ReturnType<typeof useIdeIndexPage>
 export type SessionContext = {
   notices: Notices
   notifications: Notifications
-  agent: Accessor<AgentView | null>
+  agent: LatePart<AgentView>
   windows: Windows
   page: WorkbenchPage
   host: WorkbenchHostController

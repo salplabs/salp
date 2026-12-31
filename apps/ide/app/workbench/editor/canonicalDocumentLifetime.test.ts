@@ -31,7 +31,8 @@ it('does not republish a pending canonical document after activation clear', asy
     await vi.waitFor(() => expect(finish).toBeTypeOf('function'))
     const clearing = documents.clear()
     finish('{"late":true}')
-    await Promise.allSettled([editing, clearing])
+    const [late] = await Promise.allSettled([editing, clearing])
+    expect(late).toMatchObject({ status: 'rejected', reason: { name: 'AbortError' } })
     expect(publishOverlay).not.toHaveBeenCalled()
     expect(documents.files()).toEqual([])
 

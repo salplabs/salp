@@ -29,9 +29,11 @@ afterEach(() => {
   panes.length = 0
 })
 
+/** As in the app, commands read the tabs from plain state, which is published a little later. */
 function openGroup(first: IdeTab) {
   const [tab, show] = createSignal<IdeTab | null>(first)
-  const [open, setOpen] = createSignal<readonly IdeTab[]>([FILE, TEXTURE, MODEL, PARTICLE])
+  let open: readonly IdeTab[] = [FILE, TEXTURE, MODEL, PARTICLE]
+  const [published, publish] = createSignal(open)
   let studios: readonly GroupStudio[] = []
   const active = createRoot(stop => {
     dispose = stop
@@ -43,9 +45,10 @@ function openGroup(first: IdeTab) {
       services: null,
       actions: null,
       tabHost: {} as never,
-      currentTabs: open,
+      tabIds: () => published().map(tab => tab.id),
+      currentTabs: () => open,
       isCurrentTab: current => current === tab(),
-      isOpenTab: current => open().includes(current),
+      isOpenTab: current => open.includes(current),
       binding: {
         elements: () => null,
         showPane() {},
@@ -62,7 +65,7 @@ function openGroup(first: IdeTab) {
       flush()
     },
     close(closed: IdeTab) {
-      setOpen(open().filter(tab => tab !== closed))
+      publish((open = open.filter(tab => tab !== closed)))
       flush()
     },
     kept: () => studios.map(studio => studio.id),

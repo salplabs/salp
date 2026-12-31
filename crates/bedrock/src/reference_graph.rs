@@ -14,8 +14,8 @@ use crate::pack_spider::{LightningStore, PackSpiderGraph};
 /// PackSpider's one-hop edges in both directions. Outgoing edges are the
 /// retained [`PackSpiderGraph`] itself; this adds the transpose as a
 /// compressed-sparse-row table over the same node ids, so nothing is
-/// renumbered or copied. Node ids: indexed files are store slots (path
-/// order), then the paths edges name that the store holds no entry for.
+/// renumbered or copied. Node ids: indexed files by their rank in path
+/// order, then the paths edges name that the store holds no entry for.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct ReferenceGraph {
     edges: Arc<PackSpiderGraph>,

@@ -16,8 +16,8 @@ export type TextureCreateDraft = TextureCreateTarget & {
   extension?: TextureExtension
 }
 
-export function normalizedPackRoot(root: string | undefined, fallback: string): string {
-  return normalizeProjectPath(root || fallback)
+export function resourcePackRoot(root: string | undefined): string {
+  return normalizeProjectPath(root || 'RP')
 }
 
 export function relativeToRoot(path: string, root: string): string | null {
@@ -36,7 +36,7 @@ export function textureCreateTargetForDirectory(
   directory: string,
   packRoots: Record<string, string> = {}
 ): TextureCreateTarget {
-  const resourceRoot = normalizedPackRoot(packRoots.resourcePack, 'RP')
+  const resourceRoot = resourcePackRoot(packRoots.resourcePack)
   const normalizedDirectory = normalizeProjectPath(directory)
   const relative = relativeToRoot(normalizedDirectory, resourceRoot)
   const segments = relative?.split('/').filter(Boolean) ?? []

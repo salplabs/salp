@@ -113,7 +113,7 @@ function firstNonSpace(source: TransformerSource): number {
 }
 
 /** The reported offsets still describe `source` (it has not changed since). */
-export function transformerCommentMatches(
+function transformerCommentMatches(
   source: TransformerSource,
   comment: TransformerCommentSource | null
 ): boolean {

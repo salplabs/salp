@@ -38,8 +38,8 @@ struct Document {
     validation: Word,
 }
 
-/// A chunk, decoded and validated once.
-type Loaded = OnceLock<Result<Arc<Chunk>, String>>;
+/// A chunk, once it is decoded and validated.
+type Loaded = OnceLock<Arc<Chunk>>;
 
 /// Chunk names and the documents, by key.
 type Index = (Box<[Box<str>]>, Box<[Document]>);
@@ -54,12 +54,25 @@ pub(crate) struct SchemaBundle {
     documents: Box<[Document]>,
     /// Each chunk's bytes, fetched when the chunk first loads: reading them
     /// decompresses their bundle section.
-    sources: Box<[OnceLock<Result<Bytes, String>>]>,
+    sources: Box<[OnceLock<Bytes>]>,
     fetch: Box<Fetch>,
     chunks: Box<[Loaded]>,
     /// The process's own bundle, kept until the process ends: only its
     /// chunks may back nodes shared across validators.
     process: bool,
+}
+
+/// The value of `slot`, which `load` makes. A failure is not kept, so the next
+/// call tries again.
+fn load_once<T: Clone>(
+    slot: &OnceLock<T>,
+    load: impl FnOnce() -> Result<T, String>,
+) -> Result<T, String> {
+    if let Some(value) = slot.get() {
+        return Ok(value.clone());
+    }
+    let value = load()?;
+    Ok(slot.get_or_init(|| value).clone())
 }
 
 impl std::fmt::Debug for SchemaBundle {
@@ -94,9 +107,9 @@ impl SchemaBundle {
 
     /// Chunk `at`'s bytes, fetched once.
     fn source(&self, at: usize) -> Result<Bytes, String> {
-        self.sources[at]
-            .get_or_init(|| (self.fetch)(&chunk_path(&self.names[at])))
-            .clone()
+        load_once(&self.sources[at], || {
+            (self.fetch)(&chunk_path(&self.names[at]))
+        })
     }
 
     /// This bundle as the process's own, which is never dropped.
@@ -108,7 +121,7 @@ impl SchemaBundle {
     /// Chunk `at`, if a document loaded it.
     #[cfg(any(test, feature = "compile"))]
     pub(crate) fn bundled(&self, at: usize) -> Option<&Chunk> {
-        self.chunks[at].get()?.as_deref().ok()
+        self.chunks[at].get().map(|chunk| &**chunk)
     }
 
     #[cfg(any(test, feature = "compile"))]
@@ -191,31 +204,24 @@ impl SchemaBundle {
     /// bundle compiler) decoded in full, so loading checks only what keeps
     /// reads memory-safe.
     fn chunk(&self, at: usize) -> Result<Arc<Chunk>, String> {
-        self.chunks[at]
-            .get_or_init(|| {
-                let links = if at == 0 {
-                    Vec::new()
-                } else {
-                    vec![self.chunk(0)?]
-                };
-                Chunk::load(self.source(at)?, links)
-                    .map(|mut chunk| {
-                        if self.process {
-                            chunk.mark_bundled(at as u32);
-                        }
-                        Arc::new(chunk)
-                    })
-                    .map_err(|error| format!("{}: {error}", chunk_path(&self.names[at])))
-            })
-            .clone()
+        load_once(&self.chunks[at], || {
+            let links = if at == 0 {
+                Vec::new()
+            } else {
+                vec![self.chunk(0)?]
+            };
+            let mut chunk = Chunk::load(self.source(at)?, links)
+                .map_err(|error| format!("{}: {error}", chunk_path(&self.names[at])))?;
+            if self.process {
+                chunk.mark_bundled(at as u32);
+            }
+            Ok(Arc::new(chunk))
+        })
     }
 
     /// The chunk of this bundle that `chunk` is.
     pub(crate) fn same_chunk(&self, chunk: &Chunk) -> Option<&Chunk> {
-        let found = &**self.chunks[chunk.bundle_place()? as usize]
-            .get()?
-            .as_ref()
-            .ok()?;
+        let found = &**self.chunks[chunk.bundle_place()? as usize].get()?;
         std::ptr::eq(found, chunk).then_some(found)
     }
 

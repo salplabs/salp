@@ -12,7 +12,8 @@ import {
 
 type Connector = JigsawGraph['templates'][number]['connectors'][number]
 
-export function inspectorFixture(openSet = false) {
+/** With `isStale`, the graph only follows the files on `refresh`, as it does while Rust reads them. */
+export function inspectorFixture(openSet = false, isStale = false) {
   const structurePath = 'BP/worldgen/structures/demo.json',
     setPath = 'BP/worldgen/structure_sets/demo.json',
     poolPath = 'BP/worldgen/template_pools/demo.json',
@@ -171,7 +172,9 @@ export function inspectorFixture(openSet = false) {
     }
     createEffect(
       () => files.linkedRevision(),
-      () => untrack(refresh)
+      () => {
+        if (!isStale) untrack(refresh)
+      }
     )
     const resource = {
       value: {

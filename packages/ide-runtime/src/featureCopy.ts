@@ -155,7 +155,7 @@ export function projectFeatureSource(
  * so comments, formatting and member order stay as written. Null for a text
  * that is not JSON.
  */
-export function rewriteJsoncStrings(
+function rewriteJsoncStrings(
   file: Jsonc,
   rewrite: (value: string) => string,
   /** Pointers whose keys and values, and everything inside them, stay as written. */

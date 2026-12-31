@@ -16,6 +16,7 @@ pub(crate) fn indexing_catalog() -> Option<&'static crate::BedrockCatalog> {
         return Some(catalog);
     }
     let catalog = crate::BedrockCatalog::bundled().ok()?;
+    crate::BedrockCatalog::load_index_graphs().ok()?;
     Some(CATALOG.get_or_init(|| catalog))
 }
 

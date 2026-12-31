@@ -346,3 +346,22 @@ it('keeps a connector name the pack uses and adds the namespace to a new one', (
     f.dispose()
   }
 })
+
+it('removes both biomes in a row, also before the graph follows', async () => {
+  const f = inspectorFixture(false, true)
+  const view = render(() => <JigsawInspector editor={f.editor} onOpen={vi.fn()} />)
+  const biomes = () => JSON.parse(f.source(f.structurePath))['minecraft:jigsaw'].biome_filters
+  try {
+    fireEvent.click(await view.findByRole('button', { name: 'Remove forest' }))
+    await waitFor(() => expect(JSON.stringify(biomes())).not.toContain('forest'))
+    await waitFor(() => expect(f.editor.busy[0]()).toBe(false))
+    await new Promise(resolve => setTimeout(resolve, 20))
+    flush()
+    fireEvent.click(view.getByRole('button', { name: 'Remove plains' }))
+    await waitFor(() => expect(JSON.stringify(biomes() ?? null)).not.toContain('plains'))
+    expect(JSON.stringify(biomes() ?? null)).not.toContain('forest')
+  } finally {
+    view.unmount()
+    f.dispose()
+  }
+})

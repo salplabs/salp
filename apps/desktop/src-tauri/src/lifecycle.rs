@@ -48,6 +48,7 @@ impl CloseGuard {
     }
 
     /// The window that registered this guard is gone; the next one registers anew.
+    #[cfg(any(target_os = "macos", test))]
     pub fn reset(&self) {
         self.ready.store(false, Ordering::SeqCst);
         self.pending.store(false, Ordering::SeqCst);

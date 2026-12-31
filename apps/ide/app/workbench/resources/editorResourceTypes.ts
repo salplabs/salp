@@ -364,6 +364,8 @@ export type DocumentResourceOptions<T> = {
    * of a never-observed file instead of failing; otherwise it fails the revert.
    */
   optional?: boolean
+  /** An empty text is fine even where the format needs a value. So it is for `optional` files. */
+  allowEmpty?: boolean
 }
 
 export type ProjectDocumentResourceOptions<T> = {
@@ -380,6 +382,8 @@ export type ProjectDocumentResourceOptions<T> = {
   revert?: () => Promise<string | undefined>
   /** The file may not exist yet; see `DocumentResourceOptions.optional`. */
   optional?: boolean
+  /** An empty text is fine; see `DocumentResourceOptions.allowEmpty`. */
+  allowEmpty?: boolean
   services?: Pick<
     ProjectResourceServices,
     'previewEdit' | 'publishOverlay' | 'saveText' | 'readExternalText'

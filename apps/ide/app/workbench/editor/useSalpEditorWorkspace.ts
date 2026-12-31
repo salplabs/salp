@@ -1,3 +1,4 @@
+import { ReportedSaveError } from '~/utils/reportSave'
 import type { DraftSource } from '@salplabs/ide-runtime/protocol'
 import { whenSettled } from '~/runtime/settled'
 import {
@@ -184,11 +185,11 @@ export function useSalpEditorWorkspace(
         captured.publishBinaryOverlay?.(path, bytes, dirty),
       saveText: async (path: string, source: string) => {
         const saved = await captured.saveText(path, source)
-        if (saved === false) throw new Error(`Could not save ${path}.`)
+        if (saved === false) throw new ReportedSaveError(`Could not save ${path}.`)
       },
       saveBytes: async (path: string, bytes: Uint8Array) => {
         const saved = await captured.saveBytes(path, bytes)
-        if (saved === false) throw new Error(`Could not save ${path}.`)
+        if (saved === false) throw new ReportedSaveError(`Could not save ${path}.`)
       },
       createText: async (path: string, source: string) => {
         const context = captured.projectResourceServices
@@ -345,13 +346,13 @@ export function useSalpEditorWorkspace(
     }
   })
   // Presentation-provided service changes reconcile normally; canonical clear
-  // and project-selection commands use the explicit event path above.
+  // and project-selection commands use the explicit event path above. Not deferred:
+  // after a switch the project can arrive between this mount and the first run.
   createEffect(
     () => [props.documents, props.projectResourceServices] as const,
     () => {
       synchronizeActivation()
-    },
-    { defer: true }
+    }
   )
 
   // The runtime session fills these imperative group handles. Keep them non-reactive.

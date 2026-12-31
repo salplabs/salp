@@ -376,6 +376,21 @@ fn escaped_keys_are_found_in_file_order_and_leave_no_parse() {
     assert_eq!(parses_held(&db, input), 0);
 }
 
+#[test]
+fn a_layer_leaves_no_parse_of_closed_files() {
+    let files = [
+        ("RP/blocks.json", r#"{"demo:a":{"textures":"a"}}"#),
+        ("RP/models/a.geo.json", r#"{"minecraft:geometry":[]}"#),
+    ];
+    let mut analysis = crate::Analysis::try_new().unwrap();
+    analysis
+        .install_project(crate::tests::test_snapshot(ROOT, &files))
+        .unwrap();
+    analysis.pack_layer().unwrap();
+    let input = analysis.project.as_ref().unwrap().input;
+    assert_eq!(parses_held(&analysis.db, input), 0);
+}
+
 /// How many files the database keeps a parse of.
 fn parses_held(db: &SalpDatabase, input: ProjectWorkspaceInput) -> usize {
     let files = input.files(db).iter();

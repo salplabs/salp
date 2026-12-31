@@ -58,6 +58,7 @@
 | Architecture, ownership and verification policy | `docs/architecture.md`, `crates/README.md`, `.github/workflows/ci.yml` |
 | Service API contracts | `crates/protocol/src/lib.rs`, `crates/protocol/src/service.rs` |
 | Catalog policy | `docs/catalog-policy.md` |
+| Speed and size: goals, how to measure, limits | `docs/backend-performance.md`, `docs/ui-performance.md` |
 | Security | `SECURITY.md` |
 | Release process | `docs/cli-release.md`, `.github/workflows/release.yml` |
 | App and Solid rules | `docs/ide.md`, `docs/solid-frontend.md` |

@@ -11,6 +11,8 @@ export function useJigsawJson(scope: InspectorScope) {
   })
   return createMemo(async () => {
     const current = path()
+    // The files say it first; the graph follows later, or alone if the disk changed.
+    void scope.editor.fileRevision()
     void scope.editor.assembly()
     if (!current) return null
     const raw = await scope.editor.readJson(current)

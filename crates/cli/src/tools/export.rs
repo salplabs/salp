@@ -73,7 +73,7 @@ pub struct ExportArgs {
     pub folder: Option<String>,
 }
 
-pub async fn run(args: ExportArgs) -> Result<()> {
+pub async fn run(mut args: ExportArgs) -> Result<()> {
     let project = project_root(&args.config)?;
     if !args.watch {
         return export(&args, &project, &mut Vec::new()).await;
@@ -110,6 +110,10 @@ pub async fn run(args: ExportArgs) -> Result<()> {
         let mut changed = Vec::new();
         let result = export(&args, &project, &mut changed).await;
         let failed = result.is_err();
+        // `--no-cache` distrusts earlier runs, not the export just made. An
+        // event can name a file that didn't change since, such as one written
+        // right before the watcher started, and must not use up a version.
+        args.no_cache &= failed;
         if let Err(error) = result {
             if args.json {
                 super::report::failure(COMMAND, &error)?;
@@ -339,7 +343,7 @@ impl Setup {
         project: &ProjectRoot,
     ) -> Option<ArchiveKey> {
         let settings = &plan.settings;
-        if args.versions.history().is_none() || args.no_cache {
+        if args.versions.history().is_none() {
             return None;
         }
         Some(ArchiveKey {
@@ -429,9 +433,13 @@ impl Setup {
                         }
                         None => Some(Vec::new()),
                     };
-                    let previous = records
-                        .previous(&plan.destination, &key, world.as_deref())
-                        .await;
+                    let previous = if args.no_cache {
+                        None
+                    } else {
+                        records
+                            .previous(&plan.destination, &key, world.as_deref())
+                            .await
+                    };
                     Some(Reuse {
                         key,
                         world,
@@ -765,8 +773,7 @@ impl Setup {
             }
         }
         // Each version gets a new name; drop the archives the last export here
-        // wrote, unless something changed them since. `--no-cache` exports too,
-        // which are never reused.
+        // wrote, unless something changed them since.
         if plan.versioned {
             let archives = written
                 .iter()

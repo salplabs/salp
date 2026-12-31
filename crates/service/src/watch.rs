@@ -362,7 +362,7 @@ fn report_event(event: &notify::Result<notify::Event>, root: &Path, sources: &Wo
 ///
 /// Reads (inotify reports opens and closes) never change sources; counting
 /// them would make every build trigger the next one. When the watcher missed
-/// events (a queue overflow), it records `root`, which rebuilds everything.
+/// events (a queue overflow, an error), it records `root`, which rebuilds everything.
 fn collect_event(
     event: notify::Result<notify::Event>,
     root: &Path,
@@ -381,7 +381,8 @@ fn collect_event(
         Err(err) => {
             // Unlike `eprintln!`, this doesn't panic when nobody reads it.
             let _ = writeln!(std::io::stderr(), "watch warning: {err}");
-            false
+            paths.push(root.to_owned());
+            true
         }
     }
 }
@@ -500,6 +501,17 @@ mod tests {
         let relative = relative_utf8_path(&paths[0], root).unwrap();
         assert!(is_relevant(&paths[0], root, &[]));
         assert_eq!(relative, "");
+    }
+
+    /// Such as a new folder on Linux once the limit of watched folders is
+    /// reached: what happens in it goes unseen.
+    #[test]
+    fn a_failing_watcher_rebuilds_the_whole_project() {
+        let root = Path::new("/project");
+        let mut paths = Vec::new();
+        let failure = notify::Error::new(notify::ErrorKind::MaxFilesWatch);
+        assert!(collect_event(Err(failure), root, &mut paths));
+        assert_eq!(paths, [root]);
     }
 
     #[test]

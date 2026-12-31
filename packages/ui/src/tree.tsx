@@ -2,19 +2,13 @@ import { createContext, createMemo, For, omit, Show, untrack, useContext } from 
 import type { JSX } from '@solidjs/web'
 import { Icon, Mark, Spinner, type IconProps } from './primitives'
 import { TOOLBAR_BUTTON_PROPS, toolbarButton, type ToolbarButtonProps } from './toolbar'
-import {
-  VirtualTree,
-  type VirtualTreeHandle,
-  type VirtualTreeProps,
-  type VirtualTreeRow
-} from './virtual-tree'
+import { VirtualTree, type VirtualTreeHandle, type VirtualTreeProps } from './virtual-tree'
 import { treeStyles as t } from './tree.styles'
 import { HOVER_ACTIONS_CLASS, HOVER_SCOPE_CLASS } from './hover-actions'
 import { classes } from './classes'
 
 export type TreeProps<T> = VirtualTreeProps<T>
 export type TreeHandle<T> = VirtualTreeHandle<T>
-export type TreeRenderContext<T> = VirtualTreeRow<T>
 
 /** Shared visual tree over the windowed keyboard and selection engine. */
 export function Tree<T>(props: TreeProps<T>) {
@@ -194,14 +188,14 @@ function withSlot(read: () => JSX.Element, wrap: (content: JSX.Element) => JSX.E
   return content ? wrap(content) : undefined
 }
 
-export function TreeIndent(props: { depth: number; step?: number; class?: JSX.ClassValue }) {
+export function TreeIndent(props: { depth: number; step?: number }) {
   const depth = () => (Number.isFinite(props.depth) ? Math.max(0, Math.floor(props.depth)) : 0)
   const step = () => (Number.isFinite(props.step) ? Math.max(1, props.step!) : 12)
   return (
     <span
       aria-hidden="true"
       data-slot="indent"
-      class={classes(t.indent, props.class)}
+      class={/*@static*/ t.indent}
       style={{
         width: `${depth() * step()}px`,
         'background-position-x': `${step() / 2 + 2}px`,
@@ -215,17 +209,15 @@ export function TreeIndicator(props: {
   state?: TreeTwistie
   directory?: boolean
   expanded?: boolean
-  loading?: boolean
-  class?: JSX.ClassValue
 }) {
-  const state = () => (props.loading ? 'loading' : (props.state ?? twistieOf(props)))
+  const state = () => props.state ?? twistieOf(props)
   return (
     <span
       aria-hidden="true"
       data-slot="indicator"
       data-sidebar-twistie=""
       data-state={state()}
-      class={classes(t.indicator, props.class)}
+      class={/*@static*/ t.indicator}
     >
       <svg
         viewBox="0 0 24 24"
@@ -311,9 +303,9 @@ function HighlightedText(props: { text: string; highlights: Highlights }) {
   )
 }
 
-export function TreeDescription(props: { class?: JSX.ClassValue; children?: JSX.Element }) {
+export function TreeDescription(props: { children?: JSX.Element }) {
   return (
-    <span data-slot="description" class={classes(t.description, props.class)}>
+    <span data-slot="description" class={/*@static*/ t.description}>
       {props.children}
     </span>
   )

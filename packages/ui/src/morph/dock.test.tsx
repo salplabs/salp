@@ -1,10 +1,12 @@
 import { fireEvent, render } from '@solidjs/testing-library'
+import { screen } from '@testing-library/dom'
 import { createSignal } from 'solid-js'
 import { expect, it, vi } from 'vite-plus/test'
 import { advance, settle, mockMorphLayout } from '../../test/morph'
 import { MorphDock } from './dock'
 import { MorphDockPill } from './dock-pill'
 import { Button } from '../primitives'
+import { Menu } from '../overlays'
 
 const { animate } = vi.hoisted(() => ({
   animate: vi.fn((_element: HTMLElement, _frames: unknown, _options: unknown) => ({
@@ -256,5 +258,33 @@ it('leaves the hover to a flush dock, so docked pills look alike', async () => {
   // Only a floating dock's pill hovers itself; a flush dock's surface owns the hover.
   expect(pill).toContain('in-data-[morph-folded=floating]:hover:bg-[var(--salp-state-hover)]')
   expect(pill).not.toMatch(/(^| )hover:bg-/)
+  view.unmount()
+})
+
+it('leaves Escape to a menu inside it although its source publishes again', async () => {
+  const [state, setState] = createSignal({ open: true })
+  const change = vi.fn()
+  const view = render(() => (
+    <MorphDock
+      open={state().open}
+      onOpenChange={change}
+      label="Background tasks"
+      pill={trigger => <Button {...trigger}>3 tasks</Button>}
+      header={<span>Tasks</span>}
+    >
+      <Menu label="Sort" groups={[[{ id: 'name', label: 'Name' }]]} />
+    </MorphDock>
+  ))
+  await settle()
+  await advance(600)
+  fireEvent.click(view.getByRole('button', { name: 'Sort' }))
+  await settle()
+  const item = screen.getByRole('menuitem', { name: 'Name' })
+  setState({ open: true })
+  await settle()
+  fireEvent.keyDown(item, { key: 'Escape' })
+  await settle()
+  expect(change).not.toHaveBeenCalled()
+  expect(screen.queryByRole('menuitem', { name: 'Name' })).toBeNull()
   view.unmount()
 })

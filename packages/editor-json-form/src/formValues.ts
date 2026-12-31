@@ -43,7 +43,7 @@ function clone<T>(value: T): T {
   return value === undefined ? value : (JSON.parse(JSON.stringify(value)) as T)
 }
 
-export function emptyValueForType(
+function emptyValueForType(
   type: FormJsonType | string | null | undefined,
   schema?: FormSchema
 ): unknown {

@@ -143,7 +143,7 @@ const around = ([before, after]: Around, label: string) =>
   after === null ? before : before + label + after
 
 /** Reads a menu. Every place in it is checked here, so that its items can be made later. */
-export function completionAnswer(bytes: Uint8Array): ServerMessage {
+function completionAnswer(bytes: Uint8Array): ServerMessage {
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength)
   const isMenu =
     bytes.length >= EDITOR_MENU_HEADER &&

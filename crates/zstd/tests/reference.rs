@@ -147,3 +147,91 @@ fn dictionaries_checksums_and_other_formats_are_rejected() {
     assert!(decode(b"\x1f\x8b\x08\0\0\0\0\0", 4, b"").is_err());
     assert!(decode(b"", 0, b"").is_err());
 }
+
+/// A frame without a declared size whose `window` descriptor is followed by
+/// one last block of `kind`.
+fn frame(window: u8, kind: usize, size: usize, content: &[u8]) -> Vec<u8> {
+    let head = (size << 3 | kind << 1 | 1) as u32;
+    let mut frame = vec![0x28, 0xb5, 0x2f, 0xfd, 0, window];
+    frame.extend(&head.to_le_bytes()[..3]);
+    frame.extend(content);
+    frame
+}
+
+/// A block of `size` Huffman coded literals without sequences.
+fn huffman(four: bool, size: usize, content: &[u8]) -> Vec<u8> {
+    let head = (content.len() << 14 | size << 4 | usize::from(four) << 2 | 2) as u32;
+    let block = [&head.to_le_bytes()[..3], content, &[0]].concat();
+    frame(0, 2, block.len(), &block)
+}
+
+/// Each pair differs only in what makes its second frame invalid.
+#[test]
+fn frames_at_the_limits_are_judged_like_the_reference_does() {
+    const KB: usize = 1024;
+    // The largest window that keeps blocks below 128 KB, and a larger one.
+    let (small, large) = (0, 8 << 3);
+    let raw = |size| frame(small, 0, size, &vec![7; size]);
+    let repeated = |window, size| frame(window, 1, size, &[7]);
+    // One repeated literal, which decodes to more than its block's size.
+    let compressed = |window, size: usize| {
+        let head = (size << 4 | 3 << 2 | 1) as u32;
+        let block = [&head.to_le_bytes()[..3], &[7, 0]].concat();
+        frame(window, 2, block.len(), &block)
+    };
+    // Two symbols of the given weight, and four literals.
+    let weights = |weight: u8| huffman(false, 4, &[128, weight << 4, 0b1_0101]);
+    // Four streams with the same number of literals each.
+    let streams = |size, stream: u8| {
+        let stored = [
+            128,
+            1 << 4,
+            1,
+            0,
+            1,
+            0,
+            1,
+            0,
+            stream,
+            stream,
+            stream,
+            stream,
+        ];
+        huffman(true, size, &stored)
+    };
+    for (what, length, valid, invalid_length, invalid) in [
+        ("raw block", KB, raw(KB), KB + 1, raw(KB + 1)),
+        (
+            "repeated byte",
+            KB,
+            repeated(small, KB),
+            KB + 1,
+            repeated(small, KB + 1),
+        ),
+        (
+            "repeated byte in a large window",
+            128 * KB,
+            repeated(large, 128 * KB),
+            128 * KB + 1,
+            repeated(large, 128 * KB + 1),
+        ),
+        (
+            "compressed block",
+            KB,
+            compressed(small, KB),
+            KB + 1,
+            compressed(small, KB + 1),
+        ),
+        ("Huffman weights", 4, weights(1), 4, weights(2)),
+        ("four streams", 8, streams(8, 0b101), 4, streams(4, 0b11)),
+        ("window", 1, repeated(21 << 3, 1), 1, repeated(22 << 3, 1)),
+    ] {
+        let expected = zstd::bulk::decompress(&valid, length).expect(what);
+        assert_eq!(decode(&valid, length, b"").expect(what), expected, "{what}");
+        assert!(
+            zstd::bulk::decompress(&invalid, invalid_length).is_err(),
+            "{what}"
+        );
+        assert!(decode(&invalid, invalid_length, b"").is_err(), "{what}");
+    }
+}

@@ -5,10 +5,10 @@ import { useEditorGpu } from './idePreferences'
 let isPrepared = false
 
 /**
- * Has the GPU and the letters of graphs ready before a canvas needs them. The code of a canvas calls
- * it when it loads, so nothing of it runs for somebody who never opens one, and only the first canvas
- * of a page does. Reading the font is work the canvas would do next anyway. The rest happens between
- * frames. A canvas that opens earlier, or after this failed, draws as if nobody had called.
+ * Gets the GPU and the letters of graphs ready before the first canvas needs them. The modules that
+ * show a canvas call this when they load, so it costs nothing for somebody who never opens a graph.
+ * Only the first call does anything. It reads the font at once, which the canvas would do next anyway,
+ * and does the rest between frames. A canvas works without it too, but its first frame takes longer.
  */
 export function prepareGraphs(): void {
   if (isPrepared || typeof document === 'undefined') return

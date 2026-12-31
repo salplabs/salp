@@ -91,7 +91,7 @@ function commands() {
     importFiles: vi.fn(),
     filter: { setQuery: vi.fn() },
     input: { setValue: vi.fn(), commit: vi.fn(), cancel: vi.fn() },
-    deletion: { setOpen: vi.fn(), setConnected: vi.fn(), confirm: vi.fn() },
+    deletion: { close: vi.fn(), setConnected: vi.fn(), confirm: vi.fn() },
     trash: {
       setOpen: vi.fn(),
       refresh: vi.fn(),
@@ -303,7 +303,7 @@ describe('native Solid Explorer', () => {
           }),
           {
             deletion: {
-              setOpen: actions.setDeleteOpen,
+              close: actions.closeDelete,
               setConnected: actions.setDeleteConnected,
               confirm: () => void actions.confirmDelete()
             },

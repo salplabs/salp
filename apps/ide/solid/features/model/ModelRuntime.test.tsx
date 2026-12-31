@@ -21,7 +21,7 @@ import {
 } from '../../../app/workbench/resources/editorResources'
 import {
   acquireModelResource,
-  createModelResourceState
+  snapshotModelResourceState
 } from '../../../app/features/model/modelEditorResource'
 import type { ModelPaneModel, ModelPaneSnapshot } from './contracts'
 import { createPartActions, type PartsSelection } from './ModelParts'
@@ -312,7 +312,7 @@ async function fixture(
   cleanups.push(owner.release)
   const resource = owner.resource
   await resource.load(
-    createModelResourceState({
+    snapshotModelResourceState({
       geometry: parseGeometryDocument(JSON.parse(geometrySource)),
       geometrySourceSnapshot: geometrySource,
       geometryPath,

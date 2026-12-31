@@ -173,6 +173,7 @@ function MenuEntry(props: { item: MenuItem; path: readonly string[] }) {
             density={menu.density}
             onSelect={menu.onSelect}
             dispatch={menu.dispatch}
+            choosesOnRelease={menu.choosesOnRelease}
             owner={target => trigger.contains(target)}
             onClose={() => {
               trigger.focus({ preventScroll: true })

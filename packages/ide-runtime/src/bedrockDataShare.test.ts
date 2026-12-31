@@ -118,6 +118,29 @@ describe('bedrockDataShare', () => {
     expect(fetchMock).toHaveBeenCalledOnce()
   })
 
+  it('hands the catalog to later workers when Cache Storage could not keep it', async () => {
+    const { fetchMock, payload } = mockBedrockFetch()
+    const cache = await caches.open(BEDROCK_CACHE_NAME)
+    vi.spyOn(cache, 'put').mockRejectedValue(new Error('QuotaExceededError'))
+    vi.spyOn(caches, 'open').mockResolvedValue(cache)
+    const worker = { postMessage: vi.fn() }
+    deliverBedrockDataToWorker(worker as unknown as Worker)
+    expect(worker.postMessage).not.toHaveBeenCalled()
+
+    // The first worker has its own heap and tells the page.
+    vi.resetModules()
+    const firstWorker = await import('./bedrockDataShare')
+    expect(await firstWorker.loadSharedBedrockBytes()).toEqual(payload)
+    expect(await firstWorker.loadSharedBedrockBytes()).toEqual(payload)
+
+    await vi.waitFor(() => {
+      deliverBedrockDataToWorker(worker as unknown as Worker)
+      expect(worker.postMessage).toHaveBeenCalled()
+    })
+    expect(new Uint8Array(worker.postMessage.mock.calls[0]![0].buffer)).toEqual(payload)
+    expect(fetchMock).toHaveBeenCalledOnce()
+  })
+
   it('delivers a transferable copy to a newly spawned worker without Web Locks', async () => {
     vi.stubGlobal('navigator', {})
     mockBedrockFetch()

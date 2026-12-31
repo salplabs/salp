@@ -35,7 +35,7 @@ export type TabGroupMembershipChange = {
   isCurrent(): boolean
 }
 export type TabGroupSection = {
-  /** Of its group, or of its only tab. */
+  /** The id of the group, or of the only tab if there is no group. */
   id: string
   group: TabGroupRecord | null
   tabs: IdeTab[]

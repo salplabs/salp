@@ -79,7 +79,7 @@ export interface Notifications {
 }
 
 /** What the features here can do with an answer. */
-export const CLIENT_CAPABILITIES: lsp.ClientCapabilities = {
+const CLIENT_CAPABILITIES: lsp.ClientCapabilities = {
   workspace: {
     symbol: { resolveSupport: { properties: [] } },
     workspaceEdit: {

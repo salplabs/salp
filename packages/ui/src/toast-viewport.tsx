@@ -1,8 +1,9 @@
-import { createEffect, createSignal, For, onSettled, Show, untrack } from 'solid-js'
+import { createEffect, createMemo, createSignal, For, onSettled, Show, untrack } from 'solid-js'
 import type { JSX } from '@solidjs/web'
 import { Button, Icon, type Tone } from './primitives'
 import { ToolbarButton } from './toolbar'
 import { announce } from './announce'
+import { bindPersistentLayer } from './layer'
 import { motionTokens, prefersReducedMotion } from './motion'
 import { classes } from './classes'
 
@@ -86,9 +87,10 @@ function ToastItem<TId extends ToastId>(
   onSettled(() => () => {
     for (const reason of paused) resume(reason)
   })
-  // A leaving toast no longer holds its owner's timer.
+  // A leaving toast no longer holds its owner's timer. The progress of another one makes all rows
+  // again, which must not start this one's exit over.
   createEffect(
-    () => props.leaving,
+    createMemo(() => props.leaving),
     leaving => {
       if (!leaving) return
       for (const reason of [...paused]) resume(reason)
@@ -243,6 +245,11 @@ export function ToastViewport<TId extends ToastId>(props: ToastViewportProps<TId
         })
     })
   })
+  // Without toasts, a menu or dialog that opens has nothing to do for them.
+  createEffect(
+    createMemo(() => rows().length > 0),
+    hasToasts => (hasToasts ? bindPersistentLayer(region) : undefined)
+  )
   return (
     <section
       ref={element => {
