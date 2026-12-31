@@ -18,10 +18,7 @@ function readWidth(region: ShellRegionId): number {
 }
 function saveWidth(region: ShellRegionId, value: number) {
   try {
-    window.localStorage.setItem(
-      widthKey(region),
-      JSON.stringify({ size: value / 16, collapsed: false })
-    )
+    window.localStorage.setItem(widthKey(region), JSON.stringify({ size: value / 16 }))
   } catch {
     /* Storage can be unavailable. */
   }
