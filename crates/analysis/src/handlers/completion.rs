@@ -82,15 +82,17 @@ impl Analysis {
         let Some(document) = self.document(&origin.uri) else {
             return item;
         };
+        let snapshot = document.effective_snapshot();
+        let offset = snapshot.position_to_offset(&document.text, origin.position);
         // The item is complete apart from its documentation, which the schema
-        // has by name. Functions come from embedded providers and use the
-        // documentation-aware path below.
+        // has by name. Functions and all of a command come from embedded
+        // providers and use the documentation-aware path below.
         if document.language == Language::Json
             && item.kind != Some(lsp_types::CompletionItemKind::FUNCTION)
+            && !snapshot.is_in_embedded_command(offset)
         {
             let mut resolved = item;
             if let Some(catalog) = self.bedrock.as_ref() {
-                let snapshot = document.effective_snapshot();
                 let target = match resolved.kind {
                     Some(lsp_types::CompletionItemKind::PROPERTY) => {
                         Some(BedrockCompletionTarget::Property {
@@ -105,7 +107,6 @@ impl Analysis {
                 };
                 if let (Some(target), Some(definition)) = (target, snapshot.schema_context()) {
                     let source = snapshot.source.as_ref();
-                    let offset = snapshot.line_index.offset(source.len(), origin.position);
                     let instance = snapshot.json_instance_for_completion();
                     let location = match snapshot.json_index() {
                         Some(index)

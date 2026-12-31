@@ -398,11 +398,7 @@ fn embedded_completion(
     // mcfunction intentionally returns no candidates (for example because a
     // required slash is missing). Falling through would leak unrelated
     // JSON/schema suggestions.
-    if snapshot
-        .embedded_mcfunction()
-        .iter()
-        .any(|entry| entry.embedded.contains_host_offset(offset))
-    {
+    if snapshot.is_in_embedded_command(offset) {
         let provider = LspSchemaValueProvider::new(
             analysis.bedrock.as_ref(),
             analysis.project_index_handle(request.uri),

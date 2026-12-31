@@ -163,6 +163,8 @@ fn an_item_says_where_it_is_from_and_resolves_to_its_card() {
 fn details_are_those_of_the_same_entry_in_a_documented_menu() {
     let mut analysis = project();
     let path = "BP/functions/open.mcfunction";
+    let animation = PLACES[2].0;
+    let in_animation = |command: &str| PLACES[2].1.replace("give @s NAME", command);
     for (path, marked) in [
         (path, "give @s |"),
         (path, "give @s item_1|"),
@@ -179,6 +181,12 @@ fn details_are_those_of_the_same_entry_in_a_documented_menu() {
         (
             "BP/scripts/open.js",
             r#"entity.runCommand("give @s dia|");"#,
+        ),
+        (animation, &in_animation("give @s item_1|")),
+        (animation, &in_animation("execute as @e[|] run say hi")),
+        (
+            animation,
+            &in_animation("execute as @e[type=!pi|] run say hi"),
         ),
     ] {
         let (items, _) = menu(&mut analysis, path, marked);

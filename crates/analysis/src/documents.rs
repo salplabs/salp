@@ -1310,6 +1310,12 @@ impl DocumentSnapshot {
         }
     }
 
+    /// Whether `offset` is in a command inside another language.
+    pub(crate) fn is_in_embedded_command(&self, offset: usize) -> bool {
+        let mut commands = self.embedded_mcfunction_at(offset).iter();
+        commands.any(|entry| entry.embedded.contains_host_offset(offset))
+    }
+
     /// A script's commands, shared; empty for every other language.
     pub(crate) fn embedded_mcfunction_shared(&self) -> Arc<[ParsedEmbeddedMcfunction]> {
         match &self.payload {
