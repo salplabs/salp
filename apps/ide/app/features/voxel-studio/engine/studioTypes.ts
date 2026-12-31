@@ -115,7 +115,12 @@ export function cloneBlock(block: StudioBlock): StudioBlock {
       value !== null && typeof value === 'object' ? JSON.parse(JSON.stringify(value)) : value
     ])
   )
-  return { name: block.name, states, version: block.version }
+  return {
+    name: block.name,
+    states,
+    version: block.version,
+    ...(block.paletteNbt ? { paletteNbt: [...block.paletteNbt] } : {})
+  }
 }
 
 export function sameBlock(

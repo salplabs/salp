@@ -371,13 +371,31 @@ fn prepare_edits_with_interning<const INTERN_BATCHES: bool>(
     })
 }
 
-/// Every block in an inclusive box, read from the primary layer.
-#[derive(Debug, Clone, PartialEq)]
-pub struct WorldBlockRead {
-    pub palette: Vec<salp_bedrock_formats::McStructureBlock>,
-    /// Palette index per cell in X-major order: `((x * size_y) + y) * size_z + z`.
-    pub indices: Vec<u32>,
-    pub voxel_data: BTreeMap<u32, salp_bedrock_formats::VoxelCellData>,
+pub use salp_protocol::WorldBlockReadResult as WorldBlockRead;
+
+fn read_palette_entry(entry: &NbtCompound, bytes: &[u8]) -> salp_protocol::BlockDefinition {
+    use salp_bedrock_formats::{nbt_state_json, McStructureBlock, PaletteDecodeMode};
+
+    let block = McStructureBlock::from_palette_compound(entry, PaletteDecodeMode::Lenient)
+        .unwrap_or_else(|_| McStructureBlock::air());
+    let serde_json::Value::Object(states) = nbt_state_json::compound_to_json(&block.states) else {
+        unreachable!()
+    };
+    let mut definition = salp_protocol::BlockDefinition {
+        name: block.name,
+        states,
+        version: block.version,
+        palette_nbt: None,
+    };
+    // Omit the bytes only when the ordinary edit codec recreates this exact entry.
+    let canonical = McStructureBlock::try_from(&definition).is_ok_and(|block| {
+        let edit = WorldBlockEdit::new(0, 0, 0).with_block(&block.name, block.version, block.states);
+        same_bytes(&edit.block.unwrap().compound, entry)
+    });
+    if !canonical {
+        definition.palette_nbt = Some(bytes.to_vec());
+    }
+    definition
 }
 
 /// Largest box [`read_blocks`] accepts.
@@ -409,7 +427,7 @@ pub fn read_blocks(
         });
     }
     let [size_x, size_y, size_z] = size.map(|value| value as usize);
-    let mut palette = vec![salp_bedrock_formats::McStructureBlock::air()];
+    let mut palette = vec![read_palette_entry(&air_palette_entry(), &[])];
     let mut interned: std::collections::HashMap<Vec<u8>, u32> = std::collections::HashMap::new();
     let mut indices = vec![0u32; size_x * size_y * size_z];
     let min_y = min[1].max(MIN_BLOCK_Y);
@@ -465,14 +483,8 @@ pub fn read_blocks(
                                         .map_err(|error| WorldEditError::SubChunkDecode {
                                             message: error.to_string(),
                                         })?;
-                                    let index = *interned.entry(encoded).or_insert_with(|| {
-                                        palette.push(
-                                            salp_bedrock_formats::McStructureBlock::from_palette_compound(
-                                                entry,
-                                                salp_bedrock_formats::PaletteDecodeMode::Lenient,
-                                            )
-                                            .unwrap_or_else(|_| salp_bedrock_formats::McStructureBlock::air()),
-                                        );
+                                    let index = *interned.entry(encoded).or_insert_with_key(|bytes| {
+                                        palette.push(read_palette_entry(entry, bytes));
                                         (palette.len() - 1) as u32
                                     });
                                     remap[local] = Some(index);
@@ -1082,6 +1094,38 @@ mod tests {
         drop(db);
         assert_ne!(source_hashes(&db_dir), before_open);
         let _ = std::fs::remove_dir_all(&temp);
+    }
+
+    #[test]
+    fn undo_preserves_legacy_wool_and_unknown_tags_after_another_edit_and_save() {
+        let temp = tempfile::tempdir().unwrap();
+        let db_dir = seed_world(temp.path());
+        let key = crate::ChunkKey::build(3, -4, crate::Dimension::Overworld, ChunkKeyTag::SubChunkPrefix, Some(-1)).unwrap();
+        let wool = NbtCompound::from_iter([
+            ("name".into(), NbtTag::String("minecraft:wool".into())),
+            ("val".into(), NbtTag::Short(14)),
+            ("custom".into(), NbtTag::Long(i64::MAX)),
+        ]);
+        let mut db = WorldDb::open(&db_dir).unwrap();
+        let mut sub = SubChunk::decode(&db.get(&key).unwrap().unwrap(), 2).unwrap();
+        sub.layers[0].palette[0] = wool.clone();
+        db.commit_staged_records(&[(key.clone(), sub.encode().unwrap())]).unwrap();
+
+        let pos = [50, -5, -56];
+        let before = read_blocks(&mut |key| Ok(db.get(key)?), 0, pos, pos).unwrap();
+        let undo: salp_protocol::WorldBlockEditInput = serde_json::from_value(serde_json::json!({
+            "x": 50, "y": -5, "z": -56, "block": before.palette[before.indices[0] as usize]
+        })).unwrap();
+        let paint = WorldBlockEdit::new(50, -5, -56).with_block("minecraft:stone", 1, NbtCompound::new());
+        db.apply_edits(0, &[paint]).unwrap();
+        db.apply_edits(0, &[WorldBlockEdit::try_from(&undo).unwrap()]).unwrap();
+        db.apply_edits(0, &[WorldBlockEdit::new(51, -5, -56).erase()]).unwrap();
+        drop(db);
+
+        let db = WorldDb::open(&db_dir).unwrap();
+        let saved = SubChunk::decode(&db.get(&key).unwrap().unwrap(), 2).unwrap();
+        let index = saved.primary_index(2, 11, 8).unwrap();
+        assert_eq!(saved.layers[0].palette[index as usize], wool);
     }
 
     #[test]

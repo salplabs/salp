@@ -21,6 +21,24 @@ impl TryFrom<&WorldBlockEditInput> for WorldBlockEdit {
         if input.erase {
             return Ok(edit.erase());
         }
+        if let Some(bytes) = input.block.as_ref().and_then(|block| block.palette_nbt.as_ref()) {
+            use salp_bedrock_formats::{read_nbt, NbtTag, PaletteDecodeMode};
+            let mut compound = read_nbt(bytes).map_err(|error| NbtStateJsonError::Json(error.to_string()))?;
+            let original = McStructureBlock::from_palette_compound(&compound, PaletteDecodeMode::Lenient)
+                .map_err(|error| NbtStateJsonError::Json(error.to_string()))?;
+            let block = block.unwrap();
+            if original.name != block.name || original.version != block.version {
+                return Err(NbtStateJsonError::Json("world palette entry does not match the block".into()));
+            }
+            // Rotations can change states without changing the rest of the entry.
+            if salp_bedrock_formats::nbt_state_json::compound_to_json(&original.states)
+                != salp_bedrock_formats::nbt_state_json::compound_to_json(&block.states)
+            {
+                compound.insert("states".into(), NbtTag::Compound(block.states));
+            }
+            edit.block = Some(crate::world_edit::WorldPaletteEntry { compound });
+            return Ok(edit);
+        }
         Ok(match (block, input.palette_index) {
             (Some(block), _) => edit.with_block(&block.name, block.version, block.states),
             (None, Some(index)) => edit.with_index(index),

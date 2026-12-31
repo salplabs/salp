@@ -1818,6 +1818,7 @@ mod compact_preview_transport_tests {
                 name: "minecraft:air".into(),
                 states: Default::default(),
                 version: 0,
+                palette_nbt: None,
             }],
             pick_blocks: vec![],
             secondary_pick_blocks: vec![],

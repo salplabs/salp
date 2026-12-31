@@ -233,7 +233,9 @@ export type ProjectFileSystem = {
 
 export type { McStructureSize } from '@salplabs/protocol'
 
-export type McStructureBlock = Required<import('@salplabs/protocol').BlockDefinition>
+type BlockDefinition = import('@salplabs/protocol').BlockDefinition
+export type McStructureBlock = BlockDefinition &
+  Required<Pick<BlockDefinition, 'states' | 'version'>>
 
 export type { StructureFace as McStructureFace } from '@salplabs/protocol'
 

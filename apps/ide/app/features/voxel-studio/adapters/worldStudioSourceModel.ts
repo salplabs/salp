@@ -992,7 +992,7 @@ function createWorldStudioSourceController(
         y: edit.y,
         z: edit.z,
         block:
-          edit.block && !isAirBlock(edit.block as StudioBlock)
+          edit.block && (edit.block.paletteNbt || !isAirBlock(edit.block as StudioBlock))
             ? cloneBlock(edit.block as StudioBlock)
             : null,
         voxelData: edit.voxelData ?? {}
@@ -1059,7 +1059,9 @@ function createWorldStudioSourceController(
         dimension
       )
       const palette = read.palette.map(block =>
-        isAirBlock(block as StudioBlock) ? null : cloneBlock(block as StudioBlock)
+        !block.paletteNbt && isAirBlock(block as StudioBlock)
+          ? null
+          : cloneBlock(block as StudioBlock)
       )
       for (const index of members) {
         const edit = edits[index]!

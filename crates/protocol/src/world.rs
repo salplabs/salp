@@ -13,6 +13,7 @@ pub const MAX_WORLD_EDITS_PER_REQUEST: usize = 65_536;
 /// Plain JSON block payload. Conversion into lossless NBT belongs to world services.
 #[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct BlockDefinition {
     pub name: String,
     #[serde(default)]
@@ -21,6 +22,10 @@ pub struct BlockDefinition {
     #[serde(default)]
     #[cfg_attr(feature = "typescript", ts(optional = nullable))]
     pub version: i32,
+    /// Original Bedrock entry when the JSON fields cannot reproduce its NBT.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "typescript", ts(optional))]
+    pub palette_nbt: Option<Vec<u8>>,
 }
 
 /// One world-space voxel edit. Numeric bounds are enforced by deserialization.

@@ -764,6 +764,23 @@ describe('world edit history', () => {
     source.dispose?.()
   })
 
+  it('puts the original palette bytes back on undo before editing another block', async () => {
+    const { source, readBlocks, applyEdits } = fixture()
+    await settledTick()
+    const wool = {
+      name: 'minecraft:wool',
+      version: 0,
+      states: {},
+      paletteNbt: [10, 0, 0, 2, 3, 0, 118, 97, 108, 14, 0, 0]
+    }
+    readBlocks.mockResolvedValue({ palette: [wool], indices: [0] })
+    await source.apply([{ ...CELL, block: GOLD }])
+    await source.undo()
+    await source.apply([{ ...CELL, x: CELL.x + 1, block: GOLD }])
+    expect(applyEdits.mock.calls[1]![0]).toEqual([{ ...CELL, block: wool }])
+    source.dispose?.()
+  })
+
   it('filters unchanged buried blocks using authoritative reads', async () => {
     const { source, applyEdits } = fixture()
     await settledTick()
