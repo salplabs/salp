@@ -531,7 +531,6 @@ describe('editor session factories', () => {
   it('lets a JSON file that may be empty be emptied again', async () => {
     const resources = new EditorResourceRegistry()
     const { sourceResource } = createSessionTools({
-      tab: createFileTab({ path: 'curves.json', documentId: 'curves' }),
       resources,
       services: { readExternalText: async () => '' }
     })

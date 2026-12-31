@@ -383,6 +383,7 @@ function createOwnedDocumentResource<T>(
   /** Editors of the text alone have no use for the parsed value, so it is left out for them. */
   let isParsedUsed = true
   let isParsedOutdated = false
+  let parsedWith = options.readValue
 
   function readSharedValue(
     exactChanges?: Changes
@@ -432,8 +433,19 @@ function createOwnedDocumentResource<T>(
   function useParsed(isUsed: boolean): void {
     if (isParsedUsed === isUsed) return
     isParsedUsed = isUsed
-    if (!isUsed || !isParsedOutdated || lifecycle.isDisposed()) return
-    // Nobody may see the value of an older text, so this looks like a file that is being opened.
+    if (isUsed && isParsedOutdated) parseAgain()
+  }
+
+  function pathChanged(): void {
+    if (options.readValue === parsedWith) return
+    parsedWith = options.readValue
+    isParsedOutdated = true
+    if (isParsedUsed) parseAgain()
+  }
+
+  function parseAgain(): void {
+    if (lifecycle.isDisposed()) return
+    // Nobody may see an outdated value, so this looks like a file that is being opened.
     draft.parsed = null
     draft.loading = true
     publish()
@@ -1131,6 +1143,7 @@ function createOwnedDocumentResource<T>(
     flush: lifecycle.flush,
     flushEdits: lifecycle.flushEdits,
     useParsed,
+    pathChanged,
     hasPendingWork: lifecycle.hasPendingWork,
     hasPendingEdits: () => lifecycle.pendingEdits > 0,
     hasUnsavedChanges: () => lifecycle.pendingEdits > 0 || snapshot().dirty,

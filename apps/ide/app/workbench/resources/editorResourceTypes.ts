@@ -196,6 +196,8 @@ export type DocumentResource<T> = Omit<
     readonly parsed: ReadonlyPort<T | null>
     /** Whether anyone needs `parsed` and `sourceError`. Otherwise the text is not parsed. */
     useParsed?(isUsed: boolean): void
+    /** Call it after the file moved: another extension can mean another parser. */
+    pathChanged?(): void
     readonly sourceError: ReadonlyPort<string | null>
     readonly editError: ReadonlyPort<string | null>
     readonly sourceConflict: ReadonlyPort<boolean>

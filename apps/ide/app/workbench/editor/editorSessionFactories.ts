@@ -12,7 +12,7 @@ import { isJsonDocumentPath } from '../lsp/documentPathKinds'
 
 let previewResourceSequence = 0
 
-const readJsonDocument = (document: EditorDocument): unknown => valueOf(document, document)
+export const readJsonDocument = (document: EditorDocument): unknown => valueOf(document, document)
 export const readOptionalJsonDocument = (document: EditorDocument): unknown =>
   document.text.length ? valueOf(document, document) : null
 
@@ -27,7 +27,9 @@ type SourceResourceOptions = {
 }
 
 /** Shared helpers for feature-owned session factories registered at composition root. */
-export function createSessionTools(context: EditorSessionFactoryContext) {
+export function createSessionTools(
+  context: Pick<EditorSessionFactoryContext, 'resources' | 'services'>
+) {
   const { resources, services } = context
   const acquire = <T extends AnyEditorResource>(
     key: string,
@@ -52,12 +54,15 @@ export function createSessionTools(context: EditorSessionFactoryContext) {
       identity,
       () => {
         let currentPath = path
+        let isJson = kind === 'json'
+        const readJson = optional || allowEmpty ? readOptionalJsonDocument : readJsonDocument
         const resource = createProjectDocumentResource<unknown>({
           identity,
           path: () => currentPath,
-          ...(kind === 'json'
-            ? { readValue: optional || allowEmpty ? readOptionalJsonDocument : readJsonDocument }
-            : { parse: async source => source }),
+          parse: async source => source,
+          get readValue() {
+            return isJson ? readJson : undefined
+          },
           load: () => (load ?? readExternalText)(currentPath),
           revert: () => (revert ?? readExternalText)(currentPath),
           optional,
@@ -74,7 +79,9 @@ export function createSessionTools(context: EditorSessionFactoryContext) {
         })
         resource.remapPath = (from, to) => {
           const suffix = documentPathSuffix(currentPath, from)
-          if (suffix !== null) currentPath = `${to}${suffix}`
+          if (suffix === null) return
+          currentPath = `${to}${suffix}`
+          isJson = isJsonDocumentPath(currentPath)
         }
         return resource
       },

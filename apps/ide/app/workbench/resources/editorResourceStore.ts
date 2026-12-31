@@ -46,7 +46,11 @@ export class EditorResourceRegistry extends WorkspaceResourceRegistry<AnyEditorR
     inventory = () => super.list()
     this.lifetime = lifetime
     this.read = read
-    this.pathsChanged = changed
+    this.pathsChanged = () => {
+      for (const resource of inventory())
+        if (resource.kind === 'document') (resource as DocumentResource<unknown>).pathChanged?.()
+      changed()
+    }
     this.unsaved = lifetime.run(() =>
       createMemo(() => new Set(read().filter(resource => resource.dirty.value)), {
         equals: (before, next) =>

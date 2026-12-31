@@ -276,15 +276,11 @@ export class WorkspaceResourceRegistry<TResource extends WorkspaceResource = Wor
   }
 
   private findMovedDocument(identity: string): ResourceEntry<TResource> | undefined {
-    const match = /^document:([^:]+):(.+)$/.exec(identity)
+    // Whatever its parser was before the file moved, a path has one text and one history.
+    const match = /^document:[^:]+:(.+)$/.exec(identity)
     if (!match) return undefined
-    const family = `document:${match[1]}:`
-    const path = this.ports.normalizePath(match[2]!)
-    return [...(this.pathIndex.get(path) ?? [])].find(entry => {
-      if (entry.resource.kind !== 'document' || !entry.resource.identity.startsWith(family))
-        return false
-      return true
-    })
+    const path = this.ports.normalizePath(match[1]!)
+    return [...(this.pathIndex.get(path) ?? [])].find(entry => entry.resource.kind === 'document')
   }
 
   private entryMatchesDocumentIdentity(entry: ResourceEntry<TResource>, identity: string): boolean {

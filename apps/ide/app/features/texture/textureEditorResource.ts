@@ -15,9 +15,9 @@ import {
 import { createLifetime } from '~/runtime/owner'
 import type { ReadonlyPort } from '~/runtime/ports'
 import type { EditorServices } from '~/workbench/editor/editorDefinitions'
+import { createSessionTools } from '~/workbench/editor/editorSessionFactories'
 import {
   createProjectBinaryResource,
-  createProjectDocumentResource,
   type BinaryResource,
   type DocumentResource
 } from '~/workbench/resources/editorResources'
@@ -254,24 +254,10 @@ export function acquireTextureSetResource(
     // Use one canonical JSON identity for the texture-set source. This lets
     // either opener create the resource first without splitting edits between
     // two document working copies.
-    const documentIdentity = `document:json:${normalizeDocumentPath(path)}`
-    const sourceHandle = store.acquire(documentIdentity, () =>
-      createProjectDocumentResource<unknown>({
-        identity: documentIdentity,
-        path: () => path,
-        // Initial hydration must come from project storage. `readText` may
-        // resolve through this same shared document and can therefore expose
-        // its empty initial source while the canonical load is still starting.
-        // Existing shared documents are reused by the registry, so dirty source
-        // content remains authoritative once it already exists.
-        load: () =>
-          services.readExternalText?.(path) ??
-          services.readText?.(path) ??
-          Promise.resolve(undefined),
-        readValue: doc => valueOf(doc, doc),
-        services
-      })
-    ) as EditorResourceHandle<DocumentResource<unknown>>
+    const sourceHandle = createSessionTools({ resources: store, services }).sourceResource(
+      path,
+      'json'
+    )
 
     const draft = {
       textureSetDocument: null as TextureSetDocument | null,
@@ -892,7 +878,7 @@ export function acquireTextureResource(
     const flipbook = createFlipbookOwner(store, services)
     const flipbookDocument = flipbook.document
     // Layer files hold megabytes of pixels that only the studio reads, from their text.
-    const layers = createFlipbookOwner(store, services, async () => null)
+    const layers = createFlipbookOwner(store, services, true)
     const [rejectedLayers, setRejectedLayers] = createSignal<RejectedLayers | null>(null)
     let movingLayers = false
     const sidecars = [flipbook, layers]
@@ -1046,8 +1032,9 @@ export function acquireTextureResource(
 function createFlipbookOwner(
   store: EditorResourceRegistry,
   services: EditorServices,
-  parse?: (source: string) => Promise<unknown>
+  readsTextOnly = false
 ) {
+  const { sourceResource } = createSessionTools({ resources: store, services })
   let flipbookHandle: EditorResourceHandle<DocumentResource<unknown>> | undefined
   let currentDocument: DocumentResource<unknown> | null = null
   const [read, setDocument] = createSignal(currentDocument as DocumentResource<unknown> | null)
@@ -1072,15 +1059,14 @@ function createFlipbookOwner(
     flipbookHandle = undefined
     publishDocument(null)
     if (!jsonPath) return null
-    const jsonIdentity = `document:json:${normalized}`
     const canRead = Boolean(services.readExternalText || services.readText)
-    const readSidecar = () =>
-      services.readExternalText ? services.readExternalText(jsonPath) : services.readText!(jsonPath)
+    const readSidecar = (path: string) =>
+      services.readExternalText ? services.readExternalText(path) : services.readText!(path)
     /** Optional sidecar: missing on disk is empty, not an error. */
-    const readOptional = async (): Promise<string | undefined> => {
+    const readOptional = async (path: string): Promise<string | undefined> => {
       if (!canRead) return undefined
       try {
-        return await readSidecar()
+        return await readSidecar(path)
       } catch (cause) {
         if (isMissingFile(cause)) return undefined
         throw cause
@@ -1090,39 +1076,26 @@ function createFlipbookOwner(
      * Revert clears the draft only for a confirmed missing file. An unavailable
      * reader or an empty read result must not discard unsaved sidecar edits.
      */
-    const readForRevert = async (): Promise<string | undefined> => {
-      if (!canRead) throw new Error(`Text lookup is not available for ${jsonPath}.`)
+    const readForRevert = async (path: string): Promise<string | undefined> => {
+      if (!canRead) throw new Error(`Text lookup is not available for ${path}.`)
       let source: string | undefined
       try {
-        source = await readSidecar()
+        source = await readSidecar(path)
       } catch (cause) {
         if (isMissingFile(cause)) return undefined
         throw cause
       }
-      if (source === undefined) throw new Error(`Could not read ${jsonPath}.`)
+      if (source === undefined) throw new Error(`Could not read ${path}.`)
       return source
     }
-    flipbookHandle = store.acquire(
-      jsonIdentity,
-      () =>
-        createProjectDocumentResource({
-          identity: jsonIdentity,
-          path: () => jsonPath,
-          // No initial source: a file that does not exist yet has never been
-          // observed on disk, so its first save creates it instead of conflicting.
-          load: readOptional,
-          // Discard/revert uses the same missing-file rule as load. As an optional
-          // file, a confirmed absent read clears the never-saved draft instead of
-          // failing the texture discard.
-          revert: readForRevert,
-          optional: true,
-          ...(parse
-            ? { parse }
-            : { readValue: doc => (doc.text.length ? valueOf(doc, doc) : null) }),
-          services
-        }),
-      Boolean(parse)
-    ) as EditorResourceHandle<DocumentResource<unknown>>
+    flipbookHandle = sourceResource(jsonPath, 'json', {
+      load: readOptional,
+      // As an optional file, a confirmed absent read clears the never-saved
+      // draft instead of failing the texture discard.
+      revert: readForRevert,
+      optional: true,
+      readsTextOnly
+    })
     publishDocument(flipbookHandle.resource)
     return currentDocument
   }
