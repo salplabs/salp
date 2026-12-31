@@ -16,6 +16,7 @@ compile = ["salp_bedrock_catalog/compile"]
 molang = ["dep:salp_molang"]
 
 [dependencies]
+salp_revision.workspace = true
 salp_bedrock_catalog.workspace = true
 salp_bedrock_data.workspace = true
 salp_bedrock_formats.workspace = true

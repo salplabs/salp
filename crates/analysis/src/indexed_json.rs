@@ -7,7 +7,8 @@
 use std::ops::Range;
 use std::sync::Arc;
 
-use salp_json::{JsonDocument, Revision, TextChanges};
+use salp_json::{JsonDocument, TextChanges};
+use salp_revision::Revision;
 use salp_source::{json_parse, last_valid_json, Database, SourceFile};
 use salp_syntax::Span;
 

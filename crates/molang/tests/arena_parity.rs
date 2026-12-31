@@ -78,7 +78,7 @@ fn deep_input_uses_flat_storage_on_a_small_stack() {
 fn views_borrow_text_and_comments_from_a_send_document() {
     fn send_sync<T: Send + Sync>() {}
     send_sync::<salp_molang::Parsed>();
-    let source = salp_syntax::Revision::from("VARIABLE.X='a\\\'b';// note");
+    let source = salp_revision::Revision::from("VARIABLE.X='a\\\'b';// note");
     let parsed = salp_molang::parse_shared(source.clone());
     assert!(parsed.expression.revision().same(&source));
     assert_eq!(std::mem::size_of::<salp_molang::ast::Node>(), 24);

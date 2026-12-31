@@ -98,7 +98,7 @@ pub(crate) fn convert(file: &FileFindings, rules: &RuleSet) -> Vec<LintDiagnosti
 
 pub(crate) struct CompilerConfigs {
     pub(crate) authored: BTreeSet<String>,
-    pub(crate) disk: BTreeMap<String, Option<salp_json::Revision>>,
+    pub(crate) disk: BTreeMap<String, Option<salp_revision::Revision>>,
 }
 
 pub(crate) async fn snapshot(
@@ -106,7 +106,7 @@ pub(crate) async fn snapshot(
     sources: &crate::Sources,
     environment: &LintEnvironment,
     config_source: &str,
-    texts: &BTreeMap<String, Option<salp_json::Revision>>,
+    texts: &BTreeMap<String, Option<salp_revision::Revision>>,
     assets: &[String],
     policy: (&RuleSet, &PathFilter),
 ) -> Result<(WorkspaceSnapshot, Vec<LintDiagnostic>, CompilerConfigs), LintError> {
@@ -271,7 +271,7 @@ impl LanguageRun<'_> {
         &mut self,
         analyzed: &[FileFindings],
         fingerprint: Option<crate::SweepFingerprint>,
-        key: impl Fn(&str, &salp_json::Revision) -> String,
+        key: impl Fn(&str, &salp_revision::Revision) -> String,
     ) -> Vec<LintDiagnostic> {
         let mut found = Vec::new();
         for file in analyzed {

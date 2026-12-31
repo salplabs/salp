@@ -264,7 +264,7 @@ pub(crate) async fn handle<H: Host>(
 #[cfg(feature = "language")]
 pub(crate) fn workspace_snapshot(
     snapshot: salp_protocol::LspWorkspaceSnapshot,
-    held: impl Fn(&str) -> Option<salp_fs::Revision>,
+    held: impl Fn(&str) -> Option<salp_revision::Revision>,
 ) -> salp_analysis::WorkspaceSnapshot {
     salp_analysis::WorkspaceSnapshot {
         root_uri: snapshot.root_uri,
@@ -381,7 +381,7 @@ mod tests {
             "files": [{"path": "BP/entities/demo.json", "source": text}],
         }))
         .unwrap();
-        let held: salp_fs::Revision = text.into();
+        let held: salp_revision::Revision = text.into();
         let reused = super::workspace_snapshot(wire.clone(), |_| Some(held.clone()));
         assert!(reused.files[0].source.same(&held));
         let native = super::workspace_snapshot(wire, |_| None).normalized();

@@ -83,7 +83,7 @@ mod tests {
     fn file(
         db: &mut SalpDatabase,
         path: &str,
-        text: impl Into<salp_source::Revision>,
+        text: impl Into<salp_revision::Revision>,
     ) -> SourceFile {
         SourceFile::new(db, path.into(), text.into(), false)
     }

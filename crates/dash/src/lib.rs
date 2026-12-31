@@ -208,7 +208,7 @@ impl DashStage {
     /// `authored` answers with the saved text of a path.
     pub fn effective_outputs(
         &self,
-        authored: impl Fn(&Utf8Path) -> Option<salp_source::Revision>,
+        authored: impl Fn(&Utf8Path) -> Option<salp_revision::Revision>,
     ) -> Vec<EffectiveOutput> {
         let files = self.compiled.files();
         let mut outputs = Vec::new();

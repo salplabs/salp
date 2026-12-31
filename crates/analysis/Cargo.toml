@@ -13,6 +13,7 @@ native = ["salp_fs/native", "salp_workspace/native"]
 wasm = ["salp_fs/wasm", "salp_workspace/wasm"]
 
 [dependencies]
+salp_revision.workspace = true
 salp_bundled_extensions = { workspace = true, features = ["languages"] }
 salp_extension_host.workspace = true
 salp_editor_types.workspace = true

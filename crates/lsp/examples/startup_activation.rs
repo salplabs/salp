@@ -27,7 +27,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         files: (0..file_count)
             .map(|index| WorkspaceFileEntry { bytes: None,
                 path: format!("BP/entities/entity_{index}.json"),
-                source: salp_fs::Revision::from(format!(
+                source: salp_revision::Revision::from(format!(
                     r#"{{"minecraft:entity":{{"description":{{"identifier":"startup:entity_{index}"}}}}}}"#
                 )),
             })

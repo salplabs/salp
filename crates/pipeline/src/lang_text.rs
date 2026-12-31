@@ -1,7 +1,7 @@
 //! Lang module text as shared segments.
 //!
 //! A lang module is its source plus whatever `@import` appended. Each part is
-//! a shared `salp_json::Revision`: the loaded file keeps the source input's allocation,
+//! a shared `salp_revision::Revision`: the loaded file keeps the source input's allocation,
 //! an import appends its dependency's segments by reference, and the text is
 //! joined once, when encoded or read whole. Mutation clones the segment list,
 //! never the text.
@@ -9,21 +9,21 @@
 use std::borrow::Cow;
 use std::sync::LazyLock;
 
-static NEWLINE: LazyLock<salp_json::Revision> = LazyLock::new(|| "\n".into());
+static NEWLINE: LazyLock<salp_revision::Revision> = LazyLock::new(|| "\n".into());
 
 #[derive(Debug, Clone, Default)]
 pub struct LangText {
-    segments: Vec<salp_json::Revision>,
+    segments: Vec<salp_revision::Revision>,
 }
 
 impl LangText {
-    pub fn shared(text: impl Into<salp_json::Revision>) -> Self {
+    pub fn shared(text: impl Into<salp_revision::Revision>) -> Self {
         Self {
             segments: vec![text.into()],
         }
     }
 
-    pub fn segments(&self) -> &[salp_json::Revision] {
+    pub fn segments(&self) -> &[salp_revision::Revision] {
         &self.segments
     }
 
@@ -60,7 +60,7 @@ impl LangText {
         self.push_shared(text.into());
     }
 
-    pub fn push_shared(&mut self, text: salp_json::Revision) {
+    pub fn push_shared(&mut self, text: salp_revision::Revision) {
         if !text.is_empty() {
             self.segments.push(text);
         }

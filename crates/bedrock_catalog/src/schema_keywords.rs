@@ -621,7 +621,7 @@ pub fn is_transformed(source: &str) -> bool {
 /// a quote immediately before a dollar and the schema exception can
 /// straddle a boundary. Both are ASCII, so an invalid end offset cannot
 /// be the end of the exception.
-pub fn is_transformed_revision(source: &salp_json::Revision) -> bool {
+pub fn is_transformed_revision(source: &salp_revision::Revision) -> bool {
     if let Some(text) = source.contiguous() {
         return is_transformed(text);
     }
@@ -676,7 +676,7 @@ fn split_directives_match_contiguous_detection() {
         r#"{"$schem雪":"é"}"#,
     ] {
         let text = format!("{input}{}", " ".repeat(8192));
-        let original = salp_json::Revision::from(text.as_str());
+        let original = salp_revision::Revision::from(text.as_str());
         for (at, ch) in input.char_indices() {
             let split = original
                 .replace(at..at + ch.len_utf8(), &ch.to_string())

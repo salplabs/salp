@@ -548,7 +548,7 @@ pub fn parse_top_level_comment(source: &str) -> Result<Vec<TransformerStatement>
 /// As [`parse_top_level_comment`], borrowing only the leading comments
 /// when an editor revision still consists of separate pieces.
 pub fn parse_revision_comment(
-    source: &crate::Revision,
+    source: &salp_revision::Revision,
 ) -> Result<Vec<TransformerStatement>, ParseError> {
     source
         .read_from(0, |prefix, eof| {

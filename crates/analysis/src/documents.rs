@@ -36,7 +36,7 @@ pub(crate) struct Document {
     pub(crate) language_id: String,
     pub(crate) language: Language,
     pub(crate) version: i32,
-    pub(crate) text: salp_source::Revision,
+    pub(crate) text: salp_revision::Revision,
     /// Immediate position/classification state. On the deferred stdio path this
     /// stays lightweight until analysis finishes.
     pub(crate) snapshot: DocumentSnapshot,
@@ -164,7 +164,7 @@ impl Document {
         self.analysis.get().unwrap_or(&self.snapshot)
     }
 
-    pub(crate) fn matches_content(&self, content: &salp_source::Revision) -> bool {
+    pub(crate) fn matches_content(&self, content: &salp_revision::Revision) -> bool {
         content == &self.text
     }
 
@@ -283,7 +283,7 @@ impl Document {
 #[derive(Debug, Clone)]
 pub struct DocumentSnapshot {
     pub version: i32,
-    pub source: salp_source::Revision,
+    pub source: salp_revision::Revision,
     payload: DocumentPayload,
     pub(crate) line_index: LineIndex,
     pub(crate) feature_cache: Arc<LazyLock<DocumentFeatureCache>>,
@@ -348,7 +348,7 @@ impl ScriptCommands {
 #[derive(Debug)]
 struct ProjectionSnapshot {
     language: Arc<LanguageDefinition>,
-    source: salp_source::Revision,
+    source: salp_revision::Revision,
     /// The previous revision's projection, for scalar-edit reuse.
     previous: Mutex<Option<Arc<ProjectedDocument>>>,
     parsed: OnceLock<Result<Arc<ProjectedDocument>, String>>,
@@ -357,7 +357,7 @@ struct ProjectionSnapshot {
 impl ProjectionSnapshot {
     fn new(
         language: Arc<LanguageDefinition>,
-        source: salp_source::Revision,
+        source: salp_revision::Revision,
         previous: Option<Arc<ProjectedDocument>>,
     ) -> Self {
         Self {
@@ -688,7 +688,7 @@ struct JsonFeatureCache {
 pub(crate) struct EmbeddedJsonDocument {
     pub(crate) host: ParsedEmbeddedMcfunction,
     pub(crate) command_range: std::ops::Range<usize>,
-    pub(crate) source: salp_source::Revision,
+    pub(crate) source: salp_revision::Revision,
     pub(crate) line_index: LineIndex,
     pub(crate) json_index: Arc<JsonSourceIndex>,
     /// The parse, recovering when the JSON is malformed.
@@ -854,7 +854,7 @@ fn push_embedded_json(
         let Some(inner_source) = entry.embedded.command().get(range.clone()) else {
             continue;
         };
-        let inner_source = salp_source::Revision::from(inner_source);
+        let inner_source = salp_revision::Revision::from(inner_source);
         // The parse records the whole token stream, also for malformed input.
         let (document, tokens) = JsonDocument::parse_with_tokens(inner_source.clone());
         result.push(EmbeddedJsonDocument {
@@ -955,7 +955,7 @@ impl DocumentSnapshot {
         version: i32,
         language_id: &str,
         uri: &str,
-        source: &salp_source::Revision,
+        source: &salp_revision::Revision,
         line_index: LineIndex,
         parsed: Option<SharedAnalysis>,
     ) -> Self {
@@ -1023,7 +1023,7 @@ impl DocumentSnapshot {
         version: i32,
         language_id: &str,
         uri: &str,
-        source: impl Into<salp_source::Revision>,
+        source: impl Into<salp_revision::Revision>,
         line_index: LineIndex,
         json_index: Option<JsonSourceIndex>,
     ) -> Self {
@@ -1048,7 +1048,7 @@ impl DocumentSnapshot {
 
     fn with_payload(
         version: i32,
-        source: impl Into<salp_source::Revision>,
+        source: impl Into<salp_revision::Revision>,
         line_index: LineIndex,
         payload: DocumentPayload,
     ) -> Self {
@@ -1077,7 +1077,7 @@ impl DocumentSnapshot {
     /// the revision before, for scalar-edit reuse.
     pub(crate) fn extension(
         version: i32,
-        source: salp_source::Revision,
+        source: salp_revision::Revision,
         line_index: LineIndex,
         language: Arc<LanguageDefinition>,
         previous: Option<Arc<ProjectedDocument>>,
@@ -1845,7 +1845,7 @@ fn command_at(
 /// second owned copy of the source. The caller holds the matching database view.
 pub(crate) fn project_diagnostic_snapshot(
     uri: &str,
-    source: &salp_source::Revision,
+    source: &salp_revision::Revision,
     bedrock: &Option<BedrockCatalog>,
     db: &crate::queries::SalpDatabase,
     input: DocumentInput,
@@ -1912,7 +1912,7 @@ fn complete_snapshot(
     version: i32,
     language_id: &str,
     uri: &str,
-    source: &salp_source::Revision,
+    source: &salp_revision::Revision,
     line_index: LineIndex,
     bedrock: &Option<BedrockCatalog>,
     parsed: Option<SharedAnalysis>,

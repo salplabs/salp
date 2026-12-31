@@ -6,7 +6,7 @@
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 
-use salp_json::Revision;
+use salp_revision::Revision;
 use tsrs_compiler::{new_compiler_host, new_program, Program, ProgramOptions};
 use tsrs_core::arena::Region;
 use tsrs_core::context::Context;

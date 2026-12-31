@@ -117,7 +117,7 @@ fn main() {
         let start = wide.rfind("moth").unwrap();
         let mut next = wide.to_string();
         next.replace_range(start..start + 1, replacement);
-        let next = salp_json::Revision::from(next);
+        let next = salp_revision::Revision::from(next);
         measure(label, 50, || {
             doc.reparse_revision(next.clone(), None).unwrap()
         });

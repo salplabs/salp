@@ -132,7 +132,7 @@ pub type SyntaxIssue = Issue<CommandIssue>;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CommandAst {
-    source: salp_syntax::Revision,
+    source: salp_revision::Revision,
     nodes: NodeArena,
     issues: Vec<SyntaxIssue>,
 }
@@ -361,7 +361,7 @@ impl CommandAst {
     /// their ids and spans. `None` asks for a full parse.
     pub fn reparse(
         &self,
-        source: impl Into<salp_syntax::Revision>,
+        source: impl Into<salp_revision::Revision>,
         change: salp_syntax::TextChange,
     ) -> Option<Self> {
         let source = source.into();
@@ -422,7 +422,7 @@ impl CommandAst {
         id
     }
 
-    pub fn parse(source: impl Into<salp_syntax::Revision>) -> Self {
+    pub fn parse(source: impl Into<salp_revision::Revision>) -> Self {
         let source = source.into();
         let mut parser = Parser::new(&source);
         let mut offset = 0;
@@ -444,7 +444,7 @@ impl CommandAst {
     pub fn source(&self) -> &str {
         &self.source
     }
-    pub fn revision(&self) -> &salp_syntax::Revision {
+    pub fn revision(&self) -> &salp_revision::Revision {
         &self.source
     }
     pub(crate) fn node_count(&self) -> usize {

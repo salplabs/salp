@@ -229,7 +229,7 @@ mod tests {
     fn found(old: &str, new: &str, changes: &[(u32, u32, u32)]) -> Vec<(String, Within)> {
         // Only revisions of a larger text remember their edits.
         let pad = |text: &str| format!("{text}{}", " ".repeat(5000));
-        let old = JsonDocument::parse(crate::Revision::editable(pad(old)));
+        let old = JsonDocument::parse(salp_revision::Revision::editable(pad(old)));
         let mut text = old.revision().replace(0..0, " ").unwrap();
         text = text.replace(0..1, "").unwrap();
         let mut list = TextChanges::default();
@@ -311,7 +311,7 @@ mod tests {
         };
         let item = r#"{"name":"a\"b","list":[1,22,{"x":null},[]],"é":{"on":true, "text":"雪"}}"#;
         let source = format!("[{}]", vec![item; 80].join(",\n"));
-        let mut old = JsonDocument::parse(crate::Revision::editable(source));
+        let mut old = JsonDocument::parse(salp_revision::Revision::editable(source));
         let (mut kept, mut apart) = (0, 0);
         for _ in 0..1500 {
             let mut text = old.revision().clone();
@@ -354,7 +354,7 @@ mod tests {
             if next(4) != 0 || new.is_strict() {
                 old = spliced.map_or(new, |(document, ..)| document);
             } else {
-                old = JsonDocument::parse(crate::Revision::editable(format!(
+                old = JsonDocument::parse(salp_revision::Revision::editable(format!(
                     "[{}]",
                     vec![item; 80].join(",\n")
                 )));

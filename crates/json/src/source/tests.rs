@@ -690,7 +690,7 @@ fn shifted_plain_and_escaped_keys_follow_the_new_revision() {
 #[test]
 fn edits_at_many_pivots_and_undo_keep_positions_keys_and_exports() {
     let source = format!("[{}0]", "{\"a\":\"😀\",\"b\":42},\r\n".repeat(300));
-    let mut revision = crate::Revision::from(source.as_str());
+    let mut revision = salp_revision::Revision::from(source.as_str());
     let mut index = JsonSourceIndex::scan(&source);
     let mut expected = source.clone();
     let _ = index.object_keys_at_offset_str(&expected, expected.find("42").unwrap());
@@ -759,7 +759,7 @@ fn split_lexer_matches_every_boundary_and_token_limit() {
         "true\u{feff}null\n/* last 😀",
     ] {
         let text = format!("{input}{}", " ".repeat(6000));
-        let flat = crate::Revision::from(text.as_str());
+        let flat = salp_revision::Revision::from(text.as_str());
         let expected = scan_tokens(&text);
         for (at, ch) in input.char_indices() {
             let next = flat
@@ -786,7 +786,7 @@ fn split_lexer_matches_every_boundary_and_token_limit() {
 #[test]
 fn warm_edits_do_not_join_a_retained_string() {
     let source = format!(r#"{{"key":"{}","end":42}}"#, "x".repeat(90_000));
-    let original = crate::Revision::editable(source.clone());
+    let original = salp_revision::Revision::editable(source.clone());
     let mut revision = original.clone();
     let mut index = JsonSourceIndex::scan(&source);
     let mut expected = source.clone();

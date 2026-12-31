@@ -33,7 +33,8 @@ use crate::{
     LightningFileEntry, LightningStore, PackRoots, SortedNames,
 };
 use salp_bedrock_catalog::{BuildState, FileClassification, TRANSFORMED_KEY};
-use salp_json::{JsonDocument, Revision};
+use salp_json::JsonDocument;
+use salp_revision::Revision;
 use std::cell::OnceCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};

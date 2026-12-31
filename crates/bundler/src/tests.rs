@@ -1,5 +1,6 @@
 use super::*;
-use salp_fs::{MemFs, Revision};
+use salp_fs::MemFs;
+use salp_revision::Revision;
 
 #[tokio::test]
 async fn destructuring_assignments_preserve_authored_keys() {

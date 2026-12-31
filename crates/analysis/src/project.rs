@@ -19,9 +19,8 @@ use salp_bedrock_catalog::{BedrockProjectSettings, PackRoots};
 use salp_fs::normalize_slashes;
 use salp_json::Indent;
 use salp_project_config::{parse_project_config, RequiresContext, RuleSet, StandardProjectConfig};
-use salp_source::{
-    OutputProvenance, OutputState, Revision, SourceChanges, SourceInputs, SourceLanes,
-};
+use salp_revision::Revision;
+use salp_source::{OutputProvenance, OutputState, SourceChanges, SourceInputs, SourceLanes};
 use salp_workspace::{
     classify_workspace_path_in, ExtensionFiles, ProjectLoaders, WorkspacePathKind,
 };
@@ -1159,7 +1158,7 @@ impl Project {
         &mut self,
         db: &mut SalpDatabase,
         relative_path: String,
-        source: salp_source::Revision,
+        source: salp_revision::Revision,
         base: Option<salp_source::ParseBase>,
         due: Instant,
     ) -> Option<SourceFile> {

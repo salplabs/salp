@@ -4,7 +4,7 @@
 //! prebuilt children index (parent → child name vectors) so `get_accessible_entries`
 //! does not scan every file on each probe during program construction. The standard
 //! library is mounted at `bundled:///libs`.
-use salp_json::Revision;
+use salp_revision::Revision;
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::{Arc, Mutex};

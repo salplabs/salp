@@ -12,6 +12,7 @@ native = ["salp_analysis/native", "salp_fs/native", "salp_workspace/native"]
 wasm = ["salp_analysis/wasm", "salp_fs/wasm", "salp_workspace/wasm"]
 
 [dependencies]
+salp_revision.workspace = true
 salp_analysis.workspace = true
 salp_fs.workspace = true
 salp_workspace.workspace = true

@@ -93,10 +93,10 @@ pub struct MolangError {
 
 /// Parse source and recover enough AST to report all local errors.
 pub fn parse(source: &str) -> Parsed {
-    parse_shared(salp_syntax::Revision::from(source))
+    parse_shared(salp_revision::Revision::from(source))
 }
 
-pub fn parse_shared(source: impl Into<salp_syntax::Revision>) -> Parsed {
+pub fn parse_shared(source: impl Into<salp_revision::Revision>) -> Parsed {
     let source = source.into();
     if let Some((dot, uppercase)) = simple_path_dot(&source) {
         let tokens = smallvec::SmallVec::from_buf(lexer::path_pair_tokens(dot, source.len()));
@@ -125,16 +125,16 @@ pub fn parse_shared(source: impl Into<salp_syntax::Revision>) -> Parsed {
 /// Use [`parse`] for language-service requests.
 pub fn parse_expression(source: &str) -> MolangDocument {
     if let Some((dot, uppercase)) = simple_path_dot(source) {
-        return path_document(salp_syntax::Revision::from(source), dot, uppercase);
+        return path_document(salp_revision::Revision::from(source), dot, uppercase);
     }
-    Parser::<true>::new(source, salp_syntax::Revision::from(source)).parse_document()
+    Parser::<true>::new(source, salp_revision::Revision::from(source)).parse_document()
 }
 
 fn simple_path_dot(source: &str) -> Option<(usize, bool)> {
     lexer::path_pair(source).filter(|&(dot, _)| !lexer::is_keyword(&source[..dot]))
 }
 
-fn path_document(source: salp_syntax::Revision, dot: usize, uppercase: bool) -> MolangDocument {
+fn path_document(source: salp_revision::Revision, dot: usize, uppercase: bool) -> MolangDocument {
     if !uppercase {
         return MolangDocument::lowercase_pair(source, dot);
     }
@@ -163,9 +163,9 @@ pub fn parse_strict(source: &str, name: impl Into<String>) -> Result<MolangDocum
 
 pub(crate) fn parse_preview_expression<const HOST_NUMBERS: bool>(source: &str) -> MolangDocument {
     if let Some((dot, uppercase)) = simple_path_dot(source) {
-        return path_document(salp_syntax::Revision::from(source), dot, uppercase);
+        return path_document(salp_revision::Revision::from(source), dot, uppercase);
     }
-    Parser::<false, HOST_NUMBERS>::new(source, salp_syntax::Revision::from(source))
+    Parser::<false, HOST_NUMBERS>::new(source, salp_revision::Revision::from(source))
         .with_preview()
         .parse_document()
 }
@@ -266,7 +266,7 @@ impl ExpressionFormatter {
         if !self.diagnostics.is_empty() || !crate::format::write_tokens(source, &self.tokens, out) {
             return false;
         }
-        let owner = salp_syntax::Revision::from(source);
+        let owner = salp_revision::Revision::from(source);
         let ast = match self.arena.take() {
             Some(mut ast) => {
                 ast.reset_parse(owner);
@@ -307,7 +307,7 @@ struct Parser<'a, const STREAM: bool, const HOST_NUMBERS: bool = false> {
     scratch: smallvec::SmallVec<[NodeId; 16]>,
 }
 impl<'a, const STREAM: bool, const HOST_NUMBERS: bool> Parser<'a, STREAM, HOST_NUMBERS> {
-    fn new(source: &'a str, owner: salp_syntax::Revision) -> Self {
+    fn new(source: &'a str, owner: salp_revision::Revision) -> Self {
         let mut diagnostics = Vec::new();
         let mut text_count = 0;
         let mut separators = 0;
@@ -1072,7 +1072,7 @@ mod tests {
             "_local2.RETURN",
             "V.speed_2",
         ] {
-            let shared = salp_syntax::Revision::from(source);
+            let shared = salp_revision::Revision::from(source);
             let parsed = parse_shared(shared.clone());
             assert!(parsed.expression.revision().same(&shared));
             assert!(!parsed.tokens.spilled());
@@ -1088,7 +1088,7 @@ mod tests {
     #[test]
     fn edited_source_stays_readable_after_parsing() {
         let text = format!("Q.life_time + 1{}", " ".repeat(5000));
-        let original = salp_syntax::Revision::from(text.as_str());
+        let original = salp_revision::Revision::from(text.as_str());
         let edited = original.replace(2..11, "HEALTH").unwrap();
         assert!(edited.contiguous().is_none());
         let parsed = parse_shared(edited);

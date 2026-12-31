@@ -59,7 +59,7 @@ fn states_of(sources: &BTreeMap<PathKey, SourceContent>) -> BTreeMap<PathKey, Pr
     sources.iter().map(state).collect()
 }
 
-fn text(source: Option<&SourceContent>) -> Option<salp_source::Revision> {
+fn text(source: Option<&SourceContent>) -> Option<salp_revision::Revision> {
     match source? {
         SourceContent::Text(text) => Some(text.clone()),
         SourceContent::Binary(_) => None,
@@ -143,7 +143,7 @@ impl SourceCapture {
         if let Some(lanes) = self.others.get(path) {
             return lanes.clone();
         }
-        let text = |lane: Option<&salp_source::Revision>| lane.cloned().map(SourceContent::Text);
+        let text = |lane: Option<&salp_revision::Revision>| lane.cloned().map(SourceContent::Text);
         Lanes {
             disk: text(self.inputs.disk(path.as_str())),
             overlay: text(self.inputs.overlay(path.as_str())),
@@ -184,7 +184,7 @@ impl SourceCapture {
             .lanes()
             .map(|(path, disk, overlay)| {
                 let text =
-                    |lane: Option<&salp_source::Revision>| lane.cloned().map(SourceContent::Text);
+                    |lane: Option<&salp_revision::Revision>| lane.cloned().map(SourceContent::Text);
                 (
                     PathKey::new(path),
                     Lanes {
@@ -533,7 +533,7 @@ mod tests {
     #[test]
     fn query_inputs_share_the_stored_allocation() {
         let mut sources = SourceCapture::new();
-        let text = salp_source::Revision::from("{}");
+        let text = salp_revision::Revision::from("{}");
         sources.apply_source_changes([upsert("BP/a.json", SourceContent::Text(text.clone()))]);
         let file = sources.file("BP/a.json").unwrap();
         assert!(file.revision(sources.db()).same(&text));

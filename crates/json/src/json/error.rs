@@ -36,7 +36,7 @@ pub struct JsonParseError {
 }
 
 #[derive(Debug)]
-struct DiagnosticSource(crate::Revision);
+struct DiagnosticSource(salp_revision::Revision);
 
 impl SourceCode for DiagnosticSource {
     fn read_span<'a>(

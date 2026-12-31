@@ -32,6 +32,7 @@ project module. The shared source crate keeps input definitions independent.
 | `bds` | `salp_bds` | Bedrock Dedicated Server installs, test worlds, dev-pack deploys and native/VM runtimes |
 | `json` | `salp_json` | Logos JSONC parsing, source operations and transformer-comment syntax |
 | `syntax` | `salp_syntax` | Spans, typed indices, issues, trivia and `salp-ignore` matching shared by language parsers |
+| `revision` | `salp_revision` | `Revision`, the shared text of every source: cheap clones and edits, and what is known about the text as JSON. Holds the unsafe code of this type and the checks for it |
 | `text` | `salp_text` | Shared text positions and line indexes |
 | `extension` | `salp_extension` | Dependency-free SDK for Rust language extensions and their byte protocol; published for extension authors |
 | `extension_host` | `salp_extension_host` | Runs extension languages: linked Rust, wasmtime guests natively, `WebAssembly` in the browser; compiled-module cache |

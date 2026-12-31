@@ -40,7 +40,7 @@ pub enum BuildChange {
     /// An editor overlay whose text another consumer of the root already holds.
     SharedOverlay {
         path: Utf8PathBuf,
-        source: salp_source::Revision,
+        source: salp_revision::Revision,
     },
     BinaryOverlay {
         path: Utf8PathBuf,
@@ -515,7 +515,7 @@ impl ProjectBuildHost {
                 Some((path.to_string(), read(path)?))
             })
             .collect::<Vec<_>>();
-        let text: salp_source::Revision = match &node.content {
+        let text: salp_revision::Revision = match &node.content {
             ModuleContent::Source { text, .. } => text.clone(),
             ModuleContent::Document { document, .. } => document.revision().clone(),
             ModuleContent::Edited(value) => value

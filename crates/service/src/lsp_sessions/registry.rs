@@ -563,7 +563,7 @@ impl LanguageSessions {
         root_uri: &str,
     ) -> Result<
         Option<(
-            Vec<(String, salp_source::Revision)>,
+            Vec<(String, salp_revision::Revision)>,
             Option<SweepFingerprint>,
         )>,
         HostError,

@@ -38,8 +38,8 @@ pub fn embedded_command_source(source: &str) -> (&str, usize, bool) {
 /// the first byte of the old line ending so deleting the last character
 /// after a carriage return handles both CRLF and bare LF correctly.
 fn edited_line<T>(
-    previous: &salp_syntax::Revision,
-    source: &salp_syntax::Revision,
+    previous: &salp_revision::Revision,
+    source: &salp_revision::Revision,
     line: salp_syntax::Span,
     change: salp_syntax::TextChange,
     parse: impl FnOnce(&str, salp_syntax::SuffixShift) -> T,
@@ -80,7 +80,7 @@ fn command_and_translation_edits_only_read_the_changed_line() {
         let mut text = old.clone();
         text.insert(at, '雪');
         let change = salp_syntax::TextChange::between(&old, &text).unwrap();
-        let base = salp_syntax::Revision::from(old);
+        let base = salp_revision::Revision::from(old);
         let next = base.replace(at..at, "雪").unwrap();
         if command {
             let doc = CommandDocument::parse(base)

@@ -48,6 +48,7 @@ device = ["dep:qrcodegen", "dep:salp_world", "debugger"]
 vanilla = ["dep:salp_bedrock", "dep:salp_bedrock_formats", "dep:zip", "dep:sha2", "dep:serde"]
 
 [dependencies]
+salp_revision.workspace = true
 salp_source = { workspace = true, optional = true }
 salp_host.workspace = true
 salp_bedrock_catalog.workspace = true

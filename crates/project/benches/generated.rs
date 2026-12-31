@@ -112,7 +112,7 @@ fn benches(c: &mut Criterion) {
         let (_, mut session) = start(source(), BuildMode::Debug);
         let store = salp_source::ArtifactStore::new();
         let config_source: Arc<str> = CONFIG.into();
-        let mut previous: std::collections::HashMap<String, salp_source::Revision> =
+        let mut previous: std::collections::HashMap<String, salp_revision::Revision> =
             Default::default();
         let mut kept = (0usize, 0usize);
         let mut changed = 0u64;

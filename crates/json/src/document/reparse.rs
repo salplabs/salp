@@ -78,7 +78,7 @@ impl JsonDocument {
     /// root, or a container that does not close where it did).
     pub fn reparse_revision(
         &self,
-        source: crate::Revision,
+        source: salp_revision::Revision,
         index: Option<&JsonSourceIndex>,
     ) -> Option<(Self, Option<JsonSourceIndex>, usize)> {
         if self.projected {
@@ -98,7 +98,7 @@ impl JsonDocument {
     /// touches little and all of them together most of the text.
     fn reparse_each(
         &self,
-        source: &crate::Revision,
+        source: &salp_revision::Revision,
         changes: &TextChanges,
         index: Option<&JsonSourceIndex>,
     ) -> Option<(Self, Option<JsonSourceIndex>, usize)> {
@@ -125,7 +125,7 @@ impl JsonDocument {
 
     fn reparse_change(
         &self,
-        source: crate::Revision,
+        source: salp_revision::Revision,
         change: TextChange,
         index: Option<&JsonSourceIndex>,
     ) -> Option<(Self, Option<JsonSourceIndex>, usize)> {
@@ -166,7 +166,11 @@ impl JsonDocument {
     /// An edit of plain characters within one string or name, the leaf
     /// returned with the document. An unclosed string may also grow at its
     /// end, where it runs up to the line break or the end of the source.
-    fn edit_plain_text(&self, source: &crate::Revision, change: TextChange) -> Option<(u32, Self)> {
+    fn edit_plain_text(
+        &self,
+        source: &salp_revision::Revision,
+        change: TextChange,
+    ) -> Option<(u32, Self)> {
         let nodes = &self.arena.nodes;
         let id = nodes
             .partition_point(|node| self.shift.offset(node.start) < change.start)
@@ -271,7 +275,7 @@ impl JsonDocument {
     fn splice_node(
         &self,
         tokens: Option<&JsonTokens>,
-        source: &crate::Revision,
+        source: &salp_revision::Revision,
         change: TextChange,
         target: u32,
         depth: usize,
@@ -804,7 +808,8 @@ mod tests {
 
     #[test]
     fn comparing_keys_allows_a_later_read_to_reuse_the_editor_buffer() {
-        let source = crate::Revision::editable(format!(r#"{{"key":"{}"}}"#, "x".repeat(90_000)));
+        let source =
+            salp_revision::Revision::editable(format!(r#"{{"key":"{}"}}"#, "x".repeat(90_000)));
         let end = source.as_bytes().as_ptr_range().end;
         let next = source.replace(30_000..30_000, "é").unwrap();
         let base = JsonDocument::parse(source);

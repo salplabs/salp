@@ -130,7 +130,7 @@ impl TransformerBinding {
 /// Authored input to the manifest's optional `contains` filter.
 pub enum TransformerSource<'a> {
     Bytes(&'a [u8]),
-    Text(&'a salp_json::Revision),
+    Text(&'a salp_revision::Revision),
 }
 
 impl TransformerSource<'_> {

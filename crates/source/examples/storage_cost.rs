@@ -1,6 +1,7 @@
 //! Time and allocations of source storage at project scale: loading, taking a
 //! snapshot, reading, and one edit with and without a live snapshot.
-use salp_source::{json_parse, Database, Revision, SourceInputs};
+use salp_revision::Revision;
+use salp_source::{json_parse, Database, SourceInputs};
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::hint::black_box;
 use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};

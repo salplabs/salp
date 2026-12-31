@@ -291,7 +291,7 @@ impl Fingerprint {
         self.0.update(part);
     }
 
-    pub fn revision(&mut self, text: &salp_fs::Revision) {
+    pub fn revision(&mut self, text: &salp_revision::Revision) {
         self.0.update(&(text.len() as u64).to_le_bytes());
         text.for_each_chunk(|chunk| self.0.update(chunk.as_bytes()));
     }
@@ -301,7 +301,7 @@ impl Fingerprint {
     }
 }
 
-pub fn hash_revision(text: &salp_fs::Revision) -> String {
+pub fn hash_revision(text: &salp_revision::Revision) -> String {
     let mut fingerprint = Fingerprint::default();
     fingerprint.revision(text);
     fingerprint.finish()
@@ -344,7 +344,7 @@ mod tests {
 
     #[test]
     fn one_revision_hashes_as_one_part_across_edits() {
-        let original = salp_fs::Revision::editable("雪😀\r\n".repeat(9000));
+        let original = salp_revision::Revision::editable("雪😀\r\n".repeat(9000));
         let split = original.replace(3..7, "こんにちは").unwrap();
         let mut hasher = Fingerprint::default();
         hasher.bytes(b"before");

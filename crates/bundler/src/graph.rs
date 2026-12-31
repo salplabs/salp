@@ -19,7 +19,8 @@ use crate::{
     CompiledBatch, CompiledModule, ModuleInput, ModuleOptions, SourceMapMode,
 };
 use camino::{Utf8Path, Utf8PathBuf};
-use salp_fs::{ProjectFs, Revision};
+use salp_fs::ProjectFs;
+use salp_revision::Revision;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, OnceLock};
 

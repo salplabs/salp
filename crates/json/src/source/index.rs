@@ -33,7 +33,7 @@ struct TokenStream {
     // The source is needed only until initialization. Keep it outside
     // the shared allocation so later revisions can take the spans alone.
     tokens: Arc<OnceLock<JsonTokens>>,
-    source: Option<crate::Revision>,
+    source: Option<salp_revision::Revision>,
 }
 
 impl TokenStream {
@@ -83,7 +83,7 @@ impl JsonSourceIndex {
     }
 
     /// An index whose tokens are scanned from `source` when first read.
-    pub fn lazy(source: impl Into<crate::Revision>) -> Self {
+    pub fn lazy(source: impl Into<salp_revision::Revision>) -> Self {
         Self {
             tokens: TokenStream {
                 tokens: Arc::default(),
@@ -187,8 +187,8 @@ impl JsonSourceIndex {
     /// locally; escapes and token boundaries take the tolerant lexer path.
     pub fn edit_revision(
         &self,
-        old: &crate::Revision,
-        next: &crate::Revision,
+        old: &salp_revision::Revision,
+        next: &salp_revision::Revision,
         range: Range<usize>,
         inserted: &str,
     ) -> Option<Self> {

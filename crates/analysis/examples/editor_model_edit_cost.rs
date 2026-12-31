@@ -106,7 +106,7 @@ fn main() {
             files: vec![WorkspaceFileEntry {
                 bytes: None,
                 path: "BP/entities/large.json".into(),
-                source: salp_json::Revision::from(first.as_str()),
+                source: salp_revision::Revision::from(first.as_str()),
             }],
             revision: 0,
         })

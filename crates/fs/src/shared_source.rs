@@ -1,4 +1,4 @@
-use salp_syntax::Revision;
+use salp_revision::Revision;
 use std::sync::Arc;
 
 /// Immutable authored contents shared by snapshot consumers.

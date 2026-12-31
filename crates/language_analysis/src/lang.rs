@@ -127,7 +127,7 @@ impl PartialEq for LangEntry<'_> {
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct LangDocument {
-    source: salp_syntax::Revision,
+    source: salp_revision::Revision,
     entries: Vec<LangEntryRecord>,
     issues: Vec<LangIssue>,
     trivia: Trivia,
@@ -168,7 +168,7 @@ impl LangDocument {
     pub fn source(&self) -> &str {
         &self.source
     }
-    pub fn revision(&self) -> &salp_syntax::Revision {
+    pub fn revision(&self) -> &salp_revision::Revision {
         &self.source
     }
     pub fn records(&self) -> &[LangEntryRecord] {
@@ -246,7 +246,7 @@ pub fn parse(source: &str) -> LangDocument {
 }
 
 impl LangDocument {
-    pub fn parse(source: impl Into<salp_syntax::Revision>) -> Self {
+    pub fn parse(source: impl Into<salp_revision::Revision>) -> Self {
         let source = source.into();
         let mut document = LangDocument {
             source: source.clone(),
@@ -379,7 +379,7 @@ impl LangDocument {
     /// shift. `None` asks for a full parse.
     pub fn reparse(
         &self,
-        source: impl Into<salp_syntax::Revision>,
+        source: impl Into<salp_revision::Revision>,
         change: salp_syntax::TextChange,
     ) -> Option<Self> {
         let source = source.into();

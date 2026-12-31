@@ -4,7 +4,7 @@ use salp_bedrock_catalog::BedrockProjectSettings;
 #[test]
 fn translations_keep_shared_source_and_last_values() {
     let source =
-        salp_source::Revision::from("## header\r\na=First\r\nb=Bee\t# note\r\na=Last 😀\r\n");
+        salp_revision::Revision::from("## header\r\na=First\r\nb=Bee\t# note\r\na=Last 😀\r\n");
     let index = BedrockProjectIndex::build(
         BedrockProjectSettings::default(),
         vec![

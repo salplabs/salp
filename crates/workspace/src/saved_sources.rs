@@ -283,7 +283,7 @@ pub struct Searched {
 }
 
 impl Searched {
-    pub fn texts(&self) -> impl Iterator<Item = (&str, &salp_syntax::Revision)> {
+    pub fn texts(&self) -> impl Iterator<Item = (&str, &salp_revision::Revision)> {
         let pages = self.view.pages.iter().zip(&self.marks);
         pages.flat_map(|(page, marks)| {
             let files = page.keys.iter().zip(&page.values).enumerate();
@@ -502,7 +502,7 @@ impl SavedSources {
     }
 
     /// Let searches look at a file while it holds `text`. Returns whether it does.
-    pub fn mark_searched(&mut self, key: &PathStr, text: &salp_syntax::Revision) -> bool {
+    pub fn mark_searched(&mut self, key: &PathStr, text: &salp_revision::Revision) -> bool {
         let Some((i, j)) = self.view.find(key) else {
             return false;
         };

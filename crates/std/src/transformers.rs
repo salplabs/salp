@@ -109,8 +109,8 @@ mod tests {
     /// their own shared segments until the module is encoded.
     #[test]
     fn lang_import_appends_shared_segments_without_copying_text() {
-        let file: salp_json::Revision = "demo.self=Self\n".into();
-        let base: salp_json::Revision = "demo.base=Base\n".into();
+        let file: salp_revision::Revision = "demo.self=Self\n".into();
+        let base: salp_revision::Revision = "demo.base=Base\n".into();
         let args = vec!["base.lang".to_string()];
         let mut session = TransformSession {
             dependencies: [(

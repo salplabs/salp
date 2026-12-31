@@ -6,7 +6,8 @@ use std::sync::Arc;
 
 use crate::LangText;
 use salp_fs::SharedSource;
-use salp_json::{EditedValue, JsonDocument, JsonRead, JsonView, Revision, TransformerStatement};
+use salp_json::{EditedValue, JsonDocument, JsonRead, JsonView, TransformerStatement};
+use salp_revision::Revision;
 use serde_json::Value;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -223,7 +224,7 @@ impl ModuleContent {
     }
 
     /// Lang content sharing `text` (the source input's allocation).
-    pub fn shared_lang(text: impl Into<salp_json::Revision>) -> Self {
+    pub fn shared_lang(text: impl Into<salp_revision::Revision>) -> Self {
         Self::Lang(Arc::new(LangText::shared(text)))
     }
 

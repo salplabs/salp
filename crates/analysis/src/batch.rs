@@ -94,7 +94,7 @@ pub(crate) fn project_files(analysis: &Analysis) -> Vec<String> {
 }
 
 /// [`project_files`] with their committed text.
-pub(crate) fn project_sources(analysis: &Analysis) -> Vec<(String, salp_source::Revision)> {
+pub(crate) fn project_sources(analysis: &Analysis) -> Vec<(String, salp_revision::Revision)> {
     let Some(project) = analysis.project.as_ref() else {
         return Vec::new();
     };
@@ -122,7 +122,7 @@ struct PendingFile {
     path: String,
     db_path: String,
     uri: String,
-    source: salp_source::Revision,
+    source: salp_revision::Revision,
     file: SourceFile,
 }
 
@@ -424,7 +424,7 @@ mod minecraft_samples_tests {
                 .map(|(path, source)| WorkspaceFileEntry {
                     bytes: None,
                     path: (*path).into(),
-                    source: salp_source::Revision::from(*source),
+                    source: salp_revision::Revision::from(*source),
                 })
                 .collect(),
         }
@@ -541,7 +541,7 @@ mod minecraft_samples_tests {
         let files: Vec<WorkspaceFileEntry> = (0..64)
             .map(|i| WorkspaceFileEntry { bytes: None,
                 path: format!("BP/entities/e{i:03}.json"),
-                source: salp_source::Revision::from(format!(
+                source: salp_revision::Revision::from(format!(
                     r#"{{"format_version":"1.21.0","minecraft:entity":{{"description":{{"identifier":"demo:e{i:03}"}},"components":{{"minecraft:health":{{"value":10}}}}}}}}"#
                 )),
             })

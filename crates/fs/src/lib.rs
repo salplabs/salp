@@ -16,7 +16,6 @@ mod path_key;
 mod path_table;
 mod path_util;
 mod shared_source;
-pub use salp_syntax::Revision;
 pub use shared_source::SharedSource;
 mod subtree;
 #[cfg(any(test, feature = "test-support"))]

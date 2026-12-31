@@ -50,6 +50,7 @@ const CATALOG_FORBIDDEN: &[&str] = &[
 const NEUTRAL_ANALYSIS_ALLOWED: &[&str] = &[
     "salp_language_analysis",
     "salp_fs",
+    "salp_revision",
     "salp_syntax",
     "salp_protocol",
     "salp_editor_types",
@@ -182,13 +183,14 @@ pub fn foundation_allowed_domain_deps(krate: &str) -> Option<Names> {
         "salp_protocol" => set(&[&["salp_editor_types"]]),
         // The one JSON parse per source revision lives with the source input,
         // below Bedrock semantics; the parser has no Bedrock dependency.
-        "salp_source" => set(&[&["salp_json"]]),
+        "salp_source" => set(&[&["salp_json", "salp_revision"]]),
         "salp_editor_types" | "salp_syntax" | "salp_zstd" | "salp_host" | "salp_image_codec" => {
             Names::new()
         }
         "salp_bedrock_data" => set(&[&["salp_zstd"]]),
         "salp_bedrock_formats" => set(&[&["salp_protocol", "salp_image_codec"]]),
-        "salp_language_analysis" => set(&[&["salp_fs", "salp_syntax"]]),
+        "salp_revision" => set(&[&["salp_syntax"]]),
+        "salp_language_analysis" => set(&[&["salp_fs", "salp_revision", "salp_syntax"]]),
         _ => return None,
     })
 }
@@ -239,7 +241,7 @@ pub fn resolved_domain_allowlist(krate: &str) -> Option<Names> {
     Some(match krate {
         "salp_language_analysis" => set(&[NEUTRAL_ANALYSIS_ALLOWED]),
         "salp_host" => set(&[&["salp_host"]]),
-        "salp_source" => set(&[&["salp_source", "salp_json", "salp_syntax"]]),
+        "salp_source" => set(&[&["salp_source", "salp_json", "salp_revision", "salp_syntax"]]),
         "salp_protocol" => set(&[&["salp_protocol", "salp_editor_types"]]),
         "salp_editor_types" => set(&[&["salp_editor_types"]]),
         _ => return None,

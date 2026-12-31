@@ -262,7 +262,7 @@ impl ExtensionModule {
 
     pub fn project(
         &self,
-        source: impl Into<salp_json::Revision>,
+        source: impl Into<salp_revision::Revision>,
         cancelled: Option<&Arc<AtomicBool>>,
     ) -> Result<Projection, ExtensionError> {
         let source = source.into();
@@ -495,7 +495,10 @@ pub struct Projection {
 
 impl Projection {
     /// Check and adopt an encoded document of `source`.
-    pub fn decode(source: impl Into<salp_json::Revision>, bytes: &[u8]) -> Result<Self, String> {
+    pub fn decode(
+        source: impl Into<salp_revision::Revision>,
+        bytes: &[u8],
+    ) -> Result<Self, String> {
         let source = source.into();
         let records =
             wire::read_document(bytes, source.len()).map_err(|error| error.to_string())?;
@@ -588,7 +591,7 @@ pub struct ProjectedDocument {
 impl ProjectedDocument {
     pub fn parse(
         language: &ExtensionModule,
-        source: impl Into<salp_json::Revision>,
+        source: impl Into<salp_revision::Revision>,
         previous: Option<&Self>,
         cancelled: Option<&Arc<AtomicBool>>,
     ) -> Result<Self, ExtensionError> {
@@ -618,7 +621,7 @@ impl ProjectedDocument {
     /// no repeated span.
     fn scalar_edit(
         &self,
-        source: salp_json::Revision,
+        source: salp_revision::Revision,
     ) -> Result<Option<Projection>, ExtensionError> {
         let previous = &self.projection.document;
         if !self.projection.issues.is_empty()

@@ -157,11 +157,11 @@ struct SpeculativeBuild {
     artifacts: Arc<salp_source::ArtifactStore>,
     graph: Graph,
     /// Overlays applied to the session, so each run applies only changes.
-    applied: BTreeMap<PathKey, salp_source::Revision>,
+    applied: BTreeMap<PathKey, salp_revision::Revision>,
     /// The editor they are from.
     applied_for: Option<String>,
     /// The overlays of each editor's last build that succeeded.
-    good: BTreeMap<String, BTreeMap<PathKey, salp_source::Revision>>,
+    good: BTreeMap<String, BTreeMap<PathKey, salp_revision::Revision>>,
     /// Broken overlays the session does not have. `applied` holds what it has
     /// instead, or nothing for the saved file.
     held: BTreeSet<PathKey>,
@@ -406,12 +406,12 @@ fn memory_options() -> BuildOptions {
 }
 
 /// Whether `path` is JSON that no build can read.
-fn is_broken_json(path: &PathKey, text: &salp_source::Revision) -> bool {
+fn is_broken_json(path: &PathKey, text: &salp_revision::Revision) -> bool {
     matches!(path.extension(), Some("json" | "jsonc"))
         && match text.json_syntax() {
-            salp_json::JsonSyntax::Clean => false,
-            salp_json::JsonSyntax::HasIssues => true,
-            salp_json::JsonSyntax::Unknown => {
+            salp_revision::JsonSyntax::Clean => false,
+            salp_revision::JsonSyntax::HasIssues => true,
+            salp_revision::JsonSyntax::Unknown => {
                 !salp_json::JsonDocument::parse(text.clone()).is_strict()
             }
         }
@@ -804,7 +804,7 @@ impl<'a, H: Host> CheckBuild<'a, H> {
     async fn run(
         &self,
         config_source: Arc<str>,
-        texts: BTreeMap<PathKey, salp_source::Revision>,
+        texts: BTreeMap<PathKey, salp_revision::Revision>,
     ) -> Result<salp_source::OutputList, HostError> {
         let config = salp_project_config::parse_project_config(&config_source)
             .map_err(salp_project::host_error_from_config)?;
@@ -860,7 +860,7 @@ impl<H: Host> salp_lint::ProjectBuilder for CheckBuild<'_, H> {
     fn build<'a>(
         &'a self,
         config: &'a str,
-        texts: &'a BTreeMap<String, Option<salp_source::Revision>>,
+        texts: &'a BTreeMap<String, Option<salp_revision::Revision>>,
     ) -> salp_lint::BoxFuture<'a, Result<salp_lint::BuildOutputs, HostError>> {
         let texts = texts
             .iter()
@@ -874,12 +874,12 @@ impl<H: Host> salp_lint::ProjectBuilder for CheckBuild<'_, H> {
 #[cfg(feature = "lint")]
 struct HeldTexts {
     inner: Arc<dyn ProjectFs>,
-    texts: BTreeMap<PathKey, salp_source::Revision>,
+    texts: BTreeMap<PathKey, salp_revision::Revision>,
 }
 
 #[cfg(feature = "lint")]
 impl HeldTexts {
-    fn text(&self, path: &Utf8Path) -> Option<salp_source::Revision> {
+    fn text(&self, path: &Utf8Path) -> Option<salp_revision::Revision> {
         self.texts.get_path(path).cloned()
     }
 

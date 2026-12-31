@@ -7,6 +7,7 @@ license.workspace = true
 description = "Minecraft Bedrock mcfunction command parser, validator, and LSP adapter"
 
 [dependencies]
+salp_revision.workspace = true
 salp_bedrock_catalog.workspace = true
 salp_bedrock_data.workspace = true
 salp_language_analysis.workspace = true

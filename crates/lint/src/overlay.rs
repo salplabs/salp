@@ -37,13 +37,13 @@ pub struct OverlayLint {
     extension_files: ExtensionFiles,
     loaders: ProjectLoaders,
     /// Text of every indexed project file; assets are empty.
-    base: BTreeMap<String, salp_json::Revision>,
+    base: BTreeMap<String, salp_revision::Revision>,
     /// What the project's directories hold at each path that can configure
     /// the compiler, also where the index does not look.
     compiler_configs: BTreeMap<String, Option<Vec<u8>>>,
     stamps: HashMap<String, Stamp>,
     /// Differences from `base` the analysis currently holds.
-    applied: BTreeMap<String, Option<salp_json::Revision>>,
+    applied: BTreeMap<String, Option<salp_revision::Revision>>,
     /// Findings of project files without any changes, filled as needed.
     baseline: HashMap<String, Vec<LintDiagnostic>>,
     base_inputs: Option<SweepInputs>,
@@ -306,7 +306,7 @@ impl OverlayLint {
     fn overlay(
         &self,
         changes: impl IntoIterator<Item = (String, Option<Arc<[u8]>>)>,
-    ) -> BTreeMap<String, Option<salp_json::Revision>> {
+    ) -> BTreeMap<String, Option<salp_revision::Revision>> {
         changes
             .into_iter()
             .filter_map(|(path, bytes)| {
@@ -333,7 +333,7 @@ impl OverlayLint {
     /// The findings of `files`, or of every file, with `overlay` laid over the project.
     fn findings_with(
         &mut self,
-        overlay: BTreeMap<String, Option<salp_json::Revision>>,
+        overlay: BTreeMap<String, Option<salp_revision::Revision>>,
         files: Option<&[String]>,
     ) -> (Vec<String>, Vec<LintDiagnostic>) {
         self.apply(overlay);
@@ -417,7 +417,7 @@ impl OverlayLint {
     }
 
     /// Turn the changes the analysis holds into `overlay`.
-    fn apply(&mut self, overlay: BTreeMap<String, Option<salp_json::Revision>>) {
+    fn apply(&mut self, overlay: BTreeMap<String, Option<salp_revision::Revision>>) {
         let previous = std::mem::take(&mut self.applied);
         let mut batch = WorkspaceChanges::default();
         for path in previous.keys().filter(|path| !overlay.contains_key(*path)) {

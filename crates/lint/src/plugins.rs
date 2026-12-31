@@ -2,7 +2,7 @@
 //!
 //! The plugin rule set and the file's content hash identify a hook result.
 
-use salp_json::Revision;
+use salp_revision::Revision;
 
 use salp_project_config::{RuleSet, RuleSeverity};
 use salp_protocol::{

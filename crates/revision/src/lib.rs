@@ -9,7 +9,7 @@ use std::{
     },
 };
 
-use crate::{TextChange, TextChanges};
+use salp_syntax::{TextChange, TextChanges};
 
 /// What a parse of a text as JSON found. It holds for the text itself, so
 /// everyone who shares the text learns it from whoever parsed first.
@@ -273,9 +273,9 @@ fn common(mut a: &[Piece], mut b: &[Piece], limit: usize, reverse: bool) -> usiz
         let q = &y.as_bytes()[v..v + n];
         if !std::ptr::eq(p.as_ptr(), q.as_ptr()) {
             let mut k = if reverse {
-                crate::change::common_suffix(p, q)
+                salp_syntax::common_suffix(p, q)
             } else {
-                crate::change::common_prefix(p, q)
+                salp_syntax::common_prefix(p, q)
             };
             if k != n {
                 let boundary = |s: &str, at: usize, k| {

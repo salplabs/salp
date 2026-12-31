@@ -14,7 +14,7 @@ use crate::CommandDocument;
 #[derive(Debug, Clone)]
 pub struct EmbeddedMcfunction {
     source_map: CommandSourceMap,
-    command: salp_json::Revision,
+    command: salp_revision::Revision,
     /// Byte offset in the decoded JSON string where `command` begins. Leading
     /// whitespace and one optional slash are excluded from the virtual source;
     /// two slashes stay in it.
@@ -544,7 +544,7 @@ mod tests {
 
     #[test]
     fn standalone_adapter_shares_source_without_a_byte_map() {
-        let source = salp_json::Revision::from("# 😀\n".repeat(10_000));
+        let source = salp_revision::Revision::from("# 😀\n".repeat(10_000));
         let index = Arc::new(CommandDocument::parse(source.clone()));
         let entry = ParsedEmbeddedMcfunction::standalone_with_index(Arc::clone(&index));
         assert!(std::ptr::eq(

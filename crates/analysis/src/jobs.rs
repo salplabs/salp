@@ -72,7 +72,7 @@ impl JobContext {
 
 enum DiagnosticDocument {
     Open(Document),
-    Project(salp_source::Revision),
+    Project(salp_revision::Revision),
 }
 
 pub struct DiagnosticJob {
@@ -115,7 +115,7 @@ impl DiagnosticJob {
     pub(crate) fn project(
         context: JobContext,
         uri: String,
-        source: salp_source::Revision,
+        source: salp_revision::Revision,
         file: SourceFile,
         revision: u64,
         cancelled: Arc<AtomicBool>,
@@ -139,7 +139,7 @@ pub struct DiagnosticResult {
     /// `None` when the job was cancelled.
     pub findings: Option<Vec<crate::Finding>>,
     /// Exact source revision used by the findings.
-    pub source: salp_source::Revision,
+    pub source: salp_revision::Revision,
     pub cancelled: Arc<AtomicBool>,
     /// The analysis's line index of exactly `source`, when it built one.
     pub lines: Option<salp_text::LineIndex>,
@@ -415,7 +415,7 @@ pub(crate) fn run_project_batch_file(
     mcfunction_schema: Option<&crate::mcfunction::McfunctionSchemaTable>,
     uri: &str,
     db_path: &str,
-    source: &salp_source::Revision,
+    source: &salp_revision::Revision,
     file: SourceFile,
 ) -> Option<Vec<crate::Finding>> {
     let JobContext { db, services } = context;

@@ -601,7 +601,7 @@ fn json_schema_completion(
 /// A definition target's file: its committed text and, for project JSON,
 /// the parse the project index keeps, so navigating never rescans it.
 struct TargetFile {
-    source: salp_source::Revision,
+    source: salp_revision::Revision,
     parsed: Option<salp_bedrock::index_queries::ParsedDocument>,
     /// What the pointers of the index are looked up in.
     indexed: Option<IndexedJson>,

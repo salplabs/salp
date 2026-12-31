@@ -287,7 +287,7 @@ pub type JsonIssue = Issue<JsonIssueKind>;
 /// `Arc` in snapshots and query caches without borrowing.
 #[derive(Clone, Eq)]
 pub struct JsonDocument {
-    source: crate::Revision,
+    source: salp_revision::Revision,
     /// Values came from a language parser; spans address authored source,
     /// while scalar spellings live in the decoded-text pool.
     projected: bool,
@@ -373,7 +373,7 @@ impl JsonDocument {
     pub fn is_projected(&self) -> bool {
         self.projected
     }
-    pub fn parse(source: impl Into<crate::Revision>) -> Self {
+    pub fn parse(source: impl Into<salp_revision::Revision>) -> Self {
         parse::Parser::parse(source.into(), None)
     }
 
@@ -401,7 +401,7 @@ impl JsonDocument {
     /// Parse Bedrock-strict JSON (comments allowed), or the first syntax
     /// error as a diagnostic naming `path`.
     pub fn parse_strict(
-        source: impl Into<crate::Revision>,
+        source: impl Into<salp_revision::Revision>,
         path: Option<&str>,
     ) -> Result<Self, crate::JsonParseError> {
         let document = Self::parse(source);
@@ -413,7 +413,7 @@ impl JsonDocument {
 
     /// Parse tolerant JSONC: strict, except trailing commas pass.
     pub fn parse_tolerant(
-        source: impl Into<crate::Revision>,
+        source: impl Into<salp_revision::Revision>,
         path: Option<&str>,
     ) -> Result<Self, crate::JsonParseError> {
         let document = Self::parse(source);
@@ -426,7 +426,7 @@ impl JsonDocument {
 
     /// Parse while also recording the editor token stream, including comments.
     pub fn parse_with_tokens(
-        source: impl Into<crate::Revision>,
+        source: impl Into<salp_revision::Revision>,
     ) -> (Self, Vec<crate::source::JsonSourceToken>) {
         let mut tokens = Vec::new();
         let document = parse::Parser::parse(source.into(), Some(&mut tokens));
@@ -438,7 +438,7 @@ impl JsonDocument {
         &self.source
     }
 
-    pub fn revision(&self) -> &crate::Revision {
+    pub fn revision(&self) -> &salp_revision::Revision {
         &self.source
     }
 

@@ -12,6 +12,7 @@ description = "Stateless Bedrock file catalog, schema validation and completion"
 compile = []
 
 [dependencies]
+salp_revision.workspace = true
 camino.workspace = true
 salp_editor_types.workspace = true
 salp_bedrock_data.workspace = true

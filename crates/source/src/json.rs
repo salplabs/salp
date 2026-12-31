@@ -190,7 +190,7 @@ pub fn json_read(db: &Database, file: SourceFile) -> Arc<JsonDocument> {
 /// The new revision as a splice of the change into the base parse; `None`
 /// when the change needs a full parse (or tokens are wanted but the base has
 /// none).
-fn splice(base: &ParseBase, source: &crate::Revision, tokens: bool) -> Option<JsonParse> {
+fn splice(base: &ParseBase, source: &salp_revision::Revision, tokens: bool) -> Option<JsonParse> {
     let document = base.downcast::<JsonDocument>()?;
     let index = if tokens {
         Some(base.0.tokens.as_ref()?)
@@ -213,7 +213,7 @@ mod tests {
     fn saved_json_and_its_parse_keep_the_editor_revision() {
         let mut db = crate::Database::new().with_editor_tokens();
         let mut inputs = crate::SourceInputs::new();
-        let source = crate::Revision::editable(format!(r#"["{}"]"#, "a".repeat(90_000)));
+        let source = salp_revision::Revision::editable(format!(r#"["{}"]"#, "a".repeat(90_000)));
         let rev = source.replace(3..3, "雪").unwrap();
         drop(source);
         inputs.set_revision_after(&mut db, "a.json", rev.clone(), None);

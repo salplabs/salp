@@ -199,7 +199,7 @@ impl<'s, 't> Parser<'s, 't> {
     }
 
     pub(super) fn parse(
-        source: crate::Revision,
+        source: salp_revision::Revision,
         tokens: Option<&'t mut Vec<JsonSourceToken>>,
     ) -> JsonDocument {
         if u32::try_from(source.len()).is_err() {
@@ -1474,7 +1474,7 @@ fn source_token(tok: Tok, pos: usize) -> Option<JsonSourceToken> {
 
 /// Resume a string across pieces with the parser's escape and newline
 /// rules. Only a dangling backslash affects the next piece.
-fn string_end(source: &crate::Revision, mut at: usize, mut escaped: bool) -> usize {
+fn string_end(source: &salp_revision::Revision, mut at: usize, mut escaped: bool) -> usize {
     while at < source.len() {
         let (end, more, slash) = source
             .read_from(at, |part, _| {
@@ -1508,7 +1508,7 @@ fn dangling_escape(text: &str) -> bool {
 /// from its own start. Strings can instead stream across any number of
 /// pieces without copying their contents.
 pub(crate) fn lex_revision(
-    source: &crate::Revision,
+    source: &salp_revision::Revision,
     start: usize,
     limit: usize,
 ) -> Option<Vec<JsonSourceToken>> {

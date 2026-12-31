@@ -9,8 +9,9 @@ use std::sync::{Arc, Mutex};
 use std::task::Poll;
 
 use camino::Utf8Path;
-use salp_fs::{FsError, ProjectFs, Revision};
+use salp_fs::{FsError, ProjectFs};
 use salp_protocol::{HostError, SearchRequest, SearchResponse, SearchSessionRequest};
+use salp_revision::Revision;
 use salp_workspace::{
     discover_search_files_with_ignore, Found, SearchMatcher, Searched, SourceContent,
     SourceExclusions, Trust, Unverified, WorkspaceSources,

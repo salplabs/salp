@@ -9,7 +9,7 @@ use std::{ops::Range, sync::Arc};
 /// Parsed source directives retain byte spans; adapters choose their position encoding.
 #[derive(Debug, Clone)]
 pub struct SourceTransformerComment {
-    pub source: salp_source::Revision,
+    pub source: salp_revision::Revision,
     pub range: Range<usize>,
     pub error: Option<String>,
     pub statements: Vec<SourceTransformerStatement>,
@@ -170,7 +170,7 @@ fn argument_text(value: &TransformerArgument) -> String {
 }
 
 /// The leading `/* … */` comment and its parsed transformer statements.
-fn transformer_comment(source: &salp_source::Revision) -> Option<SourceTransformerComment> {
+fn transformer_comment(source: &salp_revision::Revision) -> Option<SourceTransformerComment> {
     let comment = ParsedTransformerComment::discover(source)?;
     let start = comment.range.start;
     let end = comment.range.end;

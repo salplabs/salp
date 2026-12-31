@@ -34,7 +34,7 @@ pub struct FindingContext {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FindingRelated {
     pub uri: String,
-    pub source: salp_source::Revision,
+    pub source: salp_revision::Revision,
     pub range: Range<usize>,
     pub message: String,
 }
@@ -75,6 +75,6 @@ impl From<SourceDiagnostic> for Finding {
 pub struct FileFindings {
     pub path: String,
     /// Exact source revision the byte spans refer to.
-    pub source: salp_source::Revision,
+    pub source: salp_revision::Revision,
     pub findings: Vec<Finding>,
 }

@@ -4574,7 +4574,7 @@ mod tests {
             (seed >> 33) as usize % bound
         };
         let retaining = schema();
-        let mut text = salp_json::Revision::editable(original.clone());
+        let mut text = salp_revision::Revision::editable(original.clone());
         let mut found = 0;
         for step in 0..400 {
             let before = text.clone();
@@ -4600,7 +4600,7 @@ mod tests {
             found += usize::from(!full.is_empty());
             // Broken text stays for a while, then the file is valid again.
             if next(6) == 0 {
-                text = salp_json::Revision::editable(original.clone());
+                text = salp_revision::Revision::editable(original.clone());
             }
         }
         assert!(found > 100, "{found}");

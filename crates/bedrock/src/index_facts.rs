@@ -36,7 +36,7 @@ pub(crate) fn is_pack_script_path(path: &str) -> bool {
         && is(segments.next(), "scripts")
 }
 
-pub(crate) fn indexes_json(path: &str, source: &salp_json::Revision) -> bool {
+pub(crate) fn indexes_json(path: &str, source: &salp_revision::Revision) -> bool {
     !source.is_empty()
         && !is_lang_path(path)
         && !ends_with_ignore_ascii_case(path, ".mcfunction")

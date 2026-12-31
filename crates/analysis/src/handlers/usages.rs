@@ -51,7 +51,7 @@ pub struct FileReferenceSite {
 /// One file's text and line index, read once for all of its sites.
 struct SiteFile {
     path: String,
-    source: Option<salp_source::Revision>,
+    source: Option<salp_revision::Revision>,
     json: Option<IndexedJson>,
     lines: Option<salp_text::LineIndex>,
 }

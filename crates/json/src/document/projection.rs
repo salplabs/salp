@@ -32,14 +32,14 @@ struct Frame {
 /// A checked semantic document builder. Strings/keys/numbers use decoded
 /// storage; every node's span addresses the original language's UTF-8 source.
 pub struct DocumentBuilder {
-    source: crate::Revision,
+    source: salp_revision::Revision,
     arena: super::Arena,
     issues: Vec<JsonIssue>,
     frames: Vec<Frame>,
 }
 
 impl DocumentBuilder {
-    pub fn new(source: impl Into<crate::Revision>) -> Result<Self, ProjectionError> {
+    pub fn new(source: impl Into<salp_revision::Revision>) -> Result<Self, ProjectionError> {
         let source = source.into();
         u32::try_from(source.len()).map_err(|_| ProjectionError("source exceeds 4 GiB".into()))?;
         Ok(Self {
@@ -245,7 +245,7 @@ impl JsonDocument {
     pub fn replace_projected_scalar(
         &self,
         id: super::NodeId,
-        source: crate::Revision,
+        source: salp_revision::Revision,
         replacement: &JsonDocument,
     ) -> Option<Self> {
         if !self.projected

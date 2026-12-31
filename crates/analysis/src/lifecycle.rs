@@ -2,7 +2,7 @@
 use crate::analysis::IncrementalSnapshotState;
 use crate::{Analysis, Language, LineIndex};
 use lsp_types::Position;
-use salp_source::Revision;
+use salp_revision::Revision;
 use salp_syntax::{TextChange, TextChanges};
 use std::sync::Arc;
 

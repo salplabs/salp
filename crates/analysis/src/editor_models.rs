@@ -41,7 +41,7 @@ pub(crate) struct HeldModels {
 /// All that a document's models read.
 #[derive(Debug)]
 struct ModelBasis {
-    source: salp_source::Revision,
+    source: salp_revision::Revision,
     definition: Option<&'static str>,
     schema: Arc<BedrockSchemaContext>,
 }

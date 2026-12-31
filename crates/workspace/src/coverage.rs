@@ -8,7 +8,7 @@ use std::sync::Arc;
 
 use camino::{Utf8Path, Utf8PathBuf};
 use salp_fs::{PathKey, PathMapExt};
-use salp_syntax::Revision;
+use salp_revision::Revision;
 
 use crate::discover::is_search_source_path;
 use crate::saved_sources::Searched;

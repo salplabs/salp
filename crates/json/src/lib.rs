@@ -54,5 +54,3 @@ pub use transformer::{
     TransformerStatement, TransformerSyntax,
 };
 pub use value_de::from_value;
-
-pub use salp_syntax::{JsonSyntax, Revision};

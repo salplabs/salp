@@ -4,7 +4,7 @@ use std::sync::Arc;
 use camino::{Utf8Path, Utf8PathBuf};
 use futures_util::stream::{self, StreamExt, TryStreamExt};
 use salp_fs::{project_child, ProjectFs, ProjectFsExt, SharedSource};
-use salp_json::Revision;
+use salp_revision::Revision;
 
 use crate::acquisition::{local_config_path, package_name};
 use crate::{is_declaration, is_script, Sources, TypeScriptError};

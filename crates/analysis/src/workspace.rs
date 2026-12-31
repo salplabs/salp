@@ -51,7 +51,7 @@ const NATIVE_READ_BATCH: usize = 256;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WorkspaceFileEntry {
     pub path: String,
-    pub source: salp_source::Revision,
+    pub source: salp_revision::Revision,
     /// Bytes of a binary file the index reads (see
     /// [`salp_bedrock::indexes_binary_contents`]); its `source` is empty.
     pub bytes: Option<Arc<[u8]>>,
@@ -327,7 +327,7 @@ pub async fn capture(
                 if salp_bedrock::indexes_binary_contents(path.as_str()) {
                     binary_paths.push(path.clone());
                 }
-                files.insert(path.to_string(), salp_source::Revision::default());
+                files.insert(path.to_string(), salp_revision::Revision::default());
             }
             // What the project's own loaders read, so that an edit or a
             // deletion shows that the last build is out of date.
@@ -345,7 +345,7 @@ pub async fn capture(
                 files.insert(path.into_string(), source);
             }
             Ok(SourceContent::Binary(_)) if loaders.reads(&path) => {
-                files.insert(path.into_string(), salp_source::Revision::default());
+                files.insert(path.into_string(), salp_revision::Revision::default());
             }
             Ok(SourceContent::Binary(_)) if best_effort => {}
             Ok(SourceContent::Binary(_)) => {
@@ -965,7 +965,7 @@ mod tests {
 
     #[test]
     fn native_snapshot_keeps_source_allocations() {
-        let text = salp_source::Revision::from("{\"minecraft:entity\":{}}");
+        let text = salp_revision::Revision::from("{\"minecraft:entity\":{}}");
         let captured = salp_workspace::SourceSnapshot::from_sorted(
             1,
             [(
@@ -983,7 +983,7 @@ mod tests {
 
     #[test]
     fn normalization_keeps_revision_and_shared_sources() {
-        let text = salp_source::Revision::from("{\r\n  \"é🦀\": true\r\n}");
+        let text = salp_revision::Revision::from("{\r\n  \"é🦀\": true\r\n}");
         let snapshot = WorkspaceSnapshot {
             root_uri: "file:///workspace///".into(),
             config_source: "{\r\n  \"name\": \"é🦀\"\r\n}".into(),

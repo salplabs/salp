@@ -121,7 +121,7 @@ pub trait ProjectBuilder: Send + Sync {
     fn build<'a>(
         &'a self,
         config: &'a str,
-        texts: &'a BTreeMap<String, Option<salp_json::Revision>>,
+        texts: &'a BTreeMap<String, Option<salp_revision::Revision>>,
     ) -> BoxFuture<'a, Result<BuildOutputs, salp_protocol::HostError>>;
 }
 
@@ -132,7 +132,7 @@ pub trait ProjectBuilder {
     fn build<'a>(
         &'a self,
         config: &'a str,
-        texts: &'a BTreeMap<String, Option<salp_json::Revision>>,
+        texts: &'a BTreeMap<String, Option<salp_revision::Revision>>,
     ) -> BoxFuture<'a, Result<BuildOutputs, salp_protocol::HostError>>;
 }
 
@@ -402,7 +402,7 @@ async fn run_once(
         .map(|path| normalize_path(path.as_str()))
         .collect::<BTreeSet<_>>();
     let standalone_language = run_language && backend.is_none();
-    let mut texts: BTreeMap<String, Option<salp_json::Revision>> = BTreeMap::new();
+    let mut texts: BTreeMap<String, Option<salp_revision::Revision>> = BTreeMap::new();
     let mut assets = Vec::new();
     let loaders = salp_workspace::ProjectLoaders::new(&config, &manifests.files);
     for path in &discovered {
@@ -598,7 +598,7 @@ async fn run_once(
 async fn read_all(
     fs: &dyn ProjectFs,
     sources: &Sources,
-    texts: &mut BTreeMap<String, Option<salp_json::Revision>>,
+    texts: &mut BTreeMap<String, Option<salp_revision::Revision>>,
 ) -> BTreeMap<String, salp_fs::FsError> {
     let mut errors = BTreeMap::new();
     let mut disk_keys = Vec::new();
@@ -616,14 +616,15 @@ async fn read_all(
     }
     // A binary input is intentionally skipped. Retain I/O failures so
     // selected plugin inputs cannot silently count as checked.
-    let mut store = |path, read: Result<Option<salp_json::Revision>, salp_fs::FsError>| match read {
-        Ok(text) => {
-            texts.insert(path, text);
-        }
-        Err(error) => {
-            errors.insert(path, error);
-        }
-    };
+    let mut store =
+        |path, read: Result<Option<salp_revision::Revision>, salp_fs::FsError>| match read {
+            Ok(text) => {
+                texts.insert(path, text);
+            }
+            Err(error) => {
+                errors.insert(path, error);
+            }
+        };
     if let Ok(Some(shared)) = fs.read_listed_sources(&disk_paths).await {
         for (key, read) in disk_keys.into_iter().zip(shared) {
             store(
@@ -636,7 +637,11 @@ async fn read_all(
         }
         return errors;
     }
-    let decode = |bytes| String::from_utf8(bytes).ok().map(salp_json::Revision::from);
+    let decode = |bytes| {
+        String::from_utf8(bytes)
+            .ok()
+            .map(salp_revision::Revision::from)
+    };
     // Native backends batch all reads across coarse blocking tasks; browser
     // backends without `read_shared_sources` keep 64-way plain `fs.read` calls
     // so they avoid extra per-file metadata IPC and keep concurrency high.

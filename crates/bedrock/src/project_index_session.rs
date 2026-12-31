@@ -7,7 +7,8 @@ use crate::{
     BedrockProjectFile, BedrockProjectIndex, BedrockProjectSettings, DefinitionTargetPath,
     PackRoots,
 };
-use salp_json::{JsonDocument, JsonSourceIndex, Revision};
+use salp_json::{JsonDocument, JsonSourceIndex};
+use salp_revision::Revision;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::sync::{Arc, OnceLock};
@@ -96,7 +97,7 @@ impl ProjectIndexSession {
         }
     }
 
-    pub(crate) fn into_sources(self) -> impl Iterator<Item = (String, salp_source::Revision)> {
+    pub(crate) fn into_sources(self) -> impl Iterator<Item = (String, salp_revision::Revision)> {
         let files = self.files.into_iter().map(|(path, file)| (path, file.text));
         files.filter(|(_, text)| !text.is_empty())
     }

@@ -1,7 +1,7 @@
 //! Script computations shared by the editor, background diagnostics, and lint.
 use crate::{Analysis, Language};
 use lsp_types::{Diagnostic, DiagnosticSeverity};
-use salp_source::Revision;
+use salp_revision::Revision;
 use salp_typescript::{Sources, TypeScriptProject};
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};

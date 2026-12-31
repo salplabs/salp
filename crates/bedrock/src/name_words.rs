@@ -3,7 +3,8 @@
 //! translation key.
 
 use crate::SortedNames;
-use salp_syntax::{Revision, TextChange};
+use salp_revision::Revision;
+use salp_syntax::TextChange;
 use std::collections::BTreeMap;
 use std::sync::Arc;
 

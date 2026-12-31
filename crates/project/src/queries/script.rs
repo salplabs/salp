@@ -16,7 +16,7 @@ use std::sync::{Arc, Mutex};
 struct Compiled {
     external: BTreeSet<String>,
     options: ModuleOptions,
-    source: salp_source::Revision,
+    source: salp_revision::Revision,
     module: Arc<CompiledModule>,
 }
 
@@ -322,7 +322,7 @@ impl<'a> ScriptSession<'a> {
     fn compile_one(
         &self,
         path: &Utf8Path,
-        source: &salp_source::Revision,
+        source: &salp_revision::Revision,
         external: &BTreeSet<String>,
         options: ModuleOptions,
     ) -> Result<Arc<CompiledModule>, BundleError> {
@@ -445,7 +445,7 @@ impl Compiler for ScriptSession<'_> {
     }
     fn compile_batch(
         &self,
-        items: &[(&Utf8Path, &salp_source::Revision)],
+        items: &[(&Utf8Path, &salp_revision::Revision)],
         external: &BTreeSet<String>,
         options: ModuleOptions,
     ) -> CompiledBatch {
@@ -584,7 +584,7 @@ impl Compiler for ScriptSession<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use salp_json::Revision;
+    use salp_revision::Revision;
     #[test]
     fn single_and_parallel_compiles_only_generate_requested_maps() {
         let mut capture = SourceCapture::new();

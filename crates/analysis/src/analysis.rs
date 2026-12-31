@@ -189,7 +189,7 @@ impl Analysis {
     pub(crate) fn write_document_input(
         &mut self,
         uri: &str,
-        content: salp_source::Revision,
+        content: salp_revision::Revision,
         base: Option<salp_source::ParseBase>,
         due: Instant,
         opening: bool,
@@ -910,13 +910,13 @@ impl Analysis {
         self.case_insensitive_paths
     }
 
-    pub fn document_revision(&self, uri: &str) -> Option<&salp_source::Revision> {
+    pub fn document_revision(&self, uri: &str) -> Option<&salp_revision::Revision> {
         Some(&self.documents.get(uri)?.text)
     }
 
     /// The path and effective text of the live project input bound to this
     /// editor. Two editor URIs can share one input.
-    pub fn project_document_revision(&self, uri: &str) -> Option<(&str, &salp_source::Revision)> {
+    pub fn project_document_revision(&self, uri: &str) -> Option<(&str, &salp_revision::Revision)> {
         let input = self.documents.get(uri)?.input?;
         input.workspace?;
         let path = input.file.path(&self.db);
@@ -1029,14 +1029,14 @@ impl Analysis {
 
     /// Committed source of a project file. The project index holds only
     /// cross-file facts, so consumers that need file text read it here.
-    pub(crate) fn project_source(&self, relative_path: &str) -> Option<salp_source::Revision> {
+    pub(crate) fn project_source(&self, relative_path: &str) -> Option<salp_revision::Revision> {
         let file = self.project.as_ref()?.file(relative_path)?;
         Some(file.revision(&self.db).clone())
     }
 
     /// Saved text the project holds for `relative_path`, so a host installing
     /// a snapshot reuses it instead of copying equal text again.
-    pub fn saved_project_source(&self, relative_path: &str) -> Option<salp_source::Revision> {
+    pub fn saved_project_source(&self, relative_path: &str) -> Option<salp_revision::Revision> {
         let path = normalize_slashes(relative_path.trim_start_matches('/'));
         self.project.as_ref()?.saved_source(&path).cloned()
     }
@@ -1076,7 +1076,7 @@ impl Analysis {
     }
 
     /// Reuse an existing allocation when the host only provides a string.
-    pub fn reuse_saved_text(&self, path: &str, text: &str) -> salp_source::Revision {
+    pub fn reuse_saved_text(&self, path: &str, text: &str) -> salp_revision::Revision {
         self.saved_project_source(path)
             .filter(|held| held.equals(text))
             .unwrap_or_else(|| text.into())
@@ -1099,7 +1099,7 @@ impl Analysis {
     pub fn apply_workspace_file_revision(
         &mut self,
         relative_path: &str,
-        source: Option<salp_json::Revision>,
+        source: Option<salp_revision::Revision>,
         revision: Option<u64>,
     ) -> bool {
         let mut changes = WorkspaceChanges::default();
@@ -1114,7 +1114,7 @@ impl Analysis {
         &mut self,
         changes: &mut WorkspaceChanges,
         relative_path: &str,
-        source: Option<salp_json::Revision>,
+        source: Option<salp_revision::Revision>,
         revision: Option<u64>,
     ) {
         self.supersede_jobs();
@@ -1285,7 +1285,7 @@ impl Analysis {
         uri: &str,
         language_id: String,
         version: i32,
-        text: impl Into<salp_source::Revision>,
+        text: impl Into<salp_revision::Revision>,
         incremental: Option<IncrementalSnapshotState>,
         input: Option<DocumentInput>,
     ) -> Document {
@@ -1435,7 +1435,7 @@ pub struct DocumentInfo {
     pub language: Language,
     pub version: i32,
     /// Reading metadata and iterating the text leave shared pieces intact.
-    pub text: salp_source::Revision,
+    pub text: salp_revision::Revision,
 }
 impl Analysis {
     /// Metadata-only queries must not request contiguous source bytes.
@@ -1469,7 +1469,7 @@ impl Analysis {
     pub fn contains_project_file(&self, uri: &str) -> bool {
         self.project_source_file(uri).is_some()
     }
-    pub fn lint_sources(&mut self) -> Vec<(String, salp_source::Revision)> {
+    pub fn lint_sources(&mut self) -> Vec<(String, salp_revision::Revision)> {
         if self.has_pending_project_changes() {
             self.commit_project_now();
         }
@@ -1527,7 +1527,7 @@ impl SweepFingerprint {
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct ScriptInput {
     path: String,
-    content: salp_source::Revision,
+    content: salp_revision::Revision,
 }
 
 impl SweepInputs {

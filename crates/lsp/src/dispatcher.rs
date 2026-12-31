@@ -281,7 +281,7 @@ impl Dispatcher {
     pub fn apply_workspace_file_revision(
         &mut self,
         relative_path: &str,
-        source: Option<salp_fs::Revision>,
+        source: Option<salp_revision::Revision>,
         revision: Option<u64>,
     ) {
         let mut changes = WorkspaceChanges::default();
@@ -294,7 +294,7 @@ impl Dispatcher {
         &mut self,
         changes: &mut WorkspaceChanges,
         relative_path: &str,
-        source: Option<salp_fs::Revision>,
+        source: Option<salp_revision::Revision>,
         revision: Option<u64>,
     ) {
         self.analysis
@@ -376,7 +376,7 @@ impl Dispatcher {
 
     /// Project files the linter's language rules cover with their current
     /// text, including unsaved editor overlays.
-    pub fn lint_sources(&mut self) -> Vec<(String, salp_fs::Revision)> {
+    pub fn lint_sources(&mut self) -> Vec<(String, salp_revision::Revision)> {
         if self.analysis.has_pending_project_changes() {
             self.commit_project_query_inputs();
         }

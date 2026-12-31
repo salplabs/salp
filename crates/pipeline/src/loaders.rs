@@ -7,10 +7,11 @@ use std::sync::Arc;
 use camino::{Utf8Path, Utf8PathBuf};
 use miette::Diagnostic;
 use salp_json::{
-    parse_line_top_level_comment, parse_revision_comment, JsonDocument, JsonParseError, JsonSyntax,
-    Revision, TransformerParseDiagnostic,
+    parse_line_top_level_comment, parse_revision_comment, JsonDocument, JsonParseError,
+    TransformerParseDiagnostic,
 };
 use salp_project_config::BuildMode;
+use salp_revision::{JsonSyntax, Revision};
 use thiserror::Error;
 
 use crate::{AppliedTransformer, LoadOutput, ModuleContent};
@@ -192,7 +193,7 @@ pub fn load_lang(path: &Utf8Path, bytes: &[u8]) -> Result<LoadOutput, BuiltinLoa
 /// [`load_lang`] over text another owner holds; the module shares it.
 pub fn load_lang_shared(
     path: &Utf8Path,
-    source: salp_json::Revision,
+    source: salp_revision::Revision,
 ) -> Result<LoadOutput, BuiltinLoadError> {
     let transformers = line_transformers(path, &source, "##")?;
     Ok(LoadOutput::plain(
@@ -205,7 +206,7 @@ pub fn load_lang_shared(
 
 fn line_transformers(
     path: &Utf8Path,
-    source: &salp_json::Revision,
+    source: &salp_revision::Revision,
     marker: &str,
 ) -> Result<Vec<AppliedTransformer>, BuiltinLoadError> {
     let statements = source

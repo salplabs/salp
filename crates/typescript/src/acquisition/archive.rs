@@ -4,7 +4,7 @@ use std::{
 };
 
 use base64::{engine::general_purpose::STANDARD, Engine};
-use salp_json::Revision;
+use salp_revision::Revision;
 use serde::{Deserialize, Serialize};
 
 use sha2::{Digest, Sha256, Sha384, Sha512};

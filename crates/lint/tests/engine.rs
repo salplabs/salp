@@ -456,8 +456,8 @@ fn todo_project(replacement: &str) -> tempfile::TempDir {
 #[cfg(all(feature = "native", feature = "language", feature = "plugins"))]
 #[tokio::test]
 async fn safe_fixes_preserve_text_saved_during_analysis() {
-    use salp_json::Revision;
     use salp_lint::{BoxFuture, BuildOutputs, ProjectBuilder};
+    use salp_revision::Revision;
     use std::collections::BTreeMap;
 
     struct SaveDuringBuild<'a>(&'a Path);

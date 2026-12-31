@@ -15,6 +15,7 @@ wasm = ["salp_script/wasm"]
 rquickjs = { workspace = true, optional = true }
 
 [dependencies]
+salp_revision.workspace = true
 rquickjs = { workspace = true, optional = true }
 salp_bundler = { workspace = true }
 salp_fs = { workspace = true, default-features = false }

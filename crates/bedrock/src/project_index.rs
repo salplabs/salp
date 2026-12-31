@@ -68,11 +68,11 @@ pub struct BedrockProjectFile {
     /// Path relative to the project root, using `/` separators.
     pub path: String,
     #[serde(with = "file_text")]
-    pub source: salp_json::Revision,
+    pub source: salp_revision::Revision,
 }
 
 mod file_text {
-    use salp_json::Revision;
+    use salp_revision::Revision;
     use serde::{Deserialize, Deserializer, Serializer};
 
     pub fn serialize<S: Serializer>(text: &Revision, serializer: S) -> Result<S::Ok, S::Error> {
@@ -225,7 +225,7 @@ pub struct BedrockProjectIndex {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct BedrockLanguageInputs {
     pub(crate) documents: BTreeMap<String, Arc<crate::LangDocument>>,
-    pub(crate) catalogs: BTreeMap<String, salp_json::Revision>,
+    pub(crate) catalogs: BTreeMap<String, salp_revision::Revision>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Hash)]
@@ -1151,7 +1151,7 @@ pub fn indexes_binary_contents(path: &str) -> bool {
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn lightning_entry_for_file(
     path: &str,
-    source: &salp_syntax::Revision,
+    source: &salp_revision::Revision,
     catalog: &BedrockCatalog,
     file_type: &'static str,
     pack_roots: &PackRoots,

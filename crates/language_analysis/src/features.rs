@@ -56,7 +56,7 @@ impl CommandDocument {
         Self::parse(Arc::<str>::from(source))
     }
 
-    pub fn parse(source: impl Into<salp_syntax::Revision>) -> Self {
+    pub fn parse(source: impl Into<salp_revision::Revision>) -> Self {
         Self::from_ast(CommandAst::parse(source))
     }
 
@@ -64,7 +64,7 @@ impl CommandDocument {
     /// ([`CommandAst::reparse`]); `None` asks for a full parse.
     pub fn reparse(
         &self,
-        source: impl Into<salp_syntax::Revision>,
+        source: impl Into<salp_revision::Revision>,
         change: salp_syntax::TextChange,
     ) -> Option<Self> {
         let source = source.into();

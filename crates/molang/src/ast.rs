@@ -194,7 +194,7 @@ impl<I: Idx, A: smallvec::Array<Item: fmt::Debug + Copy>> std::ops::IndexMut<I>
 /// Cloning copies flat buffers; dropping never traverses syntax.
 #[derive(Debug, Clone)]
 pub struct MolangDocument {
-    source: salp_syntax::Revision,
+    source: salp_revision::Revision,
     pub(crate) nodes: InlineArena<NodeId, [Node; 1]>,
     pub(crate) edges: Vec<NodeId>,
     texts: InlineArena<TextId, [Text; 2]>,
@@ -210,12 +210,12 @@ pub struct MolangDocument {
 }
 // Every parser has already read the complete input. Accessing a node must
 // never join pieces or pull the editor's splice machinery into preview WASM.
-fn parsed_text(source: &salp_syntax::Revision) -> &str {
+fn parsed_text(source: &salp_revision::Revision) -> &str {
     source.contiguous().expect("parsed Molang source")
 }
 
 impl MolangDocument {
-    pub(crate) fn lowercase_pair(source: salp_syntax::Revision, dot: usize) -> Self {
+    pub(crate) fn lowercase_pair(source: salp_revision::Revision, dot: usize) -> Self {
         let text = |start, end| Text {
             span: Span::from_usize(start, end),
             normalized: false,
@@ -239,7 +239,7 @@ impl MolangDocument {
         ast.root = ast.push(Kind::Number(value), span);
         ast
     }
-    pub(crate) fn new(source: salp_syntax::Revision) -> Self {
+    pub(crate) fn new(source: salp_revision::Revision) -> Self {
         Self {
             source,
             nodes: InlineArena::new(),
@@ -262,7 +262,7 @@ impl MolangDocument {
     pub fn source(&self) -> &str {
         parsed_text(&self.source)
     }
-    pub fn revision(&self) -> &salp_syntax::Revision {
+    pub fn revision(&self) -> &salp_revision::Revision {
         &self.source
     }
     pub fn records(&self) -> &[Node] {
@@ -280,7 +280,7 @@ impl MolangDocument {
         !self.issues.is_empty()
     }
     /// Reuse storage between expressions in the same host document.
-    pub(crate) fn reset_parse(&mut self, source: salp_syntax::Revision) {
+    pub(crate) fn reset_parse(&mut self, source: salp_revision::Revision) {
         self.source = source;
         self.nodes.raw.clear();
         self.edges.clear();

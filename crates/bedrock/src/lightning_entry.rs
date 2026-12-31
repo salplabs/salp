@@ -6,7 +6,7 @@
 //! values are spans into those. An entry is three allocations however many
 //! rows it has, and lends out borrowed views instead of owned strings.
 
-use salp_syntax::Revision;
+use salp_revision::Revision;
 use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::ops::Range;

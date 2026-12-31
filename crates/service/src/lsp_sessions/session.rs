@@ -83,7 +83,7 @@ impl FileJournal {
         self.changes.is_empty() && self.folded_saves.is_empty()
     }
 
-    fn save(&mut self, path: &str, text: &salp_source::Revision) {
+    fn save(&mut self, path: &str, text: &salp_revision::Revision) {
         // The save replaces a previous write at this spelling. Retain
         // tombstones in case a later save uses a different spelling.
         if self.changes.get(path).is_some_and(Option::is_some) {
@@ -236,7 +236,7 @@ pub(crate) struct LspSessionState {
     /// Generation of the sources last captured for acquisition.
     type_inputs_captured: Option<u64>,
     /// Plan digest per captured file, with the text it was computed from.
-    type_input_keys: BTreeMap<String, (Option<salp_source::Revision>, Option<u64>)>,
+    type_input_keys: BTreeMap<String, (Option<salp_revision::Revision>, Option<u64>)>,
     /// The last capture found no scripts. Until one appears, edits keep that
     /// capture instead of rebuilding script sources on every keystroke.
     type_sources_absent: bool,
@@ -1073,7 +1073,7 @@ impl LspSessionState {
     pub(crate) fn install_types(
         &mut self,
         generation: u64,
-        changes: Vec<(String, Option<salp_source::Revision>)>,
+        changes: Vec<(String, Option<salp_revision::Revision>)>,
         diagnostics: Vec<salp_typescript::AcquisitionDiagnostic>,
     ) {
         if self.closed || generation != self.type_inputs_generation {

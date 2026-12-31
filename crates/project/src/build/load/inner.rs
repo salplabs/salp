@@ -406,7 +406,7 @@ type PureLoad<'a> = (
     &'a str,
     salp_project_config::builtins::BuiltinLoader,
     crate::queries::LoaderOptions,
-    &'a salp_json::Revision,
+    &'a salp_revision::Revision,
 );
 
 #[allow(clippy::too_many_arguments)]

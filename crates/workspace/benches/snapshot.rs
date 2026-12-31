@@ -83,7 +83,7 @@ fn bench_live_snapshot(c: &mut Criterion) {
             )
         });
     });
-    let text = salp_fs::Revision::from("edited");
+    let text = salp_revision::Revision::from("edited");
     let reopen = || {
         store.set_overlays("editor", Default::default());
         store.sync_documents(

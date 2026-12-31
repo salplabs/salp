@@ -131,7 +131,7 @@ impl Hash for ParsedDocument {
     }
 }
 impl ParsedDocument {
-    pub fn source(&self) -> &salp_json::Revision {
+    pub fn source(&self) -> &salp_revision::Revision {
         self.document.revision()
     }
 

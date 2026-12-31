@@ -6,7 +6,8 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::{Arc, Mutex, OnceLock};
 
 use base64::Engine;
-use salp_json::{JsonDocument, JsonNode, Revision};
+use salp_json::{JsonDocument, JsonNode};
+use salp_revision::Revision;
 use semver::Version;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};

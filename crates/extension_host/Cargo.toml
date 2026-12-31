@@ -11,6 +11,7 @@ description = "Runs Salp language extensions: linked Rust or WebAssembly guests"
 testing = []
 
 [dependencies]
+salp_revision.workspace = true
 salp_extension.workspace = true
 salp_json.workspace = true
 salp_project_config.workspace = true

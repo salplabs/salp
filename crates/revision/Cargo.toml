@@ -1,0 +1,11 @@
+[package]
+name = "salp_revision"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "The shared source text of every parser and host, with cheap edits"
+
+[dependencies]
+memchr.workspace = true
+salp_syntax.workspace = true

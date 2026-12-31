@@ -1130,7 +1130,7 @@ fn a_file_without_an_output_gets_and_loses_a_transformer() {
     let root = "file:///transformed";
     let entity = r#"{"format_version":"1.21.0","minecraft:entity":{"description":{"identifier":"demo:pig"},"components":{},"events":{"demo:poke":{}}}}"#;
     let item = r#"{"minecraft:item":{"description":{"identifier":"demo:wand"}}}"#;
-    let source: salp_source::Revision = format!("/* @import(./base.json) */ {item}").into();
+    let source: salp_revision::Revision = format!("/* @import(./base.json) */ {item}").into();
     let (wand, table) = ("BP/items/wand.json", "BP/loot_tables/a.json");
     let plain = r#"{"pools":[]}"#;
     let transformed = format!("/* @import(./base.json) */ {plain}");
@@ -1384,7 +1384,7 @@ fn output_uses_live_spelling_after_a_case_only_rename() {
         })
         .unwrap();
     let renamed = "BP/entities/Demo.json";
-    let authored: salp_source::Revision = entity("demo:b").into();
+    let authored: salp_revision::Revision = entity("demo:b").into();
     analysis.apply_workspace_file_change(PATH, None, None);
     analysis.apply_workspace_file_change(renamed, Some(&authored), None);
     let store = salp_source::ArtifactStore::new();

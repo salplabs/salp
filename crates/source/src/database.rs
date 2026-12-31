@@ -21,7 +21,8 @@ use std::sync::{Arc, OnceLock};
 
 use crate::path::SourcePath;
 use crate::sparse::Sparse;
-use crate::{ArtifactStore, JsonParse, ParseBase, Revision};
+use crate::{ArtifactStore, JsonParse, ParseBase};
+use salp_revision::Revision;
 
 /// Files per page. An edit under a live snapshot copies one page and one
 /// pointer per page, so this balances the two for projects of a few thousand

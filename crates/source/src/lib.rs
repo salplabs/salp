@@ -10,7 +10,6 @@
 //! can compose it.
 
 mod artifacts;
-pub use salp_json::Revision;
 mod database;
 mod json;
 mod path;
@@ -27,6 +26,7 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use path::SourcePath;
+use salp_revision::Revision;
 use sparse::Sparse;
 
 /// How one update changed the inputs of a [`SourceInputs`] owner.

@@ -7,4 +7,5 @@ rust-version.workspace = true
 description = "Shared source revisions, snapshots and JSON parses for Salp"
 
 [dependencies]
+salp_revision.workspace = true
 salp_json.workspace = true

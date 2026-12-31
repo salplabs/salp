@@ -41,7 +41,7 @@ impl LoaderOptions {
 /// Plugin overrides and side-effecting loaders never enter here.
 pub(crate) fn load_text(
     path: &Utf8Path,
-    source: &salp_json::Revision,
+    source: &salp_revision::Revision,
     loader: BuiltinLoader,
     mode: BuildMode,
     options: &LoaderOptions,
@@ -64,7 +64,7 @@ pub(crate) fn load_text(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use salp_json::Revision;
+    use salp_revision::Revision;
 
     fn load(
         path: &str,

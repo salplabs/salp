@@ -45,13 +45,13 @@ pub struct EffectiveOutput {
     pub path: String,
     /// The output as JSON text: its own source when it is an unwritten
     /// document, else written once from the edited value.
-    pub text: crate::Revision,
+    pub text: salp_revision::Revision,
     /// The authored text the output was built from, so a consumer can tell
     /// whether it is fresh for the text it holds.
-    pub authored: Option<crate::Revision>,
+    pub authored: Option<salp_revision::Revision>,
     /// Every other source it read (dependencies, its generator), with the
     /// text read: the output is stale once any of them changes or goes.
-    pub inputs: Vec<(String, crate::Revision)>,
+    pub inputs: Vec<(String, salp_revision::Revision)>,
     /// It read more than its recorded inputs (a directory listing, a
     /// project-global plugin): coarse provenance, stale after any edit.
     pub global: bool,

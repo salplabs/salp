@@ -101,7 +101,7 @@ fn a_malformed_revision_is_parsed_once_and_rejected_only_by_strict_consumers() {
     );
     read_all(&db, file);
 
-    let broken = salp_source::Revision::from(
+    let broken = salp_revision::Revision::from(
         r#"{"format_version":"1.21.0","minecraft:entity":{"description":{"identifier":"demo:b""#,
     );
     file.set_revision(&mut db, broken.clone());

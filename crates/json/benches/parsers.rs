@@ -345,7 +345,8 @@ fn sum_numbers(node: salp_json::JsonNode<'_>) -> f64 {
 /// Edits applied to the previous parse vs a full parse with tokens, at two
 /// document sizes. The open name is one still being typed.
 fn reparse_benches(c: &mut Criterion) {
-    use salp_json::{JsonDocument, JsonSourceIndex, Revision};
+    use salp_json::{JsonDocument, JsonSourceIndex};
+    use salp_revision::Revision;
     let mut group = c.benchmark_group("reparse");
     for (name, members) in [("10KB", 100), ("1MB", 10_000)] {
         let source = format!(

@@ -85,7 +85,7 @@ impl TextChanges {
     }
 
     /// Changes that are in order and apart already.
-    pub(crate) fn from_apart(changes: Vec<TextChange>) -> Self {
+    pub fn from_apart(changes: Vec<TextChange>) -> Self {
         Self(changes)
     }
 
@@ -218,7 +218,7 @@ impl SuffixShift {
 const BLOCK: usize = 64;
 
 /// How many bytes `a` and `b` have in common at their starts.
-pub(super) fn common_prefix(a: &[u8], b: &[u8]) -> usize {
+pub fn common_prefix(a: &[u8], b: &[u8]) -> usize {
     let blocks = a.as_chunks::<BLOCK>().0.iter().zip(b.as_chunks().0);
     let same = blocks.take_while(|(a, b)| a == b).count() * BLOCK;
     let rest = a[same..].iter().zip(&b[same..]);
@@ -226,7 +226,7 @@ pub(super) fn common_prefix(a: &[u8], b: &[u8]) -> usize {
 }
 
 /// How many bytes `a` and `b` have in common at their ends.
-pub(super) fn common_suffix(a: &[u8], b: &[u8]) -> usize {
+pub fn common_suffix(a: &[u8], b: &[u8]) -> usize {
     let (a_blocks, b_blocks) = (a.as_rchunks::<BLOCK>().1, b.as_rchunks().1);
     let blocks = a_blocks.iter().rev().zip(b_blocks.iter().rev());
     let same = blocks.take_while(|(a, b)| a == b).count() * BLOCK;

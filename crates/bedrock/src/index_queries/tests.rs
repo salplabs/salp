@@ -46,7 +46,7 @@ fn replaced(
 }
 
 /// Write `text` as an editor does, which knows the version before.
-fn edit(db: &mut IndexDatabase, file: SourceFile, text: impl Into<salp_source::Revision>) {
+fn edit(db: &mut IndexDatabase, file: SourceFile, text: impl Into<salp_revision::Revision>) {
     let older = file.parse_base(db).clone();
     let parse = json_parse(db, file);
     let base = salp_source::ParseBase::json(parse.document().clone(), parse.tokens().cloned());

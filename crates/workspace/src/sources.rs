@@ -11,7 +11,7 @@ use salp_fs::{DirEntry, FsError, FsFuture, FsMetadata, ProjectFs, SharedRead, Sh
 
 use crate::{SourceContent, SourceExclusions, SourceSnapshot};
 use salp_project_config::ProjectConfig;
-use salp_syntax::Revision;
+use salp_revision::Revision;
 
 #[derive(Default)]
 pub(crate) struct Sources {

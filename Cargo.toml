@@ -61,6 +61,7 @@ salp_world = { path = "crates/world" }
 salp_bds = { path = "crates/bds" }
 salp_text = { path = "crates/text" }
 salp_syntax = { path = "crates/syntax" }
+salp_revision = { path = "crates/revision" }
 salp_source = { path = "crates/source" }
 
 camino = "1.2.6"
@@ -193,6 +194,9 @@ opt-level = 3
 opt-level = 3
 
 [profile.wasm-release.package.salp_syntax]
+opt-level = 3
+
+[profile.wasm-release.package.salp_revision]
 opt-level = 3
 
 [profile.wasm-release.package.salp_zstd]

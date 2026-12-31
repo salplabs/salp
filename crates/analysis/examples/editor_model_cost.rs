@@ -14,7 +14,7 @@ fn main() {
             files: vec![WorkspaceFileEntry {
                 bytes: None,
                 path: "BP/entities/demo.json".into(),
-                source: salp_json::Revision::from(source),
+                source: salp_revision::Revision::from(source),
             }],
             revision: 0,
         })

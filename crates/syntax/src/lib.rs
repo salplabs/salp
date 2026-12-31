@@ -9,8 +9,6 @@
 //! belong to the language crates, which differ in what a node needs to store.
 
 mod change;
-mod revision;
-pub use revision::{JsonSyntax, Revision};
 mod hash;
 mod ignore;
 mod index;
@@ -19,7 +17,7 @@ mod json_string;
 mod span;
 mod trivia;
 
-pub use change::{SuffixShift, TextChange, TextChanges};
+pub use change::{common_prefix, common_suffix, SuffixShift, TextChange, TextChanges};
 pub use hash::{FastHasher, FastMap, FastSet};
 pub use ignore::{
     is_ecmascript_line_break, is_file_rule, is_ignore_line, is_syntax_rule, mentions_ignore,

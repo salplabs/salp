@@ -1,5 +1,5 @@
 //! Runtime globals and validation over declarations supplied by the host.
-use salp_json::Revision;
+use salp_revision::Revision;
 use std::collections::BTreeMap;
 
 pub(crate) fn package_root<T>(
