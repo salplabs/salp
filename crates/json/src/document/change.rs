@@ -5,6 +5,8 @@
 //! them: nodes are in source order, so those between two changes all moved by
 //! the same number of bytes and of nodes.
 
+use std::cell::Cell;
+
 use salp_syntax::{Idx, TextChanges};
 
 use super::{JsonDocument, JsonNode, JsonPathPart, NodeId, INCOMPLETE};
@@ -155,14 +157,18 @@ impl<'a> DocumentChange<'a> {
         if !whole(old) || !whole(new) {
             return Within::Itself;
         }
-        // After the last change, equal numbers of values are the same values.
+        // After the last change, one value that is the same tells that the
+        // rest is too. The first may be another without a change in it, as a
+        // deletion can end right before it, or have it read as a comment.
         let last = self.same.last().map_or(0, |same| same.start);
+        let is_rest_same = Cell::new(false);
         let mut within = Within::Spaces;
         let mut pair = |old: JsonNode<'a>, new: JsonNode<'a>, place| {
             if self
                 .unchanged(new)
                 .is_some_and(|before| before.id() == old.id())
             {
+                is_rest_same.set(new.span().start >= last);
                 return true;
             }
             within = Within::Values;
@@ -176,7 +182,7 @@ impl<'a> DocumentChange<'a> {
             let (mut before, mut after) = (old.members(), new.members());
             old.len() == new.len()
                 && std::iter::from_fn(|| Some((before.next()?, after.next()?)))
-                    .take_while(|(_, new)| new.key.span().start < last)
+                    .take_while(|_| !is_rest_same.get())
                     .all(|(old, new)| {
                         let name = new.key.as_str();
                         old.key.as_str() == name
@@ -187,7 +193,7 @@ impl<'a> DocumentChange<'a> {
                 && old
                     .iter()
                     .zip(new.iter())
-                    .take_while(|(_, new)| new.span().start < last)
+                    .take_while(|_| !is_rest_same.get())
                     .enumerate()
                     .all(|(index, (old, new))| pair(old, new, JsonPathPart::ArrayIndex(index)))
         } else {
@@ -300,8 +306,22 @@ mod tests {
         assert_eq!(digit[3..], list(&[("/a/b/1", Itself)]));
     }
 
+    #[test]
+    fn a_deletion_can_change_the_value_after_it() {
+        let last = |old: &str, new: &str| {
+            let change = salp_syntax::TextChange::between(old, new).unwrap();
+            let changes = [(change.start, change.old_end, change.new_end)];
+            found(old, new, &changes).pop().unwrap()
+        };
+        let itself = |at: &str| (at.to_owned(), Within::Itself);
+        assert_eq!(last("[1,23,4]", "[1,3,4]"), itself("/1"));
+        assert_eq!(last("[1,// 2,\n3]", "[ 2,\n3]"), itself("/0"));
+        assert_eq!(last(r#"{ "x\"a":1}"#, r#"{"a":1}"#), itself(""));
+        assert_eq!(last("[1, 2,3]", "[1,2,3]"), (String::new(), Within::Spaces));
+    }
+
     /// Whatever the edits, a value called unchanged is the same text and the
-    /// same subtree in both versions.
+    /// same subtree in both versions, and one that changed is never left out.
     #[test]
     fn unchanged_values_are_the_same_in_both_versions() {
         let mut seed = 3usize;
@@ -349,6 +369,11 @@ mod tests {
                 kept += 1;
                 assert_eq!(before.source_text(), value.source_text());
                 assert!(before.json_eq(value));
+            }
+            for value in change.values(usize::MAX).unwrap() {
+                if value.within == Within::Spaces {
+                    assert!(value.old.json_eq(value.new));
+                }
             }
             // Broken text makes way for the next round now and then.
             if next(4) != 0 || new.is_strict() {
