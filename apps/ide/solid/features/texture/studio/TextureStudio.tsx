@@ -5,9 +5,10 @@ import {
   onCleanup,
   onSettled,
   Show,
-  untrack
+  untrack,
+  useContext
 } from 'solid-js'
-import { Alert, Button, EditorPanelHost, LoadingState } from '@salplabs/ui'
+import { Alert, Button, EditorPanelHost, LoadingState, ViewShown } from '@salplabs/ui'
 import { previewReleaseRevision } from '../../../../app/shared/preview/previewReleaseRevision'
 import { isOpenedFilePath } from '../../../../app/utils/openedFiles'
 import { createEditorPanelLayout } from '../../../../app/workbench/panels/createEditorPanelLayout'
@@ -71,6 +72,7 @@ export function TextureStudio(props: { model: TexturePaneModel }) {
     resource: texture,
     textureSet: set,
     tgaView: storedTgaView(untrack(props_).viewState),
+    isShown: useContext(ViewShown),
     previewUpdated: objectUrl => {
       // The tab shows the texture it opened, not another map of its set.
       if (untrack(path) === untrack(tabPath))

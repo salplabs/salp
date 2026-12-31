@@ -1,5 +1,13 @@
-import { createEffect, createMemo, createSignal, onSettled, Show, untrack } from 'solid-js'
-import { Alert, ToolbarButton, Slider } from '@salplabs/ui'
+import {
+  createEffect,
+  createMemo,
+  createSignal,
+  onSettled,
+  Show,
+  untrack,
+  useContext
+} from 'solid-js'
+import { Alert, ToolbarButton, Slider, ViewShown } from '@salplabs/ui'
 import { advanceFlipbookPlayback, flipbookIntervalMs } from '@salplabs/editor-texture'
 import {
   createTextureSetRenderer,
@@ -46,11 +54,16 @@ export function TextureMaterialPreview(props: {
     schedule()
   })
   createEffect(light, value => renderer?.setLighting(value))
-  createEffect(playing, value => {
-    currentPlaying = value
-    time = 0
-    schedule()
-  })
+  const isShown = useContext(ViewShown)
+  createEffect(
+    () => playing() && isShown(),
+    value => {
+      currentPlaying = value
+      // The time that it stood still, paused or hidden, does not count.
+      time = 0
+      schedule()
+    }
+  )
   createEffect(
     () => {
       const value = material()

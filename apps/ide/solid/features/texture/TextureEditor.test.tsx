@@ -1,7 +1,8 @@
 import { Blob as NodeBlob } from 'node:buffer'
 import { fireEvent, render } from '@solidjs/testing-library'
 import { screen, within } from '@testing-library/dom'
-import { flush } from 'solid-js'
+import { ViewShown } from '@salplabs/ui'
+import { createSignal, flush } from 'solid-js'
 import { whenSettled as settledTick } from '~/runtime/settled'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { ColorPanel, LayersPanel } from './studio/StudioPanels'
@@ -69,6 +70,7 @@ beforeEach(() => {
   )
 })
 afterEach(() => {
+  vi.useRealTimers()
   cleanup
     .splice(0)
     .reverse()
@@ -123,16 +125,13 @@ it('preserves the alpha byte when editing only a swatch hue', () => {
   view.unmount()
 })
 
-async function openTexture(services = {}) {
+async function openTexture(services = {}, height = 1, isShown = () => true) {
   const store = new EditorResourceRegistry()
   cleanup.push(() => store.clear())
   const path = 'RP/textures/blocks/test.tga'
-  const image = {
-    width: 2,
-    height: 1,
-    data: new Uint8ClampedArray([10, 20, 30, 255, 200, 100, 50, 128])
-  } as ImageData
-  const bytes = await encodeImageBytes(path, image)
+  const row = [10, 20, 30, 255, 200, 100, 50, 128]
+  const data = new Uint8ClampedArray(Array.from({ length: height }, () => row).flat())
+  const bytes = await encodeImageBytes(path, { width: 2, height, data } as ImageData)
   const resource = acquireTextureResource(path, store, { readBytes: async () => bytes })
   const source = testTextureSource(
     { path, context: { readBytes: async () => bytes, ...services } as never },
@@ -142,7 +141,11 @@ async function openTexture(services = {}) {
     source.dispose()
     resource.release()
   })
-  const view = render(() => <TextureEditor model={source.model} />)
+  const view = render(() => (
+    <ViewShown value={isShown}>
+      <TextureEditor model={source.model} />
+    </ViewShown>
+  ))
   await vi.waitFor(() => {
     flush()
     expect(screen.getByLabelText('Texture Studio')).toBeTruthy()
@@ -409,5 +412,42 @@ it('looks for the models of a texture once, however often it is edited', async (
   flush()
   expect(publications).toHaveBeenCalled()
   expect(requestModelAssets).toHaveBeenCalledOnce()
+  view.unmount()
+})
+
+it('stands still while hidden, and plays on when it shows again', async () => {
+  const [isShown, show] = createSignal(true)
+  const { view, source } = await openTexture({}, 2, isShown)
+  const press = async (name: string) => {
+    fireEvent.click(screen.getByRole('button', { name }))
+    await source.handle()!.flush!()
+    await settledTick()
+    flush()
+  }
+  await press('New empty frame')
+  const position = () => screen.getByText(/^\d\/2/).textContent!.slice(0, 1)
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'] })
+  source.handle()!.selectAll!()
+  fireEvent.click(screen.getByRole('button', { name: 'Play flipbook' }))
+  flush()
+  const wait = (time: number) => {
+    vi.advanceTimersByTime(time)
+    flush()
+    return position()
+  }
+  const start = position()
+  const next = wait(500)
+  expect(next).not.toBe(start)
+  wait(400)
+  show(false)
+  flush()
+  expect(wait(500)).toBe(next)
+  // Neither the frames nor the edge of the selection wake up.
+  expect(vi.getTimerCount()).toBe(0)
+  show(true)
+  flush()
+  expect(screen.getByRole('button', { name: 'Pause flipbook' })).toBeTruthy()
+  expect(wait(490)).toBe(next)
+  expect(wait(10)).toBe(start)
   view.unmount()
 })

@@ -171,6 +171,7 @@ describe('Texture Studio resource', () => {
     const { studio, stop } = createRoot(stop => ({
       stop,
       studio: createTextureStudio({
+        isShown: () => true,
         path: () => colorPath,
         context: () =>
           ({

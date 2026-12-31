@@ -6,7 +6,8 @@ import {
   onCleanup,
   onSettled,
   Show,
-  untrack
+  untrack,
+  useContext
 } from 'solid-js'
 import {
   Icon,
@@ -17,7 +18,8 @@ import {
   ViewportBar,
   ViewportBarDivider,
   ViewportSlot,
-  ViewportToolRail
+  ViewportToolRail,
+  ViewShown
 } from '@salplabs/ui'
 import {
   DARK_RENDER_THEME,
@@ -268,16 +270,20 @@ export function StudioCanvas(props: {
     () => draw()
   )
 
-  // Marching ants walk while there is a selection.
-  createEffect(studio.selection, selection => {
-    if (!selection) return
-    const timer = setInterval(() => {
-      if (!renderer) return
-      renderer.antsPhase = (renderer.antsPhase + 1) % 8
-      draw()
-    }, 90)
-    return () => clearInterval(timer)
-  })
+  // Marching ants walk while a selection shows.
+  const isShown = useContext(ViewShown)
+  createEffect(
+    () => isShown() && studio.selection(),
+    selection => {
+      if (!selection) return
+      const timer = setInterval(() => {
+        if (!renderer) return
+        renderer.antsPhase = (renderer.antsPhase + 1) % 8
+        draw()
+      }, 90)
+      return () => clearInterval(timer)
+    }
+  )
   onCleanup(frames.dispose)
   // Switching windows mid-press never delivers the release.
   const onBlur = () => {

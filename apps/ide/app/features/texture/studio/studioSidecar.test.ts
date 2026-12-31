@@ -467,6 +467,7 @@ describe('studio side files', () => {
       const { studio, stop } = createRoot(stop => ({
         stop,
         studio: createTextureStudio({
+          isShown: () => true,
           path: () => path,
           context: () => ({ readText, readBytes: async () => bytes }) as never,
           resource: () => texture.resource,
@@ -539,6 +540,7 @@ describe('studio side files', () => {
         createRoot(stop => ({
           stop,
           studio: createTextureStudio({
+            isShown: () => true,
             path: () => path,
             context: () => context,
             resource: () => texture.resource,
@@ -617,6 +619,7 @@ describe('studio side files', () => {
         createRoot(stop => ({
           stop,
           studio: createTextureStudio({
+            isShown: () => true,
             path: () => path,
             context: () => ({
               readBytes: async () => bytes,
@@ -705,6 +708,7 @@ describe('studio side files', () => {
     const { studio, stop } = createRoot(stop => ({
       stop,
       studio: createTextureStudio({
+        isShown: () => true,
         path: () => path,
         context: () => context,
         resource: () => texture.resource,
@@ -756,6 +760,7 @@ describe('studio side files', () => {
       const { studio, stop } = createRoot(stop => ({
         stop,
         studio: createTextureStudio({
+          isShown: () => true,
           path: () => path,
           context: () => context,
           resource: () => texture.resource,
