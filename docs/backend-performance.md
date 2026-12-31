@@ -61,6 +61,12 @@ VALID=1 BURST=1 target/release/examples/typing_latency 1500 400
 WORKSPACE_DIAGNOSTICS=1 /usr/bin/time -l target/release/examples/typing_latency 1500 400
 ```
 
+**One key in a large entity.** This counts instructions on Apple Silicon, so it can run while the machine is busy. It fails when a key needs more than its limit.
+
+```sh
+cargo run --locked --release -p salp_lsp --example key_cost
+```
+
 **Texts and snapshots**
 
 ```sh
