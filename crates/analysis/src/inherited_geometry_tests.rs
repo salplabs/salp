@@ -116,7 +116,8 @@ fn molang_and_renaming_reach_inherited_bones() {
     let mut analysis = analysis(&[(KING, KING_MODEL), (KNIGHT, KNIGHT_MODEL)]);
     // The bone's name, and each use: Molang, an animation, a render
     // controller, and the bone that sits on it.
-    let everywhere = [ANIMATION, ENTITY, KING, KNIGHT, RENDER].map(|path| format!("{ROOT}/{path}"));
+    let everywhere =
+        [ANIMATION, ENTITY, KING, KNIGHT, RENDER].map(|path| (format!("{ROOT}/{path}"), 1));
     for path in [ENTITY, ANIMATION, RENDER, KING] {
         let uri = format!("{ROOT}/{path}");
         let source = analysis.project_source(path).unwrap().to_string();
@@ -124,10 +125,11 @@ fn molang_and_renaming_reach_inherited_bones() {
         analysis.open_document(uri.clone(), "json".into(), 1, source, false);
         let document = analysis.document(&uri).unwrap();
         let edit = analysis.rename_document_symbol(document, offset, "skull", false);
-        let changes = edit.unwrap_or_else(|| panic!("{path}")).changes.unwrap();
-        let mut changed: Vec<_> = changes.keys().map(|uri| uri.as_str().to_owned()).collect();
+        let changes = edit.and_then(|edit| edit.changes).into_iter().flatten();
+        let mut changed: Vec<_> = changes
+            .map(|(uri, edits)| (uri.as_str().to_owned(), edits.len()))
+            .collect();
         changed.sort();
         assert_eq!(changed, everywhere, "{path}");
-        assert!(changes.values().all(|edits| edits.len() == 1), "{path}");
     }
 }
