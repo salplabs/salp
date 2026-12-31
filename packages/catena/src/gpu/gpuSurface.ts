@@ -225,12 +225,13 @@ export class GpuSurface implements Surface {
     if (this.#glyphs?.family !== theme.font) this.#useFont(glyphsOf(theme.font))
   }
 
+  /** Starts again with new glyphs, or with those of another graph that has done so already. */
   readFont(): void {
     const old = this.#glyphs
     if (old) this.#useFont(glyphsOf(old.family, old))
   }
 
-  /** Lays out all texts again, because the font changed. */
+  /** Lays out all texts again, because their glyphs have other numbers now. */
   #useFont(glyphs: Glyphs): void {
     this.#useAtlas()
     this.#glyphs = glyphs
@@ -269,18 +270,19 @@ export class GpuSurface implements Surface {
   }
 
   draw(scene: Scene, isRepeat: boolean): boolean {
-    const { pipelines } = this.#programs
     const screen = this.#screen
-    const glyphs = this.#glyphs
     const device = this.#device
-    if (!screen || !glyphs) return false
+    if (!screen || !this.#glyphs) return false
     const list = scene.visible
     const count = this.#cull(scene)
     const labels = scene.scale < HEADERS_SCALE ? this.#shownFrames : count
-    this.#texts.change(this.#changes.contents)
-    this.#texts.layout(list.data, labels, glyphs)
-    if (!this.#group || !this.#changes.isEmpty || this.#texts.changed.length) this.#upload()
-    const isSharp = this.#pickAtlas(scene, glyphs)
+    // Most glyphs in a full atlas are of texts that nobody sees any more, so another one starts with
+    // those that show.
+    if (!this.#prepareTexts(scene, labels)) {
+      this.readFont()
+      this.#prepareTexts(scene, labels)
+    }
+    const isSharp = this.#atlas!.size === sizeAt(scene.scale, this.#density)
     this.#writeSettings(scene, isSharp)
 
     const encoder = device.createCommandEncoder()
@@ -289,7 +291,7 @@ export class GpuSurface implements Surface {
     const pass = encoder.beginRenderPass(this.#pass)
     pass.setViewport(0, 0, this.#width, this.#height, 0, 1)
     const use = (pipeline: Pipeline, buffer = this.#visible.buffer, offset = 0) => {
-      pass.setPipeline(pipelines[pipeline])
+      pass.setPipeline(this.#programs.pipelines[pipeline])
       pass.setVertexBuffer(0, buffer, offset)
     }
     pass.setBindGroup(0, this.#group!)
@@ -407,15 +409,24 @@ export class GpuSurface implements Surface {
     changed.length = 0
   }
 
-  /** Returns whether the glyphs are in the size that they are shown in. */
-  #pickAtlas(scene: Scene, glyphs: Glyphs): boolean {
+  /**
+   * Lays out the texts of the first `count` visible nodes, and draws glyphs that are missing.
+   * Returns whether there was room for them.
+   */
+  #prepareTexts(scene: Scene, count: number): boolean {
+    const glyphs = this.#glyphs!
+    const texts = this.#texts
+    texts.change(this.#changes.contents)
+    texts.layout(scene.visible.data, count, glyphs)
+    if (!this.#group || !this.#changes.isEmpty || texts.changed.length) this.#upload()
+
     const size = sizeAt(scene.scale, this.#density)
     const current = this.#atlas
     // While the camera moves, glyphs in a similar size are good enough.
     const isUsable = current && size < current.size * 1.6 && size > current.size * 0.45
     const next = atlasOf(this.#programs, glyphs, size, !(scene.isMoving && isUsable))
-    next?.fill(!current)
-    if (current && current !== next && !current.isComplete) current.fill(true)
+    let fits = !next || next.fill(!current)
+    if (current && current !== next) fits = current.fill(true) && fits
     const atlas = next?.isComplete || !current ? next! : current
     if (atlas !== current) this.#useAtlas(atlas)
     if (this.#revision !== atlas.revision) this.#group = undefined
@@ -428,7 +439,7 @@ export class GpuSurface implements Surface {
         this.#device.createSampler({ magFilter: 'linear', minFilter: 'linear' })
       ].map((resource, binding) => ({ binding, resource }))
     })
-    return atlas.size === size
+    return fits
   }
 
   #writeSettings(scene: Scene, isSharp: boolean): void {

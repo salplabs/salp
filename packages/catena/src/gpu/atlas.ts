@@ -76,16 +76,18 @@ export class Atlas {
     return this.ready === this.glyphs.count
   }
 
-  /** Draws some of the missing glyphs, or all of them if the text could not be shown otherwise. */
-  fill(all: boolean): void {
-    const { glyphs, height, device } = this
+  /**
+   * Draws some of the missing glyphs, or all of them if the text could not be shown otherwise.
+   * Returns whether they fit. Those that don't stay invisible, and count as drawn.
+   */
+  fill(all: boolean): boolean {
+    const { glyphs, height } = this
     const context = this.#context
     const end = all ? glyphs.count : Math.min(glyphs.count, this.ready + PER_FRAME)
-    if (this.ready === end) return
-    const { queue } = device
+    if (this.ready === end) return true
     if (end * PLACE > this.#data.length) this.#data = grown(this.#data, end * PLACE)
-    if (this.places.fit(this.#data))
-      queue.writeBuffer(this.places.buffer, 0, this.#data, 0, this.ready * PLACE)
+    // A new buffer needs the places of all glyphs.
+    const first = this.places.fit(this.#data) ? 0 : this.ready * PLACE
     let start = this.#left
     for (let glyph = this.ready; glyph < end; glyph++) {
       const width = Math.min(
@@ -110,14 +112,15 @@ export class Atlas {
       this.#left += width
     }
     this.#send(start)
-    queue.writeBuffer(
+    this.device.queue.writeBuffer(
       this.places.buffer,
-      this.ready * PLACE * 4,
+      first * 4,
       this.#data,
-      this.ready * PLACE,
-      (end - this.ready) * PLACE
+      first,
+      end * PLACE - first
     )
     this.ready = end
+    return this.#top + height <= LARGEST_HEIGHT
   }
 
   #send(left: number): void {
