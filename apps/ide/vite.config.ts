@@ -11,6 +11,7 @@ import { fileURLToPath } from 'node:url'
 import { agentServer } from './build/agentServer.ts'
 import { checkPegeaRegistrations, startupPreloads } from './build/pegeaChunks.ts'
 import { webAssetName, webWasm, webWasmPreview } from './build/webWasm.ts'
+import { withStaticImports } from './build/startupModules.ts'
 import { solidIcons } from './build/solidIcons.mjs'
 import { inlineStartupScripts } from './build/inlineStartupAssets.mjs'
 
@@ -21,6 +22,11 @@ const workspacePackages = readdirSync(packages)
   .map(
     name => JSON.parse(readFileSync(join(packages, name, 'package.json'), 'utf8')).name as string
   )
+
+/** Everything the app loads before it shows. */
+let startupModules = new Set<string>()
+const iconGlyph = /virtual:salp-solid-glyph\//
+const isStartupIcon = (id: string) => iconGlyph.test(id) && startupModules.has(id)
 
 /**
  * Preload only the dynamic loader's direct imports and their static dependencies.
@@ -36,10 +42,14 @@ function bootChunkPreloads(): Plugin {
       base = config.base
     },
     buildEnd() {
-      if (desktopBuild) return
-      const boot = [...this.getModuleIds()].find(id => id.endsWith('/solid/loadWorkbench.ts'))
-      const imports = boot ? (this.getModuleInfo(boot)?.dynamicallyImportedIds ?? []) : []
-      bootImports = new Set(imports.filter(id => !id.includes('/node_modules/')))
+      const ids = [...this.getModuleIds()]
+      if (!desktopBuild) {
+        const boot = ids.find(id => id.endsWith('/solid/loadWorkbench.ts'))
+        const imports = boot ? (this.getModuleInfo(boot)?.dynamicallyImportedIds ?? []) : []
+        bootImports = new Set(imports.filter(id => !id.includes('/node_modules/')))
+      }
+      const entry = ids.filter(id => id.endsWith('/solid/main.tsx'))
+      startupModules = withStaticImports([...entry, ...bootImports], id => this.getModuleInfo(id))
     },
     transformIndexHtml: {
       order: 'post',
@@ -242,8 +252,9 @@ export default defineConfig(({ mode, command }) => ({
                     priority: 2
                   }
                 ]),
-            // Collapse dozens of tiny icon modules into one chunk.
-            { name: 'salp-icons', test: /virtual:salp-solid-glyph\// },
+            // Collapse hundreds of tiny icon modules into two chunks. Startup only needs the first.
+            { name: 'salp-icons', test: isStartupIcon, priority: 1 },
+            { name: 'more-icons', test: iconGlyph },
             { name: 'markdown', test: /\/node_modules\/marked\// }
           ],
           // Only the web build duplicates small shared chunks into importers.
