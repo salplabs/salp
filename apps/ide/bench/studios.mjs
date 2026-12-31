@@ -13,10 +13,13 @@ const OPENING_MS = 500
 /** When a drag rests, the studio traces the effect again. Every step waits until that is over. */
 const TRACED_MS = 400
 const SWITCH = 'switch between two studios'
+/** The first turn of the wheel draws the first frame since the studio was parked. */
+const BACK = 'go back to a structure and zoom'
 const DRAG = 'drag a number in a studio'
 export const STUDIO_ACTIONS = [
   ...STUDIOS.flatMap(([studio]) => [`open a ${studio} studio`, `close a ${studio} studio`]),
   SWITCH,
+  BACK,
   DRAG
 ]
 
@@ -32,6 +35,7 @@ export async function measureStudios(page) {
     centerOf,
     click,
     mouse,
+    wheel,
     openFile,
     closeTab
   } = page
@@ -81,6 +85,19 @@ export async function measureStudios(page) {
     await keepOpen('studio_particle')
     const points = await evaluate(centers('[data-tab-id]'))
     await run(SWITCH, 6, OPENING_MS, index => click(points[1 + (index % 2)]))
+    await closeAll(1)
+  }
+
+  if (isWanted(BACK)) {
+    await keepOpen('studio_structure')
+    const [text, structure] = await evaluate(centers('[data-tab-id]'))
+    const view = await centerOf('canvas')
+    const goBack = async () => {
+      await click(structure)
+      await pause(200)
+      await wheel(view, 40)
+    }
+    await run(BACK, 6, OPENING_MS, goBack, () => click(text))
     await closeAll(1)
   }
 

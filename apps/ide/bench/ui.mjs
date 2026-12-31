@@ -241,7 +241,7 @@ async function measure(browser, url) {
   const closeTab = () => shortcut('w', 'KeyW', 87, true)
   const studios = () =>
     measureStudios({
-      ...{ evaluate, insertText: browser.insertText, mouse, click },
+      ...{ evaluate, insertText: browser.insertText, wheel: browser.wheel, mouse, click },
       ...{ run, isWanted, wait, visible, centers, centerOf },
       ...{ openFile, tabCount, closeTab }
     })
