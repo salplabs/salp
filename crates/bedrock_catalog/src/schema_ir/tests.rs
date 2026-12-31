@@ -586,6 +586,24 @@ fn checking_a_bundle_decodes_every_chunk_in_full() {
 }
 
 #[test]
+fn a_menu_table_with_a_missing_name_is_an_error() {
+    let mut builder = Builder::new(Vec::new());
+    builder.value(&json!({"a": 1}));
+    let mut bytes = builder.into_bytes();
+    let table = menus::Columns {
+        records: vec![menus::RecordWords {
+            words: [word(Tag::String, 0, 1000), 0, 0, 0, 0],
+            ..Default::default()
+        }],
+        ..Default::default()
+    };
+    bytes.extend(table.encode());
+    let chunk = Chunk::load(Bytes::Owned(bytes.into()), Vec::new()).unwrap();
+    assert!(chunk.check_menus(0).is_err());
+    assert!(chunk.menus().is_none());
+}
+
+#[test]
 fn decoding_regression_checks_keyword_roots() {
     let value = json!({"type":"string"});
     let sources = [Source {

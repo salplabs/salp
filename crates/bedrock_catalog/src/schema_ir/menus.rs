@@ -255,6 +255,10 @@ impl Table {
                 .map(|it| it.0)
         };
         let names = packed.texts(records, None)?;
+        // Sorting reads the names, before `check` sees any of the table.
+        if names.iter().any(|name| chunk.check_root(*name).is_err()) {
+            return Err("a menu table names a missing text".into());
+        }
         let titles = packed.texts(records, Some(&names))?;
         let descriptions = packed.texts(records, None)?;
         let values = packed.column(records)?;
