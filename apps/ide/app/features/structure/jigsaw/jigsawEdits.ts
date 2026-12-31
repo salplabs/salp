@@ -1,80 +1,110 @@
 import { isNamespacedIdentifier as isIdentifier } from '@salpland/ide-runtime/browser/shell'
+import { pathPointer as pointer } from '@salpland/json-source'
 import {
-  type Jsonc,
-  appendJsoncArrayItem,
-  hasJsoncValue,
-  pathPointer as pointer,
-  removeJsoncNode,
-  setJsoncPath
-} from '@salpland/json-source'
-
-export { setJsoncPath }
+  ARRAY,
+  NONE,
+  OBJECT,
+  SharedTape,
+  TapeEditor,
+  type Lines
+} from '@salpland/json-source/tape'
+import type { Changes, EditorDocument } from '@salpland/pegea/document'
 
 /** Format version written into files the jigsaw editor creates. */
 export const JIGSAW_FORMAT_VERSION = '1.21.100'
-
-function appendJsoncPath(
-  file: Jsonc,
-  segments: readonly (string | number)[],
-  item: unknown
-): Jsonc {
-  const target = pointer(segments)
-  if (!hasJsoncValue(file, target)) return setJsoncPath(file, segments, [item])
-  const next = appendJsoncArrayItem(file, target, item)
-  if (next === null) throw new Error(`Could not add to ${target}.`)
-  return next
-}
-
-function removeJsoncPath(file: Jsonc, segments: readonly (string | number)[]): Jsonc {
-  const next = removeJsoncNode(file, pointer(segments))
-  if (next === null) throw new Error(`Could not remove ${pointer(segments)}.`)
-  return next
-}
 
 export const STRUCTURE_ROOT = 'minecraft:jigsaw'
 const POOL_ROOT = 'minecraft:template_pool'
 export const SET_ROOT = 'minecraft:structure_set'
 
-export function setStructureField(
-  file: Jsonc,
+/** Collects Jigsaw edits directly against an open document's shared tape. */
+export function editJigsawDocument(
+  document: EditorDocument,
+  write: (editor: TapeEditor) => void
+): Changes {
+  const shared = SharedTape.of(document)
+  shared.catchUp()
+  const editor = new TapeEditor(shared.tape)
+  write(editor)
+  return editor.finish()
+}
+
+export function setTapePath<T extends Lines>(
+  editor: TapeEditor<T>,
+  segments: readonly (string | number)[],
+  value: unknown
+): void {
+  if (!editor.setPath(segments, value)) throw new Error(`Could not write ${pointer(segments)}.`)
+}
+
+function appendTapePath<T extends Lines>(
+  editor: TapeEditor<T>,
+  segments: readonly (string | number)[],
+  item: unknown
+): void {
+  if (!editor.appendAtPath(segments, item))
+    throw new Error(`Could not add to ${pointer(segments)}.`)
+}
+
+function removeTapePath<T extends Lines>(
+  editor: TapeEditor<T>,
+  segments: readonly (string | number)[]
+): void {
+  const entry = editor.findPath(segments)
+  if (entry === NONE || !editor.remove(entry))
+    throw new Error(`Could not remove ${pointer(segments)}.`)
+}
+
+export function setStructureField<T extends Lines>(
+  editor: TapeEditor<T>,
   field: readonly (string | number)[],
   value: unknown
-): Jsonc {
-  return setJsoncPath(file, [STRUCTURE_ROOT, ...field], value)
+): void {
+  setTapePath(editor, [STRUCTURE_ROOT, ...field], value)
 }
 
 /** Where the graph's entry is in the file: the graph leaves out entries that name no structure. */
-function setStructureIndex(file: Jsonc, index: number): number {
-  const entry = (at: number) => [SET_ROOT, 'structures', at]
-  for (let at = 0, named = 0; hasJsoncValue(file, pointer(entry(at))); at++)
-    if (hasJsoncValue(file, pointer([...entry(at), 'structure'])) && named++ === index) return at
+function setStructureIndex<T extends Lines>(editor: TapeEditor<T>, index: number): number {
+  const { tape } = editor
+  const list = editor.findPath([SET_ROOT, 'structures'])
+  if (list !== NONE && tape.kind(list) === ARRAY) {
+    let at = 0
+    let named = 0
+    for (let entry = list + 1; entry < tape.after(list); entry = tape.after(entry), at++) {
+      if (tape.kind(entry) === OBJECT && tape.named(entry, 'structure') !== NONE && named++ === index)
+        return at
+    }
+  }
   throw new Error('This structure is no longer in the set.')
 }
 
-export function setSetField(
-  file: Jsonc,
+export function setSetField<T extends Lines>(
+  editor: TapeEditor<T>,
   field: readonly (string | number)[],
   value: unknown
-): Jsonc {
+): void {
   const [name, index, ...rest] = field
   const path =
     name === 'structures' && typeof index === 'number'
-      ? [name, setStructureIndex(file, index), ...rest]
+      ? [name, setStructureIndex(editor, index), ...rest]
       : field
-  return setJsoncPath(file, [SET_ROOT, ...path], value)
+  setTapePath(editor, [SET_ROOT, ...path], value)
 }
 
-export function setElementField(
-  file: Jsonc,
+export function setElementField<T extends Lines>(
+  editor: TapeEditor<T>,
   index: number,
   field: readonly string[],
   value: unknown
-): Jsonc {
-  return setJsoncPath(file, [POOL_ROOT, 'elements', index, ...field], value)
+): void {
+  setTapePath(editor, [POOL_ROOT, 'elements', index, ...field], value)
 }
 
-export function setPoolFallback(file: Jsonc, fallback: string | null): Jsonc {
-  return setJsoncPath(file, [POOL_ROOT, 'fallback'], fallback || undefined)
+export function setPoolFallback<T extends Lines>(
+  editor: TapeEditor<T>,
+  fallback: string | null
+): void {
+  setTapePath(editor, [POOL_ROOT, 'fallback'], fallback || undefined)
 }
 
 export function poolElement(
@@ -98,20 +128,27 @@ export function emptyPoolElement(weight = 1): Record<string, unknown> {
   return { element: { element_type: 'minecraft:empty_pool_element' }, weight }
 }
 
-export function addPoolElement(file: Jsonc, element: Record<string, unknown>): Jsonc {
-  return appendJsoncPath(file, [POOL_ROOT, 'elements'], element)
+export function addPoolElement<T extends Lines>(
+  editor: TapeEditor<T>,
+  element: Record<string, unknown>
+): void {
+  appendTapePath(editor, [POOL_ROOT, 'elements'], element)
 }
 
-export function removePoolElement(file: Jsonc, index: number): Jsonc {
-  return removeJsoncPath(file, [POOL_ROOT, 'elements', index])
+export function removePoolElement<T extends Lines>(editor: TapeEditor<T>, index: number): void {
+  removeTapePath(editor, [POOL_ROOT, 'elements', index])
 }
 
-export function addSetStructure(file: Jsonc, identifier: string, weight = 1): Jsonc {
-  return appendJsoncPath(file, [SET_ROOT, 'structures'], { structure: identifier, weight })
+export function addSetStructure<T extends Lines>(
+  editor: TapeEditor<T>,
+  identifier: string,
+  weight = 1
+): void {
+  appendTapePath(editor, [SET_ROOT, 'structures'], { structure: identifier, weight })
 }
 
-export function removeSetStructure(file: Jsonc, index: number): Jsonc {
-  return removeJsoncPath(file, [SET_ROOT, 'structures', setStructureIndex(file, index)])
+export function removeSetStructure<T extends Lines>(editor: TapeEditor<T>, index: number): void {
+  removeTapePath(editor, [SET_ROOT, 'structures', setStructureIndex(editor, index)])
 }
 
 export function newPoolSource(

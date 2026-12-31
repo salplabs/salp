@@ -1,4 +1,5 @@
-import { onTexts } from '@salpland/json-source/testing'
+import { EditorDocument } from '@salpland/pegea/document'
+import type { TapeEditor } from '@salpland/json-source/tape'
 import {
   flushResourceWork,
   hasPendingResourceWork
@@ -41,16 +42,31 @@ import {
   rayBoxDistance
 } from './jigsawScene'
 
-const {
-  addPoolElement,
-  removePoolElement,
-  removeSetStructure,
-  setElementField,
-  setJsoncPath,
-  setPoolFallback,
-  setSetField,
-  setStructureField
-} = onTexts(jigsawEdits)
+function applyJigsawEdit(source: string, write: (editor: TapeEditor) => void): string {
+  const document = new EditorDocument(source)
+  document.apply(jigsawEdits.editJigsawDocument(document, write))
+  return document.text.toString()
+}
+const addPoolElement = (source: string, element: Record<string, unknown>) =>
+  applyJigsawEdit(source, editor => jigsawEdits.addPoolElement(editor, element))
+const removePoolElement = (source: string, index: number) =>
+  applyJigsawEdit(source, editor => jigsawEdits.removePoolElement(editor, index))
+const removeSetStructure = (source: string, index: number) =>
+  applyJigsawEdit(source, editor => jigsawEdits.removeSetStructure(editor, index))
+const setElementField = (
+  source: string,
+  index: number,
+  field: readonly string[],
+  value: unknown
+) => applyJigsawEdit(source, editor => jigsawEdits.setElementField(editor, index, field, value))
+const setJsoncPath = (source: string, segments: readonly (string | number)[], value: unknown) =>
+  applyJigsawEdit(source, editor => jigsawEdits.setTapePath(editor, segments, value))
+const setPoolFallback = (source: string, fallback: string | null) =>
+  applyJigsawEdit(source, editor => jigsawEdits.setPoolFallback(editor, fallback))
+const setSetField = (source: string, field: readonly (string | number)[], value: unknown) =>
+  applyJigsawEdit(source, editor => jigsawEdits.setSetField(editor, field, value))
+const setStructureField = (source: string, field: readonly (string | number)[], value: unknown) =>
+  applyJigsawEdit(source, editor => jigsawEdits.setStructureField(editor, field, value))
 
 function connector(
   name: string,
