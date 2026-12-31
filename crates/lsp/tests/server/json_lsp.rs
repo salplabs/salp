@@ -3475,3 +3475,51 @@ fn completions_never_offer_a_whole_list_of_names() {
     assert!(!edited.contains("campfire"), "{edited}");
     assert!(edited.contains(r#""damage_sources": [${1}]"#), "{edited}");
 }
+
+/// Values belong behind a colon. A new name has no suggestions once all known
+/// names are written, or where the author makes them up.
+#[test]
+fn completions_never_offer_a_value_for_a_name() {
+    let mut server = Dispatcher::try_new().unwrap();
+    let uri = "file:///workspace/BP/entities/stance.json";
+    let mut version = 0;
+    let mut complete = |properties: &str| {
+        version += 1;
+        let marked = format!(
+            r#"{{"format_version":"1.21.0","minecraft:entity":{{"description":{{"identifier":"demo:mob","properties":{{{properties}}}}},"components":{{}}}}}}"#
+        );
+        let offset = marked.find('|').unwrap();
+        let source = marked.replace('|', "");
+        server.handle(jsonc_update(uri, version, &source));
+        let response = server.handle(request(
+            500 + version,
+            "textDocument/completion",
+            json!({"textDocument": {"uri": uri}, "position": position_at(&source, offset)}),
+        ));
+        completion_items(&response[0])
+            .iter()
+            .map(|item| item["label"].as_str().unwrap().to_owned())
+            .collect::<Vec<_>>()
+    };
+
+    let values = r#""type": "enum", "values": ["watch"]"#;
+    let rest = r#""default": "watch", "client_sync": true"#;
+    for all_written in [
+        format!("{values},\n\"|\"\n{rest}"),
+        format!("{values},\n\"|\n{rest}"),
+        format!("{values},\n|\n{rest}"),
+        format!("{values}, {rest},\n\"|\""),
+    ] {
+        let items = complete(&format!(r#""demo:stance": {{{all_written}}}"#));
+        assert_eq!(items, [""; 0], "{all_written}");
+    }
+    let made_up = format!(r#""demo:stance": {{{values}}},"#);
+    for name in ["\"|\"", "\"|", "\"demo:|\""] {
+        assert_eq!(complete(&format!("{made_up}\n{name}")), [""; 0], "{name}");
+    }
+    // The comma before the new name comes later.
+    let items = complete(&format!("\"demo:stance\": {{{values}\n\"|\"}}"));
+    assert_eq!(items, ["client_sync", "default"]);
+    let items = complete(r#""demo:stance": {"type": "|"}"#);
+    assert!(items.iter().any(|label| label == "enum"), "{items:?}");
+}

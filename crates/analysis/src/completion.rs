@@ -79,7 +79,7 @@ pub(crate) fn json_completions(
     }
     let json_value = snapshot.json_instance_for_completion();
     let definition = snapshot.schema_context();
-    // Values, which have no property range, skip both property providers.
+    // Where a name belongs, no value does, even if there is no name to suggest.
     if let Some(replace) = schema_property_replace_range(source, offset, index) {
         let schema = schema_completions(
             source,
@@ -97,12 +97,9 @@ pub(crate) fn json_completions(
         if !schema.items.is_empty() {
             return schema;
         }
-        let schema_less = schema_less_property_completions(
+        return JsonCompletionResult::complete(schema_less_property_completions(
             source, offset, replace, json_value, line_index, index,
-        );
-        if !schema_less.is_empty() {
-            return JsonCompletionResult::complete(schema_less);
-        }
+        ));
     }
     let schema_values = schema_value_completions(
         source,
@@ -1140,9 +1137,12 @@ pub(crate) fn schema_property_replace_range(
         .map(|position| tokens.at(position))
         .filter(|token| token.kind == JsonSourceTokenKind::String && offset <= token.range.end);
     if let Some(token) = containing {
-        if json_member_context(source, token.range.start, index) {
-            return Some(token.range.start..offset);
-        }
+        // In an object, only a value follows a colon. The comma before a name
+        // may still be missing.
+        let start = token.range.start;
+        let is_name = index.container_at_offset(source, start) == Some(b'{')
+            && previous_token(index, start) != Some(JsonSourceTokenKind::Colon);
+        return is_name.then_some(start..offset);
     }
     // JSON keys are normally quoted, but keeping this range tolerant lets
     // completion stay useful while the user is typing `for` before adding a
@@ -1210,18 +1210,18 @@ pub(crate) fn decode_json_string_prefix(value: &str) -> String {
 /// irrelevant schema completion lists.
 pub(crate) fn json_member_context(source: &str, offset: usize, index: &JsonSourceIndex) -> bool {
     let offset = offset.min(source.len());
-    let tokens = index.tokens();
-    let before = tokens.partition_point(|token| token.range.end <= offset);
-    let previous = tokens
-        .iter()
-        .take(before)
-        .rev()
-        .find(|token| token.kind != JsonSourceTokenKind::Comment)
-        .map(|token| token.kind);
     matches!(
-        previous,
+        previous_token(index, offset),
         Some(JsonSourceTokenKind::OpenObject | JsonSourceTokenKind::Comma)
     ) && index.container_at_offset(source, offset) == Some(b'{')
+}
+
+/// The kind of the last token that ends by `offset`, other than comments.
+fn previous_token(index: &JsonSourceIndex, offset: usize) -> Option<JsonSourceTokenKind> {
+    let tokens = index.tokens();
+    let before = tokens.partition_point(|token| token.range.end <= offset);
+    let mut kinds = tokens.iter().take(before).rev().map(|token| token.kind);
+    kinds.find(|kind| *kind != JsonSourceTokenKind::Comment)
 }
 
 /// The request shared by every resolve handle in one menu.
