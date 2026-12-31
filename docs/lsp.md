@@ -19,19 +19,11 @@ Opening a project must not wait for its files. Salp reads `config.json`, starts 
 Completion waits for the last edit to be applied, so every edit has to be cheap.
 
 - The work for one edit must not grow with the number of project files or schema rules. Update only what the edit changed.
-- Cancel running checks before you write to the database. Otherwise the edit waits for them.
+- Change the database only through `write()`. It tells outdated jobs to stop, and no edit waits for one.
 - Background work waits until the user stops typing.
 - Never show a result for an old version of a file or for a project that is closed.
 
-To measure typing in a large project:
-
-```sh
-cargo run --release -p salp_lsp --example typing_latency -- 1500 400
-```
-
-The options are explained in `crates/lsp/examples/typing_latency.rs`.
-
-[CLI and IDE backend performance](backend-performance.md) has the goals and more measurements.
+[Architecture](architecture.md#from-a-key-press-to-an-answer) follows an edit through the engine. [CLI and IDE backend performance](backend-performance.md) has the goals and shows how to measure typing.
 
 ## Binary messages
 
@@ -56,8 +48,6 @@ A tab followed by `#` starts a comment at the end of a line. Any other `#` belon
 ## Languages from extensions
 
 The server lists them in `capabilities.experimental.salpLanguages` when it starts and sends `salp/languages` when they change. VS Code uses this to know which files to open.
-
-A projected scalar edit can add a span even when the decoded string is empty. The JSON arena compacts its span table when it exceeds twice the node count. After 4,096 edits alternating one scalar between `null` and `''`, the final table held 2 spans (16 bytes), down from 2,048 (16,384 bytes). This counts the span records alone.
 
 ## Check
 

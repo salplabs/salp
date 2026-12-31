@@ -23,10 +23,16 @@ Web app (WASM) ──┘
 
 One thread owns the analysis of a project. It applies edits and hands out work. Everything that takes longer runs as a job on its own snapshot, so an edit never waits for a job, and a job never sees half an edit.
 
-1. **The edit.** Changing a file writes its new text into the source database (`salp_source`) and stamps it. The text is a list of shared pieces, so a letter in a large file does not copy the file.
-2. **Outdated jobs stop.** Every job got a flag together with its snapshot. A write sets that flag, and jobs check it between steps. That includes the first index of a project: it stops between two files, and the next one goes on from there.
-3. **The next question derives what it needs.** What belongs to a single file, such as its parse or the names it declares, goes away with the old text. What belongs to the project, such as the index, is updated from the list of files that changed since it was last read.
-4. **An outdated answer is dropped** before it reaches the editor.
+1. **The app sends the edit,** never the whole file. `packages/pegea-lsp` turns it into a [small message](lsp.md#binary-messages) for `crates/lsp`. Other editors send ordinary JSON.
+2. **The text changes.** The edit goes into the source database (`salp_source`), which stamps the file. The text is a `Revision` from `salp_revision`: a list of shared pieces, so a letter in a large file does not copy the file.
+3. **Outdated jobs stop.** Every job got a flag together with its snapshot. A write sets that flag, and jobs check it between steps. That includes the first index of a project: it stops between two files, and the next one goes on from there.
+4. **The next question derives what it needs.**
+   - **The file:** the parser continues from the last parse and reads only what the edit touched. `DocumentChange` in `salp_json` says which values differ, and the index and the checks both use that.
+   - **The project:** `Facts::apply` in `salp_bedrock` takes the changed files into the index, one table after the other. It drops only what these changes make stale.
+   - **While the JSON is broken,** the names in the file stay those of its last valid version.
+5. **An outdated answer is dropped** before it reaches the editor.
+
+`key_cost` counts what each kind of key costs along this way. [CLI and IDE backend performance](backend-performance.md#measure) explains how to run it.
 
 ### Snapshots
 
