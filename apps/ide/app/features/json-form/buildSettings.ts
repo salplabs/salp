@@ -6,6 +6,7 @@ import type {
 import type { TransformerStatementInfo } from '@salplabs/ide-runtime/protocol'
 import { NONE, OBJECT, type Tape } from '@salplabs/json-source/tape'
 import { createFileSearch, type FileSearch } from '~/components/fileSearch'
+import { parentPath } from '~/utils/fileTree'
 
 type Statements = readonly TransformerStatementInfo[]
 
@@ -204,13 +205,10 @@ export function inWords(issue: TransformerIssue): TransformerIssue {
 
 // Paths
 
-const folderOf = (path: string) => path.slice(0, Math.max(0, path.lastIndexOf('/')))
-export const nameOf = (path: string) => path.slice(path.lastIndexOf('/') + 1)
-
 /** Where a path in the comment of a file leads, or null if that is outside of the project. */
 export function resolvePath(filePath: string, path: string): string | null {
   if (!/^\.\.?\//.test(path)) return /^([a-z]:|\/|$)/i.test(path) ? null : path
-  const parts = folderOf(filePath).split('/').filter(Boolean)
+  const parts = parentPath(filePath).split('/').filter(Boolean)
   for (const part of path.split('/')) {
     if (part === '.' || !part) continue
     if (part !== '..') parts.push(part)
@@ -221,7 +219,7 @@ export function resolvePath(filePath: string, path: string): string | null {
 
 /** How a file names another one: from its own folder, or from the project for another pack. */
 export function pathFrom(filePath: string, target: string): string {
-  const from = folderOf(filePath).split('/').filter(Boolean)
+  const from = parentPath(filePath).split('/').filter(Boolean)
   const to = target.split('/')
   let shared = 0
   while (shared < from.length && shared < to.length - 1 && from[shared] === to[shared]) shared++
@@ -239,7 +237,7 @@ export interface FileChoices {
 
 /** The folder of a pack has a manifest. */
 function packOf(filePath: string, paths: ReadonlySet<string>): string {
-  for (let folder = folderOf(filePath); folder; folder = folderOf(folder))
+  for (let folder = parentPath(filePath); folder; folder = parentPath(folder))
     if (paths.has(`${folder}/manifest.json`)) return folder
   return filePath.split('/')[0]!
 }

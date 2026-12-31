@@ -6,7 +6,6 @@ import {
   combinedGroups,
   fileChoices,
   inWords,
-  nameOf,
   pathFrom,
   removeCombinedFile,
   replaceCombinedFile,
@@ -18,6 +17,7 @@ import {
   type FileChoices
 } from '../../../app/features/json-form/buildSettings'
 import type { JsonPane } from '../../../app/features/json-form/jsonPane'
+import { baseName } from '../../../app/utils/fileTree'
 import { showMessage } from '../../../app/utils/showMessage'
 import { FormIssues } from './FormIssues'
 import { MOST_RESULTS, SearchButton } from './SearchButton'
@@ -156,7 +156,7 @@ function FileRow(
   })
   const target = () => resolvePath(pane.filePath, props.file.path)
   const isMissing = () => issues().some(({ rule }) => rule.endsWith('/missing-file'))
-  const name = () => nameOf(props.file.path) || 'No file'
+  const name = () => baseName(props.file.path) || 'No file'
   const pathHint = hintRef({
     get content() {
       return props.file.path
@@ -278,7 +278,7 @@ function fileSections({ search, folder, near }: FileChoices, query: string): Qui
   }
   const item = (path: string, start: number) => ({
     id: path,
-    label: nameOf(path),
+    label: baseName(path),
     detail: path.slice(start, path.lastIndexOf('/')) || undefined
   })
   const isPath = /[./]/.test(query) && !closest.concat(others).includes(query)
