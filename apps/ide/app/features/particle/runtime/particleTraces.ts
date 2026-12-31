@@ -51,6 +51,8 @@ export type ParticleTraces = {
    * live on or the emitter loops.
    */
   endsAt(): number | null
+  /** Whether the first run is over, so what is missing stays missing. */
+  settled(): boolean
 }
 
 /**
@@ -72,6 +74,7 @@ export function createParticleTraces(options: {
 }): ParticleTraces {
   const effect = createSignal<StageTrace | null>(null)
   const life = createSignal<ParticlePath | null>(null)
+  const settled = createSignal(false)
   let generation = 0
   let timer: ReturnType<typeof setTimeout> | null = null
 
@@ -103,6 +106,8 @@ export function createParticleTraces(options: {
     if (!source || !config || !source.particle_effect) {
       effect[1](null)
       life[1](null)
+      // Without a source, the effect is still being read.
+      settled[1](!!source)
       return
     }
     const [{ Group }, { traceParticleEffect, traceParticlePath }] = await Promise.all([
@@ -137,11 +142,13 @@ export function createParticleTraces(options: {
       if (token !== generation) return
       effect[1]({ ...traced, movement: settings.movement })
       life[1](path)
+      settled[1](true)
     } catch {
       // The stage reports what is wrong with the effect; there is nothing to draw here.
       if (token !== generation) return
       effect[1](null)
       life[1](null)
+      settled[1](true)
     }
   }
 
@@ -158,10 +165,12 @@ export function createParticleTraces(options: {
       if (timer) clearTimeout(timer)
       // Stop the run for the version before.
       generation++
+      // Edits wait for a pause. The studio opens with the first run.
+      const delay = untrack(settled[0]) ? 60 : 0
       timer = setTimeout(() => {
         timer = null
         void untrack(() => run(picked))
-      }, 60)
+      }, delay)
     }
   )
   onCleanup(() => {
@@ -181,7 +190,7 @@ export function createParticleTraces(options: {
     return last
   }
 
-  return { effect: effect[0], life: life[0], endsAt }
+  return { effect: effect[0], life: life[0], endsAt, settled: settled[0] }
 }
 
 /** The particle whose lifetime is closest to the middle: neither a stray nor a survivor. */

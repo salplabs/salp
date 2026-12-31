@@ -207,14 +207,19 @@ export function createStudioUvOverlay(options: {
       }
       return found?.label ?? null
     },
-    /** Find the models again, after the texture, the index or a definition changed. */
+    /**
+     * Find the models again, after the texture, the index or a definition changed. False when a
+     * newer call took over.
+     */
     async refresh() {
       const current = ++request
       const context = untrack(options.context)
       const found = context
         ? await loadUvModels(context, untrack(options.path)).catch(() => [])
         : []
-      if (current === request) setModels(found)
+      if (current !== request) return false
+      setModels(found)
+      return true
     },
     dispose() {
       request++

@@ -145,13 +145,27 @@ export function TextureStudio(props: { model: TexturePaneModel }) {
     restored
   )
   createEffect(panelOptions, () => layout.refreshDescriptors(), { defer: true })
+  const [isTintKnown, setTintKnown] = createSignal(false)
+  const [areModelsKnown, setModelsKnown] = createSignal(false)
+  /** The panels show once they know what they list, and stay when the texture loads again. */
+  const isOpen = createMemo<boolean>(
+    before =>
+      before ||
+      !!studio.error() ||
+      (!studio.loading() &&
+        ((isTintKnown() && areModelsKnown()) || snapshot().context?.indexReady?.() === false))
+  )
   // Which tints apply comes from the project index; the panel searches palettes when opened.
-  createEffect(path, file => void studio.biome.refresh(false, file))
+  createEffect(path, file => {
+    void studio.biome.refresh(false, file).finally(() => setTintKnown(true))
+  })
   // Which models draw it comes from the index too; a saved definition can change that.
   createEffect(
     () => [path(), snapshot().context, snapshot().context?.indexReady?.()] as const,
     ([, context]) => {
-      void studio.uv.refresh()
+      void studio.uv.refresh().then(isLatest => {
+        if (isLatest) setModelsKnown(true)
+      })
       return context?.subscribeAssetChanges?.(change => {
         if (change.path.endsWith('.json')) void studio.uv.refresh()
       })
@@ -311,120 +325,127 @@ export function TextureStudio(props: { model: TexturePaneModel }) {
       }}
       onFocusOut={() => setSpaceHeld(false)}
     >
-      <Show when={isOpenedFilePath(path())}>
-        <Alert
-          tone="warning"
-          title="Layer edits require a project."
-          description="You can paint and save this image. Open it in a project to save layers."
-        />
-      </Show>
-      <Show when={texture()?.rejectedLayers()}>
-        {issue => (
+      <Show
+        when={isOpen()}
+        fallback={<LoadingState variant="fill" label="Loading texture" size="lg" />}
+      >
+        <Show when={isOpenedFilePath(path())}>
           <Alert
             tone="warning"
-            title={
-              {
-                mismatch:
-                  'The image changed outside Texture Studio and no longer matches its saved layers.',
-                invalid: 'The saved layer file is invalid.',
-                unreadable: 'Texture Studio could not read the saved layers.'
-              }[issue().reason]
-            }
-            description={
-              issue().failed
-                ? 'Could not move the layer file to Trash. Layer edits are still unavailable.'
-                : 'You can paint and save the image. To edit layers, move the saved layer file to Trash. You can restore it later.'
-            }
-            actions={
-              <Button
-                size="sm"
-                icon="trash-2"
-                disabled={issue().moving}
-                onClick={() => void texture()?.trashRejectedLayers(issue())}
-              >
-                Move layer file to Trash
-              </Button>
-            }
+            title="Layer edits require a project."
+            description="You can paint and save this image. Open it in a project to save layers."
           />
-        )}
-      </Show>
-      <EditorPanelHost
-        layout={{ descriptors: layout.descriptors(), state: layout.state }}
-        commands={layout}
-        ariaLabel="Texture Studio panels"
-        renderHeaderActions={panel =>
-          panel.id === 'frames' ? <FrameTransport studio={studio} openPath={openPath} /> : undefined
-        }
-        renderPanel={panel => {
-          if (panel.id === 'colors')
+        </Show>
+        <Show when={texture()?.rejectedLayers()}>
+          {issue => (
+            <Alert
+              tone="warning"
+              title={
+                {
+                  mismatch:
+                    'The image changed outside Texture Studio and no longer matches its saved layers.',
+                  invalid: 'The saved layer file is invalid.',
+                  unreadable: 'Texture Studio could not read the saved layers.'
+                }[issue().reason]
+              }
+              description={
+                issue().failed
+                  ? 'Could not move the layer file to Trash. Layer edits are still unavailable.'
+                  : 'You can paint and save the image. To edit layers, move the saved layer file to Trash. You can restore it later.'
+              }
+              actions={
+                <Button
+                  size="sm"
+                  icon="trash-2"
+                  disabled={issue().moving}
+                  onClick={() => void texture()?.trashRejectedLayers(issue())}
+                >
+                  Move layer file to Trash
+                </Button>
+              }
+            />
+          )}
+        </Show>
+        <EditorPanelHost
+          layout={{ descriptors: layout.descriptors(), state: layout.state }}
+          commands={layout}
+          ariaLabel="Texture Studio panels"
+          renderHeaderActions={panel =>
+            panel.id === 'frames' ? (
+              <FrameTransport studio={studio} openPath={openPath} />
+            ) : undefined
+          }
+          renderPanel={panel => {
+            if (panel.id === 'colors')
+              return (
+                <div class="flex min-h-0 flex-1 flex-col overflow-y-auto">
+                  <StudioChannels studio={studio} map={mapName()} />
+                  <ColorPanel studio={studio} />
+                  <LayersPanel studio={studio} />
+                </div>
+              )
+            if (panel.id === 'frames') return <FrameTimeline studio={studio} />
+            if (panel.id === 'material')
+              return (
+                <StudioMaterial
+                  orbit={materialOrbit()}
+                  orbitRef={next => {
+                    orbit = next
+                  }}
+                  set={set()}
+                  material={material()}
+                  fields={{
+                    languageService: () => {
+                      const { lspConnection, lspClient } = untrack(props_)
+                      return lspConnection && lspClient
+                        ? { connection: lspConnection, client: lspClient }
+                        : null
+                    },
+                    updateLayer: (name, value) =>
+                      untrack(set)?.updateTextureSetLayer(name, value) ?? Promise.resolve(false)
+                  }}
+                  setUp={() => {
+                    // Maps match the whole file, so a flipbook strip gets strip-sized maps.
+                    const image = untrack(texture)?.value.value?.imageData
+                    if (image)
+                      model.commands.emit('texture-setup', {
+                        kind: 'texture-set',
+                        width: image.width,
+                        height: image.height
+                      })
+                  }}
+                />
+              )
+            if (panel.id === 'biomeTint') return <StudioBiomeTint studio={studio} />
             return (
-              <div class="flex min-h-0 flex-1 flex-col overflow-y-auto">
-                <StudioChannels studio={studio} map={mapName()} />
-                <ColorPanel studio={studio} />
-                <LayersPanel studio={studio} />
+              <div class="relative flex min-h-0 min-w-0 flex-1 flex-col">
+                <StudioCanvas
+                  studio={studio}
+                  spaceHeld={spaceHeld()}
+                  controls={next => {
+                    controls = next
+                  }}
+                />
+                <Show when={studio.loading()}>
+                  <div class="absolute inset-0 grid place-items-center bg-[var(--salp-surface)]/60">
+                    <LoadingState label="Loading texture" size="lg" />
+                  </div>
+                </Show>
+                <Show when={studio.error()}>
+                  {message => (
+                    <Alert
+                      tone="danger"
+                      title="Could not load texture"
+                      description={message()}
+                      class="absolute inset-x-3 top-3"
+                    />
+                  )}
+                </Show>
               </div>
             )
-          if (panel.id === 'frames') return <FrameTimeline studio={studio} />
-          if (panel.id === 'material')
-            return (
-              <StudioMaterial
-                orbit={materialOrbit()}
-                orbitRef={next => {
-                  orbit = next
-                }}
-                set={set()}
-                material={material()}
-                fields={{
-                  languageService: () => {
-                    const { lspConnection, lspClient } = untrack(props_)
-                    return lspConnection && lspClient
-                      ? { connection: lspConnection, client: lspClient }
-                      : null
-                  },
-                  updateLayer: (name, value) =>
-                    untrack(set)?.updateTextureSetLayer(name, value) ?? Promise.resolve(false)
-                }}
-                setUp={() => {
-                  // Maps match the whole file, so a flipbook strip gets strip-sized maps.
-                  const image = untrack(texture)?.value.value?.imageData
-                  if (image)
-                    model.commands.emit('texture-setup', {
-                      kind: 'texture-set',
-                      width: image.width,
-                      height: image.height
-                    })
-                }}
-              />
-            )
-          if (panel.id === 'biomeTint') return <StudioBiomeTint studio={studio} />
-          return (
-            <div class="relative flex min-h-0 min-w-0 flex-1 flex-col">
-              <StudioCanvas
-                studio={studio}
-                spaceHeld={spaceHeld()}
-                controls={next => {
-                  controls = next
-                }}
-              />
-              <Show when={studio.loading()}>
-                <div class="absolute inset-0 grid place-items-center bg-[var(--salp-surface)]/60">
-                  <LoadingState label="Loading texture" size="lg" />
-                </div>
-              </Show>
-              <Show when={studio.error()}>
-                {message => (
-                  <Alert
-                    tone="danger"
-                    title="Could not load texture"
-                    description={message()}
-                    class="absolute inset-x-3 top-3"
-                  />
-                )}
-              </Show>
-            </div>
-          )
-        }}
-      />
+          }}
+        />
+      </Show>
       <StudioDialogs
         studio={studio}
         api={api => {

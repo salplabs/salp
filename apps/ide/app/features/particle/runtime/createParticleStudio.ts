@@ -231,7 +231,8 @@ export function createParticleStudio(
   const traces: ParticleTraces = {
     effect: () => shownTraces().effect(),
     life: () => shownTraces().life(),
-    endsAt: () => shownTraces().endsAt()
+    endsAt: () => shownTraces().endsAt(),
+    settled: () => shownTraces().settled()
   }
   /** When everything a one-shot effect leads to is over. */
   const endsAt = () => {

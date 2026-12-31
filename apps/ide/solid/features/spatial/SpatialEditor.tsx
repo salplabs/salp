@@ -35,6 +35,7 @@ import { boxSize, type StudioToolId } from '../../../app/features/voxel-studio/e
 import type { StructureResource } from '../../../app/features/structure/structureResource'
 import { CONNECTOR_COLORS } from '../../../app/features/structure/jigsaw/jigsawScene'
 import { cssColor, type JigsawSelection } from '../../../app/features/structure/jigsaw/jigsawModel'
+import { StudioOpening } from '../studio/StudioOpening'
 import { useSpatialRuntime, type SpatialRuntime } from './useSpatialRuntime'
 import type { SpatialPaneModel } from './contracts'
 import { BlockBrowser } from './BlockBrowser'
@@ -74,84 +75,86 @@ function SpatialEditorContent(props: { model: SpatialPaneModel }) {
   const runtime = useSpatialRuntime(untrack(model))
   const blocks = createMemo(() => Object.keys(runtime.library()?.blocks ?? {}).sort())
   return (
-    <div
-      class="flex size-full min-h-0 min-w-0 flex-col overflow-hidden"
-      aria-label={
-        runtime.kind === 'world'
-          ? 'World studio'
-          : runtime.isJigsaw
-            ? 'Jigsaw studio'
-            : 'Structure studio'
-      }
-    >
-      <EditorPanelHost
-        layout={runtime.panelSnapshot()}
-        commands={runtime.panels}
-        ariaLabel="Studio panels"
-        renderHeaderTitle={panel => (
-          <Show
-            when={runtime.jigsaw}
-            fallback={
-              <Switch>
-                <Match when={panel.id === 'blocks'}>
-                  <PanelIdentity
-                    icon="boxes"
-                    title="Blocks"
-                    subtitle={
-                      runtime.studio.activeBlock()
-                        ? readableName(runtime.studio.activeBlock()!.name)
-                        : 'Pick one to build with'
-                    }
-                  />
-                </Match>
-                <Match when={panel.id === 'inspector'}>
-                  <InspectorTitle runtime={runtime} />
-                </Match>
-              </Switch>
-            }
-          >
-            {jigsaw => (
-              <Switch>
-                <Match when={panel.id === 'parts'}>
-                  <JigsawPartsTitle runtime={runtime} jigsaw={jigsaw()} />
-                </Match>
-                <Match when={panel.id === 'inspector'}>
-                  <JigsawInspectorTitle runtime={runtime} jigsaw={jigsaw()} />
-                </Match>
-              </Switch>
-            )}
-          </Show>
-        )}
-        renderHeaderActions={panel =>
-          panel.id === 'inspector' ? (
-            <Show when={runtime.jigsaw} fallback={<SelectionActions runtime={runtime} />}>
-              {jigsaw => <JigsawInspectorActions runtime={runtime} jigsaw={jigsaw()} />}
-            </Show>
-          ) : undefined
+    <StudioOpening label="Loading studio" ready={runtime.isReady()}>
+      <div
+        class="flex size-full min-h-0 min-w-0 flex-col overflow-hidden"
+        aria-label={
+          runtime.kind === 'world'
+            ? 'World studio'
+            : runtime.isJigsaw
+              ? 'Jigsaw studio'
+              : 'Structure studio'
         }
-        renderPanel={panel => (
-          <Switch fallback={<Empty title="Panel unavailable" />}>
-            <Match when={panel.id === 'preview'}>
-              <StudioViewport runtime={runtime} />
-            </Match>
-            <Match when={panel.id === 'blocks'}>
-              <StudioBlocks runtime={runtime} />
-            </Match>
-            <Match when={panel.id === 'parts' && runtime.jigsaw}>
-              {jigsaw => <JigsawParts runtime={runtime} jigsaw={jigsaw()} />}
-            </Match>
-            <Match when={panel.id === 'inspector' && runtime.jigsaw}>
+      >
+        <EditorPanelHost
+          layout={runtime.panelSnapshot()}
+          commands={runtime.panels}
+          ariaLabel="Studio panels"
+          renderHeaderTitle={panel => (
+            <Show
+              when={runtime.jigsaw}
+              fallback={
+                <Switch>
+                  <Match when={panel.id === 'blocks'}>
+                    <PanelIdentity
+                      icon="boxes"
+                      title="Blocks"
+                      subtitle={
+                        runtime.studio.activeBlock()
+                          ? readableName(runtime.studio.activeBlock()!.name)
+                          : 'Pick one to build with'
+                      }
+                    />
+                  </Match>
+                  <Match when={panel.id === 'inspector'}>
+                    <InspectorTitle runtime={runtime} />
+                  </Match>
+                </Switch>
+              }
+            >
               {jigsaw => (
-                <JigsawInspectorPanel runtime={runtime} jigsaw={jigsaw()} blocks={blocks} />
+                <Switch>
+                  <Match when={panel.id === 'parts'}>
+                    <JigsawPartsTitle runtime={runtime} jigsaw={jigsaw()} />
+                  </Match>
+                  <Match when={panel.id === 'inspector'}>
+                    <JigsawInspectorTitle runtime={runtime} jigsaw={jigsaw()} />
+                  </Match>
+                </Switch>
               )}
-            </Match>
-            <Match when={panel.id === 'inspector'}>
-              <StudioInspector runtime={runtime} />
-            </Match>
-          </Switch>
-        )}
-      />
-    </div>
+            </Show>
+          )}
+          renderHeaderActions={panel =>
+            panel.id === 'inspector' ? (
+              <Show when={runtime.jigsaw} fallback={<SelectionActions runtime={runtime} />}>
+                {jigsaw => <JigsawInspectorActions runtime={runtime} jigsaw={jigsaw()} />}
+              </Show>
+            ) : undefined
+          }
+          renderPanel={panel => (
+            <Switch fallback={<Empty title="Panel unavailable" />}>
+              <Match when={panel.id === 'preview'}>
+                <StudioViewport runtime={runtime} />
+              </Match>
+              <Match when={panel.id === 'blocks'}>
+                <StudioBlocks runtime={runtime} />
+              </Match>
+              <Match when={panel.id === 'parts' && runtime.jigsaw}>
+                {jigsaw => <JigsawParts runtime={runtime} jigsaw={jigsaw()} />}
+              </Match>
+              <Match when={panel.id === 'inspector' && runtime.jigsaw}>
+                {jigsaw => (
+                  <JigsawInspectorPanel runtime={runtime} jigsaw={jigsaw()} blocks={blocks} />
+                )}
+              </Match>
+              <Match when={panel.id === 'inspector'}>
+                <StudioInspector runtime={runtime} />
+              </Match>
+            </Switch>
+          )}
+        />
+      </div>
+    </StudioOpening>
   )
 }
 function StudioBlocks(props: { runtime: SpatialRuntime }) {

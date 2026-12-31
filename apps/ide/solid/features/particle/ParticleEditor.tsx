@@ -20,6 +20,7 @@ import {
   type ParticleStudioProps
 } from '../../../app/features/particle/runtime/createParticleStudio'
 import type { CanonicalFeatureModel } from '../studio/canonicalFeature'
+import { StudioOpening } from '../studio/StudioOpening'
 import { useCanonicalFeature } from '../studio/useCanonicalFeature'
 import { ParticleContext } from './ParticleContext'
 import { ParticleRecipe, ParticleRecipeActions } from './ParticleRecipe'
@@ -109,6 +110,11 @@ function ParticleContent(props: { model: CanonicalFeatureModel<ParticleProps> })
     studio?.layout
   )
   if (!studio) return <ParticleViewport preview={preview} />
+  /** The timeline draws what a run of the effect does. A broken effect has none. */
+  const isReady = () =>
+    (studio.traces.settled() && !preview.loading[0]()) ||
+    !!studio.document.sourceError() ||
+    (feature.runtime.document()?.loading.value === false && !studio.document.parsed())
   return (
     <ParticleContext
       value={{
@@ -118,7 +124,9 @@ function ParticleContent(props: { model: CanonicalFeatureModel<ParticleProps> })
         codeOptions: feature.codeOptions
       }}
     >
-      <ParticleWorkspace studio={studio} preview={preview} />
+      <StudioOpening label="Loading Particle Studio" ready={isReady()}>
+        <ParticleWorkspace studio={studio} preview={preview} />
+      </StudioOpening>
     </ParticleContext>
   )
 }

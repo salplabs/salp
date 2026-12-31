@@ -780,6 +780,7 @@ describe('Particle Studio runtime', () => {
     const [ready, setReady] = createSignal(false)
     const [time, setTime] = createSignal(0)
     studio.transport.preview[1]({
+      frameAll: () => {},
       getParticlePlaybackState: () => ({
         ready: ready(),
         playing: ready(),

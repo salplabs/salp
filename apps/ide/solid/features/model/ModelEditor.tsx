@@ -24,6 +24,7 @@ import {
   TransportControls
 } from '@salpland/ui'
 import type { ModelPaneModel } from './contracts'
+import { StudioOpening } from '../studio/StudioOpening'
 import { useModelRuntime } from './useModelRuntime'
 import { ModelViewport } from './ModelViewport'
 import { ModelAnimationDialogs } from './ModelAnimationDialogs'
@@ -78,13 +79,21 @@ function ModelEditorContent(props: { model: ModelPaneModel }) {
     </Loading>
   )
 }
+/** Parts lists the bones of the model and the parts of the entity that shows it. */
+function isReady({ api, preview }: ReturnType<typeof useModelRuntime>) {
+  if (!api || preview.error[0]()) return true
+  if (api.loading[0]() || preview.loading[0]()) return false
+  return preview.exposed.entityResolved() || !preview.exposed.projectIndexReady()
+}
 export function ModelStudioView(props: { studio: ReturnType<typeof useModelRuntime> }) {
   return (
     <Show
       when={!props.studio.props.readonly}
       fallback={<ModelViewport api={null} preview={props.studio.preview} />}
     >
-      <ModelEditableView studio={props.studio} />
+      <StudioOpening label="Loading Model Studio" ready={isReady(props.studio)}>
+        <ModelEditableView studio={props.studio} />
+      </StudioOpening>
     </Show>
   )
 }

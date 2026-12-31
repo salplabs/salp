@@ -200,13 +200,15 @@ Every click and key shows its result within 8.3 ms of main-thread time.
 - Popovers and menus are made and laid out once when they open.
 - A parked sidebar view stays where it was and keeps its layout (`content-visibility`), so going back to it is a repaint in Chromium. In WebKit it is styled again.
 - A tab, its studio and its panels show in one frame. What loads later has its place kept, so nothing on screen moves.
+- A studio shows at once (`StudioOpening`): its loading state stays until its panels know what they list, so nothing arrives late and moves the rest.
+- The content of a panel is made when it first shows, and stays from then on. A panel that also works while closed says so (`worksClosed`).
 - Lists that know how tall they will be (`expectedHeight`) only make the rows that fit.
 - Block and pack icons are encoded off the main thread.
 - The explorer's dialogs load after the first paint. None of them shows before a click.
 - The problems of a file share the texts they have in common. Parsing makes a new string for every rule, help and message, which took half of the memory of a project with 40,000 problems (30.7 MiB, now 16.5).
 - A project has one index of its features by file, built once for each list. Not in a lazy memo: that forgets its value when nothing on screen reads it, so every menu would build it again.
 
-Still above the goal in some runs: splitting the editor (7–10 ms) and opening the menu of a tab (8–9 ms, more the first time). Always above it is one frame after the first while a texture or structure opens: 12–16 ms, and 17–26 ms the first time, when the code loads as well. A profiler ran along for these. Starting a build takes 3–4 ms. What is left there is mostly the number of elements, so it needs fewer of them.
+Still above the goal in some runs: splitting the editor (7–10 ms) and opening the menu of a tab (8–9 ms, more the first time). Always above it is the slowest frame while a studio opens: 13–25 ms, more the first time, when the code loads as well. Only a JSON form stays below (5 ms). `bench:ui --only="open a texture studio"` measures it, and there is one such action per studio. A profiler ran along for these. Starting a build takes 3–4 ms. What is left there is mostly the number of elements, so it needs fewer of them.
 
 ## Order
 

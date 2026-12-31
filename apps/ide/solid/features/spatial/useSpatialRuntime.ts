@@ -328,8 +328,20 @@ function createSpatialRuntime(model: SpatialPaneModel) {
     resetSize: layout.resetSize,
     resizeEnd: layout.notifyResizeEnd
   }
+  /** Whether the panels know what they list. A project that is still being indexed doesn't hold them. */
+  const isReady = () => {
+    if (source.error()) return true
+    const context = props.context
+    const isIndexing = !!context && 'indexReady' in context && context.indexReady?.() === false
+    if (!librarySettled() && !isIndexing) return false
+    // A structure's blocks can stream in for a while; its size and palette come first.
+    return kind === 'structure'
+      ? !!(resource() as StructureResource | undefined)?.value.value
+      : !source.loading()
+  }
   return {
     props,
+    isReady,
     selectDimension,
     selectLayer,
     kind,

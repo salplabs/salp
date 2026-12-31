@@ -1,5 +1,13 @@
 import { frameLoop } from '@salpland/pyrosome/orbit'
-import { createEffect, createSignal, onCleanup, onSettled, Show, untrack } from 'solid-js'
+import {
+  createEffect,
+  createMemo,
+  createSignal,
+  onCleanup,
+  onSettled,
+  Show,
+  untrack
+} from 'solid-js'
 import {
   Icon,
   Menu,
@@ -122,17 +130,23 @@ export function StudioCanvas(props: {
     }
   }
 
+  /** The preview has its size from the start, before its first drawing. */
+  const previewSize = createMemo(
+    () => {
+      const { width, height } = studio.sprite() ?? { width: 1, height: 1 }
+      const scale = Math.max(1, Math.min(4, Math.floor(96 / Math.max(width, height))))
+      return {
+        width: Math.max(1, Math.round(width * Math.min(scale, 96 / width))),
+        height: Math.max(1, Math.round(height * Math.min(scale, 96 / height)))
+      }
+    },
+    { equals: (before, next) => before.width === next.width && before.height === next.height }
+  )
+
   function drawPreview() {
-    const current = untrack(studio.sprite)
     const source = renderer?.frameCanvas
-    if (!current || !source) return
-    const scale = Math.max(1, Math.min(4, Math.floor(96 / Math.max(current.width, current.height))))
-    const width = Math.max(1, Math.round(current.width * Math.min(scale, 96 / current.width)))
-    const height = Math.max(1, Math.round(current.height * Math.min(scale, 96 / current.height)))
-    if (preview.width !== width || preview.height !== height) {
-      preview.width = width
-      preview.height = height
-    }
+    if (!source) return
+    const { width, height } = untrack(previewSize)
     const context = preview.getContext('2d')
     if (!context) return
     context.imageSmoothingEnabled = false
@@ -601,6 +615,8 @@ export function StudioCanvas(props: {
           ref={element => {
             preview = element
           }}
+          width={previewSize().width}
+          height={previewSize().height}
           aria-label="Actual size preview"
           class="block [image-rendering:pixelated]"
         />
