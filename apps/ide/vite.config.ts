@@ -28,6 +28,8 @@ const workspacePackages = readdirSync(packages)
 let startupModules = new Set<string>()
 /** What the workbench adds to the entry, which runs before it. */
 let workbenchModules = new Set<string>()
+/** The files that run before the app shows. */
+let startupFiles = new Set<string>()
 const iconGlyph = /virtual:salp-solid-glyph\//
 const isStartupIcon = (id: string) => iconGlyph.test(id) && startupModules.has(id)
 
@@ -55,6 +57,19 @@ function bootChunkPreloads(): Plugin {
       const entryModules = withStaticImports(entry, id => this.getModuleInfo(id))
       startupModules = withStaticImports([...entry, ...bootImports], id => this.getModuleInfo(id))
       workbenchModules = startupModules.difference(entryModules)
+    },
+    generateBundle(_, bundle) {
+      const chunkOf = (file: string) => {
+        const output = bundle[file]
+        return output?.type === 'chunk' ? output : null
+      }
+      const first = Object.keys(bundle).filter(file =>
+        chunkOf(file)?.moduleIds.some(id => id.endsWith('/solid/main.tsx') || bootImports.has(id))
+      )
+      startupFiles = withStaticImports(first, file => {
+        const chunk = chunkOf(file)
+        return chunk && { importedIds: chunk.imports }
+      })
     },
     transformIndexHtml: {
       order: 'post',
@@ -192,6 +207,12 @@ export default defineConfig(({ mode, command }) => ({
   build: {
     assetsDir: 'assets',
     manifest: true,
+    modulePreload: {
+      // The page runs these already. WebKit would fetch them again for a late chunk, and in the
+      // desktop app that holds up every request behind them.
+      resolveDependencies: (_file, dependencies, { hostType }) =>
+        hostType === 'js' ? dependencies.filter(file => !startupFiles.has(file)) : dependencies
+    },
     // Desktop loads its workbench from the app bundle as one deliberate chunk,
     // about 2 MB; warn only when it grows well past that.
     ...(desktopBuild ? { chunkSizeWarningLimit: 2500 } : {}),
