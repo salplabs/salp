@@ -349,6 +349,21 @@ it('keeps the movement control while the keyboard is in it', async () => {
   expect(bar()).toBeNull()
 })
 
+it.each([
+  ['opens with the value of a restored draft', source.replace(':5', ':7'), '7/s'],
+  ['opens a restored draft that is broken', '{"particle_effect": ', 'Unexpected end of JSON input']
+])('%s', async (_, draft, shown) => {
+  const f = await fixture()
+  // While only its text is in use, nobody parses the document.
+  f.resource.useParsed!(false)
+  await f.resource.restoreDraft(draft, source, source)
+  f.resource.useParsed!(true)
+  const view = render(() => <ParticleEditor model={f.model()} />)
+  cleanups.push(view.unmount)
+  await opens(() => view.queryByRole('status', { name: 'Loading Particle Studio' }))
+  expect(view.container.textContent).toContain(shown)
+})
+
 it('stands still while it waits behind another tab', async () => {
   const f = await fixture()
   const frames: FrameRequestCallback[] = []
