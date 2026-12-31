@@ -1,5 +1,6 @@
 import { createMemo } from '@solidjs/signals'
 import type { MenuItem } from '@salpland/ui'
+import { createKeySet } from '@salpland/ui/key-set'
 import type {
   SalpEditorGroupInput,
   useSalpEditorGroup
@@ -115,8 +116,16 @@ export function createFeatureMenu(
       filesError: api.addFilesError()
     }
   })
+  const subjectKey = (tabId: string, group: boolean) => `${group ? 'group' : 'tab'}:${tabId}`
+  const subject = createKeySet(() => {
+    const menu = shown()
+    return menu ? [subjectKey(menu.tabId, menu.group)] : []
+  })
   return {
     shown,
+    /** The menu while it is about this tab or its group. Only the one it is about follows it. */
+    shownFor: (tabId: string, group = false) =>
+      subject[subjectKey(tabId, group)] ? shown() : null,
     show(tabId: string, group = false) {
       const target = tab(tabId)
       if (!target) return

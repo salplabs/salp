@@ -1,12 +1,11 @@
 import { fireEvent, render } from '@solidjs/testing-library'
-import { featureMenuActions } from '../../test/editorGroup'
-import { testModel } from '../testState'
+import { featureMenuActions, testFeatureMenu } from '../../test/editorGroup'
 import { screen, waitFor } from '@testing-library/dom'
 import { createSignal, flush, OBSERVE, onSettled, Show } from 'solid-js'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { IconButton } from '@salpland/ui'
 import { EditorFeatureMenu } from './EditorFeatureMenu'
-import type { FeatureMenu, FeatureMenuContent } from '../runtime/editor/featureMenu'
+import type { FeatureMenuContent } from '../runtime/editor/featureMenu'
 
 /** The tree hands focus to a row a microtask after it's focused; keys go to that row. */
 async function settled() {
@@ -94,7 +93,7 @@ function mount(initial: FeatureMenuContent, browse = true) {
     return (
       <>
         <EditorFeatureMenu
-          menu={testModel<FeatureMenu>(() => ({ shown: shown() }), commands)}
+          menu={testFeatureMenu(shown, commands)}
           tabId="one"
           browse={browse}
           renderTrigger={attributes => <IconButton {...attributes} icon="files" label="Tab menu" />}
@@ -138,6 +137,21 @@ const rowName = (label: string) => (name: string) =>
 const row = (label: string) => screen.getByRole('treeitem', { name: rowName(label) })
 
 describe('editor feature menus', () => {
+  it('works out what it offers only once it opens', async () => {
+    let reads = 0
+    const content = {
+      ...menu(),
+      get groups() {
+        reads++
+        return []
+      }
+    }
+    const test = mount(content)
+    expect(reads).toBe(0)
+    await open(test)
+    expect(reads).toBeGreaterThan(0)
+  })
+
   it('shows actions-only menus for ordinary tabs and runs commands after focus release', async () => {
     const test = mount(menu(), false)
     rename.mockImplementation(() => test.showEditor(true))

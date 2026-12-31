@@ -285,6 +285,18 @@ describe('the editor workspace', () => {
     expect(await open('many.txt')).toBe(few)
   })
 
+  it('tells only the tab that a menu is about', async () => {
+    const { first, second, group } = await setup()
+    const { menu } = group()
+    const changed = await followChanges({
+      first: () => menu!.shownFor(first.id)?.open,
+      second: () => menu!.shownFor(second.id)?.open,
+      groupOfFirst: () => menu!.shownFor(first.id, true)?.open
+    })
+    expect(await changed(() => menu!.show(first.id))).toEqual(['first'])
+    expect((await changed(() => menu!.show(second.id))).sort()).toEqual(['first', 'second'])
+  })
+
   it('saves only the selection when another tab is selected', async () => {
     const { documents, first, second, workspace } = await setup()
     const saved = await followChanges({
