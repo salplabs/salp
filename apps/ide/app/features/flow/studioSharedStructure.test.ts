@@ -10,10 +10,7 @@ import { createDocumentResource } from '~/workbench/resources/documentResource'
 import { EditorResourceRegistry } from '~/workbench/resources/editorResourceStore'
 import { acquireModelResource } from '~/features/model/modelEditorResource'
 import { createParticleDocument } from '~/features/particle/runtime/particleDocument'
-import {
-  editJigsawDocument,
-  setStructureField
-} from '~/features/structure/jigsaw/jigsawEdits'
+import { editJigsawDocument, setStructureField } from '~/features/structure/jigsaw/jigsawEdits'
 import {
   appendFlipbookEntryChanges,
   updateFlipbookEntryChanges
@@ -96,20 +93,18 @@ describe('shared tape across every studio', () => {
     updates.mockClear()
 
     const form = new FormDocument(docHandle.resource.document)
-    const modelHandle = acquireModelResource(
-      'RP/models/entity/demo.geo.json',
-      null,
-      store,
-      () =>
-        store.acquire(
-          'document:json:RP/models/entity/demo.geo.json',
-          () => {
-            throw new Error('should reuse existing document')
-          },
-          true
-        )
+    const modelHandle = acquireModelResource('RP/models/entity/demo.geo.json', null, store, () =>
+      store.acquire(
+        'document:json:RP/models/entity/demo.geo.json',
+        () => {
+          throw new Error('should reuse existing document')
+        },
+        true
+      )
     )
-    const initialGeo = parseGeometryDocument(valueOf(docHandle.resource.document, docHandle.resource.document))!
+    const initialGeo = parseGeometryDocument(
+      valueOf(docHandle.resource.document, docHandle.resource.document)
+    )!
     await modelHandle.resource.load({
       geometry: initialGeo,
       geometrySourceSnapshot: source,
@@ -137,7 +132,13 @@ describe('shared tape across every studio', () => {
       {
         before,
         label: 'move pivot',
-        fields: [{ kind: 'bone', geometry: 0, bone: 'root', field: 'pivot', before: [0, 0, 0], after: [4, 5, 6] }]
+        fields: [
+          {
+            path: ['geometries', '0', 'bones', '0', 'pivot'],
+            before: [0, 0, 0],
+            after: [4, 5, 6]
+          }
+        ]
       }
     )
     expect(wholeReads).toHaveBeenCalledTimes(1)
@@ -265,7 +266,9 @@ describe('shared tape across every studio', () => {
     expect(updates).toHaveBeenCalledTimes(1)
     expect(wholeReads).toHaveBeenCalledTimes(1)
     expect(document.text.toString()).toContain('// top comment')
-    expect(JSON.parse(document.text.toString().replace(/\/\/[^\n]*/g, ''))['minecraft:jigsaw']).toMatchObject({
+    expect(
+      JSON.parse(document.text.toString().replace(/\/\/[^\n]*/g, ''))['minecraft:jigsaw']
+    ).toMatchObject({
       max_depth: 7,
       terrain_adaptation: 'beard_thin'
     })
@@ -399,7 +402,13 @@ describe('shared tape across every studio', () => {
     expect(dialogue.items[1]!.scene.text).toBe('second edited')
 
     // Edit the first scene through the FormDocument (second view on the same file).
-    expect(form.edit({ kind: 'set', pointer: '/minecraft:npc_dialogue/scenes/0/text', value: 'first from form' })).toBe(true)
+    expect(
+      form.edit({
+        kind: 'set',
+        pointer: '/minecraft:npc_dialogue/scenes/0/text',
+        value: 'first from form'
+      })
+    ).toBe(true)
     expect(updates).toHaveBeenCalledTimes(2)
     expect(dialogue.items[0]!.scene.text).toBe('first from form')
 

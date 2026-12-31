@@ -488,7 +488,7 @@ export function useModelEditSession(options: ModelEditSessionOptions) {
     if (!resource) return
     resource.bindSources({
       geometryPath: activeGeometryPath[0](),
-      animationPath: activeAnimationPath[0]()
+      animationPath: options.activeAnimationPath[0]()
     })
   }
 

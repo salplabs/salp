@@ -456,7 +456,7 @@ it('takes the numbers and words that JSON has, and no others', () => {
 it('updates leading and trailing comments without reparsing the JSON body or invalidating snapshots', () => {
   const { document, tape, snapshot, edit } = open('/* @omit */\n{"a": 1, "b": [2, 3]}\n// tail')
   const first = snapshot.read()
-  const wholeReads = vi.spyOn(tape, 'readAll' as never)
+  const wholeReads = vi.spyOn(tape as unknown as { readAll: () => boolean }, 'readAll')
   try {
     edit(3, 8, '@import(./base.json)')
     expect(wholeReads).not.toHaveBeenCalled()

@@ -338,7 +338,13 @@ export function acquireLinkedFiles(context: EditorSessionFactoryContext) {
       if (readonly) throw new Error(`${readonly.path} is read only.`)
       const targets = edits.map(entry => ({ entry, resource: open(entry.path) }))
       await Promise.all(targets.map(({ resource }) => resource.flush?.()))
-      const changes = targets.flatMap(({ entry, resource }) => {
+      const changes: Array<{
+        resource: Document
+        source: string | Changes
+        before?: string
+        revision?: number
+      }> = []
+      for (const { entry, resource } of targets) {
         const snapshot = resource.snapshot()
         const { dirty, sourceConflict, editError } = snapshot
         if (resource.observedDisk() === null && !dirty)
@@ -349,14 +355,13 @@ export function acquireLinkedFiles(context: EditorSessionFactoryContext) {
           )
         if ('edit' in entry) {
           const next = entry.edit(resource.document)
-          return next && next.length
-            ? [{ resource, revision: snapshot.revision, source: next }]
-            : []
+          if (next && next.length) changes.push({ resource, revision: snapshot.revision, source: next })
+        } else {
+          const { source } = snapshot
+          const next = entry.update(source)
+          if (next !== source) changes.push({ resource, before: source, source: next })
         }
-        const { source } = snapshot
-        const next = entry.update(source)
-        return next === source ? [] : [{ resource, before: source, source: next }]
-      })
+      }
       if (!changes.length) return null
       const transaction = changes[0]!.resource.createTransaction()
       if (label) transaction.label = label

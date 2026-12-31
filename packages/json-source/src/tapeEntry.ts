@@ -8,6 +8,7 @@ export {
   Tape,
   type Damage,
   type Source,
+  type Span,
   type Tags
 } from './tape'
 export { SharedTape, TapeReader, type TextEdit } from './sharedTape'
