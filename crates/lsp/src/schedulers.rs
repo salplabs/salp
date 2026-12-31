@@ -891,18 +891,20 @@ impl WorkspaceDiagnosticScheduler {
 
     /// Whether the sweep may plan: the current revision's project index is
     /// built, or the index worker had [`WORKSPACE_INDEX_MAX_WAIT`] to build
-    /// it, or panicked. Otherwise the worker builds it, and a later poll plans.
+    /// it, or panicked on it. Otherwise the worker builds it, and a later poll plans.
     fn index_ready(&mut self, analysis: &Analysis, now: Instant) -> bool {
         let revision = analysis.project_revision();
         for attempt in 0..2 {
             let Some(index) = self.index.as_mut() else {
                 return true;
             };
+            let mut panicked = false;
             for finished in index.completed() {
                 let Some(result) = finished.result else {
-                    // Fold on the actor from now on.
-                    self.index = None;
-                    return true;
+                    // An outdated build says nothing about this revision.
+                    panicked |= !finished.stop.is_set();
+                    self.indexing = None;
+                    continue;
                 };
                 if self.indexing == Some(result.revision) {
                     self.indexing = None;
@@ -912,6 +914,11 @@ impl WorkspaceDiagnosticScheduler {
                 }
             }
             if self.indexed == Some(revision) {
+                return true;
+            }
+            if panicked {
+                // Fold on the actor this time. The worker's thread survives,
+                // so the next revision goes to it again.
                 return true;
             }
             // A threadless worker builds at submit time; look once more.
@@ -1772,18 +1779,59 @@ mod tests {
     }
 
     #[test]
-    fn sweeps_run_without_an_index_worker_that_panicked() {
+    fn the_index_worker_goes_on_after_a_panic() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        static HAS_FAILED: AtomicBool = AtomicBool::new(false);
+        fn failing_once(job: IndexJob) -> IndexResult {
+            assert!(HAS_FAILED.swap(true, Ordering::Relaxed), "test");
+            run_index(job)
+        }
         let mut analysis = entity_project();
         let mut scheduler = WorkspaceDiagnosticScheduler::default();
         scheduler.enable_with_workers(1);
         let wake = BackgroundWake::default();
-        scheduler.index = Some(Worker::spawn("failing", |_| panic!("test"), wake));
-        for id in ["b", "c"] {
-            redeclare(&mut analysis, &mut scheduler, id);
-            drain(&mut scheduler, &analysis);
-            assert!(scheduler.index.is_none());
-            assert_eq!(scheduler.take_submitted().len(), 1);
+        scheduler.index = Some(Worker::spawn("failing", failing_once, wake));
+        redeclare(&mut analysis, &mut scheduler, "b");
+        drain(&mut scheduler, &analysis);
+        assert_eq!(scheduler.indexed, None);
+        assert_eq!(scheduler.take_submitted().len(), 1, "the sweep still ran");
+        redeclare(&mut analysis, &mut scheduler, "c");
+        drain(&mut scheduler, &analysis);
+        assert_eq!(scheduler.indexed, Some(analysis.project_revision()));
+        assert_eq!(scheduler.take_submitted().len(), 1);
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn a_panic_for_an_older_revision_leaves_the_next_one_to_the_index_worker() {
+        use std::sync::{mpsc, Mutex, OnceLock};
+        static GATE: OnceLock<Mutex<mpsc::Receiver<()>>> = OnceLock::new();
+        fn failing_late(job: IndexJob) -> IndexResult {
+            // A closed gate lets every later build through.
+            assert!(GATE.get().unwrap().lock().unwrap().recv().is_err(), "test");
+            run_index(job)
         }
+        let (fail, gate) = mpsc::channel();
+        assert!(GATE.set(Mutex::new(gate)).is_ok());
+        let mut analysis = entity_project();
+        let mut scheduler = WorkspaceDiagnosticScheduler::default();
+        scheduler.enable_with_workers(1);
+        let wake = BackgroundWake::default();
+        scheduler.index = Some(Worker::spawn("failing", failing_late, wake));
+        scheduler.poll(&analysis, true, true, None, Encoding::Value);
+        let stale = scheduler.indexing.expect("a build is waiting");
+        redeclare(&mut analysis, &mut scheduler, "b");
+        fail.send(()).unwrap();
+        let start = Instant::now();
+        while scheduler.indexing == Some(stale) && start.elapsed() < Duration::from_secs(60) {
+            scheduler.poll(&analysis, true, true, None, Encoding::Value);
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        assert_eq!(scheduler.indexing, Some(analysis.project_revision()));
+        drop(fail);
+        drain(&mut scheduler, &analysis);
+        assert_eq!(scheduler.indexed, Some(analysis.project_revision()));
+        assert_eq!(scheduler.take_submitted().len(), 1);
     }
 
     #[cfg(not(target_arch = "wasm32"))]
